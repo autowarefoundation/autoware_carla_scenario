@@ -1,7 +1,7 @@
 """The preview worker's side of Python: set up once, then run documents.
 
 The worker (``worker.ts``) loads Pyodide and the bundled wheels, writes this
-file, ``grpc_stub.py`` and ``matplotlib_stub.py`` into ``/preview/`` and runs it; then each run calls
+file and ``grpc_stub.py`` into ``/preview/`` and runs it; then each run calls
 :func:`run` with the document and the map files it wrote, and
 :func:`prune_derived` before the worker saves :func:`derived_dir` to
 IndexedDB.  The run itself is
@@ -37,23 +37,6 @@ def _install_grpc_stub() -> bool:
     return True
 
 
-def _install_matplotlib_stub() -> bool:
-    """Stand matplotlib_stub.py in for ``matplotlib``, which pyxodr imports
-    for plotting only and the bundle leaves out (see matplotlib_stub.py).
-    Whether it did."""
-    if importlib.util.find_spec("matplotlib") is not None:
-        return False
-    stub_dir = ROOT / "stubs" / "matplotlib"
-    stub_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / "matplotlib_stub.py", stub_dir / "__init__.py")
-    if str(ROOT / "stubs") not in sys.path:
-        sys.path.append(str(ROOT / "stubs"))
-    # The finder for stubs/ may have listed it before the directory above
-    # was made (find_spec, within the file system's mtime resolution).
-    importlib.invalidate_caches()
-    return True
-
-
 def setup() -> str:
     """Prepare the interpreter; what it set up, as JSON."""
     # The run's home and temporary files live in the in-memory file system.
@@ -63,14 +46,13 @@ def setup() -> str:
     return json.dumps(
         {
             "grpc_stub": _install_grpc_stub(),
-            "matplotlib_stub": _install_matplotlib_stub(),
         }
     )
 
 
 def derived_dir() -> str:
-    """Where the framework keeps what it derives from a map (the OpenDRIVE
-    roads pyxodr builds, the Lanelet2 z offset), which the worker keeps in
+    """Where the framework keeps what it derives from a map (the Lanelet2 z
+    offset), which the worker keeps in
     IndexedDB across page loads.  Read after :func:`setup`, which sets the
     home it lies under."""
     from autoware_carla_scenario.maps.cache import DERIVED_SUBDIR, map_root
@@ -80,7 +62,7 @@ def derived_dir() -> str:
 
 def prune_derived(budget_bytes: int) -> str:
     """Keep :func:`derived_dir` within *budget_bytes*, the least recently
-    used files (the oldest mtime: a road-network entry read is touched)
+    used files (the oldest mtime)
     removed first: walking from the newest, the first file that does not fit
     and every file older than it go, even a smaller one that would still fit.
     What it kept and removed, as JSON."""

@@ -34,7 +34,7 @@ await py.loadPackage(roots, { messageCallback: () => {} });
 const tLoaded = performance.now();
 
 py.FS.mkdirTree("/preview/maps");
-for (const name of ["boot.py", "grpc_stub.py", "matplotlib_stub.py"]) {
+for (const name of ["boot.py", "grpc_stub.py"]) {
   py.FS.writeFile(`/preview/${name}`, readFileSync(join(pythonDir, name)));
 }
 py.FS.writeFile("/preview/document.yaml", readFileSync(docPath));

@@ -140,8 +140,6 @@ EXCLUDED: dict[str, str] = {
     "z3-solver": "the sweeper's constraint solver: a preview runs one "
     "concrete document, and never imports it",
     "pytest": "the framework's pytest fixtures: never imported by a run",
-    "matplotlib": "pyxodr's plotting only: the worker stands "
-    "matplotlib_stub.py in for it",
 }
 
 #: Projects whose PyPI release is an sdist only, known to be pure Python:

@@ -85,7 +85,7 @@ def _load_map(xodr: Path, osm: Path) -> Generator[None, None, None]:
     mm = MapManager.get_instance()
     mm.initialize(xodr, osm)
     yield
-    # Release lanelet2/pyxodr objects while the C++ runtime is still valid.
+    # Release lanelet2 objects while the C++ runtime is still valid.
     mm._routing_graph = None
     mm._lanelet_map = None
     mm._road_network = None
