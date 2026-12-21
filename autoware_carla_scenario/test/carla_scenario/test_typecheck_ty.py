@@ -235,6 +235,90 @@ def test_an_unchanged_namespace_package_passes(scenario_copy: Any) -> None:
     assert not result.warnings, _errors(result)
 
 
+def test_a_directory_holding_the_package_does_not_name_its_modules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #3954: `python -m` at a repository's root puts the root first on
+    # sys.path. The framework's repository holds the package under
+    # autoware_carla_scenario/src/, and ty named a checked file after the
+    # first search path it lies under: the root, under which the file's name
+    # is autoware_carla_scenario.src.autoware_carla_scenario...; its relative
+    # imports went unresolved. The same layout, for a scenario package:
+    package = "acs_ty_workspace_member"
+    repository = tmp_path / "repository"
+    source = repository / package / "src"
+    (source / package).mkdir(parents=True)
+    (source / package / "__init__.py").write_text("")
+    (source / package / "helper.py").write_text("SPEED_KMH = 30.0\n")
+    (source / package / "scenario.py").write_text(
+        _absolute(_SOURCE) + "\nfrom .helper import SPEED_KMH as SPEED_KMH\n"
+    )
+    monkeypatch.syspath_prepend(str(source))
+    monkeypatch.syspath_prepend(str(repository))
+    try:
+        module = importlib.import_module(f"{package}.scenario")
+        found = check.search_paths(
+            check.module_roots({Path(module.__file__ or ""): module.__name__})
+        )
+        assert found.index(source.resolve()) < found.index(repository.resolve())
+        result = typecheck_scenario(
+            module.IntersectionPassingScenario, configs.IntersectionPassingConfig
+        )
+    finally:
+        for name in [n for n in sys.modules if n.split(".")[0] == package]:
+            del sys.modules[name]
+    assert result.ok, _errors(result)
+    assert not result.warnings, _errors(result)
+
+
+@pytest.mark.parametrize(
+    ("layout", "stray"),
+    [
+        *(
+            ("package", stray)
+            for stray in ("site", "html", "test", "docs", "yaml", "packaging")
+        ),
+        ("namespace", "packaging"),
+        ("symlink", "packaging"),
+    ],
+)
+def test_a_stray_directory_keeps_the_scenarios_search_path(
+    layout: str, stray: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A repository's root holding a scenario package -- a regular one, a
+    # namespace package or a symlink to one -- also holds directories that
+    # are namespace portions of other names: mkdocs' site/, html/, test/,
+    # docs/, a yaml/ of configs, a packaging/ of deb files. The root is the
+    # scenario's search path all the same, as it is Python's.
+    package = f"acs_ty_stray_{layout}_{stray}"
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    real = tmp_path / "real" if layout == "symlink" else repository
+    (real / package).mkdir(parents=True)
+    if layout != "namespace":
+        (real / package / "__init__.py").write_text("")
+    (real / package / "helper.py").write_text("SPEED_KMH = 30.0\n")
+    (real / package / "scenario.py").write_text(
+        _absolute(_SOURCE) + "\nfrom .helper import SPEED_KMH as SPEED_KMH\n"
+    )
+    if layout == "symlink":
+        (repository / package).symlink_to(real / package, target_is_directory=True)
+    (repository / stray).mkdir()
+    (repository / stray / "README").write_text("")
+    monkeypatch.syspath_prepend(str(repository))
+    try:
+        module = importlib.import_module(f"{package}.scenario")
+        assert repository.resolve() in check.search_paths()
+        result = typecheck_scenario(
+            module.IntersectionPassingScenario, configs.IntersectionPassingConfig
+        )
+    finally:
+        for name in [n for n in sys.modules if n.split(".")[0] == package]:
+            del sys.modules[name]
+    assert result.ok, _errors(result)
+    assert not result.warnings, _errors(result)
+
+
 def test_a_mypy_that_stops_is_reported_not_silent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario_copy: Any
 ) -> None:
@@ -289,7 +373,7 @@ def test_mypy_checks_a_scenario_installed_in_site_packages(
     monkeypatch.setattr(
         check,
         "search_paths",
-        lambda: [p for p in every() if p != tmp_path.resolve()],
+        lambda first=(): [p for p in every(first) if p != tmp_path.resolve()],
     )
     old, new = _MUTANTS["always_false_comparison"]
     scenario_cls = scenario_copy(old, new, namespace=namespace)
