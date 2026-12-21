@@ -1241,11 +1241,27 @@ keeps both, and the two can disagree. Before the run, each field the config
 sets itself is compared with the range the run's weather rules (the default
 ones, or `environment.rules`) give it at what the config gives of what it
 follows from -- the conditions named and the fields set, never a value the
-rules worked out. Outside that range by 0.01 or more (the rule files leave
-0.01 between neighbouring bands, so the next band's start is outside), a warning names the condition, the field
-and the range; nothing is refused (#2748). Rules that write the field at no
-range there (a rule file that writes it at fewer labels) leave it
-uncompared. A field the rules work out
+rules worked out. What it follows from through a quantity neither named nor
+set is spanned over every value the rules give that quantity, and that
+quantity's own such quantities in turn (#3918): `clear` at 5 mm/h gives the
+cloudiness 61.67 to 85, from the least precipitation the rain gives (40) to
+the greatest (60), not the 68.33 to 78.33 of its median. Each part is bounded
+on its own -- its parameters are interpolated linearly between its points,
+so its ends lie at the span's ends or its own points -- and the parts'
+bounds are joined as `combine` joins them: for `max`, the greatest of their
+greatest values and the greatest of their least, never above the least the
+parts give together (they can cross between their points); for `min`, the
+other way round. A visibility spanned so is spanned in the light the sun set
+renders too, where no time of day is named, as the run works it out. A part
+with more than 4096 such corners, a range that is not finite, or a `combine`
+other than `min` or `max` leaves the field uncompared. So the range holds every value the rules give and may be wider
+(as where quantities read through the same condition are each spanned on
+their own), which can miss a disagreement but never warns of a value the
+rules give. Outside that range by 0.01 or more (the rule files leave 0.01
+between neighbouring bands, so the next band's start is outside), a warning
+names the condition, the field and the range; nothing is refused (#2748).
+Rules that write the field at no range there (a rule file that writes it at
+fewer labels) leave it uncompared. A field the rules work out
 follows the condition, and an ODD-sampled case's fields are drawn from the
 rules, so neither is warned of; nor is a case drawn `clear` in rain whose
 cloudiness its rain raises (above), since the rules give the cloudiness at
