@@ -24,7 +24,8 @@ own logs use (docs/t4_dataset.md, "MCAP"):
   ``map``.
 
 Nothing of it runs while the scenario does.  Like the dataset, the bag is best
-effort: a failure is logged and the bag removed; the dataset stays.
+effort: a failure is logged, and leaves the dataset and an earlier bag as they
+were (#3927).
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ import numpy.typing as npt
 import yaml
 
 from ._ros2_msgdefs import MSGDEFS
-from .atomic_file import write_text_atomically
+from .atomic_file import _replace, _scratch
 
 __all__ = [
     "BAG_DIRECTORY",
@@ -263,7 +264,15 @@ def write_bag(
     """Write the finished T4 dataset at *data_root* (its version directory,
     ``{stem}.t4/0``) as the ROS 2 bag ``input_bag/{stem}_0.mcap`` beside its
     ``metadata.yaml``; the bag's directory, or ``None`` when the dataset has
-    no sample or the bag could not be written (logged, and nothing left).
+    no sample or the bag could not be written (logged).
+
+    The bag and its ``metadata.yaml`` are written to scratch files beside
+    them and renamed over them only once both are whole, so a write that
+    fails -- the modules missing, a frame file unreadable -- leaves an
+    earlier bag and its ``metadata.yaml`` as they were, and a first one
+    leaves no ``input_bag/`` (#3927).  A dataset with no sample leaves them
+    as they were too: there is nothing to replace them with, and a bag is
+    never removed but by the one that replaces it.
 
     Args:
         data_root: The finished dataset's version directory.
@@ -273,25 +282,44 @@ def write_bag(
     """
     directory = Path(data_root) / BAG_DIRECTORY
     path = directory / f"{stem}_0.mcap"
-    existed = directory.exists()
+    metadata = directory / "metadata.yaml"
     try:
+        # Before anything on disk is touched (#3927).
         mcap_writer, dynamic = modules if modules is not None else require_bag_writer()
+    except Exception:  # noqa: BLE001 - best effort, like the dataset
+        logger.exception("T4 MCAP bag: could not write %s", path)
+        return None
+    existed = directory.exists()
+    scratches: list[str] = []
+    written = False
+    try:
         directory.mkdir(parents=True, exist_ok=True)
-        with path.open("wb") as stream:
+        scratches.append(_scratch(str(path)))
+        with open(scratches[0], "wb") as stream:
             bag = _Bag(stream, mcap_writer, dynamic)
             _write_samples(bag, Path(data_root))
             bag.writer.finish()
-        if bag.first_ns is not None:
-            _write_metadata(bag, directory, path.name)
-            return directory
-        logger.warning("T4 MCAP bag: the dataset has no sample; %s not written", path)
+        if bag.first_ns is None:
+            logger.warning(
+                "T4 MCAP bag: the dataset has no sample; %s not written", path
+            )
+        else:
+            scratches.append(_scratch(str(metadata)))
+            Path(scratches[1]).write_text(
+                _metadata_text(bag, path.name), encoding="utf-8"
+            )
+            # Both whole: the bag first, then the metadata naming it.
+            _replace(scratches[0], str(path))
+            _replace(scratches[1], str(metadata))
+            written = True
     except Exception:  # noqa: BLE001 - best effort, like the dataset
         logger.exception("T4 MCAP bag: could not write %s", path)
-    if existed:
-        path.unlink(missing_ok=True)
-    else:
-        shutil.rmtree(directory, ignore_errors=True)
-    return None
+    finally:
+        for name in scratches:  # gone once renamed
+            Path(name).unlink(missing_ok=True)
+        if not written and not existed:
+            shutil.rmtree(directory, ignore_errors=True)
+    return directory if written else None
 
 
 def _write_samples(bag: _Bag, root: Path) -> None:
@@ -528,7 +556,7 @@ def _tracked_objects(
     return {"header": _header(ns, MAP_FRAME), "objects": objects}
 
 
-def _write_metadata(bag: _Bag, directory: Path, file_name: str) -> None:
+def _metadata_text(bag: _Bag, file_name: str) -> str:
     """rosbag2's ``metadata.yaml`` of the one file, as Humble writes it."""
     assert bag.first_ns is not None  # written only for a bag with a sample
     first = bag.first_ns
@@ -566,6 +594,4 @@ def _write_metadata(bag: _Bag, directory: Path, file_name: str) -> None:
             ],
         }
     }
-    write_text_atomically(
-        directory / "metadata.yaml", yaml.safe_dump(info, sort_keys=False)
-    )
+    return yaml.safe_dump(info, sort_keys=False)
