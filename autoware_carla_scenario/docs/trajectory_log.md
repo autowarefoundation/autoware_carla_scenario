@@ -43,8 +43,8 @@ it does not know reads any later file.
 ## Records
 
 Each line is one record, told apart by `type`; the table below lists every
-type the schema has. A file starts with one `world` line and one `map` line,
-then one `traffic_light` line per light, one `run` line and one `warmup` line. After that come the ticks: each `tick` line is preceded by an
+type the schema has. A file starts with one `world` line, one `map` line and one
+`sensors` line, then one `traffic_light` line per light, one `run` line and one `warmup` line. After that come the ticks: each `tick` line is preceded by an
 `actor` line for every vehicle or walker appearing in it for the first time
 (an ego's followed by a `rear_axle` line, unless its rear axle cannot be read or is not finite) and
 an `actor_gone` line for every one that has gone since the last, a `prop`
@@ -60,6 +60,7 @@ lines, and last a `condition` line for each condition that changed. A run judged
 ```json
 {"type":"world","schema_version":2,"map":"Carla/Maps/Town10HD_Opt","episode":7}
 {"type":"map","name":"Town10HD_Opt","source":"git+https://huggingface.co/datasets/AutowareFoundation/carla-ue5-maps@c834d5c#autoware_maps/Town10HD_Opt","lanelet2":{"path":"/.../lanelet2_map.osm","sha256":"5d88...","bytes":1234567},"opendrive":{"path":"/.../Town10HD_Opt.xodr","sha256":"9a1f...","bytes":2345678},"projector_info":{"projector_type":"MGRS","vertical_datum":"WGS84","mgrs_grid":"54SUE"},"projector_type":null,"mgrs_offset":[81655.0,50137.5],"z_offset":0.0}
+{"type":"sensors","renderer":"carla","config":null,"client":null,"plugin":null}
 {"type":"traffic_light","id":9,"opendrive_id":"42","location":[10.0,20.0,0.0],"boxes":[[10.0,20.0,5.0,0.2,0.3,0.6,180.0]],"stops":[[5.0,18.0,0.0,-90.0]]}
 {"type":"run","seed":0,"scenario_hash":"3f1c...e9"}
 {"type":"warmup","ticks":66,"start_frame":34,"end_frame":100}
