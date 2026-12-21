@@ -850,6 +850,8 @@ class HilsBridge:
         self._link: Optional[RunnerLink] = None
         self._client: Optional["carla.Client"] = None
         self._world: Optional["carla.World"] = None
+        #: Why the last attempt to reach CARLA failed (:meth:`run`).
+        self._connect_error: Optional[BaseException] = None
         self._map: Optional["carla.Map"] = None
         self._ego: Optional["carla.Actor"] = None
         self._signals: Dict[str, float] = {}
@@ -1649,6 +1651,17 @@ class HilsBridge:
             # nothing is started for it, nor answered to the next run.
             logger.debug("skipped the start of connection %d: it has gone", conn)
             return
+        if self._world is None:
+            # CARLA has not been reached yet (run() keeps trying): the run
+            # fails at once rather than wait out its ready timeout (#3898).
+            cfg = self.config
+            reason = f"CARLA at {cfg.host}:{cfg.port} cannot be reached"
+            if self._connect_error is not None:
+                # The cause shows: a version mismatch, a wrong address, ...
+                reason += f" ({self._connect_error})"
+            logger.error("a run started while %s", reason)
+            _reply(link, conn, {"type": "error", "message": reason})
+            return
         if self._active:
             self._finish()
         with self._forward_lock:
@@ -1856,7 +1869,8 @@ class HilsBridge:
         """Start up, connect, and serve runs and ticks until :meth:`stop`.
 
         A CARLA server that is not up yet is waited for (the startup steps
-        have run by then).
+        have run by then), the runs' requests served meanwhile: a run that
+        starts then gets an ``error`` (#3898).
 
         A :meth:`stop` during the startup steps ends them (:meth:`_pump`), and
         the bridge returns without reaching CARLA; :meth:`close` still runs
@@ -1881,6 +1895,7 @@ class HilsBridge:
             try:
                 self.connect()
             except RuntimeError as exc:
+                self._connect_error = exc
                 logger.log(
                     logging.DEBUG if attempts else logging.WARNING,
                     "no CARLA at %s:%d (%s); retrying every %.0f s",
@@ -1890,11 +1905,24 @@ class HilsBridge:
                     _CONNECT_RETRY_S,
                 )
                 attempts += 1
-                self._stop.wait(_CONNECT_RETRY_S)
+                self._serve_while_waiting(_CONNECT_RETRY_S)
+        if self._stop.is_set():
+            return
         logger.info("ready: waiting for scenarios (ego %r)", self.config.role_name)
         while not self._stop.is_set():
             self.handle_events()
             self.step(_TICK_POLL_S)
+
+    def _serve_while_waiting(self, seconds: float) -> None:
+        """Wait *seconds* (less on :meth:`stop`), serving the runs' requests
+        meanwhile: the run link is up before CARLA is reached (#3898)."""
+        deadline = time.monotonic() + seconds
+        while not self._stop.is_set():
+            self.handle_events()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                return
+            self._stop.wait(min(remaining, _TICK_POLL_S))
 
     def stop(self) -> None:
         """Have :meth:`run` return after the tick it is serving; a lifecycle

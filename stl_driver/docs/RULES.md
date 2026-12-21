@@ -629,8 +629,8 @@ signal_left_turn         ◇[0, last](left_swing > on_deg) ∨ left_turn_lead > 
 keep_left_lit            lit_left ∧ ◇(left_swing > off_deg) ⇒ indicate_left > 0
 no_needless_left         indicate_left > 0 ⇒ ◇(left_swing > off_deg) ∨ left_turn_lead > 0
                                               ∨ left_lane_change > 0 ∨ (lit_left ∧ left_across > 0)
-signal_left_lane_change  left_lane_change > 0 ⇒ indicate_left > 0
-keep_left_lit_across     lit_left ∧ left_across > 0 ⇒ indicate_left > 0
+signal_left_lane_change  left_lane_change > 0 ∧ right_turn_lead < 0 ⇒ indicate_left > 0
+keep_left_lit_across     lit_left ∧ left_across > 0 ∧ right_turn_lead < 0 ⇒ indicate_left > 0
 ```
 and the same for the right.
 
@@ -667,7 +667,19 @@ the route, and stays on until the ego has settled on the target lane.  The
 rules decide when the indicator is lit; the policy holds the move back --
 it plans on the route shifted to where the ego already is, reporting
 `lane_change_held` -- until that side's indicator has been lit for
-`lane_change_lead_s` (3 s).  An ego the runtime starts beside its route
+`lane_change_lead_s` (3 s).  Within `turn_lead_m` of a turn the other way,
+the turn's indicator is the one shown: the law asks for it from 30 m before
+the turn, and the two cannot both be lit.  A move across away from that turn
+is then not signalled.  It is still held back -- a lane change the route or
+the runtime asks for waits behind the turn -- except for the ego coming back
+into its lane after going round something: it would otherwise stand in the
+oncoming lane for good.  That way back goes unsignalled, and
+`lane_change_unsignalled` is 1 in `debug_scalars` while it does.  A pass is
+not put off until its way back could be signalled instead: it needs the
+whole of `offset_settle_m` (32 m or more) past the vehicle to get back, so a
+vehicle parked anywhere within some 80 m of a turn the other way would be
+waited behind for good.  (The way back was signalled, the turn's indicator
+going out a few metres before the junction.)  An ego the runtime starts beside its route
 (`route.ego_spawn_d_lane`) is shown the route's own lane, so it signals and
 then moves across the same way.  The hold is for the move the ego makes
 now, so it holds while a pass is waited out too: the ego then drives the
@@ -808,6 +820,21 @@ still in the group: the first dropping out -- pulling away, or unseen for a
 step -- does not start the widening again beside the next.
 This is a last resort: the pass commits only a few metres before the
 obstacle, so no plan ramp could be short enough on its own.
+
+The road a pass is kept on goes on across an unmapped painted area between
+lanelets, up to `road_bridge_m` (2.5 m) wide, to the road beyond it: where
+the road as read cuts a shift back, the policy asks the map again past that
+edge, and takes the road to the far side of whatever road it finds there --
+unless a barrier line (`road_border`, `curbstone`, `fence`, `guard_rail` or
+`wall`) lies across the area, which parts the road beyond from the ego's.
+A map leaves such an area between two solid lines where a painted median
+widens towards a junction, between a lane and the oncoming one, or where a
+turn pocket splits off; a lane is wider than 2.5 m, so none lies in one.
+Only a Lanelet2 map says where its barrier lines are; on any other the road
+is never carried across.  (A car parked at the kerb's side
+of a lane the map left 1.7 m short of the oncoming lane was never gone
+round: the shift was cut back to the ego's own lane, too narrow to get by
+in, and the ego stood behind the car for good, its indicator on.)
 
 ## Two evaluations, deliberately different
 

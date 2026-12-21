@@ -7,6 +7,7 @@ import json
 import logging
 import math
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -19,12 +20,14 @@ from carla_driver_interface.protocol import (
     Vec3,
 )
 
+from stl_driver import policy as policy_module
 from tests.fake_world import FakeWorld
 from tests.test_closed_loop import shared_policy
 
 
 class _Road:
-    """A road reaching ``left`` and ``right`` of every point; records what it was asked."""
+    """A road reaching ``left`` and ``right`` of every point, and nothing past
+    its edges; records what it was asked."""
 
     def __init__(self, left: float, right: float) -> None:
         self.left, self.right = left, right
@@ -32,8 +35,8 @@ class _Road:
         self.headings: np.ndarray | None = None
 
     def drivable_extent(self, points, headings, reach_m=20.0):
+        n = len(headings)
         self.points, self.headings = np.asarray(points), np.asarray(headings)
-        n = len(self.headings)
         return np.full(n, self.left), np.full(n, self.right)
 
 
@@ -171,12 +174,20 @@ def test_a_map_that_fails_otherwise_fails_the_step(policy):
 _MAP_ID = "Strip-000000000000"
 
 
-def _write_map_set(map_dir: Path) -> None:
-    """A Lanelet2 map set: the ego's lane (y -1.75..1.75) and an oncoming one left of it."""
+def _write_map_set(
+    map_dir: Path, oncoming_from_m: float = 1.75, road_border_at_m: float | None = None
+) -> None:
+    """A Lanelet2 map set: the ego's lane (y -1.75..1.75), an oncoming one left
+    of it from ``oncoming_from_m``, and a bicycle lane right of it; with a
+    ``road_border`` line along y ``road_border_at_m``, when given."""
     directory = map_dir / _MAP_ID
     directory.mkdir(parents=True)
     xs = np.linspace(-50.0, 1600.0, 34)
-    strips = {1: (-1.75, 1.75, "road"), 2: (1.75, 5.25, "road"), 3: (-4.75, -1.75, "bicycle_lane")}
+    strips = {
+        1: (-1.75, 1.75, "road"),
+        2: (oncoming_from_m, oncoming_from_m + 3.5, "road"),
+        3: (-4.75, -1.75, "bicycle_lane"),
+    }
     nodes, ways, relations = [], [], []
     for k, (y0, y1, subtype) in strips.items():
         left = [k * 1000 + j for j in range(len(xs))]
@@ -184,12 +195,16 @@ def _write_map_set(map_dir: Path) -> None:
         for j, x in enumerate(xs):
             nodes.append((left[j], x, y1))
             nodes.append((right[j], x, y0))
-        ways += [(k * 10, left), (k * 10 + 1, right)]
+        ways += [(k * 10, left, ""), (k * 10 + 1, right, "")]
         relations.append(
             f'<relation id="{k * 100}"><member type="way" ref="{k * 10}" role="left"/>'
             f'<member type="way" ref="{k * 10 + 1}" role="right"/>'
             f'<tag k="type" v="lanelet"/><tag k="subtype" v="{subtype}"/></relation>'
         )
+    if road_border_at_m is not None:
+        border = [9000 + j for j in range(len(xs))]
+        nodes += [(border[j], x, road_border_at_m) for j, x in enumerate(xs)]
+        ways.append((90, border, '<tag k="type" v="road_border"/>'))
     osm = ["<osm>"]
     osm += [
         f'<node id="{i}" lat="0" lon="0"><tag k="local_x" v="{x}"/>'
@@ -197,7 +212,8 @@ def _write_map_set(map_dir: Path) -> None:
         for i, x, y in nodes
     ]
     osm += [
-        f'<way id="{i}">' + "".join(f'<nd ref="{n}"/>' for n in refs) + "</way>" for i, refs in ways
+        f'<way id="{i}">' + "".join(f'<nd ref="{n}"/>' for n in refs) + tags + "</way>"
+        for i, refs, tags in ways
     ]
     osm += relations + ["</osm>"]
     (directory / "lanelet2_map.osm").write_text("".join(osm))
@@ -259,3 +275,38 @@ def test_it_drifts_to_the_road_edge_and_no_further(tmp_path: Path):
         policy.map_dir = None
     assert np.asarray(right.route_errors_m[-20:]) == pytest.approx(0.6, abs=0.1)
     assert np.asarray(left.route_errors_m[-20:]) == pytest.approx(3.5, abs=0.1)
+
+
+def test_a_road_border_is_across_a_segment_only_where_it_crosses_it(tmp_path: Path):
+    _write_map_set(tmp_path, oncoming_from_m=3.25, road_border_at_m=2.5)
+    path = tmp_path / _MAP_ID / "lanelet2_map.osm"
+    query = policy_module._RoadQuery(SimpleNamespace(path=path, format="lanelet2"))
+    starts = [[100.0, 1.65], [100.0, 1.65], [-80.0, 1.65], [100.0, 2.5]]
+    ends = [[100.0, 3.35], [100.0, 2.4], [-80.0, 3.35], [100.0, 2.6]]
+    assert query.barriers_across(starts, ends) == [True, False, False, True]
+    # A map that is not Lanelet2 cannot say: a barrier everywhere.
+    other = policy_module._RoadQuery(SimpleNamespace(path=path, format="opendrive"))
+    assert other.barriers_across(starts, ends) == [True] * 4
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("strip_m", "road_border_at_m", "kept_m"),
+    [(1.5, None, 3.5), (3.0, None, 0.6), (1.5, 2.5, 0.6)],
+)
+def test_it_drifts_across_an_unmapped_painted_area_only_if_narrow_and_unbarred(
+    tmp_path: Path, strip_m: float, road_border_at_m: float | None, kept_m: float
+):
+    # The oncoming lane `strip_m` past the edge of the ego's, nothing mapped
+    # between: across 1.5 m (under `road_bridge_m`) the road goes on to it,
+    # unless a road border lies across the gap.
+    _write_map_set(tmp_path, oncoming_from_m=1.75 + strip_m, road_border_at_m=road_border_at_m)
+    xs = np.arange(0.0, 1500.0, 2.0)
+    route = np.stack([xs, np.zeros_like(xs), np.zeros_like(xs)], axis=1)
+    policy = shared_policy()
+    policy.map_dir = str(tmp_path)
+    try:
+        left = _Drifting(route, speed_limit_mps=8.33, horizon_m=200.0, offset=3.5).run(policy, 120)
+    finally:
+        policy.map_dir = None
+    assert np.asarray(left.route_errors_m[-20:]) == pytest.approx(kept_m, abs=0.1)

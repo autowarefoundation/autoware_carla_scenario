@@ -963,6 +963,7 @@ fn road_offsets_are_pythons() {
             1.0,
             0.15,
             20.0,
+            2.5,
         )
         .unwrap();
         close_all(&offsets, &vecf(&case["offsets"]), F64, &format!("road {k}"));

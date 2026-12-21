@@ -1324,9 +1324,8 @@ def _check_routing(out: _Collector, path: str, node: ActionNode) -> None:
     """Check what the *Set Goal* card's fields only mean together.
 
     Each field is checked on its own by its kind; this is the part no single
-    field can say: which source needs what, and which time reference and mode
-    the hiding needs.  Stated here, a card that would raise at scenario setup
-    is a document error the editor shows instead.
+    field can say: which source needs what.  Stated here, a card that would
+    raise at scenario setup is a document error the editor shows instead.
     """
     params = node.params
     source = _value(node, "path_source")

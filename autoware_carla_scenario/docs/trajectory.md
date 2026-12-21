@@ -79,7 +79,7 @@ A trajectory has the same four parts as OpenSCENARIO's trajectory following:
 | `Vertex` (`time`, `Position`) | `TrajectoryVertex(position, advance=None)` | A vertex's time is its departure condition, `advance=TrajectoryTimeCondition(time)` (read back as `vertex.time`); any other condition can take its place -- see [Waypoint conditions](#waypoint-conditions). Either every vertex has a time or none has, a vertex with another condition counting as having one. |
 | `TimeReference` | `time_reference=None` or `TrajectoryTiming(domain, scale, offset)` | `None` is `<None/>`: the vertex times are ignored and the entity keeps the speed it had when the action started. With a timing, a vertex at time `τ` is reached at `τ * scale + offset` seconds after the scenario (`ABSOLUTE`) or the action (`RELATIVE`) started. |
 | `TrajectoryFollowingMode` | `mode=RoutingMode.POSITION` or `FOLLOW` (or `DRIVER`) | See below. |
-| `initialDistanceOffset` | `initial_distance_offset` | Start that many metres along. With a timing, the clock starts at the time the trajectory reaches that point, when the first vertex is due (`τ * scale + offset` for its time `τ`): the entity waits at the point until then -- out of the world with `hidden_outside_trajectory` -- and the rest of the trajectory is brought forward by the time the part skipped takes, in either domain, gated or not. |
+| `initialDistanceOffset` | `initial_distance_offset` | Start that many metres along. With a timing, the clock starts at the time the trajectory reaches that point, when the first vertex is due (`τ * scale + offset` for its time `τ`): the entity waits at the point until then, and the rest of the trajectory is brought forward by the time the part skipped takes, in either domain, gated or not. |
 
 A vertex's position may be written in any frame the framework addresses:
 
@@ -234,7 +234,7 @@ How a vertex is placed, on the Lanelet2 map and its routing graph:
 **When.** A trajectory with relative vertices is placed **when the action
 starts** -- the first tick of a run, against where each reference entity is at
 that tick -- and is then fixed: the vertices do not move with the reference
-entity afterwards, so the rest of the action (timing, both modes, hiding) works
+entity afterwards, so the rest of the action (timing, the modes) works
 on it exactly as on absolute vertices. A repeating action (`once=False`) places
 it again at the start of every run. A reference entity that is not in the world
 yet puts the start off until it is -- for as long as it takes: the action
@@ -1121,10 +1121,8 @@ with a message that gives the `trajectory_time` condition to write instead.
 
 The other fields are the action's: the time reference (from the action start,
 from the scenario start, or none -- the default), its scale and offset, the mode,
-how far along to start, and whether the entity is out of the world outside the
-trajectory's time. The validator checks what the fields only mean together: a
-time reference needs vertex times (or a speed, for lanelets), and keeping the
-entity out of the world needs the Position mode and a time reference. For
+and how far along to start. The validator checks what the fields only mean
+together: a time reference needs vertex times (or a speed, for lanelets). For
 relative vertices it checks the numbers, the timing and that the reference
 entity exists; whether the lanes they name exist is only known when the action
 starts.
