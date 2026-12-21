@@ -391,7 +391,8 @@ def resolve_environment(
     0.01 outside the range the rules give it at the causes named and the
     fields set (never a value they worked out; a quantity on the way that is
     neither is spanned over its own range, #3918, as is another field
-    rendering the same cause, #3976), a warning names the two (#2748); rules that give no range there leave it uncompared.  An ODD-sampled
+    rendering the same cause, #3976), a warning names the two (#2748);
+    rules that give no range there leave it uncompared.  An ODD-sampled
     case's fields are drawn from the rules, so within it.
 
     Raises:
@@ -421,6 +422,9 @@ def resolve_environment(
 #: those fields (#2748): the rain's falling drops and the water it leaves on
 #: the road, which the grip follows, and the wind's intensity too (#3974).
 #: A field is compared where the rules read the cause on the way to it.
+#: The fields of one cause leave each other out of their comparison
+#: (#3976), even under rules where one does not follow the cause: the
+#: range only widens, so no false warning, though a disagreement can pass.
 _RENDERED_BY: dict[str, tuple[str, ...]] = {
     "time_of_day": ("sun_altitude_angle", "sun_azimuth_angle"),
     "cloud_cover": ("cloudiness",),
