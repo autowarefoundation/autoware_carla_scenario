@@ -1171,8 +1171,8 @@ class TestCli:
         self, value: str, capsys: Any
     ) -> None:
         # The run's own check refuses them before it starts (#3885): the
-        # route is not planned, with the run's message, and not planned
-        # without a goal or failing with a bare error.
+        # route is not planned, with the run's message rather than a
+        # "no goal" or a bare error of its own.
         from autoware_carla_scenario.examples import run
 
         name = "intersection_passing/straight"
