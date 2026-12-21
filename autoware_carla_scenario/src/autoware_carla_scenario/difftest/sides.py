@@ -124,9 +124,10 @@ def _outside(root: str, path: str) -> bool:
     """Whether *path*, relative to the real directory *root*, resolves out of
     it (through the links already written there too).
 
-    A path through a loop of links (``s -> s``) is not out: the kernel
-    cannot open it, so it reaches nothing, and the ``data`` filter keeps
-    such a link too.
+    A path through a loop of links (``s -> s``), or through a regular file
+    (``a -> f/x``, ``f`` a file), is not out: the kernel cannot open it, so
+    it reaches nothing (an archive cannot later turn the file into a
+    directory), and the ``data`` filter keeps such a link too.
 
     Raises:
         OSError: a component cannot be read (a name too long):
@@ -140,7 +141,7 @@ def _outside(root: str, path: str) -> bool:
             os.path.join(root, path), strict=getattr(os.path, "ALLOW_MISSING", False)
         )
     except OSError as exc:
-        if exc.errno == errno.ELOOP:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
             return False
         raise
     return os.path.commonpath([root, real]) != root

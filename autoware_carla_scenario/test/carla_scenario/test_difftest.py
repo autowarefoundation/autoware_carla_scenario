@@ -1535,6 +1535,28 @@ def test_a_loop_of_links_is_kept(
     assert not log.exists()
 
 
+@pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
+def test_a_link_through_a_file_is_kept(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    data_filter: bool,
+) -> None:
+    # It reaches nothing, and the ``data`` filter keeps it: the strict
+    # ``realpath`` refused it (ENOTDIR), exit 2 (#3939).
+    archive = _archive(
+        ("pkg/pyproject.toml", "", b"[project]\nname='p'\n"),
+        ("pkg/a", "zz/x", b""),
+        ("pkg/zz", "", b"a file"),
+    )
+    exported, log = _export_archive(
+        package_repo, tmp_path, monkeypatch, data_filter, archive
+    )
+    assert os.readlink(exported / "a") == "zz/x"
+    assert (exported / "zz").read_bytes() == b"a file"
+    assert not log.exists()
+
+
 @pytest.mark.skipif(
     not hasattr(os.path, "ALLOW_MISSING"), reason="realpath is not strict"
 )
