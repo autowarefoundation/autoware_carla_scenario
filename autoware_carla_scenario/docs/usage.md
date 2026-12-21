@@ -1400,7 +1400,7 @@ It is the seed of:
 | The traffic backend: CARLA's TrafficManager (`set_random_device_seed`, each vehicle's parameter draws), SUMO (`--seed`, `netconvert --seed`, its own draws) | -- (the scenario's) |
 | CARLA's pedestrian navigation (`World.set_pedestrians_seed`) | -- (the scenario's) |
 | Background traffic | `background_traffic.seed` |
-| The adversarial actions, `AdversarialTrafficAction`, `AdversityFeasibleCondition`, `TrafficSourceAction` | their `seed` argument (`Seed` in the editor) |
+| `AdversarialTrafficAction`, `AdversityFeasibleCondition`, `TrafficSourceAction`, and the adversarial actions that draw (`JaywalkAction`, `StopCrossingAction`) | their `seed` argument (`Seed` in the editor) |
 | The smart pedestrian's motion generator (`SmartPedestrianControllerAction`) | its `seed` argument |
 | The driver policy's session (`DriveSessionRequest.random_seed`) | `driver.random_seed` |
 | A LiDAR's weather noise (the run's seed mixed with the LiDAR's `logical_id`, so that each LiDAR draws its own) | `driver.lidars[].noise_seed` |

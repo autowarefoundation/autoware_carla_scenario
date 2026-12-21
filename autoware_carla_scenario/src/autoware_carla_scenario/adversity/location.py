@@ -24,6 +24,12 @@ location fires where coverage records that location.  TeraSim's precedence
 Anything else has no location (:func:`location_of` returns None), and only
 :attr:`AdversityLocation.ANY` matches it.  Distances run along the lanes, by
 the shortest chain of following lanelets, no lane change.
+
+A vehicle is located by the lanes ahead of it only: one that has left a
+junction is no longer at it.  A pedestrian is located by the road nearest
+it, which may as well lead out of the junction as into it, so its gate also
+looks *behind* along that road the same distance (*behind*, #3890): a
+pedestrian beside a junction is at it on either side of the street.
 """
 
 from __future__ import annotations
@@ -78,7 +84,8 @@ def _is_roundabout(lanelet: ConstLanelet) -> bool:
 
 
 def _junction_ahead(chain: dict[int, LaneSpan]) -> bool:
-    # The agent's own lanelet is in the chain, so being in a junction counts.
+    # The agent's own lanelet is in the chain, so being in a junction counts;
+    # so do the lanelets behind, when the chain was asked for any.
     for span in chain.values():
         if lanelet_in_junction(span.lanelet):
             return True
@@ -97,11 +104,18 @@ def location_of(
     lanelet: ConstLanelet,
     s: float,
     lookahead: float = DEFAULT_LOOKAHEAD_M,
+    behind: float = 0.0,
 ) -> Optional[AdversityLocation]:
-    """The location of an agent *s* metres along *lanelet*, or None."""
+    """The location of an agent *s* metres along *lanelet*, or None.
+
+    A junction or a roundabout counts when it starts within *lookahead*
+    metres ahead along the lanes or, with *behind*, ends less than *behind*
+    metres behind (a pedestrian's gate, which looks both ways; a vehicle's
+    looks ahead only, the default).
+    """
     if _is_highway(lanelet):
         return AdversityLocation.HIGHWAY
-    chain = features.lane_chain(lanelet, s, lookahead)
+    chain = features.lane_chain(lanelet, s, lookahead, behind)
     if _junction_ahead(chain):
         return AdversityLocation.INTERSECTION
     if _roundabout_ahead(chain):
@@ -115,11 +129,13 @@ def location_matches(
     lanelet: ConstLanelet,
     s: float,
     lookahead: float = DEFAULT_LOOKAHEAD_M,
+    behind: float = 0.0,
 ) -> bool:
-    """Whether an agent *s* metres along *lanelet* is at *location*.
+    """Whether an agent *s* metres along *lanelet* is at *location*
+    (*lookahead* and *behind* as for :func:`location_of`).
 
     :attr:`AdversityLocation.ANY` matches anywhere, without reading the map.
     """
     if location is AdversityLocation.ANY:
         return True
-    return location_of(features, lanelet, s, lookahead) is location
+    return location_of(features, lanelet, s, lookahead, behind) is location

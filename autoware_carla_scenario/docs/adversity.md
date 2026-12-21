@@ -18,7 +18,7 @@ behaviour generation (#385). There are three ways to use it:
 | Layer | Module | What it does |
 |---|---|---|
 | Observation | `adversity.observation` | Builds a `Scene` of the agents in the Lanelet2 map frame. It answers TeraSim's traci questions: the leader and follower within 40 m, the lanes beside, the next signal, a pedestrian's crosswalk and nearest road. |
-| Triggers | `adversity.triggers` | One pure function per kind. Each takes what the agent sees and returns an `AdversarialCommand`, or `None`. `adversity_command` applies the location gate first, then the kind's trigger. A vehicle's gate reads the lanes ahead from where it is on its lane; a pedestrian's, from its projection on the road nearest it, so one beside the junction end of a long approach is at `INTERSECTION` (#2024). |
+| Triggers | `adversity.triggers` | One pure function per kind. Each takes what the agent sees and returns an `AdversarialCommand`, or `None`. `adversity_command` applies the location gate first, then the kind's trigger. A vehicle's gate reads the lanes ahead from where it is on its lane: it is at `INTERSECTION` in a junction or within 25 m before one, and no longer once it has left it. A pedestrian's reads the road nearest it from its projection on that road, ahead and behind the same 25 m, so one beside the junction end of a long approach is at `INTERSECTION` (#2024), and so is one beside the lane leaving the junction, on the other side of the street (#3890); `ROUNDABOUT` likewise. |
 | Location | `adversity.location` | `AdversityLocation`: `ANY`, `INTERSECTION`, `HIGHWAY`, `ROUNDABOUT`. These are read from the map by the ODD's own probes, so an adversity fires where coverage records that location. |
 | Commands | `adversity.command` | An acceleration, a lane change or a path, planned along the lanes into a timed path (`plan_command`, `predict_command`). |
 | Execution | `actions._adversarial_execution` | Drives the path: it takes the vehicle from its traffic backend, follows the path, then hands the vehicle back. |
@@ -204,7 +204,7 @@ self.register_pre_tick(
 )
 ```
 
-`seed` (as the adversarial actions' and `AdversityFeasibleCondition`'s) is a
+`seed` (as `JaywalkAction`'s, `StopCrossingAction`'s and `AdversityFeasibleCondition`'s) is a
 whole number from 0 to 2147483647 (`2**31 - 1`); `None`, the default, follows the run's seed. A
 seed of `2.5`, `True` or `-1` is refused when the action is built, naming
 `seed`, rather than read as 2 or 1.

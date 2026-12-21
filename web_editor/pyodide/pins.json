@@ -34,11 +34,6 @@
   "sha256": "42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc",
   "version": "1.2.4"
  },
- "pyxodr": {
-  "file": "pyxodr-0.1.3-py3-none-any.whl",
-  "sha256": "e77a0b29ad05dfdab7bafb8f82523cf6681ee4ece91fe0d87badf996b06a010d",
-  "version": "0.1.3"
- },
  "sentry-sdk": {
   "file": "sentry_sdk-3.1.0-py3-none-any.whl",
   "sha256": "9fb72ef170a4f59c82e7f4ff01232beefc0160c1cd0eca713c4dac4e0d2a0687",
