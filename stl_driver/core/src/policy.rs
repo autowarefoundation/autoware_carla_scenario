@@ -508,8 +508,19 @@ impl StlDriver {
                 indicator_scalars.set(name, v);
             }
         }
-        let held =
-            ego_offset.filter(|_| !pending && self.holds_lane(lane_change_m, input.time_now_us));
+        // The move the hold is for: the one the ego makes now. While a pass
+        // waits, the ego drives the route as published, so a lane change
+        // the route asks for -- whatever stopped thing is in view, a parked
+        // car or a wall the passing rules take for one -- is still a move
+        // across that waits for the indicator. Measured from the ego's
+        // lane, as the pass's is: an ego on its way back to its lane from
+        // going round one vehicle is not held there by the next one's
+        // pending pass.
+        let move_m = match (pending, ego_offset) {
+            (true, Some(here)) => offset_here - self.memory.lane_anchor_m.unwrap_or(here),
+            _ => lane_change_m,
+        };
+        let held = ego_offset.filter(|_| self.holds_lane(move_m, input.time_now_us));
         if let Some(here) = held {
             // Not across before the indicator has been lit for
             // `lane_change_lead_s`: keep to where the ego is meanwhile. A
