@@ -1262,8 +1262,15 @@ between neighbouring bands, so the next band's start is outside), a warning
 names the condition, the field and the range; nothing is refused (#2748).
 A field is compared with a condition the rules read on the way to it: the
 `wetness` and `precipitation_deposits` follow the rainfall rate through the
-precipitation, so each is compared at the precipitation the config sets, or
-spanned over what the rain gives it where none is set (#3974).
+precipitation (#3974). Another field rendering the same condition is not
+among what a field is compared at -- the precipitation is spanned over what
+the rain gives it, whether the config sets it or not, and is compared with
+the rain on its own -- so the warning names only the fields that disagree
+with the condition (#3976): 20 mm/h with precipitation 0 and wetness 90 names
+the precipitation alone, and with precipitation 88 and wetness 92 nothing.
+A field rendering another condition is a field set like any other:
+`clear` with `precipitation` 60 compares the cloudiness at that
+precipitation (below).
 Rules that write the field at no range there (a rule file that writes it at
 fewer labels) leave it uncompared. A field the rules work out
 follows the condition, and an ODD-sampled case's fields are drawn from the
@@ -1276,7 +1283,7 @@ the rain too.
 | `time_of_day` | `sun_altitude_angle`, `sun_azimuth_angle` | the visibility, and any rule that reads the time of day | what CARLA renders, and the `time_of_day` probe | `night` with a sun 30 degrees up, `dusk` at azimuth 90 warn |
 | `cloud_cover` | `cloudiness` | the cloud cover the run records: the `cloud_cover` probe, and any rule that reads the cloud cover | what CARLA renders, and the `cloudiness` probe | `clear` with cloudiness 90 and no rain warns; `clear` with `precipitation` 60 and cloudiness 80 does not |
 | `fog_visibility_range_m` | `fog_density` | the visibility, the `fog_visibility_range_m` probe, and any rule that reads the fog visibility | what CARLA renders, and the `fog` probe | 5000 m with density 95 warns; 50 m with density 90 does not |
-| `rainfall_rate_mm_h` | `precipitation`, `precipitation_deposits`, `wetness` | the visibility, the `rainfall_rate_mm_h` probe, and any rule that reads the rainfall rate | what CARLA renders, the grip (which follows the water set, or the water the precipitation set gives), and the `rain`, `road_wetness` and `road_surface_condition` probes | 20 mm/h with precipitation 0 (the rules give 87.8 to 91.4) or with wetness 0 warns, as 0 mm/h with precipitation 100 does; 20 mm/h with precipitation 90 or wetness 90 does not |
+| `rainfall_rate_mm_h` | `precipitation`, `precipitation_deposits`, `wetness` | the visibility, the `rainfall_rate_mm_h` probe, and any rule that reads the rainfall rate | what CARLA renders, the grip (which follows the water set, or the water the precipitation set gives), and the `rain`, `road_wetness` and `road_surface_condition` probes | 20 mm/h with precipitation 0 (the rules give 87.8 to 91.4) or with wetness 0 warns, as 0 mm/h with precipitation 100 does; 20 mm/h with precipitation 90 or wetness 90, or with precipitation 88 and wetness 92, does not |
 | `wind_speed_kmh` | `wind_intensity` | the `wind_speed_kmh` probe, and any rule that reads the wind speed | what CARLA renders, and the `wind` probe | 90 km/h with intensity 0 (the rules give 84 to 96) warns; 90 km/h with intensity 95 does not |
 
 So `{time_of_day: night, sun_altitude_angle: 30}` sees as at night while
