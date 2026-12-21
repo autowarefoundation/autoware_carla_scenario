@@ -20,14 +20,13 @@ So is a case whose outcome holds no verdict -- no ``result`` object, a
 from __future__ import annotations
 
 import shlex
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ..batch_report import _Result, print_summary
 from ..failure import Failure, FailureCategory
-from ..value_text import printable_text
+from ..value_text import print_printable
 from .manifest import (
     SBATCH_IN_FLIGHT_SECONDS,
     BatchLayout,
@@ -486,13 +485,6 @@ def _advice(
     )
 
 
-def _print(text: str) -> None:
-    """Print *text* as stdout can write it (:func:`printable_text`): a hint
-    naming a case's label, which can hold a lone surrogate, as
-    ``print_summary`` prints the table (#3913)."""
-    print(printable_text(text, sys.stdout))  # noqa: T201
-
-
 def _missing_hint(
     layout: BatchLayout,
     target: str,
@@ -736,20 +728,20 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
         stems=stems,
     )
     if unreadable and not quiet_hint:
-        _print(
+        print_printable(
             f"{len(unreadable)} case(s) have a result with no verdict: "
             + ", ".join(labels[i] for i in unreadable)
             + f"\nRun them again with: {again_hint}"
         )
     if stale and not quiet_hint:
-        _print(
+        print_printable(
             f"{len(stale)} case(s) have a stale result (the submission that "
             "was to run them again stopped before it reached them): "
             + ", ".join(labels[i] for i in stale)
             + f"\nRun them again with: {again_hint}"
         )
     if missing and not quiet_hint:
-        _print(
+        print_printable(
             f"{len(missing)} case(s) have no result: "
             + ", ".join(labels[i] for i in missing)
             + "\n"

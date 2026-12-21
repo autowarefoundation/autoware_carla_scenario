@@ -11,7 +11,6 @@ recording, and says nothing of why it failed).
 from __future__ import annotations
 
 import json
-import sys
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
@@ -20,7 +19,7 @@ from .atomic_file import write_text_atomically
 from .failure import Failure
 from .json_finite import finite_json
 from .rerun_report import summary_lines
-from .value_text import printable_text
+from .value_text import print_printable
 
 __all__ = [
     "BATCH_RESULTS",
@@ -330,14 +329,6 @@ def write_batch_result_json(
     return json_path
 
 
-def _print(text: str) -> None:
-    """Print *text* as stdout can write it (:func:`printable_text`): a case's
-    name, message or recording path can hold a lone surrogate (a file name
-    that is not UTF-8), which a strict stdout would refuse part way through
-    the table, its verdict lost (#3913)."""
-    print(printable_text(text, sys.stdout))  # noqa: T201
-
-
 def print_summary(
     names: list[str],
     results: Sequence[_Result],
@@ -367,26 +358,26 @@ def print_summary(
     failed_recordings = _failed_recordings(results, rerun_errors)
     sep = "=" * 60
     thin = "-" * 60
-    _print(f"\n{sep}")
-    _print("Batch Scenario Results")
-    _print(sep)
+    print_printable(f"\n{sep}")
+    print_printable("Batch Scenario Results")
+    print_printable(sep)
     for index, (name, result) in enumerate(zip(names, results)):
         tag = "ERROR" if index in errored else "PASS" if result.passed else "FAIL"
-        _print(f"  [{tag}] {name} ({result.elapsed_seconds:.1f}s)")
+        print_printable(f"  [{tag}] {name} ({result.elapsed_seconds:.1f}s)")
         if not result.passed:
             category = _category(result)
             if category is not None:
-                _print(f"         [{category}]")
+                print_printable(f"         [{category}]")
             for line in result.message.splitlines():
-                _print(f"         {line}")
+                print_printable(f"         {line}")
         if result.condition_statuses:
             max_label_len = max(len(cs.label) for cs in result.condition_statuses)
             for cs in result.condition_statuses:
                 mark = "OK" if cs.satisfied else "NG"
                 padded = cs.label.ljust(max_label_len)
-                _print(f"    [{mark}] {padded} : {cs.message}")
+                print_printable(f"    [{mark}] {padded} : {cs.message}")
         if _recording(result) is not None:
-            _print(f"    Rerun: {_recording(result)}")
+            print_printable(f"    Rerun: {_recording(result)}")
 
     passed = sum(1 for r in results if r.passed)
     total = len(results)
@@ -403,8 +394,8 @@ def print_summary(
             rerun_errors=failed_recordings,
             stems=stems,
         )
-        _print(thin)
-        _print(f"Result JSON: {json_path}")
+        print_printable(thin)
+        print_printable(f"Result JSON: {json_path}")
     finally:
         recorded = [
             i for i, result in enumerate(results) if _recording(result) is not None
@@ -416,10 +407,10 @@ def print_summary(
                 for i in sorted(failed_recordings)
             ]
             for line in summary_lines(written, len(recorded), failures):
-                _print(line)
+                print_printable(line)
 
-        _print(thin)
+        print_printable(thin)
         errors = f", {len(errored)} errored" if errored else ""
-        _print(f"{passed}/{total} scenarios passed{errors}")
-        _print(sep)
+        print_printable(f"{passed}/{total} scenarios passed{errors}")
+        print_printable(sep)
     return passed == total

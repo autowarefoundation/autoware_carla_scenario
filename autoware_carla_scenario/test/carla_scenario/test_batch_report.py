@@ -518,9 +518,10 @@ def _surrogate_summary(
 def test_a_lone_surrogate_prints_as_a_backslash_escape(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A case's name, failure category, message lines, condition label and message, recording
-    and recording error, and the result JSON's path can each hold a lone
-    surrogate (a file name that is not UTF-8): a strict stdout prints each
+    """A case's name, failure category, message lines, condition label and
+    message, recording and recording error, and the result JSON's path can
+    each hold a lone surrogate (a file name that is not UTF-8): a strict
+    stdout prints each
     as a backslash escape, and the whole table and its verdict are printed
     and the summary written, rather than a UnicodeEncodeError part way
     (#3913)."""
