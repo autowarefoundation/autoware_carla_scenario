@@ -193,6 +193,8 @@ Python names and order: `stl_robustness`, `stl_fallback`,
 `stl_pass_go`, and where they apply `stl_no_route`, `stl_bad_route`,
 `stl_fallback_rule_<rule>`, `stl_beyond_comfort` (the plan brakes harder
 than `comfort` allows: no comfortable plan kept the hard rules as long),
+`lane_change_unsignalled` (the way back into the ego's lane after a pass,
+not held for a signal a turn's indicator takes the place of),
 `pass_shift_m`, `pass_shift_on_road_m` (the widest of it the road leaves,
 when the road cuts it back), `pass_widen_m` (how far a stalled pass has
 widened its shift), `pass_way_blocked` (a pass the passing rules call for waits for

@@ -275,11 +275,12 @@ class Limits:
     #: this keeps a car 2.1 m wide on the right side of that with room for
     #: how closely it follows the route.
     road_edge_margin_m: float = _default("limits", "road_edge_margin_m")
-    #: How wide a strip no lanelet covers, between the road the ego is on and
-    #: road beyond it, the road is taken to go on across (`stl_driver.road`):
-    #: a map made from OpenDRIVE leaves such strips where lanes side by side
-    #: part or meet. Narrower than a lane; 0 takes the road to end at every
-    #: such strip.
+    #: How wide an unmapped painted area between lanelets, between the road
+    #: the ego is on and road beyond it, the road is taken to go on across
+    #: when no barrier lies across it (`stl_driver.road`): a map leaves such
+    #: an area between two solid lines where a painted median widens towards
+    #: a junction, or a turn pocket splits off. Narrower than a lane; 0 takes
+    #: the road to end at every such area.
     road_bridge_m: float = _default("limits", "road_bridge_m")
 
     # -- comfort -----------------------------------------------------------

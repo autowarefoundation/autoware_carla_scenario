@@ -3,7 +3,7 @@
 //! The runtime may ask the ego to drive off its route by a lateral offset.
 //! With the map, at each route waypoint the offset is cut back to what keeps
 //! the vehicle's side `road_edge_margin_m` inside the road there. The map
-//! itself is the caller's: [`RoadMap`] is the one question asked of it.
+//! itself is the caller's: [`RoadMap`] is what is asked of it.
 
 use crate::geometry::Pose;
 use crate::Error;
@@ -20,6 +20,21 @@ pub trait RoadMap {
         headings: &[f64],
         reach_m: f64,
     ) -> Result<(Vec<f64>, Vec<f64>), Error>;
+
+    /// Whether the map can be asked about points off the route and says
+    /// where barriers lie ([`RoadMap::barriers_across`]): only then is the
+    /// road carried across an unmapped painted area ([`bridge_gaps`]).
+    fn can_bridge(&self) -> bool {
+        false
+    }
+
+    /// Whether a line that parts a road from what is beyond it -- a road
+    /// border, a kerb, a fence, a guard rail or a wall -- crosses each
+    /// segment from `from[k]` to `to[k]` (the map's frame). A map that
+    /// cannot tell has one across every segment.
+    fn barriers_across(&mut self, from: &[[f64; 2]], _to: &[[f64; 2]]) -> Result<Vec<bool>, Error> {
+        Ok(vec![true; from.len()])
+    }
 }
 
 /// Extents computed ahead of time, one per route waypoint, as a step's input
@@ -69,11 +84,12 @@ fn headings(route_xy: &[[f64; 2]]) -> Vec<f64> {
 /// as far as the room goes, never past the route itself. Where the route is
 /// on no road the map knows (both extents 0), as asked.
 ///
-/// The road on a side goes on across a strip no lanelet covers, up to
-/// `bridge_m` wide, to the road beyond it ([`bridge_gaps`]): a map made from
-/// OpenDRIVE leaves such strips where lanes that run side by side part or
-/// meet, and the road a vehicle in this lane would go round a parked one on
-/// -- the oncoming lane -- can lie across one.
+/// The road on a side goes on across an unmapped painted area between
+/// lanelets, up to `bridge_m` wide and with no barrier across it, to the
+/// road beyond ([`bridge_gaps`]): a map can leave such an area between two
+/// solid lines where a painted median widens towards a junction, and the
+/// road a vehicle in this lane would go round a parked one on -- the
+/// oncoming lane -- can lie across one.
 #[allow(clippy::too_many_arguments)]
 pub fn offsets_on_road(
     route: &[[f64; 3]],
@@ -90,7 +106,7 @@ pub fn offsets_on_road(
         return Ok(asked);
     }
     let xy: Vec<[f64; 2]> = route.iter().map(|p| [p[0], p[1]]).collect();
-    let points_local: Vec<[f64; 2]> = route
+    let points: Vec<[f64; 2]> = route
         .iter()
         .map(|p| {
             let q = anchor.transform_point(*p);
@@ -98,117 +114,186 @@ pub fn offsets_on_road(
         })
         .collect();
     let yaw = anchor.yaw();
-    let headings_local: Vec<f64> = headings(&xy).into_iter().map(|h| h + yaw).collect();
-    let (mut left, mut right) = road.drivable_extent(&points_local, &headings_local, reach_m)?;
+    let headings: Vec<f64> = headings(&xy).into_iter().map(|h| h + yaw).collect();
+    let (mut left, mut right) = road.drivable_extent(&points, &headings, reach_m)?;
     let room = half_width_m + margin_m;
+    let bounds = |left: f64, right: f64| ((-(right - room)).min(0.0), (left - room).max(0.0));
     // Only where the road as read cuts an offset back is the map asked again.
     let short: Vec<(usize, f64)> = asked
         .iter()
         .enumerate()
         .filter(|(i, _)| left[*i] > 0.0 || right[*i] > 0.0)
         .filter_map(|(i, a)| {
-            if *a > (left[i] - room).max(0.0) {
+            let (lower, upper) = bounds(left[i], right[i]);
+            if *a > upper {
                 Some((i, 1.0))
-            } else if *a < (-(right[i] - room)).min(0.0) {
+            } else if *a < lower {
                 Some((i, -1.0))
             } else {
                 None
             }
         })
         .collect();
-    let (points, headings): (Vec<[f64; 2]>, Vec<f64>) = short
-        .iter()
-        .map(|(i, _)| (points_local[*i], headings_local[*i]))
-        .unzip();
-    let sides: Vec<f64> = short.iter().map(|(_, side)| *side).collect();
-    let edges: Vec<f64> = short
-        .iter()
-        .map(|(i, side)| if *side > 0.0 { left[*i] } else { right[*i] })
-        .collect();
-    let bridged = bridge_gaps(road, &points, &headings, &sides, &edges, reach_m, bridge_m);
-    for ((i, side), edge) in short.iter().zip(bridged) {
-        if *side > 0.0 {
-            left[*i] = edge;
-        } else {
-            right[*i] = edge;
-        }
+    if road.can_bridge() {
+        bridge_gaps(
+            road, &points, &headings, &short, &mut left, &mut right, reach_m, bridge_m,
+        );
     }
     Ok(asked
         .iter()
         .enumerate()
         .map(|(i, a)| {
-            let upper = (left[i] - room).max(0.0);
-            let lower = (-(right[i] - room)).min(0.0);
             if left[i] <= 0.0 && right[i] <= 0.0 {
                 *a
             } else {
+                let (lower, upper) = bounds(left[i], right[i]);
                 a.max(lower).min(upper)
             }
         })
         .collect())
 }
 
-/// How far apart across a strip [`bridge_gaps`] looks for road beyond it, m:
-/// less than any lane is wide, so none between two looks is missed.
+/// How far apart across an unmapped area [`bridge_gaps`] looks for road
+/// beyond it, m: less than any lane is wide, so none between two looks is
+/// missed.
 pub const BRIDGE_PROBE_STEP_M: f64 = 1.0;
 
-/// Each road edge `edges[k]` (m from `points[k]`, to the left for `sides[k]`
-/// +1, to the right for -1), carried across a strip no lanelet covers to
-/// the far side of the road beyond it, when that road begins no more than
-/// `bridge_m` past the edge (`bridge_gaps`). The map is asked once, at
-/// points `BRIDGE_PROBE_STEP_M` apart past each edge, the farthest
-/// `bridge_m` past it. An edge with no road so near beyond it, and every
-/// edge when the map cannot answer, is kept.
+/// Of the waypoints where the road cuts an offset back, one in this many is
+/// probed across ([`bridge_gaps`]); one between two probed neighbours on
+/// the same side takes the nearer of their bridged edges.
+pub const BRIDGE_PROBE_EVERY: usize = 2;
+
+/// How far past each end of a bridged gap a barrier is looked for, m: a
+/// barrier drawn as the bound of the lanelet on either side is across it.
+pub const BRIDGE_BARRIER_OVERLAP_M: f64 = 0.1;
+
+/// The road edges at the `short` waypoints (`(index, side)`, side +1 for
+/// `left`, -1 for `right`), carried across an unmapped painted area to the
+/// far side of the road beyond it, when that road begins no more than
+/// `bridge_m` past the edge and no barrier lies across the area
+/// ([`RoadMap::barriers_across`]) (`bridge_gaps`). The map is asked for
+/// extents once, at points `BRIDGE_PROBE_STEP_M` apart past each probed
+/// edge, the farthest `bridge_m` past it, and for barriers once, across
+/// each gap found. An edge with no road so near beyond it, or with a
+/// barrier across, and every edge when the map cannot answer, is kept.
+#[allow(clippy::too_many_arguments)]
 pub fn bridge_gaps(
     road: &mut dyn RoadMap,
     points: &[[f64; 2]],
     headings: &[f64],
-    sides: &[f64],
-    edges: &[f64],
+    short: &[(usize, f64)],
+    left: &mut [f64],
+    right: &mut [f64],
     reach_m: f64,
     bridge_m: f64,
-) -> Vec<f64> {
-    let mut out = edges.to_vec();
-    if points.is_empty() || bridge_m.is_nan() || bridge_m <= 0.0 {
-        return out;
+) {
+    if short.is_empty() || bridge_m.is_nan() || bridge_m <= 0.0 {
+        return;
     }
+    let edge_of = |left: &[f64], right: &[f64], i: usize, side: f64| {
+        if side > 0.0 {
+            left[i]
+        } else {
+            right[i]
+        }
+    };
+    let probed: Vec<usize> = (0..short.len())
+        .filter(|p| p % BRIDGE_PROBE_EVERY == 0 || *p == short.len() - 1)
+        .collect();
     let n_probes = (bridge_m / BRIDGE_PROBE_STEP_M - 0.5).ceil().max(0.0) as usize + 1;
     let gaps: Vec<f64> = (0..n_probes)
         .map(|j| ((j as f64 + 0.5) * BRIDGE_PROBE_STEP_M).min(bridge_m))
         .collect();
-    let mut probes = Vec::with_capacity(points.len() * gaps.len());
+    let normal = |i: usize| [-headings[i].sin(), headings[i].cos()];
+    let at = |i: usize, d: f64| {
+        let n = normal(i);
+        [points[i][0] + d * n[0], points[i][1] + d * n[1]]
+    };
+    let mut probes = Vec::with_capacity(probed.len() * gaps.len());
     let mut probe_headings = Vec::with_capacity(probes.capacity());
-    for k in 0..points.len() {
-        let normal = [-headings[k].sin(), headings[k].cos()];
+    for p in &probed {
+        let (i, side) = short[*p];
+        let edge = edge_of(left, right, i, side);
         for gap in &gaps {
-            let d = sides[k] * (edges[k] + gap);
-            probes.push([points[k][0] + d * normal[0], points[k][1] + d * normal[1]]);
-            probe_headings.push(headings[k]);
+            probes.push(at(i, side * (edge + gap)));
+            probe_headings.push(headings[i]);
         }
     }
     // A map that cannot answer the second question leaves the first answer.
-    let Ok((left, right)) = road.drivable_extent(&probes, &probe_headings, reach_m) else {
-        return out;
+    let Ok((beyond_left, beyond_right)) = road.drivable_extent(&probes, &probe_headings, reach_m)
+    else {
+        return;
     };
-    if left.len() != probes.len() || right.len() != probes.len() {
-        return out;
+    if beyond_left.len() != probes.len() || beyond_right.len() != probes.len() {
+        return;
     }
-    for k in 0..points.len() {
+    // Each road found beyond an edge: (which probed edge, the edge it would
+    // give), and the gap to it, from the edge to its near side.
+    let mut found: Vec<(usize, f64)> = Vec::new();
+    let (mut from, mut to) = (Vec::new(), Vec::new());
+    for (k, p) in probed.iter().enumerate() {
+        let (i, side) = short[*p];
+        let edge = edge_of(left, right, i, side);
         for (j, gap) in gaps.iter().enumerate() {
             let q = k * gaps.len() + j;
             // Back towards the route, and on away from it.
-            let (back, on) = if sides[k] > 0.0 {
-                (right[q], left[q])
+            let (back, on) = if side > 0.0 {
+                (beyond_right[q], beyond_left[q])
             } else {
-                (left[q], right[q])
+                (beyond_left[q], beyond_right[q])
             };
             // On no road, or on road that reaches back to the edge: the
             // map's own stretch, which the first answer would have held.
             if (back <= 0.0 && on <= 0.0) || back >= *gap {
                 continue;
             }
-            out[k] = out[k].max((edges[k] + gap + on).min(reach_m));
+            found.push((k, (edge + gap + on).min(reach_m)));
+            from.push(at(i, side * (edge - BRIDGE_BARRIER_OVERLAP_M)));
+            to.push(at(i, side * (edge + gap - back + BRIDGE_BARRIER_OVERLAP_M)));
         }
     }
-    out
+    if found.is_empty() {
+        return;
+    }
+    let Ok(barred) = road.barriers_across(&from, &to) else {
+        return;
+    };
+    if barred.len() != found.len() {
+        return;
+    }
+    let mut bridged: Vec<Option<f64>> = vec![None; probed.len()];
+    for ((k, edge), barred) in found.into_iter().zip(barred) {
+        if !barred {
+            bridged[k] = Some(bridged[k].map_or(edge, |e: f64| e.max(edge)));
+        }
+    }
+    let mut set = |i: usize, side: f64, edge: f64| {
+        let slot = if side > 0.0 {
+            &mut left[i]
+        } else {
+            &mut right[i]
+        };
+        *slot = slot.max(edge);
+    };
+    // One left out between two bridged neighbours on the same side, next to
+    // it on the route, takes the nearer of their edges.
+    for w in probed.windows(2).zip(bridged.windows(2)) {
+        let ([a, b], [Some(ea), Some(eb)]) = w else {
+            continue;
+        };
+        if b - a == 2 {
+            let (ia, sa) = short[*a];
+            let (im, sm) = short[a + 1];
+            let (ib, sb) = short[*b];
+            if sa == sm && sm == sb && im == ia + 1 && ib == im + 1 {
+                set(im, sm, ea.min(*eb));
+            }
+        }
+    }
+    for (p, edge) in probed.iter().zip(&bridged) {
+        if let Some(edge) = edge {
+            let (i, side) = short[*p];
+            set(i, side, *edge);
+        }
+    }
 }

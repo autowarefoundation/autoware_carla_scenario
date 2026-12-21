@@ -284,12 +284,16 @@ waypoint by waypoint, to what keeps its side `road_edge_margin_m` (0.15 m)
 inside the road. The road here is every lanelet a vehicle drives on, whichever
 way it runs (`MapFiles.drivable_extent`, carla_driver_interface 2.8). A drift
 onto the oncoming lane is driven as asked. A drift towards a road edge, a
-bicycle lane or a walkway stops short of it. Lanes side by side that the map
-leaves a strip between -- two roads made from OpenDRIVE that part or meet --
-are one road across a strip up to `road_bridge_m` (2.5 m) wide: where the
-road as read cuts the offset back, the policy asks the map again past its
-edge (a bicycle lane or walkway that narrow between two roads is crossed
-too: the map is asked only where vehicles drive). `debug_scalars` carries
+bicycle lane or a walkway stops short of it. Lanes side by side with an
+unmapped painted area between them -- where a painted median widens towards
+a junction, or a turn pocket splits off -- are one road across an area up to
+`road_bridge_m` (2.5 m) wide: where the road as read cuts the offset back, the
+policy asks the map again past its edge, and crosses only where no
+`road_border`, `curbstone`, `fence`, `guard_rail` or `wall` line of the
+Lanelet2 map lies across the area (a map that is not Lanelet2 is never
+crossed). An unmapped bicycle lane or walkway that narrow, with no such line,
+is crossed too: the map is asked only where vehicles drive, and hatched
+markings are not read. `debug_scalars` carries
 `lateral_offset_asked_m` and `lateral_offset_on_road_m`. Without a map, the
 offset is driven as asked (`driver.map_dir=false` runs without one). A policy
 loaded into the run's own process gets the run's map directory unless it names

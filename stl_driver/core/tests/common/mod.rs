@@ -123,10 +123,12 @@ impl World {
 }
 
 /// A straight road along x in the map's frame, drivable over each of
-/// `spans` across it, `(low y, high y)`, and nowhere else; how often it was
-/// asked.
+/// `spans` across it, `(low y, high y)`, and nowhere else, with a barrier
+/// (a road border, say) along it at each y of `barriers`; how often it was
+/// asked where the road is.
 pub struct Strips {
     pub spans: Vec<(f64, f64)>,
+    pub barriers: Vec<f64>,
     pub asked: usize,
 }
 
@@ -134,7 +136,15 @@ impl Strips {
     pub fn new(spans: &[(f64, f64)]) -> Strips {
         Strips {
             spans: spans.to_vec(),
+            barriers: Vec::new(),
             asked: 0,
+        }
+    }
+
+    pub fn with_barriers(spans: &[(f64, f64)], barriers: &[f64]) -> Strips {
+        Strips {
+            barriers: barriers.to_vec(),
+            ..Strips::new(spans)
         }
     }
 }
@@ -163,5 +173,20 @@ impl RoadMap for Strips {
                     })
             })
             .unzip())
+    }
+
+    fn can_bridge(&self) -> bool {
+        true
+    }
+
+    fn barriers_across(&mut self, from: &[[f64; 2]], to: &[[f64; 2]]) -> Result<Vec<bool>, Error> {
+        Ok(from
+            .iter()
+            .zip(to)
+            .map(|(a, b)| {
+                let (lo, hi) = (a[1].min(b[1]), a[1].max(b[1]));
+                self.barriers.iter().any(|y| lo <= *y && *y <= hi)
+            })
+            .collect())
     }
 }

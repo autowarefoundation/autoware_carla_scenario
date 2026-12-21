@@ -165,11 +165,13 @@ pub struct Limits {
     /// (`road`). The Euro NCAP road-edge limit is 0.1 m *past* it.
     #[serde(with = "crate::jsonf::num")]
     pub road_edge_margin_m: f64,
-    /// How wide a strip no lanelet covers, between the road the ego is on
-    /// and road beyond it, the road is taken to go on across (`road`), m: a
-    /// map made from OpenDRIVE leaves such strips where lanes side by side
-    /// part or meet. Narrower than a lane, so no lane the map left out lies
-    /// in it; 0 takes the road to end at every such strip.
+    /// How wide an unmapped painted area between lanelets, between the road
+    /// the ego is on and road beyond it, the road is taken to go on across
+    /// when no barrier lies across it (`road`), m: a map leaves such an area
+    /// between two solid lines where a painted median widens towards a
+    /// junction, or a turn pocket splits off. Narrower than a lane, so no
+    /// lane the map left out lies in it; 0 takes the road to end at every
+    /// such area.
     #[serde(with = "crate::jsonf::num")]
     pub road_bridge_m: f64,
 

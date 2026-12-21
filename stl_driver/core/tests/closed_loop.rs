@@ -782,6 +782,7 @@ fn round_a_parked_car(
 }
 
 /// Where [`round_parked_cars`] has road.
+#[derive(Clone)]
 enum Ground {
     /// Everywhere: the policy has no map.
     Unbounded,
@@ -1083,23 +1084,24 @@ fn goes_round_two_cars_parked_one_after_the_other_on_a_narrow_road() {
 }
 
 /// Going round a car parked at the kerb's side of the ego's lane, on a map
-/// with nothing between that lane's edge and the oncoming lane's for 1.7 m
-/// -- where two roads made from OpenDRIVE part -- and that runs on to
-/// another lane beyond the kerb's side the same way. (The pass was kept to
+/// with nothing mapped between that lane's edge and the oncoming lane's for
+/// 1.7 m -- an area painted between two solid lines, where a median widens
+/// towards a junction -- and that runs on to another lane beyond the kerb's
+/// side the same way. (The pass was kept to
 /// the ego's own lane, too narrow to get by in: the ego stood behind the
 /// car for good, its indicator on.)
 #[test]
-fn goes_round_a_parked_car_across_a_strip_the_map_leaves_out() {
+fn goes_round_a_parked_car_across_an_unmapped_painted_area() {
     let parked = [Vehicle {
         size: [4.6, 1.8],
         ..Vehicle::at(30.0, 0.6, 0.0, 0.0)
     }];
-    let ground = || Ground::Mapped(vec![(-9.7, -6.4), (-6.4, -3.2), (-1.5, 1.5), (3.0, 6.3)]);
+    let ground = Ground::Mapped(vec![(-9.7, -6.4), (-6.4, -3.2), (-1.5, 1.5), (3.0, 6.3)]);
     let run = round_parked_cars(
         StlDriverConfig::default(),
         6.0,
         &parked,
-        ground(),
+        ground.clone(),
         Vec::new(),
         300,
         |_, _| true,
@@ -1112,6 +1114,6 @@ fn goes_round_a_parked_car_across_a_strip_the_map_leaves_out() {
     // Kept to its own lane, it does not.
     let mut config = StlDriverConfig::default();
     config.limits.road_bridge_m = 0.0;
-    let run = round_parked_cars(config, 6.0, &parked, ground(), Vec::new(), 300, |_, _| true);
+    let run = round_parked_cars(config, 6.0, &parked, ground, Vec::new(), 300, |_, _| true);
     assert!(run.final_x < parked[0].xy[0], "{run:?}");
 }
