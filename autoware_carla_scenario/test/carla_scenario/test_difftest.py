@@ -15,13 +15,14 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 from typing import Any
 
 import orjson
 import pytest
 
-from autoware_carla_scenario.difftest import cli
+from autoware_carla_scenario.difftest import cli, sides
 from autoware_carla_scenario.difftest.compare import (
     OUTCOME_KINDS,
     Tolerances,
@@ -1219,6 +1220,141 @@ def test_a_revision_is_exported_without_touching_the_repository(
     assert "10.0" in config.read_text()
     with pytest.raises(SideError, match="git rev-parse"):
         export_revision(parse_side("base", f"{package_repo}@nope"), tmp_path / "y")
+
+
+def test_a_revision_exports_without_its_links_out_of_it(
+    package_repo: Path, tmp_path: Path
+) -> None:
+    # A link to an absolute path refused the whole archive: a traceback and
+    # exit 1, "a case differs" (#3939). It is skipped, as is one leaving the
+    # export; one inside it is kept.
+    host = tmp_path / "host"
+    host.write_text("host\n")
+    (package_repo / "host").symlink_to(host)
+    (package_repo / "up").symlink_to(Path("..", "..", "..", "..", "up"))
+    (package_repo / "inside").symlink_to("pyproject.toml")
+    _git(package_repo.parent, "add", ".")
+    _git(package_repo.parent, "commit", "-qm", "links")
+    log = tmp_path / "base.log"
+    exported = export_revision(
+        parse_side("base", f"{package_repo}@HEAD"), tmp_path / "x", log
+    )
+    assert (exported / "pyproject.toml").is_file()
+    assert not os.path.lexists(exported / "host")
+    assert not os.path.lexists(exported / "up")
+    assert os.readlink(exported / "inside") == "pyproject.toml"
+    assert log.read_text().splitlines() == [
+        f"skipped a link out of the export: pkg/host -> {host}",
+        "skipped a link out of the export: pkg/up -> ../../../../up",
+    ]
+
+
+def _archive(*members: tuple[str, str, bytes]) -> bytes:
+    """A tar of *members*: (name, a link's target or "", a file's content)."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as tar:
+        for name, link, content in members:
+            info = tarfile.TarInfo(name)
+            if link:
+                info.type = tarfile.SYMTYPE
+                info.linkname = link
+                tar.addfile(info)
+            else:
+                info.size = len(content)
+                tar.addfile(info, io.BytesIO(content))
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("data_filter", [True, False], ids=["filter", "py310"])
+def test_a_link_out_of_the_export_writes_nothing_out_of_it(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    data_filter: bool,
+) -> None:
+    # git archive writes nothing under a link, but were it to, nothing would
+    # be written through one out of the export -- on a Python without the
+    # ``data`` filter (3.10 before 3.10.12) too (#3939).
+    if not data_filter:
+        monkeypatch.delattr(tarfile, "data_filter", raising=False)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    destination = tmp_path / "x"
+    relative = os.path.relpath(victim, destination / "pkg")
+    archive = _archive(
+        ("pkg/pyproject.toml", "", b"[project]\nname='p'\n"),
+        ("pkg/a", str(victim), b""),
+        ("pkg/a/f", "", b"a"),
+        ("pkg/b", relative, b""),
+        ("pkg/b/g", "", b"b"),
+    )
+    git = sides._git
+
+    def fake_git(directory: Path, *args: str) -> bytes:
+        return archive if args[0] == "archive" else git(directory, *args)
+
+    monkeypatch.setattr(sides, "_git", fake_git)
+    side = parse_side("base", f"{package_repo}@HEAD")
+    exported = export_revision(side, destination)
+    assert not any(victim.iterdir())
+    assert not (exported / "a").is_symlink()
+    assert not (exported / "b").is_symlink()
+    # A member whose own path leaves the export is refused, as one line.
+    archive = _archive(("pkg/../../escape", "", b"e"))
+    with pytest.raises(SideError, match=r"^base: .*@HEAD: cannot unpack: "):
+        export_revision(side, tmp_path / "y")
+    assert not (tmp_path / "escape").exists()
+
+
+def test_a_revision_with_an_absolute_link_is_installed(
+    package_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (package_repo / "host").symlink_to(tmp_path)
+    _git(package_repo.parent, "add", ".")
+    _git(package_repo.parent, "commit", "-qm", "link")
+    installed: list[Path] = []
+
+    def install(package: Path, target: Path, log: Path) -> None:
+        installed.append(package)
+        raise SideError("stop before the run")
+
+    monkeypatch.setattr(sides, "install_package", install)
+    workdir = tmp_path / "work"
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    code = cli.main(
+        [f"{package_repo}@HEAD", str(runs), "scenario=x", "--workdir", str(workdir)]
+    )
+    assert code == 2
+    assert capsys.readouterr().err.splitlines()[-1] == (
+        "scenario-difftest: stop before the run"
+    )
+    assert installed == [(workdir / "base" / "source" / "pkg").resolve()]
+    assert "pkg/host" in (workdir / "base.log").read_text()
+
+
+def test_a_side_that_cannot_be_prepared_is_an_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # An OSError preparing a side was a traceback and exit 1 (#3939).
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text("[project]\nname='p'\n")
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    (workdir / "base").write_text("not a directory")
+    with pytest.raises(SideError, match=r"^base: .*pkg: cannot prepare: "):
+        run_side(parse_side("base", str(package)), ["scenario=x"], workdir, tmp_path)
+    code = cli.main(
+        [str(package), str(package), "scenario=x", "--workdir", str(workdir)]
+    )
+    assert code == 2
+    err = capsys.readouterr().err.splitlines()
+    assert err[-1].startswith("scenario-difftest: base: ")
+    assert "cannot prepare" in err[-1]
 
 
 # --- on mini-carla ------------------------------------------------------------
