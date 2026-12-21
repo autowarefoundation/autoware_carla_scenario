@@ -4750,8 +4750,15 @@ between neighbouring bands, so the next band's start is outside), a warning
 names the condition, the field and the range; nothing is refused (#2748).
 A field is compared with a condition the rules read on the way to it: the
 <code>wetness</code> and <code>precipitation_deposits</code> follow the rainfall rate through the
-precipitation, so each is compared at the precipitation the config sets, or
-spanned over what the rain gives it where none is set (#3974).
+precipitation (#3974). Another field rendering the same condition is not
+among what a field is compared at -- the precipitation is spanned over what
+the rain gives it, whether the config sets it or not, and is compared with
+the rain on its own -- so the warning names only the fields that disagree
+with the condition (#3976): 20 mm/h with precipitation 0 and wetness 90 names
+the precipitation alone, and with precipitation 88 and wetness 92 nothing.
+A field rendering another condition is a field set like any other:
+<code>clear</code> with <code>precipitation</code> 60 compares the cloudiness at that
+precipitation (below).
 Rules that write the field at no range there (a rule file that writes it at
 fewer labels) leave it uncompared. A field the rules work out
 follows the condition, and an ODD-sampled case's fields are drawn from the
@@ -4795,7 +4802,7 @@ the rain too.</p>
 <td><code>precipitation</code>, <code>precipitation_deposits</code>, <code>wetness</code></td>
 <td>the visibility, the <code>rainfall_rate_mm_h</code> probe, and any rule that reads the rainfall rate</td>
 <td>what CARLA renders, the grip (which follows the water set, or the water the precipitation set gives), and the <code>rain</code>, <code>road_wetness</code> and <code>road_surface_condition</code> probes</td>
-<td>20 mm/h with precipitation 0 (the rules give 87.8 to 91.4) or with wetness 0 warns, as 0 mm/h with precipitation 100 does; 20 mm/h with precipitation 90 or wetness 90 does not</td>
+<td>20 mm/h with precipitation 0 (the rules give 87.8 to 91.4) or with wetness 0 warns, as 0 mm/h with precipitation 100 does; 20 mm/h with precipitation 90 or wetness 90, or with precipitation 88 and wetness 92, does not</td>
 </tr>
 <tr>
 <td><code>wind_speed_kmh</code></td>
@@ -5948,7 +5955,7 @@ target.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 21, 2026 21:19:38 UTC"><span class="timeago" datetime="2026-12-21T21:19:38+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 21, 2026 21:19:38 UTC">2026-12-21</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 21, 2026 22:38:53 UTC"><span class="timeago" datetime="2026-12-21T22:38:53+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 21, 2026 22:38:53 UTC">2026-12-21</span>
   </span>
 
     
