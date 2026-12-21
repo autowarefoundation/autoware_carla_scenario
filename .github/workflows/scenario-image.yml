@@ -12,6 +12,7 @@ on:
     paths:
       - ".github/actions/pack-scenario-image/**"
       - ".github/actions/setup-env/**"
+      - ".github/scripts/uv-lock-digest.sh"
       - ".github/workflows/scenario-image.yml"
       - "pyproject.toml"
       - "uv.lock"

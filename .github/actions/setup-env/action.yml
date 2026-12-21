@@ -67,7 +67,8 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        echo "digest=$(.github/scripts/uv-lock-digest.sh uv.lock)" >> "${GITHUB_OUTPUT}"
+        digest=$(.github/scripts/uv-lock-digest.sh uv.lock)
+        echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
 
     # v10, not v4: v4's cache client talks to GitHub's retired cache service,
     # which answers every restore with 400, so no job ever found its cache and
