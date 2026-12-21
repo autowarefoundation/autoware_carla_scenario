@@ -653,8 +653,7 @@ def _sent_log_text(data: bytes, limit: int | None) -> bytes:
     """``log.txt`` or ``traceback.txt`` as a report sends it: *data*, the
     whole file, with every secret-named pair filtered
     (:func:`_scrub_log_text`, #2725, #2939), then cut to *limit* keeping its
-    end -- as ``config.yaml`` is scrubbed before its cut
-    (:func:`_sent_config_yaml`).  Cut first, the file could start in the
+    end.  Cut first, the file could start in the
     middle of a secret value whose name, or a quoted key's opening line, was
     cut off, which the scrub could then no longer find (#3945)."""
     text = _scrub_log_text(data.decode("utf-8", "replace"))
@@ -1123,8 +1122,8 @@ class _Reporter:
         return files
 
     def log_text(self) -> bytes:
-        """``log.txt``, whole: cut to :attr:`Settings.max_file_size` from its
-        start as written and as sent (:data:`_END_KEPT_FILES`)."""
+        """``log.txt``, whole: cut to :attr:`Settings.max_file_size`, keeping
+        its end, as written and as sent (:data:`_END_KEPT_FILES`)."""
         text = redacted_url(self.log_buffer.text().decode("utf-8", "replace"))
         return text.encode("utf-8", "replace")
 
