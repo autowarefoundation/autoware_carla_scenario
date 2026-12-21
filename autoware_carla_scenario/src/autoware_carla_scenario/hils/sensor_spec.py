@@ -363,9 +363,13 @@ def _relative_file(value: str, base: Path) -> str:
     *value* that names no file under *base* (a LiDAR codec's model name).
     One that cannot be looked up (too long a name, a directory it may not
     read) names no file either, as Python 3.14's ``is_file()`` has it; before
-    3.14 that can raise an ``OSError`` (#3899).
+    3.14 that can raise an ``OSError`` (#3899).  A ``~user`` no user has
+    names no file either: it is kept as it is (#3908).
     """
-    path = Path(value).expanduser()
+    try:
+        path = Path(value).expanduser()
+    except RuntimeError:  # no such user, or no home directory
+        return value
     if path.is_absolute():
         return str(path) if value.startswith("~") else value
     try:
