@@ -73,6 +73,8 @@ def _record(
     ends: tuple[float, ...] = (40.0, 60.0, 100.0),
     scenario: str = "left_turn",
     split: tuple[int, ...] = (),
+    parameters: str = "",
+    matches_counted: bool = False,
 ) -> GateRecord:
     return GateRecord(
         scenario=scenario,
@@ -87,6 +89,8 @@ def _record(
             segment_kinds=("lane", "junction", "lane"),
             segment_ends=ends,
             segment_lanelets=split,
+            parameters=parameters,
+            matches_counted=matches_counted,
         ),
         passed=passed,
         message="ok" if passed else "collision",
@@ -245,6 +249,36 @@ class TestRecord:
         read = read_gate_record(path)
         assert read.case.segment_lanelets == ()
         assert read.case.key == ("Town", (1, 2, 3), ())
+
+    def test_matches_counted_round_trips(self, tmp_path: Path) -> None:
+        record = _record(parameters="speed=10", matches_counted=True)
+        path = _write(tmp_path, "Unexpanded", record)
+        assert json.loads(path.read_text())["case"]["matches_counted"] is True
+        read = read_gate_record(path)
+        assert read.case.matches_counted
+        # Its key still holds its parameters; its route key does not.
+        assert read.case.key == ("Town [speed=10]", (1, 2, 3), ())
+        assert read.case.route_key == ("Town", (1, 2, 3), ())
+
+    def test_a_record_without_matches_counted_is_judged_as_it_was(
+        self, tmp_path: Path
+    ) -> None:
+        path = _write(tmp_path, "Old", _record())
+        raw = json.loads(path.read_text())
+        raw["case"].pop("matches_counted")
+        path.write_text(json.dumps(raw))
+        assert not read_gate_record(path).case.matches_counted
+
+    @pytest.mark.parametrize("value", ["true", 1, None, [True]])
+    def test_a_matches_counted_that_is_no_boolean_is_refused(
+        self, tmp_path: Path, value: Any
+    ) -> None:
+        path = _write(tmp_path, "x", _record())
+        raw = json.loads(path.read_text())
+        raw["case"]["matches_counted"] = value
+        path.write_text(json.dumps(raw))
+        with pytest.raises(ValueError, match="'matches_counted' is not a JSON boolean"):
+            read_gate_record(path)
 
     def test_another_schema_is_refused(self, tmp_path: Path) -> None:
         path = tmp_path / "x_gate.json"
@@ -629,6 +663,150 @@ class TestJudge:
         assert case.value == pytest.approx(2 / 4)
         assert case.passed
         assert "2 of 4 case(s) on 2 map(s)" == case.detail
+
+    def test_an_unexpanded_run_s_combinations_on_one_match_are_one_case(
+        self,
+    ) -> None:
+        """#3986: a Hydra --multirun over a grid's parameters on one of three
+        matches counts the matches it searched (3), not the combinations on
+        them: its three runs are one case of three, not three of three."""
+        gate = {"min_case_coverage": 1.0}
+        runs = [
+            _record(
+                gate=gate,
+                lanelets=(1,),
+                case_count=3,
+                parameters=f"speed={speed}",
+                matches_counted=True,
+            )
+            for speed in (10, 20, 30)
+        ]
+        (_, case) = judge(runs).criteria
+        assert case.value == pytest.approx(1 / 3)
+        assert case.detail == "1 of 3 case(s) on 1 map(s)"
+        assert not case.passed
+        # Each match run, at whatever combination, covers them all.
+        every = [
+            _record(
+                gate=gate,
+                lanelets=(lanelet,),
+                case_count=3,
+                parameters="speed=10",
+                matches_counted=True,
+            )
+            for lanelet in (1, 2, 3)
+        ]
+        (_, case) = judge(every).criteria
+        assert case.value == pytest.approx(1.0)
+        assert case.passed
+
+    def test_an_unexpanded_run_mixed_with_an_expanded_grid_is_not_counted(
+        self,
+    ) -> None:
+        """Its route counts in matches, the expansion's cases in combinations
+        times matches: the unexpanded run's case is left out, never raising
+        the share past what ran."""
+        gate = {"min_case_coverage": 0.0}
+        expanded = [
+            _record(gate=gate, lanelets=(1,), case_count=6, parameters=f"speed={v}")
+            for v in (10, 20)
+        ]
+        unexpanded = _record(
+            gate=gate,
+            lanelets=(2,),
+            case_count=3,
+            parameters="speed=10",
+            matches_counted=True,
+        )
+        (_, case) = judge([*expanded, unexpanded]).criteria
+        assert case.detail == "2 of 6 case(s) on 1 map(s)"
+        warnings = judge([*expanded, unexpanded]).warnings
+        assert any("different case counts" in w for w in warnings)
+        assert any("leaves the latter out" in w for w in warnings)
+
+    def test_unexpanded_runs_left_out_are_warned_of_with_equal_counts(
+        self,
+    ) -> None:
+        """One combination on three matches counts as many cases as the
+        matches: the counts agree, but the unexpanded runs are still left
+        out, and the report says so."""
+        gate = {"min_case_coverage": 0.0}
+        records = [
+            _record(gate=gate, lanelets=(1,), case_count=3, parameters="speed=10"),
+            *(
+                _record(
+                    gate=gate,
+                    lanelets=(lanelet,),
+                    case_count=3,
+                    parameters="speed=10",
+                    matches_counted=True,
+                )
+                for lanelet in (2, 3)
+            ),
+        ]
+        warnings = judge(records).warnings
+        assert not any("different case counts" in w for w in warnings)
+        assert any("leaves the latter out" in w for w in warnings)
+
+    def test_unexpanded_runs_counted_are_not_warned_of(self) -> None:
+        """An old record whose drawn parameter is judged away (as a
+        comparison judges its baseline) keys by route, so the unexpanded run
+        beside it counts: no warning that it was left out, as there is when
+        it is keyed by its cell.  Nor any when the coverage is not known."""
+        gate = {"min_case_coverage": 0.0}
+        old = _record(gate=gate, lanelets=(1,), case_count=3, parameters="seed=3")
+        unexpanded = _record(
+            gate=gate, lanelets=(2,), case_count=3, matches_counted=True
+        )
+        verdict = judge([old, unexpanded], None, {"seed"})
+        (_, case) = verdict.criteria
+        assert case.detail == "2 of 3 case(s) on 1 map(s)"
+        assert not any("leaves the latter out" in w for w in verdict.warnings)
+        keyed_by_cell = judge([old, unexpanded]).warnings
+        assert any("leaves the latter out" in w for w in keyed_by_cell)
+        told_nothing = _record(
+            gate=gate, lanelets=(3,), case_count=0, parameters="seed=4"
+        )
+        cell = _record(gate=gate, lanelets=(1,), case_count=3, parameters="v=1")
+        verdict = judge([cell, unexpanded, told_nothing])
+        assert not any("leaves the latter out" in w for w in verdict.warnings)
+
+    def test_an_unexpanded_run_without_a_grid_counts_beside_an_expansion(
+        self,
+    ) -> None:
+        """Without parameters, matches are the expansion's cases too: both
+        count in one unit."""
+        gate = {"min_case_coverage": 1.0}
+        (_, case) = judge(
+            [
+                _record(gate=gate, lanelets=(1,), case_count=2),
+                _record(gate=gate, lanelets=(2,), case_count=2, matches_counted=True),
+            ]
+        ).criteria
+        assert case.detail == "2 of 2 case(s) on 1 map(s)"
+        assert case.passed
+
+    def test_unexpanded_runs_still_pair_by_their_parameters(self) -> None:
+        """A comparison tells an unexpanded run's combinations apart: one
+        that newly fails is a regression of its own."""
+        gate = {"min_success_rate": 0.5}
+
+        def runs(*passed: bool) -> list[GateRecord]:
+            return [
+                _record(
+                    gate=gate,
+                    passed=ok,
+                    lanelets=(1,),
+                    case_count=3,
+                    parameters=f"speed={speed}",
+                    matches_counted=True,
+                )
+                for speed, ok in zip((10, 20, 30), passed)
+            ]
+
+        comparison = compare(runs(True, True, True), runs(True, True, False))
+        (case,) = comparison.newly_failing
+        assert (case.baseline, case.candidate) == ((1, 1), (0, 1))
 
     def test_matches_split_differently_over_the_same_lanelets_are_two_cases(
         self,
