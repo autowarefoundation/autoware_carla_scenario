@@ -3620,11 +3620,64 @@ passed. Periodic messages go out as the clock passes their periods and a
 LiDAR revolution's packets as it reaches their times, so the ECU sees the
 traffic the simulation implies even when CARLA runs slower or faster than
 real time; the clock starts at the wall-clock time the bridge starts, so GNSS
-time stamps are plausible. A LiDAR revolution is dated by when its first ray
-fired, on that clock -- the simulated time CARLA (or carla_canvas) measured it
-at -- not by when the bridge sends it: a measurement that arrives ticks late
-(a renderer slower than the world's tick) is sent late, but its packets carry
-the time it was measured at, as the ego's state the other devices carry does.</p>
+time stamps are plausible. A LiDAR revolution is dated by when CARLA (or
+carla_canvas) measured it, on that clock, not by when the bridge sends it: a
+measurement that arrives ticks late (a renderer slower than the world's tick)
+is sent late, but its packets carry the time it was measured at, as the ego's
+state the other devices carry does.</p>
+<p>How a revolution is dated depends on how hilspy's codec dates its rays. The
+bridge does not go by the model's name -- hilspy reads one in any case, with
+or without <code>-</code> and <code>_</code>, and by aliases, and a <code>profiles</code> file can define a
+model under any name -- but by what the codec does: once, when it opens the
+device, it sends the codec a ring of points all around and over many
+elevations through memory, with the device's <code>rpm</code> (or <code>frame_rate</code>),
+<code>profiles</code> and <code>angle_table</code>, and reads back when it dates each ray.</p>
+<ul>
+<li>A rotating model's codec dates each ray <code>azimuth / 360</code> of a revolution
+  after the scan's time stamp, at the codec's <code>rpm</code> (the sensor's). A Hesai
+  Pandar AT128, which keeps some 120 degrees of each revolution, dates it
+  <code>(azimuth - z) / 360</code> of a revolution after, <code>z</code> the channel's: its 128
+  channels fall into four groups of 32 that start at azimuths about 27.6,
+  29.3, 30.6 and 32.4. The bridge starts each revolution where the codec
+  does (azimuth 0; just before the earliest channel's start for a model
+  that keeps part of the circle, as the AT128; CARLA's LiDAR starts turning
+  at -fov/2), and dates it half a world tick after the sweep reached it:
+  CARLA measures a tick's rays at its end, from a sweep through the tick, so
+  with a 360-degree <code>horizontal_fov</code> each ray is dated within half a tick of
+  the time it was measured, in the order CARLA measured them, and every
+  revolution at least a period after the last, so that none is dated before
+  the end of the one before.</li>
+<li>Not quite each ray for a model whose channels fire at azimuths of their
+  own (Pandar40P, Pandar64, PandarQT64, PandarQT128, Pandar128E3X/E4X,
+  PandarXT32M, VLP-32C, VLP-32MR, HDL-64E, VLS-128): the codec dates a ray
+  by its channel's offset from the azimuth CARLA measured it at, which
+  CARLA's LiDAR does not have, so the few rays within a channel's offset of
+  azimuth 0 (some 0.3 to 3 percent of them, at 10 Hz) are dated in the
+  other end of their revolution, most of a revolution off. No cut avoids it.</li>
+<li>A narrower <code>horizontal_fov</code> turns slower than the codec dates its rays,
+  which it does at the 360-degree rate whatever the field (an AT128's
+  too): half a tick still holds at up to two ticks a revolution, but at
+  more the dates drift further from the ticks (some two and a half ticks at
+  a 180-degree field, 10 Hz and 0.01 s ticks, more at narrower ones).</li>
+<li>Where the sweep starts over -- at the start, after a new episode, or after
+  an arc of a whole revolution or more -- the rays swept before it next
+  reaches the codec's zero make no whole revolution and are not sent: up to
+  a revolution's. An arc of a whole revolution or more (a slow tick, lost
+  measurements, carla_canvas skipping frames) is sent as it is, one
+  revolution of rays CARLA measured at once, not cut at the codec's zero
+  and dated as if its sweep ended when it was measured: the codec spreads
+  its rays over the period before that by their azimuth from its zero,
+  wherever the sweep crossed it, so rays measured together can be dated
+  most of a revolution apart.</li>
+<li>A codec that dates its rays along a frame's scan pattern from its start
+  instead (Seyond's Falcon-K1/K2, Robin-W, Robin-E1X and Hummingbird-D1,
+  Cepton's Nova, Nova Ultra, Vista-X90/X90 Plus/X120 Plus and Vista Ultra,
+  and a model a <code>profiles</code> file builds on one, whatever its name) starts
+  each frame where CARLA's sweep does and dates it by when that sweep
+  started, as is one the bridge could not probe (it says so, once). That is
+  when the sweep's first ray that hit something was measured: a frame whose
+  leading rays find nothing (sky) is dated that much late.</li>
+</ul>
 <p>With <code>clock: wall</code> the devices run on real time: periodic messages from
 hilspy's threads, sensor data sent from a thread per device as it arrives
 (the newest data wins when a device falls behind). Use it when the
@@ -3697,7 +3750,7 @@ one over the rendering time) and reach the ECUs that much later. So:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 21, 2026 07:44:24 UTC"><span class="timeago" datetime="2026-12-21T07:44:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 21, 2026 07:44:24 UTC">2026-12-21</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 01:46:15 UTC"><span class="timeago" datetime="2026-12-22T01:46:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 01:46:15 UTC">2026-12-22</span>
   </span>
 
     
