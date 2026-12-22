@@ -2050,9 +2050,22 @@ def test_a_lidar_codec_is_dated_from_the_codec_s_zero(
         assert got == zero
 
 
-@pytest.mark.parametrize("rpm", [6.0, 3.0])
 @pytest.mark.parametrize(
-    "codec", ["lidar:VLS-128", "lidar:vlp16", "lidar:at128", "lidar:pandar_qt128"]
+    ("codec", "rpm"),
+    [
+        *(
+            (codec, rpm)
+            for codec in (
+                "lidar:VLS-128",
+                "lidar:vlp16",
+                "lidar:at128",
+                "lidar:pandar_qt128",
+            )
+            for rpm in (6.0, 3.0)
+        ),
+        ("lidar:xt16", 1.2),
+        ("lidar:pandar_128e3x", 6.0),
+    ],
 )
 def test_a_slow_lidar_codec_is_dated_as_at_its_usual_rate(
     codec: str, rpm: float, caplog: pytest.LogCaptureFixture
