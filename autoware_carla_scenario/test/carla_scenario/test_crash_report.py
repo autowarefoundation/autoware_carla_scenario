@@ -4009,6 +4009,56 @@ def test_a_url_s_credentials_with_a_glued_name_are_still_redacted(text: str) -> 
             assert "***@" in value, (path, value)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "clone\thttps://SEK@github.com/o/r",
+        "clone\ngit+https://SEK@github.com/o/r",
+        "bazhttps://SEK@github.com/o/r",
+    ],
+)
+def test_a_token_user_with_letters_glued_before_the_scheme_is_redacted(
+    text: str,
+) -> None:
+    """A ``repr()``'s ``\\t`` or ``\\n``, or a word, glued before
+    ``https://`` makes the scheme read back ``thttps``: the token in the
+    user part is redacted all the same, and the host and path kept (#4038)."""
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    for value in (repr(text), json.dumps(text), text):
+        frame = {"function": "f", "vars": {"v": value}}
+        event: dict[str, Any] = {
+            "exception": {"values": [{"stacktrace": {"frames": [frame]}}]},
+            "extra": {"message": value},
+        }
+        sent = crash_report._redact_event(event, None)
+        for path, leaf in _leaves(sent):
+            if path.endswith(".function"):
+                continue
+            assert "SEK" not in leaf, (path, leaf)
+            assert "***@github.com/o/r" in leaf, (path, leaf)
+        logged = redacted_url(crash_report._scrub_log_text(value))
+        assert logged == value.replace("SEK", "***"), logged
+        # context.json: its command line, redacted as it is built.
+        context = crash_report._scrubbed_context({"argv": [redacted_url(value)]})
+        assert "SEK" not in json.dumps(context), context
+
+
+def test_a_url_with_no_letters_glued_before_its_scheme_is_kept() -> None:
+    """What #4038 redacts more leaves every other URL as it was."""
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    for text in (
+        "clone https://github.com/o/r",
+        "ssh://git@github.com/o/r",
+        "sftp://git@host/o/r",
+        "\\tssh://git@host/o/r",
+        "git@github.com:o/r.git",
+    ):
+        assert redacted_url(text) == text
+        assert redacted_url(repr(text)) == repr(text)
+
+
 def _sent_config(config: str) -> str:
     """``config.yaml`` as a report sends it, uncut."""
     return crash_report._sent_config_yaml(config, None).decode()
