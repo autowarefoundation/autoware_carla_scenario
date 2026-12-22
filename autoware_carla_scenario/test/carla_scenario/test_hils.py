@@ -2160,74 +2160,157 @@ def test_a_lidar_codec_is_dated_by_what_it_does_not_its_name(
     assert got is not None and 26.5 < got < 27.55
 
 
-@pytest.mark.parametrize(
-    ("codec", "rpm", "seam"),
-    [
-        # Half the firing step: 0.2, 0.1 and 0.395 degrees; an XT16's 0.18.
-        ("lidar:vlp16", 600.0, 0.1),
-        ("lidar:vlp16", 300.0, 0.05),
-        ("lidar:vlp16", 1200.0, 0.1975),
-        ("lidar:xt16", 600.0, 0.09),
-        # Channels that fire forward at azimuths of their own: no one seam.
-        ("lidar:VLS-128", 600.0, 0.0),
-        ("lidar:hdl64", 600.0, 0.0),
-        ("lidar:pandar_qt128", 600.0, 0.0),
-        # A partial field, a frame scanner, a codec that does not exist.
-        ("lidar:at128", 600.0, 0.0),
-        ("lidar:nova", 600.0, 0.0),
-        ("lidar:no_such_model_4024", 600.0, 0.0),
-    ],
-)
-def test_a_lidar_codec_s_seam_is_half_its_firing_step(
-    codec: str, rpm: float, seam: float
-) -> None:
-    from autoware_carla_scenario.hils.bridge import _codec_seam
+def _hilspy_dates_at_start(
+    codec: str, rpm: float, degrees: float, elevation: float = 0.0
+) -> bool:
+    """Whether hilspy dates one ray at CARLA's azimuth *degrees* at the
+    revolution's start rather than its end."""
+    from autoware_carla_scenario.hils.bridge import _probe_rays
 
-    assert _codec_seam(hilspy, codec, {"rpm": rpm}) == pytest.approx(seam, abs=1e-9)
+    period = 60.0 / rpm
+    _, dated = _probe_rays(
+        hilspy,
+        codec,
+        {"rpm": rpm},
+        period,
+        (np.array([degrees]), np.array([elevation])),
+    )
+    assert len(dated) == 1
+    return bool(dated[0] < 0.5 * period)
 
 
 @pytest.mark.parametrize(
     ("codec", "rpm"),
-    [("lidar:vlp16", 600.0), ("lidar:vlp16", 1200.0), ("lidar:xt16", 600.0)],
+    [
+        *(("lidar:vlp16", rpm) for rpm in (300.0, 600.0, 720.0, 1080.0, 1200.0)),
+        *(("lidar:xt16", rpm) for rpm in (450.0, 600.0, 1080.0)),
+        ("lidar:HDL-32E", 600.0),
+        # Its firings sit off azimuth 0: a revolution starts at -1.042.
+        ("lidar:pandar40p", 600.0),
+    ],
 )
 def test_a_lidar_codec_s_seam_is_where_hilspy_starts_a_revolution(
     codec: str, rpm: float
 ) -> None:
     # A ray a hair inside the seam hilspy fires at the revolution's start
     # and ray_times dates 0; one a hair beyond, both at its end (#4024).
-    from autoware_carla_scenario.hils.bridge import _codec_seam, _probe_rays
+    from autoware_carla_scenario.hils.bridge import _codec_seam
     from autoware_carla_scenario.hils.measurements import ray_times
 
     period = 60.0 / rpm
     seam = _codec_seam(hilspy, codec, {"rpm": rpm})
-    assert seam > 0.0
-    for degrees, start in (
-        (-1e-9, True),
-        (-0.5 * seam, True),
-        (-seam + 0.003, True),
-        (-seam - 0.003, False),
-        (-2.0 * seam, False),
-    ):
-        _, dated = _probe_rays(
-            hilspy,
-            codec,
-            {"rpm": rpm},
-            period,
-            (np.array([degrees]), np.array([0.0])),
-        )
-        t = math.radians(degrees)
-        point = np.array([[10.0 * math.cos(t), 10.0 * math.sin(t), 0.0]], np.float32)
-        [ray] = ray_times(point, period, seam)
-        if start:
-            assert dated.tolist() == pytest.approx([0.0], abs=0.01 * period)
-            assert ray == 0.0
-        else:
-            assert dated.tolist() == pytest.approx([period], abs=0.01 * period)
-            assert period - 0.01 * period < ray < period
+    assert 0.0 < seam < 3.0
+    for elevation in (-10.0, 0.0, 10.0):
+        for degrees in (-seam + 1e-4, -seam - 1e-4, -1e-9, -2.0 * seam - 0.1):
+            start = _hilspy_dates_at_start(codec, rpm, degrees, elevation)
+            assert start == (degrees > -seam)
+            t = math.radians(degrees)
+            point = np.array(
+                [[10.0 * math.cos(t), 10.0 * math.sin(t), 0.0]], np.float32
+            )
+            [ray] = ray_times(point, period, seam)
+            if start:
+                assert ray == 0.0
+            else:
+                assert 0.98 * period < ray < period
+    # Bisected to the bit at elevation 0: hilspy's tie too.
+    assert not _hilspy_dates_at_start(codec, rpm, -seam)
+    assert _hilspy_dates_at_start(codec, rpm, float(np.nextafter(-seam, 0.0)))
 
 
-def test_a_wall_clock_lidar_dates_by_its_codec_s_seam(world: _World) -> None:
+@pytest.mark.parametrize(
+    "codec",
+    [
+        # Channels that fire forward at azimuths of their own: a ray straight
+        # ahead dated at the end, a seam that differs by elevation, none in
+        # reach.
+        "lidar:VLS-128",
+        "lidar:hdl64",
+        "lidar:pandar_qt128",
+        # A partial field, a frame scanner, a codec that does not exist.
+        "lidar:at128",
+        "lidar:nova",
+        "lidar:no_such_model_4024",
+    ],
+)
+def test_a_lidar_codec_without_one_seam_has_none(codec: str) -> None:
+    from autoware_carla_scenario.hils.bridge import _codec_seam
+
+    assert _codec_seam(hilspy, codec, {"rpm": 600.0}) == 0.0
+
+
+def _seamed_probe(boundary: Callable[[float], float]) -> Callable[..., Any]:
+    """A ``_probe_rays`` for a codec that dates a ray at the end beyond
+    ``-boundary(elevation)`` degrees, at the start nearer."""
+
+    def probe(
+        hilspy: Any,
+        codec: str,
+        options: Any,
+        period: float,
+        fan: Tuple[np.ndarray, np.ndarray],
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        degrees, elevation = fan
+        at_end = degrees <= -np.array([boundary(e) for e in elevation])
+        return degrees % 360.0, np.where(at_end, 0.99 * period, 0.001)
+
+    return probe
+
+
+def test_a_lidar_codec_s_seam_must_hold_at_every_elevation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from autoware_carla_scenario.hils import bridge as module
+
+    monkeypatch.setattr(module, "_codec_zero", lambda *args: 0.0)
+    monkeypatch.setattr(module, "_SEAMS", {})
+    monkeypatch.setattr(module, "_probe_rays", _seamed_probe(lambda e: 0.25))
+    assert module._codec_seam(hilspy, "lidar:even") == 0.25
+    for elevation in module._SEAM_ELEVATIONS_DEG:
+        # Off by a little more than the check at one elevation, or less.
+        for off, seam in ((2e-4, 0.0), (-2e-4, 0.0), (5e-5, 0.25)):
+
+            def boundary(e: float, at: float = elevation, off: float = off) -> float:
+                return 0.25 + (off if e == at else 0.0)
+
+            monkeypatch.setattr(module, "_SEAMS", {})
+            monkeypatch.setattr(module, "_probe_rays", _seamed_probe(boundary))
+            assert module._codec_seam(hilspy, "lidar:uneven") == seam
+
+
+def test_a_lidar_codec_s_seam_that_cannot_be_probed_is_said_once(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from autoware_carla_scenario.hils import bridge as module
+
+    def fails(*args: Any) -> Any:
+        raise ValueError("no rays came back")
+
+    monkeypatch.setattr(module, "_codec_zero", lambda *args: 0.0)
+    monkeypatch.setattr(module, "_SEAMS", {})
+    monkeypatch.setattr(module, "_probe_rays", fails)
+    with caplog.at_level(logging.WARNING):
+        assert module._codec_seam(hilspy, "lidar:failing_4024") == 0.0
+        assert module._codec_seam(hilspy, "lidar:failing_4024") == 0.0
+    said = [r for r in caplog.records if "starts a revolution" in r.getMessage()]
+    assert len(said) == 1 and "failing_4024" in said[0].getMessage()
+
+
+def test_a_wall_clock_lidar_spins_by_its_codec_s_seam(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from autoware_carla_scenario.hils import bridge as module
+
+    seams: List[float] = []
+    real = module.ray_times
+
+    def spy(points: Any, period: float, seam: float = 0.0) -> Any:
+        seams.append(seam)
+        return real(points, period, seam)
+
+    monkeypatch.setattr(module, "ray_times", spy)
     url = _mem()
+    receiver = hilspy.open(url, "lidar:vlp16", frame="packet")
     bridge = _bridge(
         {
             "clock": "wall",
@@ -2245,10 +2328,28 @@ def test_a_wall_clock_lidar_dates_by_its_codec_s_seam(world: _World) -> None:
         world,
     )
     try:
+        world.tick()
+        bridge.step()
+        [sensor] = world.sensors
+        assert sensor.callback is not None
         [device] = bridge._sensors
-        assert device._seam == pytest.approx(0.1)
+        assert device._seam == module._codec_seam(hilspy, "lidar:vlp16") > 0.0
+        for k in range(3):
+            for half in (0, 1):
+                sensor.callback(
+                    _lidar_measurement(0.05 + 0.1 * k + 0.05 * half, 500, half)
+                )
+                world.tick()
+                bridge.step()
+                time.sleep(0.05)
+        deadline = time.time() + 3.0
+        while not seams and time.time() < deadline:
+            _drain(receiver)
+            time.sleep(0.01)
+        assert seams and all(seam == device._seam for seam in seams)
     finally:
         bridge.close()
+        receiver.close()
 
 
 def test_a_lidar_codec_that_cannot_be_probed_keeps_the_sweep_s_dating(

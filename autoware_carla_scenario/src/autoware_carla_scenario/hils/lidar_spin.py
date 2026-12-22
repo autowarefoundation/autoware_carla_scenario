@@ -29,14 +29,17 @@ def ray_times(
 
     For a positive, finite *period* every finite time is in
     ``[0, period)``.  hilspy fires a ray at the firing azimuth nearest it,
-    and the one at azimuth 0 starts the revolution: a ray up to *seam*
-    degrees counterclockwise of forward (half the codec's firing step,
-    ``_codec_seam`` in :mod:`.bridge`) is fired then, at 0, not a whole
-    *period* late as the revolution's last (#4024).  So is a ray whose
-    angle ``np.mod`` rounds to 2 pi, or whose time the scaling rounds up to
-    *period*, whatever *seam*.  Any other ray counterclockwise of forward
-    keeps its time just before *period*.  A *period* that is not positive
-    and finite dates the rays as it always did.
+    and a revolution starts at its first firing: a ray less than *seam*
+    degrees counterclockwise of forward is dated 0, as the revolution's
+    first, not about a whole *period* late as its last (#4024).  The bridge
+    passes the seam it bisected out of the codec (``_codec_seam`` in
+    :mod:`.bridge`; about half a firing step past the first firing), to
+    which a CARLA point's float32 azimuth and the radians here round.  A
+    ray whose angle ``np.mod`` rounds to 2 pi, or whose time the scaling
+    rounds up to *period*, is dated 0 too, whatever *seam*.  Any other ray
+    counterclockwise of forward keeps its time just before *period*.  A
+    *period* that is not positive and finite dates the rays as it always
+    did.
     """
     y, x = points[:, 1].astype(np.float64), points[:, 0].astype(np.float64)
     angles = np.mod(np.arctan2(y, x), 2.0 * np.pi)
