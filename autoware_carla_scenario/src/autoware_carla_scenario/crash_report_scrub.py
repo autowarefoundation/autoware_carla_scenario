@@ -199,25 +199,36 @@ def _shell_quote_end(text: str, at: int, level: int) -> int:
     """Where the shell's ``'"'"'`` at *at* of *text* ends, written
     *level* strings deep (:func:`_quote_level`; ``'"\\'"\\'`` in a
     ``repr()``), or -1 when none is there: ``shlex.join``'s ``'`` inside a
-    ``'``-quoted argument, of the value (#4012).
+    ``'``-quoted argument, of the value (#4012).  Its ``"`` may be escaped
+    as well, by as many ``\\`` each (``'\\"'\\"'`` in JSON,
+    ``'\\\\"\\'\\\\"\\'`` in JSON in a ``repr()``): a string that
+    escapes a ``"`` but not a ``'`` (#4014).
 
     Read in place, up to one ``\\`` past each run the pattern holds (to
     tell a run that is too long): each run of ``\\`` it reads follows a
-    ``"`` that follows *at* or the quote after it, so the scans that call
-    it for each quote stay linear."""
+    ``"`` or the ``'`` before it, that follows *at* or the quote after it,
+    so the scans that call it for each quote stay linear."""
     size = len(text)
     escapes = (1 << level) - 1
     if text[at] != "'":
         return -1
     i = at + 1
+    before = -1  # the `\` before each `"`: as many before both
     for _ in range(2):
-        if i >= size or text[i] != '"':
+        j = i
+        stop = size if before < 0 else min(size, j + before + 1)
+        while j < stop and text[j] == "\\":
+            j += 1
+        if before < 0:
+            before = j - i
+        if j - i != before or j >= size or text[j] != '"':
             return -1
-        j = i + 1
+        i = j + 1
+        j = i
         stop = min(size, j + escapes + 1)
         while j < stop and text[j] == "\\":
             j += 1
-        if j - i - 1 != escapes or j >= size or text[j] != "'":
+        if j - i != escapes or j >= size or text[j] != "'":
             return -1
         i = j + 1
     return i

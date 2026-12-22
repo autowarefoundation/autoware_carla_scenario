@@ -2986,6 +2986,70 @@ def test_a_shell_quoted_quote_on_one_line_does_not_close_a_secret_value(
     assert crash_report._scrub_string(repr(text)) == repr(expected)
 
 
+def _in_json_in_repr(text: str) -> str:
+    return repr([json.dumps([text])])
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda text: json.dumps([text]),
+        lambda text: json.dumps({"argv": text}),
+        lambda text: json.dumps([json.dumps([text])]),
+        _in_json_in_repr,
+    ],
+    ids=["json", "json-dict", "json-in-json", "json-in-repr"],
+)
+@pytest.mark.parametrize(
+    "secret",
+    ["a'bTAILSECRET", "it's TAILSECRET", "a'b'c\"TAILSECRET", "x\\'yTAILSECRET"],
+)
+def test_a_shell_quoted_quote_in_json_does_not_close_a_secret_value(
+    wrap: Callable[[str], str], secret: str
+) -> None:
+    """A shell command logged in JSON writes ``shlex.join``'s ``'"'"'`` as
+    ``'\\"'\\"'`` (``'\\\\\\"'\\\\\\"'`` in JSON in JSON, ``\\'\\\\"\\'\\\\"\\'``
+    in JSON in a ``repr()``): still the value's, which runs on to the
+    quote after, and the arguments after it are kept, a ``'"'"'`` of
+    theirs too (#4014)."""
+    argv = ["scenario", "++api_token=" + secret, "label=it's", "x=1"]
+    text = "INFO run " + wrap(shlex.join(argv))
+    argv[1] = "++api_token=[Filtered]"
+    expected = "INFO run " + wrap(shlex.join(argv))
+    if wrap is _in_json_in_repr:
+        # Closed at its escaped quote, whose `\` goes with the value (#4012).
+        expected = expected.replace("[Filtered]\\'", "[Filtered]'")
+    assert crash_report._sent_log_text(text.encode(), None).decode() == expected
+    assert crash_report._scrub_log_text(text) == expected
+    assert crash_report._scrub_string(text) == expected
+
+
+def test_shell_quotes_escaped_in_json_are_read_in_linear_time() -> None:
+    """Each ``'`` in a secret value is checked for a shell's ``'"'"'``
+    whose ``"`` a string escapes (#4014) in place: the run of ``\\`` after
+    it and no further, and the second run no longer than the first, so a
+    long run is read once for the quote before it, and a ``"`` at the line's
+    end is not looked for from each quote.  The value is opened by an
+    escaped quote, so no plain ``'`` closes it (#4012)."""
+    import time
+
+    run = "\\" * 64
+
+    def seconds(count: int) -> float:
+        unit = "'" + run + "a'" + run + "\"'" + run[1:] + "b"
+        text = "x '\\'db.password=x" + unit * count + '"\nAAAA\n'
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            crash_report._scrub_log_text(text)
+            crash_report._scrub_string(text)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(500)
+    assert seconds(4_000) < max(16 * small, 0.5)
+
+
 @pytest.mark.parametrize(
     "text",
     [
