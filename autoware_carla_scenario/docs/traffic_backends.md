@@ -1564,7 +1564,10 @@ mesoscopic one is, so a vehicle held at the front of its lane (at a goal, a
 light, behind a stopped car) waits as long as it is held instead of being
 teleported down the road after SUMO's 300 s, which would make its CARLA actor
 jump. A gridlock is not resolved either: its vehicles wait in it.
-`--time-to-teleport` in `sumo_args` sets SUMO's own instead.
+`--time-to-teleport` in `sumo_args` sets SUMO's own instead. A vehicle in a
+jam teleport, which SUMO leaves out of its vehicle list for the whole jump, is
+still held to the visibility, given its own speed back when the weather lifts
+and given a run-wide override's new draws, as the vehicles on the road are.
 
 **How much of SUMO's traffic reaches CARLA**: an ambient vehicle is mirrored
 into CARLA while it is within `spawn_radius_m` of the ego, at most
