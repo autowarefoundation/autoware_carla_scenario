@@ -151,6 +151,20 @@ def _moved_body(body: _Body, before: _Body, span_s: float) -> _Body:
     return _Body(body.box, body.yaw_deg, velocity)
 
 
+def _snapshot_ids(snapshot: "carla.WorldSnapshot") -> Optional[set[int]]:
+    """The ids of the actors in *snapshot* (it iterates their actor
+    snapshots), or ``None`` when they cannot be read.
+
+    Read each tick to tell an actor spawned since the neighbours were last
+    listed (:meth:`CollisionCondition._record_tick`) without the far dearer
+    ``world.get_actors()``.
+    """
+    try:
+        return {int(actor.id) for actor in snapshot}
+    except Exception:
+        return None
+
+
 def _body(actor: "carla.Actor", transform: "carla.Transform") -> _Body:
     """*actor*'s state as the client's snapshot has it, *transform* where it
     is (raises what the reads raise)."""
@@ -242,7 +256,9 @@ class CollisionCondition(BaseCondition):
     with every vehicle still held, before any initial speed: only a contact
     on the brake-release ticks is measured from it (at the speeds it had,
     none), and it is let go once the tick loop's first tick is kept, so
-    nothing later -- the overlap walk back included -- reaches it.  An event
+    nothing later -- the overlap walk back included -- reaches it.  An actor
+    spawned during the run is kept from the first tick it is in (the actors
+    are listed again on that tick, :meth:`_record_tick`).  An event
     with no tick kept before it (the other actor spawned the tick before, a
     contact on the tick loop's first tick, or, with a lazily attached
     sensor, on the tick it was attached on) is measured from the actors as
@@ -332,6 +348,7 @@ class CollisionCondition(BaseCondition):
     _ego: Optional["carla.Actor"]
     _neighbours: list["carla.Actor"]
     _neighbours_read_at: float
+    _listed_ids: Optional[set[int]]
     _history: list[_Tick]
     _held_frame: int
     _held_until: int
@@ -390,11 +407,15 @@ class CollisionCondition(BaseCondition):
         self._speeds = None
         self._impact = None
         # The ego the sensor is on, the actors near enough to it to be kept
-        # (re-read every _ATTACH_RETRY_INTERVAL), the ticks kept and the
-        # events the listener queued (_record_tick, _measure_event).
+        # (re-read every _ATTACH_RETRY_INTERVAL, and on the tick an actor
+        # appears in the snapshot that was not in it at the last listing:
+        # _listed_ids, None when the snapshot's actors cannot be read), the
+        # ticks kept and the events the listener queued (_record_tick,
+        # _measure_event).
         self._ego = None
         self._neighbours = []
         self._neighbours_read_at = -math.inf
+        self._listed_ids = None
         self._history = []
         # The frame of the tick prepare() kept, the vehicles still held
         # (-1: none), and the frame from which no event is measured from it:
@@ -651,10 +672,17 @@ class CollisionCondition(BaseCondition):
         moves.
 
         On the main thread, so the states are those of one tick, read from
-        the client's snapshot; the actors to read are re-listed every
-        :attr:`_ATTACH_RETRY_INTERVAL` (``world.get_actors()`` is expensive),
-        so one spawned since is not kept until then.  Nothing is kept when
-        the world or the ego cannot be read.
+        the client's snapshot.  The actors to read are re-listed
+        (``world.get_actors()``, which is expensive) every
+        :attr:`_ATTACH_RETRY_INTERVAL`, and on the tick the snapshot first
+        holds an actor it did not hold at the last listing
+        (:func:`_snapshot_ids`): an actor spawned since is kept from the
+        first tick it is in, so only a contact on that very tick -- the actor
+        spawned the tick before -- has no tick kept with it.  An actor gone
+        since re-lists nothing.  Where the snapshot's actors cannot be
+        read, only the interval re-lists them, and an actor spawned since is
+        not kept until then.  Nothing is kept when the world or the ego
+        cannot be read.
         """
         on_sensor = self._ego
         if on_sensor is None:
@@ -676,8 +704,24 @@ class CollisionCondition(BaseCondition):
             self._history = [t for t in self._history if t.frame != held]
             self._held_frame = -1
         ego_id = int(ego.id)
-        if elapsed - self._neighbours_read_at >= self._ATTACH_RETRY_INTERVAL:
+        present = _snapshot_ids(snapshot)
+        listed = self._listed_ids
+        relist = False
+        if present is not None:
+            now: set[int] = present
+            if listed is None:
+                # No listing to compare with (the last one could not read
+                # the snapshot): list them now.
+                relist = True
+            else:
+                before: set[int] = listed
+                relist = not now.issubset(before)
+                if not relist:
+                    # The actors gone since are forgotten: one back is new.
+                    self._listed_ids = now
+        if relist or elapsed - self._neighbours_read_at >= self._ATTACH_RETRY_INTERVAL:
             self._neighbours_read_at = elapsed
+            self._listed_ids = present
             try:
                 self._neighbours = [
                     a for a in world.get_actors() if self._collidable(a, ego_id)
@@ -1011,6 +1055,7 @@ class CollisionCondition(BaseCondition):
         self._ego = None
         self._neighbours = []
         self._neighbours_read_at = -math.inf
+        self._listed_ids = None
         self._history = []
         self._held_frame = -1
         self._held_until = -1
