@@ -154,110 +154,125 @@ _LOG_EVERY = 100
 #: followed exactly, however many messages come.
 _HISTORY = 256
 
-#: hilspy's own names (``scan["model"]``) of the ``lidar:MODEL`` models that
-#: scan a field of view in frames instead of rotating (Seyond, Cepton):
-#: hilspy dates their points along the frame's scan pattern, not by azimuth.
-_FRAME_SCANNERS = frozenset(
-    {
-        "falcon_k1",
-        "falcon_k2",
-        "robin_w",
-        "robin_e1x",
-        "hummingbird_d1",
-        "nova",
-        "nova_ultra",
-        "vista_x90",
-        "vista_x90_plus",
-        "vista_x120_plus",
-        "vista_ultra",
-    }
-)
+#: The device options that can change how a ``lidar:MODEL`` codec dates its
+#: rays (a model a ``profiles`` file defines, the scan rate); the others
+#: (``http`` above all, which serves a port) stay out of the probe.
+_PROBE_OPTIONS = ("profiles", "angle_table", "rpm", "frame_rate")
 
-#: Where a model's codec starts a scan, azimuth in degrees, where it is not
-#: 0: hilspy dates an AT128's rays ``(azimuth - z) / 120`` of a frame after
-#: the scan's timestamp (not ``azimuth / 360`` of a revolution), ``z`` the
-#: channel's, in four groups of 32 channels about 27.6, 29.3, 30.6 and 32.4
-#: degrees: a revolution starts before the earliest.
-_CODEC_ZERO = {"pandar_at128": 27.5}
+#: How far apart, degrees, the azimuths a rotating codec dates its rays
+#: from may be over its channels (an HDL-64E's spread about 19): a codec
+#: that scans frames dates its rays along a raster, from all over the
+#: circle; and the widest gap between the azimuths a codec keeps beyond
+#: which it keeps a partial field (an AT128's about 120 degrees).
+_ROTATING_SPREAD = 90.0
+_PARTIAL_GAP = 90.0
 
-#: The device options that can change which model a ``lidar:MODEL`` codec
-#: is (a model a ``profiles`` file defines); the others (``http`` above all,
-#: which serves a port) stay out of the probe.
-_MODEL_OPTIONS = ("profiles", "angle_table")
+#: Each ``lidar:MODEL`` codec (and its probe options) probed: the azimuth it
+#: dates scans from, or ``None`` (a frame scanner, or a failed probe).
+_ZEROS: Dict[str, Optional[float]] = {}
+_ZEROS_LOCK = threading.Lock()
+_zero_probes = itertools.count()
 
-#: hilspy's own name of each ``lidar:MODEL`` codec (and its model options)
-#: asked about (``None``: it could not tell).
-_MODELS: Dict[str, Optional[str]] = {}
-_MODELS_LOCK = threading.Lock()
-_model_probes = itertools.count()
+#: The probe's scan's timestamp: a plausible epoch, as some models' packets
+#: cannot hold 1970.
+_PROBE_EPOCH = 1.7e9
 
 
-def _lidar_model(
-    hilspy: ModuleType, codec: str, options: Optional[Mapping[str, Any]] = None
-) -> Optional[str]:
-    """hilspy's own name of *codec*'s model (``lidar:Cepton-Nova`` is
-    ``nova``), read off a scan sent through it in memory: hilspy takes
-    model names in any case, with or without ``-`` and ``_``, and by
-    aliases, which only it knows, and a ``profiles`` file in *options* can
-    define more.  ``None`` when it cannot tell (logged once, a warning)."""
-    given = {k: options[k] for k in _MODEL_OPTIONS if options and k in options}
-    key = repr((codec, sorted(given.items())))
-    with _MODELS_LOCK:
-        if key in _MODELS:
-            return _MODELS[key]
-        model: Optional[str] = None
-        url = f"mem://hils-lidar-model-{next(_model_probes)}"
+def _probe_rays(
+    hilspy: ModuleType, codec: str, options: Mapping[str, Any]
+) -> Tuple[np.ndarray, np.ndarray]:
+    """The azimuths, degrees, of the rays of a ring of points, all around and
+    over many elevations, that *codec* keeps, and the time, seconds after the
+    scan's timestamp, it dates each at, read back through it in memory."""
+    url = f"mem://hils-lidar-probe-{next(_zero_probes)}"
+    clock = hilspy.Clock(_PROBE_EPOCH)
+    receiver = hilspy.open(url, codec, frame="packet", **options)
+    try:
+        sender = hilspy.open(url, codec, clock=clock, **options)
         try:
-            # A plausible epoch: some models' packets cannot hold 1970.
-            clock = hilspy.Clock(1.7e9)
-            receiver = hilspy.open(url, codec, frame="packet", **given)
-            try:
-                sender = hilspy.open(url, codec, clock=clock, **given)
-                try:
-                    # Points all around, so that some are in every model's
-                    # field of view.
-                    angles = np.radians(np.arange(0.0, 360.0, 15.0))
-                    sender.send(
-                        "scan",
-                        {
-                            "x": 10.0 * np.cos(angles),
-                            "y": 10.0 * np.sin(angles),
-                            "z": np.zeros(len(angles)),
-                            "intensity": np.full(len(angles), 100, np.uint8),
-                            "timestamp": 1.7e9,
-                        },
-                    )
-                    clock.advance(1.0)
-                    packet = receiver.recv(1.0)
-                    if packet is not None and "model" in packet:
-                        model = str(packet["model"])
-                finally:
-                    sender.close()
-            finally:
-                receiver.close()
-        except Exception:  # noqa: BLE001 - not knowing keeps the old dating
-            logger.debug("could not tell the model of %s", codec, exc_info=True)
-        if model is None:
-            logger.warning(
-                "%s: hilspy could not tell which LiDAR model this is; its "
-                "revolutions are dated by when their sweep started, not from "
-                "the codec's azimuth 0",
-                codec,
+            azimuth = np.radians(np.repeat(np.arange(0.0, 360.0, 2.0), 101))
+            elevation = np.radians(np.tile(np.linspace(-25.0, 25.0, 101), 180))
+            sender.send(
+                "scan",
+                {
+                    "x": 10.0 * np.cos(azimuth) * np.cos(elevation),
+                    "y": -10.0 * np.sin(azimuth) * np.cos(elevation),
+                    "z": 10.0 * np.sin(elevation),
+                    "intensity": np.full(len(azimuth), 100, np.uint8),
+                    "timestamp": _PROBE_EPOCH,
+                },
             )
-        _MODELS[key] = model
-        return model
+            clock.advance(5.0)
+            azimuths: List[np.ndarray] = []
+            times: List[np.ndarray] = []
+            while True:
+                packet = receiver.recv(0.0)
+                if packet is None:
+                    break
+                offset = np.asarray(packet["time"], float)
+                azimuths.append(np.asarray(packet["azimuth"], float))
+                times.append(float(packet["timestamp"]) - _PROBE_EPOCH + offset)
+        finally:
+            sender.close()
+    finally:
+        receiver.close()
+    if not azimuths:
+        raise ValueError("no rays came back")
+    # Some packets date their scans within the hour only.
+    after = (np.concatenate(times) + 1800.0) % 3600.0 - 1800.0
+    return np.concatenate(azimuths) % 360.0, after
 
 
 def _codec_zero(
     hilspy: ModuleType, codec: str, options: Optional[Mapping[str, Any]] = None
 ) -> Optional[float]:
     """The azimuth, degrees, *codec* starts a scan at, dating each ray after
-    the scan's timestamp by its azimuth; ``None`` for a frame-scanning
-    model, or one hilspy cannot tell."""
-    model = _lidar_model(hilspy, codec, options)
-    if model is None or model in _FRAME_SCANNERS:
+    the scan's timestamp by its azimuth: read off what it does, not its
+    name, which hilspy takes in any case and by aliases, and a ``profiles``
+    file can make up.  ``None`` for a codec that dates its rays along a
+    frame's raster (Seyond, Cepton), or one it could not probe (logged
+    once, a warning)."""
+    given = {k: options[k] for k in _PROBE_OPTIONS if options and k in options}
+    if "rpm" not in given and "frame_rate" not in given:
+        given["rpm"] = 600.0
+    key = repr((codec, sorted(given.items())))
+    with _ZEROS_LOCK:
+        if key in _ZEROS:
+            return _ZEROS[key]
+        zero: Optional[float] = None
+        try:
+            period = (
+                1.0 / float(given["frame_rate"])
+                if "frame_rate" in given
+                else 60.0 / float(given["rpm"])
+            )
+            azimuth, dated = _probe_rays(hilspy, codec, given)
+            # The azimuth each ray would be dated from, were the codec's a
+            # rotation: the same for all, but for its channels' offsets.
+            dated_from = (azimuth - dated / period * 360.0) % 360.0
+            first = dated_from[int(np.argmin(dated))]
+            spread = (dated_from - first + 180.0) % 360.0 - 180.0
+            if spread.max() - spread.min() <= _ROTATING_SPREAD:
+                kept = np.sort(azimuth)
+                gap = np.diff(np.append(kept, kept[0] + 360.0)).max()
+                # hilspy dates a whole revolution from azimuth 0; a partial
+                # field from its earliest channel's start, cut just before.
+                zero = (
+                    float((first + spread.min() - 0.5) % 360.0)
+                    if gap > _PARTIAL_GAP
+                    else 0.0
+                )
+            _ZEROS[key] = zero
+            return zero
+        except Exception:  # noqa: BLE001 - not knowing keeps the old dating
+            logger.debug("could not probe %s", codec, exc_info=True)
+        logger.warning(
+            "%s: could not probe the LiDAR codec's dating; keeping the "
+            "first-ray dating (each revolution dated by when its sweep started)",
+            codec,
+        )
+        _ZEROS[key] = None
         return None
-    return _CODEC_ZERO.get(model, 0.0)
 
 
 OpenChannel = Callable[..., "hilspy.Channel"]
@@ -558,6 +573,14 @@ class _SensorDevice:
                 target=self._send_loop, name=f"hils-{spec.name}", daemon=True
             )
             self._thread.start()
+        #: Where a LiDAR codec dates its scans from, on the simulated clock
+        #: (#3989): probed once, here, not while the clock may follow the
+        #: wall clock.
+        self._zero: Optional[float] = (
+            _codec_zero(hilspy, spec.codec, spec.options)
+            if self._outbox is None and sensor_spec.is_lidar
+            else None
+        )
 
     @property
     def attached(self) -> bool:
@@ -613,11 +636,7 @@ class _SensorDevice:
                 # On the simulated clock a rotating sensor's revolutions
                 # start at the azimuth the codec dates them from (#3989):
                 # horizontal angle zero + fov / 2.
-                zero = (
-                    _codec_zero(self._hilspy, self.spec.codec, self.spec.options)
-                    if self._outbox is None
-                    else None
-                )
+                zero = self._zero
                 start_angle = None if zero is None else (zero + 0.5 * fov) % fov
                 revolution = LidarRevolution(frequency, dt, fov, start_angle)
             with self._convert_lock:

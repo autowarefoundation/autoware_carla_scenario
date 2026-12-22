@@ -12,7 +12,7 @@ import threading
 import time
 import types
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 import pytest
@@ -1820,7 +1820,7 @@ _AT128_ELEVATIONS = tuple(float(e) for e in np.arange(-12.5, 13.0, 0.5))
     [
         ("lidar:vlp16", 360.0, (0.0,), [1, 2, 3, 4, 5, 6]),
         ("lidar:vlp16", 180.0, (0.0,), [1, 2, 3, 4, 5, 6]),
-        # An AT128's codec dates a frame from azimuth 27.6 to 32.4 (by the
+        # An AT128's codec dates a revolution from azimuth 27.6 to 32.4 (by the
         # channel) and keeps some 120 degrees from there: of CARLA's
         # [-60, 60), the odd ticks' [27.6, 60).
         ("lidar:Pandar-AT128", 120.0, _AT128_ELEVATIONS, [1, 3]),
@@ -1909,37 +1909,121 @@ def test_simulated_clock_lidar_rays_are_dated_when_carla_measured_them(
         receiver.close()
 
 
+def _varint(data: bytes, at: int) -> Tuple[int, int]:
+    value, shift = 0, 0
+    while True:
+        byte = data[at]
+        at += 1
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        if byte < 0x80:
+            return value, at
+
+
+def _varint_bytes(value: int) -> bytes:
+    out = bytearray()
+    while value >= 0x80:
+        out.append(value & 0x7F | 0x80)
+        value >>= 7
+    out.append(value)
+    return bytes(out)
+
+
+def _field(number: int, payload: bytes) -> bytes:
+    # A length-delimited protobuf field.
+    return _varint_bytes(number << 3 | 2) + _varint_bytes(len(payload)) + payload
+
+
+def _renamed_profiles(directory: Path, model: str, name: str) -> Path:
+    """A ``profiles`` file (a ProfileSet) holding hilspy's own *model*
+    profile, the one it embeds, renamed *name* and without its aliases."""
+    library = Path(hilspy.__file__).parent
+    for built in sorted(library.glob("_hilspy*")):
+        data = built.read_bytes()
+        # A profile: 1 name, 2 vendor, ...
+        at = data.find(b"\n" + bytes([len(model)]) + model.encode() + b"\x12")
+        if at < 0:
+            continue
+        for back in (2, 3):  # the profile's own key and length
+            if data[at - back] != 0x0A:
+                continue
+            size, start = _varint(data, at - back + 1)
+            if start != at:
+                continue
+            profile, fields, offset = data[at : at + size], [], 0
+            while offset < len(profile):
+                key, offset = _varint(profile, offset)
+                begin = offset
+                if key & 7 == 0:
+                    _, offset = _varint(profile, offset)
+                elif key & 7 == 2:
+                    length, offset = _varint(profile, offset)
+                    offset += length
+                else:
+                    offset += {1: 8, 5: 4}[key & 7]
+                fields.append((key, profile[begin:offset]))
+            renamed = _field(1, name.encode())
+            for key, value in fields:
+                if key >> 3 not in (1, 4):  # its name, its aliases
+                    renamed += _varint_bytes(key) + value
+            path = directory / f"{name}.binpb"
+            path.write_bytes(_field(1, renamed))
+            return path
+    pytest.skip(f"hilspy embeds no {model} profile to rename")
+
+
 @pytest.mark.parametrize(
-    ("codec", "model", "zero"),
+    ("codec", "rpm", "zero"),
     [
-        ("lidar:vlp16", "vlp16", 0.0),
-        ("lidar:VLP-16", "vlp16", 0.0),
-        ("lidar:Pandar-XT32", "pandar_xt32", 0.0),
-        ("lidar:at128", "pandar_at128", 27.5),
-        ("lidar:Pandar-AT128", "pandar_at128", 27.5),
-        ("lidar:pandarat128", "pandar_at128", 27.5),
-        ("lidar:nova", "nova", None),
-        ("lidar:cepton_nova", "nova", None),
-        ("LIDAR: Cepton-Nova", "nova", None),
-        ("lidar:ceptonnova", "nova", None),
-        ("lidar:Falcon-K1", "falcon_k1", None),
-        ("lidar:robin_w", "robin_w", None),
-        ("lidar:vista_x90", "vista_x90", None),
+        ("lidar:vlp16", 600, 0.0),
+        ("lidar:VLP-16", 1200, 0.0),
+        ("lidar:Pandar-XT32", 600, 0.0),
+        ("lidar:pandar_qt128", 600, 0.0),
+        ("lidar:hdl64e", 300, 0.0),
+        ("lidar:at128", 600, "at128"),
+        ("lidar:Pandar-AT128", 1200, "at128"),
+        ("lidar:pandarat128", 300, "at128"),
+        ("lidar:nova", 600, None),
+        ("lidar:cepton_nova", 600, None),
+        ("LIDAR: Cepton-Nova", 600, None),
+        ("lidar:ceptonnova", 600, None),
+        ("lidar:Falcon-K1", 600, None),
+        ("lidar:robin_w", 600, None),
+        ("lidar:vista_x90", 600, None),
+        ("lidar:hummingbird_d1", 1200, None),
     ],
 )
 def test_a_lidar_codec_is_dated_from_the_codec_s_zero(
-    codec: str, model: str, zero: Optional[float]
+    codec: str, rpm: float, zero: Any
 ) -> None:
     # hilspy reads a model's name in any case, with or without - and _, and
-    # by aliases: the bridge asks hilspy which model it is (#3989).  A frame
-    # scanner (Seyond, Cepton) is dated along its scan pattern: None.
-    from autoware_carla_scenario.hils.bridge import _codec_zero, _lidar_model
+    # by aliases: the bridge reads what the codec does instead (#3989).  A
+    # frame scanner (Seyond, Cepton) is dated along its scan pattern: None.
+    from autoware_carla_scenario.hils.bridge import _codec_zero
 
-    assert _lidar_model(hilspy, codec) == model  # named, not a failed probe
-    assert _codec_zero(hilspy, codec) == zero
+    got = _codec_zero(hilspy, codec, {"rpm": rpm})
+    if zero == "at128":
+        # Before the earliest of its channels' zeros, about 27.6 degrees.
+        assert got is not None and 26.5 < got < 27.55
+    else:
+        assert got == zero
 
 
-def test_a_lidar_model_hilspy_cannot_name_keeps_the_sweep_s_dating(
+def test_a_lidar_codec_is_dated_by_what_it_does_not_its_name(
+    tmp_path: Path,
+) -> None:
+    # A profiles file can name a model anything: hilspy's Nova renamed is
+    # still a frame scanner, and its AT128 renamed still starts at 27.6.
+    from autoware_carla_scenario.hils.bridge import _codec_zero
+
+    nova = _renamed_profiles(tmp_path, "nova", "cepton_front")
+    at128 = _renamed_profiles(tmp_path, "pandar_at128", "hesai_roof")
+    assert _codec_zero(hilspy, "lidar:cepton_front", {"profiles": str(nova)}) is None
+    got = _codec_zero(hilspy, "lidar:hesai_roof", {"profiles": str(at128)})
+    assert got is not None and 26.5 < got < 27.55
+
+
+def test_a_lidar_codec_that_cannot_be_probed_keeps_the_sweep_s_dating(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # Dated by when its sweep started, and said so once.
@@ -1948,25 +2032,31 @@ def test_a_lidar_model_hilspy_cannot_name_keeps_the_sweep_s_dating(
     with caplog.at_level(logging.WARNING):
         assert _codec_zero(hilspy, "lidar:no_such_model_3989") is None
         assert _codec_zero(hilspy, "lidar:no_such_model_3989") is None
-    said = [r for r in caplog.records if "could not tell" in r.getMessage()]
+    said = [r for r in caplog.records if "could not probe" in r.getMessage()]
     assert len(said) == 1 and "no_such_model_3989" in said[0].getMessage()
 
 
-@pytest.mark.parametrize("codec", ["lidar:nova", "lidar:Cepton-Nova"])
+@pytest.mark.parametrize("codec", ["lidar:nova", "lidar:Cepton-Nova", "renamed"])
 def test_simulated_clock_frame_scanner_frames_start_where_the_sweep_did(
-    world: _World, codec: str
+    world: _World, codec: str, tmp_path: Path
 ) -> None:
     # A Seyond or Cepton frame is dated along its scan pattern from its
     # start: it starts where CARLA's sweep did, and is dated when it did.
     # Cut at azimuth 0 as a rotating sensor's, its halves swapped in time.
+    # Whatever the model is called: a profiles file names it anything.
+    options: Dict[str, Any] = {}
+    if codec == "renamed":
+        codec = "lidar:cepton_front"
+        options["profiles"] = str(_renamed_profiles(tmp_path, "nova", "cepton_front"))
     url = _mem()
-    receiver = hilspy.open(url, codec, frame="packet")
+    receiver = hilspy.open(url, codec, frame="packet", **options)
     bridge = _bridge(
         {
             "devices": {
                 "lidar": {
                     "url": url,
                     "codec": codec,
+                    "options": options,
                     "sensor": {
                         "blueprint": "sensor.lidar.ray_cast",
                         "attributes": {
