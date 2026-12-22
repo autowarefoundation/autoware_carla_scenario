@@ -4318,8 +4318,12 @@ def test_only_the_last_scrub_of_a_text_runs_the_glued_pass(
         "stacktrace": {"frames": [dict(frame, vars=nested())]},
         "spans": [{"data": nested()}],
     }
+    (message,) = re.findall(r"ID\d+Z", event["extra"]["message"])
     crash_report._scrub_event(event)
     assert len(steps) > 200
+    # The captured message is scrubbed whole once more, as the log is, for
+    # what that takes out after a [Filtered] only: never read again (#4033).
+    assert steps.pop(message) == ["log", "last", "last"]
     for found, taken in steps.items():
         assert taken.count("last") <= 1 and "last" not in taken[:-1], (found, taken)
 
@@ -5173,6 +5177,8 @@ def test_the_comparison_pass_only_takes_characters_out(
                 parts.append(f"M{k}")
         lines.append("".join(parts))
     real = scrub._past_comparisons
+    # Without the step after it (#4033), which reads the text it sends.
+    monkeypatch.setattr(scrub, "_swallowed_quote_cuts", lambda *_: [])
     changed = 0
     for line in lines:
         after = scrub._scrub_log_text(line)
@@ -5183,3 +5189,160 @@ def test_the_comparison_pass_only_takes_characters_out(
         assert taken_out_after_filtered(before, after), (line, before, after)
         changed += before != after
     assert changed > 100
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("token=abc 'db.password=foo bar=baz'", "token=[Filtered]'"),
+        ("password=a 'token=d e=f' g=h", "password=[Filtered]' g=h"),
+        ('password=a "token=d e=f', "password=[Filtered]"),
+        (
+            "INFO token=abc 'db.password=foo bar=baz' tail=1",
+            "INFO token=[Filtered]' tail=1",
+        ),
+        ('token=abc\t"api_key=1 x=2", next', 'token=[Filtered]", next'),
+        (
+            "token=abc 'db.password=foo bar=baz'\nx=1 'y z'",
+            "token=[Filtered]'\nx=1 'y z'",
+        ),
+    ],
+)
+def test_a_quoted_secret_inside_an_unquoted_one_is_filtered_to_its_closing_quote(
+    text: str, expected: str
+) -> None:
+    """A quoted secret-named ``name=`` that starts inside the value of an
+    unquoted one, which the scrub ends at a `` name=`` inside the quotes,
+    is filtered on to its closing quote, or its line's end: in the log, a
+    breadcrumb's message and a captured log record's (#4033)."""
+    assert crash_report._scrub_log_text(text) == expected
+    event: dict[str, Any] = {
+        "extra": {"message": text},
+        "breadcrumbs": {"values": [{"message": text}]},
+    }
+    crash_report._scrub_event(event)
+    assert event["extra"]["message"] == expected
+    assert event["breadcrumbs"]["values"][0]["message"] == expected
+    assert crash_report._sent_log_text(text.encode(), None).decode() == expected
+
+
+def test_a_secret_name_inside_a_value_is_filtered_in_a_captured_message() -> None:
+    """A captured log record's message, scrubbed as extra data first, loses
+    what the log's scrub of it does after a ``[Filtered]``: a secret
+    ``name: `` inside a secret value, to the line's end (#4033)."""
+    text = "password=a auth: d x=1 tail\nnext=1"
+    event: dict[str, Any] = {"extra": {"message": text}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["message"] == "password=[Filtered]\nnext=1"
+    assert crash_report._scrub_log_text(text) == "password=[Filtered]\nnext=1"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x=1 'user=foo bar=baz'",
+        "x=1 'user=foo bar=baz' tail=2",
+        "token=abc 'user=foo bar=baz'",
+        "token=abc it's x=1 'y z'",
+        "token=abc 'db.password=foo' bar=baz 'kept'",
+    ],
+)
+def test_quoted_text_after_a_value_it_does_not_hold_is_kept(text: str) -> None:
+    """Only a secret value whose opening quote a ``[Filtered]`` holds goes
+    on to its closing quote: quoted text after a value named like no
+    secret, of a quoted name named like none, or after a quoted secret
+    value closed inside the ``[Filtered]``, is kept as before (#4033)."""
+    from autoware_carla_scenario import crash_report_scrub as scrub
+
+    before = scrub._past_doubled_quotes(
+        scrub._past_comparisons(crash_report._scrub_log_text(text, last=False))
+    )
+    assert crash_report._scrub_log_text(text) == before
+    event: dict[str, Any] = {"extra": {"message": text}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["message"] == before
+
+
+def test_a_quoted_secret_inside_a_value_is_not_filtered_into_a_url() -> None:
+    """The rest of the quoted value ends before a URL, whose credentials
+    are redacted after the scrub (#4033)."""
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    text = "token=abc 'db.password=foo bar=baz https://u:pw@host/x q'"
+    scrubbed = crash_report._scrub_log_text(text)
+    assert scrubbed == "token=[Filtered] https://u:pw@host/x q'"
+    assert redacted_url(scrubbed) == "token=[Filtered] https://u:***@host/x q'"
+
+
+def test_the_swallowed_quote_step_only_takes_characters_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What the scrub sends with the step of #4033 is what it sends without
+    it, with characters taken out, each run of them right after a
+    ``[Filtered]`` on one line, none of a URL: it sends nothing more."""
+    import random
+
+    from autoware_carla_scenario import crash_report_scrub as scrub
+
+    pieces = ["password=", "token=", "db.password=", " b==", " auth: ", " e=f"]
+    pieces += ["'", '"', "'\"'\"'", "\\'", "''", " ", "\t", "\n", "é", "x='"]
+    pieces += [" https://u:p@h/", " 'api_key=", ' "token=', " 'user=", "[Filtered]"]
+    rng = random.Random(4033)
+    real = scrub._swallowed_quote_cuts
+    changed = 0
+    for _ in range(4000):
+        parts = []
+        for k in range(rng.randint(1, 10)):
+            parts.append(rng.choice(pieces))
+            if rng.random() < 0.6:
+                parts.append(f"M{k}")
+        text = "".join(parts)
+        after = scrub._scrub_log_text(text)
+        monkeypatch.setattr(scrub, "_swallowed_quote_cuts", lambda *_: [])
+        before = scrub._scrub_log_text(text)
+        monkeypatch.setattr(scrub, "_swallowed_quote_cuts", real)
+        assert scrub._removed_after_filtered(before, after) == after, (text, before)
+        assert after.count("\n") == before.count("\n")
+        changed += before != after
+    assert changed > 30
+
+
+def test_only_what_follows_a_filtered_is_taken_out() -> None:
+    """:func:`_removed_after_filtered` keeps a line that differs otherwise,
+    or would lose anything of a URL (#4033)."""
+    from autoware_carla_scenario import crash_report_scrub as scrub
+
+    take = scrub._removed_after_filtered
+    assert take("a=[Filtered] b c\nd", "a=[Filtered]\nd") == "a=[Filtered]\nd"
+    assert take("a=[Filtered] b c", "a=[Filtered] c") == "a=[Filtered] c"
+    assert take("a=[Filtered] b c", "x=[Filtered]") == "a=[Filtered] b c"
+    assert take("a=[Filtered] b c", "a=[Filtered] b") == "a=[Filtered] b c"
+    assert take("a=[Filtered] b", "a=[Filtered] b [Filtered]") == "a=[Filtered] b"
+    assert take("a=[Filtered] b\nc", "a=[Filtered]") == "a=[Filtered] b\nc"
+    url = "a=[Filtered] s://u:p@h/ c"
+    assert take(url, "a=[Filtered] c") == url
+    assert take("s://u:p[Filtered] b c", "s://u:p[Filtered] c") == (
+        "s://u:p[Filtered] b c"
+    )
+
+
+def test_many_quoted_secrets_inside_values_are_read_in_linear_time() -> None:
+    """A line of many quoted secret values that ``[Filtered]`` values hold
+    the opening quote of is read once from each (#4033)."""
+    import time
+
+    def seconds(count: int) -> float:
+        text = (
+            "token=a 'password=b c=d' "
+            + "token=a 'x=1' \\'api_key=b c=d' e=f " * count
+            + "token=a 'password=b c=d' " * count
+        )
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            crash_report._scrub_event({"extra": {"message": text}})
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(500)
+    assert seconds(8_000) < max(32 * small, 0.5)
