@@ -954,15 +954,21 @@ class _Actors(list):
         return [actor for actor in self if actor.type_id.startswith(prefix)]
 
 
-def _placed(actor: MagicMock) -> None:
+def _placed(actor: MagicMock, grip: float = 1.0) -> None:
     """Make the actor go where it is placed, and move by the velocity it is set,
-    one tick's worth (the run-up reads its pose back on the next tick)."""
+    one tick's worth (the run-up reads its pose back on the next tick), which it
+    then reports.  With ``grip`` below one it gets only that share of it, as a
+    car does on a bend too tight for the speed it is pushed at."""
 
     def _set(transform) -> None:  # noqa: ANN001
         actor.get_transform.return_value = transform
         actor.get_location.return_value = transform.location
 
     def _move(velocity) -> None:  # noqa: ANN001
+        velocity = SimpleNamespace(
+            x=velocity.x * grip, y=velocity.y * grip, z=velocity.z * grip
+        )
+        actor.get_velocity.return_value = velocity
         at = actor.get_transform.return_value
         _set(
             SimpleNamespace(
@@ -995,12 +1001,14 @@ def _warmup_world(others: Sequence[MagicMock] = ()) -> Tuple[MagicMock, MagicMoc
     return world, light
 
 
-def _warming_entity(speed_mps: float = 5.0, warmup_s: float = 1.0):  # noqa: ANN202
+def _warming_entity(  # noqa: ANN202
+    speed_mps: float = 5.0, warmup_s: float = 1.0, grip: float = 1.0
+):
     entity, client = _entity(warmup_s=warmup_s, policy_timestep_s=0.1)
     actor = entity.actor
     assert actor is not None
     actor.id, actor.type_id = 1, "vehicle.lincoln.mkz"
-    _placed(actor)
+    _placed(actor, grip)
     entity.set_initial_speeds({1: speed_mps})
     return entity, client, actor
 
@@ -1050,38 +1058,23 @@ def test_the_policy_sees_the_ego_moving_through_the_run_up() -> None:
     assert all(obs.speed_mps == pytest.approx(5.0) for obs in observations)
 
 
-@pytest.mark.parametrize("yaw_deg", [0.0, 37.0, -120.0])
-@pytest.mark.parametrize("yaw_rate_deg", [20.0, -20.0])
-def test_the_run_up_carries_the_rear_axle_along_the_heading(
-    yaw_deg: float, yaw_rate_deg: float
-) -> None:
-    """Turning through the run-up, the ego reports its velocity along its heading
-    at the rear axle (base_link), with no sideways slip from the lever arm (#878)."""
-    import typesafe_carla.carla as carla  # noqa: PLC0415
+def test_a_car_behind_its_run_up_reports_the_speed_it_really_has() -> None:
+    """Pushed at 5 m/s, a car that only makes 60 % of it -- a bend too tight for
+    the speed -- reports the speed it moves at, not its path's: the speed agrees
+    with the poses the policy gets."""
+    entity, client, actor = _warming_entity(speed_mps=5.0, warmup_s=0.5, grip=0.6)
+    world, _ = _warmup_world()
+    entity.on_scenario_start(world)
+    while not entity.is_initialized:
+        entity.on_tick(world, 0.0)
 
-    from autoware_carla_scenario.driver.observation import ego_observation
-    from autoware_carla_scenario.entity.carla_driver_entity import _CarriedActor
-
-    actor = MagicMock()
-    actor.get_transform.return_value = carla.Transform(
-        carla.Location(x=3.0, y=-2.0, z=0.0), carla.Rotation(yaw=yaw_deg)
-    )
-    yaw = math.radians(yaw_deg)
-    warmup = MagicMock()
-    warmup.velocity.return_value = carla.Vector3D(
-        x=5.0 * math.cos(yaw), y=5.0 * math.sin(yaw), z=0.0
-    )
-    warmup.angular_velocity.return_value = carla.Vector3D(x=0.0, y=0.0, z=yaw_rate_deg)
-    warmup.acceleration.return_value = carla.Vector3D(x=0.0, y=0.0, z=0.0)
-
-    observation = ego_observation(
-        _CarriedActor(actor, warmup, -1.4), 0, rear_axle_offset_m=-1.4
-    )
-
-    # CARLA's vectors are float32.
-    assert np.allclose(observation.linear_velocity, [5.0, 0.0, 0.0], atol=1e-5)
-    assert observation.speed_mps == pytest.approx(5.0)
-    assert observation.angular_velocity[2] == pytest.approx(-math.radians(yaw_rate_deg))
+    observations = [obs for batch in client.egomotion for obs in batch]
+    assert len(observations) > 2
+    for before, after in zip(observations, observations[1:]):
+        moved = float(np.hypot(*(after.pose.position[:2] - before.pose.position[:2])))
+        dt_s = (after.timestamp_us - before.timestamp_us) * 1e-6
+        assert after.speed_mps == pytest.approx(moved / dt_s, rel=1e-4)
+    assert max(obs.speed_mps for obs in observations) < 5.0
 
 
 def _other(type_id: str, actor_id: int, x: float, y: float = 0.0) -> MagicMock:
