@@ -44,10 +44,11 @@ value is drawn from a seed of its own, a hash of ``sweep.seed`` (else the
 run's), the scenario's name, the case's overrides, the sample's number and the
 key (:func:`fnv1a`).  So the same config and seed draw the same values; a case
 keeps its values when the sweep gains or loses other cases (a map update, a
-constraint changed); adding a distribution does not move the others; two
-scenarios drawing the same key do not draw the same values; and ``sweep.seed``
-draws other values without moving the run's other randomness (the traffic, the
-pedestrians).
+constraint changed); adding a distribution does not move the others.
+The name is ``scenario.name``. Variants of one registered class share draws
+when the other inputs match. Give each variant a distinct ``sweep.seed`` to
+vary those draws without moving the run's other randomness (the traffic,
+the pedestrians).
 """
 
 from __future__ import annotations
