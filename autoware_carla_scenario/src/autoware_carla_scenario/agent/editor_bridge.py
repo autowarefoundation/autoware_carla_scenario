@@ -227,7 +227,9 @@ class EditorLink:
         self._token = token
         self._origins = tuple(origins)
         self._socket: Any = None
-        self._pending: dict[int, asyncio.Future[Any]] = {}
+        #: The calls waiting for an answer, by id: the page (socket) each was
+        #: sent to, and the future its answer settles.
+        self._pending: dict[int, tuple[Any, asyncio.Future[Any]]] = {}
         self._next_id = 0
 
     @property
@@ -262,12 +264,15 @@ class EditorLink:
         except Exception as error:  # noqa: BLE001 - a dropped page is not an error here
             logger.info("editor connection ended: %s", error)
         finally:
-            if self._socket is socket:
-                self._socket = None
-                for future in self._pending.values():
+            # Fail the calls sent to this page, whether it went away or another
+            # page replaced it; the calls sent to a newer page are not its own.
+            for call_id, (sent_to, future) in list(self._pending.items()):
+                if sent_to is socket:
+                    del self._pending[call_id]
                     if not future.done():
                         future.set_exception(EditorNotConnectedError(_NOT_CONNECTED))
-                self._pending.clear()
+            if self._socket is socket:
+                self._socket = None
                 logger.info("editor disconnected")
 
     def _receive(self, raw: str | bytes) -> None:
@@ -277,8 +282,15 @@ class EditorLink:
             return
         if not isinstance(message, dict):
             return
-        future = self._pending.pop(message.get("id", -1), None)
-        if future is None or future.done():
+        call_id = message.get("id")
+        # Not an id this link gave out (bool is an int, an object unhashable).
+        if not isinstance(call_id, int) or isinstance(call_id, bool):
+            return
+        entry = self._pending.pop(call_id, None)
+        if entry is None:
+            return
+        future = entry[1]
+        if future.done():
             return
         if "error" in message:
             future.set_exception(RuntimeError(str(message["error"])))
@@ -302,7 +314,7 @@ class EditorLink:
             {"type": "call", "id": call_id, "tool": tool, "args": arguments}
         )
         future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
-        self._pending[call_id] = future
+        self._pending[call_id] = (socket, future)
         try:
             try:
                 await socket.send(payload)
