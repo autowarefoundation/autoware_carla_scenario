@@ -2397,6 +2397,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-vendored-t4scene-contract-follows-t4scene-v110" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The vendored T4Scene contract follows T4Scene v1.1.0
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-vendored-t4scene-contract-follows-t4scenes-commit-217d8c6" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2777,6 +2788,17 @@
     <span class="md-ellipsis">
       
         To 32.0.0: the viewer and the server-rendered editor are removed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-vendored-t4scene-contract-follows-t4scene-v110" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The vendored T4Scene contract follows T4Scene v1.1.0
       
     </span>
   </a>
@@ -3198,6 +3220,21 @@ and <code>SCENARIO_EDITOR_HOST</code>, <code>_PORT</code>, <code>_EXPORT_DIR</co
   <code>partitions</code>, <code>authoring.registry.is_checked</code>, <code>web_guard</code>, <code>web_origin</code> and
   <code>serve_cli.add_bind_arguments</code> -- is removed with them.</li>
 </ul>
+<h2 id="the-vendored-t4scene-contract-follows-t4scene-v110">The vendored T4Scene contract follows T4Scene <code>v1.1.0</code><a class="headerlink" href="#the-vendored-t4scene-contract-follows-t4scene-v110" title="Permanent link">&para;</a></h2>
+<p>The vendored T4Scene contract (<code>proto/t4scene/</code>) is now that of tier4/T4Scene's
+release <code>v1.1.0</code> (<a href="../t4_scene/#the-contract">The contract</a>). T4Scene 1.0.0 moved
+its files under <code>t4_scene/protobuf/</code>, which renames their descriptors
+(<code>t4_scene.proto</code> is <code>t4_scene/protobuf/t4_scene.proto</code>). The messages and their
+fields are unchanged, so scenes and maps written before are read as they were,
+and the vendored bindings (<code>autoware_carla_scenario.t4_scene._proto</code>) keep
+their modules and names.</p>
+<p>A process that loads these bindings and the <code>t4scene</code> package -- a policy
+served by the run (<code>driver.policy</code>) on <code>carla_driver_interface</code>'s
+<code>T4SceneDriver</code>, say -- needs <code>t4scene</code> 1.0.0 or later: an earlier one defines
+the same messages under the old file names, which protobuf refuses with a
+<code>TypeError</code> (duplicate symbol). Install it with
+<code>pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.1.0"</code>.
+A policy in a process of its own reads the scenes with either.</p>
 <h2 id="the-vendored-t4scene-contract-follows-t4scenes-commit-217d8c6">The vendored T4Scene contract follows T4Scene's commit <code>217d8c6</code><a class="headerlink" href="#the-vendored-t4scene-contract-follows-t4scenes-commit-217d8c6" title="Permanent link">&para;</a></h2>
 <p>The vendored T4Scene contract (<code>proto/t4scene/</code>) is now tier4/T4Scene's at
 commit <code>217d8c6</code>, which splits <code>t4_scene.proto</code> into <code>t4_scene.proto</code>,
@@ -3725,7 +3762,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 02:26:09 UTC"><span class="timeago" datetime="2026-12-18T02:26:09+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 02:26:09 UTC">2026-12-18</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 03:55:15 UTC"><span class="timeago" datetime="2026-12-22T03:55:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 03:55:15 UTC">2026-12-22</span>
   </span>
 
     
