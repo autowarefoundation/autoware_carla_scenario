@@ -3171,6 +3171,99 @@ def test_many_json_values_stopped_at_an_escaped_quote_are_read_in_linear_time() 
 
 
 @pytest.mark.parametrize(
+    ("override", "want"),
+    [
+        (
+            "+run.cmd=" + shlex.join(["scenario", "++api_token=a'bSECRET", "x=1"]),
+            "+run.cmd=scenario '++api_token=[Filtered]' x=1",
+        ),
+        (
+            "+run.cmd=" + repr(["scenario", "++api_token=a'bSECRET", "x=1"]),
+            "+run.cmd=['scenario', \"++api_token=[Filtered]\", 'x=1']",
+        ),
+        (
+            "+run.cmd=" + repr(["scenario", "++api_token=a\"b'SECRET", "x=1"]),
+            "+run.cmd=['scenario', '++api_token=[Filtered]', 'x=1']",
+        ),
+        (
+            "+run.cmd=" + json.dumps(["scenario", "++api_token=a'bSECRET", "x=1"]),
+            '+run.cmd=["scenario", "++api_token=[Filtered]", "x=1"]',
+        ),
+        (
+            "+run.cmd=" + shlex.join(["scenario", "db.password=a bSECRET", "x=1"]),
+            "+run.cmd=scenario 'db.password=[Filtered]' x=1",
+        ),
+        (
+            "+run.cmd=[scenario, '++api_token=a''bSECRET', x=1]",
+            "+run.cmd=[scenario, '++api_token=[Filtered]', x=1]",
+        ),
+    ],
+)
+def test_a_secret_in_a_command_line_argument_is_filtered_to_its_closing_quote(
+    override: str, want: str
+) -> None:
+    """An argument whose value is a whole command line -- ``shlex.join``,
+    a list's ``repr()``, JSON or YAML -- has its secret value filtered to the
+    quote that closes it, not to a quote or blank of its own, and the next
+    argument kept: ``context.json`` gets no line scrub after (#4031)."""
+    assert crash_report._scrub_argument(override) == want
+    context = crash_report._scrubbed_context({"overrides": [override]})
+    assert context["overrides"] == [want]
+
+
+def test_a_quoted_argument_named_like_no_secret_is_kept_in_a_command_line() -> None:
+    """Only a secret-named value is filtered on to its closing quote: a
+    quoted argument named like no secret is kept whole, before and after
+    it (#4031)."""
+    command = shlex.join(["scenario", "x=a'b c", "api_token=s'SECRET", "y='q r'"])
+    assert crash_report._scrub_argument("+run.cmd=" + command) == (
+        "+run.cmd=scenario 'x=a'\"'\"'b c' 'api_token=[Filtered]' "
+        "'y='\"'\"'q r'\"'\"''"
+    )
+    kept = "+run.cmd=" + shlex.join(["x=a'b c", 'y="d e"', "z=1"])
+    assert crash_report._scrub_argument(kept) == kept
+
+
+def test_the_run_context_is_scrubbed_by_the_event_scrub_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run context's overrides and repro command are scrubbed again with
+    the event, so they skip the argument's last step (``last=False``): what
+    that step takes out, the event scrub would read differently and send
+    (#4031).  Each override is one the event scrub would send a part of
+    after that step: both as overrides, the first in the repro command too,
+    which ``shlex.join`` quotes again (the second filters it to the end)."""
+    overrides = ['["passwd=x\'"passwd=\\"SECRET', "x='--password=c\\'\"'\"'SECRET'"]
+    with _installed(tmp_path, monkeypatch, ["scenario", *overrides]):
+        with crash_report.run_context(tmp_path / "run", overrides=overrides):
+            report = crash_report.capture(_caught())
+    assert report is not None
+    run = json.loads((report / "event.json").read_text())["contexts"]["run"]
+    assert "SECRET" not in json.dumps(run)
+    assert all("[Filtered]" in override for override in run["overrides"])
+    assert "[Filtered]" in run["repro"]
+
+
+def test_many_secret_arguments_no_quote_closes_are_read_in_linear_time() -> None:
+    """A line on which no quote closes a secret-named argument's value is
+    read for that quote once, not again from each value after it (#4031)."""
+    import time
+
+    def seconds(count: int) -> float:
+        text = "+run.cmd=x " + "\\'api_token=a " * count + "\n"
+        text += '\\"api_token=a ' * count
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            crash_report._scrub_argument(text)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(250)
+    assert seconds(4_000) < max(32 * small, 0.5)
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "private_key: 'AAAA\nBBBB\nmy-password-file=' hunter2\nINFO ok",
@@ -4023,9 +4116,9 @@ def test_only_the_last_scrub_of_a_text_runs_the_glued_pass(
         record(text, "last" if last else "log")
         return log(text, continued, last)
 
-    def scrub_argument(text: str) -> str:
-        record(text, "argument")
-        return argument(text)
+    def scrub_argument(text: str, last: bool = True) -> str:
+        record(text, "last" if last else "argument")
+        return argument(text, last)
 
     monkeypatch.setattr(crash_report, "_scrub_log_text", scrub_log)
     monkeypatch.setattr(crash_report, "_scrub_argument", scrub_argument)

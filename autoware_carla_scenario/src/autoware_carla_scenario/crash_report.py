@@ -322,9 +322,12 @@ def _named_like_a_secret(key: object) -> bool:
 
 def _scrubbed_arguments(values: Any) -> Any:
     """*values*, a list of arguments or overrides, each through
-    :func:`_scrub_argument`; anything else as it is."""
+    :func:`_scrub_argument`, for the event, whose scrub reads them after
+    (``last=False``); anything else as it is."""
     if isinstance(values, list):
-        return [_scrub_argument(v) if isinstance(v, str) else v for v in values]
+        return [
+            _scrub_argument(v, last=False) if isinstance(v, str) else v for v in values
+        ]
     return values
 
 
@@ -698,7 +701,7 @@ def _scrub_event(event: Any) -> None:
         # and a secret in a dict-valued override only to its line's end; then
         # as the log is again, for what that filter cut short (#3102).
         extra["sys.argv"] = [
-            _scrub_string(_scrub_argument(a)) if isinstance(a, str) else a
+            _scrub_string(_scrub_argument(a, last=False)) if isinstance(a, str) else a
             for a in extra["sys.argv"]
         ]
     if isinstance(extra, dict) and isinstance(extra.get("message"), str):
@@ -1598,7 +1601,7 @@ def capture(exc: BaseException, *, message: str | None = None) -> Path | None:
                     # Each argument whole, as context.json sends them (#2937).
                     "overrides": _scrubbed_arguments(_redacted(ctx.overrides)),
                     "repro": shlex.join(
-                        _scrub_argument(redacted_url(a))
+                        _scrub_argument(redacted_url(a), last=False)
                         for a in reporter.repro_command()
                     ),
                 },

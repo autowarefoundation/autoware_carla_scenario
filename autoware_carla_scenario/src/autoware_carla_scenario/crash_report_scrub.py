@@ -1561,15 +1561,101 @@ def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str
 _ARGUMENT = re.compile(r"^([+~-]*)([A-Za-z_][\w.\-/@]*)=")
 
 
-def _scrub_argument(text: str) -> str:
+def _scrub_argument(text: str, last: bool = True) -> str:
     """*text*, an argument or override (or a command line of them), with the
     value of every one whose key, or a ``.``-separated part of it, is named
     like a secret ``[Filtered]``: ``db.password=[Filtered]``,
     ``+api_token=[Filtered]`` (#2725); and, of a dict- or list-valued one,
     from the value of the first key named like a secret to the argument's
     end: ``+db={user:root,password:[Filtered]`` (:func:`_scrub_text`,
-    #3102)."""
+    #3102).  And, of a quoted argument in it, to that argument's closing
+    quote (:func:`_quoted_values_closed`, #4031).
+
+    *last* false leaves that last step out, for an argument another scrub
+    reads after (the event's), so that it reads what it read before: its
+    own scrub filters those values whole already."""
     match = _ARGUMENT.match(text)
     if match is not None and _key_named_like_a_secret(match.group(2)):
         return match.group(0) + _FILTERED
-    return _scrub_text(text, whole=True)
+    scrubbed = _scrub_text(text, whole=True)
+    return _quoted_values_closed(scrubbed) if last else scrubbed
+
+
+def _quote_before_secret_name(text: str, at: int) -> str:
+    """The quote just before the secret-named ``name=`` that ends just
+    before *at* of *text* (:func:`_secret_named_before`), with the ``+``,
+    ``~`` and ``-`` it starts with: ``'`` of ``'++api_token=``; or ``""``.
+    Reads back only over the name, as :func:`_secret_named_before`."""
+    if not _secret_named_before(text, at):
+        return ""
+    start = at - 1
+    while start > 0 and (_is_word(text[start - 1]) or text[start - 1] in ".-/@+~"):
+        start -= 1
+    if start > 0 and text[start - 1] in "'\"":
+        return text[start - 1]
+    return ""
+
+
+def _closing_value_quote(text: str, start: int, quote: str, stop: int) -> int:
+    """Where *quote* closes a quoted argument whose value is read from
+    *start*, before *stop*, or -1: not at a quote escaped by a backslash
+    (``repr()``, JSON, YAML), doubled (YAML's ``''``) or, a ``'``, at a
+    shell's ``'"'"'`` (``shlex.join``), all of the value."""
+    i = start
+    while i < stop:
+        char = text[i]
+        if char == "\\":
+            i += 2
+            continue
+        if char == quote:
+            if quote == "'" and text.startswith(_SHELL_QUOTE, i):
+                i += len(_SHELL_QUOTE)
+                continue
+            if text.startswith(quote, i + 1):
+                i += 2
+                continue
+            return i
+        i += 1
+    return -1
+
+
+def _quoted_values_closed(text: str) -> str:
+    """*text*, an argument scrubbed, with the value of each secret-named
+    ``name=`` of a quoted argument in it filtered on to the argument's
+    closing quote: of an argument whose value is a whole command line, as
+    ``shlex.join`` or a list's ``repr()`` writes it
+    (``+run.cmd=scenario '++api_token=a'"'"'b' x=1``), the scrub ended the
+    secret at a quote or blank of its own (#4031).  A value whose argument
+    does not close on its line is left as it is.
+
+    It only takes characters out, each the next to a ``[Filtered]``, up to
+    the closing quote, which is kept: it sends nothing more.  In linear
+    time: a value is read once, up to its closing quote, and a line no
+    quote closes from a value on is not read again for that quote."""
+    if _FILTERED not in text:
+        return text
+    out: list[str] = []
+    pos = 0
+    line_end = -1  # where the line of the value ends
+    unclosed = ""  # the quotes no argument closes on that line from here
+    found = text.find(_FILTERED)
+    while found >= 0:
+        value = found + len(_FILTERED)
+        if value > line_end:
+            line_end = text.find("\n", value)
+            if line_end < 0:
+                line_end = len(text)
+            unclosed = ""
+        quote = _quote_before_secret_name(text, found)
+        if quote and quote not in unclosed:
+            closing = _closing_value_quote(text, value, quote, line_end)
+            if closing < 0:
+                unclosed += quote
+            elif closing > value:
+                out.append(text[pos:value])
+                pos = closing
+                found = text.find(_FILTERED, closing)
+                continue
+        found = text.find(_FILTERED, value)
+    out.append(text[pos:])
+    return "".join(out)
