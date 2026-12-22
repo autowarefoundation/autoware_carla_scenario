@@ -171,6 +171,111 @@ def _value_end(
     return n
 
 
+def _escapes_before(text: str, at: int, start: int) -> int:
+    """How many ``\\`` run up to *at* of *text*, from *start* on, when
+    *at* is a quote (an odd number escapes it), or 0."""
+    if at >= len(text) or text[at] not in "'\"":
+        return 0
+    i = at
+    while i > start and text[i - 1] == "\\":
+        i -= 1
+    return at - i
+
+
+def _quote_level(escapes: int) -> int:
+    """How many strings deep a quote after *escapes* ``\\`` is: 0 for
+    one no ``\\`` escapes (``'`` or ``\\\\'``), 1 for one in a string
+    written in a string (``\\'``, ``\\\\\\\\\\'``), 2 for
+    ``\\\\\\'``, ...: a ``repr()`` writes each ``\\`` as two and
+    each quote after one."""
+    level = 0
+    while escapes % 2:
+        level += 1
+        escapes //= 2
+    return level
+
+
+def _shell_quote_end(text: str, at: int, level: int) -> int:
+    """Where the shell's ``'"'"'`` at *at* of *text* ends, written
+    *level* strings deep (:func:`_quote_level`; ``'"\\'"\\'`` in a
+    ``repr()``), or -1 when none is there: ``shlex.join``'s ``'`` inside a
+    ``'``-quoted argument, of the value (#4012).
+
+    Read in place, up to one ``\\`` past each run the pattern holds (to
+    tell a run that is too long): each run of ``\\`` it reads follows a
+    ``"`` that follows *at* or the quote after it, so the scans that call
+    it for each quote stay linear."""
+    size = len(text)
+    escapes = (1 << level) - 1
+    if text[at] != "'":
+        return -1
+    i = at + 1
+    for _ in range(2):
+        if i >= size or text[i] != '"':
+            return -1
+        j = i + 1
+        stop = min(size, j + escapes + 1)
+        while j < stop and text[j] == "\\":
+            j += 1
+        if j - i - 1 != escapes or j >= size or text[j] != "'":
+            return -1
+        i = j + 1
+    return i
+
+
+def _opening_quote(text: str, at: int, floor: int) -> tuple[str, int]:
+    """The quote that the ``name=`` at *at* of *text* follows, past the
+    word characters and ``+~.-/@`` before the name (``'+db.password=``),
+    no further back than *floor*, and how many strings deep it is
+    (:func:`_quote_level`); ``("", 0)`` when none is there."""
+    i = at
+    while i > floor and (_is_word(text[i - 1]) or text[i - 1] in "+~.-/@"):
+        i -= 1
+    if i > floor and text[i - 1] in "'\"":
+        return text[i - 1], _quote_level(_escapes_before(text, i - 1, floor))
+    return "", 0
+
+
+def _closing_quote_at_level(
+    text: str,
+    quote: str,
+    level: int,
+    first: int,
+    stop: int,
+    scans: dict[tuple[str, int], tuple[int, int]],
+) -> int:
+    """Where the first *quote* from *first* of *text* up to *stop* that is
+    *level* strings deep (:func:`_quote_level`) is, or *stop*; past a
+    shell's ``'"'"'`` written as deep (:func:`_shell_quote_end`).  *first*
+    follows no ``\\``, so a scan from before it reads it alike: *scans*
+    keeps each one as :func:`_closing_quote` does (linear over a text)."""
+    scanned = scans.get((quote, level))
+    if scanned is not None and scanned[0] <= first <= scanned[1]:
+        return scanned[1]
+    run = 0
+    i = first
+    closing = stop
+    while i < stop:
+        char = text[i]
+        if char == "\\":
+            run += 1
+            i += 1
+            continue
+        # Only the shell quote as deep as the value: the line scrub skips
+        # the plain '"'"' too, and filters what either reads (#4012).
+        shell = _shell_quote_end(text, i, level) if char == "'" else -1
+        if shell >= 0:
+            i = shell  # a `\` before it is the value's own, as on a line
+        elif char == quote and _quote_level(run) == level:
+            closing = i
+            break
+        else:
+            i += 1
+        run = 0
+    scans[(quote, level)] = (first, closing)
+    return closing
+
+
 #: The characters a ``\\`` escapes in a Hydra dict key (its grammar's
 #: ``ESC``): ``\\(``, ``\\,``, ``\\:``, ``\\ ``, ``\\\\``, ...
 _HYDRA_ESCAPED = frozenset("()[]{}:=, \t\\")
@@ -472,6 +577,11 @@ def _scrub_text_lines(
     # last value's is the one open at its end (#3105).
     last_on_line: dict[int, int] = {}
     pair_line_end = -1
+    # Where the line of the last value that stopped at an escaped quote
+    # ends, and the scans for quotes some strings deep (#4012).
+    escape_line_end = -1
+    shell_at = -1  # the next shell '"'"' from there
+    level_scans: dict[tuple[str, int], tuple[int, int]] = {}
     pos = 0
     for match in _REPR_NAME.finditer(text):
         if match.start() < pos:
@@ -480,6 +590,43 @@ def _scrub_text_lines(
         if not _name_is_secret(name):
             continue
         end = _value_end(text, match.end(), scans)
+        escapes = _escapes_before(text, end, match.end())
+        if escapes % 2 and match.group(3) is not None:
+            # Stopped at an escaped quote (`\'`, `\"`).  A name= that
+            # follows a quote (`'+db.password=`) is inside the string that
+            # quote opens, such as an override in a list's repr() or in
+            # JSON ('+db.password=a\'b"c'): its value runs on to that
+            # string's closing quote on the line -- the same quote, as many
+            # strings deep (`\'db.password=abc\'` inside a repr() closes at
+            # `\'`) -- as a repr() or JSON string holds no line break.
+            # Otherwise, or when the quote starts a shell's '"'"' (a
+            # shell-quoted value's `\` and `'`, not a repr()), it ends
+            # before the escape, for the line scrub to read it whole (#4012).
+            if escape_line_end < end:
+                escape_line_end = text.find("\n", end)
+                if escape_line_end < 0:
+                    escape_line_end = len(text)
+            quote, level = _opening_quote(text, match.start(3), pos)
+            closing = escape_line_end
+            if not quote or text.startswith(_SHELL_QUOTE, end):
+                pass
+            elif level:
+                closing = _closing_quote_at_level(
+                    text, quote, level, end - escapes, escape_line_end, level_scans
+                )
+                if closing < escape_line_end:
+                    closing -= _escapes_before(text, closing, end - escapes)
+            else:
+                closing = _closing_quote(text, quote, end + 1, scans)
+                if shell_at < end:
+                    shell_at = text.find(_SHELL_QUOTE, end)
+                    if shell_at < 0:
+                        shell_at = len(text)
+                if shell_at <= closing:
+                    # A shell-quoted value, not a repr() string: its
+                    # quotes are read on its line.
+                    closing = escape_line_end
+            end = closing if closing < escape_line_end else end - escapes
         pairs.append((match.end(), end))
         pos = end
         if not whole and text.startswith(_SHELL_QUOTE, match.end()):
@@ -725,11 +872,53 @@ def _find_quote(line: str, quote: str, start: int) -> int:
     return found
 
 
-def _log_assignment_spans(line: str) -> tuple[list[tuple[int, int]], str]:
+def _closing_quote_on_line(line: str, quote: str, first: int, level: int = 0) -> int:
+    """Where the *quote* that closes the quoted value from *first* of
+    *line* is, or -1 when the line has none: the first as many strings
+    deep as its opening one, *level* (:func:`_quote_level`).  Not one a
+    ``\\`` escapes more (a list's ``repr()`` writes a ``'`` as ``\\'`` in a
+    ``'``-quoted string, JSON a ``"`` as ``\\"``), nor one of a shell's
+    ``'"'"'`` (``shlex.join``'s ``'`` inside a ``'``-quoted argument),
+    which are of the value (#4012); a ``\\`` before a ``'"'"'`` is the
+    value's own.  Each ``\\`` escapes one character, so ``'abc\\\\'``
+    closes after the escaped ``\\``, and a value opened by ``\\'`` (in a
+    string in a ``repr()``) closes at ``\\'``."""
+    size = len(line)
+    run = 0  # the `\` just before `i`
+    i = first
+    while i < size:
+        char = line[i]
+        if char == "\\":
+            run += 1
+            i += 1
+            continue
+        shell = -1
+        if char == "'":
+            shell = _shell_quote_end(line, i, 0)
+            if shell < 0 and level:
+                shell = _shell_quote_end(line, i, level)
+        if shell >= 0:
+            i = shell
+        elif char == quote and _quote_level(run) == level:
+            return i
+        else:
+            i += 1
+        run = 0
+    return -1
+
+
+def _log_assignment_spans(
+    line: str, escapes: bool = True
+) -> tuple[list[tuple[int, int]], str]:
     """The value of every secret-named ``name=`` in *line*, as ``(start,
     end)`` spans: up to the next `` name=`` or the line's end; or, quoted,
-    up to the closing quote -- and that quote, when the line has none
-    (``""`` otherwise): the value goes on to the next line (#3105)."""
+    up to the closing quote (:func:`_closing_quote_on_line`, #4012) -- and
+    that quote, when the line has none (``""`` otherwise): the value goes on
+    to the next line (#3105).
+
+    *escapes* false reads a quoted value as before #4012: up to its first
+    quote, escaped or not, or a shell's ``'"'"'`` only when the line has no
+    other (:func:`_line_spans` filters what either reading does)."""
     spans: list[tuple[int, int]] = []
     pos = 0
     open_quote = ""
@@ -737,7 +926,16 @@ def _log_assignment_spans(line: str) -> tuple[list[tuple[int, int]], str]:
     for start, name_end, quote, name in _log_assignments(line):
         if start < pos or not _key_named_like_a_secret(name):
             continue
-        if quote:
+        if quote and escapes:
+            level = _quote_level(_escapes_before(line, start, 0))
+            closing = _closing_quote_on_line(line, quote, name_end, level)
+            if closing < 0 and level:
+                # None as deep: the string it is in ends on the line.
+                closing = _closing_quote_on_line(line, quote, name_end)
+            end = len(line) if closing < 0 else closing
+            if closing < 0:
+                open_quote = quote
+        elif quote:
             closing = line.find(quote, name_end)
             if quote == "'" and closing >= 0:
                 # A shell's '"'"' is of the value: none but those, it goes
@@ -804,22 +1002,36 @@ def _line_spans(line: str) -> tuple[list[tuple[int, int]], list[str]]:
     values (:func:`_log_assignment_spans`), then the first secret-named
     ``name: `` of the line they leave, to its end."""
     spans, quote = _log_assignment_spans(line)
-    quotes = [quote] if quote else []
-    rewritten = _render(line, spans) if spans else line
-    found = _log_name_span(rewritten)
-    if found is not None:
-        at, opening = found
-        # Back to where `at` is in `line`: never inside a `[Filtered]`,
-        # as `at` follows the blank after a `:`, and a `[Filtered]` a `=`.
-        shift = 0
-        for first, last in spans:
-            if first - shift >= at:
-                break
-            shift += last - first - len(_FILTERED)
-        spans.append((at + shift, len(line)))
-        if opening:
-            quotes.append(opening)
-    return spans, quotes
+    readings = [(spans, quote)]
+    if "\\" in line or _SHELL_QUOTE in line:
+        # The reading before #4012 too, which ends a quoted value at an
+        # escaped quote or a shell's '"'"': what it filters, a `name: `
+        # after that quote's, is filtered as well -- never less than
+        # before (#4012).  The two differ only on such a line.
+        before = _log_assignment_spans(line, escapes=False)
+        if before != readings[0]:
+            readings.append(before)
+    found_spans: list[tuple[int, int]] = []
+    quotes: list[str] = []
+    for reading, opened in readings:
+        found_spans.extend(reading)
+        if opened and opened not in quotes:
+            quotes.append(opened)
+        rewritten = _render(line, reading) if reading else line
+        found = _log_name_span(rewritten)
+        if found is not None:
+            at, opening = found
+            # Back to where `at` is in `line`: never inside a `[Filtered]`,
+            # as `at` follows the blank after a `:`, and a `[Filtered]` a `=`.
+            shift = 0
+            for first, last in reading:
+                if first - shift >= at:
+                    break
+                shift += last - first - len(_FILTERED)
+            found_spans.append((at + shift, len(line)))
+            if opening and opening not in quotes:
+                quotes.append(opening)
+    return found_spans, quotes
 
 
 def _may_start_a_name(line: str, i: int) -> bool:
