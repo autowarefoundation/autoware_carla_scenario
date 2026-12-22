@@ -2793,7 +2793,10 @@ def test_many_shell_quoted_secret_values_on_a_line_are_read_in_linear_time() -> 
 def test_a_value_many_strings_deep_is_read_in_linear_time() -> None:
     """A value opened by a quote after a long run of ``\\`` (many strings
     deep) is read in linear time: no quote after it is checked against a
-    pattern as long as that run (#4012)."""
+    pattern as long as that run (#4012).  The quotes stay as many and only
+    the run grows (128 times): its cost alone, not the quotes', is
+    measured -- about 1.5 times as long read in linear time, 7 to 9 times
+    when each quote is checked against the run."""
     import time
 
     def seconds(depth: int, quotes: int) -> float:
@@ -2805,8 +2808,8 @@ def test_a_value_many_strings_deep_is_read_in_linear_time() -> None:
             best = min(best, time.perf_counter() - start)
         return best
 
-    small = seconds(13, 4_096)
-    assert seconds(16, 32_768) < max(16 * small, 0.5)
+    small = seconds(10, 65_536)
+    assert seconds(17, 65_536) < 4 * small
 
 
 _ESCAPED_SECRET = "hunter2'and\"TAILSECRET"

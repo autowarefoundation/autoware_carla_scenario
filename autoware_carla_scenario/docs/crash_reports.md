@@ -287,36 +287,39 @@ The rule applies to:
   as above, or a `name: value` (whose value runs to the end of the line)
   named like a secret, such as a logged `db.password=...` of a sweep case.
   The closing quote of a quoted value (#4012):
-  - is not one escaped with a `\` (`\'` in a list's `repr()`, `\"` in
-    JSON), nor a shell's `'"'"'`: those are the value's;
-  - of a value whose own quote is escaped, a string in a string
-    (`\'db.password=...\'`), is the quote escaped as its own is;
-  - is looked for on the value's line, as a `repr()` or JSON string holds
-    no line break: a value with none there ends with its line -- a
-    shell-quoted secret that ends in a `\` too -- and goes on to a later
-    line only as below.
 
-  What the reading before #4012 (to the first quote) filters is filtered
-  too. A secret value that opens a quote and leaves it open at the end of its
-  line (`'db.password=-----BEGIN ...`, `private_key: '-----BEGIN ...`, a
-  dict-valued override's `{private_key:'-----BEGIN ...`; or a quote left
-  open anywhere in the rest of a line a secret value is filtered to the end
-  of, such as a later secret's) goes on to a later line only
-  when all of these hold: every line between is a key or base64 line
-  (blanks around it, then only `A-Z a-z 0-9 + / _ -`, and `=` only as
-  padding at its end) or a PEM armour line
-  (`-----BEGIN ` or `-----END `, then upper-case letters, digits and spaces,
-  then `-----`); the line it closes on starts with
-  such a line followed by the same quote and then the line's end, a `,`, a
-  closing bracket, a blank or a quote; and the lines between and it are 200
-  or fewer. Then those lines are left out, and the closing line up to its
-  quote; the rest of that line (another key or override) is kept, and
-  filtered as any line, and the lines after it kept. A `shlex.join`-quoted
-  argument's `'"'"'` counts as one `'`. Otherwise the value ends
-  with its line, as before, and no line is left out: a log line or a
-  traceback frame, with words or other punctuation in it, never goes with
-  it (#3105). Each line then takes a second pass too (#3088), described
-  under [Two line passes](#two-line-passes) below;
+    - is not one escaped with a `\` (`\'` in a list's `repr()`, `\"` in
+      JSON), nor a shell's `'"'"'`: those are the value's;
+    - of a value whose own quote is escaped, a string in a string
+      (`\'db.password=...\'`), is the quote escaped as its own is; when
+      its line has none, the first quote there that no `\` escapes;
+    - is looked for on the value's line, as a `repr()` or JSON string holds
+      no line break: a value with none there ends with its line -- a
+      shell-quoted secret that ends in a `\` too -- and goes on to a later
+      line only as below.
+
+    What the reading before #4012 (to the first quote) filters is filtered
+    too. A secret value that opens a quote and leaves it open at the end of its
+    line (`'db.password=-----BEGIN ...`, `private_key: '-----BEGIN ...`, a
+    dict-valued override's `{private_key:'-----BEGIN ...`; or a quote left
+    open anywhere in the rest of a line a secret value is filtered to the end
+    of, such as a later secret's) goes on to a later line only
+    when all of these hold: every line between is a key or base64 line
+    (blanks around it, then only `A-Z a-z 0-9 + / _ -`, and `=` only as
+    padding at its end) or a PEM armour line
+    (`-----BEGIN ` or `-----END `, then upper-case letters, digits and spaces,
+    then `-----`); the line it closes on starts with
+    such a line followed by the same quote and then the line's end, a `,`, a
+    closing bracket, a blank or a quote; and the lines between and it are 200
+    or fewer. Then those lines are left out, and the closing line up to its
+    quote; the rest of that line (another key or override) is kept, and
+    filtered as any line, and the lines after it kept. A `shlex.join`-quoted
+    argument's `'"'"'` counts as one `'`. Otherwise the value ends
+    with its line, as before, and no line is left out: a log line or a
+    traceback frame, with words or other punctuation in it, never goes with
+    it (#3105). Each line then takes a second pass too (#3088), described
+    under [Two line passes](#two-line-passes) below;
+
 - `config.yaml`, whose values under a key named like a secret become
   `[Filtered]` however deep the key is nested (a config that holds none is
   written as composed), then filtered as text by the second line pass

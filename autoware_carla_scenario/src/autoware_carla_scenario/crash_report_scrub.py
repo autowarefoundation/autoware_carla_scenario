@@ -201,9 +201,10 @@ def _shell_quote_end(text: str, at: int, level: int) -> int:
     ``repr()``), or -1 when none is there: ``shlex.join``'s ``'`` inside a
     ``'``-quoted argument, of the value (#4012).
 
-    Read in place, never past the ``\\`` the pattern holds: each run
-    of ``\\`` it reads follows a ``"`` that follows *at* or the quote
-    after it, so the scans that call it for each quote stay linear."""
+    Read in place, up to one ``\\`` past each run the pattern holds (to
+    tell a run that is too long): each run of ``\\`` it reads follows a
+    ``"`` that follows *at* or the quote after it, so the scans that call
+    it for each quote stay linear."""
     size = len(text)
     escapes = (1 << level) - 1
     if text[at] != "'":
