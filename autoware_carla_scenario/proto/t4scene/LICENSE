@@ -210,5 +210,5 @@ The Python data definitions, Protobuf schema and codecs, Scene coverage
 requirements, and associated tests are adapted from software developed by
 TIER IV, Inc. and licensed under the Apache License, Version 2.0.
 
-Canonical schema: t4scene/proto/t4_scene.proto
-SHA-256: 8e8ef40c6ca5db88e235c5ff7a7f0dd8b6eae4bdf347e95f2386adef48719e88
+Canonical schema: t4scene/proto/t4_scene/protobuf/t4_scene.proto
+SHA-256: 0d2882acbd92568b6e206a17dc354639c5924dbf38f1a4a0be81442f5145cb34

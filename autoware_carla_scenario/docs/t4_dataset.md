@@ -16,6 +16,15 @@ uv run scenario scenario=cut_in/left ego.entity=carla_driver t4.enabled=true \
   'driver.lidars=[{logical_id: lidar_top, position_z: 2.2}]'
 ```
 
+With `driver=hyperion` the sensors are NVIDIA DRIVE Hyperion 8's seven cameras and
+its top LiDAR, whichever entity drives the ego: the dataset's channels are then
+`CAMERA_FRONT_WIDE_120FOV`, `CAMERA_CROSS_LEFT_120FOV`, ... and `LIDAR_CONCAT`
+([The Hyperion rig](driver_interface.md#the-hyperion-rig)):
+
+```bash
+uv run scenario scenario=cut_in/left driver=hyperion t4.enabled=true
+```
+
 Where the data comes from:
 
 - **An ego driven by a driver policy** (`ego.entity=carla_driver`) feeds the
