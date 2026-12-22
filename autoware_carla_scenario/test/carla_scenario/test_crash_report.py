@@ -2715,10 +2715,13 @@ def test_a_shell_quoted_secret_value_goes_on_to_its_quote(
             "+db={private_key:'AAAA\ntoken=SECRETA' SECRETB tail\nafter",
             "+db={private_key:[Filtered]\ntoken=[Filtered]\nafter",
         ),
-        # A quote after a shell's '"'"' closes the value as before.
+        # A shell's '"'"' is of the value on its own line too (#4012): it
+        # runs on to the quote after it.  Read as before #4012 as well -- to
+        # the '"'"' and then the `private_key: ` after it to the line's
+        # end -- and filtered as either reading does, so never less.
         (
             "'db.password=abc'\"'\"'private_key: 'SECRETB",
-            "'db.password=[Filtered]'\"'\"'private_key: [Filtered]",
+            "'db.password=[Filtered]",
         ),
         # A shell's '"'"' inside a "-quoted value is one '.
         (
@@ -2785,6 +2788,85 @@ def test_many_shell_quoted_secret_values_on_a_line_are_read_in_linear_time() -> 
 
     small = seconds(5_000)
     assert seconds(40_000) < max(16 * small, 0.5)
+
+
+_ESCAPED_SECRET = "hunter2'and\"TAILSECRET"
+
+
+def test_an_escaped_quote_in_a_logged_list_of_overrides_does_not_close_it() -> None:
+    """A batch logs its extra overrides as a list's ``repr()``, which
+    writes a secret holding both quotes with ``\\'``: the value runs on to
+    its closing quote, and the next override is kept (#4012)."""
+    overrides = ["+db.password=" + _ESCAPED_SECRET, "server.port=2000"]
+    text = (
+        f"INFO run: Batch execution plan: 2 scenario(s)  (extra overrides: {overrides})"
+    )
+    expected = (
+        "INFO run: Batch execution plan: 2 scenario(s)  (extra overrides: "
+        "['+db.password=[Filtered]', 'server.port=2000'])"
+    )
+    assert crash_report._sent_log_text(text.encode(), None).decode() == expected
+    assert crash_report._scrub_string(text) == expected
+    assert crash_report._scrub_string(repr(text)) == repr(expected)
+
+
+def test_an_escaped_quote_in_json_does_not_close_a_secret_value() -> None:
+    """JSON writes a ``"`` as ``\\"`` (#4012)."""
+    text = json.dumps({"overrides": ['db.password=hunter2"TAILSECRET', "x=1"]})
+    expected = '{"overrides": ["db.password=[Filtered]", "x=1"]}'
+    assert crash_report._sent_log_text(text.encode(), None).decode() == expected
+    assert crash_report._scrub_string(text) == expected
+
+
+def test_an_escaped_quote_in_an_exception_message_does_not_close_it() -> None:
+    """A ``CalledProcessError`` names its command as a list's ``repr()``
+    (#4012)."""
+    error = subprocess.CalledProcessError(
+        1, ["scenario", "+db.password=" + _ESCAPED_SECRET, "x=1"]
+    )
+    event: dict[str, Any] = {
+        "exception": {"values": [{"type": "CalledProcessError", "value": str(error)}]}
+    }
+    crash_report._scrub_event(event)
+    assert event["exception"]["values"][0]["value"] == (
+        "Command '['scenario', '+db.password=[Filtered]', 'x=1']' "
+        "returned non-zero exit status 1."
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        repr(["+db.password=abc\\", "server.port=2000"]),
+        repr(["+db.password=a'b\"c\\", "server.port=2000"]),
+        json.dumps(["db.password=abc\\", "server.port=2000"]),
+    ],
+)
+def test_an_escaped_backslash_at_a_secret_value_end_closes_it(text: str) -> None:
+    """A value that ends in a ``\\`` (``'abc\\\\'``) closes at the quote
+    after it, the next override kept (#4012)."""
+    quote = text[1]
+    expected = (
+        f"[{quote}+db.password=[Filtered]{quote}, {quote}server.port=2000{quote}]"
+    )
+    if text.startswith('["db'):
+        expected = '["db.password=[Filtered]", "server.port=2000"]'
+    assert crash_report._scrub_log_text(text) == expected
+    assert crash_report._scrub_string(text) == expected
+
+
+@pytest.mark.parametrize("secret", ["a'b", _ESCAPED_SECRET, "x\\'y'z"])
+def test_a_shell_quoted_quote_on_one_line_does_not_close_a_secret_value(
+    secret: str,
+) -> None:
+    """``shlex.join`` writes a ``'`` as ``'"'"'`` (a ``\\`` before it
+    is the value's own): on one line too, the value runs on to the quote
+    after, and the next argument is kept (#4012)."""
+    text = "INFO run " + shlex.join(["scenario", "+db.password=" + secret, "x=1"])
+    expected = "INFO run scenario '+db.password=[Filtered]' x=1"
+    assert crash_report._scrub_log_text(text) == expected
+    assert crash_report._scrub_string(text) == expected
+    assert crash_report._scrub_string(repr(text)) == repr(expected)
 
 
 @pytest.mark.parametrize(
