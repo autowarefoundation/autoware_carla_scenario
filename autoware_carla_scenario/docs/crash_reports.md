@@ -289,9 +289,9 @@ The rule applies to:
   A secret name followed by `==` is one too, whose value starts with `=`:
   `db.password==abc` is sent as `db.password=[Filtered]` (#4013); `x==1`,
   named like no secret, is a comparison and is kept. Such a comparison does
-  not end an unquoted secret value, which may hold one: after the scrub, the
-  value is filtered on over it to the next ` name=` or the line's end (never
-  into a URL), so `x=1 db.password=a b==c next=2` is sent as
+  not end a secret value, quoted or not, which may hold one: after the
+  scrub, the value is filtered on over it to the next ` name=` or the
+  line's end (never into a URL), so `x=1 db.password=a b==c next=2` is sent as
   `x=1 db.password=[Filtered] next=2`, and a comparison logged after a
   secret value (`token=abc assert a==b`) is filtered with it (#4028). A
   secret-named ` token==` still ends it, filtered itself.

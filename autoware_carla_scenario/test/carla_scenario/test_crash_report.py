@@ -4811,6 +4811,10 @@ def test_key_and_sid_are_not_filtered_and_auth_only_as_the_whole_name() -> None:
         ("token=a b==c\nnext b==c", "token=[Filtered]\nnext b==c"),
         # Never anything of a URL, whose credentials are redacted after.
         ("token=a b==c https://u:p@h/ x", "token=[Filtered] https://u:p@h/ x"),
+        # A blank kept before it.
+        ("password=a x==1 =s3://u:p@h", "password=[Filtered] s3://u:p@h"),
+        # A quoted value too, its quotes filtered with it.
+        ('password="a b" x==1 y', "password=[Filtered]"),
     ],
 )
 def test_a_comparison_does_not_end_a_secret_value(line: str, expected: str) -> None:
@@ -4863,6 +4867,31 @@ def test_a_secret_value_over_many_comparisons_is_read_in_linear_time() -> None:
         assert seconds(unit, count) < max(16 * small, 0.5), unit
 
 
+def test_many_values_on_one_long_line_are_read_past_comparisons_in_linear_time() -> (
+    None
+):
+    """The end of a line is searched for once, not again from each value
+    on it (#4028): about 5 seconds otherwise for 1.6 million characters."""
+    import time
+
+    from autoware_carla_scenario import crash_report_scrub as scrub
+
+    def seconds(count: int) -> float:
+        text = "token=[Filtered] a==1 " * count
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            scrubbed = scrub._past_comparisons(text)
+            best = min(best, time.perf_counter() - start)
+        assert scrubbed == " ".join(["token=[Filtered]"] * count)
+        return best
+
+    small = seconds(10_000)
+    # 8 times as long a line: about 8 times as long, 20 to 30 times when
+    # the end of the line is searched for from each value.
+    assert seconds(80_000) < 14 * small + 0.05
+
+
 def test_the_comparison_pass_only_takes_characters_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -4876,10 +4905,16 @@ def test_the_comparison_pass_only_takes_characters_out(
 
     def taken_out_after_filtered(before: str, after: str) -> bool:
         # `after` split at its [Filtered]: `before` is the same parts, each
-        # [Filtered] followed by whatever was taken out.
-        parts = [re.escape(part) for part in after.split(scrub._FILTERED)]
-        between = re.escape(scrub._FILTERED) + "(?s:.*?)"
-        return re.fullmatch(between.join(parts), before) is not None
+        # [Filtered] followed by whatever was taken out -- after a blank
+        # kept before a URL, when the part starts with one.
+        first, *rest = after.split(scrub._FILTERED)
+        pattern = re.escape(first)
+        for part in rest:
+            taken = "(?s:.*?)" + re.escape(part)
+            if part[:1] in (" ", "\t"):
+                taken = f"(?:{taken}|{re.escape(part[0])}(?s:.*?){re.escape(part[1:])})"
+            pattern += re.escape(scrub._FILTERED) + taken
+        return re.fullmatch(pattern, before) is not None
 
     pieces = ["password=", "token=", "db.password=", " b==", " x==y", " a==1"]
     pieces += [" auth: ", " e=f", "'", '"', " ", "\t", "\n", "+api_token==", "é"]

@@ -1362,7 +1362,9 @@ def _past_comparisons(text: str) -> str:
     quotes it leaves open, the lines it leaves out -- is as before.  Never
     anything of a URL (:func:`_urls`), whose credentials are redacted after:
     a value stops where one starts, and none is filtered that starts inside
-    one.  In linear time: each value is read from its ``[Filtered]`` on, up
+    one, and a blank is kept before one.  A quoted value is one as well,
+    its quotes filtered with it (``password="a b" x==1``).  In linear
+    time: each value is read from its ``[Filtered]`` on, up
     to the next, and the next override is searched for once from a part of
     the line, though a value cut before a URL leaves the rest to be read."""
     if "==" not in text or _FILTERED not in text:
@@ -1372,13 +1374,16 @@ def _past_comparisons(text: str) -> str:
     out: list[str] = []
     pos = 0
     searched, following = -1, -1  # the last search for the next override
+    line_end = -1  # where the line of the value ends
     found = text.find(_FILTERED)
     while found >= 0:
         value = found + len(_FILTERED)
         next_found = text.find(_FILTERED, value)
-        line_end = text.find("\n", value)
-        if line_end < 0:
-            line_end = len(text)
+        if value > line_end:
+            # Searched once a line: linear over one with many values.
+            line_end = text.find("\n", value)
+            if line_end < 0:
+                line_end = len(text)
         comparison = _NEXT_ASSIGN.match(text, value, line_end)
         if (
             comparison is not None
@@ -1401,7 +1406,10 @@ def _past_comparisons(text: str) -> str:
                 while clear > value and text[clear - 1] in " \t":
                     clear -= 1  # the blanks before the URL kept
             if clear > value:
-                out.append(text[pos:value])
+                # A blank kept before a URL the value stops at: it is
+                # read from the same place (the value's own first).
+                keep = clear < end and text[clear] not in " \t"
+                out.append(text[pos : value + keep])
                 pos = clear
                 if next_found >= 0 and next_found < clear:
                     next_found = text.find(_FILTERED, clear)
