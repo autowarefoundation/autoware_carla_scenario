@@ -567,6 +567,36 @@ def _pose_on(
     )
 
 
+def _reads_along(read_along: list[int], lane: list[int]) -> bool:
+    """Whether the lane a stop line is read along, *read_along* (from the
+    ego's lanelet to the stop line's, :func:`stop_line_lane`), is the end
+    of *lane*: the measure reads the stop line *lane* leads to, along it,
+    not one on another branch where the lane forks.  The ego's own lanelet
+    may be another that overlaps *lane*'s there and runs into it -- a
+    lanelet merging in, which the measure may take the ego to be on -- but
+    every lanelet after it must be *lane*'s."""
+    if not read_along or read_along[-1] != lane[-1]:
+        return False
+    after = read_along[1:]
+    return lane[len(lane) - len(after) :] == after
+
+
+def _stop_lines_along(lane: list[int], starts: list[float]) -> list[float]:
+    """Where along *lane*, whose lanelets start at *starts*, the stop lines
+    lying across its last lanelet are, as the measure finds them."""
+    index = MapManager.get_instance().features.stop_lines
+    return [starts[-1] + record.s for record in index.on(lane[-1])]
+
+
+def _nearest(lines: list[float], u: float, gap: float, ego_bumpers: Bumpers) -> int:
+    """Which of *lines* (:func:`_stop_lines_along`) an ego *u* metres along
+    the lane reads *gap* metres ahead of its front bumper: the one nearest
+    where that puts it.  Several lie across one lanelet metres apart; the
+    lane's curve moves the front bumper by centimetres."""
+    station = u + ego_bumpers.front + gap
+    return min(range(len(lines)), key=lambda i: abs(lines[i] - station), default=-1)
+
+
 def _transform(pose: Lanelet2Pose) -> carla.Transform:
     """Where an ego at *pose* stands."""
     at = to_carla_world(pose)
@@ -594,16 +624,24 @@ def place_at_stop_line_distance(
     and the lanelet change: *spawn*'s ``t`` and ``heading`` are kept, and
     the measure is read for an ego standing with them (#3858).
 
+    Only a read of that stop line, along that lane, counts.  Before a
+    lanelet that forks, the measure reads the nearest stop line on any
+    branch -- it does not know the route -- and where that is another
+    branch's, an ego placed there would be measured against it: there the
+    lane counts as reading nothing, and a distance reached only there is
+    refused (#3997).
+
     Small positive distances, up to the line, are found too (#3857).  0 is
     refused: the measure stops reading at the line -- past it, it reads
     nothing or the next stop line -- so an ego placed on it, nudged by
     float error once spawned, may start with no stop line ahead.
 
     Raises:
-        ValueError: When no point of that lane is *distance_m* before a stop
-            line, saying what distances it does reach; when *distance_m* is
-            negative, which the measure never reads (a stop line passed is
-            not the one ahead); when it is 0 (or NaN), see above.
+        ValueError: When no point of that lane is *distance_m* before
+            *spawn*'s stop line, read as above, saying what distances it
+            does reach; when *distance_m* is negative, which the measure
+            never reads (a stop line passed is not the one ahead); when it
+            is 0 (or NaN), see above.
     """
     if distance_m < 0.0:
         raise ValueError(
@@ -622,12 +660,17 @@ def place_at_stop_line_distance(
     # sibling, the lane the measure finds may start on the other lanelet: the
     # spawn is looked at a little way into its own lanelet too.
     length = lanelet_length(spawn.lanelet_id)
-    for s in (spawn.s, min(spawn.s + _NUDGE_M, length), max(spawn.s - _NUDGE_M, 0.0)):
+    s_read = spawn.s
+    for s_read in (
+        spawn.s,
+        min(spawn.s + _NUDGE_M, length),
+        max(spawn.s - _NUDGE_M, 0.0),
+    ):
         ahead = stop_line_lane(
             _transform(
                 Lanelet2Pose(
                     lanelet_id=spawn.lanelet_id,
-                    s=s,
+                    s=s_read,
                     t=spawn.t,
                     heading=spawn.heading,
                 )
@@ -658,15 +701,45 @@ def place_at_stop_line_distance(
         starts.append(total)
         total += length
 
+    def measured_at(u: float) -> tuple[Optional[float], list[int]]:
+        """What the measure reads for the ego *u* metres along *lane*, and
+        the lane it reads that along."""
+        at = _transform(_pose_on(lane, starts, lengths, u, spawn.t, spawn.heading))
+        return (
+            stop_line_distance_between(at, ego_bumpers),
+            stop_line_lane(at, ego_bumpers),
+        )
+
+    # The stop line the measure reads from *spawn*: which of those lying
+    # across the last lanelet of *lane* it is, by where along *lane* it lies.
+    spawn_start = starts[lane.index(spawn.lanelet_id)]
+    u_spawn = spawn_start + spawn.s
+    lines = _stop_lines_along(lane, starts)
+    # Read where the lane ahead was found: there it is read along *lane*.
+    spawn_gap, _read_along = measured_at(spawn_start + s_read)
+    spawn_line = (
+        None
+        if spawn_gap is None
+        else _nearest(lines, spawn_start + s_read, spawn_gap, ego_bumpers)
+    )
+
     def read_at(u: float) -> Optional[float]:
-        pose = _pose_on(lane, starts, lengths, u, spawn.t, spawn.heading)
-        return stop_line_distance_between(_transform(pose), ego_bumpers)
+        # Only a read of *spawn*'s own stop line, along *lane*, counts.
+        # Before a lanelet that forks, the measure reads the nearest stop
+        # line on any branch, for it does not know the route; where that is
+        # another branch's, an ego placed there would be measured against
+        # it, so the placement reads nothing there (#3997).
+        value, read_along = measured_at(u)
+        if value is None or not _reads_along(read_along, lane):
+            return None
+        if _nearest(lines, u, value, ego_bumpers) != spawn_line:
+            return None
+        return value
 
     # The stop line is the one ahead of *spawn*; along the lane the distance
     # falls metre for metre, so the answer is near where that says, and is
     # looked for only there -- not before a stop line further back.
-    u_spawn = starts[lane.index(spawn.lanelet_id)] + spawn.s
-    gap = read_at(u_spawn)
+    gap, _read_along = measured_at(u_spawn)
     if gap is None:
         raise ValueError(
             f"{STOP_LINE_DISTANCE_M}: no stop line within {AHEAD_RANGE_M:g} m "
@@ -688,8 +761,9 @@ def place_at_stop_line_distance(
         high,
         max_step=_PLACEMENT_MAX_STEP_M,
         what=(
-            f"{STOP_LINE_DISTANCE_M} on the lane through lanelet "
-            f"{spawn.lanelet_id} (lanelets {lane})"
+            f"{STOP_LINE_DISTANCE_M} to the stop line on lanelet {lane[-1]}, "
+            f"read along the lane through lanelet {spawn.lanelet_id} "
+            f"(lanelets {lane})"
         ),
     )
     return _pose_on(lane, starts, lengths, u, spawn.t, spawn.heading)

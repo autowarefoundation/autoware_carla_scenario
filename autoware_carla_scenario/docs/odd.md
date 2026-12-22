@@ -1526,7 +1526,9 @@ The range is not narrowed for it: CARLA 1.0 walks all of it.
 `stop_line_distance_m` (`target: measure`: the ego is moved along the lane its
 spawn pose is on until `stop_line_distance_m` reads it, keeping the spawn's
 lateral offset and heading, `place_at_stop_line_distance`; small distances up
-to the line are found, 0 is refused), and its own measure `red_light_duration_s`,
+to the line are found, 0 is refused, and so is a distance reached only before
+a fork, where the measure reads another branch's stop line), and its own
+measure `red_light_duration_s`,
 the seconds every light is held red (`light_switch_delay_seconds`, a raw
 setting). With the delay drawn, `timeout_after_green_seconds` counts the
 fail-safe timeout from the green light instead of from the start. A drawn
