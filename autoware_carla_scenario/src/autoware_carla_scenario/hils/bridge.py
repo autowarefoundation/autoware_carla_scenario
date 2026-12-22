@@ -167,7 +167,7 @@ _PROBE_OPTIONS = ("profiles", "angle_table", "rpm", "frame_rate")
 _ROTATING_SPREAD = 90.0
 _PARTIAL_GAP = 90.0
 
-#: Each ``lidar:MODEL`` codec (and its probe options) probed: the azimuth it
+#: Each ``lidar:MODEL`` codec (and its probe options, and hilspy) probed: the azimuth it
 #: dates scans from, or ``None`` (a frame scanner, or a failed probe).
 _ZEROS: Dict[str, Optional[float]] = {}
 _ZEROS_LOCK = threading.Lock()
@@ -179,11 +179,12 @@ _PROBE_EPOCH = 1.7e9
 
 
 def _probe_rays(
-    hilspy: ModuleType, codec: str, options: Mapping[str, Any]
+    hilspy: ModuleType, codec: str, options: Mapping[str, Any], period: float
 ) -> Tuple[np.ndarray, np.ndarray]:
     """The azimuths, degrees, of the rays of a ring of points, all around and
     over many elevations, that *codec* keeps, and the time, seconds after the
-    scan's timestamp, it dates each at, read back through it in memory."""
+    scan's timestamp, it dates each at, read back through it in memory, the
+    clock advanced over a few of its scans' *period*."""
     url = f"mem://hils-lidar-probe-{next(_zero_probes)}"
     clock = hilspy.Clock(_PROBE_EPOCH)
     receiver = hilspy.open(url, codec, frame="packet", **options)
@@ -202,7 +203,8 @@ def _probe_rays(
                     "timestamp": _PROBE_EPOCH,
                 },
             )
-            clock.advance(5.0)
+            # Long enough for a slow sensor's packets, paced over its period.
+            clock.advance(3.0 * period + 1.0)
             azimuths: List[np.ndarray] = []
             times: List[np.ndarray] = []
             while True:
@@ -235,7 +237,7 @@ def _codec_zero(
     given = {k: options[k] for k in _PROBE_OPTIONS if options and k in options}
     if "rpm" not in given and "frame_rate" not in given:
         given["rpm"] = 600.0
-    key = repr((codec, sorted(given.items())))
+    key = repr((id(hilspy), codec, sorted(given.items())))
     with _ZEROS_LOCK:
         if key in _ZEROS:
             return _ZEROS[key]
@@ -246,7 +248,7 @@ def _codec_zero(
                 if "frame_rate" in given
                 else 60.0 / float(given["rpm"])
             )
-            azimuth, dated = _probe_rays(hilspy, codec, given)
+            azimuth, dated = _probe_rays(hilspy, codec, given, period)
             # The azimuth each ray would be dated from, were the codec's a
             # rotation: the same for all, but for its channels' offsets.
             dated_from = (azimuth - dated / period * 360.0) % 360.0

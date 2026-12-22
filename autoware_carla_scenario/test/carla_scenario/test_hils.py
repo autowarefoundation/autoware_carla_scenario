@@ -1456,6 +1456,39 @@ def world() -> _World:
     return w
 
 
+#: How long a sensor takes to attach in the tests that date LiDAR scans on
+#: the simulated clock: at once, or longer than the clock takes to follow
+#: the wall clock meanwhile (``_STEP_POLL_S``), as a slow machine may.
+_ATTACH_DELAYS = (0.0, 0.03)
+
+
+@pytest.fixture(params=_ATTACH_DELAYS, ids=["quick_attach", "slow_attach"])
+def attach_delay(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> float:
+    from autoware_carla_scenario.hils import bridge as module
+
+    delay = float(request.param)
+    if delay:
+        attach = module._SensorDevice.attach
+
+        def slow(self: Any, *args: Any, **kwargs: Any) -> None:
+            time.sleep(delay)
+            attach(self, *args, **kwargs)
+
+        monkeypatch.setattr(module._SensorDevice, "attach", slow)
+    return delay
+
+
+def _clock_of(bridge: Any, elapsed: float) -> float:
+    """The simulated clock's time of the world's *elapsed* seconds, once
+    ticks tie the two: while a sensor attaches the clock follows the wall
+    clock, so its time before the first tick is not the world's then."""
+    dated = bridge._clock_time(elapsed)
+    assert dated is not None
+    return float(dated)
+
+
 def _bridge(document: dict[str, Any], world: _World) -> Any:
     from autoware_carla_scenario.hils.bridge import HilsBridge
 
@@ -1733,6 +1766,7 @@ def test_wall_clock_lidar_survives_an_empty_revolution(
         receiver.close()
 
 
+@pytest.mark.usefixtures("attach_delay")
 def test_simulated_clock_lidar_revolutions_are_dated_by_their_measurement(
     world: _World,
 ) -> None:
@@ -1758,7 +1792,6 @@ def test_simulated_clock_lidar_revolutions_are_dated_by_their_measurement(
     )
     try:
         assert bridge.clock is not None
-        start = float(bridge.clock.now)  # the world's 0.05 s, its first tick
         world.tick()
         bridge.step()
         [sensor] = world.sensors
@@ -1778,6 +1811,7 @@ def test_simulated_clock_lidar_revolutions_are_dated_by_their_measurement(
         dated = min(float(p["timestamp"]) for p in packets)
         # Azimuth 0 dated at the world's 0.025 s on the clock (which started
         # at its 0.05 s): each half's rays centred on when it was measured.
+        start = _clock_of(bridge, 0.05)  # the world's first tick, on the clock
         assert dated == pytest.approx(start - 0.025, abs=0.005)
         assert dated < float(bridge.clock.now) - 0.15
     finally:
@@ -1828,6 +1862,7 @@ _AT128_ELEVATIONS = tuple(float(e) for e in np.arange(-12.5, 13.0, 0.5))
         ("lidar:Pandar-AT128", 360.0, _AT128_ELEVATIONS, None),
     ],
 )
+@pytest.mark.usefixtures("attach_delay")
 def test_simulated_clock_lidar_rays_are_dated_when_carla_measured_them(
     world: _World,
     codec: str,
@@ -1865,7 +1900,6 @@ def test_simulated_clock_lidar_rays_are_dated_when_carla_measured_them(
     arc = fov * 10.0 * dt  # half a revolution a tick
     try:
         assert bridge.clock is not None
-        start = float(bridge.clock.now)  # the world's 0.05 s, its first tick
         world.tick()
         bridge.step()
         [sensor] = world.sensors
@@ -1879,6 +1913,7 @@ def test_simulated_clock_lidar_rays_are_dated_when_carla_measured_them(
         for _ in range(4):
             world.tick()
             bridge.step()
+        start = _clock_of(bridge, 0.05)  # the world's first tick, on the clock
         packets = _drain(receiver)
         decoded: List[float] = []
         measured_ticks: List[int] = []
@@ -1959,8 +1994,12 @@ def _renamed_profiles(directory: Path, model: str, name: str) -> Path:
                 elif key & 7 == 2:
                     length, offset = _varint(profile, offset)
                     offset += length
+                elif key & 7 in (1, 5):
+                    offset += 8 if key & 7 == 1 else 4
                 else:
-                    offset += {1: 8, 5: 4}[key & 7]
+                    pytest.skip(
+                        f"hilspy's {model} profile has a field this cannot read"
+                    )
                 fields.append((key, profile[begin:offset]))
             renamed = _field(1, name.encode())
             for key, value in fields:
@@ -1977,6 +2016,8 @@ def _renamed_profiles(directory: Path, model: str, name: str) -> Path:
     [
         ("lidar:vlp16", 600, 0.0),
         ("lidar:VLP-16", 1200, 0.0),
+        ("lidar:vlp16", 6, 0.0),  # a revolution in 10 s: probed whole
+        ("lidar:at128", 6, "at128"),
         ("lidar:Pandar-XT32", 600, 0.0),
         ("lidar:pandar_qt128", 600, 0.0),
         ("lidar:hdl64e", 300, 0.0),
@@ -2024,10 +2065,14 @@ def test_a_lidar_codec_is_dated_by_what_it_does_not_its_name(
 
 
 def test_a_lidar_codec_that_cannot_be_probed_keeps_the_sweep_s_dating(
-    caplog: pytest.LogCaptureFixture,
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Dated by when its sweep started, and said so once.
+    from autoware_carla_scenario.hils import bridge as module
     from autoware_carla_scenario.hils.bridge import _codec_zero
+
+    # Whatever probed it before in this process.
+    monkeypatch.setattr(module, "_ZEROS", {})
 
     with caplog.at_level(logging.WARNING):
         assert _codec_zero(hilspy, "lidar:no_such_model_3989") is None
@@ -2037,6 +2082,7 @@ def test_a_lidar_codec_that_cannot_be_probed_keeps_the_sweep_s_dating(
 
 
 @pytest.mark.parametrize("codec", ["lidar:nova", "lidar:Cepton-Nova", "renamed"])
+@pytest.mark.usefixtures("attach_delay")
 def test_simulated_clock_frame_scanner_frames_start_where_the_sweep_did(
     world: _World, codec: str, tmp_path: Path
 ) -> None:
@@ -2073,7 +2119,6 @@ def test_simulated_clock_frame_scanner_frames_start_where_the_sweep_did(
     dt, fov = 0.05, 60.0
     try:
         assert bridge.clock is not None
-        start = float(bridge.clock.now)  # the world's 0.05 s, its first tick
         world.tick()
         bridge.step()
         [sensor] = world.sensors
@@ -2092,6 +2137,7 @@ def test_simulated_clock_frame_scanner_frames_start_where_the_sweep_did(
         for p in packets:
             x, y = np.asarray(p["x"], np.float64), np.asarray(p["y"], np.float64)
             ticks.update(np.rint(np.hypot(x, y) - 10.0).astype(int).tolist())
+        start = _clock_of(bridge, 0.05)  # the world's first tick, on the clock
         assert ticks == {0, 1}  # the frame CARLA swept from its start
         dated = min(float(p["timestamp"]) for p in packets)
         # The world's 0.0 s, when the sweep started, on the clock.
@@ -2118,6 +2164,7 @@ class _Sends:
     ("rotation_frequency", "miss"),
     [(13.0, 0.0), (15.0, 0.0), (10.0, 0.45), (7.0, 0.2)],
 )
+@pytest.mark.usefixtures("attach_delay")
 def test_simulated_clock_lidar_revolutions_never_step_back(
     world: _World, rotation_frequency: float, miss: float
 ) -> None:
@@ -2149,7 +2196,6 @@ def test_simulated_clock_lidar_revolutions_never_step_back(
     rng = np.random.default_rng(3989)
     try:
         assert bridge.clock is not None
-        start = float(bridge.clock.now)  # the world's 0.05 s, its first tick
         world.tick()
         bridge.step()
         [sensor] = world.sensors
@@ -2170,6 +2216,7 @@ def test_simulated_clock_lidar_revolutions_never_step_back(
             )
             world.tick()
             bridge.step()
+        start = _clock_of(bridge, 0.05)  # the world's first tick, on the clock
         assert len(sends.scans) >= 10
         last = -math.inf
         for scan in sends.scans:
@@ -2189,6 +2236,7 @@ def test_simulated_clock_lidar_revolutions_never_step_back(
         bridge.close()
 
 
+@pytest.mark.usefixtures("attach_delay")
 def test_simulated_clock_lidar_sends_nothing_of_an_empty_revolution(
     world: _World,
 ) -> None:
@@ -2214,7 +2262,6 @@ def test_simulated_clock_lidar_sends_nothing_of_an_empty_revolution(
     )
     try:
         assert bridge.clock is not None
-        start = float(bridge.clock.now)  # the world's 0.05 s, its first tick
         world.tick()
         bridge.step()
         [sensor] = world.sensors
@@ -2240,6 +2287,7 @@ def test_simulated_clock_lidar_sends_nothing_of_an_empty_revolution(
         # Dated by its own measurements (azimuth 0 at the world's 0.225 s,
         # centred on them), not by the empty one's.
         dated = min(float(p["timestamp"]) for p in packets)
+        start = _clock_of(bridge, 0.05)  # the world's first tick, on the clock
         assert dated == pytest.approx(start + 0.175, abs=1e-3)
     finally:
         bridge.close()
