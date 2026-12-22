@@ -1480,6 +1480,142 @@ def _past_doubled_quotes(text: str) -> str:
     return "".join(out)
 
 
+def _swallowed_quote_cuts(
+    line: str, spans: list[tuple[int, int]], urls: list[tuple[int, int]]
+) -> list[tuple[int, int]]:
+    """What of *line* :func:`_scrub_log_text` takes out after its spans
+    (*spans*, merged, each a ``[Filtered]``) when one of them holds the
+    opening quote and the name of a quoted secret-named ``name=``
+    (:func:`_log_assignments`) but not its closing quote: as of
+    ``token=abc 'db.password=foo bar=baz'``, whose unquoted ``token=`` the
+    scrub filtered to `` bar=``.  Each is the rest of that quoted value,
+    from the span's end to its closing quote, read as the scrub reads one
+    (:func:`_closing_quote_on_line`), which is kept, or to the line's end
+    when the line does not close it (#4033); but never what a span
+    filters, nor anything of *urls* (:func:`_urls`, spans of *line*), the
+    blanks before one kept.
+
+    In linear time: a value is read only from past the closing quote of
+    the last one read, and a quote as many strings deep as none closes on
+    the line is not looked for again at that depth."""
+    cuts: list[tuple[int, int]] = []
+    k = 0  # the first of `spans` that may hold the next name
+    read_to = 0  # where the last value read was read to
+    unclosed: set[int] = set()  # the levels no quote closes from a value
+    at = 0  # the first of `urls` that may end after a cut from here on
+    for start, name_end, quote, name in _log_assignments(line):
+        if not quote or start < read_to:
+            continue
+        while k < len(spans) and spans[k][1] < name_end:
+            k += 1
+        if k == len(spans):
+            break
+        first, last = spans[k]
+        if start < first or not _key_named_like_a_secret(name):
+            continue
+        level = _quote_level(_escapes_before(line, start, 0))
+        closing = -1
+        if level not in unclosed:
+            closing = _closing_quote_on_line(line, quote, name_end, level)
+            if closing < 0:
+                unclosed.add(level)
+        if closing < 0 and level:
+            # None as deep: the string it is in ends on the line.
+            closing = _closing_quote_on_line(line, quote, name_end)
+        end = len(line) if closing < 0 else closing
+        read_to = end
+        # The gaps between the spans from this one on, up to `end`.
+        gap = k
+        while gap < len(spans) and spans[gap][1] < end:
+            gap_start = spans[gap][1]
+            gap += 1
+            cut_end = min(spans[gap][0] if gap < len(spans) else len(line), end)
+            while at < len(urls) and urls[at][1] <= gap_start:
+                at += 1
+            clear = _clear_of(gap_start, cut_end, urls, at)
+            if clear < 0:
+                break
+            if clear < cut_end:
+                while clear > gap_start and line[clear - 1] in " \t":
+                    clear -= 1  # the blanks before the URL kept
+            if clear > gap_start:
+                cuts.append((gap_start, clear))
+            if clear < cut_end:
+                break
+        if closing < 0:
+            break
+    return _merged(cuts)
+
+
+def _render_cut(
+    line: str, spans: list[tuple[int, int]], cuts: list[tuple[int, int]]
+) -> str:
+    """*line* rendered with *spans* (:func:`_render`), and *cuts*, spans
+    of it between those, taken out."""
+    out: list[str] = []
+    pos = 0
+    for first, last, filtered in sorted(
+        [(a, b, True) for a, b in _merged(spans)] + [(a, b, False) for a, b in cuts]
+    ):
+        out.append(line[pos:first])
+        if filtered:
+            out.append(_FILTERED)
+        pos = last
+    out.append(line[pos:])
+    return "".join(out)
+
+
+def _removed_after_filtered(sent: str, candidate: str) -> str:
+    """*sent*, a scrubbed text, with each of its lines that *candidate*
+    differs on only by characters taken out right after a ``[Filtered]``
+    of it -- the same ``[Filtered]`` in both, and the rest of the line the
+    same -- as *candidate* has it: but never with anything of a URL of
+    *sent* (:func:`_urls`) taken out, whose credentials are redacted after.
+
+    So it sends nothing more than *sent*, whatever *candidate* is: it only
+    takes characters out, each the next to a ``[Filtered]``, and none across
+    a line break.  In linear time: each line is split and compared once."""
+    if sent == candidate or _FILTERED not in sent:
+        return sent
+    sent_lines = sent.split("\n")
+    candidate_lines = candidate.split("\n")
+    if len(sent_lines) != len(candidate_lines):
+        return sent
+    urls = _urls(sent) if "://" in sent else []
+    at = 0  # the first of `urls` that may end after a cut from here on
+    start = 0  # where the line starts in `sent`
+    for index, (line, other) in enumerate(
+        zip(sent_lines, candidate_lines, strict=True)
+    ):
+        line_start = start
+        start += len(line) + 1
+        if line == other:
+            continue
+        parts = line.split(_FILTERED)
+        others = other.split(_FILTERED)
+        if len(parts) != len(others) or parts[0] != others[0]:
+            continue
+        cuts: list[tuple[int, int]] = []
+        pos = line_start + len(parts[0])
+        for part, kept in zip(parts[1:], others[1:], strict=True):
+            pos += len(_FILTERED)
+            if not part.endswith(kept):
+                cuts = []
+                break
+            if len(part) > len(kept):
+                cuts.append((pos, pos + len(part) - len(kept)))
+            pos += len(part)
+        clear = True
+        for first, last in cuts:
+            while at < len(urls) and urls[at][1] <= first:
+                at += 1
+            if at < len(urls) and urls[at][0] < last:
+                clear = False
+        if cuts and clear:
+            sent_lines[index] = other
+    return "\n".join(sent_lines)
+
+
 def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str:
     """*text*, log lines, with every secret-named pair filtered: a
     ``name=value`` or ``repr()`` pair (:func:`_scrub_text`), and a
@@ -1514,7 +1650,11 @@ def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str
     =====================  ==========================  =====================
 
     The second filters nothing of a URL in what the first sends
-    (:func:`_urls`), whose credentials are redacted after.
+    (:func:`_urls`), whose credentials are redacted after.  After both, a
+    quoted secret value whose opening quote a ``[Filtered]`` holds is taken
+    out to its closing quote (:func:`_swallowed_quote_cuts`, #4033), only
+    where that takes characters out of the text sent and nothing else
+    (:func:`_removed_after_filtered`).
 
     *last* false runs the first alone, for a text another scrub reads
     after, so that the later scrub reads what it read before.  The chains,
@@ -1591,6 +1731,9 @@ def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str
     start = 0  # where the line starts in `before`
     glued_to = (-1, 0)  # where a value the new pass alone leaves open goes
     sent: list[str | None] = list(kept)
+    # The lines whose quoted secret values a [Filtered] cut, taken out to
+    # their closing quotes (:func:`_swallowed_quote_cuts`).
+    swallowed: dict[int, str] = {}
     for row, (index, cut, line, spans) in enumerate(read):
         end = start + len(kept[row])
         # The URLs of the line, in it as `kept[row]`, then as `line`.
@@ -1610,13 +1753,29 @@ def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str
             sent[row] = None
         elif more:
             sent[row] = _render(line, spans + more)
+        if sent[row] is not None and (spans or more) and ("'" in line or '"' in line):
+            final = _merged(spans + more)
+            cuts = _swallowed_quote_cuts(line, final, inline)
+            if cuts:
+                swallowed[row] = _render_cut(line, final, cuts)
         start = end + 1
     # Last, the values the scrub ended at a comparison or a YAML `''`
     # filtered on: only characters taken out, so that it sends nothing more
     # (#4028, #4035).
-    return _past_doubled_quotes(
+    scrubbed = _past_doubled_quotes(
         _past_comparisons("\n".join(line for line in sent if line is not None))
     )
+    if not swallowed:
+        return scrubbed
+    # Then the rest of a quoted secret value a [Filtered] holds the opening
+    # quote of, as one more step on the text sent: only characters taken
+    # out of it, so that it sends nothing more (#4033).
+    for row, line in swallowed.items():
+        sent[row] = line
+    candidate = _past_doubled_quotes(
+        _past_comparisons("\n".join(line for line in sent if line is not None))
+    )
+    return _removed_after_filtered(scrubbed, candidate)
 
 
 #: A command-line argument that sets a value: Hydra's ``key=value``,

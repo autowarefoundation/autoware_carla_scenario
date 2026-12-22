@@ -167,6 +167,7 @@ from .crash_report_scrub import _LONGEST_DENYLISTED as _LONGEST_DENYLISTED
 from .crash_report_scrub import _name_is_secret as _name_is_secret
 from .crash_report_scrub import _NEXT_ASSIGN as _NEXT_ASSIGN
 from .crash_report_scrub import _OPENING as _OPENING
+from .crash_report_scrub import _removed_after_filtered as _removed_after_filtered
 from .crash_report_scrub import _REPR_NAME as _REPR_NAME
 from .crash_report_scrub import _scrub_argument as _scrub_argument
 from .crash_report_scrub import _scrub_log_text as _scrub_log_text
@@ -694,6 +695,7 @@ def _scrub_event(event: Any) -> None:
         for part in parts:
             _scrub_dict(request.get(part))
     extra = event.get("extra")
+    record_message = extra.get("message") if isinstance(extra, dict) else None
     _scrub_dict(extra, again=_keys_of(extra, {"sys.argv": list, "message": str}))
     if isinstance(extra, dict) and isinstance(extra.get("sys.argv"), list):
         # Each argument whole, as context.json sends it: the dict scrub
@@ -705,8 +707,17 @@ def _scrub_event(event: Any) -> None:
             for a in extra["sys.argv"]
         ]
     if isinstance(extra, dict) and isinstance(extra.get("message"), str):
-        # The message of a captured log record, scrubbed as the log is.
-        extra["message"] = _scrub_log_text(extra["message"])
+        # The message of a captured log record, scrubbed as the log is; and
+        # what the log's scrub of it takes out after a [Filtered] that this
+        # one, reading the extra data's, keeps, taken out too: only
+        # characters next to a [Filtered], so that it sends nothing more
+        # (#4033).
+        scrubbed = _scrub_log_text(extra["message"])
+        if isinstance(record_message, str) and _FILTERED in scrubbed:
+            scrubbed = _removed_after_filtered(
+                scrubbed, _scrub_log_text(record_message)
+            )
+        extra["message"] = scrubbed
     _scrub_dict(event.get("user"))
     _scrub_dict(event.get("contexts"))
     crumbs = event.get("breadcrumbs")
