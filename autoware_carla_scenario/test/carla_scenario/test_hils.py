@@ -2070,7 +2070,7 @@ def test_a_lidar_codec_is_dated_from_the_codec_s_zero(
 def test_a_slow_lidar_codec_is_dated_as_at_its_usual_rate(
     codec: str, rpm: float, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # A revolution in 10 or 20 s fires up to 125000 packets: the probe reads
+    # A revolution in 10 to 50 s fires up to 125000 packets: the probe reads
     # them back as they come, not all at once past its receiver's queue,
     # which would drop the oldest and leave a whole circle looking like a
     # part of one (#3999).
