@@ -4318,13 +4318,8 @@ def test_only_the_last_scrub_of_a_text_runs_the_glued_pass(
         "stacktrace": {"frames": [dict(frame, vars=nested())]},
         "spans": [{"data": nested()}],
     }
-    (message,) = re.findall(r"ID\d+Z", event["extra"]["message"])
     crash_report._scrub_event(event)
     assert len(steps) > 200
-    # The captured message is scrubbed whole once more, as the log is, when
-    # it holds a [Filtered], for what that takes out after one only: never
-    # read again (#4033).
-    assert steps.pop(message) in (["log", "last"], ["log", "last", "last"])
     for found, taken in steps.items():
         assert taken.count("last") <= 1 and "last" not in taken[:-1], (found, taken)
 
