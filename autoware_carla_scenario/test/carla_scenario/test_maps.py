@@ -4408,6 +4408,46 @@ class TestMapsScanFollowUps:
         assert url_cache_key("https://h/o/r") == "https://h/o/r"
 
     @pytest.mark.parametrize(
+        ("text", "redacted"),
+        [
+            ("https://h,https://TOKEN@g/o/r", "https://h,https://***@g/o/r"),
+            ("see https://a.b;https://u:PW@g/x", "see https://a.b;https://u:***@g/x"),
+            (
+                repr("a https://h\thttps://u:PW@g/o/r"),
+                repr("a https://h\thttps://u:***@g/o/r"),
+            ),
+            ("https://h:80|ftp://TOKEN@g", "https://h:80|ftp://***@g"),
+            (
+                "https://u:p@[::1]:8,https://T@g,https://v:q@k/p",
+                "https://u:***@[::1]:8,https://***@g,https://v:***@k/p",
+            ),
+            ("https://h,ssh://git@g/o/r", "https://h,ssh://git@g/o/r"),
+            ("https://h,https://g/o/r", "https://h,https://g/o/r"),
+        ],
+    )
+    def test_redacted_url_of_a_url_glued_to_the_one_before(
+        self, text: str, redacted: str
+    ) -> None:
+        """A ``://`` inside the authority before it starts another URL, whose
+        userinfo is redacted too; the hosts and paths are kept (#4040)."""
+        from autoware_carla_scenario.maps.source import redacted_url
+
+        assert redacted_url(text) == redacted
+
+    def test_a_glued_url_keeps_the_cache_key(self) -> None:
+        """Only redacting reads a glued URL: cache keys do not move (#4040)."""
+        from autoware_carla_scenario.maps.source import (
+            url_cache_key,
+            url_without_password,
+        )
+
+        text = "https://h,https://TOKEN@g/o/r"
+        assert url_cache_key(text) == text
+        assert url_without_password("https://h,https://u:p@g") == (
+            "https://h,https://u:p@g"
+        )
+
+    @pytest.mark.parametrize(
         ("uri", "repo_url", "ref", "path"),
         [
             (

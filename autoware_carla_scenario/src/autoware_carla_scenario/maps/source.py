@@ -148,6 +148,12 @@ def _rewrite_userinfo(text: str, redact: bool, drop_token_user: bool = False) ->
         end = authority_start
         while end < len(text) and text[end] not in _AUTHORITY_END:
             end += 1
+        if redact and text.startswith("://", end - 1):
+            # Another URL's ``://`` ends this authority, with nothing
+            # between the two (``https://h,https://TOKEN@g``): end it where
+            # that URL's scheme starts, so the next round reads that URL's
+            # userinfo too (#4040).  A cache key reads the text as it did.
+            end -= 1 + len(_scheme_before(text, end - 1))
         authority = text[authority_start:end]
         at = authority.rfind("@")
         pieces.append(text[start:authority_start])
