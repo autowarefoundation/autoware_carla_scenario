@@ -98,7 +98,8 @@ local variables, the command line, the breadcrumbs) and `repro.sh` too. Only
 the userinfo of a URL is redacted, not a token in its query. A token given
 as the user name (`https://TOKEN@host/o/r`) is redacted even with letters
 glued before the scheme, as a `repr()` glues the `t` of a tab
-(`'clone\thttps://***@host/o/r'`). A `repro.sh`
+(`'clone\thttps://***@host/o/r'`). The userinfo of a URL glued to the one
+before it (`https://h,https://TOKEN@g/o/r`) is redacted too. A `repro.sh`
 that holds a redacted URL does not run as it is: a comment at its top says so.
 Put the credentials back (`***`) before running it, or pass the source again
 as an extra argument, which comes after the script's own and wins:

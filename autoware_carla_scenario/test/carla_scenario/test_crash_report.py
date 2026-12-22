@@ -4123,6 +4123,34 @@ def test_a_url_whose_scheme_is_inside_another_s_authority_is_kept_whole() -> Non
     assert "SEK" not in sent and "s3://u:***@b/o/r.git" in sent, sent
 
 
+#: URLs glued to the one before, a ``://`` inside its authority (#4040).
+_URLS_GLUED_TO_A_URL = [
+    "https://h,https://SEK@g/o/r",
+    "see https://a.b;https://u:SEK@g/x",
+    repr("a https://h\thttps://u:SEK@g/o/r"),
+    json.dumps("a https://h\nhttps://u:SEK@g/o/r"),
+]
+
+
+@pytest.mark.parametrize("text", _URLS_GLUED_TO_A_URL)
+def test_a_url_glued_to_the_one_before_has_its_credentials_redacted(
+    text: str,
+) -> None:
+    """A URL whose ``://`` falls inside the authority of the one before,
+    with nothing between them, is redacted in every part of a report: the
+    event, the log, ``context.json``, ``config.yaml`` (#4040)."""
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    sent = crash_report._redact_event({"extra": {"x": text}}, None)["extra"]["x"]
+    assert "SEK" not in sent and "@g/" in sent, sent
+    log = redacted_url(crash_report._scrub_log_text(text + "\n"))
+    assert "SEK" not in log and "@g/" in log, log
+    context = crash_report._redacted(crash_report._scrubbed_context({"argv": [text]}))
+    assert "SEK" not in json.dumps(context), context
+    config = _sent_config(f"map:\n  source: {json.dumps(text)}\n")
+    assert "SEK" not in config and "@g/" in config, config
+
+
 def test_a_config_is_sent_as_before_3088_with_spans_filtered() -> None:
     """The new pass filters ``config.yaml`` as sent before #3088 -- scrubbed,
     written anew only when that scrub changed it, its URLs' credentials
