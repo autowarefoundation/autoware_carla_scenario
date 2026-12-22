@@ -4529,9 +4529,9 @@ def test_an_override_skips_a_held_vehicle_gone_from_sumo_unseen(
         forget_visibility()
 
 
-def _jam_teleport(backend: Any, world: Any) -> str:
-    """Put a vehicle of SUMO's own in a jam teleport and tick until it is in
-    it: stuck behind a stopped car on arm 2 (``--time-to-teleport 3`` in
+def _jam_teleport(backend: Any, world: Any, type_id: str = "DEFAULT_VEHTYPE") -> str:
+    """Put a vehicle of SUMO's own, of the type *type_id*, in a jam teleport
+    and tick until it is in it: stuck behind a stopped car on arm 2 (``--time-to-teleport 3`` in
     ``sumo_args``), it jumps onto arm 3, which stopped cars fill, and travels
     it at the 0.5 m/s it is given until :func:`_land` makes room.  Mid-jump
     SUMO leaves it out of ``getIDList``, though it still knows it (#4008)."""
@@ -4540,16 +4540,24 @@ def _jam_teleport(backend: Any, world: Any) -> str:
     tc.route.add("packed", ["3.bwd"])
     tc.vehicle.add("blocker", "jam", departLane="0", departPos="60")
     tc.vehicle.setStop("blocker", "2.fwd", pos=65, laneIndex=0, duration=10000)
-    tc.vehicle.add("jumper", "jam", departLane="0", departPos="50")
+    tc.vehicle.add("jumper", "jam", typeID=type_id, departLane="0", departPos="50")
     tc.vehicle.setLaneChangeMode("jumper", 0)
+    # Bumper to bumper: not even a bicycle fits between them.
+    tc.vehicletype.copy("DEFAULT_VEHTYPE", "packed")
+    tc.vehicletype.setMinGap("packed", 0.2)
     for lane in (0, 1):
-        for k in range(13):
+        for k in range(20):  # the whole 105 m
             packed = f"packed{lane}_{k}"
+            front = 104.9 - 5.25 * k
             tc.vehicle.add(
-                packed, "packed", departLane=str(lane), departPos=str(5 + 7.8 * k)
+                packed,
+                "packed",
+                typeID="packed",
+                departLane=str(lane),
+                departPos=str(front),
             )
             tc.vehicle.setStop(
-                packed, "3.bwd", pos=6 + 7.8 * k, laneIndex=lane, duration=10000
+                packed, "3.bwd", pos=front, laneIndex=lane, duration=10000
             )
     tc.edge.setMaxSpeed("3.bwd", 0.5)
     while "jumper" not in tc.vehicle.getTeleportingIDList():
@@ -4666,6 +4674,29 @@ def test_a_run_wide_override_draws_for_a_vehicle_in_a_jam_teleport(
         assert backend._vehicle_draws[jumper]["accel"] == pytest.approx(1.7)
         turns = [sumo_id for sumo_id, _held in backend._in_turn()]
         assert jumper in turns and turns == sorted(turns)
+    finally:
+        backend.close()
+
+
+@needs_sumo
+def test_a_bicycle_override_draws_for_a_bicycle_in_a_jam_teleport(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """A bicycle override gives a bicycle mid-jump its new draws, as it does
+    the bicycles on the road (#4008)."""
+    from autoware_carla_scenario.traffic.parameters import BicycleParameters, Spread
+
+    backend, world, _npc, _ego = _prepared(
+        crossroads, tmp_path, sumo_args=["--time-to-teleport", "3"]
+    )
+    tc = backend._traci
+    try:
+        backend.tick(world, 0.0)
+        jumper = _jam_teleport(backend, world, "DEFAULT_BIKETYPE")
+        assert tc.vehicle.getVehicleClass(jumper) == "bicycle"
+        assert tc.vehicle.getDecel(jumper) != pytest.approx(1.3)
+        backend.override_bicycle_parameters(world, BicycleParameters(decel=Spread(1.3)))
+        assert tc.vehicle.getDecel(jumper) == pytest.approx(1.3)
     finally:
         backend.close()
 

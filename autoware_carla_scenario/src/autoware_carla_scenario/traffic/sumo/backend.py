@@ -1018,7 +1018,7 @@ class SumoTrafficBackend(TrafficBackend):
         )
         if not self._running:
             return
-        for sumo_id in self._traci.vehicle.getIDList():
+        for sumo_id in self._known_vehicles():
             if sumo_id not in self._external and self._is_bicycle(sumo_id):
                 self._draw_bicycle(sumo_id, overrides)
 
