@@ -427,6 +427,64 @@ def test_the_lane_before_a_stop_line_is_the_one_straight_behind(
     assert placement._lanelets_before(46, AHEAD_RANGE_M)[0] == 428
 
 
+def _stop_line_lane_at(pose: Lanelet2Pose, bumpers: Bumpers) -> list[int]:
+    from autoware_carla_scenario.measures import stop_line_lane
+
+    at = to_carla_world(pose)
+    return stop_line_lane(
+        carla.Transform(
+            carla.Location(x=at.x, y=at.y, z=at.z), carla.Rotation(yaw=at.yaw)
+        ),
+        bumpers,
+    )
+
+
+#: Lanelet 124209's lane to its stop line, on lanelet 3001220.  Back from it
+#: the lane runs through 583, 543 and 306; 543 forks into 583 and 581, whose
+#: branch leads to the stop line on 3001225 (#3997).
+_SPAWN_BRANCH = [583, 124199, 124204, 124209, 584, 554, 3001220]
+
+
+@pytest.mark.parametrize("distance", [20.0, 25.0])
+def test_the_stop_line_placement_reads_the_spawn_s_own_stop_line(
+    monkeypatch: pytest.MonkeyPatch, distance: float
+) -> None:
+    """Behind the fork on 543 the measure reads the stop line on 3001225, the
+    other branch's, 25 m away at 543 s=0.41: the ego is placed where it reads
+    the spawn's own, on 583 for 25 m (#3997)."""
+    from autoware_carla_scenario.placement import place_at_stop_line_distance
+
+    _fixture_map(monkeypatch)
+    bumpers = Bumpers(front=2.4, rear=2.4)
+    spawn = Lanelet2Pose(lanelet_id=124209, s=5.8)
+
+    pose = place_at_stop_line_distance(spawn, distance, ego_bumpers=bumpers)
+
+    read_along = _stop_line_lane_at(pose, bumpers)
+    assert read_along == _SPAWN_BRANCH[_SPAWN_BRANCH.index(pose.lanelet_id) :]
+    value = _stop_line_distance_at(pose, bumpers)
+    assert value is not None
+    assert value == pytest.approx(distance, abs=0.01)
+
+
+def test_a_stop_line_distance_reached_only_behind_a_fork_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """30 m before the spawn's stop line lies behind the fork on 543, where
+    the measure reads the other branch's, nearer: it was placed on 306 at
+    s=9.79, reading 30 m to the stop line on 3001225 and 32.6 m from the
+    spawn's (#3997)."""
+    from autoware_carla_scenario.placement import place_at_stop_line_distance
+
+    _fixture_map(monkeypatch)
+    with pytest.raises(ValueError, match="stop line on lanelet 3001220"):
+        place_at_stop_line_distance(
+            Lanelet2Pose(lanelet_id=124209, s=5.8),
+            30.0,
+            ego_bumpers=Bumpers(front=2.4, rear=2.4),
+        )
+
+
 def test_the_solver_says_what_it_can_reach() -> None:
     with pytest.raises(
         ValueError, match=r"the gap cannot read 40: .* reads 0\.00 to 20\.00"
