@@ -352,6 +352,9 @@ class CommonRoadWorker:
         # Set by close(): a request that fails from then on closes the pipe
         # it holds, which close() did not wait for.
         self._closing = False
+        # Set once the worker's process group has been sent SIGKILL: it is
+        # not sent again, as the group's id may name another group by then.
+        self._group_killed = False
         # The guard's lifeline (_GUARD): held open until the worker is gone.
         lifeline_read, _, self._lifeline = _parent_only_pipe()
         try:
@@ -722,7 +725,10 @@ class CommonRoadWorker:
         for it forever (#1775).  The worker exits on the request or on the end
         of its input; one that has not after :data:`_CLOSE_TIMEOUT_S` is
         killed with its whole process group (a ``uv run`` and the Python
-        worker under it, #1780).  It returns while another thread is blocked
+        worker under it, #1780).  Whatever is left in the group once the
+        worker has exited -- a wrapper's helper, a process the worker left
+        behind -- is killed too: the guard exits with the worker, so nothing
+        else would (#4018).  It returns while another thread is blocked
         in :meth:`request`, which then raises: once the worker is dead it
         waits at most :data:`_PIPE_RELEASE_S` per pipe that request holds,
         to close it.  Closing a worker that has
@@ -739,7 +745,11 @@ class CommonRoadWorker:
                 "closed; killing it",
                 _CLOSE_TIMEOUT_S,
             )
-            self._kill_group()
+        # The guard exits once the worker does, and leaves the rest of its
+        # group running: killed now, right after the guard is reaped (#4018).
+        # The guard cannot kill it itself: it would die of the SIGKILL too,
+        # not with the worker's status, which errors report.
+        self._kill_group()
         # Its answer to ``close``, if any, is not read.  A thread blocked in
         # request() holds a pipe's buffer, which closing would wait for.  Now
         # the worker is gone, that request fails (the end of the output, or a
@@ -753,23 +763,27 @@ class CommonRoadWorker:
         self._lifeline.close()
 
     def _kill_group(self) -> None:
-        """Kill the worker's whole process group, and reap the worker."""
+        """Kill the worker's whole process group, once, and reap the worker."""
         process = self._process
         # The worker's guard (_GUARD) leads its group (start_new_session),
         # and the group keeps that id while any of it lives, even once the
-        # leader is reaped (by a request() that read the end of its output
-        # meanwhile): the id cannot name another group then.
-        # ProcessLookupError: all of it exited meanwhile.
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        except OSError:
-            logger.warning(
-                "could not kill the CommonRoad worker's process group",
-                exc_info=True,
-            )
-            process.kill()
+        # leader is reaped (by close(), or by a request() that read the end of
+        # its output meanwhile): the id cannot name another group then.
+        # ProcessLookupError: all of it exited meanwhile.  An empty group's
+        # id is free to be reused, after a wrap-around of the pids: hence
+        # the group is killed right after the guard is reaped, and only once.
+        if not self._group_killed:
+            self._group_killed = True
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except OSError:
+                logger.warning(
+                    "could not kill the CommonRoad worker's process group",
+                    exc_info=True,
+                )
+                process.kill()
         process.wait()
         self._lifeline.close()
 

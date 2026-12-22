@@ -2095,6 +2095,56 @@ def test_close_kills_the_worker_under_a_wrapper(
         _kill(process)
 
 
+@pytest.mark.parametrize("crashed", [False, True])
+def test_close_leaves_nothing_in_the_workers_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, crashed: bool
+) -> None:
+    """Issue #4018: a worker that exits when closed, or that crashed before
+    (as a pooled worker ``_workers_for`` closes may have), takes the rest of
+    its process group with it -- a helper its command left running, which
+    the guard, gone with the worker, no longer would."""
+    script = tmp_path / "worker.py"
+    script.write_text(_EXITS_AT_EOF)
+    helper = tmp_path / "helper.py"
+    helper.write_text("import time\ntime.sleep(300)\n")
+    pid_file = tmp_path / "helper.pid"
+    started = _recording_popen(monkeypatch)
+    command = '"$1" "$2" </dev/null >/dev/null 2>&1 & echo $! > "$3"; exec "$1" "$4"'
+    worker = cr_worker.CommonRoadWorker(
+        [
+            "sh",
+            "-c",
+            command,
+            "sh",
+            sys.executable,
+            str(helper),
+            str(pid_file),
+            str(script),
+        ],
+        tmp_path / "map.xml",
+    )
+    (process,) = started
+    pid = int(pid_file.read_text())
+    try:
+        assert os.getpgid(pid) == process.pid
+        if crashed:
+            # The guard's child: the worker the shell became.
+            children = Path(f"/proc/{process.pid}/task/{process.pid}/children")
+            (child,) = children.read_text().split()
+            os.kill(int(child), signal.SIGKILL)
+            assert _eventually(lambda: not worker.running(), 10)
+            assert not _gone(pid)
+        assert _closed_within(worker, cr_worker._CLOSE_TIMEOUT_S + 10) < (
+            cr_worker._CLOSE_TIMEOUT_S
+        )
+        # Exited at the end of its input, or killed.
+        assert process.returncode == (-signal.SIGKILL if crashed else 0)
+        assert _eventually(lambda: _gone(pid), 10), f"helper {pid} still runs"
+    finally:
+        _kill_pid_running(pid, helper)
+        _kill(process)
+
+
 #: A worker that writes its pid to *argv[1]*, answers its ``init``, and then
 #: answers an ``evaluate`` of the ego with id 1 never (it touches
 #: *argv[1]*``.evaluating`` and sleeps), and any other at once.
