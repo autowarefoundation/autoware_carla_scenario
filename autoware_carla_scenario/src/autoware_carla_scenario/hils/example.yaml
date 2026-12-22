@@ -49,6 +49,8 @@ devices:
     url: can://vcan0
     codec: dbc:vehicle.dbc
     # options: {ecu: VCU}          # hilspy codec options
+    # A signal with a value table (VAL_) is read as its number: the bridge
+    # sets decode_choices: false unless options set it.
     messages:
       - name: VehicleSpeed
         period: 0.01               # omit to use the DBC's GenMsgCycleTime
