@@ -211,7 +211,7 @@ _PROBE_GAP = 1.5
 
 #: :func:`_codec_seam` looks for a codec's seam this many degrees
 #: counterclockwise of forward at most (a firing step is about a degree at
-#: most), and checks it this far either side at
+#: most), and checks it this far either side at every elevation of
 #: :data:`_SEAM_ELEVATIONS_DEG` too.
 _SEAM_SPAN_DEG = 3.0
 _SEAM_CHECK_DEG = 1e-4
@@ -225,9 +225,11 @@ _SEAM_RESOLUTION_DEG = 1e-12
 #: back in it), and its bracket's (one dated at the end does).
 _SEAM_WINDOW = 0.05
 _SEAM_WHOLE = 1.1
-#: Elevations, degrees, a seam must hold at besides 0: a codec whose
-#: channels fire forward at azimuths of their own has no one seam.
-_SEAM_ELEVATIONS_DEG = (-10.0, 10.0)
+#: Elevations, degrees, a seam must hold at: a ray at each, one fan a
+#: probe, reaches every channel of a codec (they span about +-30 degrees,
+#: some a few hundredths apart).  A codec whose channels, or some of them,
+#: fire forward at azimuths of their own has no one seam.
+_SEAM_ELEVATIONS_DEG = np.round(np.arange(-35.0, 35.0 + 1e-9, 0.05), 2)
 
 
 def _probe_rays(
@@ -338,8 +340,10 @@ def _codec_seam(
     a time, to :data:`_SEAM_RESOLUTION_DEG`: the seam is the nearest ray
     found dated at the end, so a ray as far or farther is too, and one
     nearer by more than the resolution is dated at the start, as hilspy
-    does at elevation 0 (it is checked :data:`_SEAM_CHECK_DEG` either side
-    at the other elevations).  A CARLA point's float32 azimuth, and
+    does at elevation 0.  It must hold at every elevation: a fan of rays
+    over :data:`_SEAM_ELEVATIONS_DEG` :data:`_SEAM_CHECK_DEG` nearer than
+    the seam, and one a hair left of forward, are all dated at the start,
+    and one as much farther all at the end, as many rays back of each.  A CARLA point's float32 azimuth, and
     ``ray_times``' radians, round about it.  0 for a codec that does not date
     a whole revolution from azimuth 0 (:func:`_codec_zero`), one that dates
     a ray straight ahead at the end or one a few degrees counterclockwise
@@ -355,54 +359,73 @@ def _codec_seam(
     with _PROBED_LOCK:
         if key in _SEAMS:
             return _SEAMS[key]
-        seam = 0.0
-        try:
-            period = _probe_period(given)
+    # Probed outside the lock (seconds for a slow codec); two devices
+    # probing the same codec at once find the same seam.
+    seam = 0.0
+    try:
+        period = _probe_period(given)
 
-            def first(
-                degrees: float, elevation: float = 0.0, whole: bool = False
-            ) -> bool:
-                # Whether *codec* dates a ray at *degrees* at the start.  A
-                # ray near forward is dated near the start or near the end:
-                # but for a *whole* revolution, the clock only advances far
-                # enough to see the first, and a ray not back by then is
-                # dated at the end.
+        def first(degrees: float, elevation: float = 0.0, whole: bool = False) -> bool:
+            # Whether *codec* dates a ray at *degrees* at the start.  A
+            # ray near forward is dated near the start or near the end:
+            # but for a *whole* revolution, the clock only advances far
+            # enough to see the first, and a ray not back by then is
+            # dated at the end.
+            _, dated = _probe_rays(
+                hilspy,
+                codec,
+                given,
+                period,
+                (np.array([degrees]), np.array([elevation])),
+                (_SEAM_WHOLE if whole else _SEAM_WINDOW) * period,
+            )
+            if len(dated) > 1 or (whole and len(dated) != 1):
+                raise ValueError(f"{len(dated)} rays came back of one")
+            return bool(len(dated) and dated[0] < 0.5 * period)
+
+        # The bracket in whole revolutions: rays that come back at all.
+        if first(0.0, whole=True) and not first(-_SEAM_SPAN_DEG, whole=True):
+            last, start = -_SEAM_SPAN_DEG, 0.0
+            while start - last > _SEAM_RESOLUTION_DEG:
+                middle = 0.5 * (last + start)
+                if first(middle):
+                    start = middle
+                else:
+                    last = middle
+
+            def fan(degrees: float) -> np.ndarray:
+                # The times a fan over every elevation at *degrees* is
+                # dated at, in a whole revolution.
+                elevations = np.asarray(_SEAM_ELEVATIONS_DEG, float)
                 _, dated = _probe_rays(
                     hilspy,
                     codec,
                     given,
                     period,
-                    (np.array([degrees]), np.array([elevation])),
-                    (_SEAM_WHOLE if whole else _SEAM_WINDOW) * period,
+                    (np.full(len(elevations), degrees), elevations),
+                    _SEAM_WHOLE * period,
                 )
-                if len(dated) > 1 or (whole and len(dated) != 1):
-                    raise ValueError(f"{len(dated)} rays came back of one")
-                return bool(len(dated) and dated[0] < 0.5 * period)
+                return dated
 
-            # The bracket in whole revolutions: rays that come back at all.
-            if first(0.0, whole=True) and not first(-_SEAM_SPAN_DEG, whole=True):
-                last, start = -_SEAM_SPAN_DEG, 0.0
-                while start - last > _SEAM_RESOLUTION_DEG:
-                    middle = 0.5 * (last + start)
-                    if first(middle):
-                        start = middle
-                    else:
-                        last = middle
-                if all(
-                    first(last + _SEAM_CHECK_DEG, elevation)
-                    and not first(last - _SEAM_CHECK_DEG, elevation)
-                    for elevation in _SEAM_ELEVATIONS_DEG
-                ):
-                    seam = -last
-        except Exception:  # noqa: BLE001 - not knowing keeps the seam at 0
-            logger.debug("could not probe %s's seam", codec, exc_info=True)
-            logger.warning(
-                "%s: could not probe where the LiDAR codec starts a revolution; "
-                "a ray just counterclockwise of forward is dated at its end",
-                codec,
-            )
-        _SEAMS[key] = seam
-        return seam
+            nearer = fan(last + _SEAM_CHECK_DEG)
+            ahead = fan(-1e-9)
+            farther = fan(last - _SEAM_CHECK_DEG)
+            if (
+                len(nearer) == len(ahead) == len(farther) > 0
+                and bool(np.all(nearer < 0.5 * period))
+                and bool(np.all(ahead < 0.5 * period))
+                and bool(np.all(farther >= 0.5 * period))
+            ):
+                seam = -last
+    except Exception:  # noqa: BLE001 - not knowing keeps the seam at 0
+        logger.debug("could not probe %s's seam", codec, exc_info=True)
+        logger.warning(
+            "%s: could not probe where the LiDAR codec starts a revolution; "
+            "a ray just counterclockwise of forward is dated at its end",
+            codec,
+        )
+    with _PROBED_LOCK:
+        return _SEAMS.setdefault(key, seam)
 
 
 def _codec_zero(
