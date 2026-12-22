@@ -3264,6 +3264,157 @@ def test_many_secret_arguments_no_quote_closes_are_read_in_linear_time() -> None
 
 
 @pytest.mark.parametrize(
+    ("command", "want"),
+    [
+        (
+            ["scenario", "--password=c\\'SECRET", "x=1"],
+            "scenario '--password=[Filtered]' x=1",
+        ),
+        (
+            ["scenario", "api_token=a\\'b\\'SECRET", "--map 'Town 01'"],
+            "scenario 'api_token=[Filtered]' '--map '\"'\"'Town 01'\"'\"''",
+        ),
+        (
+            ["scenario", "db.password=\\\\'SECRET x", "y=1"],
+            "scenario 'db.password=[Filtered]' y=1",
+        ),
+        (
+            ["scenario", "--password=\\'SECRET\\", "x=1", "y='q'"],
+            "scenario '--password=[Filtered]' x=1 'y='\"'\"'q'\"'\"''",
+        ),
+    ],
+)
+def test_a_backslash_before_a_shell_quoted_quote_is_part_of_the_secret(
+    command: list[str], want: str
+) -> None:
+    """Inside a shell's ``'...'`` a ``\\`` is the value's own: one before a
+    ``'"'"'`` of ``shlex.join`` escapes no quote, so the secret is filtered
+    to the quote that closes the argument, the next argument kept, in
+    ``context.json`` and ``repro.sh`` (#4035)."""
+    override = "+run.cmd=" + shlex.join(command)
+    assert crash_report._scrub_argument(override) == "+run.cmd=" + want
+    context = crash_report._scrubbed_context(
+        {"argv": [override], "repro": [override], "overrides": [override]}
+    )
+    sent = json.dumps(context)
+    assert "SECRET" not in sent
+    assert context["overrides"] == ["+run.cmd=" + want]
+    script = crash_report._repro_script_of({**context, "cwd": "/w"}, {})
+    assert b"SECRET" not in script
+
+
+def test_a_backslash_before_a_shell_quote_of_no_secret_is_kept() -> None:
+    """Only a secret-named value is read on past a ``\\'"'"'``: a quoted
+    argument named like no secret, and a ``repr()`` that escapes its
+    quotes, are kept as they were (#4035)."""
+    kept = "+run.cmd=" + shlex.join(["scenario", "x=c\\'d", "y=1"])
+    assert crash_report._scrub_argument(kept) == kept
+    listed = "+run.cmd=" + repr(["scenario", "password=c\\'\"'\"'S", "x=1"])
+    assert crash_report._scrub_argument(listed) == (
+        "+run.cmd=['scenario', 'password=[Filtered]', 'x=1']"
+    )
+
+
+def test_a_backslash_before_a_shell_quote_never_closed_filters_as_before() -> None:
+    """A secret value read on past a ``\\'"'"'`` is filtered to the quote
+    that closes it; to none on its line, to where it was before: never
+    less (#4035)."""
+    override = "+run.cmd=x '--password=c\\'\"'\"'b' y='z"
+    assert crash_report._scrub_argument(override) == (
+        "+run.cmd=x '--password=[Filtered]' y='z"
+    )
+    unclosed = "+run.cmd=x '--password=c\\'\"'\"'b"
+    assert crash_report._scrub_argument(unclosed) == (
+        "+run.cmd=x '--password=[Filtered]'\"'b"
+    )
+
+
+@pytest.mark.parametrize(
+    ("override", "want"),
+    [
+        (
+            "+run.cmd=[scenario, '++api_token=a''bSECRET', x=1]",
+            "+run.cmd=[scenario, '++api_token=[Filtered]', x=1]",
+        ),
+        (
+            "+run.cmd=[scenario, 'db.password=a''b''cSECRET', 'map=Town''s', x=1]",
+            "+run.cmd=[scenario, 'db.password=[Filtered]', 'map=Town''s', x=1]",
+        ),
+    ],
+)
+def test_a_yaml_doubled_quote_in_an_argument_is_filtered_on_the_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, override: str, want: str
+) -> None:
+    """A YAML single-quoted scalar holds a ``'`` as ``''``: the event's
+    ``sys.argv`` and the run context, whose scrub ends the secret at the
+    first ``'``, have it filtered on to the closing quote after, the next
+    argument kept (#4035)."""
+    event: dict[str, Any] = {"extra": {"sys.argv": [override]}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["sys.argv"] == [want]
+    with _installed(tmp_path, monkeypatch, ["scenario", override]):
+        with crash_report.run_context(tmp_path / "run", overrides=[override]):
+            report = crash_report.capture(_caught())
+    assert report is not None
+    sent = json.loads((report / "event.json").read_text())
+    assert "SECRET" not in json.dumps(sent)
+    assert sent["contexts"]["run"]["overrides"] == [want]
+    assert crash_report._scrub_log_text("INFO " + override) == "INFO " + want
+
+
+@pytest.mark.parametrize("tail", [" \\", "\n\\"])
+def test_a_yaml_doubled_quote_at_the_start_of_a_text_is_filtered(tail: str) -> None:
+    """A secret's ``'`` first in the text is not taken for one a ``\\``
+    before it escapes, whatever the text ends with (#4035)."""
+    text = "'password=a''bSECRET', x" + tail
+    assert crash_report._scrub_log_text(text) == "'password=[Filtered]', x" + tail
+
+
+def test_a_yaml_doubled_quote_of_no_secret_or_never_closed_is_kept() -> None:
+    """Only a secret-named value a ``'`` opens and the scrub ended at a
+    ``''`` is filtered on, and only to a ``'`` that closes it on its line;
+    not one whose ``'`` a ``\\`` escapes, of a string in a list's
+    ``repr()``, whose ``''`` ends it and the next string starts (#4035)."""
+    kept = "INFO [scenario, 'map=Town''s', 'x=a''b', y=1]"
+    assert crash_report._scrub_log_text(kept) == kept
+    listed = repr(["say \"hi\" 'password=abc'", "y.z=it's"])
+    assert crash_report._scrub_log_text(listed) == (
+        "['say \"hi\" \\'password=[Filtered]'', \"y.z=it's\"]"
+    )
+    # Read on past the `''` to a quote that ends no YAML flow scalar: kept.
+    stopped = "+run.cmd=[scenario, 'secret=a]b\\''', keep=1, 'x=2']"
+    event: dict[str, Any] = {"extra": {"sys.argv": [stopped]}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["sys.argv"] == [
+        "+run.cmd=[scenario, 'secret=[Filtered]'', keep=1, 'x=2']"
+    ]
+    unclosed = "INFO [scenario, '++api_token=a''b, x=1\nINFO 'next' line"
+    assert crash_report._scrub_log_text(unclosed) == crash_report._scrub_log_text(
+        unclosed, last=False
+    )
+
+
+def test_many_doubled_or_backslashed_quotes_are_read_in_linear_time() -> None:
+    """A line of many secret values no quote closes, read the shell's way
+    or past a YAML ``''``, is read once for that quote (#4035)."""
+    import time
+
+    def seconds(count: int) -> float:
+        argument = "+run.cmd=x " + "'api_token=a\\'\"'\"'b " * count
+        log = "INFO x " + "'api_token=a''b " * count
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            crash_report._scrub_argument(argument)
+            crash_report._scrub_log_text(log)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(250)
+    assert seconds(4_000) < max(32 * small, 0.5)
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "private_key: 'AAAA\nBBBB\nmy-password-file=' hunter2\nINFO ok",

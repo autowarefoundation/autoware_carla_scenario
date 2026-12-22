@@ -1419,6 +1419,67 @@ def _past_comparisons(text: str) -> str:
     return "".join(out)
 
 
+#: What may follow the quote that closes a YAML flow scalar on its line:
+#: blanks, then a ``,``, a closing bracket, or the line's end.
+_FLOW_SCALAR_END = re.compile(r"[ \t]*(?:[,\]})]|$)", re.MULTILINE)
+
+
+def _past_doubled_quotes(text: str) -> str:
+    """*text*, scrubbed, with the value of each secret-named ``name=`` that
+    a ``'`` opens before its name and the scrub ended at the first ``'`` of
+    a YAML doubled ``''`` (``'++api_token=[Filtered]''b', x=1``) filtered
+    on to its closing ``'``, which is kept: a single-quoted YAML scalar
+    holds a ``'`` as ``''``, as a YAML list of overrides writes ``a'b``
+    (#4035).  The closing ``'`` is the first not doubled on the value's
+    line, and must end a YAML flow scalar there (:data:`_FLOW_SCALAR_END`);
+    otherwise the value is left as it is, as is one whose ``'`` a ``\\``
+    escapes, a string's in a list's ``repr()``, whose ``''`` ends two
+    strings.
+
+    It only takes characters out, each the next to a ``[Filtered]``, so it
+    sends nothing more: the scrub is read before it as it was.  In linear
+    time: a value is read once, up to its closing quote, and values before
+    a quote already found to close nothing are skipped (``read_to``)."""
+    if "''" not in text or _FILTERED not in text:
+        return text
+    out: list[str] = []
+    pos = 0
+    line_end = -1  # where the line of the value ends
+    read_to = -1  # where a value read before it, kept, was read to
+    found = text.find(_FILTERED)
+    while found >= 0:
+        value = found + len(_FILTERED)
+        if value > line_end:
+            line_end = text.find("\n", value)
+            if line_end < 0:
+                line_end = len(text)
+        quote = -1
+        if value >= read_to and text.startswith("''", value):
+            quote = _quote_at_secret_name(text, found)
+        # Not a quote a `\` escapes: a string's in a list's `repr()`,
+        # `['... \'password=a\'', 'x=1']`, whose `''` closes two strings.
+        if (
+            quote >= 0
+            and text[quote] == "'"
+            and (quote == 0 or text[quote - 1] != "\\")
+        ):
+            closing = text.find("'", value + 2, line_end)
+            while closing >= 0 and text.startswith("''", closing):
+                closing = text.find("'", closing + 2, line_end)
+            if closing < 0:
+                read_to = line_end
+            elif _FLOW_SCALAR_END.match(text, closing + 1) is None:
+                read_to = closing
+            else:
+                out.append(text[pos:value])
+                pos = closing
+                found = text.find(_FILTERED, closing)
+                continue
+        found = text.find(_FILTERED, value)
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str:
     """*text*, log lines, with every secret-named pair filtered: a
     ``name=value`` or ``repr()`` pair (:func:`_scrub_text`), and a
@@ -1550,9 +1611,12 @@ def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str
         elif more:
             sent[row] = _render(line, spans + more)
         start = end + 1
-    # Last, the values the scrub ended at a comparison filtered on: only
-    # characters taken out, so that it sends nothing more (#4028).
-    return _past_comparisons("\n".join(line for line in sent if line is not None))
+    # Last, the values the scrub ended at a comparison or a YAML `''`
+    # filtered on: only characters taken out, so that it sends nothing more
+    # (#4028, #4035).
+    return _past_doubled_quotes(
+        _past_comparisons("\n".join(line for line in sent if line is not None))
+    )
 
 
 #: A command-line argument that sets a value: Hydra's ``key=value``,
@@ -1586,25 +1650,37 @@ def _quote_before_secret_name(text: str, at: int) -> str:
     before *at* of *text* (:func:`_secret_named_before`), with the ``+``,
     ``~`` and ``-`` it starts with: ``'`` of ``'++api_token=``; or ``""``.
     Reads back only over the name, as :func:`_secret_named_before`."""
+    quote = _quote_at_secret_name(text, at)
+    return text[quote] if quote >= 0 else ""
+
+
+def _quote_at_secret_name(text: str, at: int) -> int:
+    """Where the quote of :func:`_quote_before_secret_name` is, or -1."""
     if not _secret_named_before(text, at):
-        return ""
+        return -1
     start = at - 1
     while start > 0 and (_is_word(text[start - 1]) or text[start - 1] in ".-/@+~"):
         start -= 1
     if start > 0 and text[start - 1] in "'\"":
-        return text[start - 1]
-    return ""
+        return start - 1
+    return -1
 
 
-def _closing_value_quote(text: str, start: int, quote: str, stop: int) -> int:
+def _closing_value_quote(
+    text: str, start: int, quote: str, stop: int, shell: bool = False
+) -> int:
     """Where *quote* closes a quoted argument whose value is read from
     *start*, before *stop*, or -1: not at a quote escaped by a backslash
     (``repr()``, JSON, YAML), doubled (YAML's ``''``) or, a ``'``, at a
-    shell's ``'"'"'`` (``shlex.join``), all of the value."""
+    shell's ``'"'"'`` (``shlex.join``), all of the value.  With *shell*, a
+    ``'`` is read the shell's way, a ``\\`` escaping nothing: a ``\\``
+    before a ``'"'"'`` is the value's (``shlex.join`` of ``c\\'SECRET``),
+    as ``repr()`` never writes ``\\'"'"'``, whose ``'`` it escapes all
+    (#4035)."""
     i = start
     while i < stop:
         char = text[i]
-        if char == "\\":
+        if char == "\\" and not shell:
             i += 2
             continue
         if char == quote:
@@ -1619,23 +1695,13 @@ def _closing_value_quote(text: str, start: int, quote: str, stop: int) -> int:
     return -1
 
 
-def _quoted_values_closed(text: str) -> str:
-    """*text*, an argument scrubbed, with the value of each secret-named
-    ``name=`` of a quoted argument in it filtered on to the argument's
-    closing quote: of an argument whose value is a whole command line, as
-    ``shlex.join`` or a list's ``repr()`` writes it
-    (``+run.cmd=scenario '++api_token=a'"'"'b' x=1``), the scrub ended the
-    secret at a quote or blank of its own (#4031).  A value whose argument
-    does not close on its line is left as it is.
-
-    It only takes characters out, each the next to a ``[Filtered]``, up to
-    the closing quote, which is kept: it sends nothing more.  In linear
-    time: a value is read once, up to its closing quote, and a line no
-    quote closes from a value on is not read again for that quote."""
-    if _FILTERED not in text:
-        return text
-    out: list[str] = []
-    pos = 0
+def _quoted_value_cuts(text: str, shell: bool) -> list[tuple[int, int]]:
+    """The ``(value, closing quote)`` spans :func:`_quoted_values_closed`
+    takes out of *text*, each quote read as :func:`_closing_value_quote`
+    reads it with *shell* (a ``"`` only without it).  In linear time: a
+    value is read once, up to its closing quote, and a line no quote closes
+    from a value on is not read again for that quote."""
+    cuts: list[tuple[int, int]] = []
     line_end = -1  # where the line of the value ends
     unclosed = ""  # the quotes no argument closes on that line from here
     found = text.find(_FILTERED)
@@ -1647,15 +1713,44 @@ def _quoted_values_closed(text: str) -> str:
                 line_end = len(text)
             unclosed = ""
         quote = _quote_before_secret_name(text, found)
-        if quote and quote not in unclosed:
-            closing = _closing_value_quote(text, value, quote, line_end)
+        if quote and quote not in unclosed and (quote == "'" or not shell):
+            closing = _closing_value_quote(text, value, quote, line_end, shell)
             if closing < 0:
                 unclosed += quote
             elif closing > value:
-                out.append(text[pos:value])
-                pos = closing
+                cuts.append((value, closing))
                 found = text.find(_FILTERED, closing)
                 continue
         found = text.find(_FILTERED, value)
+    return cuts
+
+
+def _quoted_values_closed(text: str) -> str:
+    """*text*, an argument scrubbed, with the value of each secret-named
+    ``name=`` of a quoted argument in it filtered on to the argument's
+    closing quote: of an argument whose value is a whole command line, as
+    ``shlex.join`` or a list's ``repr()`` writes it
+    (``+run.cmd=scenario '++api_token=a'"'"'b' x=1``), the scrub ended the
+    secret at a quote or blank of its own (#4031).  A value whose argument
+    does not close on its line is left as it is.
+
+    What the reading before #4035 takes out is taken out, and, of a text
+    with a ``\\'"'"'``, what a ``'`` read the shell's way takes out too, a
+    ``\\`` of the value (:func:`_closing_value_quote`): so that it never
+    takes out less.
+
+    It only takes characters out, each the next to a ``[Filtered]``, up to
+    the closing quote, which is kept: it sends nothing more.  In linear
+    time: each reading is (:func:`_quoted_value_cuts`)."""
+    if _FILTERED not in text:
+        return text
+    cuts = _quoted_value_cuts(text, shell=False)
+    if "\\" + _SHELL_QUOTE in text:
+        cuts += _quoted_value_cuts(text, shell=True)
+    out: list[str] = []
+    pos = 0
+    for value, closing in _merged(cuts):
+        out.append(text[pos:value])
+        pos = closing
     out.append(text[pos:])
     return "".join(out)
