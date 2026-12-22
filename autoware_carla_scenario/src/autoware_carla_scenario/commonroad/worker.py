@@ -355,6 +355,10 @@ class CommonRoadWorker:
         # Set once the worker's process group has been sent SIGKILL: it is
         # not sent again, as the group's id may name another group by then.
         self._group_killed = False
+        # The process that started the worker, the only one that may kill its
+        # group: a child of os.fork() cannot wait for the guard (ECHILD), so
+        # takes it for exited, and would kill the parent's live worker.
+        self._owner_pid = os.getpid()
         # The guard's lifeline (_GUARD): held open until the worker is gone.
         lifeline_read, _, self._lifeline = _parent_only_pipe()
         try:
@@ -731,8 +735,9 @@ class CommonRoadWorker:
         else would (#4018).  It returns while another thread is blocked
         in :meth:`request`, which then raises: once the worker is dead it
         waits at most :data:`_PIPE_RELEASE_S` per pipe that request holds,
-        to close it.  Closing a worker that has
-        exited, or closing it twice, does nothing more.
+        to close it.  Closing it twice does nothing more.  A child of
+        ``os.fork()`` closing its copy closes its copies of the pipes alone:
+        the worker is its parent's.
         """
         process = self._process
         self._closing = True
@@ -772,7 +777,12 @@ class CommonRoadWorker:
         # ProcessLookupError: all of it exited meanwhile.  An empty group's
         # id is free to be reused, after a wrap-around of the pids: hence
         # the group is killed right after the guard is reaped, and only once.
-        if not self._group_killed:
+        # A close() long after running() or request() reaped it sends that
+        # one killpg late: to an id that, by then, only a new group leader
+        # after a wrap-around of the pids can hold (a risk accepted).
+        # Only by the process that started it: in a child of os.fork(), the
+        # guard is the parent's, and alive for all the child knows (#4018).
+        if not self._group_killed and os.getpid() == self._owner_pid:
             self._group_killed = True
             try:
                 os.killpg(process.pid, signal.SIGKILL)

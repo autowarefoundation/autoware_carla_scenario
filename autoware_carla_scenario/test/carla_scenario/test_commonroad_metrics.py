@@ -2309,6 +2309,90 @@ def test_a_forked_child_leaves_a_live_cases_worker_running(tmp_path: Path) -> No
         _kill_pid_running(guard, script)
 
 
+#: A worker that answers every request at once, and exits on ``close`` or at
+#: the end of its input.
+_ANSWERS_EVERYTHING = textwrap.dedent(
+    """
+    import json, sys
+
+    for line in sys.stdin:
+        op = json.loads(line)["op"]
+        if op == "init":
+            answer = {"ok": True, "measures": ["crime_ttc_s"]}
+        elif op == "evaluate":
+            answer = {"ok": True, "values": {"crime_ttc_s": 1.0}, "errors": {}}
+        else:
+            break
+        sys.stdout.write(json.dumps(answer) + "\\n")
+        sys.stdout.flush()
+    """
+)
+
+#: A process that starts a worker (*argv[2:]*, its command) -- alone, or as
+#: the pool of ``_workers_for`` -- and forks a child that, as *argv[1]*
+#: says, closes it or asks ``_workers_for`` for the pool; once the child has
+#: exited, it prints the child's status and the worker's answer to a frame.
+_FORKS_A_CLOSING_CHILD = textwrap.dedent(
+    """
+    import os, sys
+    from pathlib import Path
+
+    from autoware_carla_scenario.commonroad import session
+    from autoware_carla_scenario.commonroad.worker import CommonRoadWorker
+
+    mode, command = sys.argv[1], sys.argv[2:]
+    if mode == "close":
+        worker = CommonRoadWorker(command, Path("/nonexistent.xml"), {}, timeout=30)
+    else:
+        session.configure_commonroad_metrics(command=command, workers=1)
+        session._converted = lambda carla_map: Path("/nonexistent.xml")
+        (worker,) = session._workers_for(None)
+    child = os.fork()
+    if child == 0:
+        if mode == "close":
+            worker.close()
+        else:
+            session._workers_for(None)
+        os._exit(0)
+    _, status = os.waitpid(child, 0)
+    print(os.waitstatus_to_exitcode(status), flush=True)
+    values, _ = worker.evaluate(["crime_ttc_s"], {"id": 2}, [], timeout=30)
+    print(values["crime_ttc_s"], flush=True)
+    worker.close()
+    """
+)
+
+
+@pytest.mark.parametrize("mode", ["close", "workers-for"])
+def test_a_forked_child_closing_its_copy_leaves_the_worker_running(
+    tmp_path: Path, mode: str
+) -> None:
+    """Issue #4018: a forked child (a sweep's case) that closes its copy of
+    a worker -- itself, or through ``_workers_for``, which takes the worker
+    for exited, as the child cannot wait for it -- kills nothing of the
+    parent's worker, which answers on."""
+    import subprocess
+
+    script = tmp_path / "worker.py"
+    script.write_text(_ANSWERS_EVERYTHING)
+    forks = tmp_path / "forks.py"
+    forks.write_text(_FORKS_A_CLOSING_CHILD)
+    case = subprocess.Popen(
+        [sys.executable, str(forks), mode, sys.executable, str(script)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        out, err = case.communicate(timeout=60)
+        assert case.returncode == 0, err
+        assert out.split() == ["0", "1.0"]
+    finally:
+        # The case's workers die with it (their lifeline).
+        _kill_case(case)
+
+
 def test_close_lets_go_of_the_lifeline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
