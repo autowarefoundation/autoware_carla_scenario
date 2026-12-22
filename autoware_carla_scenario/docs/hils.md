@@ -754,8 +754,11 @@ elevations through memory, with the device's `rpm` (or `frame_rate`),
   channels fall into four groups of 32 that start at azimuths about 27.6,
   29.3, 30.6 and 32.4. The bridge starts each revolution where the codec
   does (azimuth 0; just before the earliest channel's start for a model
-  that keeps part of the circle, as the AT128; CARLA's LiDAR starts turning
-  at -fov/2), and dates it half a world tick after the sweep reached it:
+  that keeps part of the circle, as the AT128, or a `profiles` model whose
+  field starts left of straight ahead; CARLA's LiDAR starts turning at
+  -fov/2, and a narrower `horizontal_fov` that never looks at the codec's
+  start is cut where its sweep jumps from the right edge back to the
+  left), and dates it half a world tick after the sweep reached it:
   CARLA measures a tick's rays at its end, from a sweep through the tick, so
   with a 360-degree `horizontal_fov` each ray is dated within half a tick of
   the time it was measured, in the order CARLA measured them, and every
