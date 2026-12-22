@@ -2412,6 +2412,51 @@ def test_a_lidar_codec_s_seam_must_hold_at_every_elevation(
     assert module._codec_seam(hilspy, "lidar:lossy") == 0.0
 
 
+@pytest.mark.parametrize(
+    ("options", "probed"),
+    [
+        ({"rpm": 3.0}, False),
+        ({"rpm": 60.0}, False),
+        ({"rpm": 239.0}, False),
+        ({"frame_rate": 2.0}, False),
+        ({"rpm": 240.0}, True),
+        ({"rpm": 300.0}, True),
+        ({"rpm": 1200.0}, True),
+        ({}, True),  # 600 rpm, a codec's default
+        ({"frame_rate": 10.0}, True),
+    ],
+)
+def test_a_slow_lidar_codec_s_seam_is_not_probed(
+    options: Dict[str, float], probed: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # hilspy holds on to each probe's revolution, the more the slower it
+    # turns (GBs at 3 rpm): a codec slower than 240 rpm keeps no seam.
+    from autoware_carla_scenario.hils import bridge as module
+
+    probes: List[float] = []
+    real = module._probe_rays
+
+    def counting(*args: Any) -> Any:
+        probes.append(args[3])
+        return real(*args)
+
+    monkeypatch.setattr(module, "_SEAMS", {})
+    monkeypatch.setattr(module, "_ZEROS", {})
+    monkeypatch.setattr(module, "_probe_rays", counting)
+    seam = module._codec_seam(hilspy, "lidar:vlp16", options)
+    assert bool(probes) == probed
+    assert (seam > 0.0) == probed
+
+
+def test_a_lidar_codec_s_seam_is_checked_at_every_channel_s_elevation() -> None:
+    # A QT128's channels reach +-51.85 degrees; the fan steps finer than
+    # any two channels a codec keeps apart.
+    from autoware_carla_scenario.hils.bridge import _SEAM_ELEVATIONS_DEG
+
+    assert min(_SEAM_ELEVATIONS_DEG) <= -52.0 and max(_SEAM_ELEVATIONS_DEG) >= 52.0
+    assert max(np.diff(_SEAM_ELEVATIONS_DEG)) <= 0.05 + 1e-9
+
+
 def test_a_lidar_codec_s_seam_that_cannot_be_probed_is_said_once(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:

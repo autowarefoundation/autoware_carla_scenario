@@ -226,10 +226,17 @@ _SEAM_RESOLUTION_DEG = 1e-12
 _SEAM_WINDOW = 0.05
 _SEAM_WHOLE = 1.1
 #: Elevations, degrees, a seam must hold at: a ray at each, one fan a
-#: probe, reaches every channel of a codec (they span about +-30 degrees,
-#: some a few hundredths apart).  A codec whose channels, or some of them,
-#: fire forward at azimuths of their own has no one seam.
-_SEAM_ELEVATIONS_DEG = np.round(np.arange(-35.0, 35.0 + 1e-9, 0.05), 2)
+#: probe, reaches every channel of a codec (they span up to about +-52
+#: degrees, a QT128's, some a few hundredths apart).  A codec whose
+#: channels, or some of them, fire forward at azimuths of their own has no
+#: one seam.
+_SEAM_ELEVATIONS_DEG = np.round(np.arange(-89.0, 89.0 + 1e-9, 0.05), 2)
+#: The longest period, seconds, :func:`_codec_seam` probes a codec at: 240
+#: rpm (a LiDAR turns at 300 to 1200, a codec's default 600).  hilspy holds
+#: on to each probe's revolution, more firings the slower it turns (an
+#: HDL-64E's ~47 probes keep some 170 MB at 60 rpm, 3.7 GB at 3), and
+#: each probe encodes it whole (9 s at 3 rpm); a slower one keeps no seam.
+_SEAM_MAX_PERIOD_S = 0.25
 
 
 def _probe_rays(
@@ -343,15 +350,25 @@ def _codec_seam(
     does at elevation 0.  It must hold at every elevation: a fan of rays
     over :data:`_SEAM_ELEVATIONS_DEG` :data:`_SEAM_CHECK_DEG` nearer than
     the seam, and one a hair left of forward, are all dated at the start,
-    and one as much farther all at the end, as many rays back of each.  A CARLA point's float32 azimuth, and
-    ``ray_times``' radians, round about it.  0 for a codec that does not date
-    a whole revolution from azimuth 0 (:func:`_codec_zero`), one that dates
-    a ray straight ahead at the end or one a few degrees counterclockwise
-    at the start, or one whose channels' seams differ by elevation: only a
-    ray a rounding error from forward is then dated at the start.  A probe
-    that failed keeps 0 too, and says so once.
+    and one as much farther all at the end, as many rays back of each.  A
+    CARLA point's float32 azimuth, and ``ray_times``' radians, round about
+    it.  0 for a codec that does not date a whole revolution from azimuth 0
+    (:func:`_codec_zero`), one that dates a ray straight ahead at the end
+    or one a few degrees counterclockwise at the start, or one whose
+    channels' seams differ by elevation: only a ray a rounding error from
+    forward is then dated at the start.  0 too, unprobed, for a codec
+    turning slower than :data:`_SEAM_MAX_PERIOD_S`; and for a probe that
+    failed, which says so once.
     """
     given = _probe_options(options)
+    turn: Optional[float]
+    try:
+        turn = _probe_period(given)
+    except Exception:  # noqa: BLE001 - the probe below says it failed
+        turn = None
+    if turn is not None and not turn <= _SEAM_MAX_PERIOD_S:
+        logger.debug("%s: not probing the seam of a revolution of %s s", codec, turn)
+        return 0.0
     # Before the lock, which it takes itself.
     if _codec_zero(hilspy, codec, options) != 0.0:
         return 0.0
@@ -419,13 +436,21 @@ def _codec_seam(
                 seam = -last
     except Exception:  # noqa: BLE001 - not knowing keeps the seam at 0
         logger.debug("could not probe %s's seam", codec, exc_info=True)
+        failed = True
+    else:
+        failed = False
+    with _PROBED_LOCK:
+        if key in _SEAMS:
+            # Probed meanwhile, and said so if it failed.
+            return _SEAMS[key]
+        _SEAMS[key] = seam
+    if failed:
         logger.warning(
             "%s: could not probe where the LiDAR codec starts a revolution; "
             "a ray just counterclockwise of forward is dated at its end",
             codec,
         )
-    with _PROBED_LOCK:
-        return _SEAMS.setdefault(key, seam)
+    return seam
 
 
 def _codec_zero(
