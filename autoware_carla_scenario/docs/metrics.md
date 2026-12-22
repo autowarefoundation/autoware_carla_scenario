@@ -942,7 +942,9 @@ group -- the `uv run` and the worker under it -- once that process is gone,
 however it died: a sweep's case killed with `SIGKILL` past its hard timeout,
 or by the OOM killer, takes its workers with it, a worker stuck in an
 evaluation included (#3861). A run that exits, fails, or is interrupted
-(Ctrl-C, `SIGTERM`) closes its workers as ever.
+(Ctrl-C, `SIGTERM`) closes its workers as ever; closing a worker kills
+whatever is left in its process group once it has exited, a process its
+command left running included (#4018).
 
 `configure_commonroad_metrics()` (in
 `autoware_carla_scenario.commonroad`) changes the period (`period_s`, and
