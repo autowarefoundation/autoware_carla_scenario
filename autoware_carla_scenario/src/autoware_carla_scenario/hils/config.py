@@ -99,15 +99,39 @@ logger = logging.getLogger(__name__)
 #: then once in this many.
 _NON_FINITE_LOG_EVERY = 100
 
+#: The hilspy codecs that decode a signal with a value table (a DBC's ``VAL_``,
+#: a FIBEX coding's text table) to its label by default -- their
+#: ``decode_choices`` option (#4020).
+VALUE_TABLE_CODECS: Tuple[str, ...] = ("dbc", "fibex", "someip")
+
+
+def channel_options(codec: str, options: Mapping[str, Any]) -> Dict[str, Any]:
+    """The options the bridge opens a device's channel with: *options*, and,
+    for a codec of :data:`VALUE_TABLE_CODECS`, ``decode_choices=False``
+    unless *options* set it.
+
+    The bridge reads what an ECU sends as numbers: an input's command field
+    and a ``wait``'s field values are numbers, and a signal decoded to its
+    value table's label (``"Applied"`` rather than ``1``) gave no command
+    field and matched no ``wait`` (#4020).  Encoding is not affected: hilspy
+    encodes a label (``Gear: D``) or a number with either setting."""
+    opened = dict(options)
+    if codec.partition(":")[0].lower() in VALUE_TABLE_CODECS:
+        opened.setdefault("decode_choices", False)
+    return opened
+
+
 __all__ = [
     "CLOCKS",
     "PHASES",
+    "VALUE_TABLE_CODECS",
     "DeviceSpec",
     "FieldSource",
     "HilsConfig",
     "HilsConfigError",
     "InputSource",
     "InputSpec",
+    "channel_options",
     "MessageSpec",
     "SensorSpec",
     "StepSpec",
@@ -214,6 +238,11 @@ class InputSpec:
     _ignored: List[int] = field(
         default_factory=lambda: [0], init=False, repr=False, compare=False
     )
+    #: The command fields whose message field was present but not a number
+    #: (a value table's label, text), logged once each (#4020).
+    _not_numbers: Dict[str, bool] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     def values(self, fields: Mapping[str, Any]) -> Dict[str, float]:
         """The command fields a decoded message's *fields* give.
@@ -221,7 +250,10 @@ class InputSpec:
         A field whose value is not finite, or too large for CARLA's 32-bit
         floats, is left out, as a missing one is:
         the ego keeps the field's previous value.  It is logged the first time
-        and then once in a hundred.
+        and then once in a hundred.  A message field that is present but not
+        a number (a value table's label, with the codec's ``decode_choices``
+        option on) is left out too, and logged once per command field
+        (#4020).
 
         A message none of whose message fields gives a value gives nothing,
         its constants included (#2444): constants alone would refresh the
@@ -237,6 +269,7 @@ class InputSpec:
                 from_fields = True
             value = source.scaled(fields)
             if value is None:
+                self._not_a_number(key, source, fields)
                 continue
             number = command_value(value)
             if number is None:
@@ -268,6 +301,26 @@ class InputSpec:
             self._ignored[0] = count + 1
             return {}
         return values
+
+    def _not_a_number(
+        self, key: str, source: InputSource, fields: Mapping[str, Any]
+    ) -> None:
+        """Log, once per command field *key*, that its message field is
+        present in *fields* but not a number."""
+        if source.field is None or fields.get(source.field) is None:
+            return
+        if key in self._not_numbers:
+            return
+        self._not_numbers[key] = True
+        logger.warning(
+            "%s: %s is %r, not a number: %s is left out (a value table's "
+            "label? the bridge reads numbers unless the device's options set "
+            "decode_choices)",
+            self.name,
+            source.field,
+            fields[source.field],
+            key,
+        )
 
 
 @dataclass(frozen=True)
