@@ -4406,6 +4406,126 @@ def test_sumo_traffic_drives_no_faster_than_its_drivers_see(
 
 
 @needs_sumo
+def test_a_background_vehicle_removed_in_the_fog_leaves_nothing_held(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """A sink or a construction zone removing a background vehicle the fog
+    holds lets go of it: a run-wide override afterwards restores and re-holds
+    only the vehicles still in SUMO, instead of ending the run on the removed
+    one (#4005)."""
+    from autoware_carla_scenario.traffic.parameters import Spread, VehicleParameters
+    from autoware_carla_scenario.visibility import (
+        forget_visibility,
+        set_world_visibility,
+    )
+
+    forget_visibility()
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
+    world.id = 11  # type: ignore[attr-defined]
+    tc = backend._traci
+    try:
+        handle = backend.spawn_background(
+            world, _carla_transform(-60.0, 5.25, 0.0), speed_kmh=60.0
+        )
+        kept = backend.spawn_background(
+            world, _carla_transform(-75.0, 1.75, 0.0), speed_kmh=60.0
+        )
+        assert handle is not None and kept is not None
+        backend.tick(world, 0.0)
+        set_world_visibility(11, 20.0)
+        backend.tick(world, 0.05)
+        assert {handle, kept} <= set(backend._max_speeds)
+
+        backend.remove_background(world, handle)
+        assert handle not in backend._max_speeds
+        backend.tick(world, 0.10)
+        backend.tick(world, 0.15)
+        assert handle not in tc.vehicle.getIDList()
+        backend.override_vehicle_parameters(world, VehicleParameters(accel=Spread(2.6)))
+        assert backend._max_speeds == {}
+        assert tc.vehicle.getMaxSpeed(kept) == pytest.approx(60.0 / 3.6)
+        backend.tick(world, 0.20)  # held anew
+        assert set(backend._max_speeds) == {kept}
+    finally:
+        backend.close()
+        forget_visibility()
+
+
+@needs_sumo
+def test_a_released_background_vehicle_that_leaves_the_world_in_the_fog_is_let_go(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """A background vehicle the fog held, taken over by an adversity and then
+    destroyed in CARLA, leaves SUMO (_leave) holding nothing: a run-wide
+    override afterwards does not end the run on it (#4005)."""
+    from autoware_carla_scenario.traffic.parameters import Spread, VehicleParameters
+    from autoware_carla_scenario.visibility import (
+        forget_visibility,
+        set_world_visibility,
+    )
+
+    forget_visibility()
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
+    world.id = 11  # type: ignore[attr-defined]
+    tc = backend._traci
+    try:
+        handle = backend.spawn_background(
+            world, _carla_transform(-60.0, 5.25, 0.0), speed_kmh=60.0
+        )
+        assert handle is not None
+        backend.tick(world, 0.0)
+        set_world_visibility(11, 20.0)
+        backend.tick(world, 0.05)
+        assert handle in backend._max_speeds
+        mirror = backend._ambient[handle]
+        backend.release_actor(world, mirror)
+        mirror.destroyed = True  # destroyed by whatever took it over
+        backend.tick(world, 0.10)
+        assert handle not in tc.vehicle.getIDList()
+        assert handle not in backend._max_speeds
+        backend.tick(world, 0.15)
+        backend.override_vehicle_parameters(world, VehicleParameters(accel=Spread(2.6)))
+        assert backend._max_speeds == {}
+    finally:
+        backend.close()
+        forget_visibility()
+
+
+@needs_sumo
+def test_an_override_skips_a_held_vehicle_gone_from_sumo_unseen(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """A held vehicle that left SUMO by a way the backend did not see (here
+    removed behind its back) is dropped by a run-wide override, not restored,
+    as when the fog clears (#4005)."""
+    from autoware_carla_scenario.traffic.parameters import Spread, VehicleParameters
+    from autoware_carla_scenario.visibility import (
+        forget_visibility,
+        set_world_visibility,
+    )
+
+    forget_visibility()
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
+    world.id = 11  # type: ignore[attr-defined]
+    tc = backend._traci
+    try:
+        handle = backend.spawn_background(
+            world, _carla_transform(-60.0, 5.25, 0.0), speed_kmh=60.0
+        )
+        assert handle is not None
+        backend.tick(world, 0.0)
+        set_world_visibility(11, 20.0)
+        backend.tick(world, 0.05)
+        assert handle in backend._max_speeds
+        tc.vehicle.remove(handle)
+        backend.override_vehicle_parameters(world, VehicleParameters(accel=Spread(2.6)))
+        assert backend._max_speeds == {}
+    finally:
+        backend.close()
+        forget_visibility()
+
+
+@needs_sumo
 def test_a_vehicle_that_comes_up_in_the_fog_is_left_to_the_scenario(
     crossroads: Path, tmp_path: Path
 ) -> None:
