@@ -292,7 +292,11 @@ The rule applies to:
   The closing quote of a quoted value (#4012):
 
     - is not one escaped with a `\` (`\'` in a list's `repr()`, `\"` in
-      JSON), nor a shell's `'"'"'`: those are the value's;
+      JSON), nor a shell's `'"'"'`: those are the value's -- the
+      shell's also when a string escapes its quotes, `'"\'"\'` in a
+      `repr()`, `'\"'\"'` in JSON (#4014), and when strings nest: JSON
+      in JSON, JSON in a `repr()`, a `repr()` in JSON (each kind of quote
+      escaped alike throughout the `'"'"'`);
     - of a value whose own quote is escaped, a string in a string
       (`\'db.password=...\'`), is the quote escaped as its own is; when
       its line has none, the first quote there that no `\` escapes;

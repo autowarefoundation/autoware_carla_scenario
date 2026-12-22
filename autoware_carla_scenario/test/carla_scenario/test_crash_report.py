@@ -6,6 +6,7 @@ import errno
 import json
 import logging
 import os
+import re
 import subprocess
 import shlex
 import shutil
@@ -2984,6 +2985,189 @@ def test_a_shell_quoted_quote_on_one_line_does_not_close_a_secret_value(
     assert crash_report._scrub_log_text(text) == expected
     assert crash_report._scrub_string(text) == expected
     assert crash_report._scrub_string(repr(text)) == repr(expected)
+
+
+def _in_json_in_repr(text: str) -> str:
+    return repr([json.dumps([text])])
+
+
+def _in_repr_in_json(text: str) -> str:
+    return json.dumps([repr(text)])
+
+
+def _in_list_repr_in_json(text: str) -> str:
+    return json.dumps([repr([text])])
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda text: json.dumps([text]),
+        lambda text: json.dumps({"argv": text}),
+        lambda text: json.dumps([json.dumps([text])]),
+        _in_json_in_repr,
+        _in_repr_in_json,
+        _in_list_repr_in_json,
+    ],
+    ids=[
+        "json",
+        "json-dict",
+        "json-in-json",
+        "json-in-repr",
+        "repr-in-json",
+        "list-repr-in-json",
+    ],
+)
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "a'bTAILSECRET",
+        "it's TAILSECRET",
+        "a'b'c\"TAILSECRET",
+        "x\\'yTAILSECRET",
+        "a'b'c'dTAILSECRET",
+        "'''''TAILSECRET",
+        "a'\\\\\\TAILSECRET",
+        "TAILSECRET'",
+        "a'\\\"'TAILSECRET",
+        "pa\"ss' word TAILSECRET",
+        "a\"b',TAILSECRET",
+        "a\"b')TAILSECRET",
+        "\"'\"'\\'\\',TAILSECRET",
+    ],
+)
+def test_a_shell_quoted_quote_in_json_does_not_close_a_secret_value(
+    wrap: Callable[[str], str], secret: str
+) -> None:
+    """A shell command logged in JSON writes ``shlex.join``'s ``'"'"'`` as
+    ``'\\"'\\"'`` (``'\\\\\\"'\\\\\\"'`` in JSON in JSON, ``\\'\\\\"\\'\\\\"\\'``
+    in JSON in a ``repr()``, ``\\\\'\\"\\\\'\\"\\\\'`` in a ``repr()`` in
+    JSON): still the value's, which runs on to the quote after, and the
+    arguments after it are kept, a ``'"'"'`` of theirs too (#4014)."""
+    argv = ["scenario", "++api_token=" + secret, "label=it's", "x=1"]
+    text = "INFO run " + wrap(shlex.join(argv))
+    argv[1] = "++api_token=[Filtered]"
+    expected = "INFO run " + wrap(shlex.join(argv))
+    if wrap in (_in_json_in_repr, _in_repr_in_json, _in_list_repr_in_json):
+        # Closed at its escaped quote, whose `\` goes with the value (#4012).
+        expected = re.sub(r"\[Filtered\]\\+'", "[Filtered]'", expected)
+    if secret.startswith("'"):
+        # A value that starts with '"'"' also takes the `' '` after it, as
+        # on a plain line: none of the secret is sent, the rest is kept.
+        for scrubbed in (
+            crash_report._sent_log_text(text.encode(), None).decode(),
+            crash_report._scrub_log_text(text),
+            crash_report._scrub_string(text),
+        ):
+            assert "TAILSECRET" not in scrubbed
+            assert "label=it" in scrubbed and scrubbed.endswith(expected[-8:])
+        return
+    assert crash_report._sent_log_text(text.encode(), None).decode() == expected
+    assert crash_report._scrub_log_text(text) == expected
+    assert crash_report._scrub_string(text) == expected
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda text: json.dumps([text]),
+        json.dumps,
+        lambda text: json.dumps([json.dumps([text])]),
+        lambda text: json.dumps([json.dumps([json.dumps([text])])]),
+        _in_repr_in_json,
+    ],
+    ids=["json", "json-string", "json-in-json", "json-in-json-in-json", "repr-in-json"],
+)
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "pa\"ss'TAILSECRET",
+        "pa\"ss' word TAILSECRET",
+        "a\"b',TAILSECRET",
+        "a\"b')TAILSECRET",
+    ],
+)
+def test_an_argument_with_a_shell_quoted_secret_in_json_is_filtered_to_its_quote(
+    wrap: Callable[[str], str], secret: str
+) -> None:
+    """An argument (a ``context.json`` command line or override) gets no
+    line scrub: a shell-quoted secret value in JSON, stopped at its
+    ``\\"``, is filtered here to its closing quote, past the shell's
+    ``'"'"'`` however it is escaped, and the next argument is kept (#4014)."""
+    command = shlex.join(["scenario", "db.password=" + secret, "x=1"])
+    override = "+run.cmd=" + wrap(command)
+    scrubbed = crash_report._scrub_argument(override)
+    # Up to the value, then its closing quote (escaped or not, #4012) and
+    # the rest as written.
+    head = override[: override.index("db.password=") + len("db.password=")]
+    tail = override[override.rindex(" x=1") :]
+    pattern = re.escape(head) + r"\[Filtered\]\\*'" + re.escape(tail)
+    assert re.fullmatch(pattern, scrubbed), scrubbed
+    context = crash_report._scrubbed_context({"overrides": [override]})
+    assert context["overrides"] == [scrubbed]
+    assert context["repro_filtered"] is True
+
+
+def test_an_argument_stopped_at_an_escaped_shell_quote_keeps_its_backslashes_filtered() -> (
+    None
+):
+    """An argument is filtered by the repr() pass alone: a value stopped at a
+    ``\\\\'`` before a shell's ``'"'"'`` takes the ``\\\\`` with it, as it does
+    in no line scrub (#4014)."""
+    text = "x token=ab\\\\'\"'\"'cSEC"
+    assert crash_report._scrub_argument(text) == "x token=[Filtered]'\"'\"'cSEC"
+
+
+def test_shell_quotes_escaped_in_json_are_read_in_linear_time() -> None:
+    """Each ``'`` in a secret value is checked for a shell's ``'"'"'``
+    whose quotes a string escapes (#4014) in place: the runs of ``\\``
+    after it and no further, each run no longer than the first of its kind,
+    and back over the run before it no further than its ``'`` runs are
+    long, so a long run is read once for the quote next to it, and a ``"``
+    at the line's end is not looked for from each quote.  The value is
+    opened by an escaped quote, so no plain ``'`` closes it (#4012)."""
+    import time
+
+    run = "\\" * 64
+
+    def seconds(count: int) -> float:
+        unit = "'" + run + "a'" + run + "\"'" + run[1:] + "b"
+        unit += run + "'\"" + run + "'\"" + run[1:] + "'c"
+        text = "x '\\'db.password=x" + unit * count + '"\nAAAA\n'
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            crash_report._scrub_log_text(text)
+            crash_report._scrub_string(text)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(500)
+    assert seconds(4_000) < max(16 * small, 0.5)
+
+
+def test_many_json_values_stopped_at_an_escaped_quote_are_read_in_linear_time() -> None:
+    """Each secret ``'name=`` value in JSON stopped at a ``\\"`` looks for a
+    shell's ``'"'"'`` escaped as JSON writes it up to its closing quote
+    (#4014): the next one from there is found once and kept, so no quote is
+    checked again for each value before it; an argument reads each value to
+    its closing quote once."""
+    import time
+
+    def seconds(count: int) -> float:
+        text = "'api_token=a\\\" b' '\\\\\\\"'x " * count + "\n"
+        text += "'api_token=a\\\" '\\\"'\\\"'b " * count + "\n"
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            crash_report._scrub_log_text(text)
+            crash_report._scrub_string(text)
+            crash_report._scrub_argument(text)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(2_000)
+    assert seconds(16_000) < max(16 * small, 0.5)
 
 
 @pytest.mark.parametrize(
