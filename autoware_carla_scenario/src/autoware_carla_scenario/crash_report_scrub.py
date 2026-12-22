@@ -242,6 +242,18 @@ def _shell_quote_end(text: str, at: int, level: int) -> int:
     return i
 
 
+def _next_shell_quote(text: str, start: int) -> int:
+    """Where the next shell's ``'"'"'`` of *text* from *start* is, however
+    a string escapes its quotes (:func:`_shell_quote_end`), or the length
+    of *text* when none is (#4014).  Each ``'`` is checked once."""
+    at = text.find("'", start)
+    while at >= 0:
+        if _shell_quote_end(text, at, 0) >= 0:
+            return at
+        at = text.find("'", at + 1)
+    return len(text)
+
+
 def _opening_quote(text: str, at: int, floor: int) -> tuple[str, int]:
     """The quote that the ``name=`` at *at* of *text* follows, past the
     word characters and ``+~.-/@`` before the name (``'+db.password=``),
@@ -641,15 +653,13 @@ def _scrub_text_lines(
             else:
                 closing = _closing_quote(text, quote, end + 1, scans)
                 if shell_at < end:
-                    shell_at = text.find(_SHELL_QUOTE, end)
-                    if shell_at < 0:
-                        shell_at = len(text)
+                    shell_at = _next_shell_quote(text, end)
                 if shell_at <= closing:
                     # A shell-quoted value, not a repr() string: its
                     # quotes are read on its line.
                     closing = escape_line_end
             end = closing if closing < escape_line_end else end - escapes
-        elif escapes and _shell_quote_end(text, end, 0) >= 0:
+        elif escapes and not whole and _shell_quote_end(text, end, 0) >= 0:
             # Stopped at a shell's '"'"' whose quotes a string escapes, each
             # `'` by an even run (`\\'\"\\'\"\\'`, a repr() in JSON): it
             # ends before the run, for the line scrub to read it whole with

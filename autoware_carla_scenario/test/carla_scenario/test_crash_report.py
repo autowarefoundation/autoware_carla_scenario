@@ -3030,6 +3030,10 @@ def _in_list_repr_in_json(text: str) -> str:
         "a'\\\\\\TAILSECRET",
         "TAILSECRET'",
         "a'\\\"'TAILSECRET",
+        "pa\"ss' word TAILSECRET",
+        "a\"b',TAILSECRET",
+        "a\"b')TAILSECRET",
+        "\"'\"'\\'\\',TAILSECRET",
     ],
 )
 def test_a_shell_quoted_quote_in_json_does_not_close_a_secret_value(
@@ -3063,6 +3067,16 @@ def test_a_shell_quoted_quote_in_json_does_not_close_a_secret_value(
     assert crash_report._scrub_string(text) == expected
 
 
+def test_an_argument_stopped_at_an_escaped_shell_quote_keeps_its_backslashes_filtered() -> (
+    None
+):
+    """An argument is filtered by the repr() pass alone: a value stopped at a
+    ``\\\\'`` before a shell's ``'"'"'`` takes the ``\\\\`` with it, as it does
+    in no line scrub (#4014)."""
+    text = "x token=ab\\\\'\"'\"'cSEC"
+    assert crash_report._scrub_argument(text) == "x token=[Filtered]'\"'\"'cSEC"
+
+
 def test_shell_quotes_escaped_in_json_are_read_in_linear_time() -> None:
     """Each ``'`` in a secret value is checked for a shell's ``'"'"'``
     whose quotes a string escapes (#4014) in place: the runs of ``\\``
@@ -3089,6 +3103,27 @@ def test_shell_quotes_escaped_in_json_are_read_in_linear_time() -> None:
 
     small = seconds(500)
     assert seconds(4_000) < max(16 * small, 0.5)
+
+
+def test_many_json_values_stopped_at_an_escaped_quote_are_read_in_linear_time() -> None:
+    """Each secret ``'name=`` value in JSON stopped at a ``\\"`` looks for a
+    shell's ``'"'"'`` escaped as JSON writes it up to its closing quote
+    (#4014): the next one from there is found once and kept, so no quote is
+    checked again for each value before it."""
+    import time
+
+    def seconds(count: int) -> float:
+        text = "'api_token=a\\\" b' '\\\\\\\"'x " * count + "\n"
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            crash_report._scrub_log_text(text)
+            crash_report._scrub_string(text)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(2_000)
+    assert seconds(16_000) < max(16 * small, 0.5)
 
 
 @pytest.mark.parametrize(
