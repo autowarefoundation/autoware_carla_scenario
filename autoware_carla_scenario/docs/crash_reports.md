@@ -314,8 +314,8 @@ The rule applies to:
   which the scrub ends at a ` name=` inside those quotes, is filtered on,
   after the scrub, to its closing quote (read as below) or its line's end
   (never into a URL), so `token=abc 'db.password=foo bar=baz' x=1` is sent
-  as `token=[Filtered]' x=1`; and a captured log record's message loses,
-  after a `[Filtered]`, what the log's scrub of it does, so
+  as `token=[Filtered]' x=1`; and a captured log record's message is
+  filtered as far as the log's own scrub filters it, so
   `password=a auth: d x=1` is sent as `password=[Filtered]` there too
   (#4033).
   The closing quote of a quoted value (#4012):

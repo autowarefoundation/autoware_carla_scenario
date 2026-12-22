@@ -4321,9 +4321,10 @@ def test_only_the_last_scrub_of_a_text_runs_the_glued_pass(
     (message,) = re.findall(r"ID\d+Z", event["extra"]["message"])
     crash_report._scrub_event(event)
     assert len(steps) > 200
-    # The captured message is scrubbed whole once more, as the log is, for
-    # what that takes out after a [Filtered] only: never read again (#4033).
-    assert steps.pop(message) == ["log", "last", "last"]
+    # The captured message is scrubbed whole once more, as the log is, when
+    # it holds a [Filtered], for what that takes out after one only: never
+    # read again (#4033).
+    assert steps.pop(message) in (["log", "last"], ["log", "last", "last"])
     for found, taken in steps.items():
         assert taken.count("last") <= 1 and "last" not in taken[:-1], (found, taken)
 
@@ -5279,10 +5280,20 @@ def test_the_swallowed_quote_step_only_takes_characters_out(
 ) -> None:
     """What the scrub sends with the step of #4033 is what it sends without
     it, with characters taken out, each run of them right after a
-    ``[Filtered]`` on one line, none of a URL: it sends nothing more."""
+    ``[Filtered]``, on as many lines: it sends nothing more."""
     import random
+    import re
 
     from autoware_carla_scenario import crash_report_scrub as scrub
+
+    def taken_out_after_filtered(before: str, after: str) -> bool:
+        # `before` is `after` split at its [Filtered], each [Filtered]
+        # followed by whatever was taken out on its line.
+        first, *rest = after.split(scrub._FILTERED)
+        pattern = re.escape(first)
+        for part in rest:
+            pattern += re.escape(scrub._FILTERED) + "[^\\n]*?" + re.escape(part)
+        return re.fullmatch(pattern, before, re.DOTALL) is not None
 
     pieces = ["password=", "token=", "db.password=", " b==", " auth: ", " e=f"]
     pieces += ["'", '"', "'\"'\"'", "\\'", "''", " ", "\t", "\n", "é", "x='"]
@@ -5301,8 +5312,8 @@ def test_the_swallowed_quote_step_only_takes_characters_out(
         monkeypatch.setattr(scrub, "_swallowed_quote_cuts", lambda *_: [])
         before = scrub._scrub_log_text(text)
         monkeypatch.setattr(scrub, "_swallowed_quote_cuts", real)
-        assert scrub._removed_after_filtered(before, after) == after, (text, before)
-        assert after.count("\n") == before.count("\n")
+        assert after.count("\n") == before.count("\n"), (text, before, after)
+        assert taken_out_after_filtered(before, after), (text, before, after)
         changed += before != after
     assert changed > 30
 

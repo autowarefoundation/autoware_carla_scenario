@@ -695,7 +695,7 @@ def _scrub_event(event: Any) -> None:
         for part in parts:
             _scrub_dict(request.get(part))
     extra = event.get("extra")
-    message = extra.get("message") if isinstance(extra, dict) else None
+    record_message = extra.get("message") if isinstance(extra, dict) else None
     _scrub_dict(extra, again=_keys_of(extra, {"sys.argv": list, "message": str}))
     if isinstance(extra, dict) and isinstance(extra.get("sys.argv"), list):
         # Each argument whole, as context.json sends it: the dict scrub
@@ -713,8 +713,10 @@ def _scrub_event(event: Any) -> None:
         # characters next to a [Filtered], so that it sends nothing more
         # (#4033).
         scrubbed = _scrub_log_text(extra["message"])
-        if isinstance(message, str):
-            scrubbed = _removed_after_filtered(scrubbed, _scrub_log_text(message))
+        if isinstance(record_message, str) and _FILTERED in scrubbed:
+            scrubbed = _removed_after_filtered(
+                scrubbed, _scrub_log_text(record_message)
+            )
         extra["message"] = scrubbed
     _scrub_dict(event.get("user"))
     _scrub_dict(event.get("contexts"))
