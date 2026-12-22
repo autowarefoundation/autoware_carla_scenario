@@ -974,8 +974,15 @@ class SumoTrafficBackend(TrafficBackend):
         for sumo_id in self._handed_ambient:
             self._keep_released_overrides(sumo_id, overrides)
         # The visibility is held anew, from the new draws (or not at all).
+        # Only the held ones still in SUMO have anything to get back: one gone
+        # some other way must not end the run (#4005).  Asked one by one, not
+        # from getIDList, which leaves out a vehicle in a jam teleport.
         for sumo_id in list(self._max_speeds):
-            self._hold_to_sight(sumo_id, None)
+            try:
+                self._hold_to_sight(sumo_id, None)
+            except Exception as exc:  # noqa: BLE001 - gone from SUMO
+                logger.debug("SUMO: restoring %s's max speed: %s", sumo_id, exc)
+        self._max_speeds = {}
         self._visibility = None
 
     def override_pedestrian_parameters(
@@ -3551,6 +3558,9 @@ class SumoTrafficBackend(TrafficBackend):
         self._background.discard(handle)
         self._background_requested.pop(handle, None)
         self._background_unstepped.discard(handle)
+        # Not held to the fog any more: SUMO reports the removal as arrived
+        # at once, not after the next step _follow_visibility reads (#4005).
+        self._max_speeds.pop(handle, None)
         if self._meso is not None and self._meso.remove(handle) is not None:
             self._blueprints.pop(handle, None)
             self._meso_widths.pop(handle, None)
@@ -3725,6 +3735,8 @@ class SumoTrafficBackend(TrafficBackend):
             logger.debug("SUMO could not remove %s: %s", sumo_id, exc)
         self._vclasses.pop(sumo_id, None)
         self._vehicle_draws.pop(sumo_id, None)
+        # A released ambient vehicle the fog held before (#4005).
+        self._max_speeds.pop(sumo_id, None)
         self._forget_handed(sumo_id)
         try:
             alive = bool(actor.is_alive)
