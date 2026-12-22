@@ -3,10 +3,10 @@
 syntax = "proto3";
 package t4scene.protobuf;
 
-import "common.proto";
+import "t4_scene/protobuf/common.proto";
 // Re-export the object geometry types used by Scene annotations.
 // buf:lint:ignore IMPORT_NO_PUBLIC
-import public "objects.proto";
+import public "t4_scene/protobuf/objects.proto";
 
 message SceneMetadata {
   enum ObjectAnnotationSource {
