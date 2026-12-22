@@ -936,7 +936,8 @@ def trajectory_log_to_t4_scene(
         )
         ego_id = ego_of(log, str(path))
         rear_axle = _rear_axle(log, ego_id, rear_axle_offset_m)
-        if not math.isclose(rear_axle, sensors.rear_axle_offset_m, abs_tol=1e-6):
+        # The log rounds the offset to a millimetre, the dataset does not.
+        if not math.isclose(rear_axle, sensors.rear_axle_offset_m, abs_tol=1e-3):
             raise ValueError(
                 f"{path}: the run's sensor data is relative to a base_link "
                 f"{sensors.rear_axle_offset_m} m from the ego's origin, and the "

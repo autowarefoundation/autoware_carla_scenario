@@ -236,6 +236,17 @@ def test_another_base_link_than_the_sensors_is_refused(run_log: Path) -> None:
         trajectory_log_to_t4_scene(run_log, lidar=True, rear_axle_offset_m=-0.5)
 
 
+def test_the_logs_rounded_base_link_is_the_datasets(run_log: Path) -> None:
+    """The log keeps millimetres and the dataset the whole number: a vehicle
+    whose rear axle is on no whole millimetre has its sensor data too."""
+    index = frame_index_path(run_log.parent / f"{_NAME}.t4")
+    loaded = json.loads(index.read_text())
+    loaded["rear_axle_offset_m"] = -1.2004453707353758
+    index.write_text(json.dumps(loaded))
+    scene = trajectory_log_to_t4_scene(run_log, lidar=True).scene
+    assert scene.HasField("lidar")
+
+
 def test_a_run_without_a_dataset_or_its_index_is_refused(
     run_log: Path, tmp_path: Path
 ) -> None:
