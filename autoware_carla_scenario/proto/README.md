@@ -4,14 +4,15 @@
 authored in this repository; its Python modules are generated into
 `src/autoware_carla_scenario/autoware_bridge/_proto/`.
 
-`t4scene/t4_scene.proto` is the T4Scene exchange contract of
+`t4scene/t4_scene/protobuf/t4_scene.proto` is the T4Scene exchange contract of
 [tier4/T4Scene](https://github.com/tier4/T4Scene), with the files it imports
-(`common.proto`, `objects.proto`), copied byte for byte from its `t4scene/proto/`
-at commit `217d8c699b3b9c40855cd3abadd4dc09c06a927f` (Apache-2.0, its `LICENSE`
+(`common.proto`, `objects.proto`), copied byte for byte from its `t4scene/proto/`,
+laid out as there, at release 1.1.0, commit
+`0e5ab99db01278ede254f7804fd1aa27900dc85f` (Apache-2.0, its `LICENSE`
 beside them); their Python modules are generated into
 `src/autoware_carla_scenario/t4_scene/_proto/` for the trajectory log's T4Scene export
-([docs/t4_scene.md](../docs/t4_scene.md)). They are compiled from their own directory so the
-descriptors keep T4Scene's names (`t4_scene.proto`, ...) and package, `t4scene.protobuf`,
+([docs/t4_scene.md](../docs/t4_scene.md)). They are compiled from `t4scene/` so the
+descriptors keep T4Scene's names (`t4_scene/protobuf/t4_scene.proto`, ...) and package, `t4scene.protobuf`,
 and the `t4scene` package's bindings and these load into one process. Update them by
 copying the files of a newer T4Scene revision; do not edit them here.
 

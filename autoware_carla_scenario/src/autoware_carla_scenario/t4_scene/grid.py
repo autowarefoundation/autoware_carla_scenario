@@ -32,6 +32,7 @@ __all__ = [
     "is_ego",
     "on_scene",
     "scene_stem",
+    "sensor_rows",
     "stem_collision",
     "step_frames",
     "trajectory_logs",
@@ -76,6 +77,27 @@ def checked_step(step_s: float, key: str = "step_s") -> float:
         raise error
     tick_multiple(value, key)
     return value
+
+
+def sensor_rows(
+    sensor_step_s: Optional[float], step_s: float, key: str = "sensor_step_s"
+) -> int:
+    """The rows of *step_s* seconds in one *sensor_step_s*, the time between
+    two rows with sensor data; ``None`` is every row, 1.
+
+    Raises:
+        ValueError: If *sensor_step_s* is not a number (:func:`checked_step`)
+            or not a positive multiple of *step_s*, naming *key*.
+    """
+    if sensor_step_s is None:
+        return 1
+    ticks = tick_multiple(checked_step(sensor_step_s, key), key)
+    rows, rest = divmod(ticks, step_frames(step_s))
+    if rest:
+        raise ValueError(
+            f"{key}={sensor_step_s} is not a multiple of the scene's {step_s} s step"
+        )
+    return rows
 
 
 def checked_max_distance(

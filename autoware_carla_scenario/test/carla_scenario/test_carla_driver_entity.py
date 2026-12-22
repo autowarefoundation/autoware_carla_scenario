@@ -2112,6 +2112,52 @@ def test_the_scene_carries_the_first_lidars_sweep_or_none(
     assert points.shape == (5, 4)
 
 
+@pytest.mark.parametrize("asked", [True, False])
+def test_the_scene_carries_the_steps_new_images_as_rendered(
+    monkeypatch: pytest.MonkeyPatch, asked: bool
+) -> None:
+    """The pixels before the JPEG, each once, with how old it is -- and none
+    without ``driver.t4_scene_cameras``."""
+    from autoware_carla_scenario.entity.carla_driver_entity import _live_t4_scene
+    from autoware_carla_scenario.sensor.carla_camera import CarlaCameraSensor
+
+    frame = np.arange(192, dtype=np.uint8).reshape(8, 8, 3)
+    monkeypatch.setattr(CarlaDriverEntity, "_road_ahead_in_map", lambda self: None)
+    monkeypatch.setattr(CarlaCameraSensor, "latest_image", lambda self, at: (99, frame))
+    entity, client = _entity(
+        cameras=(DriverCameraConfig(logical_id="front"),),
+        send_renderer_data=True,
+        map_dir="/maps",
+        t4_scene=True,
+        t4_scene_cameras=asked,
+    )
+    live: Any = _FakeLiveScene()
+    live.ticks.append((0.0, None))
+    entity._t4 = live  # noqa: SLF001
+    world = MagicMock()
+    world.get_snapshot.return_value.frame = 100
+    entity._world = world  # noqa: SLF001
+    entity._attach_cameras(world, MagicMock())  # noqa: SLF001
+
+    entity._submit_camera_frames()  # noqa: SLF001
+    entity._t4_scene([])  # noqa: SLF001
+    images = live.asked[-1]["camera_images"]
+    if asked:
+        (image,) = images
+        assert (image.name, image.age_ns) == ("FRONT", 50_000_000)
+        np.testing.assert_array_equal(image.image_bgr, frame)
+    else:
+        assert images == []
+    models = _live_t4_scene(entity._config, -1.4).cameras  # noqa: SLF001
+    assert [model.name for model in models] == (["FRONT"] if asked else [])
+
+    # The same render again: nothing new on the next drive.
+    entity._submit_camera_frames()  # noqa: SLF001
+    entity._t4_scene([])  # noqa: SLF001
+    assert live.asked[-1]["camera_images"] == []
+    assert len(client.images) == 1
+
+
 def test_route_to_keeps_the_routes_roads_and_the_goal_for_the_scenes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

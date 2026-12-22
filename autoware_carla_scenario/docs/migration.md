@@ -65,6 +65,24 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
   `partitions`, `authoring.registry.is_checked`, `web_guard`, `web_origin` and
   `serve_cli.add_bind_arguments` -- is removed with them.
 
+## The vendored T4Scene contract follows T4Scene 1.1.0
+
+The vendored T4Scene contract (`proto/t4scene/`) is now tier4/T4Scene's release
+1.1.0, commit `0e5ab99`. The messages, their package and the wire format are
+unchanged; the files moved, so their descriptors are now named
+`t4_scene/protobuf/t4_scene.proto`, `.../common.proto` and `.../objects.proto`.
+Scenes written before read as before.
+
+A process that loads both these bindings and the `t4scene` package -- a policy
+the run serves in its own process, say -- needs `t4scene` 1.1.0: an earlier one
+registers the same messages under the old file names, which protobuf refuses.
+Install it with
+`pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@0e5ab99db01278ede254f7804fd1aa27900dc85f"`.
+
+Scenes can now hold sensor data, off by default: a run's LiDAR sweeps and camera
+images ([Sensor data](t4_scene.md#sensor-data)), and the images on a driver
+policy's scenes (`driver.t4_scene_cameras`).
+
 ## The vendored T4Scene contract follows T4Scene's commit `217d8c6`
 
 The vendored T4Scene contract (`proto/t4scene/`) is now tier4/T4Scene's at

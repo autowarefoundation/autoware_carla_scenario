@@ -107,6 +107,13 @@ t4scene:
   # The vehicles and pedestrians within this distance of the ego, in metres;
   # null takes all of them.
   max_distance_m: 100.0
+  # Also write the LiDAR sweeps, and the camera images (uncompressed RGB), into
+  # the scene. They come from the run's T4 dataset, so set t4.enabled too.
+  lidar: false
+  cameras: false
+  # The time between two rows with sensor data, a multiple of step_s; null is
+  # every row. A scene holds about 2 GB: some 320 images of 1920x1080.
+  sensor_step_s: null
 
 # Sensors rendered by carla_canvas instead of the CARLA server
 # (docs/usage.md#rendering-sensors-with-carla_canvas): a carla_canvas

@@ -405,6 +405,9 @@ class T4Recording:
         #: key frame's ``vehicle_state`` is that frame's, as its speed is.
         self._controls: dict[int, Any] = {}
         self._last_frame = -1
+        #: The key frames written, as their index has them
+        #: (:func:`~autoware_carla_scenario.t4_scene.sensors.write_frame_index`).
+        self._key_frames: list[dict[str, Any]] = []
         #: The frame each fed camera's frame written last was rendered on, by
         #: logical id: a camera slower than the policy hands it that frame
         #: again, which is not written twice (#2352).
@@ -910,6 +913,10 @@ class T4Recording:
             points_on_key,
             jpegs_on_key,
             [],
+            {
+                camera_channel(logical_id): taken_on
+                for taken_on, logical_id, _ in images
+            },
         )
 
     def _write_frame(
@@ -920,9 +927,12 @@ class T4Recording:
         points: list[Any],
         jpegs: list[tuple[str, bytes]],
         raw_frames: list[tuple[str, Any]],
+        rendered_on: Optional[dict[str, int]] = None,
     ) -> None:
         """Write key frame *frame*: the ego's pose on *snapshot*, the boxes
         around it, the sweeps and camera frames, and the ego's controls.
+        *rendered_on* is the frame each channel's camera frame was rendered
+        on; the recorder's own are the key frame's.
 
         The writer cannot drop a frame once it is begun: ``end_frame()``
         commits the sample, with whatever it was given by then.  So all that
@@ -973,6 +983,13 @@ class T4Recording:
         )
         # Writer calls only, from here to end_frame().
         writer.begin_frame_carla(timestamp_us, pose, velocity, angular, acceleration)
+        self._key_frames.append(
+            {
+                "frame": frame,
+                "timestamp_us": timestamp_us,
+                "cameras": rendered_on or {channel: frame for channel, _ in raw_frames},
+            }
+        )
         try:
             for cloud in clouds:
                 writer.add_lidar(LIDAR_CHANNEL, cloud)
@@ -1165,6 +1182,17 @@ class T4Recording:
             summary["instances"],
             self.path,
         )
+        try:
+            from .t4_scene.sensors import write_frame_index  # noqa: PLC0415
+
+            write_frame_index(self.path, self._rear_axle, self._key_frames)
+        except Exception:  # noqa: BLE001 - best effort, like the dataset
+            logger.warning(
+                "T4 dataset: the frame index of %s was not written; its sensor "
+                "data cannot go into a T4Scene",
+                self.path,
+                exc_info=True,
+            )
         if self._bag_modules is not None:
             # From the finished dataset, so the bag holds what it does.
             bag = write_bag(self.path / _VERSION, self._scene_name, self._bag_modules)

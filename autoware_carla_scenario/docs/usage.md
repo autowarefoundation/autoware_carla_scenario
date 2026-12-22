@@ -2279,6 +2279,7 @@ started in the same second as another run or a batch gets `HH-MM-SS-1`, then
 | `{ScenarioName}.metrics.rrd` | No longer written: the converter draws the metrics itself ([Metrics in the recording](#metrics-in-the-recording)). Older versions wrote the run's metrics here before merging them into `{ScenarioName}.rrd`, so one is only left behind by such a version's run killed during that merge; it still counts as the run's output |
 | `{ScenarioName}.t4scene.pb`, `{ScenarioName}.t4scene.map.pb` | The trajectory log as a T4Scene and the map it names, with `t4scene.enabled=true` ([T4 Scene](t4_scene.md)) |
 | `{ScenarioName}.t4/` | The run as a T4 dataset (a directory, its version `0` inside), with `t4.enabled=true` ([T4 Dataset](t4_dataset.md)) |
+| `{ScenarioName}.t4.frames.json` | The CARLA frame each of the T4 dataset's sweeps and images was taken on, which a T4Scene's sensor data is placed by ([T4 Scene](t4_scene.md#sensor-data)) |
 | `{ScenarioName}.sumo/` | The SUMO backend's log, generated demand and, with `fcd_output`, its floating car data (`fcd.xml`) and clock (`clock.csv`), with `traffic=sumo` ([Traffic Backends](traffic_backends.md)) |
 | `batch_results.json` | Batch summary (glob/batch mode only) |
 

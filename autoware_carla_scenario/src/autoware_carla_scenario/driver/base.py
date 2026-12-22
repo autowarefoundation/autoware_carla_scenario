@@ -55,6 +55,9 @@ DEFAULT_CAMERA_LOGICAL_ID: str = "camera_front_wide_120fov"
 #: Logical id of a driver LiDAR given none (:class:`DriverLidarConfig`).
 DEFAULT_LIDAR_LOGICAL_ID: str = "lidar_top"
 
+#: What a drive over gRPC keeps for all but its scene's images: the sweeps (in
+#: the renderer data and the scene), the actors, the lights and the route.
+_T4_SCENE_REST_BYTES = 16 * 1024 * 1024
 #: The time between two rows of a live T4Scene (:attr:`DriverClientConfig.t4_scene`).
 T4_SCENE_ROW_S: float = 0.1
 
@@ -685,6 +688,12 @@ class DriverClientConfig:
     or ``lanelet2_path``), so a scene policy reads the same map as one of
     those."""
 
+    t4_scene_cameras: bool = False
+    """Whether the scenes also carry :attr:`cameras`' images, new on each
+    drive, on the current row: uncompressed RGB, as rendered, so a drive grows
+    by three bytes a pixel (6.2 MB for 1920x1080).  Needs :attr:`t4_scene`
+    and a camera.  The egodriver observations carry the images as before."""
+
     def __post_init__(self) -> None:
         # First: the checks below compare the numbers.
         self._check_types()
@@ -745,6 +754,8 @@ class DriverClientConfig:
                 "the map set: it needs driver.send_renderer_data and a map "
                 "(driver.map_dir unset, or a directory; not false)"
             )
+        if self.t4_scene_cameras:
+            self._check_t4_scene_cameras()
         if self.t4_scene_goal not in ("scenario", "road_ahead"):
             raise ValueError(
                 "driver.t4_scene_goal must be 'scenario' or 'road_ahead', got "
@@ -764,6 +775,29 @@ class DriverClientConfig:
             # True, which the session would be handed as 1.
             check_seed("driver.random_seed", seed)
         self._check_numbers()
+
+    def _check_t4_scene_cameras(self) -> None:
+        """Refuse scenes' images there is nothing to put in, or that do not
+        fit in a drive: over gRPC each would fail only once the run drives."""
+        if not self.t4_scene or not self.cameras:
+            raise ValueError(
+                "driver.t4_scene_cameras puts driver.cameras' images in the "
+                "drives' T4Scenes: it needs driver.t4_scene and a camera"
+            )
+        if self.transport == "direct":
+            return
+        from carla_driver_interface.protocol import (  # noqa: PLC0415
+            MAX_MESSAGE_BYTES,
+        )
+
+        images = sum(3 * cam.image_width * cam.image_height for cam in self.cameras)
+        room = MAX_MESSAGE_BYTES - _T4_SCENE_REST_BYTES
+        if images > room:
+            raise ValueError(
+                f"driver.t4_scene_cameras: the images of one drive are {images} "
+                f"bytes uncompressed, and a drive over gRPC has room for {room}: "
+                "use smaller or fewer cameras, or driver.transport=direct"
+            )
 
     @property
     def map_directory(self) -> Optional[str]:
@@ -828,6 +862,11 @@ class DriverClientConfig:
         )
         object.__setattr__(
             self, "t4_scene", check_flag("driver.t4_scene", self.t4_scene)
+        )
+        object.__setattr__(
+            self,
+            "t4_scene_cameras",
+            check_flag("driver.t4_scene_cameras", self.t4_scene_cameras),
         )
         object.__setattr__(
             self,

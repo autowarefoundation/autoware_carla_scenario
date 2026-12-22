@@ -117,6 +117,8 @@ def _write_log(path: Path, *records: dict, map_record: Optional[dict] = None) ->
 def _numeric(array: common.NumericArray) -> np.ma.MaskedArray:
     dtypes: dict[int, np.dtype[Any]] = {
         common.NumericArray.BOOL: np.dtype(np.bool_),
+        common.NumericArray.UINT8: np.dtype("u1"),
+        common.NumericArray.FLOAT32: np.dtype("<f4"),
         common.NumericArray.INT64: np.dtype("<i8"),
         common.NumericArray.FLOAT64: np.dtype("<f8"),
     }
@@ -1433,7 +1435,8 @@ def test_a_map_that_is_not_here_is_left_out(tmp_path: Path) -> None:
 def test_the_contract_keeps_t4scenes_descriptor_name() -> None:
     """The same name and package as the ``t4scene`` package's own bindings
     (tier4/T4Scene), so both load into one process."""
-    assert pb.DESCRIPTOR.name == "t4_scene.proto"
+    assert pb.DESCRIPTOR.name == "t4_scene/protobuf/t4_scene.proto"
+    assert common.DESCRIPTOR.name == "t4_scene/protobuf/common.proto"
     assert pb.DESCRIPTOR.package == "t4scene.protobuf"
 
 

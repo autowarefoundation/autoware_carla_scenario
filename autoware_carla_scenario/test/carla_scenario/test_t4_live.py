@@ -16,11 +16,13 @@ from autoware_carla_scenario.t4_scene._proto import common_pb2 as common
 from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2 as pb
 from autoware_carla_scenario.t4_scene.convert import _array, _Log, log_to_scene
 from autoware_carla_scenario.t4_scene.live import (
+    CameraImage,
     EgoExtras,
     LiveT4Scene,
     _t4_points,
 )
 from autoware_carla_scenario.t4_scene.route import RouteGraph, _resample
+from autoware_carla_scenario.t4_scene.sensors import driver_camera_model
 
 
 def _vec(x: float = 0.0, y: float = 0.0, z: float = 0.0) -> SimpleNamespace:
@@ -95,6 +97,7 @@ class _World:
 def _numeric(array: common.NumericArray) -> np.ndarray:
     dtype = {
         common.NumericArray.BOOL: "?",
+        common.NumericArray.UINT8: "u1",
         common.NumericArray.INT64: "<i8",
         common.NumericArray.FLOAT32: "<f4",
         common.NumericArray.FLOAT64: "<f8",
@@ -377,6 +380,39 @@ def test_the_current_sweep_route_and_goal_ride_along() -> None:
         ],
         atol=1e-12,
     )
+
+
+def test_the_current_images_ride_along_as_rendered() -> None:
+    """On the current row alone, RGB, each at its own time; a camera without
+    one is there with its calibration."""
+    from autoware_carla_scenario.driver.base import DriverCameraConfig
+
+    live = _run(5)
+    scene = live.scene("run")
+    assert scene is not None and not scene.HasField("cameras")
+    live.cameras = tuple(
+        driver_camera_model(
+            DriverCameraConfig(logical_id=name, image_width=4, image_height=2), -1.4
+        )
+        for name in ("front", "rear")
+    )
+    bgr = np.arange(24, dtype=np.uint8).reshape(2, 4, 3)
+    scene = live.scene(
+        "run", camera_images=[CameraImage("REAR", bgr, age_ns=50_000_000)]
+    )
+    assert scene is not None
+    rows = scene.cameras.rows
+    assert len(rows) == len(scene.frame_indices.data) // 8
+    assert [row.HasField("value") for row in rows] == [False] * (len(rows) - 1) + [True]
+    front, rear = rows[-1].value.cameras
+    assert (front.name, rear.name) == ("FRONT", "REAR")
+    assert not front.HasField("image") and front.HasField("intrinsics")
+    np.testing.assert_array_equal(_numeric(rear.image), bgr[:, :, ::-1])
+    # Rendered a tick before the current one, 0.2 s into the run.
+    assert rear.timestamp_ns == 150_000_000
+    # A drive on which no camera has a new image has none.
+    scene = live.scene("run")
+    assert scene is not None and not scene.HasField("cameras")
 
 
 def test_the_goal_is_at_the_egos_elevation_on_an_elevated_road() -> None:

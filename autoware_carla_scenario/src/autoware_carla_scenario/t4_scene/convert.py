@@ -4,7 +4,7 @@ The trajectory log (``{stem}.trajectory.jsonl``, docs/trajectory_log.md) holds
 every vehicle, walker and traffic light of the run, tick by tick, in CARLA's
 world frame.  This module reads it back -- no CARLA, no run -- and writes it as
 a T4Scene, the Protobuf exchange contract of tier4/T4Scene
-(``t4_scene.proto``, commit ``217d8c6``): the ego's poses and motion, every other
+(``t4_scene.proto``, release 1.1.0): the ego's poses and motion, every other
 road user near it as a box, and the lights' states on the lanelets they
 govern, on one uniform time grid, in Autoware's ``map`` frame, with the
 Lanelet2 map the run was on as a separate ``MapResource``.  With the map, the
@@ -24,6 +24,8 @@ not its ``base_type``);
 a light's bulbs beyond its one round lamp's colour.
 A tick the log does not have (it skips a tick without road users) is a row
 whose ego, objects and lights are unavailable, never an interpolated one.
+The LiDAR sweeps and camera images are not in the log either: they are read,
+when asked for, from the run's T4 dataset (:mod:`.sensors`).
 A value the log holds as null -- not finite, as CARLA may report one -- is
 unknown, never written as available (docs/t4_scene.md, "Unknown values").
 """
@@ -53,6 +55,7 @@ from ..utils.clearance import HIDDEN_BELOW_M
 from ..utils.light_lanes import LightLanes, elements_ahead, light_lanes
 from ._proto import common_pb2 as common
 from ._proto import t4_scene_pb2 as pb
+from .arrays import numeric_array as _array
 
 # The contract's codes and the reading of a nullable number are
 # t4_scene.codes'.
@@ -83,6 +86,7 @@ from .grid import (
     is_ego,
     on_scene,
     scene_stem,
+    sensor_rows,
     step_frames,
 )
 from .map_resource import map_resource
@@ -113,12 +117,6 @@ MAP_SUFFIX = T4SCENE_MAP_SUFFIX
 _ROUTE_SPACING_M = 1.0
 
 _TICK_NS = round(FIXED_DELTA_SECONDS * 1e9)
-_DTYPES = {
-    "?": common.NumericArray.BOOL,
-    "i8": common.NumericArray.INT64,
-    "f4": common.NumericArray.FLOAT32,
-    "f8": common.NumericArray.FLOAT64,
-}
 #: The reflection ``_FLIP_Y`` (t4_scene.frames) of an *axial* vector (an
 #: angular velocity): ``x`` and ``z`` flip, as
 #: ``driver.observation._to_local_axial`` turns one (the driver package, gRPC
@@ -413,22 +411,6 @@ def box_poses(
         "nij,nj->ni", turned, centres
     )
     return positions, np.arctan2(turned[:, 1, 0], turned[:, 0, 0]), angles
-
-
-def _array(
-    values: npt.ArrayLike, dtype: str, mask: Optional[npt.ArrayLike] = None
-) -> common.NumericArray:
-    """*values* as a ``NumericArray``: little-endian bytes of *dtype*, zeroed
-    where *mask* marks them missing."""
-    data = np.array(values, dtype=dtype if dtype == "?" else "<" + dtype)
-    result = common.NumericArray(dtype=_DTYPES[dtype], shape=data.shape)
-    if mask is not None:
-        missing = np.broadcast_to(np.asarray(mask, dtype=bool), data.shape)
-        if missing.any():
-            data[missing] = 0
-            result.mask = missing.tobytes()
-    result.data = data.tobytes()
-    return result
 
 
 def _register_in_map_frame(target: Any) -> None:
@@ -860,6 +842,9 @@ def trajectory_log_to_t4_scene(
     xodr_path: Optional[Path | str] = None,
     projector_type: Optional[str] = None,
     with_route: bool = True,
+    lidar: bool = False,
+    cameras: bool = False,
+    sensor_step_s: Optional[float] = None,
 ) -> T4SceneExport:
     """Convert a trajectory log into a T4Scene and the map resource it names.
 
@@ -891,18 +876,28 @@ def trajectory_log_to_t4_scene(
             anchor, as the log recorded it (``route``, what a driver policy's
             road ahead ran along); else, in a log with none, the lanelets the
             ego drove along (:func:`driven_route`).
+        lidar: Write the LiDARs' sweeps, from the run's T4 dataset
+            (``{stem}.t4`` beside the log, ``t4.enabled``).
+        cameras: Write the cameras' images, uncompressed, from there too.
+        sensor_step_s: The time between two rows with sensor data, a multiple
+            of *step_s* counted from the current row; every row by default.
 
     Raises:
+        SensorDataTooLargeError: If the sensor data does not fit in a scene.
         ValueError: If the log has no tick or no ego, *step_s* or
             *current_index* does not fit it, *max_distance_m* is not
             positive and finite, *rear_axle_offset_m* is not finite, or the
-            log's ``rear_axle`` record's offset is not.
+            log's ``rear_axle`` record's offset is not; or, with *lidar* or
+            *cameras*, if the run's T4 dataset is not there or is relative to
+            another ``base_link`` than the scene, or *sensor_step_s* is not a
+            multiple of *step_s*.
     """
     max_distance_m = checked_max_distance(max_distance_m)
     if rear_axle_offset_m is not None:
         rear_axle_offset_m = checked_rear_axle_offset(rear_axle_offset_m)
     path = Path(log_path)
     step = step_frames(step_s)
+    every_rows = sensor_rows(sensor_step_s, step_s)
     log = _read_log(path, step)
     frames = list(range(log.first_frame, log.last_frame + 1, step))
     if not -len(frames) <= current_index < len(frames):
@@ -931,6 +926,25 @@ def trajectory_log_to_t4_scene(
     if with_route and loaded is not None and loaded.route is not None:
         recorded = log.route_at(frames[current_index % len(frames)])
         _fill_route(scene, recorded if recorded else driven_route(scene, loaded.route))
+    if lidar or cameras:
+        # Inside: it reads the dataset with the replay package, which reads
+        # scenes with this one.
+        from .sensors import fill_sensors, read_run_sensors  # noqa: PLC0415
+
+        sensors = read_run_sensors(
+            path.with_name(f"{stem}.t4"), lidar=lidar, cameras=cameras
+        )
+        ego_id = ego_of(log, str(path))
+        rear_axle = _rear_axle(log, ego_id, rear_axle_offset_m)
+        if not math.isclose(rear_axle, sensors.rear_axle_offset_m, abs_tol=1e-6):
+            raise ValueError(
+                f"{path}: the run's sensor data is relative to a base_link "
+                f"{sensors.rear_axle_offset_m} m from the ego's origin, and the "
+                f"scene's is {rear_axle} m from it (rear_axle_offset_m)"
+            )
+        fill_sensors(
+            scene, sensors, frames, step, log.first_frame, every_rows=every_rows
+        )
     return T4SceneExport(
         scene=scene, map_resource=None if loaded is None else loaded.resource
     )
@@ -1016,6 +1030,16 @@ def ego_of(log: _Log, source: str = "the log") -> int:
     return egos[0]
 
 
+def _rear_axle(log: _Log, ego_id: int, given: Optional[float]) -> float:
+    """Where the ego's ``base_link`` is from its origin: *given*, else as the
+    run took it, else half the box's half-length (a quarter of its length)
+    behind the origin, where the run takes it on CARLA UE5 without wheel
+    positions.  NaN when only the box could say and its length is unknown."""
+    if given is not None:
+        return given
+    return log.rear_axles.get(ego_id, -0.5 * log.actors[ego_id].extent[0])
+
+
 def log_to_scene(
     log: _Log,
     frames: Sequence[int],
@@ -1052,12 +1076,7 @@ def log_to_scene(
     _register_in_map_frame(scene)
 
     frame = _MapFrame.of(log.map)
-    # Given, else as the run took it, else half the box's half-length (a
-    # quarter of its length) behind the origin:
-    # where the run takes it on CARLA UE5 without wheel positions.
-    rear_axle = rear_axle_offset_m
-    if rear_axle is None:
-        rear_axle = log.rear_axles.get(ego_id, -0.5 * ego.extent[0])
+    rear_axle = _rear_axle(log, ego_id, rear_axle_offset_m)
     if not math.isfinite(rear_axle):
         # Only the box's half-length can be unknown (null in the log): an
         # offset given or recorded is checked finite.
