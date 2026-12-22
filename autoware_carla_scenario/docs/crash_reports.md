@@ -95,7 +95,10 @@ sends shows them redacted, as the rest of the framework does
 (`https://oauth2:***@host/o/r`; see [Maps](maps.md)): `context.json`,
 `config.yaml`, `log.txt`, `traceback.txt`, every string of `event.json` (the
 local variables, the command line, the breadcrumbs) and `repro.sh` too. Only
-the userinfo of a URL is redacted, not a token in its query. A `repro.sh`
+the userinfo of a URL is redacted, not a token in its query. A token given
+as the user name (`https://TOKEN@host/o/r`) is redacted even with letters
+glued before the scheme, as a `repr()` glues the `t` of a tab
+(`'clone\thttps://***@host/o/r'`). A `repro.sh`
 that holds a redacted URL does not run as it is: a comment at its top says so.
 Put the credentials back (`***`) before running it, or pass the source again
 as an extra argument, which comes after the script's own and wins:

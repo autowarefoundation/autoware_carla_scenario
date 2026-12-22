@@ -3643,6 +3643,16 @@ class TestCredentials:
                 "fatal: unable to access 'https://u:p@h/o/r/': 403",
                 "fatal: unable to access 'https://u:***@h/o/r/': 403",
             ),
+            # Letters glued before the scheme: a repr()'s escape or a word
+            # (#4038).
+            ("clone\\thttps://TOKEN@h/o/r", "clone\\thttps://***@h/o/r"),
+            ("a\\ngit+https://TOKEN@h/o/r", "a\\ngit+https://***@h/o/r"),
+            ("bazhttps://TOKEN@h/o/r", "bazhttps://***@h/o/r"),
+            ("x2HTTP://TOKEN@h/o/r", "x2HTTP://***@h/o/r"),
+            ("\\tftps://TOKEN@h/o/r", "\\tftps://***@h/o/r"),
+            ("\\thttps://u:pw@h/o/r", "\\thttps://u:***@h/o/r"),
+            ("sftp://git@h/o/r", "sftp://git@h/o/r"),
+            ("\\tssh://git@h/o/r", "\\tssh://git@h/o/r"),
         ],
     )
     def test_redacted_url(self, url: str, redacted: str) -> None:
@@ -4406,6 +4416,9 @@ class TestMapsScanFollowUps:
         assert url_cache_key("https://u:p@h/o/r") == "https://u@h/o/r"
         assert url_cache_key("ssh://git@h/o/r") == "ssh://git@h/o/r"
         assert url_cache_key("https://h/o/r") == "https://h/o/r"
+        # The scheme as it is: what redacting reads more widely keys the
+        # entry it always did (#4038).
+        assert url_cache_key("bazhttps://u@h/o/r") == "bazhttps://u@h/o/r"
 
     @pytest.mark.parametrize(
         ("uri", "repo_url", "ref", "path"),
