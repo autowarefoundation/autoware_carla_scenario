@@ -268,6 +268,9 @@ The rule applies to:
   or a dotted part of it, looks like a secret (`db.password=...`,
   `+api_token=...`, `--token=...`) has its value sent as `[Filtered]`, and
   the sent `repro.sh`, written again from that, says to put the values back;
+  in an argument whose value is a whole command line (`shlex.join`, a
+  list's `repr()`, JSON or YAML), a quoted secret-named argument's value is
+  filtered to its closing quote and the arguments after it kept (#4031);
 - in a dict- or list-valued override, a key that looks like a secret
   (any key Hydra takes, checked a part at a time: `{password:...}`,
   `{db.auth:...}`, `{aws/secret_key:...}`) has its value filtered to the end
