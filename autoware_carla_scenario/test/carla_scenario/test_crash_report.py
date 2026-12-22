@@ -3123,8 +3123,10 @@ def test_a_secret_override_with_spaces_or_commas_is_filtered_whole(
             '{"overrides": ["db.password=correct horse battery"]}',
             '{"overrides": ["db.password=[Filtered]"]}',
         ),
-        # A comparison is no assignment.
-        ("assert token==expected failed", "assert token==expected failed"),
+        # A comparison is no assignment, unless of a secret name: its value
+        # may be one that starts with `=` (#4013).
+        ("assert count==expected failed", "assert count==expected failed"),
+        ("assert token==expected failed", "assert token=[Filtered]"),
     ],
 )
 def test_a_secret_assignment_of_the_log_is_filtered_to_its_line_s_end(
@@ -4426,6 +4428,89 @@ def test_log_assignments_finds_what_the_pattern_finds() -> None:
 )
 def test_a_signed_secret_name_in_a_log_line_is_filtered(line: str) -> None:
     assert "leak" not in crash_report._scrub_log_text(line)
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (
+            "INFO run ++api_token==QFPRSRQQCZWN server.host=x",
+            "INFO run ++api_token=[Filtered] server.host=x",
+        ),
+        ("INFO run db.password==abcdef x=1", "INFO run db.password=[Filtered] x=1"),
+        ("INFO run --token===abc x=1", "INFO run --token=[Filtered] x=1"),
+        ("INFO run 'db.password==a b' x=1", "INFO run 'db.password=[Filtered]' x=1"),
+        ('INFO ["--password==abc", "x=1"]', 'INFO ["--password=[Filtered]", "x=1"]'),
+        # Glued to a quote, the second pass's name= (#3088).
+        ("INFO x'api_token==SECRET y=1", "INFO x'api_token=[Filtered] y=1"),
+    ],
+)
+def test_a_secret_value_starting_with_equals_is_filtered(
+    line: str, expected: str
+) -> None:
+    """A secret name's ``==`` is its ``=`` and a value that starts with
+    ``=`` (#4013)."""
+    assert crash_report._scrub_log_text(line) == expected
+    sent = crash_report._sent_log_text((line + "\n").encode(), None)
+    assert sent.decode() == expected + "\n"
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["if x==1 and y==2: z", "a==b c==d", "INFO count==3 'n==4' x'k==5", "x=1 y==2"],
+)
+def test_a_comparison_of_no_secret_is_kept(line: str) -> None:
+    """A ``name==`` named like no secret is a comparison, kept (#4013)."""
+    assert crash_report._scrub_log_text(line) == line
+
+
+def test_log_assignments_reads_a_secret_name_equals_as_an_assignment() -> None:
+    """:func:`_log_assignments` finds what the pattern does, and a
+    secret-named ``name==`` too, as ``name=`` with a value from the second
+    ``=`` (#4013): checked against a reading of each position in turn."""
+    import random
+    import re
+
+    candidate = re.compile(r"(?<![\w'\".\-/@])(['\"]?)[+~-]*([A-Za-z_][\w.\-/@]*)=")
+
+    def reference(line: str) -> list[tuple[int, int, str, str]]:
+        found = []
+        pos = 0
+        while pos < len(line):
+            m = candidate.match(line, pos)
+            if m is not None and (
+                line[m.end() : m.end() + 1] != "="
+                or crash_report._key_named_like_a_secret(m.group(2))
+            ):
+                found.append((m.start(), m.end(), m.group(1), m.group(2)))
+                pos = m.end()
+            else:
+                pos += 1
+        return found
+
+    pieces = ["token", "password", "db.", "x", "=", "==", "+", "~", "-", "'", '"']
+    pieces += ["/", "@", " ", "_", "9", "\u00e9"]
+    rng = random.Random(4013)
+    for _ in range(20000):
+        line = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 12)))
+        assert crash_report._log_assignments(line) == reference(line), line
+
+
+def test_a_log_line_of_signs_before_a_long_name_equals_is_read_in_linear_time() -> None:
+    """The name of a ``name==`` is checked once, not again from each sign of
+    the run before it (#4013): about 30 seconds otherwise."""
+    import time
+
+    for line in (
+        "+" * 40000 + "a" * 40000 + "==x",
+        "+~" * 20000 + "db." * 13000 + "password==leak",
+        "x'" + "a" * 80000 + "==x",
+        "token==leak " * 20000,
+    ):
+        start = time.monotonic()
+        scrubbed = crash_report._scrub_log_text(line)
+        assert time.monotonic() - start < 2.0
+        assert "leak" not in scrubbed
 
 
 @pytest.mark.parametrize(

@@ -525,8 +525,11 @@ def _continued_to(text: str, quote: str, first: int) -> int:
         found = closing.match(text, pos, end)
         if found is not None:
             head = text[pos : found.end() - 1]
+            # Not a name==: a key line's base64 padding (`QQSECRET2==`,
+            # #4013).
             if "=" in head and any(
-                _key_named_like_a_secret(name) for *_, name in _log_assignments(head)
+                head[end : end + 1] != "=" and _key_named_like_a_secret(name)
+                for _, end, _, name in _log_assignments(head)
             ):
                 return -1  # a secret-named name=, not a key: the value ends
             return found.end() - 1
@@ -810,12 +813,17 @@ def _log_assignments(line: str) -> list[tuple[int, int, str, str]]:
     opens with, if any (``'db.password=a b'``, as ``shlex.join`` or a list's
     repr writes an override with a space in it), and the ``+``, ``~`` and
     ``-`` it starts with (``++db.password=``, ``--token=``) between the two.
+    A ``name==`` is one only when *name* is named like a secret
+    (:func:`_key_named_like_a_secret`): the value of ``db.password==abc`` is
+    ``=abc`` (#4013), while ``x==1``, a comparison, is left alone.
 
     What ``re.finditer(r"(?<![\w'\".\-/@])(['\"]?)[+~-]*([A-Za-z_][\w.\-/@]*)=(?!=)",
-    line)`` finds, in linear time: that pattern let a match start after each
-    ``+`` or ``~`` of a run of them and scanned the rest of the run from each
-    one, minutes for a line of ``+~`` (#2948).  Each run is measured once
-    here, from the line's end."""
+    line)`` finds, and the secret-named ``name==``, in linear time: that
+    pattern let a match start after each ``+`` or ``~`` of a run of them and
+    scanned the rest of the run from each one, minutes for a line of ``+~``
+    (#2948).  Each run is measured once here, from the line's end, and each
+    ``name==``'s name checked once, whichever sign before it a match starts
+    at."""
     size = len(line)
     # past_signs[i]: where the run of + ~ - from i ends; past_name[i]: where
     # the run of name characters from i ends.
@@ -827,6 +835,8 @@ def _log_assignments(line: str) -> list[tuple[int, int, str, str]]:
         named = _is_word(char) or char in _LOG_NAME_PUNCTUATION
         past_name[i] = past_name[i + 1] if named else i
     found: list[tuple[int, int, str, str]] = []
+    checked = -1  # the start of the last name== checked, and whether secret
+    checked_secret = False
     start = 0
     while start < size:
         if start > 0:
@@ -838,14 +848,18 @@ def _log_assignments(line: str) -> list[tuple[int, int, str, str]]:
         name = past_signs[start + len(quote)]
         if name < size and line[name] in _LOG_NAME_FIRST:
             equals = past_name[name]
-            if (
-                equals < size
-                and line[equals] == "="
-                and line[equals + 1 : equals + 2] != "="
-            ):
-                found.append((start, equals + 1, quote, line[name:equals]))
-                start = equals + 1
-                continue
+            if equals < size and line[equals] == "=":
+                assigned = line[equals + 1 : equals + 2] != "="
+                if not assigned:
+                    # A name==: once for the name, from any sign before it.
+                    if checked != name:
+                        checked = name
+                        checked_secret = _key_named_like_a_secret(line[name:equals])
+                    assigned = checked_secret
+                if assigned:
+                    found.append((start, equals + 1, quote, line[name:equals]))
+                    start = equals + 1
+                    continue
         start += 1
     return found
 
@@ -1129,7 +1143,7 @@ def _glued_spans(
 ) -> tuple[list[tuple[int, int]], list[str]]:
     """What the line scrub filters in *line* besides :func:`_line_spans`
     (#3088), as spans and open quotes: the value of a secret-named
-    ``name=`` glued to a quote, an ``...``, an escaped ``\\n`` or a
+    ``name=`` (or ``name==``, #4013) glued to a quote, an ``...``, an escaped ``\\n`` or a
     non-ASCII letter (:data:`_GLUED_NAME`: ``x'auth=``, ``'x'...password=``,
     ``a=1\\napi_key=``, ``épassword=``), up to the next `` name=`` or the
     line's end; and of the first secret-named ``name: `` of the line, to its
@@ -1164,7 +1178,7 @@ def _glued_spans(
         if first:
             run = _NAME_REST.match(line, match.end())
             run_end = match.end() if run is None else run.end()
-        if line[run_end : run_end + 1] != "=" or line[run_end + 1 : run_end + 2] == "=":
+        if line[run_end : run_end + 1] != "=":
             continue
         if first or run_end - start <= _LONGEST_DENYLISTED:
             secret = _key_named_like_a_secret(line[start:run_end])
@@ -1172,7 +1186,7 @@ def _glued_spans(
             parts = re.split(r"[./]", line[start : start + _LONGEST_DENYLISTED + 1])
             secret = len(parts) > 1 and _name_is_secret(parts[0])
         if not secret:
-            continue
+            continue  # a name= or a comparison, name==: only a secret's (#4013)
         if searched < 0 or (following is not None and following.start() < run_end + 1):
             # The first `` name=`` from a position is the one from any before
             # it, unless before it: searched again only then, in linear time
