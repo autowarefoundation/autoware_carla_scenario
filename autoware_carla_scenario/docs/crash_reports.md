@@ -284,7 +284,9 @@ The rule applies to:
   the line, or its end; quoted, as `shlex.join` or a list's `repr()` writes
   an override with a space, to the closing quote, past a quote escaped
   with a `\` (`\'` in a list's `repr()`, `\"` in JSON) or written as a
-  shell's `'"'"'`, which are the value's (#4012) -- what the reading before
+  shell's `'"'"'`, which are the value's, and on that line only; a value
+  whose own quote is escaped, a string in a string (`\'db.password=...\'`),
+  closes at the quote escaped alike (#4012) -- what the reading before
   #4012, to the first quote, filters is filtered too; a secret that itself
   holds ` word=` is cut there, and a shell-quoted one that ends in a `\`
   is filtered to the line's end), a `repr()` pair

@@ -2855,6 +2855,101 @@ def test_an_escaped_backslash_at_a_secret_value_end_closes_it(text: str) -> None
     assert crash_report._scrub_string(text) == expected
 
 
+def test_a_shell_quoted_secret_ending_in_a_backslash_keeps_the_later_lines() -> None:
+    """``shlex.join`` writes a value that ends in a ``\\`` as ``'...\\'``,
+    read as an escaped quote: the value is filtered to its line's end, and
+    no later line goes with it -- a ``repr()`` or JSON string holds no line
+    break, so no quote on a later line closes it (#4012)."""
+    first = "INFO run " + shlex.join(["scenario", "+db.password=abc\\", "x=1"])
+    later = [f"INFO tick {i}: ego speed 3.2 m/s" for i in range(1000)]
+    later += ["INFO Batch (extra overrides: ['map=x', 'y=1'])", "INFO finished OK"]
+    text = "\n".join([first, *later]) + "\n"
+    expected = "\n".join(["INFO run scenario '+db.password=[Filtered]", *later]) + "\n"
+    assert crash_report._sent_log_text(text.encode(), None).decode() == expected
+    assert crash_report._scrub_string(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "WARN cmd db.password=it\\'s x=1\nnext 'a', 'b'",
+            "WARN cmd db.password=[Filtered] x=1\nnext 'a', 'b'",
+        ),
+        (
+            'password=abc\\"xyz\n["x", "y"]',
+            'password=[Filtered]\n["x", "y"]',
+        ),
+    ],
+)
+def test_an_escaped_quote_without_a_quoted_name_closes_on_no_later_line(
+    text: str, expected: str
+) -> None:
+    """A ``name=`` that follows no quote, stopped at an escaped quote, is
+    read by the line scrub: to the next `` name=`` or its line's end (#4012)."""
+    assert crash_report._scrub_log_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A command run by `bash -c`, named by a CalledProcessError.
+        (
+            str(
+                subprocess.CalledProcessError(
+                    1,
+                    [
+                        "bash",
+                        "-c",
+                        "scenario 'db.password=abc' --label \"nightly\" "
+                        "server.port=2000",
+                    ],
+                )
+            ),
+            "Command '['bash', '-c', 'scenario \\'db.password=[Filtered]' "
+            "--label \"nightly\" server.port=2000']' returned non-zero exit status 1.",
+        ),
+        (
+            "cmd: 'extra overrides: [\\'+db.password=abc\\', "
+            "\\'server.port=2000\\'] \"q\"' rc=1",
+            "cmd: 'extra overrides: [\\'+db.password=[Filtered]', "
+            "\\'server.port=2000\\'] \"q\"' rc=1",
+        ),
+        # Its own quotes, as a string in a string writes them.
+        (
+            "cmd: %r rc=1"
+            % (
+                f"extra overrides: {['+db.password=' + _ESCAPED_SECRET, 'server.port=2000']} \"q\"",
+            ),
+            "cmd: 'extra overrides: [\\'+db.password=[Filtered]', "
+            "\\'server.port=2000\\'] \"q\"' rc=1",
+        ),
+        (
+            str(
+                subprocess.CalledProcessError(
+                    1,
+                    [
+                        "bash",
+                        "-c",
+                        shlex.join(["scenario", "+db.password=a\\'b", "x=1"]),
+                    ],
+                )
+            ),
+            "Command '['bash', '-c', 'scenario \\'+db.password=[Filtered]' x=1']' "
+            "returned non-zero exit status 1.",
+        ),
+    ],
+)
+def test_a_secret_quoted_inside_a_string_closes_at_its_own_quote(
+    text: str, expected: str
+) -> None:
+    """A value whose quote is escaped (``\\'db.password=``, a string in a
+    ``repr()``) closes at the quote escaped as its opening one is, and the
+    rest of the string is kept (#4012)."""
+    assert crash_report._scrub_log_text(text) == expected
+    assert "TAILSECRET" not in crash_report._scrub_string(repr(text))
+
+
 @pytest.mark.parametrize("secret", ["a'b", _ESCAPED_SECRET, "x\\'y'z"])
 def test_a_shell_quoted_quote_on_one_line_does_not_close_a_secret_value(
     secret: str,
