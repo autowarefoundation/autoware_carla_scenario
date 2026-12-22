@@ -354,9 +354,9 @@ The ego's lane is found once and kept while its lanelet is still the ego's
 geometry, however the map cuts a fork's branches or an exit into lanelets)
 running closer to the ego's heading -- and the whole
 map is searched only when it is not (or, off the lanelets, once the ego has
-moved 2 m or turned 5°) -- though a run's first read, and every read a
-placement takes (`place_at_stop_line_distance()`, `place_at_vehicle_ahead_gap()`),
-finds it afresh, so a placed pose reads at the start what the placement
+moved 2 m or turned 5°) -- though a run's first read, and each placement
+(`place_at_stop_line_distance()`, `place_at_vehicle_ahead_gap()`), reads from
+nothing kept before it, so a placed pose reads at the start what the placement
 read (#4001); a vehicle is placed by
 the lane's own lanelets, not by searching the map; and a projection reads
 only the stretch of a centreline near the point. The Lanelet2 routing graph

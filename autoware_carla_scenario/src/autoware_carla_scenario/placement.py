@@ -31,9 +31,11 @@ spawned (:func:`vehicle_bumpers`)::
 :data:`~autoware_carla_scenario.measures.STOP_LINE_DISTANCE_M` reads a given
 distance to the stop line ahead.
 
-Each read a placement takes is the one a run takes on its first tick: the
-ego's lane is found afresh for it, not kept from the read before as a run
-keeps it while the ego drives on (#4001).
+A placement reads from nothing kept before it, as a run does on its first
+tick: the ego's lane is not kept from an earlier read, as a run keeps it
+while the ego drives on (#4001).  A stop-line placement, whose trials move
+the ego, finds it afresh for every read; a vehicle-ahead placement, whose
+ego stands still, finds it once and keeps it for its own reads.
 
 A control that writes such a parameter declares ``target: measure``
 (:mod:`autoware_carla_scenario.odd.sampler`, docs/odd.md, "Controls").
