@@ -82,7 +82,14 @@ from ..canvas import use_canvas
 from ..constants import FIXED_DELTA_SECONDS
 from ..entity_role import find_actor_in_list, find_actor_in_world
 from ..sensor.base import put_dropping_oldest
-from .config import DeviceSpec, HilsConfig, MessageSpec, SensorSpec, StepSpec
+from .config import (
+    DeviceSpec,
+    HilsConfig,
+    MessageSpec,
+    SensorSpec,
+    StepSpec,
+    channel_options,
+)
 from .link import Event, RunnerLink
 from .sensor_spec import check_lidar_tick
 
@@ -370,6 +377,32 @@ def _matches(fields: Mapping[str, Any], expected: Mapping[str, Any]) -> bool:
     return True
 
 
+def _last_seen(fields: Optional[Mapping[str, Any]], expected: Mapping[str, Any]) -> str:
+    """What a timed-out ``wait`` adds to its error: the *expected* fields'
+    values in the newest message of its name (*fields*), and a hint when a
+    label was waited for where a number came, or a number where a label came
+    (a value table's signal, #4020)."""
+    if fields is None or not expected:
+        return ""
+    got = {key: fields.get(key) for key in expected}
+
+    def number(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    hint = ""
+    if any(
+        (isinstance(want, str) and number(got[key]))
+        or (number(want) and isinstance(got[key], str))
+        for key, want in expected.items()
+    ):
+        hint = (
+            " (a value table's signal? the bridge reads it as its number "
+            "unless the device's options set decode_choices: true, and then "
+            "as its label)"
+        )
+    return f"; the last one had {got}{hint}"
+
+
 class _Failures:
     """Logs a device's failing sends without flooding the log."""
 
@@ -463,6 +496,13 @@ class _Receiver:
                     return last is not None and last >= since
             history = list(self._history.get(name, ()))
         return any(t >= since and _matches(f, wanted) for t, f in history)
+
+    def latest(self, name: str) -> Optional[Dict[str, Any]]:
+        """The fields of the newest message *name* received (``None``: none
+        was)."""
+        with self._lock:
+            history = self._history.get(name)
+            return dict(history[-1][1]) if history else None
 
     def close(self) -> None:
         self._stop.set()
@@ -1116,7 +1156,9 @@ class HilsBridge:
                 if step.kind == "wait" and step.name is not None:
                     waited.setdefault(step.device, []).append((step.name, step.match))
         for spec in self.config.devices:
-            options: Dict[str, Any] = dict(spec.options)
+            # A value table's signal decoded as its number, not its label
+            # (#4020).
+            options: Dict[str, Any] = channel_options(spec.codec, spec.options)
             if self.clock is not None:
                 options["clock"] = self.clock
             try:
@@ -1305,7 +1347,8 @@ class HilsBridge:
             ):
                 expected = f" with {dict(step.match)}" if step.match else ""
                 raise HilsStepError(
-                    f"{step.device} sent no {step.name}{expected} within {step.seconds} s"
+                    f"{step.device} sent no {step.name}{expected} within "
+                    f"{step.seconds} s{_last_seen(receiver.latest(name), step.match)}"
                 )
             return
         channel = self._channels.get(step.device)
