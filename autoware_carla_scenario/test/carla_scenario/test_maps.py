@@ -4429,6 +4429,13 @@ class TestMapsScanFollowUps:
                 repr("a https://h\thttps://u:PW@g/o/r"),
                 repr("a https://h\thttps://u:***@g/o/r"),
             ),
+            # A token user after a repr()'s tab: the scheme reads "thttps",
+            # a token scheme as well (#4038).
+            (
+                repr("a https://h\thttps://TOKEN@g/o/r"),
+                repr("a https://h\thttps://***@g/o/r"),
+            ),
+            ("https://h.https://TOKEN@g", "https://h.https://***@g"),
             ("https://h:80|ftp://TOKEN@g", "https://h:80|ftp://***@g"),
             (
                 "https://u:p@[::1]:8,https://T@g,https://v:q@k/p",
