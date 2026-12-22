@@ -117,6 +117,16 @@ def _to_body(v: Vector, axes: Tuple[Vector, Vector, Vector]) -> Vector:
     return (_dot(v, forward), -_dot(v, right), _dot(v, up))
 
 
+def _wrap_degrees(angle: float) -> float:
+    """*angle* in ``[0, 360)``.
+
+    ``% 360.0`` rounds a tiny negative angle (``-1e-14``) up to 360.0 itself,
+    outside the range; that one result is 0.
+    """
+    wrapped = angle % 360.0
+    return 0.0 if wrapped >= 360.0 else wrapped
+
+
 def _bearing(east: float, north: float) -> float:
     """Clockwise from north, in ``[0, 360)``; 0 for a zero vector.
 
@@ -126,7 +136,7 @@ def _bearing(east: float, north: float) -> float:
     """
     if east == 0.0 and north == 0.0:
         return 0.0
-    return math.degrees(math.atan2(east, north)) % 360.0
+    return _wrap_degrees(math.degrees(math.atan2(east, north)))
 
 
 def ego_signals(state: EgoState) -> Dict[str, float]:
@@ -153,7 +163,7 @@ def ego_signals(state: EgoState) -> Dict[str, float]:
         "roll": roll,
         "pitch": pitch,
         "yaw": yaw,
-        "heading": (yaw + 90.0) % 360.0,
+        "heading": _wrap_degrees(yaw + 90.0),
         "latitude": latitude,
         "longitude": longitude,
         "altitude": altitude,

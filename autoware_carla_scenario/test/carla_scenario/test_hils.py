@@ -162,6 +162,36 @@ def test_a_tiny_velocity_still_gives_its_course(
     assert s["course"] == pytest.approx(course)
 
 
+def test_a_course_a_hair_west_of_north_stays_below_360() -> None:
+    # atan2 gives a tiny negative angle, which % 360 rounds up to 360.0.
+    s = ego_signals(_state(velocity=(-1e-17, -20.0, 0.0)))
+    assert 0.0 <= s["course"] < 360.0
+    assert s["course"] == 0.0
+
+
+def test_a_heading_a_hair_west_of_north_stays_below_360() -> None:
+    s = ego_signals(_state(rotation=(0.0, -90.0 - 1e-14, 0.0)))
+    assert 0.0 <= s["heading"] < 360.0
+    assert s["heading"] == 0.0
+
+
+@pytest.mark.parametrize(
+    ("velocity", "rotation"),
+    [
+        ((-1.0, -20.0, 0.0), (0.0, -91.0, 0.0)),
+        ((3.0, 4.0, 0.0), (0.0, 300.0, 0.0)),
+        ((-1e-9, -20.0, 0.0), (0.0, -90.0 - 1e-9, 0.0)),
+    ],
+)
+def test_other_courses_and_headings_are_plain_modulo_360(
+    velocity: tuple[float, float, float], rotation: tuple[float, float, float]
+) -> None:
+    s = ego_signals(_state(velocity=velocity, rotation=rotation))
+    vx, vy, _ = velocity
+    assert s["course"] == math.degrees(math.atan2(vx, -vy)) % 360.0
+    assert s["heading"] == (rotation[1] + 90.0) % 360.0
+
+
 def test_no_signal_of_a_vehicle_at_rest_is_a_negative_zero() -> None:
     # A text codec writes -0.0 as "-0.00".
     s = ego_signals(_state(rotation=(0.0, 45.0, 0.0)))
