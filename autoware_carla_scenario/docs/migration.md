@@ -65,6 +65,24 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
   `partitions`, `authoring.registry.is_checked`, `web_guard`, `web_origin` and
   `serve_cli.add_bind_arguments` -- is removed with them.
 
+## The vendored T4Scene contract follows T4Scene `v1.1.0`
+
+The vendored T4Scene contract (`proto/t4scene/`) is now that of tier4/T4Scene's
+release `v1.1.0` ([The contract](t4_scene.md#the-contract)). T4Scene 1.0.0 moved
+its files under `t4_scene/protobuf/`, which renames their descriptors
+(`t4_scene.proto` is `t4_scene/protobuf/t4_scene.proto`). The messages and their
+fields are unchanged, so scenes and maps written before are read as they were,
+and the vendored bindings (`autoware_carla_scenario.t4_scene._proto`) keep
+their modules and names.
+
+A process that loads these bindings and the `t4scene` package -- a policy
+served by the run (`driver.policy`) on `carla_driver_interface`'s
+`T4SceneDriver`, say -- needs `t4scene` 1.0.0 or later: an earlier one defines
+the same messages under the old file names, which protobuf refuses with a
+`TypeError` (duplicate symbol). Install it with
+`pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.1.0"`.
+A policy in a process of its own reads the scenes with either.
+
 ## The vendored T4Scene contract follows T4Scene's commit `217d8c6`
 
 The vendored T4Scene contract (`proto/t4scene/`) is now tier4/T4Scene's at
