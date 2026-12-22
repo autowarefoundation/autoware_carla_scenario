@@ -117,6 +117,10 @@ _REDACTED = "***"
 #: for it (``https://TOKEN@github.com/...``).  An ssh user name is not one.
 _TOKEN_USER_SCHEMES = ("http", "https", "git+http", "git+https", "ftp", "ftps")
 
+#: Schemes that end like one of :data:`_TOKEN_USER_SCHEMES` but whose user
+#: name is not a secret either (``sftp`` is ssh's): :func:`_token_user`.
+_NOT_TOKEN_USER_SCHEMES = ("sftp",)
+
 #: Characters that end a URL's authority (``user@host:port``) in a text.
 _AUTHORITY_END = "/?# \t\r\n'\"<>"
 
@@ -127,6 +131,26 @@ def _scheme_before(text: str, mark: int) -> str:
     while start > 0 and (text[start - 1].isalnum() or text[start - 1] in "+.-"):
         start -= 1
     return text[start:mark]
+
+
+def _token_user(scheme: str, redact: bool) -> bool:
+    """Whether a user name with no password may be a token under *scheme*
+    (:func:`_scheme_before`, read back over the letters before ``://``).
+
+    Redacting, a scheme that only ends with a token scheme counts too: the
+    letters read back may be glued to the real one -- the ``t`` of a ``\\t``
+    a ``repr()`` or JSON writes (``'clone\\thttps://TOKEN@host'``), or a
+    word (``bazhttps://``) -- and a token sent is worse than a user name
+    hidden (#4038).  A cache key (*redact* false) reads the scheme as it is.
+    """
+    scheme = scheme.lower()
+    if scheme in _TOKEN_USER_SCHEMES:
+        return True
+    return (
+        redact
+        and scheme.endswith(_TOKEN_USER_SCHEMES)
+        and scheme not in _NOT_TOKEN_USER_SCHEMES
+    )
 
 
 def _rewrite_userinfo(text: str, redact: bool, drop_token_user: bool = False) -> str:
@@ -156,7 +180,7 @@ def _rewrite_userinfo(text: str, redact: bool, drop_token_user: bool = False) ->
         else:
             userinfo = authority[:at]
             user, colon, _ = userinfo.partition(":")
-            token_user = _scheme_before(text, mark).lower() in _TOKEN_USER_SCHEMES
+            token_user = _token_user(_scheme_before(text, mark), redact)
             host = authority[at:]
             if not redact:
                 rewritten = user
@@ -180,9 +204,10 @@ def redacted_url(text: str) -> str:
 
     The password of every ``scheme://user:password@host`` becomes ``***``, as
     does an http(s) user name with no password, which is how a token is
-    often passed (``https://TOKEN@github.com/...``).  An ssh user name
-    (``ssh://git@host``, ``git@host:o/r``) is kept: it is not a secret.  A
-    URL without credentials comes back unchanged.
+    often passed (``https://TOKEN@github.com/...``), also when letters are
+    glued before the scheme (``\\thttps://`` in a ``repr()``, #4038).  An
+    ssh user name (``ssh://git@host``, ``git@host:o/r``) is kept: it is not
+    a secret.  A URL without credentials comes back unchanged.
     """
     return _rewrite_userinfo(text, True)
 
