@@ -95,7 +95,9 @@ sends shows them redacted, as the rest of the framework does
 (`https://oauth2:***@host/o/r`; see [Maps](maps.md)): `context.json`,
 `config.yaml`, `log.txt`, `traceback.txt`, every string of `event.json` (the
 local variables, the command line, the breadcrumbs) and `repro.sh` too. Only
-the userinfo of a URL is redacted, not a token in its query. A token given
+the userinfo of a URL is redacted, not a token in its query. A password
+holding a raw `/` or `://` (`https://u:p/q@host/o/r`) is redacted up to its
+`@`, unless it starts with a digit, which reads as a port. A token given
 as the user name (`https://TOKEN@host/o/r`) is redacted even with letters
 glued before the scheme, as a `repr()` glues the `t` of a tab
 (`'clone\thttps://***@host/o/r'`). A `repro.sh`

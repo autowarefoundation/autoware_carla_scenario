@@ -4044,6 +4044,48 @@ def test_a_token_user_with_letters_glued_before_the_scheme_is_redacted(
         assert "SEK" not in json.dumps(context), context
 
 
+@pytest.mark.parametrize(
+    "text",
+    ["clone https://u:SEK://x@github.com/o/r", "clone https://u:S/EK@github.com/o/r"],
+)
+def test_a_password_holding_a_raw_slash_is_redacted(text: str) -> None:
+    """A password with a raw ``/`` or ``://``, not percent-encoded, is
+    redacted up to its ``@``, and the host and path kept (#4042)."""
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    for value in (repr(text), json.dumps(text), text):
+        frame = {"function": "f", "vars": {"v": value}}
+        event: dict[str, Any] = {
+            "exception": {"values": [{"stacktrace": {"frames": [frame]}}]},
+            "extra": {"message": value},
+        }
+        sent = crash_report._redact_event(event, None)
+        for path, leaf in _leaves(sent):
+            if path.endswith(".function"):
+                continue
+            assert "EK" not in leaf, (path, leaf)
+            assert "u:***@github.com/o/r" in leaf, (path, leaf)
+        logged = redacted_url(crash_report._scrub_log_text(value))
+        assert "EK" not in logged, logged
+        context = crash_report._scrubbed_context({"argv": [redacted_url(value)]})
+        assert "EK" not in json.dumps(context), context
+
+
+def test_a_port_followed_by_a_path_with_an_at_is_kept() -> None:
+    """What #4042 redacts more leaves a ``host:port`` and its path as they
+    were, an ``@`` in the path or not."""
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    for text in (
+        "clone https://host:8080/o/r@main",
+        "https://[::1]:80/a:b@c",
+        "https://h/u:me@example.com",
+        "http://h:8080,https://g/o/r@v2",
+    ):
+        assert redacted_url(text) == text
+        assert redacted_url(repr(text)) == repr(text)
+
+
 def test_a_url_with_no_letters_glued_before_its_scheme_is_kept() -> None:
     """What #4038 redacts more leaves every other URL as it was."""
     from autoware_carla_scenario.maps.source import redacted_url

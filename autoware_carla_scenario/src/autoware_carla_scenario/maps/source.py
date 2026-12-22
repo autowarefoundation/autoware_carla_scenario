@@ -124,6 +124,17 @@ _NOT_TOKEN_USER_SCHEMES = ("sftp",)
 #: Characters that end a URL's authority (``user@host:port``) in a text.
 _AUTHORITY_END = "/?# \t\r\n'\"<>"
 
+#: The first ``@`` after an authority, or what ends the URL in a text before
+#: one: where the userinfo of a password holding a raw ``/`` ends (#4042).
+_AT_OR_URL_END = re.compile(r"[@ \t\r\n'\"<>]")
+
+#: What starts a port after a ``host:``, where a password would start after
+#: a ``user:``.
+_PORT_START = re.compile(r"[0-9]")
+
+#: What ends an authority and starts its path, query or fragment.
+_PATH_START = re.compile(r"[/?#]")
+
 
 def _scheme_before(text: str, mark: int) -> str:
     """The scheme that ends at *mark* (the ``://`` at that index) in *text*."""
@@ -164,6 +175,10 @@ def _rewrite_userinfo(text: str, redact: bool, drop_token_user: bool = False) ->
     """
     pieces: list[str] = []
     start = 0
+    # The last search for an ``@`` after an authority: from where, what it
+    # found, and the last ``://`` before that, if a path follows it: the
+    # same from anywhere up to that (linear in many URLs).
+    searched, found_at, glued = -1, -1, -1
     while True:
         mark = text.find("://", start)
         if mark == -1:
@@ -174,6 +189,39 @@ def _rewrite_userinfo(text: str, redact: bool, drop_token_user: bool = False) ->
             end += 1
         authority = text[authority_start:end]
         at = authority.rfind("@")
+        # What the authority holds before a glued URL's scheme
+        # (``https://h,https://...``), which is not that URL's.
+        head = authority
+        if text.startswith("://", end - 1):
+            head = authority[: -1 - len(_scheme_before(text, end - 1))]
+        colon_at = -1 if head.startswith("[") else head.find(":")
+        if (
+            redact
+            and at == -1
+            and colon_at >= 0
+            and not _PORT_START.match(text, authority_start + colon_at + 1)
+        ):
+            # A ``user:`` that no port follows, cut short: a password holding
+            # a raw ``/``, ``://``, ``?`` or ``#`` (``https://u:p/q@h``).  Its
+            # userinfo goes on to the next ``@`` before the URL ends (#4042).
+            # Not an IPv6 host's (``[::1]``), nor up to the ``@`` in the path
+            # of a URL glued after a ``host:`` (``https://h:https://g/o@v``).
+            if not searched <= end <= found_at:
+                searched = end
+                found = _AT_OR_URL_END.search(text, end)
+                found_at = len(text) if found is None else found.start()
+                glued = text.rfind("://", authority_start, found_at)
+                if glued >= 0 and not _PATH_START.search(text, glued + 3, found_at):
+                    glued = -1
+            if text.startswith("@", found_at) and glued < authority_start:
+                end = found_at + 1
+                while end < len(text) and text[end] not in _AUTHORITY_END:
+                    end += 1
+                if text.startswith("://", end - 1):
+                    # A URL glued after the host: the next round reads it.
+                    end -= 1 + len(_scheme_before(text, end - 1))
+                authority = text[authority_start:end]
+                at = authority.rfind("@")
         pieces.append(text[start:authority_start])
         if at == -1:
             pieces.append(authority)

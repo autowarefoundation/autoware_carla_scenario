@@ -3653,6 +3653,21 @@ class TestCredentials:
             ("\\thttps://u:pw@h/o/r", "\\thttps://u:***@h/o/r"),
             ("sftp://git@h/o/r", "sftp://git@h/o/r"),
             ("\\tssh://git@h/o/r", "\\tssh://git@h/o/r"),
+            # A password holding a raw `/` or `://` (#4042).
+            ("https://u:SEC://x@h/o", "https://u:***@h/o"),
+            ("https://u:p/q@h/o", "https://u:***@h/o"),
+            ("https://:p/q@h/o", "https://:***@h/o"),
+            ("git+https://u:a/b@h/o/r@main#m", "git+https://u:***@h/o/r@main#m"),
+            ("'https://u:p/q@h/o'", "'https://u:***@h/o'"),
+            # A port, an IPv6 host, a path with an `@`: kept (#4042).
+            ("https://host:8080/path@v2", "https://host:8080/path@v2"),
+            ("https://h:80/o/r@main#m", "https://h:80/o/r@main#m"),
+            ("https://[::1]/a:b@c", "https://[::1]/a:b@c"),
+            ("https://[::1]:80/o/r@main", "https://[::1]:80/o/r@main"),
+            ("https://h/u:me@example.com", "https://h/u:me@example.com"),
+            ("http://h:8080,https://g/o/r@main", "http://h:8080,https://g/o/r@main"),
+            ("http://h:https://g/o/r@main", "http://h:https://g/o/r@main"),
+            ("https://h:p/q x@y", "https://h:p/q x@y"),
         ],
     )
     def test_redacted_url(self, url: str, redacted: str) -> None:
@@ -3666,6 +3681,8 @@ class TestCredentials:
         assert url_without_password("https://u:p@h/o/r") == "https://u@h/o/r"
         assert url_without_password("https://u@h/o/r") == "https://u@h/o/r"
         assert url_without_password("https://h/o/r") == "https://h/o/r"
+        # What redacting reads past a `/` keys the entry it always did (#4042).
+        assert url_without_password("https://u:p/q@h/o") == "https://u:p/q@h/o"
 
     def test_a_source_error_redacts_the_uri(self) -> None:
         with pytest.raises(MapSourceError) as caught:
@@ -4419,6 +4436,7 @@ class TestMapsScanFollowUps:
         # The scheme as it is: what redacting reads more widely keys the
         # entry it always did (#4038).
         assert url_cache_key("bazhttps://u@h/o/r") == "bazhttps://u@h/o/r"
+        assert url_cache_key("https://u:p/q@h/o") == "https://u:p/q@h/o"
 
     @pytest.mark.parametrize(
         ("uri", "repo_url", "ref", "path"),
