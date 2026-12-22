@@ -1318,6 +1318,98 @@ def _glued_filtered(text: str) -> str:
     return "\n".join(lines)
 
 
+def _secret_named_before(text: str, at: int) -> bool:
+    """Whether a secret-named ``name=`` (:func:`_key_named_like_a_secret`)
+    ends just before *at* of *text*, the ``+``, ``~`` and ``-`` before it
+    left out.  Reads back only over the name: linear over the ``[Filtered]``
+    of a text, as no name holds a ``]``."""
+    if at == 0 or text[at - 1] != "=":
+        return False
+    start = at - 1
+    while start > 0 and (_is_word(text[start - 1]) or text[start - 1] in ".-/@"):
+        start -= 1
+    return _key_named_like_a_secret(text[start : at - 1].lstrip("+~-"))
+
+
+def _next_override(text: str, pos: int, stop: int) -> int:
+    """Where the next override of *text* from *pos* to *stop* starts, at the
+    blank before it, or *stop*: the next `` name=`` (:data:`_NEXT_ASSIGN`)
+    but a `` name==`` of a name named like no secret, a comparison.  In
+    linear time: each search goes on from after the one before."""
+    found = _NEXT_ASSIGN.search(text, pos, stop)
+    while found is not None:
+        equals = found.end()
+        if text[equals : equals + 1] != "=":
+            return found.start()
+        name = text[found.start() + 1 : equals - 1].lstrip("+~-")
+        if _key_named_like_a_secret(name):
+            return found.start()
+        found = _NEXT_ASSIGN.search(text, equals, stop)
+    return stop
+
+
+def _past_comparisons(text: str) -> str:
+    """*text*, scrubbed, with the value of each secret-named ``name=`` that
+    the scrub ended at a `` name==`` comparison of a name named like no
+    secret (``db.password=[Filtered] b==c``) filtered on to the next
+    `` name=`` that is no such comparison, or its line's end: as a secret's
+    value may hold one (``db.password=a b==c``), and a comparison after it
+    (``assert a==b``) is filtered with it (#4028).  A secret-named
+    `` token==`` still ends it, filtered itself (#4013).
+
+    It only takes characters out, each the next to a ``[Filtered]``, so it
+    sends nothing more: what the scrub reads -- where a value ends, the
+    quotes it leaves open, the lines it leaves out -- is as before.  Never
+    anything of a URL (:func:`_urls`), whose credentials are redacted after:
+    a value stops where one starts, and none is filtered that starts inside
+    one.  In linear time: each value is read from its ``[Filtered]`` on, up
+    to the next, and the next override is searched for once from a part of
+    the line, though a value cut before a URL leaves the rest to be read."""
+    if "==" not in text or _FILTERED not in text:
+        return text
+    urls = _urls(text) if "://" in text else []
+    at = 0  # the first of `urls` that may end after a value from here on
+    out: list[str] = []
+    pos = 0
+    searched, following = -1, -1  # the last search for the next override
+    found = text.find(_FILTERED)
+    while found >= 0:
+        value = found + len(_FILTERED)
+        next_found = text.find(_FILTERED, value)
+        line_end = text.find("\n", value)
+        if line_end < 0:
+            line_end = len(text)
+        comparison = _NEXT_ASSIGN.match(text, value, line_end)
+        if (
+            comparison is not None
+            and text[comparison.end() : comparison.end() + 1] == "="
+            and not _key_named_like_a_secret(
+                text[value + 1 : comparison.end() - 1].lstrip("+~-")
+            )
+            and _secret_named_before(text, found)
+        ):
+            if not searched <= comparison.end() <= following:
+                # The first override from a position is the one from any
+                # before it, unless before it.
+                searched = comparison.end()
+                following = _next_override(text, searched, line_end)
+            end = following
+            while at < len(urls) and urls[at][1] <= value:
+                at += 1
+            clear = _clear_of(value, end, urls, at)
+            if 0 <= clear < end:
+                while clear > value and text[clear - 1] in " \t":
+                    clear -= 1  # the blanks before the URL kept
+            if clear > value:
+                out.append(text[pos:value])
+                pos = clear
+                if next_found >= 0 and next_found < clear:
+                    next_found = text.find(_FILTERED, clear)
+        found = next_found
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str:
     """*text*, log lines, with every secret-named pair filtered: a
     ``name=value`` or ``repr()`` pair (:func:`_scrub_text`), and a
@@ -1449,7 +1541,9 @@ def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str
         elif more:
             sent[row] = _render(line, spans + more)
         start = end + 1
-    return "\n".join(line for line in sent if line is not None)
+    # Last, the values the scrub ended at a comparison filtered on: only
+    # characters taken out, so that it sends nothing more (#4028).
+    return _past_comparisons("\n".join(line for line in sent if line is not None))
 
 
 #: A command-line argument that sets a value: Hydra's ``key=value``,

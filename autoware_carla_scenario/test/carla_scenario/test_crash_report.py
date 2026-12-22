@@ -4791,3 +4791,116 @@ def test_key_and_sid_are_not_filtered_and_auth_only_as_the_whole_name() -> None:
         assert _name_is_secret(name), name
     assert _scrub_log_text("key=a sid=b auth=c") == "key=a sid=b auth=[Filtered]"
     assert _scrub_argument("+db.key=a") == "+db.key=a"
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("x=1 db.password=a b==c next=2", "x=1 db.password=[Filtered] next=2"),
+        ("db.password=hunter2 rest==x tail", "db.password=[Filtered]"),
+        ("password=a b==c ++d==e f=1", "password=[Filtered] f=1"),
+        # A comparison after a secret value is filtered with it: it may be
+        # of the value (#4028).
+        ("token=abc assert a==b", "token=[Filtered]"),
+        # A secret-named name== still ends the value, filtered itself (#4013).
+        ("password=a b==c token==d e=1", "password=[Filtered] token=[Filtered] e=1"),
+        ("password=a b==c +api_token==d", "password=[Filtered] +api_token=[Filtered]"),
+        # Glued to a quote, the second pass's name= (#3088).
+        ("x'password=a b==c next=2", "x'password=[Filtered] next=2"),
+        # Up to the line's end only.
+        ("token=a b==c\nnext b==c", "token=[Filtered]\nnext b==c"),
+        # Never anything of a URL, whose credentials are redacted after.
+        ("token=a b==c https://u:p@h/ x", "token=[Filtered] https://u:p@h/ x"),
+    ],
+)
+def test_a_comparison_does_not_end_a_secret_value(line: str, expected: str) -> None:
+    """A `` name==`` named like no secret is no override: the secret value
+    before it goes on over it, to the next `` name=`` (#4028)."""
+    assert crash_report._scrub_log_text(line) == expected
+    sent = crash_report._sent_log_text((line + "\n").encode(), None)
+    assert sent.decode() == expected + "\n"
+    event: dict[str, Any] = {
+        "extra": {"message": line},
+        "breadcrumbs": {"values": [{"message": line}]},
+        "exception": {"values": [{"value": line}]},
+    }
+    crash_report._scrub_event(event)
+    assert event["extra"]["message"] == expected
+    assert event["breadcrumbs"]["values"][0]["message"] == expected
+    assert event["exception"]["values"][0]["value"] == expected
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["x=1 y=a b==c z=2", "user=a b==c", "assert a==b", "if x==1 and y==2: z"],
+)
+def test_a_comparison_after_no_secret_value_is_kept(line: str) -> None:
+    """Only a secret value goes on over a comparison (#4028)."""
+    assert crash_report._scrub_log_text(line) == line
+
+
+def test_a_secret_value_over_many_comparisons_is_read_in_linear_time() -> None:
+    """The next `` name=`` is searched for on from each comparison, not
+    again from the value's start (#4028)."""
+    import time
+
+    def seconds(unit: str, count: int) -> float:
+        line = "password=x" + unit * count + " leak"
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            scrubbed = crash_report._scrub_log_text(line)
+            best = min(best, time.perf_counter() - start)
+        if "://" not in unit:  # never a URL's, nor what follows it
+            assert "leak" not in scrubbed
+        return best
+
+    units = [" a==", " +~a==", " a==1 password=x", " a==1 https://h/"]
+    units.append(" a==1 https://h/ x'token=a")  # values cut before a URL
+    for unit in units:
+        count = 40000 // len(unit)
+        small = seconds(unit, count // 8)
+        assert seconds(unit, count) < max(16 * small, 0.5), unit
+
+
+def test_the_comparison_pass_only_takes_characters_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What :func:`_past_comparisons` makes of the scrub's output is that
+    output with characters taken out, each run of them right after a
+    ``[Filtered]`` (#4028): it sends nothing the scrub before it did not."""
+    import random
+    import re
+
+    from autoware_carla_scenario import crash_report_scrub as scrub
+
+    def taken_out_after_filtered(before: str, after: str) -> bool:
+        # `after` split at its [Filtered]: `before` is the same parts, each
+        # [Filtered] followed by whatever was taken out.
+        parts = [re.escape(part) for part in after.split(scrub._FILTERED)]
+        between = re.escape(scrub._FILTERED) + "(?s:.*?)"
+        return re.fullmatch(between.join(parts), before) is not None
+
+    pieces = ["password=", "token=", "db.password=", " b==", " x==y", " a==1"]
+    pieces += [" auth: ", " e=f", "'", '"', " ", "\t", "\n", "+api_token==", "é"]
+    pieces += [" https://u:p@h/", "s3://h", "\\'", "[Filtered]", "x=", "=="]
+    rng = random.Random(4028)
+    lines = []
+    for _ in range(4000):
+        parts = []
+        for k in range(rng.randint(1, 10)):
+            parts.append(rng.choice(pieces))
+            if rng.random() < 0.6:
+                parts.append(f"M{k}")
+        lines.append("".join(parts))
+    real = scrub._past_comparisons
+    changed = 0
+    for line in lines:
+        after = scrub._scrub_log_text(line)
+        monkeypatch.setattr(scrub, "_past_comparisons", lambda text: text)
+        before = scrub._scrub_log_text(line)
+        monkeypatch.setattr(scrub, "_past_comparisons", real)
+        assert real(before) == after, line
+        assert taken_out_after_filtered(before, after), (line, before, after)
+        changed += before != after
+    assert changed > 100
