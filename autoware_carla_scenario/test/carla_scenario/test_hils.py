@@ -8,6 +8,7 @@ import itertools
 import logging
 import math
 import os
+import struct
 import threading
 import time
 import types
@@ -2042,9 +2043,17 @@ def _field(number: int, payload: bytes) -> bytes:
     return _varint_bytes(number << 3 | 2) + _varint_bytes(len(payload)) + payload
 
 
-def _renamed_profiles(directory: Path, model: str, name: str) -> Path:
+def _renamed_profiles(
+    directory: Path,
+    model: str,
+    name: str,
+    field: Optional[Tuple[float, float]] = None,
+) -> Path:
     """A ``profiles`` file (a ProfileSet) holding hilspy's own *model*
-    profile, the one it embeds, renamed *name* and without its aliases."""
+    profile, the one it embeds, renamed *name* and without its aliases;
+    with *field*, its horizontal field instead: the azimuths, degrees, it
+    starts and ends at (Profile fields 13 and 14, ``azimuth_start`` and
+    ``azimuth_end``, which hilspy's AT128 sets to 30 and 150)."""
     library = Path(hilspy.__file__).parent
     for built in sorted(library.glob("_hilspy*")):
         data = built.read_bytes()
@@ -2075,9 +2084,15 @@ def _renamed_profiles(directory: Path, model: str, name: str) -> Path:
                     )
                 fields.append((key, profile[begin:offset]))
             renamed = _field(1, name.encode())
+            replaced = (1, 4) if field is None else (1, 4, 13, 14)
             for key, value in fields:
-                if key >> 3 not in (1, 4):  # its name, its aliases
+                if key >> 3 not in replaced:  # its name, its aliases, ...
                     renamed += _varint_bytes(key) + value
+            if field is not None:
+                for number, azimuth in zip((13, 14), field):
+                    # A double: wire type 1.
+                    renamed += _varint_bytes(number << 3 | 1)
+                    renamed += struct.pack("<d", azimuth)
             path = directory / f"{name}.binpb"
             path.write_bytes(_field(1, renamed))
             return path
@@ -2231,6 +2246,117 @@ def test_a_lidar_codec_is_dated_by_what_it_does_not_its_name(
     assert _codec_zero(hilspy, "lidar:cepton_front", {"profiles": str(nova)}) is None
     got = _codec_zero(hilspy, "lidar:hesai_roof", {"profiles": str(at128)})
     assert got is not None and 26.5 < got < 27.55
+
+
+@pytest.mark.parametrize(
+    ("zero", "fov", "start_angle"),
+    [
+        # A field from azimuth -40 (VLP-16's, cut to -40..40): zero -41.81.
+        (318.19, 360.0, 138.19),
+        (318.19, 120.0, 18.19),
+        (318.19, 100.0, 8.19),  # mod 360, then mod 100: 68.19 (#4026)
+        (-41.81, 100.0, 8.19),  # any turn of it
+        (318.19, 80.0, 0.0),  # mod 360, then mod 80: 38.19 (#4026)
+        # The AT128's, about 27.6.
+        (27.6, 360.0, 207.6),
+        (27.6, 120.0, 87.6),
+        (27.6, 100.0, 77.6),
+        (27.6, 80.0, 67.6),
+        (27.6, 50.0, 0.0),
+        # Every whole-turn model's.
+        (0.0, 360.0, 180.0),
+        (0.0, 120.0, 60.0),
+        (0.0, 100.0, 50.0),
+        (0.0, 80.0, 40.0),
+        # Straight behind, -180 or +180 alike.
+        (180.0, 360.0, 0.0),
+        (-180.0, 360.0, 0.0),
+        (180.0, 100.0, 0.0),
+        (179.9, 359.0, 0.0),
+        (180.1, 359.0, 0.0),
+        # The field's edges: the sweep jumps from its right one to its left.
+        (310.0, 100.0, 0.0),
+        (49.9, 100.0, 99.9),
+        (50.0, 100.0, 0.0),
+    ],
+)
+def test_a_lidar_revolution_starts_where_the_sweep_crosses_the_codec_s_zero(
+    zero: float, fov: float, start_angle: float
+) -> None:
+    # CARLA fires at horizontal angle h toward azimuth h - fov / 2: the zero
+    # as a signed azimuth plus half the field, not mod 360 then mod fov; a
+    # zero the field never looks at is crossed where the sweep jumps back.
+    from autoware_carla_scenario.hils.bridge import _start_angle
+
+    assert _start_angle(zero, fov) == pytest.approx(start_angle, abs=1e-9)
+
+
+@pytest.mark.parametrize(("fov", "start_angle"), [(100.0, 8.19), (80.0, 0.0)])
+def test_simulated_clock_lidar_revolutions_start_at_a_negative_codec_zero(
+    world: _World, tmp_path: Path, fov: float, start_angle: float
+) -> None:
+    # A partial field from azimuth -40 to 40 (a profiles file's VLP-16)
+    # starts its scans at azimuth -41.81, which _codec_zero gives as 318.19.
+    # Taken mod 360 and then mod a field of view that does not divide 360,
+    # it cut each revolution inside the codec's field, sending scans of two
+    # sweeps with the later one's rays left of the earlier one's (#4026).
+    from autoware_carla_scenario.hils.bridge import _codec_zero
+
+    profiles = _renamed_profiles(tmp_path, "vlp16", "front80", (-40.0, 40.0))
+    options = {"profiles": str(profiles), "rpm": 600}
+    zero = _codec_zero(hilspy, "lidar:front80", options)
+    assert zero is not None and zero == pytest.approx(318.19, abs=0.05)
+    url = _mem()
+    bridge = _bridge(
+        {
+            "devices": {
+                "lidar": {
+                    "url": url,
+                    "codec": "lidar:front80",
+                    "options": options,
+                    "sensor": {
+                        "blueprint": "sensor.lidar.ray_cast",
+                        "attributes": {
+                            "rotation_frequency": 10,
+                            "channels": 16,
+                            "horizontal_fov": fov,
+                        },
+                    },
+                }
+            }
+        },
+        world,
+    )
+    dt, ticks = 0.05, 12
+    arc = fov * 10.0 * dt
+    try:
+        assert bridge.clock is not None
+        world.tick()
+        bridge.step()
+        [sensor] = world.sensors
+        [device] = bridge._sensors
+        assert device._revolution.start_angle == pytest.approx(start_angle, abs=0.05)
+        device.channel = sends = _Sends(device.channel)
+        assert sensor.callback is not None
+        for tick in range(ticks):
+            sensor.callback(_carla_arc(tick, arc, fov, dt * (tick + 1), 200))
+            world.tick()
+            bridge.step()
+        assert len(sends.scans) >= 3
+        for scan in sends.scans:
+            x = np.asarray(scan["x"], np.float64)
+            y = -np.asarray(scan["y"], np.float64)  # back to CARLA's y right
+            azimuth = np.degrees(np.arctan2(y, x))
+            measured = np.rint(np.hypot(x, y) - 10.0)
+            # The codec's field: one sweep of it, measured left to right.
+            seen = (azimuth >= -40.0) & (azimuth < 40.0)
+            order = np.argsort(azimuth[seen], kind="stable")
+            assert np.all(np.diff(measured[seen][order]) >= 0), (
+                azimuth[seen][order],
+                measured[seen][order],
+            )
+    finally:
+        bridge.close()
 
 
 def _hilspy_dates_at_start(
