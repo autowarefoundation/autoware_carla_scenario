@@ -1570,9 +1570,11 @@ still held to the visibility, given its own speed back when the weather lifts
 and given a run-wide override's new draws, as the vehicles on the road are. A
 background vehicle mid-jump stays one, where it was last read (SUMO gives it
 no position): a source's `max_vehicles` and `min_gap_m` count it, a sink or a
-construction zone removes it, and it is tracked again once it lands. A
-scenario vehicle's stretched lane change is dropped when the vehicle jumps,
-which lands it off the lane it crossed from: it gets its own lane changes back.
+construction zone removes it, and it is tracked again once it lands. A lane
+change asked of a vehicle SUMO drives, stretched or still waiting to start, is
+dropped when the vehicle jumps, which lands it off the lane it crossed from: it
+gets its own lane changes back, and the `LaneChangeAction` never settles, so it
+waits for its `until` or the timeout.
 
 **How much of SUMO's traffic reaches CARLA**: an ambient vehicle is mirrored
 into CARLA while it is within `spawn_radius_m` of the ego, at most
