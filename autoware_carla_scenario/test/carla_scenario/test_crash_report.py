@@ -3362,6 +3362,14 @@ def test_a_yaml_doubled_quote_in_an_argument_is_filtered_on_the_event(
     assert crash_report._scrub_log_text("INFO " + override) == "INFO " + want
 
 
+@pytest.mark.parametrize("tail", [" \\", "\n\\"])
+def test_a_yaml_doubled_quote_at_the_start_of_a_text_is_filtered(tail: str) -> None:
+    """A secret's ``'`` first in the text is not taken for one a ``\\``
+    before it escapes, whatever the text ends with (#4035)."""
+    text = "'password=a''bSECRET', x" + tail
+    assert crash_report._scrub_log_text(text) == "'password=[Filtered]', x" + tail
+
+
 def test_a_yaml_doubled_quote_of_no_secret_or_never_closed_is_kept() -> None:
     """Only a secret-named value a ``'`` opens and the scrub ended at a
     ``''`` is filtered on, and only to a ``'`` that closes it on its line;

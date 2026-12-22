@@ -304,7 +304,7 @@ The rule applies to:
   `x=1 db.password=[Filtered] next=2`, and a comparison logged after a
   secret value (`token=abc assert a==b`) is filtered with it (#4028). A
   secret-named ` token==` still ends it, filtered itself. A secret value
-  that a `'` opens and that the scrub ended at a YAML doubled `''` (a YAML
+  whose name a `'` comes before and that the scrub ended at a YAML doubled `''` (a YAML
   list of overrides writes `a'b` as `'a''b'`) is filtered on, after the
   scrub, to the `'` that closes it on its line when a `,`, a closing bracket
   or the line's end follows that `'`, so

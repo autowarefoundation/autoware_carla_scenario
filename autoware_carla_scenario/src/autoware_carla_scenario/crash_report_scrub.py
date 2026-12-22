@@ -1438,9 +1438,8 @@ def _past_doubled_quotes(text: str) -> str:
 
     It only takes characters out, each the next to a ``[Filtered]``, so it
     sends nothing more: the scrub is read before it as it was.  In linear
-    time: a value is read once, up to its closing quote, and a value read
-    from before it to a quote that is no closing one is not read again:
-    its reading reaches the same quote."""
+    time: a value is read once, up to its closing quote, and values before
+    a quote already found to close nothing are skipped (``read_to``)."""
     if "''" not in text or _FILTERED not in text:
         return text
     out: list[str] = []
@@ -1459,7 +1458,11 @@ def _past_doubled_quotes(text: str) -> str:
             quote = _quote_at_secret_name(text, found)
         # Not a quote a `\` escapes: a string's in a list's `repr()`,
         # `['... \'password=a\'', 'x=1']`, whose `''` closes two strings.
-        if quote >= 0 and text[quote] == "'" and text[quote - 1] != "\\":
+        if (
+            quote >= 0
+            and text[quote] == "'"
+            and (quote == 0 or text[quote - 1] != "\\")
+        ):
             closing = text.find("'", value + 2, line_end)
             while closing >= 0 and text.startswith("''", closing):
                 closing = text.find("'", closing + 2, line_end)
