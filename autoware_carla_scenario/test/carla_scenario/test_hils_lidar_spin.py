@@ -331,14 +331,66 @@ def test_ray_times_are_within_a_revolution(period: float) -> None:
 
 def test_ray_times_just_below_a_whole_turn_round_to_the_start() -> None:
     # atan2(-1e-14, 10) wraps to the float just below 2 pi, which scaled to
-    # this period rounds up to the period: dated 0 too.
+    # this period rounds up to the period: dated 0 too, seam or none.
     period = 2.272348777740264
     points = np.array([[10.0, -1e-14, 0.0]])
     angle = np.mod(np.arctan2(-1e-14, 10.0), 2.0 * np.pi)
     assert angle == np.nextafter(2.0 * np.pi, 0.0)
     assert angle * (period / (2.0 * np.pi)) >= period
     assert measurements.ray_times(points, period).tolist() == [0.0]
-    # At another period the same ray is dated just before the turn's end.
+    # Within a codec's seam it is the revolution's first ray at any period,
+    # as hilspy fires it (test_hils.py's ..._seam_is_where_hilspy_...).
+    assert measurements.ray_times(points, 0.1, 0.1).tolist() == [0.0]
+    # Without one, it stays just before the turn's end where it rounds so.
     assert measurements.ray_times(points, 0.1).tolist() == [
         angle * (0.1 / (2.0 * np.pi))
     ]
+
+
+def _at(degrees: float) -> np.ndarray:
+    """A point 10 m away at CARLA's azimuth *degrees*."""
+    t = math.radians(degrees)
+    return np.array([[10.0 * math.cos(t), 10.0 * math.sin(t), 0.0, 1.0]], np.float32)
+
+
+@pytest.mark.parametrize("degrees", [-1e-9, -0.001, -0.05, -0.09, -0.0999])
+def test_a_ray_within_the_seam_fires_at_the_start(degrees: float) -> None:
+    # A VLP-16 at 600 rpm fires every 0.2 degrees, hilspy each ray at the
+    # firing nearest it: up to 0.1 degrees counterclockwise of forward, at
+    # azimuth 0, the revolution's start -- not a period late (#4024).
+    assert measurements.ray_times(_at(degrees), 0.1, 0.1).tolist() == [0.0]
+    assert measurements.ray_times(_at(degrees), 0.1)[0] > 0.0999
+
+
+@pytest.mark.parametrize("degrees", [-0.101, -0.15, -0.3, -2.0])
+def test_a_ray_beyond_the_seam_fires_at_the_end(degrees: float) -> None:
+    rays = measurements.ray_times(_at(degrees), 0.1, 0.1)
+    assert rays.tolist() == measurements.ray_times(_at(degrees), 0.1).tolist()
+    assert 0.099 < rays[0] < 0.1
+
+
+def test_the_seam_dates_no_ray_clockwise_of_forward_or_behind() -> None:
+    rng = np.random.default_rng(4024)
+    points = rng.normal(0.0, 30.0, (20000, 4)).astype(np.float32)
+    plain = measurements.ray_times(points, 0.1)
+    seamed = measurements.ray_times(points, 0.1, 0.1)
+    moved = plain != seamed
+    angles = np.degrees(np.arctan2(points[:, 1], points[:, 0]).astype(np.float64))
+    assert np.all((angles[moved] < 0.0) & (angles[moved] >= -0.1001))
+    assert np.all(seamed[moved] == 0.0)
+    assert np.all((seamed >= 0.0) & (seamed < 0.1))
+
+
+@pytest.mark.parametrize("period", [math.inf, -math.inf, math.nan, 0.0, -0.1])
+def test_a_period_not_positive_and_finite_dates_rays_as_before(
+    period: float,
+) -> None:
+    points = np.vstack(
+        [_at(d) for d in (0.0, -1e-45, -0.05, -90.0, 90.0, 180.0)]
+        + [np.array([[10.0, -1e-45, 0.0, 1.0]], np.float32)]
+    )
+    with np.errstate(invalid="ignore"):
+        _assert_same(
+            measurements.ray_times(points, period, 0.1),
+            _old_ray_times(points, period),
+        )

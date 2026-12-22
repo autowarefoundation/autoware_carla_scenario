@@ -19,7 +19,7 @@ __all__ = ["ray_times", "spin_lidar_points", "steady_revolution_start"]
 
 
 def ray_times(
-    points: npt.NDArray[np.float32], period: float
+    points: npt.NDArray[np.float32], period: float, seam: float = 0.0
 ) -> npt.NDArray[np.float64]:
     """Seconds after a revolution's start a turning sensor fires each point's ray.
 
@@ -27,21 +27,26 @@ def ray_times(
     clockwise from forward) ``azimuth / 360`` of *period* after the scan's
     timestamp, as the sensor fires it.
 
-    For a positive *period* every finite time is in ``[0, period)``: a ray
-    a whole revolution on is the next revolution's first, dated at its
-    start, as hilspy dates it (its azimuths wrap to 0).  ``np.mod`` returns
-    exactly 2 pi for a negative angle too tiny to tell from 0 (a point a
-    hair counterclockwise of forward), and scaling an angle just below 2 pi
-    can round up to *period*; both are dated 0, not a whole *period* late
-    (#4024).  A negative angle that is told from 0 keeps its time just
-    before *period*.
+    For a positive, finite *period* every finite time is in
+    ``[0, period)``.  hilspy fires a ray at the firing azimuth nearest it,
+    and the one at azimuth 0 starts the revolution: a ray up to *seam*
+    degrees counterclockwise of forward (half the codec's firing step,
+    ``_codec_seam`` in :mod:`.bridge`) is fired then, at 0, not a whole
+    *period* late as the revolution's last (#4024).  So is a ray whose
+    angle ``np.mod`` rounds to 2 pi, or whose time the scaling rounds up to
+    *period*, whatever *seam*.  Any other ray counterclockwise of forward
+    keeps its time just before *period*.  A *period* that is not positive
+    and finite dates the rays as it always did.
     """
     y, x = points[:, 1].astype(np.float64), points[:, 0].astype(np.float64)
     angles = np.mod(np.arctan2(y, x), 2.0 * np.pi)
-    if period > 0.0:
+    turning = 0.0 < period < math.inf
+    if turning:
         angles[angles >= 2.0 * np.pi] = 0.0
+        if seam > 0.0:
+            angles[angles > 2.0 * np.pi - math.radians(seam)] = 0.0
     times = angles * (period / (2.0 * np.pi))
-    if period > 0.0:
+    if turning:
         times[times >= period] = 0.0
     return times
 

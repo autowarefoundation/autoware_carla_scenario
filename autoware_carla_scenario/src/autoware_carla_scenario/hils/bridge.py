@@ -178,6 +178,19 @@ _PARTIAL_GAP = 90.0
 #: Each ``lidar:MODEL`` codec (and its probe options, and hilspy) probed: the azimuth it
 #: dates scans from, or ``None`` (a frame scanner, or a failed probe).
 _ZEROS: Dict[str, Optional[float]] = {}
+
+#: Each ``lidar:MODEL`` codec (and its probe options, and hilspy) probed: how
+#: far counterclockwise of forward its revolution's first firing reaches
+#: (:func:`_codec_seam`), degrees.
+_SEAMS: Dict[str, float] = {}
+
+#: :func:`_codec_seam`'s fans: points this many degrees either side of
+#: forward, this far apart (a firing step is a tenth of a degree or more).
+_SEAM_FAN_DEG = 3.0
+_SEAM_FAN_STEP_DEG = 0.005
+#: The elevations, degrees, of :func:`_codec_seam`'s fans: a codec whose
+#: channels fire forward at azimuths of their own has no one seam.
+_SEAM_FAN_ELEVATIONS_DEG = (-10.0, 0.0, 10.0)
 _ZEROS_LOCK = threading.Lock()
 _zero_probes = itertools.count()
 
@@ -204,12 +217,17 @@ _PROBE_GAP = 1.5
 
 
 def _probe_rays(
-    hilspy: ModuleType, codec: str, options: Mapping[str, Any], period: float
+    hilspy: ModuleType,
+    codec: str,
+    options: Mapping[str, Any],
+    period: float,
+    fan: Optional[Tuple[np.ndarray, np.ndarray]] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """The azimuths, degrees, of the rays of a ring of points, all around and
     over many elevations, that *codec* keeps, and the time, seconds after the
     scan's timestamp, it dates each at, read back through it in memory, the
-    clock advanced over a few of its scans' *period*.  Raises
+    clock advanced over a few of its scans' *period*.  *fan*, the points'
+    azimuths and elevations in degrees, replaces the ring.  Raises
     :class:`ValueError` when packets were lost on the way (#3999)."""
     url = f"mem://hils-lidar-probe-{next(_zero_probes)}"
     clock = hilspy.Clock(_PROBE_EPOCH)
@@ -217,8 +235,11 @@ def _probe_rays(
     try:
         sender = hilspy.open(url, codec, clock=clock, **options)
         try:
-            azimuth = np.radians(np.repeat(np.arange(0.0, 360.0, 2.0), 101))
-            elevation = np.radians(np.tile(np.linspace(-25.0, 25.0, 101), 180))
+            if fan is None:
+                azimuth = np.radians(np.repeat(np.arange(0.0, 360.0, 2.0), 101))
+                elevation = np.radians(np.tile(np.linspace(-25.0, 25.0, 101), 180))
+            else:
+                azimuth, elevation = np.radians(fan[0]), np.radians(fan[1])
             sender.send(
                 "scan",
                 {
@@ -267,6 +288,82 @@ def _probe_rays(
     return np.concatenate(azimuths) % 360.0, after
 
 
+def _probe_options(options: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    """The probe options of a device's *options*: those that change how a
+    codec dates its rays, at 600 rpm if they set no rate."""
+    given = {k: options[k] for k in _PROBE_OPTIONS if options and k in options}
+    if "rpm" not in given and "frame_rate" not in given:
+        given["rpm"] = 600.0
+    return given
+
+
+def _probe_period(given: Mapping[str, Any]) -> float:
+    """A scan's period, seconds, at the probe options *given*."""
+    if "frame_rate" in given:
+        return 1.0 / float(given["frame_rate"])
+    return 60.0 / float(given["rpm"])
+
+
+def _codec_seam(
+    hilspy: ModuleType, codec: str, options: Optional[Mapping[str, Any]] = None
+) -> float:
+    """How far, degrees, counterclockwise of forward (CARLA's azimuth) a
+    ray *codec* fires with the one at azimuth 0, at the revolution's start,
+    reaches (#4024): :func:`~.lidar_spin.ray_times`' *seam*.
+
+    hilspy fires a ray at the firing azimuth nearest it, so a ray within
+    half a firing step of azimuth 0 counterclockwise is the revolution's
+    first, not its last.  Read off a fan of points across forward: half
+    way between the last firing of a revolution and the first of the next.
+    0 where the fan does not show the two (a codec whose channels fire
+    forward at azimuths of their own, a frame scanner) or the probe failed:
+    only a ray a rounding error from forward is then dated at the start.
+    """
+    given = _probe_options(options)
+    key = repr((id(hilspy), codec, sorted(given.items())))
+    with _ZEROS_LOCK:
+        if key in _SEAMS:
+            return _SEAMS[key]
+        seam = 0.0
+        try:
+            period = _probe_period(given)
+            fan = np.arange(-_SEAM_FAN_DEG, _SEAM_FAN_DEG, _SEAM_FAN_STEP_DEG)
+            seams = [
+                _fan_seam(
+                    *_probe_rays(
+                        hilspy, codec, given, period, (fan, np.full_like(fan, el))
+                    ),
+                    period,
+                )
+                for el in _SEAM_FAN_ELEVATIONS_DEG
+            ]
+            # One seam for every channel, or none.
+            if max(seams) - min(seams) <= _SEAM_FAN_STEP_DEG:
+                seam = min(seams)
+        except Exception:  # noqa: BLE001 - not knowing keeps the seam at 0
+            logger.debug("could not probe %s's seam", codec, exc_info=True)
+        _SEAMS[key] = seam
+        return seam
+
+
+def _fan_seam(azimuth: np.ndarray, dated: np.ndarray, period: float) -> float:
+    """:func:`_codec_seam` of one fan's rays, *azimuth* (degrees) dated
+    *dated* (seconds after the scan's timestamp); 0 unless the revolution's
+    first firing is at azimuth 0 and the fan shows the last one's."""
+    # Within half a turn of forward, counterclockwise negative; hilspy's
+    # azimuths are float32s, some 3e-5 degrees apart near 360.
+    near = np.round((azimuth + 180.0) % 360.0 - 180.0, 4)
+    first = dated < 0.5 * period
+    last = ~first
+    if not (first.any() and last.any()):
+        return 0.0
+    start = float(near[first].min())
+    end = float(near[last].max())
+    if abs(start) > _SEAM_FAN_STEP_DEG or not end < start:
+        return 0.0
+    return -0.5 * (start + end)
+
+
 def _codec_zero(
     hilspy: ModuleType, codec: str, options: Optional[Mapping[str, Any]] = None
 ) -> Optional[float]:
@@ -276,20 +373,14 @@ def _codec_zero(
     file can make up.  ``None`` for a codec that dates its rays along a
     frame's raster (Seyond, Cepton), or one it could not probe (logged
     once, a warning)."""
-    given = {k: options[k] for k in _PROBE_OPTIONS if options and k in options}
-    if "rpm" not in given and "frame_rate" not in given:
-        given["rpm"] = 600.0
+    given = _probe_options(options)
     key = repr((id(hilspy), codec, sorted(given.items())))
     with _ZEROS_LOCK:
         if key in _ZEROS:
             return _ZEROS[key]
         zero: Optional[float] = None
         try:
-            period = (
-                1.0 / float(given["frame_rate"])
-                if "frame_rate" in given
-                else 60.0 / float(given["rpm"])
-            )
+            period = _probe_period(given)
             azimuth, dated = _probe_rays(hilspy, codec, given, period)
             # The azimuth each ray would be dated from, were the codec's a
             # rotation: the same for all, but for its channels' offsets.
@@ -658,6 +749,13 @@ class _SensorDevice:
             if self._outbox is None and sensor_spec.is_lidar
             else None
         )
+        #: On the wall clock, how far counterclockwise of forward a ray the
+        #: codec fires at the revolution's start reaches (#4024).
+        self._seam = (
+            _codec_seam(hilspy, spec.codec, spec.options)
+            if self._outbox is not None and sensor_spec.is_lidar
+            else 0.0
+        )
 
     @property
     def attached(self) -> bool:
@@ -917,7 +1015,7 @@ class _SensorDevice:
             motion = np.array([a[1] for a in arcs])[index]
             # Set: the revolution being spun came from it, under the same lock.
             period = cast(LidarRevolution, self._revolution).period
-            rays = ray_times(revolution, period)
+            rays = ray_times(revolution, period, self._seam)
             # The start that centres the rays' times on the measuring times,
             # kept on the sensor's period.
             start = steady_revolution_start(
