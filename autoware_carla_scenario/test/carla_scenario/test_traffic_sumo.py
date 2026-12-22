@@ -223,8 +223,9 @@ def test_a_sumo_step_divides_the_carla_tick() -> None:
     assert count == 5
     assert step == pytest.approx(0.01)
     assert sumo_step(0.1, 0.1) == (0.1, 1)
+    assert sumo_step(0.05, 0.001) == (0.001, 50)
     # 0.0125 divides the tick, but SUMO's clock would round it to 0.013.
-    for bad in (0.03, 0.1, 0.0125):
+    for bad in (0.03, 0.1, 0.0125, 1e-10):
         with pytest.raises(ValueError, match="step_length_s"):
             sumo_step(0.05, bad)
 
@@ -236,7 +237,7 @@ def test_a_tick_sumo_steps_by_must_be_whole_milliseconds() -> None:
 
     assert sumo_step(0.05, None) == (0.05, 1)
     assert sumo_step(0.02, None) == (0.02, 1)
-    for bad in (1 / 30, 1 / 60, 0.0125):
+    for bad in (1 / 30, 1 / 60, 0.0125, 1e-10):
         with pytest.raises(
             ValueError,
             match="fixed_delta_seconds.*traffic=sumo|traffic=sumo.*fixed_delta_seconds",
@@ -250,7 +251,7 @@ def test_a_step_length_that_does_not_fit_the_tick_is_refused_with_the_config() -
     assert SumoBackendConfig.from_mapping({"step_length_s": 0.01}).step_length_s == (
         pytest.approx(0.01)
     )
-    for bad in (0.03, 0.0125, 1 / 30):
+    for bad in (0.03, 0.0125, 1 / 30, 5e-10):
         with pytest.raises(ValueError, match="step_length_s.*whole milliseconds"):
             SumoBackendConfig.from_mapping({"step_length_s": bad})
 

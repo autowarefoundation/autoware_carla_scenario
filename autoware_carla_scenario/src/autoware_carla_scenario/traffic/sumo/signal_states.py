@@ -223,7 +223,7 @@ def sumo_step(tick: float, step_length: Optional[float]) -> tuple[float, int]:
     """
     if step_length is None:
         tick_millis = tick * 1000.0
-        if abs(tick_millis - round(tick_millis)) > 1e-6:
+        if round(tick_millis) < 1 or abs(tick_millis - round(tick_millis)) > 1e-6:
             raise ValueError(
                 f"traffic=sumo needs the world's fixed_delta_seconds ({tick:g} s) "
                 "in whole milliseconds: SUMO steps once per CARLA tick, and its "
@@ -231,8 +231,9 @@ def sumo_step(tick: float, step_length: Optional[float]) -> tuple[float, int]:
                 "from CARLA's"
             )
         return tick, 1
-    steps = round(tick / step_length)
     millis = step_length * 1000.0
+    # Reject steps that round to zero on SUMO's clock before dividing by them.
+    steps = round(tick / step_length) if round(millis) >= 1 else 0
     if (
         steps < 1
         or abs(steps * step_length - tick) > 1e-6 * max(tick, 1.0)
