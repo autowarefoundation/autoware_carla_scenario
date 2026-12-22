@@ -1035,9 +1035,10 @@ class SumoTrafficBackend(TrafficBackend):
         SUMO lists its vehicles by id, whatever the order they were added
         in (``std::map``'s byte order, which is ``str``'s for UTF-8; seen
         with libsumo and TraCI alike, SUMO 1.27): the held ones are merged
-        in where SUMO would list them.
+        in where SUMO would list them, as are the ones in a jam teleport
+        (:meth:`_known_vehicles`).
         """
-        listed = list(self._traci.vehicle.getIDList())
+        listed = self._known_vehicles()
         present = set(listed)
         held = sorted(i for i in self._meso_draws if i not in present)
         for sumo_id in heapq.merge(listed, held):
@@ -1045,6 +1046,18 @@ class SumoTrafficBackend(TrafficBackend):
                 yield sumo_id, None
             else:
                 yield sumo_id, self._meso_draws[sumo_id]
+
+    def _known_vehicles(self) -> list[str]:
+        """Every vehicle SUMO has, in its order: those on the road
+        (``getIDList``) and those mid-jump in a jam teleport, which
+        ``getIDList`` leaves out though SUMO still knows them: they are held
+        to the visibility and drawn for like any other (#4008).  Only with
+        ``--time-to-teleport`` set in ``sumo_args``."""
+        vehicle = self._traci.vehicle
+        jumping = vehicle.getTeleportingIDList()
+        if not jumping:
+            return list(vehicle.getIDList())
+        return sorted({*vehicle.getIDList(), *jumping})
 
     def _keep_released_overrides(
         self, sumo_id: str, overrides: VehicleParameters
@@ -5615,13 +5628,13 @@ class SumoTrafficBackend(TrafficBackend):
             self._visibility = None
             logger.info("SUMO: drivers see as far as SUMO lets them again")
             # Only the held ones have anything to get back, if still there.
-            present = set(tc.vehicle.getIDList())
+            present = set(self._known_vehicles())
             ids = [i for i in self._max_speeds if i in present]
             self._max_speeds = {i: self._max_speeds[i] for i in ids}
         else:
             self._visibility = seen
             logger.info("SUMO: drivers see %.0f m; traffic is held to it", seen)
-            ids = list(tc.vehicle.getIDList())
+            ids = self._known_vehicles()
         for sumo_id in ids:
             if not self._is_scenarios(sumo_id):
                 self._hold_to_sight(sumo_id, seen)
