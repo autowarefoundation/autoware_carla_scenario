@@ -1362,11 +1362,12 @@ def _past_comparisons(text: str) -> str:
     quotes it leaves open, the lines it leaves out -- is as before.  Never
     anything of a URL (:func:`_urls`), whose credentials are redacted after:
     a value stops where one starts, and none is filtered that starts inside
-    one, and the whitespace before the comparison is kept before one.  A quoted value is one as well,
-    its quotes filtered with it (``password="a b" x==1``).  In linear
-    time: each value is read from its ``[Filtered]`` on, up
-    to the next, and the next override is searched for once from a part of
-    the line, though a value cut before a URL leaves the rest to be read."""
+    one, and whitespace is kept before one: its own, or else the comparison's
+    (the value's first).  A quoted value is one as well, its quotes filtered
+    with it (``password="a b" x==1``).  In linear time: each value is read
+    from its ``[Filtered]`` on, up to the next, and the next override is
+    searched for once from a part of the line, though a value cut before a
+    URL leaves the rest to be read."""
     if "==" not in text or _FILTERED not in text:
         return text
     urls = _urls(text) if "://" in text else []
@@ -1406,8 +1407,8 @@ def _past_comparisons(text: str) -> str:
                 while clear > value and text[clear - 1] in " \t":
                     clear -= 1  # the blanks before the URL kept
             if clear > value:
-                # The whitespace before the comparison kept before a URL the value stops at: it is
-                # read from the same place (the value's own first).
+                # No blank before a URL the value stops at: the whitespace
+                # before the comparison (the value's own first) is kept.
                 keep = clear < end and text[clear] not in " \t"
                 out.append(text[pos : value + keep])
                 pos = clear
