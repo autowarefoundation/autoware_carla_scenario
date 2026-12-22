@@ -2050,6 +2050,89 @@ def test_a_lidar_codec_is_dated_from_the_codec_s_zero(
         assert got == zero
 
 
+@pytest.mark.parametrize("rpm", [6.0, 3.0])
+@pytest.mark.parametrize(
+    "codec", ["lidar:VLS-128", "lidar:vlp16", "lidar:at128", "lidar:pandar_qt128"]
+)
+def test_a_slow_lidar_codec_is_dated_as_at_its_usual_rate(
+    codec: str, rpm: float, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A revolution in 10 or 20 s fires up to 125000 packets: the probe reads
+    # them back as they come, not all at once past its receiver's queue,
+    # which would drop the oldest and leave a whole circle looking like a
+    # part of one (#3999).
+    from autoware_carla_scenario.hils.bridge import _codec_zero
+
+    with caplog.at_level(logging.WARNING):
+        usual = _codec_zero(hilspy, codec, {"rpm": 600.0})
+        got = _codec_zero(hilspy, codec, {"rpm": rpm})
+    assert not [r for r in caplog.records if "could not probe" in r.getMessage()]
+    if codec == "lidar:at128":
+        assert usual is not None and got is not None and 26.5 < got < 27.55
+        assert abs(got - usual) < 0.5
+    else:
+        assert usual == got == 0.0
+
+
+class _LossyHilspy:
+    """hilspy, but for a probe's receiver that loses the packets that
+    *lose* picks out of their indices."""
+
+    def __init__(self, lose: Callable[[int], bool]) -> None:
+        self.Clock = hilspy.Clock
+        self._lose = lose
+
+    def open(self, url: str, codec: str, **options: Any) -> Any:
+        channel = hilspy.open(url, codec, **options)
+        if options.get("frame") != "packet":
+            return channel
+        received = itertools.count()
+        lose = self._lose
+
+        class Lossy:
+            def recv(self, timeout: Optional[float] = None) -> Any:
+                while True:
+                    packet = channel.recv(timeout)
+                    if packet is None or not lose(next(received)):
+                        return packet
+
+            def close(self) -> None:
+                channel.close()
+
+        return Lossy()
+
+
+@pytest.mark.parametrize(
+    "lost",
+    [
+        # The oldest, as a receiver's queue that overflows drops them.
+        pytest.param(lambda i: i < 250, id="oldest"),
+        # Some of a later read, as when an overflow drops a step's oldest.
+        pytest.param(lambda i: 200 <= i < 450, id="middle"),
+    ],
+)
+def test_a_lidar_codec_probe_that_lost_packets_keeps_the_sweep_s_dating(
+    lost: Callable[[int], bool],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A probe that did not read back all the codec keeps is not classified
+    # (a VLS-128's whole circle short of its first packets reads as a part
+    # of one): it failed, and is said so once (#3999).
+    from autoware_carla_scenario.hils import bridge as module
+    from autoware_carla_scenario.hils.bridge import _codec_zero
+
+    monkeypatch.setattr(module, "_ZEROS", {})
+    whole = _LossyHilspy(lambda i: False)
+    assert _codec_zero(whole, "lidar:VLS-128") == 0.0  # type: ignore[arg-type]
+    lossy = _LossyHilspy(lost)
+    with caplog.at_level(logging.WARNING):
+        assert _codec_zero(lossy, "lidar:VLS-128") is None  # type: ignore[arg-type]
+        assert _codec_zero(lossy, "lidar:VLS-128") is None  # type: ignore[arg-type]
+    said = [r for r in caplog.records if "could not probe" in r.getMessage()]
+    assert len(said) == 1 and "VLS-128" in said[0].getMessage()
+
+
 def test_a_lidar_codec_is_dated_by_what_it_does_not_its_name(
     tmp_path: Path,
 ) -> None:

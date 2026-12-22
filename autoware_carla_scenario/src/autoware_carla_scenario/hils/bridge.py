@@ -52,6 +52,7 @@ import contextlib
 import functools
 import itertools
 import logging
+import math
 import queue
 import threading
 import time
@@ -177,6 +178,23 @@ _zero_probes = itertools.count()
 #: cannot hold 1970.
 _PROBE_EPOCH = 1.7e9
 
+#: The probe advances its clock in steps of a scan's period over this many,
+#: or of :data:`_PROBE_STEP_S` seconds if that is longer, and reads what came
+#: back after each (#3999): a ``mem://`` receiver keeps a bounded queue and
+#: drops the oldest packets past it (65536 in hilspy 0.19), and a slow scan
+#: is paced over its period.  hilspy caps a revolution's firings (about
+#: 125000), so a fiftieth of one is well within the queue at any rate, and
+#: so is a tenth of a second's (a LiDAR fires at most about 12000 packets a
+#: second, whatever its rate); and at most about 160 steps keep a fast or a
+#: very slow rate cheap.
+_PROBE_STEPS = 50
+_PROBE_STEP_S = 0.1
+
+#: How much longer than the packets' usual spacing a gap in a probe's packet
+#: train (or before its first packet) may be: hilspy paces a scan's packets
+#: evenly from its timestamp, empty ones too, so a longer gap is packets lost.
+_PROBE_GAP = 1.5
+
 
 def _probe_rays(
     hilspy: ModuleType, codec: str, options: Mapping[str, Any], period: float
@@ -184,7 +202,8 @@ def _probe_rays(
     """The azimuths, degrees, of the rays of a ring of points, all around and
     over many elevations, that *codec* keeps, and the time, seconds after the
     scan's timestamp, it dates each at, read back through it in memory, the
-    clock advanced over a few of its scans' *period*."""
+    clock advanced over a few of its scans' *period*.  Raises
+    :class:`ValueError` when packets were lost on the way (#3999)."""
     url = f"mem://hils-lidar-probe-{next(_zero_probes)}"
     clock = hilspy.Clock(_PROBE_EPOCH)
     receiver = hilspy.open(url, codec, frame="packet", **options)
@@ -203,17 +222,26 @@ def _probe_rays(
                     "timestamp": _PROBE_EPOCH,
                 },
             )
-            # Long enough for a slow sensor's packets, paced over its period.
-            clock.advance(3.0 * period + 1.0)
+            # Long enough for a slow sensor's packets, paced over its period,
+            # in steps, each read back before the next can fill the queue.
+            duration = 3.0 * period + 1.0
+            steps = max(
+                1, math.ceil(duration / max(period / _PROBE_STEPS, _PROBE_STEP_S))
+            )
             azimuths: List[np.ndarray] = []
             times: List[np.ndarray] = []
-            while True:
-                packet = receiver.recv(0.0)
-                if packet is None:
-                    break
-                offset = np.asarray(packet["time"], float)
-                azimuths.append(np.asarray(packet["azimuth"], float))
-                times.append(float(packet["timestamp"]) - _PROBE_EPOCH + offset)
+            stamps: List[float] = []
+            for _ in range(steps):
+                clock.advance(duration / steps)
+                while True:
+                    packet = receiver.recv(0.0)
+                    if packet is None:
+                        break
+                    stamp = float(packet["timestamp"]) - _PROBE_EPOCH
+                    offset = np.asarray(packet["time"], float)
+                    azimuths.append(np.asarray(packet["azimuth"], float))
+                    times.append(stamp + offset)
+                    stamps.append(stamp)
         finally:
             sender.close()
     finally:
@@ -221,6 +249,13 @@ def _probe_rays(
     if not azimuths:
         raise ValueError("no rays came back")
     # Some packets date their scans within the hour only.
+    train = np.sort((np.asarray(stamps) + 1800.0) % 3600.0 - 1800.0)
+    spacing = float(np.median(np.diff(train))) if len(train) > 1 else 0.0
+    # Packets lost (a queue that overflowed drops the oldest): what came back
+    # is not all the codec keeps, and would pass for a part of a circle.
+    allowed = _PROBE_GAP * spacing + 1e-6
+    if train[0] > allowed or (len(train) > 1 and np.diff(train).max() > allowed):
+        raise ValueError(f"packets were lost: {len(train)} came back")
     after = (np.concatenate(times) + 1800.0) % 3600.0 - 1800.0
     return np.concatenate(azimuths) % 360.0, after
 
