@@ -31,6 +31,12 @@ spawned (:func:`vehicle_bumpers`)::
 :data:`~autoware_carla_scenario.measures.STOP_LINE_DISTANCE_M` reads a given
 distance to the stop line ahead.
 
+A placement reads from nothing kept before it, as a run does on its first
+tick: the ego's lane is not kept from an earlier read, as a run keeps it
+while the ego drives on (#4001).  A stop-line placement, whose trials move
+the ego, finds it afresh for every read; a vehicle-ahead placement, whose
+ego stands still, finds it once and keeps it for its own reads.
+
 A control that writes such a parameter declares ``target: measure``
 (:mod:`autoware_carla_scenario.odd.sampler`, docs/odd.md, "Controls").
 """
@@ -50,8 +56,10 @@ from .measures import (
     STOP_LINE_DISTANCE_M,
     VEHICLE_AHEAD_GAP_M,
     Bumpers,
+    _fresh_reads,
+    _isolated_reads,
+    _stop_line_and_lane_between,
     bumpers_of_box,
-    stop_line_distance_between,
     stop_line_lane,
     vehicle_ahead_gap_between,
 )
@@ -472,6 +480,9 @@ def vehicle_bumpers(world: carla.World, vehicle_type: str) -> Bumpers:
     )
 
 
+# The ego stands still across the trials: the first read finds its lane
+# afresh and the rest read by it.
+@_isolated_reads()
 def place_at_vehicle_ahead_gap(
     ego: carla.Transform,
     lanelet_id: int,
@@ -605,6 +616,7 @@ def _transform(pose: Lanelet2Pose) -> carla.Transform:
     )
 
 
+@_fresh_reads()
 def place_at_stop_line_distance(
     spawn: Lanelet2Pose, distance_m: float, *, ego_bumpers: Bumpers
 ) -> Lanelet2Pose:
@@ -705,15 +717,11 @@ def place_at_stop_line_distance(
         """What the measure reads for the ego *u* metres along *lane*, and
         the lane it reads that along."""
         at = _transform(_pose_on(lane, starts, lengths, u, spawn.t, spawn.heading))
-        return (
-            stop_line_distance_between(at, ego_bumpers),
-            stop_line_lane(at, ego_bumpers),
-        )
+        return _stop_line_and_lane_between(at, ego_bumpers)
 
     # The stop line the measure reads from *spawn*: which of those lying
     # across the last lanelet of *lane* it is, by where along *lane* it lies.
     spawn_start = starts[lane.index(spawn.lanelet_id)]
-    u_spawn = spawn_start + spawn.s
     lines = _stop_lines_along(lane, starts)
     # Read where the lane ahead was found: there it is read along *lane*.
     spawn_gap, _read_along = measured_at(spawn_start + s_read)
@@ -739,7 +747,10 @@ def place_at_stop_line_distance(
     # The stop line is the one ahead of *spawn*; along the lane the distance
     # falls metre for metre, so the answer is near where that says, and is
     # looked for only there -- not before a stop line further back.
-    gap, _read_along = measured_at(u_spawn)
+    # Read where the lane ahead was found: each read finds the ego's lanelet
+    # afresh, and at *spawn* itself that may be another (#4001).
+    u_spawn = spawn_start + s_read
+    gap = spawn_gap
     if gap is None:
         raise ValueError(
             f"{STOP_LINE_DISTANCE_M}: no stop line within {AHEAD_RANGE_M:g} m "
