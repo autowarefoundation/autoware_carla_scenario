@@ -354,7 +354,10 @@ The ego's lane is found once and kept while its lanelet is still the ego's
 geometry, however the map cuts a fork's branches or an exit into lanelets)
 running closer to the ego's heading -- and the whole
 map is searched only when it is not (or, off the lanelets, once the ego has
-moved 2 m or turned 5°); a vehicle is placed by
+moved 2 m or turned 5°) -- though a run's first read, and each placement
+(`place_at_stop_line_distance()`, `place_at_vehicle_ahead_gap()`), reads from
+nothing kept before it, so a placed pose reads at the start what the placement
+read (#4001); a vehicle is placed by
 the lane's own lanelets, not by searching the map; and a projection reads
 only the stretch of a centreline near the point. The Lanelet2 routing graph
 the lane is read from -- some 25 s to build on Town04_Opt -- is built in the
@@ -1526,7 +1529,9 @@ The range is not narrowed for it: CARLA 1.0 walks all of it.
 `stop_line_distance_m` (`target: measure`: the ego is moved along the lane its
 spawn pose is on until `stop_line_distance_m` reads it, keeping the spawn's
 lateral offset and heading, `place_at_stop_line_distance`; small distances up
-to the line are found, 0 is refused), and its own measure `red_light_duration_s`,
+to the line are found, 0 is refused, and so is a distance reached only before
+a fork, where the measure reads another branch's stop line), and its own
+measure `red_light_duration_s`,
 the seconds every light is held red (`light_switch_delay_seconds`, a raw
 setting). With the delay drawn, `timeout_after_green_seconds` counts the
 fail-safe timeout from the green light instead of from the start. A drawn

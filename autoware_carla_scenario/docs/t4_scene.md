@@ -2,8 +2,8 @@
 
 A run's [trajectory log](trajectory_log.md) can be written as a **T4Scene**:
 the Protobuf exchange contract of [tier4/T4Scene](https://github.com/tier4/T4Scene)
-(`t4_scene.proto`, release 1.1.0, commit
-[`0e5ab99`](https://github.com/tier4/T4Scene/commit/0e5ab99db01278ede254f7804fd1aa27900dc85f)), which its `t4scene` package decodes into
+(`t4_scene.proto`, release
+[`v1.1.0`](https://github.com/tier4/T4Scene/tree/v1.1.0)), which its `t4scene` package decodes into
 a `T4Scene` -- the scene a planner, a training pipeline or an evaluation tool
 works on. It
 is not the [T4 dataset](t4_dataset.md), the nuScenes-style directory of
@@ -358,8 +358,8 @@ its `MapResourceStore.register` verifies it.
 ## Reading it with T4Scene
 
 The `t4scene` package (with its `maps` extra for the map) reads both files.
-It is not on PyPI; install it from the commit the contract was copied from
-(`pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@0e5ab99db01278ede254f7804fd1aa27900dc85f"`):
+It is not on PyPI; install it from the release the contract was copied from
+(`pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.1.0"`):
 
 ```python
 from t4scene.protobuf import MapResourceStore, from_proto, t4_scene_pb2
@@ -379,11 +379,14 @@ frame = scene.current_frame  # the row at current_index
 
 `proto/t4scene/` holds tier4/T4Scene's
 `t4scene/proto/t4_scene/protobuf/t4_scene.proto` and the files it imports,
-`common.proto` and `objects.proto`, at release 1.1.0, commit `0e5ab99`,
-copied byte for byte (Apache-2.0, its `LICENSE` beside them); their Python
+`common.proto` and `objects.proto`, at its release `v1.1.0`, copied byte for byte (Apache-2.0, its `LICENSE` beside them); their Python
 modules are generated into
 `t4_scene/_proto/` by `scripts/compile_protos.py` ([proto/README.md](https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/autoware_carla_scenario/proto/README.md)).
-Their descriptors keep T4Scene's names (`t4_scene/protobuf/t4_scene.proto`, ...) and package,
-`t4scene.protobuf`, so the `t4scene` package's bindings and these load into
-one process. When T4Scene changes its contract, copy the files again from
+Their descriptors keep T4Scene's names (`t4_scene/protobuf/t4_scene.proto`, ...)
+and package, `t4scene.protobuf`, so the bindings of the `t4scene` package 1.0.0
+or later and these load into one process; an earlier `t4scene` names the files
+otherwise, and protobuf refuses the second of the two
+([Migrating](migration.md#the-vendored-t4scene-contract-follows-t4scene-v110)).
+The outputs T4Scene defines beside the scene (`PlanningOutputs`,
+`PerceptionOutputs`, `ControlOutputs`) are not written, so not vendored. When T4Scene changes its contract, copy the files again from
 that revision and regenerate.

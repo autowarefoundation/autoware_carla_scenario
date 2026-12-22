@@ -65,23 +65,32 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
   `partitions`, `authoring.registry.is_checked`, `web_guard`, `web_origin` and
   `serve_cli.add_bind_arguments` -- is removed with them.
 
-## The vendored T4Scene contract follows T4Scene 1.1.0
+## T4Scenes can hold sensor data
 
-The vendored T4Scene contract (`proto/t4scene/`) is now tier4/T4Scene's release
-1.1.0, commit `0e5ab99`. The messages, their package and the wire format are
-unchanged; the files moved, so their descriptors are now named
-`t4_scene/protobuf/t4_scene.proto`, `.../common.proto` and `.../objects.proto`.
-Scenes written before read as before.
+Off by default, so nothing changes unless it is asked for: a run's LiDAR sweeps
+and camera images in its scene (`t4scene.lidar`, `t4scene.cameras`;
+[Sensor data](t4_scene.md#sensor-data)), and the images on a driver policy's
+scenes (`driver.t4_scene_cameras`). A run with `t4.enabled` now also writes
+`{ScenarioName}.t4.frames.json` beside its dataset; a dataset recorded before
+has none, and its sensor data cannot go into a scene.
 
-A process that loads both these bindings and the `t4scene` package -- a policy
-the run serves in its own process, say -- needs `t4scene` 1.1.0: an earlier one
-registers the same messages under the old file names, which protobuf refuses.
-Install it with
-`pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@0e5ab99db01278ede254f7804fd1aa27900dc85f"`.
+## The vendored T4Scene contract follows T4Scene `v1.1.0`
 
-Scenes can now hold sensor data, off by default: a run's LiDAR sweeps and camera
-images ([Sensor data](t4_scene.md#sensor-data)), and the images on a driver
-policy's scenes (`driver.t4_scene_cameras`).
+The vendored T4Scene contract (`proto/t4scene/`) is now that of tier4/T4Scene's
+release `v1.1.0` ([The contract](t4_scene.md#the-contract)). T4Scene 1.0.0 moved
+its files under `t4_scene/protobuf/`, which renames their descriptors
+(`t4_scene.proto` is `t4_scene/protobuf/t4_scene.proto`). The messages and their
+fields are unchanged, so scenes and maps written before are read as they were,
+and the vendored bindings (`autoware_carla_scenario.t4_scene._proto`) keep
+their modules and names.
+
+A process that loads these bindings and the `t4scene` package -- a policy
+served by the run (`driver.policy`) on `carla_driver_interface`'s
+`T4SceneDriver`, say -- needs `t4scene` 1.0.0 or later: an earlier one defines
+the same messages under the old file names, which protobuf refuses with a
+`TypeError` (duplicate symbol). Install it with
+`pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.1.0"`.
+A policy in a process of its own reads the scenes with either.
 
 ## The vendored T4Scene contract follows T4Scene's commit `217d8c6`
 

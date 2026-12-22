@@ -536,9 +536,10 @@ def _record(
     """Ten ticks of the fake world at 10 Hz (a sweep every other tick), with
     the recorder's own sensors on the ego."""
     world = world or _World()
+    driver = driver or _driver()
     recording = _start(tmp_path, monkeypatch, world, driver, section)
     assert not recording.fed_by_driver
-    assert len(world.sensors) == 2
+    assert len(world.sensors) == len(driver.lidars) + len(driver.cameras)
     for frame in range(101, 111):
         world.frame = frame
         if frame % 2 == 1:  # the sensors' ticks, from the one after they were spawned
@@ -817,6 +818,46 @@ def test_t4_devkit_loads_the_dataset(
     # The car is ahead and to the right: in the optical frame, +z and +x.
     (box,) = boxes
     assert box.position[2] > 0.0 and box.position[0] > 0.0
+
+
+def test_the_hyperion_rig_is_written_and_read_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``driver=hyperion`` on an ego no driver policy drives: every camera of
+    the rig has its channel, frames and mount in the dataset."""
+    t4_devkit = pytest.importorskip("t4_devkit")
+
+    from .test_video_removed import _shipped
+
+    cfg = _shipped(["driver=hyperion"])
+    driver = DriverClientConfig.from_mapping(cfg.driver)
+    root, world = _record(tmp_path, monkeypatch, driver)
+    rear = rear_axle_offset(world.ego)  # type: ignore[arg-type]
+    dataset = t4_devkit.T4Devkit(str(root))
+    channels = {camera.logical_id.upper(): camera for camera in driver.cameras}
+    assert len(channels) == 7
+    for sample in dataset.sample:
+        assert set(sample.data) == {LIDAR_CHANNEL, *channels}
+    for channel, camera in channels.items():
+        data = dataset.get("sample_data", dataset.sample[0].data[channel])
+        mount = dataset.get("calibrated_sensor", data.calibrated_sensor_token)
+        focal = 960.0 / np.tan(np.radians(camera.fov / 2.0))
+        np.testing.assert_allclose(
+            mount.camera_intrinsic,
+            [[focal, 0.0, 959.5], [0.0, focal, 539.5], [0.0, 0.0, 1.0]],
+        )
+        np.testing.assert_allclose(
+            mount.translation,
+            [camera.position_x - rear, -camera.position_y, camera.position_z],
+            atol=1e-6,
+        )
+        # The optical axis in base_link: CARLA's yaw is right positive.
+        yaw = np.radians(-camera.yaw)
+        np.testing.assert_allclose(
+            mount.rotation.rotation_matrix[:, 2],
+            [np.cos(yaw), np.sin(yaw), 0.0],
+            atol=1e-6,
+        )
 
 
 def test_a_lens_camera_is_calibrated_with_its_opencv_model(

@@ -160,6 +160,7 @@ def _run(
             world.hit_frame = world.frame + 1
 
     runner._release_vehicles = release  # type: ignore[method-assign,assignment]
+    runner._release_latched_vehicles = lambda w, attempt, name: None  # type: ignore[method-assign,assignment]
     scenario = _mock_scenario()
     scenario.STABILIZE_TICKS = 2
     scenario._pass_conditions = []

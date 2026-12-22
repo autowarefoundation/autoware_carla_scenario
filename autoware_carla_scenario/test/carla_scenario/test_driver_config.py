@@ -314,6 +314,7 @@ def test_every_shipped_control_section_loads() -> None:
     """Each ``control:`` block of the shipped config groups still loads."""
     for name in (
         "driver/default.yaml",
+        "driver/hyperion.yaml",
         "driver/vision_pilot.yaml",
         "ros2/default.yaml",
     ):
@@ -322,6 +323,7 @@ def test_every_shipped_control_section_loads() -> None:
         ControlConfig.from_mapping(section.get("control") or {})
     for overrides in (
         [],
+        ["driver=hyperion"],
         ["driver=vision_pilot"],
         ["ego.entity=ros2"],
         ["ros2=visionpilot_safety_island"],
@@ -501,7 +503,7 @@ def test_camera_refuses_a_size_that_is_not_finite(key: str, value: Any) -> None:
 
 
 def test_shipped_driver_cameras_have_int_sizes() -> None:
-    for preset in ("default", "vision_pilot"):
+    for preset in ("default", "hyperion", "vision_pilot"):
         config = DriverClientConfig.from_mapping(_composed([f"driver={preset}"]).driver)
         for camera in config.cameras:
             assert type(camera.image_width) is int
@@ -576,6 +578,57 @@ def test_vision_pilot_preset_keeps_the_other_driver_defaults() -> None:
         == default.control.longitudinal_controller
     )
     assert preset.control.stopped_acc == default.control.stopped_acc
+
+
+# ---------------------------------------------------------------------------
+# The Hyperion preset (driver=hyperion)
+# ---------------------------------------------------------------------------
+
+
+def test_hyperion_preset_is_the_rigs_cameras_and_lidar() -> None:
+    cfg, default = _composed(["driver=hyperion"]), _composed([])
+    # Any ego can be recorded with the rig: the preset does not hand it over.
+    assert cfg.ego == default.ego
+
+    config = DriverClientConfig.from_mapping(cfg.driver)
+    assert [camera.logical_id for camera in config.cameras] == [
+        "camera_front_wide_120fov",
+        "camera_front_tele_30fov",
+        "camera_cross_left_120fov",
+        "camera_cross_right_120fov",
+        "camera_rear_left_70fov",
+        "camera_rear_right_70fov",
+        "camera_rear_tele_30fov",
+    ]
+    for camera in config.cameras:
+        # A camera's fov is in its name; its side is CARLA's (y, yaw right).
+        assert camera.logical_id.endswith(f"_{camera.fov:.0f}fov")
+        side = -1 if "_left_" in camera.logical_id else 1
+        if "_left_" in camera.logical_id or "_right_" in camera.logical_id:
+            assert camera.position_y * side > 0
+            assert camera.yaw * side > 0
+    (lidar,) = config.lidars
+    assert lidar.logical_id == "lidar_top_360fov"
+    assert (lidar.channels, lidar.upper_fov_deg, lidar.lower_fov_deg) == (128, 15, -25)
+
+
+def test_hyperion_cameras_see_all_around() -> None:
+    config = DriverClientConfig.from_mapping(_composed(["driver=hyperion"]).driver)
+    for bearing in range(-180, 180):
+        assert any(
+            abs((bearing - camera.yaw + 180.0) % 360.0 - 180.0) <= camera.fov / 2.0
+            for camera in config.cameras
+        ), f"no camera sees {bearing} degrees"
+
+
+def test_hyperion_rig_can_be_written_as_a_t4_dataset() -> None:
+    from autoware_carla_scenario.t4_settings import T4Settings
+
+    cfg = _composed(["driver=hyperion", "t4.enabled=true"])
+    settings = T4Settings.from_driver(DriverClientConfig.from_mapping(cfg.driver), {})
+    assert len(settings.cameras) == 7
+    assert len(settings.lidars) == 1
+    assert settings.interval_ticks == 2
 
 
 @pytest.mark.parametrize(
@@ -1089,7 +1142,7 @@ def test_a_carla_driver_run_checks_the_lidar_dropoff_rate(
         run.check_run_config(cfg)
 
 
-@pytest.mark.parametrize("preset", ["default", "vision_pilot"])
+@pytest.mark.parametrize("preset", ["default", "hyperion", "vision_pilot"])
 def test_every_shipped_driver_preset_passes_the_run_check(preset: str) -> None:
     from autoware_carla_scenario.examples import run
 
