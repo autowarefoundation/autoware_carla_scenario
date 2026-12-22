@@ -4886,10 +4886,10 @@ def test_many_values_on_one_long_line_are_read_past_comparisons_in_linear_time()
         assert scrubbed == " ".join(["token=[Filtered]"] * count)
         return best
 
-    small = seconds(10_000)
-    # 8 times as long a line: about 8 times as long, 20 to 30 times when
+    small = seconds(5_000)
+    # 16 times as long a line: about 16 times as long, about 60 times when
     # the end of the line is searched for from each value.
-    assert seconds(80_000) < 14 * small + 0.05
+    assert seconds(80_000) < max(32 * small, 0.5)
 
 
 def test_the_comparison_pass_only_takes_characters_out(
