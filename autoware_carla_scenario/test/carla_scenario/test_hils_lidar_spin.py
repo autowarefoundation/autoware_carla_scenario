@@ -147,6 +147,16 @@ def _motion(rng: np.random.Generator, n: int, special: bool) -> np.ndarray:
     )
 
 
+def _wrapped(old_rays: np.ndarray, points: np.ndarray, period: float) -> np.ndarray:
+    """*old_rays* with the rays of an angle that wrapped to 2 pi, or of a
+    time of a whole *period* or more, dated 0: the one change since (#4024)."""
+    y, x = points[:, 1].astype(np.float64), points[:, 0].astype(np.float64)
+    whole = np.mod(np.arctan2(y, x), 2.0 * np.pi) == 2.0 * np.pi
+    wrapped = old_rays.copy()
+    wrapped[whole | (wrapped >= period)] = 0.0
+    return wrapped
+
+
 _CASES = [
     (seed, n, columns, dtype, special)
     for seed, n in enumerate([0, 1, 2, 7, 64, 1000, 4096])
@@ -170,7 +180,7 @@ def test_ray_times_and_spin_are_bit_identical(
     motion = _motion(rng, n, special)
     for period in (0.1, 0.05, 1.0 / 3.0):
         rays = measurements.ray_times(points, period)
-        old_rays = _old_ray_times(points, period)
+        old_rays = _wrapped(_old_ray_times(points, period), points, period)
         _assert_same(rays, old_rays)
         start = now + float(rng.uniform(-0.1, 0.1))
         _assert_same(
@@ -274,3 +284,61 @@ def test_measurements_re_exports_lidar_spin_s_functions() -> None:
     assert measurements.steady_revolution_start is lidar_spin.steady_revolution_start
     assert "ray_times" in measurements.__all__
     assert "spin_lidar_points" in measurements.__all__
+
+
+def test_ray_a_hair_counterclockwise_of_forward_fires_at_the_start() -> None:
+    # np.mod(atan2(-tiny, x), 2 pi) is exactly 2 pi: the ray was dated a
+    # whole period late, the next revolution's start (#4024).
+    points = np.array([[10, -1e-45, 0], [10, 0, 0]], dtype=np.float32)
+    rays = measurements.ray_times(points, 0.1)
+    assert rays.tolist() == [0.0, 0.0]
+
+
+_EDGE_YS = [0.0, -0.0, 1e-45, -1e-45, 5e-324, -5e-324, 1e-300, -1e-300, -1e-17]
+
+
+@pytest.mark.parametrize("period", [0.1, 0.05, 1.0 / 3.0, 1.0, 2.272348777740264])
+def test_ray_times_are_within_a_revolution(period: float) -> None:
+    rng = np.random.default_rng(4024)
+    edges = [
+        [x, y, 0.0]
+        for x in (10.0, -10.0, 1e-45, -1e-45, 0.0, -0.0)
+        for y in _EDGE_YS + [10.0, -10.0]
+    ]
+    for dtype in (np.float32, np.float64):
+        points = np.vstack(
+            [
+                np.array(edges, dtype),
+                rng.normal(0.0, 30.0, (20000, 3)).astype(dtype),
+                # A hair counterclockwise of forward, at any range.
+                np.column_stack(
+                    [
+                        rng.uniform(0.1, 200.0, 2000),
+                        -rng.uniform(0.0, 1e-15, 2000),
+                        np.zeros(2000),
+                    ]
+                ).astype(dtype),
+            ]
+        )
+        rays = measurements.ray_times(points, period)
+        assert rays.dtype == np.float64
+        assert np.all((rays >= 0.0) & (rays < period))
+    # Exactly behind is half a revolution, whichever zero's sign.
+    behind = np.array([[-10.0, 0.0, 0.0], [-10.0, -0.0, 0.0]], np.float32)
+    half = np.pi * (period / (2.0 * np.pi))
+    assert measurements.ray_times(behind, period).tolist() == [half, half]
+
+
+def test_ray_times_just_below_a_whole_turn_round_to_the_start() -> None:
+    # atan2(-1e-14, 10) wraps to the float just below 2 pi, which scaled to
+    # this period rounds up to the period: dated 0 too.
+    period = 2.272348777740264
+    points = np.array([[10.0, -1e-14, 0.0]])
+    angle = np.mod(np.arctan2(-1e-14, 10.0), 2.0 * np.pi)
+    assert angle == np.nextafter(2.0 * np.pi, 0.0)
+    assert angle * (period / (2.0 * np.pi)) >= period
+    assert measurements.ray_times(points, period).tolist() == [0.0]
+    # At another period the same ray is dated just before the turn's end.
+    assert measurements.ray_times(points, 0.1).tolist() == [
+        angle * (0.1 / (2.0 * np.pi))
+    ]
