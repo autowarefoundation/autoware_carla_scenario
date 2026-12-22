@@ -286,6 +286,9 @@ The rule applies to:
   holds ` word=` is cut there), a `repr()` pair
   as above, or a `name: value` (whose value runs to the end of the line)
   named like a secret, such as a logged `db.password=...` of a sweep case.
+  A secret name followed by `==` is one too, whose value starts with `=`:
+  `db.password==abc` is sent as `db.password=[Filtered]` (#4013); `x==1`,
+  named like no secret, is a comparison and is kept.
   The closing quote of a quoted value (#4012):
 
     - is not one escaped with a `\` (`\'` in a list's `repr()`, `\"` in
