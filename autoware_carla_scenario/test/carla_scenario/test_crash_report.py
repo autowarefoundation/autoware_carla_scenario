@@ -2790,6 +2790,25 @@ def test_many_shell_quoted_secret_values_on_a_line_are_read_in_linear_time() -> 
     assert seconds(40_000) < max(16 * small, 0.5)
 
 
+def test_a_value_many_strings_deep_is_read_in_linear_time() -> None:
+    """A value opened by a quote after a long run of ``\\`` (many strings
+    deep) is read in linear time: no quote after it is checked against a
+    pattern as long as that run (#4012)."""
+    import time
+
+    def seconds(depth: int, quotes: int) -> float:
+        text = "x '" + "\\" * (2**depth - 1) + "'db.password=x\\'" + "a'" * quotes
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            crash_report._scrub_log_text(text)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(13, 4_096)
+    assert seconds(16, 32_768) < max(16 * small, 0.5)
+
+
 _ESCAPED_SECRET = "hunter2'and\"TAILSECRET"
 
 

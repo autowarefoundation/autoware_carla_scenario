@@ -282,17 +282,22 @@ The rule applies to:
   exception class like a secret, `TokenError: ...`, is cut there too): a
   `name=value` (whose value runs to the next ` name=` on
   the line, or its end; quoted, as `shlex.join` or a list's `repr()` writes
-  an override with a space, to the closing quote, past a quote escaped
-  with a `\` (`\'` in a list's `repr()`, `\"` in JSON) or written as a
-  shell's `'"'"'`, which are the value's, and on that line only; a value
-  whose own quote is escaped, a string in a string (`\'db.password=...\'`),
-  closes at the quote escaped alike (#4012) -- what the reading before
-  #4012, to the first quote, filters is filtered too; a secret that itself
-  holds ` word=` is cut there, and a shell-quoted one that ends in a `\`
-  is filtered to the line's end), a `repr()` pair
+  an override with a space, to the closing quote -- a secret that itself
+  holds ` word=` is cut there), a `repr()` pair
   as above, or a `name: value` (whose value runs to the end of the line)
   named like a secret, such as a logged `db.password=...` of a sweep case.
-  A secret value that opens a quote and leaves it open at the end of its
+  The closing quote of a quoted value (#4012):
+  - is not one escaped with a `\` (`\'` in a list's `repr()`, `\"` in
+    JSON), nor a shell's `'"'"'`: those are the value's;
+  - of a value whose own quote is escaped, a string in a string
+    (`\'db.password=...\'`), is the quote escaped as its own is;
+  - is looked for on the value's line, as a `repr()` or JSON string holds
+    no line break: a value with none there ends with its line -- a
+    shell-quoted secret that ends in a `\` too -- and goes on to a later
+    line only as below.
+
+  What the reading before #4012 (to the first quote) filters is filtered
+  too. A secret value that opens a quote and leaves it open at the end of its
   line (`'db.password=-----BEGIN ...`, `private_key: '-----BEGIN ...`, a
   dict-valued override's `{private_key:'-----BEGIN ...`; or a quote left
   open anywhere in the rest of a line a secret value is filtered to the end

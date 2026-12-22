@@ -185,8 +185,9 @@ def _escapes_before(text: str, at: int, start: int) -> int:
 def _quote_level(escapes: int) -> int:
     """How many strings deep a quote after *escapes* ``\\`` is: 0 for
     one no ``\\`` escapes (``'`` or ``\\\\'``), 1 for one in a string
-    written in a string (``\\'``, ``\\\\\\'``), 2 for ``\\\\\\'``, ...:
-    a ``repr()`` writes each ``\\`` as two and each quote after one."""
+    written in a string (``\\'``, ``\\\\\\\\\\'``), 2 for
+    ``\\\\\\'``, ...: a ``repr()`` writes each ``\\`` as two and
+    each quote after one."""
     level = 0
     while escapes % 2:
         level += 1
@@ -198,14 +199,27 @@ def _shell_quote_end(text: str, at: int, level: int) -> int:
     """Where the shell's ``'"'"'`` at *at* of *text* ends, written
     *level* strings deep (:func:`_quote_level`; ``'"\\'"\\'`` in a
     ``repr()``), or -1 when none is there: ``shlex.join``'s ``'`` inside a
-    ``'``-quoted argument, of the value (#4012)."""
-    escapes = 0
-    for _ in range(level):
-        escapes = 2 * escapes + 1
-    inner = '"' + "\\" * escapes + "'"
-    if text[at] == "'" and text.startswith(inner * 2, at + 1):
-        return at + 1 + 2 * len(inner)
-    return -1
+    ``'``-quoted argument, of the value (#4012).
+
+    Read in place, never past the ``\\`` the pattern holds: each run
+    of ``\\`` it reads follows a ``"`` that follows *at* or the quote
+    after it, so the scans that call it for each quote stay linear."""
+    size = len(text)
+    escapes = (1 << level) - 1
+    if text[at] != "'":
+        return -1
+    i = at + 1
+    for _ in range(2):
+        if i >= size or text[i] != '"':
+            return -1
+        j = i + 1
+        stop = min(size, j + escapes + 1)
+        while j < stop and text[j] == "\\":
+            j += 1
+        if j - i - 1 != escapes or j >= size or text[j] != "'":
+            return -1
+        i = j + 1
+    return i
 
 
 def _opening_quote(text: str, at: int, floor: int) -> tuple[str, int]:
@@ -246,6 +260,8 @@ def _closing_quote_at_level(
             run += 1
             i += 1
             continue
+        # Only the shell quote as deep as the value: the line scrub skips
+        # the plain '"'"' too, and filters what either reads (#4012).
         shell = _shell_quote_end(text, i, level) if char == "'" else -1
         if shell >= 0:
             i = shell  # a `\` before it is the value's own, as on a line
