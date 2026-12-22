@@ -16,7 +16,7 @@ from autoware_carla_scenario import measures, placement
 from autoware_carla_scenario.constants import BUMPER_PROBE_ROLE_NAME, EGO_ROLE_NAME
 from autoware_carla_scenario.coordinate.map_manager import MapManager
 from autoware_carla_scenario.coordinate.poses import CarlaWorldPose, Lanelet2Pose
-from autoware_carla_scenario.coordinate.transform import to_carla_world
+from autoware_carla_scenario.coordinate.transform import lanelet_length, to_carla_world
 from autoware_carla_scenario.measures import (
     VEHICLE_AHEAD_GAP_M,
     Bumpers,
@@ -405,6 +405,33 @@ def test_a_placement_leaves_the_run_s_lane_frame_as_it_was(
     # A run starts afresh: what the run before kept is not read by.
     set_measured_scenario(None)
     assert measures._FRAME_MEMO.frame is None
+
+
+def test_the_vehicle_ahead_placement_finds_the_ego_s_lane_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its trials move only the vehicle ahead: the ego's lane is found
+    afresh once and read by for the rest (658 frames, 20 times slower,
+    were it found for each), and the run's frame is left as it was (#4001)."""
+    _fixture_map(monkeypatch)
+    bumpers = Bumpers(front=4.0, rear=1.0)
+    assert _stop_line_distance_at(Lanelet2Pose(lanelet_id=19, s=60.0), bumpers)
+    kept = measures._FRAME_MEMO.frame
+    assert kept is not None
+    ego = to_carla_world(
+        Lanelet2Pose(lanelet_id=3013032, s=0.8 * lanelet_length(3013032))
+    ).to_carla_transform()
+    built = measures._FRAMES_BUILT["count"]
+
+    pose = place_at_vehicle_ahead_gap(
+        ego, 3013032, 40.0, ego_bumpers=bumpers, npc_bumpers=Bumpers(2.4, 2.4)
+    )
+
+    assert measures._FRAMES_BUILT["count"] == built + 1
+    assert measures._FRAME_MEMO.frame is kept
+    other = to_carla_world(pose).to_carla_transform()
+    gap = measures.vehicle_ahead_gap_between(ego, bumpers, other, Bumpers(2.4, 2.4))
+    assert gap == pytest.approx(40.0, abs=0.02)
 
 
 def test_the_lane_before_a_stop_line_is_the_one_straight_behind(

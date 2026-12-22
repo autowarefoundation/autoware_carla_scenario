@@ -1281,6 +1281,25 @@ def _fresh_reads() -> Iterator[None]:
         _STOP_LINES.frame, _STOP_LINES.at = stop_lines
 
 
+@contextmanager
+def _isolated_reads() -> Iterator[None]:
+    """Read every measure inside from an empty memo, as a run reads on its
+    first tick, letting the reads inside keep their frame for each other;
+    what was kept before is put back on the way out (#4001).
+
+    For a solver whose trials all read the same ego pose -- the vehicle
+    ahead's moves only the other vehicle -- so the first read is fresh and
+    the rest read the frame it found, which :func:`_fresh_reads` would
+    build again for each.  Also a decorator: ``@_isolated_reads()``."""
+    global _FRAME_MEMO, _STOP_LINES
+    kept = (_FRAME_MEMO, _STOP_LINES)
+    _FRAME_MEMO, _STOP_LINES = _FrameMemo(), _StopLines()
+    try:
+        yield
+    finally:
+        _FRAME_MEMO, _STOP_LINES = kept
+
+
 # ---------------------------------------------------------------------------
 # The vehicle ahead
 # ---------------------------------------------------------------------------
@@ -1595,6 +1614,17 @@ def stop_line_lane(ego: "carla.Transform", ego_bumpers: Bumpers) -> list[int]:
     branch it is on where the lane forks.  Empty when it reads nothing."""
     found = _stop_line_and_lane(_placed(ego, ego_bumpers))
     return [] if found is None else found[1]
+
+
+def _stop_line_and_lane_between(
+    ego: "carla.Transform", ego_bumpers: Bumpers
+) -> tuple[Optional[float], list[int]]:
+    """:func:`stop_line_distance_between` and :func:`stop_line_lane` for an
+    ego at *ego* with *ego_bumpers*, in one read."""
+    found = _stop_line_and_lane(_placed(ego, ego_bumpers))
+    if found is None:
+        return None, []
+    return found
 
 
 def stop_line_distance_between(
