@@ -196,23 +196,32 @@ def _quote_level(escapes: int) -> int:
 
 
 def _shell_quote_end(text: str, at: int, level: int) -> int:
-    """Where the shell's ``'"'"'`` at *at* of *text* ends, or -1 when none
-    is there: ``shlex.join``'s ``'`` inside a ``'``-quoted argument, of the
-    value (#4012).  Written *level* strings deep (:func:`_quote_level`),
-    each ``'`` after *at* follows ``2**level - 1`` ``\\`` (``'"\\'"\\'``
-    in a ``repr()``); a ``\\`` before *at* is the value's own.
+    r"""Where the shell's ``'"'"'`` at *at* of *text* ends, or -1 when none
+    is there: ``shlex.join``'s ``'`` inside a ``'``-quoted argument, which
+    is of the value (#4012, #4014).
 
-    A string may escape its quotes otherwise (#4014), each kind alike
-    throughout the pattern: each ``"`` after as many ``\\`` as the other,
-    any number, and each ``'`` after *at* after as many as the other, no
-    more than *at* follows -- the rest of that run is the value's own --
-    such as ``'\\"'\\"'`` in JSON, ``'\\\\\\"'\\\\\\"'`` in JSON in JSON,
-    ``\\'\\\\"\\'\\\\"\\'`` in JSON in a ``repr()`` and
-    ``\\\\'\\"\\\\'\\"\\\\'`` in a ``repr()`` in JSON.
+    A string that holds the command line escapes the pattern's quotes, each
+    kind alike throughout it.  From *at* on, as each writes it (the ``'`` at
+    *at* follows the same ``\`` as the other two, and maybe more: the
+    value's own):
 
-    Read in place, up to one ``\\`` past each run after the first of its
+    ======================  =====================
+    a shell command line    ``'"'"'``
+    a ``repr()``            ``'"\'"\'``
+    JSON                    ``'\"'\"'``
+    JSON in JSON            ``'\\\"'\\\"'``
+    JSON in a ``repr()``    ``'\\"\'\\"\'``
+    a ``repr()`` in JSON    ``'\"\\'\"\\'``
+    ======================  =====================
+
+    So each ``"`` follows as many ``\`` as the other, any number, and each
+    ``'`` after *at* as many as the other: ``2**level - 1`` for a value
+    *level* strings deep (:func:`_quote_level`), or no more than *at*
+    follows.
+
+    Read in place, up to one ``\`` past each run after the first of its
     kind (to tell a run that is too long), and back over no more of the
-    run before *at* than the ``'`` runs are long: each run of ``\\`` it
+    run before *at* than the ``'`` runs are long: each run of ``\`` it
     reads is next to *at* or a quote of the pattern, so the scans that call
     it for each quote stay linear."""
     if text[at] != "'":
@@ -642,6 +651,7 @@ def _scrub_text_lines(
                     escape_line_end = len(text)
             quote, level = _opening_quote(text, match.start(3), pos)
             closing = escape_line_end
+            unclosed = end - escapes  # where it ends with no closing quote
             if not quote or text.startswith(_SHELL_QUOTE, end):
                 pass
             elif level:
@@ -656,9 +666,17 @@ def _scrub_text_lines(
                     shell_at = _next_shell_quote(text, end)
                 if shell_at <= closing:
                     # A shell-quoted value, not a repr() string: its
-                    # quotes are read on its line.
+                    # quotes are read on its line -- here, when no line
+                    # scrub follows (an argument): to its closing quote, or
+                    # the line's end (#4014).
                     closing = escape_line_end
-            end = closing if closing < escape_line_end else end - escapes
+                    if whole:
+                        closing = _closing_quote_on_line(
+                            text, quote, end, 0, escape_line_end
+                        )
+                        if closing < 0:
+                            closing = unclosed = escape_line_end
+            end = closing if closing < escape_line_end else unclosed
         elif escapes and not whole and _shell_quote_end(text, end, 0) >= 0:
             # Stopped at a shell's '"'"' whose quotes a string escapes, each
             # `'` by an even run (`\\'\"\\'\"\\'`, a repr() in JSON): it
@@ -921,7 +939,9 @@ def _find_quote(line: str, quote: str, start: int) -> int:
     return found
 
 
-def _closing_quote_on_line(line: str, quote: str, first: int, level: int = 0) -> int:
+def _closing_quote_on_line(
+    line: str, quote: str, first: int, level: int = 0, stop: int = -1
+) -> int:
     """Where the *quote* that closes the quoted value from *first* of
     *line* is, or -1 when the line has none: the first as many strings
     deep as its opening one, *level* (:func:`_quote_level`).  Not one a
@@ -931,8 +951,9 @@ def _closing_quote_on_line(line: str, quote: str, first: int, level: int = 0) ->
     which are of the value (#4012); a ``\\`` before a ``'"'"'`` is the
     value's own.  Each ``\\`` escapes one character, so ``'abc\\\\'``
     closes after the escaped ``\\``, and a value opened by ``\\'`` (in a
-    string in a ``repr()``) closes at ``\\'``."""
-    size = len(line)
+    string in a ``repr()``) closes at ``\\'``.  With
+    *stop*, *line* is read up to it only."""
+    size = len(line) if stop < 0 else stop
     run = 0  # the `\` just before `i`
     i = first
     while i < size:

@@ -3067,6 +3067,47 @@ def test_a_shell_quoted_quote_in_json_does_not_close_a_secret_value(
     assert crash_report._scrub_string(text) == expected
 
 
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda text: json.dumps([text]),
+        json.dumps,
+        lambda text: json.dumps([json.dumps([text])]),
+        lambda text: json.dumps([json.dumps([json.dumps([text])])]),
+        _in_repr_in_json,
+    ],
+    ids=["json", "json-string", "json-in-json", "json-in-json-in-json", "repr-in-json"],
+)
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "pa\"ss'TAILSECRET",
+        "pa\"ss' word TAILSECRET",
+        "a\"b',TAILSECRET",
+        "a\"b')TAILSECRET",
+    ],
+)
+def test_an_argument_with_a_shell_quoted_secret_in_json_is_filtered_to_its_quote(
+    wrap: Callable[[str], str], secret: str
+) -> None:
+    """An argument (a ``context.json`` command line or override) gets no
+    line scrub: a shell-quoted secret value in JSON, stopped at its
+    ``\\"``, is filtered here to its closing quote, past the shell's
+    ``'"'"'`` however it is escaped, and the next argument is kept (#4014)."""
+    command = shlex.join(["scenario", "db.password=" + secret, "x=1"])
+    override = "+run.cmd=" + wrap(command)
+    scrubbed = crash_report._scrub_argument(override)
+    # Up to the value, then its closing quote (escaped or not, #4012) and
+    # the rest as written.
+    head = override[: override.index("db.password=") + len("db.password=")]
+    tail = override[override.rindex(" x=1") :]
+    pattern = re.escape(head) + r"\[Filtered\]\\*'" + re.escape(tail)
+    assert re.fullmatch(pattern, scrubbed), scrubbed
+    context = crash_report._scrubbed_context({"overrides": [override]})
+    assert context["overrides"] == [scrubbed]
+    assert context["repro_filtered"] is True
+
+
 def test_an_argument_stopped_at_an_escaped_shell_quote_keeps_its_backslashes_filtered() -> (
     None
 ):
@@ -3109,16 +3150,19 @@ def test_many_json_values_stopped_at_an_escaped_quote_are_read_in_linear_time() 
     """Each secret ``'name=`` value in JSON stopped at a ``\\"`` looks for a
     shell's ``'"'"'`` escaped as JSON writes it up to its closing quote
     (#4014): the next one from there is found once and kept, so no quote is
-    checked again for each value before it."""
+    checked again for each value before it; an argument reads each value to
+    its closing quote once."""
     import time
 
     def seconds(count: int) -> float:
         text = "'api_token=a\\\" b' '\\\\\\\"'x " * count + "\n"
+        text += "'api_token=a\\\" '\\\"'\\\"'b " * count + "\n"
         best = float("inf")
         for _ in range(3):
             start = time.perf_counter()
             crash_report._scrub_log_text(text)
             crash_report._scrub_string(text)
+            crash_report._scrub_argument(text)
             best = min(best, time.perf_counter() - start)
         return best
 
