@@ -16,7 +16,7 @@ import math
 import re
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from types import SimpleNamespace
 
@@ -990,7 +990,7 @@ def _as_background(backend: Any) -> None:
     backend._traci.simulation.getPendingVehicles = lambda: []
     backend._traci.simulation.getTime = lambda: 0.0
     backend._background_unstepped = set()
-    backend._background_requested = {}
+    backend._background_last = {}
 
 
 def test_a_mesoscopic_vehicle_is_placed_at_its_lanes_height(
@@ -4529,12 +4529,22 @@ def test_an_override_skips_a_held_vehicle_gone_from_sumo_unseen(
         forget_visibility()
 
 
-def _jam_teleport(backend: Any, world: Any, type_id: str = "DEFAULT_VEHTYPE") -> str:
+def _jam_teleport(
+    backend: Any,
+    world: Any,
+    type_id: str = "DEFAULT_VEHTYPE",
+    background: Optional[list[tuple[float, float, Optional[float]]]] = None,
+) -> str:
     """Put a vehicle of SUMO's own, of the type *type_id*, in a jam teleport
     and tick until it is in it: stuck behind a stopped car on arm 2 (``--time-to-teleport 3`` in
     ``sumo_args``), it jumps onto arm 3, which stopped cars fill, and travels
     it at the 0.5 m/s it is given until :func:`_land` makes room.  Mid-jump
-    SUMO leaves it out of ``getIDList``, though it still knows it (#4008)."""
+    SUMO leaves it out of ``getIDList``, though it still knows it (#4008).
+
+    With *background*, it is one of *backend*'s background vehicles once on
+    the road, and background_vehicles is read after each tick it is there,
+    as a sink reads it: the poses it gives it go into *background* (#4010).
+    """
     tc = backend._traci
     tc.route.add("jam", ["2.fwd", "3.bwd"])
     tc.route.add("packed", ["3.bwd"])
@@ -4563,6 +4573,9 @@ def _jam_teleport(backend: Any, world: Any, type_id: str = "DEFAULT_VEHTYPE") ->
     while "jumper" not in tc.vehicle.getTeleportingIDList():
         assert tc.simulation.getTime() < 30.0, "the jumper never teleported"
         backend.tick(world, tc.simulation.getTime())
+        if background is not None and "jumper" in tc.vehicle.getIDList():
+            backend._background.add("jumper")
+            background.append(backend.background_vehicles(world)["jumper"])
     assert "jumper" not in tc.vehicle.getIDList()
     assert tc.vehicle.getRoadID("jumper") == ""
     return "jumper"
@@ -4697,6 +4710,108 @@ def test_a_bicycle_override_draws_for_a_bicycle_in_a_jam_teleport(
         assert tc.vehicle.getDecel(jumper) != pytest.approx(1.3)
         backend.override_bicycle_parameters(world, BicycleParameters(decel=Spread(1.3)))
         assert tc.vehicle.getDecel(jumper) == pytest.approx(1.3)
+    finally:
+        backend.close()
+
+
+@needs_sumo
+def test_a_background_vehicle_in_a_jam_teleport_stays_one(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """A background vehicle mid-jump is still one: given where it was last
+    read, so a source's ``max_vehicles`` and ``min_gap_m`` count it, and
+    listed as released while an adversity has it.  It lands a background
+    vehicle, at its pose on the road, and remove_background takes it out of
+    SUMO -- forgotten mid-jump, it was SUMO's traffic from then on (#4010)."""
+    backend, world, _npc, _ego = _prepared(
+        crossroads, tmp_path, sumo_args=["--time-to-teleport", "3"]
+    )
+    tc = backend._traci
+    try:
+        backend.tick(world, 0.0)
+        read: list[tuple[float, float, Optional[float]]] = []
+        jumper = _jam_teleport(backend, world, background=read)
+        backend._handed_ambient[jumper] = (-1, -1)
+        live = backend.background_vehicles(world)
+        assert live == {jumper: read[-1]}
+        assert backend.released_background(world) == {jumper}
+        del backend._handed_ambient[jumper]
+        _land(backend, world, jumper)
+        live = backend.background_vehicles(world)
+        assert list(live) == [jumper]
+        x, y, z = live[jumper]
+        # On arm 3, not at SUMO's invalid position nor where it jumped from.
+        assert (x, y, z) != read[-1] and abs(x) < 200.0 and abs(y) < 200.0
+        backend.remove_background(world, jumper)
+        assert jumper not in tc.vehicle.getIDList()
+        assert backend.background_vehicles(world) == {}
+    finally:
+        backend.close()
+
+
+@needs_sumo
+def test_remove_background_takes_a_vehicle_out_mid_jump(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """remove_background takes a background vehicle out of SUMO in the
+    middle of a jam teleport: SUMO removes it there, and it does not land
+    (#4010)."""
+    backend, world, _npc, _ego = _prepared(
+        crossroads, tmp_path, sumo_args=["--time-to-teleport", "3"]
+    )
+    tc = backend._traci
+    try:
+        backend.tick(world, 0.0)
+        jumper = _jam_teleport(backend, world, background=[])
+        backend.background_vehicles(world)  # read mid-jump, as a sink does
+        backend.remove_background(world, jumper)
+        assert jumper not in tc.vehicle.getTeleportingIDList()
+        assert backend.background_vehicles(world) == {}
+        with pytest.raises(Exception, match="not known"):
+            tc.vehicle.getRoadID(jumper)
+    finally:
+        backend.close()
+
+
+@needs_sumo
+def test_a_vehicle_that_jumps_mid_lane_change_gets_its_own_lane_changes_back(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """A vehicle stretched over a lane change that jumps in a jam teleport
+    lands off the lane it crossed from: the crossing is dropped, and the
+    vehicle gets its own lane changes and lateral limits back, not SUMO's
+    lane changes off for the rest of the run (#4010).  Its lane change does
+    not read as finished."""
+    from autoware_carla_scenario.traffic.base import LaneChangeDirection
+    from autoware_carla_scenario.traffic.sumo.lane_change import _LaneChangeRequest
+    from autoware_carla_scenario.traffic.sumo.options import (
+        _LANE_CHANGE_MODE_EXTERNAL,
+    )
+
+    backend, world, _npc, _ego = _prepared(
+        crossroads, tmp_path, sumo_args=["--time-to-teleport", "3"]
+    )
+    tc = backend._traci
+    try:
+        backend.tick(world, 0.0)
+        jumper = _jam_teleport(backend, world)
+        own_lateral = tc.vehicle.getMaxSpeedLat(jumper)
+        # Mid-crossing, as _start_lane_change_request leaves it.
+        request = _LaneChangeRequest(
+            jumper, LaneChangeDirection.LEFT, 0.0, 30.0, 0.0, 1621
+        )
+        request.started = True
+        request.max_lateral_speed = own_lateral
+        tc.vehicle.setLaneChangeMode(jumper, _LANE_CHANGE_MODE_EXTERNAL)
+        tc.vehicle.setMaxSpeedLat(jumper, own_lateral + 2.0)
+        backend._lane_change_requests[jumper] = request
+        backend._lane_targets[jumper] = 1
+        backend.tick(world, tc.simulation.getTime())
+        assert jumper in tc.vehicle.getTeleportingIDList()
+        assert backend._lane_change_requests == {}
+        assert tc.vehicle.getLaneChangeMode(jumper) == 1621
+        assert tc.vehicle.getMaxSpeedLat(jumper) == pytest.approx(own_lateral)
+        assert jumper not in backend._lane_targets
     finally:
         backend.close()
 
