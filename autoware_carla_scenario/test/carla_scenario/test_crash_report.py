@@ -3224,6 +3224,26 @@ def test_a_quoted_argument_named_like_no_secret_is_kept_in_a_command_line() -> N
     assert crash_report._scrub_argument(kept) == kept
 
 
+def test_the_run_context_is_scrubbed_by_the_event_scrub_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run context's overrides and repro command are scrubbed again with
+    the event, so they skip the argument's last step (``last=False``): what
+    that step takes out, the event scrub would read differently and send
+    (#4031).  Each override is one the event scrub would send a part of
+    after that step: both as overrides, the first in the repro command too,
+    which ``shlex.join`` quotes again (the second filters it to the end)."""
+    overrides = ['["passwd=x\'"passwd=\\"SECRET', "x='--password=c\\'\"'\"'SECRET'"]
+    with _installed(tmp_path, monkeypatch, ["scenario", *overrides]):
+        with crash_report.run_context(tmp_path / "run", overrides=overrides):
+            report = crash_report.capture(_caught())
+    assert report is not None
+    run = json.loads((report / "event.json").read_text())["contexts"]["run"]
+    assert "SECRET" not in json.dumps(run)
+    assert all("[Filtered]" in override for override in run["overrides"])
+    assert "[Filtered]" in run["repro"]
+
+
 def test_many_secret_arguments_no_quote_closes_are_read_in_linear_time() -> None:
     """A line on which no quote closes a secret-named argument's value is
     read for that quote once, not again from each value after it (#4031)."""

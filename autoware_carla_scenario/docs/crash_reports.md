@@ -269,8 +269,12 @@ The rule applies to:
   `+api_token=...`, `--token=...`) has its value sent as `[Filtered]`, and
   the sent `repro.sh`, written again from that, says to put the values back;
   in an argument whose value is a whole command line (`shlex.join`, a
-  list's `repr()`, JSON or YAML), a quoted secret-named argument's value is
-  filtered to its closing quote and the arguments after it kept (#4031);
+  list's `repr()`, JSON or YAML), a secret-named value that a quote opens
+  before its name is filtered to that quote's closing quote: the rest of the
+  quoted text is dropped, which can include other arguments inside the same
+  quotes (`CMD="--token=abc --map 'Town 01'" y=2` is sent as
+  `CMD="--token=[Filtered]" y=2`), while the `context.json` and `repro.sh`
+  written to disk keep them (#4031);
 - in a dict- or list-valued override, a key that looks like a secret
   (any key Hydra takes, checked a part at a time: `{password:...}`,
   `{db.auth:...}`, `{aws/secret_key:...}`) has its value filtered to the end
