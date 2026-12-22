@@ -196,41 +196,49 @@ def _quote_level(escapes: int) -> int:
 
 
 def _shell_quote_end(text: str, at: int, level: int) -> int:
-    """Where the shell's ``'"'"'`` at *at* of *text* ends, written
-    *level* strings deep (:func:`_quote_level`; ``'"\\'"\\'`` in a
-    ``repr()``), or -1 when none is there: ``shlex.join``'s ``'`` inside a
-    ``'``-quoted argument, of the value (#4012).  Its ``"`` may be escaped
-    as well, by as many ``\\`` each (``'\\"'\\"'`` in JSON,
-    ``'\\\\"\\'\\\\"\\'`` in JSON in a ``repr()``): a string that
-    escapes a ``"`` but not a ``'`` (#4014).
+    """Where the shell's ``'"'"'`` at *at* of *text* ends, or -1 when none
+    is there: ``shlex.join``'s ``'`` inside a ``'``-quoted argument, of the
+    value (#4012).  Written *level* strings deep (:func:`_quote_level`),
+    each ``'`` after *at* follows ``2**level - 1`` ``\\`` (``'"\\'"\\'``
+    in a ``repr()``); a ``\\`` before *at* is the value's own.
 
-    Read in place, up to one ``\\`` past each run the pattern holds (to
-    tell a run that is too long): each run of ``\\`` it reads follows a
-    ``"`` or the ``'`` before it, that follows *at* or the quote after it,
-    so the scans that call it for each quote stay linear."""
-    size = len(text)
-    escapes = (1 << level) - 1
+    A string may escape its quotes otherwise (#4014), each kind alike
+    throughout the pattern: each ``"`` after as many ``\\`` as the other,
+    any number, and each ``'`` after *at* after as many as the other, no
+    more than *at* follows -- the rest of that run is the value's own --
+    such as ``'\\"'\\"'`` in JSON, ``'\\\\\\"'\\\\\\"'`` in JSON in JSON,
+    ``\\'\\\\"\\'\\\\"\\'`` in JSON in a ``repr()`` and
+    ``\\\\'\\"\\\\'\\"\\\\'`` in a ``repr()`` in JSON.
+
+    Read in place, up to one ``\\`` past each run after the first of its
+    kind (to tell a run that is too long), and back over no more of the
+    run before *at* than the ``'`` runs are long: each run of ``\\`` it
+    reads is next to *at* or a quote of the pattern, so the scans that call
+    it for each quote stay linear."""
     if text[at] != "'":
         return -1
+    size = len(text)
     i = at + 1
-    before = -1  # the `\` before each `"`: as many before both
+    runs = [-1, -1]  # the `\` before each `"`, and before each `'` after at
     for _ in range(2):
-        j = i
-        stop = size if before < 0 else min(size, j + before + 1)
-        while j < stop and text[j] == "\\":
-            j += 1
-        if before < 0:
-            before = j - i
-        if j - i != before or j >= size or text[j] != '"':
+        for kind, quote in enumerate("\"'"):
+            j = i
+            stop = size if runs[kind] < 0 else min(size, j + runs[kind] + 1)
+            while j < stop and text[j] == "\\":
+                j += 1
+            if runs[kind] < 0:
+                runs[kind] = j - i
+            if j - i != runs[kind] or j >= size or text[j] != quote:
+                return -1
+            i = j + 1
+    escapes = runs[1]
+    if escapes != (1 << level) - 1:
+        # As many `\` before at, at least, as before each `'` after it.
+        before = at
+        while before > 0 and at - before < escapes and text[before - 1] == "\\":
+            before -= 1
+        if at - before < escapes:
             return -1
-        i = j + 1
-        j = i
-        stop = min(size, j + escapes + 1)
-        while j < stop and text[j] == "\\":
-            j += 1
-        if j - i != escapes or j >= size or text[j] != "'":
-            return -1
-        i = j + 1
     return i
 
 
@@ -641,6 +649,12 @@ def _scrub_text_lines(
                     # quotes are read on its line.
                     closing = escape_line_end
             end = closing if closing < escape_line_end else end - escapes
+        elif escapes and _shell_quote_end(text, end, 0) >= 0:
+            # Stopped at a shell's '"'"' whose quotes a string escapes, each
+            # `'` by an even run (`\\'\"\\'\"\\'`, a repr() in JSON): it
+            # ends before the run, for the line scrub to read it whole with
+            # the run before it (#4014).
+            end -= escapes
         pairs.append((match.end(), end))
         pos = end
         if not whole and text.startswith(_SHELL_QUOTE, match.end()):

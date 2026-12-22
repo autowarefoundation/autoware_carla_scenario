@@ -6,6 +6,7 @@ import errno
 import json
 import logging
 import os
+import re
 import subprocess
 import shlex
 import shutil
@@ -2990,6 +2991,14 @@ def _in_json_in_repr(text: str) -> str:
     return repr([json.dumps([text])])
 
 
+def _in_repr_in_json(text: str) -> str:
+    return json.dumps([repr(text)])
+
+
+def _in_list_repr_in_json(text: str) -> str:
+    return json.dumps([repr([text])])
+
+
 @pytest.mark.parametrize(
     "wrap",
     [
@@ -2997,28 +3006,58 @@ def _in_json_in_repr(text: str) -> str:
         lambda text: json.dumps({"argv": text}),
         lambda text: json.dumps([json.dumps([text])]),
         _in_json_in_repr,
+        _in_repr_in_json,
+        _in_list_repr_in_json,
     ],
-    ids=["json", "json-dict", "json-in-json", "json-in-repr"],
+    ids=[
+        "json",
+        "json-dict",
+        "json-in-json",
+        "json-in-repr",
+        "repr-in-json",
+        "list-repr-in-json",
+    ],
 )
 @pytest.mark.parametrize(
     "secret",
-    ["a'bTAILSECRET", "it's TAILSECRET", "a'b'c\"TAILSECRET", "x\\'yTAILSECRET"],
+    [
+        "a'bTAILSECRET",
+        "it's TAILSECRET",
+        "a'b'c\"TAILSECRET",
+        "x\\'yTAILSECRET",
+        "a'b'c'dTAILSECRET",
+        "'''''TAILSECRET",
+        "a'\\\\\\TAILSECRET",
+        "TAILSECRET'",
+        "a'\\\"'TAILSECRET",
+    ],
 )
 def test_a_shell_quoted_quote_in_json_does_not_close_a_secret_value(
     wrap: Callable[[str], str], secret: str
 ) -> None:
     """A shell command logged in JSON writes ``shlex.join``'s ``'"'"'`` as
     ``'\\"'\\"'`` (``'\\\\\\"'\\\\\\"'`` in JSON in JSON, ``\\'\\\\"\\'\\\\"\\'``
-    in JSON in a ``repr()``): still the value's, which runs on to the
-    quote after, and the arguments after it are kept, a ``'"'"'`` of
-    theirs too (#4014)."""
+    in JSON in a ``repr()``, ``\\\\'\\"\\\\'\\"\\\\'`` in a ``repr()`` in
+    JSON): still the value's, which runs on to the quote after, and the
+    arguments after it are kept, a ``'"'"'`` of theirs too (#4014)."""
     argv = ["scenario", "++api_token=" + secret, "label=it's", "x=1"]
     text = "INFO run " + wrap(shlex.join(argv))
     argv[1] = "++api_token=[Filtered]"
     expected = "INFO run " + wrap(shlex.join(argv))
-    if wrap is _in_json_in_repr:
+    if wrap in (_in_json_in_repr, _in_repr_in_json, _in_list_repr_in_json):
         # Closed at its escaped quote, whose `\` goes with the value (#4012).
-        expected = expected.replace("[Filtered]\\'", "[Filtered]'")
+        expected = re.sub(r"\[Filtered\]\\+'", "[Filtered]'", expected)
+    if secret.startswith("'"):
+        # A value that starts with '"'"' also takes the `' '` after it, as
+        # on a plain line: none of the secret is sent, the rest is kept.
+        for scrubbed in (
+            crash_report._sent_log_text(text.encode(), None).decode(),
+            crash_report._scrub_log_text(text),
+            crash_report._scrub_string(text),
+        ):
+            assert "TAILSECRET" not in scrubbed
+            assert "label=it" in scrubbed and scrubbed.endswith(expected[-8:])
+        return
     assert crash_report._sent_log_text(text.encode(), None).decode() == expected
     assert crash_report._scrub_log_text(text) == expected
     assert crash_report._scrub_string(text) == expected
@@ -3026,17 +3065,19 @@ def test_a_shell_quoted_quote_in_json_does_not_close_a_secret_value(
 
 def test_shell_quotes_escaped_in_json_are_read_in_linear_time() -> None:
     """Each ``'`` in a secret value is checked for a shell's ``'"'"'``
-    whose ``"`` a string escapes (#4014) in place: the run of ``\\`` after
-    it and no further, and the second run no longer than the first, so a
-    long run is read once for the quote before it, and a ``"`` at the line's
-    end is not looked for from each quote.  The value is opened by an
-    escaped quote, so no plain ``'`` closes it (#4012)."""
+    whose quotes a string escapes (#4014) in place: the runs of ``\\``
+    after it and no further, each run no longer than the first of its kind,
+    and back over the run before it no further than its ``'`` runs are
+    long, so a long run is read once for the quote next to it, and a ``"``
+    at the line's end is not looked for from each quote.  The value is
+    opened by an escaped quote, so no plain ``'`` closes it (#4012)."""
     import time
 
     run = "\\" * 64
 
     def seconds(count: int) -> float:
         unit = "'" + run + "a'" + run + "\"'" + run[1:] + "b"
+        unit += run + "'\"" + run + "'\"" + run[1:] + "'c"
         text = "x '\\'db.password=x" + unit * count + '"\nAAAA\n'
         best = float("inf")
         for _ in range(3):
