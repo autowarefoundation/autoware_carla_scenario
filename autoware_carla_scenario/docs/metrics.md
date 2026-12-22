@@ -401,7 +401,10 @@ from it. A contact that begins on a brake-release tick and goes on into
 the first loop tick is reported with the speeds of its first contact, the
 held ones, at rest, unless `min_relative_speed_kmh` ignores that at-rest
 contact: the loop-tick event is then measured from the actors as they are.
-An event with no other tick kept before it (an actor spawned the
+The actors near the ego are listed again every second, and on the tick
+an actor appears in the world's snapshot that was not in it at the last
+listing, so an actor spawned during the run is kept from the first tick
+it is in. An event with no other tick kept before it (an actor spawned the
 tick before) is measured from the actors as they are too. A
 collision with map geometry has the speeds (the other's `0`) and no face or
 location. Its `min_relative_speed_kmh` ignores an impact whose relative

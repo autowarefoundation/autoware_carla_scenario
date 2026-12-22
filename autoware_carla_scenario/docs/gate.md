@@ -120,7 +120,8 @@ Only the expansion knows which parameters it drew, so the record keeps the
 split: a record written before it (no `drawn_parameters`) holds every
 parameter in `parameters` and, judged alone, keys by them all, as it did
 (judged with newer records, see below), and a run that was not expanded
-(told nothing) records every parameter as part of its case. A sweep that
+(told nothing) records every parameter as part of its case (which pairs a
+baseline's run with a candidate's, see below). A sweep that
 draws nothing writes no `drawn_params`, and its records key as they did.
 
 `scenario.route.case_count` counts the cases the logical scenario has: the
@@ -158,9 +159,18 @@ judged as it would be alone); old and new runs mixed count a cell once.
 A run that was not expanded counts the matches it searched itself: those the
 ego can be placed on and none of whose spawn, goal or route lanelets
 `scenario.route_exclude` names -- the matches an expansion makes its route
-cases of. A record with no count (a run told nothing) makes the
-criterion fail: the share cannot be known, whatever the other records on its
-map state. Records on one map that state different counts (an edited route or
+cases of. It knows no grid, so it counts matches, not combinations on them,
+and records so (`matches_counted`): the case coverage judges its case by its
+route alone, in the unit of its count. A Hydra `--multirun` over a grid's
+parameters on one of three matches covers 1 of 3 cases, not 3 of 3, however
+many combinations it ran; its runs are still told apart by their parameters
+when a baseline is compared with a candidate. On a map where expanded runs
+count combinations times matches, the records of runs that were not expanded
+are not counted among the cases run (their routes are in another unit), and
+the report warns that it left them out. A record written before
+`matches_counted` was recorded is judged as it was. A record with no count (a
+run told nothing) makes the criterion fail: the share cannot be known,
+whatever the other records on its map state. Records on one map that state different counts (an edited route or
 map, or the runs of two expansions mixed) are judged against the largest, the
 smallest share the counts allow, and the report warns:
 
@@ -203,7 +213,8 @@ logged):
     "segment_ends": [60.0, 78.5, 118.5],
     "segment_lanelets": [2, 1, 1],
     "parameters": "",
-    "drawn_parameters": ""
+    "drawn_parameters": "",
+    "matches_counted": false
   },
   "outcome": {"passed": true, "message": "...", "elapsed_seconds": 21.4, "failure_category": null},
   "files": {
@@ -228,7 +239,8 @@ logged):
   `case`, `outcome`, `files` or `ego` is not a JSON object, whose lists
   are not JSON arrays, whose `outcome.passed` is not a JSON boolean
   (missing, or `"false"`, `0`, `[0]`: a truthy value is never read as a
-  pass), whose `segment_ends` are not JSON numbers (a string, a boolean),
+  pass), whose `matches_counted` is not a JSON boolean, whose
+  `segment_ends` are not JSON numbers (a string, a boolean),
   are not finite (`NaN`, `Infinity`), or are negative or decreasing (each
   is the route s a segment ends at, the first starting at 0), whose ego
   rows hold a value that is no finite JSON number or a route s, lateral

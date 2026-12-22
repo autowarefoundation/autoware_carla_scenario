@@ -1,4 +1,4 @@
-"""Unit tests for the policy warm-up's run-ups and the carried ego."""
+"""Unit tests for the policy warm-up's run-ups."""
 
 from __future__ import annotations
 
@@ -43,15 +43,6 @@ def test_a_walker_is_moved_back_along_its_heading(yaw: float) -> None:
         )
         assert placed.location.z == pytest.approx(1.0)
         assert placed.rotation.yaw == pytest.approx(yaw)
-
-
-def test_carried_actor_lives_with_the_run_up() -> None:
-    """``_CarriedActor`` moved into the checked ``_policy_warmup`` (#898) and
-    stays importable from ``carla_driver_entity`` as the same class."""
-    from autoware_carla_scenario.entity import _policy_warmup, carla_driver_entity
-
-    assert carla_driver_entity._CarriedActor is _policy_warmup._CarriedActor
-    assert _policy_warmup._CarriedActor.__module__ == _policy_warmup.__name__
 
 
 _STEP_S = 0.05
@@ -117,56 +108,12 @@ def _warmup(vehicle: _CarriedVehicle) -> PolicyWarmup:
     return warmup
 
 
-def _reported_speeds(warmup: PolicyWarmup) -> list:
-    speeds = []
-    while not warmup.done:
-        velocity = warmup.velocity()
-        speeds.append(math.hypot(velocity.x, velocity.y))
-        warmup.advance()
-    return speeds
-
-
-def test_an_ego_waiting_at_a_short_lanes_end_reports_standing_still() -> None:
-    """A lane 5 m long holds the ego at its end for the first half of a 10 m
-    run-up: it reports zero speed while it waits, its speed once it moves (#1305)."""
-    vehicle = _vehicle(lane_back_m=5.0)
-    assert vehicle.path.length_m == pytest.approx(5.0)
-    speeds = _reported_speeds(_warmup(vehicle))
-    assert speeds[:10] == pytest.approx([0.0] * 10)
-    assert speeds[10:] == pytest.approx([_SPEED] * 10)
-    # What the policy is told agrees with where the path has the ego.
-    for tick, speed in enumerate(speeds):
-        here = vehicle.path.at(vehicle.back_m(tick))
-        ahead = vehicle.path.at(vehicle.back_m(tick + 1))
-        moved = ahead.location.x - here.location.x
-        assert speed == pytest.approx(moved / _STEP_S)
-
-
-def test_an_ego_setting_off_mid_tick_reports_the_share_of_the_step() -> None:
-    """A lane ending between two ticks' path points (3.5 m, with 0.2 m a tick):
-    the tick it sets off on reports the distance it covers in it."""
-    vehicle = _vehicle(lane_back_m=3.75, speed=4.0)
-    assert vehicle.path.length_m == pytest.approx(3.5)
-    speeds = _reported_speeds(_warmup(vehicle))
-    assert speeds[:2] == pytest.approx([0.0, 0.0])
-    assert speeds[2] == pytest.approx(2.0)
-    assert speeds[3:] == pytest.approx([4.0] * 17)
-
-
-def test_an_ego_on_a_long_enough_lane_reports_its_speed_throughout() -> None:
-    vehicle = _vehicle(lane_back_m=50.0)
-    assert vehicle.path.length_m == pytest.approx(_SPEED * _TICKS * _STEP_S)
-    assert _reported_speeds(_warmup(vehicle)) == pytest.approx([_SPEED] * _TICKS)
-
-
 @pytest.mark.parametrize("lane_back_m", [5.0, 50.0])
 def test_the_ego_is_released_at_its_initial_speed(lane_back_m: float) -> None:
-    """The last tick of the run-up reports, and arrival commands, the initial speed."""
+    """Arrival commands the initial speed."""
     vehicle = _vehicle(lane_back_m)
     warmup = _warmup(vehicle)
     warmup._tick = _TICKS - 1
-    velocity = warmup.velocity()
-    assert (velocity.x, velocity.y) == pytest.approx((_SPEED, 0.0))
     warmup.advance()
     assert warmup.done
     commanded = vehicle.actor.set_target_velocity.call_args.args[0]

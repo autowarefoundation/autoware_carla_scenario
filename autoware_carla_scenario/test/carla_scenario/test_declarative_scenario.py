@@ -990,11 +990,24 @@ class TestTheGateRecord:
         }
         assert (record.case.index, record.case.lanelet_ids) == (2, (7, 8))
         assert record.case.case_count == 5
+        assert not record.case.matches_counted
         assert record.case.segment_ends == (25.0,)
         assert record.case.segment_lanelets == (2,)
         # The runner names the outputs it wrote (scenario_runner._write_gate_record).
         assert record.files == {}
         assert record.ego == [(0.0, 1.0, 0.2, 3.0)]
+
+    def test_an_unexpanded_run_records_that_it_counted_matches(self) -> None:
+        # #3986: its count is of route matches, and the record says so.
+        from autoware_carla_scenario.conditions import ScenarioResult
+
+        scenario = self._gated()
+        scenario._matches_counted = True
+        record = scenario.gate_record(
+            ScenarioResult(passed=True, message="ok", elapsed_seconds=3.0), "Left-1"
+        )
+        assert record is not None
+        assert record.case.matches_counted
 
     def test_the_parameters_drawn_are_recorded_beside_the_case(self) -> None:
         # #2813: a sample's drawn values are no case of their own; the

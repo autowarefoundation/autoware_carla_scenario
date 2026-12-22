@@ -52,7 +52,8 @@ intersection it ends at), with no taper in, buffer or termination zone:
   every ``spacing``, short of the merge taper (up to 0.9 of the approach
   inclusive with none, as TeraSim's); of ``construction_type`` ``"cone"``,
   every fifth object is a barrier (TeraSim adds the barrier beside the cone);
-* **merge_signs** -- ``merge_signs`` signs, every 50 m before the merge taper;
+* **merge_signs** -- ``merge_signs`` signs, every 50 m before the merge taper,
+  none before the start or where a warning sign stands;
 * **merge_taper** -- the last ``merge_distance`` before ``end``: cones every
   half ``spacing``, from the closed side's edge across to the other one, so
   the lane is shut before the intersection (TeraSim's ``merge_before``).
@@ -221,7 +222,8 @@ class ConstructionSettings:
         merge_distance: Urban: the merge taper's length (m) before the end,
             where the lane is shut ahead of the intersection; 0 for none.
         merge_signs: Urban: how many signs stand before the merge taper,
-            50 m apart.
+            50 m apart (fewer where the approach's start or a warning sign
+            stops them).
     """
 
     construction_type: str = CONE
@@ -553,11 +555,15 @@ def _urban_layout(
         if zone == "merge_signs":
             # Nearest the taper first, 50 m apart, none before the start.
             # Once a sign is clamped to the start, so is every one after it.
+            # None where a sign already stands, the warning zone's first one
+            # at the start, say, on the same shoulder (#3984); the two are
+            # worked out differently, so within a few ulps.
             _check_steps(zone, zone_end - zone_start, _MERGE_SIGN_SPACING_M)
-            placed: list[float] = []
+            rounding = 8.0 * math.ulp(max(abs(start), abs(end)))
+            placed = [o.s for o in objects if o.kind == SIGN and o.t == shoulder]
             for index in range(settings.merge_signs):
                 s = max(start, zone_end - (index + 1) * _MERGE_SIGN_SPACING_M)
-                if s not in placed:
+                if all(abs(s - p) > rounding for p in placed):
                     placed.append(s)
                     objects.append(ConstructionObject(SIGN, zone, s, shoulder))
                 if s <= start:
