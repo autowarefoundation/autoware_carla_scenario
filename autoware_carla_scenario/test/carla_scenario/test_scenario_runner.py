@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -704,6 +706,88 @@ def test_the_release_is_not_the_default_control():
     released = vehicle.apply_control.call_args[0][0]
     assert (released.throttle, released.brake, released.hand_brake) == (0.0, 0.0, False)
     assert released.gear == 1 and released.manual_gear_shift is False
+
+
+class TestReleasingALatchedHandbrake:
+    """A vehicle driven by Ackermann control from outside the runner can come
+    out of the init phase's release with its handbrake still on, and CARLA's
+    Ackermann controller never takes it off: the release is sent again while
+    the brakes come off (autowarefoundation/autoware_carla_interface_v2#6)."""
+
+    @staticmethod
+    def _vehicle(actor_id: int, hand_brake: bool) -> MagicMock:
+        vehicle = MagicMock(id=actor_id)
+        vehicle.get_control.return_value = SimpleNamespace(hand_brake=hand_brake)
+        return vehicle
+
+    def test_only_a_vehicle_still_latched_is_released_again(self):
+        from autoware_carla_scenario.utils.vehicles import release_latched_vehicles
+
+        latched, free = self._vehicle(1, True), self._vehicle(2, False)
+        world = MagicMock()
+        world.get_actors.return_value = _FakeActorList([latched, free], [])
+
+        assert release_latched_vehicles(world, 1) == [1]
+        released = latched.apply_control.call_args[0][0]
+        assert (released.throttle, released.brake, released.hand_brake) == (
+            0.0,
+            0.0,
+            False,
+        )
+        assert released.manual_gear_shift is False
+        free.apply_control.assert_not_called()
+
+    def test_each_release_again_names_another_gear(self):
+        """CARLA's client drops a control equal to the last one sent through
+        the same handle: a release repeated through a handle that sent one the
+        tick before (first gear, like the init phase's) would never be sent."""
+        from autoware_carla_scenario.utils.vehicles import release_latched_vehicles
+
+        vehicle = self._vehicle(1, True)
+        world = MagicMock()
+        world.get_actors.return_value = _FakeActorList([vehicle], [])
+
+        gears = []
+        for attempt in (1, 2, 3):
+            release_latched_vehicles(world, attempt)
+            gears.append(vehicle.apply_control.call_args[0][0].gear)
+        assert gears == [2, 1, 2]
+
+    def test_a_vehicle_destroyed_since_the_list_was_read_is_skipped(self):
+        from autoware_carla_scenario.utils.vehicles import release_latched_vehicles
+
+        gone, latched = self._vehicle(1, True), self._vehicle(2, True)
+        gone.get_control.side_effect = RuntimeError("actor destroyed")
+        world = MagicMock()
+        world.get_actors.return_value = _FakeActorList([gone, latched], [])
+
+        assert release_latched_vehicles(world, 1) == [2]
+        gone.apply_control.assert_not_called()
+
+    def test_a_release_sent_again_is_logged(self, caplog: pytest.LogCaptureFixture):
+        world = MagicMock()
+        world.get_actors.return_value = _FakeActorList(
+            [self._vehicle(7, True), self._vehicle(8, False)], []
+        )
+        with caplog.at_level(
+            logging.WARNING, logger="autoware_carla_scenario.scenario_runner"
+        ):
+            ScenarioRunner._release_latched_vehicles(world, 1, "S")
+        assert (
+            "[S] Handbrake still on after the release, released again: vehicle(s) 7"
+            in caplog.text
+        )
+
+    def test_nothing_is_logged_when_every_handbrake_came_off(
+        self, caplog: pytest.LogCaptureFixture
+    ):
+        world = MagicMock()
+        world.get_actors.return_value = _FakeActorList([self._vehicle(8, False)], [])
+        with caplog.at_level(
+            logging.WARNING, logger="autoware_carla_scenario.scenario_runner"
+        ):
+            ScenarioRunner._release_latched_vehicles(world, 1, "S")
+        assert "Handbrake" not in caplog.text
 
 
 class TestReloadingTheMap:

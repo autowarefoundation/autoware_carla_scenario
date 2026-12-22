@@ -17,6 +17,7 @@ __all__ = [
     "as_vehicle",
     "hold_vehicles_still",
     "is_emergency_vehicle_type",
+    "release_latched_vehicles",
     "release_vehicle",
     "set_siren_lights",
     "set_vehicle_lights",
@@ -272,7 +273,7 @@ def hold_vehicles_still(world: "carla.World", spare: Collection[int] = ()) -> No
         actor.apply_control(stopped)
 
 
-def release_vehicle(actor: "carla.Actor", throttle: float = 0.0) -> None:
+def release_vehicle(actor: "carla.Actor", throttle: float = 0.0, gear: int = 1) -> None:
     """Take the init phase's brakes off one vehicle, at *throttle*.
 
     CARLA's client sends a vehicle control only when it differs from the last
@@ -280,8 +281,10 @@ def release_vehicle(actor: "carla.Actor", throttle: float = 0.0) -> None:
     holds the default control -- which is exactly the released one.  The hold
     goes out through other handles (a fresh :meth:`World.get_actors` each tick),
     so a plain release from any handle is dropped and the brakes stay on.  This
-    release names first gear, which an automatic gearbox ignores, so it differs
-    from the default and is sent.
+    release names a gear (first by default), which an automatic gearbox
+    ignores, so it differs from the default and is sent.  A release sent again
+    through a handle that may have sent one already names another *gear*
+    (:func:`release_latched_vehicles`), so it is not dropped as a repeat.
     """
     import typesafe_carla.carla as carla  # noqa: PLC0415 -- this helper is CARLA-side by definition
 
@@ -291,9 +294,39 @@ def release_vehicle(actor: "carla.Actor", throttle: float = 0.0) -> None:
             brake=0.0,
             hand_brake=False,
             manual_gear_shift=False,
-            gear=1,
+            gear=int(gear),
         )
     )
+
+
+def release_latched_vehicles(world: "carla.World", attempt: int) -> List[int]:
+    """Release again every vehicle whose handbrake is still on after a release.
+
+    The init phase's release (:func:`release_vehicle`) is one vehicle control,
+    applied before the next tick.  A vehicle that something else drives by
+    Ackermann control -- an Autoware vehicle interface applying the stack's
+    command at its own rate -- can come out of that tick with the handbrake
+    still on, and CARLA's Ackermann controller never touches the handbrake, so
+    nothing would ever take it off: the vehicle crawls at full throttle
+    (autowarefoundation/autoware_carla_interface_v2#6).  Called once per tick while the brakes come
+    off, this reads each vehicle's control as of the last tick and releases the
+    ones still latched again.  *attempt* (1, 2, ...) picks the release's gear,
+    second and first in turn, so a release sent through a handle that sent one
+    the tick before is not dropped as a repeat.
+
+    Returns the ids of the vehicles released again.
+    """
+    released: List[int] = []
+    gear = 2 if attempt % 2 else 1
+    for actor in world.get_actors().filter("vehicle.*"):
+        try:
+            latched = bool(as_vehicle(actor).get_control().hand_brake)
+        except RuntimeError:  # destroyed since the list was read
+            continue
+        if latched:
+            release_vehicle(actor, gear=gear)
+            released.append(int(actor.id))
+    return released
 
 
 def apply_control_after_ackermann(
