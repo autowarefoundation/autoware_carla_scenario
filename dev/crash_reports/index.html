@@ -3016,7 +3016,9 @@ name of the fixed list counts written with <code>-</code> as with <code>_</code>
   quoted text is dropped, which can include other arguments inside the same
   quotes (<code>CMD="--token=abc --map 'Town 01'" y=2</code> is sent as
   <code>CMD="--token=[Filtered]" y=2</code>), while the <code>context.json</code> and <code>repro.sh</code>
-  written to disk keep them (#4031);</li>
+  written to disk keep them (#4031); a <code>\</code> inside <code>shlex.join</code>'s quotes
+  (<code>'--password=c\'"'"'SECRET'</code>) is part of the value, as the shell reads
+  it, so such a value is filtered to its closing quote too (#4035);</li>
 <li>in a dict- or list-valued override, a key that looks like a secret
   (any key Hydra takes, checked a part at a time: <code>{password:...}</code>,
   <code>{db.auth:...}</code>, <code>{aws/secret_key:...}</code>) has its value filtered to the end
@@ -3044,7 +3046,13 @@ name of the fixed list counts written with <code>-</code> as with <code>_</code>
   line's end (never into a URL), so <code>x=1 db.password=a b==c next=2</code> is sent as
   <code>x=1 db.password=[Filtered] next=2</code>, and a comparison logged after a
   secret value (<code>token=abc assert a==b</code>) is filtered with it (#4028). A
-  secret-named <code>token==</code> still ends it, filtered itself.
+  secret-named <code>token==</code> still ends it, filtered itself. A secret value
+  whose name a <code>'</code> comes before and that the scrub ended at a YAML doubled <code>''</code> (a YAML
+  list of overrides writes <code>a'b</code> as <code>'a''b'</code>) is filtered on, after the
+  scrub, to the <code>'</code> that closes it on its line when a <code>,</code>, a closing bracket
+  or the line's end follows that <code>'</code>, so
+  <code>[scenario, '++api_token=a''bSECRET', x=1]</code> is sent as
+  <code>[scenario, '++api_token=[Filtered]', x=1]</code> (#4035).
   The closing quote of a quoted value (#4012):</p>
 <ul>
 <li>is not one escaped with a <code>\</code> (<code>\'</code> in a list's <code>repr()</code>, <code>\"</code> in
@@ -3239,7 +3247,7 @@ write:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 18:15:54 UTC"><span class="timeago" datetime="2026-12-22T18:15:54+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 18:15:54 UTC">2026-12-22</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 20:31:47 UTC"><span class="timeago" datetime="2026-12-22T20:31:47+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 20:31:47 UTC">2026-12-22</span>
   </span>
 
     
