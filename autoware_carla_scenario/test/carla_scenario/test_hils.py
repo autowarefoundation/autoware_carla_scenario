@@ -2213,9 +2213,10 @@ def test_a_lidar_codec_s_seam_is_where_hilspy_starts_a_revolution(
                 assert ray == 0.0
             else:
                 assert 0.98 * period < ray < period
-    # Bisected to the bit at elevation 0: hilspy's tie too.
+    # Bisected at elevation 0 to a trillionth of a degree: the seam is a ray
+    # hilspy dates at the end, and one barely nearer it dates at the start.
     assert not _hilspy_dates_at_start(codec, rpm, -seam)
-    assert _hilspy_dates_at_start(codec, rpm, float(np.nextafter(-seam, 0.0)))
+    assert _hilspy_dates_at_start(codec, rpm, -seam + 2e-12)
 
 
 @pytest.mark.parametrize(
@@ -2239,6 +2240,41 @@ def test_a_lidar_codec_without_one_seam_has_none(codec: str) -> None:
     assert _codec_seam(hilspy, codec, {"rpm": 600.0}) == 0.0
 
 
+@pytest.mark.parametrize(
+    ("codec", "elevation"),
+    [
+        ("lidar:VLS-128", 0.0),
+        ("lidar:vlp32c", -24.0),
+        ("lidar:hdl64", -10.0),
+        ("lidar:pandar_qt128", 10.0),
+    ],
+)
+@pytest.mark.parametrize("y", [-1e-45, -1e-15])
+def test_a_ray_a_hair_left_of_forward_without_a_seam_is_dated_last(
+    codec: str, elevation: float, y: float
+) -> None:
+    # Channels that fire forward at azimuths of their own: no seam, and
+    # hilspy dates such a ray near the end, as ray_times does -- not at the
+    # start, a whole period off (#4024).
+    from autoware_carla_scenario.hils.bridge import _codec_seam, _probe_rays
+    from autoware_carla_scenario.hils.measurements import ray_times
+
+    period = 0.1
+    assert _codec_seam(hilspy, codec, {"rpm": 600.0}) == 0.0
+    e = math.radians(elevation)
+    _, dated = _probe_rays(
+        hilspy,
+        codec,
+        {"rpm": 600.0},
+        period,
+        (np.array([math.degrees(y / (10.0 * math.cos(e)))]), np.array([elevation])),
+    )
+    point = np.array([[10.0 * math.cos(e), y, 10.0 * math.sin(e)]], np.float32)
+    [ray] = ray_times(point, period, 0.0)
+    assert len(dated) == 1 and dated[0] > 0.5 * period
+    assert abs(ray - dated[0]) < 0.005
+
+
 def _seamed_probe(boundary: Callable[[float], float]) -> Callable[..., Any]:
     """A ``_probe_rays`` for a codec that dates a ray at the end beyond
     ``-boundary(elevation)`` degrees, at the start nearer."""
@@ -2249,10 +2285,14 @@ def _seamed_probe(boundary: Callable[[float], float]) -> Callable[..., Any]:
         options: Any,
         period: float,
         fan: Tuple[np.ndarray, np.ndarray],
+        duration: Optional[float] = None,
     ) -> Tuple[np.ndarray, np.ndarray]:
         degrees, elevation = fan
         at_end = degrees <= -np.array([boundary(e) for e in elevation])
-        return degrees % 360.0, np.where(at_end, 0.99 * period, 0.001)
+        dated = np.where(at_end, 0.99 * period, 0.001)
+        # What came back by then.
+        back = dated <= (math.inf if duration is None else duration)
+        return degrees[back] % 360.0, dated[back]
 
     return probe
 
@@ -2265,7 +2305,7 @@ def test_a_lidar_codec_s_seam_must_hold_at_every_elevation(
     monkeypatch.setattr(module, "_codec_zero", lambda *args: 0.0)
     monkeypatch.setattr(module, "_SEAMS", {})
     monkeypatch.setattr(module, "_probe_rays", _seamed_probe(lambda e: 0.25))
-    assert module._codec_seam(hilspy, "lidar:even") == 0.25
+    assert module._codec_seam(hilspy, "lidar:even") == pytest.approx(0.25, abs=1e-12)
     for elevation in module._SEAM_ELEVATIONS_DEG:
         # Off by a little more than the check at one elevation, or less.
         for off, seam in ((2e-4, 0.0), (-2e-4, 0.0), (5e-5, 0.25)):
@@ -2275,7 +2315,9 @@ def test_a_lidar_codec_s_seam_must_hold_at_every_elevation(
 
             monkeypatch.setattr(module, "_SEAMS", {})
             monkeypatch.setattr(module, "_probe_rays", _seamed_probe(boundary))
-            assert module._codec_seam(hilspy, "lidar:uneven") == seam
+            assert module._codec_seam(hilspy, "lidar:uneven") == pytest.approx(
+                seam, abs=1e-12
+            )
 
 
 def test_a_lidar_codec_s_seam_that_cannot_be_probed_is_said_once(

@@ -215,6 +215,16 @@ _PROBE_GAP = 1.5
 #: :data:`_SEAM_ELEVATIONS_DEG` too.
 _SEAM_SPAN_DEG = 3.0
 _SEAM_CHECK_DEG = 1e-4
+#: Where :func:`_codec_seam` stops bisecting, degrees: finer than a float32
+#: point's azimuth tells (its y a few float32 steps off at 10 m is ~1e-8
+#: degrees), coarser than the doubles' (each probe encodes a revolution:
+#: about 0.06 s at 3 rpm).
+_SEAM_RESOLUTION_DEG = 1e-12
+#: How much of a revolution :func:`_codec_seam`'s probes of single rays
+#: watch (a ray within a few degrees of forward dated at the start comes
+#: back in it), and its bracket's (one dated at the end does).
+_SEAM_WINDOW = 0.05
+_SEAM_WHOLE = 1.1
 #: Elevations, degrees, a seam must hold at besides 0: a codec whose
 #: channels fire forward at azimuths of their own has no one seam.
 _SEAM_ELEVATIONS_DEG = (-10.0, 10.0)
@@ -226,13 +236,18 @@ def _probe_rays(
     options: Mapping[str, Any],
     period: float,
     fan: Optional[Tuple[np.ndarray, np.ndarray]] = None,
+    duration: Optional[float] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """The azimuths, degrees, of the rays of a ring of points, all around and
     over many elevations, that *codec* keeps, and the time, seconds after the
     scan's timestamp, it dates each at, read back through it in memory, the
     clock advanced over a few of its scans' *period*.  *fan*, the points'
     azimuths and elevations in degrees, replaces the ring.  Raises
-    :class:`ValueError` when packets were lost on the way (#3999)."""
+    :class:`ValueError` when packets were lost on the way (#3999), or no ray
+    came back.
+
+    Given a *duration*, seconds, the clock advances that far only, and no
+    ray coming back in it is none (empty arrays), not an error."""
     url = f"mem://hils-lidar-probe-{next(_zero_probes)}"
     clock = hilspy.Clock(_PROBE_EPOCH)
     receiver = hilspy.open(url, codec, frame="packet", **options)
@@ -256,15 +271,15 @@ def _probe_rays(
             )
             # Long enough for a slow sensor's packets, paced over its period,
             # in steps, each read back before the next can fill the queue.
-            duration = 3.0 * period + 1.0
+            advance = 3.0 * period + 1.0 if duration is None else duration
             steps = max(
-                1, math.ceil(duration / max(period / _PROBE_STEPS, _PROBE_STEP_S))
+                1, math.ceil(advance / max(period / _PROBE_STEPS, _PROBE_STEP_S))
             )
             azimuths: List[np.ndarray] = []
             times: List[np.ndarray] = []
             stamps: List[float] = []
             for _ in range(steps):
-                clock.advance(duration / steps)
+                clock.advance(advance / steps)
                 while True:
                     packet = receiver.recv(0.0)
                     if packet is None:
@@ -278,6 +293,8 @@ def _probe_rays(
             sender.close()
     finally:
         receiver.close()
+    if duration is not None and not sum(len(a) for a in azimuths):
+        return np.zeros(0), np.zeros(0)
     if not azimuths:
         raise ValueError("no rays came back")
     # Some packets date their scans within the hour only.
@@ -318,12 +335,12 @@ def _codec_seam(
     hilspy fires a ray at the firing azimuth nearest it, so a ray about half
     a firing step counterclockwise of the revolution's first firing is the
     revolution's first, not its last.  Bisected at elevation 0, one ray at
-    a time, down to two adjacent doubles: the seam is the nearest ray
-    found dated at the end, so a ray as far or farther is too, and a ray
-    nearer is dated at the start, as hilspy does to the bit at elevation
-    0 (it is checked :data:`_SEAM_CHECK_DEG` either side at the other
-    elevations).  A CARLA point's float32 azimuth, and ``ray_times``'
-    radians, round about it.  0 for a codec that does not date
+    a time, to :data:`_SEAM_RESOLUTION_DEG`: the seam is the nearest ray
+    found dated at the end, so a ray as far or farther is too, and one
+    nearer by more than the resolution is dated at the start, as hilspy
+    does at elevation 0 (it is checked :data:`_SEAM_CHECK_DEG` either side
+    at the other elevations).  A CARLA point's float32 azimuth, and
+    ``ray_times``' radians, round about it.  0 for a codec that does not date
     a whole revolution from azimuth 0 (:func:`_codec_zero`), one that dates
     a ray straight ahead at the end or one a few degrees counterclockwise
     at the start, or one whose channels' seams differ by elevation: only a
@@ -342,26 +359,31 @@ def _codec_seam(
         try:
             period = _probe_period(given)
 
-            def first(degrees: float, elevation: float = 0.0) -> bool:
-                # Whether *codec* dates a ray at *degrees* at the start.
+            def first(
+                degrees: float, elevation: float = 0.0, whole: bool = False
+            ) -> bool:
+                # Whether *codec* dates a ray at *degrees* at the start.  A
+                # ray near forward is dated near the start or near the end:
+                # but for a *whole* revolution, the clock only advances far
+                # enough to see the first, and a ray not back by then is
+                # dated at the end.
                 _, dated = _probe_rays(
                     hilspy,
                     codec,
                     given,
                     period,
                     (np.array([degrees]), np.array([elevation])),
+                    (_SEAM_WHOLE if whole else _SEAM_WINDOW) * period,
                 )
-                if len(dated) != 1:
+                if len(dated) > 1 or (whole and len(dated) != 1):
                     raise ValueError(f"{len(dated)} rays came back of one")
-                return bool(dated[0] < 0.5 * period)
+                return bool(len(dated) and dated[0] < 0.5 * period)
 
-            if first(0.0) and not first(-_SEAM_SPAN_DEG):
+            # The bracket in whole revolutions: rays that come back at all.
+            if first(0.0, whole=True) and not first(-_SEAM_SPAN_DEG, whole=True):
                 last, start = -_SEAM_SPAN_DEG, 0.0
-                # To adjacent doubles: the seam is then hilspy's own, ties too.
-                while True:
+                while start - last > _SEAM_RESOLUTION_DEG:
                     middle = 0.5 * (last + start)
-                    if not last < middle < start:
-                        break
                     if first(middle):
                         start = middle
                     else:
@@ -761,8 +783,8 @@ class _SensorDevice:
             )
             self._thread.start()
         #: Where a LiDAR codec dates its scans from, on the simulated clock
-        #: (#3989): probed once, here, not while the clock may follow the
-        #: wall clock.
+        #: (#3989): probed once, here.  Probes run on a clock of their own
+        #: (``hilspy.Clock``), so the wall clock's seam probes it too.
         self._zero: Optional[float] = (
             _codec_zero(hilspy, spec.codec, spec.options)
             if self._outbox is None and sensor_spec.is_lidar

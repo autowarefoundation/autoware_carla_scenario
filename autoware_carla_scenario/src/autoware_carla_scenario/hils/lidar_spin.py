@@ -34,23 +34,23 @@ def ray_times(
     first, not about a whole *period* late as its last (#4024).  The bridge
     passes the seam it bisected out of the codec (``_codec_seam`` in
     :mod:`.bridge`; about half a firing step past the first firing), to
-    which a CARLA point's float32 azimuth and the radians here round.  A
-    ray whose angle ``np.mod`` rounds to 2 pi, or whose time the scaling
-    rounds up to *period*, is dated 0 too, whatever *seam*.  Any other ray
-    counterclockwise of forward keeps its time just before *period*.  A
-    *period* that is not positive and finite dates the rays as it always
-    did.
+    which a CARLA point's float32 azimuth and the radians here round.
+    Without a seam (0: a codec whose channels fire forward at azimuths of
+    their own dates such a ray near the end), a ray whose time the scaling
+    rounds up to *period* (its angle a rounding error short of, or
+    ``np.mod``'s, 2 pi) is dated just before *period* instead.  Any other
+    time is as ``azimuth / 360`` of *period* gives it, and a *period* that
+    is not positive and finite dates every ray so.
     """
     y, x = points[:, 1].astype(np.float64), points[:, 0].astype(np.float64)
     angles = np.mod(np.arctan2(y, x), 2.0 * np.pi)
-    turning = 0.0 < period < math.inf
-    if turning:
-        angles[angles >= 2.0 * np.pi] = 0.0
-        if seam > 0.0:
-            angles[angles > 2.0 * np.pi - math.radians(seam)] = 0.0
     times = angles * (period / (2.0 * np.pi))
-    if turning:
-        times[times >= period] = 0.0
+    if 0.0 < period < math.inf:
+        late = times >= period
+        if seam > 0.0:
+            times[late | (angles > 2.0 * np.pi - math.radians(seam))] = 0.0
+        else:
+            times[late] = np.nextafter(period, 0.0)
     return times
 
 
