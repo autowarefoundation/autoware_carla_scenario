@@ -974,13 +974,14 @@ class SumoTrafficBackend(TrafficBackend):
         for sumo_id in self._handed_ambient:
             self._keep_released_overrides(sumo_id, overrides)
         # The visibility is held anew, from the new draws (or not at all).
-        # Only the held ones still in SUMO have anything to get back, as when
-        # the fog clears (_follow_visibility): one gone some other way must
-        # not end the run (#4005).
-        present = set(self._traci.vehicle.getIDList())
+        # Only the held ones still in SUMO have anything to get back: one gone
+        # some other way must not end the run (#4005).  Asked one by one, not
+        # from getIDList, which leaves out a vehicle in a jam teleport.
         for sumo_id in list(self._max_speeds):
-            if sumo_id in present:
+            try:
                 self._hold_to_sight(sumo_id, None)
+            except Exception as exc:  # noqa: BLE001 - gone from SUMO
+                logger.debug("SUMO: restoring %s's max speed: %s", sumo_id, exc)
         self._max_speeds = {}
         self._visibility = None
 
