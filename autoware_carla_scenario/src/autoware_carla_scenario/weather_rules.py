@@ -49,7 +49,9 @@ vehicle's (:func:`vehicle_range`); everything else is the default rules'.
 
 from __future__ import annotations
 
+import itertools
 import logging
+import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Union
@@ -379,13 +381,18 @@ def resolve_environment(
     A cause named together with a CARLA field *settings* sets that renders
     it (``time_of_day`` with ``sun_altitude_angle`` or ``sun_azimuth_angle``,
     ``cloud_cover`` with ``cloudiness``, ``fog_visibility_range_m`` with
-    ``fog_density``) can say otherwise.  Both are kept -- what reads the cause
-    (the visibility, the cloud cover and fog visibility the run records, any
-    rule that reads it) follows the cause, CARLA renders the field, and the
+    ``fog_density``, ``rainfall_rate_mm_h`` with ``precipitation``,
+    ``precipitation_deposits`` or ``wetness``, ``wind_speed_kmh`` with
+    ``wind_intensity``) can say otherwise.  Both are kept -- what reads the cause
+    (the visibility, the cloud cover, fog visibility, rainfall rate and wind
+    speed the run records, any rule that reads it) follows the cause, CARLA
+    renders the field (and the grip follows the water set), and the
     ``time_of_day`` probe reads the sun -- and where the field is more than
     0.01 outside the range the rules give it at the causes named and the
-    fields set (never a value they worked out), a warning names the two
-    (#2748); rules that give no range there leave it uncompared.  An ODD-sampled
+    fields set (never a value they worked out; a quantity on the way that is
+    neither is spanned over its own range, #3918, as is another field
+    rendering the same cause, #3976), a warning names the two (#2748);
+    rules that give no range there leave it uncompared.  An ODD-sampled
     case's fields are drawn from the rules, so within it.
 
     Raises:
@@ -412,11 +419,18 @@ def resolve_environment(
 
 
 #: The causes a config can name with a CARLA field that renders them, and
-#: those fields (#2748).
+#: those fields (#2748): the rain's falling drops and the water it leaves on
+#: the road, which the grip follows, and the wind's intensity too (#3974).
+#: A field is compared where the rules read the cause on the way to it.
+#: The fields of one cause leave each other out of their comparison
+#: (#3976), even under rules where one does not follow the cause: the
+#: range only widens, so no false warning, though a disagreement can pass.
 _RENDERED_BY: dict[str, tuple[str, ...]] = {
     "time_of_day": ("sun_altitude_angle", "sun_azimuth_angle"),
     "cloud_cover": ("cloudiness",),
     "fog_visibility_range_m": ("fog_density",),
+    "rainfall_rate_mm_h": ("precipitation", "precipitation_deposits", "wetness"),
+    "wind_speed_kmh": ("wind_intensity",),
 }
 
 #: What follows a named cause besides CARLA's rendering of it, for the
@@ -430,6 +444,13 @@ _FOLLOWS_CAUSE: dict[str, str] = {
     "fog_visibility_range_m": (
         "how far drivers see, the ODD's fog_visibility_range_m probe and any "
         "rule that reads the fog visibility"
+    ),
+    "rainfall_rate_mm_h": (
+        "how far drivers see, the ODD's rainfall_rate_mm_h probe and any rule "
+        "that reads the rainfall rate"
+    ),
+    "wind_speed_kmh": (
+        "the ODD's wind_speed_kmh probe and any rule that reads the wind speed"
     ),
 }
 
@@ -467,14 +488,149 @@ def _ancestors(rules: Rules, quantity: str) -> set[str]:
     return found
 
 
+#: The most corners a part's span is bounded at (:func:`_part_reach`): the
+#: points of every quantity it reads that is spanned, taken together.  A
+#: part beyond it leaves its field uncompared rather than stall the run.
+_MAX_CORNERS: int = 4096
+
+
+def _reach(
+    rules: Rules,
+    quantity: str,
+    inputs: Mapping[str, Any],
+    light: Optional[str] = None,
+    spanned: Optional[dict[str, Optional[tuple[float, float]]]] = None,
+) -> Optional[tuple[float, float]]:
+    """``(low, high)`` holding every value *rules* can give *quantity* at
+    *inputs* (#3918), ``None`` where it is not bounded here -- rules that
+    give no finite range, or a ``combine`` other than ``min`` or ``max``.  A
+    quantity it reads that *inputs* does not give -- neither named nor set
+    -- is spanned over what the rules can give it there in turn, rather than
+    held at its median as :meth:`~openodd.Rules.range` holds it.  The
+    visibility is spanned in the *light* the run sees it in as well, where
+    it names no time of day but sets the sun (:func:`_sun_light`).
+
+    Each part is bounded on its own (:func:`_part_reach`) and the bounds
+    joined as ``combine`` joins the parts: ``max`` gives the greatest of the
+    parts' greatest values -- the quantity's -- and the greatest of their
+    least, which is never above the quantity's least (parts that cross
+    between their points can lift the quantity's least above it); ``min``
+    the other way round.  So the range holds every value the rules give,
+    and may be wider: as where quantities read through the same cause are
+    spanned each on its own, and one draw gives them together.  A wider
+    range can miss a disagreement; it never warns of a value the rules
+    give."""
+    if spanned is None:
+        spanned = {}
+    free = [u for u in rules.upstream(quantity) if u not in inputs]
+    if not free:
+        return _finite(rules.range(quantity, inputs))
+    spans: dict[str, tuple[float, float]] = {}
+    for upstream in free:
+        if upstream not in spanned:
+            span = _reach(rules, upstream, inputs, light, spanned)
+            if upstream == "visibility" and light is not None and span is not None:
+                # The run works the visibility out in the light the sun
+                # renders (_work_out_seen); what reads it unworked out reads
+                # it without.  Its own cache: the inputs differ.
+                lit = _reach(rules, upstream, {**inputs, "time_of_day": light})
+                span = None if lit is None else _joined(span, lit)
+            spanned[upstream] = span
+        span = spanned[upstream]
+        if span is None:
+            return None
+        spans[upstream] = span
+    join = {"max": max, "min": min}.get(rules.combine(quantity))
+    if join is None:
+        return None
+    lows: list[float] = []
+    highs: list[float] = []
+    for part in rules.parts(quantity):
+        bounds = _part_reach(rules, quantity, part, inputs, spans)
+        if bounds is None:
+            return None
+        lows.append(bounds[0])
+        highs.append(bounds[1])
+    return _finite((join(lows), join(highs)))
+
+
+def _finite(bounds: tuple[float, float]) -> Optional[tuple[float, float]]:
+    """*bounds*, or ``None`` where they are not finite and ordered (a NaN,
+    an unbounded distribution): what cannot be compared with."""
+    low, high = bounds
+    if math.isfinite(low) and math.isfinite(high) and low <= high:
+        return low, high
+    return None
+
+
+def _joined(
+    one: tuple[float, float], other: tuple[float, float]
+) -> tuple[float, float]:
+    """The least range holding both *one* and *other*."""
+    return min(one[0], other[0]), max(one[1], other[1])
+
+
+def _part_reach(
+    rules: Rules,
+    quantity: str,
+    part: str,
+    inputs: Mapping[str, Any],
+    spans: Mapping[str, tuple[float, float]],
+) -> Optional[tuple[float, float]]:
+    """The least and greatest value *part* of *quantity* gives at *inputs*,
+    the quantities in *spans* each over its span; ``None`` where it is not
+    bounded here.  A part's parameters are interpolated linearly between its
+    points (multilinearly over several inputs) and held beyond them, so its
+    ends -- a distribution's ``low`` and ``high`` -- are least and greatest
+    at a corner: each spanned input at its span's ends or at the part's own
+    points within it."""
+    names: list[str] = []
+    choices: list[list[float]] = []
+    corners = 1
+    for name, points in rules.part_axes(quantity, part):
+        if name not in spans:
+            continue
+        low, high = spans[name]
+        values = sorted({low, high, *(p for p in points if low < p < high)})
+        names.append(name)
+        choices.append(values)
+        corners *= len(values)
+    if corners > _MAX_CORNERS:
+        logger.debug(
+            "%s's part %s not bounded: %d corners over %s",
+            quantity,
+            part,
+            corners,
+            ", ".join(names),
+        )
+        return None
+    least, greatest = float("inf"), float("-inf")
+    for corner in itertools.product(*choices):
+        at = {**inputs, **dict(zip(names, corner))}
+        for name, _, params in rules.distributions(quantity, at):
+            if name != part:
+                continue
+            end_low, end_high = params.get("low"), params.get("high")
+            if end_low is None or end_high is None:
+                return None
+            ends = _finite((end_low, end_high))
+            if ends is None:
+                return None
+            least, greatest = min(least, ends[0]), max(greatest, ends[1])
+    return _finite((least, greatest))
+
+
 def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
     """Warn where a cause *settings* names and a CARLA field it sets itself
     that renders it disagree: the field is outside the range *rules* give it
     at what *settings* gives of what it follows from -- the causes named and
     the fields set, never a value the rules worked out
-    (:func:`resolve_environment`).  A field the rules work out follows the
-    cause, and one drawn from them (an ODD-sampled case's effects) is within
-    its range, so neither is warned of (#2748)."""
+    (:func:`resolve_environment`); a quantity on the way that is neither is
+    spanned over its own range (:func:`_reach`), and so is another field
+    rendering the same cause, which is compared with the cause itself
+    (#3976).  A field the rules work out
+    follows the cause, and one drawn from them (an ODD-sampled case's
+    effects) is within its range, so neither is warned of (#2748)."""
     known: dict[str, Any] = {}
     for key, cause in CAUSE_SETTINGS.items():
         if settings.get(key) is not None:
@@ -487,6 +643,7 @@ def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
         if named is None:
             continue
         outside: list[str] = []
+        group = {CARLA_QUANTITIES[f] for f in fields}
         for field in fields:
             if settings.get(field) is None:
                 continue
@@ -495,14 +652,27 @@ def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
             # values (a custom file's fewer labels) leave the field as set,
             # as _work_out_seen does, and never fail the run.
             try:
-                if CAUSE_SETTINGS[key] not in rules.inputs(quantity):
-                    continue
                 follows = sorted(_ancestors(rules, quantity))
-                inputs = {k: known[k] for k in follows if k in known}
-                low, high = rules.range(quantity, inputs)
+                if CAUSE_SETTINGS[key] not in follows:
+                    continue
+                # A field that follows the cause through another field of
+                # its group (the wetness through the precipitation) is
+                # compared at the cause, that field spanned: a set one may
+                # itself disagree with the cause, and is named for it on its
+                # own, so only what disagrees with the cause is named
+                # (#3976).
+                inputs = {k: known[k] for k in follows if k in known and k not in group}
+                # A quantity on the way neither named nor set is spanned
+                # over its own range, not held at its median (#3918).
+                light = None if "time_of_day" in known else _sun_light(settings)
+                reach = _reach(rules, quantity, inputs, light)
             except RulesError as exc:
                 logger.debug("%s not compared with %s: %s", field, key, exc)
                 continue
+            if reach is None:
+                logger.debug("%s not compared with %s: no range bounded", field, key)
+                continue
+            low, high = reach
             value = float(settings[field])
             if not low - _RANGE_SLACK <= value <= high + _RANGE_SLACK:
                 at = ", ".join(_setting_text(k, v) for k, v in inputs.items())
@@ -535,7 +705,11 @@ def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
             cloudiness = float(settings["cloudiness"])
             rendered = f"cloudiness {cloudiness:g} ({cloud_cover_level(cloudiness)!r})"
         else:
-            rendered = f"fog_density {float(settings['fog_density']):g}"
+            rendered = ", ".join(
+                f"{f} {float(settings[f]):g}"
+                for f in fields
+                if settings.get(f) is not None
+            )
         logger.warning(
             "environment names %s %r but sets %s: %s follow the named %r, while "
             "CARLA renders %s",
@@ -546,6 +720,20 @@ def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
             named,
             rendered,
         )
+
+
+def _sun_light(settings: Mapping[str, Any]) -> Optional[str]:
+    """The time of day the sun *settings* sets renders
+    (:func:`~.weather_inputs.time_of_day_level`, at CARLA's default azimuth
+    where it sets none), ``None`` where it sets no ``sun_altitude_angle``:
+    the light the visibility is seen in where no time of day is named."""
+    if settings.get("sun_altitude_angle") is None:
+        return None
+    azimuth = settings.get("sun_azimuth_angle")
+    return time_of_day_level(
+        float(settings["sun_altitude_angle"]),
+        _DEFAULT_SUN_AZIMUTH if azimuth is None else float(azimuth),
+    )
 
 
 def _work_out(
@@ -589,13 +777,7 @@ def _work_out_seen(
     # water read the time of day off the sun (#2458).  Only a value read,
     # never a cause: the sun alone leads to no visibility, and nothing else
     # (the sun's azimuth) is worked out from it.
-    light: Optional[str] = None
-    if "time_of_day" not in known and settings.get("sun_altitude_angle") is not None:
-        azimuth = settings.get("sun_azimuth_angle")
-        light = time_of_day_level(
-            float(settings["sun_altitude_angle"]),
-            _DEFAULT_SUN_AZIMUTH if azimuth is None else float(azimuth),
-        )
+    light = None if "time_of_day" in known else _sun_light(settings)
     for quantity in rules.order:
         if quantity not in RESOLVED_QUANTITIES or quantity in given:
             continue

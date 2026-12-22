@@ -290,8 +290,12 @@ bytes. The SDK's `MapResourceStore.export_map` produces the resource and
 ## Reading it with T4Scene
 
 The ACS environment already includes the SDK and Lanelet2. In a separate
-environment install the [matching SDK](https://github.com/tier4/T4Scene/pull/61)
+environment install the [matching SDK](https://github.com/tier4/T4Scene/releases/tag/v1.1.0)
 with its `maps` extra.
+
+```bash
+pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.1.0"
+```
 
 ```python
 # Register Autoware map rules such as road_marking before loading Lanelet2.

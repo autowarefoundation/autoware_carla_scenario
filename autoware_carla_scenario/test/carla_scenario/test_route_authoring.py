@@ -895,6 +895,8 @@ class TestTheUnexpandedRunExcludesWhatTheExpansionDoes:
         assert match is not None and match.lanelet_ids == (111, 112)
         assert scenario._spawn_pose == _approx_pose(111, 5.0)
         assert scenario._case_count == 8
+        # It counts matches, not the grid's combinations on them (#3986).
+        assert scenario._matches_counted
 
     @pytest.mark.parametrize("spawn_s", [5.0, 85.0])
     @pytest.mark.parametrize("excluded", [[], [102, 301], [212, 401, 502]])
@@ -1013,6 +1015,8 @@ class TestTheUnexpandedRunExcludesWhatTheExpansionDoes:
         scenario._prepare_route()
         taken = scenario_route()
         assert taken is not None and taken.lanelet_ids == (101, 102)
+        # Its count is the expansion's: combinations times matches.
+        assert not scenario._matches_counted
 
     def test_the_export_writes_the_maps_list_for_it(self) -> None:
         config = build_scenario_config(_lane_only())

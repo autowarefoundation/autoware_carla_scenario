@@ -200,11 +200,14 @@ def mypy_findings(
     ]
     env = dict(os.environ)
     env.pop("MYPYPATH", None)
-    from .check import search_paths  # noqa: PLC0415 - check imports this module
+    from .check import (  # noqa: PLC0415 - check imports this module
+        module_roots,
+        search_paths,
+    )
 
     roots = [
         *([copy_root] if copies else []),
-        *search_paths(),
+        *search_paths(module_roots(named)),
     ]
     if roots:
         env["MYPYPATH"] = os.pathsep.join(str(r) for r in roots)

@@ -75,6 +75,13 @@ class _RoadQuery:
     def __init__(self, road: Any) -> None:
         self.road = road
         self.error: ValueError | None = None
+        self.barriers = _barriers_of_map(road)
+
+    @property
+    def can_bridge(self) -> bool:
+        """Whether the map says where its barrier lines are: only then does
+        the core carry the road across an unmapped painted area."""
+        return self.barriers is not None
 
     def __call__(
         self, points: list[list[float]], headings: list[float], reach_m: float
@@ -92,6 +99,109 @@ class _RoadQuery:
             np.asarray(left, dtype=np.float64).tolist(),
             np.asarray(right, dtype=np.float64).tolist(),
         )
+
+    def barriers_across(self, starts: list[list[float]], ends: list[list[float]]) -> list[bool]:
+        """Whether a barrier line of the map (:data:`_BARRIER_TYPES`) crosses
+        each segment from ``starts[k]`` to ``ends[k]``: the core carries the
+        road across an unmapped painted area only where none does. A map
+        whose lines cannot be read (not Lanelet2, or unreadable) has one
+        across every segment."""
+        if self.barriers is None:
+            return [True] * len(starts)
+        return self.barriers.across(
+            np.asarray(starts, dtype=np.float64).reshape(-1, 2),
+            np.asarray(ends, dtype=np.float64).reshape(-1, 2),
+        ).tolist()
+
+
+#: The Lanelet2 linestring types that part a road from what is beyond it:
+#: the road is not carried across an unmapped area one of these crosses.
+#: The same as the framework's route geometry (``_BARRIER_TYPES``), which
+#: depends on this package rather than the other way round.
+_BARRIER_TYPES = frozenset({"road_border", "curbstone", "fence", "guard_rail", "wall"})
+
+
+class _Barriers:
+    """A Lanelet2 map's barrier lines (:data:`_BARRIER_TYPES`) as segments,
+    in the map's ``local`` frame (``local_x``/``local_y``)."""
+
+    def __init__(self, path: Path) -> None:
+        xy: dict[str, tuple[float, float]] = {}
+        lines: list[list[str]] = []
+        for _, element in ET.iterparse(path, events=("end",)):
+            if element.tag == "node":
+                tags = _osm_tags(element)
+                if "local_x" in tags and "local_y" in tags:
+                    xy[element.get("id", "")] = (float(tags["local_x"]), float(tags["local_y"]))
+                element.clear()
+            elif element.tag == "way":
+                if _osm_tags(element).get("type") in _BARRIER_TYPES:
+                    lines.append([nd.get("ref", "") for nd in element.iter("nd")])
+                element.clear()
+            elif element.tag == "relation":
+                element.clear()
+        segments = [
+            (*xy[a], *xy[b])
+            for refs in lines
+            for a, b in zip(refs, refs[1:], strict=False)
+            if a in xy and b in xy
+        ]
+        #: ``(M, 4)``: each segment's ``x0, y0, x1, y1``.
+        self.segments = np.array(segments, dtype=np.float64).reshape(-1, 4)
+
+    def across(self, starts: np.ndarray, ends: np.ndarray) -> np.ndarray:
+        """Whether a barrier segment crosses or touches each segment from
+        ``starts[k]`` to ``ends[k]`` (``(N, 2)`` each)."""
+        out = np.zeros(len(starts), dtype=bool)
+        q = self.segments
+        if not len(q):
+            return out
+        p0, p1, r0, r1 = q[:, 0:2], q[:, 2:4], starts, ends
+        lo_q, hi_q = np.minimum(p0, p1), np.maximum(p0, p1)
+        for k in range(len(starts)):
+            a, b = r0[k], r1[k]
+            lo, hi = np.minimum(a, b), np.maximum(a, b)
+            near = np.flatnonzero(np.all((lo_q <= hi) & (hi_q >= lo), axis=1))
+            if not len(near):
+                continue
+            c, d = p0[near], p1[near]
+            # Each segment's ends on either side of the other's line, or on it.
+            d1 = _cross(b - a, c - a)
+            d2 = _cross(b - a, d - a)
+            d3 = _cross(d - c, a - c)
+            d4 = _cross(d - c, b - c)
+            out[k] = bool(np.any((d1 * d2 <= 0.0) & (d3 * d4 <= 0.0)))
+        return out
+
+
+def _cross(u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """The z of ``u x v``, row by row (either may be one row)."""
+    return u[..., 0] * v[..., 1] - u[..., 1] * v[..., 0]
+
+
+@lru_cache(maxsize=4)
+def _barriers_of(path: str) -> _Barriers:
+    """The barrier lines of the Lanelet2 map at ``path``, read once."""
+    return _Barriers(Path(path))
+
+
+def _barriers_of_map(road: Any) -> _Barriers | None:
+    """The barrier lines of ``road`` (``ctx.map``), when it is a Lanelet2
+    map that can be read; ``None`` otherwise (warned about once)."""
+    path = getattr(road, "path", None)
+    if path is None or getattr(road, "format", "lanelet2") != "lanelet2":
+        return None
+    try:
+        return _barriers_of(str(path))
+    except (OSError, ET.ParseError, ValueError):
+        if str(path) not in _UNREADABLE_BARRIERS:
+            _UNREADABLE_BARRIERS.add(str(path))
+            logger.warning("cannot read the barrier lines of %s", path, exc_info=True)
+        return None
+
+
+#: Maps whose barrier lines could not be read, warned about once.
+_UNREADABLE_BARRIERS: set[str] = set()
 
 
 class _Junctions:

@@ -19,8 +19,10 @@ first-frame pose at its initial speed:
   on a released throttle it would arrive in neutral, the engine idling.  A
   vehicle with no initial speed stands on its pose, held on its brakes like
   any vehicle in the init phase.  A vehicle whose lane ends short of its
-  run-up waits at the lane's end until it is due to leave, and the ego reports
-  standing still meanwhile: what it reports is the motion it is carried at.
+  run-up waits at the lane's end until it is due to leave.  The ego reports
+  its own motion throughout, as CARLA measures it, as it does once the
+  scenario runs: on a bend too tight for its initial speed the car falls
+  behind its path, and the policy is told the speed it really has.
 * **Pedestrians** are moved in a straight line, in world coordinates, along
   their heading at their initial speed, placed afresh each tick; one with no
   initial speed stands where it starts.
@@ -198,23 +200,6 @@ class _CarriedVehicle:
         """How far behind its first-frame pose the vehicle is at ``tick``."""
         return self.speed * (self._ticks - tick) * self._step_s
 
-    def path_speed(self, tick: int) -> float:
-        """The speed the path carries the vehicle at from ``tick`` to the next.
-
-        It is the path's own step that :meth:`place` aims the vehicle along, over
-        the tick: the initial speed while the path moves, zero while a lane too
-        short for the run-up holds the vehicle at its end, and the share of the
-        step left on the tick it sets off.  From arrival on, the initial speed it
-        is carried on at.
-        """
-        if tick >= self._ticks:
-            return self.speed
-        length_m = self.path.length_m
-        moved_m = min(self.back_m(tick), length_m) - min(
-            self.back_m(tick + 1), length_m
-        )
-        return max(moved_m, 0.0) / self._step_s
-
     def place(self, tick: int) -> None:
         """Move the vehicle towards where its path has it one tick after ``tick``.
 
@@ -388,36 +373,6 @@ class PolicyWarmup:
         """The vehicles the run-up is moving, which the init-phase brakes must spare."""
         return frozenset(v.actor.id for v in self._vehicles if v.speed > 0.0)
 
-    # -- what the ego reports during the run-up ------------------------------
-
-    def velocity(self) -> "carla.Vector3D":
-        """The velocity the ego's path carries it at, along its heading.
-
-        Its speed is the path's step over this tick, the one :meth:`place
-        <_CarriedVehicle.place>` aims the ego along and :meth:`angular_velocity`
-        turns it by: zero while the ego waits at the end of a lane too short for
-        its run-up, its initial speed once it moves.
-        """
-        import typesafe_carla.carla as carla  # noqa: PLC0415
-
-        yaw = math.radians(self._ego.actor.get_transform().rotation.yaw)
-        speed = self._ego.path_speed(self._tick)
-        return carla.Vector3D(x=speed * math.cos(yaw), y=speed * math.sin(yaw), z=0.0)
-
-    def angular_velocity(self) -> "carla.Vector3D":
-        """The yaw rate the ego's path turns at, in degrees per second as CARLA reports it."""
-        import typesafe_carla.carla as carla  # noqa: PLC0415
-
-        here = self._ego.path.at(self._ego.back_m(self._tick))
-        ahead = self._ego.path.at(self._ego.back_m(self._tick + 1))
-        gap = normalize_angle_deg(ahead.rotation.yaw - here.rotation.yaw)
-        return carla.Vector3D(x=0.0, y=0.0, z=gap / self._step_s)
-
-    def acceleration(self) -> "carla.Vector3D":
-        import typesafe_carla.carla as carla  # noqa: PLC0415
-
-        return carla.Vector3D(x=0.0, y=0.0, z=0.0)
-
     # -- stepping ---------------------------------------------------------------
 
     def advance(self) -> None:
@@ -458,55 +413,3 @@ class PolicyWarmup:
                 light.freeze(True)
                 frozen.append(light)
         return frozen
-
-
-class _CarriedActor:
-    """The ego as the run-up carries it: its pose, and the motion it is carried at.
-
-    Placed without physics, the actor itself reports no motion.
-
-    The run-up carries the ego along its heading, as a car without slip moves its
-    rear axle: the velocity it reports is that of the actor origin, *rear_axle_offset_m*
-    ahead of the rear axle, so that :func:`ego_observation`'s lever-arm term
-    (``v + w x r``) brings it back to the heading at the rig origin instead of
-    adding a sideways ``yaw_rate * rear_axle_offset_m`` to it.
-    """
-
-    _actor: "carla.Actor"
-    _warmup: PolicyWarmup
-    _rear_axle_offset_m: float
-
-    def __init__(
-        self, actor: "carla.Actor", warmup: PolicyWarmup, rear_axle_offset_m: float
-    ) -> None:
-        self._actor = actor
-        self._warmup = warmup
-        self._rear_axle_offset_m = rear_axle_offset_m
-
-    def get_transform(self) -> "carla.Transform":
-        return self._actor.get_transform()
-
-    def get_velocity(self) -> "carla.Vector3D":
-        import typesafe_carla.carla as carla  # noqa: PLC0415
-
-        along = self._warmup.velocity()
-        if self._rear_axle_offset_m == 0.0:
-            return along
-        # v_origin = v_axle - w x r, r = (d, 0, 0): -w_z * d along the local left.
-        # In CARLA's left-handed frame the local yaw rate is -radians(z) and the
-        # local left is (sin yaw, -cos yaw).
-        sideways = math.radians(self._warmup.angular_velocity().z) * (
-            self._rear_axle_offset_m
-        )
-        yaw = math.radians(self._actor.get_transform().rotation.yaw)
-        return carla.Vector3D(
-            x=along.x + sideways * math.sin(yaw),
-            y=along.y - sideways * math.cos(yaw),
-            z=along.z,
-        )
-
-    def get_acceleration(self) -> "carla.Vector3D":
-        return self._warmup.acceleration()
-
-    def get_angular_velocity(self) -> "carla.Vector3D":
-        return self._warmup.angular_velocity()

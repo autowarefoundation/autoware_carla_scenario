@@ -48,9 +48,12 @@ _DENYLIST = frozenset(
 #: (``github_token``, ``db_password``, ``client_secret``), as the environment
 #: a report keeps leaves out ``*TOKEN*``, ``*PASSWORD*``, ... (#2725).  On
 #: purpose, the safe choice, so are ``tokens``, ``token_count``,
-#: ``max_tokens``, ``secretary`` and ``password_file``.  Not ``key``, ``sid``
-#: or ``auth``, which are filtered only as the whole name: ``lane_key``,
-#: ``inside`` and ``author`` are no secrets (:func:`~autoware_carla_scenario.crash_report._locals_option`).
+#: ``max_tokens``, ``secretary`` and ``password_file``.  Not ``auth``, which
+#: is filtered only as the whole name (``author`` is no secret), and not
+#: ``key`` or ``sid``, which are not filtered at all, not even as the whole
+#: name, as sentry-sdk's list has neither: ``key`` names a dict loop's item
+#: and a scenario control's config key (``controls.<measure>.key``), whose
+#: diagnostics a report would lose (:func:`~autoware_carla_scenario.crash_report._locals_option`).
 _DENYLIST_PARTS = ("token", "password", "passwd", "secret", "credential")
 
 #: A name and what binds a value to it in a ``repr()`` text: a dict's

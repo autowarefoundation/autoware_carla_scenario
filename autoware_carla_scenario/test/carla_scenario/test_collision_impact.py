@@ -136,20 +136,36 @@ _GVT = (2.2, 0.9)
 
 class _TickWorld:
     """A world ticked by hand: its frame, its simulated time and its actors,
-    which the tests move between ticks."""
+    which the tests move between ticks.  Its snapshot iterates its actors'
+    snapshots, as CARLA's ``WorldSnapshot`` does, unless *iterable* is off;
+    ``listings`` counts the calls to ``get_actors()``."""
 
-    def __init__(self, *actors: _Actor) -> None:
+    def __init__(self, *actors: _Actor, iterable: bool = True) -> None:
         self.actors = list(actors)
         self.frame = 0
         self.time_s = 0.0
+        self.iterable = iterable
+        self.listings = 0
 
     def get_snapshot(self) -> Any:
-        return SimpleNamespace(
-            frame=self.frame, timestamp=SimpleNamespace(elapsed_seconds=self.time_s)
-        )
+        timestamp = SimpleNamespace(elapsed_seconds=self.time_s)
+        if not self.iterable:
+            return SimpleNamespace(frame=self.frame, timestamp=timestamp)
+        return _Snapshot(self.frame, timestamp, self.actors)
 
     def get_actors(self) -> "_Actors":
+        self.listings += 1
         return _Actors(self.actors)
+
+
+class _Snapshot(list):  # type: ignore[type-arg]
+    """``world.get_snapshot()``: its frame, its timestamp, and the actors'
+    snapshots (their ids) it iterates."""
+
+    def __init__(self, frame: int, timestamp: Any, actors: list[_Actor]) -> None:
+        super().__init__(SimpleNamespace(id=a.id) for a in actors)
+        self.frame = frame
+        self.timestamp = timestamp
 
 
 class _Actors(list):  # type: ignore[type-arg]
@@ -320,6 +336,108 @@ class TestMeasuredBeforeTheImpact:
         assert condition._history
         condition.reset()
         assert condition._history == [] and condition._ego is None
+
+
+class TestAnActorSpawnedDuringTheRun:
+    """An actor spawned after the neighbours were listed is listed again on
+    the first tick it is in, so its collision is measured from the tick
+    before the contact (#3994); the 1 s re-listing is kept for a snapshot
+    whose actors cannot be read."""
+
+    @staticmethod
+    def _spawned_at(condition: CollisionCondition, frame: int) -> Any:
+        """The CCRs run with the target spawned into the world at *frame*,
+        after the condition's first listing at t=0; the verdict."""
+        run = _Ccrs(condition)
+        run.world.actors = [run.ego]
+        assert run.check() is None
+        for _ in range(4):
+            run.tick()
+            if run.world.frame == frame:
+                run.world.actors.append(run.target)
+            if run.world.frame < 4:
+                assert run.check() is None
+        condition._on_collision(_hit_event(run.ego, run.target, run.world))
+        return run.check()
+
+    @pytest.mark.parametrize("frame", [1, 3])
+    def test_a_target_spawned_before_the_tick_before_is_measured_before_the_impact(
+        self, frame: int
+    ) -> None:
+        # Spawned 0.15 s (frame 1) or 0.05 s (frame 3) before the contact on
+        # tick 4: on master it was in no tick kept, measured after the impact
+        # (-1.5 km/h relative) and ignored by the floor.
+        condition = CollisionCondition(
+            target="target", min_relative_speed_kmh=10.0, label="fast"
+        )
+        assert self._spawned_at(condition, frame) is not None
+        details = condition.get_details()
+        assert details["ego_speed_kmh"] == pytest.approx(19.8)
+        assert details["relative_speed_kmh"] == pytest.approx(19.8)
+        assert details["impact_face"] == "front"
+        assert details["impact_location_pct"] == pytest.approx(50.0)
+
+    def test_a_target_spawned_the_tick_before_is_measured_as_it_is(self) -> None:
+        # In the world first on the contact tick: no tick kept has it, so it
+        # is measured from the actors as they are, after the impact.
+        condition = CollisionCondition(target="target", label="hit")
+        assert self._spawned_at(condition, 4) is not None
+        assert condition.get_details()["ego_speed_kmh"] == pytest.approx(7.5)
+        floored = CollisionCondition(
+            target="target", min_relative_speed_kmh=10.0, label="fast"
+        )
+        assert self._spawned_at(floored, 4) is None
+
+    def test_the_actors_are_not_listed_each_tick_while_none_spawns(self) -> None:
+        condition = CollisionCondition(target="target", label="hit")
+        run = _Ccrs(condition)
+        # Attached: the ego search's own get_actors() is not counted.
+        condition._sensor = MagicMock()
+        bystander = _Actor(3, "vehicle.npc", (0.0, 4.0), role="other")
+        run.world.actors.append(bystander)
+        world = run.world
+        assert run.check() is None
+        assert world.listings == 1
+        for _ in range(5):
+            run.tick_after()
+            assert run.check() is None
+        assert world.listings == 1
+        # An actor destroyed lists nothing again.
+        world.actors.remove(bystander)
+        run.tick_after()
+        run.check()
+        assert world.listings == 1
+        # One spawned does, once.
+        world.actors.append(_Actor(5, "vehicle.npc", (0.0, -4.0), role="other"))
+        for _ in range(5):
+            run.tick_after()
+            run.check()
+        assert world.listings == 2
+        # The 1 s interval still lists them (t = 0.55 s to 1.6 s).
+        for _ in range(21):
+            run.tick_after()
+            run.check()
+        assert world.listings == 3
+
+    def test_without_the_snapshot_s_actors_the_interval_lists_them(self) -> None:
+        condition = CollisionCondition(target="target", label="hit")
+        run = _Ccrs(condition)
+        condition._sensor = MagicMock()
+        world = run.world
+        world.iterable = False
+        world.actors = [run.ego]
+        assert run.check() is None
+        world.actors.append(run.target)
+        for _ in range(15):
+            run.tick_after()
+            run.check()
+        assert world.listings == 1
+        assert 2 not in condition._history[-1].others
+        for _ in range(10):
+            run.tick_after()
+            run.check()
+        assert world.listings == 2
+        assert 2 in condition._history[-1].others
 
 
 class TestSweptNoFurtherThanTheEvent:

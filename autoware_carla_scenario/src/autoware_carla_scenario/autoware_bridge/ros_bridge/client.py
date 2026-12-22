@@ -47,7 +47,8 @@ class Mission:
             is a re-route.  0 from a server that predates it, which never
             re-routes.
         session: The server's ``session_id``: a new one is a new scenario, or a
-            new attempt of one, whose versions start over.  Empty from a server
+            new attempt of one, whose versions may go on from the last
+            session's or start over.  Empty from a server
             that predates it, which a client takes as the session it had.
     """
 

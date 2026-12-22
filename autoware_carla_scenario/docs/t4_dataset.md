@@ -16,6 +16,15 @@ uv run scenario scenario=cut_in/left ego.entity=carla_driver t4.enabled=true \
   'driver.lidars=[{logical_id: lidar_top, position_z: 2.2}]'
 ```
 
+With `driver=hyperion` the sensors are NVIDIA DRIVE Hyperion 8's seven cameras and
+its top LiDAR, whichever entity drives the ego: the dataset's channels are then
+`CAMERA_FRONT_WIDE_120FOV`, `CAMERA_CROSS_LEFT_120FOV`, ... and `LIDAR_CONCAT`
+([The Hyperion rig](driver_interface.md#the-hyperion-rig)):
+
+```bash
+uv run scenario scenario=cut_in/left driver=hyperion t4.enabled=true
+```
+
 Where the data comes from:
 
 - **An ego driven by a driver policy** (`ego.entity=carla_driver`) feeds the
@@ -225,6 +234,13 @@ ends: it holds the dataset's samples, no more and no differently, and nothing
 of it runs while the scenario does. Every message of a sample is stamped
 (header and log time) with the sample's timestamp, in nanoseconds.
 
+Of `sample_data`, only the key frames are written: the rows whose
+`is_key_frame` is not `false` (a missing one counts as `true`; the
+framework's own rows are all key frames, so its datasets give the same bag).
+A recorded dataset's sweeps and camera frames between key frames carry their
+sample's token too, but are left out, and the sample's `ego_pose` is a
+key-frame row's.
+
 | Topic | Type | What it holds |
 |---|---|---|
 | `/tf_static` | `tf2_msgs/msg/TFMessage` | `base_link` to each camera's optical frame (`<logical_id>/camera_optical_link`, the channel lower-cased), its `calibrated_sensor`; once, on the first sample, transient local (latched) |
@@ -233,14 +249,31 @@ of it runs while the scenario does. Every message of a sample is stamped
 | `/sensing/lidar/concatenated/pointcloud` | `sensor_msgs/msg/PointCloud2` | `LIDAR_CONCAT`'s sweep in `base_link`, its `.pcd.bin` as it is: `x, y, z, intensity` float32 fields (intensity on the 0-255 scale), the ring after them padding (a run with a LiDAR) |
 | `/sensing/camera/<logical_id>/image_raw/compressed` | `sensor_msgs/msg/CompressedImage` | The camera's `.jpg`, byte for byte |
 | `/sensing/camera/<logical_id>/camera_info` | `sensor_msgs/msg/CameraInfo` | Beside each frame: its size, and the dataset's intrinsics and distortion (`plumb_bob`, or `rational_polynomial` for a camera with a lens) |
-| `/perception/object_recognition/ground_truth/objects` | `autoware_perception_msgs/msg/TrackedObjects` | The sample's annotations in `map`, as Autoware's tracker reports objects: `object_id` the instance token's 16 bytes, the class from the category (probability 1), the box's pose (`orientation_availability` AVAILABLE) and its velocity turned into its own frame, a `BOUNDING_BOX` of `(length, width, height)`; no covariance, acceleration or angular velocity |
+| `/perception/object_recognition/ground_truth/objects` | `autoware_perception_msgs/msg/TrackedObjects` | The sample's annotations in `map`, as Autoware's tracker reports objects: `object_id` the instance token's 16 bytes, the class from the category (probability 1; see below), the box's pose (`orientation_availability` AVAILABLE) and its velocity turned into its own frame, a `BOUNDING_BOX` of `(length, width, height)`; no covariance, acceleration or angular velocity |
+
+An object's class (`ObjectClassification`'s label) is its category's: the
+framework's names, and T4's other exact ones, as they are -- `car` CAR (1),
+`truck` TRUCK (2), `bus` BUS (3), `trailer` TRAILER (4), `motorcycle`
+MOTORCYCLE (5), `bicycle` BICYCLE (6), `pedestrian` PEDESTRIAN (7), `animal`
+ANIMAL (8). Any other name is read by its words, as the
+[replay](trajectory.md#replaying-a-recordings-road-users-replaytrafficaction)
+reads it (`replay.t4_dataset.kind_of_category`): a name with the word
+`trailer` or `animal` is a TRAILER or an ANIMAL, else
+the replay's kind gives the class (`vehicle.car` and
+`vehicle.emergency (ambulance & police)` CAR, `vehicle.bus (bendy & rigid)`
+BUS, `vehicle.bicycle` BICYCLE, `pedestrian.adult` PEDESTRIAN), and a name
+that names no road user (`movable_object.barrier`) is UNKNOWN (0).
 
 The message definitions are ROS 2 Humble's and `autoware_perception_msgs`'
 (autowarefoundation/autoware_msgs 1.13.0, whose `TrackedObjects` is unchanged
 on the wire since its 2024 releases), embedded in the package
 (`_ros2_msgdefs.py`), and each type's definition is in the file as its schema,
 so a reader decodes it without either installed. The bag is best effort as the
-dataset is: a failure is logged and the bag removed, the dataset stays. It
+dataset is: a failure is logged, and the dataset stays. The bag and its
+`metadata.yaml` are written to scratch files and renamed into place only once
+both are whole, so a failed write -- or one from a dataset with no sample --
+leaves an earlier bag and its `metadata.yaml` as they were, and a first one
+leaves no `input_bag/`. It
 uses the `t4` extra's `mcap` and `mcap-ros2-support`; a run asking for a bag
 without them is refused before anything starts. Any finished T4 dataset can be
 given its bag the same way: `autoware_carla_scenario.t4_bag.write_bag(

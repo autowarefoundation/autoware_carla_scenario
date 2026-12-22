@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import itertools
 import logging
 import queue
 import threading
@@ -152,6 +153,129 @@ _LOG_EVERY = 100
 #: ``wait`` it was not told of (:class:`_Receiver`); those it was told of are
 #: followed exactly, however many messages come.
 _HISTORY = 256
+
+#: The device options that can change how a ``lidar:MODEL`` codec dates its
+#: rays (a model a ``profiles`` file defines, the scan rate); the others
+#: (``http`` above all, which serves a port) stay out of the probe.
+_PROBE_OPTIONS = ("profiles", "angle_table", "rpm", "frame_rate")
+
+#: How far apart, degrees, the azimuths a rotating codec dates its rays
+#: from may be over its channels (an HDL-64E's spread about 19): a codec
+#: that scans frames dates its rays along a raster, from all over the
+#: circle; and the widest gap between the azimuths a codec keeps beyond
+#: which it keeps a partial field (an AT128's about 120 degrees).
+_ROTATING_SPREAD = 90.0
+_PARTIAL_GAP = 90.0
+
+#: Each ``lidar:MODEL`` codec (and its probe options, and hilspy) probed: the azimuth it
+#: dates scans from, or ``None`` (a frame scanner, or a failed probe).
+_ZEROS: Dict[str, Optional[float]] = {}
+_ZEROS_LOCK = threading.Lock()
+_zero_probes = itertools.count()
+
+#: The probe's scan's timestamp: a plausible epoch, as some models' packets
+#: cannot hold 1970.
+_PROBE_EPOCH = 1.7e9
+
+
+def _probe_rays(
+    hilspy: ModuleType, codec: str, options: Mapping[str, Any], period: float
+) -> Tuple[np.ndarray, np.ndarray]:
+    """The azimuths, degrees, of the rays of a ring of points, all around and
+    over many elevations, that *codec* keeps, and the time, seconds after the
+    scan's timestamp, it dates each at, read back through it in memory, the
+    clock advanced over a few of its scans' *period*."""
+    url = f"mem://hils-lidar-probe-{next(_zero_probes)}"
+    clock = hilspy.Clock(_PROBE_EPOCH)
+    receiver = hilspy.open(url, codec, frame="packet", **options)
+    try:
+        sender = hilspy.open(url, codec, clock=clock, **options)
+        try:
+            azimuth = np.radians(np.repeat(np.arange(0.0, 360.0, 2.0), 101))
+            elevation = np.radians(np.tile(np.linspace(-25.0, 25.0, 101), 180))
+            sender.send(
+                "scan",
+                {
+                    "x": 10.0 * np.cos(azimuth) * np.cos(elevation),
+                    "y": -10.0 * np.sin(azimuth) * np.cos(elevation),
+                    "z": 10.0 * np.sin(elevation),
+                    "intensity": np.full(len(azimuth), 100, np.uint8),
+                    "timestamp": _PROBE_EPOCH,
+                },
+            )
+            # Long enough for a slow sensor's packets, paced over its period.
+            clock.advance(3.0 * period + 1.0)
+            azimuths: List[np.ndarray] = []
+            times: List[np.ndarray] = []
+            while True:
+                packet = receiver.recv(0.0)
+                if packet is None:
+                    break
+                offset = np.asarray(packet["time"], float)
+                azimuths.append(np.asarray(packet["azimuth"], float))
+                times.append(float(packet["timestamp"]) - _PROBE_EPOCH + offset)
+        finally:
+            sender.close()
+    finally:
+        receiver.close()
+    if not azimuths:
+        raise ValueError("no rays came back")
+    # Some packets date their scans within the hour only.
+    after = (np.concatenate(times) + 1800.0) % 3600.0 - 1800.0
+    return np.concatenate(azimuths) % 360.0, after
+
+
+def _codec_zero(
+    hilspy: ModuleType, codec: str, options: Optional[Mapping[str, Any]] = None
+) -> Optional[float]:
+    """The azimuth, degrees, *codec* starts a scan at, dating each ray after
+    the scan's timestamp by its azimuth: read off what it does, not its
+    name, which hilspy takes in any case and by aliases, and a ``profiles``
+    file can make up.  ``None`` for a codec that dates its rays along a
+    frame's raster (Seyond, Cepton), or one it could not probe (logged
+    once, a warning)."""
+    given = {k: options[k] for k in _PROBE_OPTIONS if options and k in options}
+    if "rpm" not in given and "frame_rate" not in given:
+        given["rpm"] = 600.0
+    key = repr((id(hilspy), codec, sorted(given.items())))
+    with _ZEROS_LOCK:
+        if key in _ZEROS:
+            return _ZEROS[key]
+        zero: Optional[float] = None
+        try:
+            period = (
+                1.0 / float(given["frame_rate"])
+                if "frame_rate" in given
+                else 60.0 / float(given["rpm"])
+            )
+            azimuth, dated = _probe_rays(hilspy, codec, given, period)
+            # The azimuth each ray would be dated from, were the codec's a
+            # rotation: the same for all, but for its channels' offsets.
+            dated_from = (azimuth - dated / period * 360.0) % 360.0
+            first = dated_from[int(np.argmin(dated))]
+            spread = (dated_from - first + 180.0) % 360.0 - 180.0
+            if spread.max() - spread.min() <= _ROTATING_SPREAD:
+                kept = np.sort(azimuth)
+                gap = np.diff(np.append(kept, kept[0] + 360.0)).max()
+                # hilspy dates a whole revolution from azimuth 0; a partial
+                # field from its earliest channel's start, cut just before.
+                zero = (
+                    float((first + spread.min() - 0.5) % 360.0)
+                    if gap > _PARTIAL_GAP
+                    else 0.0
+                )
+            _ZEROS[key] = zero
+            return zero
+        except Exception:  # noqa: BLE001 - not knowing keeps the old dating
+            logger.debug("could not probe %s", codec, exc_info=True)
+        logger.warning(
+            "%s: could not probe the LiDAR codec's dating; keeping the "
+            "first-ray dating (each revolution dated by when its sweep started)",
+            codec,
+        )
+        _ZEROS[key] = None
+        return None
+
 
 OpenChannel = Callable[..., "hilspy.Channel"]
 
@@ -314,19 +438,39 @@ class _MessageDevice:
     """A device sent periodic messages filled from the ego's signals, while a
     scenario runs."""
 
-    def __init__(self, spec: DeviceSpec, channel: "hilspy.Channel") -> None:
+    def __init__(
+        self,
+        spec: DeviceSpec,
+        channel: "hilspy.Channel",
+        error: "type[Exception]",
+    ) -> None:
         self.spec = spec
         self.channel = channel
+        # What hilspy raises when it refuses a message (``hilspy.Error``).
+        self._error = error
         self._periodics: List[Tuple[MessageSpec, "hilspy.Periodic"]] = []
         self._errors: Dict[str, Optional[str]] = {}
 
     def start(self, signals: Mapping[str, float]) -> None:
-        """Start sending the messages, filled from *signals*."""
+        """Start sending the messages, filled from *signals*.
+
+        Raises:
+            HilsStepError: hilspy refused a message (no period and no cycle
+                time in the codec's network description, an unknown message
+                or field name: its error, or a ``TypeError`` or
+                ``ValueError``); none of the device's messages is left sent.
+        """
         self.stop()
         for message in self.spec.messages:
-            periodic = self.channel.every(
-                message.period, message.name, message.values(signals)
-            )
+            values = message.values(signals)
+            try:
+                periodic = self.channel.every(message.period, message.name, values)
+            except (self._error, TypeError, ValueError) as exc:
+                self.stop()
+                raise HilsStepError(
+                    f"{self.spec.name}: {message.name} cannot be sent "
+                    f"periodically ({exc})"
+                ) from exc
             self._periodics.append((message, periodic))
             logger.info(
                 "%s: %s every %.3f s", self.spec.name, message.name, periodic.period
@@ -431,6 +575,14 @@ class _SensorDevice:
                 target=self._send_loop, name=f"hils-{spec.name}", daemon=True
             )
             self._thread.start()
+        #: Where a LiDAR codec dates its scans from, on the simulated clock
+        #: (#3989): probed once, here, not while the clock may follow the
+        #: wall clock.
+        self._zero: Optional[float] = (
+            _codec_zero(hilspy, spec.codec, spec.options)
+            if self._outbox is None and sensor_spec.is_lidar
+            else None
+        )
 
     @property
     def attached(self) -> bool:
@@ -483,7 +635,12 @@ class _SensorDevice:
                     if "horizontal_fov" in attributes
                     else 360.0
                 )
-                revolution = LidarRevolution(frequency, dt, fov)
+                # On the simulated clock a rotating sensor's revolutions
+                # start at the azimuth the codec dates them from (#3989):
+                # horizontal angle zero + fov / 2.
+                zero = self._zero
+                start_angle = None if zero is None else (zero + 0.5 * fov) % fov
+                revolution = LidarRevolution(frequency, dt, fov, start_angle)
             with self._convert_lock:
                 self._revolution = revolution
                 self._last_start = None
@@ -633,11 +790,20 @@ class _SensorDevice:
                     # on the wall clock: an empty scan would still go out
                     # as a revolution of empty packets (#2855).
                     return None
-                fields = dict(lidar_scan_fields(revolution, spec.intensity_scale))
-                # Date the revolution by when its first ray fired, on the
+                # Date the revolution by when CARLA measured it, on the
                 # simulated clock, not by its send: a renderer (carla_canvas)
                 # can deliver a measurement ticks after the world took it.
                 began = self._revolution.start_time
+                if began is not None and self._revolution.start_angle is not None:
+                    # A rotating sensor's revolution starts at the azimuth
+                    # the codec dates it from, and the codec dates each ray
+                    # after it as the sweep reached it.  CARLA measures a
+                    # tick's rays at its end, from a sweep through the tick:
+                    # half a tick later centres each ray on its measurement,
+                    # and keeps the revolutions a period apart, so that no
+                    # ray is dated before the last revolution's (#3989).
+                    began += 0.5 * self._revolution.tick
+                fields = dict(lidar_scan_fields(revolution, spec.intensity_scale))
                 dated = (
                     None
                     if began is None or self._clock_time is None
@@ -830,6 +996,8 @@ class HilsBridge:
         self._link: Optional[RunnerLink] = None
         self._client: Optional["carla.Client"] = None
         self._world: Optional["carla.World"] = None
+        #: Why the last attempt to reach CARLA failed (:meth:`run`).
+        self._connect_error: Optional[BaseException] = None
         self._map: Optional["carla.Map"] = None
         self._ego: Optional["carla.Actor"] = None
         self._signals: Dict[str, float] = {}
@@ -935,7 +1103,7 @@ class HilsBridge:
                 )
                 continue
             if spec.messages:
-                self._messages.append(_MessageDevice(spec, channel))
+                self._messages.append(_MessageDevice(spec, channel, self._hilspy.Error))
             if spec.inputs or spec.name in waited:
                 self._receivers[spec.name] = _Receiver(
                     spec, channel, self._on_input, waited.get(spec.name, ())
@@ -1256,9 +1424,10 @@ class HilsBridge:
         ``hils.on_stale=hold`` held for the whole run (#2662).
 
         Raises:
-            HilsStepError: A channel still stops data, or CARLA cannot be
+            HilsStepError: A channel still stops data, CARLA cannot be
                 read (its map, its snapshot: the server is down or
-                restarting, #2557) -- the scenario does not start -- or a
+                restarting, #2557), or hilspy refuses a periodic message
+                (#3897) -- the scenario does not start -- or a
                 scenario_start or warmup step failed (the scenario is still
                 running, and ends as any other).
         """
@@ -1286,7 +1455,6 @@ class HilsBridge:
             raise HilsStepError(
                 f"CARLA cannot be read ({exc}); the scenario does not start"
             ) from exc
-        self._active = True
         if state is None:
             state = EgoState(
                 time=float(snapshot.timestamp.elapsed_seconds),
@@ -1295,14 +1463,23 @@ class HilsBridge:
                 rotation=(0.0, 0.0, 0.0),
             )
         self._signals = ego_signals(state)
+        # Started before the scenario is active: a message hilspy refuses
+        # (#3897) stops those already started and leaves no scenario.
+        try:
+            for message_device in self._messages:
+                message_device.start(self._signals)
+        except HilsStepError as exc:
+            for message_device in self._messages:
+                message_device.stop()
+            self._ego = None
+            raise HilsStepError(f"{exc}; the scenario does not start") from exc
+        self._active = True
         logger.info(
             "scenario %sstarts: ego %d (%s)",
             f"{scenario!r} " if scenario else "",
             ego.id,
             ego.type_id,
         )
-        for message_device in self._messages:
-            message_device.start(self._signals)
         dt = float(snapshot.delta_seconds) or FIXED_DELTA_SECONDS
         failed: List[str] = []
         try:
@@ -1620,6 +1797,17 @@ class HilsBridge:
             # nothing is started for it, nor answered to the next run.
             logger.debug("skipped the start of connection %d: it has gone", conn)
             return
+        if self._world is None:
+            # CARLA has not been reached yet (run() keeps trying): the run
+            # fails at once rather than wait out its ready timeout (#3898).
+            cfg = self.config
+            reason = f"CARLA at {cfg.host}:{cfg.port} cannot be reached"
+            if self._connect_error is not None:
+                # The cause shows: a version mismatch, a wrong address, ...
+                reason += f" ({self._connect_error})"
+            logger.error("a run started while %s", reason)
+            _reply(link, conn, {"type": "error", "message": reason})
+            return
         if self._active:
             self._finish()
         with self._forward_lock:
@@ -1827,7 +2015,8 @@ class HilsBridge:
         """Start up, connect, and serve runs and ticks until :meth:`stop`.
 
         A CARLA server that is not up yet is waited for (the startup steps
-        have run by then).
+        have run by then), the runs' requests served meanwhile: a run that
+        starts then gets an ``error`` (#3898).
 
         A :meth:`stop` during the startup steps ends them (:meth:`_pump`), and
         the bridge returns without reaching CARLA; :meth:`close` still runs
@@ -1852,6 +2041,7 @@ class HilsBridge:
             try:
                 self.connect()
             except RuntimeError as exc:
+                self._connect_error = exc
                 logger.log(
                     logging.DEBUG if attempts else logging.WARNING,
                     "no CARLA at %s:%d (%s); retrying every %.0f s",
@@ -1861,11 +2051,24 @@ class HilsBridge:
                     _CONNECT_RETRY_S,
                 )
                 attempts += 1
-                self._stop.wait(_CONNECT_RETRY_S)
+                self._serve_while_waiting(_CONNECT_RETRY_S)
+        if self._stop.is_set():
+            return
         logger.info("ready: waiting for scenarios (ego %r)", self.config.role_name)
         while not self._stop.is_set():
             self.handle_events()
             self.step(_TICK_POLL_S)
+
+    def _serve_while_waiting(self, seconds: float) -> None:
+        """Wait *seconds* (less on :meth:`stop`), serving the runs' requests
+        meanwhile: the run link is up before CARLA is reached (#3898)."""
+        deadline = time.monotonic() + seconds
+        while not self._stop.is_set():
+            self.handle_events()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                return
+            self._stop.wait(min(remaining, _TICK_POLL_S))
 
     def stop(self) -> None:
         """Have :meth:`run` return after the tick it is serving; a lifecycle

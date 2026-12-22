@@ -4,10 +4,10 @@
 authored in this repository; its Python modules are generated into
 `src/autoware_carla_scenario/autoware_bridge/_proto/`.
 
-The [T4Scene SDK](https://github.com/tier4/T4Scene/pull/61) supplies the Python
+The [T4Scene SDK](https://github.com/tier4/T4Scene/releases/tag/v1.1.0) supplies the Python
 messages for Scenes, map resources and individual policy decisions. Update its
 revision in the package manifest and refresh the workspace lock with `uv lock`.
-The SDK generates its own bindings during installation.
+The SDK wheel includes its generated bindings.
 
 `pedestrian_motion/v0/pedestrian_motion.proto` is the `PedestrianMotion` contract
 between `SmartPedestrianControllerAction` (the client) and a pedestrian motion

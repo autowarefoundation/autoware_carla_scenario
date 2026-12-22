@@ -143,6 +143,8 @@ alone). The page connects to it, and its tools act on the page:
   is, not to `write-scenario`: that skill writes a scenario package's files.
 - **Outside a Git repository.** The agent starts without the skills.
 - **Keep the page open.** A reload reconnects; a second tab needs its own
+  pairing. A tab that pairs with the same bridge (a duplicated tab copies the
+  pairing) takes the link over: the first tab lets go of it and forgets its
   pairing.
 - **Browser permission.** The browser may ask to let the site reach this
   computer: allow it.

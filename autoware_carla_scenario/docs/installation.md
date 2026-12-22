@@ -184,15 +184,19 @@ converter separately when you need to generate a map.
     uv sync
     ```
 
-    The CARLA client arrives with its native library; nothing more to
-    build (see [CARLA client](#carla-client)).
+    The CARLA client arrives with its native library (see
+    [CARLA client](#carla-client)). The workspace's `stl_driver` member is
+    built by maturin from Rust, so in a checkout `uv sync` compiles it and
+    needs a Rust toolchain (stable `cargo`, via [rustup](https://rustup.rs));
+    installing the package from PyPI does not.
 
 !!! note
     The Lanelet2 binding comes from
     [`simple-lanelet2`](https://github.com/hakuturu583/simple_lanelet2)
     as a prebuilt wheel, so `uv sync` needs no apt packages and no C++
     toolchain on any host, and the CARLA client's wheel carries its native
-    library, so no `cc` either.
+    library, so no `cc` either. Only `stl_driver` compiles native code, from
+    Rust (above).
 
 ### From a Wheel
 
@@ -229,7 +233,10 @@ checkout of this repository that is a `.env` at its root (copy
 `autoware_carla_scenario/.env.example` there), found from anywhere inside it.
 Since the file can set `CARLA_EXECUTABLE`, the program the runner launches,
 run the framework only from a directory whose `.env` (and its parents') you
-trust. The most common variables:
+trust. The file is read as UTF-8; one that is not, that cannot be
+read, or that sets a variable the environment cannot hold (a NUL byte, a name
+with `=`) is skipped -- none of its variables set -- with a one-line warning on
+stderr naming it, and the command carries on without it. The most common variables:
 
 | Variable | Required | Description |
 |----------|----------|-------------|
@@ -287,7 +294,7 @@ The package's runtime dependencies (declared in `pyproject.toml`):
   package's `requires-python` for its wheelhouse
 - `carla-driver-interface>=2.9.0,<3`, `grpcio>=1.60`,
   `protobuf>=6.31.1,<8` — the gRPC contract to an external driver policy
-- [T4Scene SDK](https://github.com/tier4/T4Scene/pull/61) — live observations,
+- [T4Scene SDK](https://github.com/tier4/T4Scene/releases/tag/v1.1.0) — live observations,
   policy decisions, replay and Scene exports. The workspace pins v1.1.0.
 - `orjson>=3.13.0` — serialises the trajectory log
 - `sentry-sdk>=2.20,<4` (2.x and 3.x) — builds the [crash reports](crash_reports.md), written

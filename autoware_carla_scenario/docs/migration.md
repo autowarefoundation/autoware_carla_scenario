@@ -67,9 +67,13 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
 
 ## Use the T4Scene SDK for Scenes and decisions
 
-ACS now depends on the [official SDK](https://github.com/tier4/T4Scene/pull/61).
+ACS now depends on the [T4Scene v1.1.0 SDK](https://github.com/tier4/T4Scene/releases/tag/v1.1.0).
 Replace imports from `autoware_carla_scenario.t4_scene._proto` with
-`t4scene.protobuf`. The SDK supplies the only copy of these descriptors in the process.
+`t4scene.protobuf`. The SDK supplies the descriptors under `t4_scene/protobuf/`,
+the same names used by ACS since the vendored v1.1.0 contract. Earlier
+bindings with names such as `t4_scene.proto` can cause duplicate symbol
+errors when loaded in the same process. Existing Scene and map files remain readable.
+
 Use `t4scene.PlanningOutput` and `t4scene.ControlOutput` for individual policy decisions.
 The SDK validates the whole plan, including any supplied motion fields, before ACS
 tracks candidate zero. A plan with only poses and timing remains valid.

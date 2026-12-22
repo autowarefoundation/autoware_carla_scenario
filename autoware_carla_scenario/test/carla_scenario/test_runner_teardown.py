@@ -1056,6 +1056,45 @@ def _stand_in_run(
     return runner, world, write_result, result
 
 
+def test_a_latched_handbrake_is_checked_after_every_brake_release_tick(
+    tmp_path: Path,
+) -> None:
+    # The init phase's release can leave the handbrake of a vehicle driven by
+    # Ackermann control latched (autowarefoundation/autoware_carla_interface_v2#6): each tick the
+    # brakes take to come off is followed by a check that releases it again.
+    from autoware_carla_scenario.entity.ego import EgoVehicle
+    from autoware_carla_scenario.scenario_runner import _brake_release_ticks
+
+    ego = EgoVehicle()
+    observations: list[int] = []
+    checks: list[tuple[int, int]] = []
+    runners: list[ScenarioRunner] = []
+
+    def check(world: Any, attempt: int, scenario_name: str) -> None:
+        checks.append((attempt, world.tick.call_count))
+
+    with (
+        patch.object(ScenarioRunner, "_release_vehicles") as release,
+        patch.object(ScenarioRunner, "_release_latched_vehicles", side_effect=check),
+        patch.object(
+            ego, "spawn", return_value=SimpleNamespace(id=7, type_id="vehicle.x")
+        ),
+        patch.object(
+            ego,
+            "on_brake_release_tick",
+            side_effect=lambda world: observations.append(world.tick.call_count),
+        ),
+    ):
+        release.side_effect = lambda world: checks.append((0, world.tick.call_count))
+        _stand_in_run(tmp_path, ego=ego, runner_out=runners)
+
+    ticks = _brake_release_ticks(runners[0]._world)  # type: ignore[arg-type]
+    (_, released_at), *rest = checks
+    assert rest == [(n, released_at + n) for n in range(1, ticks + 1)]
+    # The driver still receives each frame while the runner releases the brakes.
+    assert observations == [frame for _, frame in rest]
+
+
 def test_the_recorder_is_handed_an_absolute_path_for_a_relative_output_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -227,9 +227,12 @@ A name looks like a secret when, lowercased, it contains `token`,
 includes `api_key`, `apikey`, `access_key`, `private_key`, `auth`,
 `authorization`, `session`, `sessionid`, `cookie` and `csrf`. Containing is
 the safe choice: `tokens`, `token_count`, `max_tokens`, `secretary` and
-`password_file` are filtered too. `key`, `sid` and `auth` count only as the
-whole name, so `lane_key`, `inside` and `author` are kept. Each name of the
-fixed list counts written with `-` as with `_`: `api-key`, `X-Api-Key` and
+`password_file` are filtered too. `auth` counts only as the whole name, so
+`author` is kept. `key` and `sid` are not filtered at all, as in the Sentry
+SDK's own list: a local or a field named `key`, `lane_key` or `sid` is sent
+as it is (a scenario control's `key` names a config key, and its diagnostics
+would be lost), so name a secret `api_key`, `access_key` or `*_token`. Each
+name of the fixed list counts written with `-` as with `_`: `api-key`, `X-Api-Key` and
 `--api-key` are filtered as `api_key` is.
 
 The rule applies to:
@@ -325,7 +328,10 @@ from the sent `context.json` and sends a `repro.sh` written without the
 
 Each line of a text is filtered by two passes (#3088). A report sends no
 more of any text than with the first pass alone -- after the URL redaction
-and size limit that follow too:
+and size limit that follow too, except that the sent `log.txt` and
+`traceback.txt` are scrubbed by both passes before their cut (#3945), so
+they can keep more of their start, filtered by both passes, than the first
+pass alone would:
 
 | Pass | Filters | Decides |
 | --- | --- | --- |
@@ -377,7 +383,12 @@ write:
   `config.yaml`. A longer file is cut to the limit, with a line saying how many
   bytes were dropped (the room that line takes included); under a limit too
   small to hold that line, the file is cut without it. `log.txt` and `traceback.txt` keep their end, where the error is;
-  `config.yaml` keeps its start. At the default length, `log.txt` fits in this
+  `config.yaml` keeps its start. The sent `log.txt` and `traceback.txt` are
+  scrubbed whole and cut after (#3945), so a cut in the middle of a secret
+  value or of a quoted key never leaves part of it whose name was cut off;
+  the files written are cut as they are. Scrubbing the whole file costs time
+  roughly in proportion to its size (about a second per MB), more than
+  before only when a DSN is set and the file is over the limit. At the default length, `log.txt` fits in this
   limit, and a config is a few kilobytes. `context.json` and `repro.sh` are
   small and never cut: cut, they would be neither JSON nor a script. The
   Sentry SDK bounds `event.json` itself: it shortens long values and caps how

@@ -255,7 +255,11 @@ same on every supported Python version.
   `scenario-slurm collect` reports such values of a record an older worker
   wrote as `null` in `batch_results.json`, and leaves the record itself as it
   is
-- A summary table is printed at the end with per-scenario pass/fail status
+- A summary table is printed at the end with per-scenario pass/fail status;
+  text the terminal's encoding cannot show (such a file name's lone
+  surrogate) is printed as a backslash escape (`\udce9`) rather than ending
+  the table; a stdout that writes surrogates back as bytes (the C locale,
+  Python's UTF-8 mode) prints the file name's bytes as they are
 - A case that cannot run at all -- its run raises on every attempt
   (`server.cooldown_max_retries`), e.g. a spawn point with no ground under it --
   does not end the batch: it is reported as `[ERROR]` with the error, its
@@ -1282,11 +1286,14 @@ uv run scenario scenario='intersection_passing/*' \
   `Error: --resume-into DIR: ...` and exit 2, before anything is built or
   removed: a directory that does not exist or holds no `batch_results.json`,
   a summary that cannot be read or lists other cases, a SLURM batch's
-  directory, a `--resume-from` past a case it has no result for, a case
-  whose stem is not its scenario class's, and a summary written before
-  batches recorded their cases' stems (resume such a batch into a new
-  directory, without `--resume-into`: which of its outputs belong to the
-  cases run again cannot be told, so nothing is removed). The summary does
+  directory, a `--resume-from` past a case it has no result for, and a
+  summary written before batches recorded their cases' stems (resume such a
+  batch into a new directory, without `--resume-into`: which of its outputs
+  belong to the cases run again cannot be told, so nothing is removed). A
+  case whose stem is not its scenario class's is refused the same way, but
+  only once the scenarios are built and statically checked and the map is
+  resolved (which may fetch it), since the check needs each case's class;
+  that is still before anything is removed or run. The summary does
   not record the command line's overrides: give the ones the batch ran with.
 - If the summary cannot be rewritten before the outputs are removed (a full
   disk, an I/O error), nothing is removed or run: the batch stops with
@@ -1918,7 +1925,7 @@ one warns that it is ignored and says the above.
 | `map.projector_type` | str \| null | `null` | Projection the Lanelet2 map is read with (`mgrs`, `utm`, `local_xy`, `local_cartesian` or `transverse_mercator`). If `null`, taken from the map's `map_projector_info.yaml` |
 | `map.overwrite_xodr` | bool | `false` | Install `map.xodr_path` into the CARLA asset named by `<MAP_NAME>_PATH` before loading the map, replacing CARLA's own road network (`map=nishishinjuku` turns it on). The installed file stays overwritten after the run; its original is kept as `<file>.orig` ([maps.md](maps.md#opendrive-comes-from-carla)) |
 | `map.no_3d_model_lanelet_ids` | list[int] | `[]` | Lanelet IDs to exclude from sweeps (no ground geometry) |
-| `map.pack` | str \| null | `null` | CARLA content pack the map is mounted from: `OWNER/REPO/PACK[@VERSION]`, or `OWNER/REPO` to take the newest pack providing `map.name`. Its Lanelet2 map and OpenDRIVE are read, and it is installed and mounted on the server before the map loads ([content_packs.md](content_packs.md)). `map.directory` wins over it; it wins over `map.source` |
+| `map.pack` | str \| null | `null` | CARLA content pack the map is mounted from: `OWNER/REPO/PACK[@VERSION]`, or `OWNER/REPO` to take the newest pack providing `map.name`, with `hf:` before either for a pack repository on Hugging Face. Its Lanelet2 map and OpenDRIVE are read, and it is installed and mounted on the server before the map loads ([content_packs.md](content_packs.md)). `map.directory` wins over it; it wins over `map.source` |
 | `map.pack_sha256` | str \| null | `null` | Pins `map.pack` to one artifact by its SHA-256 |
 
 Map paths can use environment variables with Hydra's OmegaConf resolver:
@@ -2265,7 +2272,7 @@ started in the same second as another run or a batch gets `HH-MM-SS-1`, then
 | `{ScenarioName}_gate.json` | A logical scenario's gate record: its case, outcome and the ego's drive in the route's frame, which `scenario-gate` judges the scenario's gate from (a document with a gate only, see [Gates](gate.md)) |
 | `{ScenarioName}_odd.tar.gz` | The run's ODD as the files it was read from (an ODD read from OpenODD YAML; openodd's transmission archive, named by its revision; see [Versions of an ODD](odd.md#versions-of-an-odd)) |
 | `{ScenarioName}_requirements.lock` | What the run ran with: every installed distribution pinned, in the requirements format (`pip install -r`), headed by the framework, the scenario's package, Python and the platform. A distribution from git is pinned to its commit; an editable one (a checkout) names its directory, commit and whether it had uncommitted changes (`dirty`: `null` in `_environment.json`, "uncommitted changes unknown" in the lock, when `git status` failed or timed out) |
-| `{ScenarioName}_environment.json` | The same, structured; `_result.json` carries its summary (`environment`: the framework, the scenario's package -- the distribution providing the scenario class's module, or, for one installed editable, the checkout holding its file --, key dependencies, and the lock's id -- the SHA-256 of what it pins -- so runs on one environment can be found by it) |
+| `{ScenarioName}_environment.json` | The same, structured; `_result.json` carries its summary (`environment`: the framework, the scenario's package -- the distribution providing the scenario class's module, or, for one installed editable, the checkout holding its file; of a namespace package shared by several distributions, or installed editable beside one that provides it, the first listed whose installed files hold the module's file; else the first listed whose files cannot rule it out (no readable RECORD, such as an egg-info install); else, only when every listed one's RECORD was read and lists that file nowhere, the editable or local one whose checkout holds it; else the first listed --, key dependencies, and the lock's id -- the SHA-256 of what it pins -- so runs on one environment can be found by it) |
 | `{ScenarioName}.trajectory.jsonl` | The run, tick by tick, and the map, plan, conditions and verdict ([Trajectory Log](trajectory_log.md)); make it a Rerun recording to see the run ([Seeing a run](#seeing-a-run)), or a T4Scene (tier4/T4Scene) with `scenario-t4scene` ([T4 Scene](t4_scene.md)), or a Waymo Open Sim Agents Challenge rollout with `scenario-wosac` ([WOSAC Rollouts](wosac.md)) |
 | `{ScenarioName}.rrd` | The Rerun recording of the trajectory log, with `rerun.enabled=true` ([Seeing a run](#seeing-a-run)) |
 | `{ScenarioName}.sensors.rrd` | The driver's sensors recorded during the run (`rerun.lidar`, `rerun.cameras`); merged into `{ScenarioName}.rrd` and removed, so only left behind by a run or merge that did not finish ([Sensors in the recording](#sensors-in-the-recording)) |

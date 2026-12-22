@@ -200,7 +200,30 @@ impl Clock for WallClock {
 /// session); any other exception is kept and raised once the step is over.
 struct PyRoad {
     callable: Py<PyAny>,
+    /// Whether `callable` has a true `can_bridge` and a
+    /// `barriers_across(from, to)`: only then is the road carried across an
+    /// unmapped painted area.
+    bridges: bool,
     raised: Option<PyErr>,
+}
+
+impl PyRoad {
+    /// The answer of a call to the map, `Ok` or an error the core can carry;
+    /// an exception other than `ValueError` is kept to be raised after the
+    /// step.
+    fn answer<T>(&mut self, py: Python<'_>, answer: PyResult<T>) -> Result<T, Error> {
+        match answer {
+            Ok(value) => Ok(value),
+            Err(error) if error.is_instance_of::<PyValueError>(py) => {
+                Err(Error::new(error.to_string()))
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.raised = Some(error);
+                Err(Error::new(message))
+            }
+        }
+    }
 }
 
 impl RoadMap for PyRoad {
@@ -215,25 +238,38 @@ impl RoadMap for PyRoad {
                 .callable
                 .call1(py, (points.to_vec(), headings.to_vec(), reach_m))
                 .and_then(|v| v.extract::<(Vec<f64>, Vec<f64>)>(py));
-            match answer {
-                Ok((left, right)) if left.len() == points.len() && right.len() == points.len() => {
-                    Ok((left, right))
-                }
-                Ok((left, right)) => Err(Error::new(format!(
+            let (left, right) = self.answer(py, answer)?;
+            if left.len() != points.len() || right.len() != points.len() {
+                return Err(Error::new(format!(
                     "the map answered {} and {} extents for {} points",
                     left.len(),
                     right.len(),
                     points.len()
-                ))),
-                Err(error) if error.is_instance_of::<PyValueError>(py) => {
-                    Err(Error::new(error.to_string()))
-                }
-                Err(error) => {
-                    let message = error.to_string();
-                    self.raised = Some(error);
-                    Err(Error::new(message))
-                }
+                )));
             }
+            Ok((left, right))
+        })
+    }
+
+    fn can_bridge(&self) -> bool {
+        self.bridges
+    }
+
+    fn barriers_across(&mut self, from: &[[f64; 2]], to: &[[f64; 2]]) -> Result<Vec<bool>, Error> {
+        Python::attach(|py| {
+            let answer = self
+                .callable
+                .call_method1(py, "barriers_across", (from.to_vec(), to.to_vec()))
+                .and_then(|v| v.extract::<Vec<bool>>(py));
+            let barred = self.answer(py, answer)?;
+            if barred.len() != from.len() {
+                return Err(Error::new(format!(
+                    "the map answered {} barriers for {} segments",
+                    barred.len(),
+                    from.len()
+                )));
+            }
+            Ok(barred)
         })
     }
 }
@@ -282,16 +318,28 @@ impl Driver {
 
     /// One policy step: a `StepInput` in, a `StepOutput` out (JSON). With
     /// `road`, a lateral offset is kept on the road it describes; without,
-    /// the input's `road_extents` (or nothing) does.
+    /// the input's `road_extents` (or nothing) does. The road goes on across
+    /// an unmapped painted area only when `road` has a true `can_bridge` and a
+    /// `barriers_across(from, to)` that says no barrier lies across it.
     #[pyo3(signature = (input, road = None))]
     fn step(&self, py: Python<'_>, input: &str, road: Option<Py<PyAny>>) -> PyResult<String> {
         let input: StepInput = parse(input, "step input")?;
+        let bridges = match &road {
+            Some(callable) => {
+                let callable = callable.bind(py);
+                callable.hasattr("barriers_across")?
+                    && callable.hasattr("can_bridge")?
+                    && callable.getattr("can_bridge")?.is_truthy()?
+            }
+            None => false,
+        };
         let (output, raised) = py.detach(|| -> PyResult<_> {
             let mut driver = self.lock()?;
             Ok(match road {
                 Some(callable) => {
                     let mut map = PyRoad {
                         callable,
+                        bridges,
                         raised: None,
                     };
                     let output = driver.step_with_road(&input, Some(&mut map));

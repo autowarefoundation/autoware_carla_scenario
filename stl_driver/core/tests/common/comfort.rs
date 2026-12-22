@@ -23,6 +23,14 @@ pub fn plan_xy(
     rollout::plan_xy(params, inputs, config, &Envelope::Comfort.bounds(config))
 }
 
+pub fn plan_xy_paced(
+    params: &Params,
+    inputs: &RolloutInputs,
+    config: &StlDriverConfig,
+) -> (Vec<P2>, Vec<f64>) {
+    rollout::plan_xy_paced(params, inputs, config, &Envelope::Comfort.bounds(config))
+}
+
 pub fn accel_params(accel_mps2: f64, config: &StlDriverConfig, accel0_mps2: f64) -> Params {
     optimizer::accel_params(accel_mps2, &Envelope::Comfort.bounds(config), accel0_mps2)
 }

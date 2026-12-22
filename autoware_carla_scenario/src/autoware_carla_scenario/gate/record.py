@@ -199,6 +199,13 @@ class GateCase:
         drawn_parameters: The parameters the expansion drew for the run, as
             :attr:`parameters` writes them; not part of :attr:`key`.  Empty
             when none was drawn, and in a record written before.
+        matches_counted: Whether :attr:`case_count` counts the route matches
+            alone, not the grid's combinations on them: a run that was not
+            expanded counts the matches it searched itself, and knows no
+            grid.  The case coverage then judges the case by its route
+            (:attr:`route_key`), in the unit of its count (#3986); its
+            :attr:`key` still holds its parameters.  ``False`` in a record
+            written before it was recorded.
     """
 
     map: str
@@ -210,6 +217,7 @@ class GateCase:
     segment_lanelets: tuple[int, ...] = ()
     parameters: str = ""
     drawn_parameters: str = ""
+    matches_counted: bool = False
 
     @property
     def key(self) -> tuple[str, tuple[int, ...], tuple[int, ...]]:
@@ -258,6 +266,12 @@ class GateCase:
         where = f"{self.map} [{kept}]" if kept else self.map
         return where, self.lanelet_ids, self.segment_lanelets
 
+    @property
+    def route_key(self) -> tuple[str, tuple[int, ...], tuple[int, ...]]:
+        """:attr:`key` without the parameters: the route match alone, the
+        unit a :attr:`case_count` of :attr:`matches_counted` counts in."""
+        return self.map, self.lanelet_ids, self.segment_lanelets
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "map": self.map,
@@ -269,6 +283,7 @@ class GateCase:
             "segment_lanelets": list(self.segment_lanelets),
             "parameters": self.parameters,
             "drawn_parameters": self.drawn_parameters,
+            "matches_counted": self.matches_counted,
         }
 
     @classmethod
@@ -280,10 +295,17 @@ class GateCase:
                 not a JSON array, or its index, case count, a lanelet id or a
                 segment's lanelet count is no whole number, or a segment's
                 end is no finite JSON number or below the one before it
-                (:func:`_segment_ends`).
+                (:func:`_segment_ends`), or ``matches_counted`` is no JSON
+                boolean.
         """
         if not isinstance(raw, dict):
             raise ValueError(f"the case is not a JSON object ({type(raw).__name__})")
+        matches_counted = raw.get("matches_counted", False)
+        if not isinstance(matches_counted, bool):
+            raise ValueError(
+                "case 'matches_counted' is not a JSON boolean "
+                f"({type(matches_counted).__name__})"
+            )
         return cls(
             map=str(raw.get("map") or ""),
             index=_whole(raw, "index"),
@@ -294,6 +316,7 @@ class GateCase:
             segment_lanelets=_wholes(raw, "segment_lanelets"),
             parameters=str(raw.get("parameters") or ""),
             drawn_parameters=str(raw.get("drawn_parameters") or ""),
+            matches_counted=matches_counted,
         )
 
 

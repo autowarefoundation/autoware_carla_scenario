@@ -134,9 +134,10 @@ added to the registry gets its form without a change to the editor.
   timeout always ends the run, FAIL conditions or not, so a document needs no
   Timeout card.
 - **Entity**: id (renaming updates every reference), kind, blueprint, initial
-  speed, size, colour, the spawn (a fixed lanelet with `s`, `t` and heading;
-  or a constraint search, whose constraints are edited as YAML) and, for the
-  ego, the goal and who drives it.
+  speed, size, colour, the spawn (a fixed lanelet with `s`, `t` and heading,
+  in radians from the lane's direction, counter-clockwise; or a constraint
+  search, whose constraints are edited as YAML) and, for the ego, the goal and
+  who drives it.
 - **Action**: type (grouped by category), actor, phase, *Fire only once*,
   *Override a running action*, its parameters and its **trigger**: a tree of
   conditions composed with *All*, *Any* and *Not* (and *Sticky*, *Held for*);

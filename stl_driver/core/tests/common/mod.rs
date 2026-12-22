@@ -8,8 +8,9 @@ pub mod scenario;
 
 use stl_driver_core::geometry::Pose;
 use stl_driver_core::perception::{Actor, LightObservation, LightState};
+use stl_driver_core::road::RoadMap;
 use stl_driver_core::stop_sign::{StopLineKind, StopLineObservation};
-use stl_driver_core::{StepInput, StepOutput};
+use stl_driver_core::{Error, StepInput, StepOutput};
 
 pub struct World {
     pub time_us: i64,
@@ -118,5 +119,74 @@ impl World {
             }
             *lx = next;
         }
+    }
+}
+
+/// A straight road along x in the map's frame, drivable over each of
+/// `spans` across it, `(low y, high y)`, and nowhere else, with a barrier
+/// (a road border, say) along it at each y of `barriers`; how often it was
+/// asked where the road is.
+pub struct Strips {
+    pub spans: Vec<(f64, f64)>,
+    pub barriers: Vec<f64>,
+    pub asked: usize,
+}
+
+impl Strips {
+    pub fn new(spans: &[(f64, f64)]) -> Strips {
+        Strips {
+            spans: spans.to_vec(),
+            barriers: Vec::new(),
+            asked: 0,
+        }
+    }
+
+    pub fn with_barriers(spans: &[(f64, f64)], barriers: &[f64]) -> Strips {
+        Strips {
+            barriers: barriers.to_vec(),
+            ..Strips::new(spans)
+        }
+    }
+}
+
+impl RoadMap for Strips {
+    fn drivable_extent(
+        &mut self,
+        points: &[[f64; 2]],
+        headings: &[f64],
+        reach_m: f64,
+    ) -> Result<(Vec<f64>, Vec<f64>), Error> {
+        self.asked += 1;
+        Ok(points
+            .iter()
+            .zip(headings)
+            .map(|(p, h)| {
+                let across = h.cos();
+                self.spans
+                    .iter()
+                    .find(|(lo, hi)| *lo <= p[1] && p[1] <= *hi)
+                    .map_or((0.0, 0.0), |(lo, hi)| {
+                        (
+                            ((hi - p[1]) / across).min(reach_m),
+                            ((p[1] - lo) / across).min(reach_m),
+                        )
+                    })
+            })
+            .unzip())
+    }
+
+    fn can_bridge(&self) -> bool {
+        true
+    }
+
+    fn barriers_across(&mut self, from: &[[f64; 2]], to: &[[f64; 2]]) -> Result<Vec<bool>, Error> {
+        Ok(from
+            .iter()
+            .zip(to)
+            .map(|(a, b)| {
+                let (lo, hi) = (a[1].min(b[1]), a[1].max(b[1]));
+                self.barriers.iter().any(|y| lo <= *y && *y <= hi)
+            })
+            .collect())
     }
 }

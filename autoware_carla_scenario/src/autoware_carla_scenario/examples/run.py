@@ -6523,9 +6523,11 @@ def _extract_batch_output_dir(
     it names none.  Every ``hydra.run.dir`` and ``hydra.sweep.dir`` override
     is taken off: neither is a case's setting.  The other mode's key is
     ignored with a warning, as Hydra ignores it.  A ``${now:...}``
-    interpolation in it is resolved, as Hydra resolves it.
+    interpolation in it is resolved, as Hydra resolves it, once Hydra's
+    override parser has read the value (:func:`_batch_dir_text`, #3979).
 
-    Exits 2 when the value cannot be resolved or is empty.
+    Exits 2 when the value cannot be parsed, is not one directory, cannot be
+    resolved or is empty.
     """
     wanted = _SWEEP_DIR_KEY if multirun else _RUN_DIR_KEY
     value, kept, ignored = _split_batch_output_dir(argv, multirun=multirun)
@@ -6538,7 +6540,14 @@ def _extract_batch_output_dir(
         )
     if value is None:
         return None, kept
-    text = _batch_dir_text(value)
+    try:
+        text = _batch_dir_text(value)
+    except ValueError as exc:
+        print(  # noqa: T201
+            f"Error: {wanted}={value}: cannot read it for a batch ({exc})",
+            file=sys.stderr,
+        )
+        sys.exit(2)
     if "${" in text:
         from hydra.core.utils import setup_globals  # noqa: PLC0415
 

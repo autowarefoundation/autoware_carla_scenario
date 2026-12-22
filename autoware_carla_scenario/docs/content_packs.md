@@ -16,13 +16,28 @@ can download them (straight from S3-compatible storage, or from a public
 Hugging Face repository). A pack repository can also keep its packs on a
 Google Drive shared drive: then the drive's sharing decides, too, and each
 user reads it with their own Google account through
-[rclone](https://rclone.org/). There is no server to run. How to publish packs is
+[rclone](https://rclone.org/). There is no server to run.
+
+A pack repository can also be a public Hugging Face dataset, with its
+`carla-packs.toml` there: its name starts with `hf:`, and it takes no token,
+no GitHub account and no setup beyond the `pack` extra:
+
+```bash
+uv run scenario scenario=my_scenario/default '~map' \
+  map.name=KashiwanohaTwin \
+  map.pack=hf:AutowareFoundation/carla-ue5-maps/KashiwanohaPack@1.0.0
+```
+
+`~map` drops the default map group, `map=nishishinjuku`, which names map files
+of its own (`map.lanelet2_path`, `map.xodr_path`): those win over the pack's.
+
+How to publish packs is
 described in carla-pack-registry's own documentation.
 
 ## Setting it up
 
 Install the `pack` extra, and give carla-pack a GitHub token that can read the
-pack repository:
+pack repository (not needed for one on Hugging Face, `hf:`):
 
 ```bash
 pip install 'autoware-carla-scenario[pack]'   # or: uv add carla-pack-registry
@@ -53,13 +68,14 @@ repository).
 
 ## Naming the pack
 
-`map.pack` takes one of two forms:
+`map.pack` names one pack, or a pack repository to search:
 
 | `map.pack` | What is run |
 | --- | --- |
 | `OWNER/REPO/PACK@VERSION` | That version of the pack |
 | `OWNER/REPO/PACK` | The newest version of the pack |
 | `OWNER/REPO` | The newest pack in the repository providing `map.name` |
+| `hf:` before any of these | The same, from a pack repository on Hugging Face |
 
 `map.pack_sha256` pins the pack to one artifact, as a lock file would. Without
 it, a pack the run mounts is still exactly the artifact its map files were
@@ -139,10 +155,10 @@ Lanelet2 map and `map.source` gives it, the log names `map.source` instead.
 
 A pack is downloaded once: later runs take it from carla-pack's cache
 (`~/.cache/carla-pack`, `CARLA_PACK_CACHE_DIR`) and install it from there.
-Each run still asks GitHub which artifact the reference names, unless the
+Each run still asks GitHub (or Hugging Face, for `hf:`) which artifact the reference names, unless the
 pack is pinned:
 
-| Setting | GitHub | Storage (S3, Google Drive, ...) |
+| Setting | Pack repository (GitHub, Hugging Face) | Storage (S3, Google Drive, ...) |
 | --- | --- | --- |
 | -- | read once per run, for the pack list | only the first time |
 | `map.pack_sha256` set, the pack cached | not contacted | not contacted |
@@ -225,6 +241,7 @@ token was taken from, and what to do. Its `code` is carla-pack's:
 | `the pack's storage refused access. Your GitHub access ... is fine. ...` | `rclone_unavailable` | The pack repository keeps its packs on Google Drive, read through rclone, and rclone is not installed: install it, or set `CARLA_PACK_RCLONE` to its path |
 | (the same) | `storage_unauthenticated` | No rclone remote for your Google account, or Google rejected its token: run `carla-pack drive login` |
 | (the same) | `storage_no_access` | The shared drive is not shared with your Google account (Google Drive answers that like a missing file): ask the owner to share it |
+| `access denied. hf:OWNER/REPO does not exist on Hugging Face, is private or gated ...` | `storage_no_access`, or `not_found` from a search | carla-pack reads Hugging Face without a token: check the name, and that the repository is a public dataset with a `carla-packs.toml` |
 
 `carla-pack whoami` shows which user and token carla-pack uses, and
 `carla-pack ls OWNER/REPO` what it can read.

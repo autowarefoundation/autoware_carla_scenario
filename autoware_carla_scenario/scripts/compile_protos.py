@@ -71,65 +71,31 @@ class ProtoGroup:
     readme: str = "autoware_carla_scenario/proto/README.md"
 
     def import_pattern(self) -> re.Pattern[str]:
-        """Return the regex matching this group's absolute ``from <module> import``.
+        """Return the regex matching this group's absolute ``from <module>`` imports.
 
         protoc imports a module from the dotted directory of its proto
         (``<pkg>.v0``, ``waymo_open_dataset.protos``), so the modules are
-        derived from :attr:`proto_files` and the two never drift.  A proto at
-        the root is imported bare: :meth:`root_modules` covers those.
+        derived from :attr:`proto_files` and the two never drift.  Group 1 is
+        what follows the directory: empty for ``from <pkg>.v0 import x_pb2``,
+        ``x_pb2`` for ``from <pkg>.v0.x_pb2 import *`` (an ``import public``).
         """
         modules = {".".join(Path(name).parent.parts) for name in self.proto_files} - {
             ""
         }
         if not modules:
-            return re.compile(r"(?!)")
+            return re.compile(r"(?!)()")
         # Longest first, so ``a.b`` is not matched as ``a`` and left ``.b``.
         alternation = "|".join(
             re.escape(module) for module in sorted(modules, key=len, reverse=True)
         )
-        return re.compile(rf"^from (?:{alternation}) import ", flags=re.MULTILINE)
-
-    def root_modules(self) -> tuple[str, ...]:
-        """Return the ``<name>_pb2`` modules of the group's protos at the root.
-
-        protoc imports a module generated from a proto at the root bare
-        (``import common_pb2 as common__pb2``, and ``from objects_pb2 import *``
-        for an ``import public``), which only resolves with the output directory
-        on ``sys.path``.
-        """
-        return tuple(
-            f"{Path(name).stem}_pb2"
-            for name in self.proto_files
-            if Path(name).parent == Path(".")
+        return re.compile(
+            rf"^from (?:{alternation})(?:\.(\w+_pb2))? import ", flags=re.MULTILINE
         )
 
     def rewrite_imports(self, text: str) -> str:
         """Return *text* with the group's absolute imports made relative."""
-        text = self.import_pattern().sub("from . import ", text)
-        # A public import also generates a star import directly from the
-        # qualified module, after the normal import rewritten above.
-        for name in self.proto_files:
-            path = Path(name).with_suffix("")
-            if path.parent != Path("."):
-                qualified = ".".join(path.parts) + "_pb2"
-                text = text.replace(
-                    f"from {qualified} import *", f"from .{path.name}_pb2 import *"
-                )
-        modules = self.root_modules()
-        if not modules:
-            return text
-        alternation = "|".join(re.escape(module) for module in modules)
-        text = re.sub(
-            rf"^import ({alternation}) as ",
-            r"from . import \1 as ",
-            text,
-            flags=re.MULTILINE,
-        )
-        return re.sub(
-            rf"^from ({alternation}) import ",
-            r"from .\1 import ",
-            text,
-            flags=re.MULTILINE,
+        return self.import_pattern().sub(
+            lambda match: f"from .{match.group(1) or ''} import ", text
         )
 
 
@@ -243,8 +209,8 @@ def _generate(group: ProtoGroup, destination: Path) -> None:
 
         destination.mkdir(parents=True, exist_ok=True)
         # protoc writes each module beside its proto's path: ``<pkg>/v0/`` for
-        # this repository's own contracts, the root for a vendored proto that
-        # keeps its upstream descriptor name.
+        # this repository's own contracts, the upstream directory for a
+        # vendored proto, which keeps its upstream descriptor name.
         generated = sorted(
             path
             for parent in {Path(name).parent for name in group.proto_files}

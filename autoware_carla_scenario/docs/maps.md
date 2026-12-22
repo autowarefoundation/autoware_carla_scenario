@@ -130,7 +130,10 @@ looking at. The anchor such a URL may end in is the page's, not a path: on a
 `/tree/`, `/blob/` (or other view) URL the view's own path wins over any `#`,
 and on any other `https://` page a line anchor (`#L10`, `#L10-L20`) or a
 README's (`#readme`, `#readme-ov-file`, `#user-content-...`) is dropped. A
-source written with `git+` takes its `#PATH` as written.
+source written with `git+` takes its `#PATH` as written. The query of an
+`http(s)` URL is the page's too (GitHub's README tab,
+`https://github.com/OWNER/NAME?tab=readme-ov-file`), and is dropped: git
+cannot clone a URL with one.
 
 Any git server works: HuggingFace, GitHub, GitLab, an internal host, a
 `file://` path on a shared filesystem.

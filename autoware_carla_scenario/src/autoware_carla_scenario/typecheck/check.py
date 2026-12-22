@@ -33,7 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -158,13 +158,35 @@ def package_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-def search_paths() -> list[Path]:
+def module_roots(modules: Mapping[Path, str]) -> list[Path]:
+    """The directory each module of *modules* (file -> dotted name) was
+    imported from: its file with one level per name part taken off (two for
+    a package's ``__init__.py``), its symlinks left as they are."""
+    roots: list[Path] = []
+    for path, name in modules.items():
+        depth = name.count(".") + (2 if path.name == "__init__.py" else 1)
+        if depth <= len(path.parents):
+            roots.append(path.parents[depth - 1])
+    return roots
+
+
+def search_paths(first: Iterable[Path] = ()) -> list[Path]:
     """The directories of ``sys.path`` the interpreter's own layout lacks.
 
     ty and mypy find what is installed in the environment of
     ``sys.executable``, but not a directory added at run time -- by
     ``PYTHONPATH``, a test, or a scenario plugin loaded from a path -- which
     the scenario may import from.
+
+    The directory the framework was imported from and those of *first* (the
+    checked modules', :func:`module_roots`) come first, in ``sys.path``
+    order, when they are among these; the rest keep their order. ty names a
+    file it checks after the first search path it lies under, and an
+    earlier directory can hold the file too, under a longer name Python
+    never gives it: ``python -m`` at the repository's root puts the root
+    first on ``sys.path``, and the framework lies under it, in
+    ``autoware_carla_scenario/src/`` (#3954). Named after the root, its
+    relative imports went unresolved.
     """
     prefixes = {
         Path(p).resolve() for p in (sys.prefix, sys.base_prefix, sys.exec_prefix)
@@ -179,7 +201,13 @@ def search_paths() -> list[Path]:
         if any(path == p or p in path.parents for p in prefixes):
             continue
         found.append(path)
-    return found
+    wanted = set()
+    for root in [package_root().parent, *first]:
+        try:
+            wanted.add(root.resolve())
+        except (OSError, RuntimeError):  # a symlink loop: not among them
+            continue
+    return [p for p in found if p in wanted] + [p for p in found if p not in wanted]
 
 
 def _run_ty(
@@ -188,8 +216,10 @@ def _run_ty(
     config: Path,
     cwd: Path,
     timeout: float,
+    first: Iterable[Path] = (),
 ) -> list[dict[str, Any]]:
-    """ty's diagnostics on *targets*, as its GitLab report lists them.
+    """ty's diagnostics on *targets*, as its GitLab report lists them;
+    *first* is passed to :func:`search_paths`.
 
     Raises:
         RuntimeError: ty did not run, or wrote no report.
@@ -209,7 +239,7 @@ def _run_ty(
         "gitlab",
         "--exit-zero",
         "--no-progress",
-        *(arg for p in search_paths() for arg in ("--extra-search-path", str(p))),
+        *(arg for p in search_paths(first) for arg in ("--extra-search-path", str(p))),
         *(str(t) for t in targets),
     ]
     done = subprocess.run(
@@ -486,7 +516,13 @@ def _check(
             driver_path.write_text(driver.source, encoding="utf-8")
             files.append(driver_path)
         try:
-            entries = _run_ty(files, config=config, cwd=scratch, timeout=timeout)
+            entries = _run_ty(
+                files,
+                config=config,
+                cwd=scratch,
+                timeout=timeout,
+                first=module_roots(modules),
+            )
         except subprocess.TimeoutExpired:
             return TypeCheckResult(
                 name,

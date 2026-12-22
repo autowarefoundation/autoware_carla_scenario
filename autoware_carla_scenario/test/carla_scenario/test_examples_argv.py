@@ -14,7 +14,9 @@ from typing import Any
 
 import pytest
 
+from autoware_carla_scenario.difftest.sides import run_command
 from autoware_carla_scenario.examples import argv, run
+from autoware_carla_scenario.hydra_override import quote_value
 
 #: What examples.run held before the split that now lives in examples.argv.
 _MOVED = (
@@ -395,7 +397,8 @@ _BATCH_ARGS = (
     "hydra.sweep.dir=  ",
     "hydra.run.dir='quoted dir'",
     'hydra.sweep.dir="dq"',
-    "hydra.run.dir=a=b",
+    # Not "hydra.run.dir=a=b": Hydra cannot parse it, which the batch now
+    # says (#3979, test_a_value_hydra_cannot_parse_is_a_usage_error).
     "hydra.run.dirx=1",
     "hydra.run=1",
     "hydra.job.chdir=true",
@@ -452,6 +455,86 @@ def test_the_split_returns_the_value_the_kept_and_the_ignored() -> None:
     assert argv._batch_dir_text(" 'r' ") == "r"
     assert run._RUN_DIR_KEY is argv._RUN_DIR_KEY
     assert run._SWEEP_DIR_KEY is argv._SWEEP_DIR_KEY
+
+
+# ---------------------------------------------------------------------------
+# The batch's directory as Hydra reads it (#3979)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "directory",
+    [
+        "/work/bob's/runs",
+        'a"',
+        "'a\"'",
+        "ends\\",
+        "it\\'s",
+        "a b\\c",
+        "x,y",
+        "1",
+        "null",
+    ],
+)
+def test_a_value_quote_value_writes_is_read_back(directory: str) -> None:
+    assert argv._batch_dir_text(quote_value(directory)) == directory
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("'/work/bob\\'s/runs'", "/work/bob's/runs"),
+        ("'a\"'", 'a"'),
+        ('"a\'"', "a'"),
+        ("'a\\\\'", "a\\"),
+        ("a\\ b", "a b"),
+        ("a\\b", "a\\b"),
+        ("  out  ", "out"),
+        ("'runs/${now:%Y}'", "runs/${now:%Y}"),
+        ("runs/${now:%Y}/${hydra.job.name}", "runs/${now:%Y}/${hydra.job.name}"),
+        ("1", "1"),
+        ("1.5", "1.5"),
+        ("true", "True"),
+    ],
+)
+def test_the_value_is_read_as_hydra_reads_it(value: str, expected: str) -> None:
+    assert argv._batch_dir_text(value) == expected
+
+
+@pytest.mark.parametrize("value", ["a,b", "range(1,3)", "null", "[a]", "{a:1}", "a=b"])
+def test_a_value_that_names_no_one_directory_is_refused(value: str) -> None:
+    with pytest.raises(ValueError):
+        argv._batch_dir_text(value)
+
+
+@pytest.mark.parametrize("value", ["a=b", "a,b", "null"])
+def test_a_value_hydra_cannot_parse_is_a_usage_error(
+    value: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as raised:
+        run._extract_batch_output_dir([f"hydra.run.dir={value}"], multirun=False)
+    assert raised.value.code == 2
+    assert capsys.readouterr().err.startswith(
+        f"Error: hydra.run.dir={value}: cannot read it for a batch ("
+    )
+
+
+def test_difftest_runs_directory_holding_a_quote_round_trips() -> None:
+    runs = Path("/work/bob's/main/runs")
+    command = run_command(["scenario=[n]cap_ccrs"], runs)
+    args = command[command.index("--multirun") + 1 :]
+    directory, kept = run._extract_batch_output_dir(args, multirun=True)
+    assert directory == runs
+    assert not any(arg.startswith("hydra.") for arg in kept)
+
+
+def test_a_quoted_now_interpolation_is_still_resolved() -> None:
+    directory, _ = run._extract_batch_output_dir(
+        ["hydra.sweep.dir='/work/it\\'s/${now:%Y}'"], multirun=True
+    )
+    assert directory is not None
+    assert directory.parent == Path("/work/it's")
+    assert directory.name.isdigit() and len(directory.name) == 4
 
 
 # ---------------------------------------------------------------------------

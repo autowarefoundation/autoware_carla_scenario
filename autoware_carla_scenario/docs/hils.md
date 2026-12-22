@@ -41,7 +41,10 @@ A scenario's life, with `ego.entity=hils`:
 
 1. The runner spawns the ego and connects to the bridge (`hils.host`,
    `hils.port`): `start`, with the ego's actor id.
-2. The bridge starts the devices' periodic messages, runs the
+2. The bridge starts the devices' periodic messages (one hilspy refuses --
+   no `period` and no cycle time in the DBC, a misspelled message or field
+   -- fails the run with an `error` naming it: the messages already started
+   stop and the scenario does not start), runs the
    `scenario_start` steps (wake the ECUs, wait until they say they are ready)
    and then attaches its sensors to the ego, so the ECUs get no sensor data
    measured before the scenario is live (a sensor that fails to attach fails
@@ -189,9 +192,12 @@ PCs), run the playbooks with the variables `--setup-vars` prints.
 The bridge waits for a CARLA server that is not up yet, and for runs, for as
 long as it runs -- a server that goes down or restarts meanwhile is waited for
 again, and a run that starts while it cannot be reached gets an `error` (its
-run fails) rather than no answer; Ctrl-C or SIGTERM end a running scenario (its `scenario_end`
-steps), run the `shutdown` steps and close the devices. A step that waits (a
-`wait` or a `sleep`) in any phase but `shutdown` ends at once on SIGTERM rather
+run fails, with the reason the last attempt to reach CARLA failed) rather than
+no answer. A connection attempt in progress is waited out first, so the error
+comes within `carla.timeout`: keep `carla.timeout` below the run's
+`hils.ready_timeout_s` for the error to reach the run before it gives up.
+Ctrl-C or SIGTERM end a running scenario (its `scenario_end` steps), run the
+`shutdown` steps and close the devices. A step that waits (a `wait` or a `sleep`) in any phase but `shutdown` ends at once on SIGTERM rather
 than wait out its timeout: a stop during `startup` ends the startup steps (the
 bridge does not reach CARLA), one during `scenario_start` or `warmup` fails the
 run's start, and in `scenario_end` the waits left are skipped while its sends
@@ -533,6 +539,12 @@ devices:
         command: {reverse: {field: Reverse}}
 ```
 
+An input is matched by the message's name, so its device's codec is one that
+names messages (`dbc:FILE`, `nmea`, ...): a `raw` channel (the codec when
+omitted) delivers bytes with no name, and `inputs` on one are refused when the
+file loads (`devices.d.inputs: the device's codec is raw: its messages have no
+name to drive the ego by`).
+
 A command field is a message field (`AccelPedal`), a scaled one
 (`{field: ..., scale: k, offset: c}`), or a constant. Several messages can each
 fill part of the command; the bridge merges the newest values into one command
@@ -627,7 +639,10 @@ that later ones of its name do not match (a one-frame `Ready: 1` pulse among
 periodic `Ready: 0` status frames). While steps run the bridge
 does not follow the world, and with `clock: simulation` its clock follows the
 wall clock instead, so periodic messages keep flowing to an ECU that is being
-waited on. `startup` and `shutdown` steps have no ego, so their fields are
+waited on. A `wait` names the message, so a `wait` on a device whose codec is
+`raw` (or omitted), whose messages have no name, is refused when the file loads
+(`lifecycle.startup[0]: device d's codec is raw: its messages have no name to
+wait for`) rather than time out at every run. `startup` and `shutdown` steps have no ego, so their fields are
 constants.
 
 ### Communication loss
@@ -699,11 +714,64 @@ passed. Periodic messages go out as the clock passes their periods and a
 LiDAR revolution's packets as it reaches their times, so the ECU sees the
 traffic the simulation implies even when CARLA runs slower or faster than
 real time; the clock starts at the wall-clock time the bridge starts, so GNSS
-time stamps are plausible. A LiDAR revolution is dated by when its first ray
-fired, on that clock -- the simulated time CARLA (or carla_canvas) measured it
-at -- not by when the bridge sends it: a measurement that arrives ticks late
-(a renderer slower than the world's tick) is sent late, but its packets carry
-the time it was measured at, as the ego's state the other devices carry does.
+time stamps are plausible. A LiDAR revolution is dated by when CARLA (or
+carla_canvas) measured it, on that clock, not by when the bridge sends it: a
+measurement that arrives ticks late (a renderer slower than the world's tick)
+is sent late, but its packets carry the time it was measured at, as the ego's
+state the other devices carry does.
+
+How a revolution is dated depends on how hilspy's codec dates its rays. The
+bridge does not go by the model's name -- hilspy reads one in any case, with
+or without `-` and `_`, and by aliases, and a `profiles` file can define a
+model under any name -- but by what the codec does: once, when it opens the
+device, it sends the codec a ring of points all around and over many
+elevations through memory, with the device's `rpm` (or `frame_rate`),
+`profiles` and `angle_table`, and reads back when it dates each ray.
+
+- A rotating model's codec dates each ray `azimuth / 360` of a revolution
+  after the scan's time stamp, at the codec's `rpm` (the sensor's). A Hesai
+  Pandar AT128, which keeps some 120 degrees of each revolution, dates it
+  `(azimuth - z) / 360` of a revolution after, `z` the channel's: its 128
+  channels fall into four groups of 32 that start at azimuths about 27.6,
+  29.3, 30.6 and 32.4. The bridge starts each revolution where the codec
+  does (azimuth 0; just before the earliest channel's start for a model
+  that keeps part of the circle, as the AT128; CARLA's LiDAR starts turning
+  at -fov/2), and dates it half a world tick after the sweep reached it:
+  CARLA measures a tick's rays at its end, from a sweep through the tick, so
+  with a 360-degree `horizontal_fov` each ray is dated within half a tick of
+  the time it was measured, in the order CARLA measured them, and every
+  revolution at least a period after the last, so that none is dated before
+  the end of the one before.
+- Not quite each ray for a model whose channels fire at azimuths of their
+  own (Pandar40P, Pandar64, PandarQT64, PandarQT128, Pandar128E3X/E4X,
+  PandarXT32M, VLP-32C, VLP-32MR, HDL-64E, VLS-128): the codec dates a ray
+  by its channel's offset from the azimuth CARLA measured it at, which
+  CARLA's LiDAR does not have, so the few rays within a channel's offset of
+  azimuth 0 (some 0.3 to 3 percent of them, at 10 Hz) are dated in the
+  other end of their revolution, most of a revolution off. No cut avoids it.
+- A narrower `horizontal_fov` turns slower than the codec dates its rays,
+  which it does at the 360-degree rate whatever the field (an AT128's
+  too): half a tick still holds at up to two ticks a revolution, but at
+  more the dates drift further from the ticks (some two and a half ticks at
+  a 180-degree field, 10 Hz and 0.01 s ticks, more at narrower ones).
+- Where the sweep starts over -- at the start, after a new episode, or after
+  an arc of a whole revolution or more -- the rays swept before it next
+  reaches the codec's zero make no whole revolution and are not sent: up to
+  a revolution's. An arc of a whole revolution or more (a slow tick, lost
+  measurements, carla_canvas skipping frames) is sent as it is, one
+  revolution of rays CARLA measured at once, not cut at the codec's zero
+  and dated as if its sweep ended when it was measured: the codec spreads
+  its rays over the period before that by their azimuth from its zero,
+  wherever the sweep crossed it, so rays measured together can be dated
+  most of a revolution apart.
+- A codec that dates its rays along a frame's scan pattern from its start
+  instead (Seyond's Falcon-K1/K2, Robin-W, Robin-E1X and Hummingbird-D1,
+  Cepton's Nova, Nova Ultra, Vista-X90/X90 Plus/X120 Plus and Vista Ultra,
+  and a model a `profiles` file builds on one, whatever its name) starts
+  each frame where CARLA's sweep does and dates it by when that sweep
+  started, as is one the bridge could not probe (it says so, once). That is
+  when the sweep's first ray that hit something was measured: a frame whose
+  leading rays find nothing (sky) is dated that much late.
 
 With `clock: wall` the devices run on real time: periodic messages from
 hilspy's threads, sensor data sent from a thread per device as it arrives

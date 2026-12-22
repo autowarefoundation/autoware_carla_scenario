@@ -7,10 +7,13 @@ A CARLA map that the server does not ship -- a town cooked as a content pack
     map.pack=tier4/carla-packs/NishishinjukuPack@1.2.0
     # or: search a pack repository for the pack providing map.name
     map.pack=tier4/carla-packs
+    # or: a public pack repository on Hugging Face, either way
+    map.pack=hf:AutowareFoundation/carla-ue5-maps/KashiwanohaPack@1.0.0
 
 Two things then follow, both through `carla-pack-registry
 <https://github.com/autowarefoundation/carla_content_pack_registry>`_ (the
-``pack`` extra), whose GitHub token is the access check:
+``pack`` extra), whose GitHub token is the access check (a repository on
+Hugging Face is public, and read without one):
 
 * **Loading the map's files** (:meth:`MapPack.files`, before CARLA starts):
   the pack is downloaded into carla-pack's cache, verified, and its map data
@@ -51,6 +54,7 @@ from .pack_reference import (
     MapPackError,
     PackAccessError,
     PackFiles,
+    _on_hugging_face,
     _repository,
     _short,
     access_refusal,
@@ -114,7 +118,11 @@ def _failure(
     repository = _repository(reference)
     source = _token_source(client)
     login = (
-        _login(client) if source is not None and denies_access(code, message) else None
+        _login(client)
+        if source is not None
+        and denies_access(code, message)
+        and not _on_hugging_face(repository)
+        else None
     )
     refusal = access_refusal(action, code, message, repository, source, login)
     if refusal is not None:
@@ -129,7 +137,8 @@ class MapPack:
     Attributes:
         reference: ``OWNER/REPO/PACK[@VERSION]`` -- one pack, its newest
             version without one -- or ``OWNER/REPO``, a pack repository
-            searched for the pack providing the map.
+            searched for the pack providing the map.  Either starts with
+            ``hf:`` for a pack repository on Hugging Face.
         sha256: Pins the pack to one artifact (``map.pack_sha256``), as a lock
             file would.
         packs_dir: Where the pack is installed for the server; ``None`` is

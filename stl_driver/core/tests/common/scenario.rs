@@ -22,6 +22,17 @@ pub fn curved_route(radius_m: f64, sweep_rad: f64) -> Vec<[f64; 2]> {
         .collect()
 }
 
+/// A straight run of 12 m, then a left bend of radius 12 m.
+pub fn straight_into_a_bend() -> Vec<[f64; 2]> {
+    let radius = 12.0;
+    let mut route: Vec<[f64; 2]> = (0..12).map(|i| [i as f64, 0.0]).collect();
+    route.extend((0..60).map(|i| {
+        let a = 1.5 * i as f64 / 59.0;
+        [12.0 + radius * a.sin(), radius * (1.0 - a.cos())]
+    }));
+    route
+}
+
 /// A scenario: an empty straight road at a steady 6 m/s unless told
 /// otherwise (`make_inputs`).
 #[derive(Clone)]

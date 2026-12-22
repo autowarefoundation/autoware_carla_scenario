@@ -401,7 +401,10 @@ from it. A contact that begins on a brake-release tick and goes on into
 the first loop tick is reported with the speeds of its first contact, the
 held ones, at rest, unless `min_relative_speed_kmh` ignores that at-rest
 contact: the loop-tick event is then measured from the actors as they are.
-An event with no other tick kept before it (an actor spawned the
+The actors near the ego are listed again every second, and on the tick
+an actor appears in the world's snapshot that was not in it at the last
+listing, so an actor spawned during the run is kept from the first tick
+it is in. An event with no other tick kept before it (an actor spawned the
 tick before) is measured from the actors as they are too. A
 collision with map geometry has the speeds (the other's `0`) and no face or
 location. Its `min_relative_speed_kmh` ignores an impact whose relative
@@ -528,9 +531,9 @@ judged -- [How metrics are computed](#how-metrics-are-computed)):
   ego expected at the first lanelet's start `start_s` seconds into the run and
   driving on at that speed.
 
-A `MapRoute` that is no route -- one point, points all at one place, a speed,
-start or offset that is not a number (`True` is not 1) -- is refused when it
-is built, at setup, not once the run is over.
+A `MapRoute` that is no route -- one point, points all at one place, a point,
+speed, start or offset that is not a number (`True` is not 1) -- is refused
+when it is built, at setup, not once the run is over.
 
 The scenario editor's Metric card takes its route in the same two ways
 (`Route`: None, Vertices or Lanelets, then `Route vertices`, or `Route
@@ -887,7 +890,16 @@ not as an earlier case's `metrics.heavy` decided.
 The workers are started with, in order, the command in
 `$AUTOWARE_CARLA_SCENARIO_COMMONROAD_WORKER`, `commonroad-metrics-worker` on
 the `PATH`, or, in a checkout, `uv run --project commonroad_metrics
-commonroad-metrics-worker` (which builds its environment the first time). A run
+commonroad-metrics-worker` (which builds its environment the first time).
+Whichever it is, it starts without the variables that point uv at the
+framework's own environment (`VIRTUAL_ENV`, `UV_PROJECT_ENVIRONMENT`, ...),
+which `uv run --project` would sync to the worker's lock, and without
+`UV_PYTHON`: `commonroad_metrics` is on Python 3.10 and 3.11 only, and picks its
+interpreter by its own `requires-python`, so a `UV_PYTHON=3.12` set for the
+framework does not have uv refuse it. The rest of your uv settings (indexes,
+cache, offline mode, `UV_PYTHON_PREFERENCE`, `UV_PYTHON_DOWNLOADS`, ...) reach
+it. To run it on a given Python, build its environment yourself
+(`uv sync --python 3.11` in `commonroad_metrics`). A run
 judged on a CommonRoad metric whose workers cannot be started fails with
 `CommonRoadWorkerError` rather than pass on a metric that read nothing. So
 does a run whose workers do not know a metric it judges on (a

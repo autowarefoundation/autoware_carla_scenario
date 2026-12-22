@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "36.0.3"
+version = "36.3.1"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -240,10 +240,10 @@ t4 = [
 # HILS PC, that follows the run's ego through typesafe_carla (its sensors
 # optionally rendered by carla_canvas) and streams it to the ECUs under test
 # as their own traffic -- CAN frames, GNSS receiver output, LiDAR UDP packets,
-# camera frames -- through hilspy (a Rust core in one abi3 wheel), from 0.18
-# for the Seyond and Cepton LiDARs.
+# camera frames -- through hilspy (a Rust core in one abi3 wheel), from 0.19
+# for a Septentrio receiver's PosCovGeodetic and the SBF codec's `epoch`.
 hils = [
-    "hilspy>=0.18,<0.19",
+    "hilspy>=0.19,<0.20",
 ]
 # `scenario-hils --setup` (docs/hils.md, "Setting up the HILS PC"): the
 # configuration's virtual devices -- vcan interfaces, v4l2loopback cameras --
@@ -251,7 +251,7 @@ hils = [
 # runs through ansible-runner.
 hils-setup = [
     "autoware-carla-scenario[hils]",
-    "hilspy>=0.18,<0.19",
+    "hilspy>=0.19,<0.20",
     "ansible-runner>=2.4",
     "ansible-core>=2.15",
 ]
@@ -262,9 +262,10 @@ hils-setup = [
 # (Lanelet2, the Autoware map, OpenDRIVE) and installs it for the server to
 # mount. 0.3 reads a pack's map data by format (`Client.map_data`); 0.4
 # reads packs on Google Drive through rclone; 0.5 uses cached packs without
-# the network (a pinned SHA-256, CARLA_PACK_OFFLINE).
+# the network (a pinned SHA-256, CARLA_PACK_OFFLINE); 0.6 reads pack
+# repositories on Hugging Face (`hf:OWNER/NAME`).
 pack = [
-    "carla-pack-registry>=0.5,<0.6",
+    "carla-pack-registry>=0.6,<0.7",
 ]
 # `scenario-agent` (docs/coding_agents.md): agent-skill-installer
 # (omry/agent-skill-installer), which installs the scenario-writing skills

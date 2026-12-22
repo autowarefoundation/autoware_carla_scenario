@@ -44,7 +44,9 @@ export function documentPlaces(
         pins.push({
           x: p.x,
           y: p.y,
-          yaw: p.yaw + (e.spawn.heading ?? 0),
+          // heading is radians, positive anticlockwise; CARLA's yaw is
+          // degrees with y south, so anticlockwise is a negative yaw.
+          yaw: p.yaw - ((e.spawn.heading ?? 0) * 180) / Math.PI,
           color,
           label: e.title || e.id,
           shape: "spawn",

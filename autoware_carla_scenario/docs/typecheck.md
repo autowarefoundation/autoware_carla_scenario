@@ -223,6 +223,15 @@ interpreter (`sys.executable`). A directory added to `sys.path` at run time
 (`PYTHONPATH`, a scenario plugin loaded from a path) is passed to both too, so
 a package the scenario imports from there resolves.
 
+None of them is left out, but the directory the framework was imported from
+and those the checked modules were imported from come first (in `sys.path` order), ahead of
+the others, which keep their order. ty names a file it checks after the first
+search path the file lies under, and an earlier directory can hold the file
+too, under a longer name Python never gives it: `python -m` at the
+repository's root puts the root first on `sys.path`, and the framework lies
+under it, in `autoware_carla_scenario/src/`. Named after the root, the
+framework's modules had their relative imports unresolved (#3954).
+
 ## ODDs
 
 `scenario-odd check` checks an ODD defined in Python the same way: the driver

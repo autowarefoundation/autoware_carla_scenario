@@ -129,3 +129,10 @@ def test_relative_file(tmp_path: Path) -> None:
     assert sensor_spec._relative_file("vlp16", tmp_path) == "vlp16"
     assert sensor_spec._relative_file("/x/../y", tmp_path) == "/x/../y"
     assert sensor_spec._relative_file("~/z", tmp_path) == str(Path("~/z").expanduser())
+
+
+def test_a_file_name_that_cannot_be_looked_up_names_no_file(tmp_path: Path) -> None:
+    # Too long a name: before Python 3.14 is_file() raises ENAMETOOLONG
+    # (#3899); it is not a file under the configuration's directory.
+    name = "A" * 300 + ".dbc"
+    assert sensor_spec._relative_file(name, tmp_path) == name

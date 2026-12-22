@@ -54,6 +54,7 @@ from autoware_carla_scenario.slurm.manifest import (
     write_json,
 )
 from autoware_carla_scenario.slurm.settings import SlurmSettings
+from autoware_carla_scenario.value_text import print_printable
 
 from . import test_slurm_follow
 from .test_gate_unrecorded import old_slurm_cases, slurm_unrecorded
@@ -416,14 +417,15 @@ def _old_collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
         rerun_errors=rerun_errors,
         stems=stems,
     )
+    # The hints are printed as stdout can write them since #3913.
     if unreadable and not quiet_hint:
-        print(  # noqa: T201
+        print_printable(
             f"{len(unreadable)} case(s) have a result with no verdict: "
             + ", ".join(labels[i] for i in unreadable)
             + f"\nRun them again with: scenario-slurm resubmit {target}"
         )
     if missing and not quiet_hint:
-        print(  # noqa: T201
+        print_printable(
             f"{len(missing)} case(s) have no result: "
             + ", ".join(labels[i] for i in missing)
             + "\n"

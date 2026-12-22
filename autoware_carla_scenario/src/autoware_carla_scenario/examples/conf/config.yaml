@@ -178,7 +178,7 @@ map:
   # (map=nishishinjuku turns it on; docs/architecture.md).
   overwrite_xodr: false
   # The CARLA content pack the map is mounted from, e.g.
-  #   map.pack=OWNER/REPO/PACK@VERSION
+  #   map.pack=OWNER/REPO/PACK@VERSION      (hf:OWNER/REPO/... on Hugging Face)
   # and the SHA-256 that pins it to one artifact (docs/content_packs.md).
   pack: null
   pack_sha256: null

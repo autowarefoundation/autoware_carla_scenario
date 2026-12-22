@@ -427,12 +427,23 @@ pub fn choose_indicator(
     junction_entry_m: Option<f64>,
     signalling: &Signalling,
 ) -> (TurnIndicator, Vec<(TurnIndicator, f64)>) {
-    let swing = swing_ahead_deg(route_xy, signalling);
     let situation = Situation::read(route_xy, lane_change_m, junction_entry_m, signalling);
+    choose_indicator_in(rules, route_xy, lit, &situation, signalling)
+}
+
+/// [`choose_indicator`] in a `situation` read already.
+pub fn choose_indicator_in(
+    rules: &RuleSet,
+    route_xy: &[[f64; 2]],
+    lit: TurnIndicator,
+    situation: &Situation,
+    signalling: &Signalling,
+) -> (TurnIndicator, Vec<(TurnIndicator, f64)>) {
+    let swing = swing_ahead_deg(route_xy, signalling);
     let scores: Vec<(TurnIndicator, f64)> = CANDIDATES
         .iter()
         .map(|&c| {
-            let signal = signalling_signal(&swing, c, lit, &situation, signalling);
+            let signal = signalling_signal(&swing, c, lit, situation, signalling);
             (c, rules.spec_robustness(&signal))
         })
         .collect();

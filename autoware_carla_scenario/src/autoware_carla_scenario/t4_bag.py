@@ -24,7 +24,8 @@ own logs use (docs/t4_dataset.md, "MCAP"):
   ``map``.
 
 Nothing of it runs while the scenario does.  Like the dataset, the bag is best
-effort: a failure is logged and the bag removed; the dataset stays.
+effort: a failure is logged, and leaves the dataset and an earlier bag as they
+were (#3927).
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ import numpy.typing as npt
 import yaml
 
 from ._ros2_msgdefs import MSGDEFS
-from .atomic_file import write_text_atomically
+from .atomic_file import _replace, _scratch
 
 __all__ = [
     "BAG_DIRECTORY",
@@ -90,7 +91,7 @@ _POINT_STEP = 20
 #: ``sensor_msgs/PointField``'s FLOAT32.
 _FLOAT32 = 7
 #: ``autoware_perception_msgs/ObjectClassification``'s label of each T4
-#: category; any other is UNKNOWN (0).
+#: category; any other is read by its words (:func:`_label`), else UNKNOWN (0).
 _LABELS = {
     "car": 1,
     "truck": 2,
@@ -101,6 +102,9 @@ _LABELS = {
     "pedestrian": 7,
     "animal": 8,
 }
+#: The words that give a recorded dataset's category its own label before the
+#: replay's kind would (``vehicle.trailer`` is a trailer, not a truck) (#3928).
+_LABEL_WORDS = ("trailer", "animal")
 #: ``TrackedObjectKinematics.AVAILABLE``: the boxes face the way they are going.
 _ORIENTATION_AVAILABLE = 2
 #: ``Shape.BOUNDING_BOX``.
@@ -263,7 +267,15 @@ def write_bag(
     """Write the finished T4 dataset at *data_root* (its version directory,
     ``{stem}.t4/0``) as the ROS 2 bag ``input_bag/{stem}_0.mcap`` beside its
     ``metadata.yaml``; the bag's directory, or ``None`` when the dataset has
-    no sample or the bag could not be written (logged, and nothing left).
+    no sample or the bag could not be written (logged).
+
+    The bag and its ``metadata.yaml`` are written to scratch files beside
+    them and renamed over them only once both are whole, so a write that
+    fails -- the modules missing, a frame file unreadable -- leaves an
+    earlier bag and its ``metadata.yaml`` as they were, and a first one
+    leaves no ``input_bag/`` (#3927).  A dataset with no sample leaves them
+    as they were too: there is nothing to replace them with, and a bag is
+    never removed but by the one that replaces it.
 
     Args:
         data_root: The finished dataset's version directory.
@@ -273,25 +285,44 @@ def write_bag(
     """
     directory = Path(data_root) / BAG_DIRECTORY
     path = directory / f"{stem}_0.mcap"
-    existed = directory.exists()
+    metadata = directory / "metadata.yaml"
     try:
+        # Before anything on disk is touched (#3927).
         mcap_writer, dynamic = modules if modules is not None else require_bag_writer()
+    except Exception:  # noqa: BLE001 - best effort, like the dataset
+        logger.exception("T4 MCAP bag: could not write %s", path)
+        return None
+    existed = directory.exists()
+    scratches: list[str] = []
+    written = False
+    try:
         directory.mkdir(parents=True, exist_ok=True)
-        with path.open("wb") as stream:
+        scratches.append(_scratch(str(path)))
+        with open(scratches[0], "wb") as stream:
             bag = _Bag(stream, mcap_writer, dynamic)
             _write_samples(bag, Path(data_root))
             bag.writer.finish()
-        if bag.first_ns is not None:
-            _write_metadata(bag, directory, path.name)
-            return directory
-        logger.warning("T4 MCAP bag: the dataset has no sample; %s not written", path)
+        if bag.first_ns is None:
+            logger.warning(
+                "T4 MCAP bag: the dataset has no sample; %s not written", path
+            )
+        else:
+            scratches.append(_scratch(str(metadata)))
+            Path(scratches[1]).write_text(
+                _metadata_text(bag, path.name), encoding="utf-8"
+            )
+            # Both whole: the bag first, then the metadata naming it.
+            _replace(scratches[0], str(path))
+            _replace(scratches[1], str(metadata))
+            written = True
     except Exception:  # noqa: BLE001 - best effort, like the dataset
         logger.exception("T4 MCAP bag: could not write %s", path)
-    if existed:
-        path.unlink(missing_ok=True)
-    else:
-        shutil.rmtree(directory, ignore_errors=True)
-    return None
+    finally:
+        for name in scratches:  # gone once renamed
+            Path(name).unlink(missing_ok=True)
+        if not written and not existed:
+            shutil.rmtree(directory, ignore_errors=True)
+    return directory if written else None
 
 
 def _write_samples(bag: _Bag, root: Path) -> None:
@@ -301,11 +332,17 @@ def _write_samples(bag: _Bag, root: Path) -> None:
     poses = {p["token"]: p for p in _table(root, "ego_pose")}
     categories = {c["token"]: c["name"] for c in _table(root, "category")}
     labels = {
-        i["token"]: _LABELS.get(categories.get(i["category_token"], ""), 0)
+        i["token"]: _label(categories.get(i["category_token"], ""))
         for i in _table(root, "instance")
     }
     data_by_sample: dict[str, list[dict[str, Any]]] = {}
     for item in _table(root, "sample_data"):
+        # Key frames only: a recorded dataset's sweeps and camera frames
+        # between them carry their sample's token too, and would land on its
+        # topics at its stamp (#3928).  A row without ``is_key_frame`` is one;
+        # the framework's own are all key frames.
+        if item.get("is_key_frame") is False:
+            continue
         data_by_sample.setdefault(item["sample_token"], []).append(item)
     boxes_by_sample: dict[str, list[dict[str, Any]]] = {}
     for box in _table(root, "sample_annotation"):
@@ -343,6 +380,7 @@ def _write_samples(bag: _Bag, root: Path) -> None:
                     ]
                 },
             )
+        # A key frame's pose: *data* holds no other (#3928).
         _write_ego(bag, ns, poses[data[0]["ego_pose_token"]])
         for item in data:
             token = item["calibrated_sensor_token"]
@@ -382,6 +420,26 @@ def _write_samples(bag: _Bag, root: Path) -> None:
             _tracked_objects(ns, boxes_by_sample.get(sample["token"], []), labels),
         )
         logger.debug("T4 MCAP bag: sample %d of %d written", index + 1, len(samples))
+
+
+def _label(name: str) -> int:
+    """The ``ObjectClassification`` label of the T4 category *name*: its own
+    in :data:`_LABELS`; else, for a recorded dataset's dotted name
+    (``vehicle.car``, ``pedestrian.adult``, ``vehicle.trailer``), the label of
+    a word of :data:`_LABEL_WORDS` in it, else of the kind the replay reads it
+    as (:func:`~.replay.t4_dataset.kind_of_category`); else UNKNOWN (0)
+    (#3928)."""
+    label = _LABELS.get(name)
+    if label is not None:
+        return label
+    # Imported here: only a name the framework does not write needs it.
+    from .replay.t4_dataset import category_words, kind_of_category  # noqa: PLC0415
+
+    words = category_words(name)
+    for word in _LABEL_WORDS:
+        if word in words:
+            return _LABELS[word]
+    return _LABELS.get(kind_of_category(name) or "", 0)
 
 
 def _transform(
@@ -528,7 +586,7 @@ def _tracked_objects(
     return {"header": _header(ns, MAP_FRAME), "objects": objects}
 
 
-def _write_metadata(bag: _Bag, directory: Path, file_name: str) -> None:
+def _metadata_text(bag: _Bag, file_name: str) -> str:
     """rosbag2's ``metadata.yaml`` of the one file, as Humble writes it."""
     assert bag.first_ns is not None  # written only for a bag with a sample
     first = bag.first_ns
@@ -566,6 +624,4 @@ def _write_metadata(bag: _Bag, directory: Path, file_name: str) -> None:
             ],
         }
     }
-    write_text_atomically(
-        directory / "metadata.yaml", yaml.safe_dump(info, sort_keys=False)
-    )
+    return yaml.safe_dump(info, sort_keys=False)

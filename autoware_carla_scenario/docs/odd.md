@@ -354,7 +354,10 @@ The ego's lane is found once and kept while its lanelet is still the ego's
 geometry, however the map cuts a fork's branches or an exit into lanelets)
 running closer to the ego's heading -- and the whole
 map is searched only when it is not (or, off the lanelets, once the ego has
-moved 2 m or turned 5°); a vehicle is placed by
+moved 2 m or turned 5°) -- though a run's first read, and each placement
+(`place_at_stop_line_distance()`, `place_at_vehicle_ahead_gap()`), reads from
+nothing kept before it, so a placed pose reads at the start what the placement
+read (#4001); a vehicle is placed by
 the lane's own lanelets, not by searching the map; and a projection reads
 only the stretch of a centreline near the point. The Lanelet2 routing graph
 the lane is read from -- some 25 s to build on Town04_Opt -- is built in the
@@ -1241,11 +1244,38 @@ keeps both, and the two can disagree. Before the run, each field the config
 sets itself is compared with the range the run's weather rules (the default
 ones, or `environment.rules`) give it at what the config gives of what it
 follows from -- the conditions named and the fields set, never a value the
-rules worked out. Outside that range by 0.01 or more (the rule files leave
-0.01 between neighbouring bands, so the next band's start is outside), a warning names the condition, the field
-and the range; nothing is refused (#2748). Rules that write the field at no
-range there (a rule file that writes it at fewer labels) leave it
-uncompared. A field the rules work out
+rules worked out. What it follows from through a quantity neither named nor
+set is spanned over every value the rules give that quantity, and that
+quantity's own such quantities in turn (#3918): `clear` at 5 mm/h gives the
+cloudiness 61.67 to 85, from the least precipitation the rain gives (40) to
+the greatest (60), not the 68.33 to 78.33 of its median. Each part is bounded
+on its own -- its parameters are interpolated linearly between its points,
+so its ends lie at the span's ends or its own points -- and the parts'
+bounds are joined as `combine` joins them: for `max`, the greatest of their
+greatest values and the greatest of their least, never above the least the
+parts give together (they can cross between their points); for `min`, the
+other way round. A visibility spanned so is spanned in the light the sun set
+renders too, where no time of day is named, as the run works it out. A part
+with more than 4096 such corners, a range that is not finite, or a `combine`
+other than `min` or `max` leaves the field uncompared. So the range holds every value the rules give and may be wider
+(as where quantities read through the same condition are each spanned on
+their own), which can miss a disagreement but never warns of a value the
+rules give. Outside that range by 0.01 or more (the rule files leave 0.01
+between neighbouring bands, so the next band's start is outside), a warning
+names the condition, the field and the range; nothing is refused (#2748).
+A field is compared with a condition the rules read on the way to it: the
+`wetness` and `precipitation_deposits` follow the rainfall rate through the
+precipitation (#3974). Another field rendering the same condition is not
+among what a field is compared at -- the precipitation is spanned over what
+the rain gives it, whether the config sets it or not, and is compared with
+the rain on its own -- so the warning names only the fields that disagree
+with the condition (#3976): 20 mm/h with precipitation 0 and wetness 90 names
+the precipitation alone, and with precipitation 88 and wetness 92 nothing.
+A field rendering another condition is a field set like any other:
+`clear` with `precipitation` 60 compares the cloudiness at that
+precipitation (below).
+Rules that write the field at no range there (a rule file that writes it at
+fewer labels) leave it uncompared. A field the rules work out
 follows the condition, and an ODD-sampled case's fields are drawn from the
 rules, so neither is warned of; nor is a case drawn `clear` in rain whose
 cloudiness its rain raises (above), since the rules give the cloudiness at
@@ -1256,6 +1286,8 @@ the rain too.
 | `time_of_day` | `sun_altitude_angle`, `sun_azimuth_angle` | the visibility, and any rule that reads the time of day | what CARLA renders, and the `time_of_day` probe | `night` with a sun 30 degrees up, `dusk` at azimuth 90 warn |
 | `cloud_cover` | `cloudiness` | the cloud cover the run records: the `cloud_cover` probe, and any rule that reads the cloud cover | what CARLA renders, and the `cloudiness` probe | `clear` with cloudiness 90 and no rain warns; `clear` with `precipitation` 60 and cloudiness 80 does not |
 | `fog_visibility_range_m` | `fog_density` | the visibility, the `fog_visibility_range_m` probe, and any rule that reads the fog visibility | what CARLA renders, and the `fog` probe | 5000 m with density 95 warns; 50 m with density 90 does not |
+| `rainfall_rate_mm_h` | `precipitation`, `precipitation_deposits`, `wetness` | the visibility, the `rainfall_rate_mm_h` probe, and any rule that reads the rainfall rate | what CARLA renders, the grip (which follows the water set, or the water the precipitation set gives), and the `rain`, `road_wetness` and `road_surface_condition` probes | 20 mm/h with precipitation 0 (the rules give 87.8 to 91.4) or with wetness 0 warns, as 0 mm/h with precipitation 100 does; 20 mm/h with precipitation 90 or wetness 90, or with precipitation 88 and wetness 92, does not |
+| `wind_speed_kmh` | `wind_intensity` | the `wind_speed_kmh` probe, and any rule that reads the wind speed | what CARLA renders, and the `wind` probe | 90 km/h with intensity 0 (the rules give 84 to 96) warns; 90 km/h with intensity 95 does not |
 
 So `{time_of_day: night, sun_altitude_angle: 30}` sees as at night while
 CARLA renders, and the ODD measures, the day; name the condition alone, or
@@ -1497,7 +1529,9 @@ The range is not narrowed for it: CARLA 1.0 walks all of it.
 `stop_line_distance_m` (`target: measure`: the ego is moved along the lane its
 spawn pose is on until `stop_line_distance_m` reads it, keeping the spawn's
 lateral offset and heading, `place_at_stop_line_distance`; small distances up
-to the line are found, 0 is refused), and its own measure `red_light_duration_s`,
+to the line are found, 0 is refused, and so is a distance reached only before
+a fork, where the measure reads another branch's stop line), and its own
+measure `red_light_duration_s`,
 the seconds every light is held red (`light_switch_delay_seconds`, a raw
 setting). With the delay drawn, `timeout_after_green_seconds` counts the
 fail-safe timeout from the green light instead of from the start. A drawn

@@ -810,8 +810,10 @@ One node and one stack serve every scenario that follows, and every attempt
 of one: nothing removes them between scenarios, as a launcher does. Each
 scenario's bridge -- and each attempt's, when a scenario is retried -- is a
 bridge session of its own: the server draws a new `session_id` every time it
-starts serving and sends it in every `GetMission` answer, while its
-`mission_version` counts within the session and starts over with the next.
+starts serving and sends it in every `GetMission` answer. The server's
+`mission_version` is not reset with the session: a restarted server keeps
+counting (a version is never handed out twice by one bridge) and only a server
+built afresh starts over, so the `session_id`, not the version, tells a new session.
 So when the session changes -- or the server answers that it has no mission
 after it had one, as a new session does until its mission is handed over --
 the node forgets everything of the last one, versions included, and starts

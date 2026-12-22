@@ -396,6 +396,20 @@ class TestReviewRegressions:
         path.write_text("[" * 100_000 + "]" * 100_000)
         return path
 
+    @staticmethod
+    def _warned_skipping(caplog: pytest.LogCaptureFixture, path: Path) -> bool:
+        """Whether a warning says *path* was skipped, for whichever reason:
+        on Python 3.14 the JSON decoder's depth is bounded by the C stack,
+        not by a count, so the deep file is ``unreadable`` (RecursionError)
+        or, where the stack is large enough, ``not a coverage file`` (a
+        list) -- skipped either way (#3956)."""
+        return any(
+            record.levelname == "WARNING"
+            and record.getMessage().startswith("coverage: skipping ")
+            and str(path) in record.getMessage()
+            for record in caplog.records
+        )
+
     def test_a_file_nested_too_deep_is_skipped_by_load_and_merge(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
@@ -407,6 +421,34 @@ class TestReviewRegressions:
         with caplog.at_level("WARNING"):
             report = load_and_merge([tmp_path])
         assert report.runs == 1
+        assert self._warned_skipping(caplog, deep)
+
+    def test_a_recursion_error_skips_the_file_and_not_the_read(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # The deep file above is a RecursionError only where the decoder
+        # runs out of depth first, which on Python 3.14 depends on the
+        # stack: raised here on every Python, it ends no read (#3745).
+        import openodd.report
+
+        def loads(text: str, **kwargs: Any) -> Any:
+            if text.startswith("[["):
+                raise RecursionError("maximum recursion depth exceeded")
+            return json.loads(text, **kwargs)
+
+        monkeypatch.setattr(
+            openodd.report, "json", SimpleNamespace(loads=loads, dumps=json.dumps)
+        )
+        deep = self._deep(tmp_path / "a" / "S_coverage.json")
+        good = tmp_path / "b" / "S_coverage.json"
+        good.parent.mkdir()
+        good.write_text(json.dumps(_run(1)))
+        with caplog.at_level("WARNING"):
+            loaded = load_coverage_files([tmp_path])
+        assert [path for path, _ in loaded] == [good]
         assert f"coverage: skipping unreadable {deep}" in caplog.text
 
     def test_a_file_nested_too_deep_and_a_good_one_merge_the_good_one(
@@ -431,7 +473,7 @@ class TestReviewRegressions:
         with caplog.at_level("WARNING"):
             assert main([str(tmp_path / "cov"), "--json", str(out_json)]) == 0
         assert json.loads(out_json.read_text())["runs"] == 1
-        assert f"coverage: skipping unreadable {deep}" in caplog.text
+        assert self._warned_skipping(caplog, deep)
 
     def test_only_files_nested_too_deep_is_nothing_to_merge(
         self, tmp_path: Path

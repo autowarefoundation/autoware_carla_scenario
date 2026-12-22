@@ -245,8 +245,8 @@ right-hand map alike ([Sides named by the traffic](#sides-named-by-the-traffic))
 * The goal stays on the route, so the ego changes lanes to reach it. A match
   on which the spawn has no such lane, or from which the routing graph has no
   route to the goal (lane changes included -- a solid line refuses one), is a
-  match the ego cannot be placed on: an expansion skips it, an unexpanded run
-  fails naming it.
+  match the ego cannot be placed on: an expansion and an unexpanded run alike
+  skip it.
 * Route s, anchors and `route_progress` are measured on the route as ever:
   the ego is projected onto it abreast, so it starts at about `ego_spawn_s`.
   To require that the ego has changed lanes, also ask that it came close to
@@ -1282,7 +1282,7 @@ timeout_seconds: "${(target_distance_m + 40) / (vut_speed_kmh / 3.6) + 10}"
 
 parameters:
   - {name: vut_speed_kmh, default: 50, unit: km/h, description: VUT test speed, min: 10, max: 80}
-  - {name: impact_location_pct, default: 0, unit: "%", description: "-50 left edge .. 50 right edge", min: -50, max: 50}
+  - {name: impact_location_pct, default: 0, unit: "%", description: "-50 right edge .. 50 left edge", min: -50, max: 50}
   - {name: vut_width_m, default: 1.8, unit: m, description: VUT width}
   - {name: target_distance_m, default: 100, unit: m, description: "how far ahead of the VUT the target stands"}
 
