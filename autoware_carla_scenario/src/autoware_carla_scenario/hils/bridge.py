@@ -499,6 +499,28 @@ def _codec_zero(
         return None
 
 
+def _start_angle(zero: float, fov: float) -> float:
+    """CARLA's horizontal angle, degrees in [0, *fov*), at which a LiDAR of
+    a *fov*-degree field crosses the codec's *zero* (an azimuth, degrees,
+    in any turn: :func:`_codec_zero` gives it in [0, 360)).
+
+    CARLA fires a ray at horizontal angle ``h`` toward azimuth
+    ``h - fov / 2``, sweeping ``h`` from 0 up to *fov* and back to 0: the
+    zero as a signed azimuth, in [-180, 180), plus half the field.  Taken
+    mod 360 and then mod *fov* instead, a zero left of straight ahead (a
+    partial field that starts at a negative azimuth) landed ``360 mod fov``
+    degrees away, inside the codec's field, for a field that does not
+    divide 360 (#4026).  A zero outside CARLA's field, which it never looks
+    at, is crossed where the sweep jumps from the field's right edge back
+    to its left one, horizontal angle 0: a revolution cut anywhere else
+    would hold rays of two sweeps.  That also leaves no choice between
+    -180 and +180, which a narrower field never looks at.
+    """
+    azimuth = (zero + 180.0) % 360.0 - 180.0
+    angle = azimuth + 0.5 * fov
+    return angle if 0.0 <= angle < fov else 0.0
+
+
 OpenChannel = Callable[..., "hilspy.Channel"]
 
 
@@ -899,9 +921,9 @@ class _SensorDevice:
                 )
                 # On the simulated clock a rotating sensor's revolutions
                 # start at the azimuth the codec dates them from (#3989):
-                # horizontal angle zero + fov / 2.
+                # horizontal angle zero + fov / 2 (_start_angle).
                 zero = self._zero
-                start_angle = None if zero is None else (zero + 0.5 * fov) % fov
+                start_angle = None if zero is None else _start_angle(zero, fov)
                 revolution = LidarRevolution(frequency, dt, fov, start_angle)
             with self._convert_lock:
                 self._revolution = revolution
