@@ -572,12 +572,57 @@ uv run vision-pilot-driver --model-dir <weights> --port 50051   # in vision_pilo
 uv run scenario driver=vision_pilot
 ```
 
+`driver=hyperion` is [the Hyperion rig](#the-hyperion-rig).
+
 A preset extends `driver/default` (`defaults: [default, _self_]`) and may set `ego.*`,
 since the `driver` group is composed after `ego`.
 
 `logical_id` is the name the policy looks a camera up by, so it must match what the
 policy expects. `carla-driver-interface`'s reference policies use
 `camera_front_wide_120fov`.
+
+### The Hyperion rig
+
+`driver=hyperion` puts the surround sensors of NVIDIA DRIVE Hyperion 8 on the ego,
+under the names NVIDIA's datasets, alpasim and the models trained on them use. It
+leaves `ego.entity` and the vehicle alone, so a run of any ego can be written with
+the rig as a [T4 dataset](t4_dataset.md), and a policy can drive with it:
+
+```bash
+uv run scenario scenario=cut_in/left driver=hyperion t4.enabled=true
+uv run scenario scenario=cut_in/left driver=hyperion ego.entity=carla_driver t4.enabled=true
+```
+
+| Sensor (`logical_id`) | Image or channels | Horizontal FOV | Yaw (right positive) |
+|---|---|---|---|
+| `camera_front_wide_120fov` | 1920x1080 | 120° | 0° |
+| `camera_front_tele_30fov` | 1920x1080 | 30° | 0° |
+| `camera_cross_left_120fov` | 1920x1080 | 120° | -60° |
+| `camera_cross_right_120fov` | 1920x1080 | 120° | 60° |
+| `camera_rear_left_70fov` | 1920x1080 | 70° | -135° |
+| `camera_rear_right_70fov` | 1920x1080 | 70° | 135° |
+| `camera_rear_tele_30fov` | 1920x1080 | 30° | 180° |
+| `lidar_top_360fov` | 128 channels, +15° to -25°, 200 m | 360° | 0° |
+
+All of them run at 10 Hz, a policy step. The rig is **nominal**, not a vehicle's
+calibration:
+
+- The mounts are those of the CARLA rig of
+  [microsoft/physical-ai-toolchain](https://github.com/microsoft/physical-ai-toolchain)
+  (MIT), not measured on a Hyperion vehicle. NVIDIA publishes calibrations with its
+  datasets, under a license that does not allow shipping them here. With a copy of
+  one, write a preset of your own that extends this one
+  (`defaults: [hyperion, _self_]`) and sets `driver.cameras`.
+- The real cameras have F-theta lenses; CARLA draws a pinhole, and the policy and
+  the dataset are told so. A renderer that draws the lens needs the camera's
+  [`lens`](#a-camera-with-a-lens-of-its-own-drivercameraslens) and the image size
+  it generates.
+- The rig's radars and its 200° fisheye cameras are left out: `driver` has no
+  radar, and a pinhole cannot span 200°.
+
+Seven full-HD cameras and 230,400 LiDAR rays a step are heavy to render. Hydra
+replaces a list whole, so to run fewer or smaller cameras, list the ones wanted in
+`driver.cameras`.
 
 ### A stack serving the policy's world (`driver.bridge`)
 

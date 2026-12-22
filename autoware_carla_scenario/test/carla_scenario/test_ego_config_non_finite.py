@@ -379,7 +379,11 @@ def test_the_control_config_refuses_a_nan() -> None:
 def test_the_control_config_keeps_every_example_value() -> None:
     import yaml  # type: ignore[import-untyped]
 
-    for name in ("driver/default.yaml", "driver/vision_pilot.yaml"):
+    for name in (
+        "driver/default.yaml",
+        "driver/hyperion.yaml",
+        "driver/vision_pilot.yaml",
+    ):
         document: Dict[str, Any] = yaml.safe_load((_CONF / name).read_text())
         driver = document.get("driver", document)
         ControlConfig.from_mapping(driver.get("control") or {})

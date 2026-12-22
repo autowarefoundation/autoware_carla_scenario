@@ -1,0 +1,101 @@
+# @package _global_
+#
+# NVIDIA DRIVE Hyperion 8's surround sensors on the ego: its seven cameras and the
+# top LiDAR, under the names NVIDIA's datasets and models know them by
+# (camera_front_wide_120fov, ..., lidar_top_360fov). Write a run with them as a T4
+# dataset, whichever entity drives the ego, or drive a policy built for the rig:
+#
+#   uv run scenario driver=hyperion t4.enabled=true
+#   uv run scenario driver=hyperion ego.entity=carla_driver driver.address=...
+#
+# NOMINAL, not a vehicle's calibration: each camera's fov is the one it is named for,
+# drawn as CARLA's pinhole, where the real cameras have F-theta lenses, and the mounts
+# are those of the CARLA rig of microsoft/physical-ai-toolchain (MIT;
+# AVOPS/carla-cosmos/src/utils/carla/carla_capture.py). NVIDIA's own calibrations come
+# with its datasets, whose license does not let them be shipped here: with a copy, set
+# them in a preset of your own (docs/driver_interface.md, "The Hyperion rig"). The
+# rig's radars and 200 degree fisheye cameras have no counterpart in `driver`.
+defaults:
+  - default
+  - _self_
+
+driver:
+  # Policy steps, so a T4 dataset's key frames, at the cameras' and LiDAR's 10 Hz.
+  policy_timestep_s: 0.1
+  # CARLA's convention, from the actor's origin: x forward, y right, z up, degrees.
+  cameras:
+    - logical_id: camera_front_wide_120fov
+      image_width: 1920
+      image_height: 1080
+      fov: 120.0
+      fps: 10.0
+      position_x: 1.70
+      position_y: 0.00
+      position_z: 1.55
+      yaw: 0.0
+    - logical_id: camera_front_tele_30fov
+      image_width: 1920
+      image_height: 1080
+      fov: 30.0
+      fps: 10.0
+      position_x: 1.75
+      position_y: 0.00
+      position_z: 1.60
+      yaw: 0.0
+    - logical_id: camera_cross_left_120fov
+      image_width: 1920
+      image_height: 1080
+      fov: 120.0
+      fps: 10.0
+      position_x: 1.55
+      position_y: -0.35
+      position_z: 1.55
+      yaw: -60.0
+    - logical_id: camera_cross_right_120fov
+      image_width: 1920
+      image_height: 1080
+      fov: 120.0
+      fps: 10.0
+      position_x: 1.55
+      position_y: 0.35
+      position_z: 1.55
+      yaw: 60.0
+    - logical_id: camera_rear_left_70fov
+      image_width: 1920
+      image_height: 1080
+      fov: 70.0
+      fps: 10.0
+      position_x: -0.75
+      position_y: -0.35
+      position_z: 1.50
+      yaw: -135.0
+    - logical_id: camera_rear_right_70fov
+      image_width: 1920
+      image_height: 1080
+      fov: 70.0
+      fps: 10.0
+      position_x: -0.75
+      position_y: 0.35
+      position_z: 1.50
+      yaw: 135.0
+    - logical_id: camera_rear_tele_30fov
+      image_width: 1920
+      image_height: 1080
+      fov: 30.0
+      fps: 10.0
+      position_x: -0.90
+      position_y: 0.00
+      position_z: 1.50
+      yaw: 180.0
+  lidars:
+    # A Pandar128's 128 channels, +15 to -25 degrees, 1800 firings a turn. A sweep is
+    # one turn in one 0.05 s tick, so 128 * 1800 points are this many a second.
+    - logical_id: lidar_top_360fov
+      channels: 128
+      range_m: 200.0
+      points_per_second: 4608000
+      upper_fov_deg: 15.0
+      lower_fov_deg: -25.0
+      position_x: 0.0
+      position_y: 0.0
+      position_z: 1.94
