@@ -129,8 +129,11 @@ _AUTHORITY_END = "/?# \t\r\n'\"<>"
 _AT_OR_URL_END = re.compile(r"[@ \t\r\n'\"<>]")
 
 #: What starts a port after a ``host:``, where a password would start after
-#: a ``user:``.
-_PORT_START = re.compile(r"[0-9]")
+#: a ``user:``: digits, or a template's ``$`` or ``{`` (``host:${PORT}``).
+_PORT_START = re.compile(r"[0-9${]")
+
+#: What a template (``${oc.env:VAR,host}``, ``{host}``) holds in a host.
+_TEMPLATE = re.compile(r"[${]")
 
 #: What ends an authority and starts its path, query or fragment.
 _PATH_START = re.compile(r"[/?#]")
@@ -206,12 +209,15 @@ def _rewrite_userinfo(text: str, redact: bool, drop_token_user: bool = False) ->
             and at == -1
             and colon_at >= 0
             and not _PORT_START.match(text, authority_start + colon_at + 1)
+            and not _TEMPLATE.search(head, 0, colon_at)
         ):
             # A ``user:`` that no port follows, cut short: a password holding
             # a raw ``/``, ``://``, ``?`` or ``#`` (``https://u:p/q@h``).  Its
             # userinfo goes on to the next ``@`` before the URL ends (#4042).
-            # Not an IPv6 host's (``[::1]``), nor up to the ``@`` in the path
-            # of a URL glued after a ``host:`` (``https://h:https://g/o@v``).
+            # Not an IPv6 host's (``[::1]``), nor a template's
+            # (``${oc.env:VAR,host}``, ``host:${PORT}``), nor up to the ``@``
+            # in the path of a URL glued after a ``host:``
+            # (``https://h:https://g/o@v``).
             if not searched <= end <= found_at:
                 searched = end
                 found = _AT_OR_URL_END.search(text, end)

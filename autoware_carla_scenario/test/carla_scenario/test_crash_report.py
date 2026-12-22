@@ -4101,6 +4101,23 @@ def test_a_url_with_no_letters_glued_before_its_scheme_is_kept() -> None:
         assert redacted_url(repr(text)) == repr(text)
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "git+https://${oc.env:MAP_MIRROR,huggingface.co}/datasets/A/B@main#m",
+        "http://localhost:${PORT}/api/u@x",
+    ],
+)
+def test_a_url_with_a_template_in_its_authority_is_kept(source: str) -> None:
+    """A template in a URL's host or port (``${oc.env:VAR,host}``,
+    ``host:${PORT}``) reads as no ``user:password``: the path after it, with
+    an ``@`` in it, is kept in what a report sends (#4042)."""
+    config = f"map:\n  source: {source}\n"
+    assert crash_report._sent_config_yaml(config, None).decode() == config
+    context = crash_report._scrubbed_context({"map": {"source": source}})
+    assert context["map"]["source"] == source
+
+
 def _sent_config(config: str) -> str:
     """``config.yaml`` as a report sends it, uncut."""
     return crash_report._sent_config_yaml(config, None).decode()

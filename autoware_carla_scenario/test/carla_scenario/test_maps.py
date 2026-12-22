@@ -3667,6 +3667,14 @@ class TestCredentials:
             ("https://h/u:me@example.com", "https://h/u:me@example.com"),
             ("http://h:8080,https://g/o/r@main", "http://h:8080,https://g/o/r@main"),
             ("http://h:https://g/o/r@main", "http://h:https://g/o/r@main"),
+            # A template in the host or the port: kept (#4042).
+            (
+                "git+https://${oc.env:MAP_MIRROR,huggingface.co}/datasets/A/B@main#m",
+                "git+https://${oc.env:MAP_MIRROR,huggingface.co}/datasets/A/B@main#m",
+            ),
+            ("http://localhost:${PORT}/api/u@x", "http://localhost:${PORT}/api/u@x"),
+            ("http://h:{port}/o/r@main", "http://h:{port}/o/r@main"),
+            ("http://h:$PORT/o/r@main", "http://h:$PORT/o/r@main"),
             ("https://h:p/q x@y", "https://h:p/q x@y"),
         ],
     )
