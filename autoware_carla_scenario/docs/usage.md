@@ -1011,6 +1011,20 @@ sample's number and the key. So:
   only these draws: the ODD sample's follow `sweep.odd_sample.seed`, so a
   `sweep.seed` in a sweep with no distribution is refused (#3125).
 
+To see the pairing without running CARLA, replace each side's lanelet sweep
+with the same speed distribution. This removes differences in lanelet
+overrides so you can compare the speed draws sample by sample.
+
+```bash
+for side in left right; do
+  scenario-expand "scenario=cut_in/$side" '~sweep' \
+    '+sweep={constraints: {ego.initial_speed_kmh: [{type: uniform, low: 20, high: 40}]}, samples: 2, seed: 41}'
+done
+```
+
+For separate draws, keep `seed: 41` for the left and use `seed: 42` for the
+right inside `+sweep`. Repeating either command replays its two speeds.
+
 `sweep.case_index` counts the drawn cases.
 
 A distribution with a field it does not take, a field missing or not a finite

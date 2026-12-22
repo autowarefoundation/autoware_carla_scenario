@@ -1107,6 +1107,40 @@ def test_the_cli_expands_a_packaged_logical_scenario(
     assert "ego.spawn_lanelet_id=222" not in {c[0] for c in cases}
 
 
+@pytest.mark.usefixtures("at_repo_root")
+def test_cut_in_variants_share_draws_until_the_sweep_seed_changes(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from autoware_carla_scenario.examples.expand import main
+
+    def speeds(side: str, seed: int) -> list[float]:
+        # Replace the side-specific lanelet picks with the same scalar sweep.
+        args = [
+            f"scenario=cut_in/{side}",
+            "~sweep",
+            "+sweep={constraints: {ego.initial_speed_kmh: "
+            "[{type: uniform, low: 20, high: 40}]}, samples: 2, seed: "
+            + str(seed)
+            + "}",
+        ]
+        assert main(args) == 0
+        listing = json.loads(capsys.readouterr().out)
+        assert listing["scenario"] == f"cut_in/{side}"
+        cases = listing["cases"]
+        assert len(cases) == 2
+        return [
+            float(dict(item.split("=", 1) for item in case)["ego.initial_speed_kmh"])
+            for case in cases
+        ]
+
+    paired = speeds("left", 41)
+    assert paired[0] != paired[1]
+    assert speeds("right", 41) == paired
+    separate = speeds("right", 42)
+    assert separate != paired
+    assert speeds("right", 42) == separate
+
+
 # `scenario-expand` takes `--multirun` and ignores it, and refuses any other
 # flag rather than hand it to Hydra as an override (#2300).
 @pytest.mark.usefixtures("at_repo_root")
