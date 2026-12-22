@@ -8,6 +8,7 @@ messages handed to :class:`McpServer`, and once by a real stdio session.
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import os
 import socket
@@ -259,6 +260,225 @@ async def _until(condition: Callable[[], bool]) -> None:
             return
         await asyncio.sleep(0.01)
     raise AssertionError("timed out")
+
+
+class _FakePage:
+    """A page for :meth:`EditorLink.serve`, without a listener (#4016).
+
+    It says hello with the token at once; :meth:`say` hands the link a
+    message, and :meth:`close` (the link's, or the page's own) ends it.
+    """
+
+    def __init__(self) -> None:
+        self.request = type("Request", (), {"headers": {"Origin": SITE}})()
+        self.sent: list[dict[str, Any]] = []
+        self.closed: tuple[int, str] | None = None
+        self._inbox: asyncio.Queue[str | None] = asyncio.Queue()
+        self._inbox.put_nowait(json.dumps({"type": "hello", "token": TOKEN}))
+
+    async def recv(self) -> str:
+        message = await self._inbox.get()
+        assert message is not None
+        return message
+
+    async def send(self, message: str) -> None:
+        if self.closed is not None:
+            raise ConnectionClosed(None, None)
+        self.sent.append(json.loads(message))
+
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        if self.closed is None:
+            self.closed = (code, reason)
+            self._inbox.put_nowait(None)
+
+    def say(self, message: Any) -> None:
+        self._inbox.put_nowait(json.dumps(message))
+
+    def __aiter__(self) -> _FakePage:
+        return self
+
+    async def __anext__(self) -> str:
+        message = await self._inbox.get()
+        if message is None:
+            raise StopAsyncIteration
+        return message
+
+
+async def _paired(link: EditorLink, page: _FakePage) -> asyncio.Task[None]:
+    task = asyncio.create_task(link.serve(page))
+    await _until(lambda: link._socket is page)
+    return task
+
+
+async def _sent(page: _FakePage, count: int) -> dict[str, Any]:
+    await _until(lambda: len(page.sent) >= count)
+    return page.sent[count - 1]
+
+
+def test_a_page_that_is_replaced_fails_its_calls_at_once() -> None:
+    """Tab B takes the link over: tab A's call fails now, not at its timeout."""
+
+    async def go() -> tuple[BaseException | None, Any, _FakePage]:
+        link = EditorLink(TOKEN)
+        first = _FakePage()
+        first_task = await _paired(link, first)
+        old_call = asyncio.create_task(link.call("run_preview", {}, timeout=900))
+        await _sent(first, 2)  # the welcome, then the call
+        second = _FakePage()
+        second_task = await _paired(link, second)
+        # Without a time limit of its own, a hanging call fails the test's.
+        done, _ = await asyncio.wait({old_call}, timeout=5)
+        assert done, "the replaced page's call is still waiting"
+        error = old_call.exception()
+        # A call after the takeover goes to the new page and is answered.
+        new_call = asyncio.create_task(link.call("validate", {}, timeout=5))
+        request = await _sent(second, 2)
+        second.say({"id": request["id"], "result": "ok"})
+        result = await new_call
+        await second.close()
+        await asyncio.gather(first_task, second_task)
+        return error, result, first
+
+    error, result, first = asyncio.run(go())
+    assert isinstance(error, editor_bridge.EditorNotConnectedError)
+    assert "not connected" in str(error)
+    assert result == "ok"
+    assert first.closed == (4409, "replaced by another page")
+
+
+class _LingeringPage(_FakePage):
+    """A page whose connection ends only on :meth:`end`, after the link closed it."""
+
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        if self.closed is None:
+            self.closed = (code, reason)
+
+    def end(self) -> None:
+        self._inbox.put_nowait(None)
+
+
+def test_a_replaced_page_leaves_the_new_pages_calls_alone() -> None:
+    """The old page's handler ends after a call was sent to the new page."""
+
+    async def go() -> tuple[bool, Any]:
+        link = EditorLink(TOKEN)
+        first = _LingeringPage()
+        first_task = await _paired(link, first)
+        second = _FakePage()
+        second_task = await _paired(link, second)
+        new_call = asyncio.create_task(link.call("validate", {}, timeout=5))
+        request = await _sent(second, 2)
+        first.end()
+        await first_task
+        still_waiting = not new_call.done()
+        second.say({"id": request["id"], "result": "ok"})
+        result = await new_call
+        await second.close()
+        await second_task
+        return still_waiting, result
+
+    still_waiting, result = asyncio.run(go())
+    assert still_waiting
+    assert result == "ok"
+
+
+def test_a_lingering_replaced_page_cannot_answer_the_new_pages_call() -> None:
+    """A reply counts only from the page its call was sent to."""
+
+    async def go() -> tuple[bool, Any]:
+        link = EditorLink(TOKEN)
+        first = _LingeringPage()
+        first_task = await _paired(link, first)
+        second = _FakePage()
+        second_task = await _paired(link, second)
+        new_call = asyncio.create_task(link.call("validate", {}, timeout=5))
+        request = await _sent(second, 2)
+        first.say({"id": request["id"], "result": "from the old page"})
+        await asyncio.sleep(0.05)
+        still_waiting = not new_call.done()
+        second.say({"id": request["id"], "result": "ok"})
+        result = await new_call
+        first.end()
+        await second.close()
+        await asyncio.gather(first_task, second_task)
+        return still_waiting, result
+
+    still_waiting, result = asyncio.run(go())
+    assert still_waiting
+    assert result == "ok"
+
+
+class _GatedPage(_FakePage):
+    """A page whose sends wait for :attr:`gate`, once it is set."""
+
+    gate: asyncio.Event | None = None
+    sending = False
+
+    async def send(self, message: str) -> None:
+        if self.gate is not None:
+            self.sending = True
+            await self.gate.wait()
+        await super().send(message)
+
+
+def test_a_call_whose_send_fails_after_its_page_was_replaced_logs_nothing() -> None:
+    """The handler failed the future before the send did: nothing left unread."""
+    unhandled: list[dict[str, Any]] = []
+
+    async def go() -> str:
+        asyncio.get_running_loop().set_exception_handler(
+            lambda _loop, context: unhandled.append(context)
+        )
+        link = EditorLink(TOKEN)
+        first = _GatedPage()
+        first_task = await _paired(link, first)
+        first.gate = asyncio.Event()
+        call = asyncio.create_task(link.call("validate", {}, timeout=5))
+        await _until(lambda: first.sending)
+        second = _FakePage()
+        second_task = await _paired(link, second)
+        await first_task  # its handler has failed the call's future
+        first.gate.set()  # the send to the closed page now fails
+        await asyncio.wait({call})
+        error = call.exception()
+        name = type(error).__name__
+        del call, error
+        gc.collect()
+        await asyncio.sleep(0)
+        await second.close()
+        await second_task
+        return name
+
+    assert asyncio.run(go()) == "EditorNotConnectedError"
+    assert [c.get("message") for c in unhandled] == []
+
+
+@pytest.mark.parametrize(
+    "stray_id",
+    [{"x": 1}, [1], True, "1", 1.0, None],
+    ids=["object", "array", "bool", "string", "float", "null"],
+)
+def test_a_message_with_a_stray_id_is_ignored(stray_id: Any) -> None:
+    """Not an id the link gave out: the link and the waiting call survive."""
+
+    async def go() -> tuple[bool, Any]:
+        link = EditorLink(TOKEN)
+        page = _FakePage()
+        task = await _paired(link, page)
+        call = asyncio.create_task(link.call("validate", {}, timeout=5))
+        request = await _sent(page, 2)
+        assert request["id"] == 1  # True and 1.0 would equal it
+        page.say({"id": stray_id, "result": "stray"})
+        page.say({"id": request["id"], "result": "ok"})
+        result = await call
+        connected = link.connected
+        await page.close()
+        await task
+        return connected, result
+
+    connected, result = asyncio.run(go())
+    assert connected
+    assert result == "ok"
 
 
 def test_a_tool_call_runs_in_the_page() -> None:
