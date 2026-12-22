@@ -126,6 +126,49 @@ def test_the_heading_wraps_into_0_to_360() -> None:
     assert s["heading"] == pytest.approx(30.0)
 
 
+@pytest.mark.parametrize("yaw", [0.0, 90.0, -90.0, 180.0, 37.5])
+@pytest.mark.parametrize(
+    "velocity",
+    [
+        (0.0, 0.0, 0.0),
+        (0.0, -0.0, 0.0),
+        (-0.0, 0.0, 0.0),
+        (-0.0, -0.0, 0.0),
+        (0.0, 0.0, 3.0),
+    ],
+)
+def test_a_stopped_ego_has_a_course_of_0_whatever_its_heading_and_zeros(
+    yaw: float, velocity: tuple[float, float, float]
+) -> None:
+    s = ego_signals(_state(rotation=(0.0, yaw, 0.0), velocity=velocity))
+    assert math.copysign(1.0, s["course"]) == 1.0
+    assert s["course"] == 0.0
+
+
+@pytest.mark.parametrize(
+    ("velocity", "course"),
+    [
+        ((0.0, -1e-9, 0.0), 0.0),
+        ((1e-9, 0.0, 0.0), 90.0),
+        ((0.0, 1e-9, 0.0), 180.0),
+        ((-1e-9, 0.0, 0.0), 270.0),
+        ((1e-300, -1e-300, 0.0), 45.0),
+    ],
+)
+def test_a_tiny_velocity_still_gives_its_course(
+    velocity: tuple[float, float, float], course: float
+) -> None:
+    s = ego_signals(_state(rotation=(0.0, 123.0, 0.0), velocity=velocity))
+    assert s["course"] == pytest.approx(course)
+
+
+def test_no_signal_of_a_vehicle_at_rest_is_a_negative_zero() -> None:
+    # A text codec writes -0.0 as "-0.00".
+    s = ego_signals(_state(rotation=(0.0, 45.0, 0.0)))
+    negative = [name for name, value in s.items() if math.copysign(1.0, value) < 0]
+    assert negative == []
+
+
 def test_geolocation_and_controls() -> None:
     s = ego_signals(
         _state(geolocation=(35.5, 139.5, 40.0), throttle=0.3, reverse=True, gear=2)

@@ -355,7 +355,7 @@ the signals:
 | `latitude`, `longitude`, `altitude` | deg, deg, m | from the map's geo-reference |
 | `latitude_rad`, `longitude_rad` | rad | as SBF's `PVTGeodetic` takes them |
 | `velocity_north`, `velocity_east`, `velocity_up` | m/s | |
-| `course` | deg | course over ground, clockwise from north |
+| `course` | deg | course over ground, clockwise from north; 0 while the horizontal velocity is zero, whatever the heading (`$heading` is the heading) |
 | `speed`, `speed_kmh` | m/s, km/h | magnitude of the velocity |
 | `longitudinal_velocity`, `lateral_velocity`, `vertical_velocity` | m/s | vehicle frame: x forward, y left, z up |
 | `longitudinal_acceleration`, `lateral_acceleration`, `vertical_acceleration` | m/s² | vehicle frame |
