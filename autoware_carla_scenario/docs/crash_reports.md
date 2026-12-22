@@ -313,6 +313,14 @@ The rule applies to:
   or the line's end follows that `'`, so
   `[scenario, '++api_token=a''bSECRET', x=1]` is sent as
   `[scenario, '++api_token=[Filtered]', x=1]` (#4035).
+  A quoted secret `name=` that starts inside an unquoted secret's value,
+  which the scrub ends at a ` name=` inside those quotes, is filtered on,
+  after the scrub, to its closing quote (read as below) or its line's end
+  (never into a URL), so `token=abc 'db.password=foo bar=baz' x=1` is sent
+  as `token=[Filtered]' x=1`; and a captured log record's message is
+  filtered as far as the log's own scrub filters it, so
+  `password=a auth: d x=1` is sent as `password=[Filtered]` there too
+  (#4033).
   The closing quote of a quoted value (#4012):
 
     - is not one escaped with a `\` (`\'` in a list's `repr()`, `\"` in
