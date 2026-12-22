@@ -103,6 +103,8 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Optional
 
@@ -1183,6 +1185,9 @@ class _FrameMemo:
     #: Where the ego was found on no lanelet running its way (x, y, yaw, z),
     #: so the map is not searched again until it has moved or turned.
     nowhere: Optional[tuple[float, float, float, float]] = None
+    #: While :func:`_fresh_reads` holds: every read finds the ego's lanelet
+    #: afresh, as if nothing had been read before, and keeps nothing.
+    fresh: bool = False
 
 
 _FRAME_MEMO = _FrameMemo()
@@ -1206,9 +1211,11 @@ def _lane_frame(ego: _Vehicle) -> Optional[_LaneFrame]:
     except RuntimeError:
         return None
     _forget_other_maps(lanelet_map)
+    fresh = _FRAME_MEMO.fresh
     kept = _FRAME_MEMO.frame
     if (
-        kept is not None
+        not fresh
+        and kept is not None
         and _FRAME_MEMO.generation == _LINES.generation
         and _FRAME_MEMO.front == ego.front
         and abs(ego.z - _FRAME_MEMO.z) <= STACKED_HEIGHT_TOLERANCE_M
@@ -1217,7 +1224,8 @@ def _lane_frame(ego: _Vehicle) -> Optional[_LaneFrame]:
         return kept
     nowhere = _FRAME_MEMO.nowhere
     if (
-        kept is None
+        not fresh
+        and kept is None
         and nowhere is not None
         and _FRAME_MEMO.generation == _LINES.generation
         and math.hypot(ego.x - nowhere[0], ego.y - nowhere[1]) < _NOWHERE_M
@@ -1232,11 +1240,45 @@ def _lane_frame(ego: _Vehicle) -> Optional[_LaneFrame]:
         reach = _line(found).length + ego.front + AHEAD_RANGE_M + _REACH_MARGIN_M
         frame = _LaneFrame(found, reach)
         _FRAMES_BUILT["count"] += 1
+    if fresh:
+        return frame
     _FRAME_MEMO.frame, _FRAME_MEMO.front = frame, ego.front
     _FRAME_MEMO.z = ego.z
     _FRAME_MEMO.generation = _LINES.generation
     _FRAME_MEMO.nowhere = (ego.x, ego.y, ego.yaw, ego.z) if frame is None else None
     return frame
+
+
+def _forget_lane_frame() -> None:
+    """Forget the lane frame kept and the stop lines found on it: the next
+    read finds the ego's lanelet afresh."""
+    _FRAME_MEMO.frame, _FRAME_MEMO.front = None, 0.0
+    _FRAME_MEMO.z, _FRAME_MEMO.generation = 0.0, -1
+    _FRAME_MEMO.nowhere = None
+    _STOP_LINES.frame, _STOP_LINES.at = None, []
+
+
+@contextmanager
+def _fresh_reads() -> Iterator[None]:
+    """Read every measure inside as a run reads it on its first tick: the
+    ego's lanelet found afresh for each read, not the one a read before kept
+    (#4001).
+
+    The lane frame is kept while the ego stays on its lanelet, so a run
+    driving where lanelets overlap keeps its lane; but a placement solver
+    reads many trial poses, and with the frame kept each read would depend
+    on the trial before it -- the pose it accepts could read otherwise at
+    the start of the run.  What the run has kept is left as it was, so a
+    placement during a run does not disturb the run's reads.  Also a
+    decorator: ``@_fresh_reads()``."""
+    was = _FRAME_MEMO.fresh
+    stop_lines = (_STOP_LINES.frame, _STOP_LINES.at)
+    _FRAME_MEMO.fresh = True
+    try:
+        yield
+    finally:
+        _FRAME_MEMO.fresh = was
+        _STOP_LINES.frame, _STOP_LINES.at = stop_lines
 
 
 # ---------------------------------------------------------------------------
@@ -1737,6 +1779,10 @@ def set_measured_scenario(scenario: Optional["BaseScenario"]) -> None:
     _CACHE.world = None
     _CACHE.at, _CACHE.around = None, None
     _CACHE.lead_at, _CACHE.lead = None, None
+    # A run's first read finds the ego's lanelet afresh, as a placement read
+    # it (_fresh_reads), not by a frame the run before -- or anything read
+    # before this one -- kept (#4001).
+    _forget_lane_frame()
     _SET_OFF.clear()
     _DEFINITIONS.clear()
     _WARNED.clear()

@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 import typesafe_carla.carla as carla
 
-from autoware_carla_scenario import placement
+from autoware_carla_scenario import measures, placement
 from autoware_carla_scenario.constants import BUMPER_PROBE_ROLE_NAME, EGO_ROLE_NAME
 from autoware_carla_scenario.coordinate.map_manager import MapManager
 from autoware_carla_scenario.coordinate.poses import CarlaWorldPose, Lanelet2Pose
@@ -331,6 +331,80 @@ def test_the_fixture_map_s_stop_line_distance_is_placed_across_a_vertex() -> Non
     )
     at = to_carla_world(pose).to_carla_transform()
     assert stop_line_distance_between(at, bumpers) == pytest.approx(2.0, abs=0.05)
+
+
+def _fresh_stop_line_distance_at(
+    monkeypatch: pytest.MonkeyPatch, pose: Lanelet2Pose, bumpers: Bumpers
+) -> float | None:
+    """What a run reads at *pose* on its first tick: nothing read before
+    it, no lane frame kept."""
+    monkeypatch.setattr(measures, "_FRAME_MEMO", measures._FrameMemo())
+    monkeypatch.setattr(measures, "_STOP_LINES", measures._StopLines())
+    return _stop_line_distance_at(pose, bumpers)
+
+
+@pytest.mark.parametrize(
+    ("spawn", "bumpers", "distance", "placed"),
+    [
+        # Placed on 3002203 at s=31.63, read 30 by the solver, 30.9 fresh:
+        # fresh, the lane jumps from 25 to 35.9 there, never reading 30.
+        *(
+            (Lanelet2Pose(lanelet_id=lanelet, s=1.0), Bumpers(4.0, 1.0), 30.0, False)
+            for lanelet in (3002209, 3002210, 3002211)
+        ),
+        # At the spawn the ego is taken to be on 3002040, whose lane has no
+        # stop line; 0.5 m on, on 3012427: the lane is read from there.
+        (Lanelet2Pose(lanelet_id=3012427, s=4.2), Bumpers(2.4, 2.4), 10.0, True),
+    ],
+)
+def test_the_stop_line_placement_reads_as_a_run_starts(
+    monkeypatch: pytest.MonkeyPatch,
+    spawn: Lanelet2Pose,
+    bumpers: Bumpers,
+    distance: float,
+    placed: bool,
+) -> None:
+    """The solver's reads kept the lane frame of the read before, so the pose
+    it took could read otherwise fresh: what the run starts with (#4001).
+    Each read is fresh now, so a pose taken reads the distance fresh too."""
+    from autoware_carla_scenario.placement import place_at_stop_line_distance
+
+    _fixture_map(monkeypatch)
+    # Something read before, as in a sweep: no read depends on it.
+    _stop_line_distance_at(Lanelet2Pose(lanelet_id=19, s=60.0), bumpers)
+    if not placed:
+        with pytest.raises(ValueError, match=f"cannot read {distance:g}"):
+            place_at_stop_line_distance(spawn, distance, ego_bumpers=bumpers)
+        return
+
+    pose = place_at_stop_line_distance(spawn, distance, ego_bumpers=bumpers)
+
+    value = _fresh_stop_line_distance_at(monkeypatch, pose, bumpers)
+    assert value is not None
+    assert value == pytest.approx(distance, abs=0.02)
+
+
+def test_a_placement_leaves_the_run_s_lane_frame_as_it_was(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A placement during a run reads fresh, and the frame the run kept is
+    still the one it reads by (#4001)."""
+    from autoware_carla_scenario.placement import place_at_stop_line_distance
+
+    _fixture_map(monkeypatch)
+    bumpers = Bumpers(front=2.4, rear=2.4)
+    assert _stop_line_distance_at(Lanelet2Pose(lanelet_id=19, s=60.0), bumpers)
+    kept = measures._FRAME_MEMO.frame
+    assert kept is not None
+
+    place_at_stop_line_distance(
+        Lanelet2Pose(lanelet_id=3002209, s=1.0), 30.0, ego_bumpers=bumpers
+    )
+
+    assert measures._FRAME_MEMO.frame is kept
+    # A run starts afresh: what the run before kept is not read by.
+    set_measured_scenario(None)
+    assert measures._FRAME_MEMO.frame is None
 
 
 def test_the_lane_before_a_stop_line_is_the_one_straight_behind(
