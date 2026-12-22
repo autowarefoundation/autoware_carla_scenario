@@ -633,11 +633,13 @@ class SumoTrafficBackend(TrafficBackend):
         self._walking: dict[str, tuple[float, float, float, float]] = {}
         #: SUMO ids of the background vehicles spawn_background added.
         self._background: set[str] = set()
-        #: SUMO id -> the CARLA ``(x, y, z)`` spawn_background asked for a
-        #: background vehicle SUMO has not inserted yet: where
-        #: background_vehicles gives it while it waits, so that a source's
-        #: ``max_vehicles`` and ``min_gap_m`` count it (#2082).
-        self._background_requested: dict[str, tuple[float, float, Optional[float]]] = {}
+        #: SUMO id -> the CARLA ``(x, y, z)`` a background vehicle was last
+        #: known at: the spot spawn_background asked for until SUMO inserts
+        #: it, then where background_vehicles last read it.  Where
+        #: background_vehicles gives one SUMO has not inserted yet, or one
+        #: mid-jump in a jam teleport, which has no position: so that a
+        #: source's ``max_vehicles`` and ``min_gap_m`` count it (#2082, #4010).
+        self._background_last: dict[str, tuple[float, float, Optional[float]]] = {}
         #: SUMO ids of the background vehicles added since SUMO last stepped:
         #: SUMO lists one as pending only once a step has tried to insert it,
         #: so until then it is neither on the road nor pending, and must not be
@@ -1956,7 +1958,7 @@ class SumoTrafficBackend(TrafficBackend):
         self._walked = {}
         self._walking = {}
         self._background = set()
-        self._background_requested = {}
+        self._background_last = {}
         self._background_unstepped = set()
         self._background_count = 0
         self._closed_lanes = {}
@@ -2200,12 +2202,37 @@ class SumoTrafficBackend(TrafficBackend):
         for sumo_id, request in list(self._lane_change_requests.items()):
             if sumo_id not in on_the_road:
                 del self._lane_change_requests[sumo_id]
+                self._drop_lane_change_request(request)
                 continue
             try:
                 self._carry_out_lane_change(request, on_the_road)
             except Exception as exc:  # noqa: BLE001 - one must not end the run
                 logger.warning("SUMO could not change lane for %s: %s", sumo_id, exc)
                 self._lane_change_requests.pop(sumo_id, None)
+
+    def _drop_lane_change_request(self, request: "_LaneChangeRequest") -> None:
+        """Drop the lane change of *request*'s vehicle, off SUMO's road: gone
+        from SUMO, or mid-jump in a jam teleport (``--time-to-teleport`` in
+        ``sumo_args``), which getIDList leaves out for the whole jump.  The
+        one that jumps lands on another road, off the lane it was to cross
+        from, and drives on: it gets its own lane changes, lateral limits and
+        speed back, not SUMO's lane changes off for the rest of the run
+        (#4010), and its lane change never reads as finished."""
+        sumo_id = request.sumo_id
+        self._lane_targets.pop(sumo_id, None)
+        if sumo_id not in self._traci.vehicle.getTeleportingIDList():
+            return  # Gone from SUMO: nothing to give back.
+        try:
+            self._end_lane_change_request(request)
+        except Exception as exc:  # noqa: BLE001 - one must not end the run
+            logger.warning("SUMO could not drop %s's lane change: %s", sumo_id, exc)
+            return
+        logger.warning(
+            "SUMO: %s jumped in a jam teleport; the %s lane change asked of it "
+            "will not happen",
+            sumo_id,
+            request.direction.value,
+        )
 
     def _carry_out_lane_change(
         self, request: "_LaneChangeRequest", on_the_road: set[str]
@@ -3332,7 +3359,7 @@ class SumoTrafficBackend(TrafficBackend):
         self._background.add(sumo_id)
         # Pending until SUMO inserts it, which it does only once its spot is
         # clear: given at the spot asked for meanwhile (background_vehicles).
-        self._background_requested[sumo_id] = (location.x, location.y, location.z)
+        self._background_last[sumo_id] = (location.x, location.y, location.z)
         self._background_unstepped.add(sumo_id)
         if blueprint:
             self._blueprints[sumo_id] = blueprint
@@ -3495,7 +3522,10 @@ class SumoTrafficBackend(TrafficBackend):
         while its spot is taken, by a vehicle CARLA may not even mirror -- is
         at the spot spawn_background asked for: it is on the road as soon as
         the spot clears, so a source's ``max_vehicles`` and ``min_gap_m``
-        count it (#2082)."""
+        count it (#2082).  One mid-jump in a jam teleport, which has no
+        position, is where this method last read it (the spot asked for, if
+        it never did): it lands and drives on, and a sink or a construction
+        zone removes it as it does the others (#4010)."""
         del world
         if not self._running:
             return {}
@@ -3507,9 +3537,19 @@ class SumoTrafficBackend(TrafficBackend):
         pending = set(self._traci.simulation.getPendingVehicles())
         pending |= self._background_unstepped
         meso = self._meso if self._meso is not None else ()
-        self._background &= (
-            present | pending | {i for i in self._background if i in meso}
-        )
+        unseen = self._background - present - pending
+        if unseen and meso:
+            unseen = {i for i in unseen if i not in meso}
+        jumping: set[str] = set()
+        if unseen:
+            # Or it is mid-jump in a jam teleport (``--time-to-teleport`` in
+            # ``sumo_args``), which getIDList leaves out for the whole jump:
+            # it lands and drives on, a background vehicle still (#4010).
+            # Asked only when one would be forgotten.
+            jumping = unseen.intersection(vehicle.getTeleportingIDList())
+            for sumo_id in unseen - jumping:
+                self._background.discard(sumo_id)
+                self._background_last.pop(sumo_id, None)
         out: dict[str, tuple[float, float, Optional[float]]] = {}
         if self._meso is not None:
             now = self._now()
@@ -3520,7 +3560,11 @@ class SumoTrafficBackend(TrafficBackend):
                     )
                     # Its lane's height where the network has one.
                     meso_z = pose.z if self._meso_has_height() else None
-                    out[sumo_id] = (pose.x, pose.y, meso_z)
+                    out[sumo_id] = self._background_last[sumo_id] = (
+                        pose.x,
+                        pose.y,
+                        meso_z,
+                    )
         for sumo_id in self._background & present:
             x, y, z = vehicle.getPosition3D(sumo_id)
             pose = self._background_origin(
@@ -3531,15 +3575,14 @@ class SumoTrafficBackend(TrafficBackend):
                     self._offset,
                 ),
             )
-            out[sumo_id] = (pose.x, pose.y, pose.z)
-        self._background_requested = {
-            sumo_id: requested
-            for sumo_id, requested in self._background_requested.items()
-            if sumo_id in pending and sumo_id in self._background
-        }
-        for sumo_id, requested in self._background_requested.items():
-            if sumo_id not in out:
-                out[sumo_id] = requested
+            out[sumo_id] = self._background_last[sumo_id] = (pose.x, pose.y, pose.z)
+        # One SUMO has not inserted yet is at the spot asked for; one mid-jump,
+        # which has no position (getPosition3D gives SUMO's invalid one), where
+        # it was last read: counted, and kept clear of, until it lands.
+        for sumo_id in (self._background & pending) | jumping:
+            last = self._background_last.get(sumo_id)
+            if last is not None and sumo_id not in out:
+                out[sumo_id] = last
         return out
 
     def _background_origin(self, sumo_id: str, centre: Pose2D) -> Pose2D:
@@ -3569,7 +3612,7 @@ class SumoTrafficBackend(TrafficBackend):
         if handle not in self._background or not self._running:
             return
         self._background.discard(handle)
-        self._background_requested.pop(handle, None)
+        self._background_last.pop(handle, None)
         self._background_unstepped.discard(handle)
         # Not held to the fog any more: SUMO reports the removal as arrived
         # at once, not after the next step _follow_visibility reads (#4005).
@@ -4810,6 +4853,7 @@ class SumoTrafficBackend(TrafficBackend):
                 )
                 continue
             self._background.discard(vehicle.id)
+            self._background_last.pop(vehicle.id, None)
             self._blueprints.pop(vehicle.id, None)
             self._commanded.pop(vehicle.id, None)
             self._meso_widths.pop(vehicle.id, None)

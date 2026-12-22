@@ -151,7 +151,7 @@ def _sumo_backend() -> tuple[SumoTrafficBackend, list[tuple[Any, ...]]]:
         _traci=traci,
         _background_count=0,
         _background=set(),
-        _background_requested={},
+        _background_last={},
         _background_unstepped=set(),
         _blueprints={},
         _blueprint_offsets={},
