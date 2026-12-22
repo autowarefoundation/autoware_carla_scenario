@@ -8,6 +8,7 @@ messages handed to :class:`McpServer`, and once by a real stdio session.
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import os
 import socket
@@ -379,6 +380,77 @@ def test_a_replaced_page_leaves_the_new_pages_calls_alone() -> None:
     still_waiting, result = asyncio.run(go())
     assert still_waiting
     assert result == "ok"
+
+
+def test_a_lingering_replaced_page_cannot_answer_the_new_pages_call() -> None:
+    """A reply counts only from the page its call was sent to."""
+
+    async def go() -> tuple[bool, Any]:
+        link = EditorLink(TOKEN)
+        first = _LingeringPage()
+        first_task = await _paired(link, first)
+        second = _FakePage()
+        second_task = await _paired(link, second)
+        new_call = asyncio.create_task(link.call("validate", {}, timeout=5))
+        request = await _sent(second, 2)
+        first.say({"id": request["id"], "result": "from the old page"})
+        await asyncio.sleep(0.05)
+        still_waiting = not new_call.done()
+        second.say({"id": request["id"], "result": "ok"})
+        result = await new_call
+        first.end()
+        await second.close()
+        await asyncio.gather(first_task, second_task)
+        return still_waiting, result
+
+    still_waiting, result = asyncio.run(go())
+    assert still_waiting
+    assert result == "ok"
+
+
+class _GatedPage(_FakePage):
+    """A page whose sends wait for :attr:`gate`, once it is set."""
+
+    gate: asyncio.Event | None = None
+    sending = False
+
+    async def send(self, message: str) -> None:
+        if self.gate is not None:
+            self.sending = True
+            await self.gate.wait()
+        await super().send(message)
+
+
+def test_a_call_whose_send_fails_after_its_page_was_replaced_logs_nothing() -> None:
+    """The handler failed the future before the send did: nothing left unread."""
+    unhandled: list[dict[str, Any]] = []
+
+    async def go() -> str:
+        asyncio.get_running_loop().set_exception_handler(
+            lambda _loop, context: unhandled.append(context)
+        )
+        link = EditorLink(TOKEN)
+        first = _GatedPage()
+        first_task = await _paired(link, first)
+        first.gate = asyncio.Event()
+        call = asyncio.create_task(link.call("validate", {}, timeout=5))
+        await _until(lambda: first.sending)
+        second = _FakePage()
+        second_task = await _paired(link, second)
+        await first_task  # its handler has failed the call's future
+        first.gate.set()  # the send to the closed page now fails
+        await asyncio.wait({call})
+        error = call.exception()
+        name = type(error).__name__
+        del call, error
+        gc.collect()
+        await asyncio.sleep(0)
+        await second.close()
+        await second_task
+        return name
+
+    assert asyncio.run(go()) == "EditorNotConnectedError"
+    assert [c.get("message") for c in unhandled] == []
 
 
 @pytest.mark.parametrize(

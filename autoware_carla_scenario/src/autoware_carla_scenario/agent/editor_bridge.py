@@ -260,7 +260,7 @@ class EditorLink:
         await socket.send(json.dumps({"type": "welcome"}))
         try:
             async for raw in socket:
-                self._receive(raw)
+                self._receive(socket, raw)
         except Exception as error:  # noqa: BLE001 - a dropped page is not an error here
             logger.info("editor connection ended: %s", error)
         finally:
@@ -275,7 +275,8 @@ class EditorLink:
                 self._socket = None
                 logger.info("editor disconnected")
 
-    def _receive(self, raw: str | bytes) -> None:
+    def _receive(self, socket: Any, raw: str | bytes) -> None:
+        """Settle the call *raw* answers, if *socket*'s page was sent it."""
         try:
             message = json.loads(raw)
         except ValueError:
@@ -286,9 +287,12 @@ class EditorLink:
         # Not an id this link gave out (bool is an int, an object unhashable).
         if not isinstance(call_id, int) or isinstance(call_id, bool):
             return
-        entry = self._pending.pop(call_id, None)
-        if entry is None:
+        entry = self._pending.get(call_id)
+        # A page answers only its own calls: a replaced page that lingers
+        # does not settle one sent to the page that took over.
+        if entry is None or entry[0] is not socket:
             return
+        del self._pending[call_id]
         future = entry[1]
         if future.done():
             return
@@ -320,7 +324,13 @@ class EditorLink:
                 await socket.send(payload)
             except Exception as error:
                 # The page closed between the check above and the send
-                # (websockets' ConnectionClosed is no RuntimeError).
+                # (websockets' ConnectionClosed is no RuntimeError).  The
+                # page's handler may have failed the future already: retrieve
+                # that, or asyncio logs it as never retrieved.
+                if not future.done():
+                    future.cancel()
+                elif not future.cancelled():
+                    future.exception()
                 raise EditorNotConnectedError(_NOT_CONNECTED) from error
             return await asyncio.wait_for(future, timeout)
         finally:
