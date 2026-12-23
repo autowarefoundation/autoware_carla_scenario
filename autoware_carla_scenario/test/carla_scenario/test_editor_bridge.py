@@ -24,6 +24,12 @@ from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
+# tomllib landed in 3.11, and 3.10 is still the floor of the supported range.
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # pragma: no cover - only taken on 3.10
+    import tomli as tomllib
+
 from autoware_carla_scenario.agent import cli, editor_bridge
 from autoware_carla_scenario.agent.editor_bridge import (
     DEFAULT_ORIGINS,
@@ -629,6 +635,37 @@ def test_codex_gets_the_bridge_through_config_overrides() -> None:
         "-c",
         f'mcp_servers.{EDITOR_SERVER}.args=["-m", "bridge", "ws://x"]',
     ]
+
+
+@pytest.mark.parametrize(
+    "program",
+    [
+        "/home/u/proj-\U0001f697/.venv/bin/python",
+        '/home/u/a "quoted" \\ dir/python',
+        "/home/u/\u00e9t\u00e9/python",
+        "/opt/\x7f\x1b/python",
+    ],
+)
+def test_codex_overrides_are_toml_that_reads_back(program: str) -> None:
+    """Each -c value is TOML that decodes to the command, even for a path
+    outside the BMP, which json.dumps wrote as a surrogate pair (#4071)."""
+    args = ["-m", "bridge", "ws://127.0.0.1:1/#\U0001f697", 'a"b\\c']
+    command = launch_command(AGENTS["codex"], None, [program, *args])
+    overrides = [c for c in command if c.startswith("mcp_servers.")]
+    assert len(overrides) == 2
+    read = {}
+    for override in overrides:
+        key, _, value = override.partition("=")
+        read[key] = tomllib.loads(f"v = {value}")["v"]
+    assert read == {
+        f"mcp_servers.{EDITOR_SERVER}.command": program,
+        f"mcp_servers.{EDITOR_SERVER}.args": args,
+    }
+
+
+def test_codex_gets_no_arguments_as_an_empty_array() -> None:
+    command = launch_command(AGENTS["codex"], None, ["/py"])
+    assert command[-1] == f"mcp_servers.{EDITOR_SERVER}.args=[]"
 
 
 def _fake_agent(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[list[str]]:
