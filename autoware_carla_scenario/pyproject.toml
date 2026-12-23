@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "36.3.1"
+version = "36.3.27"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -349,7 +349,5 @@ scenario-t4scene = "autoware_carla_scenario.t4_scene.__main__:main"
 scenario-wosac = "autoware_carla_scenario.wosac.__main__:main"
 
 [tool.uv.sources]
-# The SDK wheel is published on GitHub Releases.
-t4scene = { url = "https://github.com/tier4/T4Scene/releases/download/v1.1.0/t4scene-1.1.0-py3-none-any.whl" }
 # Use the same drive_carla API as the policy while carla_driver_interface#30 is in draft.
 carla-driver-interface = { git = "https://github.com/xtk8532704/carla_driver_interface.git", rev = "f8065b4d9a3686c51ae4267194571849bb872057" }

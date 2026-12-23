@@ -200,9 +200,8 @@ converter separately when you need to generate a map.
 
 ### From a Wheel
 
-For this draft, install the [T4Scene v1.1.0 wheel](https://github.com/tier4/T4Scene/releases/tag/v1.1.0)
-alongside the framework wheel. The checkout resolves this source through
-`uv.lock`. Standalone wheel metadata contains only the package requirement.
+Installing the framework wheel also installs the [T4Scene SDK](https://pypi.org/project/t4scene/)
+from PyPI (`>=1.1.0,<2`).
 The optional [CARLA decision RPC](driver_interface.md#driving-with-t4scene-outputs)
 also requires a matching driver interface at both endpoints.
 
@@ -294,7 +293,7 @@ The package's runtime dependencies (declared in `pyproject.toml`):
   package's `requires-python` for its wheelhouse
 - `carla-driver-interface>=2.9.0,<3`, `grpcio>=1.60`,
   `protobuf>=6.31.1,<8` — the gRPC contract to an external driver policy
-- [T4Scene SDK](https://github.com/tier4/T4Scene/releases/tag/v1.1.0) — live observations,
+- [T4Scene SDK](https://pypi.org/project/t4scene/) — live observations,
   policy decisions, replay and Scene exports. The workspace pins v1.1.0.
 - `orjson>=3.13.0` — serialises the trajectory log
 - `sentry-sdk>=2.20,<4` (2.x and 3.x) — builds the [crash reports](crash_reports.md), written

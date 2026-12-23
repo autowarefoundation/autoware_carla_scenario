@@ -14,7 +14,7 @@ is an optional convenience, may be an unrelated one in a parent directory, and
 is loaded on import of the server, where an exception would break every
 ``scenario`` command, those that need none of its variables included.  A
 directory named ``.env`` is passed over silently, as python-dotenv's search
-passes over it.
+passes over it, and so is a working directory that was removed.
 """
 
 from __future__ import annotations
@@ -40,8 +40,14 @@ def run_dotenv_path() -> str:
     Not the one nearest this file (find_dotenv()'s default), which is no file
     in a global, Docker or ``uv tool`` install and the framework checkout's in
     an editable one.
+
+    A working directory that was removed (or cannot be read) has no ``.env``:
+    find_dotenv() calls os.getcwd(), whose error would break every command.
     """
-    return find_dotenv(usecwd=True)
+    try:
+        return find_dotenv(usecwd=True)
+    except OSError:
+        return ""
 
 
 def load_run_dotenv() -> str:

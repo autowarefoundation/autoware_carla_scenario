@@ -355,7 +355,7 @@ the signals:
 | `latitude`, `longitude`, `altitude` | deg, deg, m | from the map's geo-reference |
 | `latitude_rad`, `longitude_rad` | rad | as SBF's `PVTGeodetic` takes them |
 | `velocity_north`, `velocity_east`, `velocity_up` | m/s | |
-| `course` | deg | course over ground, clockwise from north |
+| `course` | deg | course over ground, clockwise from north; 0 while the horizontal velocity is zero, whatever the heading (`$heading` is the heading) |
 | `speed`, `speed_kmh` | m/s, km/h | magnitude of the velocity |
 | `longitudinal_velocity`, `lateral_velocity`, `vertical_velocity` | m/s | vehicle frame: x forward, y left, z up |
 | `longitudinal_acceleration`, `lateral_acceleration`, `vertical_acceleration` | m/s² | vehicle frame |
@@ -548,7 +548,20 @@ name to drive the ego by`).
 A command field is a message field (`AccelPedal`), a scaled one
 (`{field: ..., scale: k, offset: c}`), or a constant. Several messages can each
 fill part of the command; the bridge merges the newest values into one command
-and forwards it to the run whenever an input arrives. The fields:
+and forwards it to the run whenever an input arrives.
+
+The bridge reads what an ECU sends as numbers. hilspy's `dbc:`, `fibex:` and
+`someip:` codecs decode a signal with a value table (a DBC's `VAL_`, a FIBEX
+text table) to its label by default (their `decode_choices` option), so the
+bridge opens those devices with `decode_choices: false`: a
+`ParkingBrake` with `VAL_ ... 0 "Released" 1 "Applied"` arrives as `1`, not
+`"Applied"`, and `hand_brake: ParkingBrake` sets the hand brake. A device whose
+`options` set `decode_choices` keeps its setting; with `decode_choices: true` a
+labelled field is text, which no command field takes: it is left out (the ego
+keeps the field's previous value) and logged once per command field, naming
+the message field and its value. Sending is not affected: a message's or a
+`send`'s field takes the label (`Gear: D`) or the number either way. The
+fields:
 
 | `commands.mode` | Fields | CARLA |
 | --- | --- | --- |
@@ -642,7 +655,13 @@ wall clock instead, so periodic messages keep flowing to an ECU that is being
 waited on. A `wait` names the message, so a `wait` on a device whose codec is
 `raw` (or omitted), whose messages have no name, is refused when the file loads
 (`lifecycle.startup[0]: device d's codec is raw: its messages have no name to
-wait for`) rather than time out at every run. `startup` and `shutdown` steps have no ego, so their fields are
+wait for`) rather than time out at every run. A `wait`'s fields are matched as the
+device decodes them: a value-table signal by its number (`fields: {Ready: 1}`),
+or by its label (`fields: {Ready: Ready}`) on a device whose `options` set
+`decode_choices: true` (see [ECU to simulation](#ecu-to-simulation)). A `wait`
+that times out says what the newest message of its name had in the fields it
+waited for (`can sent no EcuStatus with {'Ready': 'Ready'} within 10.0 s; the
+last one had {'Ready': 1} ...`). `startup` and `shutdown` steps have no ego, so their fields are
 constants.
 
 ### Communication loss
@@ -735,8 +754,11 @@ elevations through memory, with the device's `rpm` (or `frame_rate`),
   channels fall into four groups of 32 that start at azimuths about 27.6,
   29.3, 30.6 and 32.4. The bridge starts each revolution where the codec
   does (azimuth 0; just before the earliest channel's start for a model
-  that keeps part of the circle, as the AT128; CARLA's LiDAR starts turning
-  at -fov/2), and dates it half a world tick after the sweep reached it:
+  that keeps part of the circle, as the AT128, or a `profiles` model whose
+  field starts left of straight ahead; CARLA's LiDAR starts turning at
+  -fov/2, and a narrower `horizontal_fov` that never looks at the codec's
+  start is cut where its sweep jumps from the right edge back to the
+  left), and dates it half a world tick after the sweep reached it:
   CARLA measures a tick's rays at its end, from a sweep through the tick, so
   with a 360-degree `horizontal_fov` each ray is dated within half a tick of
   the time it was measured, in the order CARLA measured them, and every

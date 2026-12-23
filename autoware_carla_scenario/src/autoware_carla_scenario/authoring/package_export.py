@@ -263,7 +263,7 @@ def _render_source_entry(source: dict[str, Any]) -> str:
 
 
 def _checkout_sources() -> dict[str, dict[str, Any]]:
-    """Carry the SDK and driver sources into a standalone scenario lock.
+    """Carry the unreleased driver source into a standalone scenario lock.
 
     uv reads sources from the project being locked. A wheel intentionally
     contains only named requirements so pip can install it from a wheelhouse.
@@ -276,11 +276,8 @@ def _checkout_sources() -> dict[str, dict[str, Any]]:
     project = framework_source_root() / "pyproject.toml"
     manifest = tomllib.loads(project.read_text(encoding="utf-8"))
     sources = manifest.get("tool", {}).get("uv", {}).get("sources", {})
-    return {
-        name: source
-        for name, source in sources.items()
-        if name in ("t4scene", "carla-driver-interface")
-    }
+    name = "carla-driver-interface"
+    return {name: sources[name]} if name in sources else {}
 
 
 def _template_context(

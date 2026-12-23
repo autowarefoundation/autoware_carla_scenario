@@ -1057,6 +1057,63 @@ class TestOneEntryManyMaps:
         assert peeked is not None
         assert peeked.materialised == ("autoware_maps/TownA", "autoware_maps/TownB")
 
+    def test_a_map_whose_path_git_quotes_is_listed(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        """A non-ASCII name, a ``"`` or a blank: listed as resolved (#4049)."""
+        names = ["Town 1", "Tö", "西新宿", 'T"q']
+        repo = tmp_path / "quoted"
+        for name in names:
+            (repo / "maps" / name).mkdir(parents=True)
+            (repo / "maps" / name / "lanelet2_map.osm").write_text(_OSM)
+        _git(repo, "init", "--quiet", "--initial-branch", "main", ".")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "Quoted maps")
+        uri = f"git+file://{repo}@main"
+        assert sorted(e.name for e in list_maps(uri, cache=cache)) == sorted(names)
+        assert sorted(cache.list_files(MapSource.parse(uri))) == sorted(
+            f"maps/{name}/lanelet2_map.osm" for name in names
+        )
+
+    @pytest.mark.parametrize("bad", ["T\tx", "T\nx", b"T\xf6"])
+    def test_a_map_no_source_can_name_is_left_out_of_the_listing(
+        self, tmp_path: Path, cache: GitMapCache, bad: "str | bytes"
+    ) -> None:
+        """A control character or a name that is not UTF-8: that map is left
+        out, the others are listed (#4049)."""
+        repo = tmp_path / "bad"
+        for name in (
+            os.fsencode("Good"),
+            os.fsencode(bad) if isinstance(bad, str) else bad,
+        ):
+            directory = os.path.join(os.fsencode(repo), b"maps", name)
+            os.makedirs(directory)
+            with open(os.path.join(directory, b"lanelet2_map.osm"), "w") as osm:
+                osm.write(_OSM)
+        _git(repo, "init", "--quiet", "--initial-branch", "main", ".")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "A bad name")
+        entries = list_maps(f"git+file://{repo}@main", cache=cache)
+        assert [e.name for e in entries] == ["Good"]
+
+    def test_a_file_no_source_can_name_is_not_the_one_a_map_advertises(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        """A control character sorts first: in a directory of several `.osm`
+        it is not the file chosen, nor does it refuse the listing (#4049)."""
+        repo = tmp_path / "ambiguous"
+        for path in ("maps/A/\tA.osm", "maps/A/B.osm", "maps/Good/lanelet2_map.osm"):
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text(_OSM)
+        _git(repo, "init", "--quiet", "--initial-branch", "main", ".")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "An ambiguous map")
+        entries = list_maps(f"git+file://{repo}@main", cache=cache)
+        assert [(e.name, e.lanelet2_name) for e in entries] == [
+            ("A", "B.osm"),
+            ("Good", "lanelet2_map.osm"),
+        ]
+
     @pytest.mark.parametrize("older_entry", [False, True])
     def test_processes_resolving_different_maps_keep_every_one(
         self, tmp_path: Path, cache: GitMapCache, older_entry: bool
@@ -3643,6 +3700,39 @@ class TestCredentials:
                 "fatal: unable to access 'https://u:p@h/o/r/': 403",
                 "fatal: unable to access 'https://u:***@h/o/r/': 403",
             ),
+            # Letters glued before the scheme: a repr()'s escape or a word
+            # (#4038).
+            ("clone\\thttps://TOKEN@h/o/r", "clone\\thttps://***@h/o/r"),
+            ("a\\ngit+https://TOKEN@h/o/r", "a\\ngit+https://***@h/o/r"),
+            ("bazhttps://TOKEN@h/o/r", "bazhttps://***@h/o/r"),
+            ("x2HTTP://TOKEN@h/o/r", "x2HTTP://***@h/o/r"),
+            ("\\tftps://TOKEN@h/o/r", "\\tftps://***@h/o/r"),
+            ("\\thttps://u:pw@h/o/r", "\\thttps://u:***@h/o/r"),
+            ("sftp://git@h/o/r", "sftp://git@h/o/r"),
+            ("\\tssh://git@h/o/r", "\\tssh://git@h/o/r"),
+            # A password holding a raw `/` or `://` (#4042).
+            ("https://u:SEC://x@h/o", "https://u:***@h/o"),
+            ("https://u:p/q@h/o", "https://u:***@h/o"),
+            ("https://:p/q@h/o", "https://:***@h/o"),
+            ("git+https://u:a/b@h/o/r@main#m", "git+https://u:***@h/o/r@main#m"),
+            ("'https://u:p/q@h/o'", "'https://u:***@h/o'"),
+            # A port, an IPv6 host, a path with an `@`: kept (#4042).
+            ("https://host:8080/path@v2", "https://host:8080/path@v2"),
+            ("https://h:80/o/r@main#m", "https://h:80/o/r@main#m"),
+            ("https://[::1]/a:b@c", "https://[::1]/a:b@c"),
+            ("https://[::1]:80/o/r@main", "https://[::1]:80/o/r@main"),
+            ("https://h/u:me@example.com", "https://h/u:me@example.com"),
+            ("http://h:8080,https://g/o/r@main", "http://h:8080,https://g/o/r@main"),
+            ("http://h:https://g/o/r@main", "http://h:https://g/o/r@main"),
+            # A template in the host or the port: kept (#4042).
+            (
+                "git+https://${oc.env:MAP_MIRROR,huggingface.co}/datasets/A/B@main#m",
+                "git+https://${oc.env:MAP_MIRROR,huggingface.co}/datasets/A/B@main#m",
+            ),
+            ("http://localhost:${PORT}/api/u@x", "http://localhost:${PORT}/api/u@x"),
+            ("http://h:{port}/o/r@main", "http://h:{port}/o/r@main"),
+            ("http://h:$PORT/o/r@main", "http://h:$PORT/o/r@main"),
+            ("https://h:p/q x@y", "https://h:p/q x@y"),
         ],
     )
     def test_redacted_url(self, url: str, redacted: str) -> None:
@@ -3656,6 +3746,8 @@ class TestCredentials:
         assert url_without_password("https://u:p@h/o/r") == "https://u@h/o/r"
         assert url_without_password("https://u@h/o/r") == "https://u@h/o/r"
         assert url_without_password("https://h/o/r") == "https://h/o/r"
+        # What redacting reads past a `/` keys the entry it always did (#4042).
+        assert url_without_password("https://u:p/q@h/o") == "https://u:p/q@h/o"
 
     def test_a_source_error_redacts_the_uri(self) -> None:
         with pytest.raises(MapSourceError) as caught:
@@ -4406,6 +4498,79 @@ class TestMapsScanFollowUps:
         assert url_cache_key("https://u:p@h/o/r") == "https://u@h/o/r"
         assert url_cache_key("ssh://git@h/o/r") == "ssh://git@h/o/r"
         assert url_cache_key("https://h/o/r") == "https://h/o/r"
+        # The scheme as it is: what redacting reads more widely keys the
+        # entry it always did (#4038).
+        assert url_cache_key("bazhttps://u@h/o/r") == "bazhttps://u@h/o/r"
+        assert url_cache_key("https://u:p/q@h/o") == "https://u:p/q@h/o"
+
+    def test_url_without_credentials(self) -> None:
+        """All of a token scheme's userinfo goes, whoever's token it is; an
+        ssh user name stays, its password not (#4050)."""
+        from autoware_carla_scenario.maps.source import url_without_credentials
+
+        for userinfo in ("TOK", "u:p", "oauth2:PAT", "gitlab-ci-token:JOB"):
+            for scheme in ("http", "https", "git+https", "ftp", "ftps"):
+                assert (
+                    url_without_credentials(f"{scheme}://{userinfo}@h/o/r@v#m")
+                    == f"{scheme}://h/o/r@v#m"
+                ), (scheme, userinfo)
+        assert url_without_credentials("ssh://git@h/o/r") == "ssh://git@h/o/r"
+        assert url_without_credentials("ssh://git:pw@h/o/r") == "ssh://git@h/o/r"
+        assert url_without_credentials("sftp://u:pw@h/o") == "sftp://u@h/o"
+        for plain in (
+            "https://h/o/r@main#m",
+            "git@h:o/r@v1#m",
+            "/home/a/maps@x/repo#m",
+            "file:///srv/repo@abc#m",
+        ):
+            assert url_without_credentials(plain) == plain
+
+    @pytest.mark.parametrize(
+        ("text", "redacted"),
+        [
+            ("https://h,https://TOKEN@g/o/r", "https://h,https://***@g/o/r"),
+            ("see https://a.b;https://u:PW@g/x", "see https://a.b;https://u:***@g/x"),
+            (
+                repr("a https://h\thttps://u:PW@g/o/r"),
+                repr("a https://h\thttps://u:***@g/o/r"),
+            ),
+            # A token user after a repr()'s tab: the scheme reads "thttps",
+            # a token scheme as well (#4038).
+            (
+                repr("a https://h\thttps://TOKEN@g/o/r"),
+                repr("a https://h\thttps://***@g/o/r"),
+            ),
+            ("https://h.https://TOKEN@g", "https://h.https://***@g"),
+            ("https://h:80|ftp://TOKEN@g", "https://h:80|ftp://***@g"),
+            (
+                "https://u:p@[::1]:8,https://T@g,https://v:q@k/p",
+                "https://u:***@[::1]:8,https://***@g,https://v:***@k/p",
+            ),
+            ("https://h,ssh://git@g/o/r", "https://h,ssh://git@g/o/r"),
+            ("https://h,https://g/o/r", "https://h,https://g/o/r"),
+        ],
+    )
+    def test_redacted_url_of_a_url_glued_to_the_one_before(
+        self, text: str, redacted: str
+    ) -> None:
+        """A ``://`` inside the authority before it starts another URL, whose
+        userinfo is redacted too; the hosts and paths are kept (#4040)."""
+        from autoware_carla_scenario.maps.source import redacted_url
+
+        assert redacted_url(text) == redacted
+
+    def test_a_glued_url_keeps_the_cache_key(self) -> None:
+        """Only redacting reads a glued URL: cache keys do not move (#4040)."""
+        from autoware_carla_scenario.maps.source import (
+            url_cache_key,
+            url_without_password,
+        )
+
+        text = "https://h,https://TOKEN@g/o/r"
+        assert url_cache_key(text) == text
+        assert url_without_password("https://h,https://u:p@g") == (
+            "https://h,https://u:p@g"
+        )
 
     @pytest.mark.parametrize(
         ("uri", "repo_url", "ref", "path"),
@@ -4444,6 +4609,160 @@ class TestMapsScanFollowUps:
         ],
     )
     def test_a_src_page_url(self, uri: str, repo_url: str, ref: str, path: str) -> None:
+        source = MapSource.parse(uri)
+        assert (source.repo_url, source.ref, source.path) == (repo_url, ref, path)
+
+    @pytest.mark.parametrize(
+        ("uri", "repo_url", "ref"),
+        [
+            (
+                "https://github.com/o/r/commit/abc1234",
+                "https://github.com/o/r",
+                "abc1234",
+            ),
+            (
+                "https://github.com/o/r/commit/" + "A" * 40 + "#diff-1",
+                "https://github.com/o/r",
+                "a" * 40,
+            ),
+            (
+                "https://www.github.com/o/r/commit/abc1234/",
+                "https://www.github.com/o/r",
+                "abc1234",
+            ),
+            ("https://github.com/o/r/releases/tag/v1", "https://github.com/o/r", "v1"),
+            (
+                "https://github.com/o/r/releases/tag/release/v1.0",
+                "https://github.com/o/r",
+                "release/v1.0",
+            ),
+            (
+                "https://huggingface.co/datasets/o/r/commit/abc1234",
+                "https://huggingface.co/datasets/o/r",
+                "abc1234",
+            ),
+            (
+                "https://huggingface.co/o/r/commit/abc1234",
+                "https://huggingface.co/o/r",
+                "abc1234",
+            ),
+            (
+                "https://codeberg.org/o/r/commit/abc1234",
+                "https://codeberg.org/o/r",
+                "abc1234",
+            ),
+            (
+                "https://codeberg.org/o/r/releases/tag/v1",
+                "https://codeberg.org/o/r",
+                "v1",
+            ),
+            (
+                "https://bitbucket.org/o/r/commits/abc1234",
+                "https://bitbucket.org/o/r",
+                "abc1234",
+            ),
+            (
+                "https://gitlab.com/g/r/-/commit/abc1234",
+                "https://gitlab.com/g/r",
+                "abc1234",
+            ),
+            (
+                "https://gitlab.example.com/g/sub/r/-/commit/abc1234",
+                "https://gitlab.example.com/g/sub/r",
+                "abc1234",
+            ),
+            ("https://gitlab.com/g/r/-/tags/v1", "https://gitlab.com/g/r", "v1"),
+            (
+                "https://oauth2:TOKEN@gitlab.com/g/r/-/commit/abc1234",
+                "https://oauth2:TOKEN@gitlab.com/g/r",
+                "abc1234",
+            ),
+        ],
+    )
+    def test_a_revision_page_names_the_ref_at_the_root(
+        self, uri: str, repo_url: str, ref: str
+    ) -> None:
+        """A commit's or a release's page names its ref, not a repository
+        at the page's URL (#4051)."""
+        source = MapSource.parse(uri)
+        assert (source.repo_url, source.ref, source.path) == (repo_url, ref, "")
+
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "https://github.com/o/r/commits/main",
+            "https://github.com/o/r/commits",
+            "https://github.com/o/r/commit",
+            "https://github.com/o/r/commit/abc1234/extra",
+            "https://github.com/o/r/compare/main...dev",
+            "https://github.com/o/r/pull/12",
+            "https://github.com/o/r/issues",
+            "https://github.com/o/r/releases",
+            "https://github.com/o/r/releases/latest",
+            "https://huggingface.co/datasets/o/r/commits/main",
+            "https://huggingface.co/datasets/o/r/discussions/3",
+            "https://codeberg.org/o/r/commits/branch/main",
+            "https://codeberg.org/o/r/pulls/4",
+            "https://bitbucket.org/o/r/commits/branch/main",
+            "https://bitbucket.org/o/r/commits",
+            "https://gitlab.com/g/r/-/commits/main",
+            "https://gitlab.com/g/r/-/merge_requests/5",
+            "https://gitlab.com/g/r/-/compare/main...dev",
+            "https://gitlab.com/g/r/-/commit",
+        ],
+    )
+    def test_a_page_naming_no_revision_is_refused(self, uri: str) -> None:
+        """Rather than handed to git as a repository URL (#4051)."""
+        with pytest.raises(MapSourceError, match=r"/tree/<ref>/<path>.*REPO@REF#PATH"):
+            MapSource.parse(uri)
+
+    def test_a_refused_page_redacts_its_credentials(self) -> None:
+        with pytest.raises(MapSourceError) as caught:
+            MapSource.parse("https://oauth2:SECRET@gitlab.com/g/r/-/commits/main")
+        assert "SECRET" not in str(caught.value)
+
+    @pytest.mark.parametrize(
+        ("uri", "repo_url", "ref", "path"),
+        [
+            # A repository named like a page is still a repository.
+            ("https://github.com/o/commit", "https://github.com/o/commit", "", ""),
+            (
+                "https://github.com/o/releases@v1",
+                "https://github.com/o/releases",
+                "v1",
+                "",
+            ),
+            (
+                "https://github.com/o/commits/tree/main/maps/T",
+                "https://github.com/o/commits",
+                "main",
+                "maps/T",
+            ),
+            # A host whose pages are not known may serve a clone URL there.
+            (
+                "https://git.example.com/o/r/commit/abc1234",
+                "https://git.example.com/o/r/commit/abc1234",
+                "",
+                "",
+            ),
+            # GitLab's other views are as before.
+            (
+                "https://gitlab.com/g/r/-/tree/main/maps/T",
+                "https://gitlab.com/g/r",
+                "main",
+                "maps/T",
+            ),
+            (
+                "https://gitlab.com/g/r/-/wikis/home",
+                "https://gitlab.com/g/r/-/wikis/home",
+                "",
+                "",
+            ),
+        ],
+    )
+    def test_other_urls_are_unchanged(
+        self, uri: str, repo_url: str, ref: str, path: str
+    ) -> None:
         source = MapSource.parse(uri)
         assert (source.repo_url, source.ref, source.path) == (repo_url, ref, path)
 

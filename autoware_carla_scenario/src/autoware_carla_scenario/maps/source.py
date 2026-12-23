@@ -26,7 +26,10 @@ hosts (and GitHub's ``/blob/``, HuggingFace's ``/resolve/``), and GitLab's
 ``/-/tree/``, ``/-/blob/`` and ``/-/raw/`` ones, subgroups included, and the
 ``/src/<ref>/<path>`` ones of Bitbucket (``bitbucket.org``) and
 ``/src/branch|tag|commit/<ref>/<path>`` ones of Gitea and Forgejo (any
-other host, ``codeberg.org`` among them).  Pasting the page
+other host, ``codeberg.org`` among them).  A commit's or a release's page
+on a host it knows (GitHub, HuggingFace, Codeberg, Bitbucket, GitLab's
+``/-/commit/``) names a ref and the root; their other pages that name no
+revision (a history, a pull request) are refused.  Pasting the page
 you are looking at is the intended way in, so the anchor such a page's URL may
 end in (``#L10``, ``#readme``) is not taken for a path, and the query of an
 ``http(s)`` URL (``?tab=readme-ov-file``) is dropped.
@@ -48,6 +51,7 @@ __all__ = [
     "MapSourceError",
     "redacted_url",
     "url_cache_key",
+    "url_without_credentials",
     "url_without_password",
 ]
 
@@ -83,6 +87,45 @@ _GITLAB_VIEW_MARKER = "-"
 #: The ``/-/<kind>/<ref>/<path...>`` views of GitLab that name a ref and path.
 _GITLAB_VIEW_KINDS = ("tree", "blob", "raw")
 
+#: The pages of one revision, by host: the segment after the repository and
+#: what follows it.  ``commit`` is followed by one commit hash (``/-/commit/``
+#: on GitLab, ``commits`` on Bitbucket); ``releases`` by ``tag/<tag>``
+#: (``/-/tags/<tag>`` on GitLab).  Such a page names a ref and no path, so it
+#: is read as ``REPO@REF``, the repository root (#4051).
+_COMMIT_PAGES = {
+    "github.com": "commit",
+    "huggingface.co": "commit",
+    "codeberg.org": "commit",
+    _BITBUCKET_HOST: "commits",
+}
+_RELEASE_HOSTS = ("github.com", "codeberg.org")
+
+#: Pages of those hosts (and GitLab's ``/-/`` ones) that name no single
+#: revision -- a branch's history, a comparison, a pull request -- and so are
+#: refused rather than handed to git as if they were a repository (#4051).
+_NOT_A_REVISION_PAGES = {
+    "github.com": (
+        "commit",
+        "commits",
+        "compare",
+        "pull",
+        "pulls",
+        "issues",
+        "releases",
+    ),
+    "huggingface.co": ("commit", "commits", "discussions"),
+    "codeberg.org": ("commit", "commits", "compare", "pulls", "issues", "releases"),
+    _BITBUCKET_HOST: ("commits", "pull-requests"),
+}
+_GITLAB_NOT_A_REVISION_KINDS = (
+    "commit",
+    "commits",
+    "tags",
+    "compare",
+    "merge_requests",
+    "issues",
+)
+
 #: Repository path prefixes HuggingFace puts in front of an owner/name pair.
 #: A model repository has no prefix at all, which is why this is a lookup
 #: rather than a fixed number of segments to skip.
@@ -117,8 +160,26 @@ _REDACTED = "***"
 #: for it (``https://TOKEN@github.com/...``).  An ssh user name is not one.
 _TOKEN_USER_SCHEMES = ("http", "https", "git+http", "git+https", "ftp", "ftps")
 
+#: Schemes that end like one of :data:`_TOKEN_USER_SCHEMES` but whose user
+#: name is not a secret either (``sftp`` is ssh's): :func:`_token_user`.
+_NOT_TOKEN_USER_SCHEMES = ("sftp",)
+
 #: Characters that end a URL's authority (``user@host:port``) in a text.
 _AUTHORITY_END = "/?# \t\r\n'\"<>"
+
+#: The first ``@`` after an authority, or what ends the URL in a text before
+#: one: where the userinfo of a password holding a raw ``/`` ends (#4042).
+_AT_OR_URL_END = re.compile(r"[@ \t\r\n'\"<>]")
+
+#: What starts a port after a ``host:``, where a password would start after
+#: a ``user:``: digits, or a template's ``$`` or ``{`` (``host:${PORT}``).
+_PORT_START = re.compile(r"[0-9${]")
+
+#: What a template (``${oc.env:VAR,host}``, ``{host}``) holds in a host.
+_TEMPLATE = re.compile(r"[${]")
+
+#: What ends an authority and starts its path, query or fragment.
+_PATH_START = re.compile(r"[/?#]")
 
 
 def _scheme_before(text: str, mark: int) -> str:
@@ -129,17 +190,48 @@ def _scheme_before(text: str, mark: int) -> str:
     return text[start:mark]
 
 
-def _rewrite_userinfo(text: str, redact: bool, drop_token_user: bool = False) -> str:
+def _token_user(scheme: str, redact: bool) -> bool:
+    """Whether a user name with no password may be a token under *scheme*
+    (:func:`_scheme_before`, read back over the letters before ``://``).
+
+    Redacting, a scheme that only ends with a token scheme counts too: the
+    letters read back may be glued to the real one -- the ``t`` of a ``\\t``
+    a ``repr()`` or JSON writes (``'clone\\thttps://TOKEN@host'``), or a
+    word (``bazhttps://``) -- and a token sent is worse than a user name
+    hidden (#4038).  A cache key (*redact* false) reads the scheme as it is.
+    """
+    scheme = scheme.lower()
+    if scheme in _TOKEN_USER_SCHEMES:
+        return True
+    return (
+        redact
+        and scheme.endswith(_TOKEN_USER_SCHEMES)
+        and scheme not in _NOT_TOKEN_USER_SCHEMES
+    )
+
+
+def _rewrite_userinfo(
+    text: str,
+    redact: bool,
+    drop_token_user: bool = False,
+    drop_token_userinfo: bool = False,
+) -> str:
     """*text* with the userinfo of every ``scheme://user:password@host`` in it
     rewritten.
 
     With *redact*, a password becomes ``***``, and so does a user name with
     no password where a token can stand in for one (:data:`_TOKEN_USER_SCHEMES`).
     Without, only the password goes, with its ``:``; with *drop_token_user*
-    as well, such a user name goes too, with its ``@``.
+    as well, such a user name goes too, with its ``@``; with
+    *drop_token_userinfo*, the whole userinfo of such a scheme goes, a user
+    name before a password too.
     """
     pieces: list[str] = []
     start = 0
+    # The last search for an ``@`` after an authority: from where, what it
+    # found, and the last ``://`` before that, if a path follows it: the
+    # same from anywhere up to that (linear in many URLs).
+    searched, found_at, glued = -1, -1, -1
     while True:
         mark = text.find("://", start)
         if mark == -1:
@@ -148,19 +240,63 @@ def _rewrite_userinfo(text: str, redact: bool, drop_token_user: bool = False) ->
         end = authority_start
         while end < len(text) and text[end] not in _AUTHORITY_END:
             end += 1
+        if redact and text.startswith("://", end - 1):
+            # Another URL's ``://`` ends this authority, with nothing
+            # between the two (``https://h,https://TOKEN@g``): end it where
+            # that URL's scheme starts, so the next round reads that URL's
+            # userinfo too (#4040).  A cache key reads the text as it did.
+            end -= 1 + len(_scheme_before(text, end - 1))
         authority = text[authority_start:end]
         at = authority.rfind("@")
+        # What the authority holds before a glued URL's scheme
+        # (``https://h,https://...``), which is not that URL's.
+        head = authority
+        if text.startswith("://", end - 1):
+            head = authority[: -1 - len(_scheme_before(text, end - 1))]
+        colon_at = -1 if head.startswith("[") else head.find(":")
+        if (
+            redact
+            and at == -1
+            and colon_at >= 0
+            and not _PORT_START.match(text, authority_start + colon_at + 1)
+            and not _TEMPLATE.search(head, 0, colon_at)
+        ):
+            # A ``user:`` that no port follows, cut short: a password holding
+            # a raw ``/``, ``://``, ``?`` or ``#`` (``https://u:p/q@h``).  Its
+            # userinfo goes on to the next ``@`` before the URL ends (#4042).
+            # Not an IPv6 host's (``[::1]``), nor a template's
+            # (``${oc.env:VAR,host}``, ``host:${PORT}``), nor up to the ``@``
+            # in the path of a URL glued after a ``host:``
+            # (``https://h:https://g/o@v``).
+            if not searched <= end <= found_at:
+                searched = end
+                found = _AT_OR_URL_END.search(text, end)
+                found_at = len(text) if found is None else found.start()
+                glued = text.rfind("://", authority_start, found_at)
+                if glued >= 0 and not _PATH_START.search(text, glued + 3, found_at):
+                    glued = -1
+            if text.startswith("@", found_at) and glued < authority_start:
+                end = found_at + 1
+                while end < len(text) and text[end] not in _AUTHORITY_END:
+                    end += 1
+                if text.startswith("://", end - 1):
+                    # A URL glued after the host: the next round reads it.
+                    end -= 1 + len(_scheme_before(text, end - 1))
+                authority = text[authority_start:end]
+                at = authority.rfind("@")
         pieces.append(text[start:authority_start])
         if at == -1:
             pieces.append(authority)
         else:
             userinfo = authority[:at]
             user, colon, _ = userinfo.partition(":")
-            token_user = _scheme_before(text, mark).lower() in _TOKEN_USER_SCHEMES
+            token_user = _token_user(_scheme_before(text, mark), redact)
             host = authority[at:]
             if not redact:
                 rewritten = user
-                if not colon and drop_token_user and token_user:
+                if token_user and (
+                    drop_token_userinfo or (drop_token_user and not colon)
+                ):
                     rewritten = ""
                     host = authority[at + 1 :]
             elif colon:
@@ -180,9 +316,10 @@ def redacted_url(text: str) -> str:
 
     The password of every ``scheme://user:password@host`` becomes ``***``, as
     does an http(s) user name with no password, which is how a token is
-    often passed (``https://TOKEN@github.com/...``).  An ssh user name
-    (``ssh://git@host``, ``git@host:o/r``) is kept: it is not a secret.  A
-    URL without credentials comes back unchanged.
+    often passed (``https://TOKEN@github.com/...``), also when letters are
+    glued before the scheme (``\\thttps://`` in a ``repr()``, #4038).  An
+    ssh user name (``ssh://git@host``, ``git@host:o/r``) is kept: it is not
+    a secret.  A URL without credentials comes back unchanged.
     """
     return _rewrite_userinfo(text, True)
 
@@ -208,6 +345,22 @@ def url_cache_key(url: str) -> str:
     the entry it always did.
     """
     return _rewrite_userinfo(url, False, True)
+
+
+def url_without_credentials(url: str) -> str:
+    """*url* without what may be a credential in its userinfo: all of it
+    under a scheme a token can stand in a user name for
+    (:data:`_TOKEN_USER_SCHEMES`: ``https://oauth2:TOKEN@``,
+    ``https://gitlab-ci-token:JOB@``, ``https://TOKEN@`` alike), and the
+    password of any other (``ssh://git:pw@`` becomes ``ssh://git@``).
+
+    What :func:`~autoware_carla_scenario.scenario_hash.scenario_hash` digests
+    of a map source, so every token form of one repository hashes alike
+    (#4050); an ssh user name, which names a real account, is kept.  A URL
+    without userinfo comes back unchanged.  Not a cache key: that is
+    :func:`url_cache_key`, which keeps a user name before a password.
+    """
+    return _rewrite_userinfo(url, False, True, True)
 
 
 def looks_like_commit(ref: str) -> bool:
@@ -351,6 +504,46 @@ def _on_host(host: str, domain: str) -> bool:
     return host == domain or host.endswith("." + domain)
 
 
+def _not_a_repository_page(url: str) -> MapSourceError:
+    """The error for a page of *url*'s repository that names no map (#4051)."""
+    return MapSourceError(
+        f"{redacted_url(url)!r} is a web page of a repository, not a "
+        "repository URL, and names no single revision of it. Paste the "
+        "/tree/<ref>/<path> page of the map instead, or write REPO@REF#PATH."
+    )
+
+
+def _revision_page_ref(host: str, kind: str, rest: list[str]) -> str:
+    """The ref a known host's page ``<repo>/<kind>/<rest...>`` names, or ``""``.
+
+    ``""`` means the page is none of :data:`_COMMIT_PAGES`' or a release's,
+    and raises nothing: whether to refuse it is the caller's.
+    """
+    for domain, commit_kind in _COMMIT_PAGES.items():
+        if not _on_host(host, domain):
+            continue
+        if kind == commit_kind and len(rest) == 1:
+            if domain == _BITBUCKET_HOST and rest[0] in ("branch", "tag"):
+                return ""
+            return unquote(rest[0])
+        if (
+            domain in _RELEASE_HOSTS
+            and kind == "releases"
+            and len(rest) >= 2
+            and rest[0] == "tag"
+        ):
+            return "/".join([unquote(segment) for segment in rest[1:]])
+    return ""
+
+
+def _is_refused_page(host: str, kind: str) -> bool:
+    """Whether ``<repo>/<kind>/...`` on *host* is a page git cannot clone."""
+    for domain, kinds in _NOT_A_REVISION_PAGES.items():
+        if _on_host(host, domain) and kind in kinds:
+            return True
+    return False
+
+
 def _normalise_web_url(url: str) -> tuple[str, str, str]:
     """Return ``(repo_url, ref, path)`` for a browser URL, or the URL unchanged.
 
@@ -402,6 +595,22 @@ def _normalise_web_url(url: str) -> tuple[str, str, str]:
                 marker = index
                 break
     if marker != -1:
+        kind = segments[marker + 1] if marker + 1 < len(segments) else ""
+        if kind in _GITLAB_NOT_A_REVISION_KINDS:
+            # A commit's or a tag's page names a ref and no path (#4051).
+            rest = segments[marker + 2 :]
+            if (kind == "commit" and len(rest) == 1) or (kind == "tags" and rest):
+                gitlab_url = urlunsplit(
+                    (
+                        parts.scheme,
+                        parts.netloc,
+                        "/" + "/".join(segments[:marker]),
+                        "",
+                        "",
+                    )
+                )
+                return gitlab_url, "/".join([unquote(s) for s in rest]), ""
+            raise _not_a_repository_page(url)
         if (
             marker + 2 >= len(segments)
             or segments[marker + 1] not in _GITLAB_VIEW_KINDS
@@ -415,6 +624,26 @@ def _normalise_web_url(url: str) -> tuple[str, str, str]:
         gitlab_ref = unquote(segments[marker + 2])
         gitlab_path = "/".join([unquote(segment) for segment in segments[marker + 3 :]])
         return gitlab_url, gitlab_ref, gitlab_path
+
+    if len(segments) > repo_len and segments[repo_len] not in _WEB_VIEW_SEGMENTS:
+        # A commit's or a release's page on a host whose pages this knows
+        # names a ref and no path; another page of one names no revision at
+        # all.  On any other host the URL may be a clone URL (#4051).
+        kind = segments[repo_len]
+        page_ref = _revision_page_ref(host, kind, segments[repo_len + 1 :])
+        if page_ref:
+            repo_url = urlunsplit(
+                (
+                    parts.scheme,
+                    parts.netloc,
+                    "/" + "/".join(segments[:repo_len]),
+                    "",
+                    "",
+                )
+            )
+            return repo_url, page_ref, ""
+        if _is_refused_page(host, kind):
+            raise _not_a_repository_page(url)
 
     if len(segments) <= repo_len or segments[repo_len] not in _WEB_VIEW_SEGMENTS:
         return url, "", ""

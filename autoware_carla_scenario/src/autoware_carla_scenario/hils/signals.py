@@ -38,7 +38,7 @@ SIGNALS: Dict[str, str] = {
     "velocity_north": "m/s",
     "velocity_east": "m/s",
     "velocity_up": "m/s",
-    "course": "deg; course over ground, clockwise from north, [0, 360)",
+    "course": "deg; course over ground, clockwise from north, [0, 360); 0 at rest",
     "speed": "m/s; magnitude of the velocity",
     "speed_kmh": "km/h",
     "longitudinal_velocity": "m/s; vehicle frame, forward",
@@ -117,9 +117,26 @@ def _to_body(v: Vector, axes: Tuple[Vector, Vector, Vector]) -> Vector:
     return (_dot(v, forward), -_dot(v, right), _dot(v, up))
 
 
+def _wrap_degrees(angle: float) -> float:
+    """*angle* in ``[0, 360)``.
+
+    ``% 360.0`` rounds a tiny negative angle (``-1e-14``) up to 360.0 itself,
+    outside the range; that one result is 0.
+    """
+    wrapped = angle % 360.0
+    return 0.0 if wrapped >= 360.0 else wrapped
+
+
 def _bearing(east: float, north: float) -> float:
-    """Clockwise from north, in ``[0, 360)``."""
-    return math.degrees(math.atan2(east, north)) % 360.0
+    """Clockwise from north, in ``[0, 360)``; 0 for a zero vector.
+
+    ``atan2`` reads the sign of a zero (``atan2(0.0, -0.0)`` is pi), so a
+    zero vector, whose bearing is undefined, is given 0 explicitly rather
+    than whatever its zeros' signs make of it.
+    """
+    if east == 0.0 and north == 0.0:
+        return 0.0
+    return _wrap_degrees(math.degrees(math.atan2(east, north)))
 
 
 def ego_signals(state: EgoState) -> Dict[str, float]:
@@ -137,7 +154,7 @@ def ego_signals(state: EgoState) -> Dict[str, float]:
     north, east = -vy, vx
     speed = math.sqrt(vx * vx + vy * vy + vz * vz)
     latitude, longitude, altitude = state.geolocation
-    return {
+    signals: Dict[str, float] = {
         "time": state.time,
         "frame": float(state.frame),
         "x": state.location[0],
@@ -146,7 +163,7 @@ def ego_signals(state: EgoState) -> Dict[str, float]:
         "roll": roll,
         "pitch": pitch,
         "yaw": yaw,
-        "heading": (yaw + 90.0) % 360.0,
+        "heading": _wrap_degrees(yaw + 90.0),
         "latitude": latitude,
         "longitude": longitude,
         "altitude": altitude,
@@ -175,3 +192,7 @@ def ego_signals(state: EgoState) -> Dict[str, float]:
         "reverse": 1.0 if state.reverse else 0.0,
         "gear": float(state.gear),
     }
+    # Negations of CARLA's exact zeros (``-vy``, the left axis, the rates)
+    # give -0.0, which a text codec writes as "-0.00"; adding 0.0 turns it
+    # into 0.0 and leaves every other value as it is.
+    return {name: value + 0.0 for name, value in signals.items()}

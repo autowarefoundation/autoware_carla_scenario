@@ -2,7 +2,7 @@
 
 A run's [trajectory log](trajectory_log.md) can be written as a **T4Scene**:
 the Protobuf exchange contract of [tier4/T4Scene](https://github.com/tier4/T4Scene)
-([`v1.1.0`](https://github.com/tier4/T4Scene/releases/tag/v1.1.0)),
+([`v1.1.0`](https://pypi.org/project/t4scene/1.1.0/)),
 which its `t4scene` package decodes into a `T4Scene` -- the scene a planner,
 a training pipeline or an evaluation tool
 works on. It
@@ -290,11 +290,11 @@ bytes. The SDK's `MapResourceStore.export_map` produces the resource and
 ## Reading it with T4Scene
 
 The ACS environment already includes the SDK and Lanelet2. In a separate
-environment install the [matching SDK](https://github.com/tier4/T4Scene/releases/tag/v1.1.0)
+environment install the [matching SDK](https://pypi.org/project/t4scene/1.1.0/)
 with its `maps` extra.
 
 ```bash
-pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.1.0"
+pip install "t4scene[maps]==1.1.0"
 ```
 
 ```python

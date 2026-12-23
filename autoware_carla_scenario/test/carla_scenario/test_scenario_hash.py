@@ -371,3 +371,127 @@ def test_a_file_name_that_is_not_utf_8_hashes_as_its_bytes() -> None:
     assert odd("/data/odd_café.yaml".encode()) == scenario_hash(
         _config(odd="/data/odd_café.yaml"), CLASS
     )
+
+
+_COMMIT = "0" * 40
+
+
+def _map_source(source: Any) -> str:
+    return scenario_hash(
+        {"seed": 0, "map": {"name": "T", "source": source}, "scenario": {"a": 1}},
+        CLASS,
+    )
+
+
+def test_a_token_in_the_maps_source_is_not_part_of_it() -> None:
+    """A token in the source's URL names no revision: runs reaching one
+    repository with any token, under any user name -- a personal token, CI's
+    job token, GitHub's app token -- are one scenario (#4050)."""
+    a = f"https://oauth2:TOKEN_A@gitlab.example.com/o/r@{_COMMIT}#maps/T"
+    b = a.replace("TOKEN_A", "TOKEN_B")
+    assert _map_source(a) == _map_source(b)
+    plain = f"https://gitlab.example.com/o/r@{_COMMIT}#maps/T"
+    for userinfo in (
+        "oauth2:PAT",
+        "gitlab-ci-token:JOB_TOKEN",
+        "PAT",
+        "oauth2",
+        "x-access-token:GHS",
+        "u:p%40ss",
+    ):
+        source = plain.replace("https://", f"https://{userinfo}@")
+        assert _map_source(source) == _map_source(plain), userinfo
+    for scheme in ("http", "git+https", "ftp"):
+        assert _map_source(f"{scheme}://x-access-token:GHS@h/o/r#T") == _map_source(
+            f"{scheme}://GHP@h/o/r#T"
+        ), scheme
+    # The repository, ref and path are still the scenario.
+    assert _map_source(a) != _map_source(a.replace("/o/r@", "/o/s@"))
+    assert _map_source(a) != _map_source(a.replace(_COMMIT, "1" * 40))
+    assert _map_source(a) != _map_source(a.replace("#maps/T", "#maps/U"))
+    assert _map_source(a) != _map_source(a.replace("gitlab.", "github."))
+    # An ssh user name names an account, not a secret: kept, its password not.
+    assert _map_source("ssh://git:pw@github.com/o/r@v1#T") == _map_source(
+        "ssh://git@github.com/o/r@v1#T"
+    )
+    assert _map_source("ssh://git@github.com/o/r@v1#T") != _map_source(
+        "ssh://github.com/o/r@v1#T"
+    )
+    assert _map_source("ssh://git@github.com/o/r@v1#T") != _map_source(
+        "ssh://deploy@github.com/o/r@v1#T"
+    )
+
+
+@pytest.mark.parametrize(
+    ("map_section", "digest"),
+    [
+        # Digests as computed before #4050: a config without credentials
+        # in its map's source keeps the hash its runs were given.
+        (..., "8d15d265e80e2ea90e122f4f53e87312803208204a30ea2fb57c7d9a46c6f67b"),
+        (None, "22e70a1bd5605fb0f66791c58bd9f85d8f277047575648abcbef1122b9dac278"),
+        (
+            {"name": "T"},
+            "c3eaafbcb7d66b2007d1a8515d88b9db2e837f4f24a585797ddad07f62fa52f7",
+        ),
+        (
+            {"name": "T", "source": None},
+            "dcbb05a522644e2223f68e8bf5d61d8ee4abb9c97222231c53ef0a91cbc62816",
+        ),
+        (
+            {"name": "T", "source": 7},
+            "79e5f19b14567aa61b4b18ef0dbf17f4c0ada0fc7f18cb07e0f8153674045bc2",
+        ),
+        (
+            {
+                "name": "T",
+                "source": f"git+https://huggingface.co/datasets/o/n@{_COMMIT}#maps/T",
+            },
+            "9a2b904b07d0fee6e706b1478a802fe73cf2e9fbaab87808c27bba18cf2bf3bf",
+        ),
+        (
+            {"name": "T", "source": "https://github.com/o/r@main#maps/T"},
+            "f95eeda9b01628327fba1d5b3c63841de637d0a0c2afcdde27e94c0d3c62689e",
+        ),
+        (
+            {"name": "T", "source": "ssh://git@github.com/o/r@v1#T"},
+            "399fa79091ed1b1b58fe4975862fe38100e875e676612ba72f449b54b00ed4f9",
+        ),
+        (
+            {"name": "T", "source": "git@github.com:o/r@v1#T"},
+            "326def1184ae01471d6e7c3f8311c15f312df510059792c887428730cabd5dd2",
+        ),
+        (
+            {"name": "T", "source": "/home/a/maps@x/repo#T"},
+            "554b8d6d1faaf46b55f8b23cac3d2e23de2cc34b93a26ff942edb62340036171",
+        ),
+        (
+            {"name": "T", "source": "file:///srv/maps/repo@abc#T"},
+            "4a53a82863d2ea49c386c51a50d2d4ce15a54fa8e407c916be4d33be69dac793",
+        ),
+        (
+            {
+                "name": "T",
+                "source": "https://huggingface.co/datasets/o/n/tree/main/maps/T",
+            },
+            "22d25ac287e373783fe53fdc983eafc52a7f61c5e7d2d8db9beaa9fe19decde9",
+        ),
+        (
+            {
+                "name": "T",
+                "source": f"https://gitlab.example.com/o/r@{_COMMIT}#maps/T",
+            },
+            "f3cb12bb1e77c7caf1a1ced0c1ca505faeb0100f7e6c0a71823f7e3ddde13df5",
+        ),
+    ],
+)
+def test_a_maps_source_without_credentials_hashes_as_it_did(
+    map_section: Any, digest: str
+) -> None:
+    config: dict[str, Any] = {
+        "seed": 0,
+        "scenario": {"name": "cut_in", "cut_in_distance_m": 12.0},
+        "ego": {"spawn_lanelet_id": 242},
+    }
+    if map_section is not ...:
+        config["map"] = map_section
+    assert scenario_hash(config, CLASS) == digest

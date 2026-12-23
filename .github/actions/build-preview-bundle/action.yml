@@ -58,20 +58,6 @@ runs:
         mkdir -p "${local}"
         stl_driver/pyodide/build.sh "${local}"
         uv build --wheel --package autoware-carla-scenario -o "${local}"
-        # PyPI does not host the SDK. Feed the preview resolver the same
-        # pure Python release wheel as the native run, checked against uv.lock.
-        python3 - "${local}" <<'PY'
-        import hashlib, pathlib, sys, tomllib, urllib.request
-        packages = tomllib.loads(pathlib.Path("uv.lock").read_text())["package"]
-        sdk = next(p for p in packages if p["name"] == "t4scene")
-        wheel, = sdk["wheels"]
-        url = wheel["url"]
-        with urllib.request.urlopen(url, timeout=60) as response:
-            data = response.read()
-        if "sha256:" + hashlib.sha256(data).hexdigest() != wheel["hash"]:
-            raise SystemExit("T4Scene wheel checksum mismatch")
-        (pathlib.Path(sys.argv[1]) / pathlib.Path(url).name).write_bytes(data)
-        PY
         echo "PREVIEW_LOCAL_WHEELS=${local}" >> "$GITHUB_ENV"
 
     - name: Assemble the bundle
