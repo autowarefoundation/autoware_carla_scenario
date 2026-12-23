@@ -112,12 +112,46 @@ _MIN_EXTENT_M = 0.1
 _ACTOR_NUMBERS = ("x", "y", "yaw", "vx", "vy", "ax", "ay", "yaw_rate", "length", "width")
 
 
-class NonFiniteError(ValueError):
+#: The largest magnitude a road user's numbers may have, by field, with the
+#: unit its message names: far beyond anything on a road -- a map 100,000 km
+#: across, ten thousand metres a second (thirty times the speed of sound), a
+#: thousand g -- and far below what breaks CommonRoad-Reach, whose collision
+#: checker throws a C++ ``std::logic_error`` that aborts the whole worker
+#: ("Buffering polygon failed") once a road user's box is where a float no
+#: longer resolves it: a ``vx`` of ``1e16``, an ``ax`` of ``1e18``, an ``x``
+#: of ``1e200`` (#4075).  Within them a road user is at most
+#: ``1e8 + 1e4 T + 5e3 T^2`` m from the origin over a horizon of ``T``
+#: seconds, ``1.5e8`` m over 100 s, where Reach is still well (tried up to
+#: ``1e16`` m).  The rest -- the heading, the yaw rate, the box -- break
+#: nothing however large.
+_ACTOR_BOUNDS: dict[str, tuple[float, str]] = {
+    "x": (1e8, "m"),
+    "y": (1e8, "m"),
+    "vx": (1e4, "m/s"),
+    "vy": (1e4, "m/s"),
+    "ax": (1e4, "m/s^2"),
+    "ay": (1e4, "m/s^2"),
+}
+
+
+class BadReadingError(ValueError):
+    """A road user's number is a reading gone bad: not finite
+    (:class:`NonFiniteError`) or beyond any physical value
+    (:class:`ImplausibleReadingError`).  A ``ValueError`` as any other
+    refusal; told apart so that the worker can answer a frame holding one
+    with its measures failed, a reading gone bad in one frame, rather than
+    the request refused (:func:`failed_frame`)."""
+
+
+class NonFiniteError(BadReadingError):
     """A number that must be finite is not: a NaN, an infinity or an int too
-    big for a float.  A ``ValueError`` as any other refusal; told apart so
-    that the worker can answer a frame holding one with its measures failed,
-    a reading gone bad in one frame, rather than the request refused
-    (:func:`failed_frame`)."""
+    big for a float."""
+
+
+class ImplausibleReadingError(BadReadingError):
+    """A road user's position, speed or acceleration is finite but beyond its
+    bound in :data:`_ACTOR_BOUNDS`: no physical reading, and one that would
+    abort CommonRoad-Reach rather than fail a measure (#4075)."""
 
 
 def _finite(name: str, value: Any) -> float:
@@ -181,10 +215,13 @@ class Actor:
         length, width: Its box (m).
 
     Every number but ``id`` must be finite: a NaN or an infinity is refused
-    with a :class:`NonFiniteError` naming the field (the worker answers the
-    frame with each measure ``null`` and failed with that message), anything
-    but a number with a ``ValueError`` (the worker answers ``ok: false``), as
-    is an ``id`` that is not a positive int (a float, a bool, ``0``).
+    with a :class:`NonFiniteError` naming the field, and a position, speed or
+    acceleration beyond its bound in :data:`_ACTOR_BOUNDS` (an ``x`` or a
+    ``vx`` of ``1e16``) with an :class:`ImplausibleReadingError` (the worker
+    answers the frame with each measure ``null`` and failed with that
+    message); anything but a number with a ``ValueError`` (the worker answers
+    ``ok: false``), as is an ``id`` that is not a positive int (a float, a
+    bool, ``0``).
     """
 
     id: int
@@ -204,7 +241,13 @@ class Actor:
         if isinstance(self.id, bool) or not isinstance(self.id, int) or self.id < 1:
             raise ValueError(f"id must be a positive int, got {self.id!r}")
         for name in _ACTOR_NUMBERS:
-            _finite(name, getattr(self, name))
+            number = _finite(name, getattr(self, name))
+            if name in _ACTOR_BOUNDS:
+                bound, unit = _ACTOR_BOUNDS[name]
+                if abs(number) > bound:
+                    raise ImplausibleReadingError(
+                        f"{name} must be at most {bound:.0e} {unit} in magnitude, got {number!r}"
+                    )
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> Actor:
@@ -693,6 +736,17 @@ class Evaluator:
         config.vehicle.ego.v_max = max(config.vehicle.ego.v_max, speed + 1.0)
         config.vehicle.ego.v_lon_max = max(config.vehicle.ego.v_lon_max, speed + 1.0)
         config.vehicle.ego.v_lon_min = min(config.vehicle.ego.v_lon_min, velocity - 1.0)
+        # Reach refuses an ego crossing its lane faster than its lateral bounds
+        # allow (+-4 m/s by default: a lane change at highway speed, #4075).
+        # Those of an ego beyond them are widened, symmetrically, to fit its
+        # lateral speed as Reach reads it, with the margin of the speeds'
+        # above; within them they are left as they are, and so is every value.
+        v_lat = _lateral_velocity(config, frame.clcs, problem)
+        ego_bounds = config.vehicle.ego
+        if not ego_bounds.v_lat_min <= v_lat <= ego_bounds.v_lat_max:
+            lateral = abs(v_lat) + 1.0
+            ego_bounds.v_lat_max = max(ego_bounds.v_lat_max, lateral)
+            ego_bounds.v_lat_min = min(ego_bounds.v_lat_min, -lateral)
         config.update(scenario=frame.others, planning_problem=problem, CLCS=frame.clcs)
         if frame.checker is None:
             # One collision checker for every reachable set of the frame: the
@@ -1781,6 +1835,26 @@ def _apply_reach_settings(config: Any, reach_settings: Mapping[str, Any]) -> Non
                     "configuration, not a value"
                 )
             setattr(target, name, value)
+
+
+def _lateral_velocity(config: Any, clcs: Any, problem: Any) -> float:
+    """The ego's lateral velocity (m/s) at the start of *problem*, along
+    *clcs*, as CommonRoad-Reach reads it when *config* is updated with them --
+    by Reach's own function, so that the bounds widened to fit it
+    (:meth:`Evaluator._reachable_set`) are the ones Reach checks it against."""
+    from commonroad_reach.utility.configuration import compute_initial_state_cvln
+
+    view = SimpleNamespace(
+        planning_problem=problem,
+        vehicle=config.vehicle,
+        planning=SimpleNamespace(
+            reference_point=config.planning.reference_point,
+            CLCS=clcs,
+            reference_path=np.array(clcs.reference_path()),
+        ),
+    )
+    _, (_, v_lat) = compute_initial_state_cvln(view)
+    return float(v_lat)
 
 
 def _set_ego_footprint(config: Any, length: float, width: float) -> None:

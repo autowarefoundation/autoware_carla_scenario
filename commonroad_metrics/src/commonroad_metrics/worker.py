@@ -26,7 +26,9 @@ and speaks to it one line at a time, each request answered by one line:
     or an infinity among its numbers is a reading gone bad in this frame, not
     a request out of protocol: every measure asked is ``null`` and failed with
     the message naming the field (``"vx must be finite, got nan"``), and the
-    next frame is evaluated as ever.
+    next frame is evaluated as ever.  So is one whose position, speed or
+    acceleration is finite but beyond any physical one (``"vx must be at most
+    1e+04 m/s in magnitude, got 1e+16"``), which would abort CommonRoad-Reach.
 
 ``{"op": "close"}``
     Answers ``{"ok": true}`` and exits.
@@ -57,9 +59,9 @@ from typing import IO, Any
 from .evaluator import (
     MEASURES,
     Actor,
+    BadReadingError,
     Evaluator,
     EvaluatorSettings,
-    NonFiniteError,
     failed_frame,
 )
 
@@ -85,10 +87,12 @@ class Worker:
             try:
                 ego = Actor.from_mapping(request["ego"])
                 others = [Actor.from_mapping(o) for o in request.get("others", [])]
-            except NonFiniteError as exc:
+            except BadReadingError as exc:
                 # A reading gone bad in this frame, not a request out of
                 # protocol: its measures fail, and the framework reads nothing
-                # from them in this frame only (#2342).
+                # from them in this frame only (#2342).  A finite number
+                # beyond any physical one too: CommonRoad-Reach would abort
+                # the worker on it (#4075).
                 logger.warning("frame not evaluated: %s", exc)
                 values, errors = failed_frame(measures, str(exc))
             else:

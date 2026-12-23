@@ -155,7 +155,12 @@ points), and always when the ego is on it. The reachable set is that of the
 ego's own box: CommonRoad-Reach derives its discs and the radius it inflates
 the other road users by from its default vehicle (a BMW 320i) as its
 configuration is built, and the worker derives them again from the ego's
-length and width. A reversing ego is given to Reach going backwards.
+length and width. A reversing ego is given to Reach going backwards. Reach's
+bounds on the ego's speed are widened to fit an ego beyond them, 1 m/s past
+its own: the absolute and longitudinal ones (30 m/s and those of its default
+vehicle) and the lateral ones, +-4 m/s across the lane by default, which a
+lane change at highway speed passes (10 degrees off the lane at 25 m/s is
+4.3 m/s; #4075). Within its bounds an ego is given them as they are.
 
 CriMe's measures share each frame's scenario rather than each copying it,
 and the ego's reference path and a lanelet's smoothed bounds are built once a
@@ -254,7 +259,16 @@ but a reading gone bad in one frame: `evaluate` answers it
 `null` and failed with the message naming the field (`"vx must be finite, got
 nan"`; an unknown measure still fails with `"unknown measure"`). The framework
 then reads nothing from those measures in that frame alone, as from any measure
-that fails now and then, and the next frame is evaluated as ever.
+that fails now and then, and the next frame is evaluated as ever. So is a road
+user whose position, speed or acceleration is finite but beyond any physical
+reading: `x` or `y` past 1e8 m (a map 100,000 km across), `vx` or `vy` past
+1e4 m/s (thirty times the speed of sound), `ax` or `ay` past 1e4 m/s^2 (a
+thousand g), either way (`"vx must be at most 1e+04 m/s in magnitude, got
+1e+16"`). CommonRoad-Reach's collision checker throws a C++ exception on a
+road user whose box a float no longer resolves -- a `vx` of 1e16, an `ax` of
+1e18, an `x` of 1e200 -- and that aborts the whole worker rather than failing
+a measure (#4075); within the bounds a road user stays within 1.5e8 m of the
+origin over a 100 s horizon, where Reach is well.
 
 The worker exits after answering `close`, and at the end of its input too.
 The framework does not wait for the answer to `close`: it sends the request,
@@ -286,8 +300,9 @@ this, and its protocol is unchanged.
 A road user is `id` (a positive integer, unique among the frame's road users;
 one of the `others` with the ego's id is the ego, and left out), `kind` (`car`, `truck`, `bus`, `motorcycle`,
 `bicycle`, `pedestrian`), `x`, `y`, `yaw`, `vx`, `vy`, `ax`, `ay`, `yaw_rate`,
-`length` and `width`, every number finite (a frame with one that is not
-fails its measures, above). An `id` that is not a positive integer (`2.0`,
+`length` and `width`, every number finite and the position, speed and
+acceleration within their bounds (a frame with one that is not fails its
+measures, above). An `id` that is not a positive integer (`2.0`,
 `0`, `true`) or two of the `others` sharing one is out of protocol:
 `{"ok": false, "error": "ValueError: road users share the id 2: ids must be unique"}`.
 A value is a number, `Infinity` (no conflict: TTC never

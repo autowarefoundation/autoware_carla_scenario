@@ -641,6 +641,10 @@ whose `z` is infinite is hidden or on another level. A road user placed within
 `radius_m` whose heading, velocity, acceleration, yaw rate or box is NaN or
 infinite, or an ego whose sent readings are not finite, fails the frame's
 measures instead: leaving it out would understate how critical the frame is.
+So does a road user, or an ego, whose position, velocity or acceleration is
+finite but beyond any physical reading (past 1e8 m, 1e4 m/s or 1e4 m/s^2;
+the worker refuses it rather than let CommonRoad-Reach abort on it,
+`commonroad_metrics/README.md`).
 An acceleration or a yaw rate that cannot be read at all is zero, and a box of
 `-inf` is clamped to 0.1 m as any degenerate box is, so neither fails the
 frame; the box's height (`extent.z`) is not sent.
