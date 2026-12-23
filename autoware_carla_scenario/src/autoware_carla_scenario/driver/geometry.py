@@ -21,10 +21,13 @@ __all__ = [
 #: further out is refused, as one with a NaN.  No map comes near it -- CARLA's
 #: and Lanelet2's local frames span kilometres, and a UTM northing is below
 #: 1e7 m -- and it is commonroad_metrics' bound on a road user's position
-#: (``_ACTOR_BOUNDS``, #4075).  Within it, the followers' arithmetic stays far
-#: from a double's range: a squared distance is at most about 1.6e17 m^2, a
-#: segment timed at the slowest timing speed (0.1 m/s) about 2.8e15 us, where a
-#: finite position of ``1e303`` used to overflow both (#4088).
+#: (``_ACTOR_BOUNDS``, #4075).  It is what keeps the arithmetic from
+#: overflowing: a squared distance is at most about 1.6e17 m^2, a segment timed
+#: at the slowest timing speed (0.1 m/s) about 2.8e15 us, where a finite
+#: position of ``1e303`` used to overflow both (#4088).  It does not bound what
+#: a long path costs: without the TSO, Autoware's lateral chain resamples the
+#: whole path every 0.1 m, so a point 1e6 m out takes tens of seconds and one
+#: 1e7 m out gigabytes of memory (#4089).
 POSITION_LIMIT_M: float = 1e8
 
 

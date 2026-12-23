@@ -50,6 +50,7 @@ from ..driver.observation import ego_observations, rear_axle_offset
 from ..ego_base_link import clear_ego_base_link, set_ego_base_link
 from ..ego_plan import PlanMarkers, ego_plan_markers
 from ..ros2.commands import (
+    Command,
     CommandArbiter,
     ControlCommand,
     EgoState,
@@ -295,7 +296,7 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
             # reaches CARLA, is refused here, before it could be selected or
             # keep its source fresh: a source sending nothing else goes stale.
             if not self._arbiter.observe(source_name, command, state.stamp_us):
-                self._refuse_non_finite(source_name)
+                self._refuse_non_finite(source_name, command)
         selection = self._arbiter.select(state.stamp_us)
         self._note_selection(selection)
         self._apply(actor, selection, observation)
@@ -574,10 +575,10 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
             return target
         return cached[1]
 
-    def _refuse_non_finite(self, source_name: str) -> None:
-        """Log, once a session per source, that a command was refused: not all
-        finite, a trajectory position beyond any map, or out of float32's range
-        where it reaches CARLA.
+    def _refuse_non_finite(self, source_name: str, command: Command) -> None:
+        """Log, once a session per source, that *command* was refused: not all
+        finite, and a trajectory with a position beyond any map, or a ``control``
+        or ``steer_accel`` command out of float32's range where it reaches CARLA.
 
         A source can send one every cycle: logged each time, it would flood the
         log at its rate.  The refusals that follow are silent; the source going
@@ -586,13 +587,18 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
         if source_name in self._refused_sources:
             return
         self._refused_sources.add(source_name)
+        why = (
+            "a position beyond any map"
+            if isinstance(command, TrajectoryCommand)
+            else "out of float32's range where it reaches CARLA"
+        )
         logger.warning(
-            "Command source %r sent a non-finite command (NaN, infinite, a "
-            "trajectory position beyond any map, or out of float32's range "
-            "where it reaches CARLA): refused, and it "
+            "Command source %r sent a non-finite command (NaN, infinite, or "
+            "%s): refused, and it "
             "does not keep the source fresh; its last good command drives on "
             "until the source goes stale (logged once per source)",
             source_name,
+            why,
         )
 
     def _brake_out_of_range(self, source_name: str) -> None:

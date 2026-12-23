@@ -713,9 +713,8 @@ def test_a_first_steer_accel_command_overflowing_its_target_brakes(
 
 
 _REFUSED_VP = (
-    "Command source 'vp' sent a non-finite command (NaN, infinite, a trajectory "
-    "position beyond any map, or out of float32's range where it reaches CARLA): "
-    "refused, and it does not keep the "
+    "Command source 'vp' sent a non-finite command (NaN, infinite, or out of "
+    "float32's range where it reaches CARLA): refused, and it does not keep the "
     "source fresh; its last good command drives on until the source goes stale "
     "(logged once per source)"
 )
@@ -880,7 +879,10 @@ def test_a_first_trajectory_beyond_any_map_brakes(
     assert entity.active_source is None
     assert _last_control(actor).brake == pytest.approx(1.0)
     assert [record.getMessage() for record in caplog.records] == [
-        _REFUSED_VP.replace("'vp'", "'planner'")
+        _REFUSED_VP.replace("'vp'", "'planner'").replace(
+            "out of float32's range where it reaches CARLA",
+            "a position beyond any map",
+        )
     ]
 
 

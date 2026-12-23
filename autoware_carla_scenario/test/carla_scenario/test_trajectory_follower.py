@@ -1082,7 +1082,8 @@ def test_a_plan_beyond_any_map_is_refused_and_the_last_one_tracked(
     assert hit == reference
     assert [record.getMessage() for record in caplog.records] == [
         "TrajectoryFollower: refused a plan with a position beyond 1e+08 m (far "
-        "beyond any map; 1 refused so far); the last plan is tracked on"
+        "beyond any map; 1 refused so far, non-finite ones included); the last "
+        "plan is tracked on"
     ]
 
 

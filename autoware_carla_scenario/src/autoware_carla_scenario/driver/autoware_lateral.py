@@ -941,6 +941,8 @@ class AutowareLateralChain:
         #: Whether this run already warned of a non-finite plan, of a plan whose
         #: timestamps do not increase, or of a non-finite command.
         self._warned_plan = False
+        #: Whether this run already warned of a plan beyond POSITION_LIMIT_M.
+        self._warned_far = False
         self._warned_order = False
         self._warned_command = False
         #: How many MPC ticks ran.
@@ -973,13 +975,19 @@ class AutowareLateralChain:
         non-finite), or with a position beyond
         :data:`~.geometry.POSITION_LIMIT_M`, is refused, the previous one kept,
         as the trajectory follower refuses it: a NaN would reach the MPC and its
-        memory.  So is a plan whose
+        memory.  The limit keeps the arithmetic from overflowing; it does not
+        bound a path's length, which has a cost of its own: without the TSO the
+        MPC's reference resamples the whole path every 0.1 m, so a path reaching
+        millions of metres takes seconds and gigabytes (#4089).  So is a plan whose
         timestamps do not strictly increase (the anchor's included): its speeds are
         distances over the times between points, which an equal or an earlier stamp
         turns into a near-infinite speed.
         """
-        if not (_plan_is_finite(plan, None, None) and _plan_within_limit(plan)):
+        if not _plan_is_finite(plan, None, None):
             self._refuse_plan(stamp_us)
+            return
+        if not _plan_within_limit(plan):
+            self._refuse_far(stamp_us)
             return
         if not _timestamps_increase(plan):
             self._refuse_unordered(stamp_us)
@@ -1049,9 +1057,20 @@ class AutowareLateralChain:
             return
         self._warned_plan = True
         logger.warning(
-            "Autoware's lateral chain refused a plan with non-finite poses, or "
-            "a position beyond %g m (asked for at %d us); it keeps the previous "
-            "one (warned once a run)",
+            "Autoware's lateral chain refused a plan with non-finite poses "
+            "(asked for at %d us); it keeps the previous one (warned once a run)",
+            stamp_us,
+        )
+
+    def _refuse_far(self, stamp_us: int) -> None:
+        """Warn, once a run, that the plan asked for at *stamp_us* is refused for
+        a position beyond :data:`~.geometry.POSITION_LIMIT_M`."""
+        if self._warned_far:
+            return
+        self._warned_far = True
+        logger.warning(
+            "Autoware's lateral chain refused a plan with a position beyond %g m "
+            "(asked for at %d us); it keeps the previous one (warned once a run)",
             POSITION_LIMIT_M,
             stamp_us,
         )

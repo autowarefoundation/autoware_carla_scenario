@@ -1691,8 +1691,8 @@ class TrajectoryFollower:
         if self._non_finite % _NON_FINITE_LOG_EVERY == 0:
             logger.warning(
                 "TrajectoryFollower: refused a plan with a position beyond %g m "
-                "(far beyond any map; %d refused so far); the last plan is "
-                "tracked on",
+                "(far beyond any map; %d refused so far, non-finite ones "
+                "included); the last plan is tracked on",
                 POSITION_LIMIT_M,
                 self._non_finite + 1,
             )
