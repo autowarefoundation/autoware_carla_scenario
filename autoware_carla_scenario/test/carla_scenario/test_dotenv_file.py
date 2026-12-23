@@ -127,6 +127,22 @@ def test_no_dotenv_loads_nothing(
     assert capsys.readouterr().err == ""
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a cwd cannot be removed")
+def test_a_removed_working_directory_loads_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """os.getcwd() fails in a removed directory: no ``.env``, nothing raised."""
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    with pytest.raises(FileNotFoundError):
+        os.getcwd()
+    assert dotenv_file.run_dotenv_path() == ""
+    assert load_run_dotenv() == ""
+    assert capsys.readouterr().err == ""
+
+
 def test_a_value_with_a_nul_byte_skips_the_whole_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
