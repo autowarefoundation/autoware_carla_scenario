@@ -15,6 +15,8 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from ..text_escape import toml_string
+
 __all__ = ["AGENTS", "EDITOR_SERVER", "Agent", "first_prompt", "launch_command"]
 
 #: The name the editor's MCP server has in the agent (its tools show as
@@ -64,8 +66,10 @@ def launch_command(
     With *editor_server* (the command that starts the editor bridge,
     :mod:`.editor_bridge`), the session has it as an MCP server, named
     :data:`EDITOR_SERVER`: Claude Code through ``--mcp-config`` (JSON),
-    Codex through ``-c mcp_servers.<name>.*`` overrides (TOML values, which
-    JSON strings and arrays of them are).
+    Codex through ``-c mcp_servers.<name>.*`` overrides (TOML values,
+    quoted with :func:`~..text_escape.toml_string`: ``json.dumps`` writes a
+    character outside the BMP as a surrogate pair, which TOML refuses,
+    #4071).
     """
     command = [agent.name] if prompt is None else [agent.name, prompt]
     if editor_server:
@@ -78,8 +82,8 @@ def launch_command(
         else:
             command += [
                 "-c",
-                f"mcp_servers.{EDITOR_SERVER}.command={json.dumps(program)}",
+                f"mcp_servers.{EDITOR_SERVER}.command={toml_string(program)}",
                 "-c",
-                f"mcp_servers.{EDITOR_SERVER}.args={json.dumps(args)}",
+                f"mcp_servers.{EDITOR_SERVER}.args=[{', '.join(map(toml_string, args))}]",
             ]
     return command
