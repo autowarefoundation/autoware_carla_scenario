@@ -181,7 +181,7 @@ _QUAT_EDGE = math.sqrt(sys.float_info.max)
         msg.Quaternion(w=-1e300),
         # One step past the edge: its square overflows.
         msg.Quaternion(x=math.nextafter(_QUAT_EDGE, math.inf), w=1.0),
-        # Each component at the edge, but the sum of their squares overflows.
+        # x and y at the edge: their squares' sum overflows.
         msg.Quaternion(x=_QUAT_EDGE, y=_QUAT_EDGE),
     ],
 )
