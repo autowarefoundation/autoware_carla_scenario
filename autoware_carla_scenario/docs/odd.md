@@ -2163,8 +2163,11 @@ combine_route_coverage("urban", [coverage, ...]).unreached
 ```
 
 `plan_route_coverage` also takes a scenario (its spawn pose, waypoints and
-goal) or a list of lanelet ids. Without `lanelet_map` it uses the map the
-runner has loaded.
+goal) or a list of lanelet ids. Each id is a whole number (`460`, numpy's
+`int64(460)`, `460.0` or `"460"`); a bool, `460.9`, NaN or an infinity is
+refused with a `TypeError` rather than read as lanelet 1 or 460, and so is
+such an id in a `PlannedRoute`'s pose, with a `RouteError`. Without
+`lanelet_map` it uses the map the runner has loaded.
 
 At start-up, once `setup()` has settled the goal, the runner plans the
 route the same way and logs a warning when it leaves the ODD. It is a

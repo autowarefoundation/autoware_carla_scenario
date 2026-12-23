@@ -12,6 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional, Sequence
 
+from ..map_fit import _lanelet_id
+
 if TYPE_CHECKING:
     from lanelet2.core import ConstLanelet, LaneletMap
     from lanelet2.routing import LaneletPath, RoutingGraph
@@ -44,6 +46,10 @@ class PlannedRoute:
         goal: Where it is routed to.  ``None`` cannot be planned.
         via: Poses the route passes through, in order (their lanelets).
         name: What the report calls it.
+
+    Each pose's ``lanelet_id`` is a whole number (``460`` or ``460.0``);
+    planning refuses a bool or ``460.9`` with a :class:`RouteError` rather
+    than reading it as lanelet 1 or 460 (#4097).
     """
 
     start: "Lanelet2Pose"
@@ -79,11 +85,24 @@ class PlannedRoute:
 
 
 def _lanelet(lanelet_map: LaneletMap, lanelet_id: int, what: str) -> ConstLanelet:
+    """The lanelet *lanelet_id* (a pose's, which nothing checked before) names.
+
+    The id is a whole number, as map_fit checks one (#2089): ``int()`` alone
+    truncated ``460.9`` to lanelet 460 and read ``True`` as lanelet 1 (#4097).
+
+    Raises:
+        RouteError: naming *what*, for an id that is no whole number or a
+            lanelet not in the map.
+    """
+    try:
+        whole = _lanelet_id(f"the {what}'s lanelet id", lanelet_id)
+    except ValueError as exc:
+        raise RouteError(str(exc)) from None
     layer = lanelet_map.laneletLayer
-    if not layer.exists(int(lanelet_id)):
+    if not layer.exists(whole):
         raise RouteError(f"the {what} names lanelet {lanelet_id}, not in the map")
     # A Lanelet, held as the routing graph's ConstLanelets are.
-    lanelet: ConstLanelet = layer[int(lanelet_id)]
+    lanelet: ConstLanelet = layer[whole]
     return lanelet
 
 

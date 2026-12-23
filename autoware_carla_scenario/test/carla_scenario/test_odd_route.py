@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Iterator
 
+import numpy as np
 import pytest
 
 import lanelet2.geometry
@@ -1041,6 +1043,77 @@ class TestExpectedCoverage:
         assert coverage.length_m == pytest.approx(
             _length(nishishinjuku, 203) + _length(nishishinjuku, 411)
         )
+
+    @pytest.mark.parametrize(
+        "route",
+        [
+            [203.0, 411.0],  # whole floats, as map_fit takes them (#2089)
+            [np.int64(203), np.int32(411)],
+            [np.float64(203.0), 411],
+            ["203", 411],  # text, as int() read it before (#4097)
+            (i for i in (203, 411)),
+        ],
+    )
+    def test_lanelet_ids_that_are_whole_numbers(
+        self, route: Any, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        coverage = _cover(default_odd(), route, nishishinjuku)
+        assert coverage.lanelet_ids == [203, 411]
+        assert all(type(i) is int for i in coverage.lanelet_ids)
+
+    @pytest.mark.parametrize(
+        ("route", "shown"),
+        [
+            ([203.5, 411], "203.5"),  # int() alone read it as 203 (#4097)
+            ([203, 411.9], "411.9"),
+            ([np.float32(203.25)], "203.25"),
+            ([True], "True"),  # int() alone read it as lanelet 1
+            ([203, False], "False"),
+            ([np.bool_(True)], "True"),
+            ([math.nan], "nan"),
+            ([math.inf], "inf"),
+            ([203, -math.inf], "inf"),
+            ([None], "None"),
+            (["abc"], "abc"),
+        ],
+    )
+    def test_lanelet_ids_that_are_no_whole_numbers(
+        self, route: Any, shown: str, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        with pytest.raises(TypeError, match=r"route lanelet id \d") as caught:
+            _cover(default_odd(), route, nishishinjuku)
+        assert shown in str(caught.value)
+
+    @pytest.mark.parametrize("route", [203, "203", b"203", object()])
+    def test_a_route_that_is_no_list_of_ids(
+        self, route: Any, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        with pytest.raises(TypeError, match="a route is a PlannedRoute"):
+            _cover(default_odd(), route, nishishinjuku)
+
+    @pytest.mark.parametrize("lanelet_id", [203.5, True, math.nan])
+    def test_a_pose_on_no_whole_lanelet_id(
+        self, lanelet_id: Any, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        route = PlannedRoute(
+            start=Lanelet2Pose(lanelet_id=lanelet_id, s=25.0),
+            goal=Lanelet2Pose(lanelet_id=207, s=10.0),
+        )
+        with pytest.raises(RouteError, match="the start's lanelet id"):
+            plan_route(route, *nishishinjuku)
+        with pytest.raises(RouteError, match="the start's lanelet id"):
+            _cover(default_odd(), route, nishishinjuku)
+
+    def test_a_pose_on_a_whole_float_lanelet_id(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        route = PlannedRoute(
+            start=Lanelet2Pose(lanelet_id=203.0, s=25.0),  # type: ignore[arg-type]
+            goal=Lanelet2Pose(lanelet_id=np.int64(207), s=10.0),  # type: ignore[arg-type]
+        )
+        assert [i for i, _ in plan_route(route, *nishishinjuku)] == [
+            i for i, _ in plan_route(LEFT_TURN, *nishishinjuku)
+        ]
 
     def test_a_batch_names_the_buckets_no_route_reaches(
         self, nishishinjuku: tuple[Any, Any]
