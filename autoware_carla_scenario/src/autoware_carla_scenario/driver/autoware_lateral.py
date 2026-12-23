@@ -1056,10 +1056,11 @@ class AutowareLateralChain:
         points, which an equal or an earlier stamp turns into a near-infinite
         speed.
 
-        The position limit keeps the arithmetic from overflowing; it does not
-        bound a path's length, which has a cost of its own: without the TSO the
-        MPC's reference resamples the whole path every 0.1 m, so a path reaching
-        millions of metres takes seconds and gigabytes (#4089).
+        The position limit keeps the arithmetic from overflowing.  A path's
+        length within it costs nothing of its own: the MPC reference's
+        curvature, taken on a 0.1 m resample of the path, is evaluated only at
+        the grid points the plan's points read, so its cost is bounded by the
+        number of plan points, not by the path's length (#4089).
         """
         if not _plan_is_finite(plan, None, None):
             self._refuse_plan(stamp_us)

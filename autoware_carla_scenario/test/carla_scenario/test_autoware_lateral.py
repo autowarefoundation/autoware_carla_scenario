@@ -366,9 +366,8 @@ def test_a_plan_at_the_position_limit_is_not_refused_by_it(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The limit itself (1e8 m) is kept.  Only the submit is checked, with the
-    TSO: a path that long has a cost of its own, which the limit does not bound
-    (without the TSO, the MPC's reference resamples all of it every 0.1 m;
-    #4089)."""
+    TSO (test_autoware_lateral_curvature.py checks that, without it, the MPC's
+    reference costs no more for a path that long, #4089)."""
     chain = AutowareLateralChain(LateralChainConfig(controller="mpc"))
     pose = Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0)
     with caplog.at_level("WARNING"):
