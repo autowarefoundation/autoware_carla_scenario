@@ -975,13 +975,15 @@ class AutowareLateralChain:
         non-finite), or with a position beyond
         :data:`~.geometry.POSITION_LIMIT_M`, is refused, the previous one kept,
         as the trajectory follower refuses it: a NaN would reach the MPC and its
-        memory.  The limit keeps the arithmetic from overflowing; it does not
+        memory.  So is a plan whose timestamps do not strictly increase (the
+        anchor's included): its speeds are distances over the times between
+        points, which an equal or an earlier stamp turns into a near-infinite
+        speed.
+
+        The position limit keeps the arithmetic from overflowing; it does not
         bound a path's length, which has a cost of its own: without the TSO the
         MPC's reference resamples the whole path every 0.1 m, so a path reaching
-        millions of metres takes seconds and gigabytes (#4089).  So is a plan whose
-        timestamps do not strictly increase (the anchor's included): its speeds are
-        distances over the times between points, which an equal or an earlier stamp
-        turns into a near-infinite speed.
+        millions of metres takes seconds and gigabytes (#4089).
         """
         if not _plan_is_finite(plan, None, None):
             self._refuse_plan(stamp_us)

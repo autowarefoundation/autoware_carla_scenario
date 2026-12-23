@@ -1178,8 +1178,10 @@ def _plan_is_finite(
 def _plan_within_limit(plan: Trajectory) -> bool:
     """Whether each of *plan*'s positions is within
     :data:`~.geometry.POSITION_LIMIT_M` of the origin in every coordinate: far
-    beyond any map, where a finite position used to overflow the nearest-point
-    search's squares (``OverflowError``, ending the run; #4088)."""
+    beyond any map, where a finite position used to overflow the squares of
+    :func:`plan_velocities` (the speeds put on a plan that carries none), of the
+    ``pid`` controller's nearest-point search and of Autoware's lateral chain as
+    it takes the plan (``OverflowError``, ending the run; #4088)."""
     for pose in plan.poses:
         if not position_within_limit(pose):
             return False

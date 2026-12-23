@@ -507,7 +507,9 @@ class CommandArbiter:
 
         Returns:
             Whether it was recorded: ``False`` for a command that is not all
-            finite or does not fit a float32 where it reaches CARLA
+            finite, a trajectory with a position beyond
+            :data:`~autoware_carla_scenario.driver.geometry.POSITION_LIMIT_M`,
+            or one that does not fit a float32 where it reaches CARLA
             (:func:`command_is_applicable`), which is refused and leaves the
             source as it was.
 

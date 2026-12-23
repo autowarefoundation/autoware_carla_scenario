@@ -418,7 +418,9 @@ What differs from Autoware, because CARLA or the plan has no counterpart:
   with a position beyond 1e8 m of the origin in any coordinate
   (`driver.geometry.POSITION_LIMIT_M`, far beyond any map), with a warning of its
   own on the same count: such a position used to end the run with an
-  `OverflowError` in the `pid` controller's nearest-point search (#4088). The
+  `OverflowError` in `plan_velocities` (the speeds put on a plan that carries
+  none), in the `pid` controller's nearest-point search, or in Autoware's lateral
+  chain as it takes the plan (#4088). The
   limit keeps the follower's arithmetic from overflowing; it says nothing of what
   a long path costs elsewhere (see the lateral chain below, #4089). A non-finite yaw
   rate is not fed back, and a non-finite speed or ego pose, or a command that comes out
@@ -517,11 +519,12 @@ Autoware's does. Where the chain differs from the replay:
   rather than braking for want of a trajectory; an ego at rest is held.
 - A plan with a non-finite position or orientation, or a position beyond 1e8 m
   (`POSITION_LIMIT_M`), is refused: the chain keeps the previous plan and warns
-  once a run for each cause. The limit keeps the arithmetic from overflowing; it
-  does not make every path within it cheap. Without the TSO, the MPC's reference
-  resamples the whole path every 0.1 m, so a point a million metres out takes tens
-  of seconds a plan and one 1e7 m out gigabytes of memory (#4089). So is a plan whose timestamps do not
-  strictly increase (the anchor included), with a warning of its own once a run.
+  once a run for each cause. So is a plan whose timestamps do not strictly
+  increase (the anchor included), with a warning of its own once a run. The
+  position limit keeps the arithmetic from overflowing; it does not make every
+  path within it cheap. Without the TSO, the MPC's reference resamples the whole
+  path every 0.1 m, so a point a million metres out takes tens of seconds a plan
+  and one 1e7 m out gigabytes of memory (#4089).
   A TSO solution that is not finite is taken as a failed solve: as on any failed
   solve, the TSO's previous good trajectory is published if there is one, else
   the plan unoptimized (led by its own ego point, not a second one at the same

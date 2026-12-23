@@ -292,7 +292,8 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
         state, observation = self._state(world, actor)
         transport.publish_state(state)
         for source_name, command in transport.poll():
-            # A non-finite command, or one out of float32's range where it
+            # A non-finite command, a trajectory with a position beyond
+            # POSITION_LIMIT_M, or a command out of float32's range where it
             # reaches CARLA, is refused here, before it could be selected or
             # keep its source fresh: a source sending nothing else goes stale.
             if not self._arbiter.observe(source_name, command, state.stamp_us):
@@ -577,7 +578,7 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
 
     def _refuse_non_finite(self, source_name: str, command: Command) -> None:
         """Log, once a session per source, that *command* was refused: not all
-        finite, and a trajectory with a position beyond any map, or a ``control``
+        finite, or a trajectory with a position beyond any map, or a ``control``
         or ``steer_accel`` command out of float32's range where it reaches CARLA.
 
         A source can send one every cycle: logged each time, it would flood the
