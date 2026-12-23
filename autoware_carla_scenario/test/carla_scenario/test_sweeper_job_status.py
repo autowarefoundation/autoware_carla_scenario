@@ -174,3 +174,33 @@ def test_is_marker_of_tells_a_skipped_job_by_its_case() -> None:
     assert not job_status.is_marker_of(marker, [["+case=3"]], [["+case=2"]])
     # A case with no overrides of its own leads every marker: not told apart.
     assert not job_status.is_marker_of(marker, [["+case=1"]], [[]])
+
+
+def test_an_unfinished_marker_carries_the_earlier_job_given_up(
+    tmp_path: Path,
+) -> None:
+    """#4079: in a directory the jobs share, a later job's unfinished marker
+    carries the earlier job given up there, which a rerun reads back; one
+    without it reads as none."""
+    from autoware_carla_scenario.gate.errored import CASE_ERRORED, read_case_errored
+
+    given_up = job_status.given_up_of(("+case=1",), -9, 2, None)
+    job_status._write_unfinished_marker((tmp_path, None), ("+case=2",), 1, given_up)
+    data = read_case_errored(tmp_path / CASE_ERRORED)
+    assert data is not None and data["unfinished"] is True
+    assert data["overrides"] == ["+case=2"]
+    assert data["given_up"] == {
+        "overrides": ["+case=1"],
+        "exit_code": -9,
+        "attempts": 2,
+        "reason": "crashed (SIGKILL)",
+    }
+    assert job_status.read_given_up(tmp_path) == (
+        ["+case=1"],
+        -9,
+        2,
+        "crashed (SIGKILL)",
+    )
+    job_status._write_unfinished_marker((tmp_path, None), ("+case=2",), 1)
+    assert '"given_up"' not in (tmp_path / CASE_ERRORED).read_text(encoding="utf-8")
+    assert job_status.read_given_up(tmp_path) is None

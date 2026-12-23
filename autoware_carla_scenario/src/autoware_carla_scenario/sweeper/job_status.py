@@ -25,7 +25,7 @@ import logging
 import math
 import signal
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from ..gate.errored import (
     CASE_ERRORED,
@@ -388,7 +388,10 @@ def _remove_marker(directory: Path) -> None:
 
 
 def _write_unfinished_marker(
-    job_dir: tuple[Path, str | None] | None, batch: tuple[str, ...], attempt: int
+    job_dir: tuple[Path, str | None] | None,
+    batch: tuple[str, ...],
+    attempt: int,
+    given_up: Optional[GivenUp] = None,
 ) -> Optional[float]:
     """Give a job the marker saying it did not finish
     (:func:`..gate.errored.write_case_unfinished`) before its attempt
@@ -396,12 +399,17 @@ def _write_unfinished_marker(
     time): what the attempt writes is no older (#2416).  Logged, never
     raised, when it cannot be, and ``None``; ``None`` too when the job's
     directory is not known (the sweeper's
-    ``LaneletConstraintSweeper._job_paths`` logged why)."""
+    ``LaneletConstraintSweeper._job_paths`` logged why).  *given_up*: the
+    earlier job given up in a directory the jobs share, which the marker
+    carries (its ``"given_up"`` member, #4079)."""
     if job_dir is None:
         return None
     try:
         marker = write_case_unfinished(
-            job_dir[0], overrides=list(batch), attempt=attempt
+            job_dir[0],
+            overrides=list(batch),
+            attempt=attempt,
+            given_up=None if given_up is None else _given_up_member(given_up),
         )
         # As the gate and difftest read the marker's time (#3591).
         return marker_mtime(marker)
@@ -418,14 +426,10 @@ def _write_marker(
     exit_code: int | None,
     attempts: int,
     timeout: int | None = None,
-    *,
-    shared: bool = False,
 ) -> None:
     """Leave the marker of a job given up (``case_errored.json``,
     :mod:`..gate.errored`) in its directory; logged, never raised, when it
-    cannot be, or the directory is not known.  *shared*: the directory is
-    one in which an earlier job of the sweep was given up, and the marker
-    is dated after every file there (:func:`_after_newest`, #4079)."""
+    cannot be, or the directory is not known."""
     if job_dir is None:
         logger.warning(
             "Cannot tell the output directory of the job given up for "
@@ -441,7 +445,6 @@ def _write_marker(
             exit_code=exit_code,
             attempts=attempts,
             reason=marker_reason(exit_code, timeout),
-            since=_after_newest(job_dir[0]) if shared else None,
         )
     except OSError as exc:
         logger.warning("Cannot write the error marker in %s (%s).", job_dir[0], exc)
@@ -460,18 +463,34 @@ def given_up_of(
     return (list(batch), exit_code, attempts, marker_reason(exit_code, timeout))
 
 
+def _given_up_member(given_up: GivenUp) -> dict[str, Any]:
+    """*given_up* as the ``"given_up"`` member of an unfinished marker
+    (:func:`..gate.errored.write_case_errored`)."""
+    overrides, exit_code, attempts, reason = given_up
+    return {
+        "overrides": list(overrides),
+        "exit_code": exit_code,
+        "attempts": attempts,
+        "reason": reason,
+    }
+
+
 def read_given_up(directory: Path) -> Optional[GivenUp]:
     """What the marker of a job given up in *directory* says, read as the
     gate reads it (:func:`..gate.errored.read_case_errored`); ``None`` when
-    there is none, it cannot be read, or it says its job did not finish
-    (``"unfinished": true``).  A member of the wrong type reads as none of
-    it (no overrides, no exit code, no attempts, no reason)."""
+    there is none or it cannot be read.  Of a marker saying its job did not
+    finish (``"unfinished": true``), what its ``"given_up"`` member says, the
+    earlier job given up in a directory the jobs share whose marker it
+    replaced (#4079); ``None`` without one.  A member of the wrong type reads
+    as none of it (no overrides, no exit code, no attempts, no reason)."""
     data = read_case_errored(directory / CASE_ERRORED)
     if data is None:
         return None
-    unfinished = data.get("unfinished")
-    if isinstance(unfinished, bool) and bool(unfinished):
-        return None
+    if data.get("unfinished") is True:
+        nested = data.get("given_up")
+        if not isinstance(nested, dict):
+            return None
+        data = nested
     overrides = data.get("overrides")
     listed: list[str] = []
     if isinstance(overrides, list):

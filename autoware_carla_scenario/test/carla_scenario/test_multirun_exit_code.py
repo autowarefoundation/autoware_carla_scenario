@@ -44,7 +44,8 @@ import pytest
 #: log under it, and raises the first time it runs, else writes a result
 #: there too.  With
 #: ``+unremovable=true`` the sweeper cannot remove a run's outputs.  With
-#: ``+raise_case=N`` case N raises every time it runs.  A case that hangs
+#: ``+raise_case=N`` case N raises every time it runs, as does each of
+#: ``+raise_cases=[N,M]``; ``+sweep.three=true`` expands three cases.  A case that hangs
 #: (``+hang=true``) first writes ``hanging<case>`` in the working directory.
 _SWEEPER_APP = """
 import json
@@ -84,6 +85,8 @@ def expand_sweep(sweep, lanelet_map, arguments, **_):
         return []
     if sweep.get("one"):
         return [["+case=1", *arguments]]
+    if sweep.get("three"):
+        return [[f"+case={n}", *arguments] for n in (1, 2, 3)]
     return [["+case=1", *arguments], ["+case=2", *arguments]]
 
 
@@ -96,7 +99,9 @@ def task(cfg: DictConfig) -> None:
     owns = os.environ.get("AUTOWARE_CARLA_SCENARIO_SWEEPER_OWNS_RETRIES")
     print(f"queue retries owned by the sweeper: {owns}", flush=True)
     raised = Path.cwd() / f"raised{cfg.case}"
-    if cfg.get("raise_case", None) == cfg.case:
+    if cfg.get("raise_case", None) == cfg.case or cfg.case in cfg.get(
+        "raise_cases", []
+    ):
         raise RuntimeError(f"case {cfg.case} raised")
     if cfg.get("raise_once", False) and not raised.exists():
         raised.write_text("yes")
@@ -2120,25 +2125,58 @@ def test_a_job_given_up_in_a_shared_directory_stays_marked(
     assert len(lines) == 1 and "shared (exit code 1)" in lines[0], lines
 
 
-def test_a_job_given_up_after_one_in_its_shared_directory_keeps_its_own_marker(
+@pytest.mark.parametrize(
+    ("extras", "sweep", "returncode", "resume_from"),
+    [
+        # Both cases given up.
+        (("+raise_value=true",), (), 1, 2),
+        # Case 2 refused: the sweep stops with 2.
+        (("+raise_case=1", "+refuse=true"), (), 2, 2),
+        # Case 1 given up, 2 passes, 3 given up.
+        (("+raise_cases=[1,3]",), ("+sweep.three=true",), 1, 3),
+        # The sweep killed (SIGKILL) in case 2.
+        (("+raise_case=1", "+kill_sweep=true"), (), -9, 2),
+    ],
+)
+def test_the_first_job_given_up_in_a_shared_directory_keeps_its_marker(
     tmp_path: Path,
+    extras: tuple[str, ...],
+    sweep: tuple[str, ...],
+    returncode: int,
+    resume_from: int,
 ) -> None:
-    """#4079: a later job given up in a shared directory where an earlier
-    one was leaves its own marker, which the gate counts."""
+    """#4079: in a shared directory, a later job that fails too -- given up,
+    refused, or killed with its sweep -- does not take the place of the
+    first job given up there: a ``--resume-from`` rerun from that later job
+    keeps the first job's marker once its own job passes, as the first
+    job's own directory would."""
     session = tmp_path / "multirun"
-    proc = _run(
-        _SWEEPER_APP,
-        tmp_path,
+    common = (
         "hydra/sweeper=lanelet_constraint",
         "+sweep.constraints={}",
         "+server.cooldown_max_retries=0",
-        "+raise_value=true",
         "hydra.sweep.subdir=shared",
-        sweep_dir=session,
+        *sweep,
+    )
+    proc = _run(_SWEEPER_APP, tmp_path, *common, *extras, sweep_dir=session)
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == returncode, output
+    marker = _markers(session)["shared"]
+    if returncode == -9:
+        # Killed: the unfinished marker of case 2, carrying case 1's.
+        assert marker["unfinished"] is True and "+case=2" in marker["overrides"]
+        assert "+case=1" in marker["given_up"]["overrides"]
+        assert marker["given_up"]["reason"] == "exit code 1"
+    else:
+        assert "+case=1" in marker["overrides"] and "unfinished" not in marker
+    assert len(_shared_errored(session)) == 1
+    proc = _run(
+        _SWEEPER_APP, tmp_path, *common, resume_from=resume_from, sweep_dir=session
     )
     output = proc.stdout + proc.stderr
-    assert proc.returncode == 1, output
-    assert "+case=2" in _markers(session)["shared"]["overrides"]
+    assert proc.returncode == 0, output
+    marker = _markers(session)["shared"]
+    assert "+case=1" in marker["overrides"] and "unfinished" not in marker, output
     lines = _shared_errored(session)
     assert len(lines) == 1 and "shared (exit code 1)" in lines[0], lines
 

@@ -488,3 +488,32 @@ def test_writing_over_a_fifo_marker_replaces_it(
     marker = promptly(_given_up, job)
     data = read_case_errored(marker)
     assert data is not None and "since" not in data
+
+
+def test_the_unfinished_marker_carrying_a_job_given_up(tmp_path: Path) -> None:
+    # #4079: laid out as json.dumps() lays out the whole object.
+    given_up = {
+        "overrides": ["+case=1", "x=ü"],
+        "exit_code": None,
+        "attempts": 2,
+        "reason": "timed out after 5s",
+    }
+    path = write_case_unfinished(
+        tmp_path, overrides=["+case=2"], attempt=1, given_up=given_up
+    )
+    expected = {
+        "schema": CASE_ERRORED_SCHEMA,
+        "overrides": ["+case=2"],
+        "exit_code": None,
+        "attempts": 1,
+        "reason": UNFINISHED_REASON,
+        "unfinished": True,
+        "given_up": given_up,
+    }
+    assert path.read_text(encoding="utf-8") == json.dumps(
+        expected, indent=2, ensure_ascii=False
+    )
+    data = read_case_errored(path)
+    assert data is not None and data["given_up"] == given_up
+    # The gate reads it as any unfinished marker: dated by itself.
+    assert marker_since(path) == path.stat().st_mtime
