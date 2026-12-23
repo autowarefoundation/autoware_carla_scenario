@@ -125,7 +125,12 @@ The URL you actually have is the one in your browser's address bar, and that is
 accepted as-is and normalised — GitHub's `/tree/<ref>/<path>` and HuggingFace's
 `/tree/`, `/resolve/` and `/raw/` forms all parse, as do Gitea's and
 Forgejo's `/src/branch/<ref>/<path>` (or `tag`, `commit`) and Bitbucket's
-`/src/<ref>/<path>`. Paste the page you are
+`/src/<ref>/<path>`. A commit's page (`/commit/<sha>`, GitLab's
+`/-/commit/<sha>`, Bitbucket's `/commits/<sha>`) or a release's
+(`/releases/tag/<tag>`, GitLab's `/-/tags/<tag>`) names that ref at the
+repository root; a page that names no single revision -- a branch's history
+(`/commits/<branch>`), a comparison, a pull request -- is refused, and
+`/tree/<ref>/<path>` or `REPO@REF#PATH` says what it meant. Paste the page you are
 looking at. The anchor such a URL may end in is the page's, not a path: on a
 `/tree/`, `/blob/` (or other view) URL the view's own path wins over any `#`,
 and on any other `https://` page a line anchor (`#L10`, `#L10-L20`) or a

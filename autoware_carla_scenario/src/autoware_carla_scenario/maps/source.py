@@ -26,7 +26,10 @@ hosts (and GitHub's ``/blob/``, HuggingFace's ``/resolve/``), and GitLab's
 ``/-/tree/``, ``/-/blob/`` and ``/-/raw/`` ones, subgroups included, and the
 ``/src/<ref>/<path>`` ones of Bitbucket (``bitbucket.org``) and
 ``/src/branch|tag|commit/<ref>/<path>`` ones of Gitea and Forgejo (any
-other host, ``codeberg.org`` among them).  Pasting the page
+other host, ``codeberg.org`` among them).  A commit's or a release's page
+on a host it knows (GitHub, HuggingFace, Codeberg, Bitbucket, GitLab's
+``/-/commit/``) names a ref and the root; their other pages that name no
+revision (a history, a pull request) are refused.  Pasting the page
 you are looking at is the intended way in, so the anchor such a page's URL may
 end in (``#L10``, ``#readme``) is not taken for a path, and the query of an
 ``http(s)`` URL (``?tab=readme-ov-file``) is dropped.
@@ -83,6 +86,45 @@ _GITLAB_VIEW_MARKER = "-"
 
 #: The ``/-/<kind>/<ref>/<path...>`` views of GitLab that name a ref and path.
 _GITLAB_VIEW_KINDS = ("tree", "blob", "raw")
+
+#: The pages of one revision, by host: the segment after the repository and
+#: what follows it.  ``commit`` is followed by one commit hash (``/-/commit/``
+#: on GitLab, ``commits`` on Bitbucket); ``releases`` by ``tag/<tag>``
+#: (``/-/tags/<tag>`` on GitLab).  Such a page names a ref and no path, so it
+#: is read as ``REPO@REF``, the repository root (#4051).
+_COMMIT_PAGES = {
+    "github.com": "commit",
+    "huggingface.co": "commit",
+    "codeberg.org": "commit",
+    _BITBUCKET_HOST: "commits",
+}
+_RELEASE_HOSTS = ("github.com", "codeberg.org")
+
+#: Pages of those hosts (and GitLab's ``/-/`` ones) that name no single
+#: revision -- a branch's history, a comparison, a pull request -- and so are
+#: refused rather than handed to git as if they were a repository (#4051).
+_NOT_A_REVISION_PAGES = {
+    "github.com": (
+        "commit",
+        "commits",
+        "compare",
+        "pull",
+        "pulls",
+        "issues",
+        "releases",
+    ),
+    "huggingface.co": ("commit", "commits", "discussions"),
+    "codeberg.org": ("commit", "commits", "compare", "pulls", "issues", "releases"),
+    _BITBUCKET_HOST: ("commits", "pull-requests"),
+}
+_GITLAB_NOT_A_REVISION_KINDS = (
+    "commit",
+    "commits",
+    "tags",
+    "compare",
+    "merge_requests",
+    "issues",
+)
 
 #: Repository path prefixes HuggingFace puts in front of an owner/name pair.
 #: A model repository has no prefix at all, which is why this is a lookup
@@ -462,6 +504,46 @@ def _on_host(host: str, domain: str) -> bool:
     return host == domain or host.endswith("." + domain)
 
 
+def _not_a_repository_page(url: str) -> MapSourceError:
+    """The error for a page of *url*'s repository that names no map (#4051)."""
+    return MapSourceError(
+        f"{redacted_url(url)!r} is a web page of a repository, not a "
+        "repository URL, and names no single revision of it. Paste the "
+        "/tree/<ref>/<path> page of the map instead, or write REPO@REF#PATH."
+    )
+
+
+def _revision_page_ref(host: str, kind: str, rest: list[str]) -> str:
+    """The ref a known host's page ``<repo>/<kind>/<rest...>`` names, or ``""``.
+
+    ``""`` means the page is none of :data:`_COMMIT_PAGES`' or a release's,
+    and raises nothing: whether to refuse it is the caller's.
+    """
+    for domain, commit_kind in _COMMIT_PAGES.items():
+        if not _on_host(host, domain):
+            continue
+        if kind == commit_kind and len(rest) == 1:
+            if domain == _BITBUCKET_HOST and rest[0] in ("branch", "tag"):
+                return ""
+            return unquote(rest[0])
+        if (
+            domain in _RELEASE_HOSTS
+            and kind == "releases"
+            and len(rest) >= 2
+            and rest[0] == "tag"
+        ):
+            return "/".join([unquote(segment) for segment in rest[1:]])
+    return ""
+
+
+def _is_refused_page(host: str, kind: str) -> bool:
+    """Whether ``<repo>/<kind>/...`` on *host* is a page git cannot clone."""
+    for domain, kinds in _NOT_A_REVISION_PAGES.items():
+        if _on_host(host, domain) and kind in kinds:
+            return True
+    return False
+
+
 def _normalise_web_url(url: str) -> tuple[str, str, str]:
     """Return ``(repo_url, ref, path)`` for a browser URL, or the URL unchanged.
 
@@ -513,6 +595,22 @@ def _normalise_web_url(url: str) -> tuple[str, str, str]:
                 marker = index
                 break
     if marker != -1:
+        kind = segments[marker + 1] if marker + 1 < len(segments) else ""
+        if kind in _GITLAB_NOT_A_REVISION_KINDS:
+            # A commit's or a tag's page names a ref and no path (#4051).
+            rest = segments[marker + 2 :]
+            if (kind == "commit" and len(rest) == 1) or (kind == "tags" and rest):
+                gitlab_url = urlunsplit(
+                    (
+                        parts.scheme,
+                        parts.netloc,
+                        "/" + "/".join(segments[:marker]),
+                        "",
+                        "",
+                    )
+                )
+                return gitlab_url, "/".join([unquote(s) for s in rest]), ""
+            raise _not_a_repository_page(url)
         if (
             marker + 2 >= len(segments)
             or segments[marker + 1] not in _GITLAB_VIEW_KINDS
@@ -526,6 +624,26 @@ def _normalise_web_url(url: str) -> tuple[str, str, str]:
         gitlab_ref = unquote(segments[marker + 2])
         gitlab_path = "/".join([unquote(segment) for segment in segments[marker + 3 :]])
         return gitlab_url, gitlab_ref, gitlab_path
+
+    if len(segments) > repo_len and segments[repo_len] not in _WEB_VIEW_SEGMENTS:
+        # A commit's or a release's page on a host whose pages this knows
+        # names a ref and no path; another page of one names no revision at
+        # all.  On any other host the URL may be a clone URL (#4051).
+        kind = segments[repo_len]
+        page_ref = _revision_page_ref(host, kind, segments[repo_len + 1 :])
+        if page_ref:
+            repo_url = urlunsplit(
+                (
+                    parts.scheme,
+                    parts.netloc,
+                    "/" + "/".join(segments[:repo_len]),
+                    "",
+                    "",
+                )
+            )
+            return repo_url, page_ref, ""
+        if _is_refused_page(host, kind):
+            raise _not_a_repository_page(url)
 
     if len(segments) <= repo_len or segments[repo_len] not in _WEB_VIEW_SEGMENTS:
         return url, "", ""
