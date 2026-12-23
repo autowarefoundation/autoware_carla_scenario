@@ -47,7 +47,8 @@ import pytest
 #: ``+raise_case=N`` case N raises every time it runs, as does each of
 #: ``+raise_cases=[N,M]``; ``+sweep.three=true`` expands three cases.  With
 #: ``+record_then_raise=N`` case N writes its gate record (as ``+gated=true``
-#: does) and raises before its result.  A case that hangs
+#: does) and raises before its result.  With ``+kill_sweep_case=N`` case N
+#: kills the sweep, as ``+kill_sweep=true`` has every case do.  A case that hangs
 #: (``+hang=true``) first writes ``hanging<case>`` in the working directory.
 _SWEEPER_APP = """
 import json
@@ -189,7 +190,7 @@ def task(cfg: DictConfig) -> None:
     if cfg.get("die", False):
         import signal
         os.kill(os.getpid(), signal.SIGKILL)
-    if cfg.get("kill_sweep", False):
+    if cfg.get("kill_sweep", False) or cfg.get("kill_sweep_case", None) == cfg.case:
         import signal
         os.kill(os.getppid(), signal.SIGKILL)
         os._exit(1)
@@ -2134,6 +2135,53 @@ def test_a_job_given_up_in_a_shared_directory_stays_marked(
         assert list((session / "shared").glob("*_gate.json")), output
     lines = _shared_errored(session)
     assert len(lines) == 1 and "shared (exit code 1)" in lines[0], lines
+
+
+@pytest.mark.parametrize(
+    ("extras", "kept", "reason"),
+    [
+        # Case 2 killed the sweep: its own unfinished marker is kept.
+        ((), "+case=2", "did not finish"),
+        # Case 1 was given up before: the earlier, which case 2's carries.
+        (("+raise_case=1",), "+case=1", "exit code 1"),
+    ],
+)
+def test_resuming_past_a_job_killed_in_a_shared_directory_keeps_its_marker(
+    tmp_path: Path, extras: tuple[str, ...], kept: str, reason: str
+) -> None:
+    """#4079: a ``--resume-from`` rerun that skips the job its sweep was
+    killed in (``SIGKILL``) keeps that job's unfinished marker in the
+    directory it shares with the job it runs, as the job's own directory
+    would -- or the earlier job given up there that the marker carries."""
+    session = tmp_path / "multirun"
+    common = (
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+sweep.three=true",
+        "+server.cooldown_max_retries=0",
+        "hydra.sweep.subdir=shared",
+    )
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        *common,
+        "+kill_sweep_case=2",
+        *extras,
+        sweep_dir=session,
+    )
+    assert proc.returncode == -9, proc.stdout + proc.stderr
+    marker = _markers(session)["shared"]
+    assert marker["unfinished"] is True and "+case=2" in marker["overrides"]
+    assert len(_shared_errored(session)) == 1
+    proc = _run(_SWEEPER_APP, tmp_path, *common, resume_from=3, sweep_dir=session)
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 0, output
+    assert "case 3" in output and "case 2" not in output, output
+    marker = _markers(session)["shared"]
+    assert kept in marker["overrides"] and "unfinished" not in marker, output
+    assert marker["reason"].startswith(reason)
+    lines = _shared_errored(session)
+    assert len(lines) == 1 and f"shared ({reason}" in lines[0], lines
 
 
 @pytest.mark.parametrize("subdir", [None, "shared"])

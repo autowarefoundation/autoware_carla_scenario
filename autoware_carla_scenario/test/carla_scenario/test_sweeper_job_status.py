@@ -144,7 +144,13 @@ def test_read_given_up_reads_only_the_marker_of_a_job_given_up(
 
     assert job_status.read_given_up(tmp_path) is None
     job_status.write_case_unfinished(tmp_path, overrides=["a"], attempt=1)
-    assert job_status.read_given_up(tmp_path) is None
+    # An unfinished one reads as itself (#4079).
+    assert job_status.read_given_up(tmp_path) == (
+        ["a"],
+        None,
+        1,
+        "did not finish (its process died, or the sweep was stopped)",
+    )
     (tmp_path / CASE_ERRORED).write_text(
         '{"overrides": "a", "exit_code": true, "attempts": 1.5, "reason": 3}',
         encoding="utf-8",
@@ -203,7 +209,9 @@ def test_an_unfinished_marker_carries_the_earlier_job_given_up(
     )
     job_status._write_unfinished_marker((tmp_path, None), ("+case=2",), 1)
     assert '"given_up"' not in (tmp_path / CASE_ERRORED).read_text(encoding="utf-8")
-    assert job_status.read_given_up(tmp_path) is None
+    # Without the member: the unfinished marker itself.
+    unfinished = job_status.read_given_up(tmp_path)
+    assert unfinished is not None and unfinished.overrides == ["+case=2"]
 
 
 def test_read_given_up_reads_no_job_judged_by_its_record(tmp_path: Path) -> None:
@@ -218,4 +226,27 @@ def test_read_given_up_reads_no_job_judged_by_its_record(tmp_path: Path) -> None
     record.write_text("{}", encoding="utf-8")
     os.utime(record, (1000.0, 1000.0))
     assert job_status.judged_by_record(tmp_path)
+    assert job_status.read_given_up(tmp_path) is None
+
+
+def test_read_given_up_reads_an_unfinished_marker_the_gate_counts(
+    tmp_path: Path,
+) -> None:
+    """#4079: a job whose sweep died with it is kept as it did not finish,
+    unless it wrote its result since (#1840), which the gate judges."""
+    from autoware_carla_scenario.gate.errored import UNFINISHED_REASON
+
+    marker = job_status.write_case_unfinished(tmp_path, overrides=["a"], attempt=2)
+    os.utime(marker, (1000.0, 1000.0))
+    assert job_status.counted_by_gate(tmp_path)
+    assert job_status.read_given_up(tmp_path) == (
+        ["a"],
+        None,
+        2,
+        UNFINISHED_REASON,
+    )
+    result = tmp_path / "App_result.json"
+    result.write_text("{}", encoding="utf-8")
+    os.utime(result, (1000.0, 1000.0))
+    assert not job_status.counted_by_gate(tmp_path)
     assert job_status.read_given_up(tmp_path) is None

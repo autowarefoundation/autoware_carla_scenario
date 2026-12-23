@@ -370,9 +370,10 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
 
   In a directory several jobs of a lanelet sweep share (one
   `hydra.sweep.subdir` for all), the sweeper keeps the marker of the first
-  job of the sweep given up there without a gate record of its own (#4079). Each later job there replaces it
-  as it starts with its own unfinished marker, which carries the earlier
-  job's marker as its `"given_up"` member. Once that later job has ended --
+  job of the sweep given up there without a gate record of its own (#4079).
+  Each later job there replaces it as it starts with its own unfinished
+  marker, which carries the earlier job's marker as its `"given_up"`
+  member. Once that later job has ended --
   with a verdict, passed or failed, given up or refused -- or the sweep was
   interrupted (Ctrl-C, `SIGTERM`) while it ran, the sweeper writes the first
   job's marker again, its `since` later than every file then in the
@@ -383,8 +384,9 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
   own: its marker is not kept, and a later job there removes it as before.
 
   A `--resume-from` rerun keeps such a marker when it is that of a job the
-  rerun skips: the marker of a job given up, or an unfinished one whose
-  `"given_up"` member is. The job is told by the overrides of its case,
+  rerun skips and the gate counts it: the marker of a job given up, or the
+  unfinished one of a job the sweep died in -- or, when that one carries a
+  `"given_up"` member, the earlier job the member names. The job is told by the overrides of its case,
   which lead the marker's overrides; the run's own command-line overrides,
   which follow them, may differ between the runs. A marker that is, or
   cannot be told from, that of a job the rerun runs again is replaced as

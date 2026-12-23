@@ -25,7 +25,7 @@ import logging
 import math
 import signal
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from ..gate.errored import (
     CASE_ERRORED,
@@ -47,6 +47,7 @@ __all__ = [
     "RESUME_FROM_ENV",
     "RESUME_FROM_EXPECTED",
     "case_overrides",
+    "counted_by_gate",
     "given_up_of",
     "is_marker_of",
     "judged_by_record",
@@ -451,17 +452,21 @@ def _write_marker(
         logger.warning("Cannot write the error marker in %s (%s).", job_dir[0], exc)
 
 
-#: What the marker of a job given up says, as the sweeper writes it again in
-#: a directory the jobs of a sweep share (#4079): its overrides, exit code,
-#: attempts and reason.
-GivenUp = tuple[list[str], Optional[int], int, str]
+class GivenUp(NamedTuple):
+    """What the marker of a job given up says, as the sweeper writes it again
+    in a directory the jobs of a sweep share (#4079)."""
+
+    overrides: list[str]
+    exit_code: Optional[int]
+    attempts: int
+    reason: str
 
 
 def given_up_of(
     batch: tuple[str, ...], exit_code: int | None, attempts: int, timeout: int | None
 ) -> GivenUp:
     """What the marker :func:`_write_marker` writes for a job says."""
-    return (list(batch), exit_code, attempts, marker_reason(exit_code, timeout))
+    return GivenUp(list(batch), exit_code, attempts, marker_reason(exit_code, timeout))
 
 
 def _given_up_member(given_up: GivenUp) -> dict[str, Any]:
@@ -479,23 +484,22 @@ def _given_up_member(given_up: GivenUp) -> dict[str, Any]:
 def read_given_up(directory: Path) -> Optional[GivenUp]:
     """What the marker of a job given up in *directory* says, read as the
     gate reads it (:func:`..gate.errored.read_case_errored`); ``None`` when
-    there is none or it cannot be read.  Of a marker saying its job did not
-    finish (``"unfinished": true``), what its ``"given_up"`` member says, the
-    earlier job given up in a directory the jobs share whose marker it
-    replaced (#4079); ``None`` without one.  ``None`` too for a marker whose
-    job wrote its gate record (:func:`judged_by_record`): that job is judged
-    by it.  A member of the wrong type reads as none of it (no overrides, no
-    exit code, no attempts, no reason)."""
+    there is none or it cannot be read, or the gate does not count it
+    (:func:`counted_by_gate`): its job is judged by its record.  Of a marker
+    saying its job did not finish (``"unfinished": true``), its
+    ``"given_up"`` member, the earlier job given up in a directory the jobs
+    share whose marker it replaced, as that came first; else the marker
+    itself, which says its job did not finish (#4079).  A member of the
+    wrong type reads as none of it (no overrides, no exit code, no attempts,
+    no reason)."""
     data = read_case_errored(directory / CASE_ERRORED)
     if data is None:
         return None
-    if data.get("unfinished") is True:
+    nested = data.get("given_up") if data.get("unfinished") is True else None
+    if isinstance(nested, dict):
         # Only written for a job judged by no record (the sweeper's given_up).
-        nested = data.get("given_up")
-        if not isinstance(nested, dict):
-            return None
         data = nested
-    elif judged_by_record(directory):
+    elif not counted_by_gate(directory):
         return None
     overrides = data.get("overrides")
     listed: list[str] = []
@@ -511,7 +515,22 @@ def read_given_up(directory: Path) -> Optional[GivenUp]:
         attempts = int(count)
     text = data.get("reason")
     reason = str(text) if isinstance(text, str) else ""
-    return (listed, exit_code, attempts, reason)
+    return GivenUp(listed, exit_code, attempts, reason)
+
+
+def counted_by_gate(directory: Path) -> bool:
+    """Whether the gate counts the marker in *directory*: its job wrote no
+    gate record since its attempt started (:func:`judged_by_record`), nor,
+    for one saying it did not finish, a result since the marker (#1840) --
+    as :func:`..gate.unrecorded._errored_jobs` reads it."""
+    from ..gate.unrecorded import _has_result_since  # noqa: PLC0415
+
+    if judged_by_record(directory):
+        return False
+    marker = directory / CASE_ERRORED
+    data = read_case_errored(marker)
+    unfinished = data is not None and data.get("unfinished") is True
+    return not (unfinished and _has_result_since(marker))
 
 
 def judged_by_record(directory: Path) -> bool:

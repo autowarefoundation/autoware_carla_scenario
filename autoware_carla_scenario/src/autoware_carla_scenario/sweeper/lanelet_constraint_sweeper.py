@@ -1104,7 +1104,6 @@ class LaneletConstraintSweeper(Sweeper):
                         leave_given_up(shared_dir, given_up[shared_dir])
                     else:
                         _write_marker(job_dir, batch, exit_code, attempt + 1)
-                    self._shared_dir = None
                     sys.exit(_REFUSED_EXIT_CODE)
 
                 # The run may have ended with a verdict and the job died in
