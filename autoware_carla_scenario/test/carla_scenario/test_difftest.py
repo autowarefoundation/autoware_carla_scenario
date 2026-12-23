@@ -1243,6 +1243,64 @@ def test_a_revision_is_exported_from_its_own_repository_in_a_git_hook(
     assert "my_scenario_package" in (exported / "pyproject.toml").read_text()
 
 
+def test_a_side_is_installed_and_run_without_a_git_hooks_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The installer saw the hook's GIT_DIR, GIT_WORK_TREE, ...: a version
+    taken from git (setuptools-scm, hatch-vcs) came from the hook's
+    repository (#4068). Neither it nor the run sees them."""
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pyproject.toml").write_text("[project]\nname='p'\n")
+    workdir = tmp_path / "work"
+    hook = {
+        "GIT_DIR": str(tmp_path / "hook" / ".git"),
+        "GIT_WORK_TREE": str(tmp_path / "hook"),
+        "GIT_INDEX_FILE": str(tmp_path / "hook" / ".git" / "index"),
+    }
+    for name, value in hook.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("UV_DIFFTEST_PROBE", "kept")
+    envs: list[dict[str, str]] = []
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        envs.append(kwargs.get("env") or dict(os.environ))
+        (workdir / "base" / "runs").mkdir(parents=True, exist_ok=True)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(sides.subprocess, "run", run)
+    run_side(parse_side("base", str(package)), ["scenario=x"], workdir, tmp_path)
+    assert len(envs) == 2  # the install, then the run
+    for env in envs:
+        assert not set(hook) & set(env)
+        assert env["UV_DIFFTEST_PROBE"] == "kept"
+        assert env["PATH"] == os.environ["PATH"]
+
+
+def test_a_side_outside_its_repositorys_work_tree_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A repository whose core.worktree is elsewhere: git's toplevel is not
+    the side's ancestor, a ValueError, a traceback and exit 1 (#4068)."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    repo = tmp_path / "D"
+    work_tree = tmp_path / "W"
+    repo.mkdir()
+    work_tree.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "core.worktree", str(work_tree))
+    with pytest.raises(SideError, match=r"^base: .*D@HEAD: not in its repository's"):
+        export_revision(parse_side("base", f"{repo}@HEAD"), tmp_path / "x")
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    code = cli.main(
+        [f"{repo}@HEAD", str(runs), "scenario=x", "--workdir", str(tmp_path / "wd")]
+    )
+    assert code == 2
+    assert "not in its repository's work tree" in capsys.readouterr().err
+
+
 def test_a_revision_exports_without_its_links_out_of_it(
     package_repo: Path, tmp_path: Path
 ) -> None:
