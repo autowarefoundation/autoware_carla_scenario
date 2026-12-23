@@ -254,9 +254,10 @@ These live in `autoware_carla_scenario.odd`:
 | `pedestrian_nearby` | bool | A walker within `NEARBY_RADIUS_M` |
 | `vehicle_<field>_mean`, `vehicle_<field>_std`, `pedestrian_<field>_mean`, `pedestrian_<field>_std`, `bicycle_<field>_mean`, `bicycle_<field>_std` | float | The mean and std of a traffic parameter's spread, as the run set it ([Traffic parameters from the ODD](#traffic-parameters-from-the-odd)); nothing when the run set none |
 
-A `speed_limit` tag reads as Lanelet2's traffic rules, and Autoware through
-them, read it (`Attribute::asVelocity` in `lanelet2_core`): a plain number is
-km/h, and a unit after it, with or without a blank, is converted: `km/h` or
+A `speed_limit` tag that Python's `float()` reads (`50`, `50 `, `1_000`) is
+that many km/h. Any other tag reads as Lanelet2's traffic rules, and Autoware
+through them, read it (`Attribute::asVelocity` in `lanelet2_core`): a unit
+after the number, with or without a blank, is converted: `km/h` or
 `kmh`, `m/s` or `mps`, `m/h` or `mph` (`50 km/h`, `50kmh`, `30 mph` is
 48.28 km/h, `10 m/s` 36 km/h). The units are case sensitive, and a tag with
 none of them after the number (`50 kph`, `50 KM/H`, `fast`) reads as no tag,
@@ -282,7 +283,8 @@ What they read off a lanelet is public too, for code that has to judge a
 lanelet exactly as the ODD does: `lanelet_in_junction(lanelet)` (a
 `turn_direction` tag, the default ODD's `junction_type`), `lanelet_road_type(lanelet)` (the
 `subtype` tag, which the road type and the drivable area type follow) and `lanelet_speed_limit(lanelet)` (the
-`speed_limit` tag in km/h, read as Lanelet2 reads it, units included; None
+`speed_limit` tag in km/h: a number `float()` reads, else as Lanelet2 reads
+it, units included; None
 for a tag Lanelet2 reads no speed off or that is not a finite number above 0,
 as for a missing one). The adversities' location gate reads them
 (`autoware_carla_scenario.adversity.location`).

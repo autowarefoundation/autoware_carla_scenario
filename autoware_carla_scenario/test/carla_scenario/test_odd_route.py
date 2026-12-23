@@ -301,8 +301,7 @@ class TestOnLanelet:
             ("0x10 km/h", 16.0),
             ("5e-1 m/s", 1.8),
             # Something after the number that is no unit: no velocity.
-            ("50 ", None),
-            ("50\t", None),
+            ("50 kph", None),
         ],
     )
     def test_a_speed_limit_reads_as_lanelet2_core_reads_it(
@@ -310,9 +309,37 @@ class TestOnLanelet:
     ) -> None:
         # Where simple-lanelet2's traffic rules part from lanelet2_core's
         # Attribute::asVelocity (src/Attribute.cpp), which Autoware runs on,
-        # the tag reads as lanelet2_core reads it.
+        # a tag float() refuses reads as lanelet2_core reads it.
         expected = None if kph is None else pytest.approx(kph, rel=1e-12)
         assert probes._speed_limit_tag(tag) == expected
+
+    @pytest.mark.parametrize(
+        ("tag", "kph"),
+        [
+            # lanelet2_core reads no velocity off these (stod leaves blanks,
+            # "_000" or non-ASCII digits behind), simple-lanelet2 not off all
+            # of them; float() reads them, as master did, and wins.
+            ("50 ", 50.0),
+            ("50\t", 50.0),
+            (" 50 ", 50.0),
+            ("50\u00a0", 50.0),
+            ("1_000", 1000.0),
+            ("+5_0.5", 50.5),
+            ("\u0661\u0662", 12.0),
+            ("\uff15\uff10", 50.0),
+            (" 1e-310", 1e-310),
+            # ... and its infinities and NaNs are still refused.
+            ("infinity", None),
+            ("-Infinity", None),
+            (" nan ", None),
+        ],
+    )
+    def test_a_number_float_reads_is_read_as_before(self, tag: str, kph: Any) -> None:
+        # No tag master read as a finite number above 0 reads otherwise now.
+        if kph is not None:
+            assert float(tag) == kph
+        assert probes._speed_limit_tag(tag) == kph
+        assert probes.lanelet_speed_limit(_fake_lanelet(speed_limit=tag)) == kph
 
     @pytest.mark.parametrize(
         "tag",

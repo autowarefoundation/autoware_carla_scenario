@@ -586,7 +586,10 @@ def _lanelet2_velocity_kph(text: str) -> Optional[float]:
     ``boost::lexical_cast`` only on the first.
 
     The number comes back as Lanelet2 gives it, ``nan``, ``inf``, ``0`` and
-    negative numbers included: :func:`_speed_limit_tag` refuses those.
+    negative numbers included: :func:`_speed_limit_tag` refuses those.  It
+    asks this only of a tag ``float()`` refuses (``50 km/h``, ``0x10``):
+    where ``float()`` reads a number (``50 ``, ``1_000``, ``infinity``),
+    that number wins.
     """
     number = _VELOCITY_NUMBER.match(text)
     if number is None:
@@ -622,16 +625,22 @@ def _lanelet2_velocity_kph(text: str) -> Optional[float]:
 def _speed_limit_tag(tag: str) -> Optional[float]:
     """A ``speed_limit`` tag's km/h, or None unless a finite number above 0.
 
-    The tag reads as Lanelet2 reads it (:func:`_lanelet2_velocity_kph`): a
-    plain number is km/h, and a unit after it is converted (``50 km/h``,
-    ``50kmh``, ``30 mph``, ``10 m/s``, ``10 mps``).  A tag Lanelet2 reads no
-    velocity off (``fast``, ``50 kph``), or one of ``nan``, ``inf``, ``0`` or
-    a negative number (a hand-edited or converted map), reads as no tag at
-    all: the run falls back to CARLA's limit and the map leaves the lanelet
-    undecided, rather than counting it under a bogus bucket or writing NaN
-    to the output.
+    A tag Python's ``float()`` reads is that number of km/h, as it always
+    was (``50``, ``50 `` with a trailing blank, ``1_000``).  Only a tag
+    ``float()`` refuses reads as Lanelet2 reads it
+    (:func:`_lanelet2_velocity_kph`): a unit after the number is converted
+    (``50 km/h``, ``50kmh``, ``30 mph``, ``10 m/s``, ``10 mps``).  A tag
+    neither reads a velocity off (``fast``, ``50 kph``), or one of ``nan``,
+    ``inf``, ``0`` or a negative number (a hand-edited or converted map),
+    reads as no tag at all: the run falls back to CARLA's limit and the map
+    leaves the lanelet undecided, rather than counting it under a bogus
+    bucket or writing NaN to the output.
     """
-    limit = _lanelet2_velocity_kph(tag)
+    limit: Optional[float]
+    try:
+        limit = float(tag)
+    except ValueError:
+        limit = _lanelet2_velocity_kph(tag)
     if limit is None or not math.isfinite(limit) or limit <= 0.0:
         return None
     return limit
@@ -953,9 +962,10 @@ def _in_junction_on_lanelet(
 def lanelet_speed_limit(lanelet: ConstLanelet) -> Optional[float]:
     """*lanelet*'s ``speed_limit`` tag in km/h, or None untagged or not a speed.
 
-    What ``lanelet_speed_limit_kph`` reads off a lanelet, as Lanelet2 reads
-    it: a plain number is km/h, and a unit after it is converted (``50
-    km/h``, ``30 mph``, ``10 m/s``; :func:`_lanelet2_velocity_kph`).  A tag
+    What ``lanelet_speed_limit_kph`` reads off a lanelet: a number
+    ``float()`` reads is km/h; otherwise the tag reads as Lanelet2 reads it,
+    a unit after the number converted (``50 km/h``, ``30 mph``, ``10 m/s``;
+    :func:`_speed_limit_tag`).  A tag
     Lanelet2 reads no velocity off (``fast``, ``50 kph``), or one that is not
     a finite number above 0 (``nan``, ``inf``, ``0``, ``-30``), reads as
     None, as a missing one does.
