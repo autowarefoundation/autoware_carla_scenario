@@ -2371,6 +2371,48 @@ def test_export_rejects_mixed_sessions_or_clocks(tmp_path: Path, changed: dict) 
         write_t4_scene(log, with_map=False)
 
 
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        ({"actor": 99}, "ego"),
+        ({"timestamp_ns": 99_000_000_000}, "timestamp"),
+        ({"timestamp_ns": 0}, "timestamp"),
+        ({"frame": 100, "timestamp_ns": 0}, "frame"),
+        ({}, None),
+    ],
+)
+def test_export_checks_control_against_live_ego_and_tick(
+    tmp_path: Path, change: dict, problem: str | None
+) -> None:
+    sample = {"type": "driver_scene", "scene_id": "run", "lanelet_ids": []}
+    log = _write_log(
+        tmp_path / "Test.trajectory.jsonl",
+        EGO,
+        _tick(100, _state(1, 0, 0)),
+        {**sample, "frame": 100, "timestamp_ns": 0},
+        _tick(101, _state(1, 1, 0)),
+        {
+            "type": "control",
+            "frame": 101,
+            "actor": 1,
+            "timestamp_ns": 50_000_000,
+            "steering_tire_angle_rad": 0.1,
+            "velocity_mps": 2.0,
+            **change,
+        },
+        {**sample, "frame": 101, "timestamp_ns": 50_000_000},
+        _tick(102, _state(1, 2, 0)),
+    )
+    if problem:
+        with pytest.raises(ValueError, match=problem):
+            write_t4_scene(log, with_map=False)
+    else:
+        export = trajectory_log_to_t4_scene(log, step_s=0.1, with_map=False)
+        assert list(_numeric(export.scene.timestamps_ns)) == [0, 100_000_000]
+        assert export.control_outputs is not None
+        assert export.control_outputs.outputs[0].timestamp_ns == 50_000_000
+
+
 @pytest.mark.parametrize("cameras", ["~driver.cameras", "driver.cameras=null"])
 def test_custom_tick_rejects_the_implicit_driver_camera(cameras: str) -> None:
     from autoware_carla_scenario.examples import run

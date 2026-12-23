@@ -32,7 +32,7 @@ import hashlib
 import logging
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -40,7 +40,6 @@ import numpy as np
 import numpy.typing as npt
 import orjson
 from t4scene.protobuf import common_pb2 as common
-from t4scene import ControlOutput
 from t4scene.protobuf import control_outputs_pb2, planning_output_pb2
 from t4scene.protobuf import t4_scene_pb2 as pb
 from t4scene.protobuf.arrays import array_from_proto, array_to_proto
@@ -118,7 +117,6 @@ MAP_SUFFIX = T4SCENE_MAP_SUFFIX
 #: :meth:`RouteGraph.match` takes a point's heading from its neighbours.
 _ROUTE_SPACING_M = 1.0
 
-_CONTROL_FIELDS = frozenset(f.name for f in fields(ControlOutput))
 _TICK_NS = round(FIXED_DELTA_SECONDS * 1e9)
 #: The reflection ``_FLIP_Y`` (t4_scene.frames) of an *axial* vector (an
 #: angular velocity): ``x`` and ``z`` flip, as
@@ -282,9 +280,16 @@ class _Log:
         elif kind == "driver_scene":
             self.decisions.observations[int(record["frame"])] = record
         elif kind == "control":
-            self.decisions.controls.outputs.add(
-                **{k: v for k, v in record.items() if k in _CONTROL_FIELDS}
-            )
+            if record["frame"] != self.last_frame:
+                raise ValueError(
+                    "recorded control frame does not match the current tick"
+                )
+            actor = record.get("actor")
+            if actor is not None and (
+                actor not in self.actors or not is_ego(self.actors[actor].role)
+            ):
+                raise ValueError("recorded control does not belong to the ego")
+            self.decisions.add_control(record)
         elif kind == "route":
             self.routes.append(
                 (int(record["frame"]), [int(i) for i in record["lanelet_ids"]])

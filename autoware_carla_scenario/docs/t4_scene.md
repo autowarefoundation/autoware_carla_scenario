@@ -330,8 +330,10 @@ only for a driver returning control targets, `{stem}.t4scene.control.pb`
 (ControlOutputs). Each nonempty batch references the exported Scene through
 `meta.scene_id`. The control targets precede conversion to vehicle actuators.
 
-Join by simulation timestamp. The Scene grid can start after warm-up or be
-coarser than control. Keep original decision timestamps even between rows.
+Join by simulation timestamp. The exporter checks the control target's actor
+against the ego and its timestamp against the live observation for that tick.
+A command already held on the first recorded tick keeps its pre-roll timestamp.
+Decisions between exported Scene rows also keep their original timestamps.
 The recording represents the executed episode and does not reproduce every
 overlapping sensor history passed to the driver. Old logs without driver
 observations cannot recover those decisions.

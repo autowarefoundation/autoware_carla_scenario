@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 from base64 import b64decode, b64encode
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import numpy as np
-from t4scene import ControlOutputs, PlanningOutputs
+from t4scene import ControlOutput, ControlOutputs, PlanningOutputs
 from t4scene.protobuf import control_outputs_pb2 as cc
 from t4scene.protobuf import planning_output_pb2 as pp
 from t4scene.protobuf import t4_scene_pb2 as pb
 from t4scene.protobuf.arrays import array_from_proto, array_to_proto
+
+_CONTROL_FIELDS = frozenset(f.name for f in fields(ControlOutput))
 
 
 def scene_anchor_ns(scene: pb.T4Scene) -> int:
@@ -72,6 +74,14 @@ class Decisions:
     observations: dict[int, Mapping[str, Any]] = field(default_factory=dict)
     plans: pp.PlanningOutputs = field(default_factory=pp.PlanningOutputs)
     controls: cc.ControlOutputs = field(default_factory=cc.ControlOutputs)
+    _control_frames: list[int] = field(default_factory=list, init=False)
+
+    def add_control(self, record: Mapping[str, Any]) -> None:
+        """Keep the frame until its driver_scene record has been read."""
+        self.controls.outputs.add(
+            **{k: v for k, v in record.items() if k in _CONTROL_FIELDS}
+        )
+        self._control_frames.append(record["frame"])
 
     def apply(
         self, scene: pb.T4Scene, frames: Sequence[int], tick_ns: int
@@ -107,6 +117,18 @@ class Decisions:
                         "recorded plan does not match the live Scene anchor"
                     )
         PlanningOutputs.from_proto(self.plans)
+        for frame, control in zip(
+            self._control_frames, self.controls.outputs, strict=True
+        ):
+            # The first tick may hold a command issued before recording began.
+            if frame == frames[0] and control.timestamp_ns < offset:
+                continue
+            # Check the live clock even between exported Scene rows.
+            sample = self.observations.get(frame)
+            if sample is None or control.timestamp_ns != sample["timestamp_ns"]:
+                raise ValueError(
+                    "recorded control timestamp does not match the live Scene anchor"
+                )
         ControlOutputs.from_proto(self.controls)
         ego = scene.ego
         if "wheel_base" in first:
