@@ -1057,6 +1057,24 @@ class TestOneEntryManyMaps:
         assert peeked is not None
         assert peeked.materialised == ("autoware_maps/TownA", "autoware_maps/TownB")
 
+    def test_a_map_whose_path_git_quotes_is_listed(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        """A non-ASCII name, a ``"`` or a blank: listed as resolved (#4049)."""
+        names = ["Town 1", "Tö", "西新宿", 'T"q']
+        repo = tmp_path / "quoted"
+        for name in names:
+            (repo / "maps" / name).mkdir(parents=True)
+            (repo / "maps" / name / "lanelet2_map.osm").write_text(_OSM)
+        _git(repo, "init", "--quiet", "--initial-branch", "main", ".")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "Quoted maps")
+        uri = f"git+file://{repo}@main"
+        assert sorted(e.name for e in list_maps(uri, cache=cache)) == sorted(names)
+        assert sorted(cache.list_files(MapSource.parse(uri))) == sorted(
+            f"maps/{name}/lanelet2_map.osm" for name in names
+        )
+
     @pytest.mark.parametrize("older_entry", [False, True])
     def test_processes_resolving_different_maps_keep_every_one(
         self, tmp_path: Path, cache: GitMapCache, older_entry: bool

@@ -754,12 +754,22 @@ class GitMapCache:
         Reads the tree rather than the working directory, so it sees the whole
         repository without materialising any of it -- which is what makes
         browsing a repository cost one clone of its commit and tree objects.
+
+        The paths are read NUL-separated (``-z``): line by line, git quotes a
+        path holding a non-ASCII byte, a ``"``, a ``\\`` or a control character
+        (``core.quotePath``), and the map under it was not listed (#4049).
         """
         repo = self.checkout(source, materialise=False, refresh=refresh)
         out = self._git(
-            repo.worktree, "ls-tree", "-r", "--name-only", "HEAD", capture=True
+            repo.worktree,
+            "ls-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "HEAD",
+            capture=True,
         )
-        return [line for line in out.splitlines() if line]
+        return [path for path in out.split("\0") if path]
 
     # -- writing --------------------------------------------------------
 
