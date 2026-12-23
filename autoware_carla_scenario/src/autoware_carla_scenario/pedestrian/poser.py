@@ -35,10 +35,18 @@ def motion_frame(elapsed: float, fps: float, end_s: Optional[float]) -> Optional
 
     The tolerances absorb the clock's summing error: 20 ticks of 0.05 s can
     read 0.9999999999999998 s (ElapsedTimeCondition).
+
+    A frame number that is not finite (an *fps* past
+    :data:`~autoware_carla_scenario.pedestrian.contract.MAX_MOTION_FPS`,
+    which the generator's Negotiate and a motion file's load refuse) reads
+    as the motion played: ``int()`` would raise mid-run (#4092).
     """
     if end_s is not None and elapsed >= end_s - 1e-9:
         return None
-    return int(math.floor(elapsed * fps + 1e-9))
+    at = elapsed * fps + 1e-9
+    if not math.isfinite(at):
+        return None
+    return int(math.floor(at))
 
 
 class WalkerPoser:

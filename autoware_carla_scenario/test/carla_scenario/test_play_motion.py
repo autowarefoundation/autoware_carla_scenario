@@ -41,6 +41,7 @@ from autoware_carla_scenario.pedestrian.skeleton import (
     rotator,
     swing,
 )
+from autoware_carla_scenario.pedestrian.contract import MAX_MOTION_FPS
 from autoware_carla_scenario.pedestrian.poser import motion_frame
 from autoware_carla_scenario.pedestrian.soma import SOMA_JOINTS, load_soma_motion
 from autoware_carla_scenario.entity.registry import register_entity, unregister_entity
@@ -831,6 +832,28 @@ class TestPlayMotionAction:
         with pytest.raises(ValueError, match="fps"):
             PlayMotionAction("walker1", bad)
 
+    def test_a_file_s_rate_at_the_bound_loads(self, tmp_path: Path) -> None:
+        top = _write_motion(
+            tmp_path / "top.npz", [{}], extra={"fps": np.float64(MAX_MOTION_FPS)}
+        )
+        assert load_soma_motion(top).fps == MAX_MOTION_FPS
+        assert PlayMotionAction("walker1", top)._motion.fps == MAX_MOTION_FPS
+
+    @pytest.mark.parametrize(
+        "fps", [math.nextafter(MAX_MOTION_FPS, math.inf), 1e6, 1e308]
+    )
+    def test_a_rate_past_the_bound_is_refused(
+        self, tmp_path: Path, wave: Path, fps: float
+    ) -> None:
+        # #4092: 1e308 fps overflowed the frame number 1.8 s in, mid-run.
+        fast = _write_motion(tmp_path / "fast.npz", [{}], extra={"fps": fps})
+        with pytest.raises(ValueError, match="fps"):
+            load_soma_motion(fast)
+        with pytest.raises(ValueError, match="fps"):
+            PlayMotionAction("walker1", fast)
+        with pytest.raises(ValueError, match="fps"):
+            PlayMotionAction("walker1", wave, fps=fps)
+
 
 class TestStanding:
     """The standing gate itself (``_Standing``)."""
@@ -890,3 +913,12 @@ def test_the_motion_clock_turns_into_frames() -> None:
     assert motion_frame(clock, 30.0, 1.0) is None
     assert motion_frame(0.5, 30.0, 1.0) == 15
     assert motion_frame(0.0, 30.0, None) == 0
+
+
+def test_a_frame_number_that_overflows_reads_as_the_end() -> None:
+    # #4092: int() of an infinite frame number raised mid-run; Negotiate and
+    # a motion file's load refuse such a rate, and the clock holds anyway.
+    assert motion_frame(2.0, 1e308, None) is None
+    assert motion_frame(math.inf, 30.0, None) is None
+    # At the bound, a run of centuries still has a frame.
+    assert motion_frame(1e10, MAX_MOTION_FPS, None) == 10**14

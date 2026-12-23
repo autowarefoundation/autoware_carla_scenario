@@ -152,7 +152,14 @@ class SmartPedestrianControllerAction(BaseAction):
     prompt or a keyframe falls on a frame of the generator's (its time times
     the generator's frame rate, a waypoint's the walk to it from the walker
     at *speed_ms*) that is not finite or is past ``2**63 - 1``, the largest
-    the contract carries (#3005): the walker is handed back first.
+    the contract carries (#3005): the walker is handed back first.  So is a
+    RuntimeError if the generator answers a frame rate that is not finite
+    and positive or is above
+    :data:`~autoware_carla_scenario.pedestrian.contract.MAX_MOTION_FPS`.
+
+    A frame the generator sends whose heading, root or a joint is NaN or
+    infinite ends the motion with a warning, the walker handed back, and the
+    run goes on (#4092); a heading wound past a turn is taken modulo one.
     """
 
     _entity_name: str
@@ -355,7 +362,11 @@ class SmartPedestrianControllerAction(BaseAction):
                 for key in self._keyframes
             ],
         )
-        self._frames = client.step(self._session, -1)
+        frames = self._fetch(client, -1)
+        if frames is None:
+            self._end()
+            return
+        self._frames = frames
         self._started_at = world_seconds(world)
         ends = [waypoints[-1].frame / info.fps] if waypoints else []
         ends += [key.time_s for key in self._keyframes]
@@ -384,13 +395,34 @@ class SmartPedestrianControllerAction(BaseAction):
             return
         last = self._frames[-1].frame if self._frames else -1
         if last - frame <= int(math.ceil(_REPLAN_LEAD_S * self._fps)):
-            fresh = client.step(self._session, min(frame + 1, last))
+            fresh = self._fetch(client, min(frame + 1, last))
+            if fresh is None:
+                self._end()
+                return
             # The generator may keep more history than asked (whole tokens):
             # its frames take over from the first it sends.
             start = fresh[0].frame if fresh else last + 1
             # Frames already shown are dropped: a long run keeps only the plan ahead.
             self._frames = [f for f in self._frames if frame <= f.frame < start] + fresh
         self._show(frame)
+
+    def _fetch(
+        self, client: PedestrianMotionClient, keep_until_frame: int
+    ) -> Optional[list[GeneratedFrame]]:
+        """The generator's next frames, or ``None`` (warned) if it sent one
+        :meth:`~PedestrianMotionClient.step` refuses -- a heading, root or
+        joint that is not finite (#4092).  The motion ends then, as it does
+        for a walker destroyed under it: the run goes on, the walker handed
+        back to its animation."""
+        try:
+            return client.step(self._session, keep_until_frame)
+        except RuntimeError as error:
+            logger.warning(
+                "SmartPedestrianControllerAction: '%s' stops: %s",
+                self._entity_name,
+                error,
+            )
+            return None
 
     def _show(self, frame: int) -> None:
         frames = self._frames
