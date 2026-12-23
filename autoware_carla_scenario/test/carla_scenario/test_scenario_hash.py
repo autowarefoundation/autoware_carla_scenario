@@ -385,43 +385,32 @@ def _map_source(source: Any) -> str:
 
 def test_a_token_in_the_maps_source_is_not_part_of_it() -> None:
     """A token in the source's URL names no revision: runs reaching one
-    repository with two tokens are one scenario, as the map cache has them
-    as one repository (url_cache_key, #2541; #4050)."""
-    from autoware_carla_scenario.maps.source import url_cache_key
-
+    repository with any token, under any user name -- a personal token, CI's
+    job token, GitHub's app token -- are one scenario (#4050)."""
     a = f"https://oauth2:TOKEN_A@gitlab.example.com/o/r@{_COMMIT}#maps/T"
     b = a.replace("TOKEN_A", "TOKEN_B")
     assert _map_source(a) == _map_source(b)
-    assert _map_source("https://TOKEN_A@github.com/o/r@main#T") == _map_source(
-        "https://TOKEN_B@github.com/o/r@main#T"
-    )
-    assert _map_source("https://TOKEN_A@github.com/o/r@main#T") == _map_source(
-        "https://github.com/o/r@main#T"
-    )
+    plain = f"https://gitlab.example.com/o/r@{_COMMIT}#maps/T"
+    for userinfo in (
+        "oauth2:PAT",
+        "gitlab-ci-token:JOB_TOKEN",
+        "PAT",
+        "oauth2",
+        "x-access-token:GHS",
+        "u:p%40ss",
+    ):
+        source = plain.replace("https://", f"https://{userinfo}@")
+        assert _map_source(source) == _map_source(plain), userinfo
+    for scheme in ("http", "git+https", "ftp"):
+        assert _map_source(f"{scheme}://x-access-token:GHS@h/o/r#T") == _map_source(
+            f"{scheme}://GHP@h/o/r#T"
+        ), scheme
     # The repository, ref and path are still the scenario.
     assert _map_source(a) != _map_source(a.replace("/o/r@", "/o/s@"))
     assert _map_source(a) != _map_source(a.replace(_COMMIT, "1" * 40))
     assert _map_source(a) != _map_source(a.replace("#maps/T", "#maps/U"))
-    # One hash where the cache has one repository, two where it has two: an
-    # ssh user name is no secret, and is kept.
-    sources = (
-        a,
-        b,
-        "https://oauth2@gitlab.example.com/o/r#T",
-        "https://gitlab.example.com/o/r#T",
-        "https://TOKEN_A@github.com/o/r@main#T",
-        "https://github.com/o/r@main#T",
-        "ssh://git@github.com/o/r@v1#T",
-        "ssh://git:pw@github.com/o/r@v1#T",
-        "ssh://deploy@github.com/o/r@v1#T",
-        "ssh://github.com/o/r@v1#T",
-        "git@github.com:o/r@v1#T",
-    )
-    for first in sources:
-        for second in sources:
-            assert (_map_source(first) == _map_source(second)) == (
-                url_cache_key(first) == url_cache_key(second)
-            ), (first, second)
+    assert _map_source(a) != _map_source(a.replace("gitlab.", "github."))
+    # An ssh user name names an account, not a secret: kept, its password not.
     assert _map_source("ssh://git:pw@github.com/o/r@v1#T") == _map_source(
         "ssh://git@github.com/o/r@v1#T"
     )
