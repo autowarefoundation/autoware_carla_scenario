@@ -323,6 +323,59 @@ def test_a_non_finite_first_plan_is_refused(caplog: pytest.LogCaptureFixture) ->
         assert command is not None and math.isfinite(command)
 
 
+def _plan_reaching(x_m: float, stamp_us: int) -> Trajectory:
+    """:func:`_straight` as a plan, a last point added 0.1 s on at ``x = x_m``."""
+    plan = _plan(_straight(), stamp_us)
+    plan.append(plan.timestamps_us[-1] + 100_000, Pose.from_xyz_yaw(x_m, 0.0, 0.0, 0.0))
+    return plan
+
+
+@pytest.mark.parametrize("far", [1e303, -1e160, math.nextafter(1e8, math.inf)])
+def test_a_plan_beyond_the_position_limit_keeps_the_previous_one(
+    far: float, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#4088: finite, but beyond any map: refused as a non-finite plan is, with a
+    warning of its own once a run, and the previous plan kept."""
+    config = LateralChainConfig(controller="mpc", trajectory_optimizer="none")
+    chain = AutowareLateralChain(config)
+    pose = Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0)
+    chain.submit(_plan(_straight(), 0), 0, pose, 5.0, 0.0, 0.0)
+    good = chain.published(100_000)
+    assert good is not None
+    with caplog.at_level("WARNING"):
+        for stamp in (100_000, 150_000):
+            chain.submit(_plan_reaching(far, stamp), stamp, pose, 5.0, 0.0, 0.0)
+    assert [record.getMessage() for record in caplog.records] == [
+        "Autoware's lateral chain refused a plan with a position beyond 1e+08 m "
+        "(asked for at 100000 us); it keeps the previous one (warned once a run)"
+    ]
+    for now in range(150_000, 400_000, 50_000):
+        command = chain.step(now, pose, 5.0, 0.0)
+        assert command is not None and math.isfinite(command)
+    assert chain.published(400_000) is good
+
+
+def test_a_first_plan_beyond_the_position_limit_publishes_nothing() -> None:
+    chain = AutowareLateralChain(LateralChainConfig(controller="mpc"))
+    pose = Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0)
+    chain.submit(_plan_reaching(1e303, 0), 0, pose, 5.0, 0.0, 0.0)
+    assert chain.step(200_000, pose, 5.0, 0.0) is None
+
+
+def test_a_plan_at_the_position_limit_is_not_refused_by_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The limit itself (1e8 m) is kept.  Only the submit is checked, with the
+    TSO: a path that long has a cost of its own, which the limit does not bound
+    (without the TSO, the MPC's reference resamples all of it every 0.1 m;
+    #4089)."""
+    chain = AutowareLateralChain(LateralChainConfig(controller="mpc"))
+    pose = Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0)
+    with caplog.at_level("WARNING"):
+        chain.submit(_plan_reaching(1e8, 0), 0, pose, 5.0, 0.0, 0.0)
+    assert "position beyond" not in caplog.text
+
+
 def test_a_non_finite_plan_keeps_the_previous_one() -> None:
     config = LateralChainConfig(controller="mpc", trajectory_optimizer="none")
     chain = AutowareLateralChain(config)

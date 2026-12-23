@@ -169,6 +169,25 @@ def test_a_non_finite_trajectory_orientation_is_refused_not_raised(
     assert not CommandArbiter([source]).observe("planner", command, 0)
 
 
+@pytest.mark.parametrize("x", [1e303, -1e303, 1.0000001e8])
+def test_a_trajectory_position_beyond_any_map_is_refused_not_raised(
+    x: float,
+) -> None:
+    """#4088's repro: a finite but huge position passed, and timing the plan from
+    its speeds (its time_from_start left at zero) raised ``OverflowError``."""
+    points = [
+        msg.TrajectoryPoint(
+            pose=msg.Pose(position=msg.Point(x=position)),
+            longitudinal_velocity_mps=5.0,
+        )
+        for position in (0.0, x)
+    ]
+    command = trajectory_from_message(msg.Trajectory(points=cast(Any, points)))
+    assert not command_is_finite(command)
+    source = CommandSourceConfig(name="planner", kind="trajectory", topic="/t")
+    assert not CommandArbiter([source]).observe("planner", command, 0)
+
+
 #: The largest component whose square does not overflow: ``sqrt(DBL_MAX)``.
 _QUAT_EDGE = math.sqrt(sys.float_info.max)
 

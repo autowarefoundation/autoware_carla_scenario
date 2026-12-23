@@ -414,7 +414,15 @@ What differs from Autoware, because CARLA or the plan has no counterpart:
   Autoware's `setTrajectory` does.
 - So is a plan that is not all finite (a NaN or an infinity in a pose, or in a
   ROS 2 trajectory's speeds or accelerations), with a warning, the first time and
-  then once in a hundred; with no plan before it, the ego is held. A non-finite yaw
+  then once in a hundred; with no plan before it, the ego is held. So is a plan
+  with a position beyond 1e8 m of the origin in any coordinate
+  (`driver.geometry.POSITION_LIMIT_M`, far beyond any map), with a warning of its
+  own on the same count: such a position used to end the run with an
+  `OverflowError` in `plan_velocities` (the speeds put on a plan that carries
+  none), in the `pid` controller's nearest-point search, or in Autoware's lateral
+  chain as it takes the plan (#4088). The
+  limit keeps the follower's arithmetic from overflowing; it says nothing of what
+  a long path costs elsewhere (see the lateral chain below, #4089). A non-finite yaw
   rate is not fed back, and a non-finite speed or ego pose, or a command that comes out
   non-finite gives no throttle and the stop brake, the steering held. No
   controller state is updated with a non-finite value, so one bad inference
@@ -509,9 +517,14 @@ Autoware's does. Where the chain differs from the replay:
 - Until the first plan is published (the third tick at the defaults), a moving ego
   (a spawn at speed) tracks the policy's own plan, with `control`'s steering,
   rather than braking for want of a trajectory; an ego at rest is held.
-- A plan with a non-finite position or orientation is refused: the chain keeps the
-  previous plan and warns once a run. So is a plan whose timestamps do not
-  strictly increase (the anchor included), with a warning of its own once a run.
+- A plan with a non-finite position or orientation, or a position beyond 1e8 m
+  (`POSITION_LIMIT_M`), is refused: the chain keeps the previous plan and warns
+  once a run for each cause. So is a plan whose timestamps do not strictly
+  increase (the anchor included), with a warning of its own once a run. The
+  position limit keeps the arithmetic from overflowing; it does not make every
+  path within it cheap. Without the TSO, the MPC's reference resamples the whole
+  path every 0.1 m, so a point a million metres out takes tens of seconds a plan
+  and one 1e7 m out gigabytes of memory (#4089).
   A TSO solution that is not finite is taken as a failed solve: as on any failed
   solve, the TSO's previous good trajectory is published if there is one, else
   the plan unoptimized (led by its own ego point, not a second one at the same
