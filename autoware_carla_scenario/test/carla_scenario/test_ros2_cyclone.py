@@ -12,6 +12,7 @@ import dataclasses
 
 import math
 import os
+import sys
 import time
 from typing import Any, Callable, Dict, List, TypeVar, cast
 
@@ -166,6 +167,56 @@ def test_a_non_finite_trajectory_orientation_is_refused_not_raised(
     assert not command_is_finite(command)
     source = CommandSourceConfig(name="planner", kind="trajectory", topic="/t")
     assert not CommandArbiter([source]).observe("planner", command, 0)
+
+
+#: The largest component whose square does not overflow: ``sqrt(DBL_MAX)``.
+_QUAT_EDGE = math.sqrt(sys.float_info.max)
+
+
+@pytest.mark.parametrize(
+    "orientation",
+    [
+        # The issue's repro.
+        msg.Quaternion(x=1e200, w=1.0),
+        msg.Quaternion(w=-1e300),
+        # One step past the edge: its square overflows.
+        msg.Quaternion(x=math.nextafter(_QUAT_EDGE, math.inf), w=1.0),
+        # Each component at the edge, but the sum of their squares overflows.
+        msg.Quaternion(x=_QUAT_EDGE, y=_QUAT_EDGE),
+    ],
+)
+def test_a_trajectory_orientation_too_large_to_normalise_is_refused_not_raised(
+    orientation: msg.Quaternion,
+) -> None:
+    # #4086: finite, but its norm overflows, and Pose raised "expected a finite
+    # quaternion" out of the conversion, so out of poll(), ending the run.
+    command = trajectory_from_message(_two_point_trajectory(orientation))
+    assert not command_is_finite(command)
+    pose = command.points[1].pose
+    assert np.isnan(pose.position).all()
+    np.testing.assert_array_equal(pose.quat_xyzw, [0.0, 0.0, 0.0, 1.0])
+    # The other point is untouched.
+    assert np.isfinite(command.points[0].pose.position).all()
+    source = CommandSourceConfig(name="planner", kind="trajectory", topic="/t")
+    assert not CommandArbiter([source]).observe("planner", command, 0)
+
+
+def test_a_trajectory_orientation_at_the_overflow_edge_is_kept() -> None:
+    command = trajectory_from_message(
+        _two_point_trajectory(msg.Quaternion(x=_QUAT_EDGE, w=1.0))
+    )
+    assert command_is_finite(command)
+    pose = command.points[1].pose
+    np.testing.assert_allclose(pose.position, [0.5, 0.0, 0.0])
+    np.testing.assert_allclose(pose.quat_xyzw, [1.0, 0.0, 0.0, 0.0], atol=1e-150)
+
+
+def test_a_zero_trajectory_orientation_is_the_identity() -> None:
+    command = trajectory_from_message(_two_point_trajectory(msg.Quaternion(w=0.0)))
+    assert command_is_finite(command)
+    pose = command.points[1].pose
+    np.testing.assert_allclose(pose.position, [0.5, 0.0, 0.0])
+    np.testing.assert_array_equal(pose.quat_xyzw, [0.0, 0.0, 0.0, 1.0])
 
 
 def test_a_finite_trajectory_orientation_is_kept() -> None:
