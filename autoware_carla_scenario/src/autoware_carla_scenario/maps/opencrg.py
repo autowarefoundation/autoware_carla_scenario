@@ -270,19 +270,31 @@ def _read_references(xodr_path: Path) -> tuple[list[CrgReference], list[str]]:
     return (found, problems)
 
 
-def _header_value(header: dict[str, str], key: str, name: str) -> Optional[float]:
+def _header_value(
+    header: dict[str, str], key: str, name: str, finite: bool = True
+) -> Optional[float]:
     """The ``$ROAD_CRG`` value *key* of the file *name*, ``None`` where it
     has none.
 
     Raises:
-        ValueError: It is not a finite number (#4096).
+        ValueError: It is not a number, or, where *finite* is asked, not a
+            finite one (#4096).
     """
     if key not in header:
         return None
     text = header[key].split("!")[0].strip()
     if not text:
         return None
-    return _finite(text, f"{name}: {key}")
+    if finite:
+        return _finite(text, f"{name}: {key}")
+    number: Optional[float] = None
+    try:
+        number = float(text)
+    except ValueError:
+        pass
+    if number is None:
+        raise ValueError(f'{name}: {key}="{text}" is not a number')
+    return number
 
 
 def read_crg(path: Path) -> CrgGrid:
@@ -356,13 +368,18 @@ def read_crg(path: Path) -> CrgGrid:
     rows = len(numbers) // columns
 
     name = path.name
-    u_start = _header_value(header, "REFERENCE_LINE_START_U", name)
-    u_step = _header_value(header, "REFERENCE_LINE_INCREMENT", name)
-    if u_channel:
-        parts = u_channel.split(",")
-        if len(parts) >= 4:
-            u_start = _finite(parts[2].strip(), f"{name}: the U: channel's start")
-            u_step = _finite(parts[3].strip(), f"{name}: the U: channel's increment")
+    # Text that is not a number is refused even where the U: channel gives
+    # the cross sections instead; a value that is not finite only where it
+    # is used, as before #4096 a header the U: channel overrode was not read.
+    u_start = _header_value(header, "REFERENCE_LINE_START_U", name, finite=False)
+    u_step = _header_value(header, "REFERENCE_LINE_INCREMENT", name, finite=False)
+    parts = u_channel.split(",") if u_channel else []
+    if len(parts) >= 4:
+        u_start = _finite(parts[2].strip(), f"{name}: the U: channel's start")
+        u_step = _finite(parts[3].strip(), f"{name}: the U: channel's increment")
+    else:
+        u_start = _header_value(header, "REFERENCE_LINE_START_U", name)
+        u_step = _header_value(header, "REFERENCE_LINE_INCREMENT", name)
     v_right = _header_value(header, "LONG_SECTION_V_RIGHT", name)
     v_step = _header_value(header, "LONG_SECTION_V_INCREMENT", name)
     if u_start is None or u_step is None or v_right is None or v_step is None:
@@ -657,8 +674,8 @@ def relief_regions(
             # past what a float holds (#4096).
             problems.append(
                 f"road {reference.road_id}: {reference.path.name}: its regions "
-                "are not finite (the zScale, sStart, sEnd, sOffset or tOffset "
-                "is too large)"
+                "are not finite (the zScale, sStart, sOffset or tOffset, or the "
+                "grid's u or v values, are too large)"
             )
             continue
         regions.extend(found)

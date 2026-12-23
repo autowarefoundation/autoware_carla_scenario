@@ -399,11 +399,52 @@ class TestReading:
         text = _crg_text(15.0, 45.0, -2.0, 2.5, _hump_and_groove)
         text, count = re.subn(rf"^{key} *=.*$", f"{key} = {value}", text, flags=re.M)
         assert count == 1
+        if key.startswith("REFERENCE_LINE"):
+            # Read only where no U: channel gives the cross sections.
+            text = re.sub(r"^U:.*\n", "", text, flags=re.M)
         (tmp_path / "road.crg").write_text(text)
         said = f'road {_ROAD}: road.crg: {key}="{value}" is not a finite number'
         assert relief_regions(_xodr(tmp_path, "road.crg")) == ([], [said])
         with pytest.raises(ValueError, match=re.escape(said[len("road 83: ") :])):
             read_crg(tmp_path / "road.crg")
+
+    @pytest.mark.parametrize("value", ["nan", "inf", "1e400"])
+    @pytest.mark.parametrize(
+        "key", ["REFERENCE_LINE_START_U", "REFERENCE_LINE_INCREMENT"]
+    )
+    def test_a_header_value_the_u_channel_overrides_need_not_be_finite(
+        self, tmp_path: Path, key: str, value: str
+    ) -> None:
+        """The U: channel gives the cross sections, so the header's are not
+        read, as before #4096."""
+        text = _crg_text(15.0, 45.0, -2.0, 2.5, _hump_and_groove)
+        (tmp_path / "good.crg").write_text(text)
+        text, count = re.subn(rf"^{key} *=.*$", f"{key} = {value}", text, flags=re.M)
+        assert count == 1
+        (tmp_path / "road.crg").write_text(text)
+        good = read_crg(tmp_path / "good.crg")
+        assert read_crg(tmp_path / "road.crg") == good
+        regions, problems = relief_regions(_xodr(tmp_path, "road.crg"))
+        assert problems == []
+        assert sorted(region.describe() for region in regions) == [
+            f"grooved 0.030 m on road {_ROAD}",
+            f"raised 0.060 m on road {_ROAD}",
+        ]
+
+    def test_header_text_the_u_channel_overrides_is_still_refused(
+        self, tmp_path: Path
+    ) -> None:
+        text = _crg_text(15.0, 45.0, -2.0, 2.5, _hump_and_groove)
+        text = re.sub(
+            r"^REFERENCE_LINE_START_U *=.*$",
+            "REFERENCE_LINE_START_U = x",
+            text,
+            flags=re.M,
+        )
+        (tmp_path / "road.crg").write_text(text)
+        regions, (problem,) = relief_regions(_xodr(tmp_path, "road.crg"))
+        assert regions == []
+        assert 'REFERENCE_LINE_START_U="x" is not a number' in problem
 
     @pytest.mark.parametrize("value", ["nan", "inf", "-inf", "1e400", "x"])
     @pytest.mark.parametrize("field", ["start", "increment"])
@@ -461,7 +502,8 @@ class TestReading:
             [],
             [
                 f"road {_ROAD}: road.crg: its regions are not finite (the "
-                "zScale, sStart, sEnd, sOffset or tOffset is too large)"
+                "zScale, sStart, sOffset or tOffset, or the grid's u or v "
+                "values, are too large)"
             ],
         )
 
@@ -486,7 +528,7 @@ class TestReading:
         (tmp_path / "road.crg").write_text(text)
         assert relief_regions(_xodr(tmp_path, "road.crg")) == (
             [],
-            [f"road {_ROAD}: road.crg: the grid's extent is too large to be " "finite"],
+            [f"road {_ROAD}: road.crg: the grid's extent is too large to be finite"],
         )
 
     def test_a_binary_grid_is_said(self, tmp_path: Path) -> None:
