@@ -44,8 +44,10 @@ from autoware_carla_scenario.odd.route import (
     UNDECIDED_BUCKET,
     RouteCoverage,
     RouteLanelet,
+    _route_of,
     lanelet_readings,
 )
+from autoware_carla_scenario.odd.route_plan import _lanelet
 from autoware_carla_scenario.scenario_runner import ScenarioRunner
 from autoware_carla_scenario.sweeper.constraints import create_routing_graph
 from autoware_carla_scenario.sweeper.map_loader import load_lanelet2_map
@@ -1083,6 +1085,24 @@ class TestExpectedCoverage:
         with pytest.raises(TypeError, match=r"route lanelet id \d") as caught:
             _cover(default_odd(), route, nishishinjuku)
         assert shown in str(caught.value)
+
+    @pytest.mark.parametrize(
+        "value", [np.int64(2**53 + 1), np.int64(2**62 + 1), np.uint64(2**64 - 1)]
+    )
+    def test_a_numpy_id_too_big_for_a_float_stays_exact(self, value: Any) -> None:
+        # float() rounded np.int64(2**53 + 1) to lanelet 2**53 (#4097).
+        assert _route_of([value]) == [int(value)]
+        asked: list[Any] = []
+
+        def exists(lanelet_id: Any) -> bool:
+            asked.append(lanelet_id)
+            return False
+
+        lanelet_map: Any = SimpleNamespace(laneletLayer=SimpleNamespace(exists=exists))
+        with pytest.raises(RouteError, match=f"names lanelet {int(value)}, not in"):
+            _lanelet(lanelet_map, value, "start")
+        assert asked == [int(value)]
+        assert type(asked[0]) is int
 
     @pytest.mark.parametrize("route", [203, "203", b"203", object()])
     def test_a_route_that_is_no_list_of_ids(

@@ -27,6 +27,7 @@ See ``docs/logical_scenarios.md`` for the semantics.
 from __future__ import annotations
 
 import math
+import numbers
 import re
 from dataclasses import MISSING, Field, dataclass, field, fields, replace
 from functools import cached_property
@@ -1103,7 +1104,8 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
     """A whole number the search reads (``2`` or ``2.0``); unset is ``None``.
 
     ``int()`` alone truncates ``2.7`` to ``2`` and reads ``True`` as ``1``;
-    both are refused here, as the authoring model refuses them.
+    both are refused here, as the authoring model refuses them.  An integer,
+    numpy's included, is taken exactly, however large.
     """
     if _blank(value):
         return None
@@ -1119,6 +1121,10 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
         # 1 (#1902); and an array of one element, which the numpy on Python
         # 3.10 (2.2) still converts (#1904).
         raise ValueError(f"{name} must be a whole number, got {shown(value)}")
+    if isinstance(value, numbers.Integral):
+        # numpy's integers, taken exactly: float() would round one above
+        # 2**53 (np.int64(2**53 + 1)) to its neighbour (#4097).
+        return int(value)
     if isinstance(value, str):
         try:
             return int(value.strip())

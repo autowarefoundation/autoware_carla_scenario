@@ -100,7 +100,7 @@ def _lanelet(lanelet_map: LaneletMap, lanelet_id: int, what: str) -> ConstLanele
         raise RouteError(str(exc)) from None
     layer = lanelet_map.laneletLayer
     if not layer.exists(whole):
-        raise RouteError(f"the {what} names lanelet {lanelet_id}, not in the map")
+        raise RouteError(f"the {what} names lanelet {whole}, not in the map")
     # A Lanelet, held as the routing graph's ConstLanelets are.
     lanelet: ConstLanelet = layer[whole]
     return lanelet

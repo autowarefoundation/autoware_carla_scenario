@@ -2104,6 +2104,19 @@ def test_a_numpy_bool_is_no_whole_number() -> None:
     assert _whole_number("k", np.int64(4)) == 4
 
 
+def test_a_numpy_integer_too_big_for_a_float_stays_exact() -> None:
+    """``float()`` rounded ``np.int64(2**53 + 1)`` to its neighbour (#4097)."""
+    import numpy as np
+
+    from autoware_carla_scenario.map_fit import _lanelet_id
+    from autoware_carla_scenario.route.model import _whole_number
+
+    for value in (np.int64(2**53 + 1), np.int64(2**62 + 1), np.uint64(2**64 - 1)):
+        for whole in (_whole_number("k", value), _lanelet_id("k", value)):
+            assert whole == int(value)
+            assert type(whole) is int
+
+
 def test_an_array_of_one_element_is_no_whole_number() -> None:
     """The numpy on Python 3.10 still converts one to a float (#1904)."""
     import numpy as np
