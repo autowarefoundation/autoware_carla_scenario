@@ -35,6 +35,7 @@ from ..gate.errored import (
     write_case_errored,
     write_case_unfinished,
 )
+from ..gate.unrecorded import _has_gate_record_since, _has_result_since
 from ..run_outputs import remove_run_outputs, run_output_paths, run_output_stems
 from ..run_results.case_paths import job_index
 
@@ -46,8 +47,8 @@ __all__ = [
     "REFUSED_EXIT_CODE",
     "RESUME_FROM_ENV",
     "RESUME_FROM_EXPECTED",
+    "carried_given_up",
     "case_overrides",
-    "counted_by_gate",
     "given_up_of",
     "is_marker_of",
     "judged_by_record",
@@ -495,12 +496,31 @@ def read_given_up(directory: Path) -> Optional[GivenUp]:
     data = read_case_errored(directory / CASE_ERRORED)
     if data is None:
         return None
-    nested = data.get("given_up") if data.get("unfinished") is True else None
-    if isinstance(nested, dict):
-        # Only written for a job judged by no record (the sweeper's given_up).
-        data = nested
-    elif not counted_by_gate(directory):
+    nested = _carried(data)
+    if nested is not None:
+        return nested
+    if not counted_by_gate(directory):
         return None
+    return _given_up_from(data)
+
+
+def carried_given_up(directory: Path) -> Optional[GivenUp]:
+    """The ``"given_up"`` member of the unfinished marker in *directory*:
+    the earlier job given up there whose marker it replaced (#4079); ``None``
+    when the marker is no such one."""
+    data = read_case_errored(directory / CASE_ERRORED)
+    return None if data is None else _carried(data)
+
+
+def _carried(data: dict[str, Any]) -> Optional[GivenUp]:
+    """The ``"given_up"`` member of the unfinished marker *data*, if any.
+    Only written for a job judged by no record (the sweeper's given_up)."""
+    nested = data.get("given_up") if data.get("unfinished") is True else None
+    return _given_up_from(nested) if isinstance(nested, dict) else None
+
+
+def _given_up_from(data: dict[str, Any]) -> GivenUp:
+    """*data*, a marker or its ``"given_up"`` member, as a :class:`GivenUp`."""
     overrides = data.get("overrides")
     listed: list[str] = []
     if isinstance(overrides, list):
@@ -523,8 +543,6 @@ def counted_by_gate(directory: Path) -> bool:
     gate record since its attempt started (:func:`judged_by_record`), nor,
     for one saying it did not finish, a result since the marker (#1840) --
     as :func:`..gate.unrecorded._errored_jobs` reads it."""
-    from ..gate.unrecorded import _has_result_since  # noqa: PLC0415
-
     if judged_by_record(directory):
         return False
     marker = directory / CASE_ERRORED
@@ -537,8 +555,6 @@ def judged_by_record(directory: Path) -> bool:
     """Whether the job whose marker is in *directory* wrote a gate record
     since its attempt started, as the gate reads it: the gate judges that
     record, not the marker (#2416)."""
-    from ..gate.unrecorded import _has_gate_record_since  # noqa: PLC0415
-
     return _has_gate_record_since(directory / CASE_ERRORED)
 
 

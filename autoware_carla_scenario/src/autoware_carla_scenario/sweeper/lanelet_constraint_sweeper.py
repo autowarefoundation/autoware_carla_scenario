@@ -121,6 +121,7 @@ from .job_status import (
     RESUME_FROM_ENV,
     RESUME_FROM_EXPECTED,
     GivenUp,
+    carried_given_up,
     case_overrides,
     given_up_of,
     is_marker_of,
@@ -979,6 +980,16 @@ class LaneletConstraintSweeper(Sweeper):
                 earlier[0], skipped_cases[directory], cases
             ):
                 given_up[directory] = earlier
+        # A directory only jobs the rerun skips share, where the sweep died
+        # in one after an earlier one was given up: that one's marker, which
+        # the unfinished one carries, is left again, as no job of the rerun
+        # will (#4079).
+        for directory, cases in skipped_cases.items():
+            if directory in run_cases or len(cases) < 2:
+                continue
+            carried = carried_given_up(directory)
+            if carried is not None and is_marker_of(carried.overrides, cases, []):
+                leave_given_up(directory, carried)
 
         for local_idx, batch in enumerate(batches):
             idx = local_idx + idx_offset

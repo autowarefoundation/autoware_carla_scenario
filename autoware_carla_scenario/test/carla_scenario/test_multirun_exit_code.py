@@ -48,7 +48,9 @@ import pytest
 #: ``+raise_cases=[N,M]``; ``+sweep.three=true`` expands three cases.  With
 #: ``+record_then_raise=N`` case N writes its gate record (as ``+gated=true``
 #: does) and raises before its result.  With ``+kill_sweep_case=N`` case N
-#: kills the sweep, as ``+kill_sweep=true`` has every case do.  A case that hangs
+#: kills the sweep, as ``+kill_sweep=true`` has every case do; with
+#: ``+record_then_kill=N`` it first writes its gate record and a passing
+#: result.  ``+sweep.groups=[a,a,b]`` gives the cases ``+grp=a``, ...  A case that hangs
 #: (``+hang=true``) first writes ``hanging<case>`` in the working directory.
 _SWEEPER_APP = """
 import json
@@ -90,6 +92,11 @@ def expand_sweep(sweep, lanelet_map, arguments, **_):
         return [["+case=1", *arguments]]
     if sweep.get("three"):
         return [[f"+case={n}", *arguments] for n in (1, 2, 3)]
+    if sweep.get("groups"):
+        return [
+            [f"+case={n}", f"+grp={g}", *arguments]
+            for n, g in enumerate(sweep["groups"], 1)
+        ]
     return [["+case=1", *arguments], ["+case=2", *arguments]]
 
 
@@ -102,6 +109,15 @@ def task(cfg: DictConfig) -> None:
     owns = os.environ.get("AUTOWARE_CARLA_SCENARIO_SWEEPER_OWNS_RETRIES")
     print(f"queue retries owned by the sweeper: {owns}", flush=True)
     raised = Path.cwd() / f"raised{cfg.case}"
+    if cfg.get("record_then_kill", None) == cfg.case:
+        import signal
+        output_dir = Path(HydraConfig.get().runtime.output_dir)
+        record = (Path.cwd() / "gate_pass.json").read_text()
+        (output_dir / "App_gate.json").write_text(record.replace("STEM", "App"))
+        result = {"passed": True, "message": "App", "elapsed_seconds": 1.0}
+        (output_dir / "App_result.json").write_text(json.dumps(result))
+        os.kill(os.getppid(), signal.SIGKILL)
+        os._exit(1)
     if cfg.get("record_then_raise", None) == cfg.case:
         output_dir = Path(HydraConfig.get().runtime.output_dir)
         stem, n = "App", 0
@@ -2182,6 +2198,50 @@ def test_resuming_past_a_job_killed_in_a_shared_directory_keeps_its_marker(
     assert marker["reason"].startswith(reason)
     lines = _shared_errored(session)
     assert len(lines) == 1 and f"shared ({reason}" in lines[0], lines
+
+
+def test_resuming_past_a_directory_only_skipped_jobs_share_restores_its_marker(
+    tmp_path: Path,
+) -> None:
+    """#4079: in a directory only the jobs a ``--resume-from`` rerun skips
+    share (``g${grp}`` with groups a, a, b), a sweep killed in the second
+    after the first was given up leaves the second's unfinished marker,
+    which its record hides from the gate; the rerun, which runs no job
+    there, writes the first one's marker back, and the gate refuses."""
+    _gate_template(tmp_path)
+    session = tmp_path / "multirun"
+    common = (
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+sweep.groups=[a,a,b]",
+        "+server.cooldown_max_retries=0",
+        "hydra.sweep.subdir=g${grp}",
+    )
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        *common,
+        "+raise_case=1",
+        "+record_then_kill=2",
+        sweep_dir=session,
+    )
+    assert proc.returncode == -9, proc.stdout + proc.stderr
+    marker = _markers(session)["ga"]
+    assert marker["unfinished"] is True and "+case=2" in marker["overrides"]
+    assert "+case=1" in marker["given_up"]["overrides"]
+    from autoware_carla_scenario.gate.unrecorded import _errored_jobs
+
+    # Case 2's record hides its unfinished marker from the gate.
+    assert _errored_jobs(session) == []
+    proc = _run(_SWEEPER_APP, tmp_path, *common, resume_from=3, sweep_dir=session)
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 0, output
+    markers = _markers(session)
+    assert sorted(markers) == ["ga"], output
+    assert "+case=1" in markers["ga"]["overrides"]
+    assert "unfinished" not in markers["ga"]
+    lines = _shared_errored(session)
+    assert len(lines) == 1 and "ga (exit code 1)" in lines[0], lines
 
 
 @pytest.mark.parametrize("subdir", [None, "shared"])

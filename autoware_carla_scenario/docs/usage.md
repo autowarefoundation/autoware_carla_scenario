@@ -812,7 +812,10 @@ judged by that record, as in a directory of its own. A later case given up
 or refused there leaves no marker of its own. A `--resume-from` rerun keeps
 the marker a case it skips left there -- given up, or unfinished when the
 sweep died in that case -- told by the case's own overrides; that of a case
-it runs again is replaced as the case starts ([Cases that
+it runs again is replaced as the case starts. The rerun must expand the
+same cases: one whose command line changes a case's own overrides (a seed
+the sweep's grid reads) does not recognise the skipped case's marker, which
+then goes, as before ([Cases that
 raised](gate.md#cases-that-raised-no-record-so-the-set-is-refused), #4079).
 
 Before it launches the first case, the lanelet sweeper writes the sweep's

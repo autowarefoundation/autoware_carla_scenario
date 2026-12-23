@@ -373,33 +373,40 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
   job of the sweep given up there without a gate record of its own (#4079).
   Each later job there replaces it as it starts with its own unfinished
   marker, which carries the earlier job's marker as its `"given_up"`
-  member. Once that later job has ended --
-  with a verdict, passed or failed, given up or refused -- or the sweep was
-  interrupted (Ctrl-C, `SIGTERM`) while it ran, the sweeper writes the first
-  job's marker again, its `since` later than every file then in the
-  directory: no gate record or result there hides it, and the directory
-  counts. A later job given up or refused there leaves no marker of its
-  own; the sweep's exit status still reports it. A job given up after it
-  wrote its gate record is judged by that record, as in a directory of its
-  own: its marker is not kept, and a later job there removes it as before.
+  member. Once that later job has ended -- with a verdict, passed or
+  failed, given up or refused -- or the sweep was interrupted (Ctrl-C,
+  `SIGTERM`) while it ran, the sweeper writes the first job's marker again,
+  its `since` later than every file then in the directory: no gate record
+  or result there hides it, and the directory counts. A later job given up
+  or refused there leaves no marker of its own; the sweep's exit status
+  still reports it. A job given up after it wrote its gate record is judged
+  by that record, as in a directory of its own: its marker is not kept, and
+  a later job there removes it as before.
 
   A `--resume-from` rerun keeps such a marker when it is that of a job the
   rerun skips and the gate counts it: the marker of a job given up, or the
   unfinished one of a job the sweep died in -- or, when that one carries a
-  `"given_up"` member, the earlier job the member names. The job is told by the overrides of its case,
-  which lead the marker's overrides; the run's own command-line overrides,
-  which follow them, may differ between the runs. A marker that is, or
-  cannot be told from, that of a job the rerun runs again is replaced as
-  that job starts, and the job decides afresh. A rerun without
-  `--resume-from` decides every job afresh.
+  `"given_up"` member, the earlier job the member names. In a directory
+  only skipped jobs share, the rerun runs no job, and writes the member's
+  marker back before its first job. The job is told by the overrides of its
+  case, which lead the marker's overrides; the run's own command-line
+  overrides, which follow them, may differ between the runs, but the
+  rerun must expand the same cases. One whose command line changes a case's
+  own overrides (a seed or a value the sweep's grid reads) no longer
+  recognises the skipped job's marker, which then goes: telling
+  the jobs apart by less would keep the old marker of a job the rerun runs
+  again and refuse it once it passes. A marker that is, or cannot be told
+  from, that of a job the rerun runs again is replaced as that job starts,
+  and the job decides afresh. A rerun without `--resume-from` decides every
+  job afresh.
 
   A sweep killed outright (`SIGKILL`, the OOM killer) while such a later job
   runs leaves that job's unfinished marker. The gate reads it as any
   unfinished marker: it counts, unless that job had already written its gate
   record or result, and then the first job's failure is not reported until
-  a `--resume-from` rerun into the same sweep directory restores it. Give
-  each job a directory of its own (the default, `${hydra.job.num}`) to tell
-  its jobs apart.
+  a `--resume-from` rerun into the same sweep directory, expanding the same
+  cases, restores it. Give each job a directory of its own (the default,
+  `${hydra.job.num}`) to tell its jobs apart.
 
   An unfinished marker beside a run's result (`*_result.json`) written no
   earlier than the marker, and no gate record, does not count. A run writes
