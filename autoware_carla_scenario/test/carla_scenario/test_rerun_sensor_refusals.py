@@ -98,10 +98,21 @@ def test_a_driver_ego_without_its_lidars_records_no_sweep(
         run.check_batch_configs([fine, cfg], ["Fine", "Bad"])
 
 
-def test_a_driver_ego_without_cameras_records_no_frame() -> None:
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        [],
+        [
+            "server.fixed_delta_seconds=0.01",
+            "driver.output_mode=control",
+            "driver.policy_timestep_s=0.03",
+        ],
+    ],
+)
+def test_a_driver_ego_without_cameras_records_no_frame(overrides: list[str]) -> None:
     from autoware_carla_scenario.examples import run
 
-    cfg = _cfg(["ego.entity=carla_driver", *_CAMERAS, "driver.cameras=[]"])
+    cfg = _cfg(["ego.entity=carla_driver", *_CAMERAS, "driver.cameras=[]", *overrides])
     message = (
         r"^rerun\.cameras records the frames of the driver's cameras, and "
         r"driver\.cameras is empty: set driver\.cameras, or rerun\.cameras=false$"

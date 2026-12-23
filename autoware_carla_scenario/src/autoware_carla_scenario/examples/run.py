@@ -3840,7 +3840,7 @@ def check_batch_configs(
             tick = _fixed_delta_seconds(cfg)
             driver = _check_driver_settings(cfg, tick)
             _check_driver_tick(cfg, tick, driver)
-            _check_rerun_sensors(cfg)
+            _check_rerun_sensors(cfg, driver)
             _check_ros2_settings(cfg)
             _check_hils_settings(cfg)
             _check_backend_settings(cfg)
@@ -4763,7 +4763,7 @@ def _rerun_driver_problem(keys: list[str], driver: "DriverClientConfig") -> str 
     return None
 
 
-def _check_rerun_sensors(cfg: DictConfig) -> None:
+def _check_rerun_sensors(cfg: DictConfig, driver: "DriverClientConfig | None") -> None:
     """Refuse ``rerun.lidar`` and ``rerun.cameras`` of a case asking for
     recordings when its ego cannot record them (#3580): only an
     ``ego.entity=carla_driver`` ego writes sensors into the recording
@@ -4789,17 +4789,9 @@ def _check_rerun_sensors(cfg: DictConfig) -> None:
     entity = _ego_entity_setting(cfg)
     if not keys or entity == "autopilot":
         return
-    if entity != "carla_driver":
+    if driver is None:
         raise ValueError(_rerun_sensors_unrecorded(keys, f"ego.entity={entity}"))
-    from autoware_carla_scenario.driver import DriverClientConfig  # noqa: PLC0415
-
-    driver_cfg = _entity_group(cfg, "carla_driver", "driver")
-    problem = _rerun_driver_problem(
-        keys,
-        DriverClientConfig.from_mapping(
-            _with_fog_density_scale(_to_dict(driver_cfg), cfg)
-        ),
-    )
+    problem = _rerun_driver_problem(keys, driver)
     if problem is not None:
         raise ValueError(problem)
 
