@@ -1104,8 +1104,10 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
     """A whole number the search reads (``2`` or ``2.0``); unset is ``None``.
 
     ``int()`` alone truncates ``2.7`` to ``2`` and reads ``True`` as ``1``;
-    both are refused here, as the authoring model refuses them.  An integer,
-    numpy's included, is taken exactly, however large.
+    both are refused here, as the authoring model refuses them.  A whole
+    number is returned exactly as ``int()`` reads it -- numpy's integers, a
+    0-d integer array and a ``Decimal`` included -- not rounded through a
+    float, which holds integers exactly only up to 2**53 (#4097).
     """
     if _blank(value):
         return None
@@ -1139,7 +1141,19 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
         raise ValueError(f"{name} must be a whole number, got {shown(value)}") from None
     if not math.isfinite(number) or not number.is_integer():
         raise ValueError(f"{name} must be a whole number, got {shown(value)}")
-    return int(number)
+    if isinstance(value, str):
+        return int(number)  # "2.0", which int() refuses
+    try:
+        whole = int(value)
+    except (TypeError, ValueError, OverflowError):
+        # Only __float__ (or __index__): the float is all there is.
+        return int(number)
+    # int() is exact where float() rounds above 2**53 (np.array(2**53 + 1),
+    # Decimal(2**53 + 1)), so it is what is returned (#4097); one that is
+    # not the value itself had a fraction the float rounded away.
+    if not bool(whole == value):
+        raise ValueError(f"{name} must be a whole number, got {shown(value)}")
+    return whole
 
 
 # ---------------------------------------------------------------------------

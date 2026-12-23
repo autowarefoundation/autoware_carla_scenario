@@ -10,6 +10,7 @@ pattern is found on a real one.
 from __future__ import annotations
 
 import math
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -2111,10 +2112,25 @@ def test_a_numpy_integer_too_big_for_a_float_stays_exact() -> None:
     from autoware_carla_scenario.map_fit import _lanelet_id
     from autoware_carla_scenario.route.model import _whole_number
 
-    for value in (np.int64(2**53 + 1), np.int64(2**62 + 1), np.uint64(2**64 - 1)):
+    for value in (
+        np.int64(2**53 + 1),
+        np.int64(2**62 + 1),
+        np.uint64(2**64 - 1),
+        np.array(2**53 + 1),  # a 0-d integer array
+        Decimal(2**53 + 1),
+        Decimal("9007199254740993.0"),
+    ):
         for whole in (_whole_number("k", value), _lanelet_id("k", value)):
             assert whole == int(value)
             assert type(whole) is int
+    # A fraction float() rounds away is still a fraction.
+    for fraction in (Decimal("9007199254740993.5"), Fraction(2 * 2**53 + 3, 2)):
+        with pytest.raises(ValueError, match=r"^k must be a whole number"):
+            _whole_number("k", fraction)
+    # What only a float reads is read as before.
+    assert _whole_number("k", "2.0") == 2
+    assert _whole_number("k", np.float64(2.0)) == 2
+    assert _whole_number("k", Fraction(4, 2)) == 2
 
 
 def test_an_array_of_one_element_is_no_whole_number() -> None:

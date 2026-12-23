@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Iterator
@@ -1087,7 +1088,14 @@ class TestExpectedCoverage:
         assert shown in str(caught.value)
 
     @pytest.mark.parametrize(
-        "value", [np.int64(2**53 + 1), np.int64(2**62 + 1), np.uint64(2**64 - 1)]
+        "value",
+        [
+            np.int64(2**53 + 1),
+            np.int64(2**62 + 1),
+            np.uint64(2**64 - 1),
+            np.array(2**53 + 1),
+            Decimal(2**53 + 1),
+        ],
     )
     def test_a_numpy_id_too_big_for_a_float_stays_exact(self, value: Any) -> None:
         # float() rounded np.int64(2**53 + 1) to lanelet 2**53 (#4097).
