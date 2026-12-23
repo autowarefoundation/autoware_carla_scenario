@@ -3056,7 +3056,10 @@ record:</p>
   or refused there leaves no marker of its own; the sweep's exit status
   still reports it. A job given up after it wrote its gate record is judged
   by that record, as in a directory of its own: its marker is not kept, and
-  a later job there removes it as before.</p>
+  a later job there removes it as before. Hydra's basic sweeper, which runs
+  its cases one after another in the sweep's process, does the same for the
+  cases of that process sharing a directory (#4082); it has no
+  <code>--resume-from</code>.</p>
 <p>A <code>--resume-from</code> rerun keeps such a marker when it is that of a job the
   rerun skips and the gate counts it: the marker of a job given up, or the
   unfinished one of a job the sweep died in -- or, when that one carries a
@@ -3105,11 +3108,20 @@ record:</p>
   job: the directory and the overrides of every job it is about to run. A
   planned job whose directory holds no gate record, no marker and no result
   never ran -- the sweep was killed before it got there -- and counts. (A job
-  with a result and no record ran a scenario without a gate.) A sweep that
+  with a result and no record ran a scenario without a gate.) Every job has
+  an entry of its own, so the line's "of M planned" counts the jobs. In a
+  directory several jobs share (one <code>hydra.sweep.subdir</code> for all), which
+  holds the runs of every job that started there, each job's entry says
+  whether it started (<code>"started"</code>, written <code>false</code> and set <code>true</code> by the
+  sweeper as the job's first attempt starts), and one that never did counts,
+  named by the directory and its place in the plan (<code>shared (planned job
+  3)</code>): a sweep stopped or killed in a job there still reports the jobs after
+  it (#4082). A sweep that
   is refused before it runs writes no plan; a sweep planned again into the
   same directory (<code>hydra.sweep.dir=</code> naming it again) replaces the plan there.
   A <code>--resume-from</code> rerun keeps the entries of the jobs it skips, whose
-  outputs are still there; every other earlier entry goes, so a new sweep
+  outputs are still there -- in a shared directory, the first entries there,
+  one per job it skips; every other earlier entry goes, so a new sweep
   into the directory, or a rerun that now expands to fewer jobs, is not
   refused for the earlier sweep's jobs it no longer has. A job the sweep runs
   replaces the earlier run's outputs too: before the job's first attempt the sweeper removes the run outputs
@@ -3365,7 +3377,7 @@ whatever its <code>gate_record(result, file_stem)</code> method returns (a
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 23, 2026 16:56:28 UTC"><span class="timeago" datetime="2026-12-23T16:56:28+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 23, 2026 16:56:28 UTC">2026-12-23</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 23, 2026 18:40:32 UTC"><span class="timeago" datetime="2026-12-23T18:40:32+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 23, 2026 18:40:32 UTC">2026-12-23</span>
   </span>
 
     
