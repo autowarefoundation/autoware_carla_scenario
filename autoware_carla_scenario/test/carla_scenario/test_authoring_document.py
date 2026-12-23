@@ -163,6 +163,20 @@ class TestDocumentTimeout:
         document.timeout_seconds = 30.0
         assert not self._timeout_warnings(document)
 
+    @pytest.mark.parametrize("seconds", [10**400, -(10**400)], ids=["huge", "-huge"])
+    def test_a_timeout_card_too_large_for_a_float_is_an_error(
+        self, seconds: int
+    ) -> None:
+        """Not an OverflowError out of the validator (#4067): the field
+        check reports it as no number, and the card is no shorter."""
+        document = new_document()
+        document.assertions.fail_conditions.append(
+            ConditionNode(type="timeout", params={"timeout_seconds": seconds})
+        )
+        report = validate_document(document)
+        assert [i.path for i in report.errors] == ["assertions.fail[1].timeout_seconds"]
+        assert not self._timeout_warnings(document)
+
     def test_a_nested_timeout_card_is_no_warning(self) -> None:
         """Under a composite it need not end the run by itself."""
         document = new_document()

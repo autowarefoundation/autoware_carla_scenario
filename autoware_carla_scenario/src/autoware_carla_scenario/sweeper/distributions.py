@@ -56,7 +56,7 @@ import math
 import random
 from dataclasses import dataclass
 from statistics import NormalDist
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, Optional, Sequence
 
 from ..number_settings import finite_number_setting
 
@@ -269,9 +269,16 @@ def is_distribution(constraint_list: Sequence[Any]) -> bool:
     """Whether a ``sweep.constraints`` entry (*constraint_list*, its list of
     items) names a distribution: an item whose ``type`` is one of them."""
     return any(
-        isinstance(item, Mapping) and item.get("type") in _FIELDS
-        for item in constraint_list
+        isinstance(item, Mapping) and _kind(item) in _FIELDS for item in constraint_list
     )
+
+
+def _kind(spec: Mapping[str, Any]) -> Optional[str]:
+    """*spec*'s ``type`` when it is a name; ``None`` for anything else -- a
+    list or a mapping, which no ``in _FIELDS`` can hash (#4067), a number,
+    a boolean or nothing."""
+    kind = spec.get("type")
+    return kind if isinstance(kind, str) else None
 
 
 def _number(key: str, spec: Mapping[str, Any], name: str, default: float) -> float:
@@ -297,10 +304,19 @@ def parse_distribution(key: str, constraint_list: Sequence[Any]) -> Any:
             distribution, a field is unknown, missing or not a finite number,
             ``low`` is not below ``high``, ``std`` is not positive, a
             truncated normal's bounds leave it no probability to draw from,
-            or ``values`` is not a non-empty list of distinct finite numbers.
+            or ``values`` is not a non-empty list of distinct finite numbers;
+            naming the field, if ``type`` is given but is no name (a list, a
+            mapping, a number or a boolean).
     """
     spec = constraint_list[0] if len(constraint_list) == 1 else None
-    kind = spec.get("type") if isinstance(spec, Mapping) else None
+    written = spec.get("type") if isinstance(spec, Mapping) else None
+    if written is not None and not isinstance(written, str):
+        # A list or a mapping would not even hash for ``in _FIELDS`` (#4067).
+        raise ValueError(
+            f"sweep.constraints.{key}.type must name a distribution (uniform, "
+            f"normal or values), got {written!r} ({type(written).__name__})"
+        )
+    kind: Any = written
     if spec is None or kind not in _FIELDS:
         raise ValueError(
             f"sweep.constraints.{key} draws its value from a distribution, so it "
