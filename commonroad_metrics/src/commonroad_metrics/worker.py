@@ -27,8 +27,9 @@ and speaks to it one line at a time, each request answered by one line:
     a request out of protocol: every measure asked is ``null`` and failed with
     the message naming the field (``"vx must be finite, got nan"``), and the
     next frame is evaluated as ever.  So is one whose position, speed or
-    acceleration is finite but beyond any physical one (``"vx must be at most
-    1e+04 m/s in magnitude, got 1e+16"``), which would abort CommonRoad-Reach.
+    acceleration is finite but beyond any physical one (``"vx, vy must be at
+    most 1e+04 m/s in magnitude, got 1e+16"``), which would abort
+    CommonRoad-Reach.
 
 ``{"op": "close"}``
     Answers ``{"ok": true}`` and exits.

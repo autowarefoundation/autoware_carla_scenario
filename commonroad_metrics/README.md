@@ -261,14 +261,26 @@ nan"`; an unknown measure still fails with `"unknown measure"`). The framework
 then reads nothing from those measures in that frame alone, as from any measure
 that fails now and then, and the next frame is evaluated as ever. So is a road
 user whose position, speed or acceleration is finite but beyond any physical
-reading: `x` or `y` past 1e8 m (a map 100,000 km across), `vx` or `vy` past
-1e4 m/s (thirty times the speed of sound), `ax` or `ay` past 1e4 m/s^2 (a
-thousand g), either way (`"vx must be at most 1e+04 m/s in magnitude, got
-1e+16"`). CommonRoad-Reach's collision checker throws a C++ exception on a
-road user whose box a float no longer resolves -- a `vx` of 1e16, an `ax` of
-1e18, an `x` of 1e200 -- and that aborts the whole worker rather than failing
-a measure (#4075); within the bounds a road user stays within 1.5e8 m of the
-origin over a 100 s horizon, where Reach is well.
+reading: `x` or `y` past 1e8 m (a map 100,000 km across), a speed -- the
+magnitude of `vx` and `vy` -- past 1e4 m/s (thirty times the speed of sound),
+an acceleration -- of `ax` and `ay` -- past 1e6 m/s^2 (a hundred thousand g),
+either way (`"vx, vy must be at most 1e+04 m/s in magnitude, got 1e+16"`).
+CommonRoad-Reach's collision checker throws a C++ exception on a road user
+whose box a float no longer resolves -- a `vx` of 1e16, an `ax` of 1e18, an
+`x` of 1e200 -- and that aborts the whole worker rather than failing a
+measure (#4075). The acceleration's bound is loose on purpose: a simulator's
+one-frame spike (a teleport, a collision's impulse) can read thousands of
+m/s^2, and is a frame to evaluate, not to refuse; Reach is well far past it.
+Within the bounds a road user starts within 2.9e8 m of the ego (its
+coordinates within 1e8 m each, the ego's too) and moves at most
+1e4 T + 5e5 T^2 m more over a horizon of T seconds: 5.3e9 m over 100 s, where
+Reach is still well (it was tried to 1e16 m). Speed and acceleration are
+bounded by magnitude, which the frame's turn to the ego's lane keeps, and only
+as they come in: a reading taken is never refused part way through a frame.
+Should building a frame still meet a number it cannot take, that frame's
+measures fail as above; the request never does. A heading of many turns
+(`yaw` of 1e16) is wrapped to one turn, where CommonRoad would take 2 pi off
+it a turn at a time, forever; a heading within two turns is kept as it is.
 
 The worker exits after answering `close`, and at the end of its input too.
 The framework does not wait for the answer to `close`: it sends the request,

@@ -100,6 +100,10 @@ MEASURES: tuple[str, ...] = (*CRIME_MEASURES, *REACH_MEASURES)
 #: (ALongReq) take a lane heading of exactly 0 for one they could not read.
 _TILT = 1e-3
 
+#: CommonRoad's ``TWO_PI``: the bound of an orientation it takes as valid, and
+#: a turn.
+_TWO_PI = 2.0 * math.pi
+
 #: How far past the lead's rear the ego's front must be for THW to read it
 #: passed (m): a float's rounding, not a distance anyone would measure.
 _THW_TIE_M = 1e-6
@@ -112,26 +116,29 @@ _MIN_EXTENT_M = 0.1
 _ACTOR_NUMBERS = ("x", "y", "yaw", "vx", "vy", "ax", "ay", "yaw_rate", "length", "width")
 
 
-#: The largest magnitude a road user's numbers may have, by field, with the
-#: unit its message names: far beyond anything on a road -- a map 100,000 km
-#: across, ten thousand metres a second (thirty times the speed of sound), a
-#: thousand g -- and far below what breaks CommonRoad-Reach, whose collision
-#: checker throws a C++ ``std::logic_error`` that aborts the whole worker
-#: ("Buffering polygon failed") once a road user's box is where a float no
-#: longer resolves it: a ``vx`` of ``1e16``, an ``ax`` of ``1e18``, an ``x``
-#: of ``1e200`` (#4075).  Within them a road user is at most
-#: ``1e8 + 1e4 T + 5e3 T^2`` m from the origin over a horizon of ``T``
-#: seconds, ``1.5e8`` m over 100 s, where Reach is still well (tried up to
-#: ``1e16`` m).  The rest -- the heading, the yaw rate, the box -- break
-#: nothing however large.
-_ACTOR_BOUNDS: dict[str, tuple[float, str]] = {
-    "x": (1e8, "m"),
-    "y": (1e8, "m"),
-    "vx": (1e4, "m/s"),
-    "vy": (1e4, "m/s"),
-    "ax": (1e4, "m/s^2"),
-    "ay": (1e4, "m/s^2"),
-}
+#: How large a road user's readings may be, as they come in from the
+#: protocol (:meth:`Actor.from_mapping`): each coordinate of its position
+#: (m), and the magnitude of its velocity (m/s) and of its acceleration
+#: (m/s^2), with the fields each covers and the unit its message names.  Far
+#: beyond anything on a road -- a map 100,000 km across, ten thousand metres
+#: a second (thirty times the speed of sound), a hundred thousand g (beyond
+#: any one-frame spike of a simulator's teleport or collision impulse) -- and
+#: far below what breaks CommonRoad-Reach, whose collision checker throws a
+#: C++ ``std::logic_error`` that aborts the whole worker ("Buffering polygon
+#: failed") once a road user's box is where a float no longer resolves it: a
+#: ``vx`` of ``1e16``, an ``ax`` of ``1e18``, an ``x`` of ``1e200`` (#4075).
+#: Within them a road user is at most ``2.9e8 + 1e4 T + 5e5 T^2`` m from the
+#: ego over a horizon of ``T`` seconds, ``5.3e9`` m over 100 s, where Reach is
+#: still well (tried up to ``1e16`` m).  Magnitudes, not components: the
+#: evaluator turns the frame to the ego's lane (:func:`_moved`), which keeps
+#: them.  The box and the yaw rate break nothing however large; the heading
+#: is wrapped (:func:`_moved`).
+_ACTOR_BOUNDS: tuple[tuple[tuple[str, ...], float, str], ...] = (
+    (("x",), 1e8, "m"),
+    (("y",), 1e8, "m"),
+    (("vx", "vy"), 1e4, "m/s"),
+    (("ax", "ay"), 1e6, "m/s^2"),
+)
 
 
 class BadReadingError(ValueError):
@@ -217,7 +224,8 @@ class Actor:
     Every number but ``id`` must be finite: a NaN or an infinity is refused
     with a :class:`NonFiniteError` naming the field, and a position, speed or
     acceleration beyond its bound in :data:`_ACTOR_BOUNDS` (an ``x`` or a
-    ``vx`` of ``1e16``) with an :class:`ImplausibleReadingError` (the worker
+    ``vx`` of ``1e16``), as the protocol sends it (:meth:`from_mapping`),
+    with an :class:`ImplausibleReadingError` (the worker
     answers the frame with each measure ``null`` and failed with that
     message); anything but a number with a ``ValueError`` (the worker answers
     ``ok: false``), as is an ``id`` that is not a positive int (a float, a
@@ -241,18 +249,25 @@ class Actor:
         if isinstance(self.id, bool) or not isinstance(self.id, int) or self.id < 1:
             raise ValueError(f"id must be a positive int, got {self.id!r}")
         for name in _ACTOR_NUMBERS:
-            number = _finite(name, getattr(self, name))
-            if name in _ACTOR_BOUNDS:
-                bound, unit = _ACTOR_BOUNDS[name]
-                if abs(number) > bound:
-                    raise ImplausibleReadingError(
-                        f"{name} must be at most {bound:.0e} {unit} in magnitude, got {number!r}"
-                    )
+            _finite(name, getattr(self, name))
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> Actor:
+        """A road user as the protocol sends it: refused, too, when a reading
+        is beyond its bound in :data:`_ACTOR_BOUNDS`
+        (:class:`ImplausibleReadingError`).  Only here, where readings come
+        in: the actors the evaluator makes of them (turned to the ego's lane,
+        moved along their trajectories) are not read again."""
         known = set(cls.__dataclass_fields__)
-        return cls(**{k: v for k, v in value.items() if k in known})
+        actor = cls(**{k: v for k, v in value.items() if k in known})
+        for names, bound, unit in _ACTOR_BOUNDS:
+            magnitude = math.hypot(*(getattr(actor, name) for name in names))
+            if magnitude > bound:
+                raise ImplausibleReadingError(
+                    f"{', '.join(names)} must be at most {bound:.0e} {unit} in magnitude, "
+                    f"got {magnitude!r}"
+                )
+        return actor
 
 
 @dataclass(frozen=True)
@@ -600,9 +615,18 @@ class Evaluator:
                 values[m] = None
             return values, errors
         angle, reverse = alignment
-        scenario = self.scenario(ego, others, angle, reverse)
+        try:
+            scenario = self.scenario(ego, others, angle, reverse)
+            ego = _moved(ego, ego.x, ego.y, angle)
+        except BadReadingError as exc:
+            # A reading the frame's turn makes no number of (an overflow):
+            # this frame's measures fail, never the request (#4075).
+            logger.warning("frame not evaluated: %s", exc)
+            failed, failures = failed_frame(wanted, str(exc))
+            values.update(failed)
+            errors.update(failures)
+            return values, errors
         ego_id = self._id_base + ego.id
-        ego = _moved(ego, ego.x, ego.y, angle)
         if any(m in CRIME_MEASURES for m in wanted):
             self._crime(
                 scenario, ego_id, [m for m in wanted if m in CRIME_MEASURES], values, errors
@@ -1896,7 +1920,13 @@ def _moved(actor: Actor, x: float, y: float, angle: float) -> Actor:
     px, py = turned(actor.x - x, actor.y - y)
     vx, vy = turned(actor.vx, actor.vy)
     ax, ay = turned(actor.ax, actor.ay)
-    return replace(actor, x=px, y=py, yaw=actor.yaw + angle, vx=vx, vy=vy, ax=ax, ay=ay)
+    yaw = actor.yaw + angle
+    if abs(yaw) > _TWO_PI:
+        # CommonRoad brings an orientation into [-2 pi, 2 pi] by taking 2 pi
+        # off it, once a turn: for a yaw of 1e16, forever (#4075).  Wrapped
+        # here at once; one within that range is kept, bit for bit.
+        yaw = math.remainder(yaw, _TWO_PI)
+    return replace(actor, x=px, y=py, yaw=yaw, vx=vx, vy=vy, ax=ax, ay=ay)
 
 
 def _best_lanelet(network: Any, lanelet_ids: Iterable[int], yaw: float) -> int:
