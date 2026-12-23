@@ -385,7 +385,9 @@ rate and acceleration as limits. Mini-carla 1.6.0 uses the acceleration
 magnitude to cap positive acceleration and applies its own steering dynamics.
 Neither backend tracks signed acceleration or jerk directly. The trajectory
 log retains the original fields in a separate `control` record for every
-new target, including when control and planning use the same period.
+new target, including when control and planning use the same period. This
+records policy outputs, not vehicle actuation. A final target returned with
+`terminate_session` is recorded during the run but never applied.
 
 The planner can express its intent in `PlanningOutput.turn_indicator`.
 An explicit `CarlaDriveResponse.turn_indicator` command takes priority on
@@ -1288,7 +1290,9 @@ route follows the ego's lane, taking the route's way at a fork.
 
 ## Early termination
 
-A policy can set `terminate_session` on its response. The entity records it, and
+A policy can set `terminate_session` on its response. During warm-up or brake
+release this ends the run immediately as a driver failure, before the first
+condition check. During active driving the entity records it, and
 `ScenarioRunner` ends the tick loop — but only after evaluating the scenario's own pass
 and fail conditions, so a condition firing on the same tick still decides the outcome.
 On its own, an early stop is reported as a failure with the message

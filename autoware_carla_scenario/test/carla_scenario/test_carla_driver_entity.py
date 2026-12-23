@@ -565,7 +565,9 @@ def test_the_policy_is_queried_at_the_configured_cadence() -> None:
     assert [query for _, query in client.drives] == [150_000, 250_000, 350_000]
 
 
-@pytest.mark.parametrize(("backend", "sign"), [("carla", -1), ("mini_carla", 1)])
+@pytest.mark.parametrize(
+    ("backend", "sign"), [("carla", -1), ("mini_carla", 1), ("in_process", 1)]
+)
 def test_policy_controls_are_held_between_steps_without_tracking_the_plan(
     backend: str, sign: int
 ) -> None:
@@ -717,6 +719,37 @@ def test_control_and_planning_share_one_clock_at_independent_rates(
     assert [row.timestamp_us for row in client.egomotion[0]] == [0]
     assert len(client.routes) == len(requests)
     assert published == [(1, 0), (2, 100_000), (3, 200_000), (4, 300_000)]
+
+
+def test_control_uses_the_connected_server_steering_convention(monkeypatch) -> None:
+    from autoware_carla_scenario import carla_release
+
+    entity, _ = _entity(
+        output_mode="control", control_outputs=(ControlOutput(50_000_000, 0.25, 4.0),)
+    )
+    actor = entity.actor
+    assert isinstance(actor, MagicMock)
+    monkeypatch.setattr(carla_release, "_server_version", None)
+    carla_release.note_server_version(carla_release.MINI_CARLA_VERSION_TAG)
+    world = _world_with_route()
+    entity.on_scenario_start(world)
+    entity.on_tick(world, 0.0)
+    assert actor.apply_ackermann_control.call_args.args[0].steer == pytest.approx(0.25)
+
+
+def test_terminal_control_is_recorded_but_never_applied() -> None:
+    command = ControlOutput(50_000_000, 0.25, 4.0)
+    entity, _ = _entity(
+        output_mode="control", terminate_after=1, control_outputs=(command,)
+    )
+    actor = entity.actor
+    assert isinstance(actor, MagicMock)
+    world = _world_with_route()
+    entity.on_scenario_start(world)
+    entity.on_tick(world, 0.0)
+    assert entity.termination_requested
+    assert entity.debug_control_output() == command
+    actor.apply_ackermann_control.assert_not_called()
 
 
 def test_control_mode_allows_policy_termination_without_another_command() -> None:

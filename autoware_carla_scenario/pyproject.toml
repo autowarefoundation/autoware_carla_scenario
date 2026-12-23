@@ -350,4 +350,4 @@ scenario-wosac = "autoware_carla_scenario.wosac.__main__:main"
 
 [tool.uv.sources]
 # Use the same drive_carla API as the policy while carla_driver_interface#30 is in draft.
-carla-driver-interface = { git = "https://github.com/xtk8532704/carla_driver_interface.git", rev = "f8065b4d9a3686c51ae4267194571849bb872057" }
+carla-driver-interface = { git = "https://github.com/xtk8532704/carla_driver_interface.git", rev = "347d8bb912829ce3b41471f834f02708bbd53e46" }

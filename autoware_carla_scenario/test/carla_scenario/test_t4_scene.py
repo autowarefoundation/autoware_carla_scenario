@@ -2371,6 +2371,24 @@ def test_export_rejects_mixed_sessions_or_clocks(tmp_path: Path, changed: dict) 
         write_t4_scene(log, with_map=False)
 
 
+@pytest.mark.parametrize("cameras", ["~driver.cameras", "driver.cameras=null"])
+def test_custom_tick_rejects_the_implicit_driver_camera(cameras: str) -> None:
+    from autoware_carla_scenario.examples import run
+
+    from .test_video_removed import _shipped
+
+    cfg = _shipped(
+        [
+            "ego.entity=carla_driver",
+            "server.fixed_delta_seconds=0.01",
+            "driver.output_mode=control",
+            cameras,
+        ]
+    )
+    with pytest.raises(ValueError, match="a custom server.fixed_delta_seconds"):
+        run.check_batch_configs([cfg], labels=["implicit camera"])
+
+
 def test_every_case_must_support_the_batch_physics_tick() -> None:
     from autoware_carla_scenario.examples import run
 

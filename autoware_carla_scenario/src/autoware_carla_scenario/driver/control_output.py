@@ -42,21 +42,19 @@ def snapshot_control_output(target: ControlOutput) -> ControlOutput:
     return replace(target)
 
 
-def apply_control_output(
-    target: ControlOutput, vehicle: carla.Actor, *, positive_left: bool
-) -> None:
-    """Apply one SDK command without the ACS trajectory follower or ROS 2."""
+def ackermann_control(
+    target: ControlOutput, *, positive_left: bool
+) -> carla.VehicleAckermannControl:
+    """Convert an SDK target to the connected server's Ackermann convention."""
     import typesafe_carla.carla as carla  # noqa: PLC0415
 
-    vehicle.apply_ackermann_control(
-        carla.VehicleAckermannControl(
-            # UE passes the Ackermann angle through. mini-carla negates it internally.
-            steer=target.steering_tire_angle_rad
-            if positive_left
-            else -target.steering_tire_angle_rad,
-            steer_speed=abs(target.steering_tire_rotation_rate_radps or 0.0),
-            speed=target.velocity_mps,
-            acceleration=abs(target.acceleration_mps2 or 0.0),
-            jerk=abs(target.jerk_mps3 or 0.0),
-        )
+    return carla.VehicleAckermannControl(
+        # UE passes the Ackermann angle through. mini-carla negates it internally.
+        steer=target.steering_tire_angle_rad
+        if positive_left
+        else -target.steering_tire_angle_rad,
+        steer_speed=abs(target.steering_tire_rotation_rate_radps or 0.0),
+        speed=target.velocity_mps,
+        acceleration=abs(target.acceleration_mps2 or 0.0),
+        jerk=abs(target.jerk_mps3 or 0.0),
     )

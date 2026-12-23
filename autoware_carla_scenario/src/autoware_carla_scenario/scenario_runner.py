@@ -2393,24 +2393,7 @@ class ScenarioRunner:
 
             self._wait_for_ego(world, ego, scenario_name)
 
-            if ego.termination_requested:
-                # The ego gave up waiting (its stack never became ready): the
-                # run ends here, a DRIVER failure, before the brakes come off,
-                # traffic starts or a condition is checked -- a pass condition
-                # already true at the initial pose would otherwise decide a
-                # run that never began.  No frame was recorded, so there are
-                # no metrics to judge and no coverage to write.
-                logger.info(
-                    "[%s] Ego entity requested termination before the run began",
-                    scenario_name,
-                )
-                # No condition statuses: none was ever checked, and checking
-                # one now (a pass condition true at the initial pose, a
-                # condition that raises before its first tick) is what this
-                # ending avoids.
-                unchecked: list[ConditionStatus] = []
-                result = _termination_result(ego.termination_reason, 0.0, unchecked)
-            else:
+            if not ego.termination_requested:
                 # The init phase is over: the ego is ready and the clock is about to
                 # start, so the brakes that held everything still come off before
                 # anything is handed to TrafficManager or given a speed.  The
@@ -2438,7 +2421,18 @@ class ScenarioRunner:
                     self._release_latched_vehicles(world, attempt, scenario_name)
                     if isinstance(ego, EgoVehicle):
                         ego.on_brake_release_tick(world)
+                        if ego.termination_requested:
+                            break
 
+            if ego.termination_requested:
+                # A driver can stop while waiting for readiness or on a release tick.
+                # Neither reached the scenario clock or its first condition check.
+                logger.info(
+                    "[%s] Ego entity requested termination before the run began",
+                    scenario_name,
+                )
+                result = _termination_result(ego.termination_reason, 0.0, [])
+            else:
                 # Traffic last, and only now: the world has been ticking through
                 # the wait above, and a car the backend was already driving would
                 # have spent that time going -- away from the scenario it was placed

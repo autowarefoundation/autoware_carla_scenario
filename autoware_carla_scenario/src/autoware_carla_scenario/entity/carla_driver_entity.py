@@ -44,6 +44,7 @@ from typing import (
 from carla_driver_interface.driver import TurnIndicator
 from carla_driver_interface.protocol import LidarSweep, pack_lidar_sweep
 
+from ..carla_release import server_is_mini_carla
 from ..coordinate.map_manager import run_carla_map
 from ..debug_markers import DebugMarkers
 from ..driver.base import (
@@ -54,7 +55,7 @@ from ..driver.base import (
     PolicyStep,
 )
 from ..driver.control import ControlConfig, TrajectoryFollower
-from ..driver.control_output import apply_control_output, snapshot_control_output
+from ..driver.control_output import ackermann_control, snapshot_control_output
 from ..driver.geometry import Pose, Trajectory
 from ..driver.observation import (
     AccelerationEstimate,
@@ -75,7 +76,12 @@ from ..ego_route import EgoRoute
 from ..rerun_lidar import active_recorder
 from ..rerun_sensor_mount import CameraMount
 from ..route.model import side_sign
-from ..server import BACKEND_CARLA, BACKEND_MINI_CARLA, check_backend
+from ..server import (
+    BACKEND_CARLA,
+    BACKEND_IN_PROCESS,
+    BACKEND_MINI_CARLA,
+    check_backend,
+)
 from ..t4 import active_recording, offer_driver_sensors, withdraw_driver_sensors
 from ..utils.powertrain import ChaosPowertrain
 from ..utils.turn_indicator import (
@@ -221,7 +227,10 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             # That stack plans from a mission, and the mission needs a goal.
             self.requires_goal = True
         check_backend(server_backend)
-        self._ackermann_positive_left = server_backend == BACKEND_MINI_CARLA
+        self._configured_mini_carla = server_backend in (
+            BACKEND_MINI_CARLA,
+            BACKEND_IN_PROCESS,
+        )
         self._config = config or DriverClientConfig()
         self._config.check_lateral_controller(
             lateral_config is not None and lateral_config.enabled
@@ -667,8 +676,14 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                     "driver.output_mode=control requires a fresh ControlOutput "
                     "on each policy step after warm-up"
                 )
-            apply_control_output(
-                self._control_output, actor, positive_left=self._ackermann_positive_left
+            self._send_ackermann_control(
+                actor,
+                ackermann_control(
+                    self._control_output,
+                    positive_left=server_is_mini_carla(
+                        default=self._configured_mini_carla
+                    ),
+                ),
             )
             return
         self._apply_control(actor, observation, steer)
@@ -1310,7 +1325,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             )
 
         if outcome.terminate_session and not self.termination_requested:
-            self._control_output = None
+            # Keep the last target for the recorder. The tick stops before actuation.
             self._terminate("The driver policy requested session termination")
 
         if actuate and (self._config.output_mode != "control" or self._warmup is None):

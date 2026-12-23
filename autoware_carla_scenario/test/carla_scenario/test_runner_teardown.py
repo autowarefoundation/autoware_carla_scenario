@@ -1164,6 +1164,33 @@ def test_a_default_timeout_that_never_fires_is_refused_before_the_run_starts(
     runners[0].reset_world.assert_not_called()  # type: ignore[attr-defined]
 
 
+def test_driver_termination_during_brake_release_precedes_pass_conditions(
+    tmp_path: Path,
+) -> None:
+    from autoware_carla_scenario.conditions import AlwaysTrueCondition
+    from autoware_carla_scenario.entity.externally_driven import ExternallyDrivenEgo
+    from autoware_carla_scenario.failure import FailureCategory
+
+    class StopsOnRelease(ExternallyDrivenEgo):
+        def on_brake_release_tick(self, world: Any) -> None:
+            self._terminate("stopped during brake release")
+
+    ego = StopsOnRelease()
+    with patch.object(
+        ego, "spawn", return_value=SimpleNamespace(id=7, type_id="vehicle.x")
+    ):
+        runner, _, _, result = _stand_in_run(
+            tmp_path, ego=ego, pass_conditions=[AlwaysTrueCondition(label="at_start")]
+        )
+    assert not result.passed
+    assert result.failure is not None
+    assert result.failure.category == FailureCategory.DRIVER
+    assert result.elapsed_seconds == 0.0
+    assert result.condition_statuses == []
+    backend: Any = runner._traffic_backend
+    backend.start.assert_not_called()
+
+
 def test_an_ego_that_gives_up_waiting_fails_the_run_before_it_begins(
     tmp_path: Path,
 ) -> None:

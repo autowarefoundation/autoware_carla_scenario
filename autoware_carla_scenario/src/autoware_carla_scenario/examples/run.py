@@ -3118,15 +3118,16 @@ def _check_host_setting(cfg: DictConfig) -> None:
         )
 
 
-def _check_driver_tick(cfg: DictConfig, tick: float) -> None:
+def _check_driver_tick(
+    cfg: DictConfig, tick: float, driver: "DriverClientConfig | None"
+) -> None:
     """Check every case, including ones that share cached server settings."""
     if tick != FIXED_DELTA_SECONDS:
-        driver = cfg.get("driver") or {}
         if (
-            _ego_entity_setting(cfg) != "carla_driver"
-            or driver.get("output_mode") != "control"
-            or driver.get("cameras")
-            or driver.get("lidars")
+            driver is None
+            or driver.output_mode != "control"
+            or driver.cameras
+            or driver.lidars
             or _switch(cfg, "t4", "enabled")
         ):
             raise ValueError(
@@ -3836,7 +3837,9 @@ def check_batch_configs(
             background_traffic_settings(cfg)
             environment_settings(cfg)
             _check_weather_rules(cfg)
-            _check_driver_settings(cfg)
+            tick = _fixed_delta_seconds(cfg)
+            driver = _check_driver_settings(cfg, tick)
+            _check_driver_tick(cfg, tick, driver)
             _check_rerun_sensors(cfg)
             _check_ros2_settings(cfg)
             _check_hils_settings(cfg)
@@ -3853,8 +3856,6 @@ def check_batch_configs(
                 and not (sweeping and _sweeps_spawn(cfg)),
             )
             _native_autoware_interface(cfg)
-            tick = _fixed_delta_seconds(cfg)
-            _check_driver_tick(cfg, tick)
             if batch_tick is None:
                 batch_tick = tick
             elif tick != batch_tick:
@@ -4657,7 +4658,7 @@ def _check_seeds(cfg: DictConfig) -> None:
         check_sample_settings(odd_sample)
 
 
-def _check_driver_settings(cfg: DictConfig) -> None:
+def _check_driver_settings(cfg: DictConfig, tick: float) -> "DriverClientConfig | None":
     """Refuse the ``driver`` settings of an ``ego.entity=carla_driver`` case
     as :func:`build_ego_entity` would (``driver.random_seed``, a LiDAR's
     ``noise_seed``, ``driver.control.kp``, ...), building only the configs:
@@ -4678,12 +4679,12 @@ def _check_driver_settings(cfg: DictConfig) -> None:
             ``driver.send_renderer_data``.
     """
     if _ego_entity_setting(cfg) != "carla_driver":
-        return
+        return None
     driver_cfg = _entity_group(cfg, "carla_driver", "driver")
     from autoware_carla_scenario.driver import DriverClientConfig  # noqa: PLC0415
 
     driver_dict = _with_fog_density_scale(_to_dict(driver_cfg), cfg)
-    driver_dict["simulation_timestep_s"] = _fixed_delta_seconds(cfg)
+    driver_dict["simulation_timestep_s"] = tick
     _control_config(driver_dict, "driver")
     lateral = _lateral_config(driver_dict)
     driver = DriverClientConfig.from_mapping(driver_dict)
@@ -4700,6 +4701,7 @@ def _check_driver_settings(cfg: DictConfig) -> None:
             "from its renderer_data: driver.lidars needs "
             "driver.send_renderer_data"
         )
+    return driver
 
 
 def _rerun_sensor_keys(cfg: DictConfig) -> list[str]:
