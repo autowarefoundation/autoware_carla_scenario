@@ -37,7 +37,11 @@ leaves it as well; none is left for a case that passed, a retry included, or
 failed.  Before a case's first attempt, the run outputs an earlier sweep
 left in its job directory (one ``hydra.sweep.dir`` names again, a
 ``--resume-from`` rerun) are removed: the case replaces that run (#1956);
-a directory several cases of the sweep share is left as it is.
+a directory several cases of the sweep share is left as it is.  There, the
+marker of the first case given up is left again once each later case in
+the directory has ended or was interrupted, dated after everything in it, so
+that it still marks the directory; a ``--resume-from`` rerun keeps that of
+a case it skips, told by the case's own overrides (#4079).
 Before the first case is launched, the sweep writes its plan
 (``sweep_plan.json``, :mod:`..gate.sweep_plan`) into its sweep directory: the
 directory and overrides of every case it is about to run, so that
@@ -116,8 +120,16 @@ from .job_status import (
     REFUSED_EXIT_CODE,
     RESUME_FROM_ENV,
     RESUME_FROM_EXPECTED,
+    GivenUp,
+    carried_given_up,
+    case_overrides,
+    given_up_of,
+    is_marker_of,
+    judged_by_record,
+    leave_given_up,
     marker_reason,
     owned_dirs,
+    read_given_up,
     resume_from_env,
     verdict_exit_code,
     whole_job_seconds,
@@ -556,6 +568,12 @@ class LaneletConstraintSweeper(Sweeper):
         #: The 1-based case running (or about to), for an interrupted sweep's
         #: message; ``None`` before the first.
         self._current_case: int | None = None
+        #: The directories the jobs of the sweep share in which one was
+        #: given up, with what its marker says, and the one of those the job
+        #: running (or about to) writes in: an interrupted sweep leaves that
+        #: marker there again (#4079).
+        self._given_up: dict[Path, GivenUp] = {}
+        self._shared_dir: Path | None = None
 
     def setup(
         self,
@@ -724,6 +742,8 @@ class LaneletConstraintSweeper(Sweeper):
                 (for invalid ``controls``, a :class:`~..odd.controls.ControlsError`).
         """
         self._current_case = None
+        self._given_up = {}
+        self._shared_dir = None
         try:
             previous_sigterm = signal.signal(signal.SIGTERM, _raise_interrupted)
         except ValueError:
@@ -732,6 +752,12 @@ class LaneletConstraintSweeper(Sweeper):
         try:
             return self._sweep(arguments)
         except KeyboardInterrupt as exc:
+            if self._shared_dir is not None:
+                # The job interrupted shares its directory with one given up,
+                # whose marker it replaced: left again, it still refuses the
+                # directory whatever that job wrote before it was stopped
+                # (#4079).
+                leave_given_up(self._shared_dir, self._given_up[self._shared_dir])
             signum = _interrupt_signal(exc)
             name = signal.Signals(signum).name
             where = (
@@ -899,11 +925,13 @@ class LaneletConstraintSweeper(Sweeper):
                 self._job_paths(batch, i)
                 for i, batch in enumerate(batches[:skip_count])
             ]
+            skipped_batches = batches[:skip_count]
             batches = batches[skip_count:]
             # Offset indices so logs still show the original 1-based position.
             idx_offset = skip_count
         else:
             skipped_dirs = []
+            skipped_batches = []
             idx_offset = 0
 
         # -- 9. Plan the jobs, so that scenario-gate sees those a sweep killed
@@ -923,6 +951,45 @@ class LaneletConstraintSweeper(Sweeper):
         # share it, those a --resume-from skips included, so it is left as
         # it was.
         owned_dirs = _owned_dirs(job_dirs, skipped_dirs)
+        # The directories no job owns where a job of this sweep was given up
+        # and is judged by no gate record of its own, with what its marker
+        # says -- the first such job.  Each later job there carries it in its
+        # unfinished marker and, once it ends or is interrupted, writes it
+        # again, dated after every file there, so that no other job's record
+        # hides it from the gate (#4079).
+        given_up = self._given_up
+        # A --resume-from rerun keeps such a marker a job it skips left in a
+        # directory it shares with a job it runs (is_marker_of).
+        skipped_cases: dict[Path, list[list[str]]] = {}
+        for paths, skipped_batch in zip(skipped_dirs, skipped_batches):
+            if paths is not None:
+                skipped_cases.setdefault(paths[1], []).append(
+                    case_overrides(skipped_batch, arguments)
+                )
+        run_cases: dict[Path, list[list[str]]] = {}
+        for run_dir, run_batch in zip(job_dirs, batches):
+            if run_dir is not None:
+                run_cases.setdefault(run_dir[0], []).append(
+                    case_overrides(run_batch, arguments)
+                )
+        for directory, cases in run_cases.items():
+            if directory not in skipped_cases:
+                continue
+            earlier = read_given_up(directory)
+            if earlier is not None and is_marker_of(
+                earlier[0], skipped_cases[directory], cases
+            ):
+                given_up[directory] = earlier
+        # A directory only jobs the rerun skips share, where the sweep died
+        # in one after an earlier one was given up: that one's marker, which
+        # the unfinished one carries, is left again, as no job of the rerun
+        # will (#4079).
+        for directory, cases in skipped_cases.items():
+            if directory in run_cases or len(cases) < 2:
+                continue
+            carried = carried_given_up(directory)
+            if carried is not None and is_marker_of(carried.overrides, cases, []):
+                leave_given_up(directory, carried)
 
         for local_idx, batch in enumerate(batches):
             idx = local_idx + idx_offset
@@ -933,6 +1000,12 @@ class LaneletConstraintSweeper(Sweeper):
             # The job's directory, where a job given up leaves its marker
             # (#1830).
             job_dir = job_dirs[local_idx]
+            # The job's directory when an earlier job of the sweep was given
+            # up there, which it shares (#4079).
+            shared_dir = (
+                job_dir[0] if job_dir is not None and job_dir[0] in given_up else None
+            )
+            self._shared_dir = shared_dir
             stems_before: set[str] = set()
             for attempt in range(max_attempts):
                 # Cooldown in the parent process (no CARLA state, SIGSEGV-safe).
@@ -990,8 +1063,16 @@ class LaneletConstraintSweeper(Sweeper):
                 # sweep killed with it (a segfault, the OOM killer, SIGKILL)
                 # leaves this marker, which scenario-gate refuses the sweep
                 # for (#1833).  It replaces any an earlier sweep left in the
-                # same directory, so this run of the job decides afresh.
-                since = _write_unfinished_marker(job_dir, batch, attempt + 1)
+                # same directory, so this run of the job decides afresh.  That
+                # of an earlier job of this sweep given up in a directory they
+                # share it carries, for a rerun of a sweep killed in this job,
+                # and it is left again once this job ends (#4079).
+                since = _write_unfinished_marker(
+                    job_dir,
+                    batch,
+                    attempt + 1,
+                    None if shared_dir is None else given_up[shared_dir],
+                )
                 logger.info(
                     "[%d/%d] Launching (attempt %d/%d): %s",
                     idx + 1,
@@ -1028,7 +1109,12 @@ class LaneletConstraintSweeper(Sweeper):
                         idx_offset + len(batches),
                         batch,
                     )
-                    _write_marker(job_dir, batch, exit_code, attempt + 1)
+                    if shared_dir is not None:
+                        # The earlier job's marker stays: it refuses the
+                        # directory as this one's would (#4079).
+                        leave_given_up(shared_dir, given_up[shared_dir])
+                    else:
+                        _write_marker(job_dir, batch, exit_code, attempt + 1)
                     sys.exit(_REFUSED_EXIT_CODE)
 
                 # The run may have ended with a verdict and the job died in
@@ -1104,7 +1190,12 @@ class LaneletConstraintSweeper(Sweeper):
             ):
                 # Ended with a verdict, passed or failed: its run wrote its
                 # result (and gate record), and is judged.
-                _remove_marker(job_dir[0])
+                if shared_dir is not None:
+                    # The marker of the earlier job given up there stays,
+                    # dated after what this job wrote (#4079).
+                    leave_given_up(shared_dir, given_up[shared_dir])
+                else:
+                    _remove_marker(job_dir[0])
             if not succeeded:
                 # Distinguish timeouts from other failures for the summary.
                 if exit_code is None:
@@ -1115,7 +1206,25 @@ class LaneletConstraintSweeper(Sweeper):
                     # result, so no gate record; the marker says so to
                     # scenario-gate (#1830).  A failed verdict wrote its
                     # record, and is judged.
-                    _write_marker(job_dir, batch, exit_code, attempt + 1, job_timeout)
+                    if shared_dir is not None:
+                        # The earliest job given up there keeps its marker,
+                        # which refuses the directory as this one's would
+                        # (#4079).
+                        leave_given_up(shared_dir, given_up[shared_dir])
+                    else:
+                        _write_marker(
+                            job_dir, batch, exit_code, attempt + 1, job_timeout
+                        )
+                        if (
+                            job_dir is not None
+                            and job_dir[0] not in owned_dirs
+                            and not judged_by_record(job_dir[0])
+                        ):
+                            # Kept for the later jobs in the directory, unless
+                            # its own gate record judges it (#2416, #4079).
+                            given_up[job_dir[0]] = given_up_of(
+                                batch, exit_code, attempt + 1, job_timeout
+                            )
                 logger.error(
                     "[%d/%d] Job FAILED after %d attempt(s) for overrides %s "
                     "— continuing.",

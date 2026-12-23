@@ -130,6 +130,37 @@ def test_a_given_up_marker_keeps_when_its_attempt_started(tmp_path: Path) -> Non
     assert '"since"' not in unfinished.read_text(encoding="utf-8")
 
 
+def test_a_marker_given_a_since_writes_it(tmp_path: Path) -> None:
+    # #4079: the marker of a job given up, written again over the unfinished
+    # marker of a later job in a directory they share, takes the "since" it
+    # is given, not that later job's attempt's start.
+    unfinished = write_case_unfinished(tmp_path, overrides=["b"], attempt=1)
+    os.utime(unfinished, (1000.5, 1000.5))
+    path = write_case_errored(
+        tmp_path,
+        overrides=["a"],
+        exit_code=1,
+        attempts=1,
+        reason="exit code 1",
+        since=2000.25,
+    )
+    assert path.read_text(encoding="utf-8") == _expected(
+        ["a"], 1, 1, "exit code 1", since=2000.25
+    )
+    assert marker_since(path) == 2000.25
+    # Never on the unfinished marker.
+    again = write_case_errored(
+        tmp_path,
+        overrides=["a"],
+        exit_code=None,
+        attempts=1,
+        reason=UNFINISHED_REASON,
+        unfinished=True,
+        since=2000.25,
+    )
+    assert '"since"' not in again.read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize(
     ("since", "expected"),
     [(5, 5.0), (5.5, 5.5), (True, None), ("5", None), (None, None), (10**400, None)],
@@ -457,3 +488,32 @@ def test_writing_over_a_fifo_marker_replaces_it(
     marker = promptly(_given_up, job)
     data = read_case_errored(marker)
     assert data is not None and "since" not in data
+
+
+def test_the_unfinished_marker_carrying_a_job_given_up(tmp_path: Path) -> None:
+    # #4079: laid out as json.dumps() lays out the whole object.
+    given_up = {
+        "overrides": ["+case=1", "x=ü"],
+        "exit_code": None,
+        "attempts": 2,
+        "reason": "timed out after 5s",
+    }
+    path = write_case_unfinished(
+        tmp_path, overrides=["+case=2"], attempt=1, given_up=given_up
+    )
+    expected = {
+        "schema": CASE_ERRORED_SCHEMA,
+        "overrides": ["+case=2"],
+        "exit_code": None,
+        "attempts": 1,
+        "reason": UNFINISHED_REASON,
+        "unfinished": True,
+        "given_up": given_up,
+    }
+    assert path.read_text(encoding="utf-8") == json.dumps(
+        expected, indent=2, ensure_ascii=False
+    )
+    data = read_case_errored(path)
+    assert data is not None and data["given_up"] == given_up
+    # The gate reads it as any unfinished marker: dated by itself.
+    assert marker_since(path) == path.stat().st_mtime

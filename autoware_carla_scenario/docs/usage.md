@@ -802,7 +802,21 @@ case did not finish, and removed once it ends with a verdict: a case whose
 sweep was killed with it (a segfault, the OOM killer, `SIGKILL`, Ctrl-C)
 leaves it as well. A case whose scenario ran and failed leaves none, nor does
 one a retry passed; one run again in the same directory replaces the marker
-an earlier run left as it starts.
+an earlier run left as it starts. In a job directory several cases of a
+lanelet sweep share (one `hydra.sweep.subdir` for all), the marker of the
+first case given up there without a gate record of its own is written again
+once each later case in it has ended, however, or the sweep was interrupted
+while it ran, dated after every file there: the gate counts it whatever the
+other cases' records say. A case given up after it wrote its gate record is
+judged by that record, as in a directory of its own. A later case given up
+or refused there leaves no marker of its own. A `--resume-from` rerun keeps
+the marker a case it skips left there -- given up, or unfinished when the
+sweep died in that case -- told by the case's own overrides; that of a case
+it runs again is replaced as the case starts. The rerun must expand the
+same cases: one whose command line changes a case's own overrides (a seed
+the sweep's grid reads) does not recognise the skipped case's marker, which
+then goes, as before ([Cases that
+raised](gate.md#cases-that-raised-no-record-so-the-set-is-refused), #4079).
 
 Before it launches the first case, the lanelet sweeper writes the sweep's
 plan, `sweep_plan.json`, into the sweep directory (`hydra.sweep.dir`): each
