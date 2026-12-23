@@ -381,7 +381,10 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
   or refused there leaves no marker of its own; the sweep's exit status
   still reports it. A job given up after it wrote its gate record is judged
   by that record, as in a directory of its own: its marker is not kept, and
-  a later job there removes it as before.
+  a later job there removes it as before. Hydra's basic sweeper, which runs
+  its cases one after another in the sweep's process, does the same for the
+  cases of that process sharing a directory (#4082); it has no
+  `--resume-from`.
 
   A `--resume-from` rerun keeps such a marker when it is that of a job the
   rerun skips and the gate counts it: the marker of a job given up, or the
@@ -435,11 +438,20 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
   job: the directory and the overrides of every job it is about to run. A
   planned job whose directory holds no gate record, no marker and no result
   never ran -- the sweep was killed before it got there -- and counts. (A job
-  with a result and no record ran a scenario without a gate.) A sweep that
+  with a result and no record ran a scenario without a gate.) Every job has
+  an entry of its own, so the line's "of M planned" counts the jobs. In a
+  directory several jobs share (one `hydra.sweep.subdir` for all), which
+  holds the runs of every job that started there, each job's entry says
+  whether it started (`"started"`, written `false` and set `true` by the
+  sweeper as the job's first attempt starts), and one that never did counts,
+  named by the directory and its place in the plan (`shared (planned job
+  3)`): a sweep stopped or killed in a job there still reports the jobs after
+  it (#4082). A sweep that
   is refused before it runs writes no plan; a sweep planned again into the
   same directory (`hydra.sweep.dir=` naming it again) replaces the plan there.
   A `--resume-from` rerun keeps the entries of the jobs it skips, whose
-  outputs are still there; every other earlier entry goes, so a new sweep
+  outputs are still there -- in a shared directory, the first entries there,
+  one per job it skips; every other earlier entry goes, so a new sweep
   into the directory, or a rerun that now expands to fewer jobs, is not
   refused for the earlier sweep's jobs it no longer has. A job the sweep runs
   replaces the earlier run's outputs too: before the job's first attempt the sweeper removes the run outputs

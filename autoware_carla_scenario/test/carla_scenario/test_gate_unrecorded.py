@@ -1334,3 +1334,114 @@ def test_a_plan_names_a_directory_that_is_not_utf8(tmp_path: Path) -> None:
     plan = write_sweep_plan(sweep, [(job, [override])])
     assert b"carte_\\udce9t\\udce9" in plan.read_bytes()
     assert read_sweep_plan(plan) == [(job, [override])]
+
+
+def test_a_plan_has_an_entry_per_job_of_a_shared_directory(tmp_path: Path) -> None:
+    """#4082: three jobs sharing one directory have three entries, each
+    saying whether its job started; the gate counts the one that never did,
+    whatever the runs of the others in the directory say, and the line
+    counts the jobs."""
+    from autoware_carla_scenario.gate.sweep_plan import (
+        mark_job_started,
+        read_sweep_plan_entries,
+    )
+
+    sweep = tmp_path / "sweep"
+    shared = sweep / "shared"
+    jobs = [(shared, [f"c={i}"]) for i in (1, 2, 3)]
+    plan = write_sweep_plan(sweep, jobs)
+    assert read_sweep_plan(plan) == jobs
+    assert [s for *_, s in read_sweep_plan_entries(plan)] == [False] * 3
+    # Jobs 1 and 2 ran there; the sweep was stopped before job 3.
+    shared.mkdir()
+    for stem in ("App", "App-1"):
+        (shared / f"{stem}{GATE_RECORD_SUFFIX}").write_text("{}")
+        (shared / f"{stem}_result.json").write_text("{}")
+    assert mark_job_started(sweep, shared, ["c=1"])
+    assert mark_job_started(sweep, shared, ["c=2"])
+    assert [s for *_, s in read_sweep_plan_entries(plan)] == [True, True, False]
+    lines, unreadable = unrecorded._unstarted_jobs(sweep)
+    assert unreadable == []
+    assert lines == [
+        f"{sweep}: 1 of 3 planned job(s) of the sweep never ran, and left no "
+        "gate record (shared (planned job 3)); the gate would be judged over "
+        "the runs that survived"
+    ]
+    assert mark_job_started(sweep, shared, ["c=3"])
+    assert unrecorded._unstarted_jobs(sweep) == ([], [])
+    # No entry of the job is left to say it started; none of another job.
+    assert not mark_job_started(sweep, shared, ["c=3"])
+    assert not mark_job_started(sweep, sweep / "0", ["c=1"])
+
+
+def test_a_plan_of_jobs_with_directories_of_their_own_is_as_before(
+    tmp_path: Path,
+) -> None:
+    """#4082: the default layout, a directory per job, is written as it was
+    (no ``"started"``), and a plan without it, an older one with a shared
+    directory folded into one entry included, is read from the directories."""
+    sweep = tmp_path / "sweep"
+    jobs = [(sweep / str(i), [f"c={i}"]) for i in range(2)]
+    plan = write_sweep_plan(sweep, jobs)
+    since = json.loads(plan.read_text())["jobs"][0]["since"]
+    expected = {
+        "schema": "autoware_carla_scenario.sweep_plan/1",
+        "jobs": [
+            {"dir": str(i), "overrides": [f"c={i}"], "since": since} for i in range(2)
+        ],
+    }
+    assert plan.read_text() == json.dumps(expected, indent=2, ensure_ascii=False)
+    # A plan of before #4082: the shared directory once, no "started".
+    folded = {
+        "schema": "autoware_carla_scenario.sweep_plan/1",
+        "jobs": [{"dir": "shared", "overrides": ["c=3"]}],
+    }
+    plan.write_text(json.dumps(folded))
+    lines, _ = unrecorded._unstarted_jobs(sweep)
+    assert len(lines) == 1 and "1 of 1 planned job(s)" in lines[0]
+    assert "(shared)" in lines[0]
+    (sweep / "shared").mkdir()
+    (sweep / "shared" / "App_result.json").write_text("{}")
+    assert unrecorded._unstarted_jobs(sweep) == ([], [])
+
+
+def test_a_resume_keeps_an_entry_per_job_it_skips_in_a_shared_directory(
+    tmp_path: Path,
+) -> None:
+    """#4082: a ``--resume-from 3`` rerun of three jobs sharing a directory
+    keeps the first two entries there, one per job it skips, with whether
+    they started, and plans job 3 again; of an older plan holding one entry
+    for the directory, it keeps that one."""
+    from autoware_carla_scenario.gate.sweep_plan import (
+        mark_job_started,
+        read_sweep_plan_entries,
+    )
+
+    sweep = tmp_path / "sweep"
+    shared = sweep / "shared"
+    plan = write_sweep_plan(sweep, [(shared, [f"c={i}"]) for i in (1, 2, 3)])
+    assert mark_job_started(sweep, shared, ["c=1"])
+    write_sweep_plan(sweep, [(shared, ["c=3", "new"])], [shared, shared])
+    assert [(o, s) for _j, o, _t, s in read_sweep_plan_entries(plan)] == [
+        (["c=1"], True),
+        (["c=2"], False),
+        (["c=3", "new"], False),
+    ]
+    # Job 2 never started in the earlier sweep, killed in job 1: it counts.
+    lines, _ = unrecorded._unstarted_jobs(sweep)
+    assert "2 of 3 planned job(s)" in lines[0], lines
+    assert "(shared (planned job 2), shared (planned job 3))" in lines[0], lines
+    # An older plan, the directory folded into one entry.
+    plan.write_text(
+        json.dumps(
+            {
+                "schema": "autoware_carla_scenario.sweep_plan/1",
+                "jobs": [{"dir": "shared", "overrides": ["c=2"], "since": 1.0}],
+            }
+        )
+    )
+    write_sweep_plan(sweep, [(shared, ["c=3"])], [shared, shared])
+    assert [(o, s) for _j, o, _t, s in read_sweep_plan_entries(plan)] == [
+        (["c=2"], None),
+        (["c=3"], False),
+    ]
