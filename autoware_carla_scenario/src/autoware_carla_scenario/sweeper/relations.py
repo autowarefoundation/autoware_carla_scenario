@@ -446,37 +446,90 @@ def _type(tree: Any, types: Mapping[str, str], label: str) -> str | None:
     raise TypeError(f"not an expression: {tree!r}")
 
 
-def _evaluate(tree: Any, values: Mapping[str, Any]) -> Any:
-    """*tree* on plain values: a float, a string or a bool."""
+def _evaluate(tree: Any, values: Mapping[str, Any], *, exact: bool = False) -> Any:
+    """*tree* on plain values: a float, a string or a bool.  With *exact*, a
+    number is a :class:`~fractions.Fraction` (a float's binary value), and so
+    is the arithmetic: what Z3 makes of *tree* on these values."""
     if isinstance(tree, _Lit):
-        return float(tree.value) if isinstance(tree.value, Fraction) else tree.value
+        if isinstance(tree.value, Fraction) and not exact:
+            return float(tree.value)
+        return tree.value
     if isinstance(tree, _Key):
-        return values[tree.key]
+        value = values[tree.key]
+        if exact and not isinstance(value, (bool, str)):
+            return Fraction(value)
+        return value
+
+    def sub(part: Any) -> Any:
+        return _evaluate(part, values, exact=exact)
+
     if isinstance(tree, _Arith):
-        return _ARITH[tree.op](
-            _evaluate(tree.left, values), _evaluate(tree.right, values)
-        )
+        return _ARITH[tree.op](sub(tree.left), sub(tree.right))
     if isinstance(tree, _Call):
-        args = [_evaluate(a, values) for a in tree.args]
+        args = [sub(a) for a in tree.args]
         if tree.name == "abs":
             return abs(args[0])
         return min(args) if tree.name == "min" else max(args)
     if isinstance(tree, _Compare):
-        return _COMPARE[tree.op](
-            _evaluate(tree.left, values), _evaluate(tree.right, values)
-        )
+        return _COMPARE[tree.op](sub(tree.left), sub(tree.right))
     if isinstance(tree, _In):
-        found = _evaluate(tree.item, values) in [
-            _evaluate(o, values) for o in tree.options
-        ]
+        found = sub(tree.item) in [sub(o) for o in tree.options]
         return found != tree.negated
     if isinstance(tree, _BoolOp):
         if tree.op == "and":
-            return all(_evaluate(o, values) for o in tree.operands)
-        return any(_evaluate(o, values) for o in tree.operands)
+            return all(sub(o) for o in tree.operands)
+        return any(sub(o) for o in tree.operands)
     if isinstance(tree, _Not):
-        return not _evaluate(tree.operand, values)
+        return not sub(tree.operand)
     raise TypeError(f"not an expression: {tree!r}")
+
+
+def _fold(tree: Any, constants: Mapping[str, Any]) -> Any:
+    """*tree* with each largest part that names no key but *constants*, and
+    that Python evaluates (:func:`_evaluate`) otherwise than Z3's exact
+    arithmetic on the floats' binary values does, replaced by Python's value:
+    a term by its float, a condition by its bool.  Z3 then decides the rest
+    on the values Python has: in exact arithmetic ``36 / 3.6`` is a hair
+    under 10, in Python it is 10 (#4055).  A part both evaluate alike is
+    kept as it is, so Z3 is handed what it was before.
+
+    A part that divides by zero in one of the two (or overflows, or comes out
+    infinite) is kept and its operands folded instead, so Z3 sees the divisor
+    Python sees, and fails the comparison where :meth:`Relation.holds` fails
+    the relation."""
+    if _keys(tree) <= constants.keys():
+        try:
+            value = _evaluate(tree, constants)
+        except (ZeroDivisionError, OverflowError):
+            value = None
+        try:
+            exact = _evaluate(tree, constants, exact=True)
+        except ZeroDivisionError:
+            exact = None
+        if isinstance(value, (bool, str)):
+            return tree if value == exact else _Lit(value)
+        if isinstance(value, (int, float)) and math.isfinite(value):
+            return tree if Fraction(value) == exact else _Lit(Fraction(value))
+        if value is None and exact is None:
+            # Both divide by zero: Z3 fails it as Python does.
+            return tree
+    if isinstance(tree, _Arith):
+        return _Arith(
+            tree.op, _fold(tree.left, constants), _fold(tree.right, constants)
+        )
+    if isinstance(tree, _Compare):
+        return _Compare(
+            tree.op, _fold(tree.left, constants), _fold(tree.right, constants)
+        )
+    if isinstance(tree, _Call):
+        return _Call(tree.name, tuple(_fold(a, constants) for a in tree.args))
+    if isinstance(tree, _In):
+        return _In(_fold(tree.item, constants), tree.options, tree.negated)
+    if isinstance(tree, _BoolOp):
+        return _BoolOp(tree.op, tuple(_fold(o, constants) for o in tree.operands))
+    if isinstance(tree, _Not):
+        return _Not(_fold(tree.operand, constants))
+    return tree
 
 
 @dataclass(frozen=True)
@@ -971,18 +1024,26 @@ class RelationSolver:
             for i, r in enumerate(self.relations)
             if r.keys <= constants.keys()
         }
+        # One that mixes them with drawn keys has its parts of the case's
+        # values alone folded to their Python values first: `v / 3.6 >= 10
+        # and d < 3` dropped the case at v = 36 just the same (#4055).
+        folded = {
+            i: _fold(r.formula, constants)
+            for i, r in enumerate(self.relations)
+            if i not in decided
+        }
         case = _Case(
             constants=constants,
             env=env,
             formulas=[
-                decided[i] if i in decided else _z3_formula(z3, r.formula, env)
-                for i, r in enumerate(self.relations)
+                decided[i] if i in decided else _z3_formula(z3, folded[i], env)
+                for i in range(len(self.relations))
             ],
             relaxed=[
                 decided[i]
                 if i in decided
-                else _z3_formula(z3, r.formula, env, relax=True)
-                for i, r in enumerate(self.relations)
+                else _z3_formula(z3, folded[i], env, relax=True)
+                for i in range(len(self.relations))
             ],
             bounds=bounds,
         )
