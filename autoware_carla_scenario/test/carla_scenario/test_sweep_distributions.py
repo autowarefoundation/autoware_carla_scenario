@@ -212,6 +212,41 @@ def test_only_a_list_with_a_distribution_type_is_one() -> None:
     assert not is_distribution([])
 
 
+#: A ``type`` that is no name: a list or a mapping does not even hash (#4067).
+_NAMELESS_TYPES: list[Any] = [["values"], {"values": 1}, 5, 1.5, True]
+
+
+def _hydra(items: list[Any]) -> Any:
+    """*items* as a Hydra config hands them over: a ListConfig of DictConfigs."""
+    from omegaconf import OmegaConf
+
+    return OmegaConf.create({"items": items})["items"]
+
+
+@pytest.mark.parametrize("kind", _NAMELESS_TYPES)
+@pytest.mark.parametrize("wrap", [list, _hydra])
+def test_a_type_that_is_no_name_is_no_distribution(kind: Any, wrap: Any) -> None:
+    items = wrap([{"type": kind, "values": [20, 30]}])
+    assert not is_distribution(items)
+    with pytest.raises(ValueError) as error:
+        parse_distribution(_DIST, items)
+    message = str(error.value)
+    assert message.startswith(
+        f"sweep.constraints.{_DIST}.type must name a distribution "
+        "(uniform, normal or values), got "
+    ), message
+    assert repr(kind) in message or str(kind) in message
+
+
+def test_a_named_or_missing_type_reads_as_before() -> None:
+    for wrap in (list, _hydra):
+        assert is_distribution(wrap([{"type": "values", "values": [1]}]))
+        assert not is_distribution(wrap([{"type": None}, {"values": [1]}]))
+        for items in ([{"type": "beta"}], [{"values": [1]}], [{"type": None}]):
+            with pytest.raises(ValueError, match="nothing else; got 1 item"):
+                parse_distribution(_DIST, wrap(items))
+
+
 # -- The sweep -----------------------------------------------------------------
 
 

@@ -1202,6 +1202,19 @@ def test_validator_refuses_a_bound_the_condition_refuses(
             {"lanelet_id": _LANELET, "start_time": -1.0},
             "start_time",
         ),
+        # No end time is "never" (FOREVER_S), which it must start before (#4067).
+        (
+            "stalled_object",
+            "car",
+            {"lanelet_id": _LANELET, "start_time": 1e9},
+            "start_time",
+        ),
+        (
+            "stalled_object",
+            "car",
+            {"lanelet_id": _LANELET, "start_time": 2e9, "end_time": None},
+            "start_time",
+        ),
         (
             "construction_zone",
             None,
@@ -1326,6 +1339,107 @@ def test_validator_refuses_a_bound_the_action_refuses(
     assert any(p.endswith(f".{field}") for p in paths), _errors(report)
     with pytest.raises(ValueError):
         _build(document)
+
+
+# -- a Position condition's stretch (#4067) ----------------------------------
+
+#: Each Position condition, with the fields that place it on the fixture map.
+_POSITIONS = [
+    ("entity_lane_position", {"entity": "car", "lanelet_id": _LANELET}),
+    ("entity_road_position", {"entity": "car", "road_id": "1", "lane_id": -1}),
+]
+
+
+def _position(type_id: str, place: dict[str, Any], **bounds: Any) -> dict[str, Any]:
+    spec = registry.get_condition_spec(type_id)
+    assert spec is not None
+    params = {**registry.default_params(spec.fields), **place, **bounds}
+    return {"type": type_id, "params": params}
+
+
+def _stretch_errors(report: ValidationReport) -> list[tuple[str, str]]:
+    return [
+        (i.path, i.message) for i in report.errors if i.path.endswith(("_min", "_max"))
+    ]
+
+
+@pytest.mark.parametrize(("type_id", "place"), _POSITIONS)
+@pytest.mark.parametrize(
+    ("bounds", "field", "message"),
+    [
+        ({"s_min": 20.0, "s_max": 10.0}, "s_min", "s_min (20) is above s_max (10)"),
+        ({"t_min": 1.0, "t_max": -1.0}, "t_min", "t_min (1) is above t_max (-1)"),
+        ({"s_min": "20", "s_max": 10}, "s_min", "s_min (20) is above s_max (10)"),
+    ],
+)
+def test_validator_refuses_an_inverted_position_stretch(
+    type_id: str,
+    place: dict[str, Any],
+    bounds: dict[str, Any],
+    field: str,
+    message: str,
+) -> None:
+    """``s >= s_min AND s <= s_max`` never holds with s_min above s_max: the
+    card would never fire, and the run would time out."""
+    report = validate_document(_document(trigger=_position(type_id, place, **bounds)))
+    ((path, text),) = _stretch_errors(report)
+    assert path == f"assertions.pass[0].{field}"
+    assert text.startswith(f"{message}:"), text
+
+
+@pytest.mark.parametrize(("type_id", "place"), _POSITIONS)
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        # Equal bounds hold at that one s (>= and <=).
+        {"s_min": 10.0, "s_max": 10.0, "t_min": -0.5, "t_max": -0.5},
+        {"s_min": 0.0, "s_max": 30.0, "t_min": -1.0, "t_max": 1.0},
+        # One side alone is a one-sided rule, with nothing to compare.
+        {"s_min": 20.0},
+        {"t_max": -5.0},
+        {},
+    ],
+)
+def test_validator_accepts_a_position_stretch_that_can_hold(
+    type_id: str, place: dict[str, Any], bounds: dict[str, Any]
+) -> None:
+    report = validate_document(_document(trigger=_position(type_id, place, **bounds)))
+    assert not _stretch_errors(report), _errors(report)
+
+
+def _parameterised_position(
+    sweep: Optional[dict[str, Any]], **bounds: Any
+) -> ScenarioDocument:
+    raw = _document(trigger=_position(*_POSITIONS[0], **bounds)).to_yaml_dict()
+    raw["parameters"] = [{"name": "low", "default": 5.0, "min": 0.0, "max": 50.0}]
+    if sweep is not None:
+        raw["sweep"] = sweep
+    return ScenarioDocument.model_validate(raw)
+
+
+def test_a_parameterised_position_stretch_is_checked_case_by_case() -> None:
+    """A ``${...}`` bound is judged at the defaults and at each grid point,
+    as every concrete check is, and never crashes the check as written."""
+    accepted = _parameterised_position(None, s_min="${low}", s_max=10.0)
+    assert not _stretch_errors(validate_document(accepted))
+    equal = _parameterised_position(None, s_min="${low}", s_max="${low}")
+    assert not _stretch_errors(validate_document(equal))
+    at_default = _parameterised_position(None, s_min="${low * 4}", s_max=10.0)
+    assert _stretch_errors(validate_document(at_default)) == [
+        (
+            "assertions.pass[0].s_min",
+            "s_min (20) is above s_max (10): the position can never be inside "
+            "the stretch.",
+        )
+    ]
+    swept = _parameterised_position(
+        {"constraints": {"low": [{"type": "values", "values": [5.0, 20.0]}]}},
+        s_min="${low}",
+        s_max=10.0,
+    )
+    ((path, text),) = _stretch_errors(validate_document(swept))
+    assert path == "assertions.pass[0].s_min"
+    assert "low=20" in text and "s_min (20) is above s_max (10)" in text, text
 
 
 def test_every_traffic_mean_field_has_the_runtimes_bounds() -> None:

@@ -704,6 +704,26 @@ def test_sweep_checks() -> None:
     assert "'zero'" in errors["sweep.derived.target_distance_m"]
 
 
+@pytest.mark.parametrize("kind", [["values"], {"values": 1}, 3, None])
+def test_a_distribution_type_that_is_no_name_is_an_error(kind: Any) -> None:
+    """Not a TypeError out of the validator (#4067): the constraint is
+    refused, naming it."""
+
+    def mutate(raw: dict[str, Any]) -> None:
+        raw["sweep"]["constraints"]["vut_speed_kmh"] = [
+            {"type": kind, "values": [20, 30]}
+        ]
+
+    errors = dict(_issues(_with(mutate)))
+    message = errors["sweep.constraints.vut_speed_kmh"]
+    if kind is None:
+        assert "nothing else; got 1 item(s)" in message, message
+    else:
+        assert message.startswith(
+            "sweep.constraints.vut_speed_kmh.type must name a distribution"
+        ), message
+
+
 @pytest.mark.parametrize("keep_grid", [True, False])
 def test_a_document_sweep_seed_without_a_distribution_is_an_error(
     keep_grid: bool,
