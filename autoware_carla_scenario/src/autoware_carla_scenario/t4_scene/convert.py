@@ -547,6 +547,13 @@ def _local_map(log: _Log, lanelet2_path: Path) -> Optional[_Map]:
         )
         return None
     path = lanelet2_path.resolve()
+    if not path.is_file():
+        logger.warning(
+            "The driver's local map %s is not here; writing without a map "
+            "(pass --lanelet2 to relocate it)",
+            path,
+        )
+        return None
     # Every point at its local tags as it is read, so the resource, the lanes
     # and the route graph (which places the points there again, a no-op) are
     # all in that frame: not a projection of the auxiliary lat/lon.

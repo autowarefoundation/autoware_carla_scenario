@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from base64 import b64decode, b64encode
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -95,17 +96,20 @@ class Decisions:
         stamps = np.asarray(array_from_proto(scene.timestamps_ns)) + offset
         scene.timestamps_ns.CopyFrom(array_to_proto(stamps))
         routes: list[tuple[int, list[int]]] = []
+        # Re-encoding the same source OSM can round coordinates differently.
+        if scene.HasField("map") and any(
+            obs.get("map_sha256", scene.map.sha256) != scene.map.sha256
+            for obs in self.observations.values()
+        ):
+            logging.getLogger(__name__).warning(
+                "Live and exported T4Scene map encodings differ; verify the source Lanelet2 map"
+            )
         for frame, obs in self.observations.items():
             stamp = offset + (frame - frames[0]) * tick_ns
             if obs["scene_id"] != identity or obs["timestamp_ns"] != stamp:
                 raise ValueError(
                     "driver Scene identity or clock changed during the run"
                 )
-            if (
-                scene.HasField("map")
-                and obs.get("map_sha256", scene.map.sha256) != scene.map.sha256
-            ):
-                raise ValueError("live and exported T4Scene maps differ")
             ids = obs["lanelet_ids"]
             if not routes or ids != routes[-1][1]:
                 routes.append((frame, ids))

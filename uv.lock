@@ -385,7 +385,7 @@ requires-dist = [
     { name = "autoware-carla-scenario-rerun", marker = "extra == 'rerun-lidar'", specifier = ">=0.5,<0.6" },
     { name = "autoware-carla-scenario-rerun", extras = ["viewer"], marker = "extra == 'viewer'", specifier = ">=0.5,<0.6" },
     { name = "autoware-carla-scenario-t4", marker = "extra == 't4'", specifier = ">=0.1,<0.2" },
-    { name = "carla-driver-interface", git = "https://github.com/xtk8532704/carla_driver_interface.git?rev=347d8bb912829ce3b41471f834f02708bbd53e46" },
+    { name = "carla-driver-interface", git = "https://github.com/xtk8532704/carla_driver_interface.git?rev=83853256e8c0ea4f5958680c839bde4fff455078" },
     { name = "carla-pack-registry", marker = "extra == 'pack'", specifier = ">=0.6,<0.7" },
     { name = "cyclonedds", marker = "python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'ros2'", specifier = ">=11.0.1" },
     { name = "eclipse-sumo", marker = "extra == 'sumo'", specifier = ">=1.23" },
@@ -630,7 +630,7 @@ wheels = [
 [[package]]
 name = "carla-driver-interface"
 version = "2.10.1"
-source = { git = "https://github.com/xtk8532704/carla_driver_interface.git?rev=347d8bb912829ce3b41471f834f02708bbd53e46#347d8bb912829ce3b41471f834f02708bbd53e46" }
+source = { git = "https://github.com/xtk8532704/carla_driver_interface.git?rev=83853256e8c0ea4f5958680c839bde4fff455078#83853256e8c0ea4f5958680c839bde4fff455078" }
 dependencies = [
     { name = "grpcio", marker = "sys_platform != 'emscripten'" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },

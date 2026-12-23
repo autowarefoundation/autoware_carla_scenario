@@ -305,6 +305,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: The turn indicators last lit at the policy's request; ``NO_COMMAND``
         #: until it asks for any.
         self._turn_indicator: TurnIndicator = TurnIndicator.NO_COMMAND
+        self._pending_indicator: Optional[tuple[int, str]] = None
         self._tick_us = round(self._config.simulation_timestep_s * _US_PER_S)
         self._control_step_us = round(self._config.policy_timestep_s * _US_PER_S)
         self._planning_step_us = (
@@ -499,6 +500,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._world = world
         self._acceleration.reset()
         self._turn_indicator = TurnIndicator.NO_COMMAND
+        self._pending_indicator = None
         # A new session: nothing of a previous run's plans or control state.
         self._control_output = None
         self._needs_active_control = False
@@ -651,6 +653,14 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
 
         if not actuate:
             return
+
+        # A control-only tick can be the first active tick. Keep the latest
+        # explicit command from the run-up until then, unless superseded.
+        if self._pending_indicator is not None and (
+            self._config.output_mode != "control" or self._warmup is None
+        ):
+            self._show_turn_indicator(actor, *self._pending_indicator)
+            self._pending_indicator = None
 
         if self._warmup is not None:
             # The policy plans, but the run-up carries the ego.
@@ -1248,14 +1258,20 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         outcome = self._client.drive(self._sim_time_us, step.query_us, renderer_data)
         plan = outcome.trajectory
         indicator = outcome.turn_indicator
-        if outcome.planning_output:
+        # Both outputs use the same clock. A requested Scene may not be
+        # available yet during the run-up. Never retain an unanchored plan.
+        plan_anchor = scene_anchor_ns
+        if plan_anchor is None and not self._config.t4_scene:
+            plan_anchor = self._sim_time_us * 1000
+        preroll = not actuate or self._warmup is not None
+        if outcome.planning_output and not (preroll and plan_anchor is None):
             if not step.plan:
                 raise RuntimeError(
                     "received PlanningOutput outside a scheduled planning step"
                 )
             plan, planned_indicator = planning_output_to_local(
                 outcome.planning_output,
-                scene_anchor_ns=scene_anchor_ns,
+                scene_anchor_ns=plan_anchor,
                 time_now_us=self._sim_time_us,
                 anchor=observation.pose,
             )
@@ -1328,8 +1344,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             # Keep the last target for the recorder. The tick stops before actuation.
             self._terminate("The driver policy requested session termination")
 
-        if actuate and (self._config.output_mode != "control" or self._warmup is None):
-            self._show_turn_indicator(actor, indicator, outcome.policy_name)
+        if indicator != TurnIndicator.NO_COMMAND:
+            self._pending_indicator = (indicator, outcome.policy_name)
 
     def _accept_control(
         self,

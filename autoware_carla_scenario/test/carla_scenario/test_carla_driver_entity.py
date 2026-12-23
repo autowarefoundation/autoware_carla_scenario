@@ -2615,6 +2615,77 @@ def test_trajectory_mode_rejects_a_single_future_pose(
         entity.on_tick(world, 0.0)
 
 
+@pytest.mark.parametrize("stamp", [50_000_000, 49_000_000])
+def test_plan_and_control_use_the_request_clock_without_a_scene(
+    monkeypatch: pytest.MonkeyPatch, stamp: int
+) -> None:
+    entity, client = _entity(output_mode="control", t4_scene=False)
+    world = _world_with_route()
+    entity.on_scenario_start(world)
+    monkeypatch.setattr(
+        client,
+        "drive",
+        lambda *_: DriveOutcome(
+            Trajectory.empty(),
+            planning_output=_single_pose_plan(stamp),
+            control_output=ControlOutput(50_000_000, 0.0, 2.0),
+        ),
+    )
+    if stamp != 50_000_000:
+        with pytest.raises(ValueError, match="PlanningOutput timestamp"):
+            entity.on_tick(world, 0.0)
+        return
+    entity.on_tick(world, 0.0)
+    assert entity.debug_control_output() is not None
+    assert entity.debug_markers() is not None
+
+
+@pytest.mark.parametrize("override", [0, 1, 3])
+def test_held_plan_lights_are_applied_on_the_first_active_control_tick(
+    monkeypatch: pytest.MonkeyPatch, override: int, tmp_path: Path
+) -> None:
+    from t4scene.protobuf import planning_output_pb2
+
+    entity, client = _entity(
+        output_mode="control",
+        warmup_s=0.05,
+        policy_timestep_s=0.05,
+        planning_timestep_s=0.1,
+        send_renderer_data=True,
+        t4_scene=True,
+        map_dir=str(tmp_path),
+    )
+    actor = entity.actor
+    assert isinstance(actor, MagicMock)
+    actor.id, actor.type_id = 1, "vehicle.lincoln.mkz"
+    _placed(actor)
+    entity.set_initial_speeds({1: 2.0})
+    world, _ = _warmup_world()
+    monkeypatch.setattr(entity, "_write_map", lambda: None)
+    entity.on_scenario_start(world)
+    monkeypatch.setattr(
+        entity,
+        "_renderer_data",
+        lambda obs, _: (b"scene", obs.timestamp_us * 1000, None),
+    )
+    plan = planning_output_pb2.PlanningOutput.FromString(_single_pose_plan(0))
+    plan.turn_indicator = 2
+
+    def decide(now: int, *args: Any) -> DriveOutcome:
+        return DriveOutcome(
+            Trajectory.empty(),
+            planning_output=plan.SerializeToString() if now == 0 else b"",
+            turn_indicator=override if now else 0,
+            control_output=ControlOutput(now * 1000, 0.0, 2.0),
+        )
+
+    monkeypatch.setattr(client, "drive", decide)
+    entity.on_tick(world, 0.0)
+    assert entity.turn_indicator == TurnIndicator.NO_COMMAND
+    entity.on_tick(world, _TICK_S)
+    assert entity.turn_indicator == (override or TurnIndicator.ENABLE_LEFT)
+
+
 def test_no_scene_command_must_match_the_request_clock() -> None:
     entity, _ = _entity(
         output_mode="control", control_outputs=(ControlOutput(0, 0, 2),)

@@ -895,8 +895,9 @@ def test_a_map_set_s_lanelet2_is_read_in_its_local_frame() -> None:
     assert np.allclose(np.sort(resource_xy, axis=0), np.sort(tags, axis=0))
 
 
+@pytest.mark.parametrize("relocation", ["same", "reencoded", "missing"])
 def test_recording_starts_between_planning_and_control_decisions(
-    tmp_path: Path,
+    tmp_path: Path, relocation: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Keep the plan held at startup once and replay the policy's local map."""
     from t4scene import PlanningOutput
@@ -934,9 +935,26 @@ def test_recording_starts_between_planning_and_control_decisions(
         recorder.record_driver_scene(ego)
         recorder.record_driver_scene(ego)
     recorder.close()
-    result = trajectory_log_to_t4_scene(recorder.path)
     assert scene is not None and scene.map.sha256
-    assert result.scene.map.sha256 == scene.map.sha256
+    if relocation == "missing":
+        assert live.local_map is not None
+        recorder.path.write_text(
+            recorder.path.read_text().replace(
+                str(live.local_map), str(tmp_path / "missing.osm")
+            )
+        )
+    elif relocation == "reencoded":
+        recorder.path.write_text(
+            recorder.path.read_text().replace(scene.map.sha256, "f" * 64)
+        )
+    result = trajectory_log_to_t4_scene(recorder.path)
+    if relocation == "missing":
+        assert not result.scene.HasField("map")
+        assert "without a map" in caplog.text
+    else:
+        assert result.scene.map.sha256 == scene.map.sha256
+        if relocation == "reencoded":
+            assert caplog.text.count("map encodings differ") == 1
     assert result.planning_outputs is not None
     assert [p.timestamp_ns for p in result.planning_outputs.outputs] == [0]
     assert recorder.path.read_text().count('"driver_scene"') == 4
