@@ -5857,7 +5857,7 @@ def test_the_wider_names_never_send_what_the_scrub_before_filtered(
     def markers(scrubbed: str) -> set[str]:
         return set(re.findall(r"M\d{4}Q", scrubbed))
 
-    scrubs = (
+    scrubs: tuple[Callable[[str], str], ...] = (
         scrub._scrub_log_text,
         scrub._scrub_argument,
         crash_report._scrub_string,

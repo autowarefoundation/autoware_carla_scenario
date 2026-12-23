@@ -303,11 +303,11 @@ impl Formula {
             },
             Formula::Always { arg, interval } => Formula::Always {
                 arg: boxed(arg)?,
-                interval: *interval,
+                interval: non_empty(*interval)?,
             },
             Formula::Eventually { arg, interval } => Formula::Eventually {
                 arg: boxed(arg)?,
-                interval: *interval,
+                interval: non_empty(*interval)?,
             },
         })
     }
@@ -355,6 +355,17 @@ impl Formula {
             }
         }
     }
+}
+
+/// `interval`, unless it is empty: evaluating `[a, b]` with `a > b` would
+/// reduce over no values at all.
+fn non_empty(interval: Option<Interval>) -> Result<Option<Interval>, Error> {
+    if let Some(Interval(lower, Some(upper))) = interval {
+        if lower > upper {
+            return Err(Error::new(format!("interval [{lower}, {upper}] is empty")));
+        }
+    }
+    Ok(interval)
 }
 
 // -- reductions -----------------------------------------------------------------
@@ -636,6 +647,27 @@ mod tests {
         .unwrap();
         let resolved = named.resolved(&["speed"]).unwrap();
         assert_eq!(resolved, always(gt(0, -0.05), Some(Interval(0, None))));
+    }
+
+    #[test]
+    fn an_empty_interval_is_refused_when_resolved() {
+        for f in [
+            always(gt(0, 0.0), Some(Interval(3, Some(1)))),
+            not(eventually(gt(0, 0.0), Some(Interval(3, Some(1))))),
+        ] {
+            let error = f.resolved(&["x"]).unwrap_err();
+            assert!(
+                error.to_string().contains("interval [3, 1] is empty"),
+                "{error}"
+            );
+        }
+        for interval in [
+            Interval(2, Some(2)),
+            Interval(0, Some(2)),
+            Interval(4, None),
+        ] {
+            assert!(always(gt(0, 0.0), Some(interval)).resolved(&["x"]).is_ok());
+        }
     }
 
     #[test]
