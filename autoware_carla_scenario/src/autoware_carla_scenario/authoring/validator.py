@@ -1661,10 +1661,10 @@ def _check_spans(out: _Collector, path: str, node: ActionNode) -> None:
     their defaults, as the compiler builds them (#2281): an end_s of 50
     before the default start_s of 100 is no zone either.
 
-    ``FOREVER_S`` is read only when it is compared, for a stalled object
-    that ends after it starts or has no end time (its start must then be
-    before ``FOREVER_S``, #4067): its lazy import pulls in the actions (and
-    CARLA), which no other card needs.
+    ``FOREVER_S`` is compared only for a stalled object that ends after it
+    starts or has no end time (its start must then be before ``FOREVER_S``,
+    #4067).  It is read from :mod:`..constants`, which loads neither the
+    actions nor CARLA.
     """
     start_time = _node_number(node, "start_time")
     end_time = _node_number(node, "end_time")
@@ -1701,9 +1701,11 @@ def _report(
 
 
 def _stalled_forever_s() -> float:
-    from ..actions.stalled_object import FOREVER_S  # noqa: PLC0415
+    """:data:`~..actions.stalled_object.FOREVER_S`, without importing the
+    actions (and CARLA) for it."""
+    from ..constants import STALLED_OBJECT_FOREVER_S  # noqa: PLC0415
 
-    return FOREVER_S
+    return STALLED_OBJECT_FOREVER_S
 
 
 def _check_traffic_parameters(out: _Collector, path: str, node: ActionNode) -> None:

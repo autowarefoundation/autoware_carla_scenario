@@ -678,3 +678,34 @@ def test_route_progress_warning_defaults_its_tolerance() -> None:
     assert route_progress_warning(-1e-7, "start", "equal_to", 1e-8, 1e-6) is not None
     assert route_progress_warning(-1.0, None, "less_than", None, 1e-6) is None
     assert route_progress_warning(-1.0, "start", "bogus", None, 1e-6) is None
+
+
+def test_a_stalled_object_is_checked_without_loading_carla() -> None:
+    """The editor validates a stalled object, with no end time or past its
+    "never", without the actions or a simulator: FOREVER_S comes from the
+    constants (#4067)."""
+    import subprocess  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+
+    code = (
+        "import sys\n"
+        "from autoware_carla_scenario.authoring import validator\n"
+        "from autoware_carla_scenario.authoring.models import ActionNode\n"
+        "for params in ({}, {'start_time': 2e9}, {'start_time': 1, 'end_time': 5}):\n"
+        "    out = validator._Collector()\n"
+        "    node = ActionNode.model_validate(\n"
+        "        {'id': 'a', 'type': 'stalled_object', 'params': params})\n"
+        "    validator._check_spans(out, 'actions[0]', node)\n"
+        "    assert bool(out.issues) == ('start_time' in params\n"
+        "        and params['start_time'] >= 1e9), out.issues\n"
+        "assert 'typesafe_carla.carla' not in sys.modules\n"
+        "assert 'autoware_carla_scenario.actions' not in sys.modules\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_the_validators_forever_is_the_actions() -> None:
+    """The constant the validator reads is the one the action builds with."""
+    from autoware_carla_scenario.actions.stalled_object import FOREVER_S  # noqa: PLC0415
+
+    assert validator._stalled_forever_s() == FOREVER_S
