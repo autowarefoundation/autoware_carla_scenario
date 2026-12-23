@@ -15,6 +15,7 @@ from typing import Any, Iterator
 import pytest
 
 import lanelet2.geometry
+import lanelet2.traffic_rules
 
 from autoware_carla_scenario.constants import EGO_ROLE_NAME
 from autoware_carla_scenario.coordinate.map_manager import MapManager
@@ -128,6 +129,54 @@ def _fake_lanelet(**tags: str) -> Any:
     return SimpleNamespace(id=1, attributes=dict(tags))
 
 
+def _lanelet2_lanelet(**tags: str) -> Any:
+    """A Lanelet2 urban road lanelet tagged *tags*."""
+    from lanelet2.core import AttributeMap, Lanelet, LineString3d, Point3d, getId
+
+    def line(y: float) -> Any:
+        return LineString3d(
+            getId(), [Point3d(getId(), 0.0, y, 0.0), Point3d(getId(), 10.0, y, 0.0)]
+        )
+
+    attributes = AttributeMap({"subtype": "road", "location": "urban", **tags})
+    return Lanelet(getId(), line(0.0), line(3.0), attributes)
+
+
+#: ``speed_limit`` tags Lanelet2's traffic rules read a velocity off, as
+#: lanelet2_core and simple-lanelet2 alike do: no unit is km/h; km/h, kmh,
+#: m/s, mps, m/h and mph, with or without blanks before them, are converted.
+_LANELET2_SPEED_LIMITS = [
+    "50",
+    "50 km/h",
+    "50km/h",
+    "50kmh",
+    "50 kmh",
+    "50  km/h",
+    "50\tkm/h",
+    "50km/hour",
+    "50 km/h ",
+    "  50  km/h  ",
+    "30 mph",
+    "30mph",
+    "30 m/h",
+    "10 m/s",
+    "10m/s",
+    "10 mps",
+    "10mps",
+    "50.5 km/h",
+    "+50 km/h",
+    "0050 km/h",
+    ".5e1mps",
+    "5.e1 mps",
+    "1e5mph",
+    "5E1",
+    " 50",
+    "\t50",
+    "0.0001 mps",
+    "50 kmh mph",
+]
+
+
 class _Graph:
     """Lanes 1..n side by side, left to right, in one direction.
 
@@ -222,6 +271,98 @@ class TestOnLanelet:
         assert summary.undetermined == ["x"]
         json.dumps(route.describe(), allow_nan=False)
         json.dumps(summary.describe(), allow_nan=False)
+
+    @pytest.mark.parametrize("tag", _LANELET2_SPEED_LIMITS)
+    def test_a_speed_limit_reads_as_lanelet2_reads_it(self, tag: str) -> None:
+        # A unit after the number is Lanelet2's too (#4095): the km/h equal
+        # its traffic rules' (Attribute::asVelocity), not a missing tag.
+        lanelet = _lanelet2_lanelet(speed_limit=tag)
+        rules = lanelet2.traffic_rules.create(
+            lanelet2.traffic_rules.Locations.Germany,
+            lanelet2.traffic_rules.Participants.Vehicle,
+        )
+        expected = rules.speedLimit(lanelet).speedLimit
+        assert expected > 0.0
+        assert probes.lanelet_speed_limit(lanelet) == pytest.approx(expected, rel=1e-12)
+        on = probes.speed_limit_kph.on_lanelet  # type: ignore[attr-defined]
+        assert on(lanelet, None, None) == pytest.approx(expected, rel=1e-12)
+        assert probes._speed_limit_tag(tag) == pytest.approx(expected, rel=1e-12)
+
+    @pytest.mark.parametrize(
+        ("tag", "kph"),
+        [
+            # Lanelet2 searches the whole rest for the unit, m/s first.
+            ("50 foo m/s", 180.0),
+            ("50 mph m/s", 180.0),
+            ("50e km/h", 50.0),
+            ("50.5.5 km/h", 50.5),
+            # std::stod reads hexadecimal numbers and signed exponents.
+            ("0x10", 16.0),
+            ("0x10 km/h", 16.0),
+            ("5e-1 m/s", 1.8),
+            # Something after the number that is no unit: no velocity.
+            ("50 ", None),
+            ("50\t", None),
+        ],
+    )
+    def test_a_speed_limit_reads_as_lanelet2_core_reads_it(
+        self, tag: str, kph: Any
+    ) -> None:
+        # Where simple-lanelet2's traffic rules part from lanelet2_core's
+        # Attribute::asVelocity (src/Attribute.cpp), which Autoware runs on,
+        # the tag reads as lanelet2_core reads it.
+        expected = None if kph is None else pytest.approx(kph, rel=1e-12)
+        assert probes._speed_limit_tag(tag) == expected
+
+    @pytest.mark.parametrize(
+        "tag",
+        ["50 kph", "50 KM/H", "50 Kmh", "50 mi/h", "50 knots", "50 km", "50 m / s"],
+    )
+    def test_a_speed_limit_in_an_unknown_unit_reads_as_no_tag(self, tag: str) -> None:
+        # Lanelet2 reads no velocity off it (its traffic rules: 0 km/h), so
+        # it reads as a missing tag: undecided on the map, CARLA's at run time.
+        lanelet = _lanelet2_lanelet(speed_limit=tag)
+        rules = lanelet2.traffic_rules.create(
+            lanelet2.traffic_rules.Locations.Germany,
+            lanelet2.traffic_rules.Participants.Vehicle,
+        )
+        assert rules.speedLimit(lanelet).speedLimit == 0.0
+        assert probes.lanelet_speed_limit(lanelet) is None
+        on = probes.speed_limit_kph.on_lanelet  # type: ignore[attr-defined]
+        assert on(lanelet, None, None) is UNDECIDED
+
+    @pytest.mark.parametrize(
+        "tag",
+        [
+            "nan",
+            "inf",
+            "-inf",
+            "0",
+            "-5",
+            "nan km/h",
+            "inf mph",
+            "0 km/h",
+            "-0",
+            "-30 mph",
+            "-10 m/s",
+            "1e999",
+            "1e-310 km/h",
+        ],
+    )
+    def test_a_speed_limit_with_a_unit_that_is_not_finite_and_positive(
+        self, tag: str
+    ) -> None:
+        # A unit does not lift #1798's refusal of a bad number.
+        lanelet = _lanelet2_lanelet(speed_limit=tag)
+        assert probes.lanelet_speed_limit(lanelet) is None
+        assert probes._speed_limit_tag(tag) is None
+
+    @pytest.mark.parametrize(
+        ("tag", "kph"), [("50", 50.0), ("40", 40.0), ("12.5", 12.5), ("1e2", 100.0)]
+    )
+    def test_a_plain_number_is_km_h(self, tag: str, kph: float) -> None:
+        assert probes._speed_limit_tag(tag) == kph
+        assert probes.lanelet_speed_limit(_fake_lanelet(speed_limit=tag)) == kph
 
     def test_a_junction_lanelet_has_a_turn_direction(self) -> None:
         on = probes.in_junction.on_lanelet  # type: ignore[attr-defined]

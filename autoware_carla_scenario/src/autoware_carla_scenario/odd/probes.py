@@ -48,6 +48,8 @@ it.  The others (speed, weather, traffic) have no ``on_lanelet``.
 from __future__ import annotations
 
 import math
+import re
+import sys
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Optional, Union, cast
 
@@ -544,19 +546,93 @@ def lanelet_speed_limit_kph(world: carla.World) -> Optional[float]:
     return _speed_limit_tag(tags["speed_limit"])
 
 
+#: A number at the start of a tag, as C's ``strtod`` reads it (the C locale):
+#: blanks, a sign, then a decimal or hexadecimal number, an infinity or a NaN.
+_VELOCITY_NUMBER = re.compile(
+    r"[ \t\n\v\f\r]*[+-]?(?:"
+    r"0[xX](?:[0-9a-fA-F]+\.?[0-9a-fA-F]*|\.[0-9a-fA-F]+)(?:[pP][+-]?[0-9]+)?"
+    r"|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+    r"|[iI][nN][fF](?:[iI][nN][iI][tT][yY])?"
+    r"|[nN][aA][nN](?:\([0-9A-Za-z_]*\))?"
+    r")"
+)
+
+#: The units Lanelet2 finds in what follows the number, in the order it looks
+#: for them, each with its km/h: m/s (``m/s``, ``mps``), km/h (``km/h``,
+#: ``kmh``) and miles per hour (``m/h``, ``mph``; a mile is 1609.344 m).
+_VELOCITY_UNITS: tuple[tuple[tuple[str, str], float], ...] = (
+    (("m/s", "mps"), 3.6),
+    (("km/h", "kmh"), 1.0),
+    (("m/h", "mph"), 1.609344),
+)
+
+
+def _lanelet2_velocity_kph(text: str) -> Optional[float]:
+    """A velocity-valued Lanelet2 tag in km/h, as Lanelet2 reads it, or None.
+
+    ``Attribute::asVelocity`` in ``lanelet2_core`` (``src/Attribute.cpp``),
+    which Lanelet2's traffic rules, and Autoware through them, read a
+    ``speed_limit`` tag with: a plain number is km/h; otherwise ``std::stod``
+    reads a number off the front (after any blanks: ``strtod``'s decimal and
+    hexadecimal numbers, ``inf`` and ``nan``), and the rest names the unit.
+    Nothing after the number is km/h; else Lanelet2 searches the rest, case
+    sensitively, for ``m/s`` or ``mps`` (m/s), then ``km/h`` or ``kmh``
+    (km/h), then ``m/h`` or ``mph`` (miles per hour) -- blanks before the unit
+    are optional (``50kmh``, ``50 km/h``) and text around it ignored -- and
+    reads no value where it finds none (``50 kph``, ``50 KM/H``, ``50 ``).
+    A number that overflows a double reads as none, and so does one that
+    underflows below the smallest normal double unless the tag is that
+    number alone: ``std::stod`` throws on both, the plain number's
+    ``boost::lexical_cast`` only on the first.
+
+    The number comes back as Lanelet2 gives it, ``nan``, ``inf``, ``0`` and
+    negative numbers included: :func:`_speed_limit_tag` refuses those.
+    """
+    number = _VELOCITY_NUMBER.match(text)
+    if number is None:
+        return None
+    digits = number.group().lstrip(" \t\n\v\f\r")
+    unsigned = digits.lstrip("+-")
+    if unsigned[:1] in ("n", "N"):
+        value = math.nan
+    elif unsigned[:2] in ("0x", "0X"):
+        try:
+            value = float.fromhex(digits)
+        except OverflowError:
+            return None  # out of a double's range: std::stod throws
+    else:
+        value = float(digits)
+    rest = text[number.end() :]
+    if unsigned[:1] not in ("i", "I", "n", "N"):
+        if math.isinf(value):
+            return None  # out of a double's range: both reads fail
+        # A subnormal number underflows: std::stod throws, while the plain
+        # number's boost::lexical_cast keeps it.
+        plain = not rest and digits == text and unsigned[:2] not in ("0x", "0X")
+        if not plain and 0.0 < abs(value) < sys.float_info.min:
+            return None
+    if not rest:
+        return value
+    for spellings, kph in _VELOCITY_UNITS:
+        if any(spelling in rest for spelling in spellings):
+            return value * kph
+    return None
+
+
 def _speed_limit_tag(tag: str) -> Optional[float]:
     """A ``speed_limit`` tag's km/h, or None unless a finite number above 0.
 
-    A tag of ``nan``, ``inf``, ``0`` or a negative number (a hand-edited or
-    converted map) reads as no tag at all: the run falls back to CARLA's
-    limit and the map leaves the lanelet undecided, rather than counting it
-    under a bogus bucket or writing NaN to the output.
+    The tag reads as Lanelet2 reads it (:func:`_lanelet2_velocity_kph`): a
+    plain number is km/h, and a unit after it is converted (``50 km/h``,
+    ``50kmh``, ``30 mph``, ``10 m/s``, ``10 mps``).  A tag Lanelet2 reads no
+    velocity off (``fast``, ``50 kph``), or one of ``nan``, ``inf``, ``0`` or
+    a negative number (a hand-edited or converted map), reads as no tag at
+    all: the run falls back to CARLA's limit and the map leaves the lanelet
+    undecided, rather than counting it under a bogus bucket or writing NaN
+    to the output.
     """
-    try:
-        limit = float(tag)
-    except ValueError:
-        return None
-    if not math.isfinite(limit) or limit <= 0.0:
+    limit = _lanelet2_velocity_kph(tag)
+    if limit is None or not math.isfinite(limit) or limit <= 0.0:
         return None
     return limit
 
@@ -875,11 +951,14 @@ def _in_junction_on_lanelet(
 
 
 def lanelet_speed_limit(lanelet: ConstLanelet) -> Optional[float]:
-    """*lanelet*'s ``speed_limit`` tag in km/h, or None untagged or not a number.
+    """*lanelet*'s ``speed_limit`` tag in km/h, or None untagged or not a speed.
 
-    What ``lanelet_speed_limit_kph`` reads off a lanelet.  A tag that is not
-    a finite number above 0 (``nan``, ``inf``, ``0``, ``-30``) reads as None,
-    as a missing one does.
+    What ``lanelet_speed_limit_kph`` reads off a lanelet, as Lanelet2 reads
+    it: a plain number is km/h, and a unit after it is converted (``50
+    km/h``, ``30 mph``, ``10 m/s``; :func:`_lanelet2_velocity_kph`).  A tag
+    Lanelet2 reads no velocity off (``fast``, ``50 kph``), or one that is not
+    a finite number above 0 (``nan``, ``inf``, ``0``, ``-30``), reads as
+    None, as a missing one does.
     """
     tag = _tag(lanelet, "speed_limit")
     if tag is None:

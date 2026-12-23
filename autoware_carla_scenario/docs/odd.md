@@ -254,6 +254,16 @@ These live in `autoware_carla_scenario.odd`:
 | `pedestrian_nearby` | bool | A walker within `NEARBY_RADIUS_M` |
 | `vehicle_<field>_mean`, `vehicle_<field>_std`, `pedestrian_<field>_mean`, `pedestrian_<field>_std`, `bicycle_<field>_mean`, `bicycle_<field>_std` | float | The mean and std of a traffic parameter's spread, as the run set it ([Traffic parameters from the ODD](#traffic-parameters-from-the-odd)); nothing when the run set none |
 
+A `speed_limit` tag reads as Lanelet2's traffic rules, and Autoware through
+them, read it (`Attribute::asVelocity` in `lanelet2_core`): a plain number is
+km/h, and a unit after it, with or without a blank, is converted: `km/h` or
+`kmh`, `m/s` or `mps`, `m/h` or `mph` (`50 km/h`, `50kmh`, `30 mph` is
+48.28 km/h, `10 m/s` 36 km/h). The units are case sensitive, and a tag with
+none of them after the number (`50 kph`, `50 KM/H`, `fast`) reads as no tag,
+as Lanelet2 reads no speed off it; so does one that is not a finite number
+above 0 (`nan`, `inf`, `0`, `-30 mph`). Without a tag, `speed_limit_kph` reads
+CARLA's `get_speed_limit()`.
+
 The Lanelet2 probes need the run to have a Lanelet2 map (`map.lanelet2_path`).
 Without one they return nothing, except `in_junction`, `junction_type` and
 `lane_count`, which then read the CARLA waypoint, and `speed_limit_kph`,
@@ -272,7 +282,8 @@ What they read off a lanelet is public too, for code that has to judge a
 lanelet exactly as the ODD does: `lanelet_in_junction(lanelet)` (a
 `turn_direction` tag, the default ODD's `junction_type`), `lanelet_road_type(lanelet)` (the
 `subtype` tag, which the road type and the drivable area type follow) and `lanelet_speed_limit(lanelet)` (the
-`speed_limit` tag, km/h; None for a tag that is not a finite number above 0,
+`speed_limit` tag in km/h, read as Lanelet2 reads it, units included; None
+for a tag Lanelet2 reads no speed off or that is not a finite number above 0,
 as for a missing one). The adversities' location gate reads them
 (`autoware_carla_scenario.adversity.location`).
 
@@ -2119,7 +2130,7 @@ What the lanelet forms read, and where that differs from the run:
 | `in_junction` | The lanelet has a `turn_direction` tag (Autoware tags every lanelet in an intersection with one): `lanelet_junction.is_junction_lanelet`, which the sweeper's `is_junction`, its bindings and the route search ask too, so where a sweep places a scenario and what a run measures never disagree | The same, on the ego's lanelet; without a Lanelet2 map, CARLA waypoint `is_junction` |
 | `junction_type` | `intersection` where `in_junction` is true, else nothing | The same, by `in_junction` |
 | `lane_count` | The lanelet and every same-direction neighbour, walked left and right in the routing graph (`left`/`right`, else `adjacentLeft`/`adjacentRight`, so lanes behind a solid line count too); nothing in a junction | The same, on the ego's lanelet; without a Lanelet2 map, the driving lanes of the same sign on the CARLA waypoint's OpenDRIVE road |
-| `speed_limit_kph` | The `speed_limit` tag, else (no tag, or not a finite number above 0: `nan`, `inf`, `0`, `-30`) undecided | The tag, else (the same) CARLA's `get_speed_limit()` |
+| `speed_limit_kph` | The `speed_limit` tag, as Lanelet2 reads it (`50 km/h`, `30 mph`), else (no tag, one Lanelet2 reads no speed off such as `50 kph`, or not a finite number above 0: `nan`, `inf`, `0`, `-30`) undecided | The tag, else (the same) CARLA's `get_speed_limit()` |
 | `lanelet_location`, `lanelet_subtype`, `lanelet_speed_limit_kph` | The tag | The tag of the lanelet the ego is on |
 
 A run with a Lanelet2 map reads the junction and the lane count off the
