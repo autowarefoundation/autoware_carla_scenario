@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 
 from commonroad_metrics import CRIME_MEASURES, MEASURES, Actor, Evaluator, EvaluatorSettings
-from commonroad_metrics.evaluator import NonFiniteError
+from commonroad_metrics.evaluator import BadReadingError, ImplausibleReadingError, NonFiniteError
 from commonroad_metrics.worker import serve
 
 MAP = Path(__file__).parent / "data" / "straight.xml"
@@ -368,6 +368,240 @@ def test_the_worker_process_survives_a_line_that_is_not_utf8() -> None:
     assert [a["ok"] for a in answers] == [False, False, True]
     assert answers[0]["error"].startswith("UnicodeDecodeError: ")
     assert answers[1] == {"ok": False, "error": "unknown op 'nope'"}
+
+
+@pytest.mark.parametrize(
+    ("fields", "bad", "message"),
+    [
+        ({"x": 1e200}, 1e200, "x must be at most 1e+08 m"),
+        ({"y": -1e9}, -1e9, "y must be at most 1e+08 m"),
+        ({"vx": 1e16}, 1e16, "vx, vy must be at most 1e+04 m/s"),
+        ({"vx": 8000.0, "vy": -8000.0}, math.hypot(8e3, 8e3), "vx, vy must be at most 1e+04 m/s"),
+        ({"ax": 1e18}, 1e18, "ax, ay must be at most 1e+06 m/s^2"),
+        ({"ay": -2e6}, 2e6, "ax, ay must be at most 1e+06 m/s^2"),
+        ({"x": -1e300}, -1e300, "x must be at most 1e+08 m"),
+        ({"length": 1e20}, 1e20, "length must be at most 1e+04 m"),
+        ({"width": -1e30}, -1e30, "width must be at most 1e+04 m"),
+    ],
+)
+def test_a_road_user_beyond_any_physical_reading_is_refused(
+    fields: dict[str, float], bad: float, message: str
+) -> None:
+    """#4075: finite, but where CommonRoad-Reach's collision checker throws a
+    C++ exception that aborts the worker; refused as a reading gone bad, as a
+    NaN is.  Speed and acceleration by their magnitude."""
+    reading = {**on_road(50, 1.75, 15.0, 1).__dict__, **fields}
+    with pytest.raises(ImplausibleReadingError) as refused:
+        Actor.from_mapping(reading)
+    assert str(refused.value) == f"{message} in magnitude, got {bad!r}"
+    assert issubclass(ImplausibleReadingError, BadReadingError)
+    assert issubclass(NonFiniteError, BadReadingError)
+
+
+def test_a_road_user_within_the_bounds_is_taken() -> None:
+    fields = {**on_road(50, 1.75, 15.0, 1).__dict__, "vx": 0.0, "vy": 0.0}
+    edges = (
+        ("x", 1e8),
+        ("y", -1e8),
+        ("vx", 1e4),
+        ("vy", -1e4),
+        ("ax", 1e6),
+        ("ay", -1e6),
+        ("length", 1e4),
+        ("width", 1e4),
+        # No size or less is floored, as ever, not refused.
+        ("length", 0.0),
+        ("width", -1.0),
+    )
+    for name, edge in edges:
+        assert getattr(Actor.from_mapping({**fields, name: edge}), name) == edge
+    # The evaluator's own actors are not read against the bounds: one turned
+    # to the ego's lane may have a component past one its reading had not.
+    assert replace(Actor.from_mapping(fields), vx=2e4, ax=2e6).vx == 2e4
+
+
+#: Near 9000 per axis (m/s, m/s^2): a speed of 9,849 m/s, within the bound by
+#: magnitude, and an acceleration of 12,728 m/s^2.  Per axis, a reading of
+#: (-9000, 9000) passed and was refused once the frame was turned to the
+#: ego's lane, 36.87 degrees off +x, at 12,598 across it: ``ok: false``, the
+#: request refused (#4075).
+FAST = {"vx": -9000.0, "vy": 4000.0}
+SPIKE = {"ax": 9000.0, "ay": -9000.0}
+
+
+def test_a_fast_road_user_turned_to_the_ego_lane_is_evaluated(evaluator: Evaluator) -> None:
+    """A reading within the bounds stays a reading once turned: the frame is
+    evaluated, rather than refused part way through building it."""
+    ego = on_road(50, 1.75, 15.0, 1)
+    measures = ["crime_ttc_s", "reach_drivable_area_m2"]
+    for fields in (FAST, SPIKE):
+        lead = Actor.from_mapping({**on_road(80, 1.75, 5.0, 2).__dict__, **fields})
+        values, errors = evaluator.evaluate(ego, [lead], measures)
+        assert errors == {}, fields
+        assert values["reach_drivable_area_m2"] is not None
+
+
+def test_a_bad_reading_made_building_the_frame_fails_the_frame(evaluator: Evaluator) -> None:
+    """The second line of defence: a road user the frame's turn makes no
+    number of fails the frame's measures, never the request."""
+    huge = replace(on_road(80, 1.75, 5.0, 2), vx=1.5e308, vy=1.5e308)
+    values, errors = evaluator.evaluate(
+        on_road(50, 1.75, 15.0, 1), [huge], ["crime_ttc_s", "reach_drivable_area_m2", "nope"]
+    )
+    assert values == {"crime_ttc_s": None, "reach_drivable_area_m2": None}
+    assert errors["nope"] == "unknown measure"
+    assert errors["crime_ttc_s"] == errors["reach_drivable_area_m2"]
+    assert re.match(r"^v[xy] must be finite", errors["crime_ttc_s"])
+
+
+def test_a_heading_of_many_turns_is_wrapped() -> None:
+    """CommonRoad takes 2 pi off an orientation once a turn until it is
+    within [-2 pi, 2 pi]: for a yaw of 1e16, forever.  Wrapped at once into
+    [-pi, pi]; one within it is kept bit for bit."""
+    from commonroad_metrics.evaluator import _moved
+
+    actor = on_road(50, 1.75, 15.0, 1)
+    for yaw in (0.3, -3.0, 3.0, math.pi, -math.pi):
+        assert _moved(replace(actor, yaw=yaw), 0.0, 0.0, 0.0).yaw == yaw
+    for yaw in (1e16, -1e16, 7.0, -7.0, 3.5, -6.28, 2 * math.pi):
+        assert -math.pi <= _moved(replace(actor, yaw=yaw), 0.0, 0.0, 0.0).yaw <= math.pi
+    assert _moved(replace(actor, yaw=7.0), 0.0, 0.0, 0.0).yaw == pytest.approx(7.0 - 2 * math.pi)
+    assert _moved(replace(actor, yaw=3.5), 0.0, 0.0, 0.0).yaw == pytest.approx(3.5 - 2 * math.pi)
+
+
+def test_a_heading_reads_the_same_whichever_turn_it_is_written_in(
+    evaluator: Evaluator,
+) -> None:
+    """A heading a whole number of turns off is wrapped into [-pi, pi]
+    (#4075).  The wrapped heading may differ from the one within [-pi, pi]
+    in its last bits (the additions and ``_TWO_PI`` round); here the
+    measures still match to 1e-9."""
+    measures = ["reach_drivable_area_m2", "reach_drivable_area_sum_m2", "crime_ttc_s"]
+    ego = turned(on_road(50, 1.75, 15.0, 1), 3.0)
+    lead = on_road(80, 1.75, 5.0, 2)
+    once, errors = evaluator.evaluate(ego, [lead], measures)
+    assert errors == {}
+    for turns in (1, -1, 3):
+        again, _ = evaluator.evaluate(
+            replace(ego, yaw=ego.yaw + turns * 2 * math.pi), [lead], measures
+        )
+        assert again == pytest.approx(once, rel=1e-9), turns
+
+
+def test_the_worker_process_survives_a_road_user_beyond_any_physical_reading() -> None:
+    """#4075: another road user's ``vx`` of ``1e16`` made Reach's collision
+    checker throw ``std::logic_error`` ("Buffering polygon failed"), which
+    aborted the worker (SIGABRT) with no answer; now that frame's measures
+    fail, and the next frame is evaluated as ever.  A fast road user within
+    the bounds is evaluated, never answered ``ok: false``, and a heading or a
+    yaw rate of ``1e16`` -- the ego's or another's -- is evaluated too, where
+    CommonRoad's orientation loop hung."""
+    ego: dict[str, Any] = on_road(50, 1.75, 15.0, 1).__dict__
+    lead: dict[str, Any] = on_road(80, 1.75, 5.0, 2).__dict__
+    measures = ["reach_drivable_area_m2", "crime_ttc_s"]
+    evaluate: dict[str, Any] = {"op": "evaluate", "measures": measures, "ego": ego}
+    requests = [
+        {"op": "init", "map": str(MAP)},
+        {**evaluate, "others": [{**lead, "vx": 1e16}]},
+        {**evaluate, "others": [{**lead, "x": 1e200}]},
+        {**evaluate, "others": [lead]},
+        {**evaluate, "others": [{**lead, **FAST}]},
+        {**evaluate, "others": [{**lead, **SPIKE}]},
+        {**evaluate, "others": [{**lead, "yaw": 1e16, "yaw_rate": 1e16}]},
+        {**evaluate, "ego": {**ego, "yaw": -1e16, "yaw_rate": 1e16}, "others": [lead]},
+        {**evaluate, "others": [{**lead, "vx": -9000.0, "vy": 9000.0}]},
+        {"op": "close"},
+    ]
+    done = subprocess.run(
+        [sys.executable, "-m", "commonroad_metrics"],
+        input="".join(json.dumps(r) + "\n" for r in requests).encode(),
+        capture_output=True,
+        timeout=600,
+    )
+    assert done.returncode == 0, done.stderr.decode()[-2000:]
+    answers = [json.loads(line) for line in done.stdout.decode().splitlines()]
+    assert len(answers) == len(requests)
+    speed = "vx, vy must be at most 1e+04 m/s in magnitude, got 1e+16"
+    assert answers[1] == {
+        "ok": True,
+        "values": {"reach_drivable_area_m2": None, "crime_ttc_s": None},
+        "errors": {"reach_drivable_area_m2": speed, "crime_ttc_s": speed},
+    }
+    place = "x must be at most 1e+08 m in magnitude, got 1e+200"
+    assert answers[2]["values"] == {"reach_drivable_area_m2": None, "crime_ttc_s": None}
+    assert answers[2]["errors"] == {"reach_drivable_area_m2": place, "crime_ttc_s": place}
+    assert answers[3]["ok"] and answers[3]["errors"] == {}
+    assert answers[3]["values"]["crime_ttc_s"] == pytest.approx(2.55, abs=0.05)
+    assert answers[3]["values"]["reach_drivable_area_m2"] > 0.0
+    for answer in answers[4:8]:
+        assert answer["ok"] and answer["errors"] == {}, answer
+        assert answer["values"]["reach_drivable_area_m2"] is not None
+    # Past the bound by magnitude: the frame fails, the request does not.
+    diagonal = f"vx, vy must be at most 1e+04 m/s in magnitude, got {math.hypot(9e3, 9e3)!r}"
+    assert answers[8]["ok"]
+    assert answers[8]["errors"] == {"reach_drivable_area_m2": diagonal, "crime_ttc_s": diagonal}
+    assert answers[-1] == {"ok": True}
+
+
+def test_the_worker_process_survives_a_box_beyond_any_physical_reading() -> None:
+    """#4075: another road user's ``length`` or ``width`` of ``1e20`` made
+    Reach's collision checker throw ``std::logic_error``, which aborted the
+    worker, and an ego ``1e30`` m wide kept CriMe's TTR going forever.  Each
+    frame is answered within its own time, or the test fails rather than
+    waits; the next frame is evaluated as ever."""
+    import selectors
+
+    ego: dict[str, Any] = on_road(50, 1.75, 15.0, 1).__dict__
+    lead: dict[str, Any] = on_road(80, 1.75, 5.0, 2).__dict__
+    measures = ["reach_drivable_area_m2", "crime_ttc_s", "crime_ttr_s"]
+    frames: list[tuple[dict[str, Any], str]] = []
+    for name in ("length", "width"):
+        for bad in (1e20, 1e30, math.nan):
+            error = (
+                f"{name} must be finite, got nan"
+                if math.isnan(bad)
+                else f"{name} must be at most 1e+04 m in magnitude, got {bad!r}"
+            )
+            frames.append(({"ego": {**ego, name: bad}, "others": [lead]}, error))
+            frames.append(({"ego": ego, "others": [{**lead, name: bad}]}, error))
+    worker = subprocess.Popen(
+        [sys.executable, "-m", "commonroad_metrics"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    assert worker.stdin is not None and worker.stdout is not None
+    waiting = selectors.DefaultSelector()
+    waiting.register(worker.stdout, selectors.EVENT_READ)
+
+    def ask(request: dict[str, Any], seconds: float) -> dict[str, Any]:
+        assert worker.stdin is not None and worker.stdout is not None
+        worker.stdin.write(json.dumps(request) + "\n")
+        worker.stdin.flush()
+        if not waiting.select(timeout=seconds):
+            pytest.fail(f"no answer within {seconds} s to {request}")
+        line = worker.stdout.readline()
+        assert line, f"the worker ended ({worker.poll()}) on {request}"
+        answer: dict[str, Any] = json.loads(line)
+        return answer
+
+    try:
+        assert ask({"op": "init", "map": str(MAP)}, 600)["ok"]
+        for frame, error in frames:
+            answer = ask({"op": "evaluate", "measures": measures, **frame}, 60)
+            assert answer == {
+                "ok": True,
+                "values": dict.fromkeys(measures),
+                "errors": dict.fromkeys(measures, error),
+            }, frame
+        normal = ask({"op": "evaluate", "measures": measures, "ego": ego, "others": [lead]}, 60)
+        assert normal["ok"] and normal["errors"] == {}
+        assert normal["values"]["crime_ttc_s"] == pytest.approx(2.55, abs=0.05)
+        assert ask({"op": "close"}, 60) == {"ok": True}
+    finally:
+        worker.kill()
+        worker.wait()
 
 
 @pytest.mark.parametrize("failure", ["none", "raises"])
@@ -807,6 +1041,70 @@ def test_a_reversing_ego_reaches_backwards(evaluator: Evaluator) -> None:
     fast, errors = evaluator.evaluate(on_road(50, 1.75, -20.0, 1), [], ["reach_drivable_area_m2"])
     assert errors == {}
     assert fast["reach_drivable_area_m2"] > 0.0
+
+
+def turned(actor: Actor, degrees: float) -> Actor:
+    """*actor* heading *degrees* off its lane (left of it when positive), at
+    its speed."""
+    speed = math.hypot(actor.vx, actor.vy)
+    yaw = actor.yaw + math.radians(degrees)
+    return replace(actor, yaw=yaw, vx=speed * math.cos(yaw), vy=speed * math.sin(yaw))
+
+
+def test_a_lane_change_at_speed_has_a_drivable_area(evaluator: Evaluator) -> None:
+    """#4075: 10 degrees off its lane at 25 m/s the ego crosses it at
+    4.34 m/s, past Reach's default lateral bounds of +-4 m/s, which Reach
+    refused the ego's initial state with ("Initial lateral velocity ...
+    exceeds valid velocity interval"): every Reach measure ``None`` in exactly
+    the frames of lane changes and evasive steering."""
+    reach = ["reach_drivable_area_m2", "reach_drivable_area_sum_m2", "crime_wttr_s"]
+    for degrees in (10.0, -10.0):
+        # From the lane it heads away from, with the other forward lane (or
+        # the oncoming one) to go into.
+        right = 5.25 if degrees > 0 else 1.75
+        ego = turned(on_road(50, right, 25.0, 1), degrees)
+        values, errors = evaluator.evaluate(ego, [on_road(90, right, 5.0, 2)], reach)
+        assert errors == {}, degrees
+        assert values["reach_drivable_area_sum_m2"] > 0.0
+        assert values["reach_drivable_area_m2"] is not None
+    ego = turned(on_road(50, 5.25, 25.0, 1), 10.0)
+    values, errors = evaluator.evaluate(ego, [on_road(90, 5.25, 5.0, 2)], reach)
+    assert values["reach_drivable_area_m2"] > 0.0
+    # WTTR's reachable sets start from the ego's predicted states, as fast
+    # across the lane: a stopped car in its way ahead.
+    values, errors = evaluator.evaluate(ego, [on_road(75, 1.75, 0.0, 2)], ["crime_wttr_s"])
+    assert errors == {}
+    assert 0.0 <= values["crime_wttr_s"] < math.inf
+
+
+def test_a_lateral_speed_within_reach_bounds_leaves_them_as_they_are(
+    evaluator: Evaluator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lateral bounds are widened only for an ego beyond them, so a frame
+    Reach took before #4075 reads as it did: at 20 m/s, 10 degrees off its
+    lane (3.47 m/s across it), the bounds Reach is given are its defaults."""
+    import commonroad_reach.data_structure.reach.reach_interface as reach_interface
+
+    seen: list[tuple[float, float]] = []
+    made = reach_interface.ReachableSetInterface
+
+    def recording(config: Any) -> Any:
+        seen.append((config.vehicle.ego.v_lat_min, config.vehicle.ego.v_lat_max))
+        return made(config)
+
+    monkeypatch.setattr(reach_interface, "ReachableSetInterface", recording)
+    base = evaluator._reach_base_config().vehicle.ego
+    ego = turned(on_road(50, 1.75, 20.0, 1), 10.0)
+    _, errors = evaluator.evaluate(ego, [on_road(90, 1.75, 5.0, 2)], ["reach_drivable_area_m2"])
+    assert errors == {}
+    assert seen == [(base.v_lat_min, base.v_lat_max)]
+    seen.clear()
+    ego = turned(on_road(50, 5.25, 25.0, 1), 10.0)
+    _, errors = evaluator.evaluate(ego, [], ["reach_drivable_area_m2"])
+    assert errors == {}
+    ((low, high),) = seen
+    assert high == pytest.approx(25.0 * math.sin(math.radians(10.0)) + 1.0, abs=1e-3)
+    assert low == -high
 
 
 def test_the_threat_numbers_are_the_required_accelerations_over_the_most(
