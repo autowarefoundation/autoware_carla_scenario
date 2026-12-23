@@ -288,11 +288,12 @@ turned to the ego's lane, is wrapped into [-pi, pi] when it is outside it:
 CommonRoad takes 2 pi off one past two turns a turn at a time, forever for a
 `yaw` of 1e16, and keeps one within two turns as it is. Wrapping gives every
 heading one form, whichever turn it was written in. A heading within [-pi, pi]
-is kept bit for bit. A wrapped one is the same angle written differently, and
+is kept bit for bit. A wrapped one is the same angle up to its last bits, and
 Reach's drivable area is sensitive to the last bits of the ego's heading (a
-change of 1e-15 rad can move it by 0.1-0.2 %), so a frame whose ego heading is
-wrapped can read a drivable area that much apart from before; wrapping the
-other road users' headings changed no measure in the frames tried.
+change of 1e-15 rad moved it by up to about 0.1 % in the frames tried), so a
+frame whose ego heading is wrapped can read a drivable area about that much
+apart from the unwrapped heading; wrapping the other road users' headings
+changed no measure in the frames tried.
 
 The worker exits after answering `close`, and at the end of its input too.
 The framework does not wait for the answer to `close`: it sends the request,

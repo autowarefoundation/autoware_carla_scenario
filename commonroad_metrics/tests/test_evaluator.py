@@ -472,10 +472,10 @@ def test_a_heading_of_many_turns_is_wrapped() -> None:
 def test_a_heading_reads_the_same_whichever_turn_it_is_written_in(
     evaluator: Evaluator,
 ) -> None:
-    """A heading a whole number of turns off is wrapped to the same form
-    (#4075), so these frames read as the heading within [-pi, pi] does.
-    The wrap need not be bit for bit in general (math.remainder rounds); for
-    this heading it is, so the measures match."""
+    """A heading a whole number of turns off is wrapped into [-pi, pi]
+    (#4075).  The wrapped heading may differ from the one within [-pi, pi]
+    in its last bits (the additions and ``_TWO_PI`` round); here the
+    measures still match to 1e-9."""
     measures = ["reach_drivable_area_m2", "reach_drivable_area_sum_m2", "crime_ttc_s"]
     ego = turned(on_road(50, 1.75, 15.0, 1), 3.0)
     lead = on_road(80, 1.75, 5.0, 2)
