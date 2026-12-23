@@ -168,6 +168,11 @@ through `NISHISHINJUKU_XODR_PATH` has the same hash. The map is told by
 `map.name`, and by `map.source` and `map.pack`, which name a revision; what
 the files held is in each run's trajectory log, whose
 [`map`](trajectory_log.md#records) record has each map file's SHA-256.
+The user name and token in an http(s) source's URL are not part of the
+hash; an ssh user name is. So `https://oauth2:PAT@host/o/r`,
+`https://gitlab-ci-token:JOB@host/o/r` and `https://host/o/r` have one hash,
+and runs made with different tokens, by CI or on a workstation, are
+rollouts of one scenario (#4050).
 Nor is `map.no_3d_model_lanelet_ids` (`MAP_SWEEP_SETTINGS`): only a sweep's
 constraints read it, and a concrete case's picks are already resolved into
 its config, so `detect-no-3d-model` adding or reordering an id in a map's

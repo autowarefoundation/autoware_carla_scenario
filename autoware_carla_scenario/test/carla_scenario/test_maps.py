@@ -1057,6 +1057,63 @@ class TestOneEntryManyMaps:
         assert peeked is not None
         assert peeked.materialised == ("autoware_maps/TownA", "autoware_maps/TownB")
 
+    def test_a_map_whose_path_git_quotes_is_listed(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        """A non-ASCII name, a ``"`` or a blank: listed as resolved (#4049)."""
+        names = ["Town 1", "Tö", "西新宿", 'T"q']
+        repo = tmp_path / "quoted"
+        for name in names:
+            (repo / "maps" / name).mkdir(parents=True)
+            (repo / "maps" / name / "lanelet2_map.osm").write_text(_OSM)
+        _git(repo, "init", "--quiet", "--initial-branch", "main", ".")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "Quoted maps")
+        uri = f"git+file://{repo}@main"
+        assert sorted(e.name for e in list_maps(uri, cache=cache)) == sorted(names)
+        assert sorted(cache.list_files(MapSource.parse(uri))) == sorted(
+            f"maps/{name}/lanelet2_map.osm" for name in names
+        )
+
+    @pytest.mark.parametrize("bad", ["T\tx", "T\nx", b"T\xf6"])
+    def test_a_map_no_source_can_name_is_left_out_of_the_listing(
+        self, tmp_path: Path, cache: GitMapCache, bad: "str | bytes"
+    ) -> None:
+        """A control character or a name that is not UTF-8: that map is left
+        out, the others are listed (#4049)."""
+        repo = tmp_path / "bad"
+        for name in (
+            os.fsencode("Good"),
+            os.fsencode(bad) if isinstance(bad, str) else bad,
+        ):
+            directory = os.path.join(os.fsencode(repo), b"maps", name)
+            os.makedirs(directory)
+            with open(os.path.join(directory, b"lanelet2_map.osm"), "w") as osm:
+                osm.write(_OSM)
+        _git(repo, "init", "--quiet", "--initial-branch", "main", ".")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "A bad name")
+        entries = list_maps(f"git+file://{repo}@main", cache=cache)
+        assert [e.name for e in entries] == ["Good"]
+
+    def test_a_file_no_source_can_name_is_not_the_one_a_map_advertises(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        """A control character sorts first: in a directory of several `.osm`
+        it is not the file chosen, nor does it refuse the listing (#4049)."""
+        repo = tmp_path / "ambiguous"
+        for path in ("maps/A/\tA.osm", "maps/A/B.osm", "maps/Good/lanelet2_map.osm"):
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text(_OSM)
+        _git(repo, "init", "--quiet", "--initial-branch", "main", ".")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "An ambiguous map")
+        entries = list_maps(f"git+file://{repo}@main", cache=cache)
+        assert [(e.name, e.lanelet2_name) for e in entries] == [
+            ("A", "B.osm"),
+            ("Good", "lanelet2_map.osm"),
+        ]
+
     @pytest.mark.parametrize("older_entry", [False, True])
     def test_processes_resolving_different_maps_keep_every_one(
         self, tmp_path: Path, cache: GitMapCache, older_entry: bool
@@ -4445,6 +4502,28 @@ class TestMapsScanFollowUps:
         # entry it always did (#4038).
         assert url_cache_key("bazhttps://u@h/o/r") == "bazhttps://u@h/o/r"
         assert url_cache_key("https://u:p/q@h/o") == "https://u:p/q@h/o"
+
+    def test_url_without_credentials(self) -> None:
+        """All of a token scheme's userinfo goes, whoever's token it is; an
+        ssh user name stays, its password not (#4050)."""
+        from autoware_carla_scenario.maps.source import url_without_credentials
+
+        for userinfo in ("TOK", "u:p", "oauth2:PAT", "gitlab-ci-token:JOB"):
+            for scheme in ("http", "https", "git+https", "ftp", "ftps"):
+                assert (
+                    url_without_credentials(f"{scheme}://{userinfo}@h/o/r@v#m")
+                    == f"{scheme}://h/o/r@v#m"
+                ), (scheme, userinfo)
+        assert url_without_credentials("ssh://git@h/o/r") == "ssh://git@h/o/r"
+        assert url_without_credentials("ssh://git:pw@h/o/r") == "ssh://git@h/o/r"
+        assert url_without_credentials("sftp://u:pw@h/o") == "sftp://u@h/o"
+        for plain in (
+            "https://h/o/r@main#m",
+            "git@h:o/r@v1#m",
+            "/home/a/maps@x/repo#m",
+            "file:///srv/repo@abc#m",
+        ):
+            assert url_without_credentials(plain) == plain
 
     @pytest.mark.parametrize(
         ("text", "redacted"),

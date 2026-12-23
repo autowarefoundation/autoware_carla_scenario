@@ -51,6 +51,7 @@ __all__ = [
     "MapSourceError",
     "redacted_url",
     "url_cache_key",
+    "url_without_credentials",
     "url_without_password",
 ]
 
@@ -209,14 +210,21 @@ def _token_user(scheme: str, redact: bool) -> bool:
     )
 
 
-def _rewrite_userinfo(text: str, redact: bool, drop_token_user: bool = False) -> str:
+def _rewrite_userinfo(
+    text: str,
+    redact: bool,
+    drop_token_user: bool = False,
+    drop_token_userinfo: bool = False,
+) -> str:
     """*text* with the userinfo of every ``scheme://user:password@host`` in it
     rewritten.
 
     With *redact*, a password becomes ``***``, and so does a user name with
     no password where a token can stand in for one (:data:`_TOKEN_USER_SCHEMES`).
     Without, only the password goes, with its ``:``; with *drop_token_user*
-    as well, such a user name goes too, with its ``@``.
+    as well, such a user name goes too, with its ``@``; with
+    *drop_token_userinfo*, the whole userinfo of such a scheme goes, a user
+    name before a password too.
     """
     pieces: list[str] = []
     start = 0
@@ -286,7 +294,9 @@ def _rewrite_userinfo(text: str, redact: bool, drop_token_user: bool = False) ->
             host = authority[at:]
             if not redact:
                 rewritten = user
-                if not colon and drop_token_user and token_user:
+                if token_user and (
+                    drop_token_userinfo or (drop_token_user and not colon)
+                ):
                     rewritten = ""
                     host = authority[at + 1 :]
             elif colon:
@@ -335,6 +345,22 @@ def url_cache_key(url: str) -> str:
     the entry it always did.
     """
     return _rewrite_userinfo(url, False, True)
+
+
+def url_without_credentials(url: str) -> str:
+    """*url* without what may be a credential in its userinfo: all of it
+    under a scheme a token can stand in a user name for
+    (:data:`_TOKEN_USER_SCHEMES`: ``https://oauth2:TOKEN@``,
+    ``https://gitlab-ci-token:JOB@``, ``https://TOKEN@`` alike), and the
+    password of any other (``ssh://git:pw@`` becomes ``ssh://git@``).
+
+    What :func:`~autoware_carla_scenario.scenario_hash.scenario_hash` digests
+    of a map source, so every token form of one repository hashes alike
+    (#4050); an ssh user name, which names a real account, is kept.  A URL
+    without userinfo comes back unchanged.  Not a cache key: that is
+    :func:`url_cache_key`, which keeps a user name before a password.
+    """
+    return _rewrite_userinfo(url, False, True, True)
 
 
 def looks_like_commit(ref: str) -> bool:
