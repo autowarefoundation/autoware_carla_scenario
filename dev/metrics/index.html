@@ -3449,6 +3449,11 @@ whose <code>z</code> is infinite is hidden or on another level. A road user plac
 <code>radius_m</code> whose heading, velocity, acceleration, yaw rate or box is NaN or
 infinite, or an ego whose sent readings are not finite, fails the frame's
 measures instead: leaving it out would understate how critical the frame is.
+So does a road user, or an ego, whose position, velocity, acceleration or box
+is finite but beyond any physical reading (past 1e8 m, 1e4 m/s, 1e6 m/s^2 or a
+box 1e4 m long or wide;
+the worker refuses it rather than let CommonRoad-Reach abort on it,
+<code>commonroad_metrics/README.md</code>).
 An acceleration or a yaw rate that cannot be read at all is zero, and a box of
 <code>-inf</code> is clamped to 0.1 m as any degenerate box is, so neither fails the
 frame; the box's height (<code>extent.z</code>) is not sent.</p>
@@ -4063,7 +4068,7 @@ refuses one that returns anything but a <code>float</code> or an <code>Optional[
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 09:52:23 UTC"><span class="timeago" datetime="2026-12-22T09:52:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 09:52:23 UTC">2026-12-22</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 23, 2026 12:13:28 UTC"><span class="timeago" datetime="2026-12-23T12:13:28+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 23, 2026 12:13:28 UTC">2026-12-23</span>
   </span>
 
     
