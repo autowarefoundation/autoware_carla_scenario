@@ -97,7 +97,7 @@ def _lanelet(lanelet_map: LaneletMap, lanelet_id: int, what: str) -> ConstLanele
     try:
         whole = _lanelet_id(f"the {what}'s lanelet id", lanelet_id)
     except ValueError as exc:
-        raise RouteError(str(exc)) from None
+        raise RouteError(str(exc)) from exc
     layer = lanelet_map.laneletLayer
     if not layer.exists(whole):
         raise RouteError(f"the {what} names lanelet {whole}, not in the map")

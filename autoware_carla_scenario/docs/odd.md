@@ -2169,7 +2169,8 @@ goal) or a list of lanelet ids. Each id is a whole number, read exactly:
 `TypeError` rather than read as lanelet 1 or 460, and so is such an id in
 a `PlannedRoute`'s pose, with a `RouteError`. A route given as one string
 or bytes object (`"203"`, `b"203"`) is refused too: its characters are no
-ids. Without
+ids. An object with only `__int__` (no `__float__` or `__index__`) is
+refused as no number. Without
 `lanelet_map` it uses the map the runner has loaded.
 
 At start-up, once `setup()` has settled the goal, the runner plans the

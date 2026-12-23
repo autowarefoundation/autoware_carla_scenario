@@ -1096,11 +1096,13 @@ class TestExpectedCoverage:
             np.array(2**53 + 1),
             Decimal(2**53 + 1),
             "9007199254740993.0",
+            b"9007199254740993",
         ],
     )
     def test_a_numpy_id_too_big_for_a_float_stays_exact(self, value: Any) -> None:
         # float() rounded np.int64(2**53 + 1) to lanelet 2**53 (#4097).
-        exact = int(Decimal(str(value)))
+        text = value.decode() if isinstance(value, bytes) else str(value)
+        exact = int(Decimal(text))
         assert _route_of([value]) == [exact]
         asked: list[Any] = []
 

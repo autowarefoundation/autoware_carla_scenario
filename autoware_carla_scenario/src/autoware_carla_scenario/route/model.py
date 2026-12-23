@@ -32,7 +32,7 @@ import operator
 import re
 from dataclasses import MISSING, Field, dataclass, field, fields, replace
 from functools import cached_property
-from typing import Any, Callable, Iterator, Mapping, Optional, Sequence, Union
+from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 from ..config_flags import check_flag
 from ..value_text import shown
@@ -1101,22 +1101,37 @@ def _distance(name: str, value: Any) -> float:
     return number
 
 
+#: What reading a value as a number, or comparing it with one, raises when
+#: the value is no such number: no such method (TypeError), a value it
+#: refuses (ValueError), or one out of range (ArithmeticError: OverflowError,
+#: and decimal's InvalidOperation).  Anything else is a bug, and propagates.
+_NOT_A_NUMBER = (TypeError, ValueError, ArithmeticError)
+
+
 def _whole_number(name: str, value: Any) -> Optional[int]:
     """A whole number the search reads (``2`` or ``2.0``); unset is ``None``.
 
     ``int()`` alone truncates ``2.7`` to ``2`` and reads ``True`` as ``1``;
     both are refused here, as the authoring model refuses them.  A whole
     number is returned exact -- an integer (numpy's, a 0-d integer array,
-    anything with ``__index__``), a ``Decimal``, a ``Fraction`` or text
-    such as ``"9007199254740993.0"`` -- not rounded through a float, which
-    holds integers exactly only up to 2**53 (#4097).
+    anything with ``__index__``), a ``Decimal``, a ``Fraction``, or text
+    (bytes read as ASCII text) such as ``"9007199254740993.0"`` -- not
+    rounded through a float, which holds integers exactly only up to 2**53
+    (#4097).
     """
+    refused = ValueError(f"{name} must be a whole number, got {shown(value)}")
     if _blank(value):
         return None
     if isinstance(value, bool):
-        raise ValueError(f"{name} must be a whole number, got {shown(value)}")
+        raise refused
     if isinstance(value, int):
         return value
+    if isinstance(value, (bytes, bytearray)):
+        # float() and int() read ASCII bytes as their text: so does this.
+        try:
+            value = bytes(value).decode("ascii")
+        except UnicodeDecodeError:
+            raise refused from None
     if getattr(getattr(value, "dtype", None), "kind", None) == "b" or (
         # numpy's ndim is an int; a stand-in's (a mock's) is not (#1906).
         isinstance(getattr(value, "ndim", 0), int) and getattr(value, "ndim", 0) != 0
@@ -1124,7 +1139,7 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
         # numpy's bool_ (or a 0-d bool array), which float() takes as 0 or
         # 1 (#1902); and an array of one element, which the numpy on Python
         # 3.10 (2.2) still converts (#1904).
-        raise ValueError(f"{name} must be a whole number, got {shown(value)}")
+        raise refused
     if isinstance(value, str):
         try:
             return int(value.strip())
@@ -1132,68 +1147,65 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
             pass
     else:
         # An integer by __index__ -- numpy's, a 0-d integer array -- taken
-        # exactly: float() would round one above 2**53 (#4097).  Every bool
-        # is refused above, so True never gets here.
+        # exactly.  Every bool is refused above, so True never gets here.
         try:
             return operator.index(value)
-        except (TypeError, ValueError):
+        except _NOT_A_NUMBER:
             pass
     try:
+        # Refuses an object with only __int__, as master did.
         number = float(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{name} must be a whole number, got {shown(value)}") from exc
-    except OverflowError:
-        # A number too big for a float, but no int (Fraction(10**400)) (#1652).
-        raise ValueError(f"{name} must be a whole number, got {shown(value)}") from None
+    except _NOT_A_NUMBER:
+        # OverflowError: too big for a float, but no int (Fraction(10**400))
+        # (#1652).
+        raise refused from None
     if not math.isfinite(number) or not number.is_integer():
-        raise ValueError(f"{name} must be a whole number, got {shown(value)}")
-    whole = _exact_whole(value)
-    if whole is False:
-        # A fraction the float rounded away ("9007199254740992.5").
-        raise ValueError(f"{name} must be a whole number, got {shown(value)}")
-    return int(number) if whole is None else whole
+        raise refused
+    whole = _exact_whole(value, number)
+    if whole is None:
+        raise refused
+    return whole
 
 
-def _exact_whole(value: Any) -> Union[int, bool, None]:
-    """*value*, which ``float()`` read as a finite whole number, as the int
-    it is exactly; ``False`` when it has a fraction the float rounded away;
-    ``None`` when nothing but the float tells (#4097).
+def _exact_whole(value: Any, number: float) -> Optional[int]:
+    """*value*, which ``float()`` read as the finite whole *number*, as the
+    int it is exactly; ``None`` when it is no whole number after all (#4097).
 
-    Text is read as a ``Decimal`` (``"460.0"``, ``"4.6e2"``, ``"1_000.0"``);
-    anything else by its own ``int()``, checked by its own ``__eq__``: a value
-    with no such comparison (one with only ``__int__`` and ``__float__``) is
-    the float's, as before.
+    Text is read again as a ``Decimal`` (``"460.0"``, ``"4.6e2"``,
+    ``"1_000.0"``): one with a fraction the float rounded away
+    (``"9007199254740992.5"``), or that ``Decimal`` cannot read
+    (``"1e-9999999999999999999"``, which the float rounded to 0), is
+    ``None``.  Anything else is its own ``int()``, unless its own ``__eq__``
+    says that is not the value.
     """
     if isinstance(value, str):
         try:
             exact = decimal.Decimal(value.strip())
-        except (decimal.InvalidOperation, ValueError):
-            return None
-        if not exact.is_finite():
+        except _NOT_A_NUMBER:
             return None
         if exact != exact.to_integral_value():
-            return False
+            return None
         return int(exact)
     try:
         whole = int(value)
-    except (TypeError, ValueError, OverflowError):
-        return None  # Only __float__: the float is all there is.
+    except _NOT_A_NUMBER:
+        # The one way to the float: reached only for a value float() reads
+        # and int() does not (one with __float__ alone), which says no more.
+        return int(number)
     # The value's own __eq__, not ==: int's NotImplemented would fall back
     # to identity, a False that says nothing.
     equals: Any = type(value).__eq__
     try:
         same = equals(value, whole)
-    except Exception:  # noqa: BLE001 -- a comparison that fails tells nothing
-        return None
+    except _NOT_A_NUMBER:
+        return whole  # A comparison that fails says nothing against int().
     if getattr(getattr(same, "dtype", None), "kind", None) == "b" and (
         getattr(same, "ndim", None) == 0
     ):
         same = bool(same)  # numpy's bool_, from a 0-d array or a numpy float
-    if same is True:
-        return whole
-    if same is False:
-        return False
-    return None  # NotImplemented, or no bool: nothing but the float tells
+    # False: a fraction the float rounded away (Decimal("9007199254740992.5"));
+    # NotImplemented (no __eq__ of its own) says nothing against int().
+    return None if same is False else whole
 
 
 # ---------------------------------------------------------------------------
