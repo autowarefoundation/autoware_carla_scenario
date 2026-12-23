@@ -3463,8 +3463,8 @@ behind an end-to-end planner:</p>
   <code>OverflowError</code> in <code>plan_velocities</code> (the speeds put on a plan that carries
   none), in the <code>pid</code> controller's nearest-point search, or in Autoware's lateral
   chain as it takes the plan (#4088). The
-  limit keeps the follower's arithmetic from overflowing; it says nothing of what
-  a long path costs elsewhere (see the lateral chain below, #4089). A non-finite yaw
+  limit keeps the follower's arithmetic from overflowing; a long path within it
+  costs no more than a short one (see the lateral chain below, #4089). A non-finite yaw
   rate is not fed back, and a non-finite speed or ego pose, or a command that comes out
   non-finite gives no throttle and the stop brake, the steering held. No
   controller state is updated with a non-finite value, so one bad inference
@@ -3616,10 +3616,11 @@ Autoware's does. Where the chain differs from the replay:</p>
   (<code>POSITION_LIMIT_M</code>), is refused: the chain keeps the previous plan and warns
   once a run for each cause. So is a plan whose timestamps do not strictly
   increase (the anchor included), with a warning of its own once a run. The
-  position limit keeps the arithmetic from overflowing; it does not make every
-  path within it cheap. Without the TSO, the MPC's reference resamples the whole
-  path every 0.1 m, so a point a million metres out takes tens of seconds a plan
-  and one 1e7 m out gigabytes of memory (#4089).
+  position limit keeps the arithmetic from overflowing. A long path within it
+  costs no more than a short one: the MPC reference's curvature (a 0.1 m
+  resample of the path) is evaluated only at the grid points the plan's points
+  read, so its cost is bounded by the number of plan points, not by the path's
+  length (#4089).
   A TSO solution that is not finite is taken as a failed solve: as on any failed
   solve, the TSO's previous good trajectory is published if there is one, else
   the plan unoptimized (led by its own ego point, not a second one at the same
@@ -4491,7 +4492,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 23, 2026 21:27:59 UTC"><span class="timeago" datetime="2026-12-23T21:27:59+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 23, 2026 21:27:59 UTC">2026-12-23</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 23, 2026 22:21:15 UTC"><span class="timeago" datetime="2026-12-23T22:21:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 23, 2026 22:21:15 UTC">2026-12-23</span>
   </span>
 
     
