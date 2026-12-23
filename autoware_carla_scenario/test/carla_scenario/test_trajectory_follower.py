@@ -1053,6 +1053,57 @@ def test_a_non_finite_plan_is_refused_and_the_last_one_tracked(
     ]
 
 
+@pytest.mark.parametrize("controller", _CONTROLLERS)
+@pytest.mark.parametrize("given", [False, True])
+@pytest.mark.parametrize("far", [1e303, -1e160, math.nextafter(1e8, math.inf)])
+def test_a_plan_beyond_any_map_is_refused_and_the_last_one_tracked(
+    controller: str, given: bool, far: float, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#4088: a finite position far beyond any map (a policy's plan, or a ROS 2
+    trajectory) used to end the run in pid's nearest-point search, whose
+    ``** 2`` raises ``OverflowError``.  Refused as a non-finite plan is."""
+    config = ControlConfig(longitudinal_controller=controller)
+    good = [_policy_plan() for _ in range(61)]
+    speeds: list[list[float] | None] | None = None
+    accelerations: list[list[float] | None] | None = None
+    if given:
+        speeds = [[8.0] * 40 for _ in good]
+        accelerations = [[0.0] * 40 for _ in good]
+    with caplog.at_level("WARNING", logger="autoware_carla_scenario.driver.control"):
+        hit = _drive(
+            _follower(config),
+            [good[0], _policy_plan(far), *good[2:]],
+            velocities=speeds,
+            accelerations=accelerations,
+        )
+    reference = _drive(
+        _follower(config), good, velocities=speeds, accelerations=accelerations
+    )
+    assert hit == reference
+    assert [record.getMessage() for record in caplog.records] == [
+        "TrajectoryFollower: refused a plan with a position beyond 1e+08 m (far "
+        "beyond any map; 1 refused so far); the last plan is tracked on"
+    ]
+
+
+@pytest.mark.parametrize("controller", _CONTROLLERS)
+def test_a_plan_at_the_position_limit_is_followed(
+    controller: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A plan reaching the limit (1e8 m) is tracked, not refused, and nothing
+    overflows."""
+    plan = _policy_plan()
+    plan.append(
+        plan.timestamps_us[-1] + _STEP_US, Pose.from_xyz_yaw(1e8, -1e8, 0.0, 0.0)
+    )
+    config = ControlConfig(longitudinal_controller=controller)
+    with caplog.at_level("WARNING", logger="autoware_carla_scenario.driver.control"):
+        (command,) = _drive(_follower(config), [plan])
+    assert math.isfinite(command.throttle) and math.isfinite(command.steer)
+    assert command.throttle > 0.0
+    assert not caplog.records
+
+
 def _unordered_plan(how: str) -> Trajectory:
     """:func:`_policy_plan`'s points, stamped all alike or each earlier than the
     one before it: once read as 1e6 m/s targets (#2839)."""

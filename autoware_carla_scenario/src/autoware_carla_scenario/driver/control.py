@@ -50,7 +50,7 @@ from ..carla_release import (
     server_is_mini_carla,
 )
 from ..utils.powertrain import GRAVITY_MPS2, ChaosPowertrain, follow_wheel_grip
-from .geometry import Pose, Trajectory
+from .geometry import POSITION_LIMIT_M, Pose, Trajectory, position_within_limit
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -1175,6 +1175,17 @@ def _plan_is_finite(
     return _all_finite(velocities) and _all_finite(accelerations)
 
 
+def _plan_within_limit(plan: Trajectory) -> bool:
+    """Whether each of *plan*'s positions is within
+    :data:`~.geometry.POSITION_LIMIT_M` of the origin in every coordinate: far
+    beyond any map, where a finite position used to overflow the nearest-point
+    search's squares (``OverflowError``, ending the run; #4088)."""
+    for pose in plan.poses:
+        if not position_within_limit(pose):
+            return False
+    return True
+
+
 def _timestamps_increase(plan: Trajectory) -> bool:
     """Whether each of *plan*'s timestamps is later than the one before it (the
     anchor's included): a plan's speeds are its distances over the times between
@@ -1493,8 +1504,10 @@ class TrajectoryFollower:
             on; with none yet, a full stop.
 
             A plan that is not all finite (a pose, or ``pid``, a given speed or
-            acceleration that is NaN or infinite) is refused the same way: the last
-            plan is tracked on, and with none yet, a full stop.  A non-finite yaw
+            acceleration that is NaN or infinite), or with a position beyond
+            :data:`~.geometry.POSITION_LIMIT_M` (``1e8`` m, far beyond any map),
+            is refused the same way: the last plan is tracked on, and with none
+            yet, a full stop.  A non-finite yaw
             rate is not fed back; a non-finite speed, time step or ego pose, or a command
             that comes out non-finite, gives :meth:`_fallback` (no throttle, the
             stop brake, the steering held), the controllers' state untouched.
@@ -1522,6 +1535,8 @@ class TrajectoryFollower:
         refused = True
         if not _plan_is_finite(plan_in_local, given_checked, accelerations_checked):
             self._refuse_non_finite("plan")
+        elif not _plan_within_limit(plan_in_local):
+            self._refuse_beyond_limit()
         elif timed and not _timestamps_increase(plan_in_local):
             self._refuse_unordered()
         else:
@@ -1665,6 +1680,20 @@ class TrajectoryFollower:
                 "TrajectoryFollower: refused a non-finite %s (NaN or infinite; "
                 "%d refused so far)",
                 what,
+                self._non_finite + 1,
+            )
+        self._non_finite += 1
+
+    def _refuse_beyond_limit(self) -> None:
+        """Log a refused plan with a position beyond
+        :data:`~.geometry.POSITION_LIMIT_M`: the first time, then once in a
+        hundred (counted with the non-finite ones)."""
+        if self._non_finite % _NON_FINITE_LOG_EVERY == 0:
+            logger.warning(
+                "TrajectoryFollower: refused a plan with a position beyond %g m "
+                "(far beyond any map; %d refused so far); the last plan is "
+                "tracked on",
+                POSITION_LIMIT_M,
                 self._non_finite + 1,
             )
         self._non_finite += 1

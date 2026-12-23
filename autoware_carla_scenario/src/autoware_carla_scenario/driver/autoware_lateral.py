@@ -60,10 +60,11 @@ from .autoware_lateral_config import (
 from .control import (
     ControlConfig,
     _plan_is_finite,
+    _plan_within_limit,
     _timestamps_increase,
     plan_velocities,
 )
-from .geometry import Pose, Trajectory
+from .geometry import POSITION_LIMIT_M, Pose, Trajectory
 
 # The MPC's table lookup and curvature, and the TSO's kinematic model, RK4
 # step and Jacobians are driver._autoware_lateral_numerics's,
@@ -969,13 +970,15 @@ class AutowareLateralChain:
             accel_mps2: Its measured longitudinal acceleration then.
 
         A plan with a non-finite position or orientation (or one the TSO turned
-        non-finite) is refused, the previous one kept, as the trajectory follower
-        refuses it: a NaN would reach the MPC and its memory.  So is a plan whose
+        non-finite), or with a position beyond
+        :data:`~.geometry.POSITION_LIMIT_M`, is refused, the previous one kept,
+        as the trajectory follower refuses it: a NaN would reach the MPC and its
+        memory.  So is a plan whose
         timestamps do not strictly increase (the anchor's included): its speeds are
         distances over the times between points, which an equal or an earlier stamp
         turns into a near-infinite speed.
         """
-        if not _plan_is_finite(plan, None, None):
+        if not (_plan_is_finite(plan, None, None) and _plan_within_limit(plan)):
             self._refuse_plan(stamp_us)
             return
         if not _timestamps_increase(plan):
@@ -1046,8 +1049,10 @@ class AutowareLateralChain:
             return
         self._warned_plan = True
         logger.warning(
-            "Autoware's lateral chain refused a plan with non-finite poses "
-            "(asked for at %d us); it keeps the previous one (warned once a run)",
+            "Autoware's lateral chain refused a plan with non-finite poses, or "
+            "a position beyond %g m (asked for at %d us); it keeps the previous "
+            "one (warned once a run)",
+            POSITION_LIMIT_M,
             stamp_us,
         )
 

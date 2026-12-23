@@ -15,7 +15,9 @@ applies its command:
   ``/carla/hero/ackermann_control_cmd``.
 
 A command that is not all finite (a NaN or an infinity in a pose, a speed, an
-acceleration, a steering angle or a jerk), or one that would reach CARLA's
+acceleration, a steering angle or a jerk), a trajectory with a position beyond
+:data:`~autoware_carla_scenario.driver.geometry.POSITION_LIMIT_M` (``1e8`` m,
+far beyond any map), or one that would reach CARLA's
 Ackermann controller out of float32's range (a ``steer_accel`` target speed
 included), is refused before the arbiter sees it: it neither drives nor keeps
 its source fresh.  The source's last good command drives on until the source
@@ -574,7 +576,8 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
 
     def _refuse_non_finite(self, source_name: str) -> None:
         """Log, once a session per source, that a command was refused: not all
-        finite, or out of float32's range where it reaches CARLA.
+        finite, a trajectory position beyond any map, or out of float32's range
+        where it reaches CARLA.
 
         A source can send one every cycle: logged each time, it would flood the
         log at its rate.  The refusals that follow are silent; the source going
@@ -584,8 +587,9 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
             return
         self._refused_sources.add(source_name)
         logger.warning(
-            "Command source %r sent a non-finite command (NaN, infinite, or "
-            "out of float32's range where it reaches CARLA): refused, and it "
+            "Command source %r sent a non-finite command (NaN, infinite, a "
+            "trajectory position beyond any map, or out of float32's range "
+            "where it reaches CARLA): refused, and it "
             "does not keep the source fresh; its last good command drives on "
             "until the source goes stale (logged once per source)",
             source_name,

@@ -18,7 +18,7 @@ from typing import Dict, List, Optional, Sequence, Tuple, Union
 import numpy as np
 import numpy.typing as npt
 
-from ..driver.geometry import Pose
+from ..driver.geometry import Pose, position_within_limit
 from .config import FLOAT32_MAX, CommandSourceConfig
 
 __all__ = [
@@ -150,7 +150,15 @@ def command_is_finite(command: Command) -> bool:
     ``carla.VehicleAckermannControl``, whose fields are float32, so each is
     also at most :data:`~.config.FLOAT32_MAX` in magnitude
     (:func:`fits_float32`); a trajectory's are read by the framework's own
-    follower, in doubles.  What a ``steer_accel`` command becomes once its
+    follower, in doubles.  A trajectory's positions are also each at most
+    :data:`~autoware_carla_scenario.driver.geometry.POSITION_LIMIT_M`
+    (``1e8`` m) in magnitude, far beyond any map
+    (:func:`~autoware_carla_scenario.driver.geometry.position_within_limit`): a
+    finite position of ``1e303`` used to overflow the plan's timing and the
+    ``pid`` follower's nearest-point search, ending the run (#4088).  Its speeds
+    and accelerations are not bounded: however large, they overflow neither
+    the plan's timing (a speed of ``1e308`` times its segment in a microsecond)
+    nor the followers.  What a ``steer_accel`` command becomes once its
     source's settings apply is checked by :func:`command_is_applicable`.
     """
     if isinstance(command, TrajectoryCommand):
@@ -162,9 +170,9 @@ def command_is_finite(command: Command) -> bool:
             ):
                 return False
             pose = point.pose
-            for index in range(3):
-                if not math.isfinite(float(pose.position[index])):
-                    return False
+            # Finite, and within POSITION_LIMIT_M of the origin (#4088).
+            if not position_within_limit(pose):
+                return False
             for index in range(4):
                 if not math.isfinite(float(pose.quat_xyzw[index])):
                     return False

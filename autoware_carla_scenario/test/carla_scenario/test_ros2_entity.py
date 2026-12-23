@@ -15,6 +15,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
+from autoware_carla_scenario.driver.control import ControlConfig
 from autoware_carla_scenario.ego_plan import PlanMarkers
 from autoware_carla_scenario.driver.geometry import Pose
 from autoware_carla_scenario.entity.ros2_entity import (
@@ -99,12 +100,13 @@ def _started(
     on_stale: str = "hold",
     actor: MagicMock | None = None,
     cameras: tuple[Ros2CameraConfig, ...] = (),
+    control_config: ControlConfig | None = None,
 ) -> tuple[Ros2EgoEntity, FakeRos2Transport, MagicMock, _Clock]:
     config = Ros2EgoConfig(
         sources=_SOURCES, on_stale=on_stale, rear_axle_offset_m=-1.4, cameras=cameras
     )
     transport = FakeRos2Transport(config)
-    entity = Ros2EgoEntity(config, transport=transport)
+    entity = Ros2EgoEntity(config, control_config, transport=transport)
     actor = actor if actor is not None else _actor()
     entity._vehicle = actor
     clock = _Clock()
@@ -711,8 +713,9 @@ def test_a_first_steer_accel_command_overflowing_its_target_brakes(
 
 
 _REFUSED_VP = (
-    "Command source 'vp' sent a non-finite command (NaN, infinite, or out of "
-    "float32's range where it reaches CARLA): refused, and it does not keep the "
+    "Command source 'vp' sent a non-finite command (NaN, infinite, a trajectory "
+    "position beyond any map, or out of float32's range where it reaches CARLA): "
+    "refused, and it does not keep the "
     "source fresh; its last good command drives on until the source goes stale "
     "(logged once per source)"
 )
@@ -846,6 +849,41 @@ def test_a_source_sending_only_non_finite_commands_brakes_once_stale() -> None:
 _REFUSED_SI = _REFUSED_VP.replace("'vp'", "'si'")
 
 
+def _untimed_far() -> TrajectoryCommand:
+    """:func:`_untimed` at 5 m/s, its last point at ``x = 1e303`` (#4088)."""
+    command = _untimed([5.0] * 30)
+    last = command.points[-1]
+    far = TrajectoryCommandPoint(0, Pose.from_xyz_yaw(1e303, 2.0, 0.0, 0.0), 5.0)
+    assert last.time_from_start_us == 0
+    return TrajectoryCommand(stamp_us=0, points=(*command.points[:-1], far))
+
+
+@pytest.mark.parametrize("controller", ["pid", "time_indexed"])
+@pytest.mark.parametrize("timed", [True, False])
+def test_a_first_trajectory_beyond_any_map_brakes(
+    controller: str, timed: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#4088: refused before arbitration, as a NaN one is: logged, the source
+    has not spoken, and the ego stays on its brakes -- where the trajectory
+    used to end the run with an ``OverflowError``."""
+    entity, transport, actor, clock = _started(
+        actor=_actor(speed_mps=5.0),
+        control_config=ControlConfig(longitudinal_controller=controller),
+    )
+    bad = _straight_command(y_m=1e303) if timed else _untimed_far()
+    with caplog.at_level(
+        "WARNING", logger="autoware_carla_scenario.entity.ros2_entity"
+    ):
+        for _ in range(3):
+            transport.deliver("planner", bad)
+            _tick(entity, clock)
+    assert entity.active_source is None
+    assert _last_control(actor).brake == pytest.approx(1.0)
+    assert [record.getMessage() for record in caplog.records] == [
+        _REFUSED_VP.replace("'vp'", "'planner'")
+    ]
+
+
 def _straight_command(y_m: float = 2.0, velocity_mps: float = 5.0) -> TrajectoryCommand:
     return TrajectoryCommand(
         stamp_us=0,
@@ -870,6 +908,11 @@ def _straight_command(y_m: float = 2.0, velocity_mps: float = 5.0) -> Trajectory
         _straight_command(velocity_mps=math.nan),
         _straight_command(velocity_mps=math.inf),
         _untimed([math.nan] * 30),
+        # #4088: finite, but beyond any map.  Timed, it used to end the run in
+        # the pid follower's nearest-point search; untimed, in its timing.
+        _straight_command(y_m=1e303),
+        _straight_command(y_m=-1e160),
+        _untimed_far(),
     ],
 )
 def test_a_non_finite_trajectory_keeps_the_last_one_tracked(

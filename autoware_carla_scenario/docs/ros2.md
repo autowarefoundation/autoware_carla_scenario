@@ -253,7 +253,14 @@ command has arrived, the ego is held on its brakes.
 A command that is not all finite (a NaN or an infinity in a steering angle, a speed,
 an acceleration, a jerk, or a trajectory's positions, orientations, speeds or
 accelerations) is
-refused before arbitration, with a warning once per source. So is a `control` or
+refused before arbitration, with a warning once per source (`command_is_finite`).
+So is a trajectory with a position beyond 1e8 m of the origin in any coordinate
+(`driver.geometry.POSITION_LIMIT_M`): far beyond any map (a UTM northing is below
+1e7 m) and commonroad_metrics' bound on a road user's position, where a finite
+position of `1e303` used to end the run with an `OverflowError`, timing the plan
+from its speeds or in the `pid` follower's nearest-point search (#4088). A
+trajectory's speeds and accelerations are not bounded: however large, they
+overflow neither. So is a `control` or
 `steer_accel` command with a number that would reach CARLA's Ackermann controller out
 of float32's range (magnitude above 3.4028234663852886e38):
 `carla.VehicleAckermannControl` holds each field as a float32, where such a value
