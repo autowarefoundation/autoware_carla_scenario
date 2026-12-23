@@ -69,6 +69,8 @@ class FollowSpeedAction(BaseAction):
     _target_speed: float
     _rate: float
     _elapsed: float
+    #: Why the path speed was last said not to be changeable ("" for none).
+    _said_unretimable: str
 
     def __init__(
         self,
@@ -108,6 +110,7 @@ class FollowSpeedAction(BaseAction):
         self._target_speed = float(target_speed_ms)
         self._rate = float(rate_mps2)
         self._elapsed = 0.0
+        self._said_unretimable = ""
 
     @property
     def target_speed_ms(self) -> float:
@@ -125,30 +128,45 @@ class FollowSpeedAction(BaseAction):
         self._elapsed = elapsed
         super().tick(world, elapsed)
 
+    def reset(self) -> None:
+        """Say again, in the next run, why the path speed cannot be changed
+        (:meth:`BaseAction.reset`)."""
+        super().reset()
+        self._said_unretimable = ""
+
     def execute(self, world: "carla.World") -> None:
         """Retime the run holding the entity's longitudinal control."""
         holder = control_holding(
             self._entity_name, ControlDomain.LONGITUDINAL, self._elapsed
         )
         if holder is None:
-            logger.warning(
-                "%s: '%s' is driven along no path (no routing action in "
-                "follow or position mode holds its speed); its speed is left "
-                "as it is",
-                self.label,
-                self._entity_name,
-            )
+            # A repeating action fires on every tick its trigger holds: said
+            # once a run, not on each of them (#2430).
+            if self._report_missing():
+                logger.warning(
+                    "%s: '%s' is driven along no path (no routing action in "
+                    "follow or position mode holds its speed); its speed is "
+                    "left as it is",
+                    self.label,
+                    self._entity_name,
+                )
             return
         run: BaseAction = holder
         why = run._retime_path(self._target_speed, self._rate, self._elapsed, 0.0)
         if why:
-            logger.warning(
-                "%s: the path speed of '%s' cannot be changed: %s",
-                self.label,
-                self._entity_name,
-                why,
-            )
+            # Said when the reason is new, not on every tick a repeating
+            # action fires with the same one (#2430); another run holding the
+            # speed, or the same one's run ending, is said again.
+            if why != self._said_unretimable:
+                self._said_unretimable = why
+                logger.warning(
+                    "%s: the path speed of '%s' cannot be changed: %s",
+                    self.label,
+                    self._entity_name,
+                    why,
+                )
             return
+        self._said_unretimable = ""
         logger.info(
             "%s: '%s' ramps to %.2f m/s at %.2f m/s² along its path from t=%.2f s",
             self.label,

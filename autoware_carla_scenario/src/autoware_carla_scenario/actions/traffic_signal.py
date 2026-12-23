@@ -193,9 +193,12 @@ class TrafficSignalAction(BaseAction):
                 turn,
             )
         except (ValueError, IndexError) as exc:
-            logger.warning("TrafficSignalAction [%s]: %s", self.label, exc)
+            # A repeating action fires on every tick its trigger holds, and
+            # the route is the same on each: said once a run (#2430).
+            if self._report_missing():
+                logger.warning("TrafficSignalAction [%s]: %s", self.label, exc)
             return []
-        if not ids:
+        if not ids and self._report_missing():
             shown = "any way"
             if turn:
                 shown = turn
@@ -243,15 +246,11 @@ class TrafficSignalAction(BaseAction):
         """
         seen: set[int] = set()  # actor ids: a light two ids name is set once
         count = 0
+        unfound: list[int] = []
         for ll2_id in lanelet2_ids:
             lights = find_traffic_lights_for_lanelet2_id(world, ll2_id)
             if not lights:
-                logger.warning(
-                    "TrafficSignalAction [%s]: no traffic light found for "
-                    "Lanelet2 traffic light ID %d",
-                    self.label,
-                    ll2_id,
-                )
+                unfound.append(ll2_id)
                 continue
             for light in lights:
                 light_id = int(light.id)
@@ -262,13 +261,28 @@ class TrafficSignalAction(BaseAction):
                 light.freeze(self._freeze)
                 count += 1
 
+        # A repeating action fires on every tick its trigger holds, and the
+        # map's lights are the same on each: what it finds no light for is
+        # said once a run (#2430), every such id in the one run.
+        say = False
+        if unfound or count == 0:
+            say = self._report_missing()
+        if say:
+            for ll2_id in unfound:
+                logger.warning(
+                    "TrafficSignalAction [%s]: no traffic light found for "
+                    "Lanelet2 traffic light ID %d",
+                    self.label,
+                    ll2_id,
+                )
         if count == 0:
-            logger.warning(
-                "TrafficSignalAction [%s]: no matching signals found for "
-                "Lanelet2 IDs %s",
-                self.label,
-                list(lanelet2_ids),
-            )
+            if say:
+                logger.warning(
+                    "TrafficSignalAction [%s]: no matching signals found for "
+                    "Lanelet2 IDs %s",
+                    self.label,
+                    list(lanelet2_ids),
+                )
             return
 
         logger.info(

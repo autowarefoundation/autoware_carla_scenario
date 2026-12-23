@@ -592,9 +592,12 @@ class SpawnAction(BaseAction):
             pending = _pending_entity(self._entity_name)
             if pending is not None:
                 return self._bring_in_pending(world, pending)
-            logger.warning(
-                "%s: '%s' is not in the world", self.label, self._entity_name
-            )
+            # A repeating spawn fires on every tick its trigger holds: said
+            # once a run, not on each of them (#2430).
+            if self._report_missing():
+                logger.warning(
+                    "%s: '%s' is not in the world", self.label, self._entity_name
+                )
             return False
         found: "carla.Actor" = actor
         from ._trajectory_run import _is_walker  # noqa: PLC0415
