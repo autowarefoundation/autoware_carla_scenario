@@ -1096,6 +1096,24 @@ class TestOneEntryManyMaps:
         entries = list_maps(f"git+file://{repo}@main", cache=cache)
         assert [e.name for e in entries] == ["Good"]
 
+    def test_a_file_no_source_can_name_is_not_the_one_a_map_advertises(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        """A control character sorts first: in a directory of several `.osm`
+        it is not the file chosen, nor does it refuse the listing (#4049)."""
+        repo = tmp_path / "ambiguous"
+        for path in ("maps/A/\tA.osm", "maps/A/B.osm", "maps/Good/lanelet2_map.osm"):
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text(_OSM)
+        _git(repo, "init", "--quiet", "--initial-branch", "main", ".")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "An ambiguous map")
+        entries = list_maps(f"git+file://{repo}@main", cache=cache)
+        assert [(e.name, e.lanelet2_name) for e in entries] == [
+            ("A", "B.osm"),
+            ("Good", "lanelet2_map.osm"),
+        ]
+
     @pytest.mark.parametrize("older_entry", [False, True])
     def test_processes_resolving_different_maps_keep_every_one(
         self, tmp_path: Path, cache: GitMapCache, older_entry: bool
