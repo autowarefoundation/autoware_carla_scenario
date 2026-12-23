@@ -207,6 +207,88 @@ def load_mpc_params(
     return params, stop
 
 
+def _resampled_curvature(
+    s: np.ndarray,
+    x: np.ndarray,
+    y: np.ndarray,
+    keep: np.ndarray,
+    step: float,
+    num: int,
+) -> np.ndarray:
+    """The curvature at the arc lengths *s*: the path resampled every *step* m
+    (splines through the *keep* points) and its three-point curvature over
+    +-*num* grid points, interpolated back onto *s*.
+
+    The answer is, bit for bit, what the whole grid gives::
+
+        ss = np.arange(0.0, s[-1], step)
+        if ss[-1] < s[-1] - 1e-6:
+            ss = np.r_[ss, s[-1]]
+        np.interp(s, ss, _curvature(sx, sy, num))  # sx, sy: the splines at ss
+
+    but the cost is bounded by the number of points, not by the path's length
+    (#4089: one stray far point made that grid millions of points long).
+    ``np.interp`` reads the curvature only at the two grid points around each
+    ``s[i]`` (and at the grid's last point past its end), and ``_curvature``
+    at grid point ``j`` reads the path only at ``j - m``, ``j`` and ``j + m``,
+    its ends holding the first and last full window's value.  So only those
+    grid points are evaluated, at the values ``np.arange`` gives them,
+    ``0.0 + j * step``.
+    """
+    end = s[-1]
+    if not (step > 0.0 and end / step < 2.0**52):
+        # No step, or a grid too long to be made (or indexed exactly by a
+        # float): np.arange's own answer, or error, as before.
+        ss = np.arange(0.0, end, step)
+        if ss[-1] < end - 1e-6:
+            ss = np.r_[ss, end]
+        if len(ss) < 3:
+            return np.zeros(len(s))
+        sx = CubicSpline(s[keep], x[keep])(ss)
+        sy = CubicSpline(s[keep], y[keep])(ss)
+        return np.interp(s, ss, _curvature(sx, sy, num))
+    # len(np.arange(0.0, end, step)), and whether *end* is appended after it
+    n_arange = math.ceil(end / step)
+    appended = bool(0.0 + (n_arange - 1) * step < end - 1e-6)
+    n = n_arange + int(appended)
+    if n < 3:
+        return np.zeros(len(s))
+
+    def grid(j: np.ndarray) -> np.ndarray:
+        values = 0.0 + j.astype(np.float64) * step
+        if appended:
+            values[j == n_arange] = end
+        return values
+
+    # np.interp's bracket of each s[i]: the last grid point at or before it
+    j = np.clip(np.floor(s / step), 0, n - 1).astype(np.int64)
+    while True:
+        back = (j > 0) & (grid(j) > s)
+        if not back.any():
+            break
+        j[back] -= 1
+    while True:
+        ahead = (j + 1 < n) & (grid(np.minimum(j + 1, n - 1)) <= s)
+        if not ahead.any():
+            break
+        j[ahead] += 1
+    read = np.unique(np.r_[0, j, np.minimum(j + 1, n - 1), n - 1])
+    spline_x = CubicSpline(s[keep], x[keep])
+    spline_y = CubicSpline(s[keep], y[keep])
+    curvature = np.zeros(len(read))
+    m = min(num, (n - 1) // 2)
+    if m >= 1:
+        centre = np.clip(read, m, n - m - 1)
+        points = np.unique(np.r_[centre - m, centre, centre + m])
+        at = grid(points)
+        sx = spline_x(at)
+        sy = spline_y(at)
+        for i, c in enumerate(centre):
+            window = np.searchsorted(points, [c - m, c, c + m])
+            curvature[i] = _curvature(sx[window], sy[window], 1)[1]
+    return np.interp(s, grid(read), curvature)
+
+
 class MpcReference:
     """setReferenceTrajectory of a temporal trajectory.
 
@@ -248,13 +330,7 @@ class MpcReference:
         k = np.zeros(len(x))
         keep = np.r_[True, np.diff(s) > 1e-3]
         if s[-1] > 1e-6 and keep.sum() >= 3:
-            ss = np.arange(0.0, s[-1], p.resample)
-            if ss[-1] < s[-1] - 1e-6:
-                ss = np.r_[ss, s[-1]]
-            if len(ss) >= 3:
-                sx = CubicSpline(s[keep], x[keep])(ss)
-                sy = CubicSpline(s[keep], y[keep])(ss)
-                k = np.interp(s, ss, _curvature(sx, sy, p.curv_num))
+            k = _resampled_curvature(s, x, y, keep, p.resample, p.curv_num)
         self.x, self.y, self.yaw, self.v, self.t, self.k = x, y, yaw, v, t, k
         self.steer = pts[:, 6].copy() if pts.shape[1] > 6 else np.zeros(len(x))
         self.has_steer = bool(np.any(np.abs(self.steer) > 1e-6))
@@ -980,10 +1056,11 @@ class AutowareLateralChain:
         points, which an equal or an earlier stamp turns into a near-infinite
         speed.
 
-        The position limit keeps the arithmetic from overflowing; it does not
-        bound a path's length, which has a cost of its own: without the TSO the
-        MPC's reference resamples the whole path every 0.1 m, so a path reaching
-        millions of metres takes seconds and gigabytes (#4089).
+        The position limit keeps the arithmetic from overflowing.  A path's
+        length within it costs nothing of its own: the MPC reference's
+        curvature, taken on a 0.1 m resample of the path, is evaluated only at
+        the grid points the plan's points read, so its cost is bounded by the
+        number of plan points, not by the path's length (#4089).
         """
         if not _plan_is_finite(plan, None, None):
             self._refuse_plan(stamp_us)

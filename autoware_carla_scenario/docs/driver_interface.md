@@ -421,8 +421,8 @@ What differs from Autoware, because CARLA or the plan has no counterpart:
   `OverflowError` in `plan_velocities` (the speeds put on a plan that carries
   none), in the `pid` controller's nearest-point search, or in Autoware's lateral
   chain as it takes the plan (#4088). The
-  limit keeps the follower's arithmetic from overflowing; it says nothing of what
-  a long path costs elsewhere (see the lateral chain below, #4089). A non-finite yaw
+  limit keeps the follower's arithmetic from overflowing; a long path within it
+  costs no more than a short one (see the lateral chain below, #4089). A non-finite yaw
   rate is not fed back, and a non-finite speed or ego pose, or a command that comes out
   non-finite gives no throttle and the stop brake, the steering held. No
   controller state is updated with a non-finite value, so one bad inference
@@ -521,10 +521,11 @@ Autoware's does. Where the chain differs from the replay:
   (`POSITION_LIMIT_M`), is refused: the chain keeps the previous plan and warns
   once a run for each cause. So is a plan whose timestamps do not strictly
   increase (the anchor included), with a warning of its own once a run. The
-  position limit keeps the arithmetic from overflowing; it does not make every
-  path within it cheap. Without the TSO, the MPC's reference resamples the whole
-  path every 0.1 m, so a point a million metres out takes tens of seconds a plan
-  and one 1e7 m out gigabytes of memory (#4089).
+  position limit keeps the arithmetic from overflowing. A long path within it
+  costs no more than a short one: the MPC reference's curvature (a 0.1 m
+  resample of the path) is evaluated only at the grid points the plan's points
+  read, so its cost is bounded by the number of plan points, not by the path's
+  length (#4089).
   A TSO solution that is not finite is taken as a failed solve: as on any failed
   solve, the TSO's previous good trajectory is published if there is one, else
   the plan unoptimized (led by its own ego point, not a second one at the same
