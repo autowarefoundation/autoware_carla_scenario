@@ -290,8 +290,14 @@ def _interval(interval: Sequence[float | None] | None) -> tuple[int, int | None]
     lower, upper = interval
     if lower is None or not float(lower).is_integer() or lower < 0:
         raise ValueError(f"an interval is [lower, upper] in timestep indices, got {interval!r}")
-    if upper is None or (isinstance(upper, float) and math.isinf(upper)):
+    if upper is None or (isinstance(upper, float) and math.isinf(upper) and upper > 0):
         return int(lower), None
+    # A fractional bound would be cut down a step by `int`, and a window ending
+    # before it starts is empty: the core would have nothing to reduce over.
+    if not float(upper).is_integer():
+        raise ValueError(f"an interval is [lower, upper] in timestep indices, got {interval!r}")
+    if upper < lower:
+        raise ValueError(f"interval [{int(lower)}, {int(upper)}] is empty")
     return int(lower), int(upper)
 
 
