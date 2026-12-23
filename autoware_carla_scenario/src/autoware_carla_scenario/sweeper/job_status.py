@@ -28,7 +28,9 @@ from pathlib import Path
 from typing import Optional
 
 from ..gate.errored import (
+    CASE_ERRORED,
     marker_mtime,
+    read_case_errored,
     remove_case_errored,
     write_case_errored,
     write_case_unfinished,
@@ -39,12 +41,16 @@ from ..run_results.case_paths import job_index
 __all__ = [
     "DEFAULT_JOB_TIMEOUT",
     "FAILED_VERDICT_EXIT_CODE",
+    "GivenUp",
     "MAX_JOB_TIMEOUT",
     "REFUSED_EXIT_CODE",
     "RESUME_FROM_ENV",
     "RESUME_FROM_EXPECTED",
+    "given_up_of",
+    "leave_given_up",
     "marker_reason",
     "owned_dirs",
+    "read_given_up",
     "resume_from_env",
     "verdict_exit_code",
     "whole_job_seconds",
@@ -411,13 +417,13 @@ def _write_marker(
     attempts: int,
     timeout: int | None = None,
     *,
-    keep_since: bool = True,
+    shared: bool = False,
 ) -> None:
     """Leave the marker of a job given up (``case_errored.json``,
     :mod:`..gate.errored`) in its directory; logged, never raised, when it
-    cannot be, or the directory is not known.  *keep_since* false dates it
-    by its own write, not by the attempt of the marker it replaces
-    (:func:`..gate.errored.write_case_errored`, #4079)."""
+    cannot be, or the directory is not known.  *shared*: the directory is
+    one in which an earlier job of the sweep was given up, and the marker
+    is dated after every file there (:func:`_after_newest`, #4079)."""
     if job_dir is None:
         logger.warning(
             "Cannot tell the output directory of the job given up for "
@@ -433,7 +439,89 @@ def _write_marker(
             exit_code=exit_code,
             attempts=attempts,
             reason=marker_reason(exit_code, timeout),
-            keep_since=keep_since,
+            since=_after_newest(job_dir[0]) if shared else None,
         )
     except OSError as exc:
         logger.warning("Cannot write the error marker in %s (%s).", job_dir[0], exc)
+
+
+#: What the marker of a job given up says, as the sweeper writes it again in
+#: a directory the jobs of a sweep share (#4079): its overrides, exit code,
+#: attempts and reason.
+GivenUp = tuple[list[str], Optional[int], int, str]
+
+
+def given_up_of(
+    batch: tuple[str, ...], exit_code: int | None, attempts: int, timeout: int | None
+) -> GivenUp:
+    """What the marker :func:`_write_marker` writes for a job says."""
+    return (list(batch), exit_code, attempts, marker_reason(exit_code, timeout))
+
+
+def read_given_up(directory: Path) -> Optional[GivenUp]:
+    """What the marker of a job given up in *directory* says, read as the
+    gate reads it (:func:`..gate.errored.read_case_errored`); ``None`` when
+    there is none, it cannot be read, or it says its job did not finish
+    (``"unfinished": true``).  A member of the wrong type reads as none of
+    it (no overrides, no exit code, no attempts, no reason)."""
+    data = read_case_errored(directory / CASE_ERRORED)
+    if data is None:
+        return None
+    unfinished = data.get("unfinished")
+    if isinstance(unfinished, bool) and bool(unfinished):
+        return None
+    overrides = data.get("overrides")
+    listed: list[str] = []
+    if isinstance(overrides, list):
+        listed = [str(o) for o in overrides]
+    code = data.get("exit_code")
+    exit_code: Optional[int] = None
+    if isinstance(code, int) and not isinstance(code, bool):
+        exit_code = int(code)
+    count = data.get("attempts")
+    attempts = 0
+    if isinstance(count, int) and not isinstance(count, bool):
+        attempts = int(count)
+    text = data.get("reason")
+    reason = str(text) if isinstance(text, str) else ""
+    return (listed, exit_code, attempts, reason)
+
+
+def _after_newest(directory: Path) -> Optional[float]:
+    """A time later than the modification time of every entry of
+    *directory* (the next float up from the newest), the marker included;
+    ``None`` when it holds none or cannot be listed.  A marker dated so
+    (its ``"since"``) counts beside every gate record and result there, a
+    record written in the same tick of a coarse clock too
+    (:func:`..gate.errored.written_since`, #4079)."""
+    newest: Optional[float] = None
+    try:
+        for entry in directory.iterdir():
+            try:
+                mtime = entry.lstat().st_mtime
+            except OSError:
+                continue
+            if newest is None or mtime > newest:
+                newest = mtime
+    except OSError:
+        return None
+    return None if newest is None else math.nextafter(newest, math.inf)
+
+
+def leave_given_up(directory: Path, given_up: GivenUp) -> None:
+    """Write the marker of the job given up in *directory*, a directory the
+    jobs of a sweep share, again, as *given_up* says, dated after every file
+    there (:func:`_after_newest`), once a later job there has ended or was
+    interrupted (#4079); logged, never raised, when it cannot be."""
+    overrides, exit_code, attempts, reason = given_up
+    try:
+        write_case_errored(
+            directory,
+            overrides=overrides,
+            exit_code=exit_code,
+            attempts=attempts,
+            reason=reason,
+            since=_after_newest(directory),
+        )
+    except OSError as exc:
+        logger.warning("Cannot write the error marker in %s (%s).", directory, exc)

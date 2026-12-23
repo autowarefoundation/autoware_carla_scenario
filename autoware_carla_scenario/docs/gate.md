@@ -371,13 +371,18 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
   In a directory several jobs of a lanelet sweep share (one
   `hydra.sweep.subdir` for all), a later job replaces the marker of a job
   given up there as it starts, as any job does. Once that later job has
-  ended, the sweeper writes the marker of the job given up again, without
-  `since`, so it is newer than anything the later job wrote: the gate
-  records of the jobs that passed there do not hide the job given up, and
-  the directory counts (#4079). A sweep killed while such a later job runs
-  leaves that job's unfinished marker instead, which counts unless that job
-  had already written its gate record or result. Give each job a directory
-  of its own (the default, `${hydra.job.num}`) to tell its jobs apart.
+  ended with a verdict, passed or failed, or the sweep was interrupted
+  (Ctrl-C, `SIGTERM`) while it ran, the sweeper writes the marker of the job
+  given up again, its `since` later than every file in the directory: no
+  gate record or result a later job wrote there hides it, and the directory
+  counts (#4079). A later job there that is itself given up or refused
+  leaves its own marker instead, dated the same way. A `--resume-from`
+  rerun keeps the marker a job it skips left given up in a directory it
+  shares with the jobs it runs, as it keeps that job's runs there. A sweep
+  killed outright (`SIGKILL`, the OOM killer) while such a later job runs
+  leaves that job's unfinished marker, which counts unless that job had
+  already written its gate record or result. Give each job a directory of
+  its own (the default, `${hydra.job.num}`) to tell its jobs apart.
 
   An unfinished marker beside a run's result (`*_result.json`) written no
   earlier than the marker, and no gate record, does not count. A run writes

@@ -130,10 +130,10 @@ def test_a_given_up_marker_keeps_when_its_attempt_started(tmp_path: Path) -> Non
     assert '"since"' not in unfinished.read_text(encoding="utf-8")
 
 
-def test_a_marker_not_keeping_since_is_dated_by_its_own_write(tmp_path: Path) -> None:
+def test_a_marker_given_a_since_writes_it(tmp_path: Path) -> None:
     # #4079: the marker of a job given up, written again over the unfinished
-    # marker of a later job in a directory they share, is dated by its own
-    # write, not by that later job's attempt.
+    # marker of a later job in a directory they share, takes the "since" it
+    # is given, not that later job's attempt's start.
     unfinished = write_case_unfinished(tmp_path, overrides=["b"], attempt=1)
     os.utime(unfinished, (1000.5, 1000.5))
     path = write_case_errored(
@@ -142,10 +142,23 @@ def test_a_marker_not_keeping_since_is_dated_by_its_own_write(tmp_path: Path) ->
         exit_code=1,
         attempts=1,
         reason="exit code 1",
-        keep_since=False,
+        since=2000.25,
     )
-    assert path.read_text(encoding="utf-8") == _expected(["a"], 1, 1, "exit code 1")
-    assert marker_since(path) == path.stat().st_mtime
+    assert path.read_text(encoding="utf-8") == _expected(
+        ["a"], 1, 1, "exit code 1", since=2000.25
+    )
+    assert marker_since(path) == 2000.25
+    # Never on the unfinished marker.
+    again = write_case_errored(
+        tmp_path,
+        overrides=["a"],
+        exit_code=None,
+        attempts=1,
+        reason=UNFINISHED_REASON,
+        unfinished=True,
+        since=2000.25,
+    )
+    assert '"since"' not in again.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(

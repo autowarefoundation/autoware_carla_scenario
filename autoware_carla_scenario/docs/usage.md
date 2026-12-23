@@ -804,8 +804,10 @@ leaves it as well. A case whose scenario ran and failed leaves none, nor does
 one a retry passed; one run again in the same directory replaces the marker
 an earlier run left as it starts. In a job directory several cases of a
 lanelet sweep share (one `hydra.sweep.subdir` for all), the marker of a case
-given up there is written again once each later case in it has ended, so the
-directory stays marked (#4079).
+given up there is written again once each later case in it has ended with a
+verdict or was interrupted, so the directory stays marked whatever those
+cases recorded; a later case given up or refused there leaves its own. A
+`--resume-from` rerun keeps the marker of a case it skips there (#4079).
 
 Before it launches the first case, the lanelet sweeper writes the sweep's
 plan, `sweep_plan.json`, into the sweep directory (`hydra.sweep.dir`): each

@@ -107,3 +107,46 @@ def test_a_symlinked_marker_is_replaced_and_dated_by_its_own_time(
     assert since is not None and since > 1000.0
     assert since == marker_since(job / CASE_ERRORED)
     assert target.read_text(encoding="utf-8") == "{}"
+
+
+def test_a_marker_left_again_counts_beside_a_record_of_the_same_tick(
+    tmp_path: Path,
+) -> None:
+    """#4079: the marker of a job given up, left again in a directory the
+    jobs share once a later job has ended, is dated after every file there:
+    a gate record with the very same modification time (a coarse clock)
+    does not hide it from the gate."""
+    from autoware_carla_scenario.gate.errored import CASE_ERRORED, marker_since
+    from autoware_carla_scenario.gate.unrecorded import _errored_jobs
+
+    job = tmp_path / "sweep" / "shared"
+    job.mkdir(parents=True)
+    job_status.write_case_unfinished(job, overrides=["+case=2"], attempt=1)
+    record = job / "App_gate.json"
+    record.write_text("{}", encoding="utf-8")
+    os.utime(record, (5000.0, 5000.0))
+    os.utime(job / CASE_ERRORED, (5000.0, 5000.0))
+    given_up = job_status.given_up_of(("+case=1",), 1, 1, None)
+    job_status.leave_given_up(job, given_up)
+    # Written in the same tick as the record.
+    os.utime(job / CASE_ERRORED, (5000.0, 5000.0))
+    since = marker_since(job / CASE_ERRORED)
+    assert since is not None and since > 5000.0
+    assert job_status.read_given_up(job) == (["+case=1"], 1, 1, "exit code 1")
+    lines = _errored_jobs(tmp_path / "sweep")
+    assert len(lines) == 1 and "shared (exit code 1)" in lines[0], lines
+
+
+def test_read_given_up_reads_only_the_marker_of_a_job_given_up(
+    tmp_path: Path,
+) -> None:
+    from autoware_carla_scenario.gate.errored import CASE_ERRORED
+
+    assert job_status.read_given_up(tmp_path) is None
+    job_status.write_case_unfinished(tmp_path, overrides=["a"], attempt=1)
+    assert job_status.read_given_up(tmp_path) is None
+    (tmp_path / CASE_ERRORED).write_text(
+        '{"overrides": "a", "exit_code": true, "attempts": 1.5, "reason": 3}',
+        encoding="utf-8",
+    )
+    assert job_status.read_given_up(tmp_path) == ([], None, 0, "")
