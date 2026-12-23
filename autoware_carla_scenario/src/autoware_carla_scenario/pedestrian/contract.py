@@ -19,7 +19,18 @@ from typing import Optional
 
 from .skeleton import Vector
 
+#: The highest frame rate (frames per second) a motion may have: a
+#: generator's Negotiate answer, a SOMA file's or one given to
+#: ``PlayMotionAction``.  Every frame number is a time times the rate, and a
+#: rate unbounded (``1e308``) overflows to infinity within seconds, failing
+#: ``int()`` mid-run (#4092).  Motion capture runs at 30-240 fps (ARDY at
+#: 30): 10 kHz is forty times the fastest, and keeps the frame of any time a
+#: run can reach (1e10 s, over three centuries) at 1e14, a float that is
+#: exact and an int64 far from full.
+MAX_MOTION_FPS = 10_000.0
+
 __all__ = [
+    "MAX_MOTION_FPS",
     "GeneratedFrame",
     "MotionGeneratorInfo",
     "PoseKeyframe",

@@ -19,6 +19,7 @@ from ..entity_role import EntityRole
 from ..kinematics.vector import Vector3
 from ..kinematics.walker_motion import WalkerVelocities, world_seconds
 from ..utils.clearance import HIDDEN_BELOW_M
+from ..pedestrian.contract import MAX_MOTION_FPS
 from ..pedestrian.poser import WalkerPoser, motion_frame
 from ..pedestrian.soma import SomaMotion, load_soma_motion
 from .base import BaseAction, TickTiming
@@ -76,7 +77,8 @@ class PlayMotionAction(BaseAction):
         label: Human-readable identifier.
         once: If ``True`` (default) the action fires at most once.
         fps: The motion's frames per second.  ``None`` (default): the file's
-            ``fps`` if it stores one, else 30.
+            ``fps`` if it stores one, else 30.  At most
+            :data:`~autoware_carla_scenario.pedestrian.contract.MAX_MOTION_FPS`.
         loop: Play the motion over again when it ends.
         duration_s: Stop after this many simulated seconds.  ``None``
             (default): when the motion ends; with *loop*, never -- it plays
@@ -89,7 +91,8 @@ class PlayMotionAction(BaseAction):
     Raises:
         FileNotFoundError: If there is no file at *motion_path*.
         ValueError: If the file is not a SOMA body motion, *fps* (given or
-            the file's) is not finite and positive, or *duration_s* is not
+            the file's) is not finite and positive or is above
+            :data:`~autoware_carla_scenario.pedestrian.contract.MAX_MOTION_FPS`, or *duration_s* is not
             finite and positive, or either is a boolean.
     """
 
@@ -123,10 +126,17 @@ class PlayMotionAction(BaseAction):
     ) -> None:
         # NaN passes `<= 0`, and NaN or infinity would fail int() mid-run.
         # A boolean would read as 0 or 1 (#2273, #2597).
+        # One past MAX_MOTION_FPS overflows its frame numbers mid-run (#4092).
         if fps is not None and (
-            isinstance(fps, bool) or not math.isfinite(fps) or fps <= 0
+            isinstance(fps, bool)
+            or not math.isfinite(fps)
+            or fps <= 0
+            or fps > MAX_MOTION_FPS
         ):
-            raise ValueError(f"fps must be finite and positive, not {fps!r}")
+            raise ValueError(
+                f"fps must be finite, positive and at most {MAX_MOTION_FPS:g}, "
+                f"not {fps!r}"
+            )
         if duration_s is not None and (
             isinstance(duration_s, bool)
             or not math.isfinite(duration_s)

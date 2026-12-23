@@ -21,6 +21,7 @@ import grpc
 from ._proto import pedestrian_motion_pb2 as pb
 from ._proto import pedestrian_motion_pb2_grpc as pb_grpc
 from .contract import (
+    MAX_MOTION_FPS,
     GeneratedFrame,
     MotionGeneratorInfo,
     PoseKeyframe,
@@ -32,6 +33,7 @@ from .contract import (
 
 __all__ = [
     "CONTRACT_VERSION",
+    "MAX_MOTION_FPS",
     "GeneratedFrame",
     "MotionGeneratorInfo",
     "PedestrianMotionClient",
@@ -77,7 +79,8 @@ class PedestrianMotionClient:
 
         Raises:
             RuntimeError: If the generator speaks another contract version,
-                or answers a frame rate that is not finite and positive.
+                or answers a frame rate that is not finite and positive or is
+                above :data:`MAX_MOTION_FPS`.
             grpc.RpcError: If it does not answer.
         """
         reply = self._stub.Negotiate(
@@ -92,11 +95,13 @@ class PedestrianMotionClient:
             )
         fps = float(reply.fps)
         # Every frame number is a time times the rate: an unset (0), NaN or
-        # infinite rate would place every frame at 0 or fail int().
-        if not math.isfinite(fps) or fps <= 0:
+        # infinite rate would place every frame at 0 or fail int(), and a
+        # huge finite one (1e308) overflow to infinity seconds in (#4092).
+        if not math.isfinite(fps) or fps <= 0 or fps > MAX_MOTION_FPS:
             raise RuntimeError(
                 f"the pedestrian motion generator at {self._address} answers a "
-                f"frame rate of {fps!r}, not a finite positive one"
+                f"frame rate of {fps!r}, not a finite positive one of at most "
+                f"{MAX_MOTION_FPS:g}"
             )
         self._joint_names = tuple(reply.joint_names)
         return MotionGeneratorInfo(
@@ -143,21 +148,49 @@ class PedestrianMotionClient:
         self._stub.OpenSession(request, timeout=self._timeout_s)
 
     def step(self, session_id: str, keep_until_frame: int) -> list[GeneratedFrame]:
-        """The motion after *keep_until_frame* (-1: from the start)."""
+        """The motion after *keep_until_frame* (-1: from the start).
+
+        A frame's heading is taken modulo a turn, into ``[-pi, pi]`` (one
+        already there is kept as it is): a generator may wind it on (10 pi
+        is five turns), and a huge one (above about 3e306) overflows on its
+        way to CARLA's degrees (#4092).
+
+        Raises:
+            RuntimeError: If a frame's heading, root or a joint is NaN or
+                infinite: it would fail ``math.cos`` or reach CARLA as NaN
+                (#4092).  The error names the frame.
+        """
         reply = self._stub.Step(
             pb.StepRequest(session_id=session_id, keep_until_frame=keep_until_frame),
             timeout=self._timeout_s,
         )
         names = self._joint_names
-        return [
-            GeneratedFrame(
-                frame=int(f.frame),
-                root=(f.root.x, f.root.y, f.root.z),
-                heading=float(f.heading),
-                joints={name: (j.x, j.y, j.z) for name, j in zip(names, f.joints)},
+        frames: list[GeneratedFrame] = []
+        for f in reply.frames:
+            root = (float(f.root.x), float(f.root.y), float(f.root.z))
+            heading = float(f.heading)
+            joints = {
+                name: (float(j.x), float(j.y), float(j.z))
+                for name, j in zip(names, f.joints)
+            }
+            values = [heading, *root]
+            for joint in joints.values():
+                values.extend(joint)
+            if not all(math.isfinite(value) for value in values):
+                raise RuntimeError(
+                    f"the pedestrian motion generator at {self._address} sends "
+                    f"frame {int(f.frame)} with a heading, root or joint that is "
+                    "not finite"
+                )
+            frames.append(
+                GeneratedFrame(
+                    frame=int(f.frame),
+                    root=root,
+                    heading=math.remainder(heading, math.tau),
+                    joints=joints,
+                )
             )
-            for f in reply.frames
-        ]
+        return frames
 
     def close_session(self, session_id: str) -> None:
         """Forget a session; an unreachable generator is not an error."""
