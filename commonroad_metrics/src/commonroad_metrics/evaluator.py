@@ -1932,9 +1932,10 @@ def _moved(actor: Actor, x: float, y: float, angle: float) -> Actor:
     if abs(yaw) > math.pi:
         # CommonRoad brings an orientation into [-2 pi, 2 pi] by taking 2 pi
         # off it, once a turn: for a yaw of 1e16, forever (#4075).  Wrapped
-        # here at once, into [-pi, pi], whichever turn it was written in:
-        # Reach's drivable area read 2 pi + 0.052 apart from 0.052 (by 0.46 %
-        # in one frame).  One within [-pi, pi] is kept, bit for bit.
+        # here at once, into [-pi, pi], whichever turn it was written in, so
+        # every heading has one form.  One within [-pi, pi] is kept, bit for
+        # bit; Reach's drivable area moves with the last bits of the ego's
+        # heading, so a wrapped one can read it ~0.1 % apart.
         yaw = math.remainder(yaw, _TWO_PI)
     return replace(actor, x=px, y=py, yaw=yaw, vx=vx, vy=vy, ax=ax, ay=ay)
 

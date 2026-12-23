@@ -472,8 +472,10 @@ def test_a_heading_of_many_turns_is_wrapped() -> None:
 def test_a_heading_reads_the_same_whichever_turn_it_is_written_in(
     evaluator: Evaluator,
 ) -> None:
-    """Reach's drivable area read an ego heading 2 pi + 0.052 apart from one
-    of 0.052 (by 0.46 % in one frame): now the same, a turn apart or not."""
+    """A heading a whole number of turns off is wrapped to the same form
+    (#4075), so these frames read as the heading within [-pi, pi] does.
+    The wrap need not be bit for bit in general (math.remainder rounds); for
+    this heading it is, so the measures match."""
     measures = ["reach_drivable_area_m2", "reach_drivable_area_sum_m2", "crime_ttc_s"]
     ego = turned(on_road(50, 1.75, 15.0, 1), 3.0)
     lead = on_road(80, 1.75, 5.0, 2)

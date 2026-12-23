@@ -261,7 +261,7 @@ nan"`; an unknown measure still fails with `"unknown measure"`). The framework
 then reads nothing from those measures in that frame alone, as from any measure
 that fails now and then, and the next frame is evaluated as ever. So is a road
 user whose position, speed, acceleration or box is finite but beyond any
-physical reading: `x` or `y` past 1e8 m (a map 100,000 km across), a speed --
+physical reading: `x` or `y` past 1e8 m (a map 200,000 km across), a speed --
 the magnitude of `vx` and `vy` -- past 1e4 m/s (thirty times the speed of
 sound), an acceleration -- of `ax` and `ay` -- past 1e6 m/s^2 (a hundred
 thousand g), a `length` or `width` past 1e4 m (a box 10 km long), either way
@@ -286,12 +286,13 @@ Should building a frame still meet a number it cannot take, that frame's
 measures fail as above; the request never does. A heading, once the frame is
 turned to the ego's lane, is wrapped into [-pi, pi] when it is outside it:
 CommonRoad takes 2 pi off one past two turns a turn at a time, forever for a
-`yaw` of 1e16, and keeps one within two turns as it is, but Reach does not
-read it the same a turn apart -- its drivable area read an ego heading of
-2 pi + 0.052 0.46 % apart from one of 0.052 in one frame -- so a heading reads
-the same whichever turn it is written in. A heading within [-pi, pi] is kept
-as it is; on frames with road users coming the other way, a third of whose
-headings were wrapped, every measure read as it did before.
+`yaw` of 1e16, and keeps one within two turns as it is. Wrapping gives every
+heading one form, whichever turn it was written in. A heading within [-pi, pi]
+is kept bit for bit. A wrapped one is the same angle written differently, and
+Reach's drivable area is sensitive to the last bits of the ego's heading (a
+change of 1e-15 rad can move it by 0.1-0.2 %), so a frame whose ego heading is
+wrapped can read a drivable area that much apart from before; wrapping the
+other road users' headings changed no measure in the frames tried.
 
 The worker exits after answering `close`, and at the end of its input too.
 The framework does not wait for the answer to `close`: it sends the request,
