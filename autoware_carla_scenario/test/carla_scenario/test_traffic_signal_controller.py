@@ -947,6 +947,27 @@ class TestAction:
             light.set_state.assert_not_called()
         assert "no controller named 'nonesuch'" in caplog.text
 
+    def test_an_unknown_controller_is_warned_about_once_a_run(
+        self, junction: dict[int, MagicMock], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A repeating action looks the controller up on every tick: the log
+        says it is missing once a run, not every tick (#2430, #4061)."""
+        register_signal_controller(_cycle())
+        action = TrafficSignalControllerAction(
+            controller="nonesuch", phase="ns_green", once=False
+        )
+
+        def warnings() -> int:
+            return sum("no controller named" in r.getMessage() for r in caplog.records)
+
+        with caplog.at_level("WARNING"):
+            for _ in range(3):
+                action.execute(_World())
+            assert warnings() == 1
+            action.reset()
+            action.execute(_World())
+        assert warnings() == 2
+
 
 class TestCondition:
     def test_it_holds_while_the_named_phase_is_showing(
