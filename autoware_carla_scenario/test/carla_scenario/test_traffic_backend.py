@@ -1602,3 +1602,42 @@ class TestEntityDelegation:
         vehicle = _Vehicle()
         vehicle.change_lane(_World(), LaneChangeDirection.LEFT)
         assert vehicle.lane_change_finished(_World()) is False
+
+
+class _Branch:
+    """A waypoint *s* metres along road *road*, leading to *ahead*; a lane
+    ends where *ahead* is empty."""
+
+    section_id, lane_id = 0, -1
+
+    def __init__(self, road: int, s: float, ahead: Tuple[Any, ...] = ()) -> None:
+        self.road_id, self.s, self.ahead = road, s, list(ahead)
+
+    def next(self, step: float) -> List[Any]:
+        return self.ahead
+
+
+class TestTheDeadEndLookahead:
+    """Every way on from a waypoint is walked as far as the lookahead."""
+
+    @pytest.mark.parametrize("short_first", [True, False])
+    def test_branches_meeting_again_are_walked_the_short_way(
+        self, short_first: bool
+    ) -> None:
+        """Two branches meet again 10 m and 20 m on, and the lane ends 15 m
+        past where they meet.  The lane end is inside a 30 m lookahead by
+        the short way, whichever branch CARLA lists first (#4057)."""
+        from autoware_carla_scenario.traffic.traffic_manager import (
+            _DEAD_END_STEP_M,
+            _dead_end_within,
+        )
+
+        assert _DEAD_END_STEP_M == 5.0
+        end = _Branch(9, 15.0)
+        meet = _Branch(9, 0.0, (_Branch(9, 5.0, (_Branch(9, 10.0, (end,)),)),))
+        short = _Branch(1, 0.0, (meet,))
+        long = _Branch(2, 0.0, (_Branch(2, 5.0, (_Branch(2, 10.0, (meet,)),)),))
+        branches = (short, long) if short_first else (long, short)
+        assert _dead_end_within(_Branch(0, 0.0, branches), 30.0)  # type: ignore[arg-type]
+        # The lane end is 25 m on: a shorter lookahead stops before it.
+        assert not _dead_end_within(_Branch(0, 0.0, branches), 25.0)  # type: ignore[arg-type]
