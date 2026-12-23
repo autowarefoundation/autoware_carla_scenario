@@ -1222,6 +1222,27 @@ def test_a_revision_is_exported_without_touching_the_repository(
         export_revision(parse_side("base", f"{package_repo}@nope"), tmp_path / "y")
 
 
+def test_a_revision_is_exported_from_its_own_repository_in_a_git_hook(
+    package_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A git hook exports GIT_DIR, GIT_WORK_TREE, ... for its own repository:
+    the side is still exported from the repository it is in (#4065)."""
+    decoy = tmp_path / "decoy"
+    decoy.mkdir()
+    (decoy / "pyproject.toml").write_text("[project]\nname='decoy'\n")
+    _git(decoy, "init", "-q")
+    _git(decoy, "add", ".")
+    _git(decoy, "commit", "-qm", "decoy")
+    monkeypatch.setenv("GIT_DIR", str(decoy / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(decoy))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(decoy / ".git" / "index"))
+    exported = export_revision(
+        parse_side("base", f"{package_repo}@HEAD"), tmp_path / "x"
+    )
+    assert exported == tmp_path / "x" / "pkg"
+    assert "my_scenario_package" in (exported / "pyproject.toml").read_text()
+
+
 def test_a_revision_exports_without_its_links_out_of_it(
     package_repo: Path, tmp_path: Path
 ) -> None:

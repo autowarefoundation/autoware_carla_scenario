@@ -40,6 +40,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..git_env import git_environment
 from ..hydra_override import OutputDirRefused, quote_output_dir, refuse_interpolation
 
 __all__ = [
@@ -101,11 +102,15 @@ def parse_side(name: str, spec: str) -> Side:
 
 
 def _git(directory: Path, *args: str) -> bytes:
+    """Run git in *directory*'s own repository: without the ``GIT_DIR``,
+    ``GIT_WORK_TREE``, ... a git hook exports, which would point it at
+    another (:func:`~..git_env.git_environment`, #4065)."""
     try:
         done = subprocess.run(  # noqa: S603 -- git with the user's revision
             ["git", "-C", str(directory), *args],  # noqa: S607
             check=True,
             capture_output=True,
+            env=git_environment(),
         )
     except FileNotFoundError as exc:
         raise SideError("git is not installed") from exc
