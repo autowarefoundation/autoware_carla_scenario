@@ -340,6 +340,155 @@ class TestReading:
         with pytest.raises(ValueError, match='sEnd="10m" is not a number'):
             crg_references(xodr)
 
+    @pytest.mark.parametrize("value", ["nan", "inf", "-inf", "1e400"])
+    @pytest.mark.parametrize(
+        "key", ["sStart", "sEnd", "sOffset", "tOffset", "zScale", "length"]
+    )
+    def test_an_attribute_that_is_not_finite_is_said_and_passed_over(
+        self, tmp_path: Path, key: str, value: str
+    ) -> None:
+        """Not every region silently gone, nor ``raised inf m`` (#4096)."""
+        (tmp_path / "road.crg").write_text(
+            _crg_text(15.0, 45.0, -2.0, 2.5, _hump_and_groove)
+        )
+        if key == "length":
+            xodr = _xodr(tmp_path, "road.crg")
+            xodr.write_text(
+                xodr.read_text().replace('length="83.7"', f'length="{value}"')
+            )
+        else:
+            xodr = _xodr(tmp_path, "road.crg", **{key: value})
+        said = f'road {_ROAD}: road.crg: {key}="{value}" is not a finite number'
+        assert relief_regions(xodr) == ([], [said])
+        with pytest.raises(ValueError, match=re.escape(said[len("road 83: ") :])):
+            crg_references(xodr)
+
+    def test_a_road_with_no_length_and_a_crg_with_no_end_is_read(
+        self, tmp_path: Path
+    ) -> None:
+        """A missing ``length`` is still infinite, not refused (#4096)."""
+        (tmp_path / "road.crg").write_text(
+            _crg_text(15.0, 45.0, -2.0, 2.5, _hump_and_groove)
+        )
+        xodr = _xodr(tmp_path, "road.crg")
+        xodr.write_text(
+            xodr.read_text().replace(' length="83.7"', "").replace(' sEnd="45"', "")
+        )
+        (reference,) = crg_references(xodr)
+        assert reference.road_length == math.inf and reference.s_end == math.inf
+        regions, problems = relief_regions(xodr)
+        assert problems == []
+        assert sorted(region.describe() for region in regions) == [
+            f"grooved 0.030 m on road {_ROAD}",
+            f"raised 0.060 m on road {_ROAD}",
+        ]
+
+    @pytest.mark.parametrize("value", ["nan", "inf", "-inf", "1e400"])
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "REFERENCE_LINE_START_U",
+            "REFERENCE_LINE_INCREMENT",
+            "LONG_SECTION_V_RIGHT",
+            "LONG_SECTION_V_INCREMENT",
+        ],
+    )
+    def test_a_header_value_that_is_not_finite_is_said_and_passed_over(
+        self, tmp_path: Path, key: str, value: str
+    ) -> None:
+        text = _crg_text(15.0, 45.0, -2.0, 2.5, _hump_and_groove)
+        text, count = re.subn(rf"^{key} *=.*$", f"{key} = {value}", text, flags=re.M)
+        assert count == 1
+        (tmp_path / "road.crg").write_text(text)
+        said = f'road {_ROAD}: road.crg: {key}="{value}" is not a finite number'
+        assert relief_regions(_xodr(tmp_path, "road.crg")) == ([], [said])
+        with pytest.raises(ValueError, match=re.escape(said[len("road 83: ") :])):
+            read_crg(tmp_path / "road.crg")
+
+    @pytest.mark.parametrize("value", ["nan", "inf", "-inf", "1e400", "x"])
+    @pytest.mark.parametrize("field", ["start", "increment"])
+    def test_a_u_channel_value_that_is_not_finite_is_said_and_passed_over(
+        self, tmp_path: Path, field: str, value: str
+    ) -> None:
+        text = _crg_text(15.0, 45.0, -2.0, 2.5, _hump_and_groove)
+        line = "U:reference line u,m,15.000000,0.050000"
+        assert line in text
+        start, step = ("15.000000", "0.050000")
+        if field == "start":
+            start = value
+        else:
+            step = value
+        text = text.replace(line, f"U:reference line u,m,{start},{step}")
+        (tmp_path / "road.crg").write_text(text)
+        kind = "a finite number" if value != "x" else "a number"
+        said = (
+            f"road {_ROAD}: road.crg: the U: channel's {field}"
+            f'="{value}" is not {kind}'
+        )
+        assert relief_regions(_xodr(tmp_path, "road.crg")) == ([], [said])
+
+    @pytest.mark.parametrize("cell", ["       NaN", "       nan", "       inf"])
+    def test_a_grid_value_that_is_not_finite_is_no_data(
+        self, tmp_path: Path, cell: str
+    ) -> None:
+        """OpenCRG marks a point with no data as NaN: the design there, not a
+        refused grid (#4096 leaves the data alone)."""
+        text = _crg_text(15.0, 45.0, -2.0, 2.5, _hump_and_groove)
+        # The first value of the data: a point of design (0) off the hump.
+        lines = text.split("\n")
+        first = lines.index(next(ln for ln in lines if ln.startswith("$$$$"))) + 1
+        assert lines[first][:10] == "   0.00000"
+        lines[first] = cell + lines[first][10:]
+        (tmp_path / "road.crg").write_text("\n".join(lines))
+        grid = read_crg(tmp_path / "road.crg")
+        assert grid.values[0][0] == 0.0
+        regions, problems = relief_regions(_xodr(tmp_path, "road.crg"))
+        assert problems == []
+        assert sorted(region.describe() for region in regions) == [
+            f"grooved 0.030 m on road {_ROAD}",
+            f"raised 0.060 m on road {_ROAD}",
+        ]
+
+    def test_heights_that_overflow_are_said_and_passed_over(
+        self, tmp_path: Path
+    ) -> None:
+        """A finite ``zScale`` whose heights are not (#4096)."""
+        (tmp_path / "road.crg").write_text(
+            _crg_text(15.0, 45.0, -2.0, 2.5, lambda u, v: 9999.0 * (u > 30.0))
+        )
+        xodr = _xodr(tmp_path, "road.crg", zScale="1e305")
+        assert relief_regions(xodr) == (
+            [],
+            [
+                f"road {_ROAD}: road.crg: its regions are not finite (the "
+                "zScale, sStart, sEnd, sOffset or tOffset is too large)"
+            ],
+        )
+
+    def test_a_huge_but_finite_z_scale_is_read(self, tmp_path: Path) -> None:
+        (tmp_path / "road.crg").write_text(
+            _crg_text(15.0, 45.0, -2.0, 2.5, _hump_and_groove)
+        )
+        regions, problems = relief_regions(
+            _xodr(tmp_path, "road.crg", zScale="1e300"), grooved=False
+        )
+        assert problems == []
+        assert [region.extreme_m for region in regions] == [pytest.approx(6e298)]
+
+    def test_an_extent_that_overflows_is_said_and_passed_over(
+        self, tmp_path: Path
+    ) -> None:
+        text = _crg_text(15.0, 45.0, -2.0, 2.5, _hump_and_groove)
+        text = text.replace(
+            "U:reference line u,m,15.000000,0.050000",
+            "U:reference line u,m,15.000000,1e308",
+        )
+        (tmp_path / "road.crg").write_text(text)
+        assert relief_regions(_xodr(tmp_path, "road.crg")) == (
+            [],
+            [f"road {_ROAD}: road.crg: the grid's extent is too large to be " "finite"],
+        )
+
     def test_a_binary_grid_is_said(self, tmp_path: Path) -> None:
         text = _crg_text(15.0, 16.0, -1.0, 1.0, _hump_and_groove)
         (tmp_path / "road.crg").write_text(text.replace("#:LRFI", "#:KRBI"))
