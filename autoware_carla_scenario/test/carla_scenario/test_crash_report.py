@@ -3937,11 +3937,9 @@ def test_a_name_glued_to_a_quote_an_ellipsis_or_a_letter_is_filtered_whole(
             json.dumps({"env": "a=1\napi_key=v secret: key=SEK"}),
             '{"env": "a=1\\napi_key=[Filtered] [Filtered]',
         ),
-        # The quoted key is a secret's too since #4073, its value filtered
-        # with the rest of the line: one [Filtered].
         (
             "+key: b'db.password=secret': 'token: SEK0xauth='",
-            "+key: b'db.password=[Filtered]",
+            "+key: b'db.password=[Filtered] [Filtered]",
         ),
         (
             json.dumps({"env": "'secret=Knapi_key: SEK0\\db.password=secret='SEK1"}),
@@ -5169,28 +5167,20 @@ def test_a_comparison_of_no_secret_is_kept(line: str) -> None:
 def test_log_assignments_reads_a_secret_name_equals_as_an_assignment() -> None:
     """:func:`_log_assignments` finds what the pattern does, and a
     secret-named ``name==`` too, as ``name=`` with a value from the second
-    ``=`` (#4013), and a secret-named ``name =`` with blanks before its
-    ``=`` but no ``==`` (#4073): checked against a reading of each position
-    in turn."""
+    ``=`` (#4013): checked against a reading of each position in turn."""
     import random
     import re
 
-    candidate = re.compile(
-        r"(?<![\w'\".\-/@])(['\"]?)[+~-]*([A-Za-z_][\w.\-/@]*)([ \t]*)="
-    )
+    candidate = re.compile(r"(?<![\w'\".\-/@])(['\"]?)[+~-]*([A-Za-z_][\w.\-/@]*)=")
 
     def reference(line: str) -> list[tuple[int, int, str, str]]:
         found = []
         pos = 0
         while pos < len(line):
             m = candidate.match(line, pos)
-            doubled = line[m.end() : m.end() + 1] == "=" if m is not None else False
             if m is not None and (
-                (not m.group(3) and not doubled)
-                or (
-                    crash_report._key_named_like_a_secret(m.group(2))
-                    and not (m.group(3) and doubled)
-                )
+                line[m.end() : m.end() + 1] != "="
+                or crash_report._key_named_like_a_secret(m.group(2))
             ):
                 found.append((m.start(), m.end(), m.group(1), m.group(2)))
                 pos = m.end()
@@ -5199,7 +5189,7 @@ def test_log_assignments_reads_a_secret_name_equals_as_an_assignment() -> None:
         return found
 
     pieces = ["token", "password", "db.", "x", "=", "==", "+", "~", "-", "'", '"']
-    pieces += ["/", "@", " ", "_", "9", "\u00e9", "\t", " = "]
+    pieces += ["/", "@", " ", "_", "9", "\u00e9"]
     rng = random.Random(4013)
     for _ in range(20000):
         line = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 12)))
@@ -5778,6 +5768,14 @@ def test_a_frame_local_s_repr_with_a_spaced_secret_key_is_filtered() -> None:
         "token \t ",  # blanks before no =
         "token == ",  # comparisons
         "{'x': 1, ",  # keys named like no secret
+        "'",  # the reviewer's runs
+        "\\'",
+        "('",
+        "a b c d : ",
+        " = = = ",
+        "password = ",  # secret names with blanks before =
+        "'db password': ",  # secret wide keys
+        "Secret Key: ",
     ],
 )
 def test_the_wider_names_are_read_in_linear_time(unit: str) -> None:
@@ -5797,3 +5795,116 @@ def test_the_wider_names_are_read_in_linear_time(unit: str) -> None:
 
     small = seconds(1_000)
     assert seconds(16_000) < max(48 * small, 0.5)
+
+
+def test_the_wider_names_never_send_what_the_scrub_before_filtered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The names read since #4073 are filtered after the scrub, on what it
+    sends (:func:`_wider_filtered`): a wide key before a log line's own
+    secret (``'db password': password: x``) never sends a secret the scrub
+    without them filters.  Random texts of wide keys and pairs, then
+    ``name: ``, ``name=``, ``name =``, ``--name`` and a PEM-like value over
+    lines, each secret a marker of its own."""
+    import random
+
+    from autoware_carla_scenario import crash_report_scrub as scrub
+
+    prefixes = [
+        "'db password': ",
+        "'api token': ",
+        "Invalid value for 'secret key': ",
+        "{'my token': ",
+        "('password', ",
+        "'x': ",
+        "OrderedDict([('auth', ",
+        "b'",
+        "Secret Key: ",
+        "password = ",
+        "",
+    ]
+    forms = [
+        "password: {}",
+        "token: {} {}",
+        "password={} {}",
+        "token=a {} {}",
+        "--password {}",
+        "b'token={} {}' tail {}",
+        "Secret Key: {}",
+        "password = {} {}",
+        'password:"{}"',
+        "'db.password={} {}' x=1",
+        "password: '{}\n{}\n{}'\n}}",
+        "https://u:{}@h/ x",
+        "{}",
+    ]
+    rng = random.Random(4073)
+    texts = []
+    for _ in range(3000):
+        parts = []
+        for _ in range(rng.randint(1, 3)):
+            parts.append(rng.choice(prefixes))
+            form = rng.choice(forms)
+            parts.append(form.format(*["SEK"] * form.count("{}")))
+            parts.append(rng.choice(["", " ", ", ", "\n", "' ", ") "]))
+        text = "".join(parts)
+        count = 0
+        while "SEK" in text:  # each secret a marker of its own
+            text = text.replace("SEK", f"M{count:04d}Q", 1)
+            count += 1
+        texts.append(text)
+
+    def markers(scrubbed: str) -> set[str]:
+        return set(re.findall(r"M\d{4}Q", scrubbed))
+
+    scrubs = (
+        scrub._scrub_log_text,
+        scrub._scrub_argument,
+        crash_report._scrub_string,
+        lambda text: crash_report._scrub_string(repr(text)),
+    )
+    now = [[markers(fn(text)) for fn in scrubs] for text in texts]
+    monkeypatch.setattr(scrub, "_wider_filtered", lambda text, argument=False: text)
+    for text, sent in zip(texts, now, strict=True):
+        for fn, new in zip(scrubs, sent, strict=True):
+            assert new <= markers(fn(text)), (text, new - markers(fn(text)))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Invalid value for 'db password': password: SEK0",
+        "Invalid value for 'api token': token: SEK0 SEK1",
+        "'api token': password=SEK0 SEK1",
+        "{'my token': password: '-----BEGIN KEY-----\nSEK0\n-----END KEY-----'\n}",
+        "'my token': b'token=A SEK0' tail SEK1 more",
+        "Bad 'secret key': Secret Key: SEK0",
+        "Error in 'client secret': password = SEK0",
+    ],
+)
+def test_a_wide_key_before_a_log_line_s_secret_takes_nothing_from_it(
+    text: str,
+) -> None:
+    """A secret-named wide key's value ends at a blank; filtered after the
+    scrub, it no longer hides the secret name in it from the line's own
+    rules, nor the lines that value goes on over (#4073)."""
+    from autoware_carla_scenario import crash_report_scrub as scrub
+
+    assert "SEK" not in scrub._scrub_log_text(text)
+    assert "SEK" not in crash_report._scrub_string(text)
+    assert "SEK" not in crash_report._scrub_string(repr(text))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "FAILED test_x.py::test_tokenizer - AssertionError: expected 1",
+        "Session timeout: 30",
+        "token_count_test - ValueError: bad",
+    ],
+)
+def test_a_phrase_of_no_plain_secret_word_is_kept(text: str) -> None:
+    """A phrase counts by its plain words only, letters and digits: not an
+    identifier with ``_`` or a lone ``-``, nor an exact name such as
+    ``session`` among other words (#4073)."""
+    assert crash_report._scrub_log_text(text) == text

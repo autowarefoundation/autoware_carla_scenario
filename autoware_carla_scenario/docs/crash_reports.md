@@ -255,17 +255,26 @@ The rule applies to:
   `OrderedDict`'s `repr()` before Python 3.12, a list of headers such as
   `[('Authorization', 'Bearer ...')]`) becomes `[Filtered]`, the rest of
   the text kept -- a `bytes` or prefixed string value (`b'...'`, `rb"..."`)
-  whole. A quoted name may hold any characters, as a dict key may, and is
-  checked as one is: `'db password'`, `'aws:secret'` and `'2fa_token'` are
-  filtered (#4073);
+  whole. A quoted name may hold any characters but a line break, as a dict
+  key may (a `\` escapes the character after it, and a quote right after a
+  `\` opens no name), and is checked as one is: `'db password'`,
+  `'aws:secret'` and `'2fa_token'` are filtered (#4073);
 - every string value of a local (and of the request, the extra data, the
   user, the contexts and the breadcrumbs' and spans' data), or in a list of
   them, scrubbed as the log below is: its `repr()` pairs, and on each line a
   secret-named `name=value` to the next ` name=` or the line's end, and a
-  secret-named `name: value` to the line's end (#4073: also `name = value`,
-  with blanks around a `=` that is no `==`, `name:"value"`, with a quote
-  right after the colon, and a name of up to three words before the colon,
-  checked whole as a dict key is: `Secret Key: ...`). An unquoted override such as
+  secret-named `name: value` to the line's end. Since #4073, also a secret
+  `name = value`, with blanks before a `=` that is no `==` (to the next
+  ` name=` or the line's end), a `name:"value"`, with a quote right after
+  the colon, and a `name: ` of up to three words before the colon of which
+  one plain word (letters and digits, not an identifier with `_`) holds
+  `token`, `password`, `passwd`, `secret` or `credential` (`Secret Key: ...`,
+  `AWS Secret Access Key: ...`; not `test_tokenizer - AssertionError: ...`).
+  These, and the `repr()` names and pairs of #4073 above, are filtered
+  last, on the scrubbed text: only on their line, never into a URL, and
+  never so that anything the rest of the scrub filters is sent (a secret
+  value over several lines is followed only from a name read before #4073).
+  An unquoted override such as
   `db.password=correct horse battery` becomes `db.password=[Filtered]`, not
   `[Filtered] horse battery`, and `password: hunter2` becomes
   `password: [Filtered]`. The SDK sends every local as its `repr()`
