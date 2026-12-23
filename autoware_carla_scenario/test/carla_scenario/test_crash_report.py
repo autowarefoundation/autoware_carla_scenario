@@ -3415,6 +3415,141 @@ def test_many_doubled_or_backslashed_quotes_are_read_in_linear_time() -> None:
 
 
 @pytest.mark.parametrize(
+    ("override", "want"),
+    [
+        (
+            '+run.cmd=[scenario, "++api_token=a""bSECRET", x=1]',
+            '+run.cmd=[scenario, "++api_token=[Filtered]", x=1]',
+        ),
+        (
+            '+run.cmd=[scenario, "db.password=a""b""cSECRET", "x=a""b", y=""]',
+            '+run.cmd=[scenario, "db.password=[Filtered]", "x=a""b", y=""]',
+        ),
+    ],
+)
+def test_a_doubled_double_quote_in_an_argument_is_filtered_on_the_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, override: str, want: str
+) -> None:
+    """A ``"`` doubled in a double-quoted secret value is read as a ``''``
+    is: the event's ``sys.argv``, the run context and the log have the
+    secret filtered on to its closing quote, the next argument kept
+    (#4037)."""
+    event: dict[str, Any] = {"extra": {"sys.argv": [override]}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["sys.argv"] == [want]
+    with _installed(tmp_path, monkeypatch, ["scenario", override]):
+        with crash_report.run_context(tmp_path / "run", overrides=[override]):
+            report = crash_report.capture(_caught())
+    assert report is not None
+    sent = json.loads((report / "event.json").read_text())
+    assert "SECRET" not in json.dumps(sent)
+    assert sent["contexts"]["run"]["overrides"] == [want]
+    assert crash_report._scrub_log_text("INFO " + override) == "INFO " + want
+    sent_log = crash_report._sent_log_text(("INFO " + override).encode(), None)
+    assert sent_log == ("INFO " + want).encode()
+
+
+def test_a_doubled_double_quote_of_no_secret_or_never_closed_is_kept() -> None:
+    """Only a secret-named value a ``"`` opens and the scrub ended at a
+    ``""`` is filtered on, and only to a ``"`` that ends a YAML flow scalar
+    on its line; not one whose ``"`` a ``\\`` escapes, as JSON writes a
+    string in a string (#4037)."""
+    kept = 'INFO [scenario, "x=a""b", say ""hi"", x="", y=1]'
+    assert crash_report._scrub_log_text(kept) == kept
+    after = 'INFO [scenario, "password=a", say ""hi"", x=""]'
+    assert crash_report._scrub_log_text(after) == (
+        'INFO [scenario, "password=[Filtered]", say ""hi"", x=""]'
+    )
+    escaped = '[scenario, \\"password=a\\"\\"b\\", x=1]'
+    assert crash_report._scrub_log_text(escaped) == crash_report._scrub_log_text(
+        escaped, last=False
+    )
+    # Read on past the `""` to a quote that ends no YAML flow scalar: kept.
+    stopped = 'INFO "password=a""b" ok'
+    assert crash_report._scrub_log_text(stopped) == 'INFO "password=[Filtered]""b" ok'
+    unclosed = 'INFO [scenario, "++api_token=a""b, x=1\nINFO "next" line'
+    assert crash_report._scrub_log_text(unclosed) == crash_report._scrub_log_text(
+        unclosed, last=False
+    )
+
+
+@pytest.mark.parametrize(
+    ("override", "want"),
+    [
+        ("+x='++api_token: a''bSECRET'", "+x='++api_token: [Filtered]'"),
+        ('+x="auth: SECRET" y=1', '+x="auth: [Filtered]" y=1'),
+        ("password: SECRET more", "password: [Filtered]"),
+        ("+run.cmd=x --auth: SECRET y=1", "+run.cmd=x --auth: [Filtered] y=1"),
+        ("+x='db.password: a SECRET", "+x='db.password: [Filtered]"),
+        ("+x='token: SECRET\nnext: line'", "+x='token: [Filtered]\nnext: line'"),
+    ],
+)
+def test_a_secret_name_colon_in_an_argument_is_filtered_in_context(
+    override: str, want: str
+) -> None:
+    """A secret-named ``name: `` inside an argument has its value filtered
+    in ``context.json`` and ``repro.sh``: to the closing quote of the
+    argument a quote opens before the name, which is kept (to the line's
+    end when none closes it), or else to the next `` name=`` or the line's
+    end (#4037)."""
+    assert crash_report._scrub_argument(override) == want
+    context = crash_report._scrubbed_context(
+        {"argv": [override], "repro": [override], "overrides": [override]}
+    )
+    assert "SECRET" not in json.dumps(context)
+    assert context["overrides"] == [want]
+    assert context["repro_filtered"] is True
+    script = crash_report._repro_script_of({**context, "cwd": "/w"}, {})
+    assert b"SECRET" not in script
+
+
+def test_a_name_colon_of_no_secret_in_an_argument_is_kept() -> None:
+    """Only a secret-named ``name: `` is filtered, and a value that is a
+    ``[Filtered]`` already is left as it is (#4037)."""
+    for kept in ("+x='map: Town01' y=1", "+run.cmd=echo 'name: a'", "a:b"):
+        assert crash_report._scrub_argument(kept) == kept
+    assert crash_report._scrub_argument("+db={user:root,password: x, u: y}") == (
+        "+db={user:root,password: [Filtered]"
+    )
+    # The event's own argument scrub, which another reads after, is as before.
+    override = "+x='++api_token: a''b'"
+    assert crash_report._scrub_argument(override, last=False) == override
+
+
+def test_many_doubled_double_quotes_or_colon_values_are_read_in_linear_time() -> None:
+    """A line of many secret values past a ``""``, closed or not, and an
+    argument of many secret-named ``name: `` values, are each read once
+    (#4037)."""
+    import time
+
+    def seconds(count: int) -> float:
+        texts = [
+            "INFO x " + '"api_token=a""b ' * count,
+            "INFO x " + '"api_token=a""b", ' * count,
+            "INFO x " + '"' * (count * 50),
+            '"password=a' + '""' * (count * 25),
+        ]
+        arguments = [
+            "+x=" + "'token: a''b' " * count,
+            "+x=" + "'token: a " * count,
+            "+x=" + "token: " * count,
+            "+x=" + "'" * (count * 50),
+        ]
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            for text in texts:
+                crash_report._scrub_log_text(text)
+            for argument in arguments:
+                crash_report._scrub_argument(argument)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(250)
+    assert seconds(4_000) < max(32 * small, 0.5)
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "private_key: 'AAAA\nBBBB\nmy-password-file=' hunter2\nINFO ok",

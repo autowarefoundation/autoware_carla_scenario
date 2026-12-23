@@ -285,7 +285,13 @@ The rule applies to:
   `CMD="--token=[Filtered]" y=2`), while the `context.json` and `repro.sh`
   written to disk keep them (#4031); a `\` inside `shlex.join`'s quotes
   (`'--password=c\'"'"'SECRET'`) is part of the value, as the shell reads
-  it, so such a value is filtered to its closing quote too (#4035);
+  it, so such a value is filtered to its closing quote too (#4035); and a
+  secret-named `name: ` inside an argument has its value filtered too: to
+  the closing quote of the argument when a quote comes just before the name
+  (to the line's end when none closes it there), or else, as a `name=`
+  value, to the next ` name=` on the line or its end:
+  `+x='++api_token: a''b'` is sent as `+x='++api_token: [Filtered]'`
+  (#4037);
 - in a dict- or list-valued override, a key that looks like a secret
   (any key Hydra takes, checked a part at a time: `{password:...}`,
   `{db.auth:...}`, `{aws/secret_key:...}`) has its value filtered to the end
@@ -318,7 +324,9 @@ The rule applies to:
   scrub, to the `'` that closes it on its line when a `,`, a closing bracket
   or the line's end follows that `'`, so
   `[scenario, '++api_token=a''bSECRET', x=1]` is sent as
-  `[scenario, '++api_token=[Filtered]', x=1]` (#4035).
+  `[scenario, '++api_token=[Filtered]', x=1]` (#4035); a `"` and a doubled
+  `""` likewise, so `[scenario, "++api_token=a""bSECRET", x=1]` is sent as
+  `[scenario, "++api_token=[Filtered]", x=1]` (#4037).
   A quoted secret `name=` that starts inside an unquoted secret's value,
   which the scrub ends at a ` name=` inside those quotes, is filtered on,
   after the scrub, to its closing quote (read as below) or its line's end

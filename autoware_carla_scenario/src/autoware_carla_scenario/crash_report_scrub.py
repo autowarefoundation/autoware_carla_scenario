@@ -1434,18 +1434,21 @@ def _past_doubled_quotes(text: str) -> str:
     line, and must end a YAML flow scalar there (:data:`_FLOW_SCALAR_END`);
     otherwise the value is left as it is, as is one whose ``'`` a ``\\``
     escapes, a string's in a list's ``repr()``, whose ``''`` ends two
-    strings.
+    strings.  A ``"`` and a doubled ``""`` are read the same way
+    (``"++api_token=[Filtered]""b", x=1``, #4037).
 
     It only takes characters out, each the next to a ``[Filtered]``, so it
     sends nothing more: the scrub is read before it as it was.  In linear
     time: a value is read once, up to its closing quote, and values before
-    a quote already found to close nothing are skipped (``read_to``)."""
-    if "''" not in text or _FILTERED not in text:
+    a quote already found to close nothing are skipped (``read_to``, one
+    for each quote)."""
+    if _FILTERED not in text or ("''" not in text and '""' not in text):
         return text
     out: list[str] = []
     pos = 0
     line_end = -1  # where the line of the value ends
-    read_to = -1  # where a value read before it, kept, was read to
+    # Where a value read before it, kept, was read to, for each quote.
+    read_to = {"'": -1, '"': -1}
     found = text.find(_FILTERED)
     while found >= 0:
         value = found + len(_FILTERED)
@@ -1453,23 +1456,28 @@ def _past_doubled_quotes(text: str) -> str:
             line_end = text.find("\n", value)
             if line_end < 0:
                 line_end = len(text)
+        mark = text[value : value + 1]
         quote = -1
-        if value >= read_to and text.startswith("''", value):
+        if (
+            mark in read_to
+            and value >= read_to[mark]
+            and text.startswith(mark, value + 1)
+        ):
             quote = _quote_at_secret_name(text, found)
         # Not a quote a `\` escapes: a string's in a list's `repr()`,
         # `['... \'password=a\'', 'x=1']`, whose `''` closes two strings.
         if (
             quote >= 0
-            and text[quote] == "'"
+            and text[quote] == mark
             and (quote == 0 or text[quote - 1] != "\\")
         ):
-            closing = text.find("'", value + 2, line_end)
-            while closing >= 0 and text.startswith("''", closing):
-                closing = text.find("'", closing + 2, line_end)
+            closing = text.find(mark, value + 2, line_end)
+            while closing >= 0 and text.startswith(mark, closing + 1):
+                closing = text.find(mark, closing + 2, line_end)
             if closing < 0:
-                read_to = line_end
+                read_to[mark] = line_end
             elif _FLOW_SCALAR_END.match(text, closing + 1) is None:
-                read_to = closing
+                read_to[mark] = closing
             else:
                 out.append(text[pos:value])
                 pos = closing
@@ -1792,16 +1800,17 @@ def _scrub_argument(text: str, last: bool = True) -> str:
     from the value of the first key named like a secret to the argument's
     end: ``+db={user:root,password:[Filtered]`` (:func:`_scrub_text`,
     #3102).  And, of a quoted argument in it, to that argument's closing
-    quote (:func:`_quoted_values_closed`, #4031).
+    quote (:func:`_quoted_values_closed`, #4031); then the value of every
+    secret-named ``name: `` (:func:`_colon_values_filtered`, #4037).
 
-    *last* false leaves that last step out, for an argument another scrub
+    *last* false leaves those last steps out, for an argument another scrub
     reads after (the event's), so that it reads what it read before: its
     own scrub filters those values whole already."""
     match = _ARGUMENT.match(text)
     if match is not None and _key_named_like_a_secret(match.group(2)):
         return match.group(0) + _FILTERED
     scrubbed = _scrub_text(text, whole=True)
-    return _quoted_values_closed(scrubbed) if last else scrubbed
+    return _colon_values_filtered(_quoted_values_closed(scrubbed)) if last else scrubbed
 
 
 def _quote_before_secret_name(text: str, at: int) -> str:
@@ -1911,5 +1920,69 @@ def _quoted_values_closed(text: str) -> str:
     for value, closing in _merged(cuts):
         out.append(text[pos:value])
         pos = closing
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _colon_value_end(
+    text: str, value: int, quote: str, line_end: int, shell: bool
+) -> int:
+    """Where the value of a ``name: `` that *quote* opens before its name
+    ends, read from *value*: at its closing quote, read as
+    :func:`_closing_value_quote` reads it (and, a ``'`` of a text with a
+    ``\\'"'"'``, *shell*, the shell's way too: the later of the two), or
+    at *line_end* when a reading closes it on no quote before it."""
+    readings = [False]
+    if quote == "'" and shell:
+        readings.append(True)
+    end = value
+    for reading in readings:
+        closing = _closing_value_quote(text, value, quote, line_end, reading)
+        if closing < 0:
+            return line_end
+        end = max(end, closing)
+    return end
+
+
+def _colon_values_filtered(text: str) -> str:
+    """*text*, an argument scrubbed, with the value of each secret-named
+    ``name: `` in it (:data:`_LOG_NAME`, :func:`_log_name_is_secret`)
+    ``[Filtered]``: an argument's (``+x='++api_token: a''b'``, #4037) to
+    its closing quote, which is kept, when a quote opens just before the
+    name, or to the line's end when the line does not close it; otherwise,
+    as a ``name=`` value runs, to the next `` name=`` on the line
+    (:func:`_next_override`) or its end.  A value that is a ``[Filtered]``
+    already is left as it is.
+
+    For ``context.json`` and ``repro.sh``, whose URLs' credentials are
+    redacted before: it only puts a ``[Filtered]`` in place of characters,
+    and nothing reads its result again.  In linear time: the names are
+    searched for once, each from the end of the value before, as is the
+    end of each value."""
+    if ":" not in text:
+        return text
+    shell = "\\" + _SHELL_QUOTE in text
+    out: list[str] = []
+    pos = 0
+    line_end = -1  # where the line of the value ends
+    found = _LOG_NAME.search(text)
+    while found is not None:
+        value = found.end()
+        if not _log_name_is_secret(found.group(1)) or text.startswith(_FILTERED, value):
+            found = _LOG_NAME.search(text, value)
+            continue
+        if value > line_end:
+            line_end = text.find("\n", value)
+            if line_end < 0:
+                line_end = len(text)
+        start = found.start()
+        quote = text[start - 1] if start > 0 and text[start - 1] in "'\"" else ""
+        if quote:
+            end = _colon_value_end(text, value, quote, line_end, shell)
+        else:
+            end = _next_override(text, value, line_end)
+        out.append(text[pos:value] + _FILTERED)
+        pos = end
+        found = _LOG_NAME.search(text, end)
     out.append(text[pos:])
     return "".join(out)
