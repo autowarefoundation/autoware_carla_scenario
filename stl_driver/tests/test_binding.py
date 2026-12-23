@@ -214,6 +214,46 @@ def test_the_ast_chains_conjunctions_as_stlcgpp_did():
     assert nested["args"][0]["op"] == "and"
 
 
+@pytest.mark.parametrize("operator", [Always, Eventually])
+@pytest.mark.parametrize(
+    "interval, match",
+    [
+        ([3, 1], r"interval \[3, 1\] is empty"),
+        ([0, 2.5], "timestep indices"),
+        ([0, -math.inf], "timestep indices"),
+        ([0, math.nan], "timestep indices"),
+        ([0.5, 3], "timestep indices"),
+    ],
+)
+def test_a_window_the_core_cannot_reduce_over_is_refused_when_built(operator, interval, match):
+    # An empty window used to reach the core and panic indexing it (#4076), an
+    # exception `except Exception` does not catch; a fractional upper bound was
+    # cut down a step.
+    with pytest.raises(ValueError, match=match):
+        operator(column("speed", Col.SPEED) > 0.0, interval=interval)
+
+
+@pytest.mark.parametrize(
+    "interval, expected",
+    [([0, 2], (0, 2)), ([2, 2], (2, 2)), ([0, 2.0], (0, 2)), ([1, math.inf], (1, None))],
+)
+def test_a_window_with_integral_bounds_is_accepted(interval, expected):
+    speed = column("speed", Col.SPEED)
+    formula = Always(speed > 0.0, interval=interval)
+    assert formula.interval == expected
+    signal = _signal(5, speed=[float(t) for t in range(5)])
+    lower = expected[0]
+    assert formula.robustness(signal) == pytest.approx(float(lower))
+
+
+def test_an_empty_window_in_json_is_a_value_error_from_the_core():
+    # A formula that bypasses the DSL is refused by the core too, not panicked on.
+    ast = {"op": "always", "arg": (column("speed", Col.SPEED) > 0.0).to_ast(), "interval": [3, 1]}
+    signal = _signal(5, speed=1.0)
+    with pytest.raises(ValueError, match=r"interval \[3, 1\] is empty"):
+        _core.robustness(json.dumps(ast), signal)
+
+
 def test_rule_mistakes_are_value_errors():
     speed = column("speed", Col.SPEED)
     late = Rule("late", Always(speed > 0.0, interval=[0, 400]), 1.0, 1.0)
