@@ -46,7 +46,9 @@ __all__ = [
     "REFUSED_EXIT_CODE",
     "RESUME_FROM_ENV",
     "RESUME_FROM_EXPECTED",
+    "case_overrides",
     "given_up_of",
+    "is_marker_of",
     "leave_given_up",
     "marker_reason",
     "owned_dirs",
@@ -485,6 +487,35 @@ def read_given_up(directory: Path) -> Optional[GivenUp]:
     text = data.get("reason")
     reason = str(text) if isinstance(text, str) else ""
     return (listed, exit_code, attempts, reason)
+
+
+def case_overrides(batch: tuple[str, ...], arguments: list[str]) -> list[str]:
+    """The overrides of the case *batch* runs, as the sweep's expansion gave
+    them: without the run's own *arguments*, which it appends to every case
+    (``expand_sweep``).  The whole of *batch* when it does not end with
+    them."""
+    cut = len(batch) - len(arguments)
+    if arguments and (cut < 0 or list(batch[cut:]) != list(arguments)):
+        return list(batch)
+    return list(batch[:cut])
+
+
+def is_marker_of(
+    overrides: list[str], skipped: list[list[str]], run: list[list[str]]
+) -> bool:
+    """Whether the marker whose overrides are *overrides* is that of a job a
+    ``--resume-from`` rerun skips, whose case overrides
+    (:func:`case_overrides`) are among *skipped*, and of no job it runs,
+    among *run* (#4079).  A job is told by its case's overrides, which lead
+    its marker's: the run's own arguments, which follow them, may differ
+    from one run to the next.  A marker that could be a job's the rerun runs
+    -- one whose case has no overrides of its own leads every marker -- is
+    not: that job decides afresh."""
+
+    def leads(case: list[str]) -> bool:
+        return overrides[: len(case)] == case
+
+    return any(leads(case) for case in skipped) and not any(leads(case) for case in run)
 
 
 def _after_newest(directory: Path) -> Optional[float]:

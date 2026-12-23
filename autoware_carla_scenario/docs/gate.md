@@ -376,9 +376,18 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
   given up again, its `since` later than every file in the directory: no
   gate record or result a later job wrote there hides it, and the directory
   counts (#4079). A later job there that is itself given up or refused
-  leaves its own marker instead, dated the same way. A `--resume-from`
-  rerun keeps the marker a job it skips left given up in a directory it
-  shares with the jobs it runs, as it keeps that job's runs there. A sweep
+  leaves its own marker instead, dated the same way. Dated so, the marker
+  also counts beside a gate record its own job wrote before it was given up,
+  which in a directory of its own would be judged instead: in a shared
+  directory that record cannot be told from the other jobs' records, so the
+  sweep is refused rather than judged. A `--resume-from` rerun keeps the
+  marker a job it skips left given up in a directory it shares with the
+  jobs it runs, as it keeps that job's runs there. The job is told by the
+  overrides of its case, the part of the marker's overrides that the sweep's
+  expansion gave it, before the run's own command-line overrides, which may
+  differ between the runs. A marker of a job the rerun runs again, or one
+  that cannot be told from such a job's, is replaced as that job starts, and
+  the job decides afresh. A sweep
   killed outright (`SIGKILL`, the OOM killer) while such a later job runs
   leaves that job's unfinished marker, which counts unless that job had
   already written its gate record or result. Give each job a directory of

@@ -2173,6 +2173,35 @@ def test_resuming_into_a_shared_directory_keeps_a_skipped_jobs_marker(
     assert len(lines) == 1 and "shared (exit code 1)" in lines[0], lines
 
 
+def test_resuming_from_the_job_given_up_in_a_shared_directory_decides_afresh(
+    tmp_path: Path,
+) -> None:
+    """#4079: the marker in a shared directory is that of the job a
+    ``--resume-from`` rerun starts at, not of one it skips: the rerun of
+    that job replaces it, and once it passes the directory is clean, as in
+    a directory of its own.  Told by the case's overrides, though the run's
+    own (``+raise_case``) differ."""
+    from autoware_carla_scenario.gate.evaluate import unrecorded_cases
+    from autoware_carla_scenario.gate.unrecorded import _errored_jobs
+
+    session = tmp_path / "multirun"
+    common = (
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+server.cooldown_max_retries=0",
+        "hydra.sweep.subdir=shared",
+    )
+    proc = _run(_SWEEPER_APP, tmp_path, *common, "+raise_case=2", sweep_dir=session)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "+case=2" in _markers(session)["shared"]["overrides"]
+    proc = _run(_SWEEPER_APP, tmp_path, *common, resume_from=2, sweep_dir=session)
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 0, output
+    assert _markers(session) == {}, output
+    assert _errored_jobs(session) == []
+    assert unrecorded_cases(session) == []
+
+
 def test_an_interrupted_sweep_keeps_the_marker_of_a_job_given_up_in_its_shared_directory(
     tmp_path: Path,
 ) -> None:
@@ -2186,6 +2215,9 @@ def test_an_interrupted_sweep_keeps_the_marker_of_a_job_given_up_in_its_shared_d
     script = tmp_path / "app.py"
     script.write_text(textwrap.dedent(_SWEEPER_APP), encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if k != "SWEEP_RESUME_FROM"}
+    # To a file, not a pipe: a pipe nobody reads blocks the sweep once full.
+    log = tmp_path / "sweep.log"
+    log_file = log.open("w", encoding="utf-8")
     sweep = subprocess.Popen(
         [
             sys.executable,
@@ -2200,24 +2232,25 @@ def test_an_interrupted_sweep_keeps_the_marker_of_a_job_given_up_in_its_shared_d
             "hydra.sweep.subdir=shared",
             f"hydra.sweep.dir={session}",
         ],
-        stdout=subprocess.PIPE,
+        stdout=log_file,
         stderr=subprocess.STDOUT,
-        text=True,
         cwd=tmp_path,
         env=env,
     )
     try:
         deadline = time.monotonic() + 120
         while not (tmp_path / "hanging2").exists():
-            assert sweep.poll() is None, sweep.communicate()[0]
+            assert sweep.poll() is None, log.read_text(encoding="utf-8")
             assert time.monotonic() < deadline, "case 2 never started"
             time.sleep(0.05)
         sweep.send_signal(signal.SIGTERM)
-        output, _ = sweep.communicate(timeout=120)
+        sweep.wait(timeout=120)
     finally:
         if sweep.poll() is None:
             sweep.kill()
-            sweep.communicate()
+            sweep.wait()
+        log_file.close()
+    output = log.read_text(encoding="utf-8")
     assert sweep.returncode == 143, output
     marker = _markers(session)["shared"]
     assert "+case=1" in marker["overrides"] and "unfinished" not in marker, output

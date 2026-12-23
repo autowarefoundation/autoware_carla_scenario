@@ -41,7 +41,7 @@ a directory several cases of the sweep share is left as it is.  There, the
 marker of a case given up is left again once each later case in the
 directory has ended or was interrupted, dated after everything in it, so
 that it still marks the directory; a ``--resume-from`` rerun keeps that of
-a case it skips (#4079).
+a case it skips, told by the case's own overrides (#4079).
 Before the first case is launched, the sweep writes its plan
 (``sweep_plan.json``, :mod:`..gate.sweep_plan`) into its sweep directory: the
 directory and overrides of every case it is about to run, so that
@@ -121,7 +121,9 @@ from .job_status import (
     RESUME_FROM_ENV,
     RESUME_FROM_EXPECTED,
     GivenUp,
+    case_overrides,
     given_up_of,
+    is_marker_of,
     leave_given_up,
     marker_reason,
     owned_dirs,
@@ -921,11 +923,13 @@ class LaneletConstraintSweeper(Sweeper):
                 self._job_paths(batch, i)
                 for i, batch in enumerate(batches[:skip_count])
             ]
+            skipped_batches = batches[:skip_count]
             batches = batches[skip_count:]
             # Offset indices so logs still show the original 1-based position.
             idx_offset = skip_count
         else:
             skipped_dirs = []
+            skipped_batches = []
             idx_offset = 0
 
         # -- 9. Plan the jobs, so that scenario-gate sees those a sweep killed
@@ -957,19 +961,29 @@ class LaneletConstraintSweeper(Sweeper):
         # Seeded, for a --resume-from rerun, from the marker a job it skips
         # left given up in a directory it shares with a job the rerun runs:
         # as that directory keeps the skipped jobs' runs, it keeps their
-        # failure too.
-        skipped_shared = {paths[1] for paths in skipped_dirs if paths is not None}
-        for paths in job_dirs:
-            if (
-                paths is None
-                or paths[0] in owned_dirs
-                or paths[0] not in skipped_shared
-                or paths[0] in given_up
-            ):
+        # failure too.  Only a skipped job's, told by its case's overrides
+        # (is_marker_of): that of a job the rerun runs again is replaced as
+        # the job starts, and the job decides afresh.
+        skipped_cases: dict[Path, list[list[str]]] = {}
+        for paths, skipped_batch in zip(skipped_dirs, skipped_batches):
+            if paths is not None:
+                skipped_cases.setdefault(paths[1], []).append(
+                    case_overrides(skipped_batch, arguments)
+                )
+        run_cases: dict[Path, list[list[str]]] = {}
+        for run_dir, run_batch in zip(job_dirs, batches):
+            if run_dir is not None:
+                run_cases.setdefault(run_dir[0], []).append(
+                    case_overrides(run_batch, arguments)
+                )
+        for directory, cases in run_cases.items():
+            if directory in owned_dirs or directory not in skipped_cases:
                 continue
-            earlier = read_given_up(paths[0])
-            if earlier is not None:
-                given_up[paths[0]] = earlier
+            earlier = read_given_up(directory)
+            if earlier is not None and is_marker_of(
+                earlier[0], skipped_cases[directory], cases
+            ):
+                given_up[directory] = earlier
 
         for local_idx, batch in enumerate(batches):
             idx = local_idx + idx_offset

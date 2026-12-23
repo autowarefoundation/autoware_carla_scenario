@@ -150,3 +150,27 @@ def test_read_given_up_reads_only_the_marker_of_a_job_given_up(
         encoding="utf-8",
     )
     assert job_status.read_given_up(tmp_path) == ([], None, 0, "")
+
+
+def test_case_overrides_are_the_batch_without_the_runs_arguments() -> None:
+    assert job_status.case_overrides(("+case=1", "a=1", "b=2"), ["a=1", "b=2"]) == [
+        "+case=1"
+    ]
+    assert job_status.case_overrides(("+case=1",), []) == ["+case=1"]
+    # Not ending with them: the whole batch.
+    assert job_status.case_overrides(("+case=1", "a=1"), ["b=2"]) == [
+        "+case=1",
+        "a=1",
+    ]
+    assert job_status.case_overrides(("a=1",), ["a=1", "b=2"]) == ["a=1"]
+
+
+def test_is_marker_of_tells_a_skipped_job_by_its_case() -> None:
+    marker = ["+case=1", "+hang=true"]
+    assert job_status.is_marker_of(marker, [["+case=1"]], [["+case=2"]])
+    # A job the rerun runs again decides afresh.
+    assert not job_status.is_marker_of(marker, [["+case=2"]], [["+case=1"]])
+    # Of no skipped job.
+    assert not job_status.is_marker_of(marker, [["+case=3"]], [["+case=2"]])
+    # A case with no overrides of its own leads every marker: not told apart.
+    assert not job_status.is_marker_of(marker, [["+case=1"]], [[]])
