@@ -12,6 +12,12 @@ a ``<road>`` that define that line, with numpy alone:
   sampled by arc length;
 * ``<elevationProfile>``: its cubic ``<elevation>`` records.
 
+Every number of those two parts is checked as it is read: a value that is not
+finite (``inf``, ``nan``, ``1e400``) refuses the road, and so does a geometry
+that starts or runs beyond :data:`ROAD_LENGTH_LIMIT_M` (#4093).
+:func:`check_road` does that alone, without sampling, so a map loader can
+refuse a bad map before any road is sampled.
+
 :func:`sample_road` samples a road every :data:`RESOLUTION` metres or less, at
 least twice however short it is, evaluating all of a road's geometries of one
 kind together.  The document is not repaired first: no geometry here depends
@@ -36,10 +42,29 @@ from ..utils.polyline import arc_lengths_2d
 if TYPE_CHECKING:
     from lxml import etree
 
-__all__ = ["RESOLUTION", "cubic_records", "evaluate_cubics", "sample_road"]
+__all__ = [
+    "RESOLUTION",
+    "ROAD_LENGTH_LIMIT_M",
+    "check_road",
+    "cubic_records",
+    "evaluate_cubics",
+    "sample_road",
+]
 
 #: The longest step (m) between two samples of a reference line.
 RESOLUTION = 0.1
+
+#: The farthest (m) a road's plan view may reach: no ``<geometry>`` starts
+#: farther than this from ``s = 0`` or is longer, and no road's geometries
+#: span more, end to end.  The longest real OpenDRIVE roads are tens of
+#: kilometres, so a road past a thousand kilometres is a broken map (a typo,
+#: an exporter's overflow): refused when it is read, not sampled into ten
+#: samples a metre, which for a length of ``1e8`` is gigabytes (#4093).
+ROAD_LENGTH_LIMIT_M = 1e6
+
+#: The most samples :func:`sample_road` takes of a road at :data:`RESOLUTION`:
+#: those of a road :data:`ROAD_LENGTH_LIMIT_M` long.
+_MAX_SAMPLES = math.ceil(ROAD_LENGTH_LIMIT_M / RESOLUTION) + 1
 
 _Array = npt.NDArray[np.float64]
 
@@ -122,14 +147,29 @@ def evaluate_cubics(records: _Array, s: npt.ArrayLike, *, hold_first: bool) -> _
 def _attr(
     attrib: etree._Attrib, tag: str, name: str, default: Optional[str] = None
 ) -> float:
+    """The attribute *name* of a ``<tag>``, a finite number.
+
+    Raises:
+        ValueError: If it is missing and has no *default*, is not a number, or
+            is not finite.
+    """
     value = attrib.get(name, default)
     if value is None:
         raise ValueError(f"<{tag}> has no {name!r} attribute")
-    return float(value)
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"<{tag}> {name}={value!r} is not a finite number")
+    return number
 
 
 def _geometry_row(element: etree._Element) -> tuple[list[float], int, list[float]]:
-    """``([s, x, y, hdg, length], kind, parameters)`` of one ``<geometry>``."""
+    """``([s, x, y, hdg, length], kind, parameters)`` of one ``<geometry>``.
+
+    Raises:
+        ValueError: If it holds other than one known shape, a number of it or
+            of its shape is missing, not a number or not finite, or it starts
+            or runs beyond :data:`ROAD_LENGTH_LIMIT_M`.
+    """
     attrib = element.attrib
     shapes = [child for child in element if isinstance(child.tag, str)]
     if len(shapes) != 1:
@@ -147,16 +187,52 @@ def _geometry_row(element: etree._Element) -> tuple[list[float], int, list[float
         _attr(attrib, "geometry", "hdg"),
         max(_attr(attrib, "geometry", "length"), 0.0),
     ]
-    get = shape.attrib.get
+    for name, value in (("s", abs(row[0])), ("length", row[4])):
+        if value > ROAD_LENGTH_LIMIT_M:
+            raise ValueError(
+                f"<geometry> {name}={attrib.get(name)!r} is beyond "
+                f"{ROAD_LENGTH_LIMIT_M:g} m (ROAD_LENGTH_LIMIT_M)"
+            )
     parameters = [
-        float(get(name, default))
-        if default is not None
-        else _attr(shape.attrib, tag, name)
-        for name, default in _PARAMETERS[tag]
+        _attr(shape.attrib, tag, name, default) for name, default in _PARAMETERS[tag]
     ]
     if tag == "paramPoly3":
         parameters.append(float(shape.get("pRange", "normalized") == "arcLength"))
     return row, _KINDS.index(tag), parameters
+
+
+def _geometries(
+    road: etree._Element,
+) -> tuple[list[list[float]], list[int], list[list[float]]]:
+    """Every ``<planView>/<geometry>`` of *road*, in the document's order:
+    their rows, kinds and parameters (:func:`_geometry_row`), the parameters
+    padded to :data:`_PARAMETER_COUNT`; empty when the road has none.
+
+    Raises:
+        ValueError: ``OpenDRIVE road ...``, if a geometry cannot be read
+            (:func:`_geometry_row`), or the geometries span more than
+            :data:`ROAD_LENGTH_LIMIT_M` from the first's start to the farthest
+            end.
+    """
+    rows: list[list[float]] = []
+    kinds: list[int] = []
+    parameters: list[list[float]] = []
+    for element in road.findall("planView/geometry"):
+        try:
+            row, kind, values = _geometry_row(element)
+        except ValueError as error:
+            raise ValueError(f"OpenDRIVE road {road.get('id')!r}: {error}") from error
+        rows.append(row)
+        kinds.append(kind)
+        parameters.append(values + [0.0] * (_PARAMETER_COUNT - len(values)))
+    if rows:
+        span = max(row[0] + row[4] for row in rows) - min(row[0] for row in rows)
+        if span > ROAD_LENGTH_LIMIT_M:
+            raise ValueError(
+                f"OpenDRIVE road {road.get('id')!r}: its <planView> spans "
+                f"{span:g} m, beyond {ROAD_LENGTH_LIMIT_M:g} m (ROAD_LENGTH_LIMIT_M)"
+            )
+    return rows, kinds, parameters
 
 
 class _PlanView:
@@ -164,23 +240,11 @@ class _PlanView:
 
     Raises:
         ValueError: If the road has no ``<planView>/<geometry>``, or one cannot
-            be read.
+            be read (:func:`_geometries`).
     """
 
     def __init__(self, road: etree._Element) -> None:
-        rows: list[list[float]] = []
-        kinds: list[int] = []
-        parameters: list[list[float]] = []
-        for element in road.findall("planView/geometry"):
-            try:
-                row, kind, values = _geometry_row(element)
-            except ValueError as error:
-                raise ValueError(
-                    f"OpenDRIVE road {road.get('id')!r}: {error}"
-                ) from error
-            rows.append(row)
-            kinds.append(kind)
-            parameters.append(values + [0.0] * (_PARAMETER_COUNT - len(values)))
+        rows, kinds, parameters = _geometries(road)
         if not rows:
             raise ValueError(
                 f"OpenDRIVE road {road.get('id')!r} has no <planView>/<geometry>"
@@ -346,15 +410,50 @@ def _plan_view_at(road: etree._Element, s: npt.ArrayLike) -> _Array:
     return xy
 
 
+def _elevation_records(road: etree._Element) -> _Array:
+    """*road*'s ``<elevation>`` records (:func:`cubic_records`) by where they
+    start (``s``, else ``sOffset``; a missing coefficient is 0).
+
+    Raises:
+        ValueError: ``OpenDRIVE road ...``, if a number of one is not a number
+            or not finite.
+    """
+    try:
+        records = cubic_records(
+            road.findall("elevationProfile/elevation"), ("s", "sOffset"), "0"
+        )
+    except ValueError as error:
+        raise ValueError(
+            f"OpenDRIVE road {road.get('id')!r}: <elevation> {error}"
+        ) from error
+    if not np.isfinite(records).all():
+        raise ValueError(
+            f"OpenDRIVE road {road.get('id')!r}: an <elevation> record is not finite"
+        )
+    return records[np.argsort(records[:, 0], kind="stable")]
+
+
 def _elevation_at(road: etree._Element, s: npt.ArrayLike) -> _Array:
-    """*road*'s elevation (m) at each *s* (m): its ``<elevation>`` records by
-    where they start (``s``, else ``sOffset``; a missing coefficient is 0),
-    the one in force at *s* (the first, before any starts), 0 without one."""
-    records = cubic_records(
-        road.findall("elevationProfile/elevation"), ("s", "sOffset"), "0"
-    )
-    records = records[np.argsort(records[:, 0], kind="stable")]
-    return evaluate_cubics(records, s, hold_first=True)
+    """*road*'s elevation (m) at each *s* (m): its ``<elevation>`` records
+    (:func:`_elevation_records`), the one in force at *s* (the first, before
+    any starts), 0 without one."""
+    return evaluate_cubics(_elevation_records(road), s, hold_first=True)
+
+
+def check_road(road: etree._Element) -> None:
+    """Read every number :func:`sample_road` reads of *road* -- its
+    geometries' and their shapes', its elevation records' -- without
+    sampling it, so a map is refused when it is loaded rather than on the
+    first measurement that samples the road (#4093).  A road without
+    geometry passes: :func:`sample_road` refuses it.
+
+    Raises:
+        ValueError: ``OpenDRIVE road ...``, if one is not a finite number, or
+            a geometry starts, runs or the plan view spans beyond
+            :data:`ROAD_LENGTH_LIMIT_M`.
+    """
+    _geometries(road)
+    _elevation_records(road)
 
 
 def sample_road(
@@ -363,14 +462,22 @@ def sample_road(
     """*road*'s reference line sampled every *resolution* metres or less from
     where its plan view starts to where it ends, and the elevation at each
     sample: ``(xy (N, 2), z (N,))``, ``N >= 2``.  A road of zero length is
-    two samples at the same point.
+    two samples at the same point.  No more samples are taken than of a road
+    :data:`ROAD_LENGTH_LIMIT_M` long at :data:`RESOLUTION`.
 
     Raises:
-        ValueError: If the road has no ``<planView>/<geometry>``, or one cannot
-            be read.
+        ValueError: If the road has no ``<planView>/<geometry>``, a number it
+            is sampled from cannot be read, is not finite or is beyond its
+            bound (:func:`check_road`), or the road would take more samples
+            than that.
     """
     plan_view = _PlanView(road)
     start, end = plan_view.start, plan_view.end
     count = max(math.ceil((end - start) / resolution), 1) + 1
+    if count > _MAX_SAMPLES:
+        raise ValueError(
+            f"OpenDRIVE road {road.get('id')!r}: {count} samples at {resolution:g} m, "
+            f"more than the {_MAX_SAMPLES} of a road {ROAD_LENGTH_LIMIT_M:g} m long"
+        )
     s = np.linspace(start, end, count, dtype=np.float64)
     return plan_view.at(s, resolution), _elevation_at(road, s)
