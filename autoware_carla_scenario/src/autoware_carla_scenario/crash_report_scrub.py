@@ -1681,7 +1681,8 @@ def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str
 
     Every other text is scrubbed once, with *last* true; the run's
     overrides and ``repro.sh`` command went through :func:`_scrub_argument`
-    before, which is as before #3088."""
+    before, which is as before #3088.  With *last* true, the names read
+    since #4073 are filtered last (:func:`_wider_filtered`)."""
     scrubbed, left_out = _scrub_text_lines(text)
     if not continued:
         left_out = []
@@ -1774,7 +1775,7 @@ def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str
         _past_comparisons("\n".join(line for line in sent if line is not None))
     )
     if not swallowed:
-        return scrubbed
+        return _wider_filtered(scrubbed)
     # Then the rest of a quoted secret value a [Filtered] holds the opening
     # quote of, as one more step on the text sent: only characters taken
     # out of it, so that it sends nothing more (#4033).
@@ -1783,7 +1784,7 @@ def _scrub_log_text(text: str, continued: bool = True, last: bool = True) -> str
     candidate = _past_doubled_quotes(
         _past_comparisons("\n".join(line for line in sent if line is not None))
     )
-    return _removed_after_filtered(scrubbed, candidate)
+    return _wider_filtered(_removed_after_filtered(scrubbed, candidate))
 
 
 #: A command-line argument that sets a value: Hydra's ``key=value``,
@@ -1801,7 +1802,8 @@ def _scrub_argument(text: str, last: bool = True) -> str:
     end: ``+db={user:root,password:[Filtered]`` (:func:`_scrub_text`,
     #3102).  And, of a quoted argument in it, to that argument's closing
     quote (:func:`_quoted_values_closed`, #4031); then the value of every
-    secret-named ``name: `` (:func:`_colon_values_filtered`, #4037).
+    secret-named ``name: `` (:func:`_colon_values_filtered`, #4037); then
+    the names read since #4073 (:func:`_wider_filtered`).
 
     *last* false leaves those last steps out, for an argument another scrub
     reads after (the event's), so that it reads what it read before: its
@@ -1810,7 +1812,10 @@ def _scrub_argument(text: str, last: bool = True) -> str:
     if match is not None and _key_named_like_a_secret(match.group(2)):
         return match.group(0) + _FILTERED
     scrubbed = _scrub_text(text, whole=True)
-    return _colon_values_filtered(_quoted_values_closed(scrubbed)) if last else scrubbed
+    if not last:
+        return scrubbed
+    closed = _colon_values_filtered(_quoted_values_closed(scrubbed))
+    return _wider_filtered(closed, argument=True)
 
 
 def _quote_before_secret_name(text: str, at: int) -> str:
@@ -1986,3 +1991,231 @@ def _colon_values_filtered(text: str) -> str:
         found = _LOG_NAME.search(text, end)
     out.append(text[pos:])
     return "".join(out)
+
+
+# The names read since #4073, filtered after the scrub, on what it sends.
+#
+# Each rule below only puts a ``[Filtered]`` in place of characters of the
+# scrubbed text, on one line, and never of a URL (whose credentials are
+# redacted after): so the text sent holds nothing the scrub before #4073
+# did not send, whatever the rules read, and that scrub's decisions -- where
+# a value ends, which lines a value goes on over -- are as they were.
+
+#: A quoted name of a ``repr()`` text: any characters but a line break
+#: inside its quotes, a ``\\`` escaping the one after it (``'it\\'s'``),
+#: as the name of a dict key may be any string (``'db password'``,
+#: ``'aws:secret'``, ``'$password'``, #4073) -- but a quote after a ``\\``
+#: opens none.  In linear time: a character is read one way only, a ``\\``
+#: and what it escapes or none of those and no quote; and the quotes the
+#: reading of a name passes over each follow a ``\\``, so open none: it ends
+#: at the next quote that may open one, at the latest.
+_QUOTED_NAME = (
+    r"(?<!\\)'(?P<{0}s>(?:[^'\\\n]|\\.)*)'"
+    + "|"
+    + r'(?<!\\)"(?P<{0}d>(?:[^"\\\n]|\\.)*)"'
+)
+
+#: The names of a ``repr()`` text read since #4073: a dict's quoted key of
+#: any characters (:data:`_QUOTED_NAME`, groups ``ks`` and ``kd``:
+#: ``'db password': ``), and the first item of a pair, ``('name', ``
+#: (groups ``ps`` and ``pd``): an ``OrderedDict``'s ``repr()`` before
+#: Python 3.12, a list of headers (``[('Authorization', 'Bearer ...')]``).
+#: Each is checked as the key of a dict is (:func:`_name_is_secret`).
+_REPR_NAME_WIDE = re.compile(
+    "(?:"
+    + _QUOTED_NAME.format("k")
+    + r")[ \t]*:[ \t]*|\([ \t]*(?:"
+    + _QUOTED_NAME.format("p")
+    + r")[ \t]*,[ \t]*"
+)
+
+#: :data:`_LOG_NAME`, and a ``name:`` a quote follows (``password:"..."``,
+#: #4073): not a URL's ``a:b``, a time's ``12:00`` or a path's ``C:\\``.
+_LOG_NAME_WIDE = re.compile(
+    r"(?<![\w.+~-])([\w.+~-]+)[ \t]*:(?:[ \t]+(?=\S)|(?=['\"]))"
+)
+
+#: A ``name =`` of a log line with blanks before its ``=``, not a ``==``
+#: (``password = hunter2``, as a TOML or INI parse error quotes one,
+#: #4073), with the quote it opens with, if any (group 1), and its name
+#: (group 2).  It starts at no sign or quote after a name character, sign
+#: or quote, so each run of them is read from its start only (linear; #2948).
+_SPACED_ASSIGN = re.compile(
+    r"(?<![\w'\".\-/@+~])(['\"]?)[+~-]*([A-Za-z_][\w.\-/@]*)[ \t]+=(?!=)"
+)
+
+#: The most words of a ``name: `` read as one, the last (the run of
+#: :data:`_LOG_NAME_WIDE`) among them: ``Secret Key``, ``Secret Access Key``
+#: (#4073).
+_LOG_PHRASE_WORDS = 3
+
+
+def _repr_name(match: re.Match[str]) -> str:
+    """The name of a match of :data:`_REPR_NAME_WIDE`, as written (its
+    escapes kept)."""
+    for group in ("ks", "kd", "ps", "pd"):
+        name = match.group(group)
+        if name is not None:
+            return name
+    return ""  # never: one of the groups matches
+
+
+def _log_phrase_is_secret(line: str, start: int) -> bool:
+    """Whether the phrase that ends with the run of a ``name: `` at *start*
+    of *line* is named like a secret (#4073): the words before the run, each
+    after one blank, :data:`_LOG_PHRASE_WORDS` with it at most, one of them a
+    plain word -- letters and digits only, no identifier's ``_`` -- that
+    holds one of :data:`_DENYLIST_PARTS`, as a dict key with it is named
+    like a secret: ``Secret Key: ``, ``AWS Secret Access Key: ``, not
+    ``FAILED a.py::test_tokenizer - AssertionError: ``.  In linear time over
+    the ``name: `` of a line: a phrase holds no colon, so none is read for
+    two of them."""
+    words = []
+    first = start
+    for _ in range(_LOG_PHRASE_WORDS - 1):
+        if first < 2 or line[first - 1] not in " \t":
+            break
+        word = first - 1
+        while word > 0 and (_is_word(line[word - 1]) or line[word - 1] == "-"):
+            word -= 1
+        if word == first - 1:
+            break  # two blanks, or no word before the blank
+        words.append(line[word : first - 1])
+        first = word
+    end = start
+    while end < len(line) and _is_word(line[end]):
+        end += 1
+    if words:
+        words.append(line[start:end])
+    return any(
+        word.isalnum() and any(part in word.lower() for part in _DENYLIST_PARTS)
+        for word in words
+    )
+
+
+def _wide_pair_spans(text: str) -> list[tuple[int, int]]:
+    """The value of every pair of :data:`_REPR_NAME_WIDE` in *text* named
+    like a secret, up to its end (:func:`_value_end`) on its line, as
+    ``(start, end)`` spans; not a value that is a ``[Filtered]`` already.  A
+    name named like no secret is read inside too: the search goes on from
+    the character after its start (linear: each quote is still read from
+    once)."""
+    spans: list[tuple[int, int]] = []
+    scans: dict[str, tuple[int, int]] = {}
+    line_end = -1
+    pos = 0
+    at = 0
+    while True:
+        match = _REPR_NAME_WIDE.search(text, at)
+        if match is None:
+            break
+        at = match.end()
+        if match.start() < pos:
+            continue  # inside a value filtered already
+        if not _name_is_secret(_repr_name(match)):
+            at = match.start() + 1
+            continue
+        value = match.end()
+        if text.startswith(_FILTERED, value):
+            continue
+        if line_end < value:
+            line_end = text.find("\n", value)
+            if line_end < 0:
+                line_end = len(text)
+        end = min(_value_end(text, value, scans), line_end)
+        if end > value:
+            spans.append((value, end))
+            pos = end
+    return spans
+
+
+def _wider_line_spans(line: str, argument: bool) -> list[tuple[int, int]]:
+    """What :func:`_wider_filtered` filters on *line* besides the pairs:
+    the value of a ``name: `` of :data:`_LOG_NAME_WIDE` that the scrub
+    reads none of, a phrase (:func:`_log_phrase_is_secret`) or a run
+    (:func:`_log_name_is_secret`) a quote follows, named like a secret: on
+    a log line, of the first, to the line's end; in an *argument*, of each,
+    as :func:`_colon_values_filtered` ends one; and the value of
+    every secret-named ``name =`` (:data:`_SPACED_ASSIGN`), quoted to its
+    closing quote on the line (:func:`_closing_quote_on_line`), or else to
+    the next override (:func:`_next_override`), or the line's end.  In
+    linear time: each value is read from past the one before."""
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    shell = argument and "\\" + _SHELL_QUOTE in line
+    for match in _LOG_NAME_WIDE.finditer(line) if ":" in line else ():
+        value = match.end()
+        if match.start() < pos:
+            continue
+        run = _log_name_is_secret(match.group(1))
+        if run and line[value - 1] != ":":
+            continue  # a name: the scrub reads, filtered there
+        if not run and not _log_phrase_is_secret(line, match.start(1)):
+            continue
+        if not argument:
+            spans.append((value, len(line)))
+            break
+        start = match.start()
+        quote = line[start - 1] if start > 0 and line[start - 1] in "'\"" else ""
+        if quote:
+            end = _colon_value_end(line, value, quote, len(line), shell)
+        else:
+            end = _next_override(line, value, len(line))
+        spans.append((value, end))
+        pos = end
+    if "=" in line:
+        pos = 0
+        for match in _SPACED_ASSIGN.finditer(line):
+            if match.start() < pos or not _key_named_like_a_secret(match.group(2)):
+                continue
+            value = match.end()
+            quote = match.group(1)
+            if quote:
+                end = _closing_quote_on_line(line, quote, value)
+                if end < 0:
+                    end = len(line)
+            else:
+                end = _next_override(line, value, len(line))
+            spans.append((value, end))
+            pos = end
+    return spans
+
+
+def _wider_filtered(text: str, argument: bool = False) -> str:
+    """*text*, scrubbed, with the values of the names read since #4073
+    ``[Filtered]``: the pairs of :data:`_REPR_NAME_WIDE`
+    (:func:`_wide_pair_spans`), and on each line the ``name: `` and
+    ``name =`` of :func:`_wider_line_spans`.  It only puts a ``[Filtered]``
+    in place of characters, each span on one line, and never of a URL
+    (:func:`_urls`, whose credentials are redacted after): a span that
+    would reach one ends where it starts, the blanks before it kept, and
+    one that starts inside one is left out.  So it sends nothing the scrub
+    did not, and reads what the scrub sends, not what it read.  Of an
+    *argument* (:func:`_scrub_argument`), a ``name: `` value ends as there."""
+    if "=" not in text and ":" not in text and "(" not in text:
+        return text
+    if not _may_name_a_secret(text):
+        return text
+    spans = _wide_pair_spans(text)
+    start = 0
+    for line in text.split("\n"):
+        found = _wider_line_spans(line, argument)
+        spans.extend((start + a, start + b) for a, b in found)
+        start += len(line) + 1
+    if not spans:
+        return text
+    urls = _urls(text) if "://" in text else []
+    kept: list[tuple[int, int]] = []
+    at = 0
+    for first, last in _merged(spans):
+        while at < len(urls) and urls[at][1] <= first:
+            at += 1
+        clear = _clear_of(first, last, urls, at)
+        if clear < 0:
+            continue
+        if clear < last:
+            while clear > first and text[clear - 1] in " \t":
+                clear -= 1
+        if clear > first and text[first:clear] != _FILTERED:
+            kept.append((first, clear))
+    return _render(text, kept) if kept else text
