@@ -22,6 +22,17 @@ written): the outputs an earlier sweep left in the directory of a job that
 the rerun planned but never reached are older than that, and do not count
 as the job's run (#2922).
 
+Every job has an entry of its own, in the order the sweep runs them, a
+directory several jobs share (one ``hydra.sweep.subdir`` for all) once per
+job (#4082).  Such a directory holds the runs of every job that wrote there,
+so what is in it cannot tell how many of them started: each entry of a job
+in a directory another entry of the plan names too carries ``"started"``,
+written ``false`` and set ``true`` by the sweeper once the job's first
+attempt has started (:func:`mark_job_started`), and the gate counts one
+still ``false`` as never run.  An entry without it (in a directory of its
+own, the default ``${hydra.job.num}``, or of a plan written before #4082)
+is read from the directory, as before.
+
 Each job's directory is written relative to the plan's when it lies under
 it, so a sweep directory moved or copied whole keeps its plan.  The name
 ends in neither a run output's suffix nor ``_result.json``, and the plan sits
@@ -55,7 +66,9 @@ __all__ = [
     "SWEEP_PLAN_SCHEMA",
     "PlannedJob",
     "find_sweep_plans",
+    "mark_job_started",
     "read_sweep_plan",
+    "read_sweep_plan_entries",
     "read_sweep_plan_since",
     "write_sweep_plan",
 ]
@@ -68,6 +81,12 @@ SWEEP_PLAN_SCHEMA = "autoware_carla_scenario.sweep_plan/1"
 
 #: A planned job: its directory (absolute) and its overrides.
 PlannedJob = tuple[Path, list[str]]
+
+#: A planned job as :func:`read_sweep_plan_entries` reads it: its directory
+#: (absolute), its overrides, when it was planned (``None`` when its entry
+#: does not say) and whether it started (``None`` when its entry does not
+#: say: the job has a directory of its own, #4082).
+PlannedEntry = tuple[Path, list[str], Optional[float], Optional[bool]]
 
 
 def _entry_dir(sweep_dir: Path, job_dir: Path) -> str:
@@ -126,47 +145,93 @@ def write_sweep_plan(
     """Write the plan of *jobs* into *sweep_dir*, in one rename, and return
     its path.
 
-    Of the plan already there, the entries for a directory among *keep* (the
-    job directories a ``--resume-from`` rerun skips) and not among *jobs*
-    are kept, in their order and with their own ``"since"``, before the new
-    ones; every other earlier entry is dropped, so a sweep that is not
-    resuming (*keep* empty, the default) or that now has fewer jobs plans
-    only its own (#3146).  An earlier plan that cannot be read is replaced
-    whole.
+    Each of *jobs* has an entry of its own, a directory given more than once
+    too (#4082).  Of the plan already there, as many of the entries for a
+    directory as *keep* (the job directories a ``--resume-from`` rerun
+    skips, a directory once per job) names it are kept, the first ones, in
+    their order and with their own members (``"since"``, ``"started"``),
+    before the new ones: the jobs a rerun skips are the sweep's first.  Every
+    other earlier entry is dropped, so a sweep that is not resuming (*keep*
+    empty, the default) or that now has fewer jobs plans only its own
+    (#3146).  An earlier plan that cannot be read is replaced whole.
+
+    A new entry whose directory another entry of the plan names too, kept or
+    new, is written ``"started": false`` (:func:`mark_job_started`).
     """
     sweep_dir.mkdir(parents=True, exist_ok=True)
     path = sweep_dir / SWEEP_PLAN
-    # A directory given twice keeps its first place and its last overrides,
-    # as a dict keyed by it would.
     keys: list[str] = []
     planned: list[list[str]] = []
     for job_dir, overrides in jobs:
-        key = _entry_dir(sweep_dir, job_dir)
-        listed = [str(o) for o in overrides]
-        if key in keys:
-            planned[keys.index(key)] = listed
-        else:
-            keys.append(key)
-            planned.append(listed)
-    kept_dirs: set[str] = set()
+        keys.append(_entry_dir(sweep_dir, job_dir))
+        planned.append([str(o) for o in overrides])
+    # How many entries of each directory the rerun keeps: one per job it
+    # skips there.
+    kept_counts: dict[str, int] = {}
     for job_dir in keep if keep is not None else []:
-        kept_dirs.add(_entry_dir(sweep_dir, job_dir))
+        key = _entry_dir(sweep_dir, job_dir)
+        kept_counts[key] = kept_counts.get(key, 0) + 1
     kept: list[str] = []
-    if kept_dirs and path.is_file():
+    kept_keys: list[str] = []
+    if kept_counts and path.is_file():
         try:
             earlier = _read_entries(path)
         except (OSError, ValueError):
             earlier = []
         for job in earlier:
             key = str(job["dir"])
-            if key in kept_dirs and key not in keys:
+            if kept_counts.get(key, 0) > 0:
+                kept_counts[key] -= 1
+                kept_keys.append(key)
                 kept.append(json.dumps(job, indent=2, ensure_ascii=False))
+    # The directories more than one entry names: there, each new entry says
+    # whether its job started (#4082).
+    named: dict[str, int] = {}
+    for key in kept_keys + keys:
+        named[key] = named.get(key, 0) + 1
+    shared = [named[key] > 1 for key in keys]
     # Written twice: once to learn when (the file system's clock, which the
     # job's outputs are stamped by), then with that time as each new entry's
     # "since" -- no later than any output the job writes (#2922).
-    _write_plan(path, kept, keys, planned, None)
-    _write_plan(path, kept, keys, planned, path.stat().st_mtime)
+    _write_plan(path, kept, keys, planned, None, shared)
+    _write_plan(path, kept, keys, planned, path.stat().st_mtime, shared)
     return path
+
+
+def mark_job_started(sweep_dir: Path, job_dir: Path, overrides: list[str]) -> bool:
+    """Say in the plan in *sweep_dir* that the job in *job_dir* with
+    *overrides* started: the first of its entries still ``"started":
+    false`` becomes ``true``, in one rename, every other entry as it was.
+    Whether one did; ``False`` too for a job whose entry does not say (a
+    job with a directory of its own, :func:`write_sweep_plan`), and for a
+    plan that cannot be read.  The jobs of a directory run in the plan's
+    order, so the first such entry is the job's (#4082).
+
+    Raises:
+        OSError: When the plan cannot be written.
+    """
+    path = sweep_dir / SWEEP_PLAN
+    key = _entry_dir(sweep_dir, job_dir)
+    listed = [str(o) for o in overrides]
+    try:
+        entries = _read_entries(path)
+    except (OSError, ValueError):
+        return False
+    for entry in entries:
+        started = entry.get("started")
+        if (
+            str(entry["dir"]) == key
+            and isinstance(started, bool)
+            and not bool(started)
+            and entry.get("overrides") == listed
+        ):
+            entry["started"] = True
+            break
+    else:
+        return False
+    laid_out = [json.dumps(entry, indent=2, ensure_ascii=False) for entry in entries]
+    _write_plan(path, laid_out, [], [], None, [])
+    return True
 
 
 def _write_plan(
@@ -175,16 +240,18 @@ def _write_plan(
     keys: list[str],
     planned: list[list[str]],
     since: Optional[float],
+    shared: list[bool],
 ) -> None:
     """Write the plan at *path*: the entries *kept* (laid out) and one per
-    directory of *keys* with its overrides of *planned*, planned *since*
-    (no ``"since"`` when ``None``)."""
+    job of *keys* (its directory) with its overrides of *planned*, planned
+    *since* (no ``"since"`` when ``None``), and ``"started": false`` for
+    each job *shared* says another entry's directory is too."""
     # The object `json.dumps(..., indent=2, ensure_ascii=False)` writes, a
     # member and an entry at a time, as gate.errored's write_case_errored()
     # writes its marker.  Each entry
     # is laid out as the object it is, then indented to where it sits.
     entries: list[str] = []
-    for key, listed in zip(keys, planned):
+    for key, listed, in_shared in zip(keys, planned, shared):
         members = [
             _member(json.dumps({"dir": key}, indent=2, ensure_ascii=False)),
             _member(json.dumps({"overrides": listed}, indent=2, ensure_ascii=False)),
@@ -192,6 +259,10 @@ def _write_plan(
         if since is not None:
             members.append(
                 _member(json.dumps({"since": since}, indent=2, ensure_ascii=False))
+            )
+        if in_shared:
+            members.append(
+                _member(json.dumps({"started": False}, indent=2, ensure_ascii=False))
             )
         entries.append("{\n" + ",\n".join(members) + "\n}")
     items = [_indented(entry, "    ") for entry in kept + entries]
@@ -240,7 +311,24 @@ def read_sweep_plan_since(
         OSError: When it cannot be read.
         ValueError: When it is not a plan (:func:`_read_entries`).
     """
-    jobs: list[tuple[Path, list[str], Optional[float]]] = []
+    return [
+        (job, listed, since)
+        for job, listed, since, _started in read_sweep_plan_entries(path)
+    ]
+
+
+def read_sweep_plan_entries(path: Path) -> list[PlannedEntry]:
+    """The jobs of the plan at *path*, as :func:`read_sweep_plan_since` reads
+    them, each with whether it started (its ``"started"``, a JSON boolean):
+    ``None`` for an entry without one, a job with a directory of its own
+    (:func:`write_sweep_plan`) or of a plan written before #4082, whose
+    directory tells.  One read.
+
+    Raises:
+        OSError: When it cannot be read.
+        ValueError: When it is not a plan (:func:`_read_entries`).
+    """
+    jobs: list[PlannedEntry] = []
     for entry in _read_entries(path):
         overrides = entry.get("overrides")
         listed = [str(o) for o in overrides] if isinstance(overrides, list) else []
@@ -256,7 +344,9 @@ def read_sweep_plan_since(
                 planned = float(since)
             except OverflowError:
                 planned = None
-        jobs.append((path.parent / str(entry["dir"]), listed, planned))
+        value = entry.get("started")
+        started: Optional[bool] = bool(value) if isinstance(value, bool) else None
+        jobs.append((path.parent / str(entry["dir"]), listed, planned, started))
     return jobs
 
 

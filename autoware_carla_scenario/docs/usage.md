@@ -817,12 +817,18 @@ same cases: one whose command line changes a case's own overrides (a seed
 the sweep's grid reads) does not recognise the skipped case's marker, which
 then goes, as before ([Cases that
 raised](gate.md#cases-that-raised-no-record-so-the-set-is-refused), #4079).
+Hydra's basic sweeper keeps the first given-up case's marker in a directory
+its cases share in the same way (#4082).
 
 Before it launches the first case, the lanelet sweeper writes the sweep's
 plan, `sweep_plan.json`, into the sweep directory (`hydra.sweep.dir`): each
 case's job directory and overrides. `scenario-gate` counts a planned case
 that left no gate record, no marker and no result as one that never ran, so
-a sweep killed in case 8 of 20 is not judged from cases 1-7 alone. A sweep
+a sweep killed in case 8 of 20 is not judged from cases 1-7 alone. Each case
+has an entry of its own; in a job directory several cases share, whose
+files cannot tell how many of them started, each entry also says whether
+its case started (`"started"`), so the cases after the one a sweep was
+stopped or killed in still count as never run (#4082). A sweep
 run again into the same directory replaces the plan there; with
 `--resume-from` it keeps the entries of the cases it skips and, like a sweep
 without it, drops every other earlier case (#3146). Each entry records when
