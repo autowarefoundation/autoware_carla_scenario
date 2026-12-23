@@ -4533,6 +4533,160 @@ class TestMapsScanFollowUps:
         source = MapSource.parse(uri)
         assert (source.repo_url, source.ref, source.path) == (repo_url, ref, path)
 
+    @pytest.mark.parametrize(
+        ("uri", "repo_url", "ref"),
+        [
+            (
+                "https://github.com/o/r/commit/abc1234",
+                "https://github.com/o/r",
+                "abc1234",
+            ),
+            (
+                "https://github.com/o/r/commit/" + "A" * 40 + "#diff-1",
+                "https://github.com/o/r",
+                "a" * 40,
+            ),
+            (
+                "https://www.github.com/o/r/commit/abc1234/",
+                "https://www.github.com/o/r",
+                "abc1234",
+            ),
+            ("https://github.com/o/r/releases/tag/v1", "https://github.com/o/r", "v1"),
+            (
+                "https://github.com/o/r/releases/tag/release/v1.0",
+                "https://github.com/o/r",
+                "release/v1.0",
+            ),
+            (
+                "https://huggingface.co/datasets/o/r/commit/abc1234",
+                "https://huggingface.co/datasets/o/r",
+                "abc1234",
+            ),
+            (
+                "https://huggingface.co/o/r/commit/abc1234",
+                "https://huggingface.co/o/r",
+                "abc1234",
+            ),
+            (
+                "https://codeberg.org/o/r/commit/abc1234",
+                "https://codeberg.org/o/r",
+                "abc1234",
+            ),
+            (
+                "https://codeberg.org/o/r/releases/tag/v1",
+                "https://codeberg.org/o/r",
+                "v1",
+            ),
+            (
+                "https://bitbucket.org/o/r/commits/abc1234",
+                "https://bitbucket.org/o/r",
+                "abc1234",
+            ),
+            (
+                "https://gitlab.com/g/r/-/commit/abc1234",
+                "https://gitlab.com/g/r",
+                "abc1234",
+            ),
+            (
+                "https://gitlab.example.com/g/sub/r/-/commit/abc1234",
+                "https://gitlab.example.com/g/sub/r",
+                "abc1234",
+            ),
+            ("https://gitlab.com/g/r/-/tags/v1", "https://gitlab.com/g/r", "v1"),
+            (
+                "https://oauth2:TOKEN@gitlab.com/g/r/-/commit/abc1234",
+                "https://oauth2:TOKEN@gitlab.com/g/r",
+                "abc1234",
+            ),
+        ],
+    )
+    def test_a_revision_page_names_the_ref_at_the_root(
+        self, uri: str, repo_url: str, ref: str
+    ) -> None:
+        """A commit's or a release's page names its ref, not a repository
+        at the page's URL (#4051)."""
+        source = MapSource.parse(uri)
+        assert (source.repo_url, source.ref, source.path) == (repo_url, ref, "")
+
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "https://github.com/o/r/commits/main",
+            "https://github.com/o/r/commits",
+            "https://github.com/o/r/commit",
+            "https://github.com/o/r/commit/abc1234/extra",
+            "https://github.com/o/r/compare/main...dev",
+            "https://github.com/o/r/pull/12",
+            "https://github.com/o/r/issues",
+            "https://github.com/o/r/releases",
+            "https://github.com/o/r/releases/latest",
+            "https://huggingface.co/datasets/o/r/commits/main",
+            "https://huggingface.co/datasets/o/r/discussions/3",
+            "https://codeberg.org/o/r/commits/branch/main",
+            "https://codeberg.org/o/r/pulls/4",
+            "https://bitbucket.org/o/r/commits/branch/main",
+            "https://bitbucket.org/o/r/commits",
+            "https://gitlab.com/g/r/-/commits/main",
+            "https://gitlab.com/g/r/-/merge_requests/5",
+            "https://gitlab.com/g/r/-/compare/main...dev",
+            "https://gitlab.com/g/r/-/commit",
+        ],
+    )
+    def test_a_page_naming_no_revision_is_refused(self, uri: str) -> None:
+        """Rather than handed to git as a repository URL (#4051)."""
+        with pytest.raises(MapSourceError, match=r"/tree/<ref>/<path>.*REPO@REF#PATH"):
+            MapSource.parse(uri)
+
+    def test_a_refused_page_redacts_its_credentials(self) -> None:
+        with pytest.raises(MapSourceError) as caught:
+            MapSource.parse("https://oauth2:SECRET@gitlab.com/g/r/-/commits/main")
+        assert "SECRET" not in str(caught.value)
+
+    @pytest.mark.parametrize(
+        ("uri", "repo_url", "ref", "path"),
+        [
+            # A repository named like a page is still a repository.
+            ("https://github.com/o/commit", "https://github.com/o/commit", "", ""),
+            (
+                "https://github.com/o/releases@v1",
+                "https://github.com/o/releases",
+                "v1",
+                "",
+            ),
+            (
+                "https://github.com/o/commits/tree/main/maps/T",
+                "https://github.com/o/commits",
+                "main",
+                "maps/T",
+            ),
+            # A host whose pages are not known may serve a clone URL there.
+            (
+                "https://git.example.com/o/r/commit/abc1234",
+                "https://git.example.com/o/r/commit/abc1234",
+                "",
+                "",
+            ),
+            # GitLab's other views are as before.
+            (
+                "https://gitlab.com/g/r/-/tree/main/maps/T",
+                "https://gitlab.com/g/r",
+                "main",
+                "maps/T",
+            ),
+            (
+                "https://gitlab.com/g/r/-/wikis/home",
+                "https://gitlab.com/g/r/-/wikis/home",
+                "",
+                "",
+            ),
+        ],
+    )
+    def test_other_urls_are_unchanged(
+        self, uri: str, repo_url: str, ref: str, path: str
+    ) -> None:
+        source = MapSource.parse(uri)
+        assert (source.repo_url, source.ref, source.path) == (repo_url, ref, path)
+
 
 def _root_map_repo(path: Path, *xodr: str) -> Path:
     """A repository holding one map at its root, with the ``.xodr`` *xodr*."""
