@@ -85,7 +85,7 @@ from tqdm import tqdm
 
 from .. import hydra_compat  # noqa: F401  (Python 3.14 argparse)
 from ..gate.errored import written_since
-from ..gate.sweep_plan import write_sweep_plan
+from ..gate.sweep_plan import mark_job_started, write_sweep_plan
 from ..rerun import RerunUnavailableError
 from ..run_outputs import run_output_stems as _run_output_stems
 from ..run_results.case_paths import last_result_path
@@ -557,6 +557,26 @@ def _read_controls(cfg: DictConfig) -> dict[str, Any]:
         sys.exit(1)
 
 
+def _mark_started(
+    sweep_dir: Path | None, job_dir: Path, batch: tuple[str, ...]
+) -> None:
+    """Say in the plan in *sweep_dir* (``None``: none was written) that the
+    job of *batch* in *job_dir*, a directory the jobs of the sweep share,
+    started (:func:`..gate.sweep_plan.mark_job_started`, #4082); logged,
+    never raised, when it cannot be."""
+    if sweep_dir is None:
+        return
+    try:
+        mark_job_started(sweep_dir, job_dir, list(batch))
+    except OSError as exc:
+        logger.warning(
+            "Cannot say in the sweep's plan in %s that a job started (%s); "
+            "scenario-gate will count it as never run.",
+            sweep_dir,
+            exc,
+        )
+
+
 class LaneletConstraintSweeper(Sweeper):
     """Sweep over lanelets that satisfy declarative constraints."""
 
@@ -574,6 +594,10 @@ class LaneletConstraintSweeper(Sweeper):
         #: marker there again (#4079).
         self._given_up: dict[Path, GivenUp] = {}
         self._shared_dir: Path | None = None
+        #: The sweep directory whose plan lists each job :meth:`_plan_jobs`
+        #: planned, ``None`` for one left out of it or whose plan could not
+        #: be written.
+        self._planned_in: list[Path | None] = []
 
     def setup(
         self,
@@ -663,7 +687,9 @@ class LaneletConstraintSweeper(Sweeper):
         (:func:`.job_status._remove_unplanned_jobs`, #3427).
 
         A job whose directory cannot be told is left out of the plan; a plan
-        that cannot be written is logged, and the sweep runs anyway.
+        that cannot be written is logged, and the sweep runs anyway.  Where
+        each job was planned is kept (``self._planned_in``), for a job in a
+        directory the jobs share to say in the plan that it started (#4082).
         """
         found = [
             self._job_paths(batch, local_idx + idx_offset)
@@ -685,6 +711,7 @@ class LaneletConstraintSweeper(Sweeper):
         for paths in skipped:
             if paths is not None:
                 keep.setdefault(paths[0], []).append(paths[1])
+        written: set[Path] = set()
         for sweep_dir, jobs in plans.items():
             try:
                 path = write_sweep_plan(sweep_dir, jobs, keep.get(sweep_dir, []))
@@ -696,7 +723,12 @@ class LaneletConstraintSweeper(Sweeper):
                     exc,
                 )
             else:
+                written.add(sweep_dir)
                 logger.info("Planned %d job(s) in %s.", len(jobs), path)
+        self._planned_in = [
+            paths[0] if paths is not None and paths[0] in written else None
+            for paths in found
+        ]
         _remove_unplanned_jobs(found, skipped)
         return [None if paths is None else (paths[1], paths[2]) for paths in found]
 
@@ -1073,6 +1105,14 @@ class LaneletConstraintSweeper(Sweeper):
                     attempt + 1,
                     None if shared_dir is None else given_up[shared_dir],
                 )
+                if attempt == 0 and job_dir is not None:
+                    if job_dir[0] not in owned_dirs:
+                        # The directory holds the runs of the other jobs
+                        # that share it, which cannot tell how many of them
+                        # started: the plan says this one did, after its
+                        # marker, so that a sweep killed in between leaves
+                        # the job marked (#4082).
+                        _mark_started(self._planned_in[local_idx], job_dir[0], batch)
                 logger.info(
                     "[%d/%d] Launching (attempt %d/%d): %s",
                     idx + 1,

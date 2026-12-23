@@ -49,6 +49,7 @@ __all__ = [
     "RESUME_FROM_EXPECTED",
     "carried_given_up",
     "case_overrides",
+    "given_up_member",
     "given_up_of",
     "is_marker_of",
     "judged_by_record",
@@ -412,7 +413,7 @@ def _write_unfinished_marker(
             job_dir[0],
             overrides=list(batch),
             attempt=attempt,
-            given_up=None if given_up is None else _given_up_member(given_up),
+            given_up=None if given_up is None else given_up_member(given_up),
         )
         # As the gate and difftest read the marker's time (#3591).
         return marker_mtime(marker)
@@ -470,7 +471,7 @@ def given_up_of(
     return GivenUp(list(batch), exit_code, attempts, marker_reason(exit_code, timeout))
 
 
-def _given_up_member(given_up: GivenUp) -> dict[str, Any]:
+def given_up_member(given_up: GivenUp) -> dict[str, Any]:
     """*given_up* as the ``"given_up"`` member of an unfinished marker
     (:func:`..gate.errored.write_case_errored`)."""
     overrides, exit_code, attempts, reason = given_up
