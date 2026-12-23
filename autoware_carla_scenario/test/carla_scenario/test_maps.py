@@ -1075,6 +1075,27 @@ class TestOneEntryManyMaps:
             f"maps/{name}/lanelet2_map.osm" for name in names
         )
 
+    @pytest.mark.parametrize("bad", ["T\tx", "T\nx", b"T\xf6"])
+    def test_a_map_no_source_can_name_is_left_out_of_the_listing(
+        self, tmp_path: Path, cache: GitMapCache, bad: "str | bytes"
+    ) -> None:
+        """A control character or a name that is not UTF-8: that map is left
+        out, the others are listed (#4049)."""
+        repo = tmp_path / "bad"
+        for name in (
+            os.fsencode("Good"),
+            os.fsencode(bad) if isinstance(bad, str) else bad,
+        ):
+            directory = os.path.join(os.fsencode(repo), b"maps", name)
+            os.makedirs(directory)
+            with open(os.path.join(directory, b"lanelet2_map.osm"), "w") as osm:
+                osm.write(_OSM)
+        _git(repo, "init", "--quiet", "--initial-branch", "main", ".")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "A bad name")
+        entries = list_maps(f"git+file://{repo}@main", cache=cache)
+        assert [e.name for e in entries] == ["Good"]
+
     @pytest.mark.parametrize("older_entry", [False, True])
     def test_processes_resolving_different_maps_keep_every_one(
         self, tmp_path: Path, cache: GitMapCache, older_entry: bool

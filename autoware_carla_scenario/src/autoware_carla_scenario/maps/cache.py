@@ -758,6 +758,7 @@ class GitMapCache:
         The paths are read NUL-separated (``-z``): line by line, git quotes a
         path holding a non-ASCII byte, a ``"``, a ``\\`` or a control character
         (``core.quotePath``), and the map under it was not listed (#4049).
+        A path that is not UTF-8 is left out: decoded, it names no file.
         """
         repo = self.checkout(source, materialise=False, refresh=refresh)
         out = self._git(
@@ -769,7 +770,7 @@ class GitMapCache:
             "HEAD",
             capture=True,
         )
-        return [path for path in out.split("\0") if path]
+        return [path for path in out.split("\0") if path and "\ufffd" not in path]
 
     # -- writing --------------------------------------------------------
 

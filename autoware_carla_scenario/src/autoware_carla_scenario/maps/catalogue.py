@@ -23,7 +23,7 @@ from .resolver import (
     _is_map_file,
     _map_name,
 )
-from .source import MapSource
+from .source import MapSource, MapSourceError
 
 logger = logging.getLogger(__name__)
 
@@ -169,7 +169,14 @@ def list_maps(
         if not osm:
             continue
         chosen = PREFERRED_LANELET2_NAME if PREFERRED_LANELET2_NAME in osm else osm[0]
-        at_directory = parsed.with_path(directory)
+        try:
+            at_directory = parsed.with_path(directory)
+        except MapSourceError as exc:
+            # A directory no source can name (a control character in its
+            # name) cannot be resolved: left out, not the whole listing
+            # refused (#4049).
+            logger.warning("Not listing %r: %s", directory, exc)
+            continue
         # A directory holding several `.osm` and none named the way Autoware
         # names one is ambiguous to the resolver, which refuses to guess.  The
         # entry has already had to choose which file it advertises, so it says
