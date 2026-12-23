@@ -77,6 +77,7 @@ def write_case_errored(
     attempts: int,
     reason: str,
     unfinished: bool = False,
+    keep_since: bool = True,
 ) -> Path:
     """Write the marker of a job given up into *directory*, in one rename,
     and return its path.
@@ -89,10 +90,17 @@ def write_case_errored(
     that one was written, the attempt's start, as ``"since"`` (its
     modification time, :func:`marker_since`), so that the run's gate record,
     written before the job was given up, is still the attempt's (#2416).
+    Unless *keep_since* is false: the marker is then dated by its own
+    modification time, as one that replaced nothing is.  The sweeper writes
+    it so when a later job of the sweep in a directory the jobs share ended
+    (#4079): the records that job wrote are not the marker's job's, and
+    must not hide it.
     """
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / CASE_ERRORED
-    since: Optional[float] = None if unfinished else unfinished_since(path)
+    since: Optional[float] = (
+        None if unfinished or not keep_since else unfinished_since(path)
+    )
     # The object `json.dumps(..., indent=2, ensure_ascii=False)` writes, a
     # member at a time.  The overrides, the one
     # member that can nest, are laid out with json.dump(), which takes json's

@@ -410,10 +410,14 @@ def _write_marker(
     exit_code: int | None,
     attempts: int,
     timeout: int | None = None,
+    *,
+    keep_since: bool = True,
 ) -> None:
     """Leave the marker of a job given up (``case_errored.json``,
     :mod:`..gate.errored`) in its directory; logged, never raised, when it
-    cannot be, or the directory is not known."""
+    cannot be, or the directory is not known.  *keep_since* false dates it
+    by its own write, not by the attempt of the marker it replaces
+    (:func:`..gate.errored.write_case_errored`, #4079)."""
     if job_dir is None:
         logger.warning(
             "Cannot tell the output directory of the job given up for "
@@ -429,6 +433,7 @@ def _write_marker(
             exit_code=exit_code,
             attempts=attempts,
             reason=marker_reason(exit_code, timeout),
+            keep_since=keep_since,
         )
     except OSError as exc:
         logger.warning("Cannot write the error marker in %s (%s).", job_dir[0], exc)

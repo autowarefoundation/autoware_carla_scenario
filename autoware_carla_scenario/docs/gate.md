@@ -368,6 +368,17 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
   too, and counts. A job run again in the same directory replaces its old
   marker as it starts.
 
+  In a directory several jobs of a lanelet sweep share (one
+  `hydra.sweep.subdir` for all), a later job replaces the marker of a job
+  given up there as it starts, as any job does. Once that later job has
+  ended, the sweeper writes the marker of the job given up again, without
+  `since`, so it is newer than anything the later job wrote: the gate
+  records of the jobs that passed there do not hide the job given up, and
+  the directory counts (#4079). A sweep killed while such a later job runs
+  leaves that job's unfinished marker instead, which counts unless that job
+  had already written its gate record or result. Give each job a directory
+  of its own (the default, `${hydra.job.num}`) to tell its jobs apart.
+
   An unfinished marker beside a run's result (`*_result.json`) written no
   earlier than the marker, and no gate record, does not count. A run writes
   its gate record before its result, so this job ran a scenario without a

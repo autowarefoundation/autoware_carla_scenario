@@ -43,7 +43,8 @@ import pytest
 #: into its directory, takes the first free stem and writes a CARLA recorder
 #: log under it, and raises the first time it runs, else writes a result
 #: there too.  With
-#: ``+unremovable=true`` the sweeper cannot remove a run's outputs.
+#: ``+unremovable=true`` the sweeper cannot remove a run's outputs.  With
+#: ``+raise_case=N`` case N raises every time it runs.
 _SWEEPER_APP = """
 import json
 import os
@@ -94,6 +95,8 @@ def task(cfg: DictConfig) -> None:
     owns = os.environ.get("AUTOWARE_CARLA_SCENARIO_SWEEPER_OWNS_RETRIES")
     print(f"queue retries owned by the sweeper: {owns}", flush=True)
     raised = Path.cwd() / f"raised{cfg.case}"
+    if cfg.get("raise_case", None) == cfg.case:
+        raise RuntimeError(f"case {cfg.case} raised")
     if cfg.get("raise_once", False) and not raised.exists():
         raised.write_text("yes")
         raise RuntimeError("CARLA went away")
@@ -2067,6 +2070,77 @@ def test_jobs_sharing_a_directory_keep_each_others_outputs(tmp_path: Path) -> No
         "App-1_result.json",
         "App_result.json",
     ]
+
+
+@pytest.mark.parametrize("gated", [False, True])
+def test_a_job_given_up_in_a_shared_directory_stays_marked(
+    tmp_path: Path, gated: bool
+) -> None:
+    """#4079: in a directory every job maps to (one ``hydra.sweep.subdir``),
+    the marker of a job given up survives the later job that passes there,
+    and is dated after what it wrote: its gate record (``+gated=true``) does
+    not hide the job given up, which the gate still counts."""
+    from autoware_carla_scenario.gate.evaluate import unrecorded_cases
+    from autoware_carla_scenario.gate.unrecorded import _errored_jobs
+
+    if gated:
+        _gate_template(tmp_path)
+    session = tmp_path / "multirun"
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+server.cooldown_max_retries=0",
+        "+raise_case=1",
+        *(("+gated=true",) if gated else ()),
+        "hydra.sweep.subdir=shared",
+        sweep_dir=session,
+    )
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 1, output
+    assert "1/2 succeeded, 1 failed" in output, output
+    markers = _markers(session)
+    assert sorted(markers) == ["shared"], output
+    marker = markers["shared"]
+    assert "+case=1" in marker["overrides"]
+    assert marker["reason"] == "exit code 1"
+    assert "unfinished" not in marker and "since" not in marker
+    # Written after the job that passed there.
+    marker_path = session / "shared" / "case_errored.json"
+    for result in (session / "shared").glob("*_result.json"):
+        assert result.stat().st_mtime <= marker_path.stat().st_mtime
+    if gated:
+        assert list((session / "shared").glob("*_gate.json")), output
+    lines = _errored_jobs(session)
+    assert len(lines) == 1 and "shared (exit code 1)" in lines[0], lines
+    assert unrecorded_cases(session), output
+
+
+def test_a_job_given_up_after_one_in_its_shared_directory_keeps_its_own_marker(
+    tmp_path: Path,
+) -> None:
+    """#4079: a later job given up in a shared directory where an earlier
+    one was leaves its own marker, which the gate counts beside the earlier
+    jobs' records."""
+    from autoware_carla_scenario.gate.unrecorded import _errored_jobs
+
+    session = tmp_path / "multirun"
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+server.cooldown_max_retries=0",
+        "+raise_value=true",
+        "hydra.sweep.subdir=shared",
+        sweep_dir=session,
+    )
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 1, output
+    marker = _markers(session)["shared"]
+    assert "+case=2" in marker["overrides"] and "since" not in marker
+    assert len(_errored_jobs(session)) == 1
 
 
 def test_resuming_into_a_shared_directory_keeps_the_skipped_jobs_runs(
