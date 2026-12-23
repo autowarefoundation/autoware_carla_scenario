@@ -118,26 +118,32 @@ _ACTOR_NUMBERS = ("x", "y", "yaw", "vx", "vy", "ax", "ay", "yaw_rate", "length",
 
 #: How large a road user's readings may be, as they come in from the
 #: protocol (:meth:`Actor.from_mapping`): each coordinate of its position
-#: (m), and the magnitude of its velocity (m/s) and of its acceleration
-#: (m/s^2), with the fields each covers and the unit its message names.  Far
-#: beyond anything on a road -- a map 100,000 km across, ten thousand metres
-#: a second (thirty times the speed of sound), a hundred thousand g (beyond
-#: any one-frame spike of a simulator's teleport or collision impulse) -- and
-#: far below what breaks CommonRoad-Reach, whose collision checker throws a
-#: C++ ``std::logic_error`` that aborts the whole worker ("Buffering polygon
-#: failed") once a road user's box is where a float no longer resolves it: a
-#: ``vx`` of ``1e16``, an ``ax`` of ``1e18``, an ``x`` of ``1e200`` (#4075).
+#: (m), the magnitude of its velocity (m/s) and of its acceleration (m/s^2),
+#: and its box's length and width (m), with the fields each covers and the
+#: unit its message names.  Far beyond anything on a road -- a map 100,000
+#: km across, ten thousand metres a second (thirty times the speed of sound),
+#: a hundred thousand g (beyond any one-frame spike of a simulator's teleport
+#: or collision impulse), a box 10 km long or wide -- and far below what
+#: breaks CommonRoad-Reach or CriMe.  Reach's collision checker throws a C++
+#: ``std::logic_error`` that aborts the whole worker ("Buffering polygon
+#: failed") once a road user's box is where a float no longer resolves it, or
+#: is as large: a ``vx`` of ``1e16``, an ``ax`` of ``1e18``, an ``x`` of
+#: ``1e200``, a ``length`` or ``width`` of ``1e20`` (#4075); CriMe's TTR never
+#: ends on an ego ``1e30`` m wide.  Both are well with boxes up to ``1e12`` m.
 #: Within them a road user is at most ``2.9e8 + 1e4 T + 5e5 T^2`` m from the
 #: ego over a horizon of ``T`` seconds, ``5.3e9`` m over 100 s, where Reach is
 #: still well (tried up to ``1e16`` m).  Magnitudes, not components: the
 #: evaluator turns the frame to the ego's lane (:func:`_moved`), which keeps
-#: them.  The box and the yaw rate break nothing however large; the heading
-#: is wrapped (:func:`_moved`).
+#: them.  A box of no size or less (``0``, ``-1``) is no reading beyond its
+#: bound: it is floored to :data:`_MIN_EXTENT_M`, as ever.  The yaw rate
+#: breaks nothing however large; the heading is wrapped (:func:`_moved`).
 _ACTOR_BOUNDS: tuple[tuple[tuple[str, ...], float, str], ...] = (
     (("x",), 1e8, "m"),
     (("y",), 1e8, "m"),
     (("vx", "vy"), 1e4, "m/s"),
     (("ax", "ay"), 1e6, "m/s^2"),
+    (("length",), 1e4, "m"),
+    (("width",), 1e4, "m"),
 )
 
 
@@ -156,7 +162,7 @@ class NonFiniteError(BadReadingError):
 
 
 class ImplausibleReadingError(BadReadingError):
-    """A road user's position, speed or acceleration is finite but beyond its
+    """A road user's position, speed, acceleration or box is finite but beyond its
     bound in :data:`_ACTOR_BOUNDS`: no physical reading, and one that would
     abort CommonRoad-Reach rather than fail a measure (#4075)."""
 
@@ -222,8 +228,8 @@ class Actor:
         length, width: Its box (m).
 
     Every number but ``id`` must be finite: a NaN or an infinity is refused
-    with a :class:`NonFiniteError` naming the field, and a position, speed or
-    acceleration beyond its bound in :data:`_ACTOR_BOUNDS` (an ``x`` or a
+    with a :class:`NonFiniteError` naming the field, and a position, speed,
+    acceleration or box beyond its bound in :data:`_ACTOR_BOUNDS` (an ``x`` or a
     ``vx`` of ``1e16``), as the protocol sends it (:meth:`from_mapping`),
     with an :class:`ImplausibleReadingError` (the worker
     answers the frame with each measure ``null`` and failed with that
@@ -263,9 +269,11 @@ class Actor:
         for names, bound, unit in _ACTOR_BOUNDS:
             magnitude = math.hypot(*(getattr(actor, name) for name in names))
             if magnitude > bound:
+                # A scalar as it was read, sign and all; a vector by its size.
+                got = getattr(actor, names[0]) if len(names) == 1 else magnitude
                 raise ImplausibleReadingError(
                     f"{', '.join(names)} must be at most {bound:.0e} {unit} in magnitude, "
-                    f"got {magnitude!r}"
+                    f"got {got!r}"
                 )
         return actor
 
@@ -1921,10 +1929,12 @@ def _moved(actor: Actor, x: float, y: float, angle: float) -> Actor:
     vx, vy = turned(actor.vx, actor.vy)
     ax, ay = turned(actor.ax, actor.ay)
     yaw = actor.yaw + angle
-    if abs(yaw) > _TWO_PI:
+    if abs(yaw) > math.pi:
         # CommonRoad brings an orientation into [-2 pi, 2 pi] by taking 2 pi
         # off it, once a turn: for a yaw of 1e16, forever (#4075).  Wrapped
-        # here at once; one within that range is kept, bit for bit.
+        # here at once, into [-pi, pi], whichever turn it was written in:
+        # Reach's drivable area read 2 pi + 0.052 apart from 0.052 (by 0.46 %
+        # in one frame).  One within [-pi, pi] is kept, bit for bit.
         yaw = math.remainder(yaw, _TWO_PI)
     return replace(actor, x=px, y=py, yaw=yaw, vx=vx, vy=vy, ax=ax, ay=ay)
 

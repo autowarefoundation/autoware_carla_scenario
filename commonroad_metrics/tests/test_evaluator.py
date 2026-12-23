@@ -374,11 +374,14 @@ def test_the_worker_process_survives_a_line_that_is_not_utf8() -> None:
     ("fields", "bad", "message"),
     [
         ({"x": 1e200}, 1e200, "x must be at most 1e+08 m"),
-        ({"y": -1e9}, 1e9, "y must be at most 1e+08 m"),
+        ({"y": -1e9}, -1e9, "y must be at most 1e+08 m"),
         ({"vx": 1e16}, 1e16, "vx, vy must be at most 1e+04 m/s"),
         ({"vx": 8000.0, "vy": -8000.0}, math.hypot(8e3, 8e3), "vx, vy must be at most 1e+04 m/s"),
         ({"ax": 1e18}, 1e18, "ax, ay must be at most 1e+06 m/s^2"),
         ({"ay": -2e6}, 2e6, "ax, ay must be at most 1e+06 m/s^2"),
+        ({"x": -1e300}, -1e300, "x must be at most 1e+08 m"),
+        ({"length": 1e20}, 1e20, "length must be at most 1e+04 m"),
+        ({"width": -1e30}, -1e30, "width must be at most 1e+04 m"),
     ],
 )
 def test_a_road_user_beyond_any_physical_reading_is_refused(
@@ -397,7 +400,19 @@ def test_a_road_user_beyond_any_physical_reading_is_refused(
 
 def test_a_road_user_within_the_bounds_is_taken() -> None:
     fields = {**on_road(50, 1.75, 15.0, 1).__dict__, "vx": 0.0, "vy": 0.0}
-    edges = (("x", 1e8), ("y", -1e8), ("vx", 1e4), ("vy", -1e4), ("ax", 1e6), ("ay", -1e6))
+    edges = (
+        ("x", 1e8),
+        ("y", -1e8),
+        ("vx", 1e4),
+        ("vy", -1e4),
+        ("ax", 1e6),
+        ("ay", -1e6),
+        ("length", 1e4),
+        ("width", 1e4),
+        # No size or less is floored, as ever, not refused.
+        ("length", 0.0),
+        ("width", -1.0),
+    )
     for name, edge in edges:
         assert getattr(Actor.from_mapping({**fields, name: edge}), name) == edge
     # The evaluator's own actors are not read against the bounds: one turned
@@ -441,16 +456,34 @@ def test_a_bad_reading_made_building_the_frame_fails_the_frame(evaluator: Evalua
 
 def test_a_heading_of_many_turns_is_wrapped() -> None:
     """CommonRoad takes 2 pi off an orientation once a turn until it is
-    within [-2 pi, 2 pi]: for a yaw of 1e16, forever.  Wrapped at once; one
-    within that range is kept bit for bit."""
+    within [-2 pi, 2 pi]: for a yaw of 1e16, forever.  Wrapped at once into
+    [-pi, pi]; one within it is kept bit for bit."""
     from commonroad_metrics.evaluator import _moved
 
     actor = on_road(50, 1.75, 15.0, 1)
-    for yaw in (0.3, -6.28, 2 * math.pi, 3.0):
+    for yaw in (0.3, -3.0, 3.0, math.pi, -math.pi):
         assert _moved(replace(actor, yaw=yaw), 0.0, 0.0, 0.0).yaw == yaw
-    for yaw in (1e16, -1e16, 7.0, -7.0):
+    for yaw in (1e16, -1e16, 7.0, -7.0, 3.5, -6.28, 2 * math.pi):
         assert -math.pi <= _moved(replace(actor, yaw=yaw), 0.0, 0.0, 0.0).yaw <= math.pi
     assert _moved(replace(actor, yaw=7.0), 0.0, 0.0, 0.0).yaw == pytest.approx(7.0 - 2 * math.pi)
+    assert _moved(replace(actor, yaw=3.5), 0.0, 0.0, 0.0).yaw == pytest.approx(3.5 - 2 * math.pi)
+
+
+def test_a_heading_reads_the_same_whichever_turn_it_is_written_in(
+    evaluator: Evaluator,
+) -> None:
+    """Reach's drivable area read an ego heading 2 pi + 0.052 apart from one
+    of 0.052 (by 0.46 % in one frame): now the same, a turn apart or not."""
+    measures = ["reach_drivable_area_m2", "reach_drivable_area_sum_m2", "crime_ttc_s"]
+    ego = turned(on_road(50, 1.75, 15.0, 1), 3.0)
+    lead = on_road(80, 1.75, 5.0, 2)
+    once, errors = evaluator.evaluate(ego, [lead], measures)
+    assert errors == {}
+    for turns in (1, -1, 3):
+        again, _ = evaluator.evaluate(
+            replace(ego, yaw=ego.yaw + turns * 2 * math.pi), [lead], measures
+        )
+        assert again == pytest.approx(once, rel=1e-9), turns
 
 
 def test_the_worker_process_survives_a_road_user_beyond_any_physical_reading() -> None:
@@ -506,6 +539,67 @@ def test_the_worker_process_survives_a_road_user_beyond_any_physical_reading() -
     assert answers[8]["ok"]
     assert answers[8]["errors"] == {"reach_drivable_area_m2": diagonal, "crime_ttc_s": diagonal}
     assert answers[-1] == {"ok": True}
+
+
+def test_the_worker_process_survives_a_box_beyond_any_physical_reading() -> None:
+    """#4075: another road user's ``length`` or ``width`` of ``1e20`` made
+    Reach's collision checker throw ``std::logic_error``, which aborted the
+    worker, and an ego ``1e30`` m wide kept CriMe's TTR going forever.  Each
+    frame is answered within its own time, or the test fails rather than
+    waits; the next frame is evaluated as ever."""
+    import selectors
+
+    ego: dict[str, Any] = on_road(50, 1.75, 15.0, 1).__dict__
+    lead: dict[str, Any] = on_road(80, 1.75, 5.0, 2).__dict__
+    measures = ["reach_drivable_area_m2", "crime_ttc_s", "crime_ttr_s"]
+    frames: list[tuple[dict[str, Any], str]] = []
+    for name in ("length", "width"):
+        for bad in (1e20, 1e30, math.nan):
+            error = (
+                f"{name} must be finite, got nan"
+                if math.isnan(bad)
+                else f"{name} must be at most 1e+04 m in magnitude, got {bad!r}"
+            )
+            frames.append(({"ego": {**ego, name: bad}, "others": [lead]}, error))
+            frames.append(({"ego": ego, "others": [{**lead, name: bad}]}, error))
+    worker = subprocess.Popen(
+        [sys.executable, "-m", "commonroad_metrics"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    assert worker.stdin is not None and worker.stdout is not None
+    waiting = selectors.DefaultSelector()
+    waiting.register(worker.stdout, selectors.EVENT_READ)
+
+    def ask(request: dict[str, Any], seconds: float) -> dict[str, Any]:
+        assert worker.stdin is not None and worker.stdout is not None
+        worker.stdin.write(json.dumps(request) + "\n")
+        worker.stdin.flush()
+        if not waiting.select(timeout=seconds):
+            pytest.fail(f"no answer within {seconds} s to {request}")
+        line = worker.stdout.readline()
+        assert line, f"the worker ended ({worker.poll()}) on {request}"
+        answer: dict[str, Any] = json.loads(line)
+        return answer
+
+    try:
+        assert ask({"op": "init", "map": str(MAP)}, 600)["ok"]
+        for frame, error in frames:
+            answer = ask({"op": "evaluate", "measures": measures, **frame}, 60)
+            assert answer == {
+                "ok": True,
+                "values": dict.fromkeys(measures),
+                "errors": dict.fromkeys(measures, error),
+            }, frame
+        normal = ask({"op": "evaluate", "measures": measures, "ego": ego, "others": [lead]}, 60)
+        assert normal["ok"] and normal["errors"] == {}
+        assert normal["values"]["crime_ttc_s"] == pytest.approx(2.55, abs=0.05)
+        assert ask({"op": "close"}, 60) == {"ok": True}
+    finally:
+        worker.kill()
+        worker.wait()
 
 
 @pytest.mark.parametrize("failure", ["none", "raises"])

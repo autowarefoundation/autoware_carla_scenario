@@ -26,8 +26,8 @@ and speaks to it one line at a time, each request answered by one line:
     or an infinity among its numbers is a reading gone bad in this frame, not
     a request out of protocol: every measure asked is ``null`` and failed with
     the message naming the field (``"vx must be finite, got nan"``), and the
-    next frame is evaluated as ever.  So is one whose position, speed or
-    acceleration is finite but beyond any physical one (``"vx, vy must be at
+    next frame is evaluated as ever.  So is one whose position, speed,
+    acceleration or box is finite but beyond any physical one (``"vx, vy must be at
     most 1e+04 m/s in magnitude, got 1e+16"``), which would abort
     CommonRoad-Reach.
 

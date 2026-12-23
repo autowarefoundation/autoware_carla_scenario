@@ -260,15 +260,20 @@ but a reading gone bad in one frame: `evaluate` answers it
 nan"`; an unknown measure still fails with `"unknown measure"`). The framework
 then reads nothing from those measures in that frame alone, as from any measure
 that fails now and then, and the next frame is evaluated as ever. So is a road
-user whose position, speed or acceleration is finite but beyond any physical
-reading: `x` or `y` past 1e8 m (a map 100,000 km across), a speed -- the
-magnitude of `vx` and `vy` -- past 1e4 m/s (thirty times the speed of sound),
-an acceleration -- of `ax` and `ay` -- past 1e6 m/s^2 (a hundred thousand g),
-either way (`"vx, vy must be at most 1e+04 m/s in magnitude, got 1e+16"`).
-CommonRoad-Reach's collision checker throws a C++ exception on a road user
-whose box a float no longer resolves -- a `vx` of 1e16, an `ax` of 1e18, an
-`x` of 1e200 -- and that aborts the whole worker rather than failing a
-measure (#4075). The acceleration's bound is loose on purpose: a simulator's
+user whose position, speed, acceleration or box is finite but beyond any
+physical reading: `x` or `y` past 1e8 m (a map 100,000 km across), a speed --
+the magnitude of `vx` and `vy` -- past 1e4 m/s (thirty times the speed of
+sound), an acceleration -- of `ax` and `ay` -- past 1e6 m/s^2 (a hundred
+thousand g), a `length` or `width` past 1e4 m (a box 10 km long), either way
+(`"vx, vy must be at most 1e+04 m/s in magnitude, got 1e+16"`, `"x must be at
+most 1e+08 m in magnitude, got -1e+300"`). CommonRoad-Reach's collision
+checker throws a C++ exception on a road user whose box a float no longer
+resolves, or that is as large -- a `vx` of 1e16, an `ax` of 1e18, an `x` of
+1e200, a `length` or `width` of 1e20 -- and that aborts the whole worker
+rather than failing a measure (#4075); CriMe's TTR never ends on an ego 1e30 m
+wide. Both are well with boxes up to 1e12 m. A box of no size or less (`0`,
+`-1`) is no such reading: it is floored to 0.1 m, as a degenerate box always
+is. The acceleration's bound is loose on purpose: a simulator's
 one-frame spike (a teleport, a collision's impulse) can read thousands of
 m/s^2, and is a frame to evaluate, not to refuse; Reach is well far past it.
 Within the bounds a road user starts within 2.9e8 m of the ego (its
@@ -278,9 +283,15 @@ Reach is still well (it was tried to 1e16 m). Speed and acceleration are
 bounded by magnitude, which the frame's turn to the ego's lane keeps, and only
 as they come in: a reading taken is never refused part way through a frame.
 Should building a frame still meet a number it cannot take, that frame's
-measures fail as above; the request never does. A heading of many turns
-(`yaw` of 1e16) is wrapped to one turn, where CommonRoad would take 2 pi off
-it a turn at a time, forever; a heading within two turns is kept as it is.
+measures fail as above; the request never does. A heading, once the frame is
+turned to the ego's lane, is wrapped into [-pi, pi] when it is outside it:
+CommonRoad takes 2 pi off one past two turns a turn at a time, forever for a
+`yaw` of 1e16, and keeps one within two turns as it is, but Reach does not
+read it the same a turn apart -- its drivable area read an ego heading of
+2 pi + 0.052 0.46 % apart from one of 0.052 in one frame -- so a heading reads
+the same whichever turn it is written in. A heading within [-pi, pi] is kept
+as it is; on frames with road users coming the other way, a third of whose
+headings were wrapped, every measure read as it did before.
 
 The worker exits after answering `close`, and at the end of its input too.
 The framework does not wait for the answer to `close`: it sends the request,
@@ -312,8 +323,8 @@ this, and its protocol is unchanged.
 A road user is `id` (a positive integer, unique among the frame's road users;
 one of the `others` with the ego's id is the ego, and left out), `kind` (`car`, `truck`, `bus`, `motorcycle`,
 `bicycle`, `pedestrian`), `x`, `y`, `yaw`, `vx`, `vy`, `ax`, `ay`, `yaw_rate`,
-`length` and `width`, every number finite and the position, speed and
-acceleration within their bounds (a frame with one that is not fails its
+`length` and `width`, every number finite and the position, speed,
+acceleration and box within their bounds (a frame with one that is not fails its
 measures, above). An `id` that is not a positive integer (`2.0`,
 `0`, `true`) or two of the `others` sharing one is out of protocol:
 `{"ok": false, "error": "ValueError: road users share the id 2: ids must be unique"}`.
