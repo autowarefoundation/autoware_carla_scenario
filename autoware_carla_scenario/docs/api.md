@@ -287,7 +287,7 @@ reference line sampled from its XML with numpy (`maps/opendrive_reader.py`).
 | `ReferenceLine(xy, z)` | A road's sampled reference line (`open_road_network` samples each `<planView>` every 0.1 m or less, at least twice, with its `<elevationProfile>`): `xy` `(N, 2)` and `z` `(N,)` with `N >= 2` (a `ValueError` otherwise). `s` and `headings` are cached; it also has `length`, `heading_at`, `project`, `position` and `curvature_at`. |
 | `OpenDriveLaneSection(s, left_lanes, right_lanes)`, `OpenDriveLane(lane_id, xml)` | A lane section, each side's lanes innermost first, and a lane, with `width_at(ds)`. |
 | `RoadLink` | `(direction, element_type, element_id, contact_point)`, an attribute the XML leaves out being `None`. |
-| `open_road_network(xodr_path)` | The file at `xodr_path` as an `OpenDriveNetwork`, its roads' reference lines sampled on first use of `roads`. |
+| `open_road_network(xodr_path)` | The file at `xodr_path` as an `OpenDriveNetwork`, its roads' reference lines sampled on first use of `roads`. Every number they are sampled from is read when the file is opened, and a `ValueError` (`OpenDRIVE road '<id>': ...`) refuses the map there if a `<geometry>` (its `s`, `x`, `y`, `hdg`, `length` or its shape's curvature or coefficients) or an `<elevation>` holds one that is not finite (`inf`, `nan`), or a road's geometries start, run or span beyond `opendrive_reader.ROAD_LENGTH_LIMIT_M` (1e6 m) (#4093). |
 
 Migrating from the pyxodr `RoadNetwork` that `MapManager.road_network` returned
 before #3876:

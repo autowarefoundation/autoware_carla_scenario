@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from lxml import etree
 
+from autoware_carla_scenario.maps.opendrive_reader import ROAD_LENGTH_LIMIT_M
 from autoware_carla_scenario.maps.road_network import (
     OpenDriveLane,
     OpenDriveLaneSection,
@@ -267,3 +268,44 @@ def test_lane_sections_hold_their_lanes_innermost_first(
     assert second.left_lanes == ()
     assert first.right_lanes[1].xml.get("type") == "sidewalk"
     assert network.roads["1"].lane_sections is sections
+
+
+def _one_geometry_map(tmp_path: Path, length: str) -> Path:
+    path = tmp_path / "map.xodr"
+    path.write_text(
+        '<OpenDRIVE><road id="5" length="1"><planView>'
+        f'<geometry s="0" x="0" y="0" hdg="0" length="{length}"><line/></geometry>'
+        "</planView></road></OpenDRIVE>"
+    )
+    return path
+
+
+@pytest.mark.parametrize("length", ["inf", "nan", "1e8"])
+def test_a_map_with_a_length_not_finite_or_huge_is_refused_at_load(
+    tmp_path: Path, length: str
+) -> None:
+    """Refused by open_road_network itself, not by the first measurement that
+    samples the road (#4093)."""
+    with pytest.raises(ValueError, match=r"^OpenDRIVE road '5': <geometry> length"):
+        open_road_network(_one_geometry_map(tmp_path, length))
+
+
+@pytest.mark.parametrize("name", ["x", "y", "hdg"])
+def test_a_map_with_a_start_not_finite_is_refused_at_load(
+    tmp_path: Path, name: str
+) -> None:
+    path = tmp_path / "map.xodr"
+    attributes = {"x": "0", "y": "0", "hdg": "0", name: "nan"}
+    written = " ".join(f'{key}="{value}"' for key, value in attributes.items())
+    path.write_text(
+        f'<OpenDRIVE><road id="5"><planView><geometry s="0" {written} length="1">'
+        "<line/></geometry></planView></road></OpenDRIVE>"
+    )
+    with pytest.raises(ValueError, match=rf"road '5': <geometry> {name}='nan'"):
+        open_road_network(path)
+
+
+def test_a_map_with_a_length_at_the_bound_loads(tmp_path: Path) -> None:
+    """Loaded, and not sampled: its roads are still built on first use."""
+    network = open_road_network(_one_geometry_map(tmp_path, f"{ROAD_LENGTH_LIMIT_M}"))
+    assert "not built" in repr(network)
