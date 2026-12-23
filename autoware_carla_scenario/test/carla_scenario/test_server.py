@@ -271,6 +271,10 @@ def test_a_launched_server_listens_on_the_configured_port(
     # SLURM cleanup finds the server's processes by.
     upper = [f"-CARLA-RPC-PORT=0{free_port}"]
     assert _launched(monkeypatch, tmp_path, free_port, upper) == upper + same
+    # So is another argument CARLA reads its port from, naming the same (#4059).
+    for alias in ("-world-port=", "-carla-port=", "-carla-world-port="):
+        named = [f"{alias}{free_port}"]
+        assert _launched(monkeypatch, tmp_path, free_port, named) == named + same
 
 
 @pytest.mark.parametrize(
@@ -281,6 +285,13 @@ def test_a_launched_server_listens_on_the_configured_port(
         "-carla-rpc-port=2x",
         "-CARLA-RPC-PORT=3000",
         "--carla-rpc-port=3000",
+        # CARLA reads its port from these too, before -carla-rpc-port= (#4059).
+        "-world-port=3000",
+        "-carla-port=3000",
+        "-carla-world-port=3000",
+        "-WORLD-PORT=3000",
+        "--carla-port=3000",
+        "-world-port=",
     ],
 )
 def test_a_carla_rpc_port_other_than_the_port_is_refused_before_launching(
