@@ -1095,11 +1095,13 @@ class TestExpectedCoverage:
             np.uint64(2**64 - 1),
             np.array(2**53 + 1),
             Decimal(2**53 + 1),
+            "9007199254740993.0",
         ],
     )
     def test_a_numpy_id_too_big_for_a_float_stays_exact(self, value: Any) -> None:
         # float() rounded np.int64(2**53 + 1) to lanelet 2**53 (#4097).
-        assert _route_of([value]) == [int(value)]
+        exact = int(Decimal(str(value)))
+        assert _route_of([value]) == [exact]
         asked: list[Any] = []
 
         def exists(lanelet_id: Any) -> bool:
@@ -1107,9 +1109,9 @@ class TestExpectedCoverage:
             return False
 
         lanelet_map: Any = SimpleNamespace(laneletLayer=SimpleNamespace(exists=exists))
-        with pytest.raises(RouteError, match=f"names lanelet {int(value)}, not in"):
+        with pytest.raises(RouteError, match=f"names lanelet {exact}, not in"):
             _lanelet(lanelet_map, value, "start")
-        assert asked == [int(value)]
+        assert asked == [exact]
         assert type(asked[0]) is int
 
     @pytest.mark.parametrize("route", [203, "203", b"203", object()])

@@ -2127,10 +2127,71 @@ def test_a_numpy_integer_too_big_for_a_float_stays_exact() -> None:
     for fraction in (Decimal("9007199254740993.5"), Fraction(2 * 2**53 + 3, 2)):
         with pytest.raises(ValueError, match=r"^k must be a whole number"):
             _whole_number("k", fraction)
+    # A fraction float() rounds away is still a fraction.
+    for text in ("9007199254740993.5", "9007199254740992.5"):
+        with pytest.raises(ValueError, match=r"^k must be a whole number"):
+            _whole_number("k", text)
     # What only a float reads is read as before.
     assert _whole_number("k", "2.0") == 2
     assert _whole_number("k", np.float64(2.0)) == 2
     assert _whole_number("k", Fraction(4, 2)) == 2
+
+
+@pytest.mark.parametrize(
+    ("text", "whole"),
+    [
+        ("9007199254740993.0", 2**53 + 1),  # float() read it as 2**53 (#4097)
+        (" 9007199254740993.0 ", 2**53 + 1),
+        ("9.007199254740993e15", 2**53 + 1),
+        ("1_000.0", 1000),
+        ("4.6e2", 460),
+        ("460.0", 460),
+        ("-0.0", 0),
+        ("+5", 5),
+        ("1_000", 1000),
+        ("\u0664\u0666\u0660", 460),  # Arabic-Indic digits, as int() reads them
+        ("\u0664\u0666\u0660.\u0660", 460),
+    ],
+)
+def test_text_is_read_as_the_whole_number_it_spells(text: str, whole: int) -> None:
+    from autoware_carla_scenario.route.model import _whole_number
+
+    got = _whole_number("k", text)
+    assert got == whole
+    assert type(got) is int
+
+
+@pytest.mark.parametrize("text", ["0x1F", "abc", "460.5", "nan", "inf", "1e400"])
+def test_text_that_spells_no_whole_number_is_refused(text: str) -> None:
+    from autoware_carla_scenario.route.model import _whole_number
+
+    with pytest.raises(ValueError, match=r"^k must be a whole number"):
+        _whole_number("k", text)
+
+
+class _Index:
+    """Only ``__index__``, which float() falls back to as well."""
+
+    def __index__(self) -> int:
+        return 2**53 + 1
+
+
+class _IntAndFloat:
+    """``__int__`` and ``__float__``, compared by identity only."""
+
+    def __int__(self) -> int:
+        return 460
+
+    def __float__(self) -> float:
+        return 460.0
+
+
+def test_an_index_or_int_and_float_object_is_read_as_before() -> None:
+    """Master's int() read both; the exact check must not refuse them (#4097)."""
+    from autoware_carla_scenario.route.model import _whole_number
+
+    assert _whole_number("k", _Index()) == 2**53 + 1  # exact, by __index__
+    assert _whole_number("k", _IntAndFloat()) == 460
 
 
 def test_an_array_of_one_element_is_no_whole_number() -> None:

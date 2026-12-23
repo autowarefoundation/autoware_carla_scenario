@@ -401,10 +401,11 @@ def plan_route_coverage(
         odd: The ODD, or what names it (as the ``odd`` config key does).
         scenario_or_route: A scenario (its spawn pose, waypoints and goal), a
             :class:`PlannedRoute`, or the route's lanelet ids in order (taken
-            whole, as they are).  Each id is a whole number: ``460``,
-            numpy's ``int64(460)``, ``460.0`` or the text ``"460"`` -- not a
-            bool, ``460.9``, NaN or an infinity, which ``int()`` alone read
-            as lanelets 1 and 460 (#4097).
+            whole, as they are).  Each id is a whole number, read exactly:
+            ``460``, numpy's ``int64(460)``, ``460.0``, or text such as
+            ``"460"``, ``"460.0"`` or ``"4.6e2"`` -- not a bool, ``460.9``,
+            NaN or an infinity, which ``int()`` alone read as lanelets 1 and
+            460 (#4097).  One string or bytes object is no route.
         lanelet_map: The Lanelet2 map.  ``None`` takes the one the
             ``MapManager`` has loaded.
         routing_graph: Its routing graph; built from *lanelet_map* (with the

@@ -26,12 +26,13 @@ See ``docs/logical_scenarios.md`` for the semantics.
 
 from __future__ import annotations
 
+import decimal
 import math
-import numbers
+import operator
 import re
 from dataclasses import MISSING, Field, dataclass, field, fields, replace
 from functools import cached_property
-from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
+from typing import Any, Callable, Iterator, Mapping, Optional, Sequence, Union
 
 from ..config_flags import check_flag
 from ..value_text import shown
@@ -1105,9 +1106,10 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
 
     ``int()`` alone truncates ``2.7`` to ``2`` and reads ``True`` as ``1``;
     both are refused here, as the authoring model refuses them.  A whole
-    number is returned exactly as ``int()`` reads it -- numpy's integers, a
-    0-d integer array and a ``Decimal`` included -- not rounded through a
-    float, which holds integers exactly only up to 2**53 (#4097).
+    number is returned exact -- an integer (numpy's, a 0-d integer array,
+    anything with ``__index__``), a ``Decimal``, a ``Fraction`` or text
+    such as ``"9007199254740993.0"`` -- not rounded through a float, which
+    holds integers exactly only up to 2**53 (#4097).
     """
     if _blank(value):
         return None
@@ -1123,14 +1125,18 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
         # 1 (#1902); and an array of one element, which the numpy on Python
         # 3.10 (2.2) still converts (#1904).
         raise ValueError(f"{name} must be a whole number, got {shown(value)}")
-    if isinstance(value, numbers.Integral):
-        # numpy's integers, taken exactly: float() would round one above
-        # 2**53 (np.int64(2**53 + 1)) to its neighbour (#4097).
-        return int(value)
     if isinstance(value, str):
         try:
             return int(value.strip())
         except ValueError:
+            pass
+    else:
+        # An integer by __index__ -- numpy's, a 0-d integer array -- taken
+        # exactly: float() would round one above 2**53 (#4097).  Every bool
+        # is refused above, so True never gets here.
+        try:
+            return operator.index(value)
+        except (TypeError, ValueError):
             pass
     try:
         number = float(value)
@@ -1141,19 +1147,53 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
         raise ValueError(f"{name} must be a whole number, got {shown(value)}") from None
     if not math.isfinite(number) or not number.is_integer():
         raise ValueError(f"{name} must be a whole number, got {shown(value)}")
+    whole = _exact_whole(value)
+    if whole is False:
+        # A fraction the float rounded away ("9007199254740992.5").
+        raise ValueError(f"{name} must be a whole number, got {shown(value)}")
+    return int(number) if whole is None else whole
+
+
+def _exact_whole(value: Any) -> Union[int, bool, None]:
+    """*value*, which ``float()`` read as a finite whole number, as the int
+    it is exactly; ``False`` when it has a fraction the float rounded away;
+    ``None`` when nothing but the float tells (#4097).
+
+    Text is read as a ``Decimal`` (``"460.0"``, ``"4.6e2"``, ``"1_000.0"``);
+    anything else by its own ``int()``, checked by its own ``__eq__``: a value
+    with no such comparison (one with only ``__int__`` and ``__float__``) is
+    the float's, as before.
+    """
     if isinstance(value, str):
-        return int(number)  # "2.0", which int() refuses
+        try:
+            exact = decimal.Decimal(value.strip())
+        except (decimal.InvalidOperation, ValueError):
+            return None
+        if not exact.is_finite():
+            return None
+        if exact != exact.to_integral_value():
+            return False
+        return int(exact)
     try:
         whole = int(value)
     except (TypeError, ValueError, OverflowError):
-        # Only __float__ (or __index__): the float is all there is.
-        return int(number)
-    # int() is exact where float() rounds above 2**53 (np.array(2**53 + 1),
-    # Decimal(2**53 + 1)), so it is what is returned (#4097); one that is
-    # not the value itself had a fraction the float rounded away.
-    if not bool(whole == value):
-        raise ValueError(f"{name} must be a whole number, got {shown(value)}")
-    return whole
+        return None  # Only __float__: the float is all there is.
+    # The value's own __eq__, not ==: int's NotImplemented would fall back
+    # to identity, a False that says nothing.
+    equals: Any = type(value).__eq__
+    try:
+        same = equals(value, whole)
+    except Exception:  # noqa: BLE001 -- a comparison that fails tells nothing
+        return None
+    if getattr(getattr(same, "dtype", None), "kind", None) == "b" and (
+        getattr(same, "ndim", None) == 0
+    ):
+        same = bool(same)  # numpy's bool_, from a 0-d array or a numpy float
+    if same is True:
+        return whole
+    if same is False:
+        return False
+    return None  # NotImplemented, or no bool: nothing but the float tells
 
 
 # ---------------------------------------------------------------------------
