@@ -3027,7 +3027,13 @@ name of the fixed list counts written with <code>-</code> as with <code>_</code>
   <code>CMD="--token=[Filtered]" y=2</code>), while the <code>context.json</code> and <code>repro.sh</code>
   written to disk keep them (#4031); a <code>\</code> inside <code>shlex.join</code>'s quotes
   (<code>'--password=c\'"'"'SECRET'</code>) is part of the value, as the shell reads
-  it, so such a value is filtered to its closing quote too (#4035);</li>
+  it, so such a value is filtered to its closing quote too (#4035); and a
+  secret-named <code>name:</code> inside an argument has its value filtered too: to
+  the closing quote of the argument when a quote comes just before the name
+  (to the line's end when none closes it there), or else, as a <code>name=</code>
+  value, to the next <code>name=</code> on the line or its end:
+  <code>+x='++api_token: a''b'</code> is sent as <code>+x='++api_token: [Filtered]'</code>
+  (#4037);</li>
 <li>in a dict- or list-valued override, a key that looks like a secret
   (any key Hydra takes, checked a part at a time: <code>{password:...}</code>,
   <code>{db.auth:...}</code>, <code>{aws/secret_key:...}</code>) has its value filtered to the end
@@ -3061,7 +3067,9 @@ name of the fixed list counts written with <code>-</code> as with <code>_</code>
   scrub, to the <code>'</code> that closes it on its line when a <code>,</code>, a closing bracket
   or the line's end follows that <code>'</code>, so
   <code>[scenario, '++api_token=a''bSECRET', x=1]</code> is sent as
-  <code>[scenario, '++api_token=[Filtered]', x=1]</code> (#4035).
+  <code>[scenario, '++api_token=[Filtered]', x=1]</code> (#4035); a <code>"</code> and a doubled
+  <code>""</code> likewise, so <code>[scenario, "++api_token=a""bSECRET", x=1]</code> is sent as
+  <code>[scenario, "++api_token=[Filtered]", x=1]</code> (#4037).
   A quoted secret <code>name=</code> that starts inside an unquoted secret's value,
   which the scrub ends at a <code>name=</code> inside those quotes, is filtered on,
   after the scrub, to its closing quote (read as below) or its line's end
@@ -3264,7 +3272,7 @@ write:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 23, 2026 00:19:31 UTC"><span class="timeago" datetime="2026-12-23T00:19:31+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 23, 2026 00:19:31 UTC">2026-12-23</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 23, 2026 01:15:05 UTC"><span class="timeago" datetime="2026-12-23T01:15:05+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 23, 2026 01:15:05 UTC">2026-12-23</span>
   </span>
 
     
