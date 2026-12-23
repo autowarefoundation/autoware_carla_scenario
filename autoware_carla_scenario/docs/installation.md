@@ -291,7 +291,7 @@ The package's runtime dependencies (declared in `pyproject.toml`):
   coverage; this package is its CARLA backend
 - `packaging>=23.0`, `tomli>=1.1.0` (Python < 3.11) — read a scenario
   package's `requires-python` for its wheelhouse
-- `carla-driver-interface>=2.9.0,<3`, `grpcio>=1.60`,
+- `carla-driver-interface>=2.11.0,<3`, `grpcio>=1.60`,
   `protobuf>=6.31.1,<8` — the gRPC contract to an external driver policy
 - [T4Scene SDK](https://pypi.org/project/t4scene/) — live observations,
   policy decisions, replay and Scene exports. The workspace pins v1.1.0.

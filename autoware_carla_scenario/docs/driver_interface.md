@@ -8,8 +8,8 @@ The wire contract is alpasim's `egodriver.EgodriverService`. Its policy side is
 [**`carla-driver-interface`**](https://github.com/hakuturu583/carla_driver_interface)
 (2.x), a light package (grpcio, protobuf, numpy, Pillow; Python 3.10+) a policy
 depends on without pulling in the scenario framework. It is versioned on its own: the
-framework requires `carla-driver-interface>=2.9.0,<3`, so a policy and a scenario
-package can share an environment when the policy accepts 2.9.0 or a later 2.x.
+framework requires `carla-driver-interface>=2.11.0,<3`, so a policy and a scenario
+package can share an environment when the policy accepts 2.11.0 or a later 2.x.
 
 A policy run as a separate process may be on another major. Each side declares the
 **contract revision** it speaks (carla-driver-interface's major) in gRPC metadata, and
@@ -353,10 +353,9 @@ pinhole. The CARLA camera is still made with `image_width`, `image_height` and
 
 `driver.carla_protocol=true` selects `CarlaVehicleService.drive_carla`, an
 RPC that returns planning and control outputs, turn indicators and the
-termination flag in one reply. Both sides need a version of
-`carla-driver-interface` with this RPC. Releases through 2.10.1
-do not include it. Use the same [CDI build](https://github.com/hakuturu583/carla_driver_interface/pull/30)
-on both sides until a release includes the method. The default trajectory mode uses
+termination flag in one reply. Both endpoints require
+[`carla-driver-interface>=2.11.0,<3`](https://pypi.org/project/carla-driver-interface/2.11.0/)
+for this RPC. The default trajectory mode uses
 alpasim's legacy trajectory API unless the CARLA protocol is selected.
 
 With `driver.output_mode=trajectory` and the CARLA protocol selected, enable

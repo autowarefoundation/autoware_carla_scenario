@@ -42,12 +42,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ..templating import code_environment
 from ..text_escape import toml_string
-from .framework_pin import (
-    Pin,
-    PinResolutionError,
-    framework_source_root,
-    resolve_framework_pin,
-)
+from .framework_pin import Pin, PinResolutionError, resolve_framework_pin
 from .framework_pin import _installed_version
 from .hydra_config import (
     dump_map_group_config,
@@ -251,8 +246,11 @@ def _required_environments() -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def _render_source_entry(source: dict[str, Any]) -> str:
-    """Return an inline table body for a uv source."""
+def _render_source_entry(pin: Pin) -> str:
+    """Return the inline ``[tool.uv.sources]`` body for *pin*, or an empty string."""
+    source = pin.uv_source()
+    if source is None:
+        return ""
     parts = []
     for key, value in source.items():
         if isinstance(value, bool):
@@ -260,24 +258,6 @@ def _render_source_entry(source: dict[str, Any]) -> str:
         else:
             parts.append(f"{key} = {toml_string(str(value))}")
     return ", ".join(parts)
-
-
-def _checkout_sources() -> dict[str, dict[str, Any]]:
-    """Carry the unreleased driver source into a standalone scenario lock.
-
-    uv reads sources from the project being locked. A wheel intentionally
-    contains only named requirements so pip can install it from a wheelhouse.
-    """
-    if sys.version_info >= (3, 11):
-        import tomllib
-    else:
-        import tomli as tomllib
-
-    project = framework_source_root() / "pyproject.toml"
-    manifest = tomllib.loads(project.read_text(encoding="utf-8"))
-    sources = manifest.get("tool", {}).get("uv", {}).get("sources", {})
-    name = "carla-driver-interface"
-    return {name: sources[name]} if name in sources else {}
 
 
 def _template_context(
@@ -292,12 +272,9 @@ def _template_context(
     """What the package's templates are rendered with."""
     if generated_at is None:
         generated_at = utc_timestamp()
-    # uv ignores a dependency's own sources when locking a standalone project.
-    sources = {}
-    if (source := pin.uv_source()) is not None:
-        sources[pin.distribution] = source
-    checkout = _checkout_sources() if pin.kind != "version" else {}
-    sources.update(checkout)
+    # The template takes a list; the framework is the only pinned distribution.
+    pins = [pin]
+    sources = [(p.distribution, _render_source_entry(p)) for p in pins]
 
     context: dict[str, Any] = {
         **names,
@@ -305,11 +282,9 @@ def _template_context(
         or f"{document.title} scenario, authored with the Scenario Editor.",
         "package_version": PACKAGE_VERSION,
         "requires_python": _requires_python(),
-        "requirements": [pin.requirement(), *checkout],
-        "sources": [
-            (name, _render_source_entry(source)) for name, source in sources.items()
-        ],
-        "pin_summaries": [(pin.distribution, _pin_summary(pin))],
+        "requirements": [p.requirement() for p in pins],
+        "sources": [(name, body) for name, body in sources if body],
+        "pin_summaries": [(p.distribution, _pin_summary(p)) for p in pins],
         "pin_note": _pin_note(pin),
         "uv_required_version": uv_version,
         "required_environments": _required_environments(),

@@ -105,16 +105,6 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         channel: Optional[grpc.Channel] = None,
     ) -> None:
         super().__init__(config)
-        vehicle_service = carla_driver_pb2.DESCRIPTOR.services_by_name[
-            "CarlaVehicleService"
-        ]
-        if (
-            config.uses_carla_protocol
-            and "drive_carla" not in vehicle_service.methods_by_name
-        ):
-            raise ValueError(
-                "the CARLA protocol requires carla-driver-interface with drive_carla"
-            )
         self._owns_channel = channel is None
         self._channel: Optional[grpc.Channel] = channel
         self._stub: Optional[egodriver_pb2_grpc.EgodriverServiceStub] = None
@@ -413,10 +403,7 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
     def _drive_carla(self, request: egodriver_pb2.DriveRequest) -> DriveOutcome:
         vehicle = self._vehicle
         assert vehicle is not None  # noqa: S101 - established by the open session
-        # Legacy CDI versions can still run the egodriver path. The method is
-        # known to exist on the local stub after the constructor's schema check.
-        drive_carla = getattr(vehicle, "drive_carla")
-        response = drive_carla(request, timeout=self._config.timeout_s)
+        response = vehicle.drive_carla(request, timeout=self._config.timeout_s)
         outcome = DriveOutcome(
             trajectory=Trajectory.empty(),
             planning_output=response.planning_output,

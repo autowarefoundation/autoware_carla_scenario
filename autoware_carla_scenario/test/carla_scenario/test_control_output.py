@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from concurrent import futures
-from types import SimpleNamespace
 
 import grpc
 import pytest
@@ -16,7 +15,6 @@ from carla_driver_interface.driver import (
 from carla_driver_interface.protocol import (
     add_CarlaVehicleServiceServicer_to_server,
     add_EgodriverServiceServicer_to_server,
-    carla_driver_pb2,
 )
 from carla_driver_interface.service import EgodriverServicer
 from t4scene import ControlOutput
@@ -77,38 +75,19 @@ def test_control_output_refuses_malformed_protobuf() -> None:
         decode_control_output(b"\xff")
 
 
-def test_an_older_cdi_can_still_connect_in_trajectory_mode(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        carla_driver_pb2,
-        "DESCRIPTOR",
-        SimpleNamespace(
-            services_by_name={
-                "CarlaVehicleService": SimpleNamespace(methods_by_name={})
-            }
-        ),
-    )
-    EgoDriverGrpcClient(DriverClientConfig())
-    with pytest.raises(ValueError, match="carla-driver-interface.*drive_carla"):
-        EgoDriverGrpcClient(DriverClientConfig(output_mode="control"))
-
-
 class _DecisionPolicy(BaseDriver):
     name = "control_test"
 
     def drive(self, ctx: DriveContext) -> DriveResult:
         assert ctx.time_now_us == 100_000
-        result = DriveResult(
+        return DriveResult(
             trajectory_in_rig=Trajectory.empty(),
             turn_indicator=TurnIndicator.ENABLE_LEFT,
             terminate_session=True,
             debug_scalars={"confidence": 0.5},
+            planning_output=b"serialized plan",
+            control_output=_MESSAGE.SerializeToString(),
         )
-        # Only used when the installed CDI exposes the new RPC.
-        setattr(result, "planning_output", b"serialized plan")
-        setattr(result, "control_output", _MESSAGE.SerializeToString())
-        return result
 
 
 class _NativeOnlyDecisions(EgodriverServicer):
@@ -119,13 +98,6 @@ class _NativeOnlyDecisions(EgodriverServicer):
         pytest.fail("a native policy step must not fetch a second command")
 
 
-@pytest.mark.skipif(
-    "drive_carla"
-    not in carla_driver_pb2.DESCRIPTOR.services_by_name[
-        "CarlaVehicleService"
-    ].methods_by_name,
-    reason="requires carla-driver-interface with drive_carla",
-)
 def test_carla_policy_step_fetches_one_reply_on_the_request_clock() -> None:
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=2))
     service = _NativeOnlyDecisions(_DecisionPolicy())

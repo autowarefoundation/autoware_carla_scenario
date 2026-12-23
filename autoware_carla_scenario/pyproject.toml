@@ -147,7 +147,8 @@ dependencies = [
     # floor or a later 2.x. A policy in another process may be on another
     # major: the contract revision each side declares on the wire
     # (`carla_driver_interface.contract`) covers that.
-    "carla-driver-interface>=2.9.0,<3",
+    # 2.11.0 adds CarlaVehicleService.drive_carla for planning and control.
+    "carla-driver-interface>=2.11.0,<3",
     # Not on Pyodide (#3570): no wasm wheel. Only the gRPC transports need
     # it (the egodriver client, the Autoware bridge server, the pedestrian
     # motion client), and each imports it when it is used.
@@ -347,7 +348,3 @@ scenario-t4scene = "autoware_carla_scenario.t4_scene.__main__:main"
 # Write runs' trajectory logs as Waymo Open Sim Agents Challenge rollouts, and
 # pack them by scenario as a submission (docs/wosac.md).
 scenario-wosac = "autoware_carla_scenario.wosac.__main__:main"
-
-[tool.uv.sources]
-# Use the same drive_carla API as the policy while carla_driver_interface#30 is in draft.
-carla-driver-interface = { git = "https://github.com/xtk8532704/carla_driver_interface.git", rev = "83853256e8c0ea4f5958680c839bde4fff455078" }

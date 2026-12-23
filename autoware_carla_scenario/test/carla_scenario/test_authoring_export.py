@@ -710,20 +710,15 @@ class TestGeneratedPackage:
         assert recorded == platform.python_version()
         assert len(recorded.split(".")) == 3
 
-    def test_checkout_export_keeps_the_frameworks_unreleased_sources(
+    def test_pyproject_declares_the_workspace_and_nothing_transitive(
         self, package: Path
     ) -> None:
-        """Only the unreleased driver needs an extra source in a standalone lock."""
+        """Transitive dependencies belong in uv.lock, not in the manifest."""
         data = tomllib.loads((package / "pyproject.toml").read_text())
         declared = {
             requirement.split("[")[0] for requirement in data["project"]["dependencies"]
         }
-        project = Path(__file__).resolve().parents[2] / "pyproject.toml"
-        sources = tomllib.loads(project.read_text())["tool"]["uv"]["sources"]
-        driver = "carla-driver-interface"
-        assert declared == {DISTRIBUTION, driver}
-        assert data["tool"]["uv"]["sources"][driver] == sources[driver]
-        assert "t4scene" not in data["tool"]["uv"]["sources"]
+        assert declared == {DISTRIBUTION}
         assert data["project"]["requires-python"]
 
     def test_the_package_is_its_own_pytest_rootdir(self, package: Path) -> None:
