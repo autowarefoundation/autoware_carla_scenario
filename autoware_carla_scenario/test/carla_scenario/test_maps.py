@@ -4503,6 +4503,28 @@ class TestMapsScanFollowUps:
         assert url_cache_key("bazhttps://u@h/o/r") == "bazhttps://u@h/o/r"
         assert url_cache_key("https://u:p/q@h/o") == "https://u:p/q@h/o"
 
+    def test_url_without_credentials(self) -> None:
+        """All of a token scheme's userinfo goes, whoever's token it is; an
+        ssh user name stays, its password not (#4050)."""
+        from autoware_carla_scenario.maps.source import url_without_credentials
+
+        for userinfo in ("TOK", "u:p", "oauth2:PAT", "gitlab-ci-token:JOB"):
+            for scheme in ("http", "https", "git+https", "ftp", "ftps"):
+                assert (
+                    url_without_credentials(f"{scheme}://{userinfo}@h/o/r@v#m")
+                    == f"{scheme}://h/o/r@v#m"
+                ), (scheme, userinfo)
+        assert url_without_credentials("ssh://git@h/o/r") == "ssh://git@h/o/r"
+        assert url_without_credentials("ssh://git:pw@h/o/r") == "ssh://git@h/o/r"
+        assert url_without_credentials("sftp://u:pw@h/o") == "sftp://u@h/o"
+        for plain in (
+            "https://h/o/r@main#m",
+            "git@h:o/r@v1#m",
+            "/home/a/maps@x/repo#m",
+            "file:///srv/repo@abc#m",
+        ):
+            assert url_without_credentials(plain) == plain
+
     @pytest.mark.parametrize(
         ("text", "redacted"),
         [

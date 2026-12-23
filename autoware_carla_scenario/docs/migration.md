@@ -65,6 +65,22 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
   `partitions`, `authoring.registry.is_checked`, `web_guard`, `web_origin` and
   `serve_cli.add_bind_arguments` -- is removed with them.
 
+## `scenario_hash` leaves a map source's credentials out
+
+A run's `scenario_hash` no longer digests the userinfo of `map.source`'s
+URL: the user name and token of an `http`, `https`, `git+http(s)`, `ftp` or
+`ftps` source (`https://oauth2:PAT@host/o/r`,
+`https://gitlab-ci-token:JOB@host/o/r`, `https://PAT@host/o/r`) and the
+password of any other (`ssh://git:pw@host/o/r` digests as
+`ssh://git@host/o/r`; an ssh user name is still digested) (#4050,
+[WOSAC Rollouts](wosac.md#are-they-rollouts)). A run whose `map.source`
+carries such userinfo has another hash than the same run under an earlier
+release, so `scenario-wosac pack` refuses rollouts recorded before and after
+the change as different scenarios: record them again with one release. A
+source without userinfo, and every run without `map.source`, keeps its
+hash. Runs that differ only in the token, the user it belongs to, or
+whether CI or a workstation made them, are now rollouts of one scenario.
+
 ## The vendored T4Scene contract follows T4Scene `v1.1.0`
 
 The vendored T4Scene contract (`proto/t4scene/`) is now that of tier4/T4Scene's

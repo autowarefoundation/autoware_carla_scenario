@@ -31,7 +31,14 @@ the map from an absolute path, another checkout or a
 path (#2481).  The map is told by ``map.name``, and by ``map.source`` and
 ``map.pack`` (which name a revision) where they are set.  The files' content
 is not read here; the run's trajectory log records each map file's SHA-256
-(its ``map`` record, docs/trajectory_log.md).
+(its ``map`` record, docs/trajectory_log.md).  Nor are the credentials a
+string ``map.source`` may carry in its URL: the user name and token of an
+http(s) (or ftp) source's URL are not part of the hash, an ssh user name is
+(:func:`~autoware_carla_scenario.maps.source.url_without_credentials`), so
+runs reaching one repository with another token, as ``oauth2:PAT@``,
+``gitlab-ci-token:JOB@`` or ``PAT@``, another user's or CI's, are rollouts
+of one scenario (#4050).  A source without userinfo digests as it always
+did.
 
 Nor is :data:`MAP_SWEEP_SETTINGS` -- ``map.no_3d_model_lanelet_ids``, the
 lanelets a sweep's constraints keep its picks off
@@ -77,7 +84,11 @@ fog as much as the environment's own number is (#2300).  It is digested only
 when it is set: ``null``, the server's own scale, leaves the digest what it
 was before it was digested at all.
 
-This module imports nothing but the standard library.
+This module imports the standard library and
+:mod:`autoware_carla_scenario.maps.source`, for the rule that reads a URL's
+userinfo; importing it loads the :mod:`autoware_carla_scenario.maps`
+package, which imports nothing but the standard library and the package's
+own modules (no CARLA, no Lanelet2).
 """
 
 from __future__ import annotations
@@ -86,6 +97,8 @@ import hashlib
 import json
 from collections.abc import Mapping
 from typing import Any
+
+from .maps.source import url_without_credentials
 
 __all__ = [
     "MAP_SWEEP_SETTINGS",
@@ -230,7 +243,8 @@ def scenario_hash(config: Mapping[str, Any], scenario_class: str) -> str:
             ``OmegaConf.to_container(cfg, resolve=True)`` returns).  Only its
             :data:`SCENARIO_SECTIONS` are read, without their endpoint
             settings, the ``map`` section's paths and
-            :data:`MAP_SWEEP_SETTINGS`, the
+            :data:`MAP_SWEEP_SETTINGS`, the credentials of a string
+            ``map.source`` (:func:`~.maps.source.url_without_credentials`), the
             :data:`SCENARIO_RECORD_SETTINGS` and
             :data:`SCENARIO_SWEEP_SETTINGS` of ``scenario``, the
             :data:`TRAFFIC_LOCAL_OPTIONS` of ``traffic.options``, and the
@@ -254,6 +268,11 @@ def scenario_hash(config: Mapping[str, Any], scenario_class: str) -> str:
             for key, item in map_section.items()
             if not _is_map_path(key) and key not in MAP_SWEEP_SETTINGS
         }
+        source = sections["map"].get("source")
+        if isinstance(source, str):
+            # The repository, whoever's token reaches it: a URL without
+            # userinfo comes back as it was (#4050).
+            sections["map"]["source"] = url_without_credentials(source)
     for path in (*SCENARIO_RECORD_SETTINGS, *SCENARIO_SWEEP_SETTINGS):
         _drop(sections.get("scenario"), path)
     traffic = sections.get("traffic")
