@@ -251,14 +251,21 @@ The rule applies to:
 - the text the Sentry SDK writes in place of a value it does not walk (a
   dict nested deeper than five levels, a dataclass, a pydantic model, an
   `argparse.Namespace`): in that `repr()`, the value of `'password': ...` or
-  `"password": ...`, and of `token=...`, becomes `[Filtered]`, the rest of
+  `"password": ...`, of `token=...`, and of a pair `('password', ...)` (an
+  `OrderedDict`'s `repr()` before Python 3.12, a list of headers such as
+  `[('Authorization', 'Bearer ...')]`) becomes `[Filtered]`, the rest of
   the text kept -- a `bytes` or prefixed string value (`b'...'`, `rb"..."`)
-  whole;
+  whole. A quoted name may hold any characters, as a dict key may, and is
+  checked as one is: `'db password'`, `'aws:secret'` and `'2fa_token'` are
+  filtered (#4073);
 - every string value of a local (and of the request, the extra data, the
   user, the contexts and the breadcrumbs' and spans' data), or in a list of
   them, scrubbed as the log below is: its `repr()` pairs, and on each line a
   secret-named `name=value` to the next ` name=` or the line's end, and a
-  secret-named `name: value` to the line's end. An unquoted override such as
+  secret-named `name: value` to the line's end (#4073: also `name = value`,
+  with blanks around a `=` that is no `==`, `name:"value"`, with a quote
+  right after the colon, and a name of up to three words before the colon,
+  checked whole as a dict key is: `Secret Key: ...`). An unquoted override such as
   `db.password=correct horse battery` becomes `db.password=[Filtered]`, not
   `[Filtered] horse battery`, and `password: hunter2` becomes
   `password: [Filtered]`. The SDK sends every local as its `repr()`
