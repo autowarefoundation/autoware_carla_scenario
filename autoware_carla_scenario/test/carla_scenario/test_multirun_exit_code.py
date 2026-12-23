@@ -45,7 +45,9 @@ import pytest
 #: there too.  With
 #: ``+unremovable=true`` the sweeper cannot remove a run's outputs.  With
 #: ``+raise_case=N`` case N raises every time it runs, as does each of
-#: ``+raise_cases=[N,M]``; ``+sweep.three=true`` expands three cases.  A case that hangs
+#: ``+raise_cases=[N,M]``; ``+sweep.three=true`` expands three cases.  With
+#: ``+record_then_raise=N`` case N writes its gate record (as ``+gated=true``
+#: does) and raises before its result.  A case that hangs
 #: (``+hang=true``) first writes ``hanging<case>`` in the working directory.
 _SWEEPER_APP = """
 import json
@@ -99,6 +101,15 @@ def task(cfg: DictConfig) -> None:
     owns = os.environ.get("AUTOWARE_CARLA_SCENARIO_SWEEPER_OWNS_RETRIES")
     print(f"queue retries owned by the sweeper: {owns}", flush=True)
     raised = Path.cwd() / f"raised{cfg.case}"
+    if cfg.get("record_then_raise", None) == cfg.case:
+        output_dir = Path(HydraConfig.get().runtime.output_dir)
+        stem, n = "App", 0
+        while run_outputs_exist(output_dir, stem):
+            n += 1
+            stem = f"App-{n}"
+        record = (Path.cwd() / "gate_pass.json").read_text()
+        (output_dir / f"{stem}_gate.json").write_text(record.replace("STEM", stem))
+        raise RuntimeError(f"case {cfg.case} raised after its gate record")
     if cfg.get("raise_case", None) == cfg.case or cfg.case in cfg.get(
         "raise_cases", []
     ):
@@ -2123,6 +2134,37 @@ def test_a_job_given_up_in_a_shared_directory_stays_marked(
         assert list((session / "shared").glob("*_gate.json")), output
     lines = _shared_errored(session)
     assert len(lines) == 1 and "shared (exit code 1)" in lines[0], lines
+
+
+@pytest.mark.parametrize("subdir", [None, "shared"])
+def test_a_job_given_up_after_its_gate_record_is_judged_by_it(
+    tmp_path: Path, subdir: str | None
+) -> None:
+    """#2416, #4079: a job given up after it wrote its gate record is judged
+    by that record, in a shared directory as in one of its own: a later job
+    there removes the marker as it would its own, and the gate judges both
+    records."""
+    from autoware_carla_scenario.gate.evaluate import main, unrecorded_cases
+
+    _gate_template(tmp_path)
+    session = tmp_path / "multirun"
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+server.cooldown_max_retries=0",
+        "+record_then_raise=1",
+        "+gated=true",
+        *(() if subdir is None else (f"hydra.sweep.subdir={subdir}",)),
+        sweep_dir=session,
+    )
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 1, output
+    assert "1/2 succeeded, 1 failed" in output, output
+    assert len(list(session.rglob("*_gate.json"))) == 2, output
+    assert unrecorded_cases(session) == [], _markers(session)
+    assert main([str(session)]) == 0
 
 
 @pytest.mark.parametrize(

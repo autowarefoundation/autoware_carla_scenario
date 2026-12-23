@@ -49,6 +49,7 @@ __all__ = [
     "case_overrides",
     "given_up_of",
     "is_marker_of",
+    "judged_by_record",
     "leave_given_up",
     "marker_reason",
     "owned_dirs",
@@ -481,16 +482,21 @@ def read_given_up(directory: Path) -> Optional[GivenUp]:
     there is none or it cannot be read.  Of a marker saying its job did not
     finish (``"unfinished": true``), what its ``"given_up"`` member says, the
     earlier job given up in a directory the jobs share whose marker it
-    replaced (#4079); ``None`` without one.  A member of the wrong type reads
-    as none of it (no overrides, no exit code, no attempts, no reason)."""
+    replaced (#4079); ``None`` without one.  ``None`` too for a marker whose
+    job wrote its gate record (:func:`judged_by_record`): that job is judged
+    by it.  A member of the wrong type reads as none of it (no overrides, no
+    exit code, no attempts, no reason)."""
     data = read_case_errored(directory / CASE_ERRORED)
     if data is None:
         return None
     if data.get("unfinished") is True:
+        # Only written for a job judged by no record (the sweeper's given_up).
         nested = data.get("given_up")
         if not isinstance(nested, dict):
             return None
         data = nested
+    elif judged_by_record(directory):
+        return None
     overrides = data.get("overrides")
     listed: list[str] = []
     if isinstance(overrides, list):
@@ -508,13 +514,21 @@ def read_given_up(directory: Path) -> Optional[GivenUp]:
     return (listed, exit_code, attempts, reason)
 
 
+def judged_by_record(directory: Path) -> bool:
+    """Whether the job whose marker is in *directory* wrote a gate record
+    since its attempt started, as the gate reads it: the gate judges that
+    record, not the marker (#2416)."""
+    from ..gate.unrecorded import _has_gate_record_since  # noqa: PLC0415
+
+    return _has_gate_record_since(directory / CASE_ERRORED)
+
+
 def case_overrides(batch: tuple[str, ...], arguments: list[str]) -> list[str]:
-    """The overrides of the case *batch* runs, as the sweep's expansion gave
-    them: without the run's own *arguments*, which it appends to every case
-    (``expand_sweep``).  The whole of *batch* when it does not end with
-    them."""
+    """The overrides of the case *batch* runs: without the run's own
+    *arguments*, which ``expand_sweep`` appends to every case."""
     cut = len(batch) - len(arguments)
     if arguments and (cut < 0 or list(batch[cut:]) != list(arguments)):
+        # Defensive: expand_sweep always appends them.
         return list(batch)
     return list(batch[:cut])
 
@@ -522,14 +536,10 @@ def case_overrides(batch: tuple[str, ...], arguments: list[str]) -> list[str]:
 def is_marker_of(
     overrides: list[str], skipped: list[list[str]], run: list[list[str]]
 ) -> bool:
-    """Whether the marker whose overrides are *overrides* is that of a job a
-    ``--resume-from`` rerun skips, whose case overrides
-    (:func:`case_overrides`) are among *skipped*, and of no job it runs,
-    among *run* (#4079).  A job is told by its case's overrides, which lead
-    its marker's: the run's own arguments, which follow them, may differ
-    from one run to the next.  A marker that could be a job's the rerun runs
-    -- one whose case has no overrides of its own leads every marker -- is
-    not: that job decides afresh."""
+    """Whether a marker with *overrides* is that of a job a ``--resume-from``
+    rerun skips (its case overrides among *skipped*) and could be none of a
+    job it runs (among *run*), #4079.  The case's overrides lead the
+    marker's; the run's own arguments that follow may differ between runs."""
 
     def leads(case: list[str]) -> bool:
         return overrides[: len(case)] == case

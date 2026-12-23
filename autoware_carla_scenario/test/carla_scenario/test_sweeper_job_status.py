@@ -204,3 +204,18 @@ def test_an_unfinished_marker_carries_the_earlier_job_given_up(
     job_status._write_unfinished_marker((tmp_path, None), ("+case=2",), 1)
     assert '"given_up"' not in (tmp_path / CASE_ERRORED).read_text(encoding="utf-8")
     assert job_status.read_given_up(tmp_path) is None
+
+
+def test_read_given_up_reads_no_job_judged_by_its_record(tmp_path: Path) -> None:
+    """#2416, #4079: a job given up after it wrote its gate record is judged
+    by that record, and a rerun does not keep its marker."""
+    job_status.write_case_unfinished(tmp_path, overrides=["+case=1"], attempt=1)
+    os.utime(tmp_path / "case_errored.json", (1000.0, 1000.0))
+    job_status._write_marker((tmp_path, None), ("+case=1",), 1, 1)
+    assert not job_status.judged_by_record(tmp_path)
+    assert job_status.read_given_up(tmp_path) == (["+case=1"], 1, 1, "exit code 1")
+    record = tmp_path / "App_gate.json"
+    record.write_text("{}", encoding="utf-8")
+    os.utime(record, (1000.0, 1000.0))
+    assert job_status.judged_by_record(tmp_path)
+    assert job_status.read_given_up(tmp_path) is None

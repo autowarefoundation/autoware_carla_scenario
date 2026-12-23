@@ -124,6 +124,7 @@ from .job_status import (
     case_overrides,
     given_up_of,
     is_marker_of,
+    judged_by_record,
     leave_given_up,
     marker_reason,
     owned_dirs,
@@ -949,23 +950,15 @@ class LaneletConstraintSweeper(Sweeper):
         # share it, those a --resume-from skips included, so it is left as
         # it was.
         owned_dirs = _owned_dirs(job_dirs, skipped_dirs)
-        # The directories no job owns in which a job of this sweep was given
-        # up, each with what its marker says (overrides, exit code, attempts,
-        # reason) -- the earliest, which a later one given up there does not
-        # replace.  A later job there replaces the marker as it starts with
-        # its unfinished one, which carries the earlier job's (its
-        # "given_up" member), and would remove it once it ends with a
-        # verdict.  So once it has ended, however, or is interrupted, the
-        # earlier job's marker is left again, dated after every file there,
-        # so that no gate record or result written there hides it from the
-        # gate (#4079).
+        # The directories no job owns where a job of this sweep was given up
+        # and is judged by no gate record of its own, with what its marker
+        # says -- the first such job.  Each later job there carries it in its
+        # unfinished marker and, once it ends or is interrupted, writes it
+        # again, dated after every file there, so that no other job's record
+        # hides it from the gate (#4079).
         given_up = self._given_up
-        # Seeded, for a --resume-from rerun, from the marker a job it skips
-        # left given up in a directory it shares with a job the rerun runs:
-        # as that directory keeps the skipped jobs' runs, it keeps their
-        # failure too.  Only a skipped job's, told by its case's overrides
-        # (is_marker_of): that of a job the rerun runs again is replaced as
-        # the job starts, and the job decides afresh.
+        # A --resume-from rerun keeps such a marker a job it skips left in a
+        # directory it shares with a job it runs (is_marker_of).
         skipped_cases: dict[Path, list[list[str]]] = {}
         for paths, skipped_batch in zip(skipped_dirs, skipped_batches):
             if paths is not None:
@@ -980,7 +973,6 @@ class LaneletConstraintSweeper(Sweeper):
                 )
         for directory, cases in run_cases.items():
             if directory not in skipped_cases:
-                # Owned by one job, or shared by none the rerun skips.
                 continue
             earlier = read_given_up(directory)
             if earlier is not None and is_marker_of(
@@ -1213,8 +1205,13 @@ class LaneletConstraintSweeper(Sweeper):
                         _write_marker(
                             job_dir, batch, exit_code, attempt + 1, job_timeout
                         )
-                        if job_dir is not None and job_dir[0] not in owned_dirs:
-                            # Kept for the later jobs in the directory (#4079).
+                        if (
+                            job_dir is not None
+                            and job_dir[0] not in owned_dirs
+                            and not judged_by_record(job_dir[0])
+                        ):
+                            # Kept for the later jobs in the directory, unless
+                            # its own gate record judges it (#2416, #4079).
                             given_up[job_dir[0]] = given_up_of(
                                 batch, exit_code, attempt + 1, job_timeout
                             )

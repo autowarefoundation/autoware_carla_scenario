@@ -806,9 +806,10 @@ an earlier run left as it starts. In a job directory several cases of a
 lanelet sweep share (one `hydra.sweep.subdir` for all), the marker of the
 first case given up there is written again once each later case in it has
 ended, however, or the sweep was interrupted while it ran, dated after
-every file there: the gate counts it whatever the directory's records say,
-its own case's too. A later case given up or refused there leaves no
-marker of its own. A `--resume-from` rerun keeps the marker of a case it
+every file there: the gate counts it whatever the other cases' records
+say. A case given up after it wrote its gate record is judged by that
+record, as in a directory of its own. A later case given up or refused
+there leaves no marker of its own. A `--resume-from` rerun keeps the marker of a case it
 skips there, told by the case's own overrides; that of a case it runs again
 is replaced as the case starts. A sweep killed outright in a later case
 leaves that case's unfinished marker, which a `--resume-from` rerun reads

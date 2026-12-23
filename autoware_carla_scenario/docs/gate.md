@@ -370,7 +370,7 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
 
   In a directory several jobs of a lanelet sweep share (one
   `hydra.sweep.subdir` for all), the sweeper keeps the marker of the first
-  job of the sweep given up there (#4079). Each later job there replaces it
+  job of the sweep given up there without a gate record of its own (#4079). Each later job there replaces it
   as it starts with its own unfinished marker, which carries the earlier
   job's marker as its `"given_up"` member. Once that later job has ended --
   with a verdict, passed or failed, given up or refused -- or the sweep was
@@ -378,11 +378,9 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
   job's marker again, its `since` later than every file then in the
   directory: no gate record or result there hides it, and the directory
   counts. A later job given up or refused there leaves no marker of its
-  own; the sweep's exit status still reports it. Once written again, the
-  marker also counts beside a gate record its own job wrote before it was
-  given up, which in a directory of its own would be judged instead: in a
-  shared directory that record cannot be told from the other jobs' records,
-  so the sweep is refused rather than judged.
+  own; the sweep's exit status still reports it. A job given up after it
+  wrote its gate record is judged by that record, as in a directory of its
+  own: its marker is not kept, and a later job there removes it as before.
 
   A `--resume-from` rerun keeps such a marker when it is that of a job the
   rerun skips: the marker of a job given up, or an unfinished one whose
