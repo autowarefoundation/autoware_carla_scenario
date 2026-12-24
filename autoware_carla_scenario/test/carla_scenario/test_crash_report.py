@@ -6,6 +6,7 @@ import errno
 import json
 import logging
 import os
+import re
 import subprocess
 import shlex
 import shutil
@@ -2715,10 +2716,13 @@ def test_a_shell_quoted_secret_value_goes_on_to_its_quote(
             "+db={private_key:'AAAA\ntoken=SECRETA' SECRETB tail\nafter",
             "+db={private_key:[Filtered]\ntoken=[Filtered]\nafter",
         ),
-        # A quote after a shell's '"'"' closes the value as before.
+        # A shell's '"'"' is of the value on its own line too (#4012): it
+        # runs on to the quote after it.  Read as before #4012 as well -- to
+        # the '"'"' and then the `private_key: ` after it to the line's
+        # end -- and filtered as either reading does, so never less.
         (
             "'db.password=abc'\"'\"'private_key: 'SECRETB",
-            "'db.password=[Filtered]'\"'\"'private_key: [Filtered]",
+            "'db.password=[Filtered]",
         ),
         # A shell's '"'"' inside a "-quoted value is one '.
         (
@@ -2785,6 +2789,764 @@ def test_many_shell_quoted_secret_values_on_a_line_are_read_in_linear_time() -> 
 
     small = seconds(5_000)
     assert seconds(40_000) < max(16 * small, 0.5)
+
+
+def test_a_value_many_strings_deep_is_read_in_linear_time() -> None:
+    """A value opened by a quote after a long run of ``\\`` (many strings
+    deep) is read in linear time: no quote after it is checked against a
+    pattern as long as that run (#4012).  The quotes stay as many and only
+    the run grows (128 times): its cost alone, not the quotes', is
+    measured -- about 1.5 times as long read in linear time, 7 to 9 times
+    when each quote is checked against the run."""
+    import time
+
+    def seconds(depth: int, quotes: int) -> float:
+        text = "x '" + "\\" * (2**depth - 1) + "'db.password=x\\'" + "a'" * quotes
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            crash_report._scrub_log_text(text)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(10, 65_536)
+    assert seconds(17, 65_536) < 4 * small
+
+
+_ESCAPED_SECRET = "hunter2'and\"TAILSECRET"
+
+
+def test_an_escaped_quote_in_a_logged_list_of_overrides_does_not_close_it() -> None:
+    """A batch logs its extra overrides as a list's ``repr()``, which
+    writes a secret holding both quotes with ``\\'``: the value runs on to
+    its closing quote, and the next override is kept (#4012)."""
+    overrides = ["+db.password=" + _ESCAPED_SECRET, "server.port=2000"]
+    text = (
+        f"INFO run: Batch execution plan: 2 scenario(s)  (extra overrides: {overrides})"
+    )
+    expected = (
+        "INFO run: Batch execution plan: 2 scenario(s)  (extra overrides: "
+        "['+db.password=[Filtered]', 'server.port=2000'])"
+    )
+    assert crash_report._sent_log_text(text.encode(), None).decode() == expected
+    assert crash_report._scrub_string(text) == expected
+    assert crash_report._scrub_string(repr(text)) == repr(expected)
+
+
+def test_an_escaped_quote_in_json_does_not_close_a_secret_value() -> None:
+    """JSON writes a ``"`` as ``\\"`` (#4012)."""
+    text = json.dumps({"overrides": ['db.password=hunter2"TAILSECRET', "x=1"]})
+    expected = '{"overrides": ["db.password=[Filtered]", "x=1"]}'
+    assert crash_report._sent_log_text(text.encode(), None).decode() == expected
+    assert crash_report._scrub_string(text) == expected
+
+
+def test_an_escaped_quote_in_an_exception_message_does_not_close_it() -> None:
+    """A ``CalledProcessError`` names its command as a list's ``repr()``
+    (#4012)."""
+    error = subprocess.CalledProcessError(
+        1, ["scenario", "+db.password=" + _ESCAPED_SECRET, "x=1"]
+    )
+    event: dict[str, Any] = {
+        "exception": {"values": [{"type": "CalledProcessError", "value": str(error)}]}
+    }
+    crash_report._scrub_event(event)
+    assert event["exception"]["values"][0]["value"] == (
+        "Command '['scenario', '+db.password=[Filtered]', 'x=1']' "
+        "returned non-zero exit status 1."
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        repr(["+db.password=abc\\", "server.port=2000"]),
+        repr(["+db.password=a'b\"c\\", "server.port=2000"]),
+        json.dumps(["db.password=abc\\", "server.port=2000"]),
+    ],
+)
+def test_an_escaped_backslash_at_a_secret_value_end_closes_it(text: str) -> None:
+    """A value that ends in a ``\\`` (``'abc\\\\'``) closes at the quote
+    after it, the next override kept (#4012)."""
+    quote = text[1]
+    expected = (
+        f"[{quote}+db.password=[Filtered]{quote}, {quote}server.port=2000{quote}]"
+    )
+    if text.startswith('["db'):
+        expected = '["db.password=[Filtered]", "server.port=2000"]'
+    assert crash_report._scrub_log_text(text) == expected
+    assert crash_report._scrub_string(text) == expected
+
+
+def test_a_shell_quoted_secret_ending_in_a_backslash_keeps_the_later_lines() -> None:
+    """``shlex.join`` writes a value that ends in a ``\\`` as ``'...\\'``,
+    read as an escaped quote: the value is filtered to its line's end, and
+    no later line goes with it -- a ``repr()`` or JSON string holds no line
+    break, so no quote on a later line closes it (#4012)."""
+    first = "INFO run " + shlex.join(["scenario", "+db.password=abc\\", "x=1"])
+    later = [f"INFO tick {i}: ego speed 3.2 m/s" for i in range(1000)]
+    later += ["INFO Batch (extra overrides: ['map=x', 'y=1'])", "INFO finished OK"]
+    text = "\n".join([first, *later]) + "\n"
+    expected = "\n".join(["INFO run scenario '+db.password=[Filtered]", *later]) + "\n"
+    assert crash_report._sent_log_text(text.encode(), None).decode() == expected
+    assert crash_report._scrub_string(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "WARN cmd db.password=it\\'s x=1\nnext 'a', 'b'",
+            "WARN cmd db.password=[Filtered] x=1\nnext 'a', 'b'",
+        ),
+        (
+            'password=abc\\"xyz\n["x", "y"]',
+            'password=[Filtered]\n["x", "y"]',
+        ),
+    ],
+)
+def test_an_escaped_quote_without_a_quoted_name_closes_on_no_later_line(
+    text: str, expected: str
+) -> None:
+    """A ``name=`` that follows no quote, stopped at an escaped quote, is
+    read by the line scrub: to the next `` name=`` or its line's end (#4012)."""
+    assert crash_report._scrub_log_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A command run by `bash -c`, named by a CalledProcessError.
+        (
+            str(
+                subprocess.CalledProcessError(
+                    1,
+                    [
+                        "bash",
+                        "-c",
+                        "scenario 'db.password=abc' --label \"nightly\" "
+                        "server.port=2000",
+                    ],
+                )
+            ),
+            "Command '['bash', '-c', 'scenario \\'db.password=[Filtered]' "
+            "--label \"nightly\" server.port=2000']' returned non-zero exit status 1.",
+        ),
+        (
+            "cmd: 'extra overrides: [\\'+db.password=abc\\', "
+            "\\'server.port=2000\\'] \"q\"' rc=1",
+            "cmd: 'extra overrides: [\\'+db.password=[Filtered]', "
+            "\\'server.port=2000\\'] \"q\"' rc=1",
+        ),
+        # Its own quotes, as a string in a string writes them.
+        (
+            "cmd: %r rc=1"
+            % (
+                f"extra overrides: {['+db.password=' + _ESCAPED_SECRET, 'server.port=2000']} \"q\"",
+            ),
+            "cmd: 'extra overrides: [\\'+db.password=[Filtered]', "
+            "\\'server.port=2000\\'] \"q\"' rc=1",
+        ),
+        (
+            str(
+                subprocess.CalledProcessError(
+                    1,
+                    [
+                        "bash",
+                        "-c",
+                        shlex.join(["scenario", "+db.password=a\\'b", "x=1"]),
+                    ],
+                )
+            ),
+            "Command '['bash', '-c', 'scenario \\'+db.password=[Filtered]' x=1']' "
+            "returned non-zero exit status 1.",
+        ),
+    ],
+)
+def test_a_secret_quoted_inside_a_string_closes_at_its_own_quote(
+    text: str, expected: str
+) -> None:
+    """A value whose quote is escaped (``\\'db.password=``, a string in a
+    ``repr()``) closes at the quote escaped as its opening one is, and the
+    rest of the string is kept (#4012)."""
+    assert crash_report._scrub_log_text(text) == expected
+    assert "TAILSECRET" not in crash_report._scrub_string(repr(text))
+
+
+@pytest.mark.parametrize("secret", ["a'b", _ESCAPED_SECRET, "x\\'y'z"])
+def test_a_shell_quoted_quote_on_one_line_does_not_close_a_secret_value(
+    secret: str,
+) -> None:
+    """``shlex.join`` writes a ``'`` as ``'"'"'`` (a ``\\`` before it
+    is the value's own): on one line too, the value runs on to the quote
+    after, and the next argument is kept (#4012)."""
+    text = "INFO run " + shlex.join(["scenario", "+db.password=" + secret, "x=1"])
+    expected = "INFO run scenario '+db.password=[Filtered]' x=1"
+    assert crash_report._scrub_log_text(text) == expected
+    assert crash_report._scrub_string(text) == expected
+    assert crash_report._scrub_string(repr(text)) == repr(expected)
+
+
+def _in_json_in_repr(text: str) -> str:
+    return repr([json.dumps([text])])
+
+
+def _in_repr_in_json(text: str) -> str:
+    return json.dumps([repr(text)])
+
+
+def _in_list_repr_in_json(text: str) -> str:
+    return json.dumps([repr([text])])
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda text: json.dumps([text]),
+        lambda text: json.dumps({"argv": text}),
+        lambda text: json.dumps([json.dumps([text])]),
+        _in_json_in_repr,
+        _in_repr_in_json,
+        _in_list_repr_in_json,
+    ],
+    ids=[
+        "json",
+        "json-dict",
+        "json-in-json",
+        "json-in-repr",
+        "repr-in-json",
+        "list-repr-in-json",
+    ],
+)
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "a'bTAILSECRET",
+        "it's TAILSECRET",
+        "a'b'c\"TAILSECRET",
+        "x\\'yTAILSECRET",
+        "a'b'c'dTAILSECRET",
+        "'''''TAILSECRET",
+        "a'\\\\\\TAILSECRET",
+        "TAILSECRET'",
+        "a'\\\"'TAILSECRET",
+        "pa\"ss' word TAILSECRET",
+        "a\"b',TAILSECRET",
+        "a\"b')TAILSECRET",
+        "\"'\"'\\'\\',TAILSECRET",
+    ],
+)
+def test_a_shell_quoted_quote_in_json_does_not_close_a_secret_value(
+    wrap: Callable[[str], str], secret: str
+) -> None:
+    """A shell command logged in JSON writes ``shlex.join``'s ``'"'"'`` as
+    ``'\\"'\\"'`` (``'\\\\\\"'\\\\\\"'`` in JSON in JSON, ``\\'\\\\"\\'\\\\"\\'``
+    in JSON in a ``repr()``, ``\\\\'\\"\\\\'\\"\\\\'`` in a ``repr()`` in
+    JSON): still the value's, which runs on to the quote after, and the
+    arguments after it are kept, a ``'"'"'`` of theirs too (#4014)."""
+    argv = ["scenario", "++api_token=" + secret, "label=it's", "x=1"]
+    text = "INFO run " + wrap(shlex.join(argv))
+    argv[1] = "++api_token=[Filtered]"
+    expected = "INFO run " + wrap(shlex.join(argv))
+    if wrap in (_in_json_in_repr, _in_repr_in_json, _in_list_repr_in_json):
+        # Closed at its escaped quote, whose `\` goes with the value (#4012).
+        expected = re.sub(r"\[Filtered\]\\+'", "[Filtered]'", expected)
+    if secret.startswith("'"):
+        # A value that starts with '"'"' also takes the `' '` after it, as
+        # on a plain line: none of the secret is sent, the rest is kept.
+        for scrubbed in (
+            crash_report._sent_log_text(text.encode(), None).decode(),
+            crash_report._scrub_log_text(text),
+            crash_report._scrub_string(text),
+        ):
+            assert "TAILSECRET" not in scrubbed
+            assert "label=it" in scrubbed and scrubbed.endswith(expected[-8:])
+        return
+    assert crash_report._sent_log_text(text.encode(), None).decode() == expected
+    assert crash_report._scrub_log_text(text) == expected
+    assert crash_report._scrub_string(text) == expected
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda text: json.dumps([text]),
+        json.dumps,
+        lambda text: json.dumps([json.dumps([text])]),
+        lambda text: json.dumps([json.dumps([json.dumps([text])])]),
+        _in_repr_in_json,
+    ],
+    ids=["json", "json-string", "json-in-json", "json-in-json-in-json", "repr-in-json"],
+)
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "pa\"ss'TAILSECRET",
+        "pa\"ss' word TAILSECRET",
+        "a\"b',TAILSECRET",
+        "a\"b')TAILSECRET",
+    ],
+)
+def test_an_argument_with_a_shell_quoted_secret_in_json_is_filtered_to_its_quote(
+    wrap: Callable[[str], str], secret: str
+) -> None:
+    """An argument (a ``context.json`` command line or override) gets no
+    line scrub: a shell-quoted secret value in JSON, stopped at its
+    ``\\"``, is filtered here to its closing quote, past the shell's
+    ``'"'"'`` however it is escaped, and the next argument is kept (#4014)."""
+    command = shlex.join(["scenario", "db.password=" + secret, "x=1"])
+    override = "+run.cmd=" + wrap(command)
+    scrubbed = crash_report._scrub_argument(override)
+    # Up to the value, then its closing quote (escaped or not, #4012) and
+    # the rest as written.
+    head = override[: override.index("db.password=") + len("db.password=")]
+    tail = override[override.rindex(" x=1") :]
+    pattern = re.escape(head) + r"\[Filtered\]\\*'" + re.escape(tail)
+    assert re.fullmatch(pattern, scrubbed), scrubbed
+    context = crash_report._scrubbed_context({"overrides": [override]})
+    assert context["overrides"] == [scrubbed]
+    assert context["repro_filtered"] is True
+
+
+def test_an_argument_stopped_at_an_escaped_shell_quote_keeps_its_backslashes_filtered() -> (
+    None
+):
+    """An argument is filtered by the repr() pass alone: a value stopped at a
+    ``\\\\'`` before a shell's ``'"'"'`` takes the ``\\\\`` with it, as it does
+    in no line scrub (#4014)."""
+    text = "x token=ab\\\\'\"'\"'cSEC"
+    assert crash_report._scrub_argument(text) == "x token=[Filtered]'\"'\"'cSEC"
+
+
+def test_shell_quotes_escaped_in_json_are_read_in_linear_time() -> None:
+    """Each ``'`` in a secret value is checked for a shell's ``'"'"'``
+    whose quotes a string escapes (#4014) in place: the runs of ``\\``
+    after it and no further, each run no longer than the first of its kind,
+    and back over the run before it no further than its ``'`` runs are
+    long, so a long run is read once for the quote next to it, and a ``"``
+    at the line's end is not looked for from each quote.  The value is
+    opened by an escaped quote, so no plain ``'`` closes it (#4012)."""
+    import time
+
+    run = "\\" * 64
+
+    def seconds(count: int) -> float:
+        unit = "'" + run + "a'" + run + "\"'" + run[1:] + "b"
+        unit += run + "'\"" + run + "'\"" + run[1:] + "'c"
+        text = "x '\\'db.password=x" + unit * count + '"\nAAAA\n'
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            crash_report._scrub_log_text(text)
+            crash_report._scrub_string(text)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(500)
+    assert seconds(4_000) < max(16 * small, 0.5)
+
+
+def test_many_json_values_stopped_at_an_escaped_quote_are_read_in_linear_time() -> None:
+    """Each secret ``'name=`` value in JSON stopped at a ``\\"`` looks for a
+    shell's ``'"'"'`` escaped as JSON writes it up to its closing quote
+    (#4014): the next one from there is found once and kept, so no quote is
+    checked again for each value before it; an argument reads each value to
+    its closing quote once."""
+    import time
+
+    def seconds(count: int) -> float:
+        text = "'api_token=a\\\" b' '\\\\\\\"'x " * count + "\n"
+        text += "'api_token=a\\\" '\\\"'\\\"'b " * count + "\n"
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            crash_report._scrub_log_text(text)
+            crash_report._scrub_string(text)
+            crash_report._scrub_argument(text)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(2_000)
+    assert seconds(16_000) < max(16 * small, 0.5)
+
+
+@pytest.mark.parametrize(
+    ("override", "want"),
+    [
+        (
+            "+run.cmd=" + shlex.join(["scenario", "++api_token=a'bSECRET", "x=1"]),
+            "+run.cmd=scenario '++api_token=[Filtered]' x=1",
+        ),
+        (
+            "+run.cmd=" + repr(["scenario", "++api_token=a'bSECRET", "x=1"]),
+            "+run.cmd=['scenario', \"++api_token=[Filtered]\", 'x=1']",
+        ),
+        (
+            "+run.cmd=" + repr(["scenario", "++api_token=a\"b'SECRET", "x=1"]),
+            "+run.cmd=['scenario', '++api_token=[Filtered]', 'x=1']",
+        ),
+        (
+            "+run.cmd=" + json.dumps(["scenario", "++api_token=a'bSECRET", "x=1"]),
+            '+run.cmd=["scenario", "++api_token=[Filtered]", "x=1"]',
+        ),
+        (
+            "+run.cmd=" + shlex.join(["scenario", "db.password=a bSECRET", "x=1"]),
+            "+run.cmd=scenario 'db.password=[Filtered]' x=1",
+        ),
+        (
+            "+run.cmd=[scenario, '++api_token=a''bSECRET', x=1]",
+            "+run.cmd=[scenario, '++api_token=[Filtered]', x=1]",
+        ),
+    ],
+)
+def test_a_secret_in_a_command_line_argument_is_filtered_to_its_closing_quote(
+    override: str, want: str
+) -> None:
+    """An argument whose value is a whole command line -- ``shlex.join``,
+    a list's ``repr()``, JSON or YAML -- has its secret value filtered to the
+    quote that closes it, not to a quote or blank of its own, and the next
+    argument kept: ``context.json`` gets no line scrub after (#4031)."""
+    assert crash_report._scrub_argument(override) == want
+    context = crash_report._scrubbed_context({"overrides": [override]})
+    assert context["overrides"] == [want]
+
+
+def test_a_quoted_argument_named_like_no_secret_is_kept_in_a_command_line() -> None:
+    """Only a secret-named value is filtered on to its closing quote: a
+    quoted argument named like no secret is kept whole, before and after
+    it (#4031)."""
+    command = shlex.join(["scenario", "x=a'b c", "api_token=s'SECRET", "y='q r'"])
+    assert crash_report._scrub_argument("+run.cmd=" + command) == (
+        "+run.cmd=scenario 'x=a'\"'\"'b c' 'api_token=[Filtered]' "
+        "'y='\"'\"'q r'\"'\"''"
+    )
+    kept = "+run.cmd=" + shlex.join(["x=a'b c", 'y="d e"', "z=1"])
+    assert crash_report._scrub_argument(kept) == kept
+
+
+def test_the_run_context_is_scrubbed_by_the_event_scrub_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run context's overrides and repro command are scrubbed again with
+    the event, so they skip the argument's last step (``last=False``): what
+    that step takes out, the event scrub would read differently and send
+    (#4031).  Each override is one the event scrub would send a part of
+    after that step: both as overrides, the first in the repro command too,
+    which ``shlex.join`` quotes again (the second filters it to the end)."""
+    overrides = ['["passwd=x\'"passwd=\\"SECRET', "x='--password=c\\'\"'\"'SECRET'"]
+    with _installed(tmp_path, monkeypatch, ["scenario", *overrides]):
+        with crash_report.run_context(tmp_path / "run", overrides=overrides):
+            report = crash_report.capture(_caught())
+    assert report is not None
+    run = json.loads((report / "event.json").read_text())["contexts"]["run"]
+    assert "SECRET" not in json.dumps(run)
+    assert all("[Filtered]" in override for override in run["overrides"])
+    assert "[Filtered]" in run["repro"]
+
+
+def test_many_secret_arguments_no_quote_closes_are_read_in_linear_time() -> None:
+    """A line on which no quote closes a secret-named argument's value is
+    read for that quote once, not again from each value after it (#4031)."""
+    import time
+
+    def seconds(count: int) -> float:
+        text = "+run.cmd=x " + "\\'api_token=a " * count + "\n"
+        text += '\\"api_token=a ' * count
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            crash_report._scrub_argument(text)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(250)
+    assert seconds(4_000) < max(32 * small, 0.5)
+
+
+@pytest.mark.parametrize(
+    ("command", "want"),
+    [
+        (
+            ["scenario", "--password=c\\'SECRET", "x=1"],
+            "scenario '--password=[Filtered]' x=1",
+        ),
+        (
+            ["scenario", "api_token=a\\'b\\'SECRET", "--map 'Town 01'"],
+            "scenario 'api_token=[Filtered]' '--map '\"'\"'Town 01'\"'\"''",
+        ),
+        (
+            ["scenario", "db.password=\\\\'SECRET x", "y=1"],
+            "scenario 'db.password=[Filtered]' y=1",
+        ),
+        (
+            ["scenario", "--password=\\'SECRET\\", "x=1", "y='q'"],
+            "scenario '--password=[Filtered]' x=1 'y='\"'\"'q'\"'\"''",
+        ),
+    ],
+)
+def test_a_backslash_before_a_shell_quoted_quote_is_part_of_the_secret(
+    command: list[str], want: str
+) -> None:
+    """Inside a shell's ``'...'`` a ``\\`` is the value's own: one before a
+    ``'"'"'`` of ``shlex.join`` escapes no quote, so the secret is filtered
+    to the quote that closes the argument, the next argument kept, in
+    ``context.json`` and ``repro.sh`` (#4035)."""
+    override = "+run.cmd=" + shlex.join(command)
+    assert crash_report._scrub_argument(override) == "+run.cmd=" + want
+    context = crash_report._scrubbed_context(
+        {"argv": [override], "repro": [override], "overrides": [override]}
+    )
+    sent = json.dumps(context)
+    assert "SECRET" not in sent
+    assert context["overrides"] == ["+run.cmd=" + want]
+    script = crash_report._repro_script_of({**context, "cwd": "/w"}, {})
+    assert b"SECRET" not in script
+
+
+def test_a_backslash_before_a_shell_quote_of_no_secret_is_kept() -> None:
+    """Only a secret-named value is read on past a ``\\'"'"'``: a quoted
+    argument named like no secret, and a ``repr()`` that escapes its
+    quotes, are kept as they were (#4035)."""
+    kept = "+run.cmd=" + shlex.join(["scenario", "x=c\\'d", "y=1"])
+    assert crash_report._scrub_argument(kept) == kept
+    listed = "+run.cmd=" + repr(["scenario", "password=c\\'\"'\"'S", "x=1"])
+    assert crash_report._scrub_argument(listed) == (
+        "+run.cmd=['scenario', 'password=[Filtered]', 'x=1']"
+    )
+
+
+def test_a_backslash_before_a_shell_quote_never_closed_filters_as_before() -> None:
+    """A secret value read on past a ``\\'"'"'`` is filtered to the quote
+    that closes it; to none on its line, to where it was before: never
+    less (#4035)."""
+    override = "+run.cmd=x '--password=c\\'\"'\"'b' y='z"
+    assert crash_report._scrub_argument(override) == (
+        "+run.cmd=x '--password=[Filtered]' y='z"
+    )
+    unclosed = "+run.cmd=x '--password=c\\'\"'\"'b"
+    assert crash_report._scrub_argument(unclosed) == (
+        "+run.cmd=x '--password=[Filtered]'\"'b"
+    )
+
+
+@pytest.mark.parametrize(
+    ("override", "want"),
+    [
+        (
+            "+run.cmd=[scenario, '++api_token=a''bSECRET', x=1]",
+            "+run.cmd=[scenario, '++api_token=[Filtered]', x=1]",
+        ),
+        (
+            "+run.cmd=[scenario, 'db.password=a''b''cSECRET', 'map=Town''s', x=1]",
+            "+run.cmd=[scenario, 'db.password=[Filtered]', 'map=Town''s', x=1]",
+        ),
+    ],
+)
+def test_a_yaml_doubled_quote_in_an_argument_is_filtered_on_the_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, override: str, want: str
+) -> None:
+    """A YAML single-quoted scalar holds a ``'`` as ``''``: the event's
+    ``sys.argv`` and the run context, whose scrub ends the secret at the
+    first ``'``, have it filtered on to the closing quote after, the next
+    argument kept (#4035)."""
+    event: dict[str, Any] = {"extra": {"sys.argv": [override]}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["sys.argv"] == [want]
+    with _installed(tmp_path, monkeypatch, ["scenario", override]):
+        with crash_report.run_context(tmp_path / "run", overrides=[override]):
+            report = crash_report.capture(_caught())
+    assert report is not None
+    sent = json.loads((report / "event.json").read_text())
+    assert "SECRET" not in json.dumps(sent)
+    assert sent["contexts"]["run"]["overrides"] == [want]
+    assert crash_report._scrub_log_text("INFO " + override) == "INFO " + want
+
+
+@pytest.mark.parametrize("tail", [" \\", "\n\\"])
+def test_a_yaml_doubled_quote_at_the_start_of_a_text_is_filtered(tail: str) -> None:
+    """A secret's ``'`` first in the text is not taken for one a ``\\``
+    before it escapes, whatever the text ends with (#4035)."""
+    text = "'password=a''bSECRET', x" + tail
+    assert crash_report._scrub_log_text(text) == "'password=[Filtered]', x" + tail
+
+
+def test_a_yaml_doubled_quote_of_no_secret_or_never_closed_is_kept() -> None:
+    """Only a secret-named value a ``'`` opens and the scrub ended at a
+    ``''`` is filtered on, and only to a ``'`` that closes it on its line;
+    not one whose ``'`` a ``\\`` escapes, of a string in a list's
+    ``repr()``, whose ``''`` ends it and the next string starts (#4035)."""
+    kept = "INFO [scenario, 'map=Town''s', 'x=a''b', y=1]"
+    assert crash_report._scrub_log_text(kept) == kept
+    listed = repr(["say \"hi\" 'password=abc'", "y.z=it's"])
+    assert crash_report._scrub_log_text(listed) == (
+        "['say \"hi\" \\'password=[Filtered]'', \"y.z=it's\"]"
+    )
+    # Read on past the `''` to a quote that ends no YAML flow scalar: kept.
+    stopped = "+run.cmd=[scenario, 'secret=a]b\\''', keep=1, 'x=2']"
+    event: dict[str, Any] = {"extra": {"sys.argv": [stopped]}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["sys.argv"] == [
+        "+run.cmd=[scenario, 'secret=[Filtered]'', keep=1, 'x=2']"
+    ]
+    unclosed = "INFO [scenario, '++api_token=a''b, x=1\nINFO 'next' line"
+    assert crash_report._scrub_log_text(unclosed) == crash_report._scrub_log_text(
+        unclosed, last=False
+    )
+
+
+def test_many_doubled_or_backslashed_quotes_are_read_in_linear_time() -> None:
+    """A line of many secret values no quote closes, read the shell's way
+    or past a YAML ``''``, is read once for that quote (#4035)."""
+    import time
+
+    def seconds(count: int) -> float:
+        argument = "+run.cmd=x " + "'api_token=a\\'\"'\"'b " * count
+        log = "INFO x " + "'api_token=a''b " * count
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            crash_report._scrub_argument(argument)
+            crash_report._scrub_log_text(log)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(250)
+    assert seconds(4_000) < max(32 * small, 0.5)
+
+
+@pytest.mark.parametrize(
+    ("override", "want"),
+    [
+        (
+            '+run.cmd=[scenario, "++api_token=a""bSECRET", x=1]',
+            '+run.cmd=[scenario, "++api_token=[Filtered]", x=1]',
+        ),
+        (
+            '+run.cmd=[scenario, "db.password=a""b""cSECRET", "x=a""b", y=""]',
+            '+run.cmd=[scenario, "db.password=[Filtered]", "x=a""b", y=""]',
+        ),
+    ],
+)
+def test_a_doubled_double_quote_in_an_argument_is_filtered_on_the_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, override: str, want: str
+) -> None:
+    """A ``"`` doubled in a double-quoted secret value is read as a ``''``
+    is: the event's ``sys.argv``, the run context and the log have the
+    secret filtered on to its closing quote, the next argument kept
+    (#4037)."""
+    event: dict[str, Any] = {"extra": {"sys.argv": [override]}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["sys.argv"] == [want]
+    with _installed(tmp_path, monkeypatch, ["scenario", override]):
+        with crash_report.run_context(tmp_path / "run", overrides=[override]):
+            report = crash_report.capture(_caught())
+    assert report is not None
+    sent = json.loads((report / "event.json").read_text())
+    assert "SECRET" not in json.dumps(sent)
+    assert sent["contexts"]["run"]["overrides"] == [want]
+    assert crash_report._scrub_log_text("INFO " + override) == "INFO " + want
+    sent_log = crash_report._sent_log_text(("INFO " + override).encode(), None)
+    assert sent_log == ("INFO " + want).encode()
+
+
+def test_a_doubled_double_quote_of_no_secret_or_never_closed_is_kept() -> None:
+    """Only a secret-named value a ``"`` opens and the scrub ended at a
+    ``""`` is filtered on, and only to a ``"`` that ends a YAML flow scalar
+    on its line; not one whose ``"`` a ``\\`` escapes, as JSON writes a
+    string in a string (#4037)."""
+    kept = 'INFO [scenario, "x=a""b", say ""hi"", x="", y=1]'
+    assert crash_report._scrub_log_text(kept) == kept
+    after = 'INFO [scenario, "password=a", say ""hi"", x=""]'
+    assert crash_report._scrub_log_text(after) == (
+        'INFO [scenario, "password=[Filtered]", say ""hi"", x=""]'
+    )
+    escaped = '[scenario, \\"password=a\\"\\"b\\", x=1]'
+    assert crash_report._scrub_log_text(escaped) == crash_report._scrub_log_text(
+        escaped, last=False
+    )
+    # Read on past the `""` to a quote that ends no YAML flow scalar: kept.
+    stopped = 'INFO "password=a""b" ok'
+    assert crash_report._scrub_log_text(stopped) == 'INFO "password=[Filtered]""b" ok'
+    unclosed = 'INFO [scenario, "++api_token=a""b, x=1\nINFO "next" line'
+    assert crash_report._scrub_log_text(unclosed) == crash_report._scrub_log_text(
+        unclosed, last=False
+    )
+
+
+@pytest.mark.parametrize(
+    ("override", "want"),
+    [
+        ("+x='++api_token: a''bSECRET'", "+x='++api_token: [Filtered]'"),
+        ('+x="auth: SECRET" y=1', '+x="auth: [Filtered]" y=1'),
+        ("password: SECRET more", "password: [Filtered]"),
+        ("+run.cmd=x --auth: SECRET y=1", "+run.cmd=x --auth: [Filtered] y=1"),
+        ("+x='db.password: a SECRET", "+x='db.password: [Filtered]"),
+        ("+x='token: SECRET\nnext: line'", "+x='token: [Filtered]\nnext: line'"),
+    ],
+)
+def test_a_secret_name_colon_in_an_argument_is_filtered_in_context(
+    override: str, want: str
+) -> None:
+    """A secret-named ``name: `` inside an argument has its value filtered
+    in ``context.json`` and ``repro.sh``: to the closing quote of the
+    argument a quote opens before the name, which is kept (to the line's
+    end when none closes it), or else to the next `` name=`` or the line's
+    end (#4037)."""
+    assert crash_report._scrub_argument(override) == want
+    context = crash_report._scrubbed_context(
+        {"argv": [override], "repro": [override], "overrides": [override]}
+    )
+    assert "SECRET" not in json.dumps(context)
+    assert context["overrides"] == [want]
+    assert context["repro_filtered"] is True
+    script = crash_report._repro_script_of({**context, "cwd": "/w"}, {})
+    assert b"SECRET" not in script
+
+
+def test_a_name_colon_of_no_secret_in_an_argument_is_kept() -> None:
+    """Only a secret-named ``name: `` is filtered, and a value that is a
+    ``[Filtered]`` already is left as it is (#4037)."""
+    for kept in ("+x='map: Town01' y=1", "+run.cmd=echo 'name: a'", "a:b"):
+        assert crash_report._scrub_argument(kept) == kept
+    assert crash_report._scrub_argument("+db={user:root,password: x, u: y}") == (
+        "+db={user:root,password: [Filtered]"
+    )
+    # The event's own argument scrub, which another reads after, is as before.
+    override = "+x='++api_token: a''b'"
+    assert crash_report._scrub_argument(override, last=False) == override
+
+
+def test_many_doubled_double_quotes_or_colon_values_are_read_in_linear_time() -> None:
+    """A line of many secret values past a ``""``, closed or not, and an
+    argument of many secret-named ``name: `` values, are each read once
+    (#4037)."""
+    import time
+
+    def seconds(count: int) -> float:
+        texts = [
+            "INFO x " + '"api_token=a""b ' * count,
+            "INFO x " + '"api_token=a""b", ' * count,
+            "INFO x " + '"' * (count * 50),
+            '"password=a' + '""' * (count * 25),
+        ]
+        arguments = [
+            "+x=" + "'token: a''b' " * count,
+            "+x=" + "'token: a " * count,
+            "+x=" + "token: " * count,
+            "+x=" + "'" * (count * 50),
+        ]
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            for text in texts:
+                crash_report._scrub_log_text(text)
+            for argument in arguments:
+                crash_report._scrub_argument(argument)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(250)
+    assert seconds(4_000) < max(32 * small, 0.5)
 
 
 @pytest.mark.parametrize(
@@ -2924,8 +3686,10 @@ def test_a_secret_override_with_spaces_or_commas_is_filtered_whole(
             '{"overrides": ["db.password=correct horse battery"]}',
             '{"overrides": ["db.password=[Filtered]"]}',
         ),
-        # A comparison is no assignment.
-        ("assert token==expected failed", "assert token==expected failed"),
+        # A comparison is no assignment, unless of a secret name: its value
+        # may be one that starts with `=` (#4013).
+        ("assert count==expected failed", "assert count==expected failed"),
+        ("assert token==expected failed", "assert token=[Filtered]"),
     ],
 )
 def test_a_secret_assignment_of_the_log_is_filtered_to_its_line_s_end(
@@ -3380,6 +4144,115 @@ def test_a_url_s_credentials_with_a_glued_name_are_still_redacted(text: str) -> 
             assert "***@" in value, (path, value)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "clone\thttps://SEK@github.com/o/r",
+        "clone\ngit+https://SEK@github.com/o/r",
+        "bazhttps://SEK@github.com/o/r",
+    ],
+)
+def test_a_token_user_with_letters_glued_before_the_scheme_is_redacted(
+    text: str,
+) -> None:
+    """A ``repr()``'s ``\\t`` or ``\\n``, or a word, glued before
+    ``https://`` makes the scheme read back ``thttps``: the token in the
+    user part is redacted all the same, and the host and path kept (#4038)."""
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    for value in (repr(text), json.dumps(text), text):
+        frame = {"function": "f", "vars": {"v": value}}
+        event: dict[str, Any] = {
+            "exception": {"values": [{"stacktrace": {"frames": [frame]}}]},
+            "extra": {"message": value},
+        }
+        sent = crash_report._redact_event(event, None)
+        for path, leaf in _leaves(sent):
+            if path.endswith(".function"):
+                continue
+            assert "SEK" not in leaf, (path, leaf)
+            assert "***@github.com/o/r" in leaf, (path, leaf)
+        logged = redacted_url(crash_report._scrub_log_text(value))
+        assert logged == value.replace("SEK", "***"), logged
+        # context.json: its command line, redacted as it is built.
+        context = crash_report._scrubbed_context({"argv": [redacted_url(value)]})
+        assert "SEK" not in json.dumps(context), context
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["clone https://u:SEK://x@github.com/o/r", "clone https://u:S/EK@github.com/o/r"],
+)
+def test_a_password_holding_a_raw_slash_is_redacted(text: str) -> None:
+    """A password with a raw ``/`` or ``://``, not percent-encoded, is
+    redacted up to its ``@``, and the host and path kept (#4042)."""
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    for value in (repr(text), json.dumps(text), text):
+        frame = {"function": "f", "vars": {"v": value}}
+        event: dict[str, Any] = {
+            "exception": {"values": [{"stacktrace": {"frames": [frame]}}]},
+            "extra": {"message": value},
+        }
+        sent = crash_report._redact_event(event, None)
+        for path, leaf in _leaves(sent):
+            if path.endswith(".function"):
+                continue
+            assert "EK" not in leaf, (path, leaf)
+            assert "u:***@github.com/o/r" in leaf, (path, leaf)
+        logged = redacted_url(crash_report._scrub_log_text(value))
+        assert "EK" not in logged, logged
+        context = crash_report._scrubbed_context({"argv": [redacted_url(value)]})
+        assert "EK" not in json.dumps(context), context
+
+
+def test_a_port_followed_by_a_path_with_an_at_is_kept() -> None:
+    """What #4042 redacts more leaves a ``host:port`` and its path as they
+    were, an ``@`` in the path or not."""
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    for text in (
+        "clone https://host:8080/o/r@main",
+        "https://[::1]:80/a:b@c",
+        "https://h/u:me@example.com",
+        "http://h:8080,https://g/o/r@v2",
+    ):
+        assert redacted_url(text) == text
+        assert redacted_url(repr(text)) == repr(text)
+
+
+def test_a_url_with_no_letters_glued_before_its_scheme_is_kept() -> None:
+    """What #4038 redacts more leaves every other URL as it was."""
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    for text in (
+        "clone https://github.com/o/r",
+        "ssh://git@github.com/o/r",
+        "sftp://git@host/o/r",
+        "\\tssh://git@host/o/r",
+        "git@github.com:o/r.git",
+    ):
+        assert redacted_url(text) == text
+        assert redacted_url(repr(text)) == repr(text)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "git+https://${oc.env:MAP_MIRROR,huggingface.co}/datasets/A/B@main#m",
+        "http://localhost:${PORT}/api/u@x",
+    ],
+)
+def test_a_url_with_a_template_in_its_authority_is_kept(source: str) -> None:
+    """A template in a URL's host or port (``${oc.env:VAR,host}``,
+    ``host:${PORT}``) reads as no ``user:password``: the path after it, with
+    an ``@`` in it, is kept in what a report sends (#4042)."""
+    config = f"map:\n  source: {source}\n"
+    assert crash_report._sent_config_yaml(config, None).decode() == config
+    context = crash_report._scrubbed_context({"map": {"source": source}})
+    assert context["map"]["source"] == source
+
+
 def _sent_config(config: str) -> str:
     """``config.yaml`` as a report sends it, uncut."""
     return crash_report._sent_config_yaml(config, None).decode()
@@ -3442,6 +4315,34 @@ def test_a_url_whose_scheme_is_inside_another_s_authority_is_kept_whole() -> Non
     )
     sent = redacted_url(crash_report._scrub_log_text(text))
     assert "SEK" not in sent and "s3://u:***@b/o/r.git" in sent, sent
+
+
+#: URLs glued to the one before, a ``://`` inside its authority (#4040).
+_URLS_GLUED_TO_A_URL = [
+    "https://h,https://SEK@g/o/r",
+    "see https://a.b;https://u:SEK@g/x",
+    repr("a https://h\thttps://u:SEK@g/o/r"),
+    json.dumps("a https://h\nhttps://u:SEK@g/o/r"),
+]
+
+
+@pytest.mark.parametrize("text", _URLS_GLUED_TO_A_URL)
+def test_a_url_glued_to_the_one_before_has_its_credentials_redacted(
+    text: str,
+) -> None:
+    """A URL whose ``://`` falls inside the authority of the one before,
+    with nothing between them, is redacted in every part of a report: the
+    event, the log, ``context.json``, ``config.yaml`` (#4040)."""
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    sent = crash_report._redact_event({"extra": {"x": text}}, None)["extra"]["x"]
+    assert "SEK" not in sent and "@g/" in sent, sent
+    log = redacted_url(crash_report._scrub_log_text(text + "\n"))
+    assert "SEK" not in log and "@g/" in log, log
+    context = crash_report._redacted(crash_report._scrubbed_context({"argv": [text]}))
+    assert "SEK" not in json.dumps(context), context
+    config = _sent_config(f"map:\n  source: {json.dumps(text)}\n")
+    assert "SEK" not in config and "@g/" in config, config
 
 
 def test_a_config_is_sent_as_before_3088_with_spans_filtered() -> None:
@@ -3638,9 +4539,9 @@ def test_only_the_last_scrub_of_a_text_runs_the_glued_pass(
         record(text, "last" if last else "log")
         return log(text, continued, last)
 
-    def scrub_argument(text: str) -> str:
-        record(text, "argument")
-        return argument(text)
+    def scrub_argument(text: str, last: bool = True) -> str:
+        record(text, "last" if last else "argument")
+        return argument(text, last)
 
     monkeypatch.setattr(crash_report, "_scrub_log_text", scrub_log)
     monkeypatch.setattr(crash_report, "_scrub_argument", scrub_argument)
@@ -4230,6 +5131,89 @@ def test_a_signed_secret_name_in_a_log_line_is_filtered(line: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (
+            "INFO run ++api_token==QFPRSRQQCZWN server.host=x",
+            "INFO run ++api_token=[Filtered] server.host=x",
+        ),
+        ("INFO run db.password==abcdef x=1", "INFO run db.password=[Filtered] x=1"),
+        ("INFO run --token===abc x=1", "INFO run --token=[Filtered] x=1"),
+        ("INFO run 'db.password==a b' x=1", "INFO run 'db.password=[Filtered]' x=1"),
+        ('INFO ["--password==abc", "x=1"]', 'INFO ["--password=[Filtered]", "x=1"]'),
+        # Glued to a quote, the second pass's name= (#3088).
+        ("INFO x'api_token==SECRET y=1", "INFO x'api_token=[Filtered] y=1"),
+    ],
+)
+def test_a_secret_value_starting_with_equals_is_filtered(
+    line: str, expected: str
+) -> None:
+    """A secret name's ``==`` is its ``=`` and a value that starts with
+    ``=`` (#4013)."""
+    assert crash_report._scrub_log_text(line) == expected
+    sent = crash_report._sent_log_text((line + "\n").encode(), None)
+    assert sent.decode() == expected + "\n"
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["if x==1 and y==2: z", "a==b c==d", "INFO count==3 'n==4' x'k==5", "x=1 y==2"],
+)
+def test_a_comparison_of_no_secret_is_kept(line: str) -> None:
+    """A ``name==`` named like no secret is a comparison, kept (#4013)."""
+    assert crash_report._scrub_log_text(line) == line
+
+
+def test_log_assignments_reads_a_secret_name_equals_as_an_assignment() -> None:
+    """:func:`_log_assignments` finds what the pattern does, and a
+    secret-named ``name==`` too, as ``name=`` with a value from the second
+    ``=`` (#4013): checked against a reading of each position in turn."""
+    import random
+    import re
+
+    candidate = re.compile(r"(?<![\w'\".\-/@])(['\"]?)[+~-]*([A-Za-z_][\w.\-/@]*)=")
+
+    def reference(line: str) -> list[tuple[int, int, str, str]]:
+        found = []
+        pos = 0
+        while pos < len(line):
+            m = candidate.match(line, pos)
+            if m is not None and (
+                line[m.end() : m.end() + 1] != "="
+                or crash_report._key_named_like_a_secret(m.group(2))
+            ):
+                found.append((m.start(), m.end(), m.group(1), m.group(2)))
+                pos = m.end()
+            else:
+                pos += 1
+        return found
+
+    pieces = ["token", "password", "db.", "x", "=", "==", "+", "~", "-", "'", '"']
+    pieces += ["/", "@", " ", "_", "9", "\u00e9"]
+    rng = random.Random(4013)
+    for _ in range(20000):
+        line = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 12)))
+        assert crash_report._log_assignments(line) == reference(line), line
+
+
+def test_a_log_line_of_signs_before_a_long_name_equals_is_read_in_linear_time() -> None:
+    """The name of a ``name==`` is checked once, not again from each sign of
+    the run before it (#4013): about 30 seconds otherwise."""
+    import time
+
+    for line in (
+        "+" * 40000 + "a" * 40000 + "==x",
+        "+~" * 20000 + "db." * 13000 + "password==leak",
+        "x'" + "a" * 80000 + "==x",
+        "token==leak " * 20000,
+    ):
+        start = time.monotonic()
+        scrubbed = crash_report._scrub_log_text(line)
+        assert time.monotonic() - start < 2.0
+        assert "leak" not in scrubbed
+
+
+@pytest.mark.parametrize(
     ("text", "want"),
     [
         ("--password: x", "--password: [Filtered]"),
@@ -4323,3 +5307,604 @@ def test_key_and_sid_are_not_filtered_and_auth_only_as_the_whole_name() -> None:
         assert _name_is_secret(name), name
     assert _scrub_log_text("key=a sid=b auth=c") == "key=a sid=b auth=[Filtered]"
     assert _scrub_argument("+db.key=a") == "+db.key=a"
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("x=1 db.password=a b==c next=2", "x=1 db.password=[Filtered] next=2"),
+        ("db.password=hunter2 rest==x tail", "db.password=[Filtered]"),
+        ("password=a b==c ++d==e f=1", "password=[Filtered] f=1"),
+        # A comparison after a secret value is filtered with it: it may be
+        # of the value (#4028).
+        ("token=abc assert a==b", "token=[Filtered]"),
+        # A secret-named name== still ends the value, filtered itself (#4013).
+        ("password=a b==c token==d e=1", "password=[Filtered] token=[Filtered] e=1"),
+        ("password=a b==c +api_token==d", "password=[Filtered] +api_token=[Filtered]"),
+        # Glued to a quote, the second pass's name= (#3088).
+        ("x'password=a b==c next=2", "x'password=[Filtered] next=2"),
+        # Up to the line's end only.
+        ("token=a b==c\nnext b==c", "token=[Filtered]\nnext b==c"),
+        # Never anything of a URL, whose credentials are redacted after.
+        ("token=a b==c https://u:p@h/ x", "token=[Filtered] https://u:p@h/ x"),
+        # A blank kept before it.
+        ("password=a x==1 =s3://u:p@h", "password=[Filtered] s3://u:p@h"),
+        # A quoted value too, its quotes filtered with it.
+        ('password="a b" x==1 y', "password=[Filtered]"),
+    ],
+)
+def test_a_comparison_does_not_end_a_secret_value(line: str, expected: str) -> None:
+    """A `` name==`` named like no secret is no override: the secret value
+    before it goes on over it, to the next `` name=`` (#4028)."""
+    assert crash_report._scrub_log_text(line) == expected
+    sent = crash_report._sent_log_text((line + "\n").encode(), None)
+    assert sent.decode() == expected + "\n"
+    event: dict[str, Any] = {
+        "extra": {"message": line},
+        "breadcrumbs": {"values": [{"message": line}]},
+        "exception": {"values": [{"value": line}]},
+    }
+    crash_report._scrub_event(event)
+    assert event["extra"]["message"] == expected
+    assert event["breadcrumbs"]["values"][0]["message"] == expected
+    assert event["exception"]["values"][0]["value"] == expected
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["x=1 y=a b==c z=2", "user=a b==c", "assert a==b", "if x==1 and y==2: z"],
+)
+def test_a_comparison_after_no_secret_value_is_kept(line: str) -> None:
+    """Only a secret value goes on over a comparison (#4028)."""
+    assert crash_report._scrub_log_text(line) == line
+
+
+def test_a_secret_value_over_many_comparisons_is_read_in_linear_time() -> None:
+    """The next `` name=`` is searched for on from each comparison, not
+    again from the value's start (#4028)."""
+    import time
+
+    def seconds(unit: str, count: int) -> float:
+        line = "password=x" + unit * count + " leak"
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            scrubbed = crash_report._scrub_log_text(line)
+            best = min(best, time.perf_counter() - start)
+        if "://" not in unit:  # never a URL's, nor what follows it
+            assert "leak" not in scrubbed
+        return best
+
+    units = [" a==", " +~a==", " a==1 password=x", " a==1 https://h/"]
+    units.append(" a==1 https://h/ x'token=a")  # values cut before a URL
+    for unit in units:
+        count = 40000 // len(unit)
+        small = seconds(unit, count // 8)
+        assert seconds(unit, count) < max(16 * small, 0.5), unit
+
+
+def test_many_values_on_one_long_line_are_read_past_comparisons_in_linear_time() -> (
+    None
+):
+    """The end of a line is searched for once, not again from each value
+    on it (#4028): about 5 seconds otherwise for 1.6 million characters."""
+    import time
+
+    from autoware_carla_scenario import crash_report_scrub as scrub
+
+    def seconds(count: int) -> float:
+        text = "token=[Filtered] a==1 " * count
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            scrubbed = scrub._past_comparisons(text)
+            best = min(best, time.perf_counter() - start)
+        assert scrubbed == " ".join(["token=[Filtered]"] * count)
+        return best
+
+    small = seconds(5_000)
+    # 16 times as long a line: about 16 times as long, about 60 times when
+    # the end of the line is searched for from each value.
+    assert seconds(80_000) < max(32 * small, 0.5)
+
+
+def test_the_comparison_pass_only_takes_characters_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What :func:`_past_comparisons` makes of the scrub's output is that
+    output with characters taken out, each run of them right after a
+    ``[Filtered]`` (#4028): it sends nothing the scrub before it did not."""
+    import random
+    import re
+
+    from autoware_carla_scenario import crash_report_scrub as scrub
+
+    def taken_out_after_filtered(before: str, after: str) -> bool:
+        # `after` split at its [Filtered]: `before` is the same parts, each
+        # [Filtered] followed by whatever was taken out -- after a blank
+        # kept before a URL, when the part starts with one.
+        first, *rest = after.split(scrub._FILTERED)
+        pattern = re.escape(first)
+        for part in rest:
+            taken = "(?s:.*?)" + re.escape(part)
+            if part[:1] in (" ", "\t"):
+                taken = f"(?:{taken}|{re.escape(part[0])}(?s:.*?){re.escape(part[1:])})"
+            pattern += re.escape(scrub._FILTERED) + taken
+        return re.fullmatch(pattern, before) is not None
+
+    pieces = ["password=", "token=", "db.password=", " b==", " x==y", " a==1"]
+    pieces += [" auth: ", " e=f", "'", '"', " ", "\t", "\n", "+api_token==", "é"]
+    pieces += [" https://u:p@h/", "s3://h", "\\'", "[Filtered]", "x=", "=="]
+    rng = random.Random(4028)
+    lines = []
+    for _ in range(4000):
+        parts = []
+        for k in range(rng.randint(1, 10)):
+            parts.append(rng.choice(pieces))
+            if rng.random() < 0.6:
+                parts.append(f"M{k}")
+        lines.append("".join(parts))
+    real = scrub._past_comparisons
+    # Without the step after it (#4033), which reads the text it sends.
+    monkeypatch.setattr(scrub, "_swallowed_quote_cuts", lambda *_: [])
+    changed = 0
+    for line in lines:
+        after = scrub._scrub_log_text(line)
+        monkeypatch.setattr(scrub, "_past_comparisons", lambda text: text)
+        before = scrub._scrub_log_text(line)
+        monkeypatch.setattr(scrub, "_past_comparisons", real)
+        assert real(before) == after, line
+        assert taken_out_after_filtered(before, after), (line, before, after)
+        changed += before != after
+    assert changed > 100
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("token=abc 'db.password=foo bar=baz'", "token=[Filtered]'"),
+        ("password=a 'token=d e=f' g=h", "password=[Filtered]' g=h"),
+        ('password=a "token=d e=f', "password=[Filtered]"),
+        (
+            "INFO token=abc 'db.password=foo bar=baz' tail=1",
+            "INFO token=[Filtered]' tail=1",
+        ),
+        ('token=abc\t"api_key=1 x=2", next', 'token=[Filtered]", next'),
+        (
+            "token=abc 'db.password=foo bar=baz'\nx=1 'y z'",
+            "token=[Filtered]'\nx=1 'y z'",
+        ),
+    ],
+)
+def test_a_quoted_secret_inside_an_unquoted_one_is_filtered_to_its_closing_quote(
+    text: str, expected: str
+) -> None:
+    """A quoted secret-named ``name=`` that starts inside the value of an
+    unquoted one, which the scrub ends at a `` name=`` inside the quotes,
+    is filtered on to its closing quote, or its line's end: in the log, a
+    breadcrumb's message and a captured log record's (#4033)."""
+    assert crash_report._scrub_log_text(text) == expected
+    event: dict[str, Any] = {
+        "extra": {"message": text},
+        "breadcrumbs": {"values": [{"message": text}]},
+    }
+    crash_report._scrub_event(event)
+    assert event["extra"]["message"] == expected
+    assert event["breadcrumbs"]["values"][0]["message"] == expected
+    assert crash_report._sent_log_text(text.encode(), None).decode() == expected
+
+
+def test_a_secret_name_inside_a_value_is_filtered_in_a_captured_message() -> None:
+    """A captured log record's message, scrubbed as extra data first, loses
+    what the log's scrub of it does after a ``[Filtered]``: a secret
+    ``name: `` inside a secret value, to the line's end (#4033)."""
+    text = "password=a auth: d x=1 tail\nnext=1"
+    event: dict[str, Any] = {"extra": {"message": text}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["message"] == "password=[Filtered]\nnext=1"
+    assert crash_report._scrub_log_text(text) == "password=[Filtered]\nnext=1"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x=1 'user=foo bar=baz'",
+        "x=1 'user=foo bar=baz' tail=2",
+        "token=abc 'user=foo bar=baz'",
+        "token=abc it's x=1 'y z'",
+        "token=abc 'db.password=foo' bar=baz 'kept'",
+    ],
+)
+def test_quoted_text_after_a_value_it_does_not_hold_is_kept(text: str) -> None:
+    """Only a secret value whose opening quote a ``[Filtered]`` holds goes
+    on to its closing quote: quoted text after a value named like no
+    secret, of a quoted name named like none, or after a quoted secret
+    value closed inside the ``[Filtered]``, is kept as before (#4033)."""
+    from autoware_carla_scenario import crash_report_scrub as scrub
+
+    before = scrub._past_doubled_quotes(
+        scrub._past_comparisons(crash_report._scrub_log_text(text, last=False))
+    )
+    assert crash_report._scrub_log_text(text) == before
+    event: dict[str, Any] = {"extra": {"message": text}}
+    crash_report._scrub_event(event)
+    assert event["extra"]["message"] == before
+
+
+def test_a_quoted_secret_inside_a_value_is_not_filtered_into_a_url() -> None:
+    """The rest of the quoted value ends before a URL, whose credentials
+    are redacted after the scrub (#4033)."""
+    from autoware_carla_scenario.maps.source import redacted_url
+
+    text = "token=abc 'db.password=foo bar=baz https://u:pw@host/x q'"
+    scrubbed = crash_report._scrub_log_text(text)
+    assert scrubbed == "token=[Filtered] https://u:pw@host/x q'"
+    assert redacted_url(scrubbed) == "token=[Filtered] https://u:***@host/x q'"
+
+
+def test_the_swallowed_quote_step_only_takes_characters_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What the scrub sends with the step of #4033 is what it sends without
+    it, with characters taken out, each run of them right after a
+    ``[Filtered]``, on as many lines: it sends nothing more."""
+    import random
+    import re
+
+    from autoware_carla_scenario import crash_report_scrub as scrub
+
+    def taken_out_after_filtered(before: str, after: str) -> bool:
+        # `before` is `after` split at its [Filtered], each [Filtered]
+        # followed by whatever was taken out on its line.
+        first, *rest = after.split(scrub._FILTERED)
+        pattern = re.escape(first)
+        for part in rest:
+            pattern += re.escape(scrub._FILTERED) + "[^\\n]*?" + re.escape(part)
+        return re.fullmatch(pattern, before, re.DOTALL) is not None
+
+    pieces = ["password=", "token=", "db.password=", " b==", " auth: ", " e=f"]
+    pieces += ["'", '"', "'\"'\"'", "\\'", "''", " ", "\t", "\n", "é", "x='"]
+    pieces += [" https://u:p@h/", " 'api_key=", ' "token=', " 'user=", "[Filtered]"]
+    rng = random.Random(4033)
+    real = scrub._swallowed_quote_cuts
+    changed = 0
+    for _ in range(4000):
+        parts = []
+        for k in range(rng.randint(1, 10)):
+            parts.append(rng.choice(pieces))
+            if rng.random() < 0.6:
+                parts.append(f"M{k}")
+        text = "".join(parts)
+        after = scrub._scrub_log_text(text)
+        monkeypatch.setattr(scrub, "_swallowed_quote_cuts", lambda *_: [])
+        before = scrub._scrub_log_text(text)
+        monkeypatch.setattr(scrub, "_swallowed_quote_cuts", real)
+        assert after.count("\n") == before.count("\n"), (text, before, after)
+        assert taken_out_after_filtered(before, after), (text, before, after)
+        changed += before != after
+    assert changed > 30
+
+
+def test_only_what_follows_a_filtered_is_taken_out() -> None:
+    """:func:`_removed_after_filtered` keeps a line that differs otherwise,
+    or would lose anything of a URL (#4033)."""
+    from autoware_carla_scenario import crash_report_scrub as scrub
+
+    take = scrub._removed_after_filtered
+    assert take("a=[Filtered] b c\nd", "a=[Filtered]\nd") == "a=[Filtered]\nd"
+    assert take("a=[Filtered] b c", "a=[Filtered] c") == "a=[Filtered] c"
+    assert take("a=[Filtered] b c", "x=[Filtered]") == "a=[Filtered] b c"
+    assert take("a=[Filtered] b c", "a=[Filtered] b") == "a=[Filtered] b c"
+    assert take("a=[Filtered] b", "a=[Filtered] b [Filtered]") == "a=[Filtered] b"
+    assert take("a=[Filtered] b\nc", "a=[Filtered]") == "a=[Filtered] b\nc"
+    url = "a=[Filtered] s://u:p@h/ c"
+    assert take(url, "a=[Filtered] c") == url
+    assert take("s://u:p[Filtered] b c", "s://u:p[Filtered] c") == (
+        "s://u:p[Filtered] b c"
+    )
+
+
+def test_many_quoted_secrets_inside_values_are_read_in_linear_time() -> None:
+    """A line of many quoted secret values that ``[Filtered]`` values hold
+    the opening quote of is read once from each (#4033)."""
+    import time
+
+    def seconds(count: int) -> float:
+        text = (
+            "token=a 'password=b c=d' "
+            + "token=a 'x=1' \\'api_key=b c=d' e=f " * count
+            + "token=a 'password=b c=d' " * count
+        )
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            crash_report._scrub_event({"extra": {"message": text}})
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    small = seconds(500)
+    assert seconds(8_000) < max(32 * small, 0.5)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A quoted repr() key of any characters, checked as a dict key is.
+        ("{'db password': 'hunter2'}", "{'db password': [Filtered]}"),
+        (
+            '{"Secret Key": "hunter2", "lane": 3}',
+            '{"Secret Key": [Filtered], "lane": 3}',
+        ),
+        ("{'aws:secret': 'x'}", "{'aws:secret': [Filtered]}"),
+        ("{'2fa_token': 'x'}", "{'2fa_token': [Filtered]}"),
+        ("{'$password': 'x'}", "{'$password': [Filtered]}"),
+        ("{'\u00c4Password': 'x'}", "{'\u00c4Password': [Filtered]}"),
+        ("{'it\\'s a secret': 'x'}", "{'it\\'s a secret': [Filtered]}"),
+        ('{"it\'s a secret": "x", "a": 1}', '{"it\'s a secret": [Filtered], "a": 1}'),
+        # A ('name', value) pair: an OrderedDict before 3.12, headers.
+        (
+            "OrderedDict([('password', 'hunter2')])",
+            "OrderedDict([('password', [Filtered])])",
+        ),
+        (
+            "[('Authorization', 'Bearer x'), ('Accept', 'json')]",
+            "[('Authorization', [Filtered]), ('Accept', 'json')]",
+        ),
+        ('("api token", b"x")', '("api token", [Filtered])'),
+        # A name: value whose name is a phrase.
+        ("Secret Key: hunter2", "Secret Key: [Filtered]"),
+        ("AWS Secret Access Key: hunter2", "AWS Secret Access Key: [Filtered]"),
+        ("API Token: x", "API Token: [Filtered]"),
+        # Blanks around the =, a quote after the colon.
+        ("password = hunter2", "password =[Filtered]"),
+        ("my_token  =  x y", "my_token  =[Filtered]"),
+        ("password\t=x", "password\t=[Filtered]"),
+        ('password:"hunter2"', "password:[Filtered]"),
+        ("password:'hunter2' x", "password:[Filtered]"),
+        (
+            'error at line 3: password = "hunter2"',
+            "error at line 3: password =[Filtered]",
+        ),
+        ("password = a b==c next=2", "password =[Filtered] next=2"),
+        ("password=hunter2", "password=[Filtered]"),
+    ],
+)
+def test_a_secret_name_the_dict_walk_filters_is_filtered_in_text(
+    text: str, expected: str
+) -> None:
+    """A name the dict walk reads as a secret is one in a ``repr()`` and a
+    log line too: a quoted key of any characters, a ``('name', value)``
+    pair, a ``name: value`` whose name is a phrase, a ``name = value`` and
+    a ``name:"value"`` (#4073)."""
+    from autoware_carla_scenario.crash_report_scrub import _scrub_log_text
+
+    assert _scrub_log_text(text) == expected
+    sent = crash_report._sent_log_text((text + "\n").encode(), None)
+    assert sent.decode() == expected + "\n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ERROR: token expired",
+        "INFO the token was refreshed at: noon",
+        "Retry the token refresh, attempt: 3",
+        "a == b",
+        "token == expected",
+        "if token == expected: x",
+        "token != x",
+        "token += 1",
+        "x = 1 count = 3",
+        "{'a b': 'x', 'c': 'token'}",
+        "('lane count', 3)",
+        "OrderedDict([('lane', 'x'), ('speed', 3)])",
+        "Don't, it's fine: really",
+        "url https://h:443/token x",
+        "time 12:00 token:abc",
+        "('a', 'b') 'x': 'password'",
+    ],
+)
+def test_text_named_like_no_secret_by_the_wider_grammar_is_kept(text: str) -> None:
+    """The quoted keys, pairs, phrases and blanks read as names since #4073
+    filter nothing named like no secret: prose with ``token`` after its
+    colon, comparisons, a blank-separated ``name =`` of no secret, a key or
+    pair whose name holds no secret (#4073)."""
+    from autoware_carla_scenario.crash_report_scrub import _scrub_log_text
+
+    assert _scrub_log_text(text) == text
+
+
+def test_the_wider_grammar_keeps_what_was_filtered_before() -> None:
+    """A single word before a colon is read as before (#2725): a phrase
+    only adds names, and ``password_hint`` holds ``password``, as
+    ``password_file`` does, on purpose; a quoted key named like no secret
+    is read inside too, as before (#4073)."""
+    from autoware_carla_scenario.crash_report_scrub import _scrub_log_text
+
+    assert _scrub_log_text("Failed to read token: file not found") == (
+        "Failed to read token: [Filtered]"
+    )
+    assert _scrub_log_text("password_hint: x") == "password_hint: [Filtered]"
+    assert _scrub_log_text("{'password_hint': 'x'}") == "{'password_hint': [Filtered]}"
+    assert _scrub_log_text("Basic auth: x") == "Basic auth: [Filtered]"
+    # The whole phrase is checked as a dict key is: `auth` only whole.
+    assert _scrub_log_text("Basic Auth header: x") == "Basic Auth header: x"
+    assert "SEK" not in _scrub_log_text("{'x auth=SEK': 1}")
+    assert _scrub_log_text("x 'token=a b'") == "x 'token=[Filtered]'"
+
+
+def test_a_frame_local_s_repr_with_a_spaced_secret_key_is_filtered() -> None:
+    """Through the SDK's serializer: a local whose ``repr()`` holds a quoted
+    key with a space is filtered as one without (#4073)."""
+    from sentry_sdk.serializer import serialize
+
+    class Local:
+        def __repr__(self) -> str:
+            return "{'api token': 'hunter7', 'apiToken': 'hunter8'}"
+
+    frame = {"function": "f", "vars": {"v": Local()}}
+    event = serialize(
+        {"exception": {"values": [{"type": "E", "stacktrace": {"frames": [frame]}}]}}
+    )
+    sent = crash_report._redact_event(event, None)
+    (value,) = sent["exception"]["values"]
+    assert value["stacktrace"]["frames"][0]["vars"]["v"] == (
+        "{'api token': [Filtered], 'apiToken': [Filtered]}"
+    )
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "'a b ",  # quotes no colon follows
+        "\"a 'b ",
+        "('a ",  # pairs no comma closes
+        "('a' ",
+        "'a\\' ",  # escaped quotes
+        '\\"a ',  # quotes after a backslash, which open no name
+        "x\\'b ",
+        "x y z: ",  # phrases before colons
+        "a a a a ",  # a phrase no colon ends
+        "token \t ",  # blanks before no =
+        "token == ",  # comparisons
+        "{'x': 1, ",  # keys named like no secret
+        "'",  # the reviewer's runs
+        "\\'",
+        "('",
+        "a b c d : ",
+        " = = = ",
+        "password = ",  # secret names with blanks before =
+        "'db password': ",  # secret wide keys
+        "Secret Key: ",
+    ],
+)
+def test_the_wider_names_are_read_in_linear_time(unit: str) -> None:
+    """The quoted names, pairs, phrases and blanks of #4073 keep the scrub
+    linear: each quote, word and blank is read from once."""
+    import time
+
+    def seconds(count: int) -> float:
+        text = unit * count + "password=leak"
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            scrubbed = crash_report._scrub_log_text(text)
+            best = min(best, time.perf_counter() - start)
+        assert "leak" not in scrubbed
+        return best
+
+    small = seconds(1_000)
+    assert seconds(16_000) < max(48 * small, 0.5)
+
+
+def test_the_wider_names_never_send_what_the_scrub_before_filtered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The names read since #4073 are filtered after the scrub, on what it
+    sends (:func:`_wider_filtered`): a wide key before a log line's own
+    secret (``'db password': password: x``) never sends a secret the scrub
+    without them filters.  Random texts of wide keys and pairs, then
+    ``name: ``, ``name=``, ``name =``, ``--name`` and a PEM-like value over
+    lines, each secret a marker of its own."""
+    import random
+
+    from autoware_carla_scenario import crash_report_scrub as scrub
+
+    prefixes = [
+        "'db password': ",
+        "'api token': ",
+        "Invalid value for 'secret key': ",
+        "{'my token': ",
+        "('password', ",
+        "'x': ",
+        "OrderedDict([('auth', ",
+        "b'",
+        "Secret Key: ",
+        "password = ",
+        "",
+    ]
+    forms = [
+        "password: {}",
+        "token: {} {}",
+        "password={} {}",
+        "token=a {} {}",
+        "--password {}",
+        "b'token={} {}' tail {}",
+        "Secret Key: {}",
+        "password = {} {}",
+        'password:"{}"',
+        "'db.password={} {}' x=1",
+        "password: '{}\n{}\n{}'\n}}",
+        "https://u:{}@h/ x",
+        "{}",
+    ]
+    rng = random.Random(4073)
+    texts = []
+    for _ in range(3000):
+        parts = []
+        for _ in range(rng.randint(1, 3)):
+            parts.append(rng.choice(prefixes))
+            form = rng.choice(forms)
+            parts.append(form.format(*["SEK"] * form.count("{}")))
+            parts.append(rng.choice(["", " ", ", ", "\n", "' ", ") "]))
+        text = "".join(parts)
+        count = 0
+        while "SEK" in text:  # each secret a marker of its own
+            text = text.replace("SEK", f"M{count:04d}Q", 1)
+            count += 1
+        texts.append(text)
+
+    def markers(scrubbed: str) -> set[str]:
+        return set(re.findall(r"M\d{4}Q", scrubbed))
+
+    scrubs: tuple[Callable[[str], str], ...] = (
+        scrub._scrub_log_text,
+        scrub._scrub_argument,
+        crash_report._scrub_string,
+        lambda text: crash_report._scrub_string(repr(text)),
+    )
+    now = [[markers(fn(text)) for fn in scrubs] for text in texts]
+    monkeypatch.setattr(scrub, "_wider_filtered", lambda text, argument=False: text)
+    for text, sent in zip(texts, now, strict=True):
+        for fn, new in zip(scrubs, sent, strict=True):
+            assert new <= markers(fn(text)), (text, new - markers(fn(text)))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Invalid value for 'db password': password: SEK0",
+        "Invalid value for 'api token': token: SEK0 SEK1",
+        "'api token': password=SEK0 SEK1",
+        "{'my token': password: '-----BEGIN KEY-----\nSEK0\n-----END KEY-----'\n}",
+        "'my token': b'token=A SEK0' tail SEK1 more",
+        "Bad 'secret key': Secret Key: SEK0",
+        "Error in 'client secret': password = SEK0",
+    ],
+)
+def test_a_wide_key_before_a_log_line_s_secret_takes_nothing_from_it(
+    text: str,
+) -> None:
+    """A secret-named wide key's value ends at a blank; filtered after the
+    scrub, it no longer hides the secret name in it from the line's own
+    rules, nor the lines that value goes on over (#4073)."""
+    from autoware_carla_scenario import crash_report_scrub as scrub
+
+    assert "SEK" not in scrub._scrub_log_text(text)
+    assert "SEK" not in crash_report._scrub_string(text)
+    assert "SEK" not in crash_report._scrub_string(repr(text))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "FAILED test_x.py::test_tokenizer - AssertionError: expected 1",
+        "Session timeout: 30",
+        "token_count_test - ValueError: bad",
+    ],
+)
+def test_a_phrase_of_no_plain_secret_word_is_kept(text: str) -> None:
+    """A phrase counts by its plain words only, letters and digits: not an
+    identifier with ``_`` or a lone ``-``, nor an exact name such as
+    ``session`` among other words (#4073)."""
+    assert crash_report._scrub_log_text(text) == text

@@ -95,7 +95,16 @@ sends shows them redacted, as the rest of the framework does
 (`https://oauth2:***@host/o/r`; see [Maps](maps.md)): `context.json`,
 `config.yaml`, `log.txt`, `traceback.txt`, every string of `event.json` (the
 local variables, the command line, the breadcrumbs) and `repro.sh` too. Only
-the userinfo of a URL is redacted, not a token in its query. A `repro.sh`
+the userinfo of a URL is redacted, not a token in its query. A password
+holding a raw `/`, `?`, `#` or `://` (`https://u:p/q@host/o/r`) is redacted
+up to its `@`, unless it starts with a digit, which reads as a port. So a
+`host:` followed by anything but a digit, and an `@` later in the URL, is
+redacted too (`https://host:x/a@b` reads `https://host:***@b`); a template
+(`${oc.env:VAR,host}`, `host:${PORT}`) is not. A token given
+as the user name (`https://TOKEN@host/o/r`) is redacted even with letters
+glued before the scheme, as a `repr()` glues the `t` of a tab
+(`'clone\thttps://***@host/o/r'`). The userinfo of a URL glued to the one
+before it (`https://h,https://TOKEN@g/o/r`) is redacted too. A `repro.sh`
 that holds a redacted URL does not run as it is: a comment at its top says so.
 Put the credentials back (`***`) before running it, or pass the source again
 as an extra argument, which comes after the script's own and wins:
@@ -242,14 +251,30 @@ The rule applies to:
 - the text the Sentry SDK writes in place of a value it does not walk (a
   dict nested deeper than five levels, a dataclass, a pydantic model, an
   `argparse.Namespace`): in that `repr()`, the value of `'password': ...` or
-  `"password": ...`, and of `token=...`, becomes `[Filtered]`, the rest of
+  `"password": ...`, of `token=...`, and of a pair `('password', ...)` (an
+  `OrderedDict`'s `repr()` before Python 3.12, a list of headers such as
+  `[('Authorization', 'Bearer ...')]`) becomes `[Filtered]`, the rest of
   the text kept -- a `bytes` or prefixed string value (`b'...'`, `rb"..."`)
-  whole;
+  whole. A quoted name may hold any characters but a line break, as a dict
+  key may (a `\` escapes the character after it, and a quote right after a
+  `\` opens no name), and is checked as one is: `'db password'`,
+  `'aws:secret'` and `'2fa_token'` are filtered (#4073);
 - every string value of a local (and of the request, the extra data, the
   user, the contexts and the breadcrumbs' and spans' data), or in a list of
   them, scrubbed as the log below is: its `repr()` pairs, and on each line a
   secret-named `name=value` to the next ` name=` or the line's end, and a
-  secret-named `name: value` to the line's end. An unquoted override such as
+  secret-named `name: value` to the line's end. Since #4073, also a secret
+  `name = value`, with blanks before a `=` that is no `==` (to the next
+  ` name=` or the line's end), a `name:"value"`, with a quote right after
+  the colon, and a `name: ` of up to three words before the colon of which
+  one plain word (letters and digits, not an identifier with `_`) holds
+  `token`, `password`, `passwd`, `secret` or `credential` (`Secret Key: ...`,
+  `AWS Secret Access Key: ...`; not `test_tokenizer - AssertionError: ...`).
+  These, and the `repr()` names and pairs of #4073 above, are filtered
+  last, on the scrubbed text: only on their line, never into a URL, and
+  never so that anything the rest of the scrub filters is sent (a secret
+  value over several lines is followed only from a name read before #4073).
+  An unquoted override such as
   `db.password=correct horse battery` becomes `db.password=[Filtered]`, not
   `[Filtered] horse battery`, and `password: hunter2` becomes
   `password: [Filtered]`. The SDK sends every local as its `repr()`
@@ -268,6 +293,21 @@ The rule applies to:
   or a dotted part of it, looks like a secret (`db.password=...`,
   `+api_token=...`, `--token=...`) has its value sent as `[Filtered]`, and
   the sent `repro.sh`, written again from that, says to put the values back;
+  in an argument whose value is a whole command line (`shlex.join`, a
+  list's `repr()`, JSON or YAML), a secret-named value that a quote opens
+  before its name is filtered to that quote's closing quote: the rest of the
+  quoted text is dropped, which can include other arguments inside the same
+  quotes (`CMD="--token=abc --map 'Town 01'" y=2` is sent as
+  `CMD="--token=[Filtered]" y=2`), while the `context.json` and `repro.sh`
+  written to disk keep them (#4031); a `\` inside `shlex.join`'s quotes
+  (`'--password=c\'"'"'SECRET'`) is part of the value, as the shell reads
+  it, so such a value is filtered to its closing quote too (#4035); and a
+  secret-named `name: ` inside an argument has its value filtered too: to
+  the closing quote of the argument when a quote comes just before the name
+  (to the line's end when none closes it there), or else, as a `name=`
+  value, to the next ` name=` on the line or its end:
+  `+x='++api_token: a''b'` is sent as `+x='++api_token: [Filtered]'`
+  (#4037);
 - in a dict- or list-valued override, a key that looks like a secret
   (any key Hydra takes, checked a part at a time: `{password:...}`,
   `{db.auth:...}`, `{aws/secret_key:...}`) has its value filtered to the end
@@ -286,26 +326,69 @@ The rule applies to:
   holds ` word=` is cut there), a `repr()` pair
   as above, or a `name: value` (whose value runs to the end of the line)
   named like a secret, such as a logged `db.password=...` of a sweep case.
-  A secret value that opens a quote and leaves it open at the end of its
-  line (`'db.password=-----BEGIN ...`, `private_key: '-----BEGIN ...`, a
-  dict-valued override's `{private_key:'-----BEGIN ...`; or a quote left
-  open anywhere in the rest of a line a secret value is filtered to the end
-  of, such as a later secret's) goes on to a later line only
-  when all of these hold: every line between is a key or base64 line
-  (blanks around it, then only `A-Z a-z 0-9 + / _ -`, and `=` only as
-  padding at its end) or a PEM armour line
-  (`-----BEGIN ` or `-----END `, then upper-case letters, digits and spaces,
-  then `-----`); the line it closes on starts with
-  such a line followed by the same quote and then the line's end, a `,`, a
-  closing bracket, a blank or a quote; and the lines between and it are 200
-  or fewer. Then those lines are left out, and the closing line up to its
-  quote; the rest of that line (another key or override) is kept, and
-  filtered as any line, and the lines after it kept. A `shlex.join`-quoted
-  argument's `'"'"'` counts as one `'`. Otherwise the value ends
-  with its line, as before, and no line is left out: a log line or a
-  traceback frame, with words or other punctuation in it, never goes with
-  it (#3105). Each line then takes a second pass too (#3088), described
-  under [Two line passes](#two-line-passes) below;
+  A secret name followed by `==` is one too, whose value starts with `=`:
+  `db.password==abc` is sent as `db.password=[Filtered]` (#4013); `x==1`,
+  named like no secret, is a comparison and is kept. Such a comparison does
+  not end a secret value, quoted or not, which may hold one: after the
+  scrub, the value is filtered on over it to the next ` name=` or the
+  line's end (never into a URL), so `x=1 db.password=a b==c next=2` is sent as
+  `x=1 db.password=[Filtered] next=2`, and a comparison logged after a
+  secret value (`token=abc assert a==b`) is filtered with it (#4028). A
+  secret-named ` token==` still ends it, filtered itself. A secret value
+  whose name a `'` comes before and that the scrub ended at a YAML doubled `''` (a YAML
+  list of overrides writes `a'b` as `'a''b'`) is filtered on, after the
+  scrub, to the `'` that closes it on its line when a `,`, a closing bracket
+  or the line's end follows that `'`, so
+  `[scenario, '++api_token=a''bSECRET', x=1]` is sent as
+  `[scenario, '++api_token=[Filtered]', x=1]` (#4035); a `"` and a doubled
+  `""` likewise, so `[scenario, "++api_token=a""bSECRET", x=1]` is sent as
+  `[scenario, "++api_token=[Filtered]", x=1]` (#4037).
+  A quoted secret `name=` that starts inside an unquoted secret's value,
+  which the scrub ends at a ` name=` inside those quotes, is filtered on,
+  after the scrub, to its closing quote (read as below) or its line's end
+  (never into a URL), so `token=abc 'db.password=foo bar=baz' x=1` is sent
+  as `token=[Filtered]' x=1`; and a captured log record's message is
+  filtered as far as the log's own scrub filters it, so
+  `password=a auth: d x=1` is sent as `password=[Filtered]` there too
+  (#4033).
+  The closing quote of a quoted value (#4012):
+
+    - is not one escaped with a `\` (`\'` in a list's `repr()`, `\"` in
+      JSON), nor a shell's `'"'"'`: those are the value's -- the
+      shell's also when a string escapes its quotes, `'"\'"\'` in a
+      `repr()`, `'\"'\"'` in JSON (#4014), and when strings nest: JSON
+      in JSON, JSON in a `repr()`, a `repr()` in JSON (each kind of quote
+      escaped alike throughout the `'"'"'`);
+    - of a value whose own quote is escaped, a string in a string
+      (`\'db.password=...\'`), is the quote escaped as its own is; when
+      its line has none, the first quote there that no `\` escapes;
+    - is looked for on the value's line, as a `repr()` or JSON string holds
+      no line break: a value with none there ends with its line -- a
+      shell-quoted secret that ends in a `\` too -- and goes on to a later
+      line only as below.
+
+    What the reading before #4012 (to the first quote) filters is filtered
+    too. A secret value that opens a quote and leaves it open at the end of its
+    line (`'db.password=-----BEGIN ...`, `private_key: '-----BEGIN ...`, a
+    dict-valued override's `{private_key:'-----BEGIN ...`; or a quote left
+    open anywhere in the rest of a line a secret value is filtered to the end
+    of, such as a later secret's) goes on to a later line only
+    when all of these hold: every line between is a key or base64 line
+    (blanks around it, then only `A-Z a-z 0-9 + / _ -`, and `=` only as
+    padding at its end) or a PEM armour line
+    (`-----BEGIN ` or `-----END `, then upper-case letters, digits and spaces,
+    then `-----`); the line it closes on starts with
+    such a line followed by the same quote and then the line's end, a `,`, a
+    closing bracket, a blank or a quote; and the lines between and it are 200
+    or fewer. Then those lines are left out, and the closing line up to its
+    quote; the rest of that line (another key or override) is kept, and
+    filtered as any line, and the lines after it kept. A `shlex.join`-quoted
+    argument's `'"'"'` counts as one `'`. Otherwise the value ends
+    with its line, as before, and no line is left out: a log line or a
+    traceback frame, with words or other punctuation in it, never goes with
+    it (#3105). Each line then takes a second pass too (#3088), described
+    under [Two line passes](#two-line-passes) below;
+
 - `config.yaml`, whose values under a key named like a secret become
   `[Filtered]` however deep the key is nested (a config that holds none is
   written as composed), then filtered as text by the second line pass

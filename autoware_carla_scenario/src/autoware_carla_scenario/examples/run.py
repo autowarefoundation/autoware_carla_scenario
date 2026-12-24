@@ -256,6 +256,7 @@ if TYPE_CHECKING:
     from autoware_carla_scenario.driver import ControlConfig, DriverClientConfig
     from autoware_carla_scenario.driver.autoware_lateral import LateralChainConfig
     from autoware_carla_scenario.entity.hils_entity import HilsEgoConfig
+    from autoware_carla_scenario.sweeper.job_status import GivenUp
 
 logger = logging.getLogger(__name__)
 
@@ -5924,6 +5925,13 @@ def _run_scenario(
 #: it raises ``SweepFailedError`` itself.
 _multirun_failed: list[str] = []
 _multirun_ran: list[str] = []
+#: The job directory of each ``--multirun`` case run in this process (Hydra's
+#: basic sweeper runs them one after another in it), with what the marker of
+#: the first case given up there without a gate record of its own says
+#: (``None`` while none was): a later case in that directory, one they share
+#: (one ``hydra.sweep.subdir`` for all), leaves that marker again rather than
+#: replace or remove it, as the lanelet sweeper does (#4079, #4082).
+_multirun_dirs: dict[Path, GivenUp | None] = {}
 
 
 #: What a run raises when it refuses to start, before anything ran: a scenario
@@ -5946,7 +5954,15 @@ def _hydra_main(cfg: DictConfig) -> None:
     marker_dir = _case_errored_dir()
     # Around the handlers too: what the last one captures is the run's.
     with _crash_report_context(cfg):
-        _hydra_case(cfg, marker_dir)
+        try:
+            _hydra_case(cfg, marker_dir)
+        except KeyboardInterrupt:
+            # Ctrl-C, or SIGTERM (_Terminated): in a directory shared with a
+            # case given up, that case's marker is left again, as the
+            # lanelet sweeper does, whatever this case wrote (#4082).
+            # Elsewhere this case's unfinished marker stays (#1833).
+            _leave_shared_given_up(marker_dir)
+            raise
 
 
 def _hydra_case(cfg: DictConfig, marker_dir: Path | None) -> None:
@@ -6098,6 +6114,11 @@ def _case_errored_dir() -> Path | None:
 
     A case the lanelet sweeper forked (``SWEEPER_OWNS_RETRIES_ENV``) leaves
     it alone: the sweeper owns its retries, and so its marker.
+
+    In a directory an earlier case run in this process wrote in too, where
+    one was given up (:data:`_multirun_dirs`), the unfinished marker carries
+    that case's marker (its ``"given_up"`` member), which is left again once
+    this case ends (#4082).
     """
     from ..sweeper.isolation import (  # noqa: PLC0415
         SWEEPER_OWNS_RETRIES_ENV,
@@ -6110,8 +6131,16 @@ def _case_errored_dir() -> Path | None:
     except Exception:  # noqa: BLE001 - the case runs anyway
         logger.warning("Cannot tell the case's output directory", exc_info=True)
         return None
+    given_up = _multirun_dirs.setdefault(directory, None)
+    member: dict[str, Any] | None = None
+    if given_up is not None:
+        from ..sweeper.job_status import given_up_member  # noqa: PLC0415
+
+        member = given_up_member(given_up)
     try:
-        write_case_unfinished(directory, overrides=_task_overrides(), attempt=1)
+        write_case_unfinished(
+            directory, overrides=_task_overrides(), attempt=1, given_up=member
+        )
     except Exception:  # noqa: BLE001 - the case runs anyway
         logger.warning("Cannot write the case's unfinished marker", exc_info=True)
         try:
@@ -6146,10 +6175,32 @@ def _clear_case_errored(directory: Path | None) -> None:
     is ``None``; never raises."""
     if directory is None:
         return
+    if _leave_shared_given_up(directory):
+        # The marker of the earlier case given up there stays, dated after
+        # what this case wrote (#4082).
+        return
     try:
         remove_case_errored(directory)
     except Exception:  # noqa: BLE001 - the verdict is what is reported
         logger.warning("Cannot remove the case's unfinished marker", exc_info=True)
+
+
+def _leave_shared_given_up(directory: Path | None) -> bool:
+    """Write the marker of the first case given up in *directory* again
+    (:func:`~autoware_carla_scenario.sweeper.job_status.leave_given_up`),
+    when an earlier case run in this process was given up there without a
+    gate record of its own (:data:`_multirun_dirs`): a directory the cases
+    share.  Whether it was one; never raises (#4082)."""
+    given_up = None if directory is None else _multirun_dirs.get(directory)
+    if directory is None or given_up is None:
+        return False
+    from ..sweeper.job_status import leave_given_up  # noqa: PLC0415
+
+    try:
+        leave_given_up(directory, given_up)
+    except Exception:  # noqa: BLE001 - what the case did is what is reported
+        logger.warning("Cannot write the error marker again", exc_info=True)
+    return True
 
 
 def _mark_case_errored(
@@ -6158,19 +6209,35 @@ def _mark_case_errored(
     """Leave the marker of a ``--multirun`` case that raised (*exc*) in
     *directory* (:func:`_case_errored_dir`), so that ``scenario-gate`` does
     not judge the cases that survived alone (#1830).  Nothing when
-    *directory* is ``None``; never raises."""
+    *directory* is ``None``; never raises.
+
+    In a directory where an earlier case run in this process was given up
+    (:data:`_multirun_dirs`), that case's marker is left again instead: it
+    refuses the directory as this one's would, and the first stays (#4082).
+    Otherwise this case's is kept for the later cases there, unless its own
+    gate record judges it: a case given up after it wrote its record is
+    judged by that record (#2416)."""
     if directory is None:
         return
+    if _leave_shared_given_up(directory):
+        return
+    from ..sweeper.job_status import GivenUp, judged_by_record  # noqa: PLC0415
+
+    overrides = _task_overrides()
+    reason = f"raised {type(exc).__name__}: {exc}"
     try:
         write_case_errored(
             directory,
-            overrides=_task_overrides(),
+            overrides=overrides,
             exit_code=exit_code,
             attempts=1,
-            reason=f"raised {type(exc).__name__}: {exc}",
+            reason=reason,
         )
     except Exception:  # noqa: BLE001 - what the case raised is what is reported
         logger.warning("Cannot write the case's error marker", exc_info=True)
+        return
+    if directory in _multirun_dirs and not judged_by_record(directory):
+        _multirun_dirs[directory] = GivenUp(overrides, exit_code, 1, reason)
 
 
 def _exit_if_multirun_failed() -> None:
@@ -6769,6 +6836,7 @@ def _dispatch(resume_from: int, resume_into: str | None = None) -> None:
         # this process (tests, an embedding runner).
         _multirun_failed.clear()
         _multirun_ran.clear()
+        _multirun_dirs.clear()
         if (
             not no_job
             and _multirun_requested_in_argv(sys.argv)

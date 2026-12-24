@@ -43,7 +43,17 @@ import pytest
 #: into its directory, takes the first free stem and writes a CARLA recorder
 #: log under it, and raises the first time it runs, else writes a result
 #: there too.  With
-#: ``+unremovable=true`` the sweeper cannot remove a run's outputs.
+#: ``+unremovable=true`` the sweeper cannot remove a run's outputs.  With
+#: ``+raise_case=N`` case N raises every time it runs, as does each of
+#: ``+raise_cases=[N,M]``; ``+sweep.three=true`` expands three cases.  With
+#: ``+record_then_raise=N`` case N writes its gate record (as ``+gated=true``
+#: does) and raises before its result.  With ``+kill_sweep_case=N`` case N
+#: kills the sweep, as ``+kill_sweep=true`` has every case do; with
+#: ``+record_then_kill=N`` it first writes its gate record and a passing
+#: result.  ``+sweep.groups=[a,a,b]`` gives the cases ``+grp=a``, ...  A case that hangs
+#: (``+hang=true``) first writes ``hanging<case>`` in the working directory.
+#: With ``+hang_case=N`` case N takes the first free stem, writes a passing
+#: result under it, then writes ``hanging<N>`` and sleeps past any job timeout.
 _SWEEPER_APP = """
 import json
 import os
@@ -82,6 +92,13 @@ def expand_sweep(sweep, lanelet_map, arguments, **_):
         return []
     if sweep.get("one"):
         return [["+case=1", *arguments]]
+    if sweep.get("three"):
+        return [[f"+case={n}", *arguments] for n in (1, 2, 3)]
+    if sweep.get("groups"):
+        return [
+            [f"+case={n}", f"+grp={g}", *arguments]
+            for n, g in enumerate(sweep["groups"], 1)
+        ]
     return [["+case=1", *arguments], ["+case=2", *arguments]]
 
 
@@ -94,6 +111,28 @@ def task(cfg: DictConfig) -> None:
     owns = os.environ.get("AUTOWARE_CARLA_SCENARIO_SWEEPER_OWNS_RETRIES")
     print(f"queue retries owned by the sweeper: {owns}", flush=True)
     raised = Path.cwd() / f"raised{cfg.case}"
+    if cfg.get("record_then_kill", None) == cfg.case:
+        import signal
+        output_dir = Path(HydraConfig.get().runtime.output_dir)
+        record = (Path.cwd() / "gate_pass.json").read_text()
+        (output_dir / "App_gate.json").write_text(record.replace("STEM", "App"))
+        result = {"passed": True, "message": "App", "elapsed_seconds": 1.0}
+        (output_dir / "App_result.json").write_text(json.dumps(result))
+        os.kill(os.getppid(), signal.SIGKILL)
+        os._exit(1)
+    if cfg.get("record_then_raise", None) == cfg.case:
+        output_dir = Path(HydraConfig.get().runtime.output_dir)
+        stem, n = "App", 0
+        while run_outputs_exist(output_dir, stem):
+            n += 1
+            stem = f"App-{n}"
+        record = (Path.cwd() / "gate_pass.json").read_text()
+        (output_dir / f"{stem}_gate.json").write_text(record.replace("STEM", stem))
+        raise RuntimeError(f"case {cfg.case} raised after its gate record")
+    if cfg.get("raise_case", None) == cfg.case or cfg.case in cfg.get(
+        "raise_cases", []
+    ):
+        raise RuntimeError(f"case {cfg.case} raised")
     if cfg.get("raise_once", False) and not raised.exists():
         raised.write_text("yes")
         raise RuntimeError("CARLA went away")
@@ -112,6 +151,17 @@ def task(cfg: DictConfig) -> None:
         result = {"passed": False, "message": stem, "elapsed_seconds": 1.0}
         (output_dir / f"{stem}_result.json").write_text(json.dumps(result))
         return
+    if cfg.get("hang_case", None) == cfg.case:
+        import time
+        output_dir = Path(HydraConfig.get().runtime.output_dir)
+        stem, n = "App", 0
+        while run_outputs_exist(output_dir, stem):
+            n += 1
+            stem = f"App-{n}"
+        result = {"passed": True, "message": stem, "elapsed_seconds": 1.0}
+        (output_dir / f"{stem}_result.json").write_text(json.dumps(result))
+        (Path.cwd() / f"hanging{cfg.case}").write_text("yes")
+        time.sleep(120)
     late_crash = cfg.get("late_crash", None)
     if late_crash:
         output_dir = Path(HydraConfig.get().runtime.output_dir)
@@ -164,11 +214,12 @@ def task(cfg: DictConfig) -> None:
         raise ValueError("some distinctive text")
     if cfg.get("hang", False):
         import time
+        (Path.cwd() / f"hanging{cfg.case}").write_text("yes")
         time.sleep(120)
     if cfg.get("die", False):
         import signal
         os.kill(os.getpid(), signal.SIGKILL)
-    if cfg.get("kill_sweep", False):
+    if cfg.get("kill_sweep", False) or cfg.get("kill_sweep_case", None) == cfg.case:
         import signal
         os.kill(os.getppid(), signal.SIGKILL)
         os._exit(1)
@@ -187,14 +238,27 @@ if __name__ == "__main__":
 
 #: ``scenario --multirun`` through Hydra's basic sweeper, with the run of a
 #: scenario faked: each case passes or fails as its ``+verdict`` says.
+#: ``record_then_raise`` writes a gate record into the case's directory and
+#: raises; ``hang`` writes ``hanging`` in the working directory and sleeps.
 _BASIC_APP = """
 import sys
+from pathlib import Path
 from types import SimpleNamespace
+
+from hydra.core.hydra_config import HydraConfig
 
 from autoware_carla_scenario.examples import run
 
 
 def fake_run_scenario(cfg, **_):
+    if str(cfg.verdict) == "record_then_raise":
+        output_dir = Path(HydraConfig.get().runtime.output_dir)
+        (output_dir / "App_gate.json").write_text("{}")
+        raise RuntimeError("raised after its gate record")
+    if str(cfg.verdict) == "hang":
+        import time
+        (Path.cwd() / "hanging").write_text("yes")
+        time.sleep(120)
     if str(cfg.verdict) == "raise":
         print("case verdict=raise", flush=True)
         raise RuntimeError("CARLA went away")
@@ -2069,6 +2133,359 @@ def test_jobs_sharing_a_directory_keep_each_others_outputs(tmp_path: Path) -> No
     ]
 
 
+def _shared_errored(session: Path) -> list[str]:
+    """What the gate says of the jobs given up under *session*, whose jobs
+    share ``shared``; asserted to refuse it."""
+    from autoware_carla_scenario.gate.evaluate import unrecorded_cases
+    from autoware_carla_scenario.gate.unrecorded import _errored_jobs
+
+    lines = _errored_jobs(session)
+    assert unrecorded_cases(session), lines
+    return lines
+
+
+@pytest.mark.parametrize("gated", [False, True])
+def test_a_job_given_up_in_a_shared_directory_stays_marked(
+    tmp_path: Path, gated: bool
+) -> None:
+    """#4079: in a directory every job maps to (one ``hydra.sweep.subdir``),
+    the marker of a job given up survives the later job that passes there,
+    and its gate record (``+gated=true``) does not hide the job given up,
+    which the gate still counts."""
+    if gated:
+        _gate_template(tmp_path)
+    session = tmp_path / "multirun"
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+server.cooldown_max_retries=0",
+        "+raise_case=1",
+        *(("+gated=true",) if gated else ()),
+        "hydra.sweep.subdir=shared",
+        sweep_dir=session,
+    )
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 1, output
+    assert "1/2 succeeded, 1 failed" in output, output
+    markers = _markers(session)
+    assert sorted(markers) == ["shared"], output
+    marker = markers["shared"]
+    assert "+case=1" in marker["overrides"] and "unfinished" not in marker
+    if gated:
+        assert list((session / "shared").glob("*_gate.json")), output
+    lines = _shared_errored(session)
+    assert len(lines) == 1 and "shared (exit code 1)" in lines[0], lines
+
+
+@pytest.mark.parametrize(
+    ("extras", "kept", "reason"),
+    [
+        # Case 2 killed the sweep: its own unfinished marker is kept.
+        ((), "+case=2", "did not finish"),
+        # Case 1 was given up before: the earlier, which case 2's carries.
+        (("+raise_case=1",), "+case=1", "exit code 1"),
+    ],
+)
+def test_resuming_past_a_job_killed_in_a_shared_directory_keeps_its_marker(
+    tmp_path: Path, extras: tuple[str, ...], kept: str, reason: str
+) -> None:
+    """#4079: a ``--resume-from`` rerun that skips the job its sweep was
+    killed in (``SIGKILL``) keeps that job's unfinished marker in the
+    directory it shares with the job it runs, as the job's own directory
+    would -- or the earlier job given up there that the marker carries."""
+    session = tmp_path / "multirun"
+    common = (
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+sweep.three=true",
+        "+server.cooldown_max_retries=0",
+        "hydra.sweep.subdir=shared",
+    )
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        *common,
+        "+kill_sweep_case=2",
+        *extras,
+        sweep_dir=session,
+    )
+    assert proc.returncode == -9, proc.stdout + proc.stderr
+    marker = _markers(session)["shared"]
+    assert marker["unfinished"] is True and "+case=2" in marker["overrides"]
+    assert len(_shared_errored(session)) == 1
+    proc = _run(_SWEEPER_APP, tmp_path, *common, resume_from=3, sweep_dir=session)
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 0, output
+    assert "case 3" in output and "case 2" not in output, output
+    marker = _markers(session)["shared"]
+    assert kept in marker["overrides"] and "unfinished" not in marker, output
+    assert marker["reason"].startswith(reason)
+    lines = _shared_errored(session)
+    assert len(lines) == 1 and f"shared ({reason}" in lines[0], lines
+
+
+def test_resuming_past_a_directory_only_skipped_jobs_share_restores_its_marker(
+    tmp_path: Path,
+) -> None:
+    """#4079: in a directory only the jobs a ``--resume-from`` rerun skips
+    share (``g${grp}`` with groups a, a, b), a sweep killed in the second
+    after the first was given up leaves the second's unfinished marker,
+    which its record hides from the gate; the rerun, which runs no job
+    there, writes the first one's marker back, and the gate refuses."""
+    _gate_template(tmp_path)
+    session = tmp_path / "multirun"
+    common = (
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+sweep.groups=[a,a,b]",
+        "+server.cooldown_max_retries=0",
+        "hydra.sweep.subdir=g${grp}",
+    )
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        *common,
+        "+raise_case=1",
+        "+record_then_kill=2",
+        sweep_dir=session,
+    )
+    assert proc.returncode == -9, proc.stdout + proc.stderr
+    marker = _markers(session)["ga"]
+    assert marker["unfinished"] is True and "+case=2" in marker["overrides"]
+    assert "+case=1" in marker["given_up"]["overrides"]
+    from autoware_carla_scenario.gate.unrecorded import _errored_jobs
+
+    # Case 2's record hides its unfinished marker from the gate.
+    assert _errored_jobs(session) == []
+    proc = _run(_SWEEPER_APP, tmp_path, *common, resume_from=3, sweep_dir=session)
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 0, output
+    markers = _markers(session)
+    assert sorted(markers) == ["ga"], output
+    assert "+case=1" in markers["ga"]["overrides"]
+    assert "unfinished" not in markers["ga"]
+    lines = _shared_errored(session)
+    assert len(lines) == 1 and "ga (exit code 1)" in lines[0], lines
+
+
+@pytest.mark.parametrize("subdir", [None, "shared"])
+def test_a_job_given_up_after_its_gate_record_is_judged_by_it(
+    tmp_path: Path, subdir: str | None
+) -> None:
+    """#2416, #4079: a job given up after it wrote its gate record is judged
+    by that record, in a shared directory as in one of its own: a later job
+    there removes the marker as it would its own, and the gate judges both
+    records."""
+    from autoware_carla_scenario.gate.evaluate import main, unrecorded_cases
+
+    _gate_template(tmp_path)
+    session = tmp_path / "multirun"
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+server.cooldown_max_retries=0",
+        "+record_then_raise=1",
+        "+gated=true",
+        *(() if subdir is None else (f"hydra.sweep.subdir={subdir}",)),
+        sweep_dir=session,
+    )
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 1, output
+    assert "1/2 succeeded, 1 failed" in output, output
+    assert len(list(session.rglob("*_gate.json"))) == 2, output
+    assert unrecorded_cases(session) == [], _markers(session)
+    assert main([str(session)]) == 0
+
+
+@pytest.mark.parametrize(
+    ("extras", "sweep", "returncode", "resume_from"),
+    [
+        # Both cases given up.
+        (("+raise_value=true",), (), 1, 2),
+        # Case 2 refused: the sweep stops with 2.
+        (("+raise_case=1", "+refuse=true"), (), 2, 2),
+        # Case 1 given up, 2 passes, 3 given up.
+        (("+raise_cases=[1,3]",), ("+sweep.three=true",), 1, 3),
+        # The sweep killed (SIGKILL) in case 2.
+        (("+raise_case=1", "+kill_sweep=true"), (), -9, 2),
+    ],
+)
+def test_the_first_job_given_up_in_a_shared_directory_keeps_its_marker(
+    tmp_path: Path,
+    extras: tuple[str, ...],
+    sweep: tuple[str, ...],
+    returncode: int,
+    resume_from: int,
+) -> None:
+    """#4079: in a shared directory, a later job that fails too -- given up,
+    refused, or killed with its sweep -- does not take the place of the
+    first job given up there: a ``--resume-from`` rerun from that later job
+    keeps the first job's marker once its own job passes, as the first
+    job's own directory would."""
+    session = tmp_path / "multirun"
+    common = (
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+server.cooldown_max_retries=0",
+        "hydra.sweep.subdir=shared",
+        *sweep,
+    )
+    proc = _run(_SWEEPER_APP, tmp_path, *common, *extras, sweep_dir=session)
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == returncode, output
+    marker = _markers(session)["shared"]
+    if returncode == -9:
+        # Killed: the unfinished marker of case 2, carrying case 1's.
+        assert marker["unfinished"] is True and "+case=2" in marker["overrides"]
+        assert "+case=1" in marker["given_up"]["overrides"]
+        assert marker["given_up"]["reason"] == "exit code 1"
+    else:
+        assert "+case=1" in marker["overrides"] and "unfinished" not in marker
+    assert len(_shared_errored(session)) == 1
+    proc = _run(
+        _SWEEPER_APP, tmp_path, *common, resume_from=resume_from, sweep_dir=session
+    )
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 0, output
+    marker = _markers(session)["shared"]
+    assert "+case=1" in marker["overrides"] and "unfinished" not in marker, output
+    lines = _shared_errored(session)
+    assert len(lines) == 1 and "shared (exit code 1)" in lines[0], lines
+
+
+@pytest.mark.parametrize("gated", [False, True])
+def test_resuming_into_a_shared_directory_keeps_a_skipped_jobs_marker(
+    tmp_path: Path, gated: bool
+) -> None:
+    """#4079: a ``--resume-from`` rerun into a directory it shares with the
+    job it skips keeps that job's runs, and so the marker it left given up:
+    the job the rerun runs there passes, and the gate still counts the
+    skipped one."""
+    if gated:
+        _gate_template(tmp_path)
+    session = tmp_path / "multirun"
+    common = (
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+server.cooldown_max_retries=0",
+        "+raise_case=1",
+        *(("+gated=true",) if gated else ()),
+        "hydra.sweep.subdir=shared",
+    )
+    proc = _run(_SWEEPER_APP, tmp_path, *common, sweep_dir=session)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    proc = _run(_SWEEPER_APP, tmp_path, *common, resume_from=2, sweep_dir=session)
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 0, output
+    assert output.count("case 2") == 1 and "case 1" not in output, output
+    assert "+case=1" in _markers(session)["shared"]["overrides"], output
+    lines = _shared_errored(session)
+    assert len(lines) == 1 and "shared (exit code 1)" in lines[0], lines
+
+
+def test_resuming_from_the_job_given_up_in_a_shared_directory_decides_afresh(
+    tmp_path: Path,
+) -> None:
+    """#4079: the marker in a shared directory is that of the job a
+    ``--resume-from`` rerun starts at, not of one it skips: the rerun of
+    that job replaces it, and once it passes the directory is clean, as in
+    a directory of its own.  Told by the case's overrides, though the run's
+    own (``+raise_case``) differ."""
+    from autoware_carla_scenario.gate.evaluate import unrecorded_cases
+    from autoware_carla_scenario.gate.unrecorded import _errored_jobs
+
+    session = tmp_path / "multirun"
+    common = (
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+server.cooldown_max_retries=0",
+        "hydra.sweep.subdir=shared",
+    )
+    proc = _run(_SWEEPER_APP, tmp_path, *common, "+raise_case=2", sweep_dir=session)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "+case=2" in _markers(session)["shared"]["overrides"]
+    proc = _run(_SWEEPER_APP, tmp_path, *common, resume_from=2, sweep_dir=session)
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 0, output
+    assert _markers(session) == {}, output
+    assert _errored_jobs(session) == []
+    assert unrecorded_cases(session) == []
+
+
+def test_an_interrupted_sweep_keeps_the_marker_of_a_job_given_up_in_its_shared_directory(
+    tmp_path: Path,
+) -> None:
+    """#4079: a sweep stopped (``SIGTERM``) while a later job runs in the
+    directory where an earlier job was given up leaves that job's marker
+    there again, and a ``--resume-from`` rerun whose job passes keeps it."""
+    import signal
+    import time
+
+    session = tmp_path / "multirun"
+    script = tmp_path / "app.py"
+    script.write_text(textwrap.dedent(_SWEEPER_APP), encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k != "SWEEP_RESUME_FROM"}
+    # To a file, not a pipe: a pipe nobody reads blocks the sweep once full.
+    log = tmp_path / "sweep.log"
+    log_file = log.open("w", encoding="utf-8")
+    sweep = subprocess.Popen(
+        [
+            sys.executable,
+            str(script),
+            "--multirun",
+            "hydra/sweeper=lanelet_constraint",
+            "+sweep.constraints={}",
+            "+server.cooldown_seconds=0",
+            "+server.cooldown_max_retries=0",
+            "+raise_case=1",
+            "+hang=true",
+            "hydra.sweep.subdir=shared",
+            f"hydra.sweep.dir={session}",
+        ],
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
+        cwd=tmp_path,
+        env=env,
+    )
+    try:
+        deadline = time.monotonic() + 120
+        while not (tmp_path / "hanging2").exists():
+            assert sweep.poll() is None, log.read_text(encoding="utf-8")
+            assert time.monotonic() < deadline, "case 2 never started"
+            time.sleep(0.05)
+        sweep.send_signal(signal.SIGTERM)
+        sweep.wait(timeout=120)
+    finally:
+        if sweep.poll() is None:
+            sweep.kill()
+            sweep.wait()
+        log_file.close()
+    output = log.read_text(encoding="utf-8")
+    assert sweep.returncode == 143, output
+    marker = _markers(session)["shared"]
+    assert "+case=1" in marker["overrides"] and "unfinished" not in marker, output
+    assert len(_shared_errored(session)) == 1
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+server.cooldown_max_retries=0",
+        "hydra.sweep.subdir=shared",
+        resume_from=2,
+        sweep_dir=session,
+    )
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 0, output
+    assert "+case=1" in _markers(session)["shared"]["overrides"], output
+    lines = _shared_errored(session)
+    assert len(lines) == 1 and "shared (exit code 1)" in lines[0], lines
+
+
 def test_resuming_into_a_shared_directory_keeps_the_skipped_jobs_runs(
     tmp_path: Path,
 ) -> None:
@@ -2254,3 +2671,220 @@ def test_a_killed_basic_sweep_leaves_its_case_marked(
     assert "+verdict=kill" in markers["1"]["overrides"]
     assert not (session / "2").exists()
     assert not (session / "sweep_plan.json").exists()
+
+
+# ---------------------------------------------------------------------------
+# #4082: a shared job directory in the plan, and in Hydra's basic sweeper
+# ---------------------------------------------------------------------------
+
+
+def _stop_sweep(app: str, tmp_path: Path, hanging: str, *args: str) -> tuple[int, str]:
+    """Run *app* with *args*, send it ``SIGTERM`` once *hanging* is in the
+    working directory, and return its exit status and output."""
+    import signal
+    import time
+
+    script = tmp_path / "app.py"
+    script.write_text(textwrap.dedent(app), encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k != "SWEEP_RESUME_FROM"}
+    # To a file, not a pipe: a pipe nobody reads blocks the sweep once full.
+    log = tmp_path / "sweep.log"
+    with log.open("w", encoding="utf-8") as log_file:
+        sweep = subprocess.Popen(
+            [
+                sys.executable,
+                str(script),
+                "--multirun",
+                *args,
+                f"hydra.sweep.dir={tmp_path / 'multirun'}",
+            ],
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            cwd=tmp_path,
+            env=env,
+        )
+        try:
+            deadline = time.monotonic() + 120
+            while not (tmp_path / hanging).exists():
+                assert sweep.poll() is None, log.read_text(encoding="utf-8")
+                assert time.monotonic() < deadline, f"{hanging} never appeared"
+                time.sleep(0.05)
+            sweep.send_signal(signal.SIGTERM)
+            sweep.wait(timeout=120)
+        finally:
+            if sweep.poll() is None:
+                sweep.kill()
+                sweep.wait()
+    return sweep.returncode, log.read_text(encoding="utf-8")
+
+
+def _started(session: Path) -> list[tuple[str, Any]]:
+    """Each entry of the plan in *session*: its directory and ``"started"``
+    (``"-"`` when it has none)."""
+    import json
+
+    data = json.loads((session / "sweep_plan.json").read_text(encoding="utf-8"))
+    return [(job["dir"], job.get("started", "-")) for job in data["jobs"]]
+
+
+_SHARED_THREE = (
+    "hydra/sweeper=lanelet_constraint",
+    "+sweep.constraints={}",
+    "+sweep.three=true",
+    "+server.cooldown_seconds=0",
+    "+server.cooldown_max_retries=0",
+    "+gated=true",
+    "hydra.sweep.subdir=shared",
+)
+
+
+@pytest.mark.parametrize("stop", ["sigterm", "sigkill"])
+def test_a_sweep_stopped_in_a_shared_directory_reports_the_jobs_it_never_ran(
+    tmp_path: Path, stop: str
+) -> None:
+    """#4082: three jobs share one directory; job 1 passes gated, and the
+    sweep is stopped in job 2 (``SIGTERM`` once it wrote its result, or
+    ``SIGKILL`` from it).  The plan has an entry per job, and the gate
+    reports job 3, which never started, as it would in the default layout;
+    a ``--resume-from 3`` rerun then runs it and the plan is complete."""
+    from autoware_carla_scenario.gate.unrecorded import _unstarted_jobs
+
+    _gate_template(tmp_path)
+    session = tmp_path / "multirun"
+    if stop == "sigterm":
+        returncode, output = _stop_sweep(
+            _SWEEPER_APP, tmp_path, "hanging2", *_SHARED_THREE, "+hang_case=2"
+        )
+        assert returncode == 143, output
+    else:
+        proc = _run(_SWEEPER_APP, tmp_path, *_SHARED_THREE, "+record_then_kill=2")
+        output = proc.stdout + proc.stderr
+        assert proc.returncode == -9, output
+    assert _started(session) == [
+        ("shared", True),
+        ("shared", True),
+        ("shared", False),
+    ], output
+    lines, unreadable = _unstarted_jobs(session)
+    assert unreadable == []
+    assert len(lines) == 1, lines
+    assert "1 of 3 planned job(s) of the sweep never ran" in lines[0], lines
+    assert "(shared (planned job 3))" in lines[0], lines
+
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        *_SHARED_THREE,
+        resume_from=3,
+        sweep_dir=session,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _started(session) == [
+        ("shared", True),
+        ("shared", True),
+        ("shared", True),
+    ]
+    assert _unstarted_jobs(session) == ([], [])
+
+
+def test_a_complete_sweep_in_a_shared_directory_has_every_job_started(
+    tmp_path: Path,
+) -> None:
+    """#4082: every job of a sweep run to its end in a shared directory says
+    it started, and the gate judges the records; jobs with directories of
+    their own carry no ``"started"``, as before."""
+    from autoware_carla_scenario.gate.evaluate import unrecorded_cases
+
+    _gate_template(tmp_path)
+    session = tmp_path / "multirun"
+    proc = _run(_SWEEPER_APP, tmp_path, *_SHARED_THREE, sweep_dir=session)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _started(session) == [("shared", True)] * 3
+    assert unrecorded_cases(session) == []
+    own = tmp_path / "own"
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        *(a for a in _SHARED_THREE if not a.startswith("hydra.sweep.subdir")),
+        sweep_dir=own,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _started(own) == [("0", "-"), ("1", "-"), ("2", "-")]
+
+
+@pytest.mark.parametrize(
+    ("verdicts", "returncode"),
+    [
+        # The later case passes: the marker stays, not removed.
+        ("raise,pass", 1),
+        # The later case is refused: the first case's marker stays.
+        ("raise,refuse", 2),
+        # The later case raises too: the first case's marker stays.
+        ("raise,raise", 1),
+    ],
+)
+def test_basic_sweeper_keeps_the_first_given_up_cases_marker_in_a_shared_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verdicts: str, returncode: int
+) -> None:
+    """#4082: Hydra's basic sweeper runs its cases in one process; in a
+    directory they share, the marker of the first case given up there is
+    kept whatever the later cases do, as the lanelet sweeper keeps it."""
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    session = tmp_path / "multirun"
+    proc = _run(
+        _BASIC_APP,
+        tmp_path,
+        f"+verdict={verdicts}",
+        "+n=1,2",
+        "hydra.sweep.subdir=shared",
+    )
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == returncode, output
+    markers = _markers(session)
+    assert sorted(markers) == ["shared"], output
+    marker = markers["shared"]
+    assert "unfinished" not in marker, marker
+    assert "+verdict=raise" in marker["overrides"], marker
+    assert "+n=1" in marker["overrides"], marker
+    assert marker["exit_code"] == 1, marker
+    lines = _shared_errored(session)
+    assert len(lines) == 1 and "shared (raised RuntimeError" in lines[0], lines
+
+
+def test_basic_sweeper_judges_a_case_given_up_after_its_record_by_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#4082: a basic sweep's case given up after it wrote its gate record
+    is judged by that record: its marker is not kept, and the later case in
+    the directory they share removes it as it ends with a verdict."""
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    session = tmp_path / "multirun"
+    proc = _run(
+        _BASIC_APP,
+        tmp_path,
+        "+verdict=record_then_raise,pass",
+        "hydra.sweep.subdir=shared",
+    )
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert _markers(session) == {}
+
+
+def test_an_interrupted_basic_sweep_keeps_the_marker_of_a_case_given_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#4082: a basic sweep stopped (``SIGTERM``) while a later case runs in
+    the directory where an earlier case was given up leaves that case's
+    marker there again, not the unfinished one of the case stopped."""
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    returncode, output = _stop_sweep(
+        _BASIC_APP,
+        tmp_path,
+        "hanging",
+        "+verdict=raise,hang",
+        "hydra.sweep.subdir=shared",
+    )
+    assert returncode == 143, output
+    marker = _markers(tmp_path / "multirun")["shared"]
+    assert "unfinished" not in marker, marker
+    assert "+verdict=raise" in marker["overrides"], marker
+    assert len(_shared_errored(tmp_path / "multirun")) == 1

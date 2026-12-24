@@ -247,6 +247,15 @@ class CachedRepo:
     materialised: tuple[str, ...] = ()
 
 
+def _nameable(path: str) -> bool:
+    """Whether a tree path *path* is one a map source can name: UTF-8 (no
+    U+FFFD from decoding it) and free of control characters (#4049)."""
+    return not any(
+        character == "\ufffd" or ord(character) < 0x20 or ord(character) == 0x7F
+        for character in path
+    )
+
+
 class GitMapCache:
     """Clones map repositories into a local directory, and reuses them."""
 
@@ -754,12 +763,25 @@ class GitMapCache:
         Reads the tree rather than the working directory, so it sees the whole
         repository without materialising any of it -- which is what makes
         browsing a repository cost one clone of its commit and tree objects.
+
+        The paths are read NUL-separated (``-z``): line by line, git quotes a
+        path holding a non-ASCII byte, a ``"``, a ``\\`` or a control character
+        (``core.quotePath``), and the map under it was not listed (#4049).
+        Left out, as they were when quoted: a path that is not UTF-8 (decoded,
+        it names no file) and one holding a control character, which no
+        :class:`~.source.MapSource` can name.
         """
         repo = self.checkout(source, materialise=False, refresh=refresh)
         out = self._git(
-            repo.worktree, "ls-tree", "-r", "--name-only", "HEAD", capture=True
+            repo.worktree,
+            "ls-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "HEAD",
+            capture=True,
         )
-        return [line for line in out.splitlines() if line]
+        return [path for path in out.split("\0") if path and _nameable(path)]
 
     # -- writing --------------------------------------------------------
 

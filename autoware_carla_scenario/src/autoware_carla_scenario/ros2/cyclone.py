@@ -11,6 +11,7 @@ Imports ``cyclonedds`` (the ``ros2`` extra).
 from __future__ import annotations
 
 import logging
+import math
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 
@@ -133,20 +134,31 @@ def odometry_message(
 
 
 def _pose(pose: msg.Pose) -> Pose:
-    """*pose* as a :class:`Pose`; one whose orientation is not finite becomes a
-    NaN position with the identity rotation.
+    """*pose* as a :class:`Pose`; one whose quaternion cannot be normalised
+    becomes a NaN position with the identity rotation.
 
-    ``Pose`` cannot carry a NaN quaternion (scipy refuses it, and the error
-    would escape :meth:`CycloneRos2Transport.poll` and end the run); a NaN
-    position it carries, and :func:`~.commands.command_is_finite` refuses the
-    command for it, as for a NaN position (#2839 did the same for a driver
-    policy's plan).
+    A quaternion cannot be normalised when the sum of its squared components is
+    not finite: a NaN or infinite component (#2839), or finite components so
+    large that the sum overflows (one beyond about ``1.34e154``, or several near
+    it, #4086).  ``Pose`` cannot be trusted with one -- depending on the
+    ``carla-driver-interface`` version it raises, which would escape
+    :meth:`CycloneRos2Transport.poll` and end the run, or silently makes a
+    degenerate rotation of it.  A NaN position ``Pose`` carries, and
+    :func:`~.commands.command_is_finite` refuses the command for it, as for a NaN
+    position (#2839 did the same for a driver policy's plan).  An all-zero
+    quaternion is the identity, as ``Pose`` makes it.
     """
     p, q = pose.position, pose.orientation
-    quat = np.array([q.x, q.y, q.z, q.w], dtype=np.float64)
-    if not np.all(np.isfinite(quat)):
+    x, y, z, w = float(q.x), float(q.y), float(q.z), float(q.w)
+    # The naive sum of squares (what carla-driver-interface 2.10's Pose refuses
+    # when it is not finite), not math.hypot, which stays finite where the
+    # squares overflow.  NaN or infinite for a NaN or infinite component too.
+    if not math.isfinite(x * x + y * y + z * z + w * w):
         return Pose(np.full(3, np.nan), np.array([0.0, 0.0, 0.0, 1.0]))
-    return Pose(np.array([p.x, p.y, p.z]), quat)
+    return Pose(
+        np.array([p.x, p.y, p.z], dtype=np.float64),
+        np.array([x, y, z, w], dtype=np.float64),
+    )
 
 
 def control_from_message(message: msg.Control) -> ControlCommand:

@@ -211,7 +211,11 @@ class MapManager:
         ValueError
             If the XODR file lacks a valid ``geoReference`` (except for the
             Lanelet2 map roadgen converted from it, #3533), or its
-            map_projector_info.yaml names an invalid ``map_origin`` (#3311).
+            map_projector_info.yaml names an invalid ``map_origin`` (#3311),
+            or a road of the XODR file holds a geometry or elevation that is
+            not finite or reaches beyond
+            :data:`~..maps.opendrive_reader.ROAD_LENGTH_LIMIT_M`
+            (:func:`~..maps.road_network.open_road_network`, #4093).
         """
         if self._lanelet_map is not None or self._road_network is not None:
             raise RuntimeError(

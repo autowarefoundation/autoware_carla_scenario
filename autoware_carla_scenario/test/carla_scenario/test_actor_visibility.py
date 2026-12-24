@@ -18,6 +18,7 @@ from autoware_carla_scenario.driver.actor_visibility import (
     ActorSensorConfig,
     SensorView,
     StaticBackground,
+    _Occluder,
     visible_actors,
 )
 from autoware_carla_scenario.driver.base import DriverClientConfig
@@ -137,6 +138,72 @@ def test_a_sight_line_through_two_opposite_corners_is_blocked() -> None:
     diamond = ActorFootprint(x=10.0, y=0.0, yaw=math.pi / 4, length=2.0, width=2.0)
     dot = ActorFootprint(x=20.0, y=0.0, yaw=0.0, length=0.01, width=0.01)
     assert visible_actors([_front()], [diamond, dot], occlusion=True) == [True, False]
+
+
+def test_a_line_through_opposite_corners_of_a_box_near_the_target_is_blocked() -> None:
+    # Issue #4084: the sight lines to three of the pedestrian's points run
+    # along the box's diagonal, and the box is nearer the pedestrian than the
+    # sensor, so the middle of each line is outside the box.
+    sensor = SensorView(x=0.0, y=0.0, heading=0.0, half_fov=math.pi, range_m=100.0)
+    box = ActorFootprint(x=8.0, y=8.0, yaw=0.0, length=4.0, width=4.0)
+    walker = ActorFootprint(x=10.5, y=10.5, yaw=0.0, length=0.5, width=0.5)
+    assert visible_actors([sensor], [box, walker], occlusion=True) == [True, False]
+
+
+def _square() -> _Occluder:
+    # The square from (6, 6) to (10, 10).
+    box = ActorFootprint(x=8.0, y=8.0, yaw=0.0, length=4.0, width=4.0)
+    return _Occluder(
+        corners=box.corners(), centre=(box.x, box.y), radius=math.hypot(4.0, 4.0) / 2
+    )
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        # Through two opposite corners, the box anywhere along the line.
+        ((0.0, 0.0), (10.5, 10.5)),
+        ((0.0, 0.0), (30.0, 30.0)),
+        ((0.0, 16.0), (16.0, 0.0)),
+        # From outside to the far corner, and from a corner to outside.
+        ((0.0, 0.0), (10.0, 10.0)),
+        ((6.0, 6.0), (12.0, 12.0)),
+        # Corner to corner, the diagonal itself.
+        ((6.0, 6.0), (10.0, 10.0)),
+        # In through one corner, out across a side.
+        ((0.0, 4.0), (12.0, 8.0)),
+        # In through one corner, ending on the far side.
+        ((2.0, 4.0), (10.0, 8.0)),
+    ],
+)
+def test_a_line_through_the_interior_is_hidden(
+    start: tuple[float, float], end: tuple[float, float]
+) -> None:
+    assert _square().hides(start, end)
+    assert _square().hides(end, start)
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        # Along a side, its whole length and part of it.
+        ((0.0, 6.0), (12.0, 6.0)),
+        ((7.0, 10.0), (12.0, 10.0)),
+        ((10.0, 0.0), (10.0, 20.0)),
+        # Touching only at a corner, through it and ending on it.
+        ((0.0, 12.0), (12.0, 0.0)),
+        ((12.0, 4.0), (10.0, 6.0)),
+        ((0.0, 0.0), (6.0, 6.0)),
+        ((12.0, 12.0), (10.0, 10.0)),
+        # Nowhere near.
+        ((0.0, 0.0), (20.0, 0.0)),
+    ],
+)
+def test_a_line_that_does_not_enter_the_interior_is_not_hidden(
+    start: tuple[float, float], end: tuple[float, float]
+) -> None:
+    assert not _square().hides(start, end)
+    assert not _square().hides(end, start)
 
 
 @pytest.mark.parametrize(

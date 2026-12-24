@@ -155,7 +155,12 @@ points), and always when the ego is on it. The reachable set is that of the
 ego's own box: CommonRoad-Reach derives its discs and the radius it inflates
 the other road users by from its default vehicle (a BMW 320i) as its
 configuration is built, and the worker derives them again from the ego's
-length and width. A reversing ego is given to Reach going backwards.
+length and width. A reversing ego is given to Reach going backwards. Reach's
+bounds on the ego's speed are widened to fit an ego beyond them, 1 m/s past
+its own: the absolute and longitudinal ones (30 m/s and those of its default
+vehicle) and the lateral ones, +-4 m/s across the lane by default, which a
+lane change at highway speed passes (10 degrees off the lane at 25 m/s is
+4.3 m/s; #4075). Within its bounds an ego is given them as they are.
 
 CriMe's measures share each frame's scenario rather than each copying it,
 and the ego's reference path and a lanelet's smoothed bounds are built once a
@@ -254,7 +259,41 @@ but a reading gone bad in one frame: `evaluate` answers it
 `null` and failed with the message naming the field (`"vx must be finite, got
 nan"`; an unknown measure still fails with `"unknown measure"`). The framework
 then reads nothing from those measures in that frame alone, as from any measure
-that fails now and then, and the next frame is evaluated as ever.
+that fails now and then, and the next frame is evaluated as ever. So is a road
+user whose position, speed, acceleration or box is finite but beyond any
+physical reading: `x` or `y` past 1e8 m (a map 200,000 km across), a speed --
+the magnitude of `vx` and `vy` -- past 1e4 m/s (thirty times the speed of
+sound), an acceleration -- of `ax` and `ay` -- past 1e6 m/s^2 (a hundred
+thousand g), a `length` or `width` past 1e4 m (a box 10 km long), either way
+(`"vx, vy must be at most 1e+04 m/s in magnitude, got 1e+16"`, `"x must be at
+most 1e+08 m in magnitude, got -1e+300"`). CommonRoad-Reach's collision
+checker throws a C++ exception on a road user whose box a float no longer
+resolves, or that is as large -- a `vx` of 1e16, an `ax` of 1e18, an `x` of
+1e200, a `length` or `width` of 1e20 -- and that aborts the whole worker
+rather than failing a measure (#4075); CriMe's TTR never ends on an ego 1e30 m
+wide. Both are well with boxes up to 1e12 m. A box of no size or less (`0`,
+`-1`) is no such reading: it is floored to 0.1 m, as a degenerate box always
+is. The acceleration's bound is loose on purpose: a simulator's
+one-frame spike (a teleport, a collision's impulse) can read thousands of
+m/s^2, and is a frame to evaluate, not to refuse; Reach is well far past it.
+Within the bounds a road user starts within 2.9e8 m of the ego (its
+coordinates within 1e8 m each, the ego's too) and moves at most
+1e4 T + 5e5 T^2 m more over a horizon of T seconds: 5.3e9 m over 100 s, where
+Reach is still well (it was tried to 1e16 m). Speed and acceleration are
+bounded by magnitude, which the frame's turn to the ego's lane keeps, and only
+as they come in: a reading taken is never refused part way through a frame.
+Should building a frame still meet a number it cannot take, that frame's
+measures fail as above; the request never does. A heading, once the frame is
+turned to the ego's lane, is wrapped into [-pi, pi] when it is outside it:
+CommonRoad takes 2 pi off one past two turns a turn at a time, forever for a
+`yaw` of 1e16, and keeps one within two turns as it is. Wrapping gives every
+heading one form, whichever turn it was written in. A heading within [-pi, pi]
+is kept bit for bit. A wrapped one is the same angle up to its last bits, and
+Reach's drivable area is sensitive to the last bits of the ego's heading (a
+change of 1e-15 rad moved it by up to about 0.1 % in the frames tried), so a
+frame whose ego heading is wrapped can read a drivable area about that much
+apart from the unwrapped heading; wrapping the other road users' headings
+changed no measure in the frames tried.
 
 The worker exits after answering `close`, and at the end of its input too.
 The framework does not wait for the answer to `close`: it sends the request,
@@ -286,8 +325,9 @@ this, and its protocol is unchanged.
 A road user is `id` (a positive integer, unique among the frame's road users;
 one of the `others` with the ego's id is the ego, and left out), `kind` (`car`, `truck`, `bus`, `motorcycle`,
 `bicycle`, `pedestrian`), `x`, `y`, `yaw`, `vx`, `vy`, `ax`, `ay`, `yaw_rate`,
-`length` and `width`, every number finite (a frame with one that is not
-fails its measures, above). An `id` that is not a positive integer (`2.0`,
+`length` and `width`, every number finite and the position, speed,
+acceleration and box within their bounds (a frame with one that is not fails its
+measures, above). An `id` that is not a positive integer (`2.0`,
 `0`, `true`) or two of the `others` sharing one is out of protocol:
 `{"ok": false, "error": "ValueError: road users share the id 2: ids must be unique"}`.
 A value is a number, `Infinity` (no conflict: TTC never

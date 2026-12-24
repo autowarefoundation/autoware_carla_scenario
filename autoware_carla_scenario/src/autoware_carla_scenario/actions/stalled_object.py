@@ -32,13 +32,14 @@ from ..trajectory.model import (
     TrajectoryTiming,
     TrajectoryVertex,
 )
+from ..constants import STALLED_OBJECT_FOREVER_S
 from .base import TickTiming
 from ._trajectory_run import TrajectoryRun
 
 __all__ = ["FOREVER_S", "StalledObjectAction", "collision_objects"]
 
 #: The end of a stalled object with no ``end_time``: TeraSim's ``-1``, never.
-FOREVER_S = 1.0e9
+FOREVER_S = STALLED_OBJECT_FOREVER_S
 
 
 def _held(

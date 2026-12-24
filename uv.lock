@@ -287,7 +287,7 @@ wheels = [
 
 [[package]]
 name = "autoware-carla-scenario"
-version = "36.3.3"
+version = "36.4.2"
 source = { editable = "autoware_carla_scenario" }
 dependencies = [
     { name = "carla-driver-interface" },
@@ -629,7 +629,7 @@ wheels = [
 
 [[package]]
 name = "carla-driver-interface"
-version = "2.10.1"
+version = "2.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "grpcio", marker = "sys_platform != 'emscripten'" },
@@ -642,9 +642,9 @@ dependencies = [
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9b/c2/b2887f20a18270a30f0e8306a381e4361a151ba42248bb2db07028c55075/carla_driver_interface-2.10.1.tar.gz", hash = "sha256:e171094258b890483eea59c408b74bc026d49aee023621ecdde705015d9fc79c", size = 92409, upload-time = "2026-12-19T01:43:43.822Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7b/36/7a72daa33de169e192f37a31654cd92da15fc24c17feadcd8844b68e808d/carla_driver_interface-2.11.0.tar.gz", hash = "sha256:9e0667af61b0df469d180eedc7b19815394974072f5f718406371043b351f55c", size = 94642, upload-time = "2026-12-23T06:51:38.557Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/40/bc/319d6b9c68abf292645bbebcb97103cfce9c5caf3ba3947d2c3d7b6aab42/carla_driver_interface-2.10.1-py3-none-any.whl", hash = "sha256:7094fb276723eb6d55502d6a2010133a93dc215638a9cedb87ad747a1524996c", size = 100808, upload-time = "2026-12-19T01:43:42.094Z" },
+    { url = "https://files.pythonhosted.org/packages/77/b6/204918fa2aede0911c37cd874938bd60a9b4e73d000f158eabfea4e1bd2e/carla_driver_interface-2.11.0-py3-none-any.whl", hash = "sha256:e8376fd2e1f112d164c32512da31ca582d719685ecf4761d083a0b2e6a2b111b", size = 102425, upload-time = "2026-12-23T06:51:37.247Z" },
 ]
 
 [[package]]
@@ -5036,7 +5036,7 @@ wheels = [
 
 [[package]]
 name = "stl-driver"
-version = "36.3.3"
+version = "36.4.2"
 source = { editable = "stl_driver" }
 dependencies = [
     { name = "carla-driver-interface" },
@@ -5053,7 +5053,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "carla-driver-interface", specifier = ">=2.9.0,<3" },
+    { name = "carla-driver-interface", specifier = ">=2.11.0,<3" },
     { name = "numpy", specifier = ">=1.24" },
 ]
 

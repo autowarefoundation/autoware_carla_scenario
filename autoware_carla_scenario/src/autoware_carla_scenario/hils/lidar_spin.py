@@ -19,16 +19,39 @@ __all__ = ["ray_times", "spin_lidar_points", "steady_revolution_start"]
 
 
 def ray_times(
-    points: npt.NDArray[np.float32], period: float
+    points: npt.NDArray[np.float32], period: float, seam: float = 0.0
 ) -> npt.NDArray[np.float64]:
     """Seconds after a revolution's start a turning sensor fires each point's ray.
 
     hilspy dates the ray of azimuth ``atan2(y, x)`` (CARLA's sensor frame,
     clockwise from forward) ``azimuth / 360`` of *period* after the scan's
     timestamp, as the sensor fires it.
+
+    For a positive, finite *period* every finite time is in
+    ``[0, period)``.  hilspy fires a ray at the firing azimuth nearest it,
+    and a revolution starts at its first firing: a ray less than *seam*
+    degrees counterclockwise of forward is dated 0, as the revolution's
+    first, not about a whole *period* late as its last (#4024).  The bridge
+    passes the seam it bisected out of the codec (``_codec_seam`` in
+    :mod:`.bridge`; about half a firing step past the first firing), to
+    which a CARLA point's float32 azimuth and the radians here round.
+    Without a seam (0: a codec whose channels fire forward at azimuths of
+    their own dates such a ray near the end), a ray whose time the scaling
+    rounds up to *period* (its angle a rounding error short of, or
+    ``np.mod``'s, 2 pi) is dated just before *period* instead.  Any other
+    time is as ``azimuth / 360`` of *period* gives it, and a *period* that
+    is not positive and finite dates every ray so.
     """
     y, x = points[:, 1].astype(np.float64), points[:, 0].astype(np.float64)
-    return np.mod(np.arctan2(y, x), 2.0 * np.pi) * (period / (2.0 * np.pi))
+    angles = np.mod(np.arctan2(y, x), 2.0 * np.pi)
+    times = angles * (period / (2.0 * np.pi))
+    if 0.0 < period < math.inf:
+        late = times >= period
+        if seam > 0.0:
+            times[late | (angles > 2.0 * np.pi - math.radians(seam))] = 0.0
+        else:
+            times[late] = np.nextafter(period, 0.0)
+    return times
 
 
 def steady_revolution_start(

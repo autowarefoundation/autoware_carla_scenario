@@ -88,6 +88,19 @@ def _old_check_spans(out: Any, path: str, node: Any) -> None:
         validator._node_number(node, "start_time"),
         validator._node_number(node, "end_time"),
     )
+    # Added by #4067, after the move: with no end time, it never appears.
+    if (
+        node.type == "stalled_object"
+        and start is not None
+        and end is None
+        and not start < _old_stalled_forever_s()
+    ):
+        out.error(
+            f"{path}.start_time",
+            f"A start time of {_old_stalled_forever_s():g} s or more is never: "
+            "the object would never appear.",
+            node.id,
+        )
     if start is None or end is None:
         return
     if not end > start:
@@ -355,8 +368,8 @@ def test_forever_is_read_only_where_the_old_check_read_it(
     seed: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """_stalled_forever_s() imports the actions (and CARLA): it is called for
-    the cards the old check called it for, and no others -- not for a
-    stalled object with no end time."""
+    the cards the old check called it for, and no others -- for a stalled
+    object with no end time only once it has a start time (#4067)."""
     rng = random.Random(600 + seed)
     calls: list[str] = []
 
@@ -374,17 +387,16 @@ def test_forever_is_read_only_where_the_old_check_read_it(
         read = (
             node.type == "stalled_object"
             and start is not None
-            and end is not None
-            and end > start
+            and (end is None or end > start)
         )
         calls.clear()
         validator._check_spans(_Collector(), "p", node)
         assert calls == (["forever"] if read else [])
     calls.clear()
-    stalled = ActionNode.model_validate(
-        {"id": "s", "type": "stalled_object", "params": {"start_time": 1}}
+    zone = ActionNode.model_validate(
+        {"id": "z", "type": "construction_zone", "params": {"start_time": 1}}
     )
-    validator._check_spans(_Collector(), "p", stalled)
+    validator._check_spans(_Collector(), "p", zone)
     assert calls == []
 
 
@@ -406,6 +418,50 @@ def test_a_short_highway_zone_and_a_stalled_object_forever() -> None:
     assert check_spans(
         "p", "stalled_object", None, None, 1.0, 2e9, None, None, None, 1e9
     ) == [("error", "p.end_time", "An end time past 1e+09 s is never: leave it empty.")]
+
+
+@pytest.mark.parametrize("start", [1e9, 1e9 + 1.0, 2e9])
+def test_a_stalled_object_with_no_end_that_starts_at_never_is_refused(
+    start: float,
+) -> None:
+    """With no end time it stands until FOREVER_S, which StalledObjectAction
+    asks it to start before (#4067)."""
+    found = check_spans(
+        "p", "stalled_object", None, None, start, None, None, None, None, 1e9
+    )
+    assert found == [
+        (
+            "error",
+            "p.start_time",
+            "A start time of 1e+09 s or more is never: the object would never "
+            "appear.",
+        )
+    ]
+    node = ActionNode.model_validate(
+        {"id": "s", "type": "stalled_object", "params": {"start_time": start}}
+    )
+    out = _Collector()
+    validator._check_spans(out, "p", node)
+    assert [(i.path, i.object_id) for i in out.issues] == [("p.start_time", "s")]
+
+
+@pytest.mark.parametrize(
+    ("node_type", "start", "end"),
+    [
+        ("stalled_object", 0.0, None),
+        ("stalled_object", 1e9 - 1.0, None),
+        ("stalled_object", None, None),
+        # A zone with no end has no "never" to start before.
+        ("construction_zone", 2e9, None),
+        ("urban_construction_zone", 2e9, None),
+    ],
+)
+def test_a_start_before_never_or_with_no_never_is_accepted(
+    node_type: str, start: Optional[float], end: Optional[float]
+) -> None:
+    assert (
+        check_spans("p", node_type, None, None, start, end, None, None, None, 1e9) == []
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -622,3 +678,34 @@ def test_route_progress_warning_defaults_its_tolerance() -> None:
     assert route_progress_warning(-1e-7, "start", "equal_to", 1e-8, 1e-6) is not None
     assert route_progress_warning(-1.0, None, "less_than", None, 1e-6) is None
     assert route_progress_warning(-1.0, "start", "bogus", None, 1e-6) is None
+
+
+def test_a_stalled_object_is_checked_without_loading_carla() -> None:
+    """The editor validates a stalled object, with no end time or past its
+    "never", without the actions or a simulator: FOREVER_S comes from the
+    constants (#4067)."""
+    import subprocess  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+
+    code = (
+        "import sys\n"
+        "from autoware_carla_scenario.authoring import validator\n"
+        "from autoware_carla_scenario.authoring.models import ActionNode\n"
+        "for params in ({}, {'start_time': 2e9}, {'start_time': 1, 'end_time': 5}):\n"
+        "    out = validator._Collector()\n"
+        "    node = ActionNode.model_validate(\n"
+        "        {'id': 'a', 'type': 'stalled_object', 'params': params})\n"
+        "    validator._check_spans(out, 'actions[0]', node)\n"
+        "    assert bool(out.issues) == ('start_time' in params\n"
+        "        and params['start_time'] >= 1e9), out.issues\n"
+        "assert 'typesafe_carla.carla' not in sys.modules\n"
+        "assert 'autoware_carla_scenario.actions' not in sys.modules\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_the_validators_forever_is_the_actions() -> None:
+    """The constant the validator reads is the one the action builds with."""
+    from autoware_carla_scenario.actions.stalled_object import FOREVER_S  # noqa: PLC0415
+
+    assert validator._stalled_forever_s() == FOREVER_S

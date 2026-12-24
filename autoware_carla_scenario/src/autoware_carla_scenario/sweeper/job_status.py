@@ -25,26 +25,38 @@ import logging
 import math
 import signal
 from pathlib import Path
-from typing import Optional
+from typing import Any, NamedTuple, Optional
 
 from ..gate.errored import (
+    CASE_ERRORED,
     marker_mtime,
+    read_case_errored,
     remove_case_errored,
     write_case_errored,
     write_case_unfinished,
 )
+from ..gate.unrecorded import _has_gate_record_since, _has_result_since
 from ..run_outputs import remove_run_outputs, run_output_paths, run_output_stems
 from ..run_results.case_paths import job_index
 
 __all__ = [
     "DEFAULT_JOB_TIMEOUT",
     "FAILED_VERDICT_EXIT_CODE",
+    "GivenUp",
     "MAX_JOB_TIMEOUT",
     "REFUSED_EXIT_CODE",
     "RESUME_FROM_ENV",
     "RESUME_FROM_EXPECTED",
+    "carried_given_up",
+    "case_overrides",
+    "given_up_member",
+    "given_up_of",
+    "is_marker_of",
+    "judged_by_record",
+    "leave_given_up",
     "marker_reason",
     "owned_dirs",
+    "read_given_up",
     "resume_from_env",
     "verdict_exit_code",
     "whole_job_seconds",
@@ -380,7 +392,10 @@ def _remove_marker(directory: Path) -> None:
 
 
 def _write_unfinished_marker(
-    job_dir: tuple[Path, str | None] | None, batch: tuple[str, ...], attempt: int
+    job_dir: tuple[Path, str | None] | None,
+    batch: tuple[str, ...],
+    attempt: int,
+    given_up: Optional[GivenUp] = None,
 ) -> Optional[float]:
     """Give a job the marker saying it did not finish
     (:func:`..gate.errored.write_case_unfinished`) before its attempt
@@ -388,12 +403,17 @@ def _write_unfinished_marker(
     time): what the attempt writes is no older (#2416).  Logged, never
     raised, when it cannot be, and ``None``; ``None`` too when the job's
     directory is not known (the sweeper's
-    ``LaneletConstraintSweeper._job_paths`` logged why)."""
+    ``LaneletConstraintSweeper._job_paths`` logged why).  *given_up*: the
+    earlier job given up in a directory the jobs share, which the marker
+    carries (its ``"given_up"`` member, #4079)."""
     if job_dir is None:
         return None
     try:
         marker = write_case_unfinished(
-            job_dir[0], overrides=list(batch), attempt=attempt
+            job_dir[0],
+            overrides=list(batch),
+            attempt=attempt,
+            given_up=None if given_up is None else given_up_member(given_up),
         )
         # As the gate and difftest read the marker's time (#3591).
         return marker_mtime(marker)
@@ -432,3 +452,172 @@ def _write_marker(
         )
     except OSError as exc:
         logger.warning("Cannot write the error marker in %s (%s).", job_dir[0], exc)
+
+
+class GivenUp(NamedTuple):
+    """What the marker of a job given up says, as the sweeper writes it again
+    in a directory the jobs of a sweep share (#4079)."""
+
+    overrides: list[str]
+    exit_code: Optional[int]
+    attempts: int
+    reason: str
+
+
+def given_up_of(
+    batch: tuple[str, ...], exit_code: int | None, attempts: int, timeout: int | None
+) -> GivenUp:
+    """What the marker :func:`_write_marker` writes for a job says."""
+    return GivenUp(list(batch), exit_code, attempts, marker_reason(exit_code, timeout))
+
+
+def given_up_member(given_up: GivenUp) -> dict[str, Any]:
+    """*given_up* as the ``"given_up"`` member of an unfinished marker
+    (:func:`..gate.errored.write_case_errored`)."""
+    overrides, exit_code, attempts, reason = given_up
+    return {
+        "overrides": list(overrides),
+        "exit_code": exit_code,
+        "attempts": attempts,
+        "reason": reason,
+    }
+
+
+def read_given_up(directory: Path) -> Optional[GivenUp]:
+    """What the marker of a job given up in *directory* says, read as the
+    gate reads it (:func:`..gate.errored.read_case_errored`); ``None`` when
+    there is none or it cannot be read, or the gate does not count it
+    (:func:`counted_by_gate`): its job is judged by its record.  Of a marker
+    saying its job did not finish (``"unfinished": true``), its
+    ``"given_up"`` member, the earlier job given up in a directory the jobs
+    share whose marker it replaced, as that came first; else the marker
+    itself, which says its job did not finish (#4079).  A member of the
+    wrong type reads as none of it (no overrides, no exit code, no attempts,
+    no reason)."""
+    data = read_case_errored(directory / CASE_ERRORED)
+    if data is None:
+        return None
+    nested = _carried(data)
+    if nested is not None:
+        return nested
+    if not counted_by_gate(directory):
+        return None
+    return _given_up_from(data)
+
+
+def carried_given_up(directory: Path) -> Optional[GivenUp]:
+    """The ``"given_up"`` member of the unfinished marker in *directory*:
+    the earlier job given up there whose marker it replaced (#4079); ``None``
+    when the marker is no such one."""
+    data = read_case_errored(directory / CASE_ERRORED)
+    return None if data is None else _carried(data)
+
+
+def _carried(data: dict[str, Any]) -> Optional[GivenUp]:
+    """The ``"given_up"`` member of the unfinished marker *data*, if any.
+    Only written for a job judged by no record (the sweeper's given_up)."""
+    nested = data.get("given_up") if data.get("unfinished") is True else None
+    return _given_up_from(nested) if isinstance(nested, dict) else None
+
+
+def _given_up_from(data: dict[str, Any]) -> GivenUp:
+    """*data*, a marker or its ``"given_up"`` member, as a :class:`GivenUp`."""
+    overrides = data.get("overrides")
+    listed: list[str] = []
+    if isinstance(overrides, list):
+        listed = [str(o) for o in overrides]
+    code = data.get("exit_code")
+    exit_code: Optional[int] = None
+    if isinstance(code, int) and not isinstance(code, bool):
+        exit_code = int(code)
+    count = data.get("attempts")
+    attempts = 0
+    if isinstance(count, int) and not isinstance(count, bool):
+        attempts = int(count)
+    text = data.get("reason")
+    reason = str(text) if isinstance(text, str) else ""
+    return GivenUp(listed, exit_code, attempts, reason)
+
+
+def counted_by_gate(directory: Path) -> bool:
+    """Whether the gate counts the marker in *directory*: its job wrote no
+    gate record since its attempt started (:func:`judged_by_record`), nor,
+    for one saying it did not finish, a result since the marker (#1840) --
+    as :func:`..gate.unrecorded._errored_jobs` reads it."""
+    if judged_by_record(directory):
+        return False
+    marker = directory / CASE_ERRORED
+    data = read_case_errored(marker)
+    unfinished = data is not None and data.get("unfinished") is True
+    return not (unfinished and _has_result_since(marker))
+
+
+def judged_by_record(directory: Path) -> bool:
+    """Whether the job whose marker is in *directory* wrote a gate record
+    since its attempt started, as the gate reads it: the gate judges that
+    record, not the marker (#2416)."""
+    return _has_gate_record_since(directory / CASE_ERRORED)
+
+
+def case_overrides(batch: tuple[str, ...], arguments: list[str]) -> list[str]:
+    """The overrides of the case *batch* runs: without the run's own
+    *arguments*, which ``expand_sweep`` appends to every case."""
+    cut = len(batch) - len(arguments)
+    if arguments and (cut < 0 or list(batch[cut:]) != list(arguments)):
+        # Defensive: expand_sweep always appends them.
+        return list(batch)
+    return list(batch[:cut])
+
+
+def is_marker_of(
+    overrides: list[str], skipped: list[list[str]], run: list[list[str]]
+) -> bool:
+    """Whether a marker with *overrides* is that of a job a ``--resume-from``
+    rerun skips (its case overrides among *skipped*) and could be none of a
+    job it runs (among *run*), #4079.  The case's overrides lead the
+    marker's; the run's own arguments that follow may differ between runs."""
+
+    def leads(case: list[str]) -> bool:
+        return overrides[: len(case)] == case
+
+    return any(leads(case) for case in skipped) and not any(leads(case) for case in run)
+
+
+def _after_newest(directory: Path) -> Optional[float]:
+    """A time later than the modification time of every entry of
+    *directory* (the next float up from the newest), the marker included;
+    ``None`` when it holds none or cannot be listed.  A marker dated so
+    (its ``"since"``) counts beside every gate record and result there, a
+    record written in the same tick of a coarse clock too
+    (:func:`..gate.errored.written_since`, #4079)."""
+    newest: Optional[float] = None
+    try:
+        for entry in directory.iterdir():
+            try:
+                mtime = entry.lstat().st_mtime
+            except OSError:
+                continue
+            if newest is None or mtime > newest:
+                newest = mtime
+    except OSError:
+        return None
+    return None if newest is None else math.nextafter(newest, math.inf)
+
+
+def leave_given_up(directory: Path, given_up: GivenUp) -> None:
+    """Write the marker of the job given up in *directory*, a directory the
+    jobs of a sweep share, again, as *given_up* says, dated after every file
+    there (:func:`_after_newest`), once a later job there has ended or was
+    interrupted (#4079); logged, never raised, when it cannot be."""
+    overrides, exit_code, attempts, reason = given_up
+    try:
+        write_case_errored(
+            directory,
+            overrides=overrides,
+            exit_code=exit_code,
+            attempts=attempts,
+            reason=reason,
+            since=_after_newest(directory),
+        )
+    except OSError as exc:
+        logger.warning("Cannot write the error marker in %s (%s).", directory, exc)

@@ -35,7 +35,15 @@ What is read
   passed over.  The long sections are the ``D:`` channels that are not the
   reference line's own (``reference line u``, ``phi``, ...); where they lie
   across the road is ``LONG_SECTION_V_RIGHT`` and ``_INCREMENT``.  A value
-  that is not a finite number counts as the design (``0``).
+  that is not a finite number counts as the design (``0``): OpenCRG marks a
+  point with no data as NaN.
+* A ``<CRG>`` attribute read above, its road's ``length``, or the grid's
+  extent (``REFERENCE_LINE_START_U``, ``_INCREMENT``,
+  ``LONG_SECTION_V_RIGHT``, ``_INCREMENT``, the ``U:`` channel's start and
+  increment) that is not a finite number -- text, ``nan``, ``inf``, a number
+  too large to hold such as ``1e400`` -- is reported and the ``<CRG>`` passed
+  over, as is one whose regions would not be finite (a ``zScale`` so large
+  the heights overflow) (#4096).
 
 The outline of a region
 -----------------------
@@ -151,22 +159,37 @@ class ReliefRegion:
         return f"{self.kind} {abs(self.extreme_m):.3f} m on road {self.road_id}"
 
 
+def _finite(text: str, what: str) -> float:
+    """*text* as a finite number.
+
+    Raises:
+        ValueError: It is not a number, or not a finite one (``nan``,
+            ``inf``, ``1e400``); the error says *what* it is (#4096).
+    """
+    number: Optional[float] = None
+    try:
+        number = float(text)
+    except ValueError:
+        pass
+    # Raised outside the handler, so float()'s own error is not chained to it.
+    if number is None:
+        raise ValueError(f'{what}="{text}" is not a number')
+    if not math.isfinite(number):
+        raise ValueError(f'{what}="{text}" is not a finite number')
+    return number
+
+
 def _number(element: Element, key: str, default: float) -> float:
     """*element*'s number attribute *key*, or *default* where it has none or
     an empty one.
 
     Raises:
-        ValueError: The attribute is not a number; the error names it.
+        ValueError: The attribute is not a finite number; the error names it.
     """
     text = _attribute(element, key, "")
     if not text.strip():
         return default
-    try:
-        return float(text)
-    except ValueError:
-        pass
-    # Raised outside the handler, so float()'s own error is not chained to it.
-    raise ValueError(f'{key}="{text}" is not a number')
+    return _finite(text, key)
 
 
 def _attribute(element: Element, key: str, default: str) -> str:
@@ -187,7 +210,7 @@ def crg_references(xodr_path: Path) -> list[CrgReference]:
         xml.etree.ElementTree.ParseError: It is not XML.
         ValueError: A ``<CRG>``'s ``sStart``, ``sEnd``, ``sOffset``,
             ``tOffset`` or ``zScale``, or its road's ``length``, is not a
-            number.
+            finite number.
     """
     references, problems = _read_references(xodr_path)
     if problems:
@@ -198,8 +221,8 @@ def crg_references(xodr_path: Path) -> list[CrgReference]:
 def _read_references(xodr_path: Path) -> tuple[list[CrgReference], list[str]]:
     """:func:`crg_references`, and what could not be read: a ``<CRG>`` whose
     ``sStart``, ``sEnd``, ``sOffset``, ``tOffset`` or ``zScale`` (or whose
-    road's ``length``) is not a number is said in words and passed over
-    (#2598).
+    road's ``length``) is not a finite number is said in words and passed
+    over (#2598, #4096).
 
     Raises:
         OSError: The file cannot be read.
@@ -247,13 +270,31 @@ def _read_references(xodr_path: Path) -> tuple[list[CrgReference], list[str]]:
     return (found, problems)
 
 
-def _header_value(header: dict[str, str], key: str) -> Optional[float]:
+def _header_value(
+    header: dict[str, str], key: str, name: str, finite: bool = True
+) -> Optional[float]:
+    """The ``$ROAD_CRG`` value *key* of the file *name*, ``None`` where it
+    has none.
+
+    Raises:
+        ValueError: It is not a number, or, where *finite* is asked, not a
+            finite one (#4096).
+    """
     if key not in header:
         return None
     text = header[key].split("!")[0].strip()
     if not text:
         return None
-    return float(text)
+    if finite:
+        return _finite(text, f"{name}: {key}")
+    number: Optional[float] = None
+    try:
+        number = float(text)
+    except ValueError:
+        pass
+    if number is None:
+        raise ValueError(f'{name}: {key}="{text}" is not a number')
+    return number
 
 
 def read_crg(path: Path) -> CrgGrid:
@@ -262,7 +303,8 @@ def read_crg(path: Path) -> CrgGrid:
     Raises:
         OSError: The file cannot be read.
         ValueError: It is not an OpenCRG ASCII file this reads: a binary
-            format, no long sections, or no grid extent.
+            format, no long sections, or no grid extent, or one that is not
+            a finite number.
     """
     text = path.read_text(encoding="latin-1")
     lines = text.splitlines()
@@ -314,7 +356,9 @@ def read_crg(path: Path) -> CrgGrid:
             field = record[start : start + width].strip()
             if not field:
                 continue
-            # Not `value`, the header's text above.
+            # Not `value`, the header's text above.  A value that is not a
+            # finite number is no data (OpenCRG writes NaN there), read as
+            # the design below.
             try:
                 number = float(field)
             except ValueError:
@@ -323,15 +367,21 @@ def read_crg(path: Path) -> CrgGrid:
     columns = len(channels)
     rows = len(numbers) // columns
 
-    u_start = _header_value(header, "REFERENCE_LINE_START_U")
-    u_step = _header_value(header, "REFERENCE_LINE_INCREMENT")
-    if u_channel:
-        parts = u_channel.split(",")
-        if len(parts) >= 4:
-            u_start = float(parts[2])
-            u_step = float(parts[3])
-    v_right = _header_value(header, "LONG_SECTION_V_RIGHT")
-    v_step = _header_value(header, "LONG_SECTION_V_INCREMENT")
+    name = path.name
+    # Text that is not a number is refused even where the U: channel gives
+    # the cross sections instead; a value that is not finite only where it
+    # is used, as before #4096 a header the U: channel overrode was not read.
+    u_start = _header_value(header, "REFERENCE_LINE_START_U", name, finite=False)
+    u_step = _header_value(header, "REFERENCE_LINE_INCREMENT", name, finite=False)
+    parts = u_channel.split(",") if u_channel else []
+    if len(parts) >= 4:
+        u_start = _finite(parts[2].strip(), f"{name}: the U: channel's start")
+        u_step = _finite(parts[3].strip(), f"{name}: the U: channel's increment")
+    else:
+        u_start = _header_value(header, "REFERENCE_LINE_START_U", name)
+        u_step = _header_value(header, "REFERENCE_LINE_INCREMENT", name)
+    v_right = _header_value(header, "LONG_SECTION_V_RIGHT", name)
+    v_step = _header_value(header, "LONG_SECTION_V_INCREMENT", name)
     if u_start is None or u_step is None or v_right is None or v_step is None:
         raise ValueError(
             f"{path.name}: the grid's extent (REFERENCE_LINE_START_U, "
@@ -346,6 +396,9 @@ def read_crg(path: Path) -> CrgGrid:
         values.append(cells)
     u = [u_start + row * u_step for row in range(rows)]
     v = [v_right + k * v_step for k in range(len(long_sections))]
+    # Finite starts and increments can still overflow across the grid.
+    if not all(math.isfinite(x) for x in u) or not all(math.isfinite(x) for x in v):
+        raise ValueError(f"{name}: the grid's extent is too large to be finite")
     return CrgGrid(u=u, v=v, values=values)
 
 
@@ -516,6 +569,16 @@ def _stamp(path: Path) -> str:
         return f"{path}@missing"
 
 
+def _is_finite(region: ReliefRegion) -> bool:
+    """Whether every number of *region* is finite."""
+    if not math.isfinite(region.extreme_m):
+        return False
+    for s, t in region.outline:
+        if not (math.isfinite(s) and math.isfinite(t)):
+            return False
+    return all(math.isfinite(value) for value in region.relief)
+
+
 def relief_regions(
     xodr_path: Path,
     *,
@@ -525,8 +588,9 @@ def relief_regions(
 ) -> tuple[list[ReliefRegion], list[str]]:
     """The raised and/or grooved regions of every road of the OpenDRIVE file,
     and what could not be read (a missing or binary grid, a mode that lays its
-    own reference line, a ``<CRG>`` attribute that is not a number), each said
-    in words and passed over.
+    own reference line, a ``<CRG>`` attribute or grid extent that is not a
+    finite number, regions that would not be finite), each said in words and
+    passed over.
 
     Raises:
         ValueError: A threshold that is not positive.
@@ -581,6 +645,7 @@ def relief_regions(
             s_row = _on_road(reference, grid.u[0], u_row, 0.0)[0]
             rows_in.append(low - _WINDOW_SLACK_M <= s_row <= high + _WINDOW_SLACK_M)
         scale = reference.z_scale
+        found: list[ReliefRegion] = []
         sides: list[tuple[str, float]] = []
         if raised:
             sides.append((RAISED, 1.0))
@@ -601,9 +666,19 @@ def relief_regions(
                     # A cell's edge may lie half an increment past the window.
                     outline.append((min(max(s, low), high), t))
                     relief.append(scale * value)
-                regions.append(
+                found.append(
                     ReliefRegion(reference.road_id, kind, extreme, outline, relief)
                 )
+        if not all(_is_finite(region) for region in found):
+            # Finite but huge: a zScale whose heights overflow, a station
+            # past what a float holds (#4096).
+            problems.append(
+                f"road {reference.road_id}: {reference.path.name}: its regions "
+                "are not finite (the zScale, sStart, sOffset or tOffset, or the "
+                "grid's u or v values, are too large)"
+            )
+            continue
+        regions.extend(found)
     if len(_CACHE) >= _CACHE_SIZE:
         _CACHE.clear()
     _CACHE[key] = (list(regions), list(problems))

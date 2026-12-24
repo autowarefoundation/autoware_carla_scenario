@@ -11,9 +11,12 @@ import pytest
 from lxml import etree
 
 from autoware_carla_scenario.maps.opendrive_reader import (
+    _MAX_SAMPLES,
     RESOLUTION,
+    ROAD_LENGTH_LIMIT_M,
     _elevation_at,
     _plan_view_at,
+    check_road,
     cubic_records,
     evaluate_cubics,
     sample_road,
@@ -21,6 +24,12 @@ from autoware_carla_scenario.maps.opendrive_reader import (
 from autoware_carla_scenario.maps.road_network import ReferenceLine, open_road_network
 
 _FIXTURE = Path(__file__).resolve().parents[3] / "data" / "nishishinjuku_carla.xodr"
+_TWO_WAY_STREET = (
+    Path(__file__).resolve().parents[1]
+    / "data"
+    / "two_way_street"
+    / "two_way_street.xodr"
+)
 
 
 def _road(geometries: str, elevations: str = "", road_id: str = "1") -> etree._Element:
@@ -105,6 +114,101 @@ class TestSampling:
     def test_an_unknown_shape_names_its_road(self) -> None:
         with pytest.raises(ValueError, match=r"road '1'.*<clothoid>"):
             sample_road(_road(_geometry("<clothoid/>", 1.0)))
+
+
+class TestBounds:
+    """Every number a road is sampled from is finite, and its plan view within
+    ROAD_LENGTH_LIMIT_M, or the road is refused as it is read (#4093)."""
+
+    @pytest.mark.parametrize("length", ["inf", "nan", "1e400", "1e8"])
+    def test_a_length_not_finite_or_huge_is_refused(self, length: str) -> None:
+        road = _road(
+            f'<geometry s="0" x="0" y="0" hdg="0" length="{length}"><line/></geometry>'
+        )
+        with pytest.raises(ValueError, match=r"^OpenDRIVE road '1': <geometry> length"):
+            check_road(road)
+        with pytest.raises(ValueError, match=r"^OpenDRIVE road '1': <geometry> length"):
+            sample_road(road)
+
+    @pytest.mark.parametrize("name", ["s", "x", "y", "hdg"])
+    @pytest.mark.parametrize("value", ["inf", "-inf", "nan"])
+    def test_a_start_not_finite_is_refused(self, name: str, value: str) -> None:
+        attributes = {"s": "0", "x": "0", "y": "0", "hdg": "0", name: value}
+        written = " ".join(f'{key}="{v}"' for key, v in attributes.items())
+        road = _road(f'<geometry {written} length="1"><line/></geometry>')
+        with pytest.raises(
+            ValueError, match=rf"road '1': <geometry> {name}='{value}' is not a finite"
+        ):
+            check_road(road)
+
+    def test_an_s_beyond_the_bound_is_refused(self) -> None:
+        with pytest.raises(
+            ValueError, match=r"road '1': <geometry> s='-2000000.0' is beyond"
+        ):
+            check_road(_road(_geometry("<line/>", 1.0, s=-2e6)))
+
+    def test_a_length_at_the_bound_is_read(self) -> None:
+        check_road(_road(_geometry("<line/>", ROAD_LENGTH_LIMIT_M)))
+        check_road(_road(_geometry("<line/>", 1.0, s=-ROAD_LENGTH_LIMIT_M)))
+        past = float(np.nextafter(ROAD_LENGTH_LIMIT_M, math.inf))
+        with pytest.raises(ValueError, match="is beyond"):
+            check_road(_road(_geometry("<line/>", past)))
+
+    def test_a_plan_view_spanning_beyond_the_bound_is_refused(self) -> None:
+        half = 0.6 * ROAD_LENGTH_LIMIT_M
+        road = _road(
+            _geometry("<line/>", half) + _geometry("<line/>", half, s=half, x=half)
+        )
+        with pytest.raises(
+            ValueError, match=r"road '1': its <planView> spans 1.2e\+06"
+        ):
+            check_road(road)
+
+    @pytest.mark.parametrize(
+        "shape",
+        [
+            '<arc curvature="inf"/>',
+            '<spiral curvStart="0" curvEnd="nan"/>',
+            '<paramPoly3 bU="1" bV="inf"/>',
+            '<poly3 a="0" b="0" c="nan" d="0"/>',
+        ],
+    )
+    def test_a_shape_parameter_not_finite_is_refused(self, shape: str) -> None:
+        with pytest.raises(ValueError, match=r"road '1': <\w+> \w+='\w+' is not a"):
+            check_road(_road(_geometry(shape, 1.0)))
+
+    @pytest.mark.parametrize(
+        "elevation",
+        ['<elevation s="0" a="nan"/>', '<elevation sOffset="inf" a="0"/>'],
+    )
+    def test_an_elevation_not_finite_is_refused(self, elevation: str) -> None:
+        road = _road(_geometry("<line/>", 1.0), elevation)
+        with pytest.raises(ValueError, match="road '1': an <elevation> record is not"):
+            check_road(road)
+        with pytest.raises(ValueError, match="road '1': an <elevation> record is not"):
+            sample_road(road)
+
+    def test_an_elevation_that_is_not_a_number_names_its_road(self) -> None:
+        road = _road(_geometry("<line/>", 1.0), '<elevation s="0" a="high"/>')
+        with pytest.raises(ValueError, match="road '1': <elevation> could not convert"):
+            check_road(road)
+
+    def test_a_road_without_geometry_is_left_to_sampling(self) -> None:
+        check_road(_road("", road_id="7"))
+
+    def test_the_sample_cap_takes_a_road_at_the_bound_whole(self) -> None:
+        assert _MAX_SAMPLES == math.ceil(ROAD_LENGTH_LIMIT_M / RESOLUTION) + 1
+
+    def test_no_more_samples_are_taken_than_of_a_road_at_the_bound(self) -> None:
+        with pytest.raises(ValueError, match=r"road '1': 100000001 samples at 1e-07 m"):
+            sample_road(_road(_geometry("<line/>", 10.0)), resolution=1e-7)
+
+    @pytest.mark.parametrize("path", [_FIXTURE, _TWO_WAY_STREET], ids=lambda p: p.name)
+    def test_every_road_of_the_fixture_maps_is_within_bounds(self, path: Path) -> None:
+        roads = etree.parse(str(path)).getroot().findall("road")
+        assert roads
+        for road in roads:
+            check_road(road)
 
 
 class TestArc:

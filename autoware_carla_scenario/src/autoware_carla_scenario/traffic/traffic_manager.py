@@ -3032,11 +3032,16 @@ def _dead_end_within(start: "carla.Waypoint", distance: float) -> bool:
     empty where a lane ends with no successor.  A road that branches into
     more than :data:`_DEAD_END_MAX_WAYPOINTS` waypoints is taken to go on.
     """
+    # Breadth first: every step is as long, so a waypoint is first reached
+    # the shortest way, and a branch that meets another again is not cut
+    # short by having been reached the long way round first.
     frontier: List[Tuple["carla.Waypoint", float]] = [(start, 0.0)]
+    index = 0
     # Where branches meet again, the road on is walked once.
     seen: set[Tuple[int, int, int, int]] = set()
-    while frontier and len(seen) < _DEAD_END_MAX_WAYPOINTS:
-        waypoint, travelled = frontier.pop()
+    while index < len(frontier) and len(seen) < _DEAD_END_MAX_WAYPOINTS:
+        waypoint, travelled = frontier[index]
+        index += 1
         key = (waypoint.road_id, waypoint.section_id, waypoint.lane_id, int(waypoint.s))
         if travelled >= distance or key in seen:
             continue

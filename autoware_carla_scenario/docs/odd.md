@@ -254,6 +254,17 @@ These live in `autoware_carla_scenario.odd`:
 | `pedestrian_nearby` | bool | A walker within `NEARBY_RADIUS_M` |
 | `vehicle_<field>_mean`, `vehicle_<field>_std`, `pedestrian_<field>_mean`, `pedestrian_<field>_std`, `bicycle_<field>_mean`, `bicycle_<field>_std` | float | The mean and std of a traffic parameter's spread, as the run set it ([Traffic parameters from the ODD](#traffic-parameters-from-the-odd)); nothing when the run set none |
 
+A `speed_limit` tag that Python's `float()` reads (`50`, `50 `, `1_000`) is
+that many km/h. Any other tag reads as Lanelet2's traffic rules, and Autoware
+through them, read it (`Attribute::asVelocity` in `lanelet2_core`): a unit
+after the number, with or without a blank, is converted: `km/h` or
+`kmh`, `m/s` or `mps`, `m/h` or `mph` (`50 km/h`, `50kmh`, `30 mph` is
+48.28 km/h, `10 m/s` 36 km/h). The units are case sensitive, and a tag with
+none of them after the number (`50 kph`, `50 KM/H`, `fast`) reads as no tag,
+as Lanelet2 reads no speed off it; so does one that is not a finite number
+above 0 (`nan`, `inf`, `0`, `-30 mph`). Without a tag, `speed_limit_kph` reads
+CARLA's `get_speed_limit()`.
+
 The Lanelet2 probes need the run to have a Lanelet2 map (`map.lanelet2_path`).
 Without one they return nothing, except `in_junction`, `junction_type` and
 `lane_count`, which then read the CARLA waypoint, and `speed_limit_kph`,
@@ -272,7 +283,9 @@ What they read off a lanelet is public too, for code that has to judge a
 lanelet exactly as the ODD does: `lanelet_in_junction(lanelet)` (a
 `turn_direction` tag, the default ODD's `junction_type`), `lanelet_road_type(lanelet)` (the
 `subtype` tag, which the road type and the drivable area type follow) and `lanelet_speed_limit(lanelet)` (the
-`speed_limit` tag, km/h; None for a tag that is not a finite number above 0,
+`speed_limit` tag in km/h: a number `float()` reads, else as Lanelet2 reads
+it, units included; None
+for a tag Lanelet2 reads no speed off or that is not a finite number above 0,
 as for a missing one). The adversities' location gate reads them
 (`autoware_carla_scenario.adversity.location`).
 
@@ -2119,7 +2132,7 @@ What the lanelet forms read, and where that differs from the run:
 | `in_junction` | The lanelet has a `turn_direction` tag (Autoware tags every lanelet in an intersection with one): `lanelet_junction.is_junction_lanelet`, which the sweeper's `is_junction`, its bindings and the route search ask too, so where a sweep places a scenario and what a run measures never disagree | The same, on the ego's lanelet; without a Lanelet2 map, CARLA waypoint `is_junction` |
 | `junction_type` | `intersection` where `in_junction` is true, else nothing | The same, by `in_junction` |
 | `lane_count` | The lanelet and every same-direction neighbour, walked left and right in the routing graph (`left`/`right`, else `adjacentLeft`/`adjacentRight`, so lanes behind a solid line count too); nothing in a junction | The same, on the ego's lanelet; without a Lanelet2 map, the driving lanes of the same sign on the CARLA waypoint's OpenDRIVE road |
-| `speed_limit_kph` | The `speed_limit` tag, else (no tag, or not a finite number above 0: `nan`, `inf`, `0`, `-30`) undecided | The tag, else (the same) CARLA's `get_speed_limit()` |
+| `speed_limit_kph` | The `speed_limit` tag, as Lanelet2 reads it (`50 km/h`, `30 mph`), else (no tag, one Lanelet2 reads no speed off such as `50 kph`, or not a finite number above 0: `nan`, `inf`, `0`, `-30`) undecided | The tag, else (the same) CARLA's `get_speed_limit()` |
 | `lanelet_location`, `lanelet_subtype`, `lanelet_speed_limit_kph` | The tag | The tag of the lanelet the ego is on |
 
 A run with a Lanelet2 map reads the junction and the lane count off the
@@ -2163,8 +2176,15 @@ combine_route_coverage("urban", [coverage, ...]).unreached
 ```
 
 `plan_route_coverage` also takes a scenario (its spawn pose, waypoints and
-goal) or a list of lanelet ids. Without `lanelet_map` it uses the map the
-runner has loaded.
+goal) or a list of lanelet ids. Each id is a whole number, read exactly:
+`460`, numpy's `int64(460)`, `460.0`, or text such as `"460"`, `"460.0"` or
+`"4.6e2"`. A bool, `460.9`, NaN or an infinity is refused with a
+`TypeError` rather than read as lanelet 1 or 460, and so is such an id in
+a `PlannedRoute`'s pose, with a `RouteError`. A route given as one string
+or `bytes` (`"203"`, `b"203"`) is refused too: its characters are no ids
+(a `bytearray` is a list of its byte values, as before). An object with only `__int__` (no `__float__` or `__index__`) is
+refused as no number. Without
+`lanelet_map` it uses the map the runner has loaded.
 
 At start-up, once `setup()` has settled the goal, the runner plans the
 route the same way and logs a warning when it leaves the ODD. It is a

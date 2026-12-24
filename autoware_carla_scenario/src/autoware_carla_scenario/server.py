@@ -380,13 +380,40 @@ def _host_port(host: str, port: int) -> str:
 #: The ``CarlaUnreal.sh`` argument that sets the port CARLA listens on.
 _RPC_PORT_ARG = "-carla-rpc-port="
 
+#: Every argument CARLA reads the port it listens on from, in the order it
+#: looks for them (``UCarlaSettings::LoadSettings``): the first one found
+#: wins, so an earlier one overrides the :data:`_RPC_PORT_ARG` appended to
+#: the command.
+_RPC_PORT_ARGS = (
+    "-world-port=",
+    "-carla-port=",
+    _RPC_PORT_ARG,
+    "-carla-world-port=",
+)
+
+
+def _rpc_port_value(arg: str) -> Optional[str]:
+    """The port *arg* sets CARLA's RPC port to, as written, or ``None`` when
+    it is not one of :data:`_RPC_PORT_ARGS`.
+
+    Unreal reads them case-insensitively, so they are matched whatever their
+    case, and with a second leading ``-`` (``--world-port=``) too.
+    """
+    spelled = arg.lower()
+    dashes = 1 if spelled.startswith("--") else 0
+    for prefix in _RPC_PORT_ARGS:
+        if spelled[dashes:].startswith(prefix):
+            return arg[dashes + len(prefix) :]
+    return None
+
 
 def _check_rpc_port_args(extra_args: List[str], port: int) -> None:
     """Refuse an argument of *extra_args* that moves the port CARLA listens on
     away from *port*.
 
-    Unreal reads ``-carla-rpc-port=`` case-insensitively, so it is matched
-    whatever its case, and with a second leading ``-``
+    CARLA reads that port from ``-world-port=``, ``-carla-port=``,
+    ``-carla-rpc-port=`` and ``-carla-world-port=`` (:data:`_RPC_PORT_ARGS`),
+    each matched whatever its case and with a second leading ``-``
     (``--carla-rpc-port=``) too.
 
     Raises:
@@ -394,11 +421,9 @@ def _check_rpc_port_args(extra_args: List[str], port: int) -> None:
             would listen there while the manager waited at *port*.
     """
     for arg in extra_args:
-        spelled = arg.lower()
-        dashes = 1 if spelled.startswith("-" + _RPC_PORT_ARG) else 0
-        if not spelled[dashes:].startswith(_RPC_PORT_ARG):
+        value = _rpc_port_value(arg)
+        if value is None:
             continue
-        value = arg[dashes + len(_RPC_PORT_ARG) :]
         digits = value != "" and all(c in "0123456789" for c in value)
         if not (digits and int(value) == port):
             raise ValueError(
@@ -560,10 +585,12 @@ class CarlaServerManager:
                 after launching it.  Defaults to 120 s (UE5 can be slow
                 on first boot).
             extra_args: Additional CLI arguments passed to ``CarlaUnreal.sh``.
-                A ``-carla-rpc-port=`` among them (in any case, or as
-                ``--carla-rpc-port=``) must name *port*: one that names
-                another makes :meth:`start` raise ``ValueError`` rather than
-                wait for a server on the wrong port.
+                A ``-carla-rpc-port=`` among them, or another argument
+                CARLA reads its port from (``-world-port=``,
+                ``-carla-port=``, ``-carla-world-port=``; in any case, or
+                with a second leading ``-``), must name *port*: one that
+                names another makes :meth:`start` raise ``ValueError`` rather
+                than wait for a server on the wrong port.
             reuse_if_running: When ``True`` (default), :meth:`start` skips
                 launching a new process if a CARLA server is already
                 reachable on *host*:*port*.  :meth:`stop` is also a no-op
@@ -662,8 +689,9 @@ class CarlaServerManager:
         launched): a run it drops fails as on any reused server.
 
         Raises:
-            ValueError: If a ``-carla-rpc-port=`` in *extra_args* names a
-                port other than *port* (checked only when a server is to be
+            ValueError: If a ``-carla-rpc-port=`` in *extra_args*, or
+                another argument CARLA reads its port from, names a port
+                other than *port* (checked only when a server is to be
                 launched).
             RuntimeError: If *host* is remote and no server answers there,
                 the port is taken by a process that is not a CARLA server

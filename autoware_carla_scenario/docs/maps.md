@@ -125,7 +125,12 @@ The URL you actually have is the one in your browser's address bar, and that is
 accepted as-is and normalised — GitHub's `/tree/<ref>/<path>` and HuggingFace's
 `/tree/`, `/resolve/` and `/raw/` forms all parse, as do Gitea's and
 Forgejo's `/src/branch/<ref>/<path>` (or `tag`, `commit`) and Bitbucket's
-`/src/<ref>/<path>`. Paste the page you are
+`/src/<ref>/<path>`. A commit's page (`/commit/<sha>`, GitLab's
+`/-/commit/<sha>`, Bitbucket's `/commits/<sha>`) or a release's
+(`/releases/tag/<tag>`, GitLab's `/-/tags/<tag>`) names that ref at the
+repository root; a page that names no single revision -- a branch's history
+(`/commits/<branch>`), a comparison, a pull request -- is refused, and
+`/tree/<ref>/<path>` or `REPO@REF#PATH` says what it meant. Paste the page you are
 looking at. The anchor such a URL may end in is the page's, not a path: on a
 `/tree/`, `/blob/` (or other view) URL the view's own path wins over any `#`,
 and on any other `https://` page a line anchor (`#L10`, `#L10-L20`) or a
@@ -660,4 +665,5 @@ without one. A map whose CARLA assets need it installed is run with
 | `<name>.osm does not exist` / `<name>.osm is a link out of its directory` | The `#path` names a `.osm` the map directory does not have (renamed upstream, a typo), or one that is a symlink out of it. It is never swapped for another `.osm` beside it. Point the source at the map's real file, or at its directory. |
 | `map directory cannot be read` | The `#path` names a directory the process cannot look at under the map root: a path component longer than the file system allows, a permission it lacks, or an I/O error. The editor shows the map as not downloaded. |
 | A map's `.xodr` or `map_projector_info.yaml` is ignored (for the descriptor, `Ignoring .../map_projector_info.yaml` in the log) | It is a symlink to a file outside the map directory, a dangling link, or a link to a directory. Copy the file into the map directory. |
+| `OpenDRIVE road '<id>': <geometry> length='inf' is not a finite number` / `... is beyond 1e+06 m (ROAD_LENGTH_LIMIT_M)` when the map loads | A road of the `.xodr` has a `<geometry>` (or its shape, or an `<elevation>`) holding a number that is not finite, or a geometry starting, running or a plan view spanning more than 1000 km, which no real road does: the file is broken (a typo, an exporter's overflow). Fix the road the message names; the map is refused when it is loaded rather than when a measurement first samples that road (#4093). |
 | A pinned source re-clones on a machine that has the map | Expected: a pinned source never trusts an unpacked directory, because it records no revision. |

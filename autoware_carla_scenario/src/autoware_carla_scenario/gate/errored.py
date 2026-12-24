@@ -77,6 +77,8 @@ def write_case_errored(
     attempts: int,
     reason: str,
     unfinished: bool = False,
+    since: Optional[float] = None,
+    given_up: Optional[dict[str, Any]] = None,
 ) -> Path:
     """Write the marker of a job given up into *directory*, in one rename,
     and return its path.
@@ -89,10 +91,24 @@ def write_case_errored(
     that one was written, the attempt's start, as ``"since"`` (its
     modification time, :func:`marker_since`), so that the run's gate record,
     written before the job was given up, is still the attempt's (#2416).
+    A *since* given is written instead (not with *unfinished*): the sweeper
+    gives one later than every file in a directory the jobs of a sweep
+    share, once a later job there has ended (#4079), as the records that job
+    wrote are not the marker's job's, and must not hide it.  *given_up*,
+    with *unfinished* only, is written as its ``"given_up"`` member: what the
+    marker of an earlier job given up in a directory the jobs of the sweep
+    share said (its ``overrides``, ``exit_code``, ``attempts`` and
+    ``reason``), which this one replaced as its job started.  The gate reads
+    the marker as it reads any unfinished one; a ``--resume-from`` rerun
+    reads the member back, so that a sweep killed in that job does not lose
+    the earlier job's failure (#4079).
     """
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / CASE_ERRORED
-    since: Optional[float] = None if unfinished else unfinished_since(path)
+    if unfinished:
+        since = None
+    elif since is None:
+        since = unfinished_since(path)
     # The object `json.dumps(..., indent=2, ensure_ascii=False)` writes, a
     # member at a time.  The overrides, the one
     # member that can nest, are laid out with json.dump(), which takes json's
@@ -125,6 +141,16 @@ def write_case_errored(
         members.append(
             _member(json.dumps({"since": since}, indent=2, ensure_ascii=False))
         )
+    if unfinished and given_up is not None:
+        # Laid out with json.dump(), as the overrides are.
+        given_up_chunks = _Chunks()
+        json.dump(
+            {"given_up": given_up},
+            given_up_chunks,
+            indent=2,
+            ensure_ascii=False,
+        )
+        members.append(_member(given_up_chunks.text()))
     # An override that is not UTF-8 (a file name) as its JSON escape (#3482).
     # Whatever is at the marker's own name is replaced, a symbolic link or a
     # FIFO too, not written through: the readers do not follow a link
@@ -157,7 +183,11 @@ class _Chunks:
 
 
 def write_case_unfinished(
-    directory: Path, *, overrides: list[str], attempt: int
+    directory: Path,
+    *,
+    overrides: list[str],
+    attempt: int,
+    given_up: Optional[dict[str, Any]] = None,
 ) -> Path:
     """Write the marker a job is given before its attempt *attempt* (from 1)
     into *directory*, replacing any marker there, and return its path.
@@ -166,7 +196,8 @@ def write_case_unfinished(
     removes it once the job ends with a verdict
     (:func:`remove_case_errored`), or replaces it with the marker of a job
     given up.  Left behind, it is the trace of a job whose process died with
-    it (#1833).
+    it (#1833).  *given_up*: the ``"given_up"`` member
+    (:func:`write_case_errored`).
     """
     return write_case_errored(
         directory,
@@ -175,6 +206,7 @@ def write_case_unfinished(
         attempts=attempt,
         reason=UNFINISHED_REASON,
         unfinished=True,
+        given_up=given_up,
     )
 
 

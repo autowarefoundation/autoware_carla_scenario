@@ -641,6 +641,11 @@ whose `z` is infinite is hidden or on another level. A road user placed within
 `radius_m` whose heading, velocity, acceleration, yaw rate or box is NaN or
 infinite, or an ego whose sent readings are not finite, fails the frame's
 measures instead: leaving it out would understate how critical the frame is.
+So does a road user, or an ego, whose position, velocity, acceleration or box
+is finite but beyond any physical reading (past 1e8 m, 1e4 m/s, 1e6 m/s^2 or a
+box 1e4 m long or wide;
+the worker refuses it rather than let CommonRoad-Reach abort on it,
+`commonroad_metrics/README.md`).
 An acceleration or a yaw rate that cannot be read at all is zero, and a box of
 `-inf` is clamped to 0.1 m as any degenerate box is, so neither fails the
 frame; the box's height (`extent.z`) is not sent.
@@ -942,7 +947,9 @@ group -- the `uv run` and the worker under it -- once that process is gone,
 however it died: a sweep's case killed with `SIGKILL` past its hard timeout,
 or by the OOM killer, takes its workers with it, a worker stuck in an
 evaluation included (#3861). A run that exits, fails, or is interrupted
-(Ctrl-C, `SIGTERM`) closes its workers as ever.
+(Ctrl-C, `SIGTERM`) closes its workers as ever; closing a worker kills
+whatever is left in its process group once it has exited, a process its
+command left running included (#4018).
 
 `configure_commonroad_metrics()` (in
 `autoware_carla_scenario.commonroad`) changes the period (`period_s`, and

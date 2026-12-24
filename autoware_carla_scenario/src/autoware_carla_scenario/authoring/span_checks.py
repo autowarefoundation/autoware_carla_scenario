@@ -34,7 +34,8 @@ def check_spans(
     (an end of *forever_s* or more is "never", which the empty field says).
 
     Each number is ``None`` when the card leaves it blank with no default, or
-    gives no finite number; *forever_s* is read for a ``stalled_object`` only.
+    gives no finite number; *forever_s* is read for a ``stalled_object`` only,
+    which with no end time stands until then, so has to start before it.
     """
     found: list[tuple[str, str, str]] = []
     if node_type != "stalled_object":
@@ -58,6 +59,22 @@ def check_spans(
                         taper_length_out,
                     )
                 )
+    if (
+        node_type == "stalled_object"
+        and start_time is not None
+        and end_time is None
+        and not start_time < forever_s
+    ):
+        # No end time is forever_s, which the object must appear before, as
+        # StalledObjectAction asks (#4067).
+        found.append(
+            (
+                "error",
+                f"{path}.start_time",
+                f"A start time of {forever_s:g} s or more is never: the object "
+                "would never appear.",
+            )
+        )
     if start_time is None or end_time is None:
         return found
     if not end_time > start_time:

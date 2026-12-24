@@ -36,7 +36,7 @@ import numpy.typing as npt
 
 from ..kinematics.angle import normalize_angle_rad
 from ..utils.polyline import arc_lengths_2d, foot_on_segments, segment_heading
-from .opendrive_reader import cubic_records, evaluate_cubics, sample_road
+from .opendrive_reader import check_road, cubic_records, evaluate_cubics, sample_road
 
 if TYPE_CHECKING:
     from lxml import etree
@@ -435,11 +435,26 @@ def open_road_network(xodr_path: Path) -> OpenDriveNetwork:
     :attr:`OpenDriveNetwork.roads` (every
     :data:`.opendrive_reader.RESOLUTION` metres or less, at least twice:
     :func:`.opendrive_reader.sample_road`), each road under its ``id`` in
-    the document's order.  The file is read once."""
+    the document's order.  The file is read once.
+
+    Every number a road is sampled from is read here, before any is sampled
+    (:func:`.opendrive_reader.check_road`), so a broken map is refused when it
+    is loaded, not by the first measurement that samples its roads (#4093).
+
+    Raises:
+        ValueError: ``OpenDRIVE road ...``, if a road's ``<geometry>`` or
+            ``<elevation>`` holds a number that is not finite, or its plan view
+            starts, runs or spans beyond
+            :data:`.opendrive_reader.ROAD_LENGTH_LIMIT_M`, or a ``<geometry>``
+            cannot be read.  A road without ``<geometry>`` is refused only on
+            first use of :attr:`OpenDriveNetwork.roads`.
+    """
     from lxml import etree  # noqa: PLC0415
 
     parser = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=True)
     root = etree.parse(str(xodr_path), parser).getroot()
+    for road in root.iterchildren("road"):
+        check_road(road)
 
     def build() -> dict[str, OpenDriveRoad]:
         return {

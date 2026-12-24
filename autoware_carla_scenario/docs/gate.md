@@ -368,6 +368,49 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
   too, and counts. A job run again in the same directory replaces its old
   marker as it starts.
 
+  In a directory several jobs of a lanelet sweep share (one
+  `hydra.sweep.subdir` for all), the sweeper keeps the marker of the first
+  job of the sweep given up there without a gate record of its own (#4079).
+  Each later job there replaces it as it starts with its own unfinished
+  marker, which carries the earlier job's marker as its `"given_up"`
+  member. Once that later job has ended -- with a verdict, passed or
+  failed, given up or refused -- or the sweep was interrupted (Ctrl-C,
+  `SIGTERM`) while it ran, the sweeper writes the first job's marker again,
+  its `since` later than every file then in the directory: no gate record
+  or result there hides it, and the directory counts. A later job given up
+  or refused there leaves no marker of its own; the sweep's exit status
+  still reports it. A job given up after it wrote its gate record is judged
+  by that record, as in a directory of its own: its marker is not kept, and
+  a later job there removes it as before. Hydra's basic sweeper, which runs
+  its cases one after another in the sweep's process, does the same for the
+  cases of that process sharing a directory (#4082); it has no
+  `--resume-from`.
+
+  A `--resume-from` rerun keeps such a marker when it is that of a job the
+  rerun skips and the gate counts it: the marker of a job given up, or the
+  unfinished one of a job the sweep died in -- or, when that one carries a
+  `"given_up"` member, the earlier job the member names. In a directory
+  only skipped jobs share, the rerun runs no job, and writes the member's
+  marker back before its first job. The job is told by the overrides of its
+  case, which lead the marker's overrides; the run's own command-line
+  overrides, which follow them, may differ between the runs, but the
+  rerun must expand the same cases. One whose command line changes a case's
+  own overrides (a seed or a value the sweep's grid reads) no longer
+  recognises the skipped job's marker, which then goes: telling
+  the jobs apart by less would keep the old marker of a job the rerun runs
+  again and refuse it once it passes. A marker that is, or cannot be told
+  from, that of a job the rerun runs again is replaced as that job starts,
+  and the job decides afresh. A rerun without `--resume-from` decides every
+  job afresh.
+
+  A sweep killed outright (`SIGKILL`, the OOM killer) while such a later job
+  runs leaves that job's unfinished marker. The gate reads it as any
+  unfinished marker: it counts, unless that job had already written its gate
+  record or result, and then the first job's failure is not reported until
+  a `--resume-from` rerun into the same sweep directory, expanding the same
+  cases, restores it. Give each job a directory of its own (the default,
+  `${hydra.job.num}`) to tell its jobs apart.
+
   An unfinished marker beside a run's result (`*_result.json`) written no
   earlier than the marker, and no gate record, does not count. A run writes
   its gate record before its result, so this job ran a scenario without a
@@ -395,11 +438,20 @@ scenario-gate: outputs/2026-11-06/12-00-00: 7 of 10 case(s) raised or have no ou
   job: the directory and the overrides of every job it is about to run. A
   planned job whose directory holds no gate record, no marker and no result
   never ran -- the sweep was killed before it got there -- and counts. (A job
-  with a result and no record ran a scenario without a gate.) A sweep that
+  with a result and no record ran a scenario without a gate.) Every job has
+  an entry of its own, so the line's "of M planned" counts the jobs. In a
+  directory several jobs share (one `hydra.sweep.subdir` for all), which
+  holds the runs of every job that started there, each job's entry says
+  whether it started (`"started"`, written `false` and set `true` by the
+  sweeper as the job's first attempt starts), and one that never did counts,
+  named by the directory and its place in the plan (`shared (planned job
+  3)`): a sweep stopped or killed in a job there still reports the jobs after
+  it (#4082). A sweep that
   is refused before it runs writes no plan; a sweep planned again into the
   same directory (`hydra.sweep.dir=` naming it again) replaces the plan there.
   A `--resume-from` rerun keeps the entries of the jobs it skips, whose
-  outputs are still there; every other earlier entry goes, so a new sweep
+  outputs are still there -- in a shared directory, the first entries there,
+  one per job it skips; every other earlier entry goes, so a new sweep
   into the directory, or a rerun that now expands to fewer jobs, is not
   refused for the earlier sweep's jobs it no longer has. A job the sweep runs
   replaces the earlier run's outputs too: before the job's first attempt the sweeper removes the run outputs

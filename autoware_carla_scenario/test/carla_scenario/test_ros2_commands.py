@@ -18,7 +18,7 @@ from autoware_carla_scenario.ros2 import (
     TrajectoryCommand,
     TrajectoryCommandPoint,
 )
-from autoware_carla_scenario.driver.geometry import Pose
+from autoware_carla_scenario.driver.geometry import POSITION_LIMIT_M, Pose
 from autoware_carla_scenario.ros2.commands import (
     Command,
     SteerAccelPairer,
@@ -41,6 +41,7 @@ _VP = CommandSourceConfig(
 _SI = CommandSourceConfig(
     name="si", kind="control", topic="/c", priority=10, stale_s=0.3
 )
+_PLANNER = CommandSourceConfig(name="planner", kind="trajectory", topic="/t")
 
 
 def _us(seconds: float) -> int:
@@ -181,6 +182,109 @@ def test_a_finite_command_is_finite(command: Command) -> None:
 )
 def test_a_non_finite_command_is_not_finite(command: Command) -> None:
     assert not command_is_finite(command)
+
+
+def _at(position: Tuple[float, float, float]) -> TrajectoryCommand:
+    """A two-point trajectory at 5 m/s, untimed (as many planners leave it), from
+    the origin to *position*."""
+    return TrajectoryCommand(
+        stamp_us=0,
+        points=tuple(
+            TrajectoryCommandPoint(
+                0, Pose(np.array(xyz), np.array([0.0, 0.0, 0.0, 1.0])), 5.0
+            )
+            for xyz in ((0.0, 0.0, 0.0), position)
+        ),
+    )
+
+
+_BEYOND_LIMIT = math.nextafter(POSITION_LIMIT_M, math.inf)
+
+
+@pytest.mark.parametrize(
+    "position",
+    [
+        (1e303, 0.0, 0.0),  # the issue's repro
+        (-1e303, 0.0, 0.0),
+        (0.0, 1e160, 0.0),
+        (0.0, 0.0, -1e200),
+        (_BEYOND_LIMIT, 0.0, 0.0),
+        (0.0, -_BEYOND_LIMIT, 0.0),
+        (0.0, 0.0, _BEYOND_LIMIT),
+    ],
+)
+def test_a_trajectory_position_beyond_any_map_is_refused(
+    position: Tuple[float, float, float],
+) -> None:
+    """#4088: finite, so it used to pass, and then end the run with an
+    ``OverflowError`` in the plan's timing (``int(round(inf))``) or the pid
+    follower's nearest-point search (``** 2``).  Refused now, as a NaN is."""
+    command = _at(position)
+    assert not command_is_finite(command)
+    assert not command_is_applicable(command, _PLANNER)
+    assert not CommandArbiter([_PLANNER]).observe("planner", command, 0)
+
+
+def test_the_issues_trajectory_overflowed_its_timing() -> None:
+    """Why #4088's trajectory must not reach the entity: timing it from its
+    speeds overflows."""
+    with pytest.raises(OverflowError):
+        plan_from_trajectory(_at((1e303, 0.0, 0.0)), 0)
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_a_trajectory_position_at_the_limit_is_kept(axis: int, sign: float) -> None:
+    position = [0.0, 0.0, 0.0]
+    position[axis] = sign * POSITION_LIMIT_M
+    command = _at((position[0], position[1], position[2]))
+    assert command_is_finite(command)
+    assert CommandArbiter([_PLANNER]).observe("planner", command, 0)
+    # And its timing copes: a segment's ground length (x and y) at 5 m/s, at
+    # least a microsecond.
+    length = math.hypot(position[0], position[1])
+    for truncate in (True, False):
+        plan = plan_from_trajectory(command, 0, truncate=truncate)
+        assert len(plan) == 2
+        assert plan.timestamps_us[1] == max(int(round(length / 5.0 * 1e6)), 1)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        _at((350.0, -1200.0, 40.0)),
+        # A UTM northing, beyond any CARLA map but within the limit.
+        _at((5.4e5, 4.0e6, 0.0)),
+        _trajectory(x=-9.9e7),
+    ],
+)
+def test_a_trajectory_on_a_map_is_still_kept(command: TrajectoryCommand) -> None:
+    assert command_is_finite(command)
+    assert CommandArbiter([_PLANNER]).observe("planner", command, 0)
+
+
+@pytest.mark.parametrize(
+    "velocity, acceleration", [(1e300, 0.0), (5.0, 1e300), (-1e300, -1e300)]
+)
+def test_a_trajectory_s_huge_speeds_are_not_bounded(
+    velocity: float, acceleration: float
+) -> None:
+    """Unlike its positions, a trajectory's speeds and accelerations overflow
+    nothing however large: timed from them, a segment takes a microsecond."""
+    command = TrajectoryCommand(
+        stamp_us=0,
+        points=tuple(
+            TrajectoryCommandPoint(
+                0,
+                Pose(np.array([x, 0.0, 0.0]), np.array([0.0, 0.0, 0.0, 1.0])),
+                velocity,
+                acceleration,
+            )
+            for x in (0.0, 10.0)
+        ),
+    )
+    assert command_is_finite(command)
+    plan_from_trajectory(command, 0, truncate=False)
 
 
 def _pose_refuses_a_non_finite_quaternion() -> bool:
