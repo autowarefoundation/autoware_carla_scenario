@@ -232,8 +232,12 @@ def expand_sweep(
     sight distances read the map's point cloud map by
     (:func:`~autoware_carla_scenario.route.search.find_route_matches`).
 
-    ``arguments`` are appended to every list, so they win. A lanelet whose
-    binding cannot be resolved is skipped (and logged).
+    ``arguments`` are appended to every list, so they win -- which is why
+    one (or one of *composed*) may not set a key the cases set: the grid's,
+    a distribution's, the ODD draw's, a lanelet case's (the constraints'
+    target key, a binding's key or a key its walk-back moves) or a route
+    match's (#4107).  A lanelet whose binding cannot be resolved is skipped
+    (and logged).
 
     With ``sweep.odd_sample``, ``count`` cases are drawn from the ODD
     (``odd_sample.odd``, else *odd*, the run's) and each is given a lanelet
@@ -296,7 +300,9 @@ def expand_sweep(
             target key, or a ``case_index``
             that is not a non-negative whole number or is past the cases it
             expands to, or a ``sweep.distinct`` key no lanelet case sets
-            (#3871), or an argument sets a key a drawn case sets, or one
+            (#3871), or an argument sets a key a case sets (a grid's, a
+            distribution's, a drawn case's, a lanelet case's or a route
+            match's), or one
             of *arguments* or *composed* is a Hydra sweep (``seed=1,2``,
             :func:`hydra_sweep_overrides`), which every case would be given
             and none composes with (#3740).
@@ -352,10 +358,14 @@ def expand_sweep(
             lanelet2_path,
         )
         route_cases = base_cases
+        _refuse_overridden_route_keys(base_cases, grid, run_overrides)
         # A route case is on its spawn.
         lanelets = [_case_lanelet(case) for case in base_cases]
     elif lanelet_constraints:
         base_cases, picks = _lanelet_cases(sweep, lanelet_map)
+        _refuse_overridden_lanelet_keys(
+            lanelet_constraints, sweep, base_cases, run_overrides
+        )
         _refuse_case_set_grid_keys(
             grid, base_cases, "the lanelet cases (their target key or bindings)"
         )
@@ -744,6 +754,64 @@ def _parsed_overrides(
                 written = _written_paths(value)
         parsed_overrides.append((key, written))
     return parsed_overrides
+
+
+def _refuse_overridden_lanelet_keys(
+    lanelet_constraints: Mapping[str, Any],
+    sweep: Mapping[Any, Any],
+    cases: Sequence[Sequence[str]],
+    arguments: Sequence[str],
+) -> None:
+    """Refuse *arguments* that set a key the lanelet cases set (#4107): the
+    constraints' target key (``ego.spawn_lanelet_id``), a ``sweep.bindings``
+    key, or a key a binding's walk-back moves (one *cases* set besides).
+
+    The arguments come after each case, so the run would follow the
+    override in every case, while the case listing, ``sweep_plan.json`` and
+    the gate record the case's own value -- as a grid key or a drawn one
+    overridden is refused (:func:`_grid_combinations`,
+    :func:`_with_distribution_draws`).
+
+    Raises:
+        ValueError: Naming the keys and what sets them.
+    """
+    targets = {str(key) for key in lanelet_constraints}
+    bound = {str(key) for key in (sweep.get("bindings") or {})} - targets
+    walked = {_override_key(o) for case in cases for o in case} - targets - bound
+    clash = _clashes(targets, arguments)
+    if clash:
+        raise ValueError(
+            f"sweep.constraints sets {clash} for each lanelet case (its target "
+            "key); an override may not set it too (pick the case with "
+            "sweep.case_index, or drop the override)"
+        )
+    clash = _clashes(bound | walked, arguments)
+    if clash:
+        raise ValueError(
+            f"sweep.bindings sets {clash} for each lanelet case; an override "
+            "may not set it too (drop the binding, or the override)"
+        )
+
+
+def _refuse_overridden_route_keys(
+    cases: Sequence[Sequence[str]], grid: Grid, arguments: Sequence[str]
+) -> None:
+    """Refuse *arguments* that set a key a route match sets in *cases* (the
+    ego's spawn and goal, the ``scenario.route.*`` keys, #4107): the run
+    would follow the override in every case, while each case records its own
+    match.  The grid's keys in *cases* are left to :func:`_grid_combinations`.
+
+    Raises:
+        ValueError: Naming the keys.
+    """
+    keys = {_override_key(o) for case in cases for o in case}
+    clash = _clashes(keys - {*grid.enumerated, *grid.derived}, arguments)
+    if clash:
+        raise ValueError(
+            f"the route's matches (sweep.route) set {clash} for each case; an "
+            "override may not set it too (narrow the route search with "
+            "sweep.exclude or sweep.case_index, or drop the override)"
+        )
 
 
 def _refuse_case_set_grid_keys(
