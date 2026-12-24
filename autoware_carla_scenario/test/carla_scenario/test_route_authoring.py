@@ -1294,6 +1294,87 @@ class TestTheRunPicksItsRoute:
         assert scenario.goal_pose == _approx_pose(rm.W_IN2, 36.0)
 
     @pytest.mark.parametrize(
+        "stops",
+        [
+            # #4102: the first stop became the goal, and the next setup()
+            # planned the stops towards it.
+            [{"anchor": "junction:0:entry", "ds": -10, "dwell_s": 8}],
+            [
+                {"anchor": "junction:0:entry", "ds": -15, "dwell_s": 3},
+                {"anchor": "junction:0:entry", "ds": -5, "dwell_s": 3},
+            ],
+            # No stops: the route's own goal and waypoints, each time.
+            None,
+        ],
+    )
+    @pytest.mark.parametrize("expanded", [False, True])
+    def test_every_setup_lays_the_same_route(
+        self,
+        loaded: None,
+        road: tuple[Any, Any],
+        stops: list[dict[str, Any]] | None,
+        expanded: bool,
+    ) -> None:
+        """#4102: the ego config outlasts an attempt, so a retry or a re-run
+        of the same scenario object -- the runner resets its registrations
+        before each -- lays the route the first attempt laid: the same spawn,
+        goal, waypoints and stops."""
+        from autoware_carla_scenario.actions import RoutingAction
+        from autoware_carla_scenario.route import active
+
+        raw = _raw()
+        if stops is not None:
+            raw["route"]["ego_stops"] = stops
+        document = ScenarioDocument.model_validate(raw)
+        if expanded:
+            # The match, spawn and goal an expansion writes, as the Hydra
+            # config hands them in.
+            assert document.route is not None
+            (match,) = find_route_matches(
+                parse_route_search(document.route.to_sweep_dict()), *road
+            )
+            scenario = DeclarativeScenario(
+                EgoConfig(
+                    spawn_location=SpawnTransform(
+                        carla.Transform(carla.Location(x=0.0, y=0.0, z=0.0))
+                    )
+                ),
+                spawn_pose=Lanelet2Pose(rm.W_IN1, 41.0),
+                config=DeclarativeScenarioConfig(route=match.to_config()),
+                document=document,
+            )
+            scenario.goal_pose = Lanelet2Pose(rm.N_OUT, 38.0)
+        else:
+            scenario = _scenario(document)
+
+        def attempt() -> tuple[Any, ...]:
+            scenario._reset_registrations()
+            scenario._prepare_route()
+            departs = [
+                (a.label, a._goal, list(a._waypoints))
+                for a in scenario._pre_tick_actions
+                if isinstance(a, RoutingAction)
+            ]
+            return (
+                scenario._spawn_pose,
+                scenario.goal_pose,
+                list(scenario.waypoint_poses),
+                active._EGO_STOPS,
+                departs,
+            )
+
+        first = attempt()
+        assert first[1] is not None
+        if stops is not None:
+            # The ego is first sent to its first stop, and on from each.
+            assert first[1] == first[3][0]
+            assert len(first[4]) == len(stops)
+        else:
+            assert first[3] == () and first[4] == []
+        assert attempt() == first
+        assert attempt() == first
+
+    @pytest.mark.parametrize(
         ("spawn", "refused"),
         [
             # Route s 45 (the route starts 40 m into W_IN1).
