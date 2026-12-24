@@ -1737,6 +1737,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#driving-with-t4scene-outputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Driving with T4Scene outputs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#how-the-plan-is-tracked" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2772,6 +2783,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#driving-with-t4scene-outputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Driving with T4Scene outputs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#how-the-plan-is-tracked" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3036,8 +3058,8 @@ over gRPC, so a scenario becomes a test of that policy rather than of TrafficMan
 <a href="https://github.com/hakuturu583/carla_driver_interface"><strong><code>carla-driver-interface</code></strong></a>
 (2.x), a light package (grpcio, protobuf, numpy, Pillow; Python 3.10+) a policy
 depends on without pulling in the scenario framework. It is versioned on its own: the
-framework requires <code>carla-driver-interface&gt;=2.9.0,&lt;3</code>, so a policy and a scenario
-package can share an environment when the policy accepts 2.9.0 or a later 2.x.</p>
+framework requires <code>carla-driver-interface&gt;=2.11.0,&lt;3</code>, so a policy and a scenario
+package can share an environment when the policy accepts 2.11.0 or a later 2.x.</p>
 <p>A policy run as a separate process may be on another major. Each side declares the
 <strong>contract revision</strong> it speaks (carla-driver-interface's major) in gRPC metadata, and
 the framework declares its cameras in the policy's revision:</p>
@@ -3178,38 +3200,39 @@ and sweeps all behave exactly as they do for a TrafficManager-driven ego.</p>
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span><span class="nt">address</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">localhost:50051</span>
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span><span class="nt">policy</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">               </span><span class="c1"># e.g. route_follower: served by the run itself</span>
 <a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">  </span><span class="nt">transport</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">tcp</span><span class="w">             </span><span class="c1"># tcp | unix | direct; see "How the run reaches the policy"</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">  </span><span class="nt">timeout_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">60.0</span>
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">  </span><span class="nt">policy_timestep_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.1</span><span class="w">     </span><span class="c1"># a positive multiple of the 0.05 s tick; others are refused</span>
-<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">  </span><span class="nt">image_quality</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">90</span><span class="w">          </span><span class="c1"># JPEG quality, a whole number in 1-100</span>
-<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="w">  </span><span class="nt">warmup_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span><span class="w">              </span><span class="c1"># run-up onto the spawn pose; see "Warming up a policy"</span>
-<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="w">  </span><span class="nt">route_horizon_m</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">80.0</span>
-<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="w">  </span><span class="nt">route_resolution_m</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">2.0</span>
-<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="w">  </span><span class="nt">rear_axle_offset_m</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">   </span><span class="c1"># null: from the wheels, else the box</span>
-<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a><span class="w">  </span><span class="nt">send_ground_truth</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
-<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a><span class="w">  </span><span class="nt">send_renderer_data</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">       </span><span class="c1"># CARLA ground truth: lights, traffic, speed limit</span>
-<a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a><span class="w">  </span><span class="nt">send_actor_ground_truth</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
-<a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a><span class="w">  </span><span class="nt">traffic_light_sight_distance_m</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">60.0</span>
-<a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a><span class="w">  </span><span class="nt">actor_horizon_m</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">150.0</span>
-<a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a><span class="w">  </span><span class="nt">actor_sensors</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[]</span><span class="w">          </span><span class="c1"># see "Reporting only what the sensors see"</span>
-<a id="__codelineno-5-18" name="__codelineno-5-18" href="#__codelineno-5-18"></a><span class="w">  </span><span class="nt">actor_occlusion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
-<a id="__codelineno-5-19" name="__codelineno-5-19" href="#__codelineno-5-19"></a><span class="w">  </span><span class="nt">random_seed</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">           </span><span class="c1"># null: the run's seed (`seed`); else a whole number in 0..2**31 - 1</span>
-<a id="__codelineno-5-20" name="__codelineno-5-20" href="#__codelineno-5-20"></a><span class="w">  </span><span class="nt">cameras</span><span class="p">:</span>
-<a id="__codelineno-5-21" name="__codelineno-5-21" href="#__codelineno-5-21"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">logical_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">camera_front_wide_120fov</span>
-<a id="__codelineno-5-22" name="__codelineno-5-22" href="#__codelineno-5-22"></a><span class="w">      </span><span class="nt">image_width</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">960</span>
-<a id="__codelineno-5-23" name="__codelineno-5-23" href="#__codelineno-5-23"></a><span class="w">      </span><span class="nt">image_height</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">604</span>
-<a id="__codelineno-5-24" name="__codelineno-5-24" href="#__codelineno-5-24"></a><span class="w">      </span><span class="nt">fov</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">120.0</span>
-<a id="__codelineno-5-25" name="__codelineno-5-25" href="#__codelineno-5-25"></a><span class="w">      </span><span class="nt">position_x</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1.5</span>
-<a id="__codelineno-5-26" name="__codelineno-5-26" href="#__codelineno-5-26"></a><span class="w">      </span><span class="nt">position_z</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1.6</span>
-<a id="__codelineno-5-27" name="__codelineno-5-27" href="#__codelineno-5-27"></a><span class="w">  </span><span class="nt">control</span><span class="p">:</span>
-<a id="__codelineno-5-28" name="__codelineno-5-28" href="#__codelineno-5-28"></a><span class="w">    </span><span class="nt">lookahead_gain_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.6</span>
-<a id="__codelineno-5-29" name="__codelineno-5-29" href="#__codelineno-5-29"></a><span class="w">    </span><span class="nt">wheelbase_m</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">2.8</span>
-<a id="__codelineno-5-30" name="__codelineno-5-30" href="#__codelineno-5-30"></a><span class="w">    </span><span class="nt">max_steer_angle_deg</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">   </span><span class="c1"># null: the server's, 53 deg on CARLA 1.0, 56 on 0.10; the vehicle's own on mini-carla</span>
-<a id="__codelineno-5-31" name="__codelineno-5-31" href="#__codelineno-5-31"></a><span class="w">    </span><span class="nt">max_steer_angle_rad</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">   </span><span class="c1"># ... or the same in radians; set one of the two</span>
-<a id="__codelineno-5-32" name="__codelineno-5-32" href="#__codelineno-5-32"></a><span class="w">    </span><span class="nt">steer_exponent</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">        </span><span class="c1"># null: the server's, 1 (53 deg * steer) on CARLA 1.0, 2 (56 deg * steer**2) on 0.10</span>
-<a id="__codelineno-5-33" name="__codelineno-5-33" href="#__codelineno-5-33"></a><span class="w">    </span><span class="nt">yaw_rate_ki</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">3.0</span><span class="w">            </span><span class="c1"># integral trim on the measured yaw rate</span>
-<a id="__codelineno-5-34" name="__codelineno-5-34" href="#__codelineno-5-34"></a><span class="w">    </span><span class="nt">longitudinal_controller</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pid</span><span class="w">  </span><span class="c1"># Autoware's autoware_pid_longitudinal_controller</span>
-<a id="__codelineno-5-35" name="__codelineno-5-35" href="#__codelineno-5-35"></a><span class="w">    </span><span class="nt">delay_compensation_time</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.17</span><span class="w"> </span><span class="c1"># ... and any of its parameters, by name</span>
-<a id="__codelineno-5-36" name="__codelineno-5-36" href="#__codelineno-5-36"></a><span class="w">    </span><span class="nt">throttle_deadband</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.3</span><span class="w">      </span><span class="c1"># vehicle interface: least throttle to pull away</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">  </span><span class="nt">output_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">trajectory</span><span class="w">    </span><span class="c1"># trajectory | control</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">  </span><span class="nt">timeout_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">60.0</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">  </span><span class="nt">policy_timestep_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.1</span><span class="w">     </span><span class="c1"># a positive multiple of the 0.05 s tick; others are refused</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="w">  </span><span class="nt">image_quality</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">90</span><span class="w">          </span><span class="c1"># JPEG quality, a whole number in 1-100</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="w">  </span><span class="nt">warmup_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span><span class="w">              </span><span class="c1"># run-up onto the spawn pose; see "Warming up a policy"</span>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="w">  </span><span class="nt">route_horizon_m</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">80.0</span>
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="w">  </span><span class="nt">route_resolution_m</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">2.0</span>
+<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a><span class="w">  </span><span class="nt">rear_axle_offset_m</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">   </span><span class="c1"># null: from the wheels, else the box</span>
+<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a><span class="w">  </span><span class="nt">send_ground_truth</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+<a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a><span class="w">  </span><span class="nt">send_renderer_data</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">       </span><span class="c1"># CARLA ground truth: lights, traffic, speed limit</span>
+<a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a><span class="w">  </span><span class="nt">send_actor_ground_truth</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a><span class="w">  </span><span class="nt">traffic_light_sight_distance_m</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">60.0</span>
+<a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a><span class="w">  </span><span class="nt">actor_horizon_m</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">150.0</span>
+<a id="__codelineno-5-18" name="__codelineno-5-18" href="#__codelineno-5-18"></a><span class="w">  </span><span class="nt">actor_sensors</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[]</span><span class="w">          </span><span class="c1"># see "Reporting only what the sensors see"</span>
+<a id="__codelineno-5-19" name="__codelineno-5-19" href="#__codelineno-5-19"></a><span class="w">  </span><span class="nt">actor_occlusion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+<a id="__codelineno-5-20" name="__codelineno-5-20" href="#__codelineno-5-20"></a><span class="w">  </span><span class="nt">random_seed</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">           </span><span class="c1"># null: the run's seed (`seed`); else a whole number in 0..2**31 - 1</span>
+<a id="__codelineno-5-21" name="__codelineno-5-21" href="#__codelineno-5-21"></a><span class="w">  </span><span class="nt">cameras</span><span class="p">:</span>
+<a id="__codelineno-5-22" name="__codelineno-5-22" href="#__codelineno-5-22"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">logical_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">camera_front_wide_120fov</span>
+<a id="__codelineno-5-23" name="__codelineno-5-23" href="#__codelineno-5-23"></a><span class="w">      </span><span class="nt">image_width</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">960</span>
+<a id="__codelineno-5-24" name="__codelineno-5-24" href="#__codelineno-5-24"></a><span class="w">      </span><span class="nt">image_height</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">604</span>
+<a id="__codelineno-5-25" name="__codelineno-5-25" href="#__codelineno-5-25"></a><span class="w">      </span><span class="nt">fov</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">120.0</span>
+<a id="__codelineno-5-26" name="__codelineno-5-26" href="#__codelineno-5-26"></a><span class="w">      </span><span class="nt">position_x</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1.5</span>
+<a id="__codelineno-5-27" name="__codelineno-5-27" href="#__codelineno-5-27"></a><span class="w">      </span><span class="nt">position_z</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1.6</span>
+<a id="__codelineno-5-28" name="__codelineno-5-28" href="#__codelineno-5-28"></a><span class="w">  </span><span class="nt">control</span><span class="p">:</span>
+<a id="__codelineno-5-29" name="__codelineno-5-29" href="#__codelineno-5-29"></a><span class="w">    </span><span class="nt">lookahead_gain_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.6</span>
+<a id="__codelineno-5-30" name="__codelineno-5-30" href="#__codelineno-5-30"></a><span class="w">    </span><span class="nt">wheelbase_m</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">2.8</span>
+<a id="__codelineno-5-31" name="__codelineno-5-31" href="#__codelineno-5-31"></a><span class="w">    </span><span class="nt">max_steer_angle_deg</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">   </span><span class="c1"># null: the server's, 53 deg on CARLA 1.0, 56 on 0.10; the vehicle's own on mini-carla</span>
+<a id="__codelineno-5-32" name="__codelineno-5-32" href="#__codelineno-5-32"></a><span class="w">    </span><span class="nt">max_steer_angle_rad</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">   </span><span class="c1"># ... or the same in radians; set one of the two</span>
+<a id="__codelineno-5-33" name="__codelineno-5-33" href="#__codelineno-5-33"></a><span class="w">    </span><span class="nt">steer_exponent</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">        </span><span class="c1"># null: the server's, 1 (53 deg * steer) on CARLA 1.0, 2 (56 deg * steer**2) on 0.10</span>
+<a id="__codelineno-5-34" name="__codelineno-5-34" href="#__codelineno-5-34"></a><span class="w">    </span><span class="nt">yaw_rate_ki</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">3.0</span><span class="w">            </span><span class="c1"># integral trim on the measured yaw rate</span>
+<a id="__codelineno-5-35" name="__codelineno-5-35" href="#__codelineno-5-35"></a><span class="w">    </span><span class="nt">longitudinal_controller</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pid</span><span class="w">  </span><span class="c1"># Autoware's autoware_pid_longitudinal_controller</span>
+<a id="__codelineno-5-36" name="__codelineno-5-36" href="#__codelineno-5-36"></a><span class="w">    </span><span class="nt">delay_compensation_time</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.17</span><span class="w"> </span><span class="c1"># ... and any of its parameters, by name</span>
+<a id="__codelineno-5-37" name="__codelineno-5-37" href="#__codelineno-5-37"></a><span class="w">    </span><span class="nt">throttle_deadband</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.3</span><span class="w">      </span><span class="c1"># vehicle interface: least throttle to pull away</span>
 </code></pre></div>
 <p>Every number in <code>driver</code> must be a number: an int or a float, never a boolean
 or a string. Hydra reads <code>driver.policy_timestep_s=true</code> as a boolean, which
@@ -3391,6 +3414,63 @@ frames are:</p>
 <p>The policy is sent the lens as alpasim's <code>FthetaCameraParam</code>, in place of the
 pinhole. The CARLA camera is still made with <code>image_width</code>, <code>image_height</code> and
 <code>fov</code>: what the renderer reads to know which of its cameras it is.</p>
+<h3 id="driving-with-t4scene-outputs">Driving with T4Scene outputs<a class="headerlink" href="#driving-with-t4scene-outputs" title="Permanent link">&para;</a></h3>
+<p><code>driver.carla_protocol=true</code> selects <code>CarlaVehicleService.drive_carla</code>, an
+RPC that returns planning and control outputs, turn indicators and the
+termination flag in one reply. Both endpoints require
+<a href="https://pypi.org/project/carla-driver-interface/2.11.0/"><code>carla-driver-interface&gt;=2.11.0,&lt;3</code></a>
+for this RPC. The default trajectory mode uses
+alpasim's legacy trajectory API unless the CARLA protocol is selected.</p>
+<p>With <code>driver.output_mode=trajectory</code> and the CARLA protocol selected, enable
+<code>driver.t4_scene=true</code>. The policy serializes a T4Scene <code>PlanningOutput</code> into
+<code>DriveResult.planning_output</code>. ACS takes candidate zero and places the future
+poses relative to the observed ego pose at the Scene anchor. The existing
+trajectory follower then tracks them. It accepts plans with or without the
+optional velocity, acceleration and front wheel angle arrays and uses only
+the poses and their timing. In control mode the policy can use those arrays
+when computing its command.</p>
+<p><code>driver.output_mode=control</code> selects the CARLA protocol automatically. The
+policy serializes its T4Scene <code>ControlOutput</code> into <code>DriveResult.control_output</code>;
+it can also include the reference plan for logging. The command contains its
+Scene timestamp, target tyre angle in radians (positive left) and signed
+longitudinal speed in m/s (positive forward). When live T4Scenes are enabled,
+the output must match the Scene anchor. Without a Scene, use the request's
+<code>time_now_us * 1000</code> in nanoseconds. Stale commands fail the active tick. ACS converts the positive-left target to the server's
+Ackermann convention. UE CARLA takes positive-right steering. The pinned
+mini-carla 1.6.0 takes positive-left steering. ACS holds the target
+between policy steps. CARLA's Ackermann controller applies
+the targets directly.</p>
+<p>Both backends track speed internally. UE CARLA takes the absolute steering
+rate and acceleration as limits. Mini-carla 1.6.0 uses the acceleration
+magnitude to cap positive acceleration and applies its own steering dynamics.
+Neither backend tracks signed acceleration or jerk directly. The trajectory
+log retains the original fields in a separate <code>control</code> record for every
+new target, including when control and planning use the same period. This
+records policy outputs, not vehicle actuation. A final target returned with
+<code>terminate_session</code> is recorded during the run but never applied.</p>
+<p>The planner can express its intent in <code>PlanningOutput.turn_indicator</code>.
+An explicit <code>CarlaDriveResponse.turn_indicator</code> command takes priority on
+that tick, including DISABLE. With NO_COMMAND, ACS uses the new plan's
+indication if present. Otherwise the previous lights stay unchanged. ACS
+does not reapply a cached plan's signal on control-only ticks.</p>
+<p>For independent rates, set <code>driver.planning_timestep_s</code> for the plan and
+<code>driver.policy_timestep_s</code> for control. Both run from the first live observation.
+ACS calls the same RPC when either is due and sets
+<code>CarlaRendererData.decisions.plan</code> and <code>.control</code> to request the corresponding
+outputs. A policy should run only those decisions. It holds the latest validated command and
+plan between their updates. The trajectory log writes one <code>control</code> record
+per new target and includes each new plan in its <code>driver_scene</code> record. For 100 ms plans
+and 30 ms controls, use <code>server.fixed_delta_seconds=0.01</code>. Both periods must
+be whole multiples of the physics tick. A custom tick is currently supported
+in control mode without cameras, LiDARs, or T4 dataset sensors.</p>
+<p>During <code>driver.warmup_s</code>, ACS carries the ego while the policy receives its
+observations. Set a warm-up long enough for the policy's required history if it
+cannot return a command from the first row. A controller receiving live T4Scenes
+continues to receive requests while ACS releases the brakes, without applying
+its commands. The single-rate loop asks for a fresh command on the first
+active tick. Independent rates keep their scheduled ticks through warm-up
+and brake release. A missing, stale, or invalid command on an active control
+decision ends the case.</p>
 <h3 id="how-the-plan-is-tracked">How the plan is tracked<a class="headerlink" href="#how-the-plan-is-tracked" title="Permanent link">&para;</a></h3>
 <p><code>TrajectoryFollower</code> (<code>driver/control.py</code>) does what Autoware's control stack does
 behind an end-to-end planner:</p>
@@ -4236,19 +4316,15 @@ its inference time, and whatever scalars it chose to publish. They are logged ev
 policy steps. Anything that does not parse is left as raw bytes — the field is
 deliberately unstructured, and a policy is free to use its own encoding.</p>
 <h2 id="turn-indicators">Turn indicators<a class="headerlink" href="#turn-indicators" title="Permanent link">&para;</a></h2>
-<p>A policy commands the ego's turn indicators as well as its plan
-(<code>DriveResult.turn_indicator</code> on the policy side, carla-driver-interface 2.1+). The
-egodriver contract carries only the plan, so the command does not ride in the response:
-after each <code>drive</code> the client asks for it with <code>carla_driver.v0.CarlaVehicleService</code>'s
-<code>get_vehicle_command</code>, which the policy's server serves on the same port. A server that
-predates it answers UNIMPLEMENTED, and the policy is then taken to command nothing.</p>
-<p>The entity lights the ego's <code>LeftBlinker</code> / <code>RightBlinker</code> with the command, leaving its
-other lights as they are, and holds them until the policy asks for others: <code>DISABLE</code>
-turns both off, and <code>NO_COMMAND</code> -- the default, and what a policy that never sets it
-sends -- changes nothing. The numbers are Autoware's <code>TurnIndicatorsCommand</code> ones, so a
-planner that classifies Autoware's recorded signal (DISABLE / LEFT / RIGHT) passes its
-class plus one. <code>CarlaDriverEntity.turn_indicator</code> is what is lit now; a value the
-runtime does not know is logged and ignored.</p>
+<p>A policy sets <code>DriveResult.turn_indicator</code>. The CARLA protocol returns the
+indicator in <code>drive_carla</code> alongside any plan and control target. Legacy
+egodriver clients fetch it with <code>get_vehicle_command</code> after each <code>drive</code>.
+Servers without that endpoint leave the indicators unchanged.</p>
+<p>The entity preserves all other lights. <code>NO_COMMAND</code> keeps the current
+indicators, <code>DISABLE</code> turns both off, and <code>ENABLE_LEFT</code> or <code>ENABLE_RIGHT</code>
+selects one side. These values match Autoware's <code>TurnIndicatorsCommand</code>.
+T4Scene's <code>HAZARD</code> (4) lights both sides. The entity logs and ignores
+unknown values.</p>
 <p>Because the indicators are the CARLA vehicle's own lights, a scenario checks them with
 <code>TurnIndicatorCondition</code> -- the policy signals left before it turns, say -- and sets
 another vehicle's with <code>TurnIndicatorAction</code> (a car ahead signalling that it pulls
@@ -4400,7 +4476,9 @@ from there for <code>route_horizon_m</code>, as above. It is made again only whe
 routed to again, from the ego's pose then; without a route the map can draw, the
 route follows the ego's lane, taking the route's way at a fork.</p>
 <h2 id="early-termination">Early termination<a class="headerlink" href="#early-termination" title="Permanent link">&para;</a></h2>
-<p>A policy can set <code>terminate_session</code> on its response. The entity records it, and
+<p>A policy can set <code>terminate_session</code> on its response. During warm-up or brake
+release this ends the run immediately as a driver failure, before the first
+condition check. During active driving the entity records it, and
 <code>ScenarioRunner</code> ends the tick loop — but only after evaluating the scenario's own pass
 and fail conditions, so a condition firing on the same tick still decides the outcome.
 On its own, an early stop is reported as a failure with the message
@@ -4434,8 +4512,9 @@ are not compiled here: carla-driver-interface vendors their <code>.proto</code> 
 the Python modules and checks them, and the framework imports them from
 <code>carla_driver_interface.protocol</code>. Its own documentation gives their provenance.</p>
 <p><code>autoware_carla_scenario/scripts/compile_protos.py</code> compiles only the contracts this
-repository owns or vendors itself -- <code>AutowareBridge</code>, tier4/T4Scene's T4Scene contract and
-<code>PedestrianMotion</code> -- and <code>test_proto_generated.py</code> fails if their committed modules
+repository owns or vendors, including <code>AutowareBridge</code>, <code>PedestrianMotion</code> and WOSAC.
+The T4Scene SDK supplies the <a href="../t4_scene/#the-contract">Scene and decision codecs</a>.
+For the locally generated protocols, <code>test_proto_generated.py</code> fails if the modules
 drift from the <code>.proto</code> files (<code>compile_protos.py --check</code> runs the same check). See
 <code>autoware_carla_scenario/proto/README.md</code>.</p>
 <h2 id="limitations">Limitations<a class="headerlink" href="#limitations" title="Permanent link">&para;</a></h2>
@@ -4492,7 +4571,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 23, 2026 22:21:15 UTC"><span class="timeago" datetime="2026-12-23T22:21:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 23, 2026 22:21:15 UTC">2026-12-23</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 02:41:00 UTC"><span class="timeago" datetime="2026-12-24T02:41:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 02:41:00 UTC">2026-12-24</span>
   </span>
 
     

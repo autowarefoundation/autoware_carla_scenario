@@ -2408,10 +2408,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#the-vendored-t4scene-contract-follows-t4scene-v110" class="md-nav__link">
+  <a href="#use-the-t4scene-sdk-for-scenes-and-decisions" class="md-nav__link">
     <span class="md-ellipsis">
       
-        The vendored T4Scene contract follows T4Scene v1.1.0
+        Use the T4Scene SDK for Scenes and decisions
       
     </span>
   </a>
@@ -2419,10 +2419,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#the-vendored-t4scene-contract-follows-t4scenes-commit-217d8c6" class="md-nav__link">
+  <a href="#earlier-split-of-the-vendored-t4scene-schemas" class="md-nav__link">
     <span class="md-ellipsis">
       
-        The vendored T4Scene contract follows T4Scene's commit 217d8c6
+        Earlier split of the vendored T4Scene schemas
       
     </span>
   </a>
@@ -2817,10 +2817,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#the-vendored-t4scene-contract-follows-t4scene-v110" class="md-nav__link">
+  <a href="#use-the-t4scene-sdk-for-scenes-and-decisions" class="md-nav__link">
     <span class="md-ellipsis">
       
-        The vendored T4Scene contract follows T4Scene v1.1.0
+        Use the T4Scene SDK for Scenes and decisions
       
     </span>
   </a>
@@ -2828,10 +2828,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#the-vendored-t4scene-contract-follows-t4scenes-commit-217d8c6" class="md-nav__link">
+  <a href="#earlier-split-of-the-vendored-t4scene-schemas" class="md-nav__link">
     <span class="md-ellipsis">
       
-        The vendored T4Scene contract follows T4Scene's commit 217d8c6
+        Earlier split of the vendored T4Scene schemas
       
     </span>
   </a>
@@ -3256,24 +3256,23 @@ the change as different scenarios: record them again with one release. A
 source without userinfo, and every run without <code>map.source</code>, keeps its
 hash. Runs that differ only in the token, the user it belongs to, or
 whether CI or a workstation made them, are now rollouts of one scenario.</p>
-<h2 id="the-vendored-t4scene-contract-follows-t4scene-v110">The vendored T4Scene contract follows T4Scene <code>v1.1.0</code><a class="headerlink" href="#the-vendored-t4scene-contract-follows-t4scene-v110" title="Permanent link">&para;</a></h2>
-<p>The vendored T4Scene contract (<code>proto/t4scene/</code>) is now that of tier4/T4Scene's
-release <code>v1.1.0</code> (<a href="../t4_scene/#the-contract">The contract</a>). T4Scene 1.0.0 moved
-its files under <code>t4_scene/protobuf/</code>, which renames their descriptors
-(<code>t4_scene.proto</code> is <code>t4_scene/protobuf/t4_scene.proto</code>). The messages and their
-fields are unchanged, so scenes and maps written before are read as they were,
-and the vendored bindings (<code>autoware_carla_scenario.t4_scene._proto</code>) keep
-their modules and names.</p>
-<p>A process that loads these bindings and the <code>t4scene</code> package -- a policy
-served by the run (<code>driver.policy</code>) on <code>carla_driver_interface</code>'s
-<code>T4SceneDriver</code>, say -- needs <code>t4scene</code> 1.0.0 or later: an earlier one defines
-the same messages under the old file names, which protobuf refuses with a
-<code>TypeError</code> (duplicate symbol). Install it with
-<code>pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.1.0"</code>.
-A policy in a process of its own reads the scenes with either.</p>
-<h2 id="the-vendored-t4scene-contract-follows-t4scenes-commit-217d8c6">The vendored T4Scene contract follows T4Scene's commit <code>217d8c6</code><a class="headerlink" href="#the-vendored-t4scene-contract-follows-t4scenes-commit-217d8c6" title="Permanent link">&para;</a></h2>
-<p>The vendored T4Scene contract (<code>proto/t4scene/</code>) is now tier4/T4Scene's at
-commit <code>217d8c6</code>, which splits <code>t4_scene.proto</code> into <code>t4_scene.proto</code>,
+<h2 id="use-the-t4scene-sdk-for-scenes-and-decisions">Use the T4Scene SDK for Scenes and decisions<a class="headerlink" href="#use-the-t4scene-sdk-for-scenes-and-decisions" title="Permanent link">&para;</a></h2>
+<p>ACS now depends on the <a href="https://github.com/tier4/T4Scene/releases/tag/v1.1.0">T4Scene v1.1.0 SDK</a>.
+Replace imports from <code>autoware_carla_scenario.t4_scene._proto</code> with
+<code>t4scene.protobuf</code>. The SDK supplies the descriptors under <code>t4_scene/protobuf/</code>,
+the same names used by ACS since the vendored v1.1.0 contract. Earlier
+bindings with names such as <code>t4_scene.proto</code> can cause duplicate symbol
+errors when loaded in the same process. Existing Scene and map files remain readable.</p>
+<p>Use <code>t4scene.PlanningOutput</code> and <code>t4scene.ControlOutput</code> for individual policy decisions.
+The SDK validates the whole plan, including any supplied motion fields, before ACS
+tracks candidate zero. A plan with only poses and timing remains valid.</p>
+<p>ACS now installs <a href="https://pypi.org/project/carla-driver-interface/2.11.0/"><code>carla-driver-interface&gt;=2.11.0,&lt;3</code></a>
+from PyPI. Update the external policy environment to the same version range
+when using <code>CarlaVehicleService.drive_carla</code>. Remove any Git override for
+<code>carla-driver-interface</code> from your project and refresh its lockfile.
+Existing Scene and map filenames are unchanged.</p>
+<h2 id="earlier-split-of-the-vendored-t4scene-schemas">Earlier split of the vendored T4Scene schemas<a class="headerlink" href="#earlier-split-of-the-vendored-t4scene-schemas" title="Permanent link">&para;</a></h2>
+<p>The previous vendored contract at tier4/T4Scene commit <code>217d8c6</code> split <code>t4_scene.proto</code> into <code>t4_scene.proto</code>,
 <code>common.proto</code> and <code>objects.proto</code> (<a href="../t4_scene/#the-contract">The contract</a>).
 The wire format of the scenes a run writes is unchanged -- same package, same
 field numbers -- and <code>SceneMetadata.object_annotation_source</code> is now
@@ -3288,10 +3287,6 @@ field numbers -- and <code>SceneMetadata.object_annotation_source</code> is now
   <code>BoxObjects</code>, <code>CylinderObjects</code>, <code>PolygonObjects</code> and <code>ObjectSequence</code>,
   defined in <code>objects_pb2</code> (and still reachable from <code>t4_scene_pb2</code>).</li>
 </ul>
-<p>A process that loads these bindings and the <code>t4scene</code> package needs the
-<code>t4scene</code> package at the same revision: the two register the same file names,
-which protobuf refuses with different contents. Install it with
-<code>pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@217d8c699b3b9c40855cd3abadd4dc09c06a927f"</code>.</p>
 <h2 id="sweepseed-without-a-distribution-is-refused"><code>sweep.seed</code> without a distribution is refused<a class="headerlink" href="#sweepseed-without-a-distribution-is-refused" title="Permanent link">&para;</a></h2>
 <p><code>sweep.seed</code> seeds only the values drawn from the distributions in
 <code>sweep.constraints</code> (<code>type: uniform</code> / <code>type: normal</code>), but a sweep without
@@ -3798,7 +3793,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 23, 2026 02:47:47 UTC"><span class="timeago" datetime="2026-12-23T02:47:47+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 23, 2026 02:47:47 UTC">2026-12-23</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 02:41:00 UTC"><span class="timeago" datetime="2026-12-24T02:41:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 02:41:00 UTC">2026-12-24</span>
   </span>
 
     

@@ -2031,6 +2031,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="The contract">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#driver-decisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Driver decisions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -2640,6 +2657,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="The contract">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#driver-decisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Driver decisions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -2665,9 +2699,9 @@
 <h1 id="t4-scene">T4 Scene<a class="headerlink" href="#t4-scene" title="Permanent link">&para;</a></h1>
 <p>A run's <a href="../trajectory_log/">trajectory log</a> can be written as a <strong>T4Scene</strong>:
 the Protobuf exchange contract of <a href="https://github.com/tier4/T4Scene">tier4/T4Scene</a>
-(<code>t4_scene.proto</code>, release
-<a href="https://github.com/tier4/T4Scene/tree/v1.1.0"><code>v1.1.0</code></a>), which its <code>t4scene</code> package decodes into
-a <code>T4Scene</code> -- the scene a planner, a training pipeline or an evaluation tool
+(<a href="https://pypi.org/project/t4scene/1.1.0/"><code>v1.1.0</code></a>),
+which its <code>t4scene</code> package decodes into a <code>T4Scene</code> -- the scene a planner,
+a training pipeline or an evaluation tool
 works on. It
 is not the <a href="../t4_dataset/">T4 dataset</a>, the nuScenes-style directory of
 sensor data <code>t4.enabled</code> writes during a run: a T4Scene is written from the
@@ -2698,7 +2732,7 @@ directory -- a batch's cases and a SLURM task's alike:</p>
 <td><code>t4scene.step_s</code></td>
 <td>float</td>
 <td><code>0.1</code></td>
-<td>The scenes' time step, a positive multiple of the 0.05 s tick (<code>--step</code>); another value, a bool (<code>true</code>, which would otherwise read as 1 s) or a string is refused before anything runs; <code>null</code> is the default</td>
+<td>The scenes' time step, a positive multiple of the simulation tick (default 0.05 s) (<code>--step</code>); another value, a bool (<code>true</code>, which would otherwise read as 1 s) or a string is refused before anything runs; <code>null</code> is the default</td>
 </tr>
 <tr>
 <td><code>t4scene.max_distance_m</code></td>
@@ -2775,17 +2809,18 @@ drive's own tick -- and the rows before it 0.1 s apart, counted back from it,
 its states unrounded (the log keeps millimetres). The rows are anchored on the
 drive, not on the run's first tick, so a <code>driver.policy_timestep_s</code> that is not
 a multiple of 0.1 s (0.05, 0.15 s, ...) still shows the policy its own tick,
-with the current sweep on it at its true time. Every row's time is the run's
-clock on its frame: nanoseconds since the run's first frame -- the frame the
-trajectory log's <code>t</code> = 0 is on, the exported scene's first row (below) -- so a
-frame has the same time in a live scene as in the log and its export. A
-run-up's rows (<code>driver.warmup_s</code>), before that frame, are negative. While the
-run-up lasts, before the run's clock starts, the scenes' times count from
-their first tick instead; they move to the run's clock once, on its first
-tick, and stay there. That is not the policy's own clock, which stamps the
-egodriver observations' sensor data and reads 0 on the frame its session
-started (<a href="../driver_interface/#a-stack-serving-the-policys-world-driverbridge">A stack serving the policy's world</a>):
-the two differ by the run-up and the runner's brake-release ticks. A drive a
+with the current sweep on it at its true time.</p>
+<p>The RPC determines which clock the scene uses.</p>
+<ul>
+<li><strong>Legacy egodriver</strong> follows the scenario clock. The export starts at zero.
+  During the run-up the live scene counts from its first tick. When the scenario
+  starts, those history rows acquire negative timestamps.</li>
+<li><strong>drive_carla</strong> uses the driver session clock for observations, plans and
+  commands. The clock advances through warm-up and brake release so a controller
+  can track the same plan across the start of the scenario. The exported scene
+  keeps these timestamps. Its first row can therefore start after zero.</li>
+</ul>
+<p>A drive a
 whole number of 0.1 s after the run's first frame has the rows the log
 converts to, but for that frame itself: the runner records it before it steps
 the world and tells the ego of the next tick first, so a live scene never
@@ -2804,7 +2839,8 @@ from the rig's axes into the scene's by the row's yaw alone, into
 observations' rig sits level on the ground, its yaw the ego's and no pitch or
 roll, so on a grade or a banked road the <code>poses_3d</code> rotation would turn in a
 tilt the vectors never had (#2864); the acceleration is planar, its vertical 0
--- front tyres' angle and odometry times; the first LiDAR's
+-- front tyres' angle and the odometry, acceleration and steering observation
+times (each masked where its measurement is unavailable); the first LiDAR's
 current sweep on the current row (<code>[N, 5]</code> in the ego's <code>base_link</code> frame --
 the LiDAR is fixed to the vehicle, so the frame pitches and rolls with it, the
 row's <code>poses_3d</code> -- intensity on the 0-255 scale, the fifth column zero); the route on every row -- the road ahead
@@ -2895,11 +2931,11 @@ always has the map it names beside it.</p>
 <tbody>
 <tr>
 <td><code>scene_metadata</code></td>
-<td><code>scene_id</code>: the log's stem; <code>recording_id</code>: the world's <code>episode</code>; <code>tags</code> (each <code>key:value</code>, as T4Scene requires): <code>source:autoware_carla_scenario</code>, <code>map:{name}</code>, and <code>result:passed</code> (the result's <code>passed</code> is JSON <code>true</code>) or <code>result:failed</code> (anything else) when the run reached a verdict; <code>object_annotation_source</code>: <code>SIMULATOR</code>, the objects being the simulator's world state</td>
+<td><code>scene_id</code>: the live session ID when recorded, otherwise the log's stem; <code>recording_id</code>: the world's <code>episode</code>; <code>tags</code> (each <code>key:value</code>, as T4Scene requires): <code>source:autoware_carla_scenario</code>, <code>map:{name}</code>, and <code>result:passed</code> (the result's <code>passed</code> is JSON <code>true</code>) or <code>result:failed</code> (anything else) when the run reached a verdict; <code>object_annotation_source</code>: <code>SIMULATOR</code>, the objects being the simulator's world state</td>
 </tr>
 <tr>
 <td><code>timestamps_ns</code>, <code>frame_indices</code></td>
-<td>One row every <code>--step</code> seconds (default 0.1 s, a multiple of the 0.05 s tick) from the first tick to the last: nanoseconds since the first tick, and the CARLA frame of each row</td>
+<td>One row every <code>--step</code> seconds (default 0.1 s, a multiple of the simulation tick). Each row has a timestamp in nanoseconds on the clock described above and a CARLA frame number</td>
 </tr>
 <tr>
 <td><code>current_index</code></td>
@@ -2923,7 +2959,7 @@ always has the map it names beside it.</p>
 </tr>
 <tr>
 <td><code>routes</code></td>
-<td>With the map, the route the ego was driving to its goal at the decision anchor, as the log recorded it (a <code>route</code> record: the lanelets a driver policy's road ahead ran along, <a href="../trajectory_log/">Trajectory Log</a>); in a log with none, the lanelets the ego drove along, in order. One route (no <code>preferred_lane_ids</code>, no <code>timestamp_ns</code>) that every row's <code>indices</code> entry points at: its <code>base_link</code> on the rows it is on, a point a metre, walked along the map's lane graph as a live scene's road ahead is (<code>RouteGraph.match</code>: straight on, through a junction's branch, across a lane change). None when the ego hardly moved or drove on no lanelet, or with <code>--no-route</code></td>
+<td>With a map, use the latest live route at or before each row, including route changes and explicit clears. Each segment names its sole lane as preferred. Older logs use <code>route</code> events, falling back to the path driven only for logs without route information. Omitted with <code>--no-route</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -2932,10 +2968,7 @@ always has the map it names beside it.</p>
 <li><strong>A row the log has no tick for</strong> -- a tick without road users is not
   logged -- has its ego, objects and lights unavailable; rows are never
   interpolated.</li>
-<li><strong>The ego</strong> has no accelerations or steering, and its
-  <code>shape</code> no <code>wheel_base</code>; nor angular velocity in a log without the ticks'
-  <code>angular_velocity</code> (one written before it was recorded); nor turn indicators in a log without
-  <code>turn_indicators</code> records (one written before they were recorded).</li>
+<li><strong>The ego</strong> has steering, acceleration, wheel base and goal only where supplied by the live driver observations. It has no angular velocity without <code>angular_velocity</code> and no turn indicators without <code>turn_indicators</code> records.</li>
 <li><strong>Other road users' turn indicators</strong> are in the log but not in the scene:
   the contract has them for the ego only.</li>
 <li><strong>A vehicle's class</strong> is <code>vehicle</code>: the log has its blueprint, not the
@@ -2943,10 +2976,6 @@ always has the map it names beside it.</p>
   exception: their blueprints are known (<code>constants.CARLA_BICYCLE_BLUEPRINTS</code>,
   as WOSAC tells a cyclist), so they are <code>bicycle</code> (6).</li>
 <li><strong>A light's bulbs</strong> beyond its one round lamp: CARLA's light has one state.</li>
-<li><strong>The route the ego was given</strong> -- the scenario's waypoints, or the one
-  Autoware planned -- is not in the log: the scene's route is the one it
-  drove, without the lanelets beside it that a planned route also holds.</li>
-<li><strong>No goal.</strong></li>
 <li><strong>An entity spawned hidden</strong> is on the scene from its <code>spawn</code> record to its
   <code>despawn</code> record, both ticks included where they show it (a pre-tick spawn
   moved it before its tick, a post-tick despawn destroyed it after), not
@@ -3026,38 +3055,47 @@ projection the run read it with, and written in the contract's one profile,
 <code>LANELET2_OSM</code> in <code>LOCAL_METERS</code>: OSM XML whose nodes carry their exact map
 coordinates as <code>local_x</code>/<code>local_y</code>/<code>ele</code>, with auxiliary <code>lat</code>/<code>lon</code> that are
 not a geolocation. Its SHA-256 is over the encoding, the projection and those
-bytes. This is T4Scene's own encoding (<code>t4scene.protobuf._lanelet.osm_bytes</code>),
-reimplemented on Lanelet2 so that writing a scene needs no <code>t4scene</code> install;
-its <code>MapResourceStore.register</code> verifies it.</p>
+bytes. The SDK's <code>MapResourceStore.export_map</code> produces the resource and
+<code>MapResourceStore.register</code> verifies it when reading.</p>
 <h2 id="reading-it-with-t4scene">Reading it with T4Scene<a class="headerlink" href="#reading-it-with-t4scene" title="Permanent link">&para;</a></h2>
-<p>The <code>t4scene</code> package (with its <code>maps</code> extra for the map) reads both files.
-It is not on PyPI; install it from the release the contract was copied from
-(<code>pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.1.0"</code>):</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">t4scene.protobuf</span><span class="w"> </span><span class="kn">import</span> <span class="n">MapResourceStore</span><span class="p">,</span> <span class="n">from_proto</span><span class="p">,</span> <span class="n">t4_scene_pb2</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">store</span> <span class="o">=</span> <span class="n">MapResourceStore</span><span class="p">()</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="n">store</span><span class="o">.</span><span class="n">register</span><span class="p">(</span><span class="n">t4_scene_pb2</span><span class="o">.</span><span class="n">MapResource</span><span class="o">.</span><span class="n">FromString</span><span class="p">(</span><span class="nb">open</span><span class="p">(</span><span class="s2">"Run.t4scene.map.pb"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()))</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="n">scene</span> <span class="o">=</span> <span class="n">from_proto</span><span class="p">(</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>    <span class="n">t4_scene_pb2</span><span class="o">.</span><span class="n">T4Scene</span><span class="o">.</span><span class="n">FromString</span><span class="p">(</span><span class="nb">open</span><span class="p">(</span><span class="s2">"Run.t4scene.pb"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()),</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>    <span class="n">map_resources</span><span class="o">=</span><span class="n">store</span><span class="p">,</span>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="p">)</span>
-<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="n">frame</span> <span class="o">=</span> <span class="n">scene</span><span class="o">.</span><span class="n">current_frame</span>  <span class="c1"># the row at current_index</span>
+<p>The ACS environment already includes the SDK and Lanelet2. In a separate
+environment install the <a href="https://pypi.org/project/t4scene/1.1.0/">matching SDK</a>
+with its <code>maps</code> extra.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"t4scene[maps]==1.1.0"</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="c1"># Register Autoware map rules such as road_marking before loading Lanelet2.</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">autoware_lanelet2_extension_python.regulatory_elements</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">t4scene.protobuf</span><span class="w"> </span><span class="kn">import</span> <span class="n">MapResourceStore</span><span class="p">,</span> <span class="n">from_proto</span><span class="p">,</span> <span class="n">t4_scene_pb2</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="n">store</span> <span class="o">=</span> <span class="n">MapResourceStore</span><span class="p">()</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="n">store</span><span class="o">.</span><span class="n">register</span><span class="p">(</span><span class="n">t4_scene_pb2</span><span class="o">.</span><span class="n">MapResource</span><span class="o">.</span><span class="n">FromString</span><span class="p">(</span><span class="nb">open</span><span class="p">(</span><span class="s2">"Run.t4scene.map.pb"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()))</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="n">scene</span> <span class="o">=</span> <span class="n">from_proto</span><span class="p">(</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>    <span class="n">t4_scene_pb2</span><span class="o">.</span><span class="n">T4Scene</span><span class="o">.</span><span class="n">FromString</span><span class="p">(</span><span class="nb">open</span><span class="p">(</span><span class="s2">"Run.t4scene.pb"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()),</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>    <span class="n">map_resources</span><span class="o">=</span><span class="n">store</span><span class="p">,</span>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="p">)</span>
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="n">frame</span> <span class="o">=</span> <span class="n">scene</span><span class="o">.</span><span class="n">current_frame</span>  <span class="c1"># the row at current_index</span>
 </code></pre></div>
 <p><code>scene.frame_at(i)</code> reads any other row.</p>
 <h2 id="the-contract">The contract<a class="headerlink" href="#the-contract" title="Permanent link">&para;</a></h2>
-<p><code>proto/t4scene/</code> holds tier4/T4Scene's
-<code>t4scene/proto/t4_scene/protobuf/t4_scene.proto</code> and the files it imports,
-<code>common.proto</code> and <code>objects.proto</code>, at its release <code>v1.1.0</code>, copied byte for byte (Apache-2.0, its <code>LICENSE</code> beside them); their Python
-modules are generated into
-<code>t4_scene/_proto/</code> by <code>scripts/compile_protos.py</code> (<a href="https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/autoware_carla_scenario/proto/README.md">proto/README.md</a>).
-Their descriptors keep T4Scene's names (<code>t4_scene/protobuf/t4_scene.proto</code>, ...)
-and package, <code>t4scene.protobuf</code>, so the bindings of the <code>t4scene</code> package 1.0.0
-or later and these load into one process; an earlier <code>t4scene</code> names the files
-otherwise, and protobuf refuses the second of the two
-(<a href="../migration/#the-vendored-t4scene-contract-follows-t4scene-v110">Migrating</a>).
-The outputs T4Scene defines beside the scene (<code>PlanningOutputs</code>,
-<code>PerceptionOutputs</code>, <code>ControlOutputs</code>) are not written, so not vendored. When T4Scene changes its contract, copy the files again from
-that revision and regenerate.</p>
+<p>ACS imports the Scene and map messages from <code>t4scene.protobuf</code>. The same SDK
+encodes numeric arrays for live observations and log exports and decodes the
+individual <code>PlanningOutput</code> and <code>ControlOutput</code> messages received over
+<code>CarlaVehicleService.drive_carla</code>. The SDK checks field presence, shapes, masks
+and finite targets. ACS checks the Scene timestamp and applies the simulator's
+time units and steering convention.</p>
+<h3 id="driver-decisions">Driver decisions<a class="headerlink" href="#driver-decisions" title="Permanent link">&para;</a></h3>
+<p>With <code>t4scene.enabled=true</code>, a <code>drive_carla</code> policy using live T4Scenes records each new decision
+once. The exporter writes <code>{stem}.t4scene.planning.pb</code> (PlanningOutputs) and,
+only for a driver returning control targets, <code>{stem}.t4scene.control.pb</code>
+(ControlOutputs). Each nonempty batch references the exported Scene through
+<code>meta.scene_id</code>. The control targets precede conversion to vehicle actuators.</p>
+<p>Join by simulation timestamp. The exporter checks the control target's actor
+against the ego and its timestamp against the live observation for that tick.
+A command already held on the first recorded tick keeps its pre-roll timestamp.
+Decisions between exported Scene rows also keep their original timestamps.
+The recording represents the executed episode and does not reproduce every
+overlapping sensor history passed to the driver. Old logs without driver
+observations cannot recover those decisions.</p>
 
 
 
@@ -3080,7 +3118,7 @@ that revision and regenerate.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 03:55:15 UTC"><span class="timeago" datetime="2026-12-22T03:55:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 03:55:15 UTC">2026-12-22</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 02:41:00 UTC"><span class="timeago" datetime="2026-12-24T02:41:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 02:41:00 UTC">2026-12-24</span>
   </span>
 
     

@@ -2645,7 +2645,7 @@ lines, and last a <code>condition</code> line for each condition that changed. A
 <tr>
 <td><code>world</code></td>
 <td>once, first</td>
-<td><code>schema_version</code> (the format's version, <code>2</code>; absent in version 1), <code>map</code> (CARLA map name), <code>episode</code> (<code>world.id</code>)</td>
+<td><code>schema_version</code> (the format's version, <code>2</code>; absent in version 1), <code>map</code> (CARLA map name), <code>episode</code> (<code>world.id</code>), <code>fixed_delta_seconds</code> (the simulation tick, omitted for the default 0.05 s)</td>
 </tr>
 <tr>
 <td><code>traffic_light</code></td>
@@ -2661,6 +2661,16 @@ lines, and last a <code>condition</code> line for each condition that changed. A
 <td><code>tick</code></td>
 <td>after each <code>world.tick()</code></td>
 <td><code>frame</code> (CARLA frame), <code>t</code> (scenario seconds), <code>actors</code> <code>[[id,x,y,z,roll,pitch,yaw,vx,vy,vz]]</code>, <code>control</code> <code>{id: [throttle,steer,brake,gear]}</code> (egos only), <code>angular_velocity</code> <code>{id: [wx,wy,wz]}</code> (egos only, deg/s in CARLA's world axes; (2), absent before it was recorded), <code>lights</code> <code>{id: state}</code> (changes only)</td>
+</tr>
+<tr>
+<td><code>driver_scene</code></td>
+<td>per new live Scene with T4Scene export enabled</td>
+<td><code>frame</code>, <code>timestamp_ns</code>, <code>scene_id</code>, ordered <code>lanelet_ids</code> (empty clears the route), optional map digest, driver map set path (<code>local_map</code>), goal, wheel base, steering and acceleration in T4Scene coordinates, and base64 <code>planning_output</code> on a new plan</td>
+</tr>
+<tr>
+<td><code>control</code></td>
+<td>once per new control target</td>
+<td><code>frame</code>, <code>t</code>, <code>actor</code>, <code>timestamp_ns</code> on the live Scene clock, <code>steering_tire_angle_rad</code>, <code>velocity_mps</code>, and any specified <code>acceleration_mps2</code>, <code>steering_tire_rotation_rate_radps</code>, <code>jerk_mps3</code></td>
 </tr>
 <tr>
 <td><code>map</code> (2)</td>
@@ -2988,7 +2998,7 @@ change that a reader of the last version could not skip over is a new
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 21, 2026 21:38:38 UTC"><span class="timeago" datetime="2026-12-21T21:38:38+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 21, 2026 21:38:38 UTC">2026-12-21</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 02:41:00 UTC"><span class="timeago" datetime="2026-12-24T02:41:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 02:41:00 UTC">2026-12-24</span>
   </span>
 
     

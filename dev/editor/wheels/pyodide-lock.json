@@ -29,7 +29,7 @@
    "install_dir": "site",
    "name": "antlr4-python3-runtime",
    "package_type": "package",
-   "sha256": "e2a17e3db52bcd8eeb9217f331b7c1e7276476ae8b0ce36a9a0c711225ad2fce",
+   "sha256": "0538da7ec3819c6f618943134b6e6a3fc49bab472f95f397a6c151ee8cc2efdd",
    "unvendored_tests": false,
    "version": "4.9.3"
   },
@@ -51,9 +51,10 @@
     "scipy",
     "sentry-sdk",
     "simple-lanelet2",
+    "t4scene",
     "tqdm"
    ],
-   "file_name": "autoware_carla_scenario-36.4.3-py3-none-any.whl",
+   "file_name": "autoware_carla_scenario-36.4.4-py3-none-any.whl",
    "imports": [
     "autoware_carla_scenario",
     "hydra_plugins"
@@ -61,9 +62,9 @@
    "install_dir": "site",
    "name": "autoware-carla-scenario",
    "package_type": "package",
-   "sha256": "2dd7860be4b2a33b24897efd9585765a572f981f8540369a8a1eddfc66607c8a",
+   "sha256": "828f2459aac3c2ab151a32825a827c8f006adf6042604d69c3660d62a246c185",
    "unvendored_tests": false,
-   "version": "36.4.3"
+   "version": "36.4.4"
   },
   "autoware-carla-scenario-rerun": {
    "depends": [],
@@ -355,6 +356,21 @@
    "unvendored_tests": false,
    "version": "3.1.0"
   },
+  "shapely": {
+   "depends": [
+    "numpy"
+   ],
+   "file_name": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/shapely-2.1.2-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+   "imports": [
+    "shapely"
+   ],
+   "install_dir": "site",
+   "name": "shapely",
+   "package_type": "package",
+   "sha256": "0c2dec4d6d251e53007db02416d0163e272a161dbb9248d31a841032098e75a3",
+   "unvendored_tests": false,
+   "version": "2.1.2"
+  },
   "simple-lanelet2": {
    "depends": [],
    "file_name": "https://files.pythonhosted.org/packages/cd/32/a4f341611edc667dbbc0e6449fe662f88ce994a8707af7f1ad8220e22ca3/simple_lanelet2-1.5.0-cp39-abi3-pyemscripten_2026_0_wasm32.whl",
@@ -374,16 +390,33 @@
     "carla-driver-interface",
     "numpy"
    ],
-   "file_name": "stl_driver-36.4.3-cp310-abi3-pyemscripten_2026_0_wasm32.whl",
+   "file_name": "stl_driver-36.4.4-cp310-abi3-pyemscripten_2026_0_wasm32.whl",
    "imports": [
     "stl_driver"
    ],
    "install_dir": "site",
    "name": "stl-driver",
    "package_type": "package",
-   "sha256": "855020c635f4434e2f4bcd9b6c1fb7ad263c09c916b0efb6b9a58d163bcbe6bc",
+   "sha256": "dcd246bf5851e44ecd24bfcac184d9394f5555f5215cc017e4159fd4128dec9a",
    "unvendored_tests": false,
-   "version": "36.4.3"
+   "version": "36.4.4"
+  },
+  "t4scene": {
+   "depends": [
+    "numpy",
+    "protobuf",
+    "shapely"
+   ],
+   "file_name": "https://files.pythonhosted.org/packages/bf/cc/7148a32784d76e7b3a3b2ff46c2f734a7a2f9210050ef527908ad48c80c7/t4scene-1.1.0-py3-none-any.whl",
+   "imports": [
+    "t4scene"
+   ],
+   "install_dir": "site",
+   "name": "t4scene",
+   "package_type": "package",
+   "sha256": "0f731b26056d3eea2053bdf7ca24d768411575ef7e5261d0a2276bcc495d20a1",
+   "unvendored_tests": false,
+   "version": "1.1.0"
   },
   "tqdm": {
    "depends": [],
