@@ -113,12 +113,22 @@ their runs did (#3749).
 | `trajectory` | an actor's position (by more than `--position-tolerance-m`) or speed (`--speed-tolerance-mps`) on a tick both logs have: the first tick past the tolerance, and the largest gaps; and the ticks only one log has |
 | `collision` | the collisions a pair of actors began, and when |
 | `metric` | a metric's value (the log's `metric` lines) on a tick, by more than `--metric-tolerance` |
-| `log` | a trajectory log on one side only, or one that cannot be read |
+| `log` | a trajectory log on one side only, or one that cannot be read; or two logs on different ticks (below) |
 
 Actors are named by their role (`ego`, `npc1`), else their blueprint; ticks
-pair by their step on the 20 Hz clock. The log rounds to 3 decimals, so the
-default tolerances -- 0.5 mm, 0.5 mm/s, half a tick, 1e-6 -- report every
-change of a position, or of a speed, in the log: half the log's resolution,
+pair by their step on the log's clock: `round(t / dt)`, `dt` the `world`
+record's `fixed_delta_seconds` (a run's `server.fixed_delta_seconds`), 0.05 s
+(20 Hz) when the record has none, as the recorder leaves the default out.
+Times are reported on that clock too (`apart from t=...`, `N -> M ticks`).
+Two logs of a case on different ticks pair no tick with its own: that is a
+`log` difference (`ticks of 0.05s (20 Hz) -> 0.01s (100 Hz)`), and their
+trajectories, timing, collisions and metrics are not compared. It fails the
+exit code as any other difference does (1, not 2: the logs were read, and the
+runs differ), and is reported but passes with `--fail-on outcome`, as a log
+that cannot be read is (#4136). The log rounds to 3 decimals, so the
+default tolerances -- 0.5 mm, 0.5 mm/s, half the logs' tick (0.025 s at
+20 Hz; for `elapsed` on two different ticks, half the coarser), 1e-6 --
+report every change of a position, or of a speed, in the log: half the log's resolution,
 not the resolution itself, as a 1 mm step can come out a hair under 1 mm in
 floating point (100.124 - 100.123 is 0.000999999999990564, #3357). Speed is
 compared as a magnitude, so a change in one velocity component moves it by
@@ -126,7 +136,9 @@ less (or not at all); yaw is not compared. Loosen the tolerances to see only
 the larger changes; `inf` ignores that kind of change. A tolerance must be a
 number >= 0 and `--timeout` one > 0: anything else (NaN, a negative number)
 is refused with exit 2 (#3222).
-The JSON report writes an `inf` tolerance as `null`.
+The JSON report writes an `inf` tolerance as `null`, and so the time
+tolerance when it was not given and the cases' logs have different ticks
+(each case was compared with half its own).
 
 ## Exit codes and reports
 
