@@ -11,6 +11,7 @@ import asyncio
 import gc
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -572,7 +573,8 @@ def test_a_page_that_goes_away_fails_the_waiting_call() -> None:
     assert "not connected" in result["content"][0]["text"]
 
 
-def test_the_bridge_speaks_mcp_on_stdio() -> None:
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_the_bridge_speaks_mcp_on_stdio(interrupt: bool) -> None:
     """The process the agent starts: stdin/stdout JSON-RPC, logs on stderr."""
     port = _free_port()
     process = subprocess.Popen(
@@ -598,8 +600,12 @@ def test_the_bridge_speaks_mcp_on_stdio() -> None:
             process.stdin.flush()
         first = json.loads(process.stdout.readline())
         second = json.loads(process.stdout.readline())
-        process.stdin.close()
-        assert process.wait(timeout=20) == 0
+        if interrupt:
+            process.send_signal(signal.SIGINT)
+            assert process.wait(timeout=5) == 130
+        else:
+            process.stdin.close()
+            assert process.wait(timeout=20) == 0
     finally:
         if process.poll() is None:
             process.kill()

@@ -23,6 +23,8 @@ import argparse
 import asyncio
 import json
 import logging
+import os
+import stat
 import re
 import sys
 from collections.abc import Sequence
@@ -430,6 +432,30 @@ def _version() -> str:
 
 
 async def _serve_stdio(server: McpServer) -> None:
+    # A worker blocked on stdin keeps asyncio.run's executor shutdown waiting
+    # after SIGINT. Let the event loop own the pipe, but not stdin itself.
+    fd = sys.stdin.fileno()
+    mode = os.fstat(fd).st_mode
+    if not (os.isatty(fd) or stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)):
+        await _serve_lines(server, None)
+        return
+    loop = asyncio.get_running_loop()
+    reader = asyncio.StreamReader(limit=sys.maxsize)
+    blocking = os.get_blocking(fd)
+    try:
+        with os.fdopen(os.dup(fd), "rb", buffering=0) as pipe:
+            transport, _ = await loop.connect_read_pipe(
+                lambda: asyncio.StreamReaderProtocol(reader), pipe
+            )
+            try:
+                await _serve_lines(server, reader)
+            finally:
+                transport.close()
+    finally:
+        os.set_blocking(fd, blocking)
+
+
+async def _serve_lines(server: McpServer, reader: asyncio.StreamReader | None) -> None:
     loop = asyncio.get_running_loop()
     lock = asyncio.Lock()
     tasks: set[asyncio.Task[None]] = set()
@@ -443,7 +469,12 @@ async def _serve_stdio(server: McpServer) -> None:
             sys.stdout.flush()
 
     while True:
-        line = await loop.run_in_executor(None, sys.stdin.readline)
+        if reader is None:
+            line = await loop.run_in_executor(None, sys.stdin.readline)
+        else:
+            line = (await reader.readline()).decode(
+                sys.stdin.encoding, sys.stdin.errors or "strict"
+            )
         if not line:
             break
         line = line.strip()
