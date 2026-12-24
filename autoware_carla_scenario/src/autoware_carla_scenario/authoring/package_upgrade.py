@@ -8,7 +8,9 @@ package is upgraded mechanically, never by hand:
 
 1. read its document (the manifest's ``files.document``, or the one
    ``src/<package>/document.yaml``) and bring it to the current document
-   format (:mod:`.document_migrations`);
+   format (:mod:`.document_migrations`).  A document already in it is the
+   author's, kept byte for byte -- comments and layout included -- and is
+   written again only when a migration changed it;
 2. export it again with *this* framework, into a scratch directory, with the
    same checks as any export (lock, ``uv sync --locked``, the package's own
    tests);
@@ -194,16 +196,18 @@ def _generated_at(manifest: Optional[Mapping[str, Any]]) -> Optional[bytes]:
     return None
 
 
-def _load_document(path: Path) -> tuple[ScenarioDocument, int]:
+def _load_document(path: Path) -> tuple[ScenarioDocument, int, bytes]:
+    """The document at *path*, the format it was written in, and its bytes."""
     try:
-        raw = load_yaml(path.read_text(encoding="utf-8"))
+        written = path.read_bytes()
+        raw = load_yaml(written.decode("utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise PackageUpgradeError(f"{path} cannot be read: {exc}") from exc
     if not isinstance(raw, dict):
         raise PackageUpgradeError(f"{path} is not a scenario document mapping")
     try:
         found = document_format(raw)
-        return ScenarioDocument.model_validate(raw), found
+        return ScenarioDocument.model_validate(raw), found, written
     except DocumentFormatError as exc:
         raise PackageUpgradeError(f"{path}: {exc}") from exc
     except ValidationError as exc:
@@ -386,7 +390,7 @@ def upgrade_package(
     if not root.is_dir():
         raise PackageUpgradeError(f"{root} is not a directory")
     manifest = _read_manifest(root)
-    document, found = _load_document(_document_path(root, manifest))
+    document, found, written = _load_document(_document_path(root, manifest))
     old_generated = _old_generated(manifest)
 
     scratch = Path(tempfile.mkdtemp(prefix="scenario-upgrade-"))
@@ -410,6 +414,14 @@ def upgrade_package(
             raise PackageUpgradeError(
                 f"the package could not be exported again: {exc}", exc.log
             ) from exc
+        if found == DOCUMENT_FORMAT_VERSION:
+            # No migration changed the document: it is the author's source,
+            # kept as written -- comments, flow style and all -- rather than
+            # dumped again (#4142).  It reads as the document just exported
+            # (the ids a load derives follow from the file alone, #4141), so
+            # every other file still follows from it.
+            relative = exported.manifest["files"]["document"]
+            (exported.root / relative).write_bytes(written)
         new_files = _files_under(exported.root)
         result = UpgradeResult(
             root=root,
