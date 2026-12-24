@@ -10,6 +10,7 @@ pattern is found on a real one.
 from __future__ import annotations
 
 import math
+import re
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -32,7 +33,9 @@ from autoware_carla_scenario.route.model import (
     parse_route_search,
 )
 from autoware_carla_scenario.route.search import find_route_matches, lane_shape
-from autoware_carla_scenario.sweeper.expand import expand_sweep
+from autoware_carla_scenario.authoring.hydra_config import ROUTE_EXCLUDED_KEYS
+from autoware_carla_scenario.sweeper import expand as expand_module
+from autoware_carla_scenario.sweeper.expand import expand_route, expand_sweep
 
 from . import _route_maps as rm
 
@@ -1376,6 +1379,92 @@ class TestExpansion:
             road[0],
         )
         assert not any(spawn_id in case for case in kept)
+
+    @pytest.mark.parametrize(
+        "exclude, named",
+        [
+            # A misspelling would drop no match (#4126)...
+            ({"ego.spawn_lanelet_ids": [602]}, "ego.spawn_lanelet_ids"),
+            # ...nor would a grid key, nor a lanelet sweep's binding key.
+            ({"scenario.params.v": [20]}, "scenario.params.v"),
+            (
+                {"scenario.expected_route_lanelet_ids": [602]},
+                "scenario.expected_route_lanelet_ids",
+            ),
+        ],
+    )
+    def test_exclude_on_a_key_no_match_sets_is_refused(
+        self, road: tuple[Any, Any], exclude: dict[str, Any], named: str
+    ) -> None:
+        search = {"segments": [_junction(turn="right")], "ego_spawn_s": 5.0}
+
+        with pytest.raises(
+            ValueError,
+            match=rf"^sweep\.exclude names {re.escape(named)}, which no route "
+            r"match sets, .* a match sets ego\.spawn_lanelet_id, ego\.spawn_s,",
+        ):
+            expand_sweep(
+                {
+                    "route": search,
+                    "constraints": {
+                        "scenario.params.v": [{"type": "values", "values": [10, 20]}]
+                    },
+                    "exclude": exclude,
+                },
+                road[0],
+            )
+        # ...whatever the search finds: the keys are the same on any map.
+        with pytest.raises(ValueError, match=r"^sweep\.exclude names"):
+            expand_route(
+                {"segments": [_junction(turn="right")], "ego_spawn_s": 500.0},
+                road[0],
+                exclude=exclude,
+            )
+
+    def test_exclude_on_the_keys_an_export_writes_is_kept(
+        self, road: tuple[Any, Any]
+    ) -> None:
+        # The export excludes the map's lanelets from the goal too, though a
+        # search without ego_goal places none; and an empty list (an empty
+        # ${map.no_3d_model_lanelet_ids}) drops nothing.
+        search = {
+            "segments": [_junction(turn="right")],
+            "ego_spawn_s": 5.0,
+            "ego_goal": False,
+        }
+        every = expand_sweep({"route": search}, road[0])
+        assert every
+        assert not any(o.startswith("ego.goal_lanelet_id=") for c in every for o in c)
+
+        for excluded in ([], [99999]):
+            assert (
+                expand_sweep(
+                    {
+                        "route": search,
+                        "exclude": {key: excluded for key in ROUTE_EXCLUDED_KEYS},
+                    },
+                    road[0],
+                )
+                == every
+            )
+
+    def test_the_keys_exclude_can_name_are_the_keys_a_match_sets(
+        self, road: tuple[Any, Any]
+    ) -> None:
+        cases = expand_sweep(
+            {
+                "route": {
+                    "segments": [_junction(turn="left"), _lane(length={"max": 20})]
+                }
+            },
+            road[0],
+        )
+        assert cases
+        written = {o.split("=", 1)[0] for c in cases for o in c}
+        assert written - {"scenario.route.case_count"} == set(
+            expand_module._ROUTE_MATCH_KEYS
+        )
+        assert set(ROUTE_EXCLUDED_KEYS) <= set(expand_module._ROUTE_MATCH_KEYS)
 
     def test_a_spawn_past_the_route_drops_the_case(self, road: tuple[Any, Any]) -> None:
         cases = expand_sweep(
