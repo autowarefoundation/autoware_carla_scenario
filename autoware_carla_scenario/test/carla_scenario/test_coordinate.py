@@ -1208,6 +1208,26 @@ class TestOnLaneletStacked:
         od = transform._carla_to_opendrive_bruteforce(pose, map_manager)
         assert abs(to_carla_world(od).z - pose.z) < 1.0
 
+    @pytest.mark.parametrize("t", [1.5, 1.6, 1.7, 1.8])
+    def test_reference_lane_pose_reads_the_deck_as_to_lanelet2_does(
+        self, map_manager, t
+    ):
+        """The lanelet a relative position is measured from is the one
+        to_lanelet2 reads, past the deck's bound too (#4124)."""
+        from autoware_carla_scenario.trajectory.relative_lane import (
+            reference_lane_pose_of,
+        )
+
+        pose = to_carla_world(
+            Lanelet2Pose(lanelet_id=_OVERPASS, s=lanelet_length(_OVERPASS) / 2, t=t)
+        )
+        assert to_lanelet2(pose).lanelet_id == _OVERPASS
+        assert reference_lane_pose_of(pose).lanelet_id == _OVERPASS
+        beneath = CarlaWorldPose(
+            x=pose.x, y=pose.y, z=pose.z - _CLEARANCE_M, yaw=pose.yaw
+        )
+        assert reference_lane_pose_of(beneath).lanelet_id == _UNDERPASS
+
     def test_the_same_point_on_the_road_beneath_is_on_it(self, map_manager):
         deck = to_carla_world(
             Lanelet2Pose(lanelet_id=_OVERPASS, s=lanelet_length(_OVERPASS) / 2, t=1.7)
