@@ -1951,6 +1951,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#sensor-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sensor data
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#files" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2577,6 +2588,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#sensor-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sensor data
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#files" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2705,7 +2727,9 @@ a training pipeline or an evaluation tool
 works on. It
 is not the <a href="../t4_dataset/">T4 dataset</a>, the nuScenes-style directory of
 sensor data <code>t4.enabled</code> writes during a run: a T4Scene is written from the
-run's log alone, holds no sensor data, and needs neither CARLA nor any extra.</p>
+run's log alone, and needs neither CARLA nor any extra. It holds no sensor data
+unless asked for: the LiDAR sweeps and camera images then come from the run's
+T4 dataset (<a href="#sensor-data">Sensor data</a>).</p>
 <h2 id="as-each-run-ends">As each run ends<a class="headerlink" href="#as-each-run-ends" title="Permanent link">&para;</a></h2>
 <p>With <code>t4scene.enabled=true</code> the runner writes each run's scene itself, right
 after it closes the run's trajectory log, beside it in the run's output
@@ -2739,6 +2763,24 @@ directory -- a batch's cases and a SLURM task's alike:</p>
 <td>float or null</td>
 <td><code>100.0</code></td>
 <td>The road users within this distance of the ego are a scene's objects: a positive, finite distance, another value is refused before anything runs; <code>null</code> takes all of them (<code>--max-distance</code>, <code>--all-objects</code>; <code>--all-objects</code> ignores <code>--max-distance</code>, which is then not checked)</td>
+</tr>
+<tr>
+<td><code>t4scene.lidar</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>Put the run's LiDAR sweeps in its scene (<code>--lidar</code>; <a href="#sensor-data">Sensor data</a>); needs <code>t4.enabled</code> and <code>driver.lidars</code></td>
+</tr>
+<tr>
+<td><code>t4scene.cameras</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>Put the run's camera images in its scene, uncompressed RGB (<code>--cameras</code>); needs <code>t4.enabled</code> and <code>driver.cameras</code></td>
+</tr>
+<tr>
+<td><code>t4scene.sensor_step_s</code></td>
+<td>float or null</td>
+<td><code>null</code></td>
+<td>The time between two rows with sensor data, a multiple of <code>t4scene.step_s</code> counted from the current row (<code>--sensor-step</code>); <code>null</code> is every row</td>
 </tr>
 </tbody>
 </table>
@@ -2801,6 +2843,12 @@ the policy), for a policy that plans from scenes --
 <td><code>run</code></td>
 <td>The scenes' map: the run's Lanelet2 map, or the map set's (<code>map_dir</code>: roadgen's from the world's OpenDRIVE, or <code>lanelet2_path</code>), the one a policy reading the egodriver observations is given. The route and the lights are placed on it</td>
 </tr>
+<tr>
+<td><code>driver.t4_scene_cameras</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>Also put the <code>driver.cameras</code> images on the current row, as <code>[H, W, 3]</code> RGB <code>uint8</code>; needs <code>driver.t4_scene</code> and a camera</td>
+</tr>
 </tbody>
 </table>
 <p>Each scene is what the log converts to (below), built as the run goes from the
@@ -2857,6 +2905,15 @@ read scenes is unchanged. The scenes are built by a trajectory recorder of
 their own: if it fails (logged), the history stops there, and the policy is
 sent no scene from then on -- as before the first tick -- rather than the
 frozen history as now; that is logged once, and the run goes on.</p>
+<p>With <code>driver.t4_scene_cameras=true</code> the current row also holds the images new
+on this drive -- those the egodriver observations carry as JPEG, here the
+pixels as rendered -- each with its true time, its camera's intrinsics and
+distortion, and its optical axes' pose in <code>base_link</code>. A camera is named after
+its <code>logical_id</code>, in upper case, as in the T4 dataset. One without a new image
+is on the row with its calibration alone, and a drive on which no camera has
+one has no cameras. An image is three bytes a pixel (6.2 MB for 1920x1080), and
+a drive over gRPC is at most 64 MiB: cameras whose images need more than 48 MiB
+together are refused as the config is read, unless <code>driver.transport=direct</code>.</p>
 <p>A scene's boxes are the road users the policy is told of, row by row: one a
 <a href="../driver_interface/#perception-faults">perception fault</a> makes invisible, or
 that <code>driver.actor_sensors</code> do not see
@@ -2871,6 +2928,9 @@ keep every road user: they are ground truth.</p>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="c1"># One log, somewhere else, at 20 Hz, with every road user however far</span>
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-t4scene<span class="w"> </span>outputs/.../CutInScenario.trajectory.jsonl<span class="w"> </span>-o<span class="w"> </span>scenes/<span class="w"> </span>--step<span class="w"> </span><span class="m">0</span>.05<span class="w"> </span>--all-objects
 </code></pre></div>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># With the sensor data of the run's T4 dataset, on a row every 0.5 s</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-t4scene<span class="w"> </span>outputs/.../CutInScenario.trajectory.jsonl<span class="w"> </span>--lidar<span class="w"> </span>--cameras<span class="w"> </span>--sensor-step<span class="w"> </span><span class="m">0</span>.5
+</code></pre></div>
 <p>A path that does not exist, or a directory with no log under it, is a usage
 error (exit 2) before anything is written, and so is a <code>--lanelet2</code> or
 <code>--xodr</code> that is not a file (unless <code>--no-map</code>, which reads neither). Ctrl-C prints
@@ -2884,13 +2944,64 @@ is no regular file fails, naming it, without being opened.</p>
 tick -- is converted without that line, with a warning; a line that is not
 JSON before the last, or a record that cannot be used, fails the log with
 its file and line number (<a href="../trajectory_log/#what-a-reader-has-to-handle">what a reader has to handle</a>).</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.t4_scene</span><span class="w"> </span><span class="kn">import</span> <span class="n">trajectory_log_to_t4_scene</span><span class="p">,</span> <span class="n">write_t4_scene</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">export</span> <span class="o">=</span> <span class="n">trajectory_log_to_t4_scene</span><span class="p">(</span><span class="s2">"CutInScenario.trajectory.jsonl"</span><span class="p">)</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">export</span><span class="o">.</span><span class="n">scene</span>          <span class="c1"># t4_scene_pb2.T4Scene</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">export</span><span class="o">.</span><span class="n">map_resource</span>   <span class="c1"># t4_scene_pb2.MapResource, or None without a map</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="n">write_t4_scene</span><span class="p">(</span><span class="s2">"CutInScenario.trajectory.jsonl"</span><span class="p">)</span>  <span class="c1"># -&gt; the two paths</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.t4_scene</span><span class="w"> </span><span class="kn">import</span> <span class="n">trajectory_log_to_t4_scene</span><span class="p">,</span> <span class="n">write_t4_scene</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">export</span> <span class="o">=</span> <span class="n">trajectory_log_to_t4_scene</span><span class="p">(</span><span class="s2">"CutInScenario.trajectory.jsonl"</span><span class="p">)</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="n">export</span><span class="o">.</span><span class="n">scene</span>          <span class="c1"># t4_scene_pb2.T4Scene</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="n">export</span><span class="o">.</span><span class="n">map_resource</span>   <span class="c1"># t4_scene_pb2.MapResource, or None without a map</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="n">write_t4_scene</span><span class="p">(</span><span class="s2">"CutInScenario.trajectory.jsonl"</span><span class="p">)</span>  <span class="c1"># -&gt; the two paths</span>
 </code></pre></div>
+<h2 id="sensor-data">Sensor data<a class="headerlink" href="#sensor-data" title="Permanent link">&para;</a></h2>
+<p>A trajectory log holds no sensor data; the run's <a href="../t4_dataset/">T4 dataset</a>
+does. With <code>t4scene.lidar</code> or <code>t4scene.cameras</code> (<code>--lidar</code>, <code>--cameras</code>,
+<code>trajectory_log_to_t4_scene(..., lidar=True, cameras=True)</code>) a scene takes it
+from <code>{stem}.t4/</code>, beside the log:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'autoware-carla-scenario[t4]'</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>cut_in/left<span class="w"> </span>ego.entity<span class="o">=</span>carla_driver<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">    </span>t4.enabled<span class="o">=</span><span class="nb">true</span><span class="w"> </span>t4scene.enabled<span class="o">=</span><span class="nb">true</span><span class="w"> </span>t4scene.lidar<span class="o">=</span><span class="nb">true</span><span class="w"> </span>t4scene.cameras<span class="o">=</span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">    </span><span class="s1">'driver.lidars=[{logical_id: lidar_top, position_z: 2.2}]'</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">    </span><span class="s1">'driver.cameras=[{logical_id: camera_front, image_width: 960, image_height: 540}]'</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>T4Scene</th>
+<th>From the dataset</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>lidar</code></td>
+<td>The sweep (<code>LIDAR_CONCAT</code>, all the LiDARs as one cloud) as <code>float32</code> <code>[N, 5]</code>: x, y, z in <code>base_link</code>, intensity on the 0-255 scale, and the dataset's fifth column (-1: CARLA has no ring)</td>
+</tr>
+<tr>
+<td><code>cameras</code></td>
+<td>Every camera, in one order on every row: <code>name</code> (its channel), <code>image</code> (<code>uint8</code> <code>[H, W, 3]</code>, RGB, uncompressed), <code>camera2ego_rotation</code> (from the optical axes: x right, y down, z forward) and <code>camera2ego_translation</code>, <code>intrinsics</code> at the image's resolution, <code>distortion</code> (OpenCV's)</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>A row has the newest data taken since the row before it</strong>, its own tick
+  included, and never data from after it. <code>timestamp_ns</code> of the sweep and of
+  each image is the time it was taken, on the scene's clock, which may be
+  before the row's. The policy's steps usually fall a tick off the scene's
+  rows, and so does their data.</li>
+<li><strong>A row nothing was taken for</strong> has no sweep, or no cameras. A camera with no
+  image on a row where another has one is there with its calibration alone.</li>
+<li><strong>The images are the dataset's</strong>, decoded from JPEG
+  (<code>driver.image_quality</code>): raise the quality for fewer artefacts. The images
+  of a live scene (<code>driver.t4_scene_cameras</code>) are the pixels as rendered.</li>
+<li><strong>The frames come from <code>{stem}.t4.frames.json</code></strong>, which a run writes beside
+  its dataset: a dataset stamps an image with its sample's time, not with the
+  one it was rendered at. A dataset recorded before that file existed cannot be
+  used, and neither can one whose <code>base_link</code> is not the scene's (another
+  <code>--rear-axle-offset</code>).</li>
+<li><strong>A scene is one Protobuf message, under 2 GiB</strong>, and images are stored
+  uncompressed: about 320 images of 1920x1080. More is refused before any is
+  read, saying how much further apart <code>t4scene.sensor_step_s</code> has to put them.</li>
+</ul>
+<p>As a run ends, a scene whose sensor data is missing or does not fit is written
+without it, with a warning; <code>scenario-t4scene</code> fails that log instead.</p>
 <h2 id="files">Files<a class="headerlink" href="#files" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -3061,19 +3172,19 @@ bytes. The SDK's <code>MapResourceStore.export_map</code> produces the resource 
 <p>The ACS environment already includes the SDK and Lanelet2. In a separate
 environment install the <a href="https://pypi.org/project/t4scene/1.1.0/">matching SDK</a>
 with its <code>maps</code> extra.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"t4scene[maps]==1.1.0"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"t4scene[maps]==1.1.0"</span>
 </code></pre></div>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="c1"># Register Autoware map rules such as road_marking before loading Lanelet2.</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">autoware_lanelet2_extension_python.regulatory_elements</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">t4scene.protobuf</span><span class="w"> </span><span class="kn">import</span> <span class="n">MapResourceStore</span><span class="p">,</span> <span class="n">from_proto</span><span class="p">,</span> <span class="n">t4_scene_pb2</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="n">store</span> <span class="o">=</span> <span class="n">MapResourceStore</span><span class="p">()</span>
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="n">store</span><span class="o">.</span><span class="n">register</span><span class="p">(</span><span class="n">t4_scene_pb2</span><span class="o">.</span><span class="n">MapResource</span><span class="o">.</span><span class="n">FromString</span><span class="p">(</span><span class="nb">open</span><span class="p">(</span><span class="s2">"Run.t4scene.map.pb"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()))</span>
-<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="n">scene</span> <span class="o">=</span> <span class="n">from_proto</span><span class="p">(</span>
-<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>    <span class="n">t4_scene_pb2</span><span class="o">.</span><span class="n">T4Scene</span><span class="o">.</span><span class="n">FromString</span><span class="p">(</span><span class="nb">open</span><span class="p">(</span><span class="s2">"Run.t4scene.pb"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()),</span>
-<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>    <span class="n">map_resources</span><span class="o">=</span><span class="n">store</span><span class="p">,</span>
-<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="p">)</span>
-<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="n">frame</span> <span class="o">=</span> <span class="n">scene</span><span class="o">.</span><span class="n">current_frame</span>  <span class="c1"># the row at current_index</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="c1"># Register Autoware map rules such as road_marking before loading Lanelet2.</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">autoware_lanelet2_extension_python.regulatory_elements</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">t4scene.protobuf</span><span class="w"> </span><span class="kn">import</span> <span class="n">MapResourceStore</span><span class="p">,</span> <span class="n">from_proto</span><span class="p">,</span> <span class="n">t4_scene_pb2</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="n">store</span> <span class="o">=</span> <span class="n">MapResourceStore</span><span class="p">()</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="n">store</span><span class="o">.</span><span class="n">register</span><span class="p">(</span><span class="n">t4_scene_pb2</span><span class="o">.</span><span class="n">MapResource</span><span class="o">.</span><span class="n">FromString</span><span class="p">(</span><span class="nb">open</span><span class="p">(</span><span class="s2">"Run.t4scene.map.pb"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()))</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="n">scene</span> <span class="o">=</span> <span class="n">from_proto</span><span class="p">(</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a>    <span class="n">t4_scene_pb2</span><span class="o">.</span><span class="n">T4Scene</span><span class="o">.</span><span class="n">FromString</span><span class="p">(</span><span class="nb">open</span><span class="p">(</span><span class="s2">"Run.t4scene.pb"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()),</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a>    <span class="n">map_resources</span><span class="o">=</span><span class="n">store</span><span class="p">,</span>
+<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="p">)</span>
+<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a><span class="n">frame</span> <span class="o">=</span> <span class="n">scene</span><span class="o">.</span><span class="n">current_frame</span>  <span class="c1"># the row at current_index</span>
 </code></pre></div>
 <p><code>scene.frame_at(i)</code> reads any other row.</p>
 <h2 id="the-contract">The contract<a class="headerlink" href="#the-contract" title="Permanent link">&para;</a></h2>
@@ -3118,7 +3229,7 @@ observations cannot recover those decisions.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 02:41:00 UTC"><span class="timeago" datetime="2026-12-24T02:41:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 02:41:00 UTC">2026-12-24</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 03:07:51 UTC"><span class="timeago" datetime="2026-12-24T03:07:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 03:07:51 UTC">2026-12-24</span>
   </span>
 
     
