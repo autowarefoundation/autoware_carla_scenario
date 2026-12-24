@@ -203,7 +203,11 @@ How a vertex is placed, on the Lanelet2 map and its routing graph:
    entity's elevation picks the level -- the lanelets whose surface where it
    stands is within 1 m of the nearest one -- then, of those, the one whose
    direction is nearest the entity's heading wins, then the one nearest its
-   elevation, then the lowest id. `to_lanelet2` chooses by the same rule.
+   elevation, then the lowest id. `to_lanelet2` chooses by the same rule,
+   and weighs the same lanelets: every one as near where more than eight
+   overlap (a large junction), and, when none of those is at the entity's
+   height, the nearest one at it up to 2 m farther in plan -- an entity on a
+   deck just past its lanelet's edge is on the deck, not on the road beneath.
 2. **`ds` along the lane.** Past a lanelet's end the distance carries on into
    the lanelet that follows it in the routing graph; a negative `ds` past its
    start into the one before it. Where several follow (a fork), the one that

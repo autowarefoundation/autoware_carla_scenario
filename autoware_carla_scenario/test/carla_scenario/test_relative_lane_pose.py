@@ -42,6 +42,7 @@ from autoware_carla_scenario import (
     TrajectoryVertex,
 )
 from autoware_carla_scenario.coordinate.map_manager import MapManager
+from autoware_carla_scenario.coordinate.stacked import height_at
 from autoware_carla_scenario.entity.registry import register_entity, unregister_entity
 from autoware_carla_scenario.entity_role import EntityRole
 from autoware_carla_scenario.coordinate.transform import (
@@ -52,6 +53,7 @@ from autoware_carla_scenario.trajectory.relative_lane import (
     _end_heading,
     _heading_at,
     _length,
+    _point_at,
     _straightest,
     advance_along_lane,
     reference_lane_pose,
@@ -445,6 +447,107 @@ def _turns(road: tuple[Any, Any], lanelet_id: int) -> dict[int, str]:
         int(p.id): str(p.attributes["turn_direction"])
         for p in graph.previous(lanelet_map.laneletLayer[lanelet_id])
     }
+
+
+#: A lanelet of the fixture map that runs over another, about 7 m above it,
+#: and the lanelet beneath it (test_coordinate.py's ``TestOnLaneletStacked``).
+_DECK, _BENEATH = 132, 552
+
+
+def _deck_edge(lanelet_map: Any, t: float) -> tuple[float, float, float, float]:
+    """``(x, y, z, heading)`` halfway along the deck, *t* m left of its
+    centreline (just past its left bound for ``t`` of 1.5 m or more), at its
+    surface's height and facing along it."""
+    deck = lanelet_map.laneletLayer[_DECK]
+    points = [(float(p.x), float(p.y), float(p.z)) for p in deck.centerline]
+    plan = [(px, py) for px, py, _pz in points]
+    s = _length(deck) / 2
+    cx, cy = _point_at(plan, s)
+    heading = _heading_at(plan, s)
+    x, y = cx - t * math.sin(heading), cy + t * math.cos(heading)
+    return x, y, height_at(points, s), heading
+
+
+class TestTheLaneletsWeighedAreThoseToLanelet2Weighs:
+    """reference_lane_pose gathers the lanelets it chooses among as
+    to_lanelet2 does (#4124): height before plan distance at a deck's edge
+    (#2678), and every lanelet as near where more than eight are (#2909)."""
+
+    @pytest.mark.parametrize("t", [1.5, 1.6, 1.7, 1.8])
+    def test_an_entity_just_past_a_deck_s_bound_is_on_the_deck(
+        self, nishishinjuku: tuple[Any, Any], t: float
+    ) -> None:
+        lanelet_map, graph = nishishinjuku
+        x, y, z, heading = _deck_edge(lanelet_map, t)
+        # In plan view the point is inside the road beneath, nearer than the
+        # deck: by plan distance alone it is on the road 7 m below.
+        found = lanelet2.geometry.findNearest(
+            lanelet_map.laneletLayer, lanelet2.core.BasicPoint2d(x, y), 8
+        )
+        distance = {int(lanelet.id): float(d) for d, lanelet in found}
+        assert distance[_BENEATH] < distance[_DECK]
+        assert reference_lane_pose(lanelet_map, x, y, heading).lanelet_id != _DECK
+        reference = reference_lane_pose(lanelet_map, x, y, heading, z)
+        assert reference.lanelet_id == _DECK
+        assert reference.t == pytest.approx(t, abs=1e-6)
+        # A vertex 10 m ahead stays on the deck, not under the bridge.
+        ahead = relative_lane_pose(
+            lanelet_map, graph, reference, RelativeLanePose(ds=10.0)
+        )
+        lanelet = lanelet_map.laneletLayer[ahead.lanelet_id]
+        points = [(float(p.x), float(p.y), float(p.z)) for p in lanelet.centerline]
+        assert abs(height_at(points, ahead.s) - z) < 1.0
+
+    def test_the_same_point_on_the_road_beneath_is_on_it(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        lanelet_map, _graph = nishishinjuku
+        x, y, z, heading = _deck_edge(lanelet_map, 1.7)
+        beneath = lanelet_map.laneletLayer[_BENEATH]
+        drop = z - min(float(p.z) for p in beneath.centerline)
+        assert drop > 5.0
+        pose = reference_lane_pose(lanelet_map, x, y, heading, z - drop)
+        assert pose.lanelet_id == _BENEATH
+
+    @pytest.mark.parametrize("z", [None, 0.0])
+    def test_every_heading_of_a_large_junction_reads_its_own_lanelet(
+        self, z: Any
+    ) -> None:
+        """Twelve lanelets crossing one point 30 degrees apart: more than the
+        eight nearest, all at distance 0, so which eight come back is
+        arbitrary (#2909)."""
+        from lanelet2.core import Lanelet, LineString3d, Point3d, getId
+
+        count = 12
+
+        def side(heading: float, off: float) -> Any:
+            return LineString3d(
+                getId(),
+                [
+                    Point3d(
+                        getId(),
+                        s * math.cos(heading) - off * math.sin(heading),
+                        s * math.sin(heading) + off * math.cos(heading),
+                        0.0,
+                    )
+                    for s in (-20.0, 0.0, 20.0)
+                ],
+            )
+
+        lanelet_map = lanelet2.core.LaneletMap()
+        ids = []
+        for k in range(count):
+            heading = 2.0 * math.pi * k / count
+            lanelet = Lanelet(getId(), side(heading, 1.75), side(heading, -1.75))
+            lanelet_map.add(lanelet)
+            ids.append(lanelet.id)
+        read = [
+            reference_lane_pose(
+                lanelet_map, 0.3, 0.1, 2.0 * math.pi * k / count, z
+            ).lanelet_id
+            for k in range(count)
+        ]
+        assert read == ids
 
 
 class TestBackAlongTheLaneThatLeadsIn:
