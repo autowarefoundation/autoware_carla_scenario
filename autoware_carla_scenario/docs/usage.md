@@ -1016,10 +1016,10 @@ with the same speed distribution. This removes differences in lanelet
 overrides so you can compare the speed draws sample by sample.
 
 ```bash
-for side in left right; do
-  scenario-expand "scenario=cut_in/$side" '~sweep' \
-    '+sweep={constraints: {ego.initial_speed_kmh: [{type: uniform, low: 20, high: 40}]}, samples: 2, seed: 41}'
-done
+scenario-expand scenario=cut_in/left '~sweep' \
+  '+sweep={constraints: {ego.initial_speed_kmh: [{type: uniform, low: 20, high: 40}]}, samples: 2, seed: 41}'
+scenario-expand scenario=cut_in/right '~sweep' \
+  '+sweep={constraints: {ego.initial_speed_kmh: [{type: uniform, low: 20, high: 40}]}, samples: 2, seed: 41}'
 ```
 
 For separate draws, keep `seed: 41` for the left and use `seed: 42` for the
