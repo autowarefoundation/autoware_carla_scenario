@@ -5293,6 +5293,17 @@ quantities and gives the quantity's distribution at points of them:</p>
   is interpolated linearly, beyond them it holds the outermost point's
   value. A categorical cause (the time of day) is written at its labels, with
   nothing between them. So the default rules give exactly the tables above.</li>
+<li><strong>Below the lowest point</strong> a part reads a cause at, the part holds that
+  point's values: the default rules read the fog visibility from 15 m (the
+  sampler's floor), so a config or an action that names a thinner fog --
+  <code>fog_visibility_range_m: 5</code> -- gets a 15 m fog's: drivers see 12-18 m and
+  CARLA draws <code>fog_density</code> 95-100. The value is kept, and the run records
+  it, but <code>resolve_environment</code> and <code>EnvironmentAction</code> (when it runs) warn,
+  naming the parts (<code>fog_visibility_range_m 5 is below the lowest point the
+  weather rules read fog_visibility_range at, so they read it as that point:
+  carla_fog_density's fog part (15), visibility's fog part (15)</code>, #4115).
+  Rules of a run's own that write the fog below 15 m (a part's <code>at</code> from
+  1 m) are followed there, and warn only below their own lowest point.</li>
 <li>A part may read several inputs, with a value at every combination of their
   points, as nested lists.</li>
 <li><strong>A run's value</strong> is the one at its quantile: the value with that share of
@@ -5991,7 +6002,7 @@ target.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 04:22:33 UTC"><span class="timeago" datetime="2026-12-24T04:22:33+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 04:22:33 UTC">2026-12-24</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 04:47:27 UTC"><span class="timeago" datetime="2026-12-24T04:47:27+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 04:47:27 UTC">2026-12-24</span>
   </span>
 
     
