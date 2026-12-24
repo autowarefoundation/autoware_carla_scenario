@@ -14,7 +14,10 @@
 # requests". A pull request opened with that token starts no workflows: to run
 # this package's CI on it, store a token (a GitHub App's, or a personal access
 # token with contents and pull-requests write) as the SCENARIO_UPGRADE_TOKEN
-# secret, which is used instead when it is set.
+# secret, which is used instead when it is set. Nor may that token change this
+# file, which an upgrade re-pins to its release: the pull request then leaves
+# it as it is and says so. A secret token with the workflow scope (a GitHub
+# App's Workflows permission) moves it too.
 name: Upgrade the scenario package
 
 on:
