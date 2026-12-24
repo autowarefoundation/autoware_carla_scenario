@@ -46,8 +46,8 @@ CROSSWALK_LIGHT = 961
 RED = {CROSSWALK_LIGHT: SignalState.RED}
 
 
-@pytest.fixture(scope="module")
-def features() -> MapFeatures:
+def _lit_crossroads() -> Any:
+    """The crossroads, its W crosswalk carrying :data:`CROSSWALK_LIGHT`."""
     lanelet_map = rm.crossroads()
     light = LineString3d(
         9_000_001,
@@ -60,6 +60,12 @@ def features() -> MapFeatures:
         [light],
     )
     lanelet_map.laneletLayer[rm.CROSSWALK_W].addRegulatoryElement(signal)
+    return lanelet_map
+
+
+@pytest.fixture(scope="module")
+def features() -> MapFeatures:
+    lanelet_map = _lit_crossroads()
     return MapFeatures(lanelet_map, rm.routing_graph(lanelet_map))
 
 
@@ -222,15 +228,16 @@ def plain_map() -> Iterator[None]:
 
 
 class _AiWalked:
-    """A walker at map (-15, -9), at the red crosswalk, moved east as
+    """A walker at map (*x*, *y*), by default (-15, -9) at the red crosswalk, moved east as
     :meth:`tick` says while CARLA reports its velocity 0, as a walker on
     ``controller.ai.walker`` does; its world on a 0.1 s tick, one frame a
     tick.  With *car*, a car beside it that CARLA reports at 5 m/s."""
 
-    def __init__(self, car: bool = False) -> None:
+    def __init__(self, car: bool = False, x: float = -15.0, y: float = -9.0) -> None:
         self.elapsed = 0.0
         self.frame = 0
-        self.x = -15.0
+        self.x = x
+        self.y = y
         self.walker = self._actor(11, "walker.pedestrian.0001", "p", 0.0)
         self.car = self._actor(12, "vehicle.audi.tt", "car", 5.0) if car else None
         self.world = SimpleNamespace(
@@ -248,7 +255,7 @@ class _AiWalked:
             # CARLA's y is the map's flipped.
             x = self.x if walker else -40.0
             return SimpleNamespace(
-                location=SimpleNamespace(x=x, y=9.0 if walker else 1.75, z=0.9),
+                location=SimpleNamespace(x=x, y=-self.y if walker else 1.75, z=0.9),
                 rotation=SimpleNamespace(yaw=0.0, pitch=0.0, roll=0.0),
                 get_forward_vector=lambda: SimpleNamespace(x=1.0, y=0.0, z=0.0),
             )
@@ -452,3 +459,128 @@ def test_stop_crossing_reads_no_speed(features: MapFeatures) -> None:
         random.Random(0),
     )
     assert command is not None
+
+
+# -- an adversarial action given its own condition (#4128) ------------------------
+
+
+class _Driven:
+    """Stands in for AdversarialExecution: records its path, done on its
+    third tick."""
+
+    made: list["_Driven"] = []
+
+    def __init__(self, entity_name: str, path: list[Any], *args: Any) -> None:
+        self.path = path
+        self.ticks: list[float] = []
+        _Driven.made.append(self)
+
+    @property
+    def done(self) -> bool:
+        return len(self.ticks) >= 3
+
+    def tick(self, world: Any, elapsed: float) -> None:
+        self.ticks.append(elapsed)
+
+    def close(self) -> None:
+        pass
+
+    def hand_back(self, world: Any) -> None:
+        pass
+
+
+@pytest.fixture
+def red_world(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The lit crossroads loaded, its crosswalk's light red, and the path
+    driven by :class:`_Driven`."""
+    import typesafe_carla.carla as carla
+
+    from autoware_carla_scenario.actions import _adversarial_execution as executions
+
+    saved = MapManager._instance
+    MapManager.reset()
+    manager = MapManager.get_instance()
+    lanelet_map = _lit_crossroads()
+    manager._lanelet_map = lanelet_map
+    manager._routing_graph = rm.routing_graph(lanelet_map)
+    manager._mgrs_offset = (0.0, 0.0)
+    manager._z_offset = 0.0
+    light = SimpleNamespace(get_state=lambda: carla.TrafficLightState.Red)
+    monkeypatch.setattr(
+        snapshot,
+        "find_traffic_lights_for_lanelet2_id",
+        lambda world, i: [light] if i == CROSSWALK_LIGHT else [],
+    )
+    monkeypatch.setattr(executions, "AdversarialExecution", _Driven)
+    _Driven.made.clear()
+    yield
+    MapManager._instance = saved
+
+
+def _conditioned(
+    kind: AdversityKind, once: bool, walked: _AiWalked, step_m: float, ticks: int = 12
+) -> list[_Driven]:
+    """The runs of *kind*'s action on walker ``p`` fired by an
+    ``ElapsedTimeCondition(0.3)``, over *ticks* ticks of *walked* moving it
+    *step_m* each."""
+    from autoware_carla_scenario.actions.adversarial import (
+        JaywalkAction,
+        PedestrianRunRedLightAction,
+    )
+    from autoware_carla_scenario.conditions import ElapsedTimeCondition
+
+    condition = ElapsedTimeCondition(0.3, label="at_0.3")
+    label = f"{kind.value}_{once}"
+    action: Any
+    if kind is AdversityKind.JAYWALKING:
+        action = JaywalkAction(
+            "p", AdversityLocation.ANY, condition, label=label, once=once, seed=3
+        )
+    else:
+        action = PedestrianRunRedLightAction(
+            "p", AdversityLocation.ANY, condition, label=label, once=once
+        )
+    try:
+        for _ in range(ticks):
+            walked.tick(step_m)
+            action.tick(walked.world, walked.elapsed)
+    finally:
+        action.close()
+    return list(_Driven.made)
+
+
+@pytest.mark.usefixtures("red_world")
+@pytest.mark.parametrize("once", [True, False])
+def test_a_conditioned_action_crosses_a_waiting_walker_on_red(once: bool) -> None:
+    # Its scene is built only on the tick its condition fires, so the walker
+    # is read first there: asked again a tick later, it is measured standing.
+    runs = _conditioned(AdversityKind.RUNNING_RED_LIGHT, once, _AiWalked(), 0.0)
+    assert runs
+    assert runs[0].ticks[0] == pytest.approx(0.4)  # one tick after the condition
+    assert runs[0].path[-1].speed == 2.8
+    if once:
+        assert len(runs) == 1
+
+
+@pytest.mark.usefixtures("red_world")
+@pytest.mark.parametrize("once", [True, False])
+def test_a_conditioned_action_does_not_cross_a_walker_walking_by(once: bool) -> None:
+    # Walked by its AI controller at 1.4 m/s, CARLA reporting 0: no waiting.
+    assert _conditioned(AdversityKind.RUNNING_RED_LIGHT, once, _AiWalked(), 0.14) == []
+
+
+@pytest.mark.usefixtures("red_world")
+@pytest.mark.parametrize("once", [True, False])
+def test_a_conditioned_jaywalker_walks_at_its_measured_speed(once: bool) -> None:
+    standing = _conditioned(
+        AdversityKind.JAYWALKING, once, _AiWalked(x=-40.0, y=-12.0), 0.0
+    )
+    assert standing
+    _Driven.made.clear()
+    walking = _conditioned(
+        AdversityKind.JAYWALKING, once, _AiWalked(x=-40.0, y=-12.0), 0.2
+    )
+    assert walking
+    # The same draw on its base speed: 1.4 m/s standing, 2.0 m/s measured.
+    ratio = walking[0].path[-1].speed / standing[0].path[-1].speed
+    assert ratio == pytest.approx(2.0 / 1.4)

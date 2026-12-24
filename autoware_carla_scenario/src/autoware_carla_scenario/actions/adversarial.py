@@ -35,7 +35,10 @@ the path is driven and the vehicle is handed back to its traffic backend.
 A *condition* given in its place decides when the action fires instead: the
 adversity's trigger is then asked on that tick, and when it does not hold
 the run ends with nothing done (and a warning).  To require both, give
-``AndCondition`` of the two.
+``AndCondition`` of the two.  A pedestrian whose speed is not known yet on
+that tick -- its first scene, or the first after ticks with none; see
+:attr:`~..adversity.observation.AgentSnapshot.speed_known` -- is asked again
+on the next tick, when it is measured, before the run ends (#4128).
 
 Not re-exported from :mod:`autoware_carla_scenario.actions`, which every
 scenario imports, because it pulls in the Lanelet2 map layer: import it from
@@ -49,6 +52,7 @@ from typing import TYPE_CHECKING, Optional, Union
 
 from ..action_state import ActionState
 from ..adversity.location import AdversityLocation
+from ..adversity.snapshot import scene_at
 from ..adversity.triggers import DEFAULT_THRESHOLDS, AdversityKind, TriggerThresholds
 from ..conditions.adversity_feasible import AdversityFeasibleCondition
 from ..conditions.base import BaseCondition, ScenarioResult
@@ -120,6 +124,7 @@ class AdversarialAction(BaseAction):
     _following_mode: TrajectoryFollowingMode
     _execution: Optional[AdversarialExecution]
     _elapsed: float
+    _pending: bool
 
     def __init__(
         self,
@@ -178,6 +183,9 @@ class AdversarialAction(BaseAction):
         self._following_mode = following_mode
         self._execution = None
         self._elapsed = 0.0
+        # The trigger is asked again next tick: the pedestrian's speed was
+        # not known on the tick the given condition fired (#4128).
+        self._pending = False
 
     @property
     def kind(self) -> AdversityKind:
@@ -192,7 +200,10 @@ class AdversarialAction(BaseAction):
     @property
     def finished(self) -> bool:
         """Whether the current run is over: its path driven and the vehicle
-        handed back, or nothing to drive."""
+        handed back, or nothing to drive -- unless the trigger is to be
+        asked again on the next tick."""
+        if self._pending:
+            return False
         if self._execution is None:
             return True
         execution: AdversarialExecution = self._execution
@@ -231,19 +242,28 @@ class AdversarialAction(BaseAction):
             if self._execution is not None:
                 previous: AdversarialExecution = self._execution
                 previous.close()
-            self._execution = self._plan(world)
-            if self._execution is None:
+            self._pending = False
+            self._execution = self._plan(world, may_wait=True)
+            if self._execution is None and not self._pending:
                 # Nothing done (the trigger does not hold, or no path): over
                 # the moment it was commanded, so it holds the entity's
                 # movement for this tick alone, not into the next one (#2897).
                 self._hold_for_the_trigger_tick()
+        elif self._pending:
+            # The tick after the trigger's, the pedestrian measured from the
+            # scene of that one: asked once more, the run ends if it does
+            # not hold now.
+            self._pending = False
+            self._execution = self._plan(world, may_wait=False)
         if self._execution is None:
             return
         execution: AdversarialExecution = self._execution
         execution.tick(world, self._elapsed)
 
     def _stopped(self, world: "carla.World") -> None:
-        """Overridden mid-path: hand the vehicle back, as at the path's end."""
+        """Overridden mid-path: hand the vehicle back, as at the path's end
+        (and ask the trigger no more)."""
+        self._pending = False
         if self._execution is not None:
             execution: AdversarialExecution = self._execution
             execution.hand_back(world)
@@ -260,6 +280,7 @@ class AdversarialAction(BaseAction):
             execution.close()
         self._execution = None
         self._elapsed = 0.0
+        self._pending = False
 
     def close(self) -> None:
         """Close the conditions, the trigger's and the path's."""
@@ -270,9 +291,19 @@ class AdversarialAction(BaseAction):
             execution: AdversarialExecution = self._execution
             execution.close()
 
-    def _plan(self, world: "carla.World") -> Optional[AdversarialExecution]:
-        """The run's execution, or None when there is nothing to carry out."""
+    def _plan(
+        self, world: "carla.World", may_wait: bool
+    ) -> Optional[AdversarialExecution]:
+        """The run's execution, or None when there is nothing to carry out.
+
+        Under a given condition, with *may_wait*, a trigger that does not
+        hold for an entity whose speed is not known yet sets the run to ask
+        it again on the next tick (:attr:`_pending`) rather than end it: the
+        scene of this tick is what that one measures from (#4128)."""
         if not self._gated and self._feasible.check(world, self._elapsed) is None:
+            if may_wait and self._speed_unknown(world):
+                self._pending = True
+                return None
             logger.warning(
                 "%s: '%s' cannot %s now; nothing done",
                 self.label,
@@ -292,6 +323,13 @@ class AdversarialAction(BaseAction):
             self.label,
             kind=self.kind.value,
         )
+
+    def _speed_unknown(self, world: "carla.World") -> bool:
+        """Whether the entity is in this tick's scene with a speed not known
+        yet (a walker read first, or after ticks with no scene)."""
+        agents = scene_at(world).agents
+        name = self._entity_name
+        return name in agents and not agents[name].speed_known
 
 
 class _AdversityDone(BaseCondition):

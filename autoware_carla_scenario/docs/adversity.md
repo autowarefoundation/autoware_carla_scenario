@@ -67,10 +67,14 @@ A pedestrian's speed is measured from how far it moved since the scene of
 the tick before: CARLA's walker controller places a walker rather than
 driving it, so it reports a speed of 0 while it walks. A pedestrian with no
 such move to measure, and that CARLA reports standing, has a speed that is
-not known yet (`speed_known` false in its `AgentSnapshot`): in the first
-scene it is in, or the first after a tick with no scene built (an action's
-own condition checked for the first time, the end of NADE's cooldown). `JAYWALKING` and `RUNNING_RED_LIGHT`, which read its
-speed, then do not fire for it; it is measured from the next tick (#4128).
+not known yet (`speed_known` false in its `AgentSnapshot`). That happens in
+the first scene it is in, and in the first after ticks with no scene built:
+the end of NADE's cooldown, or the tick an action's own `condition` fires.
+`JAYWALKING` and `RUNNING_RED_LIGHT`, which read its speed, do not fire for
+it on that tick; the next tick's scene measures it (#4128). NADE asks again
+on that tick, and so does the adversarial action whose own `condition`
+fired: a pedestrian waiting at a red crosswalk crosses one tick later, and
+one walking past does not cross at all.
 
 ### When an action fires
 
