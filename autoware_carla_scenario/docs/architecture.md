@@ -294,7 +294,8 @@ rate-limited, `until`-bounded or `reissue=True` `SetSpeedAction`, a lane change 
 settle, a walk that may turn back, a played or generated pedestrian motion, an
 adversarial manoeuvre or NADE traffic, a construction zone that appears late
 or is cleared away, and a
-`RoutingAction` that moves its entity itself. Left in the phase, such an action
+`RoutingAction` that moves its entity itself or waits for a hidden vehicle
+to be spawned. Left in the phase, such an action
 would sit in `runningState` for the whole run with nothing driving it. A
 `TrafficSourceAction` or `TrafficSinkAction` stays in the phase on purpose:
 registered there it acts once and stops, as does a construction zone that

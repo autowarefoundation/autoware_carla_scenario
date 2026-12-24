@@ -273,6 +273,18 @@ the traffic backend drives is handed it as a path
 (`BackendDriven.route_to`), a pedestrian walks it (`PedestrianEntity.route_to`),
 an Autoware ego is given it as a mission.
 
+An entity with no actor yet is waited for, with one warning a run, and the
+route begins on the first tick it has one, when it cannot be routed without
+one: a pedestrian, whose walk is laid out from where its actor stands, a
+vehicle declared hidden (`spawn.hidden`) that no `SpawnAction` has brought in
+yet, or any entity whose route has to be placed in the world first (a
+trajectory in world coordinates, an initial distance offset). Until then the
+action stays `runningState` -- an `until` still ends it, and it keeps
+waiting if its entity is despawned first -- so a routing card sharing a trigger with the spawn
+card, or triggered on one that completed with CARLA refusing the place, is not
+over before its entity is there. A vehicle a backend drives with no actor (a
+mesoscopic SUMO vehicle far off) is handed its route at once all the same.
+
 **Timing.** When waypoints carry times (with a time reference) or departure
 conditions, the action keeps running until the entity reaches the goal and,
 every tick, sets the driver's speed to meet them (`TrafficManager`
