@@ -254,6 +254,12 @@ class DeclarativeScenario(BaseScenario):
         # route, the unit of that count (#3986).
         self._matches_counted = False
         self._gate_probe: Optional[GateProbe] = None
+        # The ego's spawn, goal and waypoints as the first setup() found them,
+        # before the route was laid: every later setup() of this object (a
+        # retry, a re-run) starts from them again (_prepare_route, #4102).
+        self._configured_route: Optional[
+            tuple[Optional[Lanelet2Pose], Optional[Lanelet2Pose], list[Lanelet2Pose]]
+        ] = None
         self._apply_spawn_overrides()
         self._apply_param_overrides()
         self._apply_ego_goal()
@@ -562,6 +568,7 @@ class DeclarativeScenario(BaseScenario):
         from .route.model import RouteMatch, parse_route_search  # noqa: PLC0415
 
         clear_scenario_route()
+        self._restore_configured_route()
         search = self._document.route
         if search is None:
             return
@@ -678,6 +685,30 @@ class DeclarativeScenario(BaseScenario):
         )
         self._plan_ego_stops(spec.ego_stops, match, placed_at)
         self._send_ego_along(match, placed_at)
+
+    def _restore_configured_route(self) -> None:
+        """Start laying the route from the ego's spawn, goal and waypoints as
+        they were before the first :meth:`setup`.
+
+        Laying the route writes them -- the spawn the route places the ego at,
+        the first ego stop as its goal (:meth:`_plan_ego_stops`), the route's
+        lanelets as its waypoints (:meth:`_send_ego_along`) -- and they live on
+        the ego config, which outlasts an attempt.  The first call remembers
+        them, and every later one restores them, so a retry or a re-run of
+        this object lays the same route to the same goal as the first attempt
+        did, not one towards the first attempt's first stop (#4102).
+        """
+        if self._configured_route is None:
+            self._configured_route = (
+                self._spawn_pose,
+                self.goal_pose,
+                list(self.waypoint_poses),
+            )
+            return
+        spawn, goal, waypoints = self._configured_route
+        self._spawn_pose = spawn
+        self.goal_pose = goal
+        self.waypoint_poses = waypoints
 
     def _plan_ego_stops(
         self,
