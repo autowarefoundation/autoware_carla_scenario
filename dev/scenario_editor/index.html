@@ -3083,9 +3083,12 @@ conditions by) and the same digest (what a <a href="../gate/">gate</a> record na
 document by).</p>
 <p>A derived id follows the node's place: insert a condition before it and it
 gets another. Write ids into the document to keep them through such edits:
-<code>scenario-document upgrade</code> writes the ones the document is read with, and
-so does <code>migrate</code> when it writes the document (to its output, or in place
-for a document in an older format).</p>
+<code>scenario-document migrate $DOC -o $DOC</code> writes the ones the document is read
+with, as <code>migrate</code> does whenever it writes the document (to its output, or
+in place for a document in an older format). A document already in the
+current format is left as written by <code>migrate -i</code> and by <code>upgrade</code>, so
+neither writes its derived ids in; <code>upgrade</code> writes them only into a
+document a migration changed.</p>
 <h3 id="upgrading-an-exported-package">Upgrading an exported package<a class="headerlink" href="#upgrading-an-exported-package" title="Permanent link">&para;</a></h3>
 <p>The editor does it in the browser: <em>Drafts</em> → <em>Upgrade a package…</em>, then
 choose the package's folder. It shows which release exported the package and
@@ -3133,10 +3136,14 @@ not. The manifest lists every generated file (<code>generated</code>, manifest f
 4); for a package exported before that, only the files its manifest's
 <code>files</code> map names are removed. Everything else -- <code>.git</code>, a CI workflow,
 files of your own -- is left alone, but a generated file you edited is
-overwritten: commit first, and read the diff. A package with nothing to
-change is left byte for byte as it was. The files are replaced all or
-nothing: each new one is written beside its target first, and only then
-renamed over it; if a write fails (a read-only package, a full disk, a
+overwritten: commit first, and read the diff. The document is yours, not
+generated: one already in the current format is kept as written, comments
+and layout (flow style, key order) included, and every other file is
+generated from what it says. Only a document a migration changed is written
+again, as the export writes one, which drops its comments. A package with
+nothing to change is left byte for byte as it was. The files are replaced
+all or nothing: each new one is written beside its target first, and only
+then renamed over it; if a write fails (a read-only package, a full disk, a
 directory where a generated file goes), the files already replaced are put
 back and the command exits 1 with <code>Error: &lt;path&gt;: &lt;reason&gt;</code>. The wheelhouse
 is not rebuilt: <code>scenario-document export</code> builds a new one.</p>
@@ -3190,11 +3197,12 @@ on the old release and on the new one, and compare the two runs:</p>
 <a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>compare-runs<span class="w"> </span>before/run<span class="w"> </span>after/run
 </code></pre></div>
 <p>A condition the document gives no id is labelled by the id its place gives
-it (<a href="#node-ids">Node ids</a>), and <code>upgrade</code> writes that id into the document,
-so its label is the same before and after. A release older than the one
-that derives these ids drew them at random on each read instead: a "before"
-run on one has its own labels for those conditions, and <code>compare-runs</code>
-reports each in one run only. Write the ids into the document before such a
+it (<a href="#node-ids">Node ids</a>), the same on every read of the file -- <code>upgrade</code>
+keeps a current-format document as written, and writes the ids it was read
+with into one it migrates -- so its label is the same before and after. A
+release older than the one that derives these ids drew them at random on
+each read instead: a "before" run on one has its own labels for those
+conditions, and <code>compare-runs</code> reports each in one run only. Write the ids into the document before such a
 comparison, with <code>uv run scenario-document migrate $DOC -o $DOC</code> on a
 release that derives them. <code>migrate</code> writes the document in that release's
 format (<code>version</code>), so the old release can still read it only when the
@@ -3263,7 +3271,7 @@ ships one of its own, <code>conf/map/&lt;id&gt;_map.yaml</code>, and is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 13:08:59 UTC"><span class="timeago" datetime="2026-12-24T13:08:59+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 13:08:59 UTC">2026-12-24</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 13:59:10 UTC"><span class="timeago" datetime="2026-12-24T13:59:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 13:59:10 UTC">2026-12-24</span>
   </span>
 
     
