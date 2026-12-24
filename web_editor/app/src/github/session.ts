@@ -148,7 +148,7 @@ async function mapFor(
   ]);
   if (isLfsPointer(osmBytes) || (xodrBytes && isLfsPointer(xodrBytes)))
     throw new Error("its files are in Git LFS, which the editor cannot read");
-  await saveUserMap(name, osmBytes, xodrBytes, key);
+  await saveUserMap(name, new Blob([osmBytes]), xodrBytes && new Blob([xodrBytes]), key);
   return { kind: "user", key };
 }
 

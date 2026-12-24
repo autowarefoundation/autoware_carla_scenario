@@ -9,6 +9,7 @@
 /// <reference lib="webworker" />
 
 import { inflate } from "../map/bytes";
+import { type BootModule, callBoot } from "./boot";
 import { type BundleManifest, pyodideLocation } from "./bundle";
 import { DERIVED_BUDGET_BYTES, DerivedCache, type IdbFS } from "./derivedCache";
 import bootPy from "./python/boot.py?raw";
@@ -87,19 +88,12 @@ interface PyodideFS extends IdbFS {
   mkdirTree(path: string): void;
   writeFile(path: string, data: string | Uint8Array): void;
   readFile(path: string): Uint8Array;
+  readFile(path: string, options: { encoding: "utf8" }): string;
   unlink(path: string): void;
 }
-interface PyFS {
-  readFile(path: string, options: { encoding: "utf8" }): string;
-}
-interface PyProxyModule {
+interface PyProxyModule extends BootModule {
   setup(): string;
-  run(document: string, xodr: string, osm: string): string;
-  relabel(trajectory: string, lightLabels: boolean): string;
-  upgrade(packageDir: string, template: string): string;
-  compare(beforeDir: string, afterDir: string): string;
   derived_dir(): string;
-  prune_derived(budgetBytes: number): string;
 }
 interface Pyodide {
   FS: PyodideFS;
@@ -171,7 +165,7 @@ async function start(base: string, progress: (m: string) => void, keepCache = tr
 async function relabel(req: Extract<WorkerRequest, { type: "relabel" }>) {
   if (!ready) throw new Error("no run to convert again");
   const { py, boot } = await ready;
-  return py.FS.readFile(boot.relabel(req.trajectory, req.lightLabels)).slice();
+  return py.FS.readFile(callBoot(py, boot, "relabel", req.trajectory, req.lightLabels)).slice();
 }
 
 async function run(req: Extract<WorkerRequest, { type: "run" }>, progress: (m: string) => void) {
@@ -184,16 +178,22 @@ async function run(req: Extract<WorkerRequest, { type: "run" }>, progress: (m: s
   py.FS.writeFile("/preview/maps/map.osm", await inflate(req.osm));
   progress("Running the scenario…");
   const result = JSON.parse(
-    boot.run("/preview/document.yaml", "/preview/maps/map.xodr", "/preview/maps/map.osm"),
+    callBoot(
+      py,
+      boot,
+      "run",
+      "/preview/document.yaml",
+      "/preview/maps/map.xodr",
+      "/preview/maps/map.osm",
+    ),
   ) as PreviewResult;
   const recording = result.recording ? py.FS.readFile(result.recording).slice() : null;
   // Saved while the result is shown; the next run waits for it.
-  void cache?.save(() => boot.prune_derived(DERIVED_BUDGET_BYTES));
+  void cache?.save(() => callBoot(py, boot, "prune_derived", DERIVED_BUDGET_BYTES));
   const files: Record<string, string> = {};
   if (req.returnRun) {
-    const fs = py.FS as unknown as PyFS;
     for (const path of [result.trajectory, resultFile(result)]) {
-      if (path) files[path.split("/").pop() as string] = fs.readFile(path, { encoding: "utf8" });
+      if (path) files[path.split("/").pop() as string] = py.FS.readFile(path, { encoding: "utf8" });
     }
   }
   return {
@@ -230,7 +230,7 @@ async function upgrade(
   }
   progress("Upgrading the package…");
   log = [];
-  const summary = boot.upgrade(UPGRADE_DIR, req.template);
+  const summary = callBoot(py, boot, "upgrade", UPGRADE_DIR, req.template);
   const changed = JSON.parse(summary) as { added: string[]; updated: string[] };
   const files: Record<string, Uint8Array> = {};
   for (const path of [...changed.added, ...changed.updated]) {
@@ -249,7 +249,7 @@ async function compare(req: Extract<WorkerRequest, { type: "compare" }>) {
     if (name.includes("/")) throw new Error(`not a file name: ${name}`);
     py.FS.writeFile(`${dir}/${name}`, text);
   }
-  return boot.compare(dir, "/preview/run");
+  return callBoot(py, boot, "compare", dir, "/preview/run");
 }
 
 function message(e: unknown): string {

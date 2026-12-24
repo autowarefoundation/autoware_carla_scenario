@@ -161,6 +161,35 @@ def preview_overrides(
     return overrides
 
 
+def _on_given_files(
+    document: ScenarioDocument, xodr_path: Optional[str], lanelet2_path: Optional[str]
+) -> ScenarioDocument:
+    """*document*, on the map files given instead of the ones it names.
+
+    With both files the run needs nothing else of the map, but it would still
+    look for what the document names: a ``map.directory`` of the user's
+    computer, a ``map.source`` to clone, a ``map.group`` of a package not
+    installed here -- none of which a browser has.  Such a document is
+    previewed as one whose own map is these files; any other, and one without
+    both files, is returned as it is.
+    """
+    from .hydra_config import map_group_shipped  # noqa: PLC0415
+
+    map_ref = document.map
+    if xodr_path is None or lanelet2_path is None:
+        return document
+    if not (map_ref.source or map_ref.directory) and map_group_shipped(map_ref.group):
+        return document
+    given = document.model_copy(deep=True)
+    given.map.source = None
+    # The .osm itself, which map.directory may name (maps.resolve_directory):
+    # the preview then ships the document's own map group, as an export does.
+    given.map.directory = lanelet2_path
+    given.map.xodr_path = xodr_path
+    given.map.lanelet2_path = lanelet2_path
+    return given
+
+
 def _register(document: ScenarioDocument, conf_dir: Path) -> None:
     """Register *document*'s scenario as an exported package's ``register()`` does."""
     from .. import (  # noqa: PLC0415
@@ -306,8 +335,11 @@ def run_preview(
             ``mini_carla``.
         xodr_path: The OpenDRIVE map to run on, instead of the map group's.
         lanelet2_path: The Lanelet2 map to run on, instead of the group's.
+            With both, the map the document names need not be here
+            (:func:`_on_given_files`).
         extra: More ``key=value`` overrides, applied last.
     """
+    document = _on_given_files(document, xodr_path, lanelet2_path)
     run_dir = _prepare(document, run_dir)
     return _run(
         document,
@@ -411,7 +443,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         os.environ[CARLA_REF_ENV] = ref
     try:
         # Read as scenario-document reads it: its errors are the document's.
-        document = _load(args.document)
+        document = _on_given_files(_load(args.document), args.xodr, args.osm)
         run_dir = _prepare(document, Path(args.output))
     except (
         _DocumentError,

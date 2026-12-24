@@ -99,3 +99,25 @@ def test_pruning_within_the_budget_removes_nothing(boot: ModuleType) -> None:
 
 def test_pruning_an_empty_cache(boot: ModuleType) -> None:
     assert json.loads(boot.prune_derived(10)) == {"kept_bytes": 0, "removed": []}
+
+
+def test_a_call_leaves_its_answer_in_a_file(boot: ModuleType, tmp_path: Path) -> None:
+    answer = tmp_path / "answer.txt"
+    assert boot.call(str(answer), "prune_derived", 0) is True
+    assert json.loads(answer.read_text(encoding="utf-8")) == {
+        "kept_bytes": 0,
+        "removed": [],
+    }
+
+
+def test_a_call_that_raises_leaves_its_traceback(
+    boot: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answer = tmp_path / "answer.txt"
+
+    def fail() -> str:
+        raise ValueError("no such map: 地図")
+
+    monkeypatch.setattr(boot, "compare", fail)
+    assert boot.call(str(answer), "compare") is False
+    assert "ValueError: no such map: 地図" in answer.read_text(encoding="utf-8")
