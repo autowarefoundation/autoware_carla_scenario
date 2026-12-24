@@ -295,9 +295,28 @@ warned about.
   route's lanelets up to the stop are its waypoints. Its goal (`ego_goal`, or
   its own) becomes the last leg's.
 * Once it has stood still for `dwell_s` within 5 m of a stop along the route,
-  it is re-routed to the next stop, or its goal -- a Routing card on the ego
-  named `ego_stop_<i>_depart`, which an `action_state` condition can wait on
-  (a road user overtaking the bus as it pulls out, say).
+  it is re-routed to the next stop, or its goal -- a Routing action on the
+  ego with the id `ego_stop_<i>_depart` (`i` the stop's index in `ego_stops`,
+  from 0). It is not a card of the document, but a trigger or an assertion
+  can name it as it names one, with an `action_state` condition: a road user
+  that overtakes the bus as it pulls out, say, spawns once the ego has been
+  sent on (`completeState`):
+
+  ```yaml
+  actions:
+    - id: overtaker_enters
+      type: spawn
+      actor: overtaker
+      trigger:
+        type: action_state
+        params: {action: ego_stop_0_depart, state: completeState}
+      params: {route_pose: "lane ds=-30"}
+  ```
+
+  Only the departures are actions; the validator knows one per stop, and
+  refuses one a document without that stop names, and a document action whose
+  own id is one of them. Where the ego is not stopped (no goal, below), the
+  departures never start: a condition naming one sees `standbyState`.
 * The stops must lie in order along the route, ahead of the ego's spawn
   (`ego_spawn_s`, or the spawn an expansion wrote) and before its goal; a
   stop at the spawn or behind it, like one out of order, is refused, naming

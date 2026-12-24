@@ -94,6 +94,15 @@ export interface ScenarioDocument {
   [key: string]: any;
 }
 
+/** The action ids of the ego's departures from its stops (`route.ego_stops`):
+ * `ego_stop_<i>_depart`, which a condition may name as it names one of the
+ * document's actions, and no action of the document may have
+ * (docs/logical_scenarios.md). */
+export function egoStopDepartureIds(doc: ScenarioDocument): string[] {
+  const stops: unknown = doc.route?.ego_stops;
+  return Array.isArray(stops) ? stops.map((_, i) => `ego_stop_${i}_depart`) : [];
+}
+
 export function newId(prefix: string): string {
   const bytes = new Uint8Array(4);
   crypto.getRandomValues(bytes);
