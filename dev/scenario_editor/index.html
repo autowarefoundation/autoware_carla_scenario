@@ -1368,6 +1368,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#node-ids" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Node ids
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#upgrading-an-exported-package" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2699,6 +2710,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#node-ids" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Node ids
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#upgrading-an-exported-package" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3047,6 +3069,23 @@ in a scenario package for example:</p>
 newer than the release reading it is refused, by the editor too (a draft a
 newer version of this site saved, for one): open it in that version
 (<code>&lt;site&gt;/&lt;version&gt;/editor/</code>), or upgrade the framework.</p>
+<h3 id="node-ids">Node ids<a class="headerlink" href="#node-ids" title="Permanent link">&para;</a></h3>
+<p>Every action, condition and constraint has an <code>id</code>. The editor writes one
+for each node it makes, but a document written by hand or by a coding agent
+may leave it out (<code>- {type: collision, params: {}}</code>). A node without one is
+given an id <strong>derived from its place</strong> in the document -- <code>a_</code> (an action),
+<code>p_</code> (a condition) or <code>c_</code> (a constraint) and the first 8 hex digits of the
+SHA-256 of its path, such as <code>assertions.fail_conditions[0]</code> -- never one
+another node of the document has (a clash hashes the path again, with a
+counter). So one file reads the same every time, in every process: the same
+ids, the same condition labels (<code>&lt;type&gt;:&lt;id&gt;</code>, what <code>compare-runs</code> matches
+conditions by) and the same digest (what a <a href="../gate/">gate</a> record names the
+document by).</p>
+<p>A derived id follows the node's place: insert a condition before it and it
+gets another. Write ids into the document to keep them through such edits:
+<code>scenario-document upgrade</code> writes the ones the document is read with, and
+so does <code>migrate</code> when it writes the document (to its output, or in place
+for a document in an older format).</p>
 <h3 id="upgrading-an-exported-package">Upgrading an exported package<a class="headerlink" href="#upgrading-an-exported-package" title="Permanent link">&para;</a></h3>
 <p>The editor does it in the browser: <em>Drafts</em> → <em>Upgrade a package…</em>, then
 choose the package's folder. It shows which release exported the package and
@@ -3150,6 +3189,16 @@ on the old release and on the new one, and compare the two runs:</p>
 <a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>autoware_carla_scenario.authoring.preview<span class="w"> </span><span class="nv">$DOC</span><span class="w"> </span>-o<span class="w"> </span>after<span class="w"> </span><span class="nv">$MAPS</span>
 <a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>compare-runs<span class="w"> </span>before/run<span class="w"> </span>after/run
 </code></pre></div>
+<p>A condition the document gives no id is labelled by the id its place gives
+it (<a href="#node-ids">Node ids</a>), and <code>upgrade</code> writes that id into the document,
+so its label is the same before and after. A release older than the one
+that derives these ids drew them at random on each read instead: a "before"
+run on one has its own labels for those conditions, and <code>compare-runs</code>
+reports each in one run only. Write the ids into the document before such a
+comparison, with <code>uv run scenario-document migrate $DOC -o $DOC</code> on a
+release that derives them. <code>migrate</code> writes the document in that release's
+format (<code>version</code>), so the old release can still read it only when the
+document was already in that format; otherwise, write the ids in by hand.</p>
 <p><code>compare-runs</code> matches actors by role, props by name (unnamed ones of a
 blueprint by where they stand) and conditions by label (ids and frames are
 each run's own) and exits 1 when the runs differ as scenarios:
@@ -3214,7 +3263,7 @@ ships one of its own, <code>conf/map/&lt;id&gt;_map.yaml</code>, and is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 00:47:55 UTC"><span class="timeago" datetime="2026-12-24T00:47:55+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 00:47:55 UTC">2026-12-24</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 13:08:59 UTC"><span class="timeago" datetime="2026-12-24T13:08:59+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 13:08:59 UTC">2026-12-24</span>
   </span>
 
     
