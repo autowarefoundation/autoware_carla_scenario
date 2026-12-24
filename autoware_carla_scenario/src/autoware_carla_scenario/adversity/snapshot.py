@@ -15,11 +15,13 @@ cooldown -- there is no tick's move to measure: the walker is measured
 afresh from where it stands, and its speed is not known yet
 (:attr:`~.observation.AgentSnapshot.speed_known`) unless CARLA reports it
 moving, as :meth:`~..kinematics.walker_motion.WalkerVelocities.velocity`
-reads it (#4128).  The next tick's scene measures it: NADE, which builds a
-scene every tick once its cooldown is over, asks its pedestrian triggers
-again then, and an adversarial action given its own condition, whose scene
-is built only on the tick that condition fires, asks its trigger once more
-on the next tick (:class:`~..actions.adversarial.AdversarialAction`).
+reads it (#4128); so too one teleported (moved faster than
+:data:`~..kinematics.walker_motion.TELEPORT_MPS`).  The next tick's scene
+measures it: NADE, which builds a scene every tick once its cooldown is
+over, asks its pedestrian triggers again then, and an adversarial action
+given its own condition, whose scene is built only on the tick that
+condition fires, asks its trigger once more on the next tick
+(:class:`~..actions.adversarial.AdversarialAction`).
 """
 
 from __future__ import annotations

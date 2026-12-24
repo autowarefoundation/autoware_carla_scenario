@@ -68,13 +68,23 @@ the tick before: CARLA's walker controller places a walker rather than
 driving it, so it reports a speed of 0 while it walks. A pedestrian with no
 such move to measure, and that CARLA reports standing, has a speed that is
 not known yet (`speed_known` false in its `AgentSnapshot`). That happens in
-the first scene it is in, and in the first after ticks with no scene built:
-the end of NADE's cooldown, or the tick an action's own `condition` fires.
-`JAYWALKING` and `RUNNING_RED_LIGHT`, which read its speed, do not fire for
-it on that tick; the next tick's scene measures it (#4128). NADE asks again
-on that tick, and so does the adversarial action whose own `condition`
-fired: a pedestrian waiting at a red crosswalk crosses one tick later, and
-one walking past does not cross at all.
+the first scene it is in; in the first after ticks with no scene built (the
+end of NADE's cooldown, the tick an action's own `condition` fires); and
+where it moved faster than 15 m/s since the last scene (a teleport, not a
+walk). `JAYWALKING` and `RUNNING_RED_LIGHT`, which read its speed, do not
+fire for it on that tick; the scene of the next tick measures it (#4128).
+
+- NADE asks its pedestrian triggers again on the next tick.
+- An adversarial action whose own `condition` fired asks its trigger once
+  more on the next tick, if the trigger would hold were the pedestrian
+  standing still: a pedestrian waiting at a red crosswalk crosses one tick
+  after the condition fires, and one walking past does not cross. Its
+  movement is held for the condition's tick alone, and taken back on the
+  next tick only if no other action took it meanwhile; otherwise the run
+  ends with nothing done.
+- A pedestrian action reads the scene on the tick its path ends, so a
+  repeating action's next run, from the next tick, is measured and fires
+  on time.
 
 ### When an action fires
 

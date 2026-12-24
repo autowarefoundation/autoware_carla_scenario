@@ -7,6 +7,7 @@ Here it carries a traffic light, :data:`CROSSWALK_LIGHT`.
 
 from __future__ import annotations
 
+import logging
 import math
 import random
 from collections.abc import Iterator
@@ -518,11 +519,18 @@ def red_world(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 def _conditioned(
-    kind: AdversityKind, once: bool, walked: _AiWalked, step_m: float, ticks: int = 12
+    kind: AdversityKind,
+    once: bool,
+    walked: _AiWalked,
+    step_m: float,
+    ticks: int = 12,
+    before: Any = None,
+    after: Any = None,
 ) -> list[_Driven]:
     """The runs of *kind*'s action on walker ``p`` fired by an
     ``ElapsedTimeCondition(0.3)``, over *ticks* ticks of *walked* moving it
-    *step_m* each."""
+    *step_m* each; *before* and *after* other actions ticked before and
+    after it each tick."""
     from autoware_carla_scenario.actions.adversarial import (
         JaywalkAction,
         PedestrianRunRedLightAction,
@@ -543,9 +551,14 @@ def _conditioned(
     try:
         for _ in range(ticks):
             walked.tick(step_m)
-            action.tick(walked.world, walked.elapsed)
+            for each in (before, action, after):
+                if each is not None:
+                    each.tick(walked.world, walked.elapsed)
     finally:
         action.close()
+        for other in (before, after):
+            if other is not None:
+                other.close()
     return list(_Driven.made)
 
 
@@ -584,3 +597,108 @@ def test_a_conditioned_jaywalker_walks_at_its_measured_speed(once: bool) -> None
     # The same draw on its base speed: 1.4 m/s standing, 2.0 m/s measured.
     ratio = walking[0].path[-1].speed / standing[0].path[-1].speed
     assert ratio == pytest.approx(2.0 / 1.4)
+
+
+def _mover(at: float) -> Any:
+    """An action that commands walker ``p``'s movement for the tick it fires
+    on, at *at*."""
+    from autoware_carla_scenario.actions.base import BaseAction
+    from autoware_carla_scenario.conditions import ElapsedTimeCondition
+    from autoware_carla_scenario.control_domain import ControlDomain, movement_of
+
+    class _Mover(BaseAction):
+        fired: list[float] = []
+
+        def _control_claims(self) -> list[tuple[str, ControlDomain]]:
+            return movement_of("p")
+
+        def execute(self, world: Any) -> None:
+            self.fired.append(1.0)
+
+    return _Mover(label="mover", condition=ElapsedTimeCondition(at, label="m"))
+
+
+@pytest.mark.usefixtures("red_world")
+@pytest.mark.parametrize("order", ["before", "after"])
+def test_a_trigger_failing_whatever_the_speed_holds_the_walker_its_tick_alone(
+    order: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # No crosswalk near: RUNNING_RED_LIGHT fails whatever the walker's speed,
+    # so the run ends on the condition's tick, as on master, and another
+    # action may move the walker on the next one.
+    mover = _mover(0.4)
+    with caplog.at_level(logging.WARNING):
+        runs = _conditioned(
+            AdversityKind.RUNNING_RED_LIGHT,
+            True,
+            _AiWalked(x=-40.0, y=-12.0),
+            0.0,
+            ticks=6,
+            **{order: mover},
+        )
+    assert runs == [] and mover.fired
+    assert "cannot running red light now; nothing done" in caplog.text
+
+
+@pytest.mark.usefixtures("red_world")
+@pytest.mark.parametrize("order", ["before", "after"])
+def test_a_run_asking_again_holds_the_walker_the_condition_s_tick_alone(
+    order: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Walking up to the red crosswalk, read cold on the condition's tick: the
+    # run asks again on the next tick, holding the walker for the condition's
+    # tick alone, so another action may move it on the next one.
+    mover = _mover(0.4)
+    with caplog.at_level(logging.WARNING):
+        runs = _conditioned(
+            AdversityKind.RUNNING_RED_LIGHT,
+            True,
+            _AiWalked(),
+            0.14,
+            ticks=6,
+            **{order: mover},
+        )
+    assert runs == [] and mover.fired
+    assert "cannot running red light now; nothing done" in caplog.text
+
+
+@pytest.mark.usefixtures("red_world")
+def test_a_walker_taken_meanwhile_is_left_alone(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Waiting at the red crosswalk, but another action moves it on the tick
+    # the run asks again: that run does nothing.
+    mover = _mover(0.4)
+    with caplog.at_level(logging.WARNING):
+        runs = _conditioned(
+            AdversityKind.RUNNING_RED_LIGHT,
+            True,
+            _AiWalked(),
+            0.0,
+            ticks=6,
+            before=mover,
+        )
+    assert runs == [] and mover.fired
+    assert "(its movement taken by another action); nothing done" in caplog.text
+
+
+@pytest.mark.usefixtures("red_world")
+def test_a_repeating_action_s_later_runs_fire_on_time() -> None:
+    # Each run ends reading the scene, so the next, a tick later, is measured:
+    # only the first waits a tick (master: 0.3, 0.6, 0.9).
+    runs = _conditioned(AdversityKind.RUNNING_RED_LIGHT, False, _AiWalked(), 0.0)
+    starts = [run.ticks[0] for run in runs[:3]]
+    assert starts == pytest.approx([0.4, 0.7, 1.0])
+
+
+@pytest.mark.usefixtures("red_world")
+def test_a_run_closed_while_asking_again_warns_it_did_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The scenario ends on the condition's tick: nothing was done.
+    with caplog.at_level(logging.WARNING):
+        runs = _conditioned(
+            AdversityKind.RUNNING_RED_LIGHT, True, _AiWalked(), 0.0, ticks=3
+        )
+    assert runs == []
+    assert "cannot running red light now" in caplog.text
