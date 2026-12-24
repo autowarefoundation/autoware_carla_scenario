@@ -101,12 +101,19 @@ def _started(
     actor: MagicMock | None = None,
     cameras: tuple[Ros2CameraConfig, ...] = (),
     control_config: ControlConfig | None = None,
+    server_backend: str | None = None,
 ) -> tuple[Ros2EgoEntity, FakeRos2Transport, MagicMock, _Clock]:
     config = Ros2EgoConfig(
         sources=_SOURCES, on_stale=on_stale, rear_axle_offset_m=-1.4, cameras=cameras
     )
     transport = FakeRos2Transport(config)
-    entity = Ros2EgoEntity(config, control_config, transport=transport)
+    entity = (
+        Ros2EgoEntity(config, control_config, transport=transport)
+        if server_backend is None
+        else Ros2EgoEntity(
+            config, control_config, transport=transport, server_backend=server_backend
+        )
+    )
     actor = actor if actor is not None else _actor()
     entity._vehicle = actor
     clock = _Clock()
@@ -388,6 +395,55 @@ def test_a_control_command_is_steered_in_carlas_sense() -> None:
     assert control.speed == pytest.approx(4.0)
     assert control.acceleration == pytest.approx(-3.0)
     assert control.jerk == pytest.approx(10.0)
+
+
+#: Each configured server.backend and the sign of its Ackermann steer, from
+#: positive right: UE CARLA's, or mini-carla's positive left (#4120).
+_BACKEND_SIGNS = [("carla", 1), ("mini_carla", -1), ("in_process", -1)]
+
+
+@pytest.mark.parametrize(("backend", "sign"), _BACKEND_SIGNS)
+def test_a_control_command_is_steered_in_the_configured_servers_sense(
+    backend: str, sign: int
+) -> None:
+    entity, transport, actor, clock = _started(server_backend=backend)
+    transport.deliver("si", ControlCommand(0.25, 4.0, 1.0))
+    _tick(entity, clock)
+    assert _last_ackermann(actor).steer == pytest.approx(-sign * 0.25)
+
+
+@pytest.mark.parametrize(("backend", "sign"), _BACKEND_SIGNS)
+def test_a_steer_accel_command_is_steered_in_the_configured_servers_sense(
+    backend: str, sign: int
+) -> None:
+    entity, transport, actor, clock = _started(server_backend=backend)
+    transport.deliver("vp", SteerAccelCommand(steering_rad=0.1, acceleration_mps2=0.5))
+    _tick(entity, clock)
+    assert _last_ackermann(actor).steer == pytest.approx(sign * 0.1)
+
+
+@pytest.mark.parametrize("kind", ["control", "steer_accel"])
+def test_steering_follows_the_connected_server_over_the_configured_one(
+    kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from autoware_carla_scenario import carla_release
+
+    entity, transport, actor, clock = _started()
+    monkeypatch.setattr(carla_release, "_server_version", None)
+    carla_release.note_server_version(carla_release.MINI_CARLA_VERSION_TAG)
+    if kind == "control":
+        transport.deliver("si", ControlCommand(0.25, 4.0, 1.0))
+        expected = 0.25
+    else:
+        transport.deliver("vp", SteerAccelCommand(0.1, 0.5))
+        expected = -0.1
+    _tick(entity, clock)
+    assert _last_ackermann(actor).steer == pytest.approx(expected)
+
+
+def test_an_unknown_server_backend_is_refused() -> None:
+    with pytest.raises(ValueError):
+        Ros2EgoEntity(server_backend="unreal")
 
 
 def test_a_control_command_s_negative_velocity_reverses() -> None:

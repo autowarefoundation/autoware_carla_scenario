@@ -42,6 +42,20 @@ def snapshot_control_output(target: ControlOutput) -> ControlOutput:
     return replace(target)
 
 
+def server_ackermann_steer(
+    steering_tire_angle_rad: float, *, positive_left: bool
+) -> float:
+    """The connected server's Ackermann ``steer`` for a tyre angle, rad,
+    positive left.
+
+    UE CARLA passes the Ackermann angle through and steers positive right, so
+    the angle is negated.  The pinned mini-carla negates it internally and
+    takes positive-left steering, so *positive_left* (``server_is_mini_carla``)
+    passes it through.
+    """
+    return steering_tire_angle_rad if positive_left else -steering_tire_angle_rad
+
+
 def ackermann_control(
     target: ControlOutput, *, positive_left: bool
 ) -> carla.VehicleAckermannControl:
@@ -49,10 +63,9 @@ def ackermann_control(
     import typesafe_carla.carla as carla  # noqa: PLC0415
 
     return carla.VehicleAckermannControl(
-        # UE passes the Ackermann angle through. mini-carla negates it internally.
-        steer=target.steering_tire_angle_rad
-        if positive_left
-        else -target.steering_tire_angle_rad,
+        steer=server_ackermann_steer(
+            target.steering_tire_angle_rad, positive_left=positive_left
+        ),
         steer_speed=abs(target.steering_tire_rotation_rate_radps or 0.0),
         speed=target.velocity_mps,
         acceleration=abs(target.acceleration_mps2 or 0.0),
