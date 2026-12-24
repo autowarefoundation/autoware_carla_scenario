@@ -4539,6 +4539,14 @@ of the <a href="../wosac/#are-they-rollouts">scenario hash</a>, which declaring 
 change for every <code>traffic=sumo</code> run. Hydra's struct mode refuses a plain override of a key the
 group leaves out, so set these with a leading <code>+</code>
 (<code>+traffic.options.ambient.use_safe_weights=false</code>).</p>
+<p><strong>A rate of 0</strong> -- <code>ambient.vehicles_per_hour</code>, <code>pedestrians.persons_per_hour</code>
+or <code>bicycles.bicycles_per_hour</code> -- generates no trips: without a <code>period_s</code>,
+that demand is skipped as <code>enabled: false</code> skips it (no <code>randomTrips.py</code> run,
+no route file, and no period in <code>describe()</code>), so a sweep's
+<code>vehicles_per_hour: [0, 900, 1800]</code> has no ambient traffic in its first case.
+<code>randomTrips.py</code> departs its first trip at the start of its window whatever
+the period, so a period read off a rate of 0 would still have added one
+(#4111). A <code>period_s</code> set explicitly is used as it is, whatever the rate.</p>
 <p><strong>To watch a run</strong>, run SUMO as a TraCI process (<code>use_libsumo: false</code>) with
 <code>binary: sumo-gui</code>. Its window stays open after the run, for a look at how it
 ended, until it is closed (or <code>--quit-on-end</code> in <code>sumo_args</code> closes it at
@@ -5399,7 +5407,7 @@ CARLA co-simulation; its adversarial behaviour generation is left to scenarios.<
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 02:41:00 UTC"><span class="timeago" datetime="2026-12-24T02:41:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 02:41:00 UTC">2026-12-24</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 03:25:29 UTC"><span class="timeago" datetime="2026-12-24T03:25:29+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 03:25:29 UTC">2026-12-24</span>
   </span>
 
     
