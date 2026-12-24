@@ -130,7 +130,10 @@ every other.
   conditions see. It is not wall time. Warm-up ticks are not recorded: the
   `warmup` line says how many there were, so a frame of the CARLA recording,
   which starts with them, is `frame - warmup.start_frame`.
-- Ticks are 20 Hz (`FIXED_DELTA_SECONDS`).
+- Ticks are 20 Hz (`FIXED_DELTA_SECONDS`, 0.05 s) unless the `world` record
+  says otherwise: a run with another `server.fixed_delta_seconds` writes it
+  there as `fixed_delta_seconds`, and `t` steps by it. Readers key ticks by
+  `round(t / fixed_delta_seconds)`, not by a 20 Hz clock.
 - A `plan` line has two clocks: `t`, the tick it is written on, and
   `planned_at_us`, the driver's own (a policy's from its session's start, an
   Autoware ego's command stamps), which its points' `dt` count from. A plan is written on the tick it is made on, except

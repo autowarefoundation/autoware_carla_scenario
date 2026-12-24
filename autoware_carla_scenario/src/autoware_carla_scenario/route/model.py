@@ -72,6 +72,7 @@ __all__ = [
     "anchor_needs_map",
     "anchor_problem",
     "by_traffic",
+    "ego_stop_depart_id",
     "parse_anchor",
     "parse_cross",
     "other_side",
@@ -827,6 +828,17 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
 
 #: How far (m) from a stop the ego may stand and still be at it.
 EGO_STOP_REACH_M = 5.0
+
+
+def ego_stop_depart_id(index: int) -> str:
+    """The action id of the ego's departure from stop *index* (from 0).
+
+    The :class:`~autoware_carla_scenario.actions.RoutingAction` that sends
+    the ego on from ``route.ego_stops[index]`` once it has stood there its
+    dwell: an ``action_state`` condition names it by this id, and no
+    document action may have it (docs/logical_scenarios.md, #4138).
+    """
+    return f"ego_stop_{index}_depart"
 
 
 @dataclass(frozen=True)

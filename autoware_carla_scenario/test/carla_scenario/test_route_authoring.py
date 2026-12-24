@@ -32,6 +32,7 @@ from autoware_carla_scenario import (
     SpawnTransform,
     TurnAction,
 )
+from autoware_carla_scenario.actions.spawn import SpawnAction
 from autoware_carla_scenario.authoring.builders import (
     instantiate_action,
     instantiate_condition,
@@ -1580,6 +1581,150 @@ class TestTheRunPicksItsRoute:
         assert scenario_route() is None
 
 
+#: The trigger docs/logical_scenarios.md writes for a road user that reacts
+#: to the bus pulling out of its stop (#4138).
+_DEPARTED = {
+    "type": "action_state",
+    "params": {"action": "ego_stop_0_depart", "state": "completeState"},
+}
+
+
+def _waits_on_the_departure(*, stops: bool = True) -> dict[str, Any]:
+    """The logical document, its oncoming car spawned once the ego has
+    pulled out of its stop."""
+    raw = _raw()
+    if stops:
+        raw["route"]["ego_stops"] = [
+            {"anchor": "junction:0:entry", "ds": -40, "dwell_s": 15}
+        ]
+    (enters,) = [a for a in raw["actions"] if a["id"] == "oncoming_enters"]
+    enters["trigger"] = copy.deepcopy(_DEPARTED)
+    raw["assertions"]["fail"].append(copy.deepcopy(_DEPARTED))
+    return raw
+
+
+class TestAnEgoStopsDepartureIsAnAction:
+    """#4138: each ego stop's re-route is an action a condition can name."""
+
+    def test_the_documented_trigger_is_valid(self) -> None:
+        report = validate_document(
+            ScenarioDocument.model_validate(_waits_on_the_departure())
+        )
+        assert report.ok, report.errors
+
+    def test_one_per_stop(self) -> None:
+        raw = _waits_on_the_departure()
+        raw["route"]["ego_stops"].append(
+            {"anchor": "junction:0:entry", "ds": -20, "dwell_s": 5}
+        )
+        raw["assertions"]["fail"][-1]["params"]["action"] = "ego_stop_1_depart"
+        assert validate_document(ScenarioDocument.model_validate(raw)).ok
+        raw["assertions"]["fail"][-1]["params"]["action"] = "ego_stop_2_depart"
+        assert _messages(ScenarioDocument.model_validate(raw)) == [
+            "Action references unknown action 'ego_stop_2_depart'."
+        ]
+
+    def test_without_the_stop_it_is_unknown(self) -> None:
+        document = ScenarioDocument.model_validate(_waits_on_the_departure(stops=False))
+        assert (
+            _messages(document)
+            == ["Action references unknown action 'ego_stop_0_depart'."] * 2
+        )
+
+    def test_a_document_action_of_its_id_is_refused(self) -> None:
+        raw = _waits_on_the_departure()
+        (enters,) = [a for a in raw["actions"] if a["id"] == "oncoming_enters"]
+        enters["id"] = "ego_stop_0_depart"
+        enters["trigger"] = {
+            "type": "route_progress",
+            "params": {"value": -40, "anchor": "junction:0:entry"},
+        }
+        report = validate_document(ScenarioDocument.model_validate(raw))
+        assert [(i.path, i.message) for i in report.errors] == [
+            (
+                "actions[3].id",
+                "Action id 'ego_stop_0_depart' is the id of the ego's departure "
+                "from one of route.ego_stops, which an action_state condition "
+                "names. Give the action another id.",
+            )
+        ]
+        # Without the stop, the id is the document's own to give.
+        del raw["route"]["ego_stops"]
+        raw["assertions"]["fail"].pop()
+        assert validate_document(ScenarioDocument.model_validate(raw)).ok
+
+    def _set_up(self, raw: dict[str, Any]) -> DeclarativeScenario:
+        from autoware_carla_scenario.coordinate import OpenDrivePose
+
+        scenario = _scenario(ScenarioDocument.model_validate(raw))
+        scenario._setup_ego_spawn = lambda: OpenDrivePose(  # type: ignore[method-assign]
+            road_id="1", lane_id=-1, s=0.0
+        )
+        scenario._spawn_npcs = lambda: None  # type: ignore[method-assign]
+        # As the runner does before each attempt.
+        scenario._reset_registrations()
+        scenario.setup()
+        return scenario
+
+    def _waiting(self, scenario: DeclarativeScenario) -> Any:
+        from autoware_carla_scenario.conditions import ActionStateCondition
+
+        (waiting,) = [
+            c for c in scenario._fail_conditions if isinstance(c, ActionStateCondition)
+        ]
+        return waiting
+
+    def test_a_condition_on_it_holds_once_the_ego_has_departed(
+        self, loaded: None
+    ) -> None:
+        from autoware_carla_scenario.action_state import ActionState
+        from autoware_carla_scenario.conditions import ActionStateCondition
+
+        scenario = self._set_up(_waits_on_the_departure())
+        (depart,) = [
+            a for a in scenario._pre_tick_actions if a.label == "ego_stop_0_depart"
+        ]
+        assert isinstance(depart, RoutingAction)
+        waiting = self._waiting(scenario)
+        # The departure itself, the one the run ticks, under its id.
+        assert waiting._actions["ego_stop_0_depart"] is depart
+        world = SimpleNamespace()
+        assert waiting.check(world, 1.0) is None  # Standing at its stop.
+        depart._lifecycle = ActionState.COMPLETE
+        held = waiting.check(world, 20.0)
+        assert held is not None and held.passed
+        # The spawn card's trigger reads the same mapping.
+        (enters,) = [
+            a
+            for a in scenario.registered_actions()
+            if isinstance(a, SpawnAction) and a.label == "spawn:oncoming_enters"
+        ]
+        trigger = enters._condition
+        assert isinstance(trigger, ActionStateCondition)
+        assert trigger._actions is waiting._actions
+
+    def test_every_setup_publishes_that_setups_departure(self, loaded: None) -> None:
+        scenario = self._set_up(_waits_on_the_departure())
+        first = self._waiting(scenario)._actions["ego_stop_0_depart"]
+        scenario._reset_registrations()
+        scenario.setup()
+        again = self._waiting(scenario)._actions["ego_stop_0_depart"]
+        assert again is not first
+        assert again in scenario._pre_tick_actions
+
+    def test_without_a_goal_it_never_starts(self, loaded: None) -> None:
+        from autoware_carla_scenario.action_state import ActionState
+
+        raw = _waits_on_the_departure()
+        raw["route"]["ego_goal"] = False
+        scenario = self._set_up(raw)
+        assert not any(
+            a.label.startswith("ego_stop_") for a in scenario._pre_tick_actions
+        )
+        actions = self._waiting(scenario)._actions
+        assert actions["ego_stop_0_depart"].state is ActionState.STANDBY
+
+
 class _Located:
     """An actor standing at a CARLA point."""
 
@@ -2055,7 +2200,15 @@ class TestTheRoutingActionWalks:
 
         monkeypatch.setattr(registry, "_VEHICLES", {})
         monkeypatch.setattr(registry, "_PEDESTRIANS", {})
-        registry.register_entity("walker1", _Walker.__new__(_Walker))
+        walker = _Walker.__new__(_Walker)
+        # Spawned: a walk is planned from where its actor stands, and one
+        # with no actor yet is waited for (#4130).
+        standing = SimpleNamespace(
+            location=SimpleNamespace(x=0.0, y=0.0, z=0.0),
+            rotation=SimpleNamespace(yaw=0.0, pitch=0.0, roll=0.0),
+        )
+        walker._walker = SimpleNamespace(id=1, get_transform=lambda: standing)  # type: ignore[assignment]
+        registry.register_entity("walker1", walker)
 
         action = RoutingAction("walker1", Lanelet2Pose(3, 7.0), walking_speed=0.9)
         assert action.needs_tick_loop

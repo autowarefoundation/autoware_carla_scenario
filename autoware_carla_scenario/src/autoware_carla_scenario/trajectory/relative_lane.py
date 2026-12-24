@@ -28,7 +28,7 @@ import lanelet2.core
 import lanelet2.geometry
 
 from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose
-from ..coordinate.stacked import choose_lanelet, height_at
+from ..coordinate.stacked import choose_lanelet, height_at, lanelets_at
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet
 from .model import RelativeLanePose
@@ -49,12 +49,6 @@ __all__ = [
     "walk_abreast",
 ]
 
-#: How many lanelets nearest the reference entity are weighed.
-_CANDIDATES = 8
-#: How much farther (m) than the nearest lanelet another may be and still count
-#: as one the entity is on: lanelets that overlap in a junction, or meet at a
-#: seam, are all at distance 0.
-_ON_TOLERANCE_M = 1e-3
 #: Arc lengths closer than this (m) to a lanelet's end are at its end.
 _EPSILON_M = 1e-9
 #: Arc lengths closer than this (m) to a centreline vertex are at the vertex.
@@ -183,23 +177,19 @@ def reference_lane_pose(
     the one nearest its elevation, then the lowest id: the rule
     :func:`~autoware_carla_scenario.coordinate.to_lanelet2` follows too
     (:func:`~autoware_carla_scenario.coordinate.stacked.choose_lanelet`).
+    The lanelets weighed are gathered as it gathers them as well
+    (:func:`~autoware_carla_scenario.coordinate.stacked.lanelets_at`): every
+    one as near where more than eight are, and, when none of those is at the
+    elevation given, the nearest at it up to 2 m farther in plan -- an entity
+    on a deck just past its lanelet's bound is on the deck, not the road
+    beneath (#4124).
     ``s`` is exact along the centreline (not snapped to a vertex).
 
     Raises:
         ValueError: If the map has no lanelets.
     """
-    found = lanelet2.geometry.findNearest(
-        lanelet_map.laneletLayer, lanelet2.core.BasicPoint2d(x, y), _CANDIDATES
-    )
-    if not found:
-        raise ValueError("the map has no lanelets to place a relative pose on")
-    nearest = float(found[0][0])
-    lanelets: list[Lanelet] = []
-    arcs: list[tuple[float, float]] = []
-    ranks: list[tuple[float, float, int]] = []
-    for distance, lanelet in found:
-        if float(distance) > nearest + _ON_TOLERANCE_M:
-            continue
+
+    def measure(lanelet: Lanelet) -> tuple[float, tuple[float, float, float]]:
         s, t = _arc(lanelet, x, y)
         turn = _turn(heading, _heading_at(_centreline(lanelet), s))
         dz = 0.0
@@ -208,6 +198,18 @@ def reference_lane_pose(
             # a lanelet on a ramp is metres off its mean at either end.
             points = [(float(p.x), float(p.y), float(p.z)) for p in lanelet.centerline]
             dz = abs(height_at(points, s) - z)
+        return dz, (s, t, turn)
+
+    # Which lanelets are weighed is to_lanelet2's rule too: every one as near
+    # where more than eight are (a large junction), and the nearest at the
+    # entity's level when none of those is at it (a deck's edge) (#4124).
+    found = lanelets_at(lanelet_map.laneletLayer, x, y, measure)
+    if not found:
+        raise ValueError("the map has no lanelets to place a relative pose on")
+    lanelets: list[Lanelet] = []
+    arcs: list[tuple[float, float]] = []
+    ranks: list[tuple[float, float, int]] = []
+    for dz, lanelet, (s, t, turn) in found:
         lanelets.append(lanelet)
         arcs.append((s, t))
         ranks.append((dz, turn, int(lanelet.id)))

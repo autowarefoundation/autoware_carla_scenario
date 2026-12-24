@@ -43,6 +43,32 @@ describe("browser validation", () => {
     expect(messages.some((m) => m.includes("no entity 'ghost'"))).toBe(true);
   });
 
+  it("knows an ego stop's departure as an action, and refuses its id on a card", () => {
+    const doc = structuredClone(starter);
+    const cutIn = cutInOf(doc);
+    cutIn.trigger = {
+      id: "c_departed",
+      type: "action_state",
+      params: { action: "ego_stop_0_depart", state: "completeState" },
+    } as any;
+    const unknown = (d: typeof doc) =>
+      validateDocument(d, map).some((i) => i.message.includes("no action 'ego_stop_0_depart'"));
+    expect(unknown(doc)).toBe(true);
+    doc.route = {
+      segments: [{ kind: "lane" }],
+      ego_stops: [{ ds: 20, dwell_s: 15 }],
+    };
+    expect(unknown(doc)).toBe(false);
+    doc.actions.push({ ...newAction("lane_change", cutIn.actor ?? null), id: "ego_stop_0_depart" });
+    expect(
+      validateDocument(doc, map).some(
+        (i) =>
+          i.level === "error" &&
+          i.message.includes("'ego_stop_0_depart' is also used by the departure"),
+      ),
+    ).toBe(true);
+  });
+
   it("refuses an action its actor's kind cannot perform", () => {
     const doc = structuredClone(starter);
     doc.entities.push({ ...structuredClone(doc.entities[1]), id: "ped1", kind: "pedestrian" });

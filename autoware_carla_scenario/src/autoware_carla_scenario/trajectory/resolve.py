@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 __all__ = [
     "PositionResolver",
     "ReferencePose",
+    "heading_without_yaw",
     "map_pose_to_carla",
     "position_resolver",
     "resolve_along_lane",
@@ -371,6 +372,44 @@ def resolve_along_lane(
     ):
         return resolve_position(replace(position, yaw=0.0), reference)
     return resolve_position(position, reference)
+
+
+def heading_without_yaw(
+    position: Union[
+        CarlaWorldPose,
+        Lanelet2Pose,
+        OpenDrivePose,
+        MapPose,
+        RelativeLanePose,
+        RouteLanePose,
+        RouteOppositePose,
+        RouteCrossingPose,
+        RouteCrosswalkPose,
+        RouteRoadsidePose,
+    ],
+    reference: Optional[
+        Callable[[Optional[Union[EntityRole, str]]], CarlaWorldPose]
+    ] = None,
+) -> Optional[float]:
+    """The heading (deg) of a place that states none of its own (a route
+    pose without a ``yaw``): along the lane it is on, where it is on one
+    (:func:`~autoware_carla_scenario.route.active.lane_place`); else -- a
+    roadside place, or a crosswalk one, on no lane -- as
+    :func:`resolve_along_lane` faces it: along the route, or across the
+    crosswalk, rather than East.  ``None`` where neither gives a heading.
+
+    The one way a spawn and the place it is checked clear at
+    (``SpawnAction``, ``PlaceClearCondition``) face such a place, so the
+    two cannot drift apart (#4134).
+    """
+    # Imported here: route.active imports trajectory.model (a cycle at the
+    # top of the module).
+    from ..route.active import lane_place  # noqa: PLC0415
+
+    along = lane_place(position)
+    if along is not None:
+        return resolve_position(along, reference)[3]
+    return resolve_along_lane(position, reference)[3]
 
 
 def road_height(

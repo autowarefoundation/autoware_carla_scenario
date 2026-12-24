@@ -11,6 +11,7 @@ goal and handed over with it.
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 import pytest
 
@@ -321,6 +322,13 @@ class TestTheRoutingActionHandsThemOn:
                 routed.append(goal)
 
         walker = _RoutedWalker.__new__(_RoutedWalker)
+        # Spawned: a walk is planned from where its actor stands, and one
+        # with no actor yet is waited for (#4130).
+        standing = SimpleNamespace(
+            location=SimpleNamespace(x=0.0, y=0.0, z=0.0),
+            rotation=SimpleNamespace(yaw=0.0, pitch=0.0, roll=0.0),
+        )
+        walker._walker = SimpleNamespace(id=1, get_transform=lambda: standing)  # type: ignore[assignment]
         self._execute(monkeypatch, walker, ())
 
         assert "ego" not in registry._VEHICLES

@@ -2031,23 +2031,29 @@ def test_a_spawn_on_a_route_pose_shifts_along_the_lane_it_is_placed_on(
     from autoware_carla_scenario.actions import SpawnAction
     from autoware_carla_scenario.actions import spawn as spawn_module
     from autoware_carla_scenario.coordinate import Lanelet2Pose
+    from autoware_carla_scenario.route import active as active_module
+    from autoware_carla_scenario.trajectory import resolve as resolve_module
     from autoware_carla_scenario.trajectory.model import RouteCrossingPose
 
     pose = RouteCrossingPose(approach="same", turn="right", distance=-5.0)
-    monkeypatch.setattr(
-        spawn_module,
-        "lane_place",
-        lambda position: Lanelet2Pose(3, 10.0) if position == pose else None,
-    )
-    monkeypatch.setattr(
-        spawn_module,
-        "resolve_position",
-        lambda position, reference: (
-            (float(position.s), 0.0, 0.0, 90.0)
-            if isinstance(position, Lanelet2Pose)
-            else (10.0, 0.0, 0.0, None)
-        ),
-    )
+    # Where the spawn shifts, and where the heading of a place without a
+    # yaw is looked up (heading_without_yaw) alike.
+    for module in (spawn_module, active_module):
+        monkeypatch.setattr(
+            module,
+            "lane_place",
+            lambda position: Lanelet2Pose(3, 10.0) if position == pose else None,
+        )
+    for module in (spawn_module, resolve_module):
+        monkeypatch.setattr(
+            module,
+            "resolve_position",
+            lambda position, reference: (
+                (float(position.s), 0.0, 0.0, 90.0)
+                if isinstance(position, Lanelet2Pose)
+                else (10.0, 0.0, 0.0, None)
+            ),
+        )
     monkeypatch.setattr(
         spawn_module,
         "_along_lane",

@@ -62,7 +62,12 @@ from ..trajectory.model import (
     placed_against_entity,
 )
 from ..route.active import lane_place
-from ..trajectory.resolve import resolve_along_lane, resolve_position, road_height
+from ..trajectory.resolve import (
+    heading_without_yaw,
+    resolve_along_lane,
+    resolve_position,
+    road_height,
+)
 from ..utils.clearance import HIDDEN_BELOW_M
 from .base import BaseAction, TickTiming
 
@@ -966,19 +971,11 @@ class SpawnAction(BaseAction):
             due_yaw = float(yaw0)
         else:
             # No heading of its own (a route pose without a yaw): along the
-            # lane it is on, where it is on one.
-            along = lane_place(position)
-            if along is not None:
-                _lx, _ly, _lz, lane_yaw = resolve_position(along, reference.pose)
-                if lane_yaw is not None:
-                    due_yaw = float(lane_yaw)
-            else:
-                # On no lane (a roadside place): along the route, as a
-                # place against an entity does, rather than facing East --
-                # across the road wherever the route does not run East.
-                _rx, _ry, _rz, route_yaw = resolve_along_lane(position, reference.pose)
-                if route_yaw is not None:
-                    due_yaw = float(route_yaw)
+            # lane it is on, else along the route or across the crosswalk --
+            # as PlaceClearCondition faces it (heading_without_yaw).
+            unstated = heading_without_yaw(position, reference.pose)
+            if unstated is not None:
+                due_yaw = float(unstated)
         due = (x0, y0, due_z, due_yaw)
         if self._shift_max <= 0.0 and self._prop_name:
             return due  # a prop not asked to look for a clear place

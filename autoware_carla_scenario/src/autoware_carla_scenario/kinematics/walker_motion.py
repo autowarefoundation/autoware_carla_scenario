@@ -152,10 +152,13 @@ class WalkerVelocities:
         return velocity
 
     def velocity(
-        self, actor: "carla.Actor", elapsed: Optional[float]
+        self,
+        actor: "carla.Actor",
+        elapsed: Optional[float],
+        location: Optional["carla.Location"] = None,
     ) -> Optional[Vector3]:
-        """*actor*'s velocity: a walker's measured (:meth:`walker`), any
-        other actor's what CARLA reports.
+        """*actor*'s velocity: a walker's measured (:meth:`walker`, to
+        *location*, else asked), any other actor's what CARLA reports.
 
         ``None`` -- not known yet -- for a walker with nothing to measure from
         (:meth:`walker`) that reports standing: a walker on CARLA's controller
@@ -164,7 +167,7 @@ class WalkerVelocities:
         """
         if not is_walker(actor):
             return Vector3.from_carla_vector3d(actor.get_velocity())
-        velocity, measured = self._read(actor, elapsed, None)
+        velocity, measured = self._read(actor, elapsed, location)
         if not measured and elapsed is not None and velocity.magnitude() < _STILL_MPS:
             return None
         return velocity

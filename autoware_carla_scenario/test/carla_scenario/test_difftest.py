@@ -65,10 +65,17 @@ def _trajectory(
     collision_at: float | None = None,
     metric: float | None = None,
     speed: float = 1.0,
+    tick_s: float | None = None,
 ) -> None:
-    """A trajectory log of an ego driving along x (one tick per position)."""
+    """A trajectory log of an ego driving along x (one tick per position),
+    ticking every *tick_s* (the ``world`` record's ``fixed_delta_seconds``;
+    ``None``: left out, the default 0.05 s)."""
+    world: dict[str, Any] = {"type": "world", "schema_version": 2, "map": "M"}
+    world["episode"] = 1
+    if tick_s is not None:
+        world["fixed_delta_seconds"] = tick_s
     lines: list[dict[str, Any]] = [
-        {"type": "world", "schema_version": 2, "map": "M", "episode": 1},
+        world,
         {
             "type": "actor",
             "id": 1,
@@ -90,7 +97,7 @@ def _trajectory(
             }
         )
     for step, x in enumerate(xs):
-        t = round(step * 0.05, 3)
+        t = round(step * (0.05 if tick_s is None else tick_s), 3)
         actors = [[1, x, 0.0, 0.0, 0.0, 0.0, 0.0, speed, 0.0, 0.0]]
         if extra_actor:
             actors.append([2, x + 10, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0])
@@ -509,6 +516,164 @@ def test_timing_actors_collisions_and_metrics_are_compared(tmp_path: Path) -> No
     report = compare_runs(base, candidate)
     assert report.failing(OUTCOME_KINDS) == []
     assert report.failing() == [case]
+
+
+# --- the log's tick (#4136) ---------------------------------------------------
+
+#: 21 ticks of an ego at 1 m/s, 100 Hz.
+_XS_100HZ = [round(step * 0.01, 3) for step in range(21)]
+
+
+def _job_log(root: Path) -> Path:
+    return root / "0" / "Demo.trajectory.jsonl"
+
+
+def test_ticks_of_a_custom_tick_are_compared_tick_by_tick(tmp_path: Path) -> None:
+    """A 100 Hz log was keyed on the 20 Hz clock: five ticks of 21 were kept,
+    and a 2-tick shift and a 0.5 m jump went unreported (#4136)."""
+    jumped = [x + 0.5 if step >= 4 else x for step, x in enumerate(_XS_100HZ)]
+    base = load_runs(
+        _multirun(tmp_path / "a", {1: _XS_100HZ}, held_at=0.1, tick_s=0.01)
+    )
+    candidate = load_runs(
+        _multirun(tmp_path / "b", {1: jumped}, held_at=0.12, tick_s=0.01)
+    )
+    trajectory = read_trajectory(_job_log(tmp_path / "a"))
+    assert trajectory.tick_s == 0.01
+    assert len(trajectory.actors["ego"]) == 21
+    report = compare_runs(base, candidate)
+    (case,) = report.cases
+    assert case.ticks == (0.01, 0.01)
+    assert [(d.kind, d.detail) for d in case.differences] == [
+        (
+            "timing",
+            "pass[0](arrived) first held at 0.10s -> 0.12s",
+        ),
+        ("trajectory", "ego: apart from t=0.04s, up to 0.500 m and 0.000 m/s"),
+    ]
+    # Half a 100 Hz tick: a shift of one tick is reported too.
+    assert report.time_s == 0.005
+    one_tick = load_runs(
+        _multirun(tmp_path / "c", {1: _XS_100HZ}, held_at=0.11, tick_s=0.01)
+    )
+    assert compare_runs(base, one_tick).cases[0].kinds() == {"timing"}
+    # A tolerance given keeps its meaning.
+    loose = compare_runs(base, candidate, Tolerances(time_s=0.05))
+    assert loose.cases[0].kinds() == {"trajectory"}
+    assert loose.time_s == 0.05
+
+
+def test_the_cli_reports_a_custom_tick_in_its_seconds(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    jumped = [x + 0.5 if step >= 4 else x for step, x in enumerate(_XS_100HZ)]
+    base = _multirun(tmp_path / "a", {1: _XS_100HZ}, held_at=0.1, tick_s=0.01)
+    moved = _multirun(tmp_path / "b", {1: jumped}, held_at=0.12, tick_s=0.01)
+    report = tmp_path / "report.json"
+    assert cli.main([str(base), str(moved), "--json", str(report)]) == 1
+    out = capsys.readouterr().out
+    assert "timing: pass[0](arrived) first held at 0.10s -> 0.12s" in out
+    assert "trajectory: ego: apart from t=0.04s" in out
+    assert json.loads(report.read_text())["tolerances"]["time_s"] == 0.005
+    # --time-tolerance-s given: the shift is within it, the jump is not.
+    code = cli.main([str(base), str(moved), "--time-tolerance-s", "0.05"])
+    assert code == 1
+    out = capsys.readouterr().out
+    assert "timing:" not in out
+    assert "trajectory: ego: apart from t=0.04s" in out
+
+
+#: What the command printed for two 20 Hz logs before a log had a tick of its
+#: own (master f7caf12a0): a 20 Hz log's report is unchanged by it (#4136).
+_REPORT_20HZ = """\
+2 case(s): 1 alike, 1 differ (0 only in base, 0 only in candidate); passed: base 2/2, candidate 2/2
+! demo/one [pass -> pass]  (demo/one|seed=1)
+    timing: pass[0](arrived) first held at 0.10s -> 0.15s
+    actor: npc1: only in candidate
+    trajectory: ego: apart from t=0.15s, up to 0.450 m and 0.000 m/s
+    collision: ego<->npc1: collisions at [] -> [0.20s]
+"""
+
+
+@pytest.mark.parametrize("tick_s", [None, 0.05])
+def test_a_20hz_log_is_reported_as_before(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tick_s: float | None
+) -> None:
+    """A log without ``fixed_delta_seconds``, or with the default's, reads as
+    every 20 Hz log did: the same text, JSON and exit codes."""
+    moved = [*_XS[:3], 0.3, 0.5, 0.7]
+    base = _multirun(tmp_path / "a", {1: _XS, 2: _XS}, tick_s=tick_s)
+    candidate = tmp_path / "b"
+    candidate.mkdir()
+    _job(
+        candidate,
+        0,
+        1,
+        moved,
+        held_at=0.15,
+        extra_actor=True,
+        collision_at=0.2,
+        tick_s=tick_s,
+    )
+    _job(candidate, 1, 2, _XS, tick_s=tick_s)
+    report = tmp_path / "report.json"
+    assert cli.main([str(base), str(candidate), "--json", str(report)]) == 1
+    assert capsys.readouterr().out == _REPORT_20HZ
+    document = json.loads(report.read_text())
+    assert document["tolerances"] == {
+        "position_m": 0.0005,
+        "speed_mps": 0.0005,
+        "time_s": 0.025,
+        "metric": 1e-06,
+    }
+    assert document["exit_code"] == 1
+    assert cli.main([str(base), str(candidate), "--fail-on", "outcome"]) == 0
+    assert cli.main([str(base), str(base)]) == 0
+
+
+def test_logs_on_different_ticks_are_not_compared_tick_by_tick(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A 20 Hz log against a 100 Hz one pairs no tick with its own: a ``log``
+    difference (exit 1, as a log that cannot be read is), and nothing else of
+    the logs is compared."""
+    base = _multirun(tmp_path / "a", {1: _XS})
+    candidate = _multirun(tmp_path / "b", {1: _XS_100HZ}, tick_s=0.01)
+    report = compare_runs(load_runs(base), load_runs(candidate))
+    (case,) = report.cases
+    assert case.ticks == (0.05, 0.01)
+    (difference,) = case.differences
+    assert (difference.kind, difference.subject) == ("log", "tick")
+    assert (difference.base, difference.candidate) == (0.05, 0.01)
+    assert difference.detail == (
+        "ticks of 0.05s (20 Hz) -> 0.01s (100 Hz): the logs' trajectories, "
+        "timing, collisions and metrics are not compared"
+    )
+    # Each case has its own half tick: no one tolerance to report.
+    assert report.time_s is None
+    json_report = tmp_path / "report.json"
+    assert cli.main([str(base), str(candidate), "--json", str(json_report)]) == 1
+    assert "log: ticks of 0.05s (20 Hz) -> 0.01s (100 Hz)" in capsys.readouterr().out
+    assert json.loads(json_report.read_text())["tolerances"]["time_s"] is None
+    # Not a verdict's difference: --fail-on outcome reports it and passes.
+    assert cli.main([str(base), str(candidate), "--fail-on", "outcome"]) == 0
+
+
+@pytest.mark.parametrize("tick_s", [0, -0.05, "0.05", None])
+def test_a_tick_that_is_not_a_number_above_0_is_a_log_difference(
+    tmp_path: Path, tick_s: Any
+) -> None:
+    base = load_runs(_multirun(tmp_path / "a", {1: _XS}))
+    runs = _multirun(tmp_path / "b", {1: _XS})
+    log = _job_log(runs)
+    lines = log.read_text().splitlines()
+    world = json.loads(lines[0])
+    world["fixed_delta_seconds"] = tick_s
+    log.write_text("\n".join([json.dumps(world), *lines[1:]]) + "\n")
+    (case,) = compare_runs(base, load_runs(runs)).cases
+    (difference,) = case.differences
+    assert difference.kind == "log"
+    assert "fixed_delta_seconds is not a number > 0" in difference.detail
 
 
 def test_a_yes_no_metric_is_compared(tmp_path: Path) -> None:

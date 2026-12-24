@@ -7,10 +7,12 @@ Here it carries a traffic light, :data:`CROSSWALK_LIGHT`.
 
 from __future__ import annotations
 
+import logging
 import math
 import random
 from collections.abc import Iterator
 from types import SimpleNamespace
+from typing import Any
 
 import lanelet2.core
 import pytest
@@ -45,8 +47,8 @@ CROSSWALK_LIGHT = 961
 RED = {CROSSWALK_LIGHT: SignalState.RED}
 
 
-@pytest.fixture(scope="module")
-def features() -> MapFeatures:
+def _lit_crossroads() -> Any:
+    """The crossroads, its W crosswalk carrying :data:`CROSSWALK_LIGHT`."""
     lanelet_map = rm.crossroads()
     light = LineString3d(
         9_000_001,
@@ -59,6 +61,12 @@ def features() -> MapFeatures:
         [light],
     )
     lanelet_map.laneletLayer[rm.CROSSWALK_W].addRegulatoryElement(signal)
+    return lanelet_map
+
+
+@pytest.fixture(scope="module")
+def features() -> MapFeatures:
+    lanelet_map = _lit_crossroads()
     return MapFeatures(lanelet_map, rm.routing_graph(lanelet_map))
 
 
@@ -220,46 +228,83 @@ def plain_map() -> Iterator[None]:
     MapManager._instance = saved
 
 
-def _ai_walked(step_m: float) -> list[AgentSnapshot]:
-    """A walker at map (-15, -9), at the red crosswalk, moved *step_m* east
-    each 0.1 s tick while CARLA reports its velocity 0, as a walker on
-    ``controller.ai.walker`` does; its snapshot on the third tick."""
-    clock = {"elapsed": 0.0, "x": -15.0}
+class _AiWalked:
+    """A walker at map (*x*, *y*), by default (-15, -9) at the red crosswalk, moved east as
+    :meth:`tick` says while CARLA reports its velocity 0, as a walker on
+    ``controller.ai.walker`` does; its world on a 0.1 s tick, one frame a
+    tick.  With *car*, a car beside it that CARLA reports at 5 m/s."""
 
-    def transform() -> SimpleNamespace:
-        # CARLA's y is the map's flipped.
-        return SimpleNamespace(
-            location=SimpleNamespace(x=clock["x"], y=9.0, z=0.9),
-            rotation=SimpleNamespace(yaw=0.0, pitch=0.0, roll=0.0),
-            get_forward_vector=lambda: SimpleNamespace(x=1.0, y=0.0, z=0.0),
+    def __init__(self, car: bool = False, x: float = -15.0, y: float = -9.0) -> None:
+        self.elapsed = 0.0
+        self.frame = 0
+        self.x = x
+        self.y = y
+        self.walker = self._actor(11, "walker.pedestrian.0001", "p", 0.0)
+        self.car = self._actor(12, "vehicle.audi.tt", "car", 5.0) if car else None
+        self.world = SimpleNamespace(
+            get_snapshot=lambda: SimpleNamespace(
+                frame=self.frame,
+                timestamp=SimpleNamespace(elapsed_seconds=self.elapsed),
+            ),
+            get_actors=lambda: SimpleNamespace(filter=self._filter),
         )
 
-    walker = SimpleNamespace(
-        id=11,
-        type_id="walker.pedestrian.0001",
-        attributes={"role_name": "p"},
-        bounding_box=SimpleNamespace(
-            extent=SimpleNamespace(x=0.25, y=0.25, z=0.9),
-            location=SimpleNamespace(x=0.0, y=0.0, z=0.0),
-        ),
-        get_transform=transform,
-        get_location=lambda: transform().location,
-        get_velocity=lambda: SimpleNamespace(x=0.0, y=0.0, z=0.0),
-        get_acceleration=lambda: SimpleNamespace(x=0.0, y=0.0, z=0.0),
-    )
-    world = SimpleNamespace(
-        get_snapshot=lambda: SimpleNamespace(
-            timestamp=SimpleNamespace(elapsed_seconds=clock["elapsed"])
-        ),
-        get_actors=lambda: SimpleNamespace(
-            filter=lambda pattern: [walker] if pattern == "walker.*" else []
-        ),
-    )
-    agents = snapshot.snapshot_world(world)
+    def _actor(self, actor_id: int, type_id: str, role: str, vx: float) -> Any:
+        walker = type_id.startswith("walker.")
+
+        def transform() -> SimpleNamespace:
+            # CARLA's y is the map's flipped.
+            x = self.x if walker else -40.0
+            return SimpleNamespace(
+                location=SimpleNamespace(x=x, y=-self.y if walker else 1.75, z=0.9),
+                rotation=SimpleNamespace(yaw=0.0, pitch=0.0, roll=0.0),
+                get_forward_vector=lambda: SimpleNamespace(x=1.0, y=0.0, z=0.0),
+            )
+
+        size = (0.25, 0.25, 0.9) if walker else (2.5, 1.0, 0.75)
+        return SimpleNamespace(
+            id=actor_id,
+            type_id=type_id,
+            attributes={"role_name": role},
+            bounding_box=SimpleNamespace(
+                extent=SimpleNamespace(x=size[0], y=size[1], z=size[2]),
+                location=SimpleNamespace(x=0.0, y=0.0, z=0.0),
+            ),
+            get_transform=transform,
+            get_location=lambda: transform().location,
+            get_velocity=lambda: SimpleNamespace(x=vx, y=0.0, z=0.0),
+            get_acceleration=lambda: SimpleNamespace(x=0.0, y=0.0, z=0.0),
+            get_speed_limit=lambda: 40.0,
+        )
+
+    def _filter(self, pattern: str) -> list[Any]:
+        if pattern == "walker.*":
+            return [self.walker]
+        if pattern == "vehicle.*" and self.car is not None:
+            return [self.car]
+        return []
+
+    def tick(self, step_m: float, ticks: int = 1) -> None:
+        """*ticks* ticks of the world, the walker moved *step_m* each; no
+        scene built."""
+        for _ in range(ticks):
+            self.elapsed += 0.1
+            self.frame += 1
+            self.x += step_m
+
+    def agents(self) -> dict[str, AgentSnapshot]:
+        """The scene's agents now, by name."""
+        return {agent.name: agent for agent in snapshot.snapshot_world(self.world)}
+
+
+def _ai_walked(step_m: float) -> list[AgentSnapshot]:
+    """:class:`_AiWalked` moved *step_m* each tick; its snapshot on the
+    third tick, a scene built every tick."""
+    walked = _AiWalked()
+    agents = snapshot.snapshot_world(walked.world)
     for _ in range(2):
-        clock["elapsed"] += 0.1
-        clock["x"] += step_m
-        agents = snapshot.snapshot_world(world)
+        walked.tick(step_m)
+        agents = snapshot.snapshot_world(walked.world)
     return agents
 
 
@@ -283,3 +328,377 @@ def test_a_pedestrian_standing_at_a_red_crosswalk_crosses(
     seen = Scene(features, agents, RED).pedestrian("p")
     command = running_red_light(seen, features)
     assert command is not None and command.kind is CommandKind.TRAJECTORY
+
+
+# -- a walker's speed not known yet (#4128) ---------------------------------------
+
+
+def _runs_red(features: MapFeatures, agents: dict[str, AgentSnapshot]) -> bool:
+    """Whether walker ``p`` of *agents* crosses on red now, as NADE and an
+    adversarial action's condition ask."""
+    scene = Scene(features, list(agents.values()), RED)
+    command = adversity_command(
+        AdversityKind.RUNNING_RED_LIGHT,
+        scene,
+        "p",
+        AdversityLocation.ANY,
+        random.Random(0),
+    )
+    return command is not None
+
+
+@pytest.mark.usefixtures("plain_map")
+def test_a_walker_read_first_while_it_walks_is_not_taken_as_waiting(
+    features: MapFeatures,
+) -> None:
+    # The issue's repro A: the first scene is built while it walks.
+    walked = _AiWalked()
+    walked.tick(0.14, ticks=10)  # 1.4 m/s, no scene built yet
+    agents = walked.agents()
+    assert not _runs_red(features, agents)
+    assert agents["p"].speed_known is False and agents["p"].speed == 0.0
+    # Measured from the next tick: walking, so still no crossing on red.
+    walked.tick(0.14)
+    agents = walked.agents()
+    assert agents["p"].speed_known and agents["p"].speed == pytest.approx(1.4)
+    assert not _runs_red(features, agents)
+
+
+@pytest.mark.usefixtures("plain_map")
+def test_a_walker_read_after_a_gap_is_measured_afresh(features: MapFeatures) -> None:
+    # The issue's repro B: 5.5 s with no scene built (NADE's cooldown), the
+    # walker standing 5.0 s, then walking 0.5 s at 1.4 m/s -- 0.127 m/s on
+    # average over the gap, which reads as waiting.
+    walked = _AiWalked()
+    walked.agents()
+    walked.tick(0.0)
+    assert walked.agents()["p"].speed == 0.0  # measured standing
+    walked.tick(0.0, ticks=50)
+    walked.tick(0.14, ticks=5)
+    agents = walked.agents()
+    assert not _runs_red(features, agents)
+    assert agents["p"].speed_known is False
+    walked.tick(0.14)
+    agents = walked.agents()
+    assert agents["p"].speed_known and agents["p"].speed == pytest.approx(1.4)
+    assert not _runs_red(features, agents)
+
+
+@pytest.mark.usefixtures("plain_map")
+def test_a_walker_that_stopped_during_a_gap_waits_from_the_tick_after(
+    features: MapFeatures,
+) -> None:
+    walked = _AiWalked()
+    walked.agents()
+    walked.tick(0.14)
+    assert walked.agents()["p"].speed == pytest.approx(1.4)
+    walked.tick(0.14, ticks=5)
+    walked.tick(0.0, ticks=50)  # stopped at the crosswalk, no scene built
+    assert not _runs_red(features, walked.agents())  # not known yet
+    walked.tick(0.0)
+    agents = walked.agents()
+    assert agents["p"].speed_known and agents["p"].speed == 0.0
+    assert _runs_red(features, agents)
+
+
+@pytest.mark.usefixtures("plain_map")
+def test_a_fresh_one_tick_measurement_is_unchanged() -> None:
+    # A scene every tick reads what WalkerVelocities measures, to the bit.
+    from autoware_carla_scenario.kinematics.walker_motion import WalkerVelocities
+
+    walked = _AiWalked(car=True)
+    reference = WalkerVelocities()
+
+    def expected() -> float:
+        location = walked.walker.get_transform().location
+        velocity = reference.walker(walked.walker, walked.elapsed, location)
+        return math.hypot(velocity.x, velocity.y)
+
+    walked.agents()
+    expected()
+    read: list[AgentSnapshot] = []
+    for step in (0.14, 0.07, 0.0, 0.21):
+        walked.tick(step)
+        agents = walked.agents()
+        assert agents["p"].speed == expected()
+        # A vehicle reads what CARLA reports.
+        assert agents["car"].speed == 5.0
+        read += [agents["p"], agents["car"]]
+    walked.tick(0.14, ticks=30)
+    car = walked.agents()["car"]
+    assert car.speed == 5.0  # after a gap too
+    assert all(agent.speed_known for agent in [*read, car])
+
+
+@pytest.mark.parametrize(
+    ("kind", "x", "y"),
+    [
+        (AdversityKind.JAYWALKING, -40.0, -12.0),
+        (AdversityKind.RUNNING_RED_LIGHT, -15.0, -9.0),
+    ],
+)
+def test_the_triggers_reading_its_speed_skip_a_walker_not_known_yet(
+    features: MapFeatures, kind: AdversityKind, x: float, y: float
+) -> None:
+    for known in (True, False):
+        walker = AgentSnapshot("p", x, y, 0.0, 0.0, 0.0, PERSON, speed_known=known)
+        scene = _scene(features, walker, signals=RED)
+        command = adversity_command(
+            kind, scene, "p", AdversityLocation.ANY, random.Random(0)
+        )
+        assert (command is not None) is known
+
+
+def test_stop_crossing_reads_no_speed(features: MapFeatures) -> None:
+    walker = AgentSnapshot("p", -15.0, -1.75, 0.0, 0.0, 0.0, PERSON, speed_known=False)
+    scene = _scene(features, walker)
+    command = adversity_command(
+        AdversityKind.STOP_CROSSING,
+        scene,
+        "p",
+        AdversityLocation.ANY,
+        random.Random(0),
+    )
+    assert command is not None
+
+
+# -- an adversarial action given its own condition (#4128) ------------------------
+
+
+class _Driven:
+    """Stands in for AdversarialExecution: records its path, done on its
+    third tick."""
+
+    made: list["_Driven"] = []
+
+    def __init__(self, entity_name: str, path: list[Any], *args: Any) -> None:
+        self.path = path
+        self.ticks: list[float] = []
+        _Driven.made.append(self)
+
+    @property
+    def done(self) -> bool:
+        return len(self.ticks) >= 3
+
+    def tick(self, world: Any, elapsed: float) -> None:
+        self.ticks.append(elapsed)
+
+    def close(self) -> None:
+        pass
+
+    def hand_back(self, world: Any) -> None:
+        pass
+
+
+@pytest.fixture
+def red_world(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The lit crossroads loaded, its crosswalk's light red, and the path
+    driven by :class:`_Driven`."""
+    import typesafe_carla.carla as carla
+
+    from autoware_carla_scenario.actions import _adversarial_execution as executions
+
+    saved = MapManager._instance
+    MapManager.reset()
+    manager = MapManager.get_instance()
+    lanelet_map = _lit_crossroads()
+    manager._lanelet_map = lanelet_map
+    manager._routing_graph = rm.routing_graph(lanelet_map)
+    manager._mgrs_offset = (0.0, 0.0)
+    manager._z_offset = 0.0
+    light = SimpleNamespace(get_state=lambda: carla.TrafficLightState.Red)
+    monkeypatch.setattr(
+        snapshot,
+        "find_traffic_lights_for_lanelet2_id",
+        lambda world, i: [light] if i == CROSSWALK_LIGHT else [],
+    )
+    monkeypatch.setattr(executions, "AdversarialExecution", _Driven)
+    _Driven.made.clear()
+    yield
+    MapManager._instance = saved
+
+
+def _conditioned(
+    kind: AdversityKind,
+    once: bool,
+    walked: _AiWalked,
+    step_m: float,
+    ticks: int = 12,
+    before: Any = None,
+    after: Any = None,
+) -> list[_Driven]:
+    """The runs of *kind*'s action on walker ``p`` fired by an
+    ``ElapsedTimeCondition(0.3)``, over *ticks* ticks of *walked* moving it
+    *step_m* each; *before* and *after* other actions ticked before and
+    after it each tick."""
+    from autoware_carla_scenario.actions.adversarial import (
+        JaywalkAction,
+        PedestrianRunRedLightAction,
+    )
+    from autoware_carla_scenario.conditions import ElapsedTimeCondition
+
+    condition = ElapsedTimeCondition(0.3, label="at_0.3")
+    label = f"{kind.value}_{once}"
+    action: Any
+    if kind is AdversityKind.JAYWALKING:
+        action = JaywalkAction(
+            "p", AdversityLocation.ANY, condition, label=label, once=once, seed=3
+        )
+    else:
+        action = PedestrianRunRedLightAction(
+            "p", AdversityLocation.ANY, condition, label=label, once=once
+        )
+    try:
+        for _ in range(ticks):
+            walked.tick(step_m)
+            for each in (before, action, after):
+                if each is not None:
+                    each.tick(walked.world, walked.elapsed)
+    finally:
+        action.close()
+        for other in (before, after):
+            if other is not None:
+                other.close()
+    return list(_Driven.made)
+
+
+@pytest.mark.usefixtures("red_world")
+@pytest.mark.parametrize("once", [True, False])
+def test_a_conditioned_action_crosses_a_waiting_walker_on_red(once: bool) -> None:
+    # Its scene is built only on the tick its condition fires, so the walker
+    # is read first there: asked again a tick later, it is measured standing.
+    runs = _conditioned(AdversityKind.RUNNING_RED_LIGHT, once, _AiWalked(), 0.0)
+    assert runs
+    assert runs[0].ticks[0] == pytest.approx(0.4)  # one tick after the condition
+    assert runs[0].path[-1].speed == 2.8
+    if once:
+        assert len(runs) == 1
+
+
+@pytest.mark.usefixtures("red_world")
+@pytest.mark.parametrize("once", [True, False])
+def test_a_conditioned_action_does_not_cross_a_walker_walking_by(once: bool) -> None:
+    # Walked by its AI controller at 1.4 m/s, CARLA reporting 0: no waiting.
+    assert _conditioned(AdversityKind.RUNNING_RED_LIGHT, once, _AiWalked(), 0.14) == []
+
+
+@pytest.mark.usefixtures("red_world")
+@pytest.mark.parametrize("once", [True, False])
+def test_a_conditioned_jaywalker_walks_at_its_measured_speed(once: bool) -> None:
+    standing = _conditioned(
+        AdversityKind.JAYWALKING, once, _AiWalked(x=-40.0, y=-12.0), 0.0
+    )
+    assert standing
+    _Driven.made.clear()
+    walking = _conditioned(
+        AdversityKind.JAYWALKING, once, _AiWalked(x=-40.0, y=-12.0), 0.2
+    )
+    assert walking
+    # The same draw on its base speed: 1.4 m/s standing, 2.0 m/s measured.
+    ratio = walking[0].path[-1].speed / standing[0].path[-1].speed
+    assert ratio == pytest.approx(2.0 / 1.4)
+
+
+def _mover(at: float) -> Any:
+    """An action that commands walker ``p``'s movement for the tick it fires
+    on, at *at*."""
+    from autoware_carla_scenario.actions.base import BaseAction
+    from autoware_carla_scenario.conditions import ElapsedTimeCondition
+    from autoware_carla_scenario.control_domain import ControlDomain, movement_of
+
+    class _Mover(BaseAction):
+        fired: list[float] = []
+
+        def _control_claims(self) -> list[tuple[str, ControlDomain]]:
+            return movement_of("p")
+
+        def execute(self, world: Any) -> None:
+            self.fired.append(1.0)
+
+    return _Mover(label="mover", condition=ElapsedTimeCondition(at, label="m"))
+
+
+@pytest.mark.usefixtures("red_world")
+@pytest.mark.parametrize("order", ["before", "after"])
+def test_a_trigger_failing_whatever_the_speed_holds_the_walker_its_tick_alone(
+    order: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # No crosswalk near: RUNNING_RED_LIGHT fails whatever the walker's speed,
+    # so the run ends on the condition's tick, as on master, and another
+    # action may move the walker on the next one.
+    mover = _mover(0.4)
+    with caplog.at_level(logging.WARNING):
+        runs = _conditioned(
+            AdversityKind.RUNNING_RED_LIGHT,
+            True,
+            _AiWalked(x=-40.0, y=-12.0),
+            0.0,
+            ticks=6,
+            **{order: mover},
+        )
+    assert runs == [] and mover.fired
+    assert "cannot running red light now; nothing done" in caplog.text
+
+
+@pytest.mark.usefixtures("red_world")
+@pytest.mark.parametrize("order", ["before", "after"])
+def test_a_run_asking_again_holds_the_walker_the_condition_s_tick_alone(
+    order: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Walking up to the red crosswalk, read cold on the condition's tick: the
+    # run asks again on the next tick, holding the walker for the condition's
+    # tick alone, so another action may move it on the next one.
+    mover = _mover(0.4)
+    with caplog.at_level(logging.WARNING):
+        runs = _conditioned(
+            AdversityKind.RUNNING_RED_LIGHT,
+            True,
+            _AiWalked(),
+            0.14,
+            ticks=6,
+            **{order: mover},
+        )
+    assert runs == [] and mover.fired
+    assert "cannot running red light now; nothing done" in caplog.text
+
+
+@pytest.mark.usefixtures("red_world")
+def test_a_walker_taken_meanwhile_is_left_alone(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Waiting at the red crosswalk, but another action moves it on the tick
+    # the run asks again: that run does nothing.
+    mover = _mover(0.4)
+    with caplog.at_level(logging.WARNING):
+        runs = _conditioned(
+            AdversityKind.RUNNING_RED_LIGHT,
+            True,
+            _AiWalked(),
+            0.0,
+            ticks=6,
+            before=mover,
+        )
+    assert runs == [] and mover.fired
+    assert "(its movement taken by another action); nothing done" in caplog.text
+
+
+@pytest.mark.usefixtures("red_world")
+def test_a_repeating_action_s_later_runs_fire_on_time() -> None:
+    # Each run ends reading the scene, so the next, a tick later, is measured:
+    # only the first waits a tick (master: 0.3, 0.6, 0.9).
+    runs = _conditioned(AdversityKind.RUNNING_RED_LIGHT, False, _AiWalked(), 0.0)
+    starts = [run.ticks[0] for run in runs[:3]]
+    assert starts == pytest.approx([0.4, 0.7, 1.0])
+
+
+@pytest.mark.usefixtures("red_world")
+def test_a_run_closed_while_asking_again_warns_it_did_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The scenario ends on the condition's tick: nothing was done.
+    with caplog.at_level(logging.WARNING):
+        runs = _conditioned(
+            AdversityKind.RUNNING_RED_LIGHT, True, _AiWalked(), 0.0, ticks=3
+        )
+    assert runs == []
+    assert "cannot running red light now" in caplog.text
