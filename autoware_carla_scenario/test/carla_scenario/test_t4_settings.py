@@ -288,6 +288,56 @@ def test_a_run_refuses_a_lens_the_dataset_cannot_hold_before_it_starts() -> None
         run.check_run_config(cfg)  # type: ignore[arg-type]
 
 
+def _clashing_cameras_cfg(enabled: str) -> Any:
+    from omegaconf import OmegaConf  # noqa: PLC0415
+
+    from .test_video_removed import _shipped
+
+    cameras = [
+        {"logical_id": "front", "image_width": 64, "image_height": 48},
+        {"logical_id": "FRONT", "image_width": 64, "image_height": 48, "yaw": 180.0},
+        {"logical_id": "cam/rear", "image_width": 64, "image_height": 48},
+    ]
+    return OmegaConf.merge(
+        _shipped([f"t4.enabled={enabled}"]), {"driver": {"cameras": cameras}}
+    )
+
+
+def test_a_run_refuses_cameras_on_one_t4_channel_before_it_starts() -> None:
+    """``front`` and ``FRONT`` are two cameras to the driver and one channel to
+    the writer, which refused the second as every run's dataset started
+    (#4105)."""
+    from autoware_carla_scenario.examples import run  # noqa: PLC0415
+
+    with pytest.raises(
+        run.RunConfigError,
+        match=r"^t4: camera 'FRONT' cannot be written to a T4 dataset: its "
+        r"channel 'FRONT' .* taken by camera 'front'",
+    ):
+        run.check_run_config(_clashing_cameras_cfg("true"))
+
+
+@pytest.mark.parametrize("driver", ["default", "hyperion", "vision_pilot"])
+def test_the_shipped_driver_rigs_pass_the_t4_channel_check(driver: str) -> None:
+    from autoware_carla_scenario.examples import run  # noqa: PLC0415
+
+    from .test_video_removed import _shipped
+
+    cfg = _shipped(["t4.enabled=true", f"driver={driver}"])
+    run.check_run_config(cfg)  # type: ignore[arg-type]
+    settings = run._t4_settings(cfg)  # type: ignore[arg-type]
+    assert settings is not None and settings.cameras
+
+
+def test_cameras_the_t4_writer_cannot_declare_are_not_checked_without_it() -> None:
+    """With ``t4.enabled=false`` no channel is declared: nothing is refused."""
+    from autoware_carla_scenario.examples import run  # noqa: PLC0415
+
+    cfg = _clashing_cameras_cfg("false")
+    run.check_run_config(cfg)
+    assert run.build_t4_recorder(cfg) is None
+
+
 @pytest.mark.parametrize("block", ["t4", "t4scene"])
 @pytest.mark.parametrize("off", ["false", "'false'", "no", "0", "OFF"])
 def test_a_switch_spelled_off_as_text_writes_nothing(block: str, off: str) -> None:
