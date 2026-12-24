@@ -1279,6 +1279,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#edit-a-scenario-packages-github-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Edit a scenario package's GitHub repository
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-map" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2599,6 +2610,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#edit-a-scenario-packages-github-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Edit a scenario package's GitHub repository
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-map" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2799,7 +2821,8 @@ writes it (<code>web_editor/DESIGN.md</code> lists the wheels it takes).</p>
 <p><code>web_editor/DESIGN.md</code> describes how it is put together.</p>
 <h2 id="drafts">Drafts<a class="headerlink" href="#drafts" title="Permanent link">&para;</a></h2>
 <p>A <strong>draft</strong> is one document being edited. Drafts live in the browser's local
-storage; nothing is uploaded anywhere. The draft menu (the title in the top
+storage; nothing is uploaded unless you <a href="#edit-a-scenario-packages-github-repository">commit it to
+GitHub</a>. The draft menu (the title in the top
 bar) lists them and makes new ones:</p>
 <ul>
 <li><strong>New from the cut-in starter</strong>: the worked example, an NPC cutting into the
@@ -2820,6 +2843,7 @@ bar) lists them and makes new ones:</p>
 <li><strong>New blank</strong>: an ego, a 10 s PASS and a collision FAIL.</li>
 <li><strong>Import YAML</strong>: open a document file. Dropping a <code>.yaml</code> anywhere on the
   window does the same.</li>
+<li><strong>Open from GitHub</strong>: a scenario of a package's repository (below).</li>
 <li><strong>Duplicate</strong> and <strong>Delete</strong>.</li>
 </ul>
 <p><strong>Download YAML</strong> (Ctrl+S) saves the document as the framework writes it
@@ -2828,6 +2852,33 @@ floats spelled as PyYAML spells them, and words such as <code>off</code> quoted.
 editor has no form for are kept as they are. <strong>Share</strong> copies a link that
 carries the whole document, compressed, in the URL; opening it makes a new
 draft. Undo and redo (Ctrl+Z, Ctrl+Shift+Z) cover every edit.</p>
+<h2 id="edit-a-scenario-packages-github-repository">Edit a scenario package's GitHub repository<a class="headerlink" href="#edit-a-scenario-packages-github-repository" title="Permanent link">&para;</a></h2>
+<p><strong>Open from GitHub</strong> (top bar) edits the scenarios of a scenario package's
+repository. Give the repository as <code>owner/name</code>, <code>owner/name@branch</code> or its
+GitHub URL; the field starts at
+<code>autowarefoundation/autoware_eval_scenario</code>, then at the last repository you
+listed. <strong>List scenarios</strong> shows every <code>document.yaml</code> in it, and its other
+YAML files below; click one to open it as a draft. Python scenarios have no
+document, so the editor cannot open them. A map the site does not ship is
+taken from the repository when the document's <code>lanelet2_path</code> and <code>xodr_path</code>
+name files in it (Git LFS files cannot be read).</p>
+<p>The draft remembers its file, and the button becomes <strong>Commit to GitHub</strong>:</p>
+<ul>
+<li><strong>Commit</strong> writes the document to the branch you name, by default a new one,
+  and <strong>Open a pull request</strong> then opens GitHub's page for it. A file that has
+  changed on GitHub since you opened it is not overwritten.</li>
+<li><strong>Copy YAML and edit on GitHub</strong> needs no token: it opens the file in
+  GitHub's own editor, where you paste the YAML. GitHub offers a fork to
+  someone who may not write to the repository.</li>
+</ul>
+<p>A public repository is read without signing in. A private one, and every
+commit, needs a
+<a href="https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens">fine-grained personal access token</a>
+with <em>Contents</em> access to the repository (read, or read and write to commit).
+The token is sent to <code>api.github.com</code> only, and is kept for the browser tab.</p>
+<p>Only the document is committed. The other files of an exported package are
+generated from it, so run <code>uv run scenario-document upgrade .</code> in the package
+afterwards.</p>
 <h2 id="the-map">The map<a class="headerlink" href="#the-map" title="Permanent link">&para;</a></h2>
 <p>The map is the scenario's Lanelet2 <code>.osm</code>, drawn in <strong>CARLA coordinates</strong> (x
 east, y south), as the framework places entities: a node's <code>local_x</code> /
@@ -2947,7 +2998,7 @@ kinematic simulator that speaks CARLA's client API. So:</p>
 <p>The preview is a check of the story of a scenario; the CARLA run is the
 result.</p>
 <h2 id="edit-with-a-coding-agent">Edit with a coding agent<a class="headerlink" href="#edit-with-a-coding-agent" title="Permanent link">&para;</a></h2>
-<p><strong>Edit with…</strong> (top bar) connects a coding agent in a terminal on your
+<p><strong>Edit with coding agent</strong> (top bar) connects a coding agent in a terminal on your
 computer, Claude Code or Codex, to the scenario open in the editor:</p>
 <ol>
 <li>Pick the agent. The dialog shows a command to paste into a terminal
@@ -3163,7 +3214,7 @@ ships one of its own, <code>conf/map/&lt;id&gt;_map.yaml</code>, and is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 21, 2026 19:14:34 UTC"><span class="timeago" datetime="2026-12-21T19:14:34+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 21, 2026 19:14:34 UTC">2026-12-21</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 00:47:55 UTC"><span class="timeago" datetime="2026-12-24T00:47:55+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 00:47:55 UTC">2026-12-24</span>
   </span>
 
     
