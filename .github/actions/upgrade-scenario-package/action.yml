@@ -72,7 +72,9 @@ inputs:
       The token that pushes the branch and opens the pull request: needs
       contents and pull-requests write. A pull request opened with the
       workflow's own GITHUB_TOKEN starts no workflows, so pass a GitHub App's
-      or a personal access token to have the package's CI run on it.
+      or a personal access token to have the package's CI run on it. Without
+      the workflow scope, workflow files the upgrade changes are left as they
+      were (GitHub refuses them to a GITHUB_TOKEN), and the pull request says so.
     required: false
     default: ${{ github.token }}
 
