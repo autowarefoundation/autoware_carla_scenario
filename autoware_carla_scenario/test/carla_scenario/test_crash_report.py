@@ -5334,7 +5334,9 @@ def test_a_secret_value_over_many_comparisons_is_read_in_linear_time() -> None:
     for unit in units:
         count = 40000 // len(unit) // 16
         if "://" not in unit:  # never a URL's, nor what follows it
-            assert "leak" not in crash_report._scrub_log_text(line(unit, count))
+            for size in (count, 16 * count):
+                scrubbed = crash_report._scrub_log_text(line(unit, size))
+                assert "leak" not in scrubbed, unit
         assert_linear_time(
             crash_report._scrub_log_text,
             line(unit, count),
