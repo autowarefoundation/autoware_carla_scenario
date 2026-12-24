@@ -45,6 +45,7 @@ from ..weather_rules import (
     road_water,
     vehicle_at,
     vehicle_rules_in_use,
+    warn_below_rules,
     weather_at,
     weather_range,
 )
@@ -1146,6 +1147,18 @@ class EnvironmentAction(BaseAction):
             )
             return
 
+        # Under the rules the run follows now: a condition below their
+        # lowest point is read as that point (#4115).
+        own: dict[str, float] = {}
+        for key, value in (
+            ("rainfall_rate_mm_h", self._rainfall_rate_mm_h),
+            ("fog_visibility_range_m", self._fog_visibility_range_m),
+            ("wind_speed_kmh", self._wind_speed_kmh),
+        ):
+            if value is not None:
+                own[key] = value
+        if len(own) > 0:
+            warn_below_rules(own, f"EnvironmentAction '{self.label}'")
         # Before the weather: the day/night cycle would switch the lights
         # with the sun this action sets.
         _apply_light_switches(world, self._street_lights, self._building_lights)
