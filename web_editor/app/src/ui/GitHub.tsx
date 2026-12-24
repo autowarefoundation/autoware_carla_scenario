@@ -1,0 +1,223 @@
+// The GitHub dialog: edit the scenarios of a scenario package's repository
+// (src/github/), and commit the open one back to it.
+
+import { useEffect, useState } from "preact/hooks";
+import { editUrl, type GitHubSource, pullRequestUrl, type RepoFile } from "../github/client";
+import { commitDraft, githubStore, loadRepo, openFromRepo, setToken } from "../github/session";
+import { app, exportYaml, toast } from "../state/app";
+import { useSelector } from "../state/createStore";
+
+type DialogComponent = (p: {
+  title: string;
+  onClose: () => void;
+  children: preact.ComponentChildren;
+  wide?: boolean;
+}) => preact.JSX.Element;
+
+const value = (e: Event) => (e.target as HTMLInputElement).value;
+
+export function GitHubButton() {
+  const source = useSelector(app, (s) => s.draft?.github);
+  return (
+    <button
+      type="button"
+      onClick={() => githubStore.set({ dialogOpen: true, error: null })}
+      title={
+        source
+          ? `Commit this scenario to ${source.repo}, or open another`
+          : "Edit the scenarios of a scenario package's GitHub repository"
+      }
+    >
+      {source ? "Commit to GitHub" : "Open from GitHub"}
+    </button>
+  );
+}
+
+export function GitHubDialog(props: { Dialog: DialogComponent }) {
+  const { Dialog } = props;
+  const { error, busy, token } = useSelector(githubStore, (s) => s);
+  const draft = useSelector(app, (s) => s.draft);
+  // Open from the start with a token set, and once something failed for want of one.
+  const [tokenOpen] = useState(!!token);
+  return (
+    <Dialog title="GitHub" onClose={() => githubStore.set({ dialogOpen: false })} wide>
+      {draft?.github ? <Commit key={draft.id} source={draft.github} /> : null}
+      <OpenRepo />
+      <details open={tokenOpen || !!error}>
+        <summary>Access token (for private repositories, and to commit)</summary>
+        <p class="muted small">
+          A{" "}
+          <a
+            href="https://github.com/settings/personal-access-tokens/new"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            fine-grained personal access token
+          </a>{" "}
+          for the repository, with <b>Contents</b>: read, or read and write to commit. It is sent to
+          GitHub only, and forgotten when this tab closes.
+        </p>
+        <input
+          type="password"
+          autocomplete="off"
+          aria-label="GitHub access token"
+          placeholder="github_pat_…"
+          value={token}
+          onInput={(e) => setToken(value(e))}
+        />
+      </details>
+      {busy ? <p class="muted small">{busy}</p> : null}
+      {error ? <p class="error small">{error}</p> : null}
+    </Dialog>
+  );
+}
+
+function OpenRepo() {
+  const { repo, listing, busy } = useSelector(githubStore, (s) => s);
+  return (
+    <>
+      <h4>Open a scenario</h4>
+      <form
+        class="github-repo"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void loadRepo();
+        }}
+      >
+        <input
+          type="text"
+          aria-label="Scenario package repository"
+          placeholder="owner/name, owner/name@branch, or a GitHub URL"
+          spellcheck={false}
+          value={repo}
+          onInput={(e) => githubStore.set({ repo: value(e) })}
+        />
+        <button type="submit" class="primary" disabled={!!busy}>
+          List scenarios
+        </button>
+      </form>
+      {listing ? (
+        <>
+          <p class="muted small">
+            <code>
+              {listing.repo}@{listing.ref}
+            </code>
+            :{" "}
+            {listing.documents.length
+              ? `${listing.documents.length} scenario document${listing.documents.length === 1 ? "" : "s"}`
+              : "no document.yaml, the scenario document of an exported package"}
+            {listing.truncated ? " (GitHub listed only a part of this large repository)" : ""}
+          </p>
+          <FileList files={listing.documents} />
+          {listing.otherYaml.length ? (
+            <details>
+              <summary>Other YAML files ({listing.otherYaml.length})</summary>
+              <FileList files={listing.otherYaml} />
+            </details>
+          ) : null}
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function FileList(props: { files: RepoFile[] }) {
+  const busy = useSelector(githubStore, (s) => s.busy);
+  return (
+    <ul class="draft-list">
+      {props.files.map((f) => (
+        <li key={f.path}>
+          <button
+            type="button"
+            class="link grow"
+            disabled={!!busy}
+            onClick={() => void openFromRepo(f)}
+          >
+            {f.path}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** A branch name of its own for the scenario's edit. */
+function newBranch(): string {
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, "").replace("T", "-");
+  const id = (app.get().doc?.id ?? "").replace(/[^\w-]+/g, "_") || "scenario";
+  return `scenario-editor/${id}-${stamp}`;
+}
+
+function Commit(props: { source: GitHubSource }) {
+  const { source } = props;
+  const { token, busy } = useSelector(githubStore, (s) => s);
+  const title = useSelector(app, (s) => s.doc?.title || s.doc?.id || "the scenario");
+  const committed = source.ref !== source.base;
+  const [branch, setBranch] = useState(() => (committed ? source.ref : newBranch()));
+  const [message, setMessage] = useState(`Edit ${title}`);
+  // The next commit goes where the last one did.
+  useEffect(() => {
+    if (committed) setBranch(source.ref);
+  }, [source.ref]);
+  return (
+    <>
+      <h4>Commit this scenario</h4>
+      <p class="muted small">
+        <code>{source.path}</code> of{" "}
+        <code>
+          {source.repo}@{source.ref}
+        </code>
+      </p>
+      <div class="fields">
+        <label class="row wide">
+          <span class="row-label">Branch (created if it does not exist)</span>
+          <input type="text" value={branch} onInput={(e) => setBranch(value(e))} />
+        </label>
+        <label class="row wide">
+          <span class="row-label">Message</span>
+          <input type="text" value={message} onInput={(e) => setMessage(value(e))} />
+        </label>
+      </div>
+      <div class="inline wrap">
+        <button
+          type="button"
+          class="primary"
+          disabled={!token || !!busy || !branch.trim() || !message.trim()}
+          title={token ? "" : "Committing needs an access token (below)"}
+          onClick={() => void commitDraft(branch.trim(), message.trim())}
+        >
+          Commit
+        </button>
+        <button
+          type="button"
+          title="Copy the YAML and open the file in GitHub's editor, to paste it there: no token needed"
+          onClick={() => void editOnGitHub(source)}
+        >
+          Copy YAML and edit on GitHub
+        </button>
+        {committed ? (
+          <a href={pullRequestUrl(source)} target="_blank" rel="noopener noreferrer">
+            Open a pull request
+          </a>
+        ) : null}
+      </div>
+      <p class="muted small">
+        Only the document is committed. An exported package's other files are generated from it: run{" "}
+        <code>uv run scenario-document upgrade .</code> in the package afterwards.
+      </p>
+    </>
+  );
+}
+
+async function editOnGitHub(source: GitHubSource): Promise<void> {
+  const out = exportYaml();
+  if (!out) return;
+  try {
+    await navigator.clipboard.writeText(out.text);
+  } catch {
+    toast("The YAML could not be copied: use Download YAML", "error");
+    return;
+  }
+  toast("YAML copied: replace the file's text with it on GitHub");
+  window.open(editUrl(source), "_blank", "noopener");
+}

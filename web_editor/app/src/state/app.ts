@@ -3,9 +3,10 @@
 // re-renders only what shows it.
 
 import { changeStore } from "../agent/changes";
+import type { GitHubSource } from "../github/client";
 import { builtinFor, type LoadedMap, loadMap, type MapSource, sourceKey } from "../map/maps";
 import { normaliseDocument, type ScenarioDocument, syncLayout, template } from "../model/doc";
-import { DocumentFormatError, documentFormat } from "../model/migrations";
+import { DocumentFormatError, formatOf } from "../model/migrations";
 import { type PackageManifest, readManifest } from "../model/packageManifest";
 import { schema } from "../model/schema";
 import { type Issue, validateDocument } from "../model/validate";
@@ -267,7 +268,11 @@ export function openDraft(id: string): boolean {
   return true;
 }
 
-export function createDraft(doc: ScenarioDocument, mapSource?: MapSource | null): void {
+export function createDraft(
+  doc: ScenarioDocument,
+  mapSource?: MapSource | null,
+  github?: GitHubSource,
+): void {
   const normal = normaliseDocument(doc);
   syncLayout(normal);
   const meta: DraftMeta = {
@@ -275,10 +280,25 @@ export function createDraft(doc: ScenarioDocument, mapSource?: MapSource | null)
     name: normal.title || normal.id,
     updatedAt: new Date().toISOString(),
     mapSource: mapSource === undefined ? mapSourceFor(normal) : mapSource,
+    ...(github ? { github } : {}),
   };
   saveDraft(meta, { document: normal });
   app.set({ drafts: listDrafts() });
   openDraft(meta.id);
+}
+
+/** Record where draft *id*, open or not, is now on GitHub. */
+export function setDraftGitHub(id: string, github: GitHubSource): void {
+  const { draft } = app.get();
+  if (draft?.id === id) {
+    app.set({ draft: { ...draft, github } });
+    saveNow();
+    return;
+  }
+  const meta = listDrafts().find((d) => d.id === id);
+  const data = loadDraft(id);
+  if (meta && data) saveDraft({ ...meta, github }, data);
+  app.set({ drafts: listDrafts() });
 }
 
 export function newFromTemplate(name: "starter" | "blank"): void {
@@ -305,20 +325,18 @@ export function removeDraft(id: string): void {
   }
 }
 
-/** The format a document (or a draft wrapping one) records, when it records
- *  a valid one. */
-function formatOf(data: unknown): number | null {
-  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-  let doc = data as Record<string, unknown>;
-  const inner = doc.document;
-  if (inner && typeof inner === "object" && !Array.isArray(inner) && !("entities" in doc)) {
-    doc = inner as Record<string, unknown>;
-  }
-  try {
-    return documentFormat(doc);
-  } catch {
-    return null;
-  }
+/** Say that *fileName*, written in document *format*, was opened as a draft. */
+export function reportImported(fileName: string, format: number | null): void {
+  const converted = format !== null && format < schema.format_version;
+  toast(
+    converted
+      ? `Imported ${fileName}, converted from document format ${format} to ` +
+          `${schema.format_version}. If it is an exported package's document, ` +
+          "drop the package's scenario/manifest.yaml here to see how to upgrade the package."
+      : `Imported ${fileName}`,
+    "info",
+    converted ? 9000 : undefined,
+  );
 }
 
 /** Import *text*: a scenario document, as a new draft, or an exported
@@ -333,15 +351,7 @@ export function importYaml(text: string, fileName = "draft.yaml"): void {
     }
     const format = formatOf(data);
     createDraft(normaliseDocument(data));
-    toast(
-      format !== null && format < schema.format_version
-        ? `Imported ${fileName}, converted from document format ${format} to ` +
-            `${schema.format_version}. If it is an exported package's document, ` +
-            "drop the package's scenario/manifest.yaml here to see how to upgrade the package."
-        : `Imported ${fileName}`,
-      "info",
-      format !== null && format < schema.format_version ? 9000 : undefined,
-    );
+    reportImported(fileName, format);
   } catch (e) {
     toast(`${fileName}: ${e instanceof Error ? e.message : String(e)}`, "error");
   }

@@ -65,3 +65,19 @@ export function migrateDocument(
   migrated.version = target;
   return migrated;
 }
+
+/** The format a document (or a draft wrapping one) records, when it records
+ *  a valid one. */
+export function formatOf(data: unknown): number | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  let doc = data as Record<string, unknown>;
+  const inner = doc.document;
+  if (inner && typeof inner === "object" && !Array.isArray(inner) && !("entities" in doc)) {
+    doc = inner as Record<string, unknown>;
+  }
+  try {
+    return documentFormat(doc);
+  } catch {
+    return null;
+  }
+}

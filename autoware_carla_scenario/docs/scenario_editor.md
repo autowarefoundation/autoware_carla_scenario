@@ -49,7 +49,8 @@ writes it (`web_editor/DESIGN.md` lists the wheels it takes).
 ## Drafts
 
 A **draft** is one document being edited. Drafts live in the browser's local
-storage; nothing is uploaded anywhere. The draft menu (the title in the top
+storage; nothing is uploaded unless you [commit it to
+GitHub](#edit-a-scenario-packages-github-repository). The draft menu (the title in the top
 bar) lists them and makes new ones:
 
 - **New from the cut-in starter**: the worked example, an NPC cutting into the
@@ -70,6 +71,7 @@ bar) lists them and makes new ones:
 - **New blank**: an ego, a 10 s PASS and a collision FAIL.
 - **Import YAML**: open a document file. Dropping a `.yaml` anywhere on the
   window does the same.
+- **Open from GitHub**: a scenario of a package's repository (below).
 - **Duplicate** and **Delete**.
 
 **Download YAML** (Ctrl+S) saves the document as the framework writes it
@@ -78,6 +80,37 @@ floats spelled as PyYAML spells them, and words such as `off` quoted. Keys the
 editor has no form for are kept as they are. **Share** copies a link that
 carries the whole document, compressed, in the URL; opening it makes a new
 draft. Undo and redo (Ctrl+Z, Ctrl+Shift+Z) cover every edit.
+
+## Edit a scenario package's GitHub repository
+
+**Open from GitHub** (top bar) edits the scenarios of a scenario package's
+repository. Give the repository as `owner/name`, `owner/name@branch` or its
+GitHub URL; the field starts at
+`autowarefoundation/autoware_eval_scenario`, then at the last repository you
+listed. **List scenarios** shows every `document.yaml` in it, and its other
+YAML files below; click one to open it as a draft. Python scenarios have no
+document, so the editor cannot open them. A map the site does not ship is
+taken from the repository when the document's `lanelet2_path` and `xodr_path`
+name files in it (Git LFS files cannot be read).
+
+The draft remembers its file, and the button becomes **Commit to GitHub**:
+
+- **Commit** writes the document to the branch you name, by default a new one,
+  and **Open a pull request** then opens GitHub's page for it. A file that has
+  changed on GitHub since you opened it is not overwritten.
+- **Copy YAML and edit on GitHub** needs no token: it opens the file in
+  GitHub's own editor, where you paste the YAML. GitHub offers a fork to
+  someone who may not write to the repository.
+
+A public repository is read without signing in. A private one, and every
+commit, needs a
+[fine-grained personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+with *Contents* access to the repository (read, or read and write to commit).
+The token is sent to `api.github.com` only, and is kept for the browser tab.
+
+Only the document is committed. The other files of an exported package are
+generated from it, so run `uv run scenario-document upgrade .` in the package
+afterwards.
 
 ## The map
 
@@ -210,7 +243,7 @@ result.
 
 ## Edit with a coding agent
 
-**Edit with…** (top bar) connects a coding agent in a terminal on your
+**Edit with coding agent** (top bar) connects a coding agent in a terminal on your
 computer, Claude Code or Codex, to the scenario open in the editor:
 
 1. Pick the agent. The dialog shows a command to paste into a terminal

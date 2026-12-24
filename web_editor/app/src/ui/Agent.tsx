@@ -1,4 +1,4 @@
-// "Edit with…": connect a local coding agent (Claude Code, Codex) to the
+// "Edit with coding agent": connect a local coding agent (Claude Code, Codex) to the
 // document open here (#3635; src/agent/bridge.ts).
 
 import { useEffect, useState } from "preact/hooks";
@@ -48,7 +48,7 @@ export function AgentButton() {
       ? `● ${AGENT_LABELS[pairing.agent]}${busy ? ` · ${busy}` : ""}`
       : status === "waiting"
         ? "○ Waiting for the agent…"
-        : "Edit with…";
+        : "Edit with coding agent";
   return (
     <button
       type="button"

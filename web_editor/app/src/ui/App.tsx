@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { agentStore, restorePairing } from "../agent/bridge";
 import { changeStore } from "../agent/changes";
+import { githubStore } from "../github/session";
 import { BUILTIN_MAPS, deleteUserMap, listUserMaps, saveUserMap } from "../map/maps";
 import { preview } from "../preview/controller";
 import {
@@ -22,6 +23,7 @@ import {
 } from "../state/app";
 import { useSelector } from "../state/createStore";
 import { AgentButton, AgentDialog, ChangesButton, ChangesDialog } from "./Agent";
+import { GitHubButton, GitHubDialog } from "./GitHub";
 import { Inspector } from "./Inspector";
 import { MapPanel } from "./MapPanel";
 import { PreviewStage, PreviewStatus } from "./Preview";
@@ -148,6 +150,7 @@ function Header() {
       >
         Share
       </button>
+      <GitHubButton />
       <ChangesButton />
       <AgentButton />
       <button
@@ -222,6 +225,16 @@ function DraftsDialog() {
         </button>
         <button
           type="button"
+          onClick={() => {
+            app.set({ draftsOpen: false });
+            githubStore.set({ dialogOpen: true, error: null });
+          }}
+          title="Edit the scenarios of a scenario package's GitHub repository"
+        >
+          Open from GitHub…
+        </button>
+        <button
+          type="button"
           onClick={chooseUpgradeFolder}
           title="Choose an exported package's folder to bring it to this release"
         >
@@ -233,7 +246,11 @@ function DraftsDialog() {
           <li key={d.id} class={d.id === current ? "current" : ""}>
             <button type="button" class="link grow" onClick={() => openDraft(d.id)}>
               <b>{d.name}</b>
-              <span class="muted small"> · {new Date(d.updatedAt).toLocaleString()}</span>
+              <span class="muted small">
+                {" "}
+                · {new Date(d.updatedAt).toLocaleString()}
+                {d.github ? ` · ${d.github.repo}@${d.github.ref}` : ""}
+              </span>
             </button>
             <button type="button" onClick={() => duplicateDraft(d.id)}>
               Duplicate
@@ -407,6 +424,7 @@ export function App() {
   const draftsOpen = useSelector(app, (s) => s.draftsOpen);
   const mapDialogOpen = useSelector(app, (s) => s.mapDialogOpen);
   const theme = useSelector(app, (s) => s.theme);
+  const githubOpen = useSelector(githubStore, (s) => s.dialogOpen);
   const agentDialogOpen = useSelector(agentStore, (s) => s.dialogOpen);
   const changesOpen = useSelector(changeStore, (s) => s.open);
   // Undone back to before the agent's edit: nothing of it to mark any more.
@@ -466,6 +484,7 @@ export function App() {
         else {
           app.set({ draftsOpen: false, mapDialogOpen: false });
           agentStore.set({ dialogOpen: false });
+          githubStore.set({ dialogOpen: false });
           changeStore.set({ open: false });
         }
       }
@@ -520,6 +539,7 @@ export function App() {
       {draftsOpen ? <DraftsDialog /> : null}
       {mapDialogOpen ? <MapDialog /> : null}
       <UpgradeDialog Dialog={Dialog} />
+      {githubOpen ? <GitHubDialog Dialog={Dialog} /> : null}
       {agentDialogOpen ? <AgentDialog Dialog={Dialog} /> : null}
       {changesOpen ? <ChangesDialog Dialog={Dialog} /> : null}
       {dragging ? <div class="dropzone">Drop a scenario .yaml, or a map's .osm + .xodr</div> : null}

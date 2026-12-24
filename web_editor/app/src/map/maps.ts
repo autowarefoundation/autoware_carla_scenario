@@ -101,12 +101,17 @@ export async function saveUserMap(
   name: string,
   osm: ArrayBuffer,
   xodr: ArrayBuffer | null,
+  key = `${name.replace(/[^\w.-]+/g, "_")}-${Date.now().toString(36)}`,
 ): Promise<string> {
-  const key = `${name.replace(/[^\w.-]+/g, "_")}-${Date.now().toString(36)}`;
   await tx("readwrite", (s) =>
     s.put({ key, name, osm, xodr, savedAt: new Date().toISOString() } satisfies StoredMap),
   );
   return key;
+}
+
+/** Whether the map stored under *key* is still in this browser. */
+export async function hasUserMap(key: string): Promise<boolean> {
+  return (await tx("readonly", (s) => s.count(key))) > 0;
 }
 
 export async function listUserMaps(): Promise<{ key: string; name: string; savedAt: string }[]> {
