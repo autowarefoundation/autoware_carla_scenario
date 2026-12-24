@@ -1407,7 +1407,19 @@ with the run's where they meet (#2458):
   action that names only the time of day merges the same way: a mid-run
   `resolve_environment({"time_of_day": "night"})` in the config's 15 m fog
   leaves the drivers what the fog leaves at night, not the clear night's
-  sight (#3195).
+  sight (#3195). An action that only moves the sun, and names no
+  `visibility_m` -- `EnvironmentAction(sun_altitude_angle=-30.0)` as a tick
+  action or from a scenario's `setup()` -- carries the run's visibility
+  into the new sun's light the same way (#4114): the visibility is read as
+  the quantile it is of what the run's recorded causes leave in the light
+  the sun rendered before, and the drivers get that quantile of what they
+  leave in the light it renders after (`weather_rules.relit_visibility`).
+  So the config's day fog at 800 m (325 m of sight) is seen through at
+  night as the same config at night sees it, 100 m. A sun moved within
+  the same light (day to day, or only its azimuth by day) leaves the
+  visibility as it is, and so does a run with no cause recorded (a
+  visibility given outright, or no weather at all); a sun given with a
+  `visibility_m` of its own keeps that visibility.
 - **The road's water** an action that sets the rain and not the water
   leaves follows the merged conditions too ([below](#tire-friction-follows-the-weather)).
 - **Every other CARLA field** is the action's own, as `resolve_environment`

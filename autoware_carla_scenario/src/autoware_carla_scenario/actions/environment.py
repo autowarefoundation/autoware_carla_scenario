@@ -42,6 +42,7 @@ from ..weather_inputs import cloud_cover_level, time_of_day_level
 from ..weather_rules import (
     custom_rules_in_use,
     merged_visibility,
+    relit_visibility,
     road_water,
     vehicle_at,
     vehicle_rules_in_use,
@@ -765,6 +766,13 @@ class EnvironmentAction(BaseAction):
     #2458).  So ``resolve_environment({"rainfall_rate_mm_h": 5.0})`` in a
     foggy night keeps the fog's and the night's sight.  A *visibility_m*
     outside what its causes leave is a visibility given outright, and kept.
+    An action that moves the sun and names no *visibility_m* carries the
+    run's visibility into the new light: read as the quantile it is of what
+    the run's recorded causes leave in the light the sun rendered before,
+    and set to that quantile of what they leave in the light it renders now
+    (:func:`~autoware_carla_scenario.weather_rules.relit_visibility`,
+    #4114), as a mid-run ``time_of_day`` is (#3195).  A sun moved within the
+    same light, or a run with no cause recorded, leaves it as it is.
 
     **The road's grip follows the water on it.**  An action that sets the
     rain (*precipitation*) and not the road's *wetness* or standing water
@@ -1100,6 +1108,63 @@ class EnvironmentAction(BaseAction):
             visibility_m, self._settings, conditions, labels, run_conditions, run_labels
         )
 
+    def _relights(self, world_id: int) -> bool:
+        """Whether the action carries the run's visibility in the world
+        *world_id* into the light of the sun it moves (:meth:`_relit`): it
+        moves the sun and names no *visibility_m*, and the run recorded a
+        visibility and a cause it may follow."""
+        return (
+            self._visibility_m is None
+            and (
+                "sun_altitude_angle" in self._settings
+                or "sun_azimuth_angle" in self._settings
+            )
+            and world_visibility(world_id) is not None
+            and (
+                world_id in _RAINFALL
+                or world_id in _FOG_VISIBILITY
+                or world_id in _WIND_SPEED
+                or world_id in _CLOUD_COVER
+            )
+        )
+
+    def _relit(
+        self, world_id: int, light: str, weather: "carla.WeatherParameters"
+    ) -> Optional[float]:
+        """How far drivers see once an action that moves the sun and names
+        no *visibility_m* has run in the world *world_id*, the sun rendering
+        the time of day *light* before it and *weather* as it leaves it: the
+        run's visibility seen through the causes the run recorded in the new
+        sun's light, at the quantile it was in the old one
+        (:func:`~autoware_carla_scenario.weather_rules.relit_visibility`), as
+        a mid-run ``time_of_day`` is (#3195).  ``None`` -- the visibility
+        left as it is -- where it is unchanged: a sun moved within the same
+        light (#4114).  Called only where :meth:`_relights` holds."""
+        seen = world_visibility(world_id)
+        if seen is None:
+            return None
+        run_conditions: dict[str, float] = {}
+        for key, store in (
+            ("rainfall_rate_mm_h", _RAINFALL),
+            ("fog_visibility_range_m", _FOG_VISIBILITY),
+            ("wind_speed_kmh", _WIND_SPEED),
+        ):
+            if world_id in store:
+                run_conditions[key] = store[world_id]
+        run_labels: dict[str, str] = {}
+        if world_id in _CLOUD_COVER:
+            run_labels["cloud_cover"] = _CLOUD_COVER[world_id]
+        relit = relit_visibility(
+            seen,
+            run_conditions,
+            run_labels,
+            light,
+            time_of_day_level(
+                float(weather.sun_altitude_angle), float(weather.sun_azimuth_angle)
+            ),
+        )
+        return None if relit == seen else relit
+
     @property
     def sets_tire_friction(self) -> bool:
         """Whether the action sets the vehicles' grip: it names a tire
@@ -1150,6 +1215,12 @@ class EnvironmentAction(BaseAction):
         # with the sun this action sets.
         _apply_light_switches(world, self._street_lights, self._building_lights)
         weather = world.get_weather()
+        # The light the run's visibility was seen in, before the sun moves.
+        light: Optional[str] = None
+        if self._relights(world.id):
+            light = time_of_day_level(
+                float(weather.sun_altitude_angle), float(weather.sun_azimuth_angle)
+            )
         applied = self._applied(world.id, weather)
         if len(applied) > 0:
             for name, value in applied.items():
@@ -1168,11 +1239,14 @@ class EnvironmentAction(BaseAction):
             weather,
         )
         # Before this action's conditions are recorded: merged with the
-        # run's, as it leaves the sun.
+        # run's, as it leaves the sun.  An action that moves the sun and
+        # names no visibility carries the run's into the new light (#4114).
         seen: Optional[float] = None
         given = self._visibility_m
         if given is not None:
             seen = self._visibility(world.id, weather, given)
+        elif light is not None:
+            seen = self._relit(world.id, light, weather)
         rainfall = self._rainfall_rate_mm_h
         if rainfall is not None:
             _record_condition(_RAINFALL, world.id, rainfall)

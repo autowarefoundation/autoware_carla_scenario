@@ -32,6 +32,7 @@ from autoware_carla_scenario.weather_rules import (
     RulesError,
     check_weather_rules,
     merged_visibility,
+    relit_visibility,
     resolve_environment,
     road_water,
     use_weather_rules,
@@ -1872,6 +1873,47 @@ class TestMergedVisibility:
         assert (
             merged_visibility(200.0, {}, {"rainfall_rate_mm_h": 5.0}, {}, {}, {})
             == 200.0
+        )
+
+
+class TestRelitVisibility:
+    """How far drivers see once a sun moved mid-run changes the light the
+    run's causes are seen in (#4114)."""
+
+    @pytest.mark.parametrize("quantile", [0.1, 0.5, 0.9])
+    def test_the_quantile_is_carried_into_the_new_light(self, quantile: float) -> None:
+        day = resolve_environment(
+            {"fog_visibility_range_m": 800.0, "visibility_quantile": quantile}
+        )
+        night = resolve_environment(
+            {
+                "fog_visibility_range_m": 800.0,
+                "time_of_day": "night",
+                "visibility_quantile": quantile,
+            }
+        )
+        relit = relit_visibility(
+            day["visibility_m"],
+            {"fog_visibility_range_m": 800.0},
+            {},
+            "day",
+            "night",
+        )
+        assert relit == pytest.approx(night["visibility_m"])
+
+    def test_the_same_light_leaves_it(self) -> None:
+        assert (
+            relit_visibility(325.0, {"fog_visibility_range_m": 800.0}, {}, "day", "day")
+            == 325.0
+        )
+
+    def test_no_cause_leaves_it(self) -> None:
+        assert relit_visibility(320.0, {}, {}, "day", "night") == 320.0
+
+    def test_a_visibility_outside_what_the_causes_leave_is_kept(self) -> None:
+        assert (
+            relit_visibility(80.0, {"rainfall_rate_mm_h": 5.0}, {}, "day", "night")
+            == 80.0
         )
 
 
