@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, Optional, Union, cast, get_args
 
@@ -124,6 +124,8 @@ __all__ = [
     "SPEED_KINDS",
     "can_be_disabled",
     "color_attribute",
+    "derive_missing_ids",
+    "derived_object_id",
     "new_object_id",
 ]
 
@@ -193,10 +195,28 @@ _ID_PATTERN = re.compile(SCENARIO_NAME_PATTERN)
 
 
 def new_object_id(prefix: str) -> str:
-    """Return a short, unique, identifier-safe object id with *prefix*."""
+    """Return a short, unique, identifier-safe object id with *prefix*.
+
+    Random: what a node built in code gets when it is given no id (the editor
+    and the builders make a new node so).  A node *read* without one gets
+    :func:`derived_object_id` instead, by its place in the document
+    (:class:`ScenarioDocument`), so one file reads the same every time.
+    """
     import uuid  # noqa: PLC0415
 
     return f"{prefix}_{uuid.uuid4().hex[:8]}"
+
+
+def derived_object_id(prefix: str, path: str, attempt: int = 0) -> str:
+    """Return the id a node read without one at *path* gets: shaped as
+    :func:`new_object_id`'s, the hash of its place in the document.
+
+    *attempt* draws another one, for an id another node of the document has.
+    """
+    import hashlib  # noqa: PLC0415
+
+    key = path if attempt == 0 else f"{path}#{attempt}"
+    return f"{prefix}_{hashlib.sha256(key.encode('utf-8')).hexdigest()[:8]}"
 
 
 class _Node(BaseModel):
@@ -2126,6 +2146,178 @@ class DocumentSweep(_Node):
 
 
 # ---------------------------------------------------------------------------
+# Ids derived from where a node stands
+# ---------------------------------------------------------------------------
+
+
+#: The nodes whose id is optional in a document, with the prefix of the id
+#: one without gets -- :func:`new_object_id`'s, where it is built in code.
+_DERIVED_ID_PREFIXES: dict[type[BaseModel], str] = {
+    ConstraintNode: "c",
+    ConditionNode: "p",
+    ActionNode: "a",
+}
+
+
+def _union_args(annotation: Any) -> tuple[Any, ...]:
+    """The members of *annotation* when it is an ``Optional`` / ``Union`` /
+    ``Annotated``; nothing otherwise."""
+    import types  # noqa: PLC0415
+    import typing  # noqa: PLC0415
+
+    origin = typing.get_origin(annotation)
+    if origin is Union or origin is types.UnionType:
+        return get_args(annotation)
+    if origin is Annotated:
+        return get_args(annotation)[:1]
+    return ()
+
+
+def _model_types(annotation: Any) -> list[type[BaseModel]]:
+    """The models *annotation* holds a value of, directly or as a member of
+    an ``Optional`` / ``Union``."""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return [annotation]
+    return [m for arg in _union_args(annotation) for m in _model_types(arg)]
+
+
+def _items(annotation: Any, container: type) -> list[Any]:
+    """The item types of the ``list`` (or the value types of the ``dict``)
+    *annotation* is, directly or as a member of an ``Optional`` / ``Union``."""
+    import typing  # noqa: PLC0415
+
+    if typing.get_origin(annotation) is container:
+        return [get_args(annotation)[-1]]
+    return [i for arg in _union_args(annotation) for i in _items(arg, container)]
+
+
+def _raw_keys(name: str, info: Any) -> list[str]:
+    """The keys a mapping may give field *name* under: its name and aliases."""
+    keys = [name]
+    if isinstance(info.alias, str):
+        keys.append(info.alias)
+    validation = info.validation_alias
+    if isinstance(validation, str):
+        keys.append(validation)
+    elif isinstance(validation, AliasChoices):
+        keys.extend(c for c in validation.choices if isinstance(c, str))
+    return keys
+
+
+#: What :func:`_walk_raw` calls for each mapping: its model, it, its path.
+_Visit = Callable[[type[BaseModel], dict[str, Any], str], None]
+
+
+def _walk_raw(model: type[BaseModel], data: Any, path: str, visit: _Visit) -> None:
+    """Call *visit* for *data*, a mapping read as *model*, and for each
+    mapping under it read as a model, in document order.
+
+    *path* is a node's place by field name (``actions[0].trigger``), whether
+    the mapping spells the field so or by an alias.  A model instance is not
+    walked: it is a node built in code, which keeps the id it was given.
+    """
+    if not isinstance(data, dict):
+        return
+    visit(model, data, path)
+    for name, info in model.model_fields.items():
+        value = next((data[k] for k in _raw_keys(name, info) if k in data), None)
+        if value is not None:
+            _walk_value(
+                info.annotation, value, f"{path}.{name}" if path else name, visit
+            )
+
+
+def _walk_value(annotation: Any, value: Any, path: str, visit: _Visit) -> None:
+    if isinstance(value, dict):
+        for model in _model_types(annotation):
+            _walk_raw(model, value, path, visit)
+        for inner in _items(annotation, dict):
+            for key, item in value.items():
+                _walk_value(inner, item, f"{path}.{key}", visit)
+    elif isinstance(value, list):
+        for inner in _items(annotation, list):
+            for index, item in enumerate(value):
+                _walk_value(inner, item, f"{path}[{index}]", visit)
+
+
+def _instance_ids(value: Any, found: set[str]) -> None:
+    """Add the id of every model instance in *value*, nested or not, to
+    *found*."""
+    if isinstance(value, BaseModel):
+        node_id = getattr(value, "id", None)
+        if isinstance(node_id, str):
+            found.add(node_id)
+        for name in type(value).model_fields:
+            _instance_ids(getattr(value, name, None), found)
+    elif isinstance(value, Mapping):
+        for item in value.values():
+            _instance_ids(item, found)
+    elif isinstance(value, list):
+        for item in value:
+            _instance_ids(item, found)
+
+
+class _Cycle(Exception):
+    """A mapping or list that holds itself (a recursive YAML alias)."""
+
+
+def _copy_tree(value: Any, ancestors: set[int]) -> Any:
+    """*value* with every mapping and list copied, anything else shared: a
+    tree, even where YAML aliases had one node stand in two places."""
+    if not isinstance(value, (Mapping, list)):
+        return value
+    if id(value) in ancestors:
+        raise _Cycle
+    ancestors.add(id(value))
+    try:
+        if isinstance(value, Mapping):
+            return {key: _copy_tree(item, ancestors) for key, item in value.items()}
+        return [_copy_tree(item, ancestors) for item in value]
+    finally:
+        ancestors.discard(id(value))
+
+
+def derive_missing_ids(data: Any) -> Any:
+    """*data*, a document's mapping, with an id for each condition, action
+    and constraint node that has none: :func:`derived_object_id` of its place.
+
+    The id is the hash of the node's path, so one file gives one set of ids --
+    one :func:`~autoware_carla_scenario.declarative.document_digest`, one
+    set of condition labels -- in every process.  No derived id is one
+    another node of the document has: a clash draws again, from the same
+    path, so that is deterministic too.  A document whose nodes all have
+    ids is returned as it is; *data* itself is never changed.
+    """
+    if not isinstance(data, Mapping):
+        return data
+    try:
+        tree = _copy_tree(data, set())
+    except _Cycle:
+        return data  # Validation refuses it, with pydantic's own message.
+    missing: list[tuple[dict[str, Any], str, str]] = []
+    taken: set[str] = set()
+
+    def collect(model: type[BaseModel], node: dict[str, Any], path: str) -> None:
+        node_id = node.get("id")
+        if isinstance(node_id, str):
+            taken.add(node_id)
+        elif "id" not in node and model in _DERIVED_ID_PREFIXES:
+            missing.append((node, _DERIVED_ID_PREFIXES[model], path))
+        _instance_ids(list(node.values()), taken)
+
+    _walk_raw(ScenarioDocument, tree, "", collect)
+    if not missing:
+        return data
+    for node, prefix, path in missing:
+        attempt = 0
+        while (derived := derived_object_id(prefix, path, attempt)) in taken:
+            attempt += 1
+        taken.add(derived)
+        node["id"] = derived
+    return tree
+
+
+# ---------------------------------------------------------------------------
 # Document
 # ---------------------------------------------------------------------------
 
@@ -2163,12 +2355,18 @@ class ScenarioDocument(_Node):
     @classmethod
     def _migrate(cls, data: Any) -> Any:
         """A document in an older format, brought to the current one
-        (:mod:`.document_migrations`); one in a newer format is refused."""
+        (:mod:`.document_migrations`); one in a newer format is refused.
+
+        Then each node read without an id is given one by its place in the
+        current format (:func:`derive_missing_ids`), so a document read
+        twice reads the same.  In this validator, not one of its own, so
+        that it always runs after the migration.
+        """
         if not isinstance(data, Mapping):
             return data
-        if document_format(data) == DOCUMENT_FORMAT_VERSION:
-            return data
-        return migrate_document(data, DOCUMENT_FORMAT_VERSION)
+        if document_format(data) != DOCUMENT_FORMAT_VERSION:
+            data = migrate_document(data, DOCUMENT_FORMAT_VERSION)
+        return derive_missing_ids(data)
 
     @field_validator("id")
     @classmethod

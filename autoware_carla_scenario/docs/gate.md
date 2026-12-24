@@ -231,7 +231,10 @@ logged):
 
 - `digest` is the SHA-256 of the document the run ran, its `ui` layout left
   out, taken before a case's overrides are folded in: every case of one
-  version of the document has the same digest.
+  version of the document has the same digest. A node the document gives no
+  id is digested with the one its place gives it
+  ([Node ids](scenario_editor.md#node-ids)), so one file has one digest in
+  every run.
 - `gate` is the gate the document stated when the run ran. A record without
   one is refused, as is one whose gate is not a valid gate (a field a gate
   does not have, a value of the wrong type or out of range, or one cover
