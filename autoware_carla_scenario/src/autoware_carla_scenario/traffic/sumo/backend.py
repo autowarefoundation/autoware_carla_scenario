@@ -655,6 +655,13 @@ class SumoTrafficBackend(TrafficBackend):
         self._background_count = 0
         #: SUMO id -> the CARLA blueprint asked for its mirror.
         self._blueprints: dict[str, str] = {}
+        #: A background vehicle's blueprint, as asked for (an id, a wildcard
+        #: pattern or a tag), -> the id it resolved to (``None``: the world has
+        #: none matching), resolved once a run (_background_blueprint).
+        self._resolved_blueprints: dict[str, Optional[str]] = {}
+        #: Blueprints a mirror was asked for that the world does not have;
+        #: each is warned about once a run, and never looked up again.
+        self._unknown_blueprints: set[str] = set()
         #: SUMO id -> the CARLA actor mirroring an ambient SUMO vehicle.
         self._ambient: dict[str, Any] = {}
         #: SUMO id -> its vehicle class, read once.
@@ -1963,6 +1970,8 @@ class SumoTrafficBackend(TrafficBackend):
         self._background_count = 0
         self._closed_lanes = {}
         self._blueprints = {}
+        self._resolved_blueprints = {}
+        self._unknown_blueprints = set()
         self._ambient = {}
         self._vclasses = {}
         self._emergency_ids = {}
@@ -3310,11 +3319,20 @@ class SumoTrafficBackend(TrafficBackend):
         """Add a SUMO vehicle at *transform*; it is mirrored into CARLA like
         the rest of SUMO's traffic, and wanders the network until its route
         runs out.  Capped at exactly *speed_kmh*, as every backend caps it
-        (:meth:`TrafficBackend.spawn_background`)."""
-        del world
+        (:meth:`TrafficBackend.spawn_background`).
+
+        *blueprint* is resolved as the TrafficManager backend resolves it: an
+        id the world has, or else the first blueprint the library's
+        ``filter`` matches (a wildcard pattern, a tag); one matching none is
+        refused with a warning, ``None``, rather than failing every SUMO step
+        its mirror would be spawned on (#4132)."""
         speed_kmh = check_background_speed(speed_kmh)
         if not self._running:
             return None
+        if blueprint:
+            blueprint = self._background_blueprint(world, blueprint)
+            if blueprint is None:
+                return None
         tc = self._traci
         self._background_count += 1
         sumo_id = f"bg{self._background_count}"
@@ -3367,6 +3385,74 @@ class SumoTrafficBackend(TrafficBackend):
         if blueprint:
             self._blueprints[sumo_id] = blueprint
         return sumo_id
+
+    def _background_blueprint(self, world: Any, blueprint: str) -> Optional[str]:
+        """The id of the blueprint *blueprint* asks for, as the TrafficManager
+        backend picks it: *blueprint* itself where the world has it, else the
+        first match of ``filter(blueprint)``, in the library's own order (no
+        random draw, so the same world gives the same car); ``None``, said
+        once a run, where nothing matches.  Kept for the run: the library does
+        not change, and fetching it is an RPC for every actor definition."""
+        if blueprint in self._resolved_blueprints:
+            return self._resolved_blueprints[blueprint]
+        resolved: Optional[str] = None
+        library = world.get_blueprint_library()
+        try:
+            library.find(blueprint)
+            resolved = blueprint
+        except (IndexError, RuntimeError):
+            found = library.filter(blueprint)
+            if len(found) > 0:
+                resolved = str(found[0].id)
+        self._resolved_blueprints[blueprint] = resolved
+        if resolved is None:
+            logger.warning(
+                "SUMO: no vehicle blueprint %r for background traffic; "
+                "no background vehicle is added as one",
+                blueprint,
+            )
+        elif resolved != blueprint:
+            logger.info(
+                "SUMO: background vehicles of blueprint %r are %r", blueprint, resolved
+            )
+        return resolved
+
+    def _find_blueprint(
+        self, library: Any, blueprint_id: str, fallback: Optional[str]
+    ) -> Optional[tuple[Any, str]]:
+        """*blueprint_id*'s blueprint from *library*, with the id it is,
+        or -- where the world has no such blueprint -- *fallback*'s, or
+        ``None`` where it has neither: a mirror the world cannot spawn is
+        skipped, never a failed SUMO step (#4132).  Each unknown id is said
+        once a run, and not looked up again."""
+        for wanted in (blueprint_id, fallback):
+            if not wanted or wanted in self._unknown_blueprints:
+                continue
+            try:
+                return library.find(wanted), wanted
+            except (IndexError, RuntimeError):
+                self._unknown_blueprints.add(wanted)
+                if wanted == self._config.blueprint:
+                    logger.warning(
+                        "SUMO: CARLA has no vehicle blueprint %r "
+                        "(traffic.options.blueprint); SUMO's vehicles of it "
+                        "drive in SUMO only, not mirrored into CARLA",
+                        wanted,
+                    )
+                elif fallback and fallback != wanted:
+                    logger.warning(
+                        "SUMO: CARLA has no vehicle blueprint %r; its mirrors are "
+                        "spawned as %r, or left out of CARLA if that is missing too",
+                        wanted,
+                        fallback,
+                    )
+                else:
+                    logger.warning(
+                        "SUMO: CARLA has no vehicle blueprint %r; its vehicles "
+                        "drive in SUMO only, not mirrored into CARLA",
+                        wanted,
+                    )
+        return None
 
     def _background_place(
         self, pose: Pose2D, sumo_id: str
@@ -4711,7 +4797,20 @@ class SumoTrafficBackend(TrafficBackend):
                 pose = sumo_to_carla(
                     Pose2D(x, y, z, tc.vehicle.getAngle(sumo_id)), length, self._offset
                 )
-                blueprint = library.find(blueprint_id)
+                # A bicycle's blueprint is one the world has
+                # (_mirror_blueprint): no car stands in for it.
+                found = self._find_blueprint(
+                    library,
+                    blueprint_id,
+                    None if self._is_bicycle(sumo_id) else self._config.blueprint,
+                )
+                if found is None:
+                    continue
+                blueprint, used = found
+                if used != blueprint_id:
+                    # Mirrored again, it comes back as the same car.
+                    self._blueprints[sumo_id] = used
+                    blueprint_id = used
                 if blueprint.has_attribute("role_name"):
                     blueprint.set_attribute("role_name", f"{_MIRROR_PREFIX}{sumo_id}")
                 # Retried next tick if refused.
@@ -5186,8 +5285,14 @@ class SumoTrafficBackend(TrafficBackend):
         self, world: Any, blueprint_id: str, role_name: str, pose: Pose2D
     ) -> Any:
         """Spawn *blueprint_id* as *role_name* with its box centred at the
-        CARLA *pose*; ``None`` if the spot is taken."""
-        blueprint = world.get_blueprint_library().find(blueprint_id)
+        CARLA *pose*; ``None`` if the spot is taken, or if the world has
+        neither *blueprint_id* nor the config's ``blueprint``."""
+        found = self._find_blueprint(
+            world.get_blueprint_library(), blueprint_id, self._config.blueprint
+        )
+        if found is None:
+            return None
+        blueprint, blueprint_id = found
         if blueprint.has_attribute("role_name"):
             blueprint.set_attribute("role_name", role_name)
         return self._spawn_at_centre(world, blueprint, blueprint_id, pose)

@@ -1080,6 +1080,18 @@ self.register_pre_tick(TrafficSinkAction(dead_ends))
   initialization have SUMO's warm-up to spread out. Under
   `traffic=traffic_manager` they are CARLA vehicles on autopilot. `none` creates
   none, with a warning.
+- **Which car** is the source's `blueprint` (`TrafficSourceAction`'s, or
+  `background_traffic.source.blueprint`), resolved the same way on both
+  backends: an id the world has, or else the first blueprint the library's
+  `filter` matches -- a wildcard pattern such as `vehicle.tesla.*`, or a tag --
+  in the library's own order, with no random draw, so the same CARLA build
+  gives the same car. One that matches nothing (a typo, a CARLA 0.9 name on a
+  CARLA 1.0 server) is refused with a warning, and no vehicle is added for it.
+  With none given, `traffic=traffic_manager` takes `vehicle.lincoln.mkz*` and
+  `traffic=sumo` mirrors the vehicle as `traffic.options.blueprint`. Under `sumo` no blueprint ever fails a SUMO
+  step (#4132): a mirror whose blueprint the world lacks is spawned as
+  `traffic.options.blueprint` instead, and where the world lacks that too, the
+  vehicle drives in SUMO only, not mirrored into CARLA -- each said once a run.
 - **Where they go** is a driving lane. Both backends put a vehicle on the lane
   nearest the spot asked for, facing along it (the TrafficManager would turn
   one put askew onto its lane at once). Where that lane runs more than 90
