@@ -53,6 +53,7 @@ from .models import (
 )
 from ..route.model import (
     anchor_problem,
+    ego_stop_depart_id,
     parse_anchor,
     parse_cross,
     parse_route_search,
@@ -2437,6 +2438,40 @@ def _check_goal(
 # ---------------------------------------------------------------------------
 
 
+def _ego_stop_departures(document: ScenarioDocument) -> list[str]:
+    """The action ids of the ego's departures from its stops, in order.
+
+    Each of ``route.ego_stops`` gets a Routing action on the ego that sends it
+    on once it has stood there its dwell (:func:`~..route.model.ego_stop_depart_id`):
+    a trigger or an assertion may name it as it names a document action.
+    """
+    route = document.route
+    if route is None:
+        return []
+    return [ego_stop_depart_id(index) for index in range(len(route.ego_stops))]
+
+
+def _check_ego_stop_departures(
+    out: _Collector, document: ScenarioDocument, departures: list[str]
+) -> None:
+    """Refuse a document action whose id is an ego stop's departure's.
+
+    The run publishes each departure under its id beside the document's
+    actions (#4138): one of the document's own by the same id would make
+    every reference to it ambiguous, and one of the two unreachable.
+    """
+    taken = set(departures)
+    for index, action in enumerate(document.actions):
+        if action.id in taken:
+            out.error(
+                f"actions[{index}].id",
+                f"Action id {action.id!r} is the id of the ego's departure from "
+                "one of route.ego_stops, which an action_state condition names. "
+                "Give the action another id.",
+                action.id,
+            )
+
+
 def _check_untriggered_actions(out: _Collector, document: ScenarioDocument) -> None:
     """Warn about an action drawn late that in fact fires on the first tick.
 
@@ -3028,10 +3063,13 @@ def _validate_concrete(
         )
 
     # Every id is gathered before anything is checked, so a forward reference
-    # to an action declared further down is not a validation error.
+    # to an action declared further down is not a validation error.  The ego
+    # stops' departures are actions too, which a trigger may wait on (#4138).
+    departures = _ego_stop_departures(document)
+    _check_ego_stop_departures(out, document, departures)
     refs = _Refs(
         entities=entity_ids,
-        actions={a.id for a in document.actions},
+        actions={a.id for a in document.actions} | set(departures),
         entity_kinds={
             e.id: e.kind for e in document.entities if isinstance(e.kind, str)
         },

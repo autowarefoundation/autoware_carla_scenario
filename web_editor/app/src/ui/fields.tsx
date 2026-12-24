@@ -5,7 +5,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { stringify } from "yaml";
-import type { ScenarioDocument } from "../model/doc";
+import { egoStopDepartureIds, type ScenarioDocument } from "../model/doc";
 import { actsAs, type FieldSpec } from "../model/schema";
 import { loadYaml } from "../model/yaml";
 import { app } from "../state/app";
@@ -283,6 +283,11 @@ export function FieldControl(props: {
           {env.doc.actions.map((a) => (
             <option value={a.id} key={a.id}>
               {(a.title || a.type) + (a.actor ? ` · ${a.actor}` : "")}
+            </option>
+          ))}
+          {egoStopDepartureIds(env.doc).map((id, i) => (
+            <option value={id} key={id}>
+              {`Departure from ego stop ${i + 1} · ego`}
             </option>
           ))}
         </select>
