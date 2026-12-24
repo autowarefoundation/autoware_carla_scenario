@@ -187,6 +187,13 @@ dropped, or the recorder's own sweep not delivered in time).
   before the run starts, as a config error naming the camera
   (`t4: the lens of camera '<logical_id>' cannot be written to a T4
   dataset: ...`), rather than leaving every run without a dataset.
+- A **camera**'s channel is its logical id upper-cased, so a camera the
+  writer cannot declare is refused the same way, before the run starts
+  (`t4: camera '<logical_id>' cannot be written to a T4 dataset: ...`): two
+  cameras whose ids upper-case alike (`front` and `FRONT`), a camera whose
+  channel is `LIDAR_CONCAT` while the rig has a LiDAR, and a channel the
+  writer refuses -- empty, starting with `.`, or holding `/`, `\` or a NUL.
+  Nothing is checked with `t4.enabled=false`.
 - A **box** is its centre and orientation in the map frame, and its size
   `(width, length, height)`; velocities are in the map frame too. A
   pedestrian's velocity is measured from where it stood at the key frame
