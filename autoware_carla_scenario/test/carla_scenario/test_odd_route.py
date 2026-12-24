@@ -6,15 +6,21 @@ Routed for real on the nishishinjuku fixture map, loaded once for the module
 
 from __future__ import annotations
 
+import enum
 import json
 import logging
+import math
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Iterator
 
+import numpy as np
 import pytest
+import yaml
 
 import lanelet2.geometry
+import lanelet2.traffic_rules
 
 from autoware_carla_scenario.constants import EGO_ROLE_NAME
 from autoware_carla_scenario.coordinate.map_manager import MapManager
@@ -42,8 +48,10 @@ from autoware_carla_scenario.odd.route import (
     UNDECIDED_BUCKET,
     RouteCoverage,
     RouteLanelet,
+    _route_of,
     lanelet_readings,
 )
+from autoware_carla_scenario.odd.route_plan import _lanelet
 from autoware_carla_scenario.scenario_runner import ScenarioRunner
 from autoware_carla_scenario.sweeper.constraints import create_routing_graph
 from autoware_carla_scenario.sweeper.map_loader import load_lanelet2_map
@@ -126,6 +134,54 @@ def _attribute(odd: OddDefinition, name: str) -> OddAttribute:
 
 def _fake_lanelet(**tags: str) -> Any:
     return SimpleNamespace(id=1, attributes=dict(tags))
+
+
+def _lanelet2_lanelet(**tags: str) -> Any:
+    """A Lanelet2 urban road lanelet tagged *tags*."""
+    from lanelet2.core import AttributeMap, Lanelet, LineString3d, Point3d, getId
+
+    def line(y: float) -> Any:
+        return LineString3d(
+            getId(), [Point3d(getId(), 0.0, y, 0.0), Point3d(getId(), 10.0, y, 0.0)]
+        )
+
+    attributes = AttributeMap({"subtype": "road", "location": "urban", **tags})
+    return Lanelet(getId(), line(0.0), line(3.0), attributes)
+
+
+#: ``speed_limit`` tags Lanelet2's traffic rules read a velocity off, as
+#: lanelet2_core and simple-lanelet2 alike do: no unit is km/h; km/h, kmh,
+#: m/s, mps, m/h and mph, with or without blanks before them, are converted.
+_LANELET2_SPEED_LIMITS = [
+    "50",
+    "50 km/h",
+    "50km/h",
+    "50kmh",
+    "50 kmh",
+    "50  km/h",
+    "50\tkm/h",
+    "50km/hour",
+    "50 km/h ",
+    "  50  km/h  ",
+    "30 mph",
+    "30mph",
+    "30 m/h",
+    "10 m/s",
+    "10m/s",
+    "10 mps",
+    "10mps",
+    "50.5 km/h",
+    "+50 km/h",
+    "0050 km/h",
+    ".5e1mps",
+    "5.e1 mps",
+    "1e5mph",
+    "5E1",
+    " 50",
+    "\t50",
+    "0.0001 mps",
+    "50 kmh mph",
+]
 
 
 class _Graph:
@@ -222,6 +278,125 @@ class TestOnLanelet:
         assert summary.undetermined == ["x"]
         json.dumps(route.describe(), allow_nan=False)
         json.dumps(summary.describe(), allow_nan=False)
+
+    @pytest.mark.parametrize("tag", _LANELET2_SPEED_LIMITS)
+    def test_a_speed_limit_reads_as_lanelet2_reads_it(self, tag: str) -> None:
+        # A unit after the number is Lanelet2's too (#4095): the km/h equal
+        # its traffic rules' (Attribute::asVelocity), not a missing tag.
+        lanelet = _lanelet2_lanelet(speed_limit=tag)
+        rules = lanelet2.traffic_rules.create(
+            lanelet2.traffic_rules.Locations.Germany,
+            lanelet2.traffic_rules.Participants.Vehicle,
+        )
+        expected = rules.speedLimit(lanelet).speedLimit
+        assert expected > 0.0
+        assert probes.lanelet_speed_limit(lanelet) == pytest.approx(expected, rel=1e-12)
+        on = probes.speed_limit_kph.on_lanelet  # type: ignore[attr-defined]
+        assert on(lanelet, None, None) == pytest.approx(expected, rel=1e-12)
+        assert probes._speed_limit_tag(tag) == pytest.approx(expected, rel=1e-12)
+
+    @pytest.mark.parametrize(
+        ("tag", "kph"),
+        [
+            # Lanelet2 searches the whole rest for the unit, m/s first.
+            ("50 foo m/s", 180.0),
+            ("50 mph m/s", 180.0),
+            ("50e km/h", 50.0),
+            ("50.5.5 km/h", 50.5),
+            # std::stod reads hexadecimal numbers and signed exponents.
+            ("0x10", 16.0),
+            ("0x10 km/h", 16.0),
+            ("5e-1 m/s", 1.8),
+            # Something after the number that is no unit: no velocity.
+            ("50 kph", None),
+        ],
+    )
+    def test_a_speed_limit_reads_as_lanelet2_core_reads_it(
+        self, tag: str, kph: Any
+    ) -> None:
+        # Where simple-lanelet2's traffic rules part from lanelet2_core's
+        # Attribute::asVelocity (src/Attribute.cpp), which Autoware runs on,
+        # a tag float() refuses reads as lanelet2_core reads it.
+        expected = None if kph is None else pytest.approx(kph, rel=1e-12)
+        assert probes._speed_limit_tag(tag) == expected
+
+    @pytest.mark.parametrize(
+        ("tag", "kph"),
+        [
+            # lanelet2_core reads no velocity off these (stod leaves blanks,
+            # "_000" or non-ASCII digits behind), simple-lanelet2 not off all
+            # of them; float() reads them, as master did, and wins.
+            ("50 ", 50.0),
+            ("50\t", 50.0),
+            (" 50 ", 50.0),
+            ("50\u00a0", 50.0),
+            ("1_000", 1000.0),
+            ("+5_0.5", 50.5),
+            ("\u0661\u0662", 12.0),
+            ("\uff15\uff10", 50.0),
+            (" 1e-310", 1e-310),
+            # ... and its infinities and NaNs are still refused.
+            ("infinity", None),
+            ("-Infinity", None),
+            (" nan ", None),
+        ],
+    )
+    def test_a_number_float_reads_is_read_as_before(self, tag: str, kph: Any) -> None:
+        # No tag master read as a finite number above 0 reads otherwise now.
+        if kph is not None:
+            assert float(tag) == kph
+        assert probes._speed_limit_tag(tag) == kph
+        assert probes.lanelet_speed_limit(_fake_lanelet(speed_limit=tag)) == kph
+
+    @pytest.mark.parametrize(
+        "tag",
+        ["50 kph", "50 KM/H", "50 Kmh", "50 mi/h", "50 knots", "50 km", "50 m / s"],
+    )
+    def test_a_speed_limit_in_an_unknown_unit_reads_as_no_tag(self, tag: str) -> None:
+        # Lanelet2 reads no velocity off it (its traffic rules: 0 km/h), so
+        # it reads as a missing tag: undecided on the map, CARLA's at run time.
+        lanelet = _lanelet2_lanelet(speed_limit=tag)
+        rules = lanelet2.traffic_rules.create(
+            lanelet2.traffic_rules.Locations.Germany,
+            lanelet2.traffic_rules.Participants.Vehicle,
+        )
+        assert rules.speedLimit(lanelet).speedLimit == 0.0
+        assert probes.lanelet_speed_limit(lanelet) is None
+        on = probes.speed_limit_kph.on_lanelet  # type: ignore[attr-defined]
+        assert on(lanelet, None, None) is UNDECIDED
+
+    @pytest.mark.parametrize(
+        "tag",
+        [
+            "nan",
+            "inf",
+            "-inf",
+            "0",
+            "-5",
+            "nan km/h",
+            "inf mph",
+            "0 km/h",
+            "-0",
+            "-30 mph",
+            "-10 m/s",
+            "1e999",
+            "1e-310 km/h",
+        ],
+    )
+    def test_a_speed_limit_with_a_unit_that_is_not_finite_and_positive(
+        self, tag: str
+    ) -> None:
+        # A unit does not lift #1798's refusal of a bad number.
+        lanelet = _lanelet2_lanelet(speed_limit=tag)
+        assert probes.lanelet_speed_limit(lanelet) is None
+        assert probes._speed_limit_tag(tag) is None
+
+    @pytest.mark.parametrize(
+        ("tag", "kph"), [("50", 50.0), ("40", 40.0), ("12.5", 12.5), ("1e2", 100.0)]
+    )
+    def test_a_plain_number_is_km_h(self, tag: str, kph: float) -> None:
+        assert probes._speed_limit_tag(tag) == kph
+        assert probes.lanelet_speed_limit(_fake_lanelet(speed_limit=tag)) == kph
 
     def test_a_junction_lanelet_has_a_turn_direction(self) -> None:
         on = probes.in_junction.on_lanelet  # type: ignore[attr-defined]
@@ -1041,6 +1216,137 @@ class TestExpectedCoverage:
         assert coverage.length_m == pytest.approx(
             _length(nishishinjuku, 203) + _length(nishishinjuku, 411)
         )
+
+    @pytest.mark.parametrize(
+        "route",
+        [
+            [203.0, 411.0],  # whole floats, as map_fit takes them (#2089)
+            [np.int64(203), np.int32(411)],
+            [np.float64(203.0), 411],
+            ["203", 411],  # text, as int() read it before (#4097)
+            (i for i in (203, 411)),
+        ],
+    )
+    def test_lanelet_ids_that_are_whole_numbers(
+        self, route: Any, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        coverage = _cover(default_odd(), route, nishishinjuku)
+        assert coverage.lanelet_ids == [203, 411]
+        assert all(type(i) is int for i in coverage.lanelet_ids)
+
+    @pytest.mark.parametrize(
+        ("route", "shown"),
+        [
+            ([203.5, 411], "203.5"),  # int() alone read it as 203 (#4097)
+            ([203, 411.9], "411.9"),
+            ([np.float32(203.25)], "203.25"),
+            ([True], "True"),  # int() alone read it as lanelet 1
+            ([203, False], "False"),
+            ([np.bool_(True)], "True"),
+            ([math.nan], "nan"),
+            ([math.inf], "inf"),
+            ([203, -math.inf], "inf"),
+            ([None], "None"),
+            (["abc"], "abc"),
+        ],
+    )
+    def test_lanelet_ids_that_are_no_whole_numbers(
+        self, route: Any, shown: str, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        with pytest.raises(TypeError, match=r"route lanelet id \d") as caught:
+            _cover(default_odd(), route, nishishinjuku)
+        assert shown in str(caught.value)
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            np.int64(2**53 + 1),
+            np.int64(2**62 + 1),
+            np.uint64(2**64 - 1),
+            np.array(2**53 + 1),
+            Decimal(2**53 + 1),
+            "9007199254740993.0",
+            b"9007199254740993",
+        ],
+    )
+    def test_a_numpy_id_too_big_for_a_float_stays_exact(self, value: Any) -> None:
+        # float() rounded np.int64(2**53 + 1) to lanelet 2**53 (#4097).
+        text = value.decode() if isinstance(value, bytes) else str(value)
+        exact = int(Decimal(text))
+        assert _route_of([value]) == [exact]
+        asked: list[Any] = []
+
+        def exists(lanelet_id: Any) -> bool:
+            asked.append(lanelet_id)
+            return False
+
+        lanelet_map: Any = SimpleNamespace(laneletLayer=SimpleNamespace(exists=exists))
+        with pytest.raises(RouteError, match=f"names lanelet {exact}, not in"):
+            _lanelet(lanelet_map, value, "start")
+        assert asked == [exact]
+        assert type(asked[0]) is int
+
+    def test_an_int_subclass_id_is_a_plain_int(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        # Master's int() gave a plain int, which a report dumps as YAML and
+        # prints as a number; an IntEnum or int subclass would not (#4097).
+        class Lanelets(enum.IntEnum):
+            START = 203
+            TURN = 411
+
+        class Id(int):
+            pass
+
+        ids = _route_of([Lanelets.START, Id(411)])
+        assert ids == [203, 411]
+        assert [type(i) for i in ids] == [int, int]
+        coverage = _cover(default_odd(), [Lanelets.START, Id(411)], nishishinjuku)
+        assert [type(i) for i in coverage.lanelet_ids] == [int, int]
+        yaml.safe_dump(coverage.describe())  # a subclass is no YAML int
+        asked: list[Any] = []
+
+        def exists(lanelet_id: Any) -> bool:
+            asked.append(lanelet_id)
+            return False
+
+        lanelet_map: Any = SimpleNamespace(laneletLayer=SimpleNamespace(exists=exists))
+        for value in (Lanelets.TURN, Id(411)):
+            with pytest.raises(RouteError, match="names lanelet 411, not in"):
+                _lanelet(lanelet_map, value, "start")
+        assert asked == [411, 411]
+        assert [type(i) for i in asked] == [int, int]
+
+    @pytest.mark.parametrize("route", [203, "203", b"203", object()])
+    def test_a_route_that_is_no_list_of_ids(
+        self, route: Any, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        with pytest.raises(TypeError, match="a route is a PlannedRoute"):
+            _cover(default_odd(), route, nishishinjuku)
+
+    @pytest.mark.parametrize("lanelet_id", [203.5, True, math.nan])
+    def test_a_pose_on_no_whole_lanelet_id(
+        self, lanelet_id: Any, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        route = PlannedRoute(
+            start=Lanelet2Pose(lanelet_id=lanelet_id, s=25.0),
+            goal=Lanelet2Pose(lanelet_id=207, s=10.0),
+        )
+        with pytest.raises(RouteError, match="the start's lanelet id"):
+            plan_route(route, *nishishinjuku)
+        with pytest.raises(RouteError, match="the start's lanelet id"):
+            _cover(default_odd(), route, nishishinjuku)
+
+    def test_a_pose_on_a_whole_float_lanelet_id(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        route = PlannedRoute(
+            start=Lanelet2Pose(lanelet_id=203.0, s=25.0),  # type: ignore[arg-type]
+            goal=Lanelet2Pose(lanelet_id=np.int64(207), s=10.0),  # type: ignore[arg-type]
+        )
+        assert [i for i, _ in plan_route(route, *nishishinjuku)] == [
+            i for i, _ in plan_route(LEFT_TURN, *nishishinjuku)
+        ]
 
     def test_a_batch_names_the_buckets_no_route_reaches(
         self, nishishinjuku: tuple[Any, Any]

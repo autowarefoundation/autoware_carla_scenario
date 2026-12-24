@@ -1,6 +1,7 @@
 // Drafts live in this browser's localStorage: an index, and one entry per
 // draft holding its document and the map it is drawn on.
 
+import type { GitHubSource } from "../github/client";
 import type { MapSource } from "../map/maps";
 import type { ScenarioDocument } from "../model/doc";
 
@@ -9,6 +10,8 @@ export interface DraftMeta {
   name: string;
   updatedAt: string;
   mapSource: MapSource | null;
+  /** The repository file it was opened from, when it was. */
+  github?: GitHubSource;
 }
 
 export interface DraftData {

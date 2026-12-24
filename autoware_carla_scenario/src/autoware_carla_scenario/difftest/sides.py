@@ -40,6 +40,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..git_env import git_environment
 from ..hydra_override import OutputDirRefused, quote_output_dir, refuse_interpolation
 
 __all__ = [
@@ -101,11 +102,15 @@ def parse_side(name: str, spec: str) -> Side:
 
 
 def _git(directory: Path, *args: str) -> bytes:
+    """Run git in *directory*'s own repository: without the ``GIT_DIR``,
+    ``GIT_WORK_TREE``, ... a git hook exports, which would point it at
+    another (:func:`~..git_env.git_environment`, #4065)."""
     try:
         done = subprocess.run(  # noqa: S603 -- git with the user's revision
             ["git", "-C", str(directory), *args],  # noqa: S607
             check=True,
             capture_output=True,
+            env=git_environment(),
         )
     except FileNotFoundError as exc:
         raise SideError("git is not installed") from exc
@@ -236,12 +241,20 @@ def export_revision(side: Side, destination: Path, log: Path | None = None) -> P
     (:func:`_export_filter`, :func:`_remove_links_out`).
 
     Raises:
-        SideError: git failed, the archive could not be unpacked (#3939), or
-            the revision has no ``pyproject.toml`` in *DIR*.
+        SideError: git failed, *DIR* is not in its repository's work tree
+            (#4068), the archive could not be unpacked (#3939), or the
+            revision has no ``pyproject.toml`` in *DIR*.
     """
     assert side.revision is not None
     top = Path(_git(side.path, "rev-parse", "--show-toplevel").decode().strip())
-    relative = side.path.resolve().relative_to(top.resolve())
+    try:
+        relative = side.path.resolve().relative_to(top.resolve())
+    except ValueError as exc:
+        # A repository whose ``core.worktree`` is elsewhere (#4068): not a
+        # traceback and exit 1, "a case differs".
+        raise SideError(
+            f"{side.name}: {side.spec}: not in its repository's work tree ({top})"
+        ) from exc
     commit = _git(side.path, "rev-parse", "--verify", f"{side.revision}^{{commit}}")
     archive = _git(
         top, "archive", "--format=tar", commit.decode().strip(), "--", str(relative)
@@ -298,7 +311,13 @@ def export_revision(side: Side, destination: Path, log: Path | None = None) -> P
 
 
 def install_package(package: Path, target: Path, log: Path) -> None:
-    """Install *package* without its dependencies into *target*."""
+    """Install *package* without its dependencies into *target*.
+
+    The installer runs without the ``GIT_DIR``, ``GIT_WORK_TREE``, ... a git
+    hook exports (:func:`~..git_env.git_environment`): a build backend that
+    asks git for the version (setuptools-scm, hatch-vcs) would otherwise read
+    the hook's repository (#4068).
+    """
     if target.exists():
         shutil.rmtree(target)
     uv = shutil.which("uv")
@@ -329,7 +348,11 @@ def install_package(package: Path, target: Path, log: Path) -> None:
         out.write(f"$ {shlex.join(command)}\n")
         out.flush()
         done = subprocess.run(  # noqa: S603 -- the installer, on a path given
-            command, stdout=out, stderr=subprocess.STDOUT, check=False
+            command,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            check=False,
+            env=git_environment(),
         )
     if done.returncode != 0:
         raise SideError(f"installing {package} failed: see {log}")
@@ -420,7 +443,9 @@ def run_side(
         # Not a traceback and exit 1, "a case differs" (#3939).
         raise SideError(f"{side.name}: {side.spec}: cannot prepare: {exc}") from exc
     runs = root / "runs"
-    env = dict(os.environ)
+    # Without a git hook's repository either (#4068): the run's own git
+    # commands are the side's code, which may predate git_environment.
+    env = git_environment()
     env["PYTHONPATH"] = os.pathsep.join(
         [str(site)] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else [])
     )

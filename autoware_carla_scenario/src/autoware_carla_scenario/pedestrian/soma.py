@@ -33,6 +33,7 @@ from typing import Optional, Sequence, Union
 import numpy as np
 import numpy.typing as npt
 
+from .contract import MAX_MOTION_FPS
 from .skeleton import CARLA_BONES, Vector
 
 logger = logging.getLogger(__name__)
@@ -183,7 +184,9 @@ def load_soma_motion(path: Union[str, Path], fps: Optional[float] = None) -> Som
             neither shape, a hand motion (``hand_type``), joints the SOMA rig
             does not have, or poses relative to the T-pose without the
             ``joint_orient`` that makes them absolute; or if the frame rate
-            (*fps* or the file's) is not finite and positive.
+            (*fps* or the file's) is not finite and positive or is above
+            :data:`~autoware_carla_scenario.pedestrian.contract.MAX_MOTION_FPS`
+            (its frame numbers would overflow mid-run, #4092).
     """
     file = Path(path).expanduser()
     if not file.is_file():
@@ -219,8 +222,11 @@ def load_soma_motion(path: Union[str, Path], fps: Optional[float] = None) -> Som
                     break
     if rate is None:
         rate = DEFAULT_FPS
-    if not math.isfinite(rate) or rate <= 0:
-        raise ValueError(f"{file}: fps must be finite and positive, not {rate}")
+    if not math.isfinite(rate) or rate <= 0 or rate > MAX_MOTION_FPS:
+        raise ValueError(
+            f"{file}: fps must be finite, positive and at most "
+            f"{MAX_MOTION_FPS:g}, not {rate}"
+        )
     rotations = _as_matrices(poses, file)
     if rotations.shape[0] == 0:
         raise ValueError(f"{file}: the motion has no frames")

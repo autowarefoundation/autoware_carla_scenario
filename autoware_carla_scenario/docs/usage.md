@@ -802,13 +802,33 @@ case did not finish, and removed once it ends with a verdict: a case whose
 sweep was killed with it (a segfault, the OOM killer, `SIGKILL`, Ctrl-C)
 leaves it as well. A case whose scenario ran and failed leaves none, nor does
 one a retry passed; one run again in the same directory replaces the marker
-an earlier run left as it starts.
+an earlier run left as it starts. In a job directory several cases of a
+lanelet sweep share (one `hydra.sweep.subdir` for all), the marker of the
+first case given up there without a gate record of its own is written again
+once each later case in it has ended, however, or the sweep was interrupted
+while it ran, dated after every file there: the gate counts it whatever the
+other cases' records say. A case given up after it wrote its gate record is
+judged by that record, as in a directory of its own. A later case given up
+or refused there leaves no marker of its own. A `--resume-from` rerun keeps
+the marker a case it skips left there -- given up, or unfinished when the
+sweep died in that case -- told by the case's own overrides; that of a case
+it runs again is replaced as the case starts. The rerun must expand the
+same cases: one whose command line changes a case's own overrides (a seed
+the sweep's grid reads) does not recognise the skipped case's marker, which
+then goes, as before ([Cases that
+raised](gate.md#cases-that-raised-no-record-so-the-set-is-refused), #4079).
+Hydra's basic sweeper keeps the first given-up case's marker in a directory
+its cases share in the same way (#4082).
 
 Before it launches the first case, the lanelet sweeper writes the sweep's
 plan, `sweep_plan.json`, into the sweep directory (`hydra.sweep.dir`): each
 case's job directory and overrides. `scenario-gate` counts a planned case
 that left no gate record, no marker and no result as one that never ran, so
-a sweep killed in case 8 of 20 is not judged from cases 1-7 alone. A sweep
+a sweep killed in case 8 of 20 is not judged from cases 1-7 alone. Each case
+has an entry of its own; in a job directory several cases share, whose
+files cannot tell how many of them started, each entry also says whether
+its case started (`"started"`), so the cases after the one a sweep was
+stopped or killed in still count as never run (#4082). A sweep
 run again into the same directory replaces the plan there; with
 `--resume-from` it keeps the entries of the cases it skips and, like a sweep
 without it, drops every other earlier case (#3146). Each entry records when
@@ -1023,6 +1043,18 @@ as Hydra applies it -- a mapping that holds it
 a mapping without it, which Hydra merges around it, nor a config group's
 selection (`scenario=cut_in/left`). Keys are compared by dotted segments
 (`scenario.stop_line_distance_m_max` is another key).
+The same holds for the keys a lanelet sweep or a route sweep sets in each
+case (#4107): an override of the run may not set the constraints' target key
+(`ego.spawn_lanelet_id`), a `sweep.bindings` key (`ego.spawn_s`,
+`scenario.expected_route_lanelet_ids`, ...) or a key a binding's walk-back
+moves, nor, in a route sweep, a key a match sets (`ego.spawn_*`, `ego.goal_*`,
+`scenario.route.*`). The overrides come after each case, so the run would
+follow the override in every case while the listing, `sweep_plan.json` and
+the gate record the case's own value; the refusal names the key and what sets
+it (`sweep.constraints sets ego.spawn_lanelet_id for each lanelet case (its
+target key); an override may not set it too`). Pick one case with
+`sweep.case_index`, or drop it with `sweep.exclude`, instead. An override of
+any other key (`server.host=x`, `seed=7`) is taken as before.
 A setting nothing in the sweep would read is refused rather than ignored
 (#2607): `sweep.samples` above 1 without a distribution, `sweep.seed`
 without one (#3125, a grid's values are enumerated and an ODD sample's draws
@@ -1096,7 +1128,9 @@ For each case:
    case's values alone are therefore a filter of cases
    (`scenario.npc_lanelet_id not in [19, 27]`), each decided as Python
    evaluates it, as `sweep.tags` are (`v / 3.6 >= 10` holds at
-   `v = 36`). Relations naming only drawn
+   `v = 36`). So is the part over the case's values alone of a relation
+   that names drawn parameters too: `v / 3.6 >= 10 and gap < 3` keeps
+   `v = 36`. Relations naming only drawn
    parameters are checked before the map loads, so `scenario-expand` refuses
    them at once.
 2. Each related parameter's range is narrowed to the values the relations

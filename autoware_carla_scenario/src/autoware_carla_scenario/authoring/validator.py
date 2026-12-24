@@ -962,6 +962,13 @@ def _check_persistent_nots(out: _Collector, path: str, node: ConditionNode) -> N
 #: lower bound above its upper one.
 _FILTER_RANGES = ("distance", "ahead", "left")
 
+#: The Position conditions' stretch, in pairs (``s_min``/``s_max``,
+#: ``t_min``/``t_max``): each bound is a one-sided rule (``s >= s_min AND
+#: s <= s_max``), so an inverted pair can never hold (#4067).  Equal bounds
+#: can.
+_POSITION_RANGES = ("s", "t")
+_POSITION_CONDITIONS = frozenset({"entity_lane_position", "entity_road_position"})
+
 
 def _check_map_area(out: _Collector, path: str, node: ConditionNode) -> None:
     """An area card names an area some map could hold, as
@@ -1011,7 +1018,9 @@ def _check_map_area(out: _Collector, path: str, node: ConditionNode) -> None:
 
 def _check_filter_ranges(out: _Collector, path: str, node: ConditionNode) -> None:
     """An entity filter's lower bound is not above its upper one, as
-    :class:`~..conditions.EntityFilter` asks (#1111)."""
+    :class:`~..conditions.EntityFilter` asks (#1111), and neither is a
+    Position condition's ``s_min``/``t_min`` above its ``s_max``/``t_max``,
+    which no position satisfies (#4067)."""
     for what in _FILTER_RANGES:
         low = _node_number(node, f"min_{what}_m")
         high = _node_number(node, f"max_{what}_m")
@@ -1019,6 +1028,18 @@ def _check_filter_ranges(out: _Collector, path: str, node: ConditionNode) -> Non
             out.error(
                 f"{path}.min_{what}_m",
                 f"min_{what}_m ({low:g}) is above max_{what}_m ({high:g}).",
+                node.id,
+            )
+    if node.type not in _POSITION_CONDITIONS:
+        return
+    for what in _POSITION_RANGES:
+        low = _node_number(node, f"{what}_min")
+        high = _node_number(node, f"{what}_max")
+        if low is not None and high is not None and low > high:
+            out.error(
+                f"{path}.{what}_min",
+                f"{what}_min ({low:g}) is above {what}_max ({high:g}): the "
+                "position can never be inside the stretch.",
                 node.id,
             )
 
@@ -1632,24 +1653,25 @@ def _number(params: dict[str, Any], key: str) -> Optional[float]:
 def _check_spans(out: _Collector, path: str, node: ActionNode) -> None:
     """A construction zone ends after it starts, along its lane and in time;
     a stalled object is taken away after it is put down, as the actions ask
-    (an end of ``1e9`` s or more is "never", which the empty field says).
+    (an end of ``1e9`` s or more is "never", which the empty field says),
+    and one with no end time is put down before then.
 
     The checked :func:`~.span_checks.check_spans`' (#2386), with a highway
     zone's length against its tapers and buffer, over the numbers read with
     their defaults, as the compiler builds them (#2281): an end_s of 50
     before the default start_s of 100 is no zone either.
 
-    ``FOREVER_S`` is read only when it is compared, for a stalled object
-    that ends after it starts: its lazy import pulls in the actions (and
-    CARLA), which a card with no end time never needed.
+    ``FOREVER_S`` is compared only for a stalled object that ends after it
+    starts or has no end time (its start must then be before ``FOREVER_S``,
+    #4067).  It is read from :mod:`..constants`, which loads neither the
+    actions nor CARLA.
     """
     start_time = _node_number(node, "start_time")
     end_time = _node_number(node, "end_time")
     compared = (
         node.type == "stalled_object"
         and start_time is not None
-        and end_time is not None
-        and end_time > start_time
+        and (end_time is None or end_time > start_time)
     )
     found = check_spans(
         path,
@@ -1679,9 +1701,11 @@ def _report(
 
 
 def _stalled_forever_s() -> float:
-    from ..actions.stalled_object import FOREVER_S  # noqa: PLC0415
+    """:data:`~..actions.stalled_object.FOREVER_S`, without importing the
+    actions (and CARLA) for it."""
+    from ..constants import STALLED_OBJECT_FOREVER_S  # noqa: PLC0415
 
-    return FOREVER_S
+    return STALLED_OBJECT_FOREVER_S
 
 
 def _check_traffic_parameters(out: _Collector, path: str, node: ActionNode) -> None:
@@ -2167,7 +2191,12 @@ def _check_timeout_cards(
         limit = condition.params.get("timeout_seconds")
         if isinstance(limit, bool) or not isinstance(limit, (int, float)):
             continue
-        if math.isfinite(limit) and 0 < limit < timeout:
+        # A whole number is compared as it is: math.isfinite() of one too
+        # large for a float raises (#4067), as _check_bounds avoids.  The
+        # field check reports it as no number.
+        if isinstance(limit, float) and not math.isfinite(limit):
+            continue
+        if 0 < limit < timeout:
             out.warn(
                 f"assertions.fail[{index}].timeout_seconds",
                 f"This Timeout card ends the run after {limit:g} s, before "

@@ -130,6 +130,7 @@ button.pick.active {
 }
 
 input[type="text"],
+input[type="password"],
 input[type="url"],
 input:not([type]),
 select,
@@ -1147,4 +1148,20 @@ pre.script {
 }
 .dialog details {
   margin-top: 12px;
+}
+
+/* --- GitHub ---------------------------------------------------------------- */
+.github-repo {
+  display: flex;
+  gap: 8px;
+}
+.github-repo input {
+  flex: 1;
+  min-width: 0;
+}
+.dialog .fields + .inline {
+  margin-top: 8px;
+}
+.dialog input[type="password"] {
+  width: 100%;
 }

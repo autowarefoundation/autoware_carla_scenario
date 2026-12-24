@@ -212,6 +212,41 @@ def test_only_a_list_with_a_distribution_type_is_one() -> None:
     assert not is_distribution([])
 
 
+#: A ``type`` that is no name: a list or a mapping does not even hash (#4067).
+_NAMELESS_TYPES: list[Any] = [["values"], {"values": 1}, 5, 1.5, True]
+
+
+def _hydra(items: list[Any]) -> Any:
+    """*items* as a Hydra config hands them over: a ListConfig of DictConfigs."""
+    from omegaconf import OmegaConf
+
+    return OmegaConf.create({"items": items})["items"]
+
+
+@pytest.mark.parametrize("kind", _NAMELESS_TYPES)
+@pytest.mark.parametrize("wrap", [list, _hydra])
+def test_a_type_that_is_no_name_is_no_distribution(kind: Any, wrap: Any) -> None:
+    items = wrap([{"type": kind, "values": [20, 30]}])
+    assert not is_distribution(items)
+    with pytest.raises(ValueError) as error:
+        parse_distribution(_DIST, items)
+    message = str(error.value)
+    assert message.startswith(
+        f"sweep.constraints.{_DIST}.type must name a distribution "
+        "(uniform, normal or values), got "
+    ), message
+    assert repr(kind) in message or str(kind) in message
+
+
+def test_a_named_or_missing_type_reads_as_before() -> None:
+    for wrap in (list, _hydra):
+        assert is_distribution(wrap([{"type": "values", "values": [1]}]))
+        assert not is_distribution(wrap([{"type": None}, {"values": [1]}]))
+        for items in ([{"type": "beta"}], [{"values": [1]}], [{"type": None}]):
+            with pytest.raises(ValueError, match="nothing else; got 1 item"):
+                parse_distribution(_DIST, wrap(items))
+
+
 # -- The sweep -----------------------------------------------------------------
 
 
@@ -400,6 +435,70 @@ def test_a_drawn_key_may_not_be_set_by_an_override_or_a_binding(
             None,
             {},
         )
+
+
+def _bound_sweep() -> dict[str, Any]:
+    return {
+        "constraints": {_PICK: [{"type": "has_traffic_light_stop_line"}]},
+        "bindings": {"ego.spawn_s": {"type": "stop_line_offset", "offset": 15.0}},
+    }
+
+
+# A lanelet case's target key and bindings were never checked against the
+# overrides, which come after each case: every case ran the override's value
+# while its listing named its own (#4107).
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        (f"{_PICK}=242", r"sweep\.constraints sets ego\.spawn_lanelet_id .*target key"),
+        (f"++{_PICK}=242", r"sweep\.constraints sets ego\.spawn_lanelet_id "),
+        ("ego.spawn_s=10", r"sweep\.bindings sets ego\.spawn_s for each lanelet"),
+        ("ego={spawn_s: 10}", r"sweep\.bindings sets ego\.spawn_s "),
+        ("~ego.spawn_s", r"sweep\.bindings sets ego\.spawn_s "),
+    ],
+)
+def test_an_override_may_not_set_a_key_a_lanelet_case_sets(
+    nishishinjuku: Any, override: str, message: str
+) -> None:
+    with pytest.raises(ValueError, match=f"{message}.*an override may not set it"):
+        expand_sweep(_bound_sweep(), nishishinjuku, [override])
+    # One a run composed in already (scenario-expand's) is refused too.
+    with pytest.raises(ValueError, match=message):
+        expand_sweep(_bound_sweep(), nishishinjuku, composed=[override])
+
+
+def test_an_override_may_not_set_a_key_a_bindings_walk_back_moves() -> None:
+    from autoware_carla_scenario.sweeper.expand import (
+        _refuse_overridden_lanelet_keys,
+    )
+
+    # A walk-back of the binding of npc.spawn_s moved npc.spawn_lanelet_id.
+    sweep = {"bindings": {"npc.spawn_s": {"type": "stop_line_offset"}}}
+    cases = [[f"{_PICK}=1", "npc.spawn_s=3.0", "npc.spawn_lanelet_id=7"]]
+    with pytest.raises(ValueError, match=r"sweep\.bindings sets npc\.spawn_lanelet_id"):
+        _refuse_overridden_lanelet_keys(
+            {_PICK: []}, sweep, cases, ["npc.spawn_lanelet_id=9"]
+        )
+    _refuse_overridden_lanelet_keys({_PICK: []}, sweep, cases, ["npc.speed=9"])
+
+
+def test_an_override_of_no_key_a_lanelet_case_sets_is_still_taken(
+    nishishinjuku: Any,
+) -> None:
+    every = expand_sweep(_bound_sweep(), nishishinjuku)
+    unrelated = [
+        "server.host=x",
+        "seed=7",
+        # A key sharing only a text prefix with a bound one, a mapping
+        # without it, and a config group's selection set none of them.
+        "ego.spawn_s_offset=1",
+        "ego={initial_speed_kmh: 20}",
+        "ego=sedan",
+        "scenario.expected_route_lanelet_ids=[1]",
+    ]
+    cases = expand_sweep(_bound_sweep(), nishishinjuku, unrelated)
+    assert cases == [[*case, *unrelated] for case in every]
+    assert expand_sweep(_bound_sweep(), nishishinjuku, composed=unrelated) == every
 
 
 # An override of a parent key of a drawn one that wipes or writes it set it

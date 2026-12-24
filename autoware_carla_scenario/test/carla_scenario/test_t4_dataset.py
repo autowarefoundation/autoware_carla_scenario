@@ -926,6 +926,131 @@ def test_a_lens_the_writer_cannot_express_leaves_nothing_on_disk(
     assert world.sensors == []
 
 
+def _camera(logical_id: str, yaw: float = 0.0) -> DriverCameraConfig:
+    return DriverCameraConfig(
+        logical_id=logical_id,
+        image_width=64,
+        image_height=48,
+        fov=90.0,
+        position_x=1.0,
+        position_z=1.6,
+        yaw=yaw,
+    )
+
+
+@pytest.mark.parametrize(
+    ("ids", "lidars", "match"),
+    [
+        # Unique to the driver config, one channel to the writer (#4105).
+        (
+            ("front", "FRONT"),
+            False,
+            r"^t4: camera 'FRONT' .* channel 'FRONT' .* taken by camera 'front'",
+        ),
+        (
+            ("cam_Front", "CAM_FRONT"),
+            True,
+            r"camera 'CAM_FRONT' .* taken by camera 'cam_Front'",
+        ),
+        # str.upper() makes one channel of two ids that differ in more than
+        # case: "ß" is "SS".
+        (("straße", "STRASSE"), False, r"camera 'STRASSE' .* 'STRASSE'"),
+        # The LiDARs' cloud is a channel of its own.
+        (
+            ("lidar_concat",),
+            True,
+            r"^t4: camera 'lidar_concat' .* 'LIDAR_CONCAT' .* the LiDARs' sweeps",
+        ),
+        # Channels the writer refuses: invalid sensor channel.
+        (("cam/front",), False, r"^t4: camera 'cam/front' .* 'CAM/FRONT' .*refuses"),
+        (("cam\\front",), False, r"camera 'cam\\front' .*refuses"),
+        ((".front",), False, r"camera '\.front' .*refuses"),
+        (("..",), False, r"camera '\.\.' .*refuses"),
+    ],
+)
+def test_settings_refuse_cameras_the_writer_cannot_declare(
+    ids: tuple[str, ...], lidars: bool, match: str
+) -> None:
+    """Before, every run of the batch logged the writer's refusal and wrote
+    no dataset (``T4Recorder.start`` returns None) (#4105)."""
+    cameras = tuple(_camera(i, 90.0 * k) for k, i in enumerate(ids))
+    driver = _driver(cameras=cameras, **({} if lidars else {"lidars": ()}))
+    with pytest.raises(ValueError, match=match):
+        T4Settings.from_driver(driver, {"enabled": True})
+
+
+@pytest.mark.parametrize(
+    ("ids", "lidars"),
+    [
+        (("cam_front",), True),
+        (("camera_front_wide_120fov", "camera_rear_tele_30fov"), True),
+        # Ids that differ beyond their case, and ones the writer takes.
+        (("front", "front_2", "front-2", "front.2", "front 2", "a."), True),
+        (("cam_front", "lidar_top", "LIDAR_TOP_2"), True),
+        # No LiDAR, so no LIDAR_CONCAT: a camera may take that channel.
+        (("lidar_concat",), False),
+    ],
+)
+def test_cameras_the_writer_declares_start_a_recording(
+    tmp_path: Path, ids: tuple[str, ...], lidars: bool
+) -> None:
+    """The check refuses nothing the writer takes: each of these starts."""
+    cameras = tuple(_camera(i) for i in ids)
+    driver = _driver(cameras=cameras, **({} if lidars else {"lidars": ()}))
+    settings = T4Settings.from_driver(driver, {"enabled": True})
+    world = _World()
+    recording = T4Recorder(settings).start(
+        tmp_path / "out", "Run", world, world.ego, 100
+    )  # type: ignore[arg-type]
+    assert recording is not None
+    recording.close()
+
+
+@pytest.mark.parametrize(
+    "channel",
+    [
+        "",
+        ".",
+        "..",
+        "...",
+        ".A",
+        ". ",
+        " .",
+        "A.",
+        "A..B",
+        "/",
+        "A/B",
+        "A/",
+        "/A",
+        "\\",
+        "A\\B",
+        "A\0B",
+        "A B",
+        "A-B",
+        "A:B",
+        "A*B",
+        "\u00c4",
+        "A\tB",
+        "LIDAR_TOP",
+        "CAM_FRONT",
+    ]
+    + [f"A{chr(c)}B" for c in range(32, 127)],
+)
+def test_the_channel_rule_is_the_writers(tmp_path: Path, channel: str) -> None:
+    """``_channel_refused`` refuses exactly the channels the installed writer
+    refuses to declare."""
+    from autoware_carla_scenario.t4_settings import _channel_refused
+
+    writer = writer_module.T4Writer(tmp_path / "ds", scene_name="s")
+    try:
+        writer.add_sensor(channel, "lidar", (0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0))
+    except ValueError:
+        refused = True
+    else:
+        refused = False
+    assert _channel_refused(channel) == refused
+
+
 def test_a_recording_that_fails_after_its_writer_leaves_nothing_on_disk(
     tmp_path: Path,
 ) -> None:

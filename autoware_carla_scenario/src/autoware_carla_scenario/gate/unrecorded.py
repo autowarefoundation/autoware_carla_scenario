@@ -39,7 +39,7 @@ from .errored import (
     written_since,
 )
 from .record import GATE_RECORD_SUFFIX
-from .sweep_plan import find_sweep_plans, read_sweep_plan_since
+from .sweep_plan import find_sweep_plans, read_sweep_plan_entries
 
 __all__ = [
     "BATCH_RESULTS",
@@ -365,24 +365,38 @@ def _unstarted_jobs(path: Path) -> tuple[list[str], list[str]]:
     marker, record or result older than the job's entry was planned is an
     earlier sweep's in the same directory, which a rerun killed before the
     job left (#2922); a job holding only such a marker is then listed by
-    :func:`_errored_jobs` too.  And one line per plan that cannot be read,
-    instead."""
+    :func:`_errored_jobs` too.
+
+    A job in a directory other jobs of the sweep share (one
+    ``hydra.sweep.subdir`` for all) is told by its entry, one per job, and
+    not by the directory, which holds the runs of the jobs that did start:
+    one whose entry says it never started (``"started": false``, #4082)
+    never ran, named by its directory and its place in the plan
+    (``shared (planned job 3)``), and one that says it started did.  And
+    one line per plan that cannot be read, instead."""
     lines: list[str] = []
     unreadable: list[str] = []
     for plan in find_sweep_plans(path):
         try:
-            jobs = read_sweep_plan_since(plan)
+            jobs = read_sweep_plan_entries(plan)
         except (OSError, ValueError) as exc:
             unreadable.append(f"{plan}: the sweep plan cannot be read ({exc})")
             continue
         names: list[str] = []
-        for job, _overrides, since in jobs:
-            if job.is_dir() and _ran_since(job, since):
+        for position, (job, _overrides, since, started) in enumerate(jobs, 1):
+            if started is None:
+                if job.is_dir() and _ran_since(job, since):
+                    continue
+            elif started:
                 continue
             try:
-                names.append(job.relative_to(plan.parent).as_posix())
+                name = job.relative_to(plan.parent).as_posix()
             except ValueError:
-                names.append(str(job))
+                name = str(job)
+            if started is not None:
+                # One of the jobs sharing the directory (#4082).
+                name = f"{name} (planned job {position})"
+            names.append(name)
         if not names:
             continue
         lines.append(

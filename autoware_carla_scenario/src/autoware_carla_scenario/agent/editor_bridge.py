@@ -62,7 +62,7 @@ DEFAULT_CALL_TIMEOUT_S = 60.0
 
 _NOT_CONNECTED = (
     "The Scenario Editor is not connected. In the editor (the page that showed "
-    "the command this agent was started with), open Edit with... and keep the "
+    "the command this agent was started with), open Edit with coding agent and keep the "
     "page open: it connects by itself."
 )
 

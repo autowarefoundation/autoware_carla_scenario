@@ -14,6 +14,9 @@ footprints.  Each footprint is the actor's bounding box seen from above, and
 an actor counts as seen when any of nine points on it is: its centre, its four
 corners and the middles of its four sides.  So a car half hidden behind a
 truck is still seen, as a detector would see it, and one wholly behind is not.
+A footprint hides a point when the sight line to it passes through the
+footprint's interior: a line that only grazes a corner or runs along a side
+is not hidden, and one through two opposite corners is.
 
 With ``driver.actor_occlusion``, the map's static background hides road users
 too (:class:`StaticBackground`, :func:`~autoware_carla_scenario.route.sight.pack_background`;
@@ -227,25 +230,6 @@ def _samples(corners: Sequence[Point], centre: Point) -> List[Point]:
     return [centre, *corners, *middles]
 
 
-def _segments_cross(p: Point, q: Point, a: Point, b: Point) -> bool:
-    """Whether segment *pq* crosses segment *ab* at a point inside both.
-
-    Strict, unlike :func:`~autoware_carla_scenario.utils.polygon.segments_cross`:
-    a sight line grazing a corner is not blocked by it.
-    """
-    return (
-        cross(a, b, p) * cross(a, b, q) < 0.0 and cross(p, q, a) * cross(p, q, b) < 0.0
-    )
-
-
-def _inside(point: Point, corners: Sequence[Point]) -> bool:
-    """Whether *point* is strictly inside the convex, counter-clockwise *corners*.
-
-    Strict, unlike :func:`~autoware_carla_scenario.utils.polygon.point_in_box`.
-    """
-    return all(cross(corners[i - 1], corners[i], point) > 0.0 for i in range(4))
-
-
 @dataclass(frozen=True)
 class _Occluder:
     """A footprint as a sight line meets it: its corners and bounding circle."""
@@ -259,16 +243,30 @@ class _Occluder:
         # Most occluders are nowhere near the line: one distance rules them out.
         if point_segment_distance(self.centre, start, end) > self.radius:
             return False
+        # Clip the segment against the box's open interior (Cyrus-Beck): for
+        # each side, ``cross`` is linear along the segment, positive on the
+        # inner side, so the parameters in [0, 1] that are inside all four
+        # sides form one interval.  Only the interior hides: a line along a
+        # side, or touching a corner, is not hidden by it, while one through
+        # two opposite corners is.
         corners = self.corners
-        if _inside(start, corners) or _inside(end, corners):
-            return True
-        if any(
-            _segments_cross(start, end, corners[i - 1], corners[i]) for i in range(4)
-        ):
-            return True
-        # A line through two opposite corners crosses no side strictly; its
-        # middle is then inside.
-        return _inside(((start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0), corners)
+        low = 0.0
+        high = 1.0
+        for i in range(4):
+            a = corners[i - 1]
+            b = corners[i]
+            at_start = cross(a, b, start)
+            at_end = cross(a, b, end)
+            if at_start > 0.0:
+                if at_end <= 0.0:
+                    high = min(high, at_start / (at_start - at_end))
+            elif at_end > 0.0:
+                low = max(low, at_start / (at_start - at_end))
+            else:
+                return False
+            if low >= high:
+                return False
+        return True
 
 
 @dataclass(frozen=True)

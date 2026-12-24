@@ -627,6 +627,136 @@ def test_a_relation_of_case_values_is_decided_as_python_decides_it(
     assert all(_values_typed(c)["scenario.case_tags"] == "[kept]" for c in cases)
 
 
+def test_a_relation_mixing_case_values_and_draws_decides_the_values_as_python() -> None:
+    # The part of the case's values alone was still decided in Z3's exact
+    # arithmetic when the relation named a drawn key too: 36 / 3.6 a hair
+    # under 10 dropped the 36 km/h case (#4055).
+    speed, gap = "scenario.params.vut_speed_kmh", "scenario.params.gap_m"
+    relation = f"{speed} / 3.6 >= 10 and {gap} < 3"
+    sweep = {
+        "constraints": {
+            speed: [{"type": "values", "values": [20, 36, 50]}],
+            gap: _uniform(0.0, 4.0),
+        },
+        "relations": [relation],
+        "tags": {"kept": relation},
+        "samples": 5,
+    }
+    cases = [_values_typed(c) for c in expand_sweep(sweep, None, scenario="s")]
+    assert [c[speed] for c in cases] == ["36"] * 5 + ["50"] * 5
+    assert all(c["scenario.case_tags"] == "[kept]" for c in cases)
+    assert all(float(c[gap]) < 3 for c in cases)
+
+
+def test_a_case_value_python_meets_frees_the_draws_of_an_or() -> None:
+    # `v / 3.6 >= 10` holds at v = 36 in Python, so `or d > 5` leaves d any
+    # value; Z3's exact arithmetic refused the sweep for d in [0, 4] and
+    # drew every d above 5 for d in [0, 10] (#4055).
+    relation = "scenario.v / 3.6 >= 10 or scenario.d > 5"
+    sweep = {
+        "constraints": {"scenario.d": _uniform(0.0, 4.0)},
+        "relations": [relation],
+        "samples": 5,
+    }
+    cases = expand_sweep(sweep, None, ["scenario.v=36"], scenario="s")
+    assert len(cases) == 5
+    sweep["constraints"] = {"scenario.d": _uniform(0.0, 10.0)}
+    sweep["samples"] = 40
+    cases = expand_sweep(sweep, None, ["scenario.v=36"], scenario="s")
+    drawn = [float(_values_typed(c)["scenario.d"]) for c in cases]
+    assert sum(d <= 5 for d in drawn) >= 10
+
+
+def test_a_case_value_python_divides_by_zero_fails_a_mixed_relation() -> None:
+    # 36 / 3.6 - 10 is 0 in Python, so the relation fails at v = 36 for
+    # every d in [0, 4]; Z3 had a divisor a hair from 0 and kept the case,
+    # drawing a d that fails it (#4055).
+    sweep = {
+        "constraints": {
+            "v": [{"type": "values", "values": [20, 36]}],
+            "d": _uniform(0.0, 4.0),
+        },
+        "relations": ["d > 5 or 1 / (v / 3.6 - 10) < 0"],
+        "samples": 2,
+    }
+    cases = [_values_typed(c) for c in expand_sweep(sweep, None, scenario="s")]
+    assert [c["v"] for c in cases] == ["20", "20"]
+
+
+@pytest.mark.parametrize(
+    ("sweep", "expected"),
+    [
+        (
+            {
+                "constraints": {
+                    "c": [{"type": "values", "values": [20, 40]}],
+                    "d": _uniform(0.0, 50.0),
+                },
+                "relations": ["d >= c / 2 + 1", "d < c"],
+                "samples": 2,
+                "seed": 7,
+            },
+            [
+                ["c=20", "d=19.383901127"],
+                ["c=20", "d=13.921489083"],
+                ["c=40", "d=36.68320216"],
+                ["c=40", "d=29.507053394"],
+            ],
+        ),
+        (
+            {
+                "constraints": {
+                    "c": [{"type": "values", "values": [0, 2]}],
+                    "d": _uniform(0.0, 8.0),
+                },
+                "relations": ["c == 0 or d / c > 1.5"],
+                "samples": 3,
+            },
+            [
+                ["c=0", "d=4.423965384"],
+                ["c=0", "d=7.149543548"],
+                ["c=0", "d=5.947835708"],
+                ["c=2", "d=7.619931384"],
+                ["c=2", "d=4.940118383"],
+                ["c=2", "d=3.114669738"],
+            ],
+        ),
+        (
+            # Drawn one after another from Z3's models: a relation folded
+            # where nothing needed folding would hand Z3 another formula.
+            {
+                "constraints": {
+                    "c": [{"type": "values", "values": [1, 2]}],
+                    "d": _uniform(-5.0, 5.0),
+                    "f": _uniform(0.0, 1.0),
+                },
+                "relations": [
+                    "abs(d) <= max(c, f * 4)",
+                    "not (c == 1 and d > 0.5)",
+                    "d + f == c",
+                ],
+                "samples": 3,
+                "seed": 11,
+            },
+            [
+                ["c=1", "d=0.022899178", "f=0.977100822"],
+                ["c=1", "d=0.195839683", "f=0.804160317"],
+                ["c=1", "d=0.007712402", "f=0.992287598"],
+                ["c=2", "d=1.78325955", "f=0.21674045"],
+                ["c=2", "d=1.962239936", "f=0.037760064"],
+                ["c=2", "d=1.271180169", "f=0.728819831"],
+            ],
+        ),
+    ],
+)
+def test_a_mixed_relation_python_and_z3_agree_on_draws_as_before(
+    sweep: dict[str, Any], expected: list[list[str]]
+) -> None:
+    # Only what Python evaluates otherwise than Z3 is folded (#4055): these
+    # sweeps draw what they drew before it.
+    assert expand_sweep(sweep, None, scenario="s") == expected
+
+
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_a_drawn_value_is_not_rounded_out_of_a_narrow_relation(seed: int) -> None:
     # Rounded to 1e-9 after the relations were checked, the override broke

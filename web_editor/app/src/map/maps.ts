@@ -44,6 +44,11 @@ export interface LoadedMap {
   geoReference: string | null;
 }
 
+/** The file name of a path, without its `.gz`: a loaded map's name. */
+export function basename(p: unknown): string {
+  return typeof p === "string" ? (p.split(/[\\/]/).pop() ?? "").replace(/\.gz$/, "") : "";
+}
+
 /** The map a document names, when it is one the site ships. */
 export function builtinFor(docMap: Record<string, any> | undefined): BuiltinMap | null {
   if (!docMap) return BUILTIN_MAPS[0];
@@ -101,12 +106,17 @@ export async function saveUserMap(
   name: string,
   osm: ArrayBuffer,
   xodr: ArrayBuffer | null,
+  key = `${name.replace(/[^\w.-]+/g, "_")}-${Date.now().toString(36)}`,
 ): Promise<string> {
-  const key = `${name.replace(/[^\w.-]+/g, "_")}-${Date.now().toString(36)}`;
   await tx("readwrite", (s) =>
     s.put({ key, name, osm, xodr, savedAt: new Date().toISOString() } satisfies StoredMap),
   );
   return key;
+}
+
+/** Whether the map stored under *key* is still in this browser. */
+export async function hasUserMap(key: string): Promise<boolean> {
+  return (await tx("readonly", (s) => s.count(key))) > 0;
 }
 
 export async function listUserMaps(): Promise<{ key: string; name: string; savedAt: string }[]> {

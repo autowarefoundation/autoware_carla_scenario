@@ -75,12 +75,15 @@ class TrafficSignalControllerAction(BaseAction):
         """Show the named phase, and let the cycle continue from it."""
         controller = find_signal_controller(self._controller)
         if controller is None:
-            logger.warning(
-                "TrafficSignalControllerAction [%s]: no controller named '%s' "
-                "is running; this scenario declares none by that name",
-                self.label,
-                self._controller,
-            )
+            # Looked up again on every tick a repeating action executes: said
+            # once a run, not every tick (#2430).
+            if self._report_missing():
+                logger.warning(
+                    "TrafficSignalControllerAction [%s]: no controller named "
+                    "'%s' is running; this scenario declares none by that name",
+                    self.label,
+                    self._controller,
+                )
             return
 
         if controller.change_phase_to(self._phase, world):

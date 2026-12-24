@@ -139,7 +139,7 @@ naming it; the bone names are those of CARLA's walkers (`crl_arm__L`,
 |---|---|---|
 | `entity_name` | | The pedestrian |
 | `motion_path` | | The `.npz`; a relative path is taken from the working directory |
-| `fps` | the file's, else 30 | Frames per second; finite and positive |
+| `fps` | the file's, else 30 | Frames per second; finite, positive and at most 10000 (`MAX_MOTION_FPS`), given or the file's |
 | `loop` | `False` | Play the motion over again when it ends |
 | `duration_s` | `None` | Stop after this long (finite and positive); `None`: when the motion ends, or, looping, at the scenario's end |
 | `upper_body_only` | `True` | Drive the spine, neck and arms only (animation domain); `False`: the whole body (animation and movement) |
@@ -230,6 +230,20 @@ The generator and the action talk over
 z-up frame (CARLA's world with y negated). The generator receives joint
 positions, and the action turns them into bone directions
 (`pedestrian.skeleton.directions_from_joints`).
+
+What the generator answers is checked as it arrives
+([#4092](https://github.com/autowarefoundation/autoware_carla_scenario/issues/4092)):
+
+- Negotiate's frame rate must be finite, positive and at most 10000 fps
+  (`pedestrian.contract.MAX_MOTION_FPS`, the same bound a SOMA file's rate
+  has): every frame number is a time times the rate, and a larger one
+  overflows mid-run. A rate outside it fails the action with a `RuntimeError`
+  when it starts; the walker is handed back first.
+- A frame's heading is taken modulo a turn, into `[-pi, pi]`: a generator
+  may wind it on past a turn.
+- A frame whose heading, root or a joint is NaN or infinite is refused: the
+  action logs a warning, ends its motion and hands the walker back, and the
+  run goes on.
 
 ### Keyframes
 

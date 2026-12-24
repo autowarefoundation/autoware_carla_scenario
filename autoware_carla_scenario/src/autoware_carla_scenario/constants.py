@@ -17,6 +17,11 @@ EGO_ROLE_NAME: EntityRole = EntityRole.ego()
 # the map to measure a blueprint, and the vehicle-ahead measures skip.
 BUMPER_PROBE_ROLE_NAME: str = "bumper_probe"
 
+# The end time of a stalled object with no ``end_time`` (TeraSim's ``-1``):
+# never.  Here, not in actions.stalled_object, so the validator compares a
+# card's start time with it without loading the actions and CARLA (#4067).
+STALLED_OBJECT_FOREVER_S: float = 1.0e9
+
 # Default port for the CARLA TrafficManager.
 # The CARLA default (8000) often conflicts with other services (e.g. VS Code),
 # so we use a different port to avoid ``RuntimeError: std::exception``.

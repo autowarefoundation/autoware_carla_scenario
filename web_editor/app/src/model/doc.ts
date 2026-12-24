@@ -3,7 +3,7 @@
 // the parts the editor reads are typed; everything else -- including keys
 // this version of the editor does not know -- is carried through untouched.
 
-import { migrateDocument } from "./migrations";
+import { migrateDocument, unwrapDocument } from "./migrations";
 import {
   actionSpec,
   conditionSpec,
@@ -106,11 +106,7 @@ export function normaliseDocument(input: unknown): ScenarioDocument {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new Error("A scenario document is a YAML mapping");
   }
-  let doc = input as Record<string, any>;
-  // A draft wrapper ({document: {...}}), as persistence.load_document reads.
-  if (doc.document && typeof doc.document === "object" && !("entities" in doc)) {
-    doc = doc.document;
-  }
+  const doc = unwrapDocument(input as Record<string, unknown>);
   // An older format brought to the current one; a newer one refused.
   const out = migrateDocument(doc) as ScenarioDocument;
   if (!Array.isArray(out.entities)) out.entities = [];
