@@ -13,8 +13,9 @@ from typing import Any
 import pytest
 import yaml
 
-from autoware_carla_scenario.authoring import models
+from autoware_carla_scenario.authoring import models, package_upgrade
 from autoware_carla_scenario.authoring.compiler import compile_document
+from autoware_carla_scenario.authoring.document_migrations import migrate_document
 from autoware_carla_scenario.authoring.models import (
     ActionNode,
     ConditionNode,
@@ -200,16 +201,67 @@ def test_a_node_built_in_code_keeps_its_id() -> None:
     assert rebuilt.assertions.fail_conditions[0].id == collision.id
 
 
-def test_upgrade_freezes_the_ids_a_load_gives(tmp_path: Path) -> None:
+def test_upgrade_keeps_the_ids_a_load_gives(tmp_path: Path) -> None:
     package = export_package(new_document(), tmp_path / "exported", **OFFLINE).root
     path = package / "src/my_cut_in_scenario/document.yaml"
     data = _strip_ids(yaml.safe_load(path.read_text()))
     data.pop("ui", None)
     path.write_text(yaml.safe_dump(data))
+    written = path.read_bytes()
     loaded = load_document(path)
 
     upgrade_package(package, **OFFLINE)
 
+    # A current-format document is kept as written (#4142): its ids are
+    # still the ones its places derive, the same on every read.
+    assert path.read_bytes() == written
+    upgraded = load_document(path)
+    assert _ids(upgraded) == _ids(loaded)
+    assert _labels(upgraded) == _labels(loaded)
+    assert document_digest(upgraded) == document_digest(loaded)
+
+
+def test_upgrade_writes_the_ids_into_a_document_it_migrates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = export_package(new_document(), tmp_path / "exported", **OFFLINE).root
+    path = package / "src/my_cut_in_scenario/document.yaml"
+    data = _strip_ids(yaml.safe_load(path.read_text()))
+    data.pop("ui", None)
+    path.write_text(yaml.safe_dump(data))
+    # A format 2 that format 1 migrates to unchanged: there is no migration yet.
+    monkeypatch.setattr(models, "DOCUMENT_FORMAT_VERSION", 2)
+    monkeypatch.setattr(package_upgrade, "DOCUMENT_FORMAT_VERSION", 2)
+    monkeypatch.setattr(
+        models,
+        "migrate_document",
+        lambda data, target: migrate_document(data, target, {1: dict}),
+    )
+    loaded = load_document(path)
+
+    upgrade_package(package, **OFFLINE)
+
+    written = yaml.safe_load(path.read_text())
+    assert [a["id"] for a in written["actions"]] == [a.id for a in loaded.actions]
+    upgraded = load_document(path)
+    assert _ids(upgraded) == _ids(loaded)
+    assert _labels(upgraded) == _labels(loaded)
+    assert document_digest(upgraded) == document_digest(loaded)
+
+
+def test_migrate_to_an_output_writes_the_ids_in(tmp_path: Path) -> None:
+    from autoware_carla_scenario.authoring.document_cli import main
+
+    path = tmp_path / "document.yaml"
+    path.write_text(yaml.safe_dump(_id_less()))
+    loaded = load_document(path)
+    before = path.read_bytes()
+
+    # In place, a current-format document is left as written ...
+    assert main(["migrate", str(path), "-i"]) == 0
+    assert path.read_bytes() == before
+    # ... and ``-o`` writes the ids its places derive into it.
+    assert main(["migrate", str(path), "-o", str(path)]) == 0
     written = yaml.safe_load(path.read_text())
     assert [a["id"] for a in written["actions"]] == [a.id for a in loaded.actions]
     upgraded = load_document(path)
