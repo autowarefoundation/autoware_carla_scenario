@@ -1119,11 +1119,15 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
     rounded through a float, which holds integers exactly only up to 2**53
     (#4097).
     """
-    refused = ValueError(f"{name} must be a whole number, got {shown(value)}")
+    original = value
+
+    def refused() -> ValueError:
+        return ValueError(f"{name} must be a whole number, got {shown(original)}")
+
     if _blank(value):
         return None
     if isinstance(value, bool):
-        raise refused
+        raise refused()
     if isinstance(value, int):
         return value
     if isinstance(value, (bytes, bytearray)):
@@ -1131,7 +1135,7 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
         try:
             value = bytes(value).decode("ascii")
         except UnicodeDecodeError:
-            raise refused from None
+            raise refused() from None
     if getattr(getattr(value, "dtype", None), "kind", None) == "b" or (
         # numpy's ndim is an int; a stand-in's (a mock's) is not (#1906).
         isinstance(getattr(value, "ndim", 0), int) and getattr(value, "ndim", 0) != 0
@@ -1139,7 +1143,7 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
         # numpy's bool_ (or a 0-d bool array), which float() takes as 0 or
         # 1 (#1902); and an array of one element, which the numpy on Python
         # 3.10 (2.2) still converts (#1904).
-        raise refused
+        raise refused()
     if isinstance(value, str):
         try:
             return int(value.strip())
@@ -1158,12 +1162,12 @@ def _whole_number(name: str, value: Any) -> Optional[int]:
     except _NOT_A_NUMBER:
         # OverflowError: too big for a float, but no int (Fraction(10**400))
         # (#1652).
-        raise refused from None
+        raise refused() from None
     if not math.isfinite(number) or not number.is_integer():
-        raise refused
+        raise refused()
     whole = _exact_whole(value, number)
     if whole is None:
-        raise refused
+        raise refused()
     return whole
 
 

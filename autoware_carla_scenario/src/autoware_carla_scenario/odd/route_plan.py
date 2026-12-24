@@ -12,7 +12,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional, Sequence
 
-from ..map_fit import _lanelet_id
 
 if TYPE_CHECKING:
     from lanelet2.core import ConstLanelet, LaneletMap
@@ -94,8 +93,12 @@ def _lanelet(lanelet_map: LaneletMap, lanelet_id: int, what: str) -> ConstLanele
         RouteError: naming *what*, for an id that is no whole number or a
             lanelet not in the map.
     """
+    # map_fit pulls in omegaconf, which importing the odd package does not.
+    from ..map_fit import _lanelet_id  # noqa: PLC0415
+
     try:
-        whole = _lanelet_id(f"the {what}'s lanelet id", lanelet_id)
+        # A plain int, as int() gave: an IntEnum is no id to report.
+        whole = int(_lanelet_id(f"the {what}'s lanelet id", lanelet_id))
     except ValueError as exc:
         raise RouteError(str(exc)) from exc
     layer = lanelet_map.laneletLayer

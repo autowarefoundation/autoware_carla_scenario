@@ -6,6 +6,7 @@ Routed for real on the nishishinjuku fixture map, loaded once for the module
 
 from __future__ import annotations
 
+import enum
 import json
 import logging
 import math
@@ -16,6 +17,7 @@ from typing import Any, Iterator
 
 import numpy as np
 import pytest
+import yaml
 
 import lanelet2.geometry
 
@@ -1115,6 +1117,37 @@ class TestExpectedCoverage:
             _lanelet(lanelet_map, value, "start")
         assert asked == [exact]
         assert type(asked[0]) is int
+
+    def test_an_int_subclass_id_is_a_plain_int(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        # Master's int() gave a plain int, which a report dumps as YAML and
+        # prints as a number; an IntEnum or int subclass would not (#4097).
+        class Lanelets(enum.IntEnum):
+            START = 203
+            TURN = 411
+
+        class Id(int):
+            pass
+
+        ids = _route_of([Lanelets.START, Id(411)])
+        assert ids == [203, 411]
+        assert [type(i) for i in ids] == [int, int]
+        coverage = _cover(default_odd(), [Lanelets.START, Id(411)], nishishinjuku)
+        assert [type(i) for i in coverage.lanelet_ids] == [int, int]
+        yaml.safe_dump(coverage.describe())  # a subclass is no YAML int
+        asked: list[Any] = []
+
+        def exists(lanelet_id: Any) -> bool:
+            asked.append(lanelet_id)
+            return False
+
+        lanelet_map: Any = SimpleNamespace(laneletLayer=SimpleNamespace(exists=exists))
+        for value in (Lanelets.TURN, Id(411)):
+            with pytest.raises(RouteError, match="names lanelet 411, not in"):
+                _lanelet(lanelet_map, value, "start")
+        assert asked == [411, 411]
+        assert [type(i) for i in asked] == [int, int]
 
     @pytest.mark.parametrize("route", [203, "203", b"203", object()])
     def test_a_route_that_is_no_list_of_ids(
