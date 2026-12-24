@@ -75,7 +75,7 @@ from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from ..seed import DEFAULT_SEED
 from ..value_text import shown
-from .bindings import Binding, parse_binding
+from .bindings import Binding, parse_binding, walk_back_sibling
 
 # The lanelet key a walk-back moves is bindings's (#1697); the
 # name it had here stays importable from here.
@@ -300,7 +300,8 @@ def expand_sweep(
             target key, or a ``case_index``
             that is not a non-negative whole number or is past the cases it
             expands to, or a ``sweep.distinct`` key no lanelet case sets
-            (#3871), or an argument sets a key a case sets (a grid's, a
+            (#3871), or a ``sweep.exclude`` key no lanelet case or route
+            match can set (#4126), or an argument sets a key a case sets (a grid's, a
             distribution's, a drawn case's, a lanelet case's or a route
             match's), or one
             of *arguments* or *composed* is a Hydra sweep (``seed=1,2``,
@@ -1827,9 +1828,14 @@ def _lanelet_cases(
 
     *sweep* has passed :func:`check_constraint_keys`.
 
+    A ``sweep.exclude`` key that no case can set -- none of the keys the
+    sweep declares, :func:`_declared_lanelet_keys` -- is refused before the
+    map is matched (:func:`_refuse_exclude_keys_undeclared`, #4126).
+
     Raises:
         ValueError: If the constraints, bindings or exclusions do not parse,
-            or the constraints are empty.
+            or the constraints are empty, or a ``sweep.exclude`` key is none
+            a case can set.
     """
     constraints_cfg = _split_constraints(sweep)[0]
     # Constraints are keyed by the target parameter (e.g. ego.spawn_lanelet_id);
@@ -1842,6 +1848,12 @@ def _lanelet_cases(
         constraints.extend(parse_constraint(c) for c in constraint_list)
     if not constraints or target_key is None:
         raise ValueError("sweep.constraints is empty; nothing to expand.")
+    # Before the map is matched: what a case can set does not depend on it,
+    # so a key no case can set is refused on any map (#4126).
+    _refuse_exclude_keys_undeclared(
+        _declared_lanelet_keys(target_key, sweep.get("bindings") or {}),
+        sweep.get("exclude") or {},
+    )
 
     # The map's shared features' graph: the constraints and the bindings
     # read the same features (its stop lines, its traffic side) through it.
@@ -1977,6 +1989,96 @@ def _bind_case(
             )
             raw[moved] = result.lanelet_id_override
     return values, raw, None
+
+
+def _declared_lanelet_keys(target_key: str, bindings: Mapping[Any, Any]) -> list[str]:
+    """Every key a lanelet case of the sweep can set, in the order it
+    declares them, whatever the map (#4126): the constraints' *target_key*,
+    each ``sweep.bindings`` key, and the lanelet key beside each binding key
+    that is a spawn's ``s`` (:func:`.bindings.walk_back_sibling`:
+    ``<prefix>.s`` -> ``<prefix>.lanelet_id``, ``spawn_s`` ->
+    ``spawn_lanelet_id``, ``goal_s`` -> ``goal_lanelet_id``), which a
+    walk-back or walk-forward moves when it moves the spawn.
+
+    :func:`_bind_case` writes no other key: the target key, a binding's own
+    key and, for a result with a ``lanelet_id_override``, that key's sibling
+    (:func:`_walk_back_lanelet_key`, which refuses a key without one).  A
+    sibling is declared whether or not a pick walks on a given map or
+    offset, as a case may set it.
+    """
+    keys: list[str] = [target_key]
+    for key in (str(k) for k in bindings):
+        for declared in (key, walk_back_sibling(key)):
+            if declared is not None and declared not in keys:
+                keys.append(declared)
+    return keys
+
+
+def _refuse_exclude_keys_undeclared(
+    declared: Sequence[str], exclude: Mapping[Any, Any]
+) -> None:
+    """Refuse a ``sweep.exclude`` key that no lanelet case can set, one not
+    *declared* (:func:`_declared_lanelet_keys`), #4126: it would drop no
+    case, and the cases would run as if nothing were excluded.  Such a key
+    is a misspelling, or one only the grid, the config, an argument, the
+    distributions or the ODD draws set, none of which ``sweep.exclude``
+    reads.  A declared key is kept whether or not its values match any
+    case's, or any case on this map sets it.
+
+    Raises:
+        ValueError: If a key of *exclude* is not *declared*, naming it and
+            the declared keys.
+    """
+    unset = [str(key) for key in exclude if str(key) not in declared]
+    if unset:
+        raise ValueError(
+            f"sweep.exclude names {', '.join(unset)}, which no lanelet case "
+            "sets (its target key, sweep.bindings or the lanelet key a "
+            "binding's walk moves), so it would drop no case; the cases set "
+            f"{', '.join(declared)}. Drop or correct the key."
+        )
+
+
+#: The keys a route match sets in its case (:func:`placed_route_matches`),
+#: which ``sweep.exclude`` can name in a route sweep: the ego's spawn, its
+#: goal (only with ``ego_goal``, but an export excludes the map's lanelets
+#: from it whatever the search, ``ROUTE_EXCLUDED_KEYS``) and the match's
+#: ``scenario.route.*`` keys (:meth:`~autoware_carla_scenario.route.model.RouteMatch.to_config`).
+_ROUTE_MATCH_KEYS: tuple[str, ...] = (
+    "ego.spawn_lanelet_id",
+    "ego.spawn_s",
+    "ego.goal_lanelet_id",
+    "ego.goal_s",
+    "scenario.route.index",
+    "scenario.route.lanelet_ids",
+    "scenario.route.start_s",
+    "scenario.route.end_s",
+    "scenario.route.segment_kinds",
+    "scenario.route.segment_ends",
+    "scenario.route.segment_lanelet_counts",
+    "scenario.route.junction_turns",
+)
+
+
+def _refuse_route_exclude_keys(
+    exclude: Mapping[Any, Any] | None, label: str = "sweep.exclude"
+) -> None:
+    """Refuse an *exclude* key that no route match sets (#4126): one not
+    in :data:`_ROUTE_MATCH_KEYS`, which would drop no match.  Such a key is
+    a misspelling, or one only the grid, the config, an argument, the
+    distributions or the ODD draws set.  The keys are the same for every
+    search, so it is refused whether or not the search matches anything.
+
+    Raises:
+        ValueError: Naming *label*, the keys and the keys a match sets.
+    """
+    unset = [str(key) for key in (exclude or {}) if str(key) not in _ROUTE_MATCH_KEYS]
+    if unset:
+        raise ValueError(
+            f"{label} names {', '.join(unset)}, which no route match sets, so it "
+            f"would drop no case; a match sets {', '.join(_ROUTE_MATCH_KEYS)}. "
+            "Drop or correct the key."
+        )
 
 
 def _refuse_distinct_keys_unset(
@@ -2227,14 +2329,19 @@ def expand_route(
     counted; so is one that holds a value *exclude* (``sweep.exclude``)
     names on one of those keys -- a spawn or goal lanelet, or a lanelet of
     ``scenario.route.lanelet_ids`` (any element of a list) -- #2454
-    (:func:`placed_route_matches`).
+    (:func:`placed_route_matches`).  A key of *exclude* no match sets (one
+    not in :data:`_ROUTE_MATCH_KEYS`) is refused, as it would drop nothing
+    (#4126).
 
     Raises:
-        ValueError: If ``route`` is not a well-formed route search.
+        ValueError: If ``route`` is not a well-formed route search, or
+            *exclude* names a key no route match sets.
     """
     from ..route.model import parse_route_search  # noqa: PLC0415
     from ..route.search import find_route_matches, search_features  # noqa: PLC0415
 
+    # Before the search: no match sets such a key, on any map (#4126).
+    _refuse_route_exclude_keys(exclude)
     spec = parse_route_search(route)
     # The map's shared features, for the search and every match's frame, so
     # the map's stop lines are read once.

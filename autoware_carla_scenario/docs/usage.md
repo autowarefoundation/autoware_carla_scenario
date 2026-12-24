@@ -633,7 +633,18 @@ A constraint sees the pick, not where a walk back or forward puts the spawn. Use
 `sweep.exclude` to drop a case by the values it ends up with once its bindings
 are applied. Each key lists the values a case may not hold there; numbers
 compare by value, so `10` names `10.0` and a quoted `"10"` (a bool is not `1`
-or `0`). For example,
+or `0`). A key no lanelet case can set would drop no case, so the expansion
+refuses it before it matches the map, naming `sweep.exclude`, the key and
+the keys the cases can set (#4126): a misspelling, or a key only the grid,
+the config, an argument, the distributions or the ODD draws set
+(`scenario.params.v`), none of which it reads. The keys a case can set are
+the ones the sweep declares, whatever the map: the constraints' target key,
+each `sweep.bindings` key, and the lanelet key beside a binding key that is
+a spawn's `s` (`<prefix>.s` -> `<prefix>.lanelet_id`, `spawn_s` ->
+`spawn_lanelet_id`, `goal_s` -> `goal_lanelet_id`), which a walk back or
+forward moves -- declared even where no pick walks. A declared key is kept
+when none of its values matches, as an empty
+`${map.no_3d_model_lanelet_ids}` leaves it. For example,
 this keeps a spawn walked back from a junction off the lanelets CARLA does not
 draw:
 
@@ -672,7 +683,13 @@ elements is listed, or when the whole list is (`[[6, 7]]` names the list
 ${map.no_3d_model_lanelet_ids}` drops a route through a lanelet CARLA does not
 draw. A route search (`sweep.route`, [Logical Scenarios from Routes](logical_scenarios.md))
 honours `sweep.exclude` too, on the spawn and goal it places and on
-`scenario.route.lanelet_ids`, before it counts its cases; a declarative run
+`scenario.route.lanelet_ids`, before it counts its cases. It refuses a key
+no match sets, whatever the search finds: one other than
+`ego.spawn_lanelet_id`, `ego.spawn_s`, `ego.goal_lanelet_id` and
+`ego.goal_s` (a search without `ego_goal` sets no goal, but an export
+excludes from it all the same) and the keys a match writes under
+`scenario.route` (`lanelet_ids`, `index`, `start_s`, ...; not `case_count`)
+(#4126). A declarative run
 that was not expanded keeps its route off the lanelets
 `scenario.route_exclude` lists, on the same keys, which an export sets to the
 same `${map.no_3d_model_lanelet_ids}`.
