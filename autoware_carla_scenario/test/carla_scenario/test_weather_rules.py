@@ -2125,6 +2125,117 @@ class TestFog:
             assert probes.intensity_level(density) != "none", (visibility, q, density)
 
 
+def _below_rules(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The warnings of a cause below the rules' lowest point (#4115)."""
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelname == "WARNING" and "below the lowest point" in r.getMessage()
+    ]
+
+
+class TestFogBelowTheRules:
+    """The default rules read the fog visibility from 15 m and hold their
+    15 m values below it, so a thinner range is warned of, and kept (#4115)."""
+
+    @pytest.mark.parametrize("fog", [0.5, 1.0, 5.0, 10.0, 14.99])
+    def test_a_fog_below_15_m_is_warned_of_and_kept(
+        self, fog: float, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            out = resolve_environment({"fog_visibility_range_m": fog})
+        (warning,) = _below_rules(caplog)
+        assert warning.startswith(f"environment: fog_visibility_range_m {fog:g} ")
+        assert "carla_fog_density's fog part (15)" in warning
+        assert "visibility's fog part (15)" in warning
+        # Kept, and read as the 15 m the rules start at: nothing changes.
+        at_15 = resolve_environment({"fog_visibility_range_m": 15.0})
+        assert out == {**at_15, "fog_visibility_range_m": fog}
+
+    @pytest.mark.parametrize("fog", [15.0, 15.001, 50.0, 400.0, 1600.0, 10000.0])
+    def test_a_fog_the_rules_cover_is_not(
+        self, fog: float, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            resolve_environment({"fog_visibility_range_m": fog, "time_of_day": "night"})
+        assert _below_rules(caplog) == []
+
+    def test_rules_written_below_15_m_read_a_thinner_fog(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A run's own rules that write the fog from 1 m are followed there,
+        and not warned of; below their own 1 m they are."""
+        path = tmp_path / "thick_fog.yaml"
+        path.write_text(
+            "version: 3\n"
+            "quantities:\n"
+            "  carla_fog_density:\n"
+            "    parts:\n"
+            "      fog:\n"
+            "        at: {fog_visibility_range: [1, 15, 50, 450, 800, 1599.99, 1600]}\n"
+            "        uniform:\n"
+            "          low:  [100, 95, 85, 50, 30, 10, 0]\n"
+            "          high: [100, 100, 95, 65, 45, 20, 0]\n"
+            "  visibility:\n"
+            "    parts:\n"
+            "      fog:\n"
+            "        at: {fog_visibility_range: [1, 15, 50, 150, 400, 1000]}\n"
+            "        uniform:\n"
+            "          low:  [0.8, 12, 40, 120, 250, 250]\n"
+            "          high: [1.2, 18, 60, 180, 400, 400]\n"
+        )
+        use_weather_rules(str(path))
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            out = resolve_environment({"fog_visibility_range_m": 1.0})
+        assert _below_rules(caplog) == []
+        assert out["visibility_m"] == pytest.approx(1.0)
+        assert out["fog_density"] == pytest.approx(100.0)
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            resolve_environment({"fog_visibility_range_m": 0.5})
+        (warning,) = _below_rules(caplog)
+        assert "visibility's fog part (1)" in warning
+
+    def test_rules_naming_the_default_points_still_read_and_warn(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A run's rules that change the fog's visibility at the default
+        part's own points (no ``at``) still read: the default points are
+        unchanged, and below them the warning holds."""
+        path = tmp_path / "fog.yaml"
+        path.write_text(
+            "version: 3\n"
+            "quantities:\n"
+            "  visibility:\n"
+            "    parts:\n"
+            "      fog:\n"
+            "        uniform:\n"
+            "          low:  [10, 35, 110, 240, 240]\n"
+            "          high: [16, 55, 170, 390, 390]\n"
+        )
+        use_weather_rules(str(path))
+        out = resolve_environment({"fog_visibility_range_m": 15.0}, {"visibility": 0.0})
+        assert out["visibility_m"] == pytest.approx(10.0)
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            resolve_environment({"fog_visibility_range_m": 5.0})
+        assert len(_below_rules(caplog)) == 1
+
+    def test_the_default_rules_start_the_fog_at_15_m(self) -> None:
+        """What the warning reads: every part that reads the fog visibility
+        starts at 15 m, the sampler's floor too (#4115)."""
+        rules = Rules.read(DEFAULT_RULES)
+        firsts = {
+            (quantity, part): points[0]
+            for quantity in rules.order
+            for part in rules.parts(quantity)
+            for name, points in rules.part_axes(quantity, part)
+            if name == "fog_visibility_range"
+        }
+        assert firsts == {
+            ("carla_fog_density", "fog"): 15.0,
+            ("visibility", "fog"): 15.0,
+        }
+
+
 class TestRoadWater:
     """The road's water the rain leaves: what an EnvironmentAction that sets
     the rain alone applies, the config's own (#2063)."""

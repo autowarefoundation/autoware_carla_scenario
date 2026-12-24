@@ -162,6 +162,34 @@ class TestConditions:
         assert weather.cloudiness == pytest.approx(97.5, abs=3.0)
         assert weather.wetness == pytest.approx(97.5, abs=3.0)
 
+    @pytest.mark.parametrize(("fog", "warned"), [(5.0, True), (15.0, False)])
+    def test_a_fog_below_the_rules_is_warned_of_when_it_runs(
+        self, fog: float, warned: bool, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The default rules read the fog visibility from 15 m: below it,
+        the action records the range it is given and warns that the rules
+        read it as 15 m (#4115)."""
+        from autoware_carla_scenario.odd import probes
+
+        world = _world()
+        world.id = 7
+        action = EnvironmentAction(fog_visibility_range_m=fog, label="thick")
+        with caplog.at_level("WARNING", logger="autoware_carla_scenario.weather_rules"):
+            action.execute(world)
+        warnings = [
+            r.getMessage()
+            for r in caplog.records
+            if "below the lowest point" in r.getMessage()
+        ]
+        assert probes.fog_visibility_range_m(world) == fog
+        if warned:
+            (warning,) = warnings
+            assert warning.startswith(
+                "EnvironmentAction 'thick': fog_visibility_range_m 5 "
+            )
+        else:
+            assert warnings == []
+
     def test_they_are_keyword_only(self) -> None:
         """A twelfth positional argument has nowhere to go."""
         positional: list = [None] * 11
