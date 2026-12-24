@@ -2,7 +2,8 @@
 
 Actors are named by their role (``ego``, ``npc1``), else by their blueprint;
 two with one name are told apart by the order they appear in (``name#2``).
-Ticks are keyed by their step on the 20 Hz clock (``round(t * 20)``), so
+Ticks are keyed by their step on the log's clock (``round(t / dt)``, ``dt``
+the ``world`` record's ``fixed_delta_seconds``, 0.05 s when it has none), so
 the two sides' ticks pair up although ``t`` is rounded to 3 decimals.
 """
 
@@ -15,15 +16,26 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..constants import FIXED_DELTA_SECONDS
+
 __all__ = [
+    "DEFAULT_TICK_S",
+    "TICK_HZ",
     "ActorState",
     "Trajectory",
     "TrajectoryError",
     "read_trajectory",
     "step_of",
+    "time_digits",
+    "time_of",
 ]
 
-#: Ticks per simulated second (``FIXED_DELTA_SECONDS`` is 0.05).
+#: The tick of a log whose ``world`` record has no ``fixed_delta_seconds``
+#: (the recorder leaves the default out).
+DEFAULT_TICK_S = FIXED_DELTA_SECONDS
+
+#: Ticks per simulated second at :data:`DEFAULT_TICK_S`.  A log may have
+#: another tick (``Trajectory.tick_s``): this is the default's only.
 TICK_HZ = 20
 
 
@@ -31,9 +43,28 @@ class TrajectoryError(ValueError):
     """A trajectory log that cannot be read."""
 
 
-def step_of(t: float) -> int:
-    """The tick *t* (scenario seconds) is on."""
-    return round(t * TICK_HZ)
+def step_of(t: float, tick_s: float = DEFAULT_TICK_S) -> int:
+    """The tick *t* (scenario seconds) is on, ticks of *tick_s* seconds."""
+    if tick_s == DEFAULT_TICK_S:
+        # Bit for bit as before a log had a tick of its own (#4136).
+        return round(t * TICK_HZ)
+    return round(t / tick_s)
+
+
+def time_of(step: int, tick_s: float = DEFAULT_TICK_S) -> float:
+    """The scenario time of tick *step*, ticks of *tick_s* seconds."""
+    if tick_s == DEFAULT_TICK_S:
+        return step / TICK_HZ
+    return step * tick_s
+
+
+def time_digits(tick_s: float) -> int:
+    """The decimals a time on ticks of *tick_s* is written with: 2, or as
+    many as the tick needs (0.025 s: 3), up to the log's 3."""
+    for digits in (2, 3):
+        if abs(round(tick_s, digits) - tick_s) < 1e-9:
+            return digits
+    return 3
 
 
 @dataclass(frozen=True)
@@ -64,6 +95,9 @@ class Trajectory:
     metrics: dict[str, dict[int, float]] = field(default_factory=dict)
     #: The last tick's ``t``.
     end_t: float | None = None
+    #: Simulated seconds per tick: the ``world`` record's
+    #: ``fixed_delta_seconds``, else :data:`DEFAULT_TICK_S`.
+    tick_s: float = DEFAULT_TICK_S
 
     def first_satisfied(self, condition: str) -> float | None:
         """When *condition* first held, or ``None``."""
@@ -128,12 +162,30 @@ def _lines(path: Path) -> list[dict[str, Any]]:
     return records
 
 
+def _tick_s(path: Path, records: list[dict[str, Any]]) -> float:
+    """The log's tick: its ``world`` record's ``fixed_delta_seconds``, or the
+    default when it has none (the recorder writes it only when it is not)."""
+    for record in records:
+        if record.get("type") != "world" or "fixed_delta_seconds" not in record:
+            continue
+        value = _number(record["fixed_delta_seconds"])
+        if value is None or value <= 0:
+            raise TrajectoryError(
+                f"{path}: fixed_delta_seconds is not a number > 0 "
+                f"({record['fixed_delta_seconds']!r})"
+            )
+        return value
+    return DEFAULT_TICK_S
+
+
 def read_trajectory(path: Path) -> Trajectory:
     """The actors, conditions, collisions and metrics of the log at *path*."""
-    trajectory = Trajectory()
+    records = _lines(path)
+    trajectory = Trajectory(tick_s=_tick_s(path, records))
+    tick_s = trajectory.tick_s
     names: dict[int, str] = {}
     seen: Counter[str] = Counter()
-    for record in _lines(path):
+    for record in records:
         kind = record.get("type")
         if kind == "actor":
             actor_id = record.get("id")
@@ -153,7 +205,7 @@ def read_trajectory(path: Path) -> Trajectory:
             if t is None or not isinstance(rows, list):
                 continue
             trajectory.end_t = t
-            step = step_of(t)
+            step = step_of(t, tick_s)
             for row in rows:
                 if not isinstance(row, list) or not row:
                     continue
@@ -186,7 +238,7 @@ def read_trajectory(path: Path) -> Trajectory:
             values = record.get("values")
             if t is None or not isinstance(values, dict):
                 continue
-            step = step_of(t)
+            step = step_of(t, tick_s)
             for name, value in values.items():
                 # A yes/no metric (collision_any, offroad, ...) is written
                 # true/false: it reads 1 while it holds and 0 while not (#3199).
