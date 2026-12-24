@@ -9,6 +9,7 @@ import {
   type ActionNode,
   type ConditionNode,
   conditionRoots,
+  egoStopDepartureIds,
   type ScenarioDocument,
   walkConditions,
 } from "./doc";
@@ -371,7 +372,8 @@ export function validateDocument(doc: ScenarioDocument, map: LaneletMap | null):
   const out: Issue[] = [];
   if (schema.document_schema) checkSchema(schema.document_schema, doc, "", out);
   const entityIds = new Set(doc.entities.map((e) => e.id));
-  const actionIds = new Set(doc.actions.map((a) => a.id));
+  const departures = egoStopDepartureIds(doc);
+  const actionIds = new Set([...doc.actions.map((a) => a.id), ...departures]);
   const controllers = new Set<string>(
     (doc.map?.traffic_signal_controllers ?? []).map((c: { name: string }) => c.name),
   );
@@ -390,6 +392,7 @@ export function validateDocument(doc: ScenarioDocument, map: LaneletMap | null):
     else seen.set(id, where);
   };
   doc.entities.forEach((e, i) => noteId(e.id, `entities[${i}]`));
+  departures.forEach((id, i) => noteId(id, `the departure from route.ego_stops[${i}]`));
   doc.actions.forEach((a, i) => noteId(a.id, `actions[${i}]`));
   for (const { root } of conditionRoots(doc))
     for (const c of walkConditions(root)) noteId(c.id, `condition ${c.id}`);
