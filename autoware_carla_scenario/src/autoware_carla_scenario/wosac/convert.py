@@ -44,7 +44,7 @@ from ..run_outputs import WOSAC_SUFFIX, wosac_agents_path
 
 # The trajectory log's reader and its frame math are the T4Scene export's.
 from ..t4_scene.convert import _Log, _MapFrame, _read_log, box_poses
-from ..t4_scene.grid import is_ego, scene_stem, step_frames
+from ..t4_scene.grid import is_ego, scene_stem
 from ..utils.clearance import HIDDEN_BELOW_M
 from ._proto import scenario_pb2, sim_agents_submission_pb2
 
@@ -377,8 +377,8 @@ def trajectory_log_to_rollout(
     if steps is not None:
         steps = checked_count(steps, "steps", 1, _INT32_MAX)
     given_ids = _checked_object_ids(object_ids or {})
-    stride = step_frames(STEP_S)
-    log = _read_log(path, stride)
+    log = _read_log(path, step_s=STEP_S)
+    stride = log.step_frames
     stem = scene_stem(path.name)
 
     current_frame = log.first_frame + current_index * stride

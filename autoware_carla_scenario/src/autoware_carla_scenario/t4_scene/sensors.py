@@ -24,12 +24,13 @@ from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np
 import numpy.typing as npt
+from t4scene.protobuf import common_pb2 as common
+from t4scene.protobuf import t4_scene_pb2 as pb
+from t4scene.protobuf.arrays import array_from_proto
 
 from ..atomic_file import write_text_atomically
 from ..constants import FIXED_DELTA_SECONDS
 from ..run_outputs import T4_FRAMES_SUFFIX
-from ._proto import common_pb2 as common
-from ._proto import t4_scene_pb2 as pb
 from .arrays import numeric_array
 
 if TYPE_CHECKING:
@@ -361,8 +362,8 @@ def fill_sensors(
     sensors: RunSensors,
     frames: Sequence[int],
     step: int,
-    first_frame: int,
     *,
+    tick_ns: int = _TICK_NS,
     every_rows: int = 1,
     max_bytes: int = MAX_SENSOR_BYTES,
 ) -> None:
@@ -377,7 +378,7 @@ def fill_sensors(
         sensors: The run's sensor data.
         frames: The rows' CARLA frames, *step* ticks apart.
         step: The ticks between two rows.
-        first_frame: The frame the scene's times count from.
+        tick_ns: The time one tick covers.
         every_rows: Only every this many rows, counted from the scene's
             current one, carries sensor data.
         max_bytes: The most sensor data to write.
@@ -416,8 +417,12 @@ def fill_sensors(
             "cameras out"
         )
 
+    # On the scene's own clock, which is the driver policy's session clock when
+    # the log has its decisions (t4_scene.decisions), not the log's.
+    start_ns = int(array_from_proto(scene.timestamps_ns)[0])
+
     def time_ns(frame: int) -> int:
-        return (frame - first_frame) * _TICK_NS
+        return start_ns + (frame - frames[0]) * tick_ns
 
     if sensors.sweeps is not None:
         for row in range(count):

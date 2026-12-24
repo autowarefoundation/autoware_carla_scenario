@@ -245,15 +245,14 @@ def test_a_tick_sumo_steps_by_must_be_whole_milliseconds() -> None:
             sumo_step(bad, None)
 
 
-def test_a_step_length_that_does_not_fit_the_tick_is_refused_with_the_config() -> None:
-    """Checked against the runner's tick when the config is read, before the
-    run starts CARLA."""
-    assert SumoBackendConfig.from_mapping({"step_length_s": 0.01}).step_length_s == (
-        pytest.approx(0.01)
-    )
-    for bad in (0.03, 0.0125, 1 / 30, 5e-10):
-        with pytest.raises(ValueError, match="step_length_s.*whole milliseconds"):
-            SumoBackendConfig.from_mapping({"step_length_s": bad})
+def test_sumo_step_is_checked_against_the_configured_world_tick() -> None:
+    from autoware_carla_scenario.traffic.sumo.signal_states import sumo_step
+
+    config = SumoBackendConfig.from_mapping({"step_length_s": 0.02})
+    assert sumo_step(0.02, config.step_length_s) == (0.02, 1)
+    assert sumo_step(0.04, config.step_length_s) == (0.02, 2)
+    with pytest.raises(ValueError, match="step_length_s.*whole milliseconds"):
+        sumo_step(0.05, config.step_length_s)
 
 
 def test_prepare_refuses_a_tick_that_is_not_whole_milliseconds(
@@ -9511,16 +9510,8 @@ def test_a_sumo_number_option_refuses_what_is_no_number_by_its_key(
         _sumo_option(group, key, 10**5000)
     # A valid number is kept, an int as its float.
     assert _sumo_option_value(_sumo_option(group, key, valid), group, key) == valid
-    if key == "step_length_s":
-        # No whole number of seconds divides the runner's 0.05 s tick, which
-        # the config is checked against: the int is refused for that.
-        with pytest.raises(ValueError, match="whole milliseconds"):
-            _sumo_option(group, key, 1)
-    else:
-        whole = _sumo_option_value(
-            _sumo_option(group, key, int(valid) or 1), group, key
-        )
-        assert type(whole) is float and whole == float(int(valid) or 1)
+    whole = _sumo_option_value(_sumo_option(group, key, int(valid) or 1), group, key)
+    assert type(whole) is float and whole == float(int(valid) or 1)
     if nullable:
         assert _sumo_option_value(_sumo_option(group, key, None), group, key) is None
 

@@ -8,9 +8,14 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from ..constants import FIXED_DELTA_SECONDS, tick_multiple
 from .convert import LOG_SUFFIX, checked_rear_axle_offset, write_t4_scene
-from .grid import checked_max_distance, sensor_rows, stem_collision, trajectory_logs
+from .grid import (
+    checked_max_distance,
+    checked_step,
+    sensor_rows,
+    stem_collision,
+    trajectory_logs,
+)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -40,7 +45,7 @@ def _main(argv: Optional[list[str]]) -> int:
         "--step",
         type=float,
         default=0.1,
-        help=f"the scene's time step in seconds, a multiple of the {FIXED_DELTA_SECONDS} s tick "
+        help="the scene's time step in seconds, a multiple of each log's physics tick "
         "(default 0.1)",
     )
     parser.add_argument(
@@ -118,7 +123,7 @@ def _main(argv: Optional[list[str]]) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     try:
-        tick_multiple(args.step, "--step")
+        checked_step(args.step, "--step", tick_s=None)
         sensor_rows(args.sensor_step, args.step, "--sensor-step")
         if not args.all_objects:
             # --all-objects takes every road user, so --max-distance is unread

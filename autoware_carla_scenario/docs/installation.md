@@ -200,6 +200,11 @@ converter separately when you need to generate a map.
 
 ### From a Wheel
 
+Installing the framework wheel also installs the [T4Scene SDK](https://pypi.org/project/t4scene/)
+from PyPI (`>=1.1.0,<2`).
+The optional [CARLA decision RPC](driver_interface.md#driving-with-t4scene-outputs)
+also requires a matching driver interface at both endpoints.
+
 A wheel installed outside a checkout (`pip install`, `uv pip install`) does
 not carry the built-in Nishishinjuku map's files. Its `map` config falls back
 to `data/nishishinjuku.osm` and `data/nishishinjuku_carla.xodr`, resolved
@@ -286,8 +291,10 @@ The package's runtime dependencies (declared in `pyproject.toml`):
   coverage; this package is its CARLA backend
 - `packaging>=23.0`, `tomli>=1.1.0` (Python < 3.11) — read a scenario
   package's `requires-python` for its wheelhouse
-- `carla-driver-interface>=2.9.0,<3`, `grpcio>=1.60`,
-  `protobuf>=4.25.0,<8` — the gRPC contract to an external driver policy
+- `carla-driver-interface>=2.11.0,<3`, `grpcio>=1.60`,
+  `protobuf>=6.31.1,<8` — the gRPC contract to an external driver policy
+- [T4Scene SDK](https://pypi.org/project/t4scene/) — live observations,
+  policy decisions, replay and Scene exports. The workspace pins v1.1.0.
 - `orjson>=3.13.0` — serialises the trajectory log
 - `sentry-sdk>=2.20,<4` (2.x and 3.x) — builds the [crash reports](crash_reports.md), written
   to files; nothing is sent unless `SCENARIO_CRASH_REPORT_DSN` is set

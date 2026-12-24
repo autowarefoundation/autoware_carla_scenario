@@ -9,13 +9,13 @@ from typing import Any, Optional
 
 import numpy as np
 import pytest
+from t4scene.protobuf import t4_scene_pb2 as pb
 
 from autoware_carla_scenario import t4
 from autoware_carla_scenario.driver.base import DriverCameraConfig
 from autoware_carla_scenario.t4_scene import T4SceneExporter, trajectory_log_to_t4_scene
 from autoware_carla_scenario.t4_scene import sensors as sensors_module
 from autoware_carla_scenario.t4_scene.__main__ import main
-from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2 as pb
 from autoware_carla_scenario.t4_scene.sensors import (
     SensorDataTooLargeError,
     camera_message,
@@ -104,6 +104,24 @@ def test_a_row_on_the_datas_tick_has_it(run_log: Path) -> None:
     scene = trajectory_log_to_t4_scene(run_log, step_s=0.05, lidar=True).scene
     assert _lidar_times(scene)[:5] == [None, 50, None, 150, None]
     assert not scene.HasField("cameras")
+
+
+def test_sensor_data_is_on_the_scenes_session_clock(run_log: Path) -> None:
+    """A log with a driver policy's decisions gives the scene the policy's
+    session clock, which its sensor data is on too."""
+    decision = {
+        "type": "driver_scene",
+        "frame": 100,
+        "timestamp_ns": 2_000_000_000,
+        "scene_id": "session",
+        "lanelet_ids": [],
+    }
+    with run_log.open("a") as stream:
+        stream.write(json.dumps(decision) + "\n")
+    scene = trajectory_log_to_t4_scene(run_log, lidar=True, cameras=True).scene
+    assert _numeric(scene.timestamps_ns)[0] == 2_000_000_000
+    assert _lidar_times(scene) == [None, 2050, 2150, 2250, 2350, 2450]
+    assert _camera_times(scene) == [None, 2050, 2150, 2250, 2350, 2450]
 
 
 def test_a_coarse_row_takes_the_newest_of_several(run_log: Path) -> None:
@@ -225,7 +243,6 @@ def test_too_much_sensor_data_is_refused_before_it_is_read(run_log: Path) -> Non
             read_run_sensors(dataset),
             list(range(100, 111, 2)),
             2,
-            100,
             max_bytes=4 * 64 * 48 * 3,
         )
     assert scene.SerializeToString(deterministic=True) == before

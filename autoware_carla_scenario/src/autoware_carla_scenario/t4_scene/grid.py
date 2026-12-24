@@ -20,7 +20,7 @@ import stat
 from pathlib import Path
 from typing import Optional
 
-from ..constants import EGO_ROLES, tick_multiple
+from ..constants import EGO_ROLES, FIXED_DELTA_SECONDS, tick_multiple
 from ..rerun import TRAJECTORY_SUFFIX
 from ..run_outputs import trajectory_stem
 
@@ -41,19 +41,20 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 
-def step_frames(step_s: float) -> int:
+def step_frames(step_s: float, tick_s: float = FIXED_DELTA_SECONDS) -> int:
     """The ticks in one step of *step_s* seconds.
 
     Raises:
         ValueError: If *step_s* is a bool or not a number
             (:func:`checked_step`), or not a positive multiple of the tick.
     """
-    return tick_multiple(checked_step(step_s), "step_s")
+    return tick_multiple(checked_step(step_s, tick_s=tick_s), "step_s", tick_s)
 
 
-def checked_step(step_s: float, key: str = "step_s") -> float:
-    """*step_s* as a float, which must be a number and a positive multiple of
-    the tick (:func:`~autoware_carla_scenario.constants.tick_multiple`).
+def checked_step(
+    step_s: float, key: str = "step_s", tick_s: Optional[float] = FIXED_DELTA_SECONDS
+) -> float:
+    """Validate a positive interval and, when known, its alignment to the tick.
 
     A bool is refused: Hydra reads ``step_s=true`` as one, and ``float()``
     would take it for 1 s, a valid step, so every scene would be written at
@@ -63,6 +64,8 @@ def checked_step(step_s: float, key: str = "step_s") -> float:
     Args:
         step_s: The step, seconds.
         key: The setting's name, which the error names (``t4scene.step_s``).
+        tick_s: Pass ``None`` before reading a log's recorded clock. The caller
+            then checks alignment with that clock before sampling any frames.
 
     Raises:
         ValueError: If *step_s* is a bool or not a number, or not a positive
@@ -75,7 +78,10 @@ def checked_step(step_s: float, key: str = "step_s") -> float:
         value = float(step_s)
     except (TypeError, OverflowError):
         raise error
-    tick_multiple(value, key)
+    if tick_s is not None:
+        tick_multiple(value, key, tick_s)
+    elif not math.isfinite(value) or value <= 0:
+        raise ValueError(f"{key} must be positive and finite, got {value!r}")
     return value
 
 
@@ -91,13 +97,15 @@ def sensor_rows(
     """
     if sensor_step_s is None:
         return 1
-    ticks = tick_multiple(checked_step(sensor_step_s, key), key)
-    rows, rest = divmod(ticks, step_frames(step_s))
-    if rest:
+    # Against the step alone: a log's own tick, which the step is a multiple
+    # of, need not be the default one.
+    value = checked_step(sensor_step_s, key, tick_s=None)
+    try:
+        return tick_multiple(value, key, step_s)
+    except ValueError:
         raise ValueError(
             f"{key}={sensor_step_s} is not a multiple of the scene's {step_s} s step"
-        )
-    return rows
+        ) from None
 
 
 def checked_max_distance(

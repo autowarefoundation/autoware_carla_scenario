@@ -1062,8 +1062,11 @@ def test_a_latched_handbrake_is_checked_after_every_brake_release_tick(
     # The init phase's release can leave the handbrake of a vehicle driven by
     # Ackermann control latched (autowarefoundation/autoware_carla_interface_v2#6): each tick the
     # brakes take to come off is followed by a check that releases it again.
+    from autoware_carla_scenario.entity.ego import EgoVehicle
     from autoware_carla_scenario.scenario_runner import _brake_release_ticks
 
+    ego = EgoVehicle()
+    observations: list[int] = []
     checks: list[tuple[int, int]] = []
     runners: list[ScenarioRunner] = []
 
@@ -1073,13 +1076,23 @@ def test_a_latched_handbrake_is_checked_after_every_brake_release_tick(
     with (
         patch.object(ScenarioRunner, "_release_vehicles") as release,
         patch.object(ScenarioRunner, "_release_latched_vehicles", side_effect=check),
+        patch.object(
+            ego, "spawn", return_value=SimpleNamespace(id=7, type_id="vehicle.x")
+        ),
+        patch.object(
+            ego,
+            "on_brake_release_tick",
+            side_effect=lambda world: observations.append(world.tick.call_count),
+        ),
     ):
         release.side_effect = lambda world: checks.append((0, world.tick.call_count))
-        _stand_in_run(tmp_path, runner_out=runners)
+        _stand_in_run(tmp_path, ego=ego, runner_out=runners)
 
     ticks = _brake_release_ticks(runners[0]._world)  # type: ignore[arg-type]
     (_, released_at), *rest = checks
     assert rest == [(n, released_at + n) for n in range(1, ticks + 1)]
+    # The driver still receives each frame while the runner releases the brakes.
+    assert observations == [frame for _, frame in rest]
 
 
 def test_the_recorder_is_handed_an_absolute_path_for_a_relative_output_dir(
@@ -1149,6 +1162,33 @@ def test_a_default_timeout_that_never_fires_is_refused_before_the_run_starts(
     scenarios[0].setup.assert_not_called()
     ego.spawn.assert_not_called()
     runners[0].reset_world.assert_not_called()  # type: ignore[attr-defined]
+
+
+def test_driver_termination_during_brake_release_precedes_pass_conditions(
+    tmp_path: Path,
+) -> None:
+    from autoware_carla_scenario.conditions import AlwaysTrueCondition
+    from autoware_carla_scenario.entity.externally_driven import ExternallyDrivenEgo
+    from autoware_carla_scenario.failure import FailureCategory
+
+    class StopsOnRelease(ExternallyDrivenEgo):
+        def on_brake_release_tick(self, world: Any) -> None:
+            self._terminate("stopped during brake release")
+
+    ego = StopsOnRelease()
+    with patch.object(
+        ego, "spawn", return_value=SimpleNamespace(id=7, type_id="vehicle.x")
+    ):
+        runner, _, _, result = _stand_in_run(
+            tmp_path, ego=ego, pass_conditions=[AlwaysTrueCondition(label="at_start")]
+        )
+    assert not result.passed
+    assert result.failure is not None
+    assert result.failure.category == FailureCategory.DRIVER
+    assert result.elapsed_seconds == 0.0
+    assert result.condition_statuses == []
+    backend: Any = runner._traffic_backend
+    backend.start.assert_not_called()
 
 
 def test_an_ego_that_gives_up_waiting_fails_the_run_before_it_begins(

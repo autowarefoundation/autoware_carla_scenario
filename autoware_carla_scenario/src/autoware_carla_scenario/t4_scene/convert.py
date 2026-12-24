@@ -3,14 +3,11 @@
 The trajectory log (``{stem}.trajectory.jsonl``, docs/trajectory_log.md) holds
 every vehicle, walker and traffic light of the run, tick by tick, in CARLA's
 world frame.  This module reads it back -- no CARLA, no run -- and writes it as
-a T4Scene, the Protobuf exchange contract of tier4/T4Scene
-(``t4_scene.proto``, release ``v1.1.0``): the ego's poses and motion, every other
+a Scene with the official T4Scene SDK. It includes the ego's poses and motion, every other
 road user near it as a box, and the lights' states on the lanelets they
 govern, on one uniform time grid, in Autoware's ``map`` frame, with the
-Lanelet2 map the run was on as a separate ``MapResource``.  With the map, the
-scene's route is the lanelets the ego drove along: its ``base_link`` walked
-along the map's lane graph as a live scene's road ahead is
-(:meth:`RouteGraph.match`).
+Lanelet2 map the run was on as a separate ``MapResource``.  The route follows the live observations or the recorded route changes.
+Only a log without either uses the path driven on the map.
 
 The ego's velocity is its ``base_link``'s, like its pose: the actor origin's
 the log records plus the lever arm ``w x r`` of its angular velocity, which
@@ -44,17 +41,24 @@ from typing import Any, NamedTuple, Optional
 import numpy as np
 import numpy.typing as npt
 import orjson
+from t4scene.protobuf import common_pb2 as common
+from t4scene.protobuf import control_outputs_pb2, planning_output_pb2
+from t4scene.protobuf import t4_scene_pb2 as pb
+from t4scene.protobuf.arrays import array_from_proto
 
 from ..atomic_file import write_bytes_atomically
-from ..constants import FIXED_DELTA_SECONDS
+from ..constants import FIXED_DELTA_SECONDS, tick_multiple
 from ..regular_file import open_regular
 from ..perception_fault import PerceivedCategory, PerceptionFault, t4_label
 from ..rerun import TRAJECTORY_SUFFIX
-from ..run_outputs import T4SCENE_MAP_SUFFIX, T4SCENE_SUFFIX
+from ..run_outputs import (
+    T4SCENE_MAP_SUFFIX,
+    T4SCENE_SUFFIX,
+    T4SCENE_PLANNING_SUFFIX,
+    T4SCENE_CONTROL_SUFFIX,
+)
 from ..utils.clearance import HIDDEN_BELOW_M
 from ..utils.light_lanes import LightLanes, elements_ahead, light_lanes
-from ._proto import common_pb2 as common
-from ._proto import t4_scene_pb2 as pb
 from .arrays import numeric_array as _array
 
 # The contract's codes and the reading of a nullable number are
@@ -82,15 +86,16 @@ from .frames import quaternions as _quaternions
 from .frames import rotations as _rotations
 from .grid import (
     checked_max_distance,
+    checked_step,
     indicator_at,
     is_ego,
     on_scene,
     scene_stem,
     sensor_rows,
-    step_frames,
 )
 from .map_resource import map_resource
 from .route import RouteGraph
+from .decisions import Decisions
 
 __all__ = [
     "LOG_SUFFIX",
@@ -136,10 +141,12 @@ def _finite_rows(values: npt.NDArray[np.float64]) -> npt.NDArray[np.bool_]:
 
 @dataclass(frozen=True)
 class T4SceneExport:
-    """A converted log: the scene, and the map resource it names (or ``None``)."""
+    """One recorded Scene with its optional map and original driver decisions."""
 
     scene: pb.T4Scene
     map_resource: Optional[pb.MapResource]
+    planning_outputs: Optional[planning_output_pb2.PlanningOutputs] = None
+    control_outputs: Optional[control_outputs_pb2.ControlOutputs] = None
 
 
 class _Actor(NamedTuple):
@@ -192,8 +199,10 @@ class _Log:
     #: The ego's routes to its goal as they changed (``route``): the frame
     #: each was written on and its lanelets, in order; absent from an older log.
     routes: list[tuple[int, list[int]]] = field(default_factory=list)
+    decisions: Decisions = field(default_factory=Decisions)
     #: Ticks between the scene's rows: only the ticks on that grid are kept.
     step_frames: int = 1
+    tick_ns: int = _TICK_NS
     #: Every light's state as of the last tick fed, folded from the deltas.
     current_lights: dict[int, str] = field(default_factory=dict)
     #: How a road user was reported to the policy on a grid frame, where a
@@ -251,6 +260,15 @@ class _Log:
                 changes[1].append(str(state))
         elif kind == "world":
             self.world = dict(record)
+            if "fixed_delta_seconds" in record:
+                self.tick_ns = (
+                    tick_multiple(
+                        float(record["fixed_delta_seconds"]),
+                        "fixed_delta_seconds",
+                        1e-6,
+                    )
+                    * 1000
+                )
         elif kind == "map":
             self.map = dict(record)
         elif kind == "traffic_light":
@@ -263,20 +281,23 @@ class _Log:
             self.result = dict(record)
         elif kind == "run":
             self.run = dict(record)
+        elif kind == "driver_scene":
+            self.decisions.observations[int(record["frame"])] = record
+        elif kind == "control":
+            if record["frame"] != self.last_frame:
+                raise ValueError(
+                    "recorded control frame does not match the current tick"
+                )
+            actor = record.get("actor")
+            if actor is not None and (
+                actor not in self.actors or not is_ego(self.actors[actor].role)
+            ):
+                raise ValueError("recorded control does not belong to the ego")
+            self.decisions.add_control(record)
         elif kind == "route":
             self.routes.append(
                 (int(record["frame"]), [int(i) for i in record["lanelet_ids"]])
             )
-
-    def route_at(self, frame: int) -> Optional[list[int]]:
-        """The lanelets of the ego's route on *frame*: the last ``route`` record
-        written by then, else the first written after (a route is made on the
-        policy's first step); ``None`` without a route then, or in a log
-        written before routes were recorded."""
-        held = [ids for at, ids in self.routes if at <= frame]
-        if held:
-            return held[-1] or None
-        return (self.routes[0][1] or None) if self.routes else None
 
     def forget_before(self, frame: int) -> None:
         """Drop the rows before *frame*: a live log keeps only a window."""
@@ -314,7 +335,7 @@ class _Log:
         ).reshape(-1)
 
 
-def _read_log(path: Path, step_frames: int) -> _Log:
+def _read_log(path: Path, *, step_s: float) -> _Log:
     """Read the log at *path* a record at a time.
 
     The last line of the file that holds anything is a killed run's tick cut
@@ -324,7 +345,8 @@ def _read_log(path: Path, step_frames: int) -> _Log:
     line after it, and a record that cannot be used wherever it is, are
     refused with the file and line number.
     """
-    log = _Log(step_frames=step_frames)
+    step_s = checked_step(step_s, tick_s=None)
+    log = _Log()
     # A line that is not JSON, refused only once a line follows it.
     cut: Optional[tuple[int, str]] = None
     # Only a regular file is opened: a FIFO named as a log blocked until a
@@ -341,6 +363,10 @@ def _read_log(path: Path, step_frames: int) -> _Log:
                 cut = (number, str(error))
                 continue
             try:
+                # A world record sets the tick before the first sample. Legacy
+                # logs without this metadata keep the default world clock.
+                if log.first_frame < 0 and record.get("type") == "tick":
+                    log.step_frames = tick_multiple(step_s, "step_s", log.tick_ns / 1e9)
                 log.feed(record)
             except (
                 ValueError,
@@ -495,6 +521,36 @@ def map_of(lanelet_map: Any, digest: str, network: Any = None) -> _Map:
     return _Map(map_resource(lanelet_map), digest, signals, lanes)
 
 
+def _local_map(log: _Log, lanelet2_path: Path) -> Optional[_Map]:
+    """A Lanelet2 map in the run's local frame (``local_x``/``local_y``), on
+    the scenes' ``map`` frame; ``None`` -- the run's own map then -- when that
+    frame is offset from the local one."""
+    from ..coordinate.projection import LOCAL_XY  # noqa: PLC0415
+
+    record = log.map or {}
+    if any(float(v) for v in (record.get("mgrs_offset") or ())) or float(
+        record.get("z_offset") or 0.0
+    ):
+        logger.warning(
+            "%s is in the run's local frame, which its map frame is offset from; "
+            "the scenes keep the run's own map",
+            lanelet2_path,
+        )
+        return None
+    path = lanelet2_path.resolve()
+    if not path.is_file():
+        logger.warning(
+            "The driver's local map %s is not here; writing without a map "
+            "(pass --lanelet2 to relocate it)",
+            path,
+        )
+        return None
+    # Every point at its local tags as it is read, so the resource, the lanes
+    # and the route graph (which places the points there again, a no-op) are
+    # all in that frame: not a projection of the auxiliary lat/lon.
+    return _read_map(path, None, LOCAL_XY, (path.stat().st_mtime_ns, None))
+
+
 def _load_map(
     log: _Log,
     lanelet2_path: Optional[Path],
@@ -504,6 +560,11 @@ def _load_map(
     """The run's Lanelet2 map, read as the run read it (so it lands in the frame
     the log's ``mgrs_offset`` and ``z_offset`` convert the poses into);
     ``None`` when there is none to read."""
+    first = next(iter(log.decisions.observations.values()), {})
+    if first.get("local_map"):
+        # A policy's map set uses local tags, even when the run map uses
+        # another projection. --lanelet2 can relocate that same file.
+        return _local_map(log, lanelet2_path or Path(first["local_map"]))
     record = log.map or {}
     lanelet2_record = record.get("lanelet2") or {}
     if lanelet2_path is None:
@@ -871,11 +932,8 @@ def trajectory_log_to_t4_scene(
         xodr_path: The OpenDRIVE file read for the map's origin, likewise.
         projector_type: The projection to read the map with, instead of the
             run's.
-        with_route: With the map, write the scene's route, the same on every
-            row: the route the ego was driving to its goal at the decision
-            anchor, as the log recorded it (``route``, what a driver policy's
-            road ahead ran along); else, in a log with none, the lanelets the
-            ego drove along (:func:`driven_route`).
+        with_route: Store the route available at each row, including reroutes
+            and withdrawals. Only logs without route observations use the driven path.
         lidar: Write the LiDARs' sweeps, from the run's T4 dataset
             (``{stem}.t4`` beside the log, ``t4.enabled``).
         cameras: Write the cameras' images, uncompressed, from there too.
@@ -896,9 +954,9 @@ def trajectory_log_to_t4_scene(
     if rear_axle_offset_m is not None:
         rear_axle_offset_m = checked_rear_axle_offset(rear_axle_offset_m)
     path = Path(log_path)
-    step = step_frames(step_s)
+    log = _read_log(path, step_s=step_s)
+    step = log.step_frames
     every_rows = sensor_rows(sensor_step_s, step_s)
-    log = _read_log(path, step)
     frames = list(range(log.first_frame, log.last_frame + 1, step))
     if not -len(frames) <= current_index < len(frames):
         raise ValueError(
@@ -923,9 +981,14 @@ def trajectory_log_to_t4_scene(
         rear_axle_offset_m=rear_axle_offset_m,
         source=str(path),
     )
+    decisions = log.decisions if log.decisions.observations else None
+    if decisions is not None:
+        log.routes = decisions.apply(scene, frames, log.tick_ns)
     if with_route and loaded is not None and loaded.route is not None:
-        recorded = log.route_at(frames[current_index % len(frames)])
-        _fill_route(scene, recorded if recorded else driven_route(scene, loaded.route))
+        if log.routes:
+            _recorded_routes(scene, frames, log)
+        else:
+            _fill_route(scene, driven_route(scene, loaded.route))
     if lidar or cameras:
         # Inside: it reads the dataset with the replay package, which reads
         # scenes with this one.
@@ -944,10 +1007,17 @@ def trajectory_log_to_t4_scene(
                 f"scene's is {rear_axle} m from it (rear_axle_offset_m)"
             )
         fill_sensors(
-            scene, sensors, frames, step, log.first_frame, every_rows=every_rows
+            scene, sensors, frames, step, tick_ns=log.tick_ns, every_rows=every_rows
         )
     return T4SceneExport(
-        scene=scene, map_resource=None if loaded is None else loaded.resource
+        scene=scene,
+        map_resource=None if loaded is None else loaded.resource,
+        planning_outputs=decisions.plans
+        if decisions and decisions.plans.outputs
+        else None,
+        control_outputs=decisions.controls
+        if decisions and decisions.controls.outputs
+        else None,
     )
 
 
@@ -955,8 +1025,7 @@ def ego_poses(ego: pb.EgoSequence) -> npt.NDArray[np.float64]:
     """The ego's planar ``base_link`` poses, ``[T, 3]`` x/y/yaw, from its
     ``poses_3d``: the translation's x and y and the rotation's heading, as the
     T4Scene derives them."""
-    rows = int(ego.poses_3d.shape[0])
-    transforms = np.frombuffer(ego.poses_3d.data, dtype="<f8").reshape(rows, 4, 4)
+    transforms = np.asarray(array_from_proto(ego.poses_3d))
     yaw = np.arctan2(transforms[:, 1, 0], transforms[:, 0, 0])
     return np.column_stack([transforms[:, 0, 3], transforms[:, 1, 3], yaw])
 
@@ -975,7 +1044,7 @@ def driven_route(scene: pb.T4Scene, graph: RouteGraph) -> list[int]:
     """
     ego = scene.ego
     poses = ego_poses(ego)
-    available = np.frombuffer(ego.available.data, dtype=np.bool_)
+    available = array_from_proto(ego.available)
     kept: list[npt.NDArray[np.float64]] = []
     for xy in poses[available, :2]:
         if not kept or float(np.linalg.norm(xy - kept[-1])) >= _ROUTE_SPACING_M:
@@ -991,8 +1060,33 @@ def _route_data(lanelet_ids: Sequence[int]) -> pb.RouteData:
     The route walks one lane per lanelet, so a segment has nothing else to
     choose between."""
     return pb.RouteData(
-        segments=[pb.RouteSegment(lane_ids=[int(i)]) for i in lanelet_ids]
+        segments=[
+            pb.RouteSegment(lane_ids=[int(i)], preferred_lane_id=int(i))
+            for i in lanelet_ids
+        ]
     )
+
+
+def _recorded_routes(scene: pb.T4Scene, frames: Sequence[int], log: _Log) -> None:
+    """Hold the most recent route, never a future route or an inferred replacement."""
+    start_ns = int(array_from_proto(scene.timestamps_ns)[0])
+    changes = iter(log.routes)
+    change = next(changes, None)
+    held = -1
+    indices = []
+    for frame in frames:
+        while change is not None and change[0] <= frame:
+            at, ids = change
+            held = -1
+            if ids:
+                held = len(scene.routes.rows)
+                route = _route_data(ids)
+                route.timestamp_ns = start_ns + (at - log.first_frame) * log.tick_ns
+                scene.routes.rows.append(route)
+            change = next(changes, None)
+        indices.append(held)
+    if scene.routes.rows:
+        scene.routes.indices.CopyFrom(_array(indices, "i8"))
 
 
 def _fill_route(scene: pb.T4Scene, lanelet_ids: Sequence[int]) -> None:
@@ -1071,7 +1165,7 @@ def log_to_scene(
     # run's clock's first frame too, once it has started; a run-up's scenes,
     # before it, from their first tick (t4_scene.live).
     scene.timestamps_ns.CopyFrom(
-        _array([(f - log.first_frame) * _TICK_NS for f in frames], "i8")
+        _array([(f - log.first_frame) * log.tick_ns for f in frames], "i8")
     )
     scene.frame_indices.CopyFrom(_array(frames, "i8"))
     _register_in_map_frame(scene)
@@ -1112,6 +1206,9 @@ def write_t4_scene(
     """Convert *log_path* and write ``{stem}.t4scene.pb`` and, with a map,
     ``{stem}.t4scene.map.pb`` beside it (or in *output_dir*).
 
+    Nonempty decision streams are saved as ``{stem}.t4scene.planning.pb``
+    and ``{stem}.t4scene.control.pb`` with the exported Scene ID.
+
     Each file is written in one rename (:func:`write_bytes_atomically`): a
     run killed while it writes leaves no truncated message, which would
     often still parse.  The scene goes last, and a scene of an earlier export
@@ -1128,9 +1225,18 @@ def write_t4_scene(
     export = trajectory_log_to_t4_scene(path, **options)
     directory = path.parent if output_dir is None else Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
-    stem = export.scene.scene_metadata.scene_id
+    stem = scene_stem(path.name)
     scene_path = directory / f"{stem}{SCENE_SUFFIX}"
     scene_path.unlink(missing_ok=True)
+    for suffix, batch in (
+        (T4SCENE_PLANNING_SUFFIX, export.planning_outputs),
+        (T4SCENE_CONTROL_SUFFIX, export.control_outputs),
+    ):
+        target = directory / f"{stem}{suffix}"
+        if batch is not None:
+            write_bytes_atomically(target, batch.SerializeToString(deterministic=True))
+        else:
+            target.unlink(missing_ok=True)
     map_path = directory / f"{stem}{MAP_SUFFIX}"
     if export.map_resource is None:
         map_path.unlink(missing_ok=True)

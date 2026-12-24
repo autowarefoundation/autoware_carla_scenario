@@ -24,6 +24,7 @@ ego:
 driver:
   # VisionPilot runs at the camera's 10 Hz.
   policy_timestep_s: 0.1
+  planning_timestep_s: null
   cameras:
     - logical_id: camera_front_narrow_50fov
       image_width: 1920

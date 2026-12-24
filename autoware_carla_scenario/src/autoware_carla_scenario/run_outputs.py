@@ -65,6 +65,8 @@ __all__ = [
     "RUN_FILE_SUFFIXES",
     "RUN_SUFFIXES",
     "SENSORS_SUFFIX",
+    "T4SCENE_PLANNING_SUFFIX",
+    "T4SCENE_CONTROL_SUFFIX",
     "T4SCENE_MAP_SUFFIX",
     "T4SCENE_SUFFIX",
     "T4_FRAMES_SUFFIX",
@@ -109,6 +111,8 @@ ENVIRONMENT_SUFFIX = "_environment.json"
 LOCK_SUFFIX = "_requirements.lock"
 #: The T4Scene of the trajectory log: ``{stem}.t4scene.pb``.
 T4SCENE_SUFFIX = ".t4scene.pb"
+T4SCENE_PLANNING_SUFFIX = ".t4scene.planning.pb"
+T4SCENE_CONTROL_SUFFIX = ".t4scene.control.pb"
 #: The map of that T4Scene: ``{stem}.t4scene.map.pb``.
 T4SCENE_MAP_SUFFIX = ".t4scene.map.pb"
 #: The CARLA frames the data of its T4 dataset was taken on:
@@ -151,6 +155,8 @@ RUN_FILE_SUFFIXES: tuple[str, ...] = (
     # The T4Scene of the trajectory log and its map (t4scene.enabled).
     T4SCENE_SUFFIX,
     T4SCENE_MAP_SUFFIX,
+    T4SCENE_PLANNING_SUFFIX,
+    T4SCENE_CONTROL_SUFFIX,
     # The frames of the T4 dataset's sensor data (t4.enabled).
     T4_FRAMES_SUFFIX,
     # The WOSAC rollout of the trajectory log and its agents (scenario-wosac
