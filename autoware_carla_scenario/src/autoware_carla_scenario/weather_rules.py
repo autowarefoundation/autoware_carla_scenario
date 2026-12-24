@@ -84,6 +84,7 @@ __all__ = [
     "custom_rules_in_use",
     "default_rules",
     "merged_visibility",
+    "relit_visibility",
     "resolve_environment",
     "road_water",
     "rule_values",
@@ -901,6 +902,19 @@ def merged_visibility(
                 merged[key] = value
     if merged == own:
         return visibility_m
+    return _carried_visibility(rules, visibility_m, own, merged)
+
+
+def _carried_visibility(
+    rules: Rules,
+    visibility_m: float,
+    own: Mapping[str, Any],
+    merged: Mapping[str, Any],
+) -> float:
+    """The visibility *merged* leaves at the quantile *visibility_m* is of
+    what *own* leaves (both settings by their ``environment`` key), under
+    *rules*; *visibility_m* where *own* leads to no visibility or it is
+    outside the range *own* leaves (a visibility given outright)."""
     _, _, inputs = _work_out_seen(own)
     if inputs is None:
         return visibility_m
@@ -912,6 +926,48 @@ def merged_visibility(
     if out.get("visibility_m") is None:
         return visibility_m
     return float(out["visibility_m"])
+
+
+def relit_visibility(
+    visibility_m: float,
+    run_conditions: Mapping[str, float],
+    run_labels: Mapping[str, str],
+    light: str,
+    new_light: str,
+) -> float:
+    """How far drivers see once an action that moves the sun, and names no
+    visibility, has run: the run's visibility *visibility_m*, seen in the
+    time of day *light* the sun rendered before the action, carried to the
+    time of day *new_light* it renders after it (#4114).
+
+    The run's causes are *run_conditions* (``rainfall_rate_mm_h``, ...) and
+    *run_labels* (``cloud_cover``), by their ``environment`` key
+    (:data:`CAUSE_SETTINGS`): the conditions an earlier action recorded.
+    *visibility_m* is read as the quantile it is of what they leave in
+    *light*, and the drivers get that quantile of what they leave in
+    *new_light* -- as :func:`merged_visibility` carries a mid-run
+    ``time_of_day`` (#3195), and as :func:`resolve_environment` reads the
+    sun as the light where no time of day is named (#2458).  So a day's fog
+    seen at night is the fog's night sight.
+
+    *visibility_m* is kept as it is where the light is the same (a sun moved
+    within the day), where the run recorded no cause, where the rules give
+    the causes no visibility, or where it is outside the range they give
+    (a visibility given outright).
+    """
+    rules = _backend().active_rules
+    if rules is None or light == new_light:
+        return visibility_m
+    causes: dict[str, Any] = {}
+    for run in (run_conditions, run_labels):
+        for key, value in run.items():
+            if key in CAUSE_SETTINGS and key != "time_of_day":
+                causes[key] = value
+    if not causes:
+        return visibility_m
+    own = {**causes, "time_of_day": light}
+    merged = {**causes, "time_of_day": new_light}
+    return _carried_visibility(rules, visibility_m, own, merged)
 
 
 #: CARLA's fields for the road's water, which the grip reads:

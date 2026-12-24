@@ -900,6 +900,102 @@ class TestVisibility:
         assert self._seen(world) == pytest.approx(expected["visibility_m"])
         forget_weather_conditions()
 
+    @pytest.mark.parametrize(
+        "config",
+        [
+            {"fog_visibility_range_m": 800.0},
+            {"fog_visibility_range_m": 150.0},
+            {"rainfall_rate_mm_h": 5.0},
+            {"rainfall_rate_mm_h": 5.0, "visibility_quantile": 0.2},
+        ],
+    )
+    def test_a_mid_run_sunset_keeps_the_runs_weather(
+        self, config: dict[str, Any]
+    ) -> None:
+        """Fog or rain by day in the config, then an action that only moves
+        the sun to night: the drivers see what the weather leaves at night,
+        as the same config at night, or a mid-run ``time_of_day: night``,
+        leaves them -- not the day's sight (#4114)."""
+        from autoware_carla_scenario.weather_rules import resolve_environment
+
+        world = self._mid_run(70.0, config)
+        day = self._seen(world)
+        expected = resolve_environment({**config, "time_of_day": "night"})
+        assert expected["visibility_m"] < day
+        EnvironmentAction(sun_altitude_angle=-30.0).execute(world)
+        relit = self._seen(world)
+        assert relit == pytest.approx(expected["visibility_m"])
+        # One world's visibility is kept at a time: read this one's first.
+        by_label = self._mid_run(70.0, config)
+        EnvironmentAction(
+            **resolve_environment({"time_of_day": "night", "visibility_quantile": 0.5})
+        ).execute(by_label)
+        if "visibility_quantile" not in config:
+            assert relit == pytest.approx(self._seen(by_label))
+        forget_weather_conditions()
+
+    def test_a_mid_run_sunrise_gives_the_day_back(self) -> None:
+        from autoware_carla_scenario.weather_rules import resolve_environment
+
+        config = {"rainfall_rate_mm_h": 5.0}
+        world = self._mid_run(70.0, config)
+        day = self._seen(world)
+        EnvironmentAction(sun_altitude_angle=-30.0).execute(world)
+        night = self._seen(world)
+        assert day is not None and night is not None and night < day
+        EnvironmentAction(sun_altitude_angle=70.0).execute(world)
+        assert self._seen(world) == pytest.approx(
+            resolve_environment(config)["visibility_m"]
+        )
+        forget_weather_conditions()
+
+    def test_a_sun_with_its_own_visibility_keeps_it(self) -> None:
+        world = self._mid_run(70.0, {"fog_visibility_range_m": 800.0})
+        EnvironmentAction(sun_altitude_angle=-30.0, visibility_m=320.0).execute(world)
+        assert self._seen(world) == 320.0
+        forget_weather_conditions()
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"sun_altitude_angle": 30.0},
+            {"sun_altitude_angle": 85.0, "sun_azimuth_angle": 200.0},
+            {"sun_azimuth_angle": 10.0},
+            {"sun_azimuth_angle": 350.0},
+        ],
+    )
+    def test_a_sun_moved_within_the_day_leaves_it(self, kwargs: dict[str, Any]) -> None:
+        world = self._mid_run(70.0, {"rainfall_rate_mm_h": 5.0})
+        day = self._seen(world)
+        EnvironmentAction(**kwargs).execute(world)
+        seen = self._seen(world)
+        assert day is not None and seen is not None and seen.hex() == day.hex()
+        forget_weather_conditions()
+
+    def test_a_sun_moved_within_the_night_leaves_it(self) -> None:
+        world = self._mid_run(
+            -45.0, {"fog_visibility_range_m": 50.0, "time_of_day": "night"}
+        )
+        night = self._seen(world)
+        EnvironmentAction(sun_altitude_angle=-30.0, sun_azimuth_angle=90.0).execute(
+            world
+        )
+        assert self._seen(world) == night
+        forget_weather_conditions()
+
+    def test_a_sunset_with_no_recorded_cause_leaves_it(self) -> None:
+        """A visibility given outright, or none at all: nothing to see again."""
+        forget_weather_conditions()
+        world = _world(sun_altitude_angle=70.0)
+        world.id = next(_world_ids)
+        EnvironmentAction(sun_altitude_angle=-30.0).execute(world)
+        assert self._seen(world) is None
+        EnvironmentAction(visibility_m=320.0).execute(world)
+        EnvironmentAction(sun_altitude_angle=70.0).execute(world)
+        EnvironmentAction(sun_altitude_angle=-30.0).execute(world)
+        assert self._seen(world) == 320.0
+        forget_weather_conditions()
+
     def test_a_mid_run_rain_at_night_is_seen_in_the_nights_light(self) -> None:
         from autoware_carla_scenario.weather_rules import resolve_environment
 

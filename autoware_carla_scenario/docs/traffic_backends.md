@@ -1865,9 +1865,13 @@ How a CARLA vehicle follows its SUMO vehicle is `vehicle_control`:
 as far as the run's weather lets a driver see. How far drivers see is
 worked out before the run from the conditions the run names
 ([Visibility follows the conditions](odd.md#visibility-follows-the-conditions));
-during the run only an `EnvironmentAction` given `visibility_m` changes it
-(one that sets the fog, the rain or the sun alone leaves the visibility as it
-was, so a mid-run fog change does not slow the traffic without one), and the
+during the run an `EnvironmentAction` given `visibility_m` changes it, and so
+does one that moves the sun into another light when the run recorded the
+weather drivers see through (the fog, the rain, the wind or the cloud cover),
+which is then seen in the new light (#4114); without such weather, or with a
+visibility given outright, a sun move keeps it; one that sets the fog or the rain alone leaves
+the visibility as it was, so a mid-run fog change does not slow the traffic
+without one, and the
 backend holds each of SUMO's own vehicles (ambient and background)
 to the speed its driver keeps in that distance: the weather rules'
 `sight_speed` ([Weather rules](odd.md#weather-rules)), which reads the
