@@ -10,14 +10,15 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
+from autoware_carla_scenario.authoring import models
 from autoware_carla_scenario.authoring.compiler import compile_document
 from autoware_carla_scenario.authoring.models import (
     ActionNode,
     ConditionNode,
     ScenarioDocument,
-    derive_missing_ids,
     derived_object_id,
 )
 from autoware_carla_scenario.authoring.package_export import export_package
@@ -127,7 +128,6 @@ def test_one_file_reads_the_same_in_another_process(tmp_path: Path) -> None:
 
 def test_a_document_with_its_ids_is_read_as_it_is() -> None:
     data = searched_cut_in().to_yaml_dict()
-    assert derive_missing_ids(data) is data
     document = ScenarioDocument.model_validate(data)
     assert document.to_yaml_dict() == data
     assert _labels(document) == _labels(ScenarioDocument.model_validate(data))
@@ -216,3 +216,66 @@ def test_upgrade_freezes_the_ids_a_load_gives(tmp_path: Path) -> None:
     assert _ids(upgraded) == _ids(loaded)
     assert _labels(upgraded) == _labels(loaded)
     assert document_digest(upgraded) == document_digest(loaded)
+
+
+def _walks(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every call of the walk that derives ids, by path, from now on."""
+    calls: list[str] = []
+    walk = models._walk_nodes
+
+    def counted(value: Any, path: str, visit: Any) -> None:
+        calls.append(path)
+        walk(value, path, visit)
+
+    monkeypatch.setattr(models, "_walk_nodes", counted)
+    return calls
+
+
+def _chain(depth: int, ids: bool) -> dict[str, Any]:
+    """A document with one fail condition, *depth* ``not`` deep."""
+    node: dict[str, Any] = {"type": "collision", "params": {}}
+    for _ in range(depth):
+        node = {"type": "not", "children": [node]}
+    data = searched_cut_in().to_yaml_dict()
+    data["assertions"]["fail"] = [node]
+    return data if ids else _strip_ids(data)
+
+
+def test_a_document_with_its_ids_is_not_walked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _walks(monkeypatch)
+    data = ScenarioDocument.model_validate(_chain(60, ids=False)).to_yaml_dict()
+    calls.clear()
+    ScenarioDocument.model_validate(data)
+    assert calls == []
+
+
+def test_the_walk_is_linear_in_the_nodes(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _walks(monkeypatch)
+    counts = []
+    for depth in (10, 60):
+        calls.clear()
+        document = ScenarioDocument.model_validate(_chain(depth, ids=False))
+        counts.append((len(_ids(document)), len(calls)))
+    (shallow_nodes, shallow_calls), (deep_nodes, deep_calls) = counts
+    # A node more is three calls more -- the node, its children, its
+    # searches --, however deep it stands: linear in the nodes.
+    assert deep_nodes - shallow_nodes == 50
+    assert deep_calls - shallow_calls == 3 * 50
+
+
+def test_an_assignment_derives_nothing_and_keeps_the_other_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = ScenarioDocument.model_validate(_id_less())
+    entities, conditions = document.entities, document.assertions
+    calls = _walks(monkeypatch)
+    document.title = "Renamed"
+    # A mapping, as the agent tools assign one.
+    setattr(document, "actions", [{"type": "lane_change"}, *document.actions])
+    assert calls == []
+    assert document.entities is entities
+    assert document.assertions is conditions
+    # Random, as a node built in code: a new card is not one the file has.
+    assert document.actions[0].id != derived_object_id("a", "actions[0]")

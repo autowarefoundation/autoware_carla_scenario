@@ -450,9 +450,10 @@ so its label is the same before and after. A release older than the one
 that derives these ids drew them at random on each read instead: a "before"
 run on one has its own labels for those conditions, and `compare-runs`
 reports each in one run only. Write the ids into the document before such a
-comparison: `uv run scenario-document migrate $DOC -o $DOC`, on a release
-that derives them, does, and leaves a document already in the current
-format in it, which the old release still reads.
+comparison, with `uv run scenario-document migrate $DOC -o $DOC` on a
+release that derives them. `migrate` writes the document in that release's
+format (`version`), so the old release can still read it only when the
+document was already in that format; otherwise, write the ids in by hand.
 
 `compare-runs` matches actors by role, props by name (unnamed ones of a
 blueprint by where they stand) and conditions by label (ids and frames are
