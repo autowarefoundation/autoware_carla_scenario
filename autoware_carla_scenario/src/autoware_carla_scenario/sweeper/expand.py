@@ -300,7 +300,8 @@ def expand_sweep(
             target key, or a ``case_index``
             that is not a non-negative whole number or is past the cases it
             expands to, or a ``sweep.distinct`` key no lanelet case sets
-            (#3871), or an argument sets a key a case sets (a grid's, a
+            (#3871), or a ``sweep.exclude`` key no lanelet case or route
+            match sets (#4126), or an argument sets a key a case sets (a grid's, a
             distribution's, a drawn case's, a lanelet case's or a route
             match's), or one
             of *arguments* or *composed* is a Hydra sweep (``seed=1,2``,
@@ -1827,9 +1828,14 @@ def _lanelet_cases(
 
     *sweep* has passed :func:`check_constraint_keys`.
 
+    A ``sweep.exclude`` key that no pick's case sets -- once its bindings
+    are applied, whether or not the exclusions then drop it -- is refused
+    (:func:`_refuse_exclude_keys_unset`, #4126).
+
     Raises:
         ValueError: If the constraints, bindings or exclusions do not parse,
-            or the constraints are empty.
+            or the constraints are empty, or a ``sweep.exclude`` key is set
+            by none of the cases.
     """
     constraints_cfg = _split_constraints(sweep)[0]
     # Constraints are keyed by the target parameter (e.g. ego.spawn_lanelet_id);
@@ -1863,6 +1869,9 @@ def _lanelet_cases(
     # Why picks were skipped, for the warning when every one was.
     binding_failures = 0
     excluded_picks = 0
+    # The keys the bound picks set, excluded ones too: what sweep.exclude
+    # can name (#4126).
+    bound_keys: set[str] = set()
     for lid in matched_ids:
         bound = _bind_case(bindings, target_key, lid, lid, lanelet_map, routing_graph)
         if bound is not None and bound[2] is not None:
@@ -1877,6 +1886,7 @@ def _lanelet_cases(
             binding_failures += 1
             continue
         values, raw, _ = bound
+        bound_keys.update(values)
         hit = _excluded_key(raw, excluded)
         if hit is not None:
             logger.info(
@@ -1897,6 +1907,7 @@ def _lanelet_cases(
             cases.append(case)
             case_picks.append(lid)
         picks.append(lid)
+    _refuse_exclude_keys_unset(bound_keys, excluded)
     if not cases:
         logger.warning(
             "All %d matched lanelets were skipped: a binding failed for %d, "
@@ -1977,6 +1988,75 @@ def _bind_case(
             )
             raw[moved] = result.lanelet_id_override
     return values, raw, None
+
+
+def _refuse_exclude_keys_unset(
+    set_keys: Collection[str], excluded: Mapping[str, Any]
+) -> None:
+    """Refuse a ``sweep.exclude`` key (of *excluded*) that none of the
+    lanelet cases sets (*set_keys*: their target key, ``sweep.bindings`` and
+    the keys a walk-back moves, of every case, excluded or not), #4126: it
+    would drop no case, and the cases would run as if nothing were
+    excluded.  Such a key is a misspelling, or one only the grid, the
+    config, an argument, the distributions or the ODD draws set, none of
+    which ``sweep.exclude`` reads.  A key some case sets is kept whether or
+    not its values match any case's.  No cases, nothing to refuse.
+
+    Raises:
+        ValueError: If a key of *excluded* is set by none of the cases.
+    """
+    if not set_keys:
+        return
+    unset = [key for key in excluded if key not in set_keys]
+    if unset:
+        raise ValueError(
+            f"sweep.exclude names {', '.join(unset)}, which no lanelet case "
+            "sets (its target key or sweep.bindings), so it would drop no case; "
+            f"the cases set {', '.join(sorted(set_keys))}. Drop or correct the "
+            "key."
+        )
+
+
+#: The keys a route match sets in its case (:func:`placed_route_matches`),
+#: which ``sweep.exclude`` can name in a route sweep: the ego's spawn, its
+#: goal (only with ``ego_goal``, but an export excludes the map's lanelets
+#: from it whatever the search, ``ROUTE_EXCLUDED_KEYS``) and the match's
+#: ``scenario.route.*`` keys (:meth:`~autoware_carla_scenario.route.model.RouteMatch.to_config`).
+_ROUTE_MATCH_KEYS: tuple[str, ...] = (
+    "ego.spawn_lanelet_id",
+    "ego.spawn_s",
+    "ego.goal_lanelet_id",
+    "ego.goal_s",
+    "scenario.route.index",
+    "scenario.route.lanelet_ids",
+    "scenario.route.start_s",
+    "scenario.route.end_s",
+    "scenario.route.segment_kinds",
+    "scenario.route.segment_ends",
+    "scenario.route.segment_lanelet_counts",
+    "scenario.route.junction_turns",
+)
+
+
+def _refuse_route_exclude_keys(
+    exclude: Mapping[Any, Any] | None, label: str = "sweep.exclude"
+) -> None:
+    """Refuse an *exclude* key that no route match sets (#4126): one not
+    in :data:`_ROUTE_MATCH_KEYS`, which would drop no match.  Such a key is
+    a misspelling, or one only the grid, the config, an argument, the
+    distributions or the ODD draws set.  The keys are the same for every
+    search, so it is refused whether or not the search matches anything.
+
+    Raises:
+        ValueError: Naming *label*, the keys and the keys a match sets.
+    """
+    unset = [str(key) for key in (exclude or {}) if str(key) not in _ROUTE_MATCH_KEYS]
+    if unset:
+        raise ValueError(
+            f"{label} names {', '.join(unset)}, which no route match sets, so it "
+            f"would drop no case; a match sets {', '.join(_ROUTE_MATCH_KEYS)}. "
+            "Drop or correct the key."
+        )
 
 
 def _refuse_distinct_keys_unset(
@@ -2227,14 +2307,19 @@ def expand_route(
     counted; so is one that holds a value *exclude* (``sweep.exclude``)
     names on one of those keys -- a spawn or goal lanelet, or a lanelet of
     ``scenario.route.lanelet_ids`` (any element of a list) -- #2454
-    (:func:`placed_route_matches`).
+    (:func:`placed_route_matches`).  A key of *exclude* no match sets (one
+    not in :data:`_ROUTE_MATCH_KEYS`) is refused, as it would drop nothing
+    (#4126).
 
     Raises:
-        ValueError: If ``route`` is not a well-formed route search.
+        ValueError: If ``route`` is not a well-formed route search, or
+            *exclude* names a key no route match sets.
     """
     from ..route.model import parse_route_search  # noqa: PLC0415
     from ..route.search import find_route_matches, search_features  # noqa: PLC0415
 
+    # Before the search: no match sets such a key, on any map (#4126).
+    _refuse_route_exclude_keys(exclude)
     spec = parse_route_search(route)
     # The map's shared features, for the search and every match's frame, so
     # the map's stop lines are read once.

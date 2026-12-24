@@ -193,6 +193,115 @@ class TestExpandSweep:
 
         assert cases == [["ego.spawn_lanelet_id=41", "ego.spawn_s=3.0"]]
 
+    def _walked_back_spawns(self, _matching) -> dict:
+        # 29 and 30 walk back onto 40 and 41.
+        _matching(
+            [29, 30],
+            {
+                "ego.spawn_s": lambda lid, m, g: SimpleNamespace(
+                    value=3.0, lanelet_id_override=lid + 11
+                )
+            },
+        )
+        return {
+            "constraints": {"ego.spawn_lanelet_id": [{}]},
+            "bindings": {"ego.spawn_s": {}},
+        }
+
+    @pytest.mark.parametrize(
+        "exclude, named",
+        [
+            # A misspelling: it would drop nothing, and every case would run
+            # (#4126).
+            ({"ego.spawn_lanelet_ids": [40]}, "ego.spawn_lanelet_ids"),
+            # A grid key: the grid's combinations are not what sweep.exclude
+            # reads, so v=20 would still run.
+            ({"scenario.params.v": [20]}, "scenario.params.v"),
+            # Beside a key the cases set, it is refused all the same.
+            (
+                {"ego.spawn_lanelet_id": [40], "ego.goal_lanelet_id": [41]},
+                "ego.goal_lanelet_id",
+            ),
+        ],
+    )
+    def test_exclude_on_a_key_no_case_sets_is_refused(
+        self, _matching, exclude, named
+    ) -> None:
+        sweep = self._walked_back_spawns(_matching)
+        sweep["constraints"] = {
+            **sweep["constraints"],
+            "scenario.params.v": [{"type": "values", "values": [10, 20, 30]}],
+        }
+
+        with pytest.raises(
+            ValueError,
+            match=rf"^sweep\.exclude names {re.escape(named)}, which no lanelet "
+            r"case sets .* the cases set ego\.spawn_lanelet_id, ego\.spawn_s\.",
+        ):
+            expand_sweep({**sweep, "exclude": exclude}, lanelet_map=object())
+
+    @pytest.mark.parametrize("values", [[99], [], None])
+    def test_exclude_on_a_key_the_cases_set_matching_no_value_drops_nothing(
+        self, _matching, values
+    ) -> None:
+        # Set, but none of its values held (an empty
+        # ${map.no_3d_model_lanelet_ids} too): not refused.
+        sweep = self._walked_back_spawns(_matching)
+
+        cases = expand_sweep(
+            {**sweep, "exclude": {"ego.spawn_lanelet_id": values}},
+            lanelet_map=object(),
+        )
+
+        assert cases == [
+            ["ego.spawn_lanelet_id=40", "ego.spawn_s=3.0"],
+            ["ego.spawn_lanelet_id=41", "ego.spawn_s=3.0"],
+        ]
+
+    def test_exclude_on_a_key_only_an_excluded_case_sets_is_kept(
+        self, _matching
+    ) -> None:
+        # Only 29's walk-back moves a key, the NPC's lanelet; excluding it
+        # drops 29's case, and the one left does not set it: still a key a
+        # case sets, not refused.
+        _matching(
+            [29, 30],
+            {
+                "scenario.spawn_overrides.npc1.s": lambda lid, m, g: SimpleNamespace(
+                    value=3.0, lanelet_id_override=40 if lid == 29 else None
+                )
+            },
+        )
+
+        cases = expand_sweep(
+            {
+                "constraints": {"ego.spawn_lanelet_id": [{}]},
+                "bindings": {"scenario.spawn_overrides.npc1.s": {}},
+                "exclude": {"scenario.spawn_overrides.npc1.lanelet_id": [40]},
+            },
+            lanelet_map=object(),
+        )
+
+        assert cases == [
+            ["ego.spawn_lanelet_id=30", "scenario.spawn_overrides.npc1.s=3.0"]
+        ]
+
+    def test_exclude_on_a_sweep_with_no_lanelet_case_refuses_nothing(
+        self, _matching
+    ) -> None:
+        _matching([], {})
+
+        assert (
+            expand_sweep(
+                {
+                    "constraints": {"ego.spawn_lanelet_id": [{}]},
+                    "exclude": {"ego.spawn_lanelet_ids": [40]},
+                },
+                lanelet_map=object(),
+            )
+            == []
+        )
+
     def _three_turns_from_one_approach(self, _matching) -> dict:
         # Three turn lanelets (1090, 1092, 1094), one per lane of the approach,
         # whose walk-back all lands on the lane before it widens (96, at 28.6);
