@@ -77,6 +77,13 @@ What to know before using it:
   starts no workflows. To have the package's CI run on the pull request,
   pass a GitHub App's or a personal access token (contents and pull-requests
   write) as `token`.
+- **Workflow files.** GitHub refuses a `GITHUB_TOKEN` push that changes a
+  file under `.github/workflows/`, and the upgrade re-pins the exported
+  workflow to its release. When the push is refused for that, the action
+  pushes the upgrade without the workflow files, which stay as they were (the
+  old pin still upgrades the package), and the pull request lists them. A
+  `token` with the `workflow` scope (a GitHub App's Workflows permission)
+  pushes them too.
 - **Branch.** The branch belongs to the action: each run replaces it with
   one commit on the base.
 - **Dry run.** `create-pr: "false"` leaves the upgrade in the working tree.

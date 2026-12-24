@@ -51,6 +51,7 @@ class FakeShell(action.Shell):  # type: ignore[misc,name-defined]
         compare_exit: int = 0,
         preview_exit: int = 0,
         open_prs: Optional[list[dict]] = None,
+        refuse_workflows: bool = False,
     ) -> None:
         self.calls: list[list[str]] = []
         self.envs: list[dict[str, str]] = []
@@ -61,6 +62,10 @@ class FakeShell(action.Shell):  # type: ignore[misc,name-defined]
         self.compare_exit = compare_exit
         self.preview_exit = preview_exit
         self.open_prs = open_prs or []
+        #: Refuse a push while the commit changes a workflow, as GitHub does
+        #: to a GITHUB_TOKEN.
+        self.refuse_workflows = refuse_workflows
+        self.workflow_held = False
 
     def releases(self, distribution: str) -> set[str]:
         assert distribution in (action.DISTRIBUTION, action.DRIVER)
@@ -99,6 +104,18 @@ class FakeShell(action.Shell):  # type: ignore[misc,name-defined]
                     "notes": [],
                     "max_drift_m": {"ego": 0.012},
                 }
+            )
+        elif cmd[:2] == ["git", "restore"]:
+            self.workflow_held = True
+        elif cmd[:2] == ["git", "diff"]:
+            out = ".github/workflows/upgrade-scenario-package.yml\n"
+        elif "push" in cmd and self.refuse_workflows and not self.workflow_held:
+            code = 1
+            err = (
+                " ! [remote rejected] HEAD -> scenario-upgrade/34.18.0 (refusing "
+                "to allow a GitHub App to create or update workflow "
+                "`.github/workflows/upgrade-scenario-package.yml` without "
+                "`workflows` permission)\n"
             )
         elif cmd[:2] == ["git", "status"]:
             out = self.changed
@@ -408,3 +425,28 @@ def test_a_release_without_its_stl_driver_is_upgraded_uncompared(
     assert f"autoware-carla-scenario=={target}" in upgrade
     body = (tmp_path / "work" / "pr-body.md").read_text()
     assert f"Not compared: stl-driver {missing} is not on PyPI" in body
+
+
+def test_a_token_that_may_not_change_workflows_pushes_the_rest(tmp_path: Path) -> None:
+    shell = FakeShell(refuse_workflows=True)
+    assert action.main(_argv(_package(tmp_path), tmp_path), shell) == 0
+    assert len(shell.ran(" push ")) == 2
+    (restore,) = shell.ran("git restore")
+    assert restore[-1] == ".github/workflows/upgrade-scenario-package.yml"
+    assert len(shell.ran("git commit")) == 2
+    body = (tmp_path / "work" / "pr-body.md").read_text()
+    assert "Workflows left as they were" in body
+    assert "SCENARIO_UPGRADE_TOKEN" in body
+    assert shell.ran("/pulls")
+
+
+def test_another_refused_push_fails(tmp_path: Path) -> None:
+    class Refusing(FakeShell):
+        def run(self, cmd, **kwargs):  # type: ignore[no-untyped-def,override]
+            done = super().run(cmd, **kwargs)
+            if "push" in cmd:
+                return subprocess.CompletedProcess(cmd, 1, "", "rejected\n")
+            return done
+
+    with pytest.raises(SystemExit, match="git push exited 1"):
+        action.main(_argv(_package(tmp_path), tmp_path), Refusing())
