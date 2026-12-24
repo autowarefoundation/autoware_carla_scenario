@@ -626,7 +626,6 @@ def test_ctrl_c_ends_the_bridge_while_stdin_is_open() -> None:
     """Ctrl-C exits with 130 at once, not when stdin next gets a line (#4144)."""
     import select  # noqa: PLC0415
     import signal  # noqa: PLC0415
-    import time  # noqa: PLC0415
 
     process = subprocess.Popen(
         [sys.executable, "-c", _STDIO_ONLY, f"ws://127.0.0.1:9/#{TOKEN}"],
@@ -650,12 +649,10 @@ def test_ctrl_c_ends_the_bridge_while_stdin_is_open() -> None:
             "result": {},
         }
         process.send_signal(signal.SIGINT)
-        start = time.monotonic()
         try:
             code = process.wait(timeout=15)
         except subprocess.TimeoutExpired:
             pytest.fail("the bridge was still running 15 s after Ctrl-C")
-        assert time.monotonic() - start < 15
         assert not process.stdin.closed
     finally:
         if process.poll() is None:
@@ -665,6 +662,47 @@ def test_ctrl_c_ends_the_bridge_while_stdin_is_open() -> None:
             process.stdin.close()
     stderr = process.stderr.read() if process.stderr is not None else ""
     assert code == 130, stderr
+
+
+def test_a_cancelled_stdio_serve_leaves_stdin_to_the_next(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A serve cancelled and started again in one loop: the first one's reader
+    takes at most the line it was waiting for, not every other line."""
+    import io  # noqa: PLC0415
+
+    read_fd, write_fd = os.pipe()
+    stdin = open(read_fd, encoding="utf-8")  # noqa: SIM115 - closed below
+    stdout = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", stdin)
+    monkeypatch.setattr(sys, "stdout", stdout)
+    count = 20
+
+    async def go() -> None:
+        server = McpServer(EditorLink(TOKEN))
+        first = asyncio.create_task(editor_bridge._serve_stdio(server))
+        await asyncio.sleep(0.2)  # its reader waits in readline
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        second = asyncio.create_task(editor_bridge._serve_stdio(server))
+        await asyncio.sleep(0.2)
+        # One line at a time, as an agent sends them: readers that share
+        # sys.stdin race for a chunk of several lines whoever stops reading.
+        for i in range(count):
+            ping = json.dumps({"jsonrpc": "2.0", "id": i, "method": "ping"})
+            os.write(write_fd, (ping + "\n").encode())
+            await asyncio.sleep(0.05)
+        os.close(write_fd)
+        await asyncio.wait_for(second, timeout=60)
+        await asyncio.sleep(0.2)  # the last answers' tasks
+
+    try:
+        asyncio.run(go())
+    finally:
+        stdin.close()
+    answered = [json.loads(line)["id"] for line in stdout.getvalue().splitlines()]
+    assert len(answered) >= count - 1, answered
 
 
 def test_the_page_may_send_more_than_websockets_default(
@@ -691,7 +729,7 @@ def test_the_page_may_send_more_than_websockets_default(
     asyncio.run(editor_bridge.run(url, DEFAULT_ORIGINS))
     assert seen["host"] == "127.0.0.1"
     assert seen["max_size"] == editor_bridge.MAX_MESSAGE_BYTES
-    assert editor_bridge.MAX_MESSAGE_BYTES >= 16 * 2**20
+    assert editor_bridge.MAX_MESSAGE_BYTES == 16 * 2**20
 
 
 # ---------------------------------------------------------------------------

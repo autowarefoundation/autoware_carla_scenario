@@ -62,10 +62,12 @@ CALL_TIMEOUT_S = {"run_preview": 900.0}
 DEFAULT_CALL_TIMEOUT_S = 60.0
 
 #: The largest message the page may send, bytes: a tool's answer, such as
-#: ``describe_lanelets`` on many lanelets of a large map, can pass websockets'
-#: 1 MiB default, which would close the link (1009) and fail the call.  The
-#: bridge listens on 127.0.0.1 only, so a generous cap costs little.
-MAX_MESSAGE_BYTES = 64 * 2**20
+#: ``describe_lanelets`` on thousands of lanelets of a large map, can pass
+#: websockets' 1 MiB default, which would close the link (1009) and fail the
+#: call.  The cap applies before the token check too (up to websockets'
+#: ``max_queue`` of 16 frames each), which is bearable as the bridge listens on
+#: 127.0.0.1 only.
+MAX_MESSAGE_BYTES = 16 * 2**20
 
 _NOT_CONNECTED = (
     "The Scenario Editor is not connected. In the editor (the page that showed "
@@ -436,12 +438,16 @@ def _version() -> str:
         return "0"
 
 
-def _read_stdin(loop: asyncio.AbstractEventLoop, lines: asyncio.Queue[Any]) -> None:
+def _read_stdin(
+    loop: asyncio.AbstractEventLoop, lines: asyncio.Queue[Any], stop: threading.Event
+) -> None:
     """Hand *loop* stdin's lines, then ``None`` at EOF or the error that ended it.
 
     It runs in a daemon thread rather than the loop's default executor, which
     ``asyncio.run`` waits for on the way out: a ``readline`` that waits for a
-    line would hold up Ctrl-C until stdin got one or closed (#4144).
+    line would hold up Ctrl-C until stdin got one or closed (#4144).  Once
+    *stop* is set (the serve ended) it returns after the line it waits for, so
+    it takes no more lines from a later serve.
     """
 
     def put(item: Any) -> bool:
@@ -455,7 +461,10 @@ def _read_stdin(loop: asyncio.AbstractEventLoop, lines: asyncio.Queue[Any]) -> N
         try:
             line = sys.stdin.readline()
         except Exception as error:  # noqa: BLE001 - raised in the serve, as before
-            put(error)
+            if not stop.is_set():
+                put(error)
+            return
+        if stop.is_set():
             return
         if not put(line or None) or not line:
             return
@@ -463,12 +472,20 @@ def _read_stdin(loop: asyncio.AbstractEventLoop, lines: asyncio.Queue[Any]) -> N
 
 async def _serve_stdio(server: McpServer) -> None:
     loop = asyncio.get_running_loop()
+    lines: asyncio.Queue[Any] = asyncio.Queue()
+    stop = threading.Event()
+    threading.Thread(
+        target=_read_stdin, args=(loop, lines, stop), name="stdin", daemon=True
+    ).start()
+    try:
+        await _serve_lines(server, lines)
+    finally:
+        stop.set()
+
+
+async def _serve_lines(server: McpServer, lines: asyncio.Queue[Any]) -> None:
     lock = asyncio.Lock()
     tasks: set[asyncio.Task[None]] = set()
-    lines: asyncio.Queue[Any] = asyncio.Queue()
-    threading.Thread(
-        target=_read_stdin, args=(loop, lines), name="stdin", daemon=True
-    ).start()
 
     async def answer(message: Any) -> None:
         response = await server.handle(message)
