@@ -111,7 +111,7 @@ are those of the installed framework: after upgrading it, run
 ### With the web Scenario Editor
 
 The [Scenario Editor](scenario_editor.md) can hand the scenario open in it to
-the agent. **Edit with… → Claude Code / Codex** shows a command; paste it into
+the agent. **Edit with coding agent → Claude Code / Codex** shows a command; paste it into
 a terminal:
 
 ```bash

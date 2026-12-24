@@ -17,3 +17,9 @@ export async function inflate(bytes: ArrayBuffer): Promise<Uint8Array> {
   }
   return new Uint8Array(bytes);
 }
+
+export function toBase64(bytes: Uint8Array): string {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}

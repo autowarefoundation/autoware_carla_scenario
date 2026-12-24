@@ -65,3 +65,23 @@ export function migrateDocument(
   migrated.version = target;
   return migrated;
 }
+
+/** The document in *data*, which may be a draft wrapper (`{document: {...}}`),
+ *  as persistence.load_document reads. */
+export function unwrapDocument(data: Record<string, unknown>): Record<string, unknown> {
+  const inner = data.document;
+  return inner && typeof inner === "object" && !Array.isArray(inner) && !("entities" in data)
+    ? (inner as Record<string, unknown>)
+    : data;
+}
+
+/** The format a document (or a draft wrapping one) records, when it records
+ *  a valid one. */
+export function formatOf(data: unknown): number | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  try {
+    return documentFormat(unwrapDocument(data as Record<string, unknown>));
+  } catch {
+    return null;
+  }
+}

@@ -3,7 +3,7 @@
 // it shows (docs/scenario_editor.md, "Upgrading an exported package").
 
 import { useEffect, useState } from "preact/hooks";
-import { builtinFor, loadMap } from "../map/maps";
+import { basename, builtinFor, loadMap } from "../map/maps";
 import {
   FIRST_COMPARABLE_RELEASE,
   FRAMEWORK_VERSION,
@@ -20,13 +20,7 @@ import {
   type UpgradeEnvironment,
   upgradeInBrowser,
 } from "../upgrade/upgrade";
-
-type DialogComponent = (p: {
-  title: string;
-  onClose: () => void;
-  children: preact.ComponentChildren;
-  wide?: boolean;
-}) => preact.JSX.Element;
+import { Dialog } from "./Dialog";
 
 /** This release's lock template, fetched once. */
 let templateRequest: Promise<string | null> | null = null;
@@ -36,9 +30,6 @@ function lockTemplate(): Promise<string | null> {
     .catch(() => null);
   return templateRequest;
 }
-
-const basename = (p: unknown) =>
-  typeof p === "string" ? (p.split(/[\\/]/).pop() ?? "").replace(/\.gz$/, "") : "";
 
 const environment: UpgradeEnvironment = {
   worker: (wheels) => new PreviewClient(wheels),
@@ -90,8 +81,7 @@ type Step =
   | { kind: "done"; upgrade: BrowserUpgrade; written: boolean }
   | { kind: "error"; message: string };
 
-export function UpgradeDialog(props: { Dialog: DialogComponent }) {
-  const { Dialog } = props;
+export function UpgradeDialog() {
   const manifest = useSelector(app, (s) => s.upgradePackage);
   const folder = useSelector(app, (s) => s.upgradeFolder);
   const [copied, setCopied] = useState(false);

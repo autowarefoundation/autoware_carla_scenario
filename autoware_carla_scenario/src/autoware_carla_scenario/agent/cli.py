@@ -179,7 +179,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="URL",
         help=(
             "Connect the agent to the web Scenario Editor: the "
-            "ws://127.0.0.1:<port>/#<token> URL its Edit with... dialog shows. "
+            "ws://127.0.0.1:<port>/#<token> URL its Edit with coding agent dialog shows. "
             "Outside a Git repository the agent starts without the skills."
         ),
     )
