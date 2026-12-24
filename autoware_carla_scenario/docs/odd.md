@@ -1685,6 +1685,17 @@ quantities:
   is interpolated linearly, beyond them it holds the outermost point's
   value. A categorical cause (the time of day) is written at its labels, with
   nothing between them. So the default rules give exactly the tables above.
+- **Below the lowest point** a part reads a cause at, the part holds that
+  point's values: the default rules read the fog visibility from 15 m (the
+  sampler's floor), so a config or an action that names a thinner fog --
+  `fog_visibility_range_m: 5` -- gets a 15 m fog's: drivers see 12-18 m and
+  CARLA draws `fog_density` 95-100. The value is kept, and the run records
+  it, but `resolve_environment` and `EnvironmentAction` (when it runs) warn,
+  naming the parts (`fog_visibility_range_m 5 is below the lowest point the
+  weather rules read fog_visibility_range at, so they read it as that point:
+  carla_fog_density's fog part (15), visibility's fog part (15)`, #4115).
+  Rules of a run's own that write the fog below 15 m (a part's `at` from
+  1 m) are followed there, and warn only below their own lowest point.
 - A part may read several inputs, with a value at every combination of their
   points, as nested lists.
 - **A run's value** is the one at its quantile: the value with that share of
