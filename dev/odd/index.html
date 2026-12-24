@@ -5922,8 +5922,15 @@ not have, no Lanelet2 map) or the ODD could not be read. Ctrl-C prints
 <a id="__codelineno-32-9" name="__codelineno-32-9" href="#__codelineno-32-9"></a><span class="n">combine_route_coverage</span><span class="p">(</span><span class="s2">"urban"</span><span class="p">,</span> <span class="p">[</span><span class="n">coverage</span><span class="p">,</span> <span class="o">...</span><span class="p">])</span><span class="o">.</span><span class="n">unreached</span>
 </code></pre></div>
 <p><code>plan_route_coverage</code> also takes a scenario (its spawn pose, waypoints and
-goal) or a list of lanelet ids. Without <code>lanelet_map</code> it uses the map the
-runner has loaded.</p>
+goal) or a list of lanelet ids. Each id is a whole number, read exactly:
+<code>460</code>, numpy's <code>int64(460)</code>, <code>460.0</code>, or text such as <code>"460"</code>, <code>"460.0"</code> or
+<code>"4.6e2"</code>. A bool, <code>460.9</code>, NaN or an infinity is refused with a
+<code>TypeError</code> rather than read as lanelet 1 or 460, and so is such an id in
+a <code>PlannedRoute</code>'s pose, with a <code>RouteError</code>. A route given as one string
+or <code>bytes</code> (<code>"203"</code>, <code>b"203"</code>) is refused too: its characters are no ids
+(a <code>bytearray</code> is a list of its byte values, as before). An object with only <code>__int__</code> (no <code>__float__</code> or <code>__index__</code>) is
+refused as no number. Without
+<code>lanelet_map</code> it uses the map the runner has loaded.</p>
 <p>At start-up, once <code>setup()</code> has settled the goal, the runner plans the
 route the same way and logs a warning when it leaves the ODD. It is a
 warning only. It is skipped for an ODD with no modules, and anything that
@@ -5972,7 +5979,7 @@ target.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 23, 2026 23:32:49 UTC"><span class="timeago" datetime="2026-12-23T23:32:49+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 23, 2026 23:32:49 UTC">2026-12-23</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 00:29:50 UTC"><span class="timeago" datetime="2026-12-24T00:29:50+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 00:29:50 UTC">2026-12-24</span>
   </span>
 
     
