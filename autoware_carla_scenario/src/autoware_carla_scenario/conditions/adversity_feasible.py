@@ -19,6 +19,7 @@ from here or from the package's top level.
 
 from __future__ import annotations
 
+import dataclasses
 import random
 from typing import TYPE_CHECKING, Any, Optional, Union
 
@@ -143,6 +144,42 @@ class AdversityFeasibleCondition(BaseCondition):
             "kind": self._kind.value,
             "location": self._location.value,
         }
+
+    def waits_on_speed(self, world: carla.World) -> bool:
+        """Whether the trigger, not holding this tick, may hold once the
+        entity's speed is known: the entity is in this tick's scene (the one
+        :meth:`check` read) with a speed not known yet
+        (:attr:`~..adversity.observation.AgentSnapshot.speed_known`: a
+        walker read first, after ticks with no scene, or teleported), and the
+        trigger would hold were it standing still -- the most a speed lets a
+        pedestrian's trigger fire (RUNNING_RED_LIGHT waits standing,
+        JAYWALKING fires at any speed).  So a trigger that fails whatever the
+        speed (no red light, no crosswalk near, a vehicle's kind) never
+        waits (#4128).  Draws nothing from the seed."""
+        scene = scene_at(world)
+        name = self._entity_name
+        agent = scene.agents.get(name)
+        if agent is None or agent.speed_known:
+            return False
+        standing = dataclasses.replace(agent, speed=0.0, speed_known=True)
+        trial = Scene(
+            scene.features,
+            [
+                standing if other == name else seen
+                for other, seen in scene.agents.items()
+            ],
+            scene.signals,
+            scene.search,
+        )
+        command = adversity_command(
+            self._kind,
+            trial,
+            name,
+            self._location,
+            random.Random(0),  # a trial: the trigger's own draws are kept
+            self._thresholds,
+        )
+        return command is not None
 
     def check(self, world: carla.World, elapsed: float) -> Optional[ScenarioResult]:
         """Hold, with the command kept, when the adversity may fire now."""
