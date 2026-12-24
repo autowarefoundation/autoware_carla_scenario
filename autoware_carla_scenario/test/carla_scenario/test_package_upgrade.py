@@ -12,8 +12,9 @@ from typing import Any
 import pytest
 import yaml
 
-from autoware_carla_scenario.authoring import package_upgrade
+from autoware_carla_scenario.authoring import models, package_upgrade
 from autoware_carla_scenario.authoring.document_cli import main
+from autoware_carla_scenario.authoring.document_migrations import migrate_document
 from autoware_carla_scenario.authoring.models import DOCUMENT_FORMAT_VERSION
 from autoware_carla_scenario.authoring.package_export import (
     MANIFEST_FORMAT_VERSION,
@@ -68,6 +69,19 @@ def _age(package: Path) -> None:
     (package / "src/my_cut_in_scenario/scenario.py").write_text("# stale\n")
 
 
+def _a_second_format(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make this framework read format 2, migrating format 1 unchanged: there
+    is no migration yet (``document_migrations.MIGRATIONS``), so a document
+    can be in an older format only so."""
+    monkeypatch.setattr(models, "DOCUMENT_FORMAT_VERSION", 2)
+    monkeypatch.setattr(package_upgrade, "DOCUMENT_FORMAT_VERSION", 2)
+    monkeypatch.setattr(
+        models,
+        "migrate_document",
+        lambda data, target: migrate_document(data, target, {1: dict}),
+    )
+
+
 class TestTheManifest:
     def test_it_lists_every_file_the_export_wrote(self, package: Path) -> None:
         manifest = _manifest(package)
@@ -102,16 +116,14 @@ class TestUpgrade:
 
         result = upgrade_package(package, **OFFLINE)
 
-        assert result.document_format == (1, DOCUMENT_FORMAT_VERSION)
+        # Unversioned is format 1, the current one: kept as written (#4142).
+        assert result.document_format == (1, DOCUMENT_FORMAT_VERSION) == (1, 1)
         assert result.framework[0] == "34.0.0"
-        assert DOCUMENT in result.updated
+        assert DOCUMENT in result.unchanged
         assert "src/my_cut_in_scenario/scenario.py" in result.updated
         assert MANIFEST_PATH in result.updated
         assert result.removed == ["tests/test_scenario.py"]
         assert not (package / "tests/test_scenario.py").exists()
-        assert yaml.safe_load((package / DOCUMENT).read_text())["version"] == (
-            DOCUMENT_FORMAT_VERSION
-        )
         assert (
             "stale" not in (package / "src/my_cut_in_scenario/scenario.py").read_text()
         )
@@ -184,6 +196,106 @@ def _snapshot(package: Path) -> dict[str, bytes | None]:
         p.relative_to(package).as_posix(): (p.read_bytes() if p.is_file() else None)
         for p in package.rglob("*")
     }
+
+
+class TestTheDocumentIsTheAuthors:
+    """A current-format document is kept as written; only a migration
+    writes it again (#4142)."""
+
+    def test_its_comments_and_flow_style_are_kept(self, package: Path) -> None:
+        document = package / DOCUMENT
+        data = yaml.safe_load(document.read_text())
+        written = (
+            "# my notes about this scenario\n"
+            + yaml.safe_dump(data, default_flow_style=True, width=60)
+        ).encode()
+        document.write_bytes(written)
+
+        result = upgrade_package(package, **OFFLINE)
+
+        assert document.read_bytes() == written
+        assert DOCUMENT in result.unchanged
+        assert not result.changed
+
+    def test_a_dry_run_reports_no_change_for_a_comment(
+        self,
+        package: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        def offline(*args: Any, **kwargs: Any) -> Any:
+            return export_package(*args, **{**kwargs, "lock": False})
+
+        monkeypatch.setattr(package_upgrade, "export_package", offline)
+        document = package / DOCUMENT
+        written = b"# my notes about this scenario\n" + document.read_bytes()
+        document.write_bytes(written)
+
+        result = upgrade_package(package, dry_run=True, **OFFLINE)
+
+        assert DOCUMENT not in result.updated
+        assert DOCUMENT in result.unchanged
+        assert not result.changed
+        assert document.read_bytes() == written
+        args = ["upgrade", str(package), "-n", "--dev-mode", "--no-verify"]
+        assert main([*args, "--no-tests"]) == 0
+        out = capsys.readouterr().out
+        assert "nothing to change" in out
+        assert "document.yaml" not in out
+
+    def test_the_generated_files_follow_what_it_says(self, package: Path) -> None:
+        document = package / DOCUMENT
+        old = "description: NPC1 overtakes the ego and cuts into its lane 8 m ahead of it."
+        text = document.read_text()
+        assert old in text
+        edited = "# my notes\n" + text.replace(
+            old, "description: An edited cut-in.  # the author's own words"
+        )
+        document.write_text(edited)
+
+        result = upgrade_package(package, **OFFLINE)
+
+        assert document.read_text() == edited
+        assert DOCUMENT in result.unchanged
+        assert "pyproject.toml" in result.updated
+        assert (
+            'description = "An edited cut-in."'
+            in (package / "pyproject.toml").read_text()
+        )
+
+    def test_an_old_document_is_migrated_and_written_again(
+        self, package: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        document = package / DOCUMENT
+        document.write_text("# my notes\n" + document.read_text())
+        _a_second_format(monkeypatch)
+
+        result = upgrade_package(package, **OFFLINE)
+
+        assert result.document_format == (1, 2)
+        assert DOCUMENT in result.updated
+        text = document.read_text()
+        assert "# my notes" not in text
+        assert yaml.safe_load(text)["version"] == 2
+
+    def test_a_dry_run_reports_the_migration(
+        self, package: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        before = (package / DOCUMENT).read_bytes()
+        _a_second_format(monkeypatch)
+        result = upgrade_package(package, dry_run=True, **OFFLINE)
+        assert DOCUMENT in result.updated
+        assert (package / DOCUMENT).read_bytes() == before
+
+    def test_an_invalid_document_is_refused_unchanged(self, package: Path) -> None:
+        document = package / DOCUMENT
+        written = b"# my notes\n" + document.read_bytes().replace(
+            b"id: my_cut_in\n", b"id: Not An Id\n", 1
+        )
+        document.write_bytes(written)
+        with pytest.raises(PackageUpgradeError, match="is not a scenario document"):
+            upgrade_package(package, **OFFLINE)
+        assert document.read_bytes() == written
 
 
 class TestAWriteFailure:

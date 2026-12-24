@@ -321,9 +321,12 @@ document by).
 
 A derived id follows the node's place: insert a condition before it and it
 gets another. Write ids into the document to keep them through such edits:
-`scenario-document upgrade` writes the ones the document is read with, and
-so does `migrate` when it writes the document (to its output, or in place
-for a document in an older format).
+`scenario-document migrate $DOC -o $DOC` writes the ones the document is read
+with, as `migrate` does whenever it writes the document (to its output, or
+in place for a document in an older format). A document already in the
+current format is left as written by `migrate -i` and by `upgrade`, so
+neither writes its derived ids in; `upgrade` writes them only into a
+document a migration changed.
 
 ### Upgrading an exported package
 
@@ -378,10 +381,14 @@ not. The manifest lists every generated file (`generated`, manifest format
 4); for a package exported before that, only the files its manifest's
 `files` map names are removed. Everything else -- `.git`, a CI workflow,
 files of your own -- is left alone, but a generated file you edited is
-overwritten: commit first, and read the diff. A package with nothing to
-change is left byte for byte as it was. The files are replaced all or
-nothing: each new one is written beside its target first, and only then
-renamed over it; if a write fails (a read-only package, a full disk, a
+overwritten: commit first, and read the diff. The document is yours, not
+generated: one already in the current format is kept as written, comments
+and layout (flow style, key order) included, and every other file is
+generated from what it says. Only a document a migration changed is written
+again, as the export writes one, which drops its comments. A package with
+nothing to change is left byte for byte as it was. The files are replaced
+all or nothing: each new one is written beside its target first, and only
+then renamed over it; if a write fails (a read-only package, a full disk, a
 directory where a generated file goes), the files already replaced are put
 back and the command exits 1 with `Error: <path>: <reason>`. The wheelhouse
 is not rebuilt: `scenario-document export` builds a new one.
@@ -445,11 +452,12 @@ uv run scenario-document compare-runs before/run after/run
 ```
 
 A condition the document gives no id is labelled by the id its place gives
-it ([Node ids](#node-ids)), and `upgrade` writes that id into the document,
-so its label is the same before and after. A release older than the one
-that derives these ids drew them at random on each read instead: a "before"
-run on one has its own labels for those conditions, and `compare-runs`
-reports each in one run only. Write the ids into the document before such a
+it ([Node ids](#node-ids)), the same on every read of the file -- `upgrade`
+keeps a current-format document as written, and writes the ids it was read
+with into one it migrates -- so its label is the same before and after. A
+release older than the one that derives these ids drew them at random on
+each read instead: a "before" run on one has its own labels for those
+conditions, and `compare-runs` reports each in one run only. Write the ids into the document before such a
 comparison, with `uv run scenario-document migrate $DOC -o $DOC` on a
 release that derives them. `migrate` writes the document in that release's
 format (`version`), so the old release can still read it only when the
