@@ -2341,10 +2341,14 @@ def build_t4scene_exporter(*cfgs: DictConfig) -> T4SceneExporter | None:
     ``step_s`` and ``max_distance_m``; ``None`` otherwise.  An absent or null
     ``step_s`` is 0.1 s (#2161) and an absent ``max_distance_m`` 100 m; a null
     ``max_distance_m`` takes every road user, as it always did.
+    ``lidar`` and ``cameras`` put the sensor data of the run's T4 dataset in
+    it, so they need ``t4.enabled`` and that sensor.
 
     Raises:
-        ValueError: ``t4scene.step_s`` is a bool, not a number or not a
-            positive multiple of the tick, or ``t4scene.max_distance_m`` is a
+        ValueError: ``t4scene.lidar`` or ``t4scene.cameras`` without
+            ``t4.enabled`` or without the sensor, ``t4scene.sensor_step_s`` is
+            not a multiple of the step, ``t4scene.step_s`` is a bool, not a
+            number or not a positive multiple of the tick, or ``t4scene.max_distance_m`` is a
             bool, not a number or not positive and finite.
     """
     for cfg in cfgs:
@@ -2357,8 +2361,32 @@ def build_t4scene_exporter(*cfgs: DictConfig) -> T4SceneExporter | None:
             step_s=_given(t4scene_cfg, "step_s", 0.1),
             tick_s=_fixed_delta_seconds(cfg),
             max_distance_m=t4scene_cfg.get("max_distance_m", 100.0),
+            lidar=_t4scene_sensor(cfg, "lidar"),
+            cameras=_t4scene_sensor(cfg, "cameras"),
+            sensor_step_s=t4scene_cfg.get("sensor_step_s"),
         )
     return None
+
+
+def _t4scene_sensor(cfg: DictConfig, key: str) -> bool:
+    """``t4scene.lidar`` or ``t4scene.cameras`` (*key*) of *cfg*.
+
+    Raises:
+        ValueError: If it is set and the run writes no T4 dataset with that
+            sensor, which the scene's sensor data comes from.
+    """
+    if not _switch(cfg, "t4scene", key):
+        return False
+    settings = _t4_settings(cfg)
+    if settings is None:
+        raise ValueError(
+            f"t4scene.{key} takes the sensor data from the run's T4 dataset: "
+            "set t4.enabled=true too"
+        )
+    source = "lidars" if key == "lidar" else "cameras"
+    if not getattr(settings, source):
+        raise ValueError(f"t4scene.{key} needs a sensor: set driver.{source}")
+    return True
 
 
 def canvas_config(*cfgs: DictConfig) -> str | None:
@@ -3195,7 +3223,8 @@ def _check_batch_writer_settings(configs: list[DictConfig]) -> None:
         _switch(cfg, "rerun", "lidar")
         _switch(cfg, "rerun", "cameras")
         _switch(cfg, "t4", "enabled")
-        _switch(cfg, "t4scene", "enabled")
+        for key in ("enabled", "lidar", "cameras"):
+            _switch(cfg, "t4scene", key)
     # The first case's, as the queue reads them (none with no case).
     _t4_settings(*configs[:1])
     # Holds nothing that starts: built to be checked, and dropped.
@@ -5035,7 +5064,16 @@ CONFIG_BLOCK_KEYS: dict[str, frozenset[str]] = {
         {"enabled", "strict", "draw_radius_m", "lidar", "lidar_max_points", "cameras"}
     ),
     "t4": frozenset({"enabled", "max_distance_m", "workers", "mcap"}),
-    "t4scene": frozenset({"enabled", "step_s", "max_distance_m"}),
+    "t4scene": frozenset(
+        {
+            "enabled",
+            "step_s",
+            "max_distance_m",
+            "lidar",
+            "cameras",
+            "sensor_step_s",
+        }
+    ),
     "metrics": frozenset({"heavy"}),
     "canvas": frozenset({"config"}),
     # Only its port, read by _legacy_traffic_manager_options and

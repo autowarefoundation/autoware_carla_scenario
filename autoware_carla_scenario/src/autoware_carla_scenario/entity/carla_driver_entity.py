@@ -108,7 +108,7 @@ if TYPE_CHECKING:
     from ..rerun_lidar import SensorRecorder
     from ..sensor.carla_camera import CarlaCameraSensor
     from ..sensor.carla_lidar import CarlaLidarSensor
-    from ..t4_scene.live import LiveT4Scene
+    from ..t4_scene.live import CameraImage, LiveT4Scene
     from ..t4_scene.decisions import DriverSample
     from ..traffic.base import LaneChangeDirection
 
@@ -275,6 +275,10 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._camera_mounts: Dict[str, CameraMount] = {}
         #: The frame each camera's image last sent to the policy was rendered on.
         self._submitted_camera: Dict[str, int] = {}
+        #: This step's new camera frames, for its T4Scene
+        #: (``driver.t4_scene_cameras``): ``(logical id, the frame it was
+        #: rendered on, HxWx3 BGR pixels)``.
+        self._t4_images: List[Tuple[str, int, Any]] = []
         self._world: Optional["carla.World"] = None
         self._plan: Trajectory = Trajectory.empty()
         self._control_output: Optional["ControlOutput"] = None
@@ -480,6 +484,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._pose_history = {}
         self._camera_mounts = {}
         self._submitted_camera = {}
+        self._t4_images = []
         self._plan_markers = DebugMarkers()
         if self._handshake is not None:
             # Before anything moves the ego: the mission is checked against
@@ -1513,6 +1518,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             self._scene_id,
             lidar_points=points,
             lidar_age_ns=age_ns,
+            camera_images=self._t4_camera_images(),
             road_ahead=road_ahead,
             road_ahead_origin=None if sent is None else sent[1],
             goal_pose=(
@@ -1521,6 +1527,24 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 else self._goal_in_map
             ),
         )
+
+    def _t4_camera_images(self) -> List["CameraImage"]:
+        """The camera images new on this step, for its T4Scene."""
+        if not self._t4_images or self._world is None:
+            return []
+        from ..t4_scene.live import CameraImage  # noqa: PLC0415
+        from ..t4_settings import camera_channel  # noqa: PLC0415
+
+        frame = int(self._world.get_snapshot().frame)
+        tick_ns = self._tick_us * 1000
+        return [
+            CameraImage(
+                name=camera_channel(logical_id),
+                image_bgr=image,
+                age_ns=max(frame - rendered, 0) * tick_ns,
+            )
+            for logical_id, rendered, image in self._t4_images
+        ]
 
     def _road_ahead_in_map(self) -> Any:
         """The road ahead last sent and where the ego then was, ``(N, 2)`` and
@@ -1557,6 +1581,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         started (while a bridged stack was awaited) not at all: the camera
         then has no frame for the step (#2477).
         """
+        self._t4_images = []
         if not self._cameras or self._world is None:
             return
         frame = int(self._world.get_snapshot().frame)
@@ -1578,6 +1603,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             if self._submitted_camera.get(logical_id) == rendered:
                 continue
             self._submitted_camera[logical_id] = rendered
+            if self._config.t4_scene_cameras:
+                self._t4_images.append((logical_id, rendered, image))
             encoded = encode_frame_jpeg(image, self._config.image_quality)
             if encoded is None:
                 continue
@@ -2005,6 +2032,7 @@ def _live_t4_scene(
 ) -> "LiveT4Scene":
     """The run's T4Scenes, as ``driver.t4_scene*`` asks for them."""
     from ..t4_scene.live import LiveT4Scene  # noqa: PLC0415
+    from ..t4_scene.sensors import driver_camera_model  # noqa: PLC0415
 
     return LiveT4Scene(
         config.t4_scene_history_rows,
@@ -2012,4 +2040,8 @@ def _live_t4_scene(
         tick_s=config.simulation_timestep_s,
         rear_axle_offset_m=rear_axle_offset_m,
         wheel_base_m=config.t4_scene_wheel_base_m,
+        cameras=[
+            driver_camera_model(camera, rear_axle_offset_m)
+            for camera in (config.cameras if config.t4_scene_cameras else ())
+        ],
     )

@@ -18,7 +18,7 @@ from typing import Optional
 
 from ..constants import FIXED_DELTA_SECONDS
 from .convert import write_t4_scene
-from .grid import checked_max_distance, checked_step
+from .grid import checked_max_distance, checked_step, sensor_rows
 
 __all__ = ["T4SceneExporter"]
 
@@ -34,16 +34,26 @@ class T4SceneExporter:
         max_distance_m: The road users within this distance of the ego are a
             scene's objects; ``None`` takes all of them
             (``t4scene.max_distance_m``).
+        lidar: Write the LiDARs' sweeps, from the run's T4 dataset
+            (``t4scene.lidar``).
+        cameras: Write the cameras' images, from there too
+            (``t4scene.cameras``).
+        sensor_step_s: The time between two rows with sensor data; ``None``
+            is every row (``t4scene.sensor_step_s``).
 
     Raises:
         ValueError: If *step_s* is a bool, not a number or not a positive
-            multiple of the tick, or *max_distance_m* is a bool, not a number
-            or not positive and finite: refused here, naming the
+            multiple of the tick, *sensor_step_s* is not a multiple of
+            *step_s*, or *max_distance_m* is a bool, not a number or not
+            positive and finite: refused here, naming the
             ``t4scene`` key, rather than failing each run's export.
     """
 
     step_s: float
     max_distance_m: Optional[float]
+    lidar: bool
+    cameras: bool
+    sensor_step_s: Optional[float]
 
     def __init__(
         self,
@@ -51,21 +61,51 @@ class T4SceneExporter:
         step_s: float = 0.1,
         max_distance_m: Optional[float] = 100.0,
         tick_s: float = FIXED_DELTA_SECONDS,
+        lidar: bool = False,
+        cameras: bool = False,
+        sensor_step_s: Optional[float] = None,
     ) -> None:
         self.step_s = checked_step(step_s, "t4scene.step_s", tick_s)
         self.max_distance_m = checked_max_distance(
             max_distance_m, "t4scene.max_distance_m", "null"
         )
+        sensor_rows(sensor_step_s, self.step_s, "t4scene.sensor_step_s")
+        self.lidar = lidar
+        self.cameras = cameras
+        self.sensor_step_s = sensor_step_s
 
     def export(self, trajectory: Path) -> Optional[Path]:
         """Write *trajectory* as a T4Scene beside it; return the scene's path,
-        or ``None`` when it could not be written (the reason is logged)."""
+        or ``None`` when it could not be written (the reason is logged).
+
+        Sensor data that cannot be written -- too much for one scene, or a run
+        whose T4 dataset was not -- is left out, logged: the rest of the scene
+        needs only the log."""
         try:
-            scene, _ = write_t4_scene(
-                trajectory, step_s=self.step_s, max_distance_m=self.max_distance_m
-            )
+            scene = self._write(trajectory)
         except Exception:  # noqa: BLE001 - best effort: the run's verdict stands
             logger.warning("Writing %s as a T4Scene failed", trajectory, exc_info=True)
             return None
         logger.info("T4Scene written to %s", scene)
         return scene
+
+    def _write(self, trajectory: Path) -> Path:
+        if self.lidar or self.cameras:
+            try:
+                return write_t4_scene(
+                    trajectory,
+                    step_s=self.step_s,
+                    max_distance_m=self.max_distance_m,
+                    lidar=self.lidar,
+                    cameras=self.cameras,
+                    sensor_step_s=self.sensor_step_s,
+                )[0]
+            except (OSError, ValueError) as error:
+                logger.warning(
+                    "Writing %s as a T4Scene without its sensor data: %s",
+                    trajectory,
+                    error,
+                )
+        return write_t4_scene(
+            trajectory, step_s=self.step_s, max_distance_m=self.max_distance_m
+        )[0]

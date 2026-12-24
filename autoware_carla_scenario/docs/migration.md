@@ -65,6 +65,15 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
   `partitions`, `authoring.registry.is_checked`, `web_guard`, `web_origin` and
   `serve_cli.add_bind_arguments` -- is removed with them.
 
+## T4Scenes can hold sensor data
+
+Off by default, so nothing changes unless it is asked for: a run's LiDAR sweeps
+and camera images in its scene (`t4scene.lidar`, `t4scene.cameras`;
+[Sensor data](t4_scene.md#sensor-data)), and the images on a driver policy's
+scenes (`driver.t4_scene_cameras`). A run with `t4.enabled` now also writes
+`{ScenarioName}.t4.frames.json` beside its dataset; a dataset recorded before
+has none, and its sensor data cannot go into a scene.
+
 ## `scenario_hash` leaves a map source's credentials out
 
 A run's `scenario_hash` no longer digests the userinfo of `map.source`'s

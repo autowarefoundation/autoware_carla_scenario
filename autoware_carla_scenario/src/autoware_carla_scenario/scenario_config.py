@@ -861,6 +861,10 @@ class DriverConfig:
     #: (:attr:`map_dir`'s).
     t4_scene_map: str = "run"
 
+    #: Whether the scenes also carry the cameras' images, uncompressed, on
+    #: the current row.  See :attr:`DriverClientConfig.t4_scene_cameras`.
+    t4_scene_cameras: bool = False
+
     #: A stack serving the policy's world (splatsim, say) that pulls the
     #: scenario's mission over the AutowareBridge and reports when it is ready;
     #: the policy starts only then.  ``null`` runs the policy alone.  A mapping

@@ -644,6 +644,42 @@ def test_t4_scenes_need_the_map_set_and_renderer_data(overrides: dict) -> None:
         DriverClientConfig(**overrides)
 
 
+def _t4_camera(width: int = 1920, height: int = 1080, name: str = "front") -> Any:
+    return DriverCameraConfig(logical_id=name, image_width=width, image_height=height)
+
+
+def test_t4_scene_images_are_off_by_default_and_a_true_switch() -> None:
+    assert DriverClientConfig().t4_scene_cameras is False
+    with pytest.raises(ValueError, match="driver.t4_scene_cameras must be true"):
+        DriverClientConfig.from_mapping({"t4_scene_cameras": "ture"})
+    config = DriverClientConfig(
+        t4_scene=True, t4_scene_cameras=True, cameras=(_t4_camera(),)
+    )
+    assert config.t4_scene_cameras is True
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"t4_scene": False, "cameras": (_t4_camera(),)},
+        {"t4_scene": True, "cameras": ()},
+    ],
+    ids=["no scene", "no camera"],
+)
+def test_t4_scene_images_need_the_scenes_and_a_camera(overrides: dict) -> None:
+    with pytest.raises(ValueError, match="driver.t4_scene_cameras"):
+        DriverClientConfig(t4_scene_cameras=True, **overrides)
+
+
+def test_t4_scene_images_too_large_for_a_grpc_drive_are_refused() -> None:
+    """gRPC would refuse each drive only once the run drives (64 MiB)."""
+    cameras = tuple(_t4_camera(3840, 2160, name) for name in ("front", "rear", "left"))
+    with pytest.raises(ValueError, match="driver.transport=direct"):
+        DriverClientConfig(t4_scene=True, t4_scene_cameras=True, cameras=cameras)
+    # Two of them fit.
+    DriverClientConfig(t4_scene=True, t4_scene_cameras=True, cameras=cameras[:2])
+
+
 def test_t4_scenes_are_off_by_default_and_reach_three_seconds_back() -> None:
     config = DriverClientConfig()
     assert config.t4_scene is False and config.t4_scene_history_s == 3.0

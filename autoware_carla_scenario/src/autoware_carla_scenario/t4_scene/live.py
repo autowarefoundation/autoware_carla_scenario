@@ -19,6 +19,9 @@ does not hold, on the rows it has them:
 * the current LiDAR sweep, ``[N, 5]`` in the ego's ``base_link`` frame --
   the sensor is fixed to the vehicle, so pitched and rolled with it, the
   frame of the row's ``poses_3d`` -- T4's layout: intensity on the 0-255 scale, the fifth column zero;
+* the cameras' images the policy is sent, new on the current row, as rendered
+  (RGB, before the JPEG the egodriver observations carry), when the driver
+  entity gives them (``driver.t4_scene_cameras``);
 * the route's lanelets -- the road ahead the policy is sent
   (``route_waypoints_in_rig``) walked along the map's lanelets, with the few
   just passed -- and the goal.
@@ -84,8 +87,9 @@ from .convert import (
 )
 from .grid import checked_max_distance, step_frames
 from .route import RouteGraph
+from .sensors import CameraModel, camera_message
 
-__all__ = ["EgoExtras", "LiveT4Scene"]
+__all__ = ["CameraImage", "EgoExtras", "LiveT4Scene"]
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +132,21 @@ class EgoExtras:
     angular_velocity: npt.NDArray[np.float64]
     tire_steering_angle: Optional[float] = None
     velocity_rig: Optional[npt.NDArray[np.float64]] = None
+
+
+@dataclass(frozen=True)
+class CameraImage:
+    """A camera's image on the current row.
+
+    Attributes:
+        name: The camera's :attr:`~.sensors.CameraModel.name`.
+        image_bgr: ``(H, W, 3)`` BGR pixels, as the camera sensor gives them.
+        age_ns: How long before the current row it was rendered.
+    """
+
+    name: str
+    image_bgr: npt.NDArray[np.uint8]
+    age_ns: int = 0
 
 
 class _Discard:
@@ -178,6 +197,8 @@ class LiveT4Scene:
             Any finite value (negative: behind); NaN and infinity are refused.
         wheel_base_m: The ego's wheel base, written in its shape; ``None``
             leaves it out (CARLA 0.10 reports no wheel positions).
+        cameras: The cameras whose images the scenes are given, in the order
+            the scenes hold them.
         map_source, lanelet2_path, opendrive_path, projector_type: The run's
             map, as the trajectory recorder takes them.
     """
@@ -191,6 +212,7 @@ class LiveT4Scene:
         max_distance_m: Optional[float] = 100.0,
         rear_axle_offset_m: Optional[float] = None,
         wheel_base_m: Optional[float] = None,
+        cameras: Sequence[CameraModel] = (),
         map_source: Optional[str] = None,
         lanelet2_path: Optional[Path] = None,
         opendrive_path: Optional[Path] = None,
@@ -207,6 +229,7 @@ class LiveT4Scene:
             else checked_rear_axle_offset(rear_axle_offset_m)
         )
         self.wheel_base_m = wheel_base_m
+        self.cameras = tuple(cameras)
         # Every tick is a row the log keeps: the scene's rows are counted back
         # from whichever tick it is asked for on, not from the run's first.
         self._log = _Log(step_frames=1, tick_ns=round(tick_s * 1e9))
@@ -385,6 +408,7 @@ class LiveT4Scene:
         *,
         lidar_points: Optional[npt.NDArray[np.float32]] = None,
         lidar_age_ns: int = 0,
+        camera_images: Sequence[CameraImage] = (),
         route_lanelet_ids: Optional[Sequence[int]] = None,
         road_ahead: Optional[npt.NDArray[np.float64]] = None,
         road_ahead_origin: Optional[npt.NDArray[np.float64]] = None,
@@ -402,6 +426,9 @@ class LiveT4Scene:
                 ``base_link`` frame (the vehicle body's, pitched and rolled
                 with it: the row's ``poses_3d``) and intensity in ``[0, 1]``.
             lidar_age_ns: How long before the current row it was taken.
+            camera_images: The cameras' images new on the current row; one of
+                :attr:`cameras` without any is on the row with its calibration
+                alone, and a row without any image has no cameras.
             route_lanelet_ids: The route's lanelets, in order.
             road_ahead: Instead, the road ahead as ``(N, 2)`` map-frame
                 points from the ego on: the route is the lanelets it runs
@@ -435,14 +462,29 @@ class LiveT4Scene:
         )
         self._fill_ego_extras(scene, frames)
         rows = len(frames)
+        now_ns = (frames[-1] - self._log.first_frame) * self._log.tick_ns
         if lidar_points is not None:
             scene.lidar.rows.extend(pb.LidarRow() for _ in range(rows - 1))
-            now_ns = (frames[-1] - self._log.first_frame) * self._log.tick_ns
             sweep = pb.Lidar(
                 lidar_pc=_array(_t4_points(lidar_points), "f4"),
                 timestamp_ns=now_ns - int(lidar_age_ns),
             )
             scene.lidar.rows.append(pb.LidarRow(value=sweep))
+        if camera_images:
+            taken = {image.name: image for image in camera_images}
+            scene.cameras.rows.extend(pb.CameraRow() for _ in range(rows))
+            register = scene.cameras.rows[-1].value
+            for model in self.cameras:
+                image = taken.get(model.name)
+                register.cameras.append(
+                    camera_message(model)
+                    if image is None
+                    else camera_message(
+                        model,
+                        image.image_bgr[:, :, ::-1],
+                        now_ns - int(image.age_ns),
+                    )
+                )
         if road_ahead is not None and route_lanelet_ids is None:
             loaded = self._loaded_map()
             if loaded is not None and loaded.route is not None:

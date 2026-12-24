@@ -83,6 +83,12 @@ writes no sample. Within the frame the sensor data goes in first, so a box the
 writer still refuses (a velocity that is not finite, within
 `t4.max_distance_m`) stops the dataset on a sample that has its sensor data.
 
+Beside the dataset the run writes `{ScenarioName}.t4.frames.json`: for each
+sample its timestamp, the CARLA frame it is of and the frame each camera's image
+was rendered on, and where `base_link` is from the ego's origin. It is not part
+of the T4 format; [T4 Scene](t4_scene.md#sensor-data) places the sensor data on
+a scene's rows with it.
+
 ## Settings
 
 | Parameter | Type | Default | Description |

@@ -8,7 +8,9 @@ a training pipeline or an evaluation tool
 works on. It
 is not the [T4 dataset](t4_dataset.md), the nuScenes-style directory of
 sensor data `t4.enabled` writes during a run: a T4Scene is written from the
-run's log alone, holds no sensor data, and needs neither CARLA nor any extra.
+run's log alone, and needs neither CARLA nor any extra. It holds no sensor data
+unless asked for: the LiDAR sweeps and camera images then come from the run's
+T4 dataset ([Sensor data](#sensor-data)).
 
 ## As each run ends
 
@@ -25,6 +27,9 @@ uv run scenario scenario=cut_in/left t4scene.enabled=true
 | `t4scene.enabled` | bool | `false` | Write each run as `{ScenarioName}.t4scene.pb` and `{ScenarioName}.t4scene.map.pb` |
 | `t4scene.step_s` | float | `0.1` | The scenes' time step, a positive multiple of the simulation tick (default 0.05 s) (`--step`); another value, a bool (`true`, which would otherwise read as 1 s) or a string is refused before anything runs; `null` is the default |
 | `t4scene.max_distance_m` | float or null | `100.0` | The road users within this distance of the ego are a scene's objects: a positive, finite distance, another value is refused before anything runs; `null` takes all of them (`--max-distance`, `--all-objects`; `--all-objects` ignores `--max-distance`, which is then not checked) |
+| `t4scene.lidar` | bool | `false` | Put the run's LiDAR sweeps in its scene (`--lidar`; [Sensor data](#sensor-data)); needs `t4.enabled` and `driver.lidars` |
+| `t4scene.cameras` | bool | `false` | Put the run's camera images in its scene, uncompressed RGB (`--cameras`); needs `t4.enabled` and `driver.cameras` |
+| `t4scene.sensor_step_s` | float or null | `null` | The time between two rows with sensor data, a multiple of `t4scene.step_s` counted from the current row (`--sensor-step`); `null` is every row |
 
 A batch takes the first case's settings, as it does `t4`'s -- a SLURM batch
 too, whichever task runs a case ([SLURM](slurm.md)); it checks those alone,
@@ -57,6 +62,7 @@ uv run scenario scenario=cut_in/left ego.entity=carla_driver \
 | `driver.t4_scene_wheel_base_m` | float or null | `null` | The ego's wheel base in the scenes' ego shape; `null` leaves it out |
 | `driver.t4_scene_goal` | `scenario` or `road_ahead` | `scenario` | The scenes' goal (`goal_poses_3d`): where the scenario routes the ego (`route_to`; none without one), at its lanelet's elevation there, or the far end of the road ahead the policy is sent -- where a policy reading the egodriver observations has its goal -- at the ego's elevation (the road ahead is planar) |
 | `driver.t4_scene_map` | `run` or `map_set` | `run` | The scenes' map: the run's Lanelet2 map, or the map set's (`map_dir`: roadgen's from the world's OpenDRIVE, or `lanelet2_path`), the one a policy reading the egodriver observations is given. The route and the lights are placed on it |
+| `driver.t4_scene_cameras` | bool | `false` | Also put the `driver.cameras` images on the current row, as `[H, W, 3]` RGB `uint8`; needs `driver.t4_scene` and a camera |
 
 Each scene is what the log converts to (below), built as the run goes from the
 same records (`t4_scene.live`): history only, the current row last -- the
@@ -114,6 +120,16 @@ their own: if it fails (logged), the history stops there, and the policy is
 sent no scene from then on -- as before the first tick -- rather than the
 frozen history as now; that is logged once, and the run goes on.
 
+With `driver.t4_scene_cameras=true` the current row also holds the images new
+on this drive -- those the egodriver observations carry as JPEG, here the
+pixels as rendered -- each with its true time, its camera's intrinsics and
+distortion, and its optical axes' pose in `base_link`. A camera is named after
+its `logical_id`, in upper case, as in the T4 dataset. One without a new image
+is on the row with its calibration alone, and a drive on which no camera has
+one has no cameras. An image is three bytes a pixel (6.2 MB for 1920x1080), and
+a drive over gRPC is at most 64 MiB: cameras whose images need more than 48 MiB
+together are refused as the config is read, unless `driver.transport=direct`.
+
 A scene's boxes are the road users the policy is told of, row by row: one a
 [perception fault](driver_interface.md#perception-faults) makes invisible, or
 that `driver.actor_sensors` do not see
@@ -130,6 +146,11 @@ keep every road user: they are ground truth.
 uv run scenario-t4scene outputs/2026-10-29/10-00-00
 # One log, somewhere else, at 20 Hz, with every road user however far
 uv run scenario-t4scene outputs/.../CutInScenario.trajectory.jsonl -o scenes/ --step 0.05 --all-objects
+```
+
+```bash
+# With the sensor data of the run's T4 dataset, on a row every 0.5 s
+uv run scenario-t4scene outputs/.../CutInScenario.trajectory.jsonl --lidar --cameras --sensor-step 0.5
 ```
 
 A path that does not exist, or a directory with no log under it, is a usage
@@ -156,6 +177,48 @@ export.scene          # t4_scene_pb2.T4Scene
 export.map_resource   # t4_scene_pb2.MapResource, or None without a map
 write_t4_scene("CutInScenario.trajectory.jsonl")  # -> the two paths
 ```
+
+## Sensor data
+
+A trajectory log holds no sensor data; the run's [T4 dataset](t4_dataset.md)
+does. With `t4scene.lidar` or `t4scene.cameras` (`--lidar`, `--cameras`,
+`trajectory_log_to_t4_scene(..., lidar=True, cameras=True)`) a scene takes it
+from `{stem}.t4/`, beside the log:
+
+```bash
+pip install 'autoware-carla-scenario[t4]'
+uv run scenario scenario=cut_in/left ego.entity=carla_driver \
+    t4.enabled=true t4scene.enabled=true t4scene.lidar=true t4scene.cameras=true \
+    'driver.lidars=[{logical_id: lidar_top, position_z: 2.2}]' \
+    'driver.cameras=[{logical_id: camera_front, image_width: 960, image_height: 540}]'
+```
+
+| T4Scene | From the dataset |
+|---|---|
+| `lidar` | The sweep (`LIDAR_CONCAT`, all the LiDARs as one cloud) as `float32` `[N, 5]`: x, y, z in `base_link`, intensity on the 0-255 scale, and the dataset's fifth column (-1: CARLA has no ring) |
+| `cameras` | Every camera, in one order on every row: `name` (its channel), `image` (`uint8` `[H, W, 3]`, RGB, uncompressed), `camera2ego_rotation` (from the optical axes: x right, y down, z forward) and `camera2ego_translation`, `intrinsics` at the image's resolution, `distortion` (OpenCV's) |
+
+- **A row has the newest data taken since the row before it**, its own tick
+  included, and never data from after it. `timestamp_ns` of the sweep and of
+  each image is the time it was taken, on the scene's clock, which may be
+  before the row's. The policy's steps usually fall a tick off the scene's
+  rows, and so does their data.
+- **A row nothing was taken for** has no sweep, or no cameras. A camera with no
+  image on a row where another has one is there with its calibration alone.
+- **The images are the dataset's**, decoded from JPEG
+  (`driver.image_quality`): raise the quality for fewer artefacts. The images
+  of a live scene (`driver.t4_scene_cameras`) are the pixels as rendered.
+- **The frames come from `{stem}.t4.frames.json`**, which a run writes beside
+  its dataset: a dataset stamps an image with its sample's time, not with the
+  one it was rendered at. A dataset recorded before that file existed cannot be
+  used, and neither can one whose `base_link` is not the scene's (another
+  `--rear-axle-offset`).
+- **A scene is one Protobuf message, under 2 GiB**, and images are stored
+  uncompressed: about 320 images of 1920x1080. More is refused before any is
+  read, saying how much further apart `t4scene.sensor_step_s` has to put them.
+
+As a run ends, a scene whose sensor data is missing or does not fit is written
+without it, with a warning; `scenario-t4scene` fails that log instead.
 
 ## Files
 

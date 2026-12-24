@@ -102,6 +102,8 @@ driver:
   # The scenes' map: run (the run's Lanelet2 map) or map_set (map_dir's, the
   # one a policy reading the egodriver observations is given).
   t4_scene_map: run
+  # Also put the cameras' images, uncompressed RGB, on the scenes' current row.
+  t4_scene_cameras: false
   control:
     lookahead_gain_s: 0.6
     min_lookahead_m: 4.0
