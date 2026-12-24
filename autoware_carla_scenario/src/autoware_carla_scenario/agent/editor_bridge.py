@@ -25,6 +25,7 @@ import json
 import logging
 import re
 import sys
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -59,6 +60,12 @@ DEFAULT_ORIGINS: tuple[str, ...] = (
 #: How long a tool may take in the page, s: a preview run is the longest.
 CALL_TIMEOUT_S = {"run_preview": 900.0}
 DEFAULT_CALL_TIMEOUT_S = 60.0
+
+#: The largest message the page may send, bytes: a tool's answer, such as
+#: ``describe_lanelets`` on many lanelets of a large map, can pass websockets'
+#: 1 MiB default, which would close the link (1009) and fail the call.  The
+#: bridge listens on 127.0.0.1 only, so a generous cap costs little.
+MAX_MESSAGE_BYTES = 64 * 2**20
 
 _NOT_CONNECTED = (
     "The Scenario Editor is not connected. In the editor (the page that showed "
@@ -429,10 +436,39 @@ def _version() -> str:
         return "0"
 
 
+def _read_stdin(loop: asyncio.AbstractEventLoop, lines: asyncio.Queue[Any]) -> None:
+    """Hand *loop* stdin's lines, then ``None`` at EOF or the error that ended it.
+
+    It runs in a daemon thread rather than the loop's default executor, which
+    ``asyncio.run`` waits for on the way out: a ``readline`` that waits for a
+    line would hold up Ctrl-C until stdin got one or closed (#4144).
+    """
+
+    def put(item: Any) -> bool:
+        try:
+            loop.call_soon_threadsafe(lines.put_nowait, item)
+        except RuntimeError:  # the loop is closed: nobody reads any more
+            return False
+        return True
+
+    while True:
+        try:
+            line = sys.stdin.readline()
+        except Exception as error:  # noqa: BLE001 - raised in the serve, as before
+            put(error)
+            return
+        if not put(line or None) or not line:
+            return
+
+
 async def _serve_stdio(server: McpServer) -> None:
     loop = asyncio.get_running_loop()
     lock = asyncio.Lock()
     tasks: set[asyncio.Task[None]] = set()
+    lines: asyncio.Queue[Any] = asyncio.Queue()
+    threading.Thread(
+        target=_read_stdin, args=(loop, lines), name="stdin", daemon=True
+    ).start()
 
     async def answer(message: Any) -> None:
         response = await server.handle(message)
@@ -443,9 +479,11 @@ async def _serve_stdio(server: McpServer) -> None:
             sys.stdout.flush()
 
     while True:
-        line = await loop.run_in_executor(None, sys.stdin.readline)
-        if not line:
+        line = await lines.get()
+        if line is None:
             break
+        if isinstance(line, Exception):
+            raise line
         line = line.strip()
         if not line:
             continue
@@ -469,7 +507,7 @@ async def run(url: EditorUrl, origins: Sequence[str]) -> None:
             "(`uv pip install 'autoware-carla-scenario[agent]'`)"
         ) from error
     link = EditorLink(url.token, origins)
-    async with serve(link.serve, url.host, url.port):
+    async with serve(link.serve, url.host, url.port, max_size=MAX_MESSAGE_BYTES):
         logger.info("waiting for the editor on ws://%s:%d", url.host, url.port)
         await _serve_stdio(McpServer(link))
 

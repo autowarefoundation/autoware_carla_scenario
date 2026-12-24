@@ -139,6 +139,8 @@ alone). The page connects to it, and its tools act on the page:
   host, a port outside 1-65535 (0 would have the system pick one the page
   does not know) or no token is a usage error (exit 2) before anything
   starts.
+- **Running it alone.** `scenario-editor-mcp` serves until its stdin closes;
+  Ctrl-C ends it at once, with exit code 130, even while stdin is open.
 - **The agent's request.** A request after `--editor` goes to the agent as it
   is, not to `write-scenario`: that skill writes a scenario package's files.
 - **Outside a Git repository.** The agent starts without the skills.

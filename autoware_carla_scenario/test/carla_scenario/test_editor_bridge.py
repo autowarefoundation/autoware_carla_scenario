@@ -607,6 +607,93 @@ def test_the_bridge_speaks_mcp_on_stdio() -> None:
     assert len(second["result"]["tools"]) == len(TOOLS)
 
 
+#: The bridge's process without its listener: ``run`` serves stdio alone, so
+#: nothing binds a port, and ``main`` turns Ctrl-C into its exit code.
+_STDIO_ONLY = """
+import sys
+from autoware_carla_scenario.agent import editor_bridge as bridge
+
+async def run(url, origins):
+    await bridge._serve_stdio(bridge.McpServer(bridge.EditorLink(url.token, origins)))
+
+bridge.run = run
+sys.exit(bridge.main(sys.argv[1:]))
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="sends SIGINT to the process")
+def test_ctrl_c_ends_the_bridge_while_stdin_is_open() -> None:
+    """Ctrl-C exits with 130 at once, not when stdin next gets a line (#4144)."""
+    import select  # noqa: PLC0415
+    import signal  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    process = subprocess.Popen(
+        [sys.executable, "-c", _STDIO_ONLY, f"ws://127.0.0.1:9/#{TOKEN}"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env={**os.environ, "PYTHONUNBUFFERED": "1"},
+    )
+    try:
+        assert process.stdin is not None and process.stdout is not None
+        process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}))
+        process.stdin.write("\n")
+        process.stdin.flush()
+        # The answer shows the loop is serving, with the reader waiting on stdin.
+        ready, _, _ = select.select([process.stdout], [], [], 60)
+        assert ready, "the bridge did not answer the ping"
+        assert json.loads(process.stdout.readline()) == {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {},
+        }
+        process.send_signal(signal.SIGINT)
+        start = time.monotonic()
+        try:
+            code = process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            pytest.fail("the bridge was still running 15 s after Ctrl-C")
+        assert time.monotonic() - start < 15
+        assert not process.stdin.closed
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        if process.stdin is not None:
+            process.stdin.close()
+    stderr = process.stderr.read() if process.stderr is not None else ""
+    assert code == 130, stderr
+
+
+def test_the_page_may_send_more_than_websockets_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A large answer (``describe_lanelets`` on a big map) keeps the link:
+    the listener's cap is :data:`~editor_bridge.MAX_MESSAGE_BYTES`, not 1 MiB.
+    """
+    import websockets.asyncio.server  # noqa: PLC0415
+
+    seen: dict[str, Any] = {}
+
+    @asynccontextmanager
+    async def fake_serve(handler: Any, host: str, port: int, **kwargs: Any) -> Any:
+        seen.update(kwargs, host=host, port=port)
+        yield None
+
+    async def no_stdio(_server: McpServer) -> None:
+        return None
+
+    monkeypatch.setattr(websockets.asyncio.server, "serve", fake_serve)
+    monkeypatch.setattr(editor_bridge, "_serve_stdio", no_stdio)
+    url = parse_editor_url(f"ws://127.0.0.1:9/#{TOKEN}")
+    asyncio.run(editor_bridge.run(url, DEFAULT_ORIGINS))
+    assert seen["host"] == "127.0.0.1"
+    assert seen["max_size"] == editor_bridge.MAX_MESSAGE_BYTES
+    assert editor_bridge.MAX_MESSAGE_BYTES >= 16 * 2**20
+
+
 # ---------------------------------------------------------------------------
 # scenario-agent --editor
 # ---------------------------------------------------------------------------
