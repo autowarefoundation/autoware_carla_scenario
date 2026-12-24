@@ -1866,8 +1866,10 @@ as far as the run's weather lets a driver see. How far drivers see is
 worked out before the run from the conditions the run names
 ([Visibility follows the conditions](odd.md#visibility-follows-the-conditions));
 during the run an `EnvironmentAction` given `visibility_m` changes it, and so
-does one that moves the sun into another light (the run's weather is then
-seen in the new light, #4114); one that sets the fog or the rain alone leaves
+does one that moves the sun into another light when the run recorded the
+weather drivers see through (the fog, the rain, the wind or the cloud cover),
+which is then seen in the new light (#4114); without such weather, or with a
+visibility given outright, a sun move keeps it; one that sets the fog or the rain alone leaves
 the visibility as it was, so a mid-run fog change does not slow the traffic
 without one, and the
 backend holds each of SUMO's own vehicles (ambient and background)

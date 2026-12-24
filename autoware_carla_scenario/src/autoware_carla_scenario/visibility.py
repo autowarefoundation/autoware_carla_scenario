@@ -17,7 +17,8 @@ with ``follow_visibility: true``, and otherwise logs what it would hold them
 to.
 
 :class:`~autoware_carla_scenario.EnvironmentAction` sets it, when it names a
-visibility or moves the sun into another light, for the world it acts on
+visibility, or moves the sun into another light while the run has recorded
+the weather drivers see through, for the world it acts on
 (:func:`set_world_visibility`); a backend reads it there every tick
 (:func:`world_visibility`), so a weather that changes during a run changes it
 too.  The runner forgets it at the start of every run
