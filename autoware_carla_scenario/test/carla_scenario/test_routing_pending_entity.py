@@ -248,12 +248,25 @@ def test_a_run_waits_on_for_an_entity_that_never_appears() -> None:
     assert walker.routes == []
 
 
-def test_a_run_waits_on_when_its_entity_is_despawned_before_it_appears() -> None:
-    vehicle = _Vehicle(pending=True)
+def test_a_despawn_ends_a_run_waiting_for_its_entity() -> None:
+    # despawn_entity (a DespawnAction's) stops the runs holding the entity's
+    # control, as an override does (#3317): the waiting route ends, unrouted.
+    from autoware_carla_scenario.actions.despawn import despawn_entity
+
+    class _Despawnable(_Vehicle):
+        def release_from_traffic(self, world: Any) -> None:
+            pass
+
+        def destroy(self) -> None:
+            pass
+
+    vehicle = _Despawnable(pending=True)
     registry.register_entity("npc1", vehicle)
     action = _route()
     _waits(action, 2)
-    registry.unregister_entity("npc1")
-    _waits(action, 5, start=2)
     assert action.state is ActionState.RUNNING
+    despawn_entity(_WORLD, "npc1", "despawn")
+    assert registry.find_vehicle_entity("npc1") is None
+    action.tick(_WORLD, _DT * 2)
+    assert action.state is ActionState.COMPLETE
     assert vehicle.routes == []

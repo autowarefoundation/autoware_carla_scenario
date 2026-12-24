@@ -764,7 +764,9 @@ class RoutingAction(TrajectoryRun):
         vehicle to stop at its goal is watched until it arrives there.  A run
         given an *until* waits on it, which only the tick loop asks again:
         left in the initialization phase it would stay running with nothing
-        to end it (#2687)."""
+        to end it (#2687).  So does a route on a vehicle declared but not
+        spawned yet (``pending``), which waits for its actor (#4130); read
+        when the action is registered, after the entities are declared."""
         if self._mode is not RoutingMode.DRIVER:
             return True
         if self._until_given:
@@ -775,7 +777,8 @@ class RoutingAction(TrajectoryRun):
             return True
         if self._vehicle_pending():
             # Waited for until a spawn brings it in (_begin_route), which
-            # only the tick loop asks again (#4130).
+            # only the tick loop asks again (#4130).  Read at registration
+            # (register_init), when a hidden entity is pending already.
             return True
         return self._walks_pedestrian()
 
