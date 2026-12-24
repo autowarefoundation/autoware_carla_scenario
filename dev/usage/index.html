@@ -5002,6 +5002,18 @@ as Hydra applies it -- a mapping that holds it
 a mapping without it, which Hydra merges around it, nor a config group's
 selection (<code>scenario=cut_in/left</code>). Keys are compared by dotted segments
 (<code>scenario.stop_line_distance_m_max</code> is another key).
+The same holds for the keys a lanelet sweep or a route sweep sets in each
+case (#4107): an override of the run may not set the constraints' target key
+(<code>ego.spawn_lanelet_id</code>), a <code>sweep.bindings</code> key (<code>ego.spawn_s</code>,
+<code>scenario.expected_route_lanelet_ids</code>, ...) or a key a binding's walk-back
+moves, nor, in a route sweep, a key a match sets (<code>ego.spawn_*</code>, <code>ego.goal_*</code>,
+<code>scenario.route.*</code>). The overrides come after each case, so the run would
+follow the override in every case while the listing, <code>sweep_plan.json</code> and
+the gate record the case's own value; the refusal names the key and what sets
+it (<code>sweep.constraints sets ego.spawn_lanelet_id for each lanelet case (its
+target key); an override may not set it too</code>). Pick one case with
+<code>sweep.case_index</code>, or drop it with <code>sweep.exclude</code>, instead. An override of
+any other key (<code>server.host=x</code>, <code>seed=7</code>) is taken as before.
 A setting nothing in the sweep would read is refused rather than ignored
 (#2607): <code>sweep.samples</code> above 1 without a distribution, <code>sweep.seed</code>
 without one (#3125, a grid's values are enumerated and an ODD sample's draws
@@ -7858,7 +7870,7 @@ its first case's config, so a later case's would be ignored (#3572, #3573,</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 23, 2026 18:40:32 UTC"><span class="timeago" datetime="2026-12-23T18:40:32+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 23, 2026 18:40:32 UTC">2026-12-23</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 02:11:32 UTC"><span class="timeago" datetime="2026-12-24T02:11:32+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 02:11:32 UTC">2026-12-24</span>
   </span>
 
     
