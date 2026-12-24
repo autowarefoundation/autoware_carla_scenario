@@ -1396,6 +1396,15 @@ change for every `traffic=sumo` run. Hydra's struct mode refuses a plain overrid
 group leaves out, so set these with a leading `+`
 (`+traffic.options.ambient.use_safe_weights=false`).
 
+**A rate of 0** -- `ambient.vehicles_per_hour`, `pedestrians.persons_per_hour`
+or `bicycles.bicycles_per_hour` -- generates no trips: without a `period_s`,
+that demand is skipped as `enabled: false` skips it (no `randomTrips.py` run,
+no route file, and no period in `describe()`), so a sweep's
+`vehicles_per_hour: [0, 900, 1800]` has no ambient traffic in its first case.
+`randomTrips.py` departs its first trip at the start of its window whatever
+the period, so a period read off a rate of 0 would still have added one
+(#4111). A `period_s` set explicitly is used as it is, whatever the rate.
+
 **To watch a run**, run SUMO as a TraCI process (`use_libsumo: false`) with
 `binary: sumo-gui`. Its window stays open after the run, for a look at how it
 ended, until it is closed (or `--quit-on-end` in `sumo_args` closes it at

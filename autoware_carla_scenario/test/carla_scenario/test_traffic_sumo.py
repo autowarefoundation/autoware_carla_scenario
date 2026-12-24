@@ -9429,6 +9429,183 @@ def test_the_generated_demand_refuses_negative_and_non_finite_numbers() -> None:
             BicycleConfig(min_distance_m=bad)
 
 
+#: A network small enough to write by hand: the backend reads its offset and
+#: hand, and (faked here) sumolib reads the rest.
+_TOY_NET = """<?xml version="1.0" encoding="UTF-8"?>
+<net version="1.20" junctionCornerDetail="5" limitTurnSpeed="5.50">
+    <location netOffset="0.00,0.00" convBoundary="0.00,0.00,100.00,0.00" \
+origBoundary="0.00,0.00,100.00,0.00" projParameter="!"/>
+</net>
+"""
+
+
+class _StartTraci:
+    """A libsumo that records the command SUMO is started with."""
+
+    __name__ = "libsumo"
+
+    def __init__(self) -> None:
+        self.commands: list[list[str]] = []
+
+    def start(self, cmd: list[str]) -> None:
+        self.commands.append(list(cmd))
+
+    def close(self, *args: Any) -> None:
+        pass
+
+
+#: Each generated demand: its group, rate, config class, route file and the
+#: prefix randomTrips.py names its trips with.
+_DEMANDS: tuple[tuple[str, str, Any, str, str], ...] = (
+    ("ambient", "vehicles_per_hour", AmbientTrafficConfig, "ambient", "sumo"),
+    ("pedestrians", "persons_per_hour", PedestrianConfig, "pedestrians", "sumoped"),
+    ("bicycles", "bicycles_per_hour", BicycleConfig, "bicycles", "sumobike"),
+)
+
+
+def _prepare_demand(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **demand: Any
+) -> tuple[Any, list[list[str]], list[str]]:
+    """Prepare a backend on a hand-written network with *demand* (the
+    ``ambient``, ``pedestrians`` and ``bicycles`` configs, each off unless
+    given), randomTrips.py's process and SUMO faked: the backend, the
+    randomTrips.py commands run, and the command SUMO was started with."""
+    import sys
+    import types
+
+    from autoware_carla_scenario.traffic.sumo import backend as backend_module
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    net = tmp_path / "toy.net.xml"
+    net.write_text(_TOY_NET)
+    sumolib = types.ModuleType("sumolib")
+    sumolib.net = SimpleNamespace(  # type: ignore[attr-defined]
+        readNet=lambda path, withInternal=False: SimpleNamespace(path=path)
+    )
+    monkeypatch.setitem(sys.modules, "sumolib", sumolib)
+    traci = _StartTraci()
+    monkeypatch.setattr(backend_module, "_load_traci", lambda use_libsumo: traci)
+    monkeypatch.setattr(network_module, "sumo_home", lambda: tmp_path / "sumo_home")
+    trips: list[list[str]] = []
+    popen = subprocess.Popen
+
+    def random_trips(cmd: list[str], **kwargs: Any) -> Any:
+        trips.append(list(cmd))
+        Path(cmd[cmd.index("-r") + 1]).write_text("<routes/>")
+        return popen([sys.executable, "-c", ""], **kwargs)
+
+    monkeypatch.setattr(network_module.subprocess, "Popen", random_trips)
+    config = SumoBackendConfig(
+        net_path=str(net),
+        scenario_vehicles="sumo",
+        traffic_light_authority="none",
+        warmup_s=0.0,
+        ambient=demand.pop("ambient", AmbientTrafficConfig(enabled=False)),
+        pedestrians=demand.pop("pedestrians", PedestrianConfig(enabled=False)),
+        bicycles=demand.pop("bicycles", BicycleConfig(enabled=False)),
+    )
+    assert not demand
+    backend = SumoTrafficBackend(config)
+    backend.prepare(
+        TrafficContext(
+            xodr_path=tmp_path / "unused.xodr",
+            fixed_delta_seconds=0.05,
+            random_seed=3,
+            output_dir=tmp_path / "out",
+        )
+    )
+    (cmd,) = traci.commands
+    return backend, trips, cmd
+
+
+def _route_files(cmd: list[str]) -> list[str]:
+    """The route files SUMO is started with (none without ``-r``)."""
+    if "-r" not in cmd:
+        return []
+    return cmd[cmd.index("-r") + 1].split(",")
+
+
+@pytest.mark.parametrize(("group", "rate", "cls", "stem", "prefix"), _DEMANDS)
+def test_a_demand_at_a_rate_of_0_generates_no_trips(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    group: str,
+    rate: str,
+    cls: Any,
+    stem: str,
+    prefix: str,
+) -> None:
+    """#4111: randomTrips.py departs its first trip at -b 0 whatever the
+    period, so a rate of 0 still made one.  It is skipped as enabled: false
+    is: no randomTrips.py run, no route file, no period described."""
+    config = cls(enabled=True, **{rate: 0})
+    backend, trips, cmd = _prepare_demand(tmp_path, monkeypatch, **{group: config})
+    try:
+        assert trips == []
+        # Nothing to route: SUMO starts without -r, as with the demand off.
+        assert _route_files(cmd) == []
+        assert not (tmp_path / "out" / "sumo" / f"{stem}.rou.xml").exists()
+        assert backend.describe().get(f"{group}_period_s") is None
+    finally:
+        backend.close()
+    assert not config.generates()
+
+
+@pytest.mark.parametrize(("group", "rate", "cls", "stem", "prefix"), _DEMANDS)
+def test_a_demand_at_a_rate_above_0_is_generated_as_before(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    group: str,
+    rate: str,
+    cls: Any,
+    stem: str,
+    prefix: str,
+) -> None:
+    """A rate above 0 runs randomTrips.py at one hour over the rate, and a
+    period_s set explicitly is used whatever the rate, 0 included."""
+    for per_hour, period_s, period in ((1800, None, 2.0), (0, 5.0, 5.0)):
+        out = tmp_path / f"{per_hour}"
+        out.mkdir()
+        config = cls(enabled=True, period_s=period_s, **{rate: per_hour})
+        with monkeypatch.context() as patch:
+            backend, trips, cmd = _prepare_demand(out, patch, **{group: config})
+            try:
+                (trip,) = trips
+                assert float(trip[trip.index("-p") + 1]) == pytest.approx(period)
+                assert trip[trip.index("--prefix") + 1] == prefix
+                route = out / "out" / "sumo" / f"{stem}.rou.xml"
+                assert _route_files(cmd) == [str(route)]
+                assert route.is_file()
+                assert backend.describe()[f"{group}_period_s"] == pytest.approx(period)
+            finally:
+                backend.close()
+        assert config.generates()
+
+
+def test_every_demand_at_a_rate_of_0_still_starts_sumo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With all three at 0, SUMO starts as with all three off: no
+    randomTrips.py run and no (empty) --route-files."""
+    configs = {
+        group: cls(enabled=True, **{rate: 0}) for group, rate, cls, _, _ in _DEMANDS
+    }
+    backend, trips, cmd = _prepare_demand(tmp_path, monkeypatch, **configs)
+    try:
+        assert trips == []
+        assert "-r" not in cmd and "--route-files" not in cmd
+        assert backend.describe()["ambient_period_s"] is None
+    finally:
+        backend.close()
+    with monkeypatch.context() as patch:
+        off = tmp_path / "off"
+        off.mkdir()
+        backend, _trips, off_cmd = _prepare_demand(off, patch)
+        backend.close()
+    assert [a.replace(str(off), str(tmp_path)) for a in off_cmd] == cmd
+
+
 #: Every number option of the SUMO backend, as (group, key, message start,
 #: whether null is accepted, a valid value): the top-level options with no
 #: group, the generated demand's under theirs.
