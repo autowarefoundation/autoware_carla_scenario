@@ -305,6 +305,26 @@ newer than the release reading it is refused, by the editor too (a draft a
 newer version of this site saved, for one): open it in that version
 (`<site>/<version>/editor/`), or upgrade the framework.
 
+### Node ids
+
+Every action, condition and constraint has an `id`. The editor writes one
+for each node it makes, but a document written by hand or by a coding agent
+may leave it out (`- {type: collision, params: {}}`). A node without one is
+given an id **derived from its place** in the document -- `a_` (an action),
+`p_` (a condition) or `c_` (a constraint) and the first 8 hex digits of the
+SHA-256 of its path, such as `assertions.fail_conditions[0]` -- never one
+another node of the document has (a clash hashes the path again, with a
+counter). So one file reads the same every time, in every process: the same
+ids, the same condition labels (`<type>:<id>`, what `compare-runs` matches
+conditions by) and the same digest (what a [gate](gate.md) record names the
+document by).
+
+A derived id follows the node's place: insert a condition before it and it
+gets another. Write ids into the document to keep them through such edits:
+`scenario-document upgrade` writes the ones the document is read with, and
+so does `migrate` when it writes the document (to its output, or in place
+for a document in an older format).
+
 ### Upgrading an exported package
 
 The editor does it in the browser: *Drafts* → *Upgrade a package…*, then
@@ -423,6 +443,17 @@ uv run scenario-document upgrade $PKG
 uv run python -m autoware_carla_scenario.authoring.preview $DOC -o after $MAPS
 uv run scenario-document compare-runs before/run after/run
 ```
+
+A condition the document gives no id is labelled by the id its place gives
+it ([Node ids](#node-ids)), and `upgrade` writes that id into the document,
+so its label is the same before and after. A release older than the one
+that derives these ids drew them at random on each read instead: a "before"
+run on one has its own labels for those conditions, and `compare-runs`
+reports each in one run only. Write the ids into the document before such a
+comparison, with `uv run scenario-document migrate $DOC -o $DOC` on a
+release that derives them. `migrate` writes the document in that release's
+format (`version`), so the old release can still read it only when the
+document was already in that format; otherwise, write the ids in by hand.
 
 `compare-runs` matches actors by role, props by name (unnamed ones of a
 blueprint by where they stand) and conditions by label (ids and frames are

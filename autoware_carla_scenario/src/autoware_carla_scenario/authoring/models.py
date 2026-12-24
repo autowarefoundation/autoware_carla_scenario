@@ -23,9 +23,12 @@ be loaded, validated and compiled anywhere.
 
 from __future__ import annotations
 
+import contextvars
+import functools
 import math
 import re
-from collections.abc import Mapping
+import typing
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, Optional, Union, cast, get_args
 
@@ -36,7 +39,9 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    ModelWrapValidatorHandler,
     Strict,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -124,6 +129,7 @@ __all__ = [
     "SPEED_KINDS",
     "can_be_disabled",
     "color_attribute",
+    "derived_object_id",
     "new_object_id",
 ]
 
@@ -193,10 +199,28 @@ _ID_PATTERN = re.compile(SCENARIO_NAME_PATTERN)
 
 
 def new_object_id(prefix: str) -> str:
-    """Return a short, unique, identifier-safe object id with *prefix*."""
+    """Return a short, unique, identifier-safe object id with *prefix*.
+
+    Random: what a node built in code gets when it is given no id (the editor
+    and the builders make a new node so).  A node *read* without one gets
+    :func:`derived_object_id` instead, by its place in the document
+    (:class:`ScenarioDocument`), so one file reads the same every time.
+    """
     import uuid  # noqa: PLC0415
 
     return f"{prefix}_{uuid.uuid4().hex[:8]}"
+
+
+def derived_object_id(prefix: str, path: str, attempt: int = 0) -> str:
+    """Return the id a node read without one at *path* gets: shaped as
+    :func:`new_object_id`'s, the hash of its place in the document.
+
+    *attempt* draws another one, for an id another node of the document has.
+    """
+    import hashlib  # noqa: PLC0415
+
+    key = path if attempt == 0 else f"{path}#{attempt}"
+    return f"{prefix}_{hashlib.sha256(key.encode('utf-8')).hexdigest()[:8]}"
 
 
 class _Node(BaseModel):
@@ -389,7 +413,7 @@ class ConstraintNode(_Node):
             :attr:`~autoware_carla_scenario.authoring.registry.ConstraintSpec.max_children`.
     """
 
-    id: str = Field(default_factory=lambda: new_object_id("c"))
+    id: str = Field(default_factory=lambda: _default_id("c"))
     type: str
     params: dict[str, Any] = Field(default_factory=dict)
     constraints: list[ConstraintNode] = Field(default_factory=list)
@@ -884,7 +908,7 @@ class ConditionNode(_Node):
     free of per-type branching.
     """
 
-    id: str = Field(default_factory=lambda: new_object_id("p"))
+    id: str = Field(default_factory=lambda: _default_id("p"))
     type: str
     params: dict[str, Any] = Field(default_factory=dict)
     children: list[ConditionNode] = Field(default_factory=list)
@@ -1029,7 +1053,7 @@ class ActionNode(_Node):
         extra="forbid", validate_assignment=True, populate_by_name=True
     )
 
-    id: str = Field(default_factory=lambda: new_object_id("a"))
+    id: str = Field(default_factory=lambda: _default_id("a"))
     type: str
     title: str = ""
     actor: Optional[str] = None
@@ -2126,6 +2150,114 @@ class DocumentSweep(_Node):
 
 
 # ---------------------------------------------------------------------------
+# Ids derived from where a node stands
+# ---------------------------------------------------------------------------
+
+
+#: The nodes whose id is optional in a document.
+_ID_NODES: tuple[type[BaseModel], ...] = (ConstraintNode, ConditionNode, ActionNode)
+
+
+def _model_types(annotation: Any) -> list[type[BaseModel]]:
+    """The models *annotation* names: directly, as a member of an
+    ``Optional`` / ``Union`` / ``Annotated``, or as a ``list`` item or a
+    ``dict`` value."""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return [annotation]
+    args = get_args(annotation)
+    if typing.get_origin(annotation) is dict:
+        args = args[-1:]
+    elif typing.get_origin(annotation) is Annotated:
+        args = args[:1]
+    return [model for arg in args for model in _model_types(arg)]
+
+
+@functools.cache
+def _id_fields(model: type[BaseModel]) -> tuple[str, ...]:
+    """The fields of *model* that can hold, at any depth, a node whose id
+    is optional: the only ones :func:`_walk_nodes` reads."""
+    return tuple(
+        name
+        for name, info in model.model_fields.items()
+        if any(_holds_id_nodes(m, set()) for m in _model_types(info.annotation))
+    )
+
+
+def _holds_id_nodes(model: type[BaseModel], seen: set[type[BaseModel]]) -> bool:
+    if issubclass(model, _ID_NODES):
+        return True
+    if model in seen:
+        return False
+    seen.add(model)
+    return any(
+        _holds_id_nodes(m, seen)
+        for info in model.model_fields.values()
+        for m in _model_types(info.annotation)
+    )
+
+
+#: Each node the document being read is given no id, through its random
+#: default (:func:`_default_id`); ``None`` outside a read.
+_READING: contextvars.ContextVar[Optional[set[str]]] = contextvars.ContextVar(
+    "_READING", default=None
+)
+
+
+def _default_id(prefix: str) -> str:
+    """A node's id when it is given none: :func:`new_object_id`'s, noted
+    when a document is being read so that the read derives it instead."""
+    node_id = new_object_id(prefix)
+    pending = _READING.get()
+    if pending is not None:
+        pending.add(node_id)
+    return node_id
+
+
+def _walk_nodes(value: Any, path: str, visit: Callable[[BaseModel, str], None]) -> None:
+    """Call *visit* for each node whose id is optional in *value*, with its
+    place by field name (``actions[0].trigger``), in document order."""
+    if isinstance(value, BaseModel):
+        if isinstance(value, _ID_NODES):
+            visit(value, path)
+        for name in _id_fields(type(value)):
+            child = getattr(value, name)
+            if child is not None:
+                _walk_nodes(child, f"{path}.{name}" if path else name, visit)
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _walk_nodes(item, f"{path}[{index}]", visit)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _walk_nodes(item, f"{path}.{key}", visit)
+
+
+def _derive_ids(document: BaseModel, pending: set[str]) -> None:
+    """Give each node of *document* read without an id (its id one of
+    *pending*) :func:`derived_object_id` of its place, never an id another
+    node has: a clash draws again from the same path."""
+    missing: list[tuple[BaseModel, str, str]] = []
+    taken: set[str] = set()
+
+    def note(node: BaseModel, path: str) -> None:
+        node_id = cast(str, getattr(node, "id"))
+        if node_id in pending and "id" not in node.model_fields_set:
+            missing.append((node, path, node_id[: node_id.index("_")]))
+        else:
+            taken.add(node_id)
+
+    _walk_nodes(document, "", note)
+    for node, path, prefix in missing:
+        attempt = 0
+        while (derived := derived_object_id(prefix, path, attempt)) in taken:
+            attempt += 1
+        taken.add(derived)
+        # Not an assignment, which would validate the whole node again; the
+        # id is then the node's own, as one written in the file is.
+        object.__setattr__(node, "id", derived)
+        node.model_fields_set.add("id")
+
+
+# ---------------------------------------------------------------------------
 # Document
 # ---------------------------------------------------------------------------
 
@@ -2163,12 +2295,42 @@ class ScenarioDocument(_Node):
     @classmethod
     def _migrate(cls, data: Any) -> Any:
         """A document in an older format, brought to the current one
-        (:mod:`.document_migrations`); one in a newer format is refused."""
+        (:mod:`.document_migrations`); one in a newer format is refused.
+
+        """
         if not isinstance(data, Mapping):
             return data
         if document_format(data) == DOCUMENT_FORMAT_VERSION:
             return data
         return migrate_document(data, DOCUMENT_FORMAT_VERSION)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _derive_missing_ids(
+        cls, data: Any, handler: ModelWrapValidatorHandler[Any], info: ValidationInfo
+    ) -> Any:
+        """Give each action, condition and constraint the data read gives no
+        id the one its place derives (:func:`derived_object_id`), so one
+        file reads the same -- the same ids, digest and condition labels --
+        every time.
+
+        Only a node read from the data: one built in code before it keeps
+        the random id it was given, and so does one an assignment to a
+        field of the document gives (``info.field_name`` names the field),
+        which leaves the document's other fields as they are.  A document
+        whose nodes all have ids costs no walk at all.
+        """
+        if info.field_name is not None:
+            return handler(data)
+        pending: set[str] = set()
+        token = _READING.set(pending)
+        try:
+            document = handler(data)
+        finally:
+            _READING.reset(token)
+        if pending and isinstance(document, BaseModel):
+            _derive_ids(document, pending)
+        return document
 
     @field_validator("id")
     @classmethod
