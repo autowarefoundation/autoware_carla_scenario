@@ -75,6 +75,19 @@ def camera_channel(logical_id: str) -> str:
     return logical_id.upper()
 
 
+def _channel_refused(channel: str) -> bool:
+    """Whether the T4 writer (autoware-carla-scenario-t4 0.1) refuses
+    *channel* as a sensor's: an empty one, one starting with ``.`` or holding
+    ``/`` or ``\\`` (``invalid sensor channel``), or one holding a NUL, which
+    no file name can (each channel is a directory of the dataset's
+    ``data/``)."""
+    return (
+        not channel
+        or channel.startswith(".")
+        or any(c in channel for c in ("/", "\\", "\0"))
+    )
+
+
 def _checked_max_distance(value: Optional[float]) -> Optional[float]:
     """``t4.max_distance_m`` = *value* as a float, or ``None`` (every road
     user): 0, a negative distance or NaN would annotate no road user,
@@ -155,7 +168,35 @@ class T4Settings:
         # ``bool("false")`` is True: only a bool says whether to write a bag.
         if not isinstance(self.mcap, bool):
             raise ValueError(f"t4.mcap must be true or false, not {self.mcap!r}")
+        self._check_channels()
         self._check_lenses()
+
+    def _check_channels(self) -> None:
+        """Refuse cameras the writer cannot declare, which it would otherwise
+        refuse only as each run's dataset starts, leaving every run without
+        one (#4105): a channel it refuses (:func:`_channel_refused`), two
+        cameras on one channel (``front`` and ``FRONT``: a channel is the id
+        upper-cased), or a camera on the LiDARs' :data:`LIDAR_CHANNEL`."""
+        owners: dict[str, str] = {}
+        if self.lidars:
+            owners[LIDAR_CHANNEL] = "the LiDARs' sweeps"
+        for logical_id, _ in self.cameras:
+            channel = camera_channel(logical_id)
+            if _channel_refused(channel):
+                raise ValueError(
+                    f"t4: camera '{logical_id}' cannot be written to a T4 "
+                    f"dataset: its channel '{channel}' (the logical id "
+                    "upper-cased) is one the writer refuses: it must not be "
+                    "empty, start with '.', or hold '/', '\\' or a NUL"
+                )
+            owner = owners.get(channel)
+            if owner is not None:
+                raise ValueError(
+                    f"t4: camera '{logical_id}' cannot be written to a T4 "
+                    f"dataset: its channel '{channel}' (the logical id "
+                    f"upper-cased) is taken by {owner}; rename it"
+                )
+            owners[channel] = f"camera '{logical_id}'"
 
     def _check_lenses(self) -> None:
         """Refuse a camera's F-theta lens the dataset cannot hold: one with no
