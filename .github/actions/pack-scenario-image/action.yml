@@ -14,12 +14,15 @@ inputs:
       pyproject.toml). May live outside this repository.
     required: true
   image:
-    description: "Image name without a tag, e.g. ghcr.io/tier4/my-scenario"
+    description: >
+      Image name without a tag, e.g. ghcr.io/tier4/my-scenario. Lowercased,
+      since a repository name must be (an owner such as MyOrg).
     required: true
   tags:
     description: >
       Newline-separated full image references. Defaults to '<image>:latest'
-      plus '<image>:<short sha>' (the commit's first 7 characters).
+      plus '<image>:<short sha>' (the commit's first 7 characters). The name
+      part of each (before the tag) is lowercased; the tag is kept as given.
     required: false
     default: ""
   framework-path:
@@ -181,15 +184,55 @@ runs:
           final_build=true
         fi
 
-        tags="$(printf '%s\n' "${TAGS_IN}" | sed '/^[[:space:]]*$/d')"
+        # A reference's repository must be lowercase, so an image named after
+        # an owner such as `MyOrg` (github.repository_owner keeps its case)
+        # would be refused by the build (#4153). Lowercase the name part -- registry
+        # host included, which is case-insensitive -- and keep the tag (after
+        # the last `:` of the last path component, so a registry port such as
+        # `localhost:5000/` is no tag) and any `@digest` as given: tags are
+        # case-sensitive.
+        lowercase_name() {
+          local ref="$1" digest="" tag="" name last
+          if [[ "${ref}" == *@* ]]; then
+            digest="@${ref#*@}"
+            ref="${ref%%@*}"
+          fi
+          name="${ref}"
+          last="${ref##*/}"
+          if [[ "${last}" == *:* ]]; then
+            tag=":${last##*:}"
+            name="${ref%:*}"
+          fi
+          printf '%s' "${name,,}${tag}${digest}"
+        }
+
+        image="${IMAGE,,}"
+        if [ "${image}" != "${IMAGE}" ]; then
+          echo "::notice::Lowercased the image name ${IMAGE} to ${image}: a repository name must be lowercase."
+        fi
+
+        tags=""
+        while IFS= read -r line; do
+          line="${line#"${line%%[![:space:]]*}"}"
+          line="${line%"${line##*[![:space:]]}"}"
+          if [ -z "${line}" ]; then
+            continue
+          fi
+          lowered="$(lowercase_name "${line}")"
+          if [ "${lowered}" != "${line}" ]; then
+            echo "::notice::Lowercased the tag ${line} to ${lowered}: a repository name must be lowercase."
+          fi
+          tags="${tags:+${tags}$'\n'}${lowered}"
+        done < <(printf '%s\n' "${TAGS_IN}")
         if [ -z "${tags}" ]; then
           tags="$(printf '%s\n%s\n' \
-            "${IMAGE}:latest" \
-            "${IMAGE}:${GITHUB_SHA:0:7}")"
+            "${image}:latest" \
+            "${image}:${GITHUB_SHA:0:7}")"
         fi
 
         scope="${CACHE_SCOPE_IN}"
         if [ -z "${scope}" ]; then
+          # From the image as given, not lowercased: an existing scope stays.
           # Anything but [A-Za-z0-9_-] is not usable in a cache scope.
           scope="pack-scenario-$(printf '%s' "${IMAGE}" | tr -c 'A-Za-z0-9_-' '-')"
           # Per platform as well: an amd64 and an arm64 build of one image
@@ -221,7 +264,7 @@ runs:
           echo "final-build=${final_build}"
         } >> "${GITHUB_OUTPUT}"
 
-        echo "Building ${IMAGE} (push=${PUSH})"
+        echo "Building ${image} (push=${PUSH})"
 
     - name: Assemble the build context
       shell: bash

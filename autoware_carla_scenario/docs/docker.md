@@ -297,6 +297,13 @@ jobs:
 The scenario package does not have to live in this repository — check it out
 anywhere on the runner and point `scenario-package-path` at it.
 
+`github.repository_owner` keeps the owner's case (`MyOrg`), but the repository
+part of an image reference must be lowercase. The action lowercases the name
+part of `image` and of each of the `tags` — everything before the tag, so a
+registry port such as `localhost:5000/` stays — and keeps each tag (after the
+last `:`) as given, since tags are case-sensitive. It logs a notice for each
+name it changed, so the examples here work for any owner as written.
+
 ### Inputs
 
 `action.yml` carries the full list with defaults; these are the ones worth
