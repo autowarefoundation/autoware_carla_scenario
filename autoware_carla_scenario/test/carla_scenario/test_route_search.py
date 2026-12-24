@@ -1242,6 +1242,41 @@ class TestExpansion:
         assert all("scenario.route.case_count=4" in case for case in cases)
         assert first[-1] == "extra=1"
 
+    # A route match's keys were never checked against the overrides, which
+    # come after each case: every case ran the override's value (#4107).
+    @pytest.mark.parametrize(
+        "override",
+        [
+            "ego.spawn_lanelet_id=999",
+            "ego.spawn_s=1",
+            "++ego.goal_s=1",
+            "scenario.route.lanelet_ids=[1]",
+            "scenario.route.case_count=1",
+            "scenario.route=null",
+        ],
+    )
+    def test_an_override_may_not_set_a_key_a_match_sets(
+        self, road: tuple[Any, Any], override: str
+    ) -> None:
+        search = {"segments": [_junction(turn="left")], "ego_spawn_s": 5.0}
+        key = override.lstrip("+").split("=", 1)[0]
+        with pytest.raises(
+            ValueError,
+            match=rf"route's matches \(sweep\.route\) set .*{key}.*an override may not",
+        ):
+            expand_sweep({"route": search}, road[0], [override])
+        with pytest.raises(ValueError, match=r"route's matches \(sweep\.route\)"):
+            expand_sweep({"route": search}, road[0], composed=[override])
+
+    def test_an_override_of_no_key_a_match_sets_is_still_taken(
+        self, road: tuple[Any, Any]
+    ) -> None:
+        search = {"segments": [_junction(turn="left")], "ego_spawn_s": 5.0}
+        every = expand_sweep({"route": search}, road[0])
+        unrelated = ["server.host=x", "ego.initial_speed_kmh=20", "scenario=a/b"]
+        cases = expand_sweep({"route": search}, road[0], unrelated)
+        assert cases == [[*case, *unrelated] for case in every]
+
     def test_no_goal_when_the_search_says_so(self, road: tuple[Any, Any]) -> None:
         lanelet_map, _graph = road
         (case, *_rest) = expand_sweep(

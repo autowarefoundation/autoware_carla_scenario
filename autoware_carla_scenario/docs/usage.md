@@ -1043,6 +1043,18 @@ as Hydra applies it -- a mapping that holds it
 a mapping without it, which Hydra merges around it, nor a config group's
 selection (`scenario=cut_in/left`). Keys are compared by dotted segments
 (`scenario.stop_line_distance_m_max` is another key).
+The same holds for the keys a lanelet sweep or a route sweep sets in each
+case (#4107): an override of the run may not set the constraints' target key
+(`ego.spawn_lanelet_id`), a `sweep.bindings` key (`ego.spawn_s`,
+`scenario.expected_route_lanelet_ids`, ...) or a key a binding's walk-back
+moves, nor, in a route sweep, a key a match sets (`ego.spawn_*`, `ego.goal_*`,
+`scenario.route.*`). The overrides come after each case, so the run would
+follow the override in every case while the listing, `sweep_plan.json` and
+the gate record the case's own value; the refusal names the key and what sets
+it (`sweep.constraints sets ego.spawn_lanelet_id for each lanelet case (its
+target key); an override may not set it too`). Pick one case with
+`sweep.case_index`, or drop it with `sweep.exclude`, instead. An override of
+any other key (`server.host=x`, `seed=7`) is taken as before.
 A setting nothing in the sweep would read is refused rather than ignored
 (#2607): `sweep.samples` above 1 without a distribution, `sweep.seed`
 without one (#3125, a grid's values are enumerated and an ODD sample's draws
