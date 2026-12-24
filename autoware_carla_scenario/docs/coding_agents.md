@@ -125,7 +125,7 @@ alone). The page connects to it, and its tools act on the page:
 
 | Tool | What it does |
 |---|---|
-| `get_scenario` | The document (YAML), its issues, the map, the user's selection |
+| `get_scenario` | The document (YAML), its issues, the map (`opendrive`: whether its `.xodr` is loaded), the user's selection |
 | `set_scenario` | Replace the document: one undo step in the editor; returns the issues |
 | `validate` | The document's issues |
 | `run_preview` | Run the preview (the framework in the browser) and return the verdict and the conditions |
@@ -139,6 +139,10 @@ alone). The page connects to it, and its tools act on the page:
   host, a port outside 1-65535 (0 would have the system pick one the page
   does not know) or no token is a usage error (exit 2) before anything
   starts.
+- **Your own map.** Load it in the page (**Change…** in the Scenario
+  inspector): the agent has no tool for that. Choose the `.osm` and its
+  `.xodr` together. `run_preview` refuses a map without the `.xodr`, and its
+  coordinates lack the map's offset.
 - **The agent's request.** A request after `--editor` goes to the agent as it
   is, not to `write-scenario`: that skill writes a scenario package's files.
 - **Outside a Git repository.** The agent starts without the skills.

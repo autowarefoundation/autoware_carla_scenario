@@ -10,7 +10,8 @@ import {
   newPairing,
 } from "../src/agent/bridge";
 import { changedPaths, diffDocuments, hunks, lineDiff, summarise } from "../src/agent/changes";
-import { describeLanelet, findLanelets, nearestOnLine } from "../src/agent/tools";
+import { describeLanelet, findLanelets, nearestOnLine, TOOLS } from "../src/agent/tools";
+import type { LoadedMap } from "../src/map/maps";
 import type { Lanelet, LaneletMap } from "../src/map/osm";
 import { template } from "../src/model/doc";
 import { app } from "../src/state/app";
@@ -121,6 +122,21 @@ describe("the map tools", () => {
       predecessors: [],
       start: [0, 0],
       end: [10, 0],
+    });
+  });
+});
+
+describe("the scenario an agent reads", () => {
+  afterEach(() => app.set({ doc: null, map: null }));
+
+  it.each([
+    [null, false],
+    ["<OpenDRIVE/>", true],
+  ])("says whether the map has its OpenDRIVE (%s)", async (xodr, opendrive) => {
+    const loaded = { name: "city.osm", lanelets: map, xodr } as unknown as LoadedMap;
+    app.set({ doc: template("starter"), map: loaded });
+    expect(await TOOLS.get_scenario({})).toMatchObject({
+      map: { name: "city.osm", lanelets: 3, opendrive },
     });
   });
 });

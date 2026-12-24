@@ -607,6 +607,51 @@ def test_the_bridge_speaks_mcp_on_stdio() -> None:
     assert len(second["result"]["tools"]) == len(TOOLS)
 
 
+def test_an_answer_over_a_mebibyte_reaches_the_agent() -> None:
+    """describe_lanelets on every lanelet of a city map answers with some
+    2 MB: more than websockets' default limit, which dropped the page."""
+    answer = "x" * (3 * 2**20)
+
+    async def go() -> dict[str, Any]:
+        port = _free_port()
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "autoware_carla_scenario.agent.editor_bridge",
+            f"ws://127.0.0.1:{port}/#{TOKEN}",
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            limit=2 * len(answer),
+        )
+        try:
+            assert process.stdin is not None and process.stdout is not None
+            # Answered once the bridge listens.
+            process.stdin.write(b'{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n')
+            await asyncio.wait_for(process.stdout.readline(), 30)
+            async with connect(f"ws://127.0.0.1:{port}/", origin=SITE) as page:  # type: ignore[arg-type]
+                await page.send(json.dumps({"type": "hello", "token": TOKEN}))
+                await page.recv()
+                call = {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "describe_lanelets", "arguments": {"ids": []}},
+                }
+                process.stdin.write(json.dumps(call).encode() + b"\n")
+                sent = json.loads(await page.recv())
+                await page.send(json.dumps({"id": sent["id"], "result": answer}))
+                reply = await asyncio.wait_for(process.stdout.readline(), 30)
+            return json.loads(reply)["result"]
+        finally:
+            process.kill()
+            await process.wait()
+
+    result = asyncio.run(go())
+    assert result["isError"] is False
+    assert result["content"][0]["text"] == answer
+
+
 # ---------------------------------------------------------------------------
 # scenario-agent --editor
 # ---------------------------------------------------------------------------

@@ -60,6 +60,11 @@ DEFAULT_ORIGINS: tuple[str, ...] = (
 CALL_TIMEOUT_S = {"run_preview": 900.0}
 DEFAULT_CALL_TIMEOUT_S = 60.0
 
+#: The largest message the page may send, bytes. websockets' default, 1 MiB,
+#: is less than describe_lanelets' answer for every lanelet of a city map
+#: (about 2.3 MB for 6800), and a message over the limit drops the page.
+MAX_MESSAGE_BYTES = 64 * 2**20
+
 _NOT_CONNECTED = (
     "The Scenario Editor is not connected. In the editor (the page that showed "
     "the command this agent was started with), open Edit with coding agent and keep the "
@@ -73,8 +78,9 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Read the scenario open in the web Scenario Editor: the document as "
             "YAML (the Scenario IR the editor saves; its schema: `scenario-document "
-            "schema`), its validation issues, the map it is on, and what the user "
-            "has selected in the editor."
+            "schema`), its validation issues, the map it is on (`opendrive`: whether "
+            "its .xodr is loaded, which run_preview needs), and what the user has "
+            "selected in the editor."
         ),
         "inputSchema": {"type": "object", "properties": {}},
     },
@@ -469,7 +475,7 @@ async def run(url: EditorUrl, origins: Sequence[str]) -> None:
             "(`uv pip install 'autoware-carla-scenario[agent]'`)"
         ) from error
     link = EditorLink(url.token, origins)
-    async with serve(link.serve, url.host, url.port):
+    async with serve(link.serve, url.host, url.port, max_size=MAX_MESSAGE_BYTES):
         logger.info("waiting for the editor on ws://%s:%d", url.host, url.port)
         await _serve_stdio(McpServer(link))
 

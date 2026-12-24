@@ -122,7 +122,14 @@ export const TOOLS: Record<string, Tool> = {
     return {
       yaml: dumpDocumentYaml(doc),
       issues: issuesOf(runValidation()),
-      map: map ? { name: map.name, lanelets: Object.keys(map.lanelets.lanelets).length } : null,
+      map: map
+        ? {
+            name: map.name,
+            lanelets: Object.keys(map.lanelets.lanelets).length,
+            // Without it the preview cannot run, and positions lack its offset.
+            opendrive: map.xodr !== null,
+          }
+        : null,
       selection,
     };
   },
