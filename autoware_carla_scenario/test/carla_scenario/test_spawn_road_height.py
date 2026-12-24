@@ -23,6 +23,7 @@ import typesafe_carla.carla as carla
 from autoware_carla_scenario import SpawnAction
 from autoware_carla_scenario.actions import spawn as spawn_module
 from autoware_carla_scenario.coordinate.map_manager import MapManager
+from autoware_carla_scenario.trajectory import resolve as resolve_module
 from autoware_carla_scenario.trajectory.model import (
     MapPose,
     RouteCrosswalkPose,
@@ -131,6 +132,14 @@ def _place(
     return spawn._place(world, -1, 2.4, 1.0)  # type: ignore[arg-type]
 
 
+def _resolving(monkeypatch: pytest.MonkeyPatch, name: str, fake: Any) -> None:
+    """*fake* for the resolver *name*, both where the spawn places with it and
+    where the heading of a place without a yaw is looked up
+    (``heading_without_yaw``)."""
+    monkeypatch.setattr(spawn_module, name, fake)
+    monkeypatch.setattr(resolve_module, name, fake)
+
+
 def test_a_map_pose_without_a_height_is_on_the_road_under_it(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -232,13 +241,13 @@ def test_a_roadside_place_without_a_yaw_faces_along_the_route(
     vehicle parked at the kerb of a road running North stood across it)."""
     world = _World(_Map(ROAD_Z), {1: ("vehicle.ego", "Ego", 0.0, 20.0, ROAD_Z)})
     # The route runs North: CARLA yaw -90 deg along it; no yaw of its own.
-    monkeypatch.setattr(
-        spawn_module,
+    _resolving(
+        monkeypatch,
         "resolve_position",
         lambda position, reference: (10.0, 20.0, None, None),
     )
-    monkeypatch.setattr(
-        spawn_module,
+    _resolving(
+        monkeypatch,
         "resolve_along_lane",
         lambda position, reference: (10.0, 20.0, None, -90.0),
     )
@@ -267,13 +276,13 @@ def test_a_crosswalk_place_without_a_yaw_faces_across_it(
     """A crosswalk place is on no lane either: it faces across the crosswalk,
     as the pose says, not East (#3512)."""
     world = _World(_Map(ROAD_Z), {1: ("vehicle.ego", "Ego", 0.0, 20.0, ROAD_Z)})
-    monkeypatch.setattr(
-        spawn_module,
+    _resolving(
+        monkeypatch,
         "resolve_position",
         lambda position, reference: (10.0, 20.0, None, None),
     )
-    monkeypatch.setattr(
-        spawn_module,
+    _resolving(
+        monkeypatch,
         "resolve_along_lane",
         lambda position, reference: (10.0, 20.0, None, -90.0),
     )
