@@ -764,7 +764,9 @@ class RoutingAction(TrajectoryRun):
         vehicle to stop at its goal is watched until it arrives there.  A run
         given an *until* waits on it, which only the tick loop asks again:
         left in the initialization phase it would stay running with nothing
-        to end it (#2687)."""
+        to end it (#2687).  So does a route on a vehicle declared but not
+        spawned yet (``pending``), which waits for its actor (#4130); read
+        when the action is registered, after the entities are declared."""
         if self._mode is not RoutingMode.DRIVER:
             return True
         if self._until_given:
@@ -773,7 +775,18 @@ class RoutingAction(TrajectoryRun):
             return True  # a route written out is followed to its end
         if self._timed() or self._stop_at_goal:
             return True
+        if self._vehicle_pending():
+            # Waited for until a spawn brings it in (_begin_route), which
+            # only the tick loop asks again (#4130).  Read at registration
+            # (register_init), when a hidden entity is pending already.
+            return True
         return self._walks_pedestrian()
+
+    def _vehicle_pending(self) -> bool:
+        """Whether the entity is a vehicle declared but not spawned yet
+        (``spawn.hidden``: ``pending``)."""
+        vehicle = find_vehicle_entity(self._entity_name)
+        return vehicle is not None and bool(getattr(vehicle, "pending", False))
 
     def _walks_pedestrian(self) -> bool:
         """Whether the entity is a pedestrian, which ``driver`` mode walks."""
@@ -977,7 +990,12 @@ class RoutingAction(TrajectoryRun):
             return
         external = hasattr(entity, "use_autopilot") and entity.use_autopilot is False
         self._external = external
-        if not self._begin_route(world, actor):
+        # One declared but not spawned yet (spawn.hidden) has no backend to
+        # route it either: waited for.  Any other is handed its route with no
+        # actor, which its backend keeps until it has one (a mesoscopic SUMO
+        # vehicle far off, one SUMO has not placed yet).
+        routes_without_actor = not bool(getattr(entity, "pending", False))
+        if not self._begin_route(world, actor, routes_without_actor):
             return
         stops = self._stops(False)
         if not external and self._resolved is not None:
@@ -1273,7 +1291,8 @@ class RoutingAction(TrajectoryRun):
         if hasattr(walker, "actor"):
             actor = walker.actor
         if not self._begun:
-            if not self._begin_route(world, actor):
+            # A walk is planned from the walker's actor: none without one.
+            if not self._begin_route(world, actor, False):
                 return
             stops = self._stops(True)
             if not stops:
@@ -1408,14 +1427,23 @@ class RoutingAction(TrajectoryRun):
         return self._scenario_time_of(at)
 
     def _begin_route(
-        self, world: "carla.World", actor: Optional["carla.Actor"]
+        self,
+        world: "carla.World",
+        actor: Optional["carla.Actor"],
+        routes_without_actor: bool,
     ) -> bool:
         """Start a ``driver`` run: resolve the waypoints, bring the entity in,
         note where it starts (:attr:`_start_pose`).  ``False`` to try again
         next tick: an entity with no actor yet, or references not there yet.
+
+        An entity with no actor is waited for when its waypoints have to be
+        placed in the world, or when it cannot be routed without one
+        (*routes_without_actor* false: a pedestrian, a vehicle not spawned
+        yet, #4130); otherwise its run begins with no actor, its route handed
+        to the backend that drives it.
         """
         needs_world = self._needs_world()
-        if actor is None and needs_world:
+        if actor is None and (needs_world or not routes_without_actor):
             # Waited for, and said once a run, not every tick (#2687's
             # trajectory runs alike).
             if not self._warned_no_actor:

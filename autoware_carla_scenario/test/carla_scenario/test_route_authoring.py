@@ -2055,7 +2055,15 @@ class TestTheRoutingActionWalks:
 
         monkeypatch.setattr(registry, "_VEHICLES", {})
         monkeypatch.setattr(registry, "_PEDESTRIANS", {})
-        registry.register_entity("walker1", _Walker.__new__(_Walker))
+        walker = _Walker.__new__(_Walker)
+        # Spawned: a walk is planned from where its actor stands, and one
+        # with no actor yet is waited for (#4130).
+        standing = SimpleNamespace(
+            location=SimpleNamespace(x=0.0, y=0.0, z=0.0),
+            rotation=SimpleNamespace(yaw=0.0, pitch=0.0, roll=0.0),
+        )
+        walker._walker = SimpleNamespace(id=1, get_transform=lambda: standing)  # type: ignore[assignment]
+        registry.register_entity("walker1", walker)
 
         action = RoutingAction("walker1", Lanelet2Pose(3, 7.0), walking_speed=0.9)
         assert action.needs_tick_loop
