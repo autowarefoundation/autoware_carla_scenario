@@ -231,8 +231,18 @@ def test_indicator_at_matches_the_original(
 def test_live_and_convert_refuse_a_step_alike(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="positive multiple of the 0.05 s tick"):
         LiveT4Scene(1, step_s=0.07)
+    log = tmp_path / "Run.trajectory.jsonl"
+    log.write_text('{"type":"tick","frame":0}\n')
     with pytest.raises(ValueError, match="positive multiple of the 0.05 s tick"):
-        trajectory_log_to_t4_scene(tmp_path / "Run.trajectory.jsonl", step_s=0.0)
+        trajectory_log_to_t4_scene(log, step_s=0.07)
+
+
+@pytest.mark.parametrize("step_s", [0.0, -0.1, math.nan, math.inf])
+def test_invalid_step_is_refused_before_reading_the_clock(
+    tmp_path: Path, step_s: float
+) -> None:
+    with pytest.raises(ValueError, match="step_s must be positive and finite"):
+        trajectory_log_to_t4_scene(tmp_path / "Run.trajectory.jsonl", step_s=step_s)
 
 
 def test_live_checks_history_rows_before_the_step() -> None:

@@ -178,7 +178,8 @@ class TestReservedPackageNames:
             resolve_names(package)
 
     @pytest.mark.parametrize(
-        "package", ["openodd", "lanelet2", "typesafe_carla", "omegaconf", "hydra"]
+        "package",
+        ["openodd", "lanelet2", "typesafe_carla", "omegaconf", "hydra", "t4scene"],
     )
     def test_dependency_name_raises(self, package: str) -> None:
         with pytest.raises(ValueError, match="which autoware_carla_scenario depends"):

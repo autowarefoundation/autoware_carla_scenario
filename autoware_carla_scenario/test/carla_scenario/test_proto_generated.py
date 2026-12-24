@@ -15,6 +15,11 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.skipif(
+    sys.version_info >= (3, 13),
+    reason="The protobuf 4 generator supports Python through 3.12",
+)
+
 
 _PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 _COMPILE_SCRIPT = _PACKAGE_ROOT / "scripts" / "compile_protos.py"
@@ -32,9 +37,6 @@ def _load_compiler():
 
 def test_generated_modules_are_up_to_date() -> None:
     """Regenerating from the protos must not change the committed output."""
-    pytest.importorskip(
-        "grpc_tools", reason="grpcio-tools is only installed with the dev dependencies"
-    )
     compiler = _load_compiler()
     assert compiler._check() == 0, (  # noqa: SLF001
         "Generated protobuf modules are stale. Run: "
@@ -69,9 +71,6 @@ def test_a_failed_regeneration_leaves_every_output_as_it_was(
 ) -> None:
     """protoc failing on a later group deletes no output, the earlier groups'
     included, and leaves no staging directory behind (#2795)."""
-    pytest.importorskip(
-        "grpc_tools", reason="grpcio-tools is only installed with the dev dependencies"
-    )
     compiler = _load_compiler()
     good = _group(compiler, tmp_path, "good", _GOOD)
     bad = _group(compiler, tmp_path, "bad", _BAD)
@@ -88,9 +87,6 @@ def test_a_failed_regeneration_leaves_every_output_as_it_was(
 def test_a_regeneration_replaces_the_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pytest.importorskip(
-        "grpc_tools", reason="grpcio-tools is only installed with the dev dependencies"
-    )
     compiler = _load_compiler()
     good = _group(compiler, tmp_path, "good", _GOOD)
     monkeypatch.setattr(compiler, "GROUPS", (good,))
@@ -111,9 +107,6 @@ def test_a_regeneration_keeps_the_outputs_mode(
 ) -> None:
     """The staging directory is made 0700; the swapped-in output must have the
     old output's mode, or a new directory's when there was none."""
-    pytest.importorskip(
-        "grpc_tools", reason="grpcio-tools is only installed with the dev dependencies"
-    )
     compiler = _load_compiler()
     kept = _group(compiler, tmp_path, "kept", _GOOD.replace("good", "kept"))
     kept.output_dir.chmod(0o750)

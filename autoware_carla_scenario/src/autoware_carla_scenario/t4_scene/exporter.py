@@ -16,6 +16,7 @@ import logging
 from pathlib import Path
 from typing import Optional
 
+from ..constants import FIXED_DELTA_SECONDS
 from .convert import write_t4_scene
 from .grid import checked_max_distance, checked_step
 
@@ -28,6 +29,7 @@ class T4SceneExporter:
     """Writes each run's trajectory log as a T4Scene.
 
     Args:
+        tick_s: The configured world tick, for validation before launch.
         step_s: The scenes' time step (``t4scene.step_s``).
         max_distance_m: The road users within this distance of the ego are a
             scene's objects; ``None`` takes all of them
@@ -44,9 +46,13 @@ class T4SceneExporter:
     max_distance_m: Optional[float]
 
     def __init__(
-        self, *, step_s: float = 0.1, max_distance_m: Optional[float] = 100.0
+        self,
+        *,
+        step_s: float = 0.1,
+        max_distance_m: Optional[float] = 100.0,
+        tick_s: float = FIXED_DELTA_SECONDS,
     ) -> None:
-        self.step_s = checked_step(step_s, "t4scene.step_s")
+        self.step_s = checked_step(step_s, "t4scene.step_s", tick_s)
         self.max_distance_m = checked_max_distance(
             max_distance_m, "t4scene.max_distance_m", "null"
         )

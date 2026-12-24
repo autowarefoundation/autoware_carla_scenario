@@ -1788,10 +1788,10 @@ published before SUMO steps; SUMO's result is applied to the actors after it.
 `step_length_s` makes SUMO's step shorter: it must divide the tick in whole
 milliseconds, as SUMO's clock counts them (0.01 or 0.025 for a 0.05 s tick, not
 0.0125), and SUMO then makes that many steps per tick, with the CARLA poses it
-sees held for all of them. A `step_length_s` that does not is refused when the
-config is read, before the run starts CARLA. Without `step_length_s` the tick
-itself is SUMO's step, so it must be whole milliseconds too. The runner always
-ticks at 0.05 s; a backend prepared with a tick that is not whole milliseconds
+sees held for all of them. The backend checks the step against the configured
+world tick during preparation. Without `step_length_s` the tick itself is
+SUMO's step, so it must be whole milliseconds too. The default tick is
+0.05 s. A backend prepared with a tick that is not whole milliseconds
 (1/30 s, which SUMO would round to 0.033 s and fall 3 s behind CARLA every
 300 s) is refused.
 

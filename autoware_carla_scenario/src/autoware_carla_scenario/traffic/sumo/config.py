@@ -16,14 +16,12 @@ from ...config_flags import check_flag
 from ...constants import (
     CARLA_BICYCLE_BLUEPRINTS,
     DEFAULT_TM_PORT,
-    FIXED_DELTA_SECONDS,
 )
 from ..config import check_port
 from ..fidelity import MesoscopicConfig, _number
 from ...utils.cache_dir import user_cache_dir
 from ...value_text import shown
 from ..parameters import BICYCLE_PARAMETER_BACKENDS
-from .signal_states import sumo_step
 
 __all__ = [
     "AmbientTrafficConfig",
@@ -762,9 +760,7 @@ class SumoBackendConfig:
         self.step_length_s = _check_positive_or_null(
             "traffic.options.step_length_s", self.step_length_s
         )
-        # Against the tick the runner gives the world, before the run starts
-        # CARLA: prepare() checks it again against the tick it is handed.
-        sumo_step(FIXED_DELTA_SECONDS, self.step_length_s)
+        # prepare() checks divisibility against the actual world tick.
         self.warmup_s = _check_not_negative("traffic.options.warmup_s", self.warmup_s)
         self.spawn_radius_m = _check_positive_or_null(
             "traffic.options.spawn_radius_m", self.spawn_radius_m

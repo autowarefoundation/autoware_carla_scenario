@@ -249,13 +249,13 @@ def note_server_version(version: Optional[str]) -> None:
     _server_version = version
 
 
-def server_is_mini_carla() -> bool:
+def server_is_mini_carla(*, default: bool = False) -> bool:
     """Whether the server last reached (:func:`note_server_version`) is
     mini-carla, whose vehicles steer by their own wheels' ``max_steer_angle``
     and ``steering_curve`` rather than by :func:`default_max_steer_angle_deg`
-    (``TrajectoryFollower.follow_steering``).  ``False`` while none was."""
+    (``TrajectoryFollower.follow_steering``).  Use *default* until a server is identified."""
     version = _server_version
-    return version is not None and MINI_CARLA_VERSION_TAG in version
+    return default if version is None else MINI_CARLA_VERSION_TAG in version
 
 
 # What the vehicles and walkers of each family do with the controls they are

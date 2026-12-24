@@ -3,8 +3,7 @@
 :func:`load_recording` reads a recorded scene's road users -- every one but
 its ego -- from a T4Scene (``.t4scene.pb``, :mod:`.t4_scene`) or a T4 dataset
 (a directory, :mod:`.t4_dataset`) into a :class:`Recording` of tracks in
-Autoware's ``map`` frame.  numpy and the vendored T4Scene bindings alone: no
-CARLA.
+Autoware's ``map`` frame.  Reading a recording uses NumPy and the T4Scene SDK without CARLA.
 """
 
 from __future__ import annotations

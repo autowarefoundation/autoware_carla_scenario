@@ -11,16 +11,23 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+from t4scene.protobuf import common_pb2 as common
+from t4scene.protobuf import from_proto
+from t4scene.protobuf import t4_scene_pb2 as pb
 
-from autoware_carla_scenario.t4_scene._proto import common_pb2 as common
-from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2 as pb
-from autoware_carla_scenario.t4_scene.convert import _array, _Log, log_to_scene
+from autoware_carla_scenario.t4_scene.convert import (
+    _array,
+    _Log,
+    log_to_scene,
+    trajectory_log_to_t4_scene,
+)
 from autoware_carla_scenario.t4_scene.live import (
     EgoExtras,
     LiveT4Scene,
     _t4_points,
 )
 from autoware_carla_scenario.t4_scene.route import RouteGraph, _resample
+from autoware_carla_scenario.trajectory_recorder import TrajectoryRecorder
 
 
 def _vec(x: float = 0.0, y: float = 0.0, z: float = 0.0) -> SimpleNamespace:
@@ -153,6 +160,16 @@ def test_the_scene_is_the_last_rows_on_the_grid_the_current_one_last() -> None:
     assert list(_numeric(scene.ego.available)) == [True, True, True]
 
 
+def test_sdk_reads_the_live_scene_and_control_feedback() -> None:
+    message = _run(ticks=9).scene("run")
+    assert message is not None
+    scene = from_proto(message)
+    assert scene.ego is not None
+    assert scene.timestamps_ns[scene.current_index] == 400_000_000
+    assert scene.ego.tire_steering_angles is not None
+    assert scene.ego.tire_steering_angles[scene.current_index] == pytest.approx(0.02)
+
+
 def test_a_tick_between_grid_rows_is_the_current_row() -> None:
     live = _run(ticks=10)  # frames 100..109; 109 is off the run's grid
     assert live.frames() == [105, 107, 109]
@@ -200,9 +217,13 @@ def test_the_ego_carries_what_the_policy_was_told() -> None:
         _numeric(ego.angular_velocities_3d)[-1], [0.0, 0.0, 0.1], atol=1e-12
     )
     np.testing.assert_allclose(_numeric(ego.tire_steering_angles), 0.02)
-    assert list(_numeric(ego.odometry_timestamps_ns)) == list(
-        _numeric(scene.timestamps_ns)
-    )
+    for timestamps in (
+        ego.odometry_timestamps_ns,
+        ego.acceleration_timestamps_ns,
+        ego.tire_steering_timestamps_ns,
+    ):
+        assert list(_numeric(timestamps)) == list(_numeric(scene.timestamps_ns))
+        assert not np.frombuffer(timestamps.mask, dtype="?").any()
     assert ego.shape.wheel_base == pytest.approx(2.85)
 
 
@@ -308,7 +329,12 @@ def test_the_level_rig_s_vectors_turn_by_the_yaw_alone_on_a_tilted_road() -> Non
 def test_without_extras_they_are_masked_not_zero() -> None:
     scene = _run(ticks=5, extras=False).scene("run")
     assert scene is not None
-    for array in (scene.ego.accelerations_3d, scene.ego.tire_steering_angles):
+    for array in (
+        scene.ego.accelerations_3d,
+        scene.ego.tire_steering_angles,
+        scene.ego.acceleration_timestamps_ns,
+        scene.ego.tire_steering_timestamps_ns,
+    ):
         assert array.HasField("mask")
         assert np.frombuffer(array.mask, dtype="?").all()
 
@@ -365,6 +391,7 @@ def test_the_current_sweep_route_and_goal_ride_along() -> None:
     assert [
         [list(seg.lane_ids) for seg in route.segments] for route in scene.routes.rows
     ] == [[[11], [12]]]
+    assert [s.preferred_lane_id for s in scene.routes.rows[0].segments] == [11, 12]
     np.testing.assert_array_equal(_numeric(scene.routes.indices), [0] * rows)
     # The goal (10, 20) at a yaw of pi/2, as a goal-to-scene transform.
     np.testing.assert_allclose(
@@ -471,6 +498,11 @@ def test_a_drive_off_the_grid_is_the_current_row(policy_timestep_s: float) -> No
         now_ns = (frame - 100) * 50_000_000
         assert stamps[-1] == now_ns
         assert list(_numeric(scene.ego.odometry_timestamps_ns)) == stamps
+        assert list(_numeric(scene.ego.acceleration_timestamps_ns)) == stamps
+        # Drives in this fixture lack tire steering, despite having acceleration.
+        assert np.frombuffer(
+            scene.ego.tire_steering_timestamps_ns.mask, dtype="?"
+        ).all()
         # The ego's state is the drive's tick's, not one 50 ms old.
         assert _planar_x(scene.ego)[-1] == pytest.approx(x, abs=1e-6)
         assert list(_numeric(scene.ego.available)) == [True] * len(frames)
@@ -561,6 +593,28 @@ def test_a_drive_on_the_grid_is_what_the_log_converts_to() -> None:
             assert getattr(scene, field) == getattr(converted, field), field
         assert scene.ego.poses_3d == converted.ego.poses_3d
         assert scene.ego.available == converted.ego.available
+
+
+def test_live_and_exported_scenes_use_the_recorded_physics_tick(tmp_path: Path) -> None:
+    world = _World()
+    live = LiveT4Scene(3, tick_s=0.01)
+    live.start(world)
+    recorder = TrajectoryRecorder(
+        tmp_path / "run.trajectory.jsonl", fixed_delta_seconds=0.01
+    )
+    recorder.start(world)
+    for tick in range(21):
+        world.frame = 100 + tick
+        world.snapshot = [_ActorSnapshot(1, 0.1 * tick, 10.0)]
+        live.record(world, 0.01 * tick)
+        recorder.record(world, 0.01 * tick)
+    recorder.close()
+    scene = live.scene("run")
+    assert scene is not None
+    offline = trajectory_log_to_t4_scene(recorder.path, with_map=False).scene
+    assert list(_numeric(scene.timestamps_ns)) == [0, 100_000_000, 200_000_000]
+    assert scene.timestamps_ns == offline.timestamps_ns
+    assert list(_numeric(offline.frame_indices)) == [100, 110, 120]
 
 
 def _runners_order(
@@ -839,3 +893,69 @@ def test_a_map_set_s_lanelet2_is_read_in_its_local_frame() -> None:
     assert inside(loaded.route._centres.reshape(-1, 2))  # noqa: SLF001
     # The resource keeps each node where its tags put it.
     assert np.allclose(np.sort(resource_xy, axis=0), np.sort(tags, axis=0))
+
+
+@pytest.mark.parametrize("relocation", ["same", "reencoded", "missing"])
+def test_recording_starts_between_planning_and_control_decisions(
+    tmp_path: Path, relocation: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Keep the plan held at startup once and replay the policy's local map."""
+    from t4scene import PlanningOutput
+
+    from autoware_carla_scenario.t4_scene.decisions import DriverSample, scene_anchor_ns
+
+    world = _World()
+    live = LiveT4Scene(3)
+    live.start(world)
+    live.use_map(_OSM)
+    ego = MagicMock()
+    recorder = TrajectoryRecorder(tmp_path / "run.trajectory.jsonl")
+    held = None
+    for tick in range(4):
+        world.frame = 100 + tick
+        world.snapshot = [_ActorSnapshot(1, 0.5 * tick, 10.0)]
+        live.record(world, tick * 0.05)
+        scene = live.scene("driver")
+        assert scene is not None
+        if tick == 0:
+            plan = PlanningOutput(
+                scene_anchor_ns(scene), 100_000_000, np.ones((1, 3, 3))
+            )
+            held = DriverSample(
+                scene, plan.to_proto().SerializeToString(), live.local_map
+            )
+            continue
+        ego.driver_samples.return_value = (
+            held,
+            DriverSample(scene, b"", live.local_map),
+        )
+        if tick == 1:
+            recorder.start(world)
+        recorder.record(world, (tick - 1) * 0.05)
+        recorder.record_driver_scene(ego)
+        recorder.record_driver_scene(ego)
+    recorder.close()
+    assert scene is not None and scene.map.sha256
+    if relocation == "missing":
+        assert live.local_map is not None
+        recorder.path.write_text(
+            recorder.path.read_text().replace(
+                str(live.local_map), str(tmp_path / "missing.osm")
+            )
+        )
+    elif relocation == "reencoded":
+        recorder.path.write_text(
+            recorder.path.read_text().replace(scene.map.sha256, "f" * 64)
+        )
+    result = trajectory_log_to_t4_scene(recorder.path)
+    if relocation == "missing":
+        assert not result.scene.HasField("map")
+        assert "without a map" in caplog.text
+    else:
+        assert result.scene.map.sha256 == scene.map.sha256
+        if relocation == "reencoded":
+            assert caplog.text.count("map encodings differ") == 1
+    assert result.planning_outputs is not None
+    assert [p.timestamp_ns for p in result.planning_outputs.outputs] == [0]
+    assert recorder.path.read_text().count('"driver_scene"') == 4
+    assert list(_numeric(result.scene.timestamps_ns)) == [50_000_000, 150_000_000]

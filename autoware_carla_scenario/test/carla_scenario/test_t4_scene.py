@@ -16,6 +16,8 @@ import jsonschema
 import lanelet2
 import numpy as np
 import pytest
+from t4scene.protobuf import common_pb2 as common
+from t4scene.protobuf import t4_scene_pb2 as pb
 
 from autoware_carla_scenario.coordinate.projection import load_lanelet2, map_origin
 from autoware_carla_scenario.t4_scene import (
@@ -26,8 +28,6 @@ from autoware_carla_scenario.t4_scene import (
     write_t4_scene,
 )
 from autoware_carla_scenario.t4_scene.__main__ import main
-from autoware_carla_scenario.t4_scene._proto import common_pb2 as common
-from autoware_carla_scenario.t4_scene._proto import t4_scene_pb2 as pb
 from autoware_carla_scenario.t4_scene.map_resource import (
     CENTERLINE_INVERTED_TAG,
     resource_digest,
@@ -1334,11 +1334,11 @@ def test_the_route_is_the_lanelets_the_ego_drove_along(route_log: Path) -> None:
         _numeric(scene.routes.indices), [0] * len(_numeric(scene.timestamps_ns))
     )
     assert [list(seg.lane_ids) for seg in route.segments] == [[4], [98], [102]]
-    assert not any(seg.HasField("preferred_lane_id") for seg in route.segments)
+    assert [seg.preferred_lane_id for seg in route.segments] == [4, 98, 102]
     assert not route.HasField("timestamp_ns")
 
 
-def test_the_route_is_the_one_the_log_recorded_at_the_anchor(
+def test_routes_change_on_the_recorded_frame_without_future_leakage(
     tmp_path: Path, fixture_map: tuple[Any, tuple[float, float]]
 ) -> None:
     lanelet_map, (ox, oy) = fixture_map
@@ -1370,26 +1370,19 @@ def test_the_route_is_the_one_the_log_recorded_at_the_anchor(
         map_record=record,
     )
 
-    def lanes(current_index: int) -> list[list[int]]:
-        scene = trajectory_log_to_t4_scene(log, current_index=current_index).scene
-        return [list(seg.lane_ids) for seg in scene.routes.rows[0].segments]
-
-    # What the policy was shown, not the lanes the ego drove (4, 98, 102):
-    # before the first route the first, then the one held at the anchor.
-    assert lanes(0) == [[4], [5]]
-    assert lanes(5) == [[4], [5]]
-    assert lanes(10) == [[4], [98], [102]]
-
-
-def test_a_route_with_no_lanelets_leaves_the_driven_one() -> None:
-    from autoware_carla_scenario.t4_scene.convert import _Log
-
-    log = _Log()
-    assert log.route_at(100) is None
-    log.feed({"type": "route", "frame": 100, "lanelet_ids": [1, 2]})
-    log.feed({"type": "route", "frame": 110, "lanelet_ids": []})
-    assert log.route_at(99) == [1, 2] and log.route_at(105) == [1, 2]
-    assert log.route_at(110) is None
+    scene = trajectory_log_to_t4_scene(log, current_index=5).scene
+    indices = _numeric(scene.routes.indices)
+    assert indices[0] == -1
+    assert indices[1] == indices[9] == 0
+    assert indices[10] == 1
+    assert [
+        [s.preferred_lane_id for s in row.segments] for row in scene.routes.rows
+    ] == [[4, 5], [4, 98, 102]]
+    assert [s.timestamp_ns for s in scene.routes.rows] == [100_000_000, 1_000_000_000]
+    with log.open("a") as stream:
+        stream.write(json.dumps(route(122, [])) + "\n")
+    cleared = trajectory_log_to_t4_scene(log).scene
+    assert _numeric(cleared.routes.indices)[-1] == -1
 
 
 def test_the_route_can_be_left_out(route_log: Path, tmp_path: Path) -> None:
@@ -1797,10 +1790,9 @@ def test_cli_checks_its_options_before_it_looks_for_logs(
 ) -> None:
     _recording_cli(monkeypatch)
     (tmp_path / "empty").mkdir()
-    line = _cli_error(capsys, [str(tmp_path / "empty"), "--step=0.03"])
+    line = _cli_error(capsys, [str(tmp_path / "empty"), "--step=0"])
     assert line == (
-        "scenario-t4scene: error: --step=0.03 is not a positive multiple of the "
-        "0.05 s tick\n"
+        "scenario-t4scene: error: --step must be positive and finite, got 0.0\n"
     )
 
 
@@ -2078,19 +2070,22 @@ def test_cli_refuses_a_distance_that_is_not_positive_and_finite(
     assert not (tmp_path / f"Run{SCENE_SUFFIX}").exists()
 
 
-@pytest.mark.parametrize("override", ["0", "-0.1", "0.07", "nan", "inf", "1e308"])
-def test_cli_refuses_a_step_that_is_not_a_multiple_of_the_tick(
+@pytest.mark.parametrize("override", ["0", "-0.1", "nan", "inf"])
+def test_cli_refuses_an_invalid_step_before_reading_logs(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], override: str
 ) -> None:
-    """#1384: refused up front (2), as --max-distance is, not once per log (1)."""
     log = _one_car_log(tmp_path)
-    with pytest.raises(SystemExit) as raised:
-        main([str(log), "--no-map", f"--step={override}"])
-    assert raised.value.code == 2
-    assert "is not a positive multiple of the 0.05 s tick" in (
-        err := capsys.readouterr().err
-    )
-    assert "--step=" in err
+    assert "--step" in _cli_error(capsys, [str(log), "--no-map", f"--step={override}"])
+    assert not (tmp_path / f"Run{SCENE_SUFFIX}").exists()
+
+
+@pytest.mark.parametrize("step", ["0.07", "1e308"])
+def test_cli_checks_alignment_against_each_logs_tick(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], step: str
+) -> None:
+    log = _one_car_log(tmp_path)
+    assert main([str(log), "--no-map", f"--step={step}"]) == 1
+    assert "is not a positive multiple of the 0.05 s tick" in capsys.readouterr().err
     assert not (tmp_path / f"Run{SCENE_SUFFIX}").exists()
 
 
@@ -2259,3 +2254,194 @@ def test_the_queue_hands_its_exporter_to_the_runner() -> None:
     ):
         queue.start()
     assert runner_cls.return_value.t4scene is exporter
+
+
+def test_export_uses_the_recorded_world_tick(tmp_path: Path) -> None:
+    from autoware_carla_scenario.examples import run
+
+    from .test_video_removed import _shipped
+
+    log = _write_log(
+        tmp_path / "Run.trajectory.jsonl",
+        EGO,
+        *[_tick(frame, _state(1, 0.0, 0.0)) for frame in range(100, 107)],
+    )
+    lines = log.read_text().splitlines()
+    lines[0] = json.dumps({**json.loads(lines[0]), "fixed_delta_seconds": 0.01})
+    log.write_text("\n".join(lines) + "\n")
+    cfg = _shipped(
+        [
+            "t4scene.enabled=true",
+            "server.fixed_delta_seconds=0.01",
+            "t4scene.step_s=0.03",
+        ]
+    )
+    exporter = run.build_t4scene_exporter(cfg)
+    assert exporter is not None
+    scene_path = exporter.export(log)
+    assert scene_path is not None
+    scene = pb.T4Scene.FromString(scene_path.read_bytes())
+    assert list(_numeric(scene.frame_indices)) == [100, 103, 106]
+    assert list(_numeric(scene.timestamps_ns)) == [0, 30_000_000, 60_000_000]
+    assert main([str(log), "--step=0.01", "--no-map"]) == 0
+    cli = pb.T4Scene.FromString(scene_path.read_bytes())
+    assert list(_numeric(cli.frame_indices)) == list(range(100, 107))
+
+
+def test_export_joins_original_decisions_to_the_recording(tmp_path: Path) -> None:
+    from base64 import b64encode
+
+    from t4scene import ControlOutputs, PlanningOutput, PlanningOutputs
+    from t4scene.protobuf import control_outputs_pb2, planning_output_pb2
+
+    plan = PlanningOutput(
+        400_000_000,
+        100_000_000,
+        np.ones((2, 3, 3)),
+        longitudinal_velocity_mps=np.full((2, 3), 8.0),
+        acceleration_mps2=np.zeros((2, 3)),
+        front_wheel_angle_rad=np.full((2, 3), 0.13),
+    ).to_proto()
+    records = [
+        EGO,
+        _tick(100, _state(1, 0, 0, 0)),
+        {
+            "type": "driver_scene",
+            "frame": 100,
+            "timestamp_ns": 400_000_000,
+            "scene_id": "run-7",
+            "lanelet_ids": [],
+            "goal": np.eye(4).tolist(),
+            "steering": 0.17,
+            "acceleration": [1.0, 2.0, 0.0],
+            "planning_output": b64encode(plan.SerializeToString()).decode(),
+        },
+        {
+            "type": "control",
+            "frame": 100,
+            "timestamp_ns": 390_000_000,
+            "steering_tire_angle_rad": 0.2,
+            "velocity_mps": 8.0,
+        },
+        _tick(102, _state(1, 1, 0, 0)),
+    ]
+    log = _write_log(tmp_path / "Test.trajectory.jsonl", *records)
+    path, _ = write_t4_scene(log)
+    scene = pb.T4Scene.FromString(path.read_bytes())
+    assert path.name == "Test.t4scene.pb"
+    assert scene.scene_metadata.scene_id == "run-7"
+    np.testing.assert_array_equal(
+        _numeric(scene.timestamps_ns), [400_000_000, 500_000_000]
+    )
+    np.testing.assert_allclose(_numeric(scene.goal_poses_3d)[1], np.eye(4))
+    assert _numeric(scene.ego.tire_steering_angles)[0] == 0.17
+    assert np.ma.getmaskarray(_numeric(scene.ego.tire_steering_angles))[1]
+    np.testing.assert_allclose(_numeric(scene.ego.accelerations_3d)[0], [1, 2, 0])
+    p = tmp_path / "Test.t4scene.planning.pb"
+    c = tmp_path / "Test.t4scene.control.pb"
+    plans = planning_output_pb2.PlanningOutputs.FromString(p.read_bytes())
+    controls = control_outputs_pb2.ControlOutputs.FromString(c.read_bytes())
+    assert (
+        PlanningOutputs.from_proto(plans).meta.scene_id == scene.scene_metadata.scene_id
+    )
+    assert (
+        ControlOutputs.from_proto(controls).meta.scene_id
+        == scene.scene_metadata.scene_id
+    )
+    assert plans.outputs[0] == plan
+    assert controls.outputs[0].timestamp_ns == 390_000_000
+    write_t4_scene(_write_log(log, *records[:3]))
+    assert p.exists() and not c.exists()
+    write_t4_scene(_write_log(log, *records[:2]))
+    assert not p.exists() and not c.exists()
+
+
+@pytest.mark.parametrize("changed", [{"scene_id": "other"}, {"timestamp_ns": 42}])
+def test_export_rejects_mixed_sessions_or_clocks(tmp_path: Path, changed: dict) -> None:
+    sample = {"type": "driver_scene", "scene_id": "run", "lanelet_ids": []}
+    log = _write_log(
+        tmp_path / "Test.trajectory.jsonl",
+        EGO,
+        _tick(100, _state(1, 0, 0, 0)),
+        {**sample, "frame": 100, "timestamp_ns": 0},
+        _tick(102, _state(1, 1, 0, 0)),
+        {**sample, "frame": 102, "timestamp_ns": 100_000_000, **changed},
+    )
+    with pytest.raises(ValueError, match="identity or clock changed"):
+        write_t4_scene(log, with_map=False)
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        ({"actor": 99}, "ego"),
+        ({"timestamp_ns": 99_000_000_000}, "timestamp"),
+        ({"timestamp_ns": 0}, "timestamp"),
+        ({"frame": 100, "timestamp_ns": 0}, "frame"),
+        ({}, None),
+    ],
+)
+def test_export_checks_control_against_live_ego_and_tick(
+    tmp_path: Path, change: dict, problem: str | None
+) -> None:
+    sample = {"type": "driver_scene", "scene_id": "run", "lanelet_ids": []}
+    log = _write_log(
+        tmp_path / "Test.trajectory.jsonl",
+        EGO,
+        _tick(100, _state(1, 0, 0)),
+        {**sample, "frame": 100, "timestamp_ns": 0},
+        _tick(101, _state(1, 1, 0)),
+        {
+            "type": "control",
+            "frame": 101,
+            "actor": 1,
+            "timestamp_ns": 50_000_000,
+            "steering_tire_angle_rad": 0.1,
+            "velocity_mps": 2.0,
+            **change,
+        },
+        {**sample, "frame": 101, "timestamp_ns": 50_000_000},
+        _tick(102, _state(1, 2, 0)),
+    )
+    if problem:
+        with pytest.raises(ValueError, match=problem):
+            write_t4_scene(log, with_map=False)
+    else:
+        export = trajectory_log_to_t4_scene(log, step_s=0.1, with_map=False)
+        assert list(_numeric(export.scene.timestamps_ns)) == [0, 100_000_000]
+        assert export.control_outputs is not None
+        assert export.control_outputs.outputs[0].timestamp_ns == 50_000_000
+
+
+@pytest.mark.parametrize("cameras", ["~driver.cameras", "driver.cameras=null"])
+def test_custom_tick_rejects_the_implicit_driver_camera(cameras: str) -> None:
+    from autoware_carla_scenario.examples import run
+
+    from .test_video_removed import _shipped
+
+    cfg = _shipped(
+        [
+            "ego.entity=carla_driver",
+            "server.fixed_delta_seconds=0.01",
+            "driver.output_mode=control",
+            cameras,
+        ]
+    )
+    with pytest.raises(ValueError, match="a custom server.fixed_delta_seconds"):
+        run.check_batch_configs([cfg], labels=["implicit camera"])
+
+
+def test_every_case_must_support_the_batch_physics_tick() -> None:
+    from autoware_carla_scenario.examples import run
+
+    from .test_video_removed import _shipped
+
+    shared = [
+        "ego.entity=carla_driver",
+        "server.fixed_delta_seconds=0.01",
+        "driver.cameras=[]",
+    ]
+    first = _shipped([*shared, "driver.output_mode=control"])
+    second = _shipped([*shared, "driver.output_mode=trajectory"])
+    with pytest.raises(ValueError, match="second: a custom server.fixed_delta_seconds"):
+        run.check_batch_configs([first, second], labels=["first", "second"])

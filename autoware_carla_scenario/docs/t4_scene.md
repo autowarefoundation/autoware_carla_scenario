@@ -2,9 +2,9 @@
 
 A run's [trajectory log](trajectory_log.md) can be written as a **T4Scene**:
 the Protobuf exchange contract of [tier4/T4Scene](https://github.com/tier4/T4Scene)
-(`t4_scene.proto`, release
-[`v1.1.0`](https://github.com/tier4/T4Scene/tree/v1.1.0)), which its `t4scene` package decodes into
-a `T4Scene` -- the scene a planner, a training pipeline or an evaluation tool
+([`v1.1.0`](https://pypi.org/project/t4scene/1.1.0/)),
+which its `t4scene` package decodes into a `T4Scene` -- the scene a planner,
+a training pipeline or an evaluation tool
 works on. It
 is not the [T4 dataset](t4_dataset.md), the nuScenes-style directory of
 sensor data `t4.enabled` writes during a run: a T4Scene is written from the
@@ -23,7 +23,7 @@ uv run scenario scenario=cut_in/left t4scene.enabled=true
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `t4scene.enabled` | bool | `false` | Write each run as `{ScenarioName}.t4scene.pb` and `{ScenarioName}.t4scene.map.pb` |
-| `t4scene.step_s` | float | `0.1` | The scenes' time step, a positive multiple of the 0.05 s tick (`--step`); another value, a bool (`true`, which would otherwise read as 1 s) or a string is refused before anything runs; `null` is the default |
+| `t4scene.step_s` | float | `0.1` | The scenes' time step, a positive multiple of the simulation tick (default 0.05 s) (`--step`); another value, a bool (`true`, which would otherwise read as 1 s) or a string is refused before anything runs; `null` is the default |
 | `t4scene.max_distance_m` | float or null | `100.0` | The road users within this distance of the ego are a scene's objects: a positive, finite distance, another value is refused before anything runs; `null` takes all of them (`--max-distance`, `--all-objects`; `--all-objects` ignores `--max-distance`, which is then not checked) |
 
 A batch takes the first case's settings, as it does `t4`'s -- a SLURM batch
@@ -64,17 +64,19 @@ drive's own tick -- and the rows before it 0.1 s apart, counted back from it,
 its states unrounded (the log keeps millimetres). The rows are anchored on the
 drive, not on the run's first tick, so a `driver.policy_timestep_s` that is not
 a multiple of 0.1 s (0.05, 0.15 s, ...) still shows the policy its own tick,
-with the current sweep on it at its true time. Every row's time is the run's
-clock on its frame: nanoseconds since the run's first frame -- the frame the
-trajectory log's `t` = 0 is on, the exported scene's first row (below) -- so a
-frame has the same time in a live scene as in the log and its export. A
-run-up's rows (`driver.warmup_s`), before that frame, are negative. While the
-run-up lasts, before the run's clock starts, the scenes' times count from
-their first tick instead; they move to the run's clock once, on its first
-tick, and stay there. That is not the policy's own clock, which stamps the
-egodriver observations' sensor data and reads 0 on the frame its session
-started ([A stack serving the policy's world](driver_interface.md#a-stack-serving-the-policys-world-driverbridge)):
-the two differ by the run-up and the runner's brake-release ticks. A drive a
+with the current sweep on it at its true time.
+
+The RPC determines which clock the scene uses.
+
+- **Legacy egodriver** follows the scenario clock. The export starts at zero.
+  During the run-up the live scene counts from its first tick. When the scenario
+  starts, those history rows acquire negative timestamps.
+- **drive_carla** uses the driver session clock for observations, plans and
+  commands. The clock advances through warm-up and brake release so a controller
+  can track the same plan across the start of the scenario. The exported scene
+  keeps these timestamps. Its first row can therefore start after zero.
+
+A drive a
 whole number of 0.1 s after the run's first frame has the rows the log
 converts to, but for that frame itself: the runner records it before it steps
 the world and tells the ego of the next tick first, so a live scene never
@@ -93,7 +95,8 @@ from the rig's axes into the scene's by the row's yaw alone, into
 observations' rig sits level on the ground, its yaw the ego's and no pitch or
 roll, so on a grade or a banked road the `poses_3d` rotation would turn in a
 tilt the vectors never had (#2864); the acceleration is planar, its vertical 0
--- front tyres' angle and odometry times; the first LiDAR's
+-- front tyres' angle and the odometry, acceleration and steering observation
+times (each masked where its measurement is unavailable); the first LiDAR's
 current sweep on the current row (`[N, 5]` in the ego's `base_link` frame --
 the LiDAR is fixed to the vehicle, so the frame pitches and rolls with it, the
 row's `poses_3d` -- intensity on the 0-255 scale, the fifth column zero); the route on every row -- the road ahead
@@ -177,24 +180,21 @@ always has the map it names beside it.
 
 | T4Scene | From the log |
 |---|---|
-| `scene_metadata` | `scene_id`: the log's stem; `recording_id`: the world's `episode`; `tags` (each `key:value`, as T4Scene requires): `source:autoware_carla_scenario`, `map:{name}`, and `result:passed` (the result's `passed` is JSON `true`) or `result:failed` (anything else) when the run reached a verdict; `object_annotation_source`: `SIMULATOR`, the objects being the simulator's world state |
-| `timestamps_ns`, `frame_indices` | One row every `--step` seconds (default 0.1 s, a multiple of the 0.05 s tick) from the first tick to the last: nanoseconds since the first tick, and the CARLA frame of each row |
+| `scene_metadata` | `scene_id`: the live session ID when recorded, otherwise the log's stem; `recording_id`: the world's `episode`; `tags` (each `key:value`, as T4Scene requires): `source:autoware_carla_scenario`, `map:{name}`, and `result:passed` (the result's `passed` is JSON `true`) or `result:failed` (anything else) when the run reached a verdict; `object_annotation_source`: `SIMULATOR`, the objects being the simulator's world state |
+| `timestamps_ns`, `frame_indices` | One row every `--step` seconds (default 0.1 s, a multiple of the simulation tick). Each row has a timestamp in nanoseconds on the clock described above and a CARLA frame number |
 | `current_index` | `--current-index` (default 0: the whole run is the recorded future) |
 | `ego` | The actor whose role is `ego` or `hero` (a log has exactly one: one with none or more than one is refused), its motion in the contract's 3D fields, all in the scene's axes: `poses_3d` at its `base_link`, `velocities_3d` of its `base_link` (below), `angular_velocities_3d` (rad/s, from the ticks' `angular_velocity`); a reader derives the planar pose, velocity and longitudinal speed from them (the contract has no planar ego fields). Then `available`, `turn_indicators` (the log's `turn_indicators` records: disabled 1, left 2, right 3, hazard 4; unknown before the first), and its `shape` |
 | `annotations` | Every other vehicle and walker within `--max-distance` (default 100 m) of the ego, as a box (the `boxes` group): its box's centre, size `(width, length, height)`, heading and quaternion, velocity, `labels` (`vehicle` 1, `bicycle` 6 for CARLA's bicycle blueprints, `pedestrian` 7) and `track_ids` (the CARLA actor id) |
 | `traffic_lights` | One group per traffic light regulatory element of the map, its one element the round lamp of the CARLA light it shows: colour (red 1, yellow 2, green 3, else unknown 0), shape circle, status on (off for CARLA's `Off`, else unknown), confidence 1. A consumer derives each lanelet's state from the map, as for any source |
 | `map` | The `MapResource`'s SHA-256, `scope` full, with elevation, `map_id` `lanelet2-sha256:{the .osm file's SHA-256}` |
-| `routes` | With the map, the route the ego was driving to its goal at the decision anchor, as the log recorded it (a `route` record: the lanelets a driver policy's road ahead ran along, [Trajectory Log](trajectory_log.md)); in a log with none, the lanelets the ego drove along, in order. One route (no `preferred_lane_ids`, no `timestamp_ns`) that every row's `indices` entry points at: its `base_link` on the rows it is on, a point a metre, walked along the map's lane graph as a live scene's road ahead is (`RouteGraph.match`: straight on, through a junction's branch, across a lane change). None when the ego hardly moved or drove on no lanelet, or with `--no-route` |
+| `routes` | With a map, use the latest live route at or before each row, including route changes and explicit clears. Each segment names its sole lane as preferred. Older logs use `route` events, falling back to the path driven only for logs without route information. Omitted with `--no-route`. |
 
 What the log does not hold is left out, never made up:
 
 - **A row the log has no tick for** -- a tick without road users is not
   logged -- has its ego, objects and lights unavailable; rows are never
   interpolated.
-- **The ego** has no accelerations or steering, and its
-  `shape` no `wheel_base`; nor angular velocity in a log without the ticks'
-  `angular_velocity` (one written before it was recorded); nor turn indicators in a log without
-  `turn_indicators` records (one written before they were recorded).
+- **The ego** has steering, acceleration, wheel base and goal only where supplied by the live driver observations. It has no angular velocity without `angular_velocity` and no turn indicators without `turn_indicators` records.
 - **Other road users' turn indicators** are in the log but not in the scene:
   the contract has them for the ego only.
 - **A vehicle's class** is `vehicle`: the log has its blueprint, not the
@@ -202,10 +202,6 @@ What the log does not hold is left out, never made up:
   exception: their blueprints are known (`constants.CARLA_BICYCLE_BLUEPRINTS`,
   as WOSAC tells a cyclist), so they are `bicycle` (6).
 - **A light's bulbs** beyond its one round lamp: CARLA's light has one state.
-- **The route the ego was given** -- the scenario's waypoints, or the one
-  Autoware planned -- is not in the log: the scene's route is the one it
-  drove, without the lanelets beside it that a planned route also holds.
-- **No goal.**
 - **An entity spawned hidden** is on the scene from its `spawn` record to its
   `despawn` record, both ticks included where they show it (a pre-tick spawn
   moved it before its tick, a post-tick despawn destroyed it after), not
@@ -288,17 +284,22 @@ projection the run read it with, and written in the contract's one profile,
 `LANELET2_OSM` in `LOCAL_METERS`: OSM XML whose nodes carry their exact map
 coordinates as `local_x`/`local_y`/`ele`, with auxiliary `lat`/`lon` that are
 not a geolocation. Its SHA-256 is over the encoding, the projection and those
-bytes. This is T4Scene's own encoding (`t4scene.protobuf._lanelet.osm_bytes`),
-reimplemented on Lanelet2 so that writing a scene needs no `t4scene` install;
-its `MapResourceStore.register` verifies it.
+bytes. The SDK's `MapResourceStore.export_map` produces the resource and
+`MapResourceStore.register` verifies it when reading.
 
 ## Reading it with T4Scene
 
-The `t4scene` package (with its `maps` extra for the map) reads both files.
-It is not on PyPI; install it from the release the contract was copied from
-(`pip install "t4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.1.0"`):
+The ACS environment already includes the SDK and Lanelet2. In a separate
+environment install the [matching SDK](https://pypi.org/project/t4scene/1.1.0/)
+with its `maps` extra.
+
+```bash
+pip install "t4scene[maps]==1.1.0"
+```
 
 ```python
+# Register Autoware map rules such as road_marking before loading Lanelet2.
+import autoware_lanelet2_extension_python.regulatory_elements
 from t4scene.protobuf import MapResourceStore, from_proto, t4_scene_pb2
 
 store = MapResourceStore()
@@ -314,16 +315,25 @@ frame = scene.current_frame  # the row at current_index
 
 ## The contract
 
-`proto/t4scene/` holds tier4/T4Scene's
-`t4scene/proto/t4_scene/protobuf/t4_scene.proto` and the files it imports,
-`common.proto` and `objects.proto`, at its release `v1.1.0`, copied byte for byte (Apache-2.0, its `LICENSE` beside them); their Python
-modules are generated into
-`t4_scene/_proto/` by `scripts/compile_protos.py` ([proto/README.md](https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/autoware_carla_scenario/proto/README.md)).
-Their descriptors keep T4Scene's names (`t4_scene/protobuf/t4_scene.proto`, ...)
-and package, `t4scene.protobuf`, so the bindings of the `t4scene` package 1.0.0
-or later and these load into one process; an earlier `t4scene` names the files
-otherwise, and protobuf refuses the second of the two
-([Migrating](migration.md#the-vendored-t4scene-contract-follows-t4scene-v110)).
-The outputs T4Scene defines beside the scene (`PlanningOutputs`,
-`PerceptionOutputs`, `ControlOutputs`) are not written, so not vendored. When T4Scene changes its contract, copy the files again from
-that revision and regenerate.
+ACS imports the Scene and map messages from `t4scene.protobuf`. The same SDK
+encodes numeric arrays for live observations and log exports and decodes the
+individual `PlanningOutput` and `ControlOutput` messages received over
+`CarlaVehicleService.drive_carla`. The SDK checks field presence, shapes, masks
+and finite targets. ACS checks the Scene timestamp and applies the simulator's
+time units and steering convention.
+
+### Driver decisions
+
+With `t4scene.enabled=true`, a `drive_carla` policy using live T4Scenes records each new decision
+once. The exporter writes `{stem}.t4scene.planning.pb` (PlanningOutputs) and,
+only for a driver returning control targets, `{stem}.t4scene.control.pb`
+(ControlOutputs). Each nonempty batch references the exported Scene through
+`meta.scene_id`. The control targets precede conversion to vehicle actuators.
+
+Join by simulation timestamp. The exporter checks the control target's actor
+against the ego and its timestamp against the live observation for that tick.
+A command already held on the first recorded tick keeps its pre-roll timestamp.
+Decisions between exported Scene rows also keep their original timestamps.
+The recording represents the executed episode and does not reproduce every
+overlapping sensor history passed to the driver. Old logs without driver
+observations cannot recover those decisions.

@@ -147,17 +147,14 @@ dependencies = [
     # floor or a later 2.x. A policy in another process may be on another
     # major: the contract revision each side declares on the wire
     # (`carla_driver_interface.contract`) covers that.
-    # 2.6.0: its T4SceneDriver decodes scenes with tier4/T4Scene's `t4scene`
-    # package, the contract this package vendors (T4Scene v1.1.0) and sends; earlier
-    # releases read the devkit's older contract, which misreads them.
-    "carla-driver-interface>=2.9.0,<3",
+    # 2.11.0 adds CarlaVehicleService.drive_carla for planning and control.
+    "carla-driver-interface>=2.11.0,<3",
     # Not on Pyodide (#3570): no wasm wheel. Only the gRPC transports need
     # it (the egodriver client, the Autoware bridge server, the pedestrian
     # motion client), and each imports it when it is used.
     "grpcio>=1.60; sys_platform != 'emscripten'",
-    # The vendored modules are protobuf 4.25 gencode, which every runtime from
-    # 4.25 through 7.x loads. The 4.x runtime itself cannot load on Python 3.14,
-    # so the range has to reach past it; the ceiling is the newest major tested.
+    "t4scene>=1.1.0,<2",
+    # The bridge uses 4.25 gencode. The SDK sets its own higher runtime floor.
     "protobuf>=4.25.0,<8",
     # Serialises the trajectory log (trajectory_recorder.py) on every tick: a
     # Rust JSON encoder, several times faster than the stdlib's, writing the
