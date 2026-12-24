@@ -23,6 +23,7 @@ import {
 } from "../state/app";
 import { useSelector } from "../state/createStore";
 import { AgentButton, AgentDialog, ChangesButton, ChangesDialog } from "./Agent";
+import { Dialog } from "./Dialog";
 import { GitHubButton, GitHubDialog } from "./GitHub";
 import { Inspector } from "./Inspector";
 import { MapPanel } from "./MapPanel";
@@ -170,32 +171,6 @@ function Header() {
         {theme === "dark" ? "☀" : "☾"}
       </button>
     </header>
-  );
-}
-
-function Dialog(props: {
-  title: string;
-  onClose: () => void;
-  children: preact.ComponentChildren;
-  wide?: boolean;
-}) {
-  return (
-    <div class="backdrop" onClick={props.onClose}>
-      <div
-        class={`dialog${props.wide ? " wide" : ""}`}
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-      >
-        <header class="section-head">
-          <h2>{props.title}</h2>
-          <span class="spacer" />
-          <button type="button" class="icon" onClick={props.onClose} title="Close">
-            ×
-          </button>
-        </header>
-        {props.children}
-      </div>
-    </div>
   );
 }
 
@@ -538,10 +513,10 @@ export function App() {
       </main>
       {draftsOpen ? <DraftsDialog /> : null}
       {mapDialogOpen ? <MapDialog /> : null}
-      <UpgradeDialog Dialog={Dialog} />
-      {githubOpen ? <GitHubDialog Dialog={Dialog} /> : null}
-      {agentDialogOpen ? <AgentDialog Dialog={Dialog} /> : null}
-      {changesOpen ? <ChangesDialog Dialog={Dialog} /> : null}
+      <UpgradeDialog />
+      {githubOpen ? <GitHubDialog /> : null}
+      {agentDialogOpen ? <AgentDialog /> : null}
+      {changesOpen ? <ChangesDialog /> : null}
       {dragging ? <div class="dropzone">Drop a scenario .yaml, or a map's .osm + .xodr</div> : null}
       <Toast />
     </div>

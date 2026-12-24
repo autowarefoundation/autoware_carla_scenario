@@ -1,16 +1,17 @@
 // Opening a repository's scenarios as drafts, and committing them back.
 
-import { builtinFor, hasUserMap, type MapSource, saveUserMap } from "../map/maps";
+import { basename, hasUserMap, type MapSource, saveUserMap } from "../map/maps";
 import type { ScenarioDocument } from "../model/doc";
 import { parseDocument } from "../model/yaml";
 import {
   app,
   createDraft,
   exportYaml,
+  mapSourceFor,
   openDraft,
   reportImported,
-  setDraftGitHub,
   toast,
+  updateDraftMeta,
 } from "../state/app";
 import { createStore } from "../state/createStore";
 import { listDrafts } from "../state/drafts";
@@ -18,7 +19,6 @@ import {
   blobSha,
   commitFile,
   DEFAULT_REPO,
-  type GitHubSource,
   isLfsPointer,
   listRepo,
   parseRepo,
@@ -74,14 +74,13 @@ export function setToken(token: string): void {
 }
 
 /** Run *fn* with the dialog showing *busy*, then why it failed. */
-async function working<T>(busy: string, fn: () => Promise<T>): Promise<T | null> {
-  if (githubStore.get().busy) return null;
+async function working(busy: string, fn: () => Promise<void>): Promise<void> {
+  if (githubStore.get().busy) return;
   githubStore.set({ busy, error: null });
   try {
-    return await fn();
+    await fn();
   } catch (e) {
     githubStore.set({ error: e instanceof Error ? e.message : String(e) });
-    return null;
   } finally {
     githubStore.set({ busy: null });
   }
@@ -100,7 +99,7 @@ export async function loadRepo(): Promise<void> {
   }
   githubStore.set({ listing: null });
   await working(`Reading ${target.repo}…`, async () => {
-    githubStore.set({ listing: await listRepo(target, token || null) });
+    githubStore.set({ listing: await listRepo(target, token) });
     write(() => localStorage, REPO_KEY, text.trim());
   });
 }
@@ -122,8 +121,7 @@ export function findMapFile(
     const found = byPath.get(path) ?? byPath.get(`${path}.gz`);
     if (found) return found;
   }
-  const name = wanted.split("/").pop();
-  const named = files.filter((f) => f.path.split("/").pop()?.replace(/\.gz$/, "") === name);
+  const named = files.filter((f) => basename(f.path) === basename(wanted));
   return named.length === 1 ? named[0] : null;
 }
 
@@ -133,16 +131,16 @@ async function mapFor(
   doc: ScenarioDocument,
   path: string,
   listing: RepoListing,
-  token: string | null,
+  token: string,
 ): Promise<MapSource | null> {
-  const builtin = builtinFor(doc.map);
-  if (builtin) return { kind: "builtin", key: builtin.key };
+  const builtin = mapSourceFor(doc);
+  if (builtin) return builtin;
   const osm = findMapFile(listing.files, path, doc.map?.lanelet2_path);
   if (!osm) return null;
   const xodr = findMapFile(listing.files, path, doc.map?.xodr_path);
   const key = `github-${osm.sha}-${xodr?.sha ?? "none"}`;
   if (await hasUserMap(key)) return { kind: "user", key };
-  const name = (osm.path.split("/").pop() ?? osm.path).replace(/\.gz$/, "");
+  const name = basename(osm.path);
   githubStore.set({ busy: `Downloading ${name}…` });
   const [osmBytes, xodrBytes] = await Promise.all([
     readBlob(listing.repo, osm.sha, token),
@@ -170,12 +168,12 @@ export async function openFromRepo(file: RepoFile): Promise<void> {
     return;
   }
   await working(`Reading ${file.path}…`, async () => {
-    const text = new TextDecoder().decode(await readBlob(repo, file.sha, token || null));
+    const text = new TextDecoder().decode(await readBlob(repo, file.sha, token));
     const { doc, format } = parseDocument(text);
     let map: MapSource | null = null;
     let mapProblem: string | null = null;
     try {
-      map = await mapFor(doc, file.path, listing, token || null);
+      map = await mapFor(doc, file.path, listing, token);
     } catch (e) {
       mapProblem = e instanceof Error ? e.message : String(e);
     }
@@ -188,18 +186,17 @@ export async function openFromRepo(file: RepoFile): Promise<void> {
 }
 
 /** Commit the open draft to *branch* of the repository it came from. */
-export async function commitDraft(branch: string, message: string): Promise<GitHubSource | null> {
+export async function commitDraft(branch: string, message: string): Promise<void> {
   const { draft } = app.get();
   const out = exportYaml();
   const source = draft?.github;
-  if (!draft || !out || !source) return null;
-  return working(`Committing to ${branch}…`, async () => {
+  if (!draft || !out || !source) return;
+  await working(`Committing to ${branch}…`, async () => {
     if ((await blobSha(out.text)) === source.sha)
       throw new Error(`Nothing to commit: ${source.path} is as it is on GitHub.`);
     const { token } = githubStore.get();
     const after = await commitFile(source, out.text, branch, message, token);
-    setDraftGitHub(draft.id, after);
+    updateDraftMeta(draft.id, { github: after });
     toast(`Committed ${source.path} to ${branch}`);
-    return after;
   });
 }

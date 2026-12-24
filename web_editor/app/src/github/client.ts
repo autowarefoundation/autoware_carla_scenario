@@ -3,6 +3,8 @@
 // an edited file. Reading a public repository needs no token; a private one,
 // and every commit, needs the user's.
 
+import { toBase64 } from "../map/bytes";
+
 /** The repository the editor offers first. */
 export const DEFAULT_REPO = "autowarefoundation/autoware_eval_scenario";
 
@@ -81,13 +83,14 @@ export function parseRepo(text: string): RepoRef | null {
 
 const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 
+/** *token* is "" for none. */
 async function request(
   path: string,
-  token: string | null,
-  options: { method?: string; body?: unknown; raw?: boolean } = {},
+  token: string,
+  options: { method?: string; body?: unknown; accept?: string } = {},
 ): Promise<Response> {
   const headers: Record<string, string> = {
-    Accept: options.raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
+    Accept: `application/vnd.github${options.accept ? `.${options.accept}` : "+json"}`,
   };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
@@ -124,21 +127,19 @@ async function request(
 
 const json = async (res: Promise<Response>): Promise<any> => (await res).json();
 
-/** Sort a repository's files into documents, other YAML and the rest. */
-export function classify(
-  files: RepoFile[],
-): Pick<RepoListing, "documents" | "otherYaml" | "files"> {
+/** The documents and the other YAML among a repository's files. */
+export function classify(files: RepoFile[]): Pick<RepoListing, "documents" | "otherYaml"> {
   const documents: RepoFile[] = [];
   const otherYaml: RepoFile[] = [];
   for (const f of files) {
     if (/(^|\/)document\.ya?ml$/i.test(f.path)) documents.push(f);
     else if (/\.ya?ml$/i.test(f.path) && !/(^|\/)\./.test(f.path)) otherYaml.push(f);
   }
-  return { documents, otherYaml, files };
+  return { documents, otherYaml };
 }
 
 /** What *target* holds. */
-export async function listRepo(target: RepoRef, token: string | null): Promise<RepoListing> {
+export async function listRepo(target: RepoRef, token: string): Promise<RepoListing> {
   let info: any;
   try {
     info = await json(request(`/repos/${target.repo}`, token));
@@ -161,13 +162,14 @@ export async function listRepo(target: RepoRef, token: string | null): Promise<R
   const files = (tree.tree as { path: string; type: string; sha: string }[])
     .filter((e) => e.type === "blob")
     .map(({ path, sha }) => ({ path, sha }));
-  return { repo, ref, ...classify(files), truncated: tree.truncated === true };
+  return { repo, ref, files, ...classify(files), truncated: tree.truncated === true };
 }
 
-/** The commit *ref* names. */
-async function headOf(repo: string, ref: string, token: string | null): Promise<string> {
+/** The commit *ref* names: its id alone, not its files. */
+async function headOf(repo: string, ref: string, token: string): Promise<string> {
   try {
-    return (await json(request(`/repos/${repo}/commits/${encodePath(ref)}`, token))).sha;
+    const commit = `/repos/${repo}/commits/${encodePath(ref)}`;
+    return await (await request(commit, token, { accept: "sha" })).text();
   } catch (e) {
     if (e instanceof GitHubError && (e.status === 404 || e.status === 422))
       throw new GitHubError(`${repo} has no branch, tag or commit "${ref}".`, e.status);
@@ -176,12 +178,10 @@ async function headOf(repo: string, ref: string, token: string | null): Promise<
 }
 
 /** A file's bytes. */
-export async function readBlob(
-  repo: string,
-  sha: string,
-  token: string | null,
-): Promise<ArrayBuffer> {
-  return (await request(`/repos/${repo}/git/blobs/${sha}`, token, { raw: true })).arrayBuffer();
+export async function readBlob(repo: string, sha: string, token: string): Promise<ArrayBuffer> {
+  return (
+    await request(`/repos/${repo}/git/blobs/${sha}`, token, { accept: "raw+json" })
+  ).arrayBuffer();
 }
 
 /** Whether *bytes* are a Git LFS pointer, not the file it stands for. */
@@ -199,12 +199,6 @@ export async function blobSha(text: string): Promise<string> {
   all.set(body, head.length);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-1", all));
   return [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function base64(text: string): string {
-  let bin = "";
-  for (const b of new TextEncoder().encode(text)) bin += String.fromCharCode(b);
-  return btoa(bin);
 }
 
 /** Commit *text* as the source's file on *branch*, which is made from
@@ -233,7 +227,12 @@ export async function commitFile(
     const done = await json(
       request(`/repos/${repo}/contents/${encodePath(path)}`, token, {
         method: "PUT",
-        body: { message, content: base64(text), sha: source.sha, branch },
+        body: {
+          message,
+          content: toBase64(new TextEncoder().encode(text)),
+          sha: source.sha,
+          branch,
+        },
       }),
     );
     return { ...source, ref: branch, sha: done.content.sha };

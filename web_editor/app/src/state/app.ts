@@ -202,7 +202,8 @@ export function saveNow(): void {
   app.set({ draft: meta, drafts: listDrafts() });
 }
 
-function mapSourceFor(doc: ScenarioDocument): MapSource | null {
+/** The site's map a document names, as a draft's map. */
+export function mapSourceFor(doc: ScenarioDocument): MapSource | null {
   const builtin = builtinFor(doc.map);
   return builtin ? { kind: "builtin", key: builtin.key } : null;
 }
@@ -287,17 +288,17 @@ export function createDraft(
   openDraft(meta.id);
 }
 
-/** Record where draft *id*, open or not, is now on GitHub. */
-export function setDraftGitHub(id: string, github: GitHubSource): void {
+/** Change draft *id*'s entry in the index, whether it is open or not. */
+export function updateDraftMeta(id: string, patch: Partial<DraftMeta>): void {
   const { draft } = app.get();
   if (draft?.id === id) {
-    app.set({ draft: { ...draft, github } });
+    app.set({ draft: { ...draft, ...patch } });
     saveNow();
     return;
   }
   const meta = listDrafts().find((d) => d.id === id);
   const data = loadDraft(id);
-  if (meta && data) saveDraft({ ...meta, github }, data);
+  if (meta && data) saveDraft({ ...meta, ...patch }, data);
   app.set({ drafts: listDrafts() });
 }
 
@@ -437,10 +438,7 @@ export async function ensureMap(source: MapSource | null): Promise<void> {
 /** Use `source` for the open draft. */
 export function setDraftMap(source: MapSource): void {
   const { draft } = app.get();
-  if (draft) {
-    app.set({ draft: { ...draft, mapSource: source } });
-    saveNow();
-  }
+  if (draft) updateDraftMeta(draft.id, { mapSource: source });
   ensureMap(source);
 }
 

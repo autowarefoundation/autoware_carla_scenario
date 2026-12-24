@@ -19,7 +19,7 @@ import {
 } from "yaml";
 import { normaliseDocument, type ScenarioDocument } from "./doc";
 import { MODEL_KEY_ORDER } from "./keyOrder";
-import { formatOf } from "./migrations";
+import { formatOf, unwrapDocument } from "./migrations";
 import {
   actionSpec,
   bindingSpec,
@@ -42,8 +42,7 @@ export function loadDocumentYaml(text: string): ScenarioDocument {
  *  something else (a repository holds more than documents). */
 export function parseDocument(text: string): { doc: ScenarioDocument; format: number | null } {
   const data = loadYaml(text);
-  const root = data as Record<string, any> | null;
-  if (!Array.isArray(root?.entities) && !Array.isArray(root?.document?.entities))
+  if (!Array.isArray(unwrapDocument((data ?? {}) as Record<string, unknown>).entities))
     throw new Error("This file is not a scenario document: it has no entities.");
   return { doc: normaliseDocument(data), format: formatOf(data) };
 }

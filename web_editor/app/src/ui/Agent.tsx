@@ -16,6 +16,7 @@ import { type Change, changeStore, hunks, lineDiff } from "../agent/changes";
 import { wheelsUrl } from "../preview/client";
 import { select, toast } from "../state/app";
 import { useSelector } from "../state/createStore";
+import { Dialog } from "./Dialog";
 
 /** The framework version the site's preview bundle holds: the release the
  *  command installs, so that the bridge's tools are the page's. */
@@ -61,14 +62,7 @@ export function AgentButton() {
   );
 }
 
-export function AgentDialog(props: {
-  Dialog: (p: {
-    title: string;
-    onClose: () => void;
-    children: preact.ComponentChildren;
-    wide?: boolean;
-  }) => preact.JSX.Element;
-}) {
+export function AgentDialog() {
   const { status, pairing } = useSelector(agentStore, (s) => s);
   const [version, setVersion] = useState<string | null>(null);
   useEffect(() => {
@@ -76,7 +70,6 @@ export function AgentDialog(props: {
   }, []);
   const close = () => agentStore.set({ dialogOpen: false });
   const choose = (agent: AgentName) => connect(newPairing(agent));
-  const { Dialog } = props;
   return (
     <Dialog title="Edit with a coding agent" onClose={close} wide>
       <p class="muted small">
@@ -168,17 +161,9 @@ function selectChange(c: Change): void {
   changeStore.set({ open: false });
 }
 
-export function ChangesDialog(props: {
-  Dialog: (p: {
-    title: string;
-    onClose: () => void;
-    children: preact.ComponentChildren;
-    wide?: boolean;
-  }) => preact.JSX.Element;
-}) {
+export function ChangesDialog() {
   const edit = useSelector(changeStore, (s) => s.edit);
   const close = () => changeStore.set({ open: false });
-  const { Dialog } = props;
   if (!edit) return null;
   const diff = hunks(lineDiff(edit.beforeYaml.split("\n"), edit.afterYaml.split("\n")));
   return (

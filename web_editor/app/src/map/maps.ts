@@ -44,6 +44,11 @@ export interface LoadedMap {
   geoReference: string | null;
 }
 
+/** The file name of a path, without its `.gz`: a loaded map's name. */
+export function basename(p: unknown): string {
+  return typeof p === "string" ? (p.split(/[\\/]/).pop() ?? "").replace(/\.gz$/, "") : "";
+}
+
 /** The map a document names, when it is one the site ships. */
 export function builtinFor(docMap: Record<string, any> | undefined): BuiltinMap | null {
   if (!docMap) return BUILTIN_MAPS[0];

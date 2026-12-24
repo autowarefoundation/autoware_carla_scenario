@@ -1,18 +1,12 @@
 // The GitHub dialog: edit the scenarios of a scenario package's repository
 // (src/github/), and commit the open one back to it.
 
-import { useEffect, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { editUrl, type GitHubSource, pullRequestUrl, type RepoFile } from "../github/client";
 import { commitDraft, githubStore, loadRepo, openFromRepo, setToken } from "../github/session";
 import { app, exportYaml, toast } from "../state/app";
 import { useSelector } from "../state/createStore";
-
-type DialogComponent = (p: {
-  title: string;
-  onClose: () => void;
-  children: preact.ComponentChildren;
-  wide?: boolean;
-}) => preact.JSX.Element;
+import { Dialog } from "./Dialog";
 
 const value = (e: Event) => (e.target as HTMLInputElement).value;
 
@@ -33,47 +27,75 @@ export function GitHubButton() {
   );
 }
 
-export function GitHubDialog(props: { Dialog: DialogComponent }) {
-  const { Dialog } = props;
-  const { error, busy, token } = useSelector(githubStore, (s) => s);
+export function GitHubDialog() {
+  const error = useSelector(githubStore, (s) => s.error);
+  const busy = useSelector(githubStore, (s) => s.busy);
   const draft = useSelector(app, (s) => s.draft);
-  // Open from the start with a token set, and once something failed for want of one.
-  const [tokenOpen] = useState(!!token);
   return (
     <Dialog title="GitHub" onClose={() => githubStore.set({ dialogOpen: false })} wide>
-      {draft?.github ? <Commit key={draft.id} source={draft.github} /> : null}
+      {draft?.github ? (
+        // Anew after a commit to another branch: the next one goes there too.
+        <Commit key={`${draft.id}@${draft.github.ref}`} source={draft.github} />
+      ) : null}
       <OpenRepo />
-      <details open={tokenOpen || !!error}>
-        <summary>Access token (for private repositories, and to commit)</summary>
-        <p class="muted small">
-          A{" "}
-          <a
-            href="https://github.com/settings/personal-access-tokens/new"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            fine-grained personal access token
-          </a>{" "}
-          for the repository, with <b>Contents</b>: read, or read and write to commit. It is sent to
-          GitHub only, and forgotten when this tab closes.
-        </p>
-        <input
-          type="password"
-          autocomplete="off"
-          aria-label="GitHub access token"
-          placeholder="github_pat_…"
-          value={token}
-          onInput={(e) => setToken(value(e))}
-        />
-      </details>
+      <TokenField />
       {busy ? <p class="muted small">{busy}</p> : null}
       {error ? <p class="error small">{error}</p> : null}
     </Dialog>
   );
 }
 
+function TokenField() {
+  const token = useSelector(githubStore, (s) => s.token);
+  const failed = useSelector(githubStore, (s) => !!s.error);
+  // Open from the start with a token set, and once something failed for want of one.
+  const [startOpen] = useState(!!token);
+  return (
+    <details open={startOpen || failed}>
+      <summary>Access token (for private repositories, and to commit)</summary>
+      <p class="muted small">
+        A{" "}
+        <a
+          href="https://github.com/settings/personal-access-tokens/new"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          fine-grained personal access token
+        </a>{" "}
+        for the repository, with <b>Contents</b>: read, or read and write to commit. It is sent to
+        GitHub only, and forgotten when this tab closes.
+      </p>
+      <input
+        type="password"
+        autocomplete="off"
+        aria-label="GitHub access token"
+        placeholder="github_pat_…"
+        value={token}
+        onInput={(e) => setToken(value(e))}
+      />
+    </details>
+  );
+}
+
+/** Its own component: typing re-renders it alone, not the file lists. */
+function RepoField() {
+  const repo = useSelector(githubStore, (s) => s.repo);
+  return (
+    <input
+      type="text"
+      aria-label="Scenario package repository"
+      placeholder="owner/name, owner/name@branch, or a GitHub URL"
+      spellcheck={false}
+      value={repo}
+      onInput={(e) => githubStore.set({ repo: value(e) })}
+    />
+  );
+}
+
 function OpenRepo() {
-  const { repo, listing, busy } = useSelector(githubStore, (s) => s);
+  const listing = useSelector(githubStore, (s) => s.listing);
+  const busy = useSelector(githubStore, (s) => s.busy);
+  const [showOther, setShowOther] = useState(false);
   return (
     <>
       <h4>Open a scenario</h4>
@@ -84,14 +106,7 @@ function OpenRepo() {
           void loadRepo();
         }}
       >
-        <input
-          type="text"
-          aria-label="Scenario package repository"
-          placeholder="owner/name, owner/name@branch, or a GitHub URL"
-          spellcheck={false}
-          value={repo}
-          onInput={(e) => githubStore.set({ repo: value(e) })}
-        />
+        <RepoField />
         <button type="submit" class="primary" disabled={!!busy}>
           List scenarios
         </button>
@@ -110,9 +125,9 @@ function OpenRepo() {
           </p>
           <FileList files={listing.documents} />
           {listing.otherYaml.length ? (
-            <details>
+            <details open={showOther} onToggle={(e) => setShowOther(e.currentTarget.open)}>
               <summary>Other YAML files ({listing.otherYaml.length})</summary>
-              <FileList files={listing.otherYaml} />
+              {showOther ? <FileList files={listing.otherYaml} /> : null}
             </details>
           ) : null}
         </>
@@ -155,10 +170,6 @@ function Commit(props: { source: GitHubSource }) {
   const committed = source.ref !== source.base;
   const [branch, setBranch] = useState(() => (committed ? source.ref : newBranch()));
   const [message, setMessage] = useState(`Edit ${title}`);
-  // The next commit goes where the last one did.
-  useEffect(() => {
-    if (committed) setBranch(source.ref);
-  }, [source.ref]);
   return (
     <>
       <h4>Commit this scenario</h4>

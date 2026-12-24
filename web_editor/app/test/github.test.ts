@@ -45,7 +45,7 @@ beforeEach(async () => {
   answers = {
     [`GET /repos/${DEFAULT_REPO}`]: () =>
       reply({ full_name: DEFAULT_REPO, default_branch: "main" }),
-    [`GET /repos/${DEFAULT_REPO}/commits/main`]: () => reply({ sha: "c0" }),
+    [`GET /repos/${DEFAULT_REPO}/commits/main`]: () => new Response("c0"),
     [`GET /repos/${DEFAULT_REPO}/git/trees/c0?recursive=1`]: () =>
       reply({ tree: [{ path: DOC, type: "blob", sha }], truncated: false }),
     [`GET /repos/${DEFAULT_REPO}/git/blobs/${sha}`]: () => new Response(text),
@@ -148,7 +148,7 @@ describe("a repository's scenario", () => {
   it("is committed to a new branch, and then to that branch", async () => {
     await open();
     githubStore.set({ token: "t" });
-    expect(await commitDraft("edit/x", "m")).toBeNull();
+    await commitDraft("edit/x", "m");
     expect(githubStore.get().error).toContain("Nothing to commit");
 
     edit((d) => {
