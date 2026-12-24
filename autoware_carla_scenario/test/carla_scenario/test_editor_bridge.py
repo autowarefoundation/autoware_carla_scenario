@@ -664,45 +664,70 @@ def test_ctrl_c_ends_the_bridge_while_stdin_is_open() -> None:
     assert code == 130, stderr
 
 
+class _QueuedStdin:
+    """A ``sys.stdin`` whose ``readline`` hands out one line at a time (``""``
+    is EOF), recording which thread asked, and after which :attr:`mark`."""
+
+    def __init__(self) -> None:
+        import queue  # noqa: PLC0415
+
+        self.lines: queue.Queue[str] = queue.Queue()
+        self.calls: list[tuple[int | None, int]] = []
+        self.mark = 0
+
+    def readline(self) -> str:
+        import threading  # noqa: PLC0415
+
+        self.calls.append((threading.current_thread().ident, self.mark))
+        return self.lines.get()
+
+
 def test_a_cancelled_stdio_serve_leaves_stdin_to_the_next(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A serve cancelled and started again in one loop: the first one's reader
-    takes at most the line it was waiting for, not every other line."""
+    stops at the next line it reads, and the second serve gets the rest."""
     import io  # noqa: PLC0415
 
-    read_fd, write_fd = os.pipe()
-    stdin = open(read_fd, encoding="utf-8")  # noqa: SIM115 - closed below
+    stdin = _QueuedStdin()
     stdout = io.StringIO()
     monkeypatch.setattr(sys, "stdin", stdin)
     monkeypatch.setattr(sys, "stdout", stdout)
     count = 20
 
-    async def go() -> None:
+    async def go() -> int | None:
         server = McpServer(EditorLink(TOKEN))
         first = asyncio.create_task(editor_bridge._serve_stdio(server))
-        await asyncio.sleep(0.2)  # its reader waits in readline
+        await _until(lambda: len(stdin.calls) == 1)  # its reader waits
+        first_reader = stdin.calls[0][0]
         first.cancel()
         with pytest.raises(asyncio.CancelledError):
             await first
+        stdin.mark = 1
         second = asyncio.create_task(editor_bridge._serve_stdio(server))
-        await asyncio.sleep(0.2)
-        # One line at a time, as an agent sends them: readers that share
-        # sys.stdin race for a chunk of several lines whoever stops reading.
+        await _until(lambda: len(stdin.calls) == 2)
         for i in range(count):
-            ping = json.dumps({"jsonrpc": "2.0", "id": i, "method": "ping"})
-            os.write(write_fd, (ping + "\n").encode())
-            await asyncio.sleep(0.05)
-        os.close(write_fd)
+            stdin.lines.put(json.dumps({"jsonrpc": "2.0", "id": i, "method": "ping"}))
+        # EOF twice: a first reader that kept reading must not take the
+        # second serve's EOF too.
+        stdin.lines.put("")
+        stdin.lines.put("")
         await asyncio.wait_for(second, timeout=60)
-        await asyncio.sleep(0.2)  # the last answers' tasks
+        # The answers' tasks: let each one finish.
+        await asyncio.gather(
+            *(t for t in asyncio.all_tasks() if t is not asyncio.current_task())
+        )
+        return first_reader
 
     try:
-        asyncio.run(go())
+        first_reader = asyncio.run(go())
     finally:
-        stdin.close()
+        for _ in range(count + 2):  # whatever happened, no reader waits on
+            stdin.lines.put("")
     answered = [json.loads(line)["id"] for line in stdout.getvalue().splitlines()]
     assert len(answered) >= count - 1, answered
+    after_cancel = [call for call in stdin.calls if call == (first_reader, 1)]
+    assert len(after_cancel) <= 1, after_cancel
 
 
 def test_the_page_may_send_more_than_websockets_default(

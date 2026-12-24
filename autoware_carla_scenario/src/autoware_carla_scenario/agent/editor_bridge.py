@@ -446,8 +446,8 @@ def _read_stdin(
     It runs in a daemon thread rather than the loop's default executor, which
     ``asyncio.run`` waits for on the way out: a ``readline`` that waits for a
     line would hold up Ctrl-C until stdin got one or closed (#4144).  Once
-    *stop* is set (the serve ended) it returns after the line it waits for, so
-    it takes no more lines from a later serve.
+    *stop* is set (the serve ended), it stops at the next line it reads, which
+    is lost: a later serve's reader gets the lines after it.
     """
 
     def put(item: Any) -> bool:
