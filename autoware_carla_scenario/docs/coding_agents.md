@@ -125,7 +125,7 @@ alone). The page connects to it, and its tools act on the page:
 
 | Tool | What it does |
 |---|---|
-| `get_scenario` | The document (YAML), its issues, the map, the user's selection |
+| `get_scenario` | The document (YAML), its issues, the map (`opendrive`: whether its `.xodr` is loaded), the user's selection |
 | `set_scenario` | Replace the document: one undo step in the editor; returns the issues |
 | `validate` | The document's issues |
 | `run_preview` | Run the preview (the framework in the browser) and return the verdict and the conditions |
@@ -141,6 +141,12 @@ alone). The page connects to it, and its tools act on the page:
   starts.
 - **Running it alone.** `scenario-editor-mcp` serves until its stdin closes;
   Ctrl-C ends it at once, with exit code 130, even while stdin is open.
+- **Your own map.** Load it in the page (**Change…** in the Scenario
+  inspector): the agent has no tool for that. Choose the `.osm` and its
+  `.xodr` together. `run_preview` refuses a map without the `.xodr`, and its
+  coordinates lack the map's offset. The preview runs on these files even
+  when the document's `map` names one only your computer has; an exported
+  package needs `map.directory` or `map.source` to find the map.
 - **The agent's request.** A request after `--editor` goes to the agent as it
   is, not to `write-scenario`: that skill writes a scenario package's files.
 - **Outside a Git repository.** The agent starts without the skills.

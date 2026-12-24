@@ -730,31 +730,49 @@ def test_a_cancelled_stdio_serve_leaves_stdin_to_the_next(
     assert len(after_cancel) <= 1, after_cancel
 
 
-def test_the_page_may_send_more_than_websockets_default(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A large answer (``describe_lanelets`` on a big map) keeps the link:
-    the listener's cap is :data:`~editor_bridge.MAX_MESSAGE_BYTES`, not 1 MiB.
-    """
-    import websockets.asyncio.server  # noqa: PLC0415
+def test_an_answer_over_a_mebibyte_reaches_the_agent() -> None:
+    """describe_lanelets on every lanelet of a city map answers with some
+    2 MB: more than websockets' default limit, which dropped the page."""
+    answer = "x" * (3 * 2**20)
 
-    seen: dict[str, Any] = {}
+    async def go() -> dict[str, Any]:
+        port = _free_port()
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "autoware_carla_scenario.agent.editor_bridge",
+            f"ws://127.0.0.1:{port}/#{TOKEN}",
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            limit=2 * len(answer),
+        )
+        try:
+            assert process.stdin is not None and process.stdout is not None
+            # Answered once the bridge listens.
+            process.stdin.write(b'{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n')
+            await asyncio.wait_for(process.stdout.readline(), 30)
+            async with connect(f"ws://127.0.0.1:{port}/", origin=SITE) as page:  # type: ignore[arg-type]
+                await page.send(json.dumps({"type": "hello", "token": TOKEN}))
+                await page.recv()
+                call = {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "describe_lanelets", "arguments": {"ids": []}},
+                }
+                process.stdin.write(json.dumps(call).encode() + b"\n")
+                sent = json.loads(await page.recv())
+                await page.send(json.dumps({"id": sent["id"], "result": answer}))
+                reply = await asyncio.wait_for(process.stdout.readline(), 30)
+            return json.loads(reply)["result"]
+        finally:
+            process.kill()
+            await process.wait()
 
-    @asynccontextmanager
-    async def fake_serve(handler: Any, host: str, port: int, **kwargs: Any) -> Any:
-        seen.update(kwargs, host=host, port=port)
-        yield None
-
-    async def no_stdio(_server: McpServer) -> None:
-        return None
-
-    monkeypatch.setattr(websockets.asyncio.server, "serve", fake_serve)
-    monkeypatch.setattr(editor_bridge, "_serve_stdio", no_stdio)
-    url = parse_editor_url(f"ws://127.0.0.1:9/#{TOKEN}")
-    asyncio.run(editor_bridge.run(url, DEFAULT_ORIGINS))
-    assert seen["host"] == "127.0.0.1"
-    assert seen["max_size"] == editor_bridge.MAX_MESSAGE_BYTES
-    assert editor_bridge.MAX_MESSAGE_BYTES == 16 * 2**20
+    result = asyncio.run(go())
+    assert result["isError"] is False
+    assert result["content"][0]["text"] == answer
 
 
 # ---------------------------------------------------------------------------

@@ -10,7 +10,14 @@ import {
   newPairing,
 } from "../src/agent/bridge";
 import { changedPaths, diffDocuments, hunks, lineDiff, summarise } from "../src/agent/changes";
-import { describeLanelet, findLanelets, nearestOnLine } from "../src/agent/tools";
+import {
+  describeLanelet,
+  findLanelets,
+  nearestOnLine,
+  previewAnswer,
+  TOOLS,
+} from "../src/agent/tools";
+import type { LoadedMap } from "../src/map/maps";
 import type { Lanelet, LaneletMap } from "../src/map/osm";
 import { template } from "../src/model/doc";
 import { app } from "../src/state/app";
@@ -121,6 +128,21 @@ describe("the map tools", () => {
       predecessors: [],
       start: [0, 0],
       end: [10, 0],
+    });
+  });
+});
+
+describe("the scenario an agent reads", () => {
+  afterEach(() => app.set({ doc: null, map: null }));
+
+  it.each([
+    [null, false],
+    ["<OpenDRIVE/>", true],
+  ])("says whether the map has its OpenDRIVE (%s)", async (xodr, opendrive) => {
+    const loaded = { name: "city.osm", lanelets: map, xodr } as unknown as LoadedMap;
+    app.set({ doc: template("starter"), map: loaded });
+    expect(await TOOLS.get_scenario({})).toMatchObject({
+      map: { name: "city.osm", lanelets: 3, opendrive },
     });
   });
 });
@@ -241,5 +263,28 @@ describe("the link to the bridge", () => {
     expect(agentStore.get()).toMatchObject({ pairing: null, status: "off", busy: null });
     // Forgotten, so a reload does not take the link back either.
     expect(stored.size).toBe(0);
+  });
+});
+
+describe("previewAnswer", () => {
+  const outcome = {
+    passed: null,
+    message: "the run ended with status 1 and no result",
+    elapsed: null,
+    conditions: {},
+    statuses: [],
+    recording: null,
+    trajectory: null,
+    log: `${"line\n".repeat(100)}Could not find 'map/mine'`,
+  };
+
+  it("gives the end of the log of a run that could not run", () => {
+    const log = previewAnswer(outcome).log ?? "";
+    expect(log).toContain("Could not find 'map/mine'");
+    expect(log.split("\n")).toHaveLength(40);
+  });
+
+  it("gives no log of a run with a verdict", () => {
+    expect(previewAnswer({ ...outcome, passed: false })).not.toHaveProperty("log");
   });
 });

@@ -141,6 +141,7 @@ __all__ = [
     "dump_map_group_config",
     "effective_no_3d_model_lanelet_ids",
     "map_group_no_3d_model_lanelet_ids",
+    "map_group_shipped",
     "map_groups_named",
     "document_sweep_dict",
     "dump_scenario_config",
@@ -505,6 +506,13 @@ def _map_group_file(name: str) -> Path | None:
         if path.is_file():
             return path
     return None
+
+
+def map_group_shipped(name: str) -> bool:
+    """Whether the framework or an installed scenario package ships the
+    ``map`` group *name*: one a run can compose."""
+    name = (name or "").strip()
+    return bool(name) and _map_group_file(name) is not None
 
 
 def map_group_no_3d_model_lanelet_ids(group: str) -> list[int] | None:

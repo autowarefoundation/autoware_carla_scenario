@@ -67,11 +67,14 @@ export function sourceKey(s: MapSource): string {
 
 // --- IndexedDB: the user's own map files ------------------------------------
 
+/** The files are stored as Blobs: Chromium refuses a record over 127 MiB, a
+ *  Blob's bytes not counted, and a city's .osm and .xodr are more. Maps stored
+ *  before that are ArrayBuffers. */
 interface StoredMap {
   key: string;
   name: string;
-  osm: ArrayBuffer;
-  xodr: ArrayBuffer | null;
+  osm: Blob | ArrayBuffer;
+  xodr: Blob | ArrayBuffer | null;
   savedAt: string;
 }
 
@@ -97,21 +100,33 @@ async function tx<T>(
   return new Promise((resolve, reject) => {
     const t = db.transaction(STORE, mode);
     const req = fn(t.objectStore(STORE));
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    t.oncomplete = () => resolve(req.result);
+    // Also when the write itself is refused (too large, no space left), which
+    // no request reports.
+    t.onabort = () => reject(t.error ?? req.error ?? new Error("the browser's storage failed"));
   });
 }
 
 export async function saveUserMap(
   name: string,
-  osm: ArrayBuffer,
-  xodr: ArrayBuffer | null,
+  osm: Blob,
+  xodr: Blob | null,
   key = `${name.replace(/[^\w.-]+/g, "_")}-${Date.now().toString(36)}`,
 ): Promise<string> {
   await tx("readwrite", (s) =>
-    s.put({ key, name, osm, xodr, savedAt: new Date().toISOString() } satisfies StoredMap),
+    s.put({
+      key,
+      name,
+      osm,
+      xodr,
+      savedAt: new Date().toISOString(),
+    } satisfies StoredMap),
   );
   return key;
+}
+
+async function storedBytes(file: Blob | ArrayBuffer): Promise<ArrayBuffer> {
+  return file instanceof Blob ? file.arrayBuffer() : file;
 }
 
 /** Whether the map stored under *key* is still in this browser. */
@@ -182,9 +197,10 @@ export async function loadMap(
         "This draft's map files are no longer stored in this browser; load them again.",
       );
     name = stored.name;
-    // Copies: the worker takes the buffer it is given.
-    osm = stored.osm.slice(0);
-    xodr = stored.xodr ? stored.xodr.slice(0) : null;
+    [osm, xodr] = await Promise.all([
+      storedBytes(stored.osm),
+      stored.xodr && storedBytes(stored.xodr),
+    ]);
   } else {
     name = source.osm.split("/").pop() ?? source.osm;
     progress(`Downloading ${name}…`);

@@ -61,11 +61,13 @@ async function importFiles(files: File[]) {
 }
 
 async function applyMapFiles(osm: File, xodr: File | null) {
-  const key = await saveUserMap(
-    osm.name.replace(/\.gz$/, ""),
-    await osm.arrayBuffer(),
-    xodr ? await xodr.arrayBuffer() : null,
-  );
+  let key: string;
+  try {
+    key = await saveUserMap(osm.name.replace(/\.gz$/, ""), osm, xodr);
+  } catch (e) {
+    toast(`${osm.name} could not be stored: ${e instanceof Error ? e.message : e}`, "error");
+    return;
+  }
   setDraftMap({ kind: "user", key });
   toast(
     `Using ${osm.name}${xodr ? ` + ${xodr.name}` : " (no .xodr: CARLA coordinates without its offset, and no preview)"}`,

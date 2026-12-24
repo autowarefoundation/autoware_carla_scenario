@@ -61,13 +61,10 @@ DEFAULT_ORIGINS: tuple[str, ...] = (
 CALL_TIMEOUT_S = {"run_preview": 900.0}
 DEFAULT_CALL_TIMEOUT_S = 60.0
 
-#: The largest message the page may send, bytes: a tool's answer, such as
-#: ``describe_lanelets`` on thousands of lanelets of a large map, can pass
-#: websockets' 1 MiB default, which would close the link (1009) and fail the
-#: call.  The cap applies before the token check too (up to websockets'
-#: ``max_queue`` of 16 frames each), which is bearable as the bridge listens on
-#: 127.0.0.1 only.
-MAX_MESSAGE_BYTES = 16 * 2**20
+#: The largest message the page may send, bytes. websockets' default, 1 MiB,
+#: is less than describe_lanelets' answer for every lanelet of a city map
+#: (about 2.3 MB for 6800), and a message over the limit drops the page.
+MAX_MESSAGE_BYTES = 64 * 2**20
 
 _NOT_CONNECTED = (
     "The Scenario Editor is not connected. In the editor (the page that showed "
@@ -82,8 +79,9 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Read the scenario open in the web Scenario Editor: the document as "
             "YAML (the Scenario IR the editor saves; its schema: `scenario-document "
-            "schema`), its validation issues, the map it is on, and what the user "
-            "has selected in the editor."
+            "schema`), its validation issues, the map it is on (`opendrive`: whether "
+            "its .xodr is loaded, which run_preview needs), and what the user has "
+            "selected in the editor."
         ),
         "inputSchema": {"type": "object", "properties": {}},
     },
@@ -115,7 +113,8 @@ TOOLS: list[dict[str, Any]] = [
             "browser (Pyodide), on mini-carla, with the STL driver as the ego. "
             "Takes up to a few minutes the first time (the bundle downloads). "
             "Returns the verdict (passed, the message, the simulated time) and "
-            "every pass/fail condition's final status; the user sees the run in "
+            "every pass/fail condition's final status; a run that could not run "
+            "has passed null and the end of its log. The user sees the run in "
             "the editor's Rerun viewer."
         ),
         "inputSchema": {"type": "object", "properties": {}},

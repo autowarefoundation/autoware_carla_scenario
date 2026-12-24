@@ -7,6 +7,7 @@ import { laneletsAt } from "../map/osm";
 import type { Issue } from "../model/validate";
 import { dumpDocumentYaml, loadDocumentYaml } from "../model/yaml";
 import { preview } from "../preview/controller";
+import type { PreviewOutcome } from "../preview/types";
 import { app, previewStore, replaceDocument, runValidation } from "../state/app";
 import { recordEdit, summarise } from "./changes";
 
@@ -115,6 +116,28 @@ function showPreview(): void {
   );
 }
 
+/** How much of a failed run's log the agent gets. */
+const RUN_LOG_LINES = 40;
+
+/** What `run_preview` answers for *outcome*. */
+export function previewAnswer(outcome: PreviewOutcome) {
+  return {
+    passed: outcome.passed,
+    message: outcome.message,
+    simulated_seconds: outcome.elapsed,
+    conditions: outcome.statuses.map((c) => ({
+      label: c.label,
+      role: c.role,
+      satisfied: c.satisfied,
+      message: c.message,
+    })),
+    // The run could not run: only its log says why.
+    ...(outcome.passed === null
+      ? { log: outcome.log.split("\n").slice(-RUN_LOG_LINES).join("\n") }
+      : {}),
+  };
+}
+
 export const TOOLS: Record<string, Tool> = {
   async get_scenario() {
     const { doc, map, selection } = app.get();
@@ -122,7 +145,14 @@ export const TOOLS: Record<string, Tool> = {
     return {
       yaml: dumpDocumentYaml(doc),
       issues: issuesOf(runValidation()),
-      map: map ? { name: map.name, lanelets: Object.keys(map.lanelets.lanelets).length } : null,
+      map: map
+        ? {
+            name: map.name,
+            lanelets: Object.keys(map.lanelets.lanelets).length,
+            // Without it the preview cannot run, and positions lack its offset.
+            opendrive: map.xodr !== null,
+          }
+        : null,
       selection,
     };
   },
@@ -158,17 +188,7 @@ export const TOOLS: Record<string, Tool> = {
     showPreview();
     const { status, outcome, message } = previewStore.get();
     if (status !== "ready" || !outcome) throw new Error(message ?? "The preview did not run.");
-    return {
-      passed: outcome.passed,
-      message: outcome.message,
-      simulated_seconds: outcome.elapsed,
-      conditions: outcome.statuses.map((c) => ({
-        label: c.label,
-        role: c.role,
-        satisfied: c.satisfied,
-        message: c.message,
-      })),
-    };
+    return previewAnswer(outcome);
   },
 
   async describe_lanelets(args) {
