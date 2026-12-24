@@ -159,8 +159,9 @@ class CommandSourceConfig:
             string).
         stale_s: Simulated seconds after its last command that a source stops
             counting as fresh.
-        steering_sign: Multiplies a ``steer_accel`` steering angle before it
-            reaches CARLA, whose Ackermann steer is positive to the right.
+        steering_sign: Multiplies a ``steer_accel`` steering angle into UE
+            CARLA's Ackermann steer, positive to the right (negated for
+            mini-carla's, positive to the left).
             VisionPilot already steers positive to the right, so ``1.0``.  Not
             zero, which would pin the steering straight; a negative value
             flips the sign.

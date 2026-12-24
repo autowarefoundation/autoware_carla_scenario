@@ -420,6 +420,25 @@ def test_run_builds_the_ros2_entity() -> None:
     assert entity.transport is None
 
 
+@pytest.mark.parametrize(
+    ("backend", "mini_carla"),
+    [("carla", False), ("mini_carla", True), ("in_process", True)],
+)
+def test_run_hands_the_ros2_entity_the_server_backend(
+    backend: str, mini_carla: bool
+) -> None:
+    # Its Ackermann steering follows the backend until the server is
+    # identified (#4120).
+    from autoware_carla_scenario.entity.ros2_entity import Ros2EgoEntity
+    from autoware_carla_scenario.examples.run import build_ego_entity
+
+    entity = build_ego_entity(
+        _composed(["ros2=visionpilot_safety_island", f"server.backend={backend}"])
+    )
+    assert isinstance(entity, Ros2EgoEntity)
+    assert entity._configured_mini_carla is mini_carla
+
+
 def test_run_warns_when_the_run_is_not_paced(caplog: pytest.LogCaptureFixture) -> None:
     from autoware_carla_scenario.examples.run import build_ego_entity
 

@@ -21,12 +21,21 @@ from t4scene import ControlOutput
 from t4scene.protobuf import control_output_pb2
 
 from autoware_carla_scenario.driver import DriverClientConfig, EgoDriverGrpcClient
-from autoware_carla_scenario.driver.control_output import decode_control_output
+from autoware_carla_scenario.driver.control_output import (
+    decode_control_output,
+    server_ackermann_steer,
+)
 from autoware_carla_scenario.driver.geometry import Trajectory
 
 _MESSAGE = control_output_pb2.ControlOutput(
     timestamp_ns=8_000_000_000, steering_tire_angle_rad=0.21, velocity_mps=-4.3
 )
+
+
+def test_a_positive_left_angle_is_negated_for_ue_carla_only() -> None:
+    # UE CARLA's Ackermann steer is positive right, mini-carla's positive left.
+    assert server_ackermann_steer(0.25, positive_left=False) == -0.25
+    assert server_ackermann_steer(0.25, positive_left=True) == 0.25
 
 
 def test_control_output_config_defaults_to_trajectory() -> None:
