@@ -1386,6 +1386,15 @@ sweep) and before any scenario is built. `examples.run.CONFIG_BLOCK_KEYS`
 lists the keys each block takes, and `ArdyBackend.setting_keys` those of
 `backends.ardy`.
 
+A misspelled top-level block is refused the same way
+(`Error: backround_traffic is no top-level block (did you mean
+background_traffic?): the blocks are ...`, #4108), from a scenario's YAML or
+`++metric.heavy=true` alike: the run would have used the real block's
+defaults. Only a key at least 0.8 alike to a block's name (difflib's ratio,
+`examples.run.CONFIG_ROOT_KEY_CUTOFF`) is refused; a top-level key of a
+scenario package's own that is further from every block (an interpolation
+anchor, say) is taken. `examples.run.CONFIG_ROOT_KEYS` lists the blocks.
+
 ### One Seed for the Whole Run
 
 `seed` (top level, `0` by default) is the one number every random draw of a run
