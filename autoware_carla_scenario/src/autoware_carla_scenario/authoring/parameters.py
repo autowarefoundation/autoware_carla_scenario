@@ -377,8 +377,9 @@ def _as_value(value: float) -> "int | float":
 
     An exact whole number below 2**53 in magnitude is kept exactly: a 13- to
     16-digit lanelet id is not rounded to another one (#4118)."""
-    if value.is_integer() and abs(value) < _EXACT_INTEGER_LIMIT:
-        return int(value)
+    exact = float(value)
+    if exact.is_integer() and abs(exact) < _EXACT_INTEGER_LIMIT:
+        return int(exact)
     rounded = float(format_number(value))
     if rounded.is_integer() and abs(rounded) < 1e15:
         return int(rounded)
