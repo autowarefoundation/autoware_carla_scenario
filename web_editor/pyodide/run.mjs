@@ -11,6 +11,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+// Node strips its types (22.18 or later).
+import { callBoot } from "../app/src/preview/boot.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pythonDir = join(here, "..", "app", "src", "preview", "python");
@@ -47,16 +49,16 @@ try {
   boot.path.insert(0, "/preview");
   const mod = py.pyimport("boot");
   console.error(`setup: ${mod.setup()}`);
-  // As the worker reads it (app/src/preview/boot.ts): from a file.
-  const returned = mod.call(
-    "run",
-    "/preview/document.yaml",
-    "/preview/maps/map.xodr",
-    "/preview/maps/map.osm",
+  const result = JSON.parse(
+    callBoot(
+      py,
+      mod,
+      "run",
+      "/preview/document.yaml",
+      "/preview/maps/map.xodr",
+      "/preview/maps/map.osm",
+    ),
   );
-  const answer = py.FS.readFile("/preview/answer.txt", { encoding: "utf8" });
-  if (!returned) throw new Error(answer);
-  const result = JSON.parse(answer);
   mkdirSync(out, { recursive: true });
   for (const rel of result.files) {
     const dest = join(out, rel);

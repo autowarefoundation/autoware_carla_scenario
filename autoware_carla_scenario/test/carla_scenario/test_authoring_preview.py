@@ -266,7 +266,7 @@ def test_a_map_only_the_given_files_have_is_run_on_the_files(
     before = doc.model_copy(deep=True)
     given = preview._on_given_files(doc, "/m/map.xodr", "/m/map.osm")
     assert doc == before
-    group = given.map.group
+    group = f"{doc.id}_map"
     assert f"map={group}" in preview.preview_overrides(
         given, tmp_path, backend="in_process"
     )
@@ -276,7 +276,7 @@ def test_a_map_only_the_given_files_have_is_run_on_the_files(
         assert yaml.safe_load(text)["map"] == {
             "name": "Mine",
             "source": None,
-            "directory": None,
+            "directory": "/m/map.osm",
             "lanelet2_path": "/m/map.osm",
             "xodr_path": "/m/map.xodr",
             "projector_type": None,

@@ -38,7 +38,7 @@ describe("saveUserMap", () => {
 
   it("stores the files as Blobs, which no record size limit counts", async () => {
     vi.stubGlobal("indexedDB", fakeIndexedDb(null, stored));
-    const osm = new TextEncoder().encode("<osm/>").buffer as ArrayBuffer;
+    const osm = new Blob(["<osm/>"]);
     const key = await saveUserMap("my map.osm", osm, osm);
     expect(key).toMatch(/^my_map\.osm-/);
     expect(await (stored[0].osm as Blob).text()).toBe("<osm/>");
@@ -49,6 +49,6 @@ describe("saveUserMap", () => {
 
   it("rejects when the browser refuses the write, instead of never settling", async () => {
     vi.stubGlobal("indexedDB", fakeIndexedDb(new Error("the value is too large"), stored));
-    await expect(saveUserMap("m.osm", new ArrayBuffer(1), null)).rejects.toThrow("too large");
+    await expect(saveUserMap("m.osm", new Blob(), null)).rejects.toThrow("too large");
   });
 });

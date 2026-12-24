@@ -88,10 +88,8 @@ interface PyodideFS extends IdbFS {
   mkdirTree(path: string): void;
   writeFile(path: string, data: string | Uint8Array): void;
   readFile(path: string): Uint8Array;
-  unlink(path: string): void;
-}
-interface PyFS {
   readFile(path: string, options: { encoding: "utf8" }): string;
+  unlink(path: string): void;
 }
 interface PyProxyModule extends BootModule {
   setup(): string;
@@ -194,9 +192,8 @@ async function run(req: Extract<WorkerRequest, { type: "run" }>, progress: (m: s
   void cache?.save(() => callBoot(py, boot, "prune_derived", DERIVED_BUDGET_BYTES));
   const files: Record<string, string> = {};
   if (req.returnRun) {
-    const fs = py.FS as unknown as PyFS;
     for (const path of [result.trajectory, resultFile(result)]) {
-      if (path) files[path.split("/").pop() as string] = fs.readFile(path, { encoding: "utf8" });
+      if (path) files[path.split("/").pop() as string] = py.FS.readFile(path, { encoding: "utf8" });
     }
   }
   return {

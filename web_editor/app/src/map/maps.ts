@@ -109,24 +109,24 @@ async function tx<T>(
 
 export async function saveUserMap(
   name: string,
-  osm: ArrayBuffer,
-  xodr: ArrayBuffer | null,
+  osm: Blob,
+  xodr: Blob | null,
   key = `${name.replace(/[^\w.-]+/g, "_")}-${Date.now().toString(36)}`,
 ): Promise<string> {
   await tx("readwrite", (s) =>
     s.put({
       key,
       name,
-      osm: new Blob([osm]),
-      xodr: xodr && new Blob([xodr]),
+      osm,
+      xodr,
       savedAt: new Date().toISOString(),
     } satisfies StoredMap),
   );
   return key;
 }
 
-function storedBytes(file: Blob | ArrayBuffer): Promise<ArrayBuffer> {
-  return new Response(file).arrayBuffer();
+async function storedBytes(file: Blob | ArrayBuffer): Promise<ArrayBuffer> {
+  return file instanceof Blob ? file.arrayBuffer() : file;
 }
 
 /** Whether the map stored under *key* is still in this browser. */
@@ -197,8 +197,10 @@ export async function loadMap(
         "This draft's map files are no longer stored in this browser; load them again.",
       );
     name = stored.name;
-    osm = await storedBytes(stored.osm);
-    xodr = stored.xodr && (await storedBytes(stored.xodr));
+    [osm, xodr] = await Promise.all([
+      storedBytes(stored.osm),
+      stored.xodr && storedBytes(stored.xodr),
+    ]);
   } else {
     name = source.osm.split("/").pop() ?? source.osm;
     progress(`Downloading ${name}…`);

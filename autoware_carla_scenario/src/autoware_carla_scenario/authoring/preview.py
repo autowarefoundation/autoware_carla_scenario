@@ -170,9 +170,8 @@ def _on_given_files(
     look for what the document names: a ``map.directory`` of the user's
     computer, a ``map.source`` to clone, a ``map.group`` of a package not
     installed here -- none of which a browser has.  Such a document is
-    previewed on a map group of its own that names only the files
-    (:func:`_map_group_yaml`); any other, and one without both files, is
-    returned as it is.
+    previewed as one whose own map is these files; any other, and one without
+    both files, is returned as it is.
     """
     from .hydra_config import map_group_shipped  # noqa: PLC0415
 
@@ -182,31 +181,13 @@ def _on_given_files(
     if not (map_ref.source or map_ref.directory) and map_group_shipped(map_ref.group):
         return document
     given = document.model_copy(deep=True)
-    given.map.source = given.map.directory = None
+    given.map.source = None
+    # The .osm itself, which map.directory may name (maps.resolve_directory):
+    # the preview then ships the document's own map group, as an export does.
+    given.map.directory = lanelet2_path
     given.map.xodr_path = xodr_path
     given.map.lanelet2_path = lanelet2_path
-    given.map.group = _given_map_group(document)
     return given
-
-
-def _given_map_group(document: ScenarioDocument) -> str:
-    """The map group :func:`_on_given_files` puts *document* on."""
-    return f"{document.id}_preview_map"
-
-
-def _map_group_yaml(document: ScenarioDocument) -> Optional[str]:
-    """The map group a preview of *document* ships, as YAML: the document's own
-    (``dump_map_group_config``), or the one naming the given files."""
-    from .hydra_config import (  # noqa: PLC0415
-        PACKAGE_GLOBAL_HEADER,
-        dump_map_group_config,
-        map_group_config,
-    )
-    from .persistence import dump_yaml  # noqa: PLC0415
-
-    if document.map.group != _given_map_group(document):
-        return dump_map_group_config(document)
-    return f"{PACKAGE_GLOBAL_HEADER}\n{dump_yaml(map_group_config(document.map))}"
 
 
 def _register(document: ScenarioDocument, conf_dir: Path) -> None:
@@ -217,6 +198,7 @@ def _register(document: ScenarioDocument, conf_dir: Path) -> None:
         register_scenario_document,
     )
     from .hydra_config import (  # noqa: PLC0415
+        dump_map_group_config,
         dump_scenario_config,
         run_map_group,
     )
@@ -226,7 +208,7 @@ def _register(document: ScenarioDocument, conf_dir: Path) -> None:
     (scenarios / f"{document.id}.yaml").write_text(
         dump_scenario_config(document), encoding="utf-8"
     )
-    map_config = _map_group_yaml(document)
+    map_config = dump_map_group_config(document)
     if map_config is not None:
         maps = conf_dir / "map"
         maps.mkdir(parents=True, exist_ok=True)

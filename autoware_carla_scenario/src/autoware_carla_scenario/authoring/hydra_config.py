@@ -124,7 +124,7 @@ from typing import Any
 
 import yaml
 
-from .models import Entity, LaneletSlot, MapRef, ScenarioDocument
+from .models import Entity, LaneletSlot, ScenarioDocument
 from .parameters import PARAMS_KEY
 from .persistence import dump_yaml
 
@@ -140,7 +140,6 @@ __all__ = [
     "document_ref",
     "dump_map_group_config",
     "effective_no_3d_model_lanelet_ids",
-    "map_group_config",
     "map_group_no_3d_model_lanelet_ids",
     "map_group_shipped",
     "map_groups_named",
@@ -883,11 +882,7 @@ def build_map_group_config(document: ScenarioDocument) -> dict[str, Any] | None:
     """
     if own_map_group(document) is None:
         return None
-    return map_group_config(document.map)
-
-
-def map_group_config(map_ref: MapRef) -> dict[str, Any]:
-    """The ``map`` group that sets every key to what *map_ref* names."""
+    map_ref = document.map
     return {
         "map": {
             "name": map_ref.name,

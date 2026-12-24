@@ -23,13 +23,10 @@ from pathlib import Path
 ROOT = Path("/preview")
 RUN_DIR = ROOT / "run"
 
-#: Where :func:`call` leaves its answer, for JavaScript to read.
-ANSWER_FILE = ROOT / "answer.txt"
 
-
-def call(name: str, *args: object) -> bool:
-    """Call this module's function *name*, leaving the string it returns in
-    :data:`ANSWER_FILE`, or its traceback; whether it returned.
+def call(answer_path: str, name: str, *args: object) -> bool:
+    """Call this module's function *name*, leaving the string it returns, or
+    its traceback, in the file *answer_path*; whether it returned.
 
     A long string returned to JavaScript arrives as garbage once the wasm heap
     is past 2 GiB, which a run on a city-sized map reaches; a file does not."""
@@ -37,7 +34,7 @@ def call(name: str, *args: object) -> bool:
         answer, returned = globals()[name](*args), True
     except Exception:
         answer, returned = traceback.format_exc(), False
-    ANSWER_FILE.write_text(answer, encoding="utf-8")
+    Path(answer_path).write_text(answer, encoding="utf-8")
     return returned
 
 

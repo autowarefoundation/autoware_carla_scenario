@@ -1,17 +1,18 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ANSWER_FILE, callBoot } from "../src/preview/boot";
+import { callBoot } from "../src/preview/boot";
 
+/** Python that leaves *answer* in the file it is told, and *returned* or not. */
 function fake(returned: boolean, answer: string) {
+  const files: Record<string, string> = {};
   const calls: unknown[][] = [];
-  const py = { FS: { readFile: (path: string) => (path === ANSWER_FILE ? answer : "") } };
   const boot = {
-    call: (...args: unknown[]) => {
+    call: (path: string, ...args: unknown[]) => {
+      files[path] = answer;
       calls.push(args);
       return returned;
     },
   };
-  return { py, boot, calls };
+  return { py: { FS: { readFile: (path: string) => files[path] } }, boot, calls };
 }
 
 describe("callBoot", () => {
@@ -24,11 +25,5 @@ describe("callBoot", () => {
   it("throws the traceback of a call that raised", () => {
     const { py, boot } = fake(false, "Traceback ...\nValueError: no such map");
     expect(() => callBoot(py, boot, "run")).toThrow("ValueError: no such map");
-  });
-
-  it("names the file boot.py writes", () => {
-    const source = readFileSync(new URL("../src/preview/python/boot.py", import.meta.url), "utf8");
-    const file = /^ANSWER_FILE = ROOT \/ "([^"]+)"$/m.exec(source)?.[1];
-    expect(`/preview/${file}`).toBe(ANSWER_FILE);
   });
 });

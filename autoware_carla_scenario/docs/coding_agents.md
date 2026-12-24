@@ -142,9 +142,9 @@ alone). The page connects to it, and its tools act on the page:
 - **Your own map.** Load it in the page (**Change…** in the Scenario
   inspector): the agent has no tool for that. Choose the `.osm` and its
   `.xodr` together. `run_preview` refuses a map without the `.xodr`, and its
-  coordinates lack the map's offset. The preview runs on these files whatever
-  the document's `map` names; an exported package needs `map.directory` or
-  `map.source` to find the map.
+  coordinates lack the map's offset. The preview runs on these files even
+  when the document's `map` names one only your computer has; an exported
+  package needs `map.directory` or `map.source` to find the map.
 - **The agent's request.** A request after `--editor` goes to the agent as it
   is, not to `write-scenario`: that skill writes a scenario package's files.
 - **Outside a Git repository.** The agent starts without the skills.
