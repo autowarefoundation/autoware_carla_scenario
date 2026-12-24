@@ -17,9 +17,11 @@ difference of its own.  A pair is compared on
 * ``metric`` -- a metric's value on a tick (by more than ``metric``).
 
 The log's numbers are rounded to 3 decimals, so the default tolerances
-(0.5 mm, 0.5 mm/s, half a tick: half the log's resolution, as a 1 mm step can
-come out a hair under 1e-3 in floating point, #3357) report every change of a
-position, or of a speed, in the log.  Speed is compared as a magnitude, so a
+(0.5 mm, 0.5 mm/s, half the logs' tick: half the log's resolution, as a 1 mm
+step can come out a hair under 1e-3 in floating point, #3357) report every
+change of a position, or of a speed, in the log.  Two logs on different ticks
+(``fixed_delta_seconds``) do not pair tick by tick: that is a ``log``
+difference, and the rest of their logs is not compared (#4136).  Speed is compared as a magnitude, so a
 change in one velocity component moves it by less (or not at all); yaw is not
 compared.
 """
@@ -33,10 +35,12 @@ from typing import Any
 
 from .runs import RunCase, pair_keys
 from .trajectory import (
-    TICK_HZ,
+    DEFAULT_TICK_S,
     Trajectory,
     TrajectoryError,
     read_trajectory,
+    time_digits,
+    time_of,
 )
 
 __all__ = [
@@ -76,8 +80,13 @@ class Tolerances:
     # 100.124 - 100.123 is 0.000999999999990564, not > 1e-3 (#3357).
     position_m: float = 5e-4
     speed_mps: float = 5e-4
-    time_s: float = 0.5 / TICK_HZ
+    #: ``None``: half the logs' tick (0.025 s at the default 0.05 s).
+    time_s: float | None = None
     metric: float = 1e-6
+
+    def time_for(self, tick_s: float) -> float:
+        """The time tolerance for logs ticking every *tick_s* seconds."""
+        return 0.5 * tick_s if self.time_s is None else self.time_s
 
 
 @dataclass(frozen=True)
@@ -111,6 +120,8 @@ class CaseDiff:
     base: RunCase | None
     candidate: RunCase | None
     differences: list[Difference] = field(default_factory=list)
+    #: The base's and the candidate's log's tick, when both logs were read.
+    ticks: tuple[float, float] | None = None
 
     @property
     def same(self) -> bool:
@@ -136,6 +147,18 @@ class DiffReport:
 
     cases: list[CaseDiff]
     tolerances: Tolerances
+
+    @property
+    def time_s(self) -> float | None:
+        """The time tolerance the cases were compared with: the one given,
+        else half the logs' tick (the default's without a log); ``None``
+        when the logs have different ticks, each case's its own."""
+        if self.tolerances.time_s is not None:
+            return self.tolerances.time_s
+        ticks = {t for c in self.cases if c.ticks is not None for t in c.ticks}
+        if len(ticks) > 1:
+            return None
+        return self.tolerances.time_for(ticks.pop() if ticks else DEFAULT_TICK_S)
 
     @property
     def changed(self) -> list[CaseDiff]:
@@ -190,18 +213,18 @@ def _verdict(satisfied: bool | None) -> str:
 
 
 def _compare_timing(
-    base: Trajectory, candidate: Trajectory, tol: Tolerances, out: list[Difference]
+    base: Trajectory,
+    candidate: Trajectory,
+    time_s: float,
+    digits: int,
+    out: list[Difference],
 ) -> None:
     for label in sorted(set(base.conditions) | set(candidate.conditions)):
         before = base.first_satisfied(label)
         after = candidate.first_satisfied(label)
         if before is None and after is None:
             continue
-        if (
-            before is not None
-            and after is not None
-            and abs(before - after) <= tol.time_s
-        ):
+        if before is not None and after is not None and abs(before - after) <= time_s:
             continue
         out.append(
             Difference(
@@ -209,18 +232,23 @@ def _compare_timing(
                 f"{label} first held",
                 before,
                 after,
-                f"{label} first held at {_seconds(before)} -> {_seconds(after)}",
+                f"{label} first held at "
+                f"{_seconds(before, digits)} -> {_seconds(after, digits)}",
             )
         )
-    _compare_collisions(base, candidate, tol, out)
+    _compare_collisions(base, candidate, time_s, digits, out)
 
 
-def _seconds(t: float | None) -> str:
-    return "never" if t is None else f"{t:.2f}s"
+def _seconds(t: float | None, digits: int = 2) -> str:
+    return "never" if t is None else f"{t:.{digits}f}s"
 
 
 def _compare_collisions(
-    base: Trajectory, candidate: Trajectory, tol: Tolerances, out: list[Difference]
+    base: Trajectory,
+    candidate: Trajectory,
+    time_s: float,
+    digits: int,
+    out: list[Difference],
 ) -> None:
     pairs = sorted(
         {p for _, p in base.collisions} | {p for _, p in candidate.collisions}
@@ -229,7 +257,7 @@ def _compare_collisions(
         before = [t for t, p in base.collisions if p == pair]
         after = [t for t, p in candidate.collisions if p == pair]
         if len(before) == len(after) and all(
-            abs(a - b) <= tol.time_s for a, b in zip(before, after)
+            abs(a - b) <= time_s for a, b in zip(before, after)
         ):
             continue
         out.append(
@@ -239,8 +267,8 @@ def _compare_collisions(
                 before,
                 after,
                 f"{pair}: collisions at "
-                f"[{', '.join(_seconds(t) for t in before)}] -> "
-                f"[{', '.join(_seconds(t) for t in after)}]",
+                f"[{', '.join(_seconds(t, digits) for t in before)}] -> "
+                f"[{', '.join(_seconds(t, digits) for t in after)}]",
             )
         )
 
@@ -250,6 +278,7 @@ def _compare_actor(
     before: dict[int, Any],
     after: dict[int, Any],
     tol: Tolerances,
+    tick_s: float,
     out: list[Difference],
 ) -> None:
     common = sorted(set(before) & set(after))
@@ -271,7 +300,8 @@ def _compare_actor(
                 name,
                 None,
                 None,
-                f"{name}: apart from t={first_step / TICK_HZ:.2f}s, "
+                f"{name}: apart from "
+                f"t={_seconds(time_of(first_step, tick_s), time_digits(tick_s))}, "
                 f"up to {worst_position:.3f} m and {worst_speed:.3f} m/s",
             )
         )
@@ -322,9 +352,11 @@ def _compare_metrics(
             )
 
 
-def _compare_trajectories(
-    base: RunCase, candidate: RunCase, tol: Tolerances, out: list[Difference]
-) -> None:
+def _read_logs(
+    base: RunCase, candidate: RunCase, out: list[Difference]
+) -> tuple[Trajectory, Trajectory] | None:
+    """The two sides' trajectory logs, or ``None`` (and why, in *out*, unless
+    neither side has one)."""
     before_path, after_path = base.trajectory, candidate.trajectory
     if before_path is None or after_path is None:
         if (before_path is None) != (after_path is None):
@@ -337,13 +369,42 @@ def _compare_trajectories(
                     "a trajectory log on one side only",
                 )
             )
-        return
+        return None
     try:
-        before = read_trajectory(before_path)
-        after = read_trajectory(after_path)
+        return read_trajectory(before_path), read_trajectory(after_path)
     except TrajectoryError as exc:
         out.append(Difference("log", "trajectory log", None, None, str(exc)))
+        return None
+
+
+def _tick(tick_s: float) -> str:
+    return f"{tick_s:g}s ({1 / tick_s:g} Hz)"
+
+
+def _compare_trajectories(
+    before: Trajectory,
+    after: Trajectory,
+    tol: Tolerances,
+    time_s: float,
+    digits: int,
+    out: list[Difference],
+) -> None:
+    if not math.isclose(before.tick_s, after.tick_s, rel_tol=1e-9):
+        # Ticks of one keyed by the other's clock collapse or spread out: no
+        # tick pairs with its own, so nothing of the logs is compared (#4136).
+        out.append(
+            Difference(
+                "log",
+                "tick",
+                before.tick_s,
+                after.tick_s,
+                f"ticks of {_tick(before.tick_s)} -> {_tick(after.tick_s)}: "
+                "the logs' trajectories, timing, collisions and metrics are "
+                "not compared",
+            )
+        )
         return
+    tick_s = before.tick_s
     for name in sorted(set(before.actors) | set(after.actors)):
         if name not in after.actors or name not in before.actors:
             out.append(
@@ -367,15 +428,16 @@ def _compare_trajectories(
                     f"{name}: {before.types.get(name)} -> {after.types.get(name)}",
                 )
             )
-        _compare_actor(name, before.actors[name], after.actors[name], tol, out)
-    _compare_timing(before, after, tol, out)
+        _compare_actor(name, before.actors[name], after.actors[name], tol, tick_s, out)
+    _compare_timing(before, after, time_s, digits, out)
     _compare_metrics(before, after, tol, out)
 
 
-def compare_cases(
+def _compare_pair(
     base: RunCase, candidate: RunCase, tolerances: Tolerances
-) -> list[Difference]:
-    """How *candidate* differs from *base*, the same case run by each side."""
+) -> tuple[list[Difference], tuple[float, float] | None]:
+    """:func:`compare_cases`, and the two logs' ticks (``None`` without
+    both logs)."""
     out: list[Difference] = []
     if base.outcome != candidate.outcome:
         out.append(
@@ -389,10 +451,20 @@ def compare_cases(
             )
         )
     _compare_conditions(base, candidate, out)
+    logs = _read_logs(base, candidate, out)
+    ticks = None if logs is None else (logs[0].tick_s, logs[1].tick_s)
+    # On ticks that differ (a ``log`` difference), the coarser one's.
+    tick_s = DEFAULT_TICK_S if ticks is None else max(ticks)
+    time_s = tolerances.time_for(tick_s)
+    digits = (
+        time_digits(DEFAULT_TICK_S)
+        if ticks is None
+        else max(time_digits(t) for t in ticks)
+    )
     if (
         base.elapsed_seconds is not None
         and candidate.elapsed_seconds is not None
-        and abs(base.elapsed_seconds - candidate.elapsed_seconds) > tolerances.time_s
+        and abs(base.elapsed_seconds - candidate.elapsed_seconds) > time_s
     ):
         out.append(
             Difference(
@@ -400,13 +472,21 @@ def compare_cases(
                 "elapsed_seconds",
                 _round(base.elapsed_seconds),
                 _round(candidate.elapsed_seconds),
-                f"took {base.elapsed_seconds:.2f}s -> "
-                f"{candidate.elapsed_seconds:.2f}s",
+                f"took {_seconds(base.elapsed_seconds, digits)} -> "
+                f"{_seconds(candidate.elapsed_seconds, digits)}",
             )
         )
-    _compare_trajectories(base, candidate, tolerances, out)
+    if logs is not None:
+        _compare_trajectories(logs[0], logs[1], tolerances, time_s, digits, out)
     order = {kind: i for i, kind in enumerate(KINDS)}
-    return sorted(out, key=lambda d: order.get(d.kind, len(order)))
+    return sorted(out, key=lambda d: order.get(d.kind, len(order))), ticks
+
+
+def compare_cases(
+    base: RunCase, candidate: RunCase, tolerances: Tolerances
+) -> list[Difference]:
+    """How *candidate* differs from *base*, the same case run by each side."""
+    return _compare_pair(base, candidate, tolerances)[0]
 
 
 def compare_runs(
@@ -438,6 +518,7 @@ def compare_runs(
                 )
             )
         else:
-            diff.differences.extend(compare_cases(b, c, tol))
+            differences, diff.ticks = _compare_pair(b, c, tol)
+            diff.differences.extend(differences)
         cases.append(diff)
     return DiffReport(cases=cases, tolerances=tol)

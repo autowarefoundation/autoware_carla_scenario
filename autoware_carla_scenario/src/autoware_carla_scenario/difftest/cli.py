@@ -99,9 +99,9 @@ def _parser(prog: str) -> argparse.ArgumentParser:
     parser.add_argument(
         "--time-tolerance-s",
         type=float,
-        default=defaults.time_s,
+        default=None,
         help="seconds a time may move and be the same "
-        "(default: %(default)s, half a tick)",
+        "(default: half the logs' tick, 0.025 at the default 0.05 s)",
     )
     parser.add_argument(
         "--metric-tolerance",
@@ -207,6 +207,7 @@ def _json_report(
     report: DiffReport, base: Side, candidate: Side, code: int, workdir: Path | None
 ) -> str:
     tol = report.tolerances
+    time_s = report.time_s
     return json.dumps(
         {
             "base": base.spec,
@@ -216,7 +217,7 @@ def _json_report(
             "tolerances": {
                 "position_m": _finite(tol.position_m),
                 "speed_mps": _finite(tol.speed_mps),
-                "time_s": _finite(tol.time_s),
+                "time_s": None if time_s is None else _finite(time_s),
                 "metric": _finite(tol.metric),
             },
             "counts": report.counts(),
@@ -257,7 +258,7 @@ def _check_numbers(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
     """
     for name in _TOLERANCES:
         value = getattr(args, name)
-        if not value >= 0:
+        if value is not None and not value >= 0:
             flag = "--" + name.replace("_", "-")
             parser.error(f"{flag} must be a number >= 0, not {value:g}")
     if args.timeout is not None and not args.timeout > 0:
