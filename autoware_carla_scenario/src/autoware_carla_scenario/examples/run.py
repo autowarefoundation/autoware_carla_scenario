@@ -168,6 +168,7 @@ from autoware_carla_scenario.scenario_config import (
     vehicle_type_setting,
 )
 from autoware_carla_scenario.scenario_hash import (
+    OTHER_SECTIONS,
     SCENARIO_SECTIONS,
     SCENARIO_SETTINGS,
     scenario_hash,
@@ -5043,6 +5044,33 @@ CONFIG_BLOCK_KEYS: dict[str, frozenset[str]] = {
     "traffic_manager": frozenset({"port"}),
 }
 
+#: The top-level blocks of a run's config: every section of the shipped
+#: config and its groups (``SCENARIO_SECTIONS`` and ``OTHER_SECTIONS`` of
+#: :mod:`~autoware_carla_scenario.scenario_hash`, which
+#: ``test_scenario_hash.py`` holds to the composed config, ``odd_case``, set
+#: by a sweep drawing from an ODD, and ``launcher``, by a launcher group,
+#: among them), and ``hydra``.  An unknown top-level key this close to one
+#: (:data:`CONFIG_ROOT_KEY_CUTOFF`) is refused by :func:`check_config_keys`;
+#: any other is a scenario package's own (an interpolation anchor, say), and
+#: taken.
+CONFIG_ROOT_KEYS: frozenset[str] = frozenset(
+    {
+        *SCENARIO_SECTIONS,
+        *OTHER_SECTIONS,
+        "hydra",
+        *(name.split(".")[0] for name in CONFIG_BLOCK_KEYS),
+    }
+)
+
+#: How like a block of :data:`CONFIG_ROOT_KEYS` an unknown top-level key is
+#: refused as its misspelling: ``difflib``'s ratio, ``2 * matches / (len(a) +
+#: len(b))``.  One letter dropped, doubled or swapped in a name of five or
+#: more (``backround_traffic``, 0.97; ``metric``, 0.92; ``scenaro``, 0.93),
+#: or dropped or added in one of three (``maps``, 0.86; ``eg``, 0.8), is at
+#: least 0.8; a name of a package's own rarely is, and no two of the blocks
+#: are (``scenario`` and ``scenario_rules``, the closest, are 0.73).
+CONFIG_ROOT_KEY_CUTOFF = 0.8
+
 
 def _unresolved_block(cfg: DictConfig, name: str) -> Mapping[Any, Any] | None:
     """*cfg*'s block *name* (``a.b`` for ``b`` in ``a``) as a plain mapping,
@@ -5073,17 +5101,36 @@ def check_config_keys(cfg: DictConfig) -> None:
     with the default.  Hydra's struct mode refuses a plain override of such a
     key, but neither a ``++`` one nor one a scenario's YAML merges in.
 
+    A top-level key that is no block of :data:`CONFIG_ROOT_KEYS` but is
+    close to one (``backround_traffic``, ``metric``; at least
+    :data:`CONFIG_ROOT_KEY_CUTOFF` alike) is refused first (#4108): the run
+    would have used the block's defaults.  A key further from every block is
+    a scenario package's own, and taken.
+
     Whether or not the block is on (``rerun.enabled``,
     ``background_traffic.enabled``), and resolving nothing: the key alone is
     read.  A block that is absent, null or no mapping is left to what reads
     it, which refuses the last.
 
     Raises:
-        ValueError: naming the first unknown key, the closest known one where
-            there is one, and the block's keys.
+        ValueError: naming the first top-level key refused and the block it
+            is close to; or the first unknown key of a block, the closest
+            known one where there is one, and the block's keys.
     """
     import difflib  # noqa: PLC0415
 
+    blocks = sorted(CONFIG_ROOT_KEYS)
+    for key in cfg:
+        if key in CONFIG_ROOT_KEYS:
+            continue
+        close = difflib.get_close_matches(
+            str(key), blocks, n=1, cutoff=CONFIG_ROOT_KEY_CUTOFF
+        )
+        if close:
+            raise ValueError(
+                f"{key!s} is no top-level block (did you mean {close[0]}?): "
+                f"the blocks are {', '.join(blocks)}"
+            )
     for name, known in CONFIG_BLOCK_KEYS.items():
         block = _unresolved_block(cfg, name)
         if block is None:

@@ -8,11 +8,16 @@ the default.  They are refused now, naming the key, as ``environment``'s are.
 
 ``traffic_manager`` and ``backends.ardy`` were left out, and are refused the
 same way now (#3882).
+
+A misspelled top-level block (``backround_traffic``, ``metric``) was taken
+as a key of its own, and the real block's defaults used; one close to a
+block is refused now, a key further from every block taken (#4108).
 """
 
 from __future__ import annotations
 
 import dataclasses
+import difflib
 import itertools
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -261,6 +266,133 @@ class TestEveryShippedConfig:
         cfg = run._compose_config("intersection_passing/left_turn", [])
         worker_overrides(cfg, PortSlot(index=2, base=20020))
         run.check_config_keys(cfg)
+
+
+class TestTheTopLevelBlocks:
+    """#4108: a misspelled top-level block was accepted, and the real
+    block's defaults used."""
+
+    def test_every_block_of_the_shipped_config_is_known(self) -> None:
+        roots: set[str] = set()
+        for scenario in _SCENARIOS:
+            roots |= set(run._compose_config(scenario, []))
+        for overrides in [["launcher=slurm"], ["launcher=flyte"]]:
+            cfg = run._compose_config("intersection_passing/left_turn", overrides)
+            roots |= set(cfg)
+        assert roots <= run.CONFIG_ROOT_KEYS, sorted(roots - run.CONFIG_ROOT_KEYS)
+        assert {name.split(".")[0] for name in run.CONFIG_BLOCK_KEYS} <= roots
+
+    @pytest.mark.parametrize("block", sorted(run.CONFIG_ROOT_KEYS))
+    def test_no_two_blocks_are_close(self, block: str) -> None:
+        # Were one dropped from CONFIG_ROOT_KEYS, the other would not refuse
+        # it: no block is a near misspelling of another.
+        others = sorted(run.CONFIG_ROOT_KEYS - {block})
+        assert not difflib.get_close_matches(
+            block, others, cutoff=run.CONFIG_ROOT_KEY_CUTOFF
+        )
+
+    @pytest.mark.parametrize(
+        ("key", "meant"),
+        [
+            ("backround_traffic", "background_traffic"),
+            ("metric", "metrics"),
+            ("scenaro", "scenario"),
+            ("enviroment", "environment"),
+            ("seeds", "seed"),
+            ("maps", "map"),
+        ],
+    )
+    def test_a_misspelled_block_is_refused_naming_it(
+        self, key: str, meant: str
+    ) -> None:
+        cfg = OmegaConf.create({key: {"enabled": True}})
+        with pytest.raises(ValueError) as caught:
+            run.check_config_keys(cfg)
+        assert str(caught.value) == (
+            f"{key} is no top-level block (did you mean {meant}?): the blocks "
+            f"are {', '.join(sorted(run.CONFIG_ROOT_KEYS))}"
+        )
+
+    def test_a_misspelled_block_of_a_scenario_yaml_is_refused(
+        self, tmp_path: Path
+    ) -> None:
+        # The issue's reproduction.
+        (tmp_path / "scenario" / "typos").mkdir(parents=True)
+        (tmp_path / "scenario" / "typos" / "left.yaml").write_text(
+            "# @package _global_\n"
+            "defaults:\n"
+            "  - /scenario/lane_change/left@_here_\n"
+            "backround_traffic:\n"
+            "  enabled: true\n"
+            "  source: {vehicles_per_minute: 30}\n"
+        )
+        cfg = run._compose_config(
+            "typos/left", [f"hydra.searchpath=[file://{tmp_path}]"]
+        )
+        with pytest.raises(
+            run.RunConfigError,
+            match=r"^backround_traffic is no top-level block "
+            r"\(did you mean background_traffic\?\): the blocks are ",
+        ):
+            run.check_run_config(cfg)
+
+    @pytest.mark.parametrize(
+        ("override", "refusal"),
+        [
+            ("++backgroud_traffic.enabled=true", "backgroud_traffic"),
+            ("++metric.heavy=true", "metric"),
+            ("+rerunn.enabled=true", "rerunn"),
+            ("++seeds=3", "seeds"),
+        ],
+    )
+    def test_a_misspelled_block_of_an_override_is_refused(
+        self, override: str, refusal: str
+    ) -> None:
+        cfg = run._compose_config("lane_change/left", [override])
+        with pytest.raises(
+            run.RunConfigError,
+            match=rf"^{refusal} is no top-level block \(did you mean ",
+        ):
+            run.check_run_config(cfg)
+
+    def test_a_batch_names_the_case_refused(self) -> None:
+        good = run._compose_config("intersection_passing/left_turn", [])
+        bad = run._compose_config(
+            "intersection_passing/straight", ["++metric.heavy=true"]
+        )
+        with pytest.raises(
+            run.RunConfigError,
+            match=r"^straight: metric is no top-level block "
+            r"\(did you mean metrics\?\)",
+        ):
+            run.check_batch_configs([good, bad], ["left_turn", "straight"])
+
+    @pytest.mark.parametrize(
+        "key", ["params", "anchors", "my_gaps", "npc", "case", "run", "notes"]
+    )
+    def test_a_distant_key_is_taken(self, key: str) -> None:
+        # A scenario package's own: an interpolation anchor, say.
+        run.check_config_keys(OmegaConf.create({key: {"gap_m": 5}, "seed": 0}))
+
+    def test_a_distant_key_of_a_scenario_yaml_and_an_override_is_taken(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "scenario" / "own").mkdir(parents=True)
+        (tmp_path / "scenario" / "own" / "left.yaml").write_text(
+            "# @package _global_\n"
+            "defaults:\n"
+            "  - /scenario/lane_change/left@_here_\n"
+            "params:\n"
+            "  speed_kmh: 25.0\n"
+            "ego:\n"
+            "  initial_speed_kmh: ${params.speed_kmh}\n"
+        )
+        cfg = run._compose_config(
+            "own/left",
+            [f"hydra.searchpath=[file://{tmp_path}]", "++anchors.gap_m=5"],
+        )
+        assert cfg.ego.initial_speed_kmh == 25.0
+        run.check_run_config(cfg)
 
 
 class _Recording(Mapping[str, Any]):
