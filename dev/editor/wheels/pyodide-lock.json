@@ -29,7 +29,7 @@
    "install_dir": "site",
    "name": "antlr4-python3-runtime",
    "package_type": "package",
-   "sha256": "b7239c4d8e7bd39151556a60e855fbbda062307b2c836b2f074a6fe866204662",
+   "sha256": "3b6c96456a6928f22636b488576ad0684f02528fbf5119426b91a6338190a84f",
    "unvendored_tests": false,
    "version": "4.9.3"
   },
@@ -53,7 +53,7 @@
     "simple-lanelet2",
     "tqdm"
    ],
-   "file_name": "autoware_carla_scenario-36.3.48-py3-none-any.whl",
+   "file_name": "autoware_carla_scenario-36.3.49-py3-none-any.whl",
    "imports": [
     "autoware_carla_scenario",
     "hydra_plugins"
@@ -61,9 +61,9 @@
    "install_dir": "site",
    "name": "autoware-carla-scenario",
    "package_type": "package",
-   "sha256": "9565f5a7c7835a3d3e7979b12dabac013da2d826b70ba8823d378a4f95097f97",
+   "sha256": "fd7f271ae1fa0170cf767c7db929069441d702b42a1a56cc38ea448a9e385773",
    "unvendored_tests": false,
-   "version": "36.3.48"
+   "version": "36.3.49"
   },
   "autoware-carla-scenario-rerun": {
    "depends": [],
@@ -85,16 +85,16 @@
     "protobuf",
     "scipy"
    ],
-   "file_name": "https://files.pythonhosted.org/packages/40/bc/319d6b9c68abf292645bbebcb97103cfce9c5caf3ba3947d2c3d7b6aab42/carla_driver_interface-2.10.1-py3-none-any.whl",
+   "file_name": "https://files.pythonhosted.org/packages/77/b6/204918fa2aede0911c37cd874938bd60a9b4e73d000f158eabfea4e1bd2e/carla_driver_interface-2.11.0-py3-none-any.whl",
    "imports": [
     "carla_driver_interface"
    ],
    "install_dir": "site",
    "name": "carla-driver-interface",
    "package_type": "package",
-   "sha256": "7094fb276723eb6d55502d6a2010133a93dc215638a9cedb87ad747a1524996c",
+   "sha256": "e8376fd2e1f112d164c32512da31ca582d719685ecf4761d083a0b2e6a2b111b",
    "unvendored_tests": false,
-   "version": "2.10.1"
+   "version": "2.11.0"
   },
   "certifi": {
    "depends": [],
@@ -374,16 +374,16 @@
     "carla-driver-interface",
     "numpy"
    ],
-   "file_name": "stl_driver-36.3.48-cp310-abi3-pyemscripten_2026_0_wasm32.whl",
+   "file_name": "stl_driver-36.3.49-cp310-abi3-pyemscripten_2026_0_wasm32.whl",
    "imports": [
     "stl_driver"
    ],
    "install_dir": "site",
    "name": "stl-driver",
    "package_type": "package",
-   "sha256": "e982303bc317097f7b477dea0595c8b582e3fa692d96b00314b9682de0414a2b",
+   "sha256": "9d87ec3ed2bdf4ac4139a7ada2e519d0e6e0e00f8475c80b33eba3a958dca3de",
    "unvendored_tests": false,
-   "version": "36.3.48"
+   "version": "36.3.49"
   },
   "tqdm": {
    "depends": [],
