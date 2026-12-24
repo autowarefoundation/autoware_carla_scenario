@@ -1477,7 +1477,9 @@ def check_sweep_keys(sweep: Mapping[Any, Any]) -> None:
     Raises:
         ValueError: If *sweep* has a key not in :data:`SWEEP_KEYS`.
     """
-    unknown = [str(key) for key in sweep if key not in SWEEP_KEYS]
+    from ..odd.sampler import key_name  # noqa: PLC0415
+
+    unknown = [key_name(key) for key in sweep if key not in SWEEP_KEYS]
     if not unknown:
         return
     named = []
@@ -1531,7 +1533,9 @@ def sweep_section(sweep_cfg: Any) -> dict[str, Any] | None:
     else:
         container = dict(sweep_cfg)
     assert isinstance(container, dict)  # a DictConfig's container is a dict
-    return {str(key): value for key, value in container.items()}
+    from ..odd.sampler import key_name  # noqa: PLC0415
+
+    return {key_name(key): value for key, value in container.items()}
 
 
 def check_constraint_keys(
