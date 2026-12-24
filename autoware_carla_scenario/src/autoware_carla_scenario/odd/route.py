@@ -349,12 +349,25 @@ def _route_of(scenario_or_route: Any) -> Union[PlannedRoute, list[int]]:
     if isinstance(scenario_or_route, (str, bytes)):
         raise TypeError("a route is a PlannedRoute, a scenario or lanelet ids")
     try:
-        ids = [int(x) for x in scenario_or_route]
-    except (TypeError, ValueError) as exc:
+        items = list(scenario_or_route)
+    except TypeError as exc:
         raise TypeError(
             "a route is a PlannedRoute, a scenario or lanelet ids, not "
             f"{type(scenario_or_route).__name__}"
         ) from exc
+    # map_fit pulls in omegaconf, which importing the odd package does not.
+    from ..map_fit import _lanelet_id  # noqa: PLC0415
+
+    ids: list[int] = []
+    for index, item in enumerate(items):
+        # Each id checked as map_fit's are (#2089): int() alone truncated
+        # 460.9 to lanelet 460 and read True as lanelet 1 (#4097).  A
+        # TypeError, as every route that is no list of ids has been.
+        try:
+            # A plain int, as int() gave: an IntEnum is no id to report.
+            ids.append(int(_lanelet_id(f"route lanelet id {index}", item)))
+        except ValueError as exc:
+            raise TypeError(str(exc)) from exc
     if not ids:
         raise RouteError("an empty route")
     return ids
@@ -391,7 +404,11 @@ def plan_route_coverage(
         odd: The ODD, or what names it (as the ``odd`` config key does).
         scenario_or_route: A scenario (its spawn pose, waypoints and goal), a
             :class:`PlannedRoute`, or the route's lanelet ids in order (taken
-            whole, as they are).
+            whole, as they are).  Each id is a whole number, read exactly:
+            ``460``, numpy's ``int64(460)``, ``460.0``, or text such as
+            ``"460"``, ``"460.0"`` or ``"4.6e2"`` -- not a bool, ``460.9``,
+            NaN or an infinity, which ``int()`` alone read as lanelets 1 and
+            460 (#4097).  One ``str`` or ``bytes`` is no route.
         lanelet_map: The Lanelet2 map.  ``None`` takes the one the
             ``MapManager`` has loaded.
         routing_graph: Its routing graph; built from *lanelet_map* (with the
@@ -400,6 +417,8 @@ def plan_route_coverage(
 
     Raises:
         RouteError: if the route cannot be planned, or there is no map.
+        TypeError: if *scenario_or_route* is none of the three, or one of
+            its lanelet ids is no whole number.
     """
     odd = resolve_odd(odd)
     route = _route_of(scenario_or_route)
