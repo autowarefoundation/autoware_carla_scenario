@@ -41,7 +41,10 @@ class PlaceClearCondition(BaseCondition):
     with it, so it is placed afresh on every tick, facing along the lane it
     is placed on where it states no ``yaw``; while that entity is not in
     the scene (not spawned yet, gone, or parked under the map) the place is
-    nowhere and the condition does not hold.  An actor parked under the map
+    nowhere and the condition does not hold.  Any other place without a
+    ``yaw`` faces the way a spawn there faces it: along the lane it is on,
+    else along the route (a roadside place) or across the crosswalk (a
+    crosswalk place), not East.  An actor parked under the map
     (spawned out of sight) does not count; one put on the place this very
     tick, which the world's snapshot does not show yet, does.  Typically an
     entity's appearance spot, so that it is not brought in on top of another
@@ -215,8 +218,8 @@ class PlaceClearCondition(BaseCondition):
         """CARLA ``(x, y, yaw)`` of the place now; ``None`` while the entity it
         is written against is not in the scene, or where it cannot be placed
         (said once; a fixed place is not tried again)."""
-        from ..route.active import lane_place  # noqa: PLC0415
         from ..trajectory.resolve import (  # noqa: PLC0415
+            heading_without_yaw,
             resolve_along_lane,
             resolve_position,
         )
@@ -247,13 +250,13 @@ class PlaceClearCondition(BaseCondition):
         if yaw0 is not None:
             yaw_deg = float(yaw0)
         else:
-            # No heading of its own (a route pose without a yaw): along the
-            # lane it is on, where it is on one.
-            along = lane_place(position)
-            if along is not None:
-                _lx, _ly, _lz, lane_yaw = resolve_position(along, reference.pose)
-                if lane_yaw is not None:
-                    yaw_deg = float(lane_yaw)
+            # No heading of its own (a route pose without a yaw): the way a
+            # spawn there faces it (heading_without_yaw) -- along the lane it
+            # is on, else along the route (a roadside place) or across the
+            # crosswalk, not East (#4134).
+            unstated = heading_without_yaw(position, reference.pose)
+            if unstated is not None:
+                yaw_deg = float(unstated)
         # On the level of road it is on: one on a bridge over it, or under
         # one, does not stand on it (#1588).
         self._spot_z = None
