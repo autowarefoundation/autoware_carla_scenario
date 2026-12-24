@@ -366,10 +366,20 @@ def evaluate_expression(
     return finite_value(value, parsed.text)
 
 
+_EXACT_INTEGER_LIMIT = 2.0**53
+"""Below it in magnitude a float holds every integer exactly."""
+
+
 def _as_value(value: float) -> "int | float":
     """*value* as an entire ``${expr}`` stands for: a whole number an ``int``
     (an integer field reads it), else the float rounded to 12 significant
-    digits (``0.1 + 0.2`` is ``0.3``)."""
+    digits (``0.1 + 0.2`` is ``0.3``, and a near-integer is an ``int``).
+
+    An exact whole number below 2**53 in magnitude is kept exactly: a 13- to
+    16-digit lanelet id is not rounded to another one (#4118)."""
+    exact = float(value)
+    if exact.is_integer() and abs(exact) < _EXACT_INTEGER_LIMIT:
+        return int(exact)
     rounded = float(format_number(value))
     if rounded.is_integer() and abs(rounded) < 1e15:
         return int(rounded)

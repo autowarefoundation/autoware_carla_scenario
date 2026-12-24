@@ -325,6 +325,68 @@ def test_substitution_keeps_hydra_references_and_formats_numbers() -> None:
 
 
 @pytest.mark.parametrize(
+    "number",
+    [
+        1234567890123,
+        1234567890124,
+        -1234567890123,
+        98765432109876,
+        999999999999999,
+        1234567890123456,
+        2**53 - 1,
+    ],
+)
+def test_an_entire_expression_keeps_an_exact_whole_number(number: int) -> None:
+    # 12-significant-digit rounding made 1234567890123 1234567890120 and
+    # 98765432109876 98765432109900 (#4118): a lanelet id is kept exactly.
+    for values in ({"x": float(number)}, {"x": number}):
+        value = substitute("${x}", values)
+        assert value == number and isinstance(value, int)
+    assert substitute(" ${x * 1} ", {"x": float(number)}) == number
+    assert substitute({"lanelet_id": "${x}"}, {"x": number}) == {"lanelet_id": number}
+
+
+def test_an_entire_expression_still_rounds_what_is_not_an_exact_whole_number() -> None:
+    assert substitute("${0.1 + 0.2}", {}) == 0.3
+    near = substitute("${x}", {"x": 2.9999999999999996})
+    assert near == 3 and isinstance(near, int)
+    near = substitute("${x}", {"x": -7.000000000000001})
+    assert near == -7 and isinstance(near, int)
+    assert substitute("${x}", {"x": 1234567.0000001}) == 1234567.0
+    # Past 2**53 a float no longer holds every integer: rounded as before.
+    assert substitute("${x}", {"x": 2.0**60}) == 1.15292150461e18
+    # A ${expr} inside a text is still formatted to 12 significant digits.
+    assert substitute("id ${x}", {"x": 1234567890123}) == "id 1.23456789012e+12"
+
+
+@pytest.mark.parametrize("lane", [1234567890123, 1234567890124])
+def test_a_compiled_card_reads_a_13_digit_lanelet_id_exactly(lane: int) -> None:
+    from autoware_carla_scenario.authoring.models import (  # noqa: PLC0415
+        ConditionNode,
+        DocumentParameter,
+    )
+    from autoware_carla_scenario.authoring.registry import (  # noqa: PLC0415
+        default_params,
+        get_condition_spec,
+    )
+    from autoware_carla_scenario.authoring.starter import new_document  # noqa: PLC0415
+
+    document = new_document()
+    document.parameters.append(DocumentParameter(name="lane", default=1234567890123))
+    spec = get_condition_spec("entity_lane_of")
+    assert spec is not None
+    params = default_params(spec.fields)
+    params.update(entity="npc1", lanelet_id="${lane}")
+    document.assertions.fail_conditions.append(
+        ConditionNode(type="entity_lane_of", params=params)
+    )
+    compiled = compile_document(document, params={"lane": lane})
+    assert compiled.fail_conditions[-1].params["lanelet_id"] == lane
+    default = compile_document(document).fail_conditions[-1].params["lanelet_id"]
+    assert default == 1234567890123
+
+
+@pytest.mark.parametrize(
     ("text", "value"),
     [
         # A decimal literal subtracted without spaces is not the dotted key
