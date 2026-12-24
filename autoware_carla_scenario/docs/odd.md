@@ -2176,8 +2176,15 @@ combine_route_coverage("urban", [coverage, ...]).unreached
 ```
 
 `plan_route_coverage` also takes a scenario (its spawn pose, waypoints and
-goal) or a list of lanelet ids. Without `lanelet_map` it uses the map the
-runner has loaded.
+goal) or a list of lanelet ids. Each id is a whole number, read exactly:
+`460`, numpy's `int64(460)`, `460.0`, or text such as `"460"`, `"460.0"` or
+`"4.6e2"`. A bool, `460.9`, NaN or an infinity is refused with a
+`TypeError` rather than read as lanelet 1 or 460, and so is such an id in
+a `PlannedRoute`'s pose, with a `RouteError`. A route given as one string
+or `bytes` (`"203"`, `b"203"`) is refused too: its characters are no ids
+(a `bytearray` is a list of its byte values, as before). An object with only `__int__` (no `__float__` or `__index__`) is
+refused as no number. Without
+`lanelet_map` it uses the map the runner has loaded.
 
 At start-up, once `setup()` has settled the goal, the runner plans the
 route the same way and logs a warning when it leaves the ODD. It is a
