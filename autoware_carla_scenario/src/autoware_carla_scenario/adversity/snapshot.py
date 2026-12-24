@@ -9,7 +9,13 @@ regulatory element that names it.  Requires :class:`~..coordinate.map_manager.Ma
 A walker's speed is measured from where it stood when last read
 (:class:`~..kinematics.walker_motion.WalkerVelocities`): one walked by
 CARLA's controller (``controller.ai.walker``) is placed, not driven, and
-reports a velocity of 0 while it walks (#923).
+reports a velocity of 0 while it walks (#923).  Read first, or last read
+more than a tick ago -- no scene was built in between, as through NADE's
+cooldown -- there is no tick's move to measure: the walker is measured
+afresh from where it stands, and its speed is not known yet
+(:attr:`~.observation.AgentSnapshot.speed_known`) unless CARLA reports it
+moving, as :meth:`~..kinematics.walker_motion.WalkerVelocities.velocity`
+reads it (#4128).
 """
 
 from __future__ import annotations
@@ -77,53 +83,97 @@ def snapshot_actor(actor: carla.Actor, name: str) -> AgentSnapshot:
             elapsed = simulated_seconds(actor.get_world())
         except (AttributeError, RuntimeError):
             elapsed = None  # no world to ask (a test double)
-    return _snapshot(
-        actor, transform, name, _velocity(actor, elapsed, transform.location)
-    )
+    velocity, known = _velocity(actor, elapsed, transform.location)
+    return _snapshot(actor, transform, name, velocity, known)
 
 
 #: The walkers' velocities, measured from where they stood when last read;
-#: cleared when the world changes (:func:`_walker_clock`).
+#: cleared when the world changes, and when the last read was more than a
+#: tick ago (:func:`_walker_clock`).
 _WALKERS = WalkerVelocities()
 
 
 class _Walked:
-    """The world :data:`_WALKERS` measures walkers in."""
+    """The world :data:`_WALKERS` measures walkers in, and the frame
+    :func:`snapshot_world` last read them on (``None`` where the world does
+    not say)."""
 
     world: Optional[carla.World] = None
+    frame: Optional[int] = None
 
 
 _WALKED = _Walked()
 
 
+def _clock_of(world: carla.World) -> tuple[Optional[float], Optional[int]]:
+    """*world*'s simulated time (s) and frame, from one snapshot; each
+    ``None`` where it does not say (a test double)."""
+    try:
+        taken = world.get_snapshot()
+    except Exception:
+        return None, None
+    elapsed: Optional[float] = None
+    frame: Optional[int] = None
+    try:
+        elapsed = float(taken.timestamp.elapsed_seconds)
+    except Exception:
+        elapsed = None
+    try:
+        frame = int(taken.frame)
+    except Exception:
+        frame = None
+    return elapsed, frame
+
+
 def _walker_clock(world: carla.World) -> Optional[float]:
     """*world*'s simulated time (s), the clock walkers are measured on, or
-    ``None`` where it does not say; a world other than the last one asked
-    about forgets every walker measured on that one."""
+    ``None`` where it does not say.
+
+    A world other than the last one asked about forgets every walker
+    measured on that one.  So does a frame neither the last one read nor
+    the next (#4128): a walker's move since a read more than a tick ago --
+    no scene built in between, as through NADE's cooldown -- is its average
+    over the gap, not its speed now, so it is measured afresh, as
+    ``SetSpeedAction`` measures a walker afresh on each run (#2831)."""
     held = _WALKED.world
     if held is None or held is not world:
         _WALKED.world = world
+        _WALKED.frame = None
         _WALKERS.clear()
-    return simulated_seconds(world)
+    elapsed, frame = _clock_of(world)
+    last = _WALKED.frame
+    if frame is not None and last is not None and frame not in (last, last + 1):
+        _WALKERS.clear()
+    _WALKED.frame = frame
+    return elapsed
 
 
 def _velocity(
     actor: carla.Actor, elapsed: Optional[float], location: carla.Location
-) -> Vector3:
-    """*actor*'s velocity: a walker's measured from where it stood when last
-    read to *location*, *elapsed* the time now
-    (:meth:`~..kinematics.walker_motion.WalkerVelocities.walker`), any other
-    actor's what CARLA reports."""
+) -> tuple[Vector3, bool]:
+    """*actor*'s velocity, and whether it is known: a walker's measured from
+    where it stood when last read to *location*, *elapsed* the time now
+    (:meth:`~..kinematics.walker_motion.WalkerVelocities.velocity`) -- not
+    known yet, and 0, with nothing to measure from while CARLA reports it
+    standing -- any other actor's what CARLA reports."""
     if is_walker(actor):
-        return _WALKERS.walker(actor, elapsed, location)
-    return Vector3.from_carla_vector3d(actor.get_velocity())
+        read = _WALKERS.velocity(actor, elapsed, location)
+        if read is None:
+            return Vector3(0.0, 0.0, 0.0), False
+        measured: Vector3 = read
+        return measured, True
+    return Vector3.from_carla_vector3d(actor.get_velocity()), True
 
 
 def _snapshot(
-    actor: carla.Actor, transform: carla.Transform, name: str, velocity: Vector3
+    actor: carla.Actor,
+    transform: carla.Transform,
+    name: str,
+    velocity: Vector3,
+    speed_known: bool = True,
 ) -> AgentSnapshot:
     """:func:`snapshot_actor`, with *actor*'s transform and velocity already
-    read.
+    read, and whether its speed is known.
 
     The acceleration is what CARLA reports, a walker's too: a walker's
     measured one would be the difference of two speeds each measured from a
@@ -163,6 +213,7 @@ def _snapshot(
         left,
         z,
         2.0 * float(box.extent.z),
+        speed_known,
     )
 
 
@@ -207,7 +258,8 @@ def snapshot_world(world: carla.World) -> list[AgentSnapshot]:
     is until its spawn, is left out: it is not in the scene (#853).  A walker's speed is
     measured from where it stood when last read (:func:`snapshot_actor`);
     one parked is forgotten, so where it is brought in is not read as a
-    walk from where it was before."""
+    walk from where it was before.  One read more than a tick ago is
+    measured afresh, its speed not known yet (:func:`_walker_clock`)."""
     agents: list[AgentSnapshot] = []
     elapsed = _walker_clock(world)
     for pattern in ("vehicle.*", "walker.*"):
@@ -222,8 +274,8 @@ def snapshot_world(world: carla.World) -> list[AgentSnapshot]:
             # Read once an actor for the world's episode (#2336).
             role = _role_name_in(world, actor)
             name = str(actor.id) if role is None else str(role)
-            velocity = _velocity(actor, elapsed, location)
-            agents.append(_snapshot(actor, transform, name, velocity))
+            velocity, known = _velocity(actor, elapsed, location)
+            agents.append(_snapshot(actor, transform, name, velocity, known))
     return agents
 
 

@@ -11,6 +11,7 @@ import math
 import random
 from collections.abc import Iterator
 from types import SimpleNamespace
+from typing import Any
 
 import lanelet2.core
 import pytest
@@ -220,46 +221,82 @@ def plain_map() -> Iterator[None]:
     MapManager._instance = saved
 
 
-def _ai_walked(step_m: float) -> list[AgentSnapshot]:
-    """A walker at map (-15, -9), at the red crosswalk, moved *step_m* east
-    each 0.1 s tick while CARLA reports its velocity 0, as a walker on
-    ``controller.ai.walker`` does; its snapshot on the third tick."""
-    clock = {"elapsed": 0.0, "x": -15.0}
+class _AiWalked:
+    """A walker at map (-15, -9), at the red crosswalk, moved east as
+    :meth:`tick` says while CARLA reports its velocity 0, as a walker on
+    ``controller.ai.walker`` does; its world on a 0.1 s tick, one frame a
+    tick.  With *car*, a car beside it that CARLA reports at 5 m/s."""
 
-    def transform() -> SimpleNamespace:
-        # CARLA's y is the map's flipped.
-        return SimpleNamespace(
-            location=SimpleNamespace(x=clock["x"], y=9.0, z=0.9),
-            rotation=SimpleNamespace(yaw=0.0, pitch=0.0, roll=0.0),
-            get_forward_vector=lambda: SimpleNamespace(x=1.0, y=0.0, z=0.0),
+    def __init__(self, car: bool = False) -> None:
+        self.elapsed = 0.0
+        self.frame = 0
+        self.x = -15.0
+        self.walker = self._actor(11, "walker.pedestrian.0001", "p", 0.0)
+        self.car = self._actor(12, "vehicle.audi.tt", "car", 5.0) if car else None
+        self.world = SimpleNamespace(
+            get_snapshot=lambda: SimpleNamespace(
+                frame=self.frame,
+                timestamp=SimpleNamespace(elapsed_seconds=self.elapsed),
+            ),
+            get_actors=lambda: SimpleNamespace(filter=self._filter),
         )
 
-    walker = SimpleNamespace(
-        id=11,
-        type_id="walker.pedestrian.0001",
-        attributes={"role_name": "p"},
-        bounding_box=SimpleNamespace(
-            extent=SimpleNamespace(x=0.25, y=0.25, z=0.9),
-            location=SimpleNamespace(x=0.0, y=0.0, z=0.0),
-        ),
-        get_transform=transform,
-        get_location=lambda: transform().location,
-        get_velocity=lambda: SimpleNamespace(x=0.0, y=0.0, z=0.0),
-        get_acceleration=lambda: SimpleNamespace(x=0.0, y=0.0, z=0.0),
-    )
-    world = SimpleNamespace(
-        get_snapshot=lambda: SimpleNamespace(
-            timestamp=SimpleNamespace(elapsed_seconds=clock["elapsed"])
-        ),
-        get_actors=lambda: SimpleNamespace(
-            filter=lambda pattern: [walker] if pattern == "walker.*" else []
-        ),
-    )
-    agents = snapshot.snapshot_world(world)
+    def _actor(self, actor_id: int, type_id: str, role: str, vx: float) -> Any:
+        walker = type_id.startswith("walker.")
+
+        def transform() -> SimpleNamespace:
+            # CARLA's y is the map's flipped.
+            x = self.x if walker else -40.0
+            return SimpleNamespace(
+                location=SimpleNamespace(x=x, y=9.0 if walker else 1.75, z=0.9),
+                rotation=SimpleNamespace(yaw=0.0, pitch=0.0, roll=0.0),
+                get_forward_vector=lambda: SimpleNamespace(x=1.0, y=0.0, z=0.0),
+            )
+
+        size = (0.25, 0.25, 0.9) if walker else (2.5, 1.0, 0.75)
+        return SimpleNamespace(
+            id=actor_id,
+            type_id=type_id,
+            attributes={"role_name": role},
+            bounding_box=SimpleNamespace(
+                extent=SimpleNamespace(x=size[0], y=size[1], z=size[2]),
+                location=SimpleNamespace(x=0.0, y=0.0, z=0.0),
+            ),
+            get_transform=transform,
+            get_location=lambda: transform().location,
+            get_velocity=lambda: SimpleNamespace(x=vx, y=0.0, z=0.0),
+            get_acceleration=lambda: SimpleNamespace(x=0.0, y=0.0, z=0.0),
+            get_speed_limit=lambda: 40.0,
+        )
+
+    def _filter(self, pattern: str) -> list[Any]:
+        if pattern == "walker.*":
+            return [self.walker]
+        if pattern == "vehicle.*" and self.car is not None:
+            return [self.car]
+        return []
+
+    def tick(self, step_m: float, ticks: int = 1) -> None:
+        """*ticks* ticks of the world, the walker moved *step_m* each; no
+        scene built."""
+        for _ in range(ticks):
+            self.elapsed += 0.1
+            self.frame += 1
+            self.x += step_m
+
+    def agents(self) -> dict[str, AgentSnapshot]:
+        """The scene's agents now, by name."""
+        return {agent.name: agent for agent in snapshot.snapshot_world(self.world)}
+
+
+def _ai_walked(step_m: float) -> list[AgentSnapshot]:
+    """:class:`_AiWalked` moved *step_m* each tick; its snapshot on the
+    third tick, a scene built every tick."""
+    walked = _AiWalked()
+    agents = snapshot.snapshot_world(walked.world)
     for _ in range(2):
-        clock["elapsed"] += 0.1
-        clock["x"] += step_m
-        agents = snapshot.snapshot_world(world)
+        walked.tick(step_m)
+        agents = snapshot.snapshot_world(walked.world)
     return agents
 
 
@@ -283,3 +320,135 @@ def test_a_pedestrian_standing_at_a_red_crosswalk_crosses(
     seen = Scene(features, agents, RED).pedestrian("p")
     command = running_red_light(seen, features)
     assert command is not None and command.kind is CommandKind.TRAJECTORY
+
+
+# -- a walker's speed not known yet (#4128) ---------------------------------------
+
+
+def _runs_red(features: MapFeatures, agents: dict[str, AgentSnapshot]) -> bool:
+    """Whether walker ``p`` of *agents* crosses on red now, as NADE and an
+    adversarial action's condition ask."""
+    scene = Scene(features, list(agents.values()), RED)
+    command = adversity_command(
+        AdversityKind.RUNNING_RED_LIGHT,
+        scene,
+        "p",
+        AdversityLocation.ANY,
+        random.Random(0),
+    )
+    return command is not None
+
+
+@pytest.mark.usefixtures("plain_map")
+def test_a_walker_read_first_while_it_walks_is_not_taken_as_waiting(
+    features: MapFeatures,
+) -> None:
+    # The issue's repro A: the first scene is built while it walks.
+    walked = _AiWalked()
+    walked.tick(0.14, ticks=10)  # 1.4 m/s, no scene built yet
+    agents = walked.agents()
+    assert not _runs_red(features, agents)
+    assert agents["p"].speed_known is False and agents["p"].speed == 0.0
+    # Measured from the next tick: walking, so still no crossing on red.
+    walked.tick(0.14)
+    agents = walked.agents()
+    assert agents["p"].speed_known and agents["p"].speed == pytest.approx(1.4)
+    assert not _runs_red(features, agents)
+
+
+@pytest.mark.usefixtures("plain_map")
+def test_a_walker_read_after_a_gap_is_measured_afresh(features: MapFeatures) -> None:
+    # The issue's repro B: 5.5 s with no scene built (NADE's cooldown), the
+    # walker standing 5.0 s, then walking 0.5 s at 1.4 m/s -- 0.127 m/s on
+    # average over the gap, which reads as waiting.
+    walked = _AiWalked()
+    walked.agents()
+    walked.tick(0.0)
+    assert walked.agents()["p"].speed == 0.0  # measured standing
+    walked.tick(0.0, ticks=50)
+    walked.tick(0.14, ticks=5)
+    agents = walked.agents()
+    assert not _runs_red(features, agents)
+    assert agents["p"].speed_known is False
+    walked.tick(0.14)
+    agents = walked.agents()
+    assert agents["p"].speed_known and agents["p"].speed == pytest.approx(1.4)
+    assert not _runs_red(features, agents)
+
+
+@pytest.mark.usefixtures("plain_map")
+def test_a_walker_that_stopped_during_a_gap_waits_from_the_tick_after(
+    features: MapFeatures,
+) -> None:
+    walked = _AiWalked()
+    walked.agents()
+    walked.tick(0.14)
+    assert walked.agents()["p"].speed == pytest.approx(1.4)
+    walked.tick(0.14, ticks=5)
+    walked.tick(0.0, ticks=50)  # stopped at the crosswalk, no scene built
+    assert not _runs_red(features, walked.agents())  # not known yet
+    walked.tick(0.0)
+    agents = walked.agents()
+    assert agents["p"].speed_known and agents["p"].speed == 0.0
+    assert _runs_red(features, agents)
+
+
+@pytest.mark.usefixtures("plain_map")
+def test_a_fresh_one_tick_measurement_is_unchanged() -> None:
+    # A scene every tick reads what WalkerVelocities measures, to the bit.
+    from autoware_carla_scenario.kinematics.walker_motion import WalkerVelocities
+
+    walked = _AiWalked(car=True)
+    reference = WalkerVelocities()
+
+    def expected() -> float:
+        location = walked.walker.get_transform().location
+        velocity = reference.walker(walked.walker, walked.elapsed, location)
+        return math.hypot(velocity.x, velocity.y)
+
+    walked.agents()
+    expected()
+    read: list[AgentSnapshot] = []
+    for step in (0.14, 0.07, 0.0, 0.21):
+        walked.tick(step)
+        agents = walked.agents()
+        assert agents["p"].speed == expected()
+        # A vehicle reads what CARLA reports.
+        assert agents["car"].speed == 5.0
+        read += [agents["p"], agents["car"]]
+    walked.tick(0.14, ticks=30)
+    car = walked.agents()["car"]
+    assert car.speed == 5.0  # after a gap too
+    assert all(agent.speed_known for agent in [*read, car])
+
+
+@pytest.mark.parametrize(
+    ("kind", "x", "y"),
+    [
+        (AdversityKind.JAYWALKING, -40.0, -12.0),
+        (AdversityKind.RUNNING_RED_LIGHT, -15.0, -9.0),
+    ],
+)
+def test_the_triggers_reading_its_speed_skip_a_walker_not_known_yet(
+    features: MapFeatures, kind: AdversityKind, x: float, y: float
+) -> None:
+    for known in (True, False):
+        walker = AgentSnapshot("p", x, y, 0.0, 0.0, 0.0, PERSON, speed_known=known)
+        scene = _scene(features, walker, signals=RED)
+        command = adversity_command(
+            kind, scene, "p", AdversityLocation.ANY, random.Random(0)
+        )
+        assert (command is not None) is known
+
+
+def test_stop_crossing_reads_no_speed(features: MapFeatures) -> None:
+    walker = AgentSnapshot("p", -15.0, -1.75, 0.0, 0.0, 0.0, PERSON, speed_known=False)
+    scene = _scene(features, walker)
+    command = adversity_command(
+        AdversityKind.STOP_CROSSING,
+        scene,
+        "p",
+        AdversityLocation.ANY,
+        random.Random(0),
+    )
+    assert command is not None

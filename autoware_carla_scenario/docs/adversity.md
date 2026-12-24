@@ -63,6 +63,15 @@ accelerate), and a negative or non-finite `minimum_gap` or `time_headway`.
 The pedestrian kinds (`PEDESTRIAN_KINDS`) are only ever a pedestrian's, and
 the other kinds only a vehicle's.
 
+A pedestrian's speed is measured from how far it moved since the scene of
+the tick before: CARLA's walker controller places a walker rather than
+driving it, so it reports a speed of 0 while it walks. A pedestrian with no
+such move to measure, and that CARLA reports standing, has a speed that is
+not known yet (`speed_known` false in its `AgentSnapshot`): in the first
+scene it is in, or the first after a tick with no scene built (an action's
+own condition checked for the first time, the end of NADE's cooldown). `JAYWALKING` and `RUNNING_RED_LIGHT`, which read its
+speed, then do not fire for it; it is measured from the next tick (#4128).
+
 ### When an action fires
 
 Each adversarial action takes the entity and a required `location`. Its

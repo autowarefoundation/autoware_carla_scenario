@@ -51,6 +51,9 @@ adversarial thing now, else None:
   length on along its heading at 2.8 m/s.
 
 The pedestrian kinds are only a pedestrian's, the others only a vehicle's.
+JAYWALKING and RUNNING_RED_LIGHT, which read the pedestrian's speed, do not
+fire for one whose speed is not known yet
+(:attr:`~.observation.AgentSnapshot.speed_known`, #4128).
 
 TeraSim's numbers are the defaults, every one overridable
 (:class:`TriggerThresholds`).  The accelerations are the Intelligent Driver
@@ -552,6 +555,8 @@ def jaywalking(
     if seen.crosswalk is not None or road is None:
         return None
     agent = seen.agent
+    if not agent.speed_known:
+        return None  # its own speed not known yet: known next tick (#4128)
     base = agent.speed if agent.speed >= 1.0 else limits.pedestrian_speed
     low, high = limits.pedestrian_speed_factor
     speed = base * rng.uniform(low, high)
@@ -604,6 +609,8 @@ def running_red_light(
     """
     agent = seen.agent
     near = seen.nearest_crosswalk
+    if not agent.speed_known:
+        return None  # waiting or walking, not known yet (#4128)
     if agent.speed > limits.waiting_speed or near is None:
         return None
     crossing: NearCrosswalk = near

@@ -121,6 +121,12 @@ class AgentSnapshot:
             which leaves the agent on every level (#1596).
         height: Its box's height (m); 0 makes its vertical span a point
             at *z*.
+        speed_known: Whether *speed* is known.  False for a walker with
+            no tick's move to measure it from -- read first, or last read
+            more than a tick ago (:mod:`.snapshot`) -- while CARLA reports
+            it standing; its *speed* is then 0, and the triggers that read
+            a pedestrian's speed skip it (#4128).  A vehicle's is always
+            known.
     """
 
     name: str
@@ -135,6 +141,7 @@ class AgentSnapshot:
     box_left: float = 0.0
     z: Optional[float] = None
     height: float = 0.0
+    speed_known: bool = True
 
 
 def vertical_span(agent: AgentSnapshot) -> Optional[tuple[float, float]]:
