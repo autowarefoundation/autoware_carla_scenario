@@ -1431,7 +1431,7 @@ def _past_doubled_quotes(text: str) -> str:
     on to its closing ``'``, which is kept: a single-quoted YAML scalar
     holds a ``'`` as ``''``, as a YAML list of overrides writes ``a'b``
     (#4035).  The closing ``'`` is the first not doubled on the value's
-    line, and must end a YAML flow scalar there (:data:`_FLOW_SCALAR_END`);
+    line, and must end a YAML flow scalar or precede another override;
     otherwise the value is left as it is, as is one whose ``'`` a ``\\``
     escapes, a string's in a list's ``repr()``, whose ``''`` ends two
     strings.  A ``"`` and a doubled ``""`` are read the same way
@@ -1476,7 +1476,10 @@ def _past_doubled_quotes(text: str) -> str:
                 closing = text.find(mark, closing + 2, line_end)
             if closing < 0:
                 read_to[mark] = line_end
-            elif _FLOW_SCALAR_END.match(text, closing + 1) is None:
+            elif (
+                _FLOW_SCALAR_END.match(text, closing + 1) is None
+                and _NEXT_ASSIGN.match(text, closing + 1, line_end) is None
+            ):
                 read_to[mark] = closing
             else:
                 out.append(text[pos:value])
@@ -1943,7 +1946,9 @@ def _colon_value_end(
     end = value
     for reading in readings:
         closing = _closing_value_quote(text, value, quote, line_end, reading)
-        if closing < 0:
+        # A quote immediately after the colon can open the secret itself.
+        # Treat that ambiguity as an unclosed value rather than leaking its tail.
+        if closing <= value:
             return line_end
         end = max(end, closing)
     return end
