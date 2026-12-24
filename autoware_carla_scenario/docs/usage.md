@@ -633,15 +633,18 @@ A constraint sees the pick, not where a walk back or forward puts the spawn. Use
 `sweep.exclude` to drop a case by the values it ends up with once its bindings
 are applied. Each key lists the values a case may not hold there; numbers
 compare by value, so `10` names `10.0` and a quoted `"10"` (a bool is not `1`
-or `0`). A key no lanelet case sets -- its target key, a `sweep.bindings` key
-or a key a binding's walk-back moves, in any case, dropped or not -- would
-drop no case, so the expansion refuses it, naming `sweep.exclude`, the key
-and the keys the cases do set (#4126): a misspelling, or a key only the
-grid, the config, an argument, the distributions or the ODD draws set
-(`scenario.params.v`), none of which it reads. A key the cases set is kept
+or `0`). A key no lanelet case can set would drop no case, so the expansion
+refuses it before it matches the map, naming `sweep.exclude`, the key and
+the keys the cases can set (#4126): a misspelling, or a key only the grid,
+the config, an argument, the distributions or the ODD draws set
+(`scenario.params.v`), none of which it reads. The keys a case can set are
+the ones the sweep declares, whatever the map: the constraints' target key,
+each `sweep.bindings` key, and the lanelet key beside a binding key that is
+a spawn's `s` (`<prefix>.s` -> `<prefix>.lanelet_id`, `spawn_s` ->
+`spawn_lanelet_id`, `goal_s` -> `goal_lanelet_id`), which a walk back or
+forward moves -- declared even where no pick walks. A declared key is kept
 when none of its values matches, as an empty
-`${map.no_3d_model_lanelet_ids}` leaves it, and a sweep whose constraints
-match no lanelet refuses nothing. For example,
+`${map.no_3d_model_lanelet_ids}` leaves it. For example,
 this keeps a spawn walked back from a junction off the lanelets CARLA does not
 draw:
 

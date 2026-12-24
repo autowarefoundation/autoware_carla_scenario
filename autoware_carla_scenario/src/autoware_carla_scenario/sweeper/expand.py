@@ -75,7 +75,7 @@ from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from ..seed import DEFAULT_SEED
 from ..value_text import shown
-from .bindings import Binding, parse_binding
+from .bindings import Binding, parse_binding, walk_back_sibling
 
 # The lanelet key a walk-back moves is bindings's (#1697); the
 # name it had here stays importable from here.
@@ -301,7 +301,7 @@ def expand_sweep(
             that is not a non-negative whole number or is past the cases it
             expands to, or a ``sweep.distinct`` key no lanelet case sets
             (#3871), or a ``sweep.exclude`` key no lanelet case or route
-            match sets (#4126), or an argument sets a key a case sets (a grid's, a
+            match can set (#4126), or an argument sets a key a case sets (a grid's, a
             distribution's, a drawn case's, a lanelet case's or a route
             match's), or one
             of *arguments* or *composed* is a Hydra sweep (``seed=1,2``,
@@ -1828,14 +1828,14 @@ def _lanelet_cases(
 
     *sweep* has passed :func:`check_constraint_keys`.
 
-    A ``sweep.exclude`` key that no pick's case sets -- once its bindings
-    are applied, whether or not the exclusions then drop it -- is refused
-    (:func:`_refuse_exclude_keys_unset`, #4126).
+    A ``sweep.exclude`` key that no case can set -- none of the keys the
+    sweep declares, :func:`_declared_lanelet_keys` -- is refused before the
+    map is matched (:func:`_refuse_exclude_keys_undeclared`, #4126).
 
     Raises:
         ValueError: If the constraints, bindings or exclusions do not parse,
-            or the constraints are empty, or a ``sweep.exclude`` key is set
-            by none of the cases.
+            or the constraints are empty, or a ``sweep.exclude`` key is none
+            a case can set.
     """
     constraints_cfg = _split_constraints(sweep)[0]
     # Constraints are keyed by the target parameter (e.g. ego.spawn_lanelet_id);
@@ -1848,6 +1848,12 @@ def _lanelet_cases(
         constraints.extend(parse_constraint(c) for c in constraint_list)
     if not constraints or target_key is None:
         raise ValueError("sweep.constraints is empty; nothing to expand.")
+    # Before the map is matched: what a case can set does not depend on it,
+    # so a key no case can set is refused on any map (#4126).
+    _refuse_exclude_keys_undeclared(
+        _declared_lanelet_keys(target_key, sweep.get("bindings") or {}),
+        sweep.get("exclude") or {},
+    )
 
     # The map's shared features' graph: the constraints and the bindings
     # read the same features (its stop lines, its traffic side) through it.
@@ -1869,9 +1875,6 @@ def _lanelet_cases(
     # Why picks were skipped, for the warning when every one was.
     binding_failures = 0
     excluded_picks = 0
-    # The keys the bound picks set, excluded ones too: what sweep.exclude
-    # can name (#4126).
-    bound_keys: set[str] = set()
     for lid in matched_ids:
         bound = _bind_case(bindings, target_key, lid, lid, lanelet_map, routing_graph)
         if bound is not None and bound[2] is not None:
@@ -1886,7 +1889,6 @@ def _lanelet_cases(
             binding_failures += 1
             continue
         values, raw, _ = bound
-        bound_keys.update(values)
         hit = _excluded_key(raw, excluded)
         if hit is not None:
             logger.info(
@@ -1907,7 +1909,6 @@ def _lanelet_cases(
             cases.append(case)
             case_picks.append(lid)
         picks.append(lid)
-    _refuse_exclude_keys_unset(bound_keys, excluded)
     if not cases:
         logger.warning(
             "All %d matched lanelets were skipped: a binding failed for %d, "
@@ -1990,30 +1991,51 @@ def _bind_case(
     return values, raw, None
 
 
-def _refuse_exclude_keys_unset(
-    set_keys: Collection[str], excluded: Mapping[str, Any]
+def _declared_lanelet_keys(target_key: str, bindings: Mapping[Any, Any]) -> list[str]:
+    """Every key a lanelet case of the sweep can set, in the order it
+    declares them, whatever the map (#4126): the constraints' *target_key*,
+    each ``sweep.bindings`` key, and the lanelet key beside each binding key
+    that is a spawn's ``s`` (:func:`.bindings.walk_back_sibling`:
+    ``<prefix>.s`` -> ``<prefix>.lanelet_id``, ``spawn_s`` ->
+    ``spawn_lanelet_id``, ``goal_s`` -> ``goal_lanelet_id``), which a
+    walk-back or walk-forward moves when it moves the spawn.
+
+    :func:`_bind_case` writes no other key: the target key, a binding's own
+    key and, for a result with a ``lanelet_id_override``, that key's sibling
+    (:func:`_walk_back_lanelet_key`, which refuses a key without one).  A
+    sibling is declared whether or not a pick walks on a given map or
+    offset, as a case may set it.
+    """
+    keys: list[str] = [target_key]
+    for key in (str(k) for k in bindings):
+        for declared in (key, walk_back_sibling(key)):
+            if declared is not None and declared not in keys:
+                keys.append(declared)
+    return keys
+
+
+def _refuse_exclude_keys_undeclared(
+    declared: Sequence[str], exclude: Mapping[Any, Any]
 ) -> None:
-    """Refuse a ``sweep.exclude`` key (of *excluded*) that none of the
-    lanelet cases sets (*set_keys*: their target key, ``sweep.bindings`` and
-    the keys a walk-back moves, of every case, excluded or not), #4126: it
-    would drop no case, and the cases would run as if nothing were
-    excluded.  Such a key is a misspelling, or one only the grid, the
-    config, an argument, the distributions or the ODD draws set, none of
-    which ``sweep.exclude`` reads.  A key some case sets is kept whether or
-    not its values match any case's.  No cases, nothing to refuse.
+    """Refuse a ``sweep.exclude`` key that no lanelet case can set, one not
+    *declared* (:func:`_declared_lanelet_keys`), #4126: it would drop no
+    case, and the cases would run as if nothing were excluded.  Such a key
+    is a misspelling, or one only the grid, the config, an argument, the
+    distributions or the ODD draws set, none of which ``sweep.exclude``
+    reads.  A declared key is kept whether or not its values match any
+    case's, or any case on this map sets it.
 
     Raises:
-        ValueError: If a key of *excluded* is set by none of the cases.
+        ValueError: If a key of *exclude* is not *declared*, naming it and
+            the declared keys.
     """
-    if not set_keys:
-        return
-    unset = [key for key in excluded if key not in set_keys]
+    unset = [str(key) for key in exclude if str(key) not in declared]
     if unset:
         raise ValueError(
             f"sweep.exclude names {', '.join(unset)}, which no lanelet case "
-            "sets (its target key or sweep.bindings), so it would drop no case; "
-            f"the cases set {', '.join(sorted(set_keys))}. Drop or correct the "
-            "key."
+            "sets (its target key, sweep.bindings or the lanelet key a "
+            "binding's walk moves), so it would drop no case; the cases set "
+            f"{', '.join(declared)}. Drop or correct the key."
         )
 
 

@@ -286,12 +286,88 @@ class TestExpandSweep:
             ["ego.spawn_lanelet_id=30", "scenario.spawn_overrides.npc1.s=3.0"]
         ]
 
-    def test_exclude_on_a_sweep_with_no_lanelet_case_refuses_nothing(
+    def test_exclude_on_a_walk_back_key_no_pick_walks_is_kept(self, _matching) -> None:
+        # No pick walks (an offset that keeps every spawn on its pick), so no
+        # case sets the NPC's lanelet key; a case on another map or offset
+        # may, so it is a key the sweep declares, not refused (#4126 review).
+        _matching(
+            [29, 30],
+            {
+                "scenario.spawn_overrides.npc.s": lambda lid, m, g: SimpleNamespace(
+                    value=1.0, lanelet_id_override=None
+                )
+            },
+        )
+
+        cases = expand_sweep(
+            {
+                "constraints": {"ego.spawn_lanelet_id": [{}]},
+                "bindings": {"scenario.spawn_overrides.npc.s": {}},
+                "exclude": {"scenario.spawn_overrides.npc.lanelet_id": [99999999]},
+            },
+            lanelet_map=object(),
+        )
+
+        assert cases == [
+            ["ego.spawn_lanelet_id=29", "scenario.spawn_overrides.npc.s=1.0"],
+            ["ego.spawn_lanelet_id=30", "scenario.spawn_overrides.npc.s=1.0"],
+        ]
+
+    def test_exclude_refusal_names_the_walk_back_keys_the_sweep_declares(
         self, _matching
     ) -> None:
-        _matching([], {})
+        _matching([29], {})
 
-        assert (
+        with pytest.raises(
+            ValueError,
+            match=r"^sweep\.exclude names ego\.goal_lanelet_ids, .* the cases set "
+            r"ego\.spawn_lanelet_id, ego\.goal_s, ego\.goal_lanelet_id, "
+            r"scenario\.expected_route_lanelet_ids\. ",
+        ):
+            expand_sweep(
+                {
+                    "constraints": {"ego.spawn_lanelet_id": [{}]},
+                    "bindings": {
+                        "ego.goal_s": {},
+                        "scenario.expected_route_lanelet_ids": {},
+                    },
+                    "exclude": {"ego.goal_lanelet_ids": [40]},
+                },
+                lanelet_map=object(),
+            )
+
+    def test_declared_lanelet_keys_cover_every_key_a_case_can_set(self) -> None:
+        assert expand_module._declared_lanelet_keys(
+            "ego.spawn_lanelet_id",
+            {
+                "ego.spawn_s": {},
+                "ego.goal_s": {},
+                "scenario.spawn_overrides.npc.s": {},
+                "scenario.npc_lanelet_id": {},
+            },
+        ) == [
+            "ego.spawn_lanelet_id",
+            "ego.spawn_s",
+            "ego.goal_s",
+            "ego.goal_lanelet_id",
+            "scenario.spawn_overrides.npc.s",
+            "scenario.spawn_overrides.npc.lanelet_id",
+            "scenario.npc_lanelet_id",
+        ]
+
+    def test_exclude_on_a_key_no_case_can_set_is_refused_before_matching(
+        self, _matching, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # What a case can set does not depend on the map: a typo is refused
+        # even where the constraints match nothing, before they are matched.
+        _matching([], {})
+        monkeypatch.setattr(
+            expand_module,
+            "find_matching_lanelets",
+            lambda c, m, g: pytest.fail("matched before the refusal"),
+        )
+
+        with pytest.raises(ValueError, match=r"^sweep\.exclude names ego\.spawn_l"):
             expand_sweep(
                 {
                     "constraints": {"ego.spawn_lanelet_id": [{}]},
@@ -299,8 +375,6 @@ class TestExpandSweep:
                 },
                 lanelet_map=object(),
             )
-            == []
-        )
 
     def _three_turns_from_one_approach(self, _matching) -> dict:
         # Three turn lanelets (1090, 1092, 1094), one per lane of the approach,
