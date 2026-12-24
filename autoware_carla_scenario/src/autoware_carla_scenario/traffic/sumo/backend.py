@@ -1278,7 +1278,7 @@ class SumoTrafficBackend(TrafficBackend):
             ]
         routes = []
         ambient = self._config.ambient
-        if ambient.enabled:
+        if ambient.generates():
             routes.append(
                 generate_trips(
                     self._network,
@@ -1291,7 +1291,7 @@ class SumoTrafficBackend(TrafficBackend):
                 )
             )
         pedestrians = self._config.pedestrians
-        if pedestrians.enabled:
+        if pedestrians.generates():
             routes.append(
                 generate_walks(
                     self._network,
@@ -1305,7 +1305,7 @@ class SumoTrafficBackend(TrafficBackend):
         pedestrian_type = self._pedestrian_type(out)
         bicycle_type = self._bicycle_type(out)
         bicycles = self._config.bicycles
-        if bicycles.enabled:
+        if bicycles.generates():
             routes.append(
                 generate_rides(
                     self._network,
@@ -2010,15 +2010,18 @@ class SumoTrafficBackend(TrafficBackend):
         out["cycle_on_sidewalks"] = self._config.cycle_on_sidewalks
         if self._config.vehicle_control == "physics":
             out["feedback_distance_m"] = self._config.feedback_distance_m
+        # A demand that generates nothing (off, or at a rate of 0) has no
+        # period to report (#4111).
         out["ambient_period_s"] = (
-            self._config.ambient.period() if self._config.ambient.enabled else None
+            self._config.ambient.period() if self._config.ambient.generates() else None
         )
         out["traffic_light_authority"] = self._config.traffic_light_authority
-        if self._config.pedestrians.enabled:
+        if self._config.pedestrians.generates():
             out["pedestrians_period_s"] = self._config.pedestrians.period()
         bicycles = self._config.bicycles
-        if bicycles.enabled:
+        if bicycles.generates():
             out["bicycles_period_s"] = bicycles.period()
+        if bicycles.enabled:
             out["bicycle_control"] = bicycles.vehicle_control
         meso = self._config.mesoscopic
         if meso.enabled:
