@@ -25,6 +25,8 @@ import yaml
 
 from autoware_carla_scenario import crash_report
 
+from ._linear_time import assert_linear_time
+
 
 @contextmanager
 def _installed(
@@ -2428,22 +2430,15 @@ def test_an_unclosed_quoted_value_does_not_eat_the_next_pair() -> None:
 def test_many_unclosed_quoted_values_are_scrubbed_in_linear_time(pair: str) -> None:
     """Each unclosed quoted value no longer scans again to the text's end:
     the time grew with the square of the length, 17 s for 100k characters
-    (#3103).  Four times the text takes about four times as long now, and
-    sixteen times as long before; the bound leaves room for a slow runner."""
-    import time
+    (#3103).  Sixteen times the text takes about sixteen times as long now,
+    and 256 times as long before."""
 
-    def seconds(text: str) -> float:
-        best = float("inf")
-        for _ in range(3):
-            start = time.perf_counter()
-            crash_report._scrub_text(text)
-            crash_report._scrub_log_text(text)
-            best = min(best, time.perf_counter() - start)
-        return best
+    def scrub(text: str) -> None:
+        crash_report._scrub_text(text)
+        crash_report._scrub_log_text(text)
 
-    small = pair * (20_000 // len(pair))
-    large = pair * (80_000 // len(pair))
-    assert seconds(large) < max(10 * seconds(small), 0.5)
+    small = pair * (5_000 // len(pair))
+    assert_linear_time(scrub, small, small * 16, growth=16)
     scrubbed = crash_report._scrub_text(small)
     assert "'a" not in scrubbed and "'b" not in scrubbed and '"a' not in scrubbed
     assert scrubbed.count("[Filtered]") == small.count(": ") + small.count("=")
@@ -2774,21 +2769,14 @@ def test_a_shell_quoted_escaped_quote_does_not_close_a_secret_value() -> None:
 def test_many_shell_quoted_secret_values_on_a_line_are_read_in_linear_time() -> None:
     """Each line is searched once for its end and read once for a quote a
     shell-quoted value leaves open (#3105)."""
-    import time
-
     quote = "'\"'\"'"
 
-    def seconds(count: int) -> float:
-        text = ("password=" + quote + "x" + quote + " ") * count + "\nAAAA\n"
-        best = float("inf")
-        for _ in range(3):
-            start = time.perf_counter()
-            crash_report._scrub_log_text(text)
-            best = min(best, time.perf_counter() - start)
-        return best
+    def text(count: int) -> str:
+        return ("password=" + quote + "x" + quote + " ") * count + "\nAAAA\n"
 
-    small = seconds(5_000)
-    assert seconds(40_000) < max(16 * small, 0.5)
+    assert_linear_time(
+        crash_report._scrub_log_text, text(2_500), text(40_000), growth=16
+    )
 
 
 def test_a_value_many_strings_deep_is_read_in_linear_time() -> None:
@@ -2797,20 +2785,21 @@ def test_a_value_many_strings_deep_is_read_in_linear_time() -> None:
     pattern as long as that run (#4012).  The quotes stay as many and only
     the run grows (128 times): its cost alone, not the quotes', is
     measured -- about 1.5 times as long read in linear time, 7 to 9 times
-    when each quote is checked against the run."""
-    import time
+    when each quote is checked against the run.  So the bound is that
+    ratio's, not one of the run's growth, and no time is short enough to
+    pass whatever the ratio."""
 
-    def seconds(depth: int, quotes: int) -> float:
-        text = "x '" + "\\" * (2**depth - 1) + "'db.password=x\\'" + "a'" * quotes
-        best = float("inf")
-        for _ in range(3):
-            start = time.perf_counter()
-            crash_report._scrub_log_text(text)
-            best = min(best, time.perf_counter() - start)
-        return best
+    def text(depth: int) -> str:
+        return "x '" + "\\" * (2**depth - 1) + "'db.password=x\\'" + "a'" * 65_536
 
-    small = seconds(10, 65_536)
-    assert seconds(17, 65_536) < 4 * small
+    assert_linear_time(
+        crash_report._scrub_log_text,
+        text(10),
+        text(17),
+        growth=128,
+        bound=4,
+        floor_s=0.0,
+    )
 
 
 _ESCAPED_SECRET = "hunter2'and\"TAILSECRET"
@@ -3126,24 +3115,18 @@ def test_shell_quotes_escaped_in_json_are_read_in_linear_time() -> None:
     long, so a long run is read once for the quote next to it, and a ``"``
     at the line's end is not looked for from each quote.  The value is
     opened by an escaped quote, so no plain ``'`` closes it (#4012)."""
-    import time
-
     run = "\\" * 64
 
-    def seconds(count: int) -> float:
+    def text(count: int) -> str:
         unit = "'" + run + "a'" + run + "\"'" + run[1:] + "b"
         unit += run + "'\"" + run + "'\"" + run[1:] + "'c"
-        text = "x '\\'db.password=x" + unit * count + '"\nAAAA\n'
-        best = float("inf")
-        for _ in range(3):
-            start = time.perf_counter()
-            crash_report._scrub_log_text(text)
-            crash_report._scrub_string(text)
-            best = min(best, time.perf_counter() - start)
-        return best
+        return "x '\\'db.password=x" + unit * count + '"\nAAAA\n'
 
-    small = seconds(500)
-    assert seconds(4_000) < max(16 * small, 0.5)
+    def scrub(text: str) -> None:
+        crash_report._scrub_log_text(text)
+        crash_report._scrub_string(text)
+
+    assert_linear_time(scrub, text(250), text(4_000), growth=16)
 
 
 def test_many_json_values_stopped_at_an_escaped_quote_are_read_in_linear_time() -> None:
@@ -3152,22 +3135,17 @@ def test_many_json_values_stopped_at_an_escaped_quote_are_read_in_linear_time() 
     (#4014): the next one from there is found once and kept, so no quote is
     checked again for each value before it; an argument reads each value to
     its closing quote once."""
-    import time
 
-    def seconds(count: int) -> float:
+    def text(count: int) -> str:
         text = "'api_token=a\\\" b' '\\\\\\\"'x " * count + "\n"
-        text += "'api_token=a\\\" '\\\"'\\\"'b " * count + "\n"
-        best = float("inf")
-        for _ in range(3):
-            start = time.perf_counter()
-            crash_report._scrub_log_text(text)
-            crash_report._scrub_string(text)
-            crash_report._scrub_argument(text)
-            best = min(best, time.perf_counter() - start)
-        return best
+        return text + "'api_token=a\\\" '\\\"'\\\"'b " * count + "\n"
 
-    small = seconds(2_000)
-    assert seconds(16_000) < max(16 * small, 0.5)
+    def scrub(text: str) -> None:
+        crash_report._scrub_log_text(text)
+        crash_report._scrub_string(text)
+        crash_report._scrub_argument(text)
+
+    assert_linear_time(scrub, text(1_000), text(16_000), growth=16)
 
 
 @pytest.mark.parametrize(
@@ -3247,20 +3225,12 @@ def test_the_run_context_is_scrubbed_by_the_event_scrub_alone(
 def test_many_secret_arguments_no_quote_closes_are_read_in_linear_time() -> None:
     """A line on which no quote closes a secret-named argument's value is
     read for that quote once, not again from each value after it (#4031)."""
-    import time
 
-    def seconds(count: int) -> float:
+    def text(count: int) -> str:
         text = "+run.cmd=x " + "\\'api_token=a " * count + "\n"
-        text += '\\"api_token=a ' * count
-        best = float("inf")
-        for _ in range(3):
-            start = time.perf_counter()
-            crash_report._scrub_argument(text)
-            best = min(best, time.perf_counter() - start)
-        return best
+        return text + '\\"api_token=a ' * count
 
-    small = seconds(250)
-    assert seconds(4_000) < max(32 * small, 0.5)
+    assert_linear_time(crash_report._scrub_argument, text(250), text(4_000), growth=16)
 
 
 @pytest.mark.parametrize(
@@ -3397,21 +3367,17 @@ def test_a_yaml_doubled_quote_of_no_secret_or_never_closed_is_kept() -> None:
 def test_many_doubled_or_backslashed_quotes_are_read_in_linear_time() -> None:
     """A line of many secret values no quote closes, read the shell's way
     or past a YAML ``''``, is read once for that quote (#4035)."""
-    import time
 
-    def seconds(count: int) -> float:
+    def texts(count: int) -> tuple[str, str]:
         argument = "+run.cmd=x " + "'api_token=a\\'\"'\"'b " * count
-        log = "INFO x " + "'api_token=a''b " * count
-        best = float("inf")
-        for _ in range(3):
-            start = time.perf_counter()
-            crash_report._scrub_argument(argument)
-            crash_report._scrub_log_text(log)
-            best = min(best, time.perf_counter() - start)
-        return best
+        return argument, "INFO x " + "'api_token=a''b " * count
 
-    small = seconds(250)
-    assert seconds(4_000) < max(32 * small, 0.5)
+    def scrub(texts: tuple[str, str]) -> None:
+        argument, log = texts
+        crash_report._scrub_argument(argument)
+        crash_report._scrub_log_text(log)
+
+    assert_linear_time(scrub, texts(250), texts(4_000), growth=16)
 
 
 @pytest.mark.parametrize(
@@ -3520,9 +3486,8 @@ def test_many_doubled_double_quotes_or_colon_values_are_read_in_linear_time() ->
     """A line of many secret values past a ``""``, closed or not, and an
     argument of many secret-named ``name: `` values, are each read once
     (#4037)."""
-    import time
 
-    def seconds(count: int) -> float:
+    def texts(count: int) -> tuple[list[str], list[str]]:
         texts = [
             "INFO x " + '"api_token=a""b ' * count,
             "INFO x " + '"api_token=a""b", ' * count,
@@ -3535,18 +3500,16 @@ def test_many_doubled_double_quotes_or_colon_values_are_read_in_linear_time() ->
             "+x=" + "token: " * count,
             "+x=" + "'" * (count * 50),
         ]
-        best = float("inf")
-        for _ in range(3):
-            start = time.perf_counter()
-            for text in texts:
-                crash_report._scrub_log_text(text)
-            for argument in arguments:
-                crash_report._scrub_argument(argument)
-            best = min(best, time.perf_counter() - start)
-        return best
+        return texts, arguments
 
-    small = seconds(250)
-    assert seconds(4_000) < max(32 * small, 0.5)
+    def scrub(texts_and_arguments: tuple[list[str], list[str]]) -> None:
+        texts, arguments = texts_and_arguments
+        for text in texts:
+            crash_report._scrub_log_text(text)
+        for argument in arguments:
+            crash_report._scrub_argument(argument)
+
+    assert_linear_time(scrub, texts(250), texts(4_000), growth=16)
 
 
 @pytest.mark.parametrize(
@@ -5362,25 +5325,23 @@ def test_a_comparison_after_no_secret_value_is_kept(line: str) -> None:
 def test_a_secret_value_over_many_comparisons_is_read_in_linear_time() -> None:
     """The next `` name=`` is searched for on from each comparison, not
     again from the value's start (#4028)."""
-    import time
 
-    def seconds(unit: str, count: int) -> float:
-        line = "password=x" + unit * count + " leak"
-        best = float("inf")
-        for _ in range(3):
-            start = time.perf_counter()
-            scrubbed = crash_report._scrub_log_text(line)
-            best = min(best, time.perf_counter() - start)
-        if "://" not in unit:  # never a URL's, nor what follows it
-            assert "leak" not in scrubbed
-        return best
+    def line(unit: str, count: int) -> str:
+        return "password=x" + unit * count + " leak"
 
     units = [" a==", " +~a==", " a==1 password=x", " a==1 https://h/"]
     units.append(" a==1 https://h/ x'token=a")  # values cut before a URL
     for unit in units:
-        count = 40000 // len(unit)
-        small = seconds(unit, count // 8)
-        assert seconds(unit, count) < max(16 * small, 0.5), unit
+        count = 40000 // len(unit) // 16
+        if "://" not in unit:  # never a URL's, nor what follows it
+            assert "leak" not in crash_report._scrub_log_text(line(unit, count))
+        assert_linear_time(
+            crash_report._scrub_log_text,
+            line(unit, count),
+            line(unit, 16 * count),
+            growth=16,
+            label=unit,
+        )
 
 
 def test_many_values_on_one_long_line_are_read_past_comparisons_in_linear_time() -> (
@@ -5388,24 +5349,17 @@ def test_many_values_on_one_long_line_are_read_past_comparisons_in_linear_time()
 ):
     """The end of a line is searched for once, not again from each value
     on it (#4028): about 5 seconds otherwise for 1.6 million characters."""
-    import time
-
     from autoware_carla_scenario import crash_report_scrub as scrub
 
-    def seconds(count: int) -> float:
-        text = "token=[Filtered] a==1 " * count
-        best = float("inf")
-        for _ in range(3):
-            start = time.perf_counter()
-            scrubbed = scrub._past_comparisons(text)
-            best = min(best, time.perf_counter() - start)
-        assert scrubbed == " ".join(["token=[Filtered]"] * count)
-        return best
+    def text(count: int) -> str:
+        return "token=[Filtered] a==1 " * count
 
-    small = seconds(5_000)
-    # 16 times as long a line: about 16 times as long, about 60 times when
-    # the end of the line is searched for from each value.
-    assert seconds(80_000) < max(32 * small, 0.5)
+    for count in (5_000, 80_000):
+        scrubbed = scrub._past_comparisons(text(count))
+        assert scrubbed == " ".join(["token=[Filtered]"] * count)
+    # 16 times as long a line: about 16 times as long, about 50 to 60 times
+    # when the end of the line is searched for from each value.
+    assert_linear_time(scrub._past_comparisons, text(5_000), text(80_000), growth=16)
 
 
 def test_the_comparison_pass_only_takes_characters_out(
@@ -5607,23 +5561,18 @@ def test_only_what_follows_a_filtered_is_taken_out() -> None:
 def test_many_quoted_secrets_inside_values_are_read_in_linear_time() -> None:
     """A line of many quoted secret values that ``[Filtered]`` values hold
     the opening quote of is read once from each (#4033)."""
-    import time
 
-    def seconds(count: int) -> float:
-        text = (
+    def text(count: int) -> str:
+        return (
             "token=a 'password=b c=d' "
             + "token=a 'x=1' \\'api_key=b c=d' e=f " * count
             + "token=a 'password=b c=d' " * count
         )
-        best = float("inf")
-        for _ in range(3):
-            start = time.perf_counter()
-            crash_report._scrub_event({"extra": {"message": text}})
-            best = min(best, time.perf_counter() - start)
-        return best
 
-    small = seconds(500)
-    assert seconds(8_000) < max(32 * small, 0.5)
+    def scrub(text: str) -> None:
+        crash_report._scrub_event({"extra": {"message": text}})
+
+    assert_linear_time(scrub, text(500), text(8_000), growth=16)
 
 
 @pytest.mark.parametrize(
@@ -5781,20 +5730,11 @@ def test_a_frame_local_s_repr_with_a_spaced_secret_key_is_filtered() -> None:
 def test_the_wider_names_are_read_in_linear_time(unit: str) -> None:
     """The quoted names, pairs, phrases and blanks of #4073 keep the scrub
     linear: each quote, word and blank is read from once."""
-    import time
-
-    def seconds(count: int) -> float:
-        text = unit * count + "password=leak"
-        best = float("inf")
-        for _ in range(3):
-            start = time.perf_counter()
-            scrubbed = crash_report._scrub_log_text(text)
-            best = min(best, time.perf_counter() - start)
-        assert "leak" not in scrubbed
-        return best
-
-    small = seconds(1_000)
-    assert seconds(16_000) < max(48 * small, 0.5)
+    small = unit * 1_000 + "password=leak"
+    large = unit * 16_000 + "password=leak"
+    for text in (small, large):
+        assert "leak" not in crash_report._scrub_log_text(text)
+    assert_linear_time(crash_report._scrub_log_text, small, large, growth=16)
 
 
 def test_the_wider_names_never_send_what_the_scrub_before_filtered(
