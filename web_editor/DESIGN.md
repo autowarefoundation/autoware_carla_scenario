@@ -114,6 +114,10 @@ What Pyodide changes, and how the framework copes:
 - A run takes about 30 s for the starter scenario after a 7-9 s load, in a
   wasm heap of about 460 MB (under Node 22; in Chromium the whole preview,
   load included, took 46 s).
+- A city-sized map (6,800 lanelets, a 95 MB `.xodr`) takes the heap to
+  2.4 GB. Past 2 GiB Pyodide hands a long string returned to JavaScript back
+  as garbage, so `boot.call` leaves every answer in a file, which
+  `app/src/preview/boot.ts` reads.
 
 ### The bundle (`pyodide/bundle.py`)
 

@@ -112,7 +112,8 @@ TOOLS: list[dict[str, Any]] = [
             "browser (Pyodide), on mini-carla, with the STL driver as the ego. "
             "Takes up to a few minutes the first time (the bundle downloads). "
             "Returns the verdict (passed, the message, the simulated time) and "
-            "every pass/fail condition's final status; the user sees the run in "
+            "every pass/fail condition's final status; a run that could not run "
+            "has passed null and the end of its log. The user sees the run in "
             "the editor's Rerun viewer."
         ),
         "inputSchema": {"type": "object", "properties": {}},

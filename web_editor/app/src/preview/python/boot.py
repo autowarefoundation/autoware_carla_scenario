@@ -2,7 +2,7 @@
 
 The worker (``worker.ts``) loads Pyodide and the bundled wheels, writes this
 file and ``grpc_stub.py`` into ``/preview/`` and runs it; then each run calls
-:func:`run` with the document and the map files it wrote, and
+:func:`run` (through :func:`call`) with the document and the map files it wrote, and
 :func:`prune_derived` before the worker saves :func:`derived_dir` to
 IndexedDB.  The run itself is
 the framework's (:mod:`autoware_carla_scenario.authoring.preview`): this file
@@ -17,10 +17,28 @@ import json
 import os
 import shutil
 import sys
+import traceback
 from pathlib import Path
 
 ROOT = Path("/preview")
 RUN_DIR = ROOT / "run"
+
+#: Where :func:`call` leaves its answer, for JavaScript to read.
+ANSWER_FILE = ROOT / "answer.txt"
+
+
+def call(name: str, *args: object) -> bool:
+    """Call this module's function *name*, leaving the string it returns in
+    :data:`ANSWER_FILE`, or its traceback; whether it returned.
+
+    A long string returned to JavaScript arrives as garbage once the wasm heap
+    is past 2 GiB, which a run on a city-sized map reaches; a file does not."""
+    try:
+        answer, returned = globals()[name](*args), True
+    except Exception:
+        answer, returned = traceback.format_exc(), False
+    ANSWER_FILE.write_text(answer, encoding="utf-8")
+    return returned
 
 
 def _install_grpc_stub() -> bool:

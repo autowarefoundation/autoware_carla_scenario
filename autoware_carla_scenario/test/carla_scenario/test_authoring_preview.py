@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
+import yaml
 
 from autoware_carla_scenario import registry
 from autoware_carla_scenario.authoring import preview
@@ -245,6 +246,54 @@ def test_the_document_is_registered_as_an_exported_package_registers_it(
     finally:
         registry.unregister_scenario(doc.id)
         registry.unregister_conf_dir(tmp_path / "conf")
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        {"group": "no_package_ships_this"},
+        {"directory": "/home/someone/maps/mine"},
+        {"source": "git+https://example.com/maps.git@main#mine"},
+    ],
+)
+def test_a_map_only_the_given_files_have_is_run_on_the_files(
+    tmp_path: Path, named: dict[str, str]
+) -> None:
+    doc = new_document()
+    doc.map = doc.map.model_copy(
+        update={**named, "name": "Mine", "no_3d_model_lanelet_ids": [7]}
+    )
+    before = doc.model_copy(deep=True)
+    given = preview._on_given_files(doc, "/m/map.xodr", "/m/map.osm")
+    assert doc == before
+    group = given.map.group
+    assert f"map={group}" in preview.preview_overrides(
+        given, tmp_path, backend="in_process"
+    )
+    try:
+        preview._register(given, tmp_path / "conf")
+        text = (tmp_path / "conf" / "map" / f"{group}.yaml").read_text("utf-8")
+        assert yaml.safe_load(text)["map"] == {
+            "name": "Mine",
+            "source": None,
+            "directory": None,
+            "lanelet2_path": "/m/map.osm",
+            "xodr_path": "/m/map.xodr",
+            "projector_type": None,
+            "overwrite_xodr": False,
+            "no_3d_model_lanelet_ids": [7],
+        }
+    finally:
+        registry.unregister_scenario(doc.id)
+        registry.unregister_conf_dir(tmp_path / "conf")
+
+
+def test_the_documents_map_stands_when_it_is_here_or_a_file_is_missing() -> None:
+    doc = new_document()
+    assert preview._on_given_files(doc, "/m/map.xodr", "/m/map.osm") is doc
+    doc.map.group = "no_package_ships_this"
+    assert preview._on_given_files(doc, None, "/m/map.osm") is doc
+    assert preview._on_given_files(doc, "/m/map.xodr", None) is doc
 
 
 def test_the_outputs_are_read_from_the_run_directory(tmp_path: Path) -> None:
@@ -489,13 +538,16 @@ def test_the_command_prints_only_the_json_line_on_stdout(
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("directory", [None, "/no/such/directory"])
 def test_the_starter_runs_on_mini_carla_and_leaves_a_recording(
-    tmp_path: Path,
+    tmp_path: Path, directory: Optional[str]
 ) -> None:
     pytest.importorskip("stl_driver")
     pytest.importorskip("autoware_carla_scenario_rerun")
     doc_path = tmp_path / "doc.yaml"
-    doc_path.write_text(dump_document_yaml(new_document()), encoding="utf-8")
+    doc = new_document()
+    doc.map.directory = directory
+    doc_path.write_text(dump_document_yaml(doc), encoding="utf-8")
     # mini-carla speaks LibCarla ue58-dev's RPC: the client is chosen before
     # typesafe_carla is imported, so the run is a process of its own, without
     # the TYPESAFE_CARLA_LIB this process's import set.
