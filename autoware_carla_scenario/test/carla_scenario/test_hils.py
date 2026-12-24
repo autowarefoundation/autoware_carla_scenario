@@ -5761,6 +5761,46 @@ def _applied(entity: Any, vehicle: StickyControlVehicle, command: Any) -> None:
     entity._apply(vehicle)
 
 
+@pytest.mark.parametrize(
+    ("backend", "sign"), [("carla", 1), ("mini_carla", -1), ("in_process", -1)]
+)
+def test_an_ackermann_steer_is_converted_to_the_configured_servers_sense(
+    backend: str, sign: int
+) -> None:
+    # The ECUs' steer is positive right, as UE CARLA's; mini-carla's
+    # Ackermann steer is positive left (#4120).
+    from unittest.mock import MagicMock
+
+    from autoware_carla_scenario.entity.hils_entity import HilsEgoEntity
+
+    entity = HilsEgoEntity(server_backend=backend)
+    vehicle = MagicMock()
+    _applied(entity, vehicle, ("ackermann", {"steer": 0.1, "speed": 5.0}))
+    control = vehicle.apply_ackermann_control.call_args.args[0]
+    assert (control.steer, control.speed) == (
+        pytest.approx(sign * 0.1),
+        pytest.approx(5.0),
+    )
+
+
+def test_an_ackermann_steer_follows_the_connected_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import MagicMock
+
+    from autoware_carla_scenario import carla_release
+    from autoware_carla_scenario.entity.hils_entity import HilsEgoEntity
+
+    entity = HilsEgoEntity()
+    monkeypatch.setattr(carla_release, "_server_version", None)
+    carla_release.note_server_version(carla_release.MINI_CARLA_VERSION_TAG)
+    vehicle = MagicMock()
+    _applied(entity, vehicle, ("ackermann", {"steer": 0.1}))
+    assert vehicle.apply_ackermann_control.call_args.args[0].steer == pytest.approx(
+        -0.1
+    )
+
+
 def test_a_stale_brake_after_an_ackermann_command_reaches_carla() -> None:
     # CARLA's client drops a vehicle control equal to the last one it sent
     # through the handle, and an Ackermann control does not change what it
@@ -5815,6 +5855,11 @@ def test_the_runner_builds_the_hils_entity() -> None:
     entity = build_ego_entity(cfg)
     assert isinstance(entity, HilsEgoEntity)
     assert entity.config.port == 7800
+    assert not entity._configured_mini_carla
+    cfg.server = {"backend": "mini_carla"}
+    entity = build_ego_entity(cfg)
+    assert isinstance(entity, HilsEgoEntity)
+    assert entity._configured_mini_carla
     with pytest.raises(ValueError, match="unknown hils setting"):
         build_ego_entity(
             OmegaConf.create({"ego": {"entity": "hils"}, "hils": {"prot": 1}})

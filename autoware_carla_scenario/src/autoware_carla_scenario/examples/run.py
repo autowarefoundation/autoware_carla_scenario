@@ -1458,7 +1458,11 @@ def build_ego_entity(cfg: DictConfig) -> EgoVehicle | None:
             )
         ros2_dict = _to_dict(ros2_cfg)
         control = _control_config(ros2_dict, "ros2")
-        return Ros2EgoEntity(Ros2EgoConfig.from_mapping(ros2_dict), control)
+        return Ros2EgoEntity(
+            Ros2EgoConfig.from_mapping(ros2_dict),
+            control,
+            server_backend=server_backend(cfg),
+        )
 
     if entity == "hils":
         # ECUs under test drive the ego, through the HILS bridge resident on
@@ -1472,6 +1476,7 @@ def build_ego_entity(cfg: DictConfig) -> EgoVehicle | None:
         return HilsEgoEntity(
             _hils_config(cfg),
             episode_name=str(scenario_cfg.get("name", "")),
+            server_backend=server_backend(cfg),
         )
 
     # Unreachable: ego_entity_name() refused any other name.

@@ -566,7 +566,7 @@ fields:
 | `commands.mode` | Fields | CARLA |
 | --- | --- | --- |
 | `control` | `throttle`, `brake` (0-1), `steer` (-1-1, positive right), `hand_brake`, `reverse`, `manual_gear_shift` (0/1), `gear` | `VehicleControl` |
-| `ackermann` | `steer` (rad, positive right), `steer_speed` (rad/s), `speed` (m/s; negative reverses), `acceleration` (m/s²), `jerk` (m/s³) | `VehicleAckermannControl` |
+| `ackermann` | `steer` (rad, positive right, as UE CARLA; negated for mini-carla, whose Ackermann steering is positive left), `steer_speed` (rad/s), `speed` (m/s; negative reverses), `acceleration` (m/s²), `jerk` (m/s³) | `VehicleAckermannControl` |
 
 An `ackermann` `speed` is signed: CARLA's Ackermann controller engages reverse for
 a negative target speed, once the vehicle is (nearly) standing still, and brakes to

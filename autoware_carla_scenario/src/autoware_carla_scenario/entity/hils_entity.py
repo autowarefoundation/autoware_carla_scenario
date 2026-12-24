@@ -31,6 +31,8 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Dict, Mapping, Optional, Sequence, Tuple, Union
 
+from ..carla_release import server_is_mini_carla
+from ..driver.control_output import server_ackermann_steer
 from ..hils.protocol import (
     COMMAND_FIELDS,
     DEFAULT_PORT,
@@ -42,6 +44,12 @@ from ..hils.protocol import (
 )
 from ..entity_role import EntityRole
 from ..number_settings import check_port
+from ..server import (
+    BACKEND_CARLA,
+    BACKEND_IN_PROCESS,
+    BACKEND_MINI_CARLA,
+    check_backend,
+)
 from .externally_driven import ExternallyDrivenEgo
 from .registry import find_vehicle_entity
 
@@ -169,12 +177,18 @@ class HilsEgoEntity(ExternallyDrivenEgo):
     Args:
         config: Where the bridge is.  ``None`` uses the defaults.
         episode_name: The scenario's name, which the bridge logs.
+        server_backend: The configured ``server.backend``, whose Ackermann
+            steering convention applies until the connected server is
+            identified (``server_is_mini_carla``), for ``ackermann`` mode.
     """
 
     stack_name: str = "HILS"
 
     _config: HilsEgoConfig
     _episode_name: str
+    #: Whether ``server.backend`` is mini-carla's, in a process or in this
+    #: interpreter: its Ackermann steering is positive left.
+    _configured_mini_carla: bool
     _sock: Optional[socket.socket]
     _reader: Optional[LineReader]
     _ready: bool
@@ -186,9 +200,18 @@ class HilsEgoEntity(ExternallyDrivenEgo):
     _dropped: int
 
     def __init__(
-        self, config: Optional[HilsEgoConfig] = None, episode_name: str = ""
+        self,
+        config: Optional[HilsEgoConfig] = None,
+        episode_name: str = "",
+        *,
+        server_backend: str = BACKEND_CARLA,
     ) -> None:
         super().__init__()
+        check_backend(server_backend)
+        self._configured_mini_carla = server_backend in (
+            BACKEND_MINI_CARLA,
+            BACKEND_IN_PROCESS,
+        )
         self._config = config if config is not None else HilsEgoConfig()
         self._episode_name = episode_name
         self._sock = None
@@ -524,7 +547,14 @@ class HilsEgoEntity(ExternallyDrivenEgo):
             self._send_ackermann_control(
                 actor,
                 _carla.VehicleAckermannControl(
-                    steer=fields.get("steer", 0.0),
+                    # The ECUs' steer is positive right, as UE CARLA's:
+                    # the server's convention from positive left.
+                    steer=server_ackermann_steer(
+                        -fields.get("steer", 0.0),
+                        positive_left=server_is_mini_carla(
+                            default=self._configured_mini_carla
+                        ),
+                    ),
                     steer_speed=fields.get("steer_speed", 0.0),
                     # Signed: CARLA's Ackermann controller reverses for a
                     # negative target speed.
