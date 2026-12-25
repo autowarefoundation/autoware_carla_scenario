@@ -2835,7 +2835,7 @@ Both builds run on the stage's own interpreter (<code>uv build --python</code>),
 others, and a package exported from the Scenario Editor pins the exact patch
 release it was exported with.</p>
 <p>The runtime is <strong>not</strong> Alpine, and cannot be. <code>typesafe-carla</code> (its native
-library), <code>opencv-python-headless</code> and <code>simple-lanelet2</code> publish manylinux
+library) and <code>simple-lanelet2</code> publish manylinux
 wheels only. There is no musllinux wheel to fall back to, so a musl runtime
 cannot install them at all. Debian slim is the smallest base that runs the
 code.</p>
@@ -2871,7 +2871,7 @@ the one that changes on every commit:</p>
 <tr>
 <td>2</td>
 <td><code>deps</code></td>
-<td>The rest of the framework's third-party dependency closure — OpenCV, scipy, numpy, the matplotlib stack, …</td>
+<td>The rest of the framework's third-party dependency closure — scipy, numpy, Pillow, the matplotlib stack, …</td>
 <td><code>uv.lock</code>, <code>python-version</code> or the base image changes</td>
 </tr>
 <tr>
@@ -2977,14 +2977,18 @@ CARLA 0.10.0 client (before the move to typesafe_carla):</p>
 </tbody>
 </table>
 <ul>
-<li><strong>Headless OpenCV.</strong> The framework's only OpenCV calls are <code>imencode</code> and
-  <code>pointPolygonTest</code>; there is no <code>imshow</code> or <code>namedWindow</code> anywhere, so the GUI
-  build's GTK/GStreamer payload is dead weight. Dropping it also removes the
+<li><strong>Headless OpenCV.</strong> The framework's only OpenCV calls were <code>imencode</code> and
+  <code>pointPolygonTest</code>; there was no <code>imshow</code> or <code>namedWindow</code> anywhere, so the GUI
+  build's GTK/GStreamer payload was dead weight. Dropping it also removed the
   <em>last</em> external shared-library dependency: every <code>.so</code> in the venv now needs
   nothing beyond glibc, <code>libgcc_s</code>, <code>libstdc++</code> and <code>libz</code>, all of which the
   base image already has. The runtime therefore installs no apt packages and
   carries no apt layer (the <code>with-ffmpeg</code> input went with the video in
-  15.0.0).</li>
+  15.0.0). OpenCV itself has since gone too: the framework encodes and
+  decodes its camera images with Pillow (already in the closure through
+  <code>carla-driver-interface</code>), as newer <code>opencv-python-headless</code> wheels need
+  numpy 2. The table was measured with OpenCV in the image; the image is now
+  lighter by the whole <code>opencv-python-headless</code> wheel.</li>
 <li>
 <p><strong>The <code>slim</code> pass</strong> (on by default, <code>slim: "false"</code> to disable) drops
   byte-code caches, vendored test suites, C headers and Cython sources (about
@@ -2995,12 +2999,11 @@ CARLA 0.10.0 client (before the move to typesafe_carla):</p>
   keeps every type stub (<code>.pyi</code>, a few MB): the scenario check's ty resolves
   imports from them, and some packages ship their API only as stubs
   -- simple-lanelet2's <code>lanelet2.core</code>, <code>lanelet2.geometry</code> and the rest sit
-  beside its extension module as <code>.pyi</code> alone, and OpenCV's API is only in
-  <code>cv2/__init__.pyi</code>. Without them the check refuses the built-in <code>cut_in</code>
+  beside its extension module as <code>.pyi</code> alone. Without them the check refuses the built-in <code>cut_in</code>
   with <em>"Cannot resolve imported module <code>lanelet2.geometry</code>"</em> (#3139), so the
-  build also runs ty on a program that imports both and fails if ty reports an
+  build also runs ty on a program that imports them and fails if ty reports an
   error. The pass then runs <code>strip --strip-unneeded</code> over every bundled
-  shared object (64 MB) — the manylinux wheels for scipy, numpy and OpenCV
+  shared object (64 MB) — the manylinux wheels for scipy and numpy
   ship unstripped. Stripping leaves the dynamic symbol table intact. The
   whole of mypy's bundled typeshed (<code>mypy/typeshed/</code>, about 3 MB) is kept,
   its <code>include</code> and <code>tests</code> directories too: the image runs mypy for the scenario check's always-false comparisons and
@@ -3025,8 +3028,8 @@ extension modules and fails right there if anything did break.
 <p>The <a href="#layer-layout">layer layout</a> does not change any of these totals — the
 same bytes are simply split across four layers instead of one, so that a
 rebuild transfers only the layers that changed.</p>
-<p>What is left is dominated by dependencies with no smaller variant: OpenCV,
-scipy and numpy.</p>
+<p>What is left is dominated by dependencies with no smaller variant: scipy
+and numpy.</p>
 <h2 id="pinning-the-carla-client-and-everything-else">Pinning the CARLA client — and everything else<a class="headerlink" href="#pinning-the-carla-client-and-everything-else" title="Permanent link">&para;</a></h2>
 <p>The client is the <code>typesafe-carla</code> that <code>uv.lock</code> pins (CARLA UE5: the wheel's
 LibCarla is built from a CARLA ref, which the build prints), loaded before
@@ -3269,7 +3272,7 @@ the image runs as UID 1000, which must be able to write to it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 21, 2026 03:44:38 UTC"><span class="timeago" datetime="2026-12-21T03:44:38+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 21, 2026 03:44:38 UTC">2026-12-21</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 25, 2026 03:40:29 UTC"><span class="timeago" datetime="2026-12-25T03:40:29+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 25, 2026 03:40:29 UTC">2026-12-25</span>
   </span>
 
     
