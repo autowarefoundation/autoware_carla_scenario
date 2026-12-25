@@ -180,10 +180,10 @@ _DEPENDENCY_IMPORT_NAMES: frozenset[str] = frozenset(
     {
         "autoware_lanelet2_extension_python",  # simple-lanelet2
         "carla_driver_interface",
-        "cv2",  # opencv-python-headless
         "dotenv",  # python-dotenv
         "google",  # protobuf
         "grpc",  # grpcio
+        "hilspy",
         "hydra",  # hydra-core
         "jinja2",
         "lanelet2",  # simple-lanelet2
@@ -195,6 +195,7 @@ _DEPENDENCY_IMPORT_NAMES: frozenset[str] = frozenset(
         "openodd",  # openodd-py
         "orjson",
         "packaging",
+        "PIL",  # pillow
         "pydantic",
         "pytest",
         "roadgen",
@@ -224,6 +225,7 @@ _DEPENDENCY_DISTRIBUTION_NAMES: frozenset[str] = frozenset(
         "autoware-carla-scenario-t4",
         "carla-driver-interface",
         "grpcio",
+        "hilspy",
         "hydra-core",
         "jinja2",
         "lxml",
@@ -231,10 +233,10 @@ _DEPENDENCY_DISTRIBUTION_NAMES: frozenset[str] = frozenset(
         "mypy",
         "numpy",
         "omegaconf",
-        "opencv-python-headless",
         "openodd-py",
         "orjson",
         "packaging",
+        "pillow",
         "protobuf",
         "pydantic",
         "pytest",

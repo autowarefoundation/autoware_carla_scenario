@@ -202,8 +202,8 @@ _UNPINNED = {
 }
 
 #: Modules whose ``open`` opens no text file (descriptors, archives,
-#: compressed files, a browser).
-_NOT_TEXT = {"os", "tarfile", "gzip", "bz2", "lzma", "zipfile", "webbrowser"}
+#: compressed files, a browser, an image: Pillow's ``PIL.Image``).
+_NOT_TEXT = {"os", "tarfile", "gzip", "bz2", "lzma", "zipfile", "webbrowser", "Image"}
 
 
 def _unpinned_text_calls(source: str) -> list[ast.Call]:

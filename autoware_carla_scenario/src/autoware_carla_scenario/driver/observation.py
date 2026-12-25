@@ -23,7 +23,6 @@ from typing import TYPE_CHECKING, List, Optional, Tuple, cast
 import numpy as np
 import numpy.typing as npt
 
-from ..platform_dependency import missing_dependency
 from ..utils.vehicles import WHEEL_UNIT_SCALES, wheel_unit_scale
 from .base import EgoObservation
 from .geometry import Pose, Trajectory
@@ -593,20 +592,18 @@ def encode_frame_jpeg(
     Returns:
         The encoded bytes, or ``None`` if the encoder failed.
     """
-    try:
-        import cv2  # noqa: PLC0415
-    except ImportError as exc:
-        raise missing_dependency(
-            "opencv-python-headless", "JPEG-encoding a driver camera image", "cv2"
-        ) from exc
+    import io  # noqa: PLC0415
 
-    success, buffer = cv2.imencode(
-        ".jpg", image_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)]
-    )
-    if not success:
+    from PIL import Image  # noqa: PLC0415
+
+    buffer = io.BytesIO()
+    try:
+        rgb = np.ascontiguousarray(image_bgr[:, :, ::-1], dtype=np.uint8)
+        Image.fromarray(rgb).save(buffer, format="JPEG", quality=int(quality))
+    except (OSError, ValueError, TypeError):
         logger.warning("JPEG encoding failed for a %s frame", image_bgr.shape)
         return None
-    return buffer.tobytes()
+    return buffer.getvalue()
 
 
 def _leads_onto(

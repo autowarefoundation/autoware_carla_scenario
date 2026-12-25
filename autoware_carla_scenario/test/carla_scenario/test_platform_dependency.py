@@ -1,6 +1,6 @@
 """The dependencies Pyodide lacks are imported where they are used (#3570).
 
-grpcio, OpenCV, Z3, ty and mypy are marked out of the dependencies on
+grpcio, Z3, ty and mypy are marked out of the dependencies on
 ``sys_platform == 'emscripten'``: importing the framework and its run module
 must not import them, and the code that needs one fails naming it.
 """
@@ -32,7 +32,7 @@ _BLOCKER = textwrap.dedent(
     import sys
     import traceback
 
-    BLOCKED = {"grpc", "cv2", "z3", "ty", "mypy"}
+    BLOCKED = {"grpc", "z3", "ty", "mypy"}
     SEEN = []
 
     class Blocker(importlib.abc.MetaPathFinder):

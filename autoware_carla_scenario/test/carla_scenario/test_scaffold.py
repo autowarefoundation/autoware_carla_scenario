@@ -206,7 +206,7 @@ class TestReservedPackageNames:
             ("openodd_py", "openodd-py"),
             ("protobuf", "protobuf"),
             ("grpcio", "grpcio"),
-            ("opencv_python_headless", "opencv-python-headless"),
+            ("pillow", "pillow"),
             ("python_dotenv", "python-dotenv"),
             ("autoware_carla_scenario_rerun", "autoware-carla-scenario-rerun"),
             ("autoware-carla-scenario-t4", "autoware-carla-scenario-t4"),

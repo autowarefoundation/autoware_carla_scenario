@@ -7,7 +7,7 @@
 # Wheels are built on Alpine (everything here is pure Python), installed into a
 # throwaway Debian stage, and only the finished virtualenv reaches the runtime.
 # The runtime cannot be Alpine -- typesafe-carla (its native library),
-# opencv-python-headless and simple-lanelet2 publish manylinux wheels only.
+# and simple-lanelet2 publish manylinux wheels only.
 #
 # The CARLA client is typesafe_carla (`import typesafe_carla.carla as carla`),
 # a Python package over a native library its wheel carries: nothing is
@@ -221,17 +221,16 @@ RUN set -eu; \
 #
 # ty is checked as well, on a program using modules it can only resolve from
 # their stubs: simple-lanelet2 ships `lanelet2.geometry` and the rest only as
-# `.pyi` beside its extension module, and OpenCV's API is only in
-# `cv2/__init__.pyi`. A slim pass that drops them leaves the scenario check
+# `.pyi` beside its extension module. A slim pass that drops them leaves the scenario check
 # refusing the built-in cut_in with "Cannot resolve imported module
 # `lanelet2.geometry`" (#3139).
 RUN --mount=type=tmpfs,target=/opt/venv \
     sh /usr/local/bin/venv-layer.sh normalize /export \
     && sh /usr/local/bin/venv-layer.sh stack /export /opt/venv \
-    && /opt/venv/bin/python -c "import typesafe_carla.carla as carla, cv2, lanelet2, numpy, scipy.interpolate; from importlib.metadata import version; from typesafe_carla import paths; carla.Location(1.0, 2.0, 3.0); print('typesafe-carla ' + version('typesafe-carla') + ' (CARLA ' + paths.native_info()['carla_git_ref'] + '); native extension modules import cleanly')" \
+    && /opt/venv/bin/python -c "import typesafe_carla.carla as carla, lanelet2, numpy, scipy.interpolate; from PIL import Image; from importlib.metadata import version; from typesafe_carla import paths; carla.Location(1.0, 2.0, 3.0); print('typesafe-carla ' + version('typesafe-carla') + ' (CARLA ' + paths.native_info()['carla_git_ref'] + '); native extension modules import cleanly')" \
     && out="$(/opt/venv/bin/python -m mypy --config-file= --no-incremental --cache-dir=/dev/null --show-error-codes -c "$(printf 'from typing import Optional\ndef f(x: Optional[int]) -> int:\n    return x\n')" 2>&1 || true)" \
     && if printf '%s\n' "${out}" | grep -q '\[return-value\]'; then echo 'mypy reads its typeshed'; else printf '%s\n' "${out}" >&2; exit 1; fi \
-    && printf 'import cv2\nimport lanelet2.geometry\n\nlanelet2.geometry.distance\ncv2.imencode\n' > /tmp/ty-stubs.py \
+    && printf 'import lanelet2.geometry\n\nlanelet2.geometry.distance\n' > /tmp/ty-stubs.py \
     && if out="$(/opt/venv/bin/ty check --python /opt/venv/bin/python --config-file=/dev/null --no-progress --output-format concise /tmp/ty-stubs.py 2>&1)"; then echo 'ty reads the stub-only modules'; else printf '%s\n' "${out}" >&2; exit 1; fi
 
 
@@ -240,9 +239,9 @@ RUN --mount=type=tmpfs,target=/opt/venv \
 # ---------------------------------------------------------------------------
 FROM ${RUNTIME_BASE} AS runtime
 
-# The runtime installs no packages and carries no apt layer: after the move to
-# opencv-python-headless (and the video's removal, which took ffmpeg with it)
-# the venv needs nothing beyond the glibc, libgcc_s, libstdc++ and libz the
+# The runtime installs no packages and carries no apt layer: with OpenCV's GUI
+# build gone (and then OpenCV itself, for Pillow) and the video's removal,
+# which took ffmpeg with it, the venv needs nothing beyond the glibc, libgcc_s, libstdc++ and libz the
 # base image already has.
 
 # The virtualenv comes first and the RUN layer below follows it, because a

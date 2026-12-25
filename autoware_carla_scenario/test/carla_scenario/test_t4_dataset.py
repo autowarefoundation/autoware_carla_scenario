@@ -23,7 +23,10 @@ from autoware_carla_scenario.driver.base import (
     DriverClientConfig,
     DriverLidarConfig,
 )
-from autoware_carla_scenario.driver.observation import rear_axle_offset
+from autoware_carla_scenario.driver.observation import (
+    encode_frame_jpeg,
+    rear_axle_offset,
+)
 from autoware_carla_scenario.sensor import carla_lidar
 from autoware_carla_scenario.t4 import (
     LIDAR_CHANNEL,
@@ -1541,11 +1544,9 @@ def test_a_new_fed_sweep_whose_snapshot_is_gone_is_dropped(
 
 
 def _jpeg() -> bytes:
-    import cv2  # noqa: PLC0415
-
-    ok, encoded = cv2.imencode(".jpg", np.zeros((48, 64, 3), dtype=np.uint8))
-    assert ok
-    return encoded.tobytes()
+    encoded = encode_frame_jpeg(np.zeros((48, 64, 3), dtype=np.uint8), quality=95)
+    assert encoded is not None
+    return encoded
 
 
 def _sweeps(root: Path) -> list[np.ndarray]:
@@ -1646,11 +1647,9 @@ def test_a_camera_slower_than_the_policy_writes_no_empty_samples(
 def _jpeg_of(value: int) -> bytes:
     """A JPEG frame of its own: grey at *value*, so each rendered frame's
     bytes tell it from the others."""
-    import cv2  # noqa: PLC0415
-
-    ok, encoded = cv2.imencode(".jpg", np.full((48, 64, 3), value, dtype=np.uint8))
-    assert ok
-    return encoded.tobytes()
+    encoded = encode_frame_jpeg(np.full((48, 64, 3), value, dtype=np.uint8), quality=95)
+    assert encoded is not None
+    return encoded
 
 
 def _written_jpegs(root: Path) -> dict[str, list[bytes]]:

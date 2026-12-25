@@ -275,7 +275,13 @@ The package's runtime dependencies (declared in `pyproject.toml`):
   network `MapManager` / `to_opendrive` read; each road's reference line and
   elevation are sampled from its XML with numpy (`maps/opendrive_reader.py`,
   #3876)
-- `opencv-python-headless>=4.8` — JPEG (and PNG) encoding of the camera frames sent to a driver policy and to HILS devices (headless: the package makes no GUI calls)
+- `pillow>=10.0` — JPEG (and PNG) encoding of the camera frames sent to a
+  driver policy and to HILS devices, and decoding a T4 dataset's images into
+  a T4Scene. It replaced `opencv-python-headless`, whose newest wheels need
+  numpy 2: a plain install under ROS 2 Jazzy then put a numpy 2 in
+  `~/.local` over the system numpy 1.x that ROS 2's compiled modules
+  (`cv_bridge`, ...) are built against. Pillow needs no numpy, and Ubuntu
+  24.04's `python3-pil` (10.2) already satisfies the floor
 - `numpy>=1.21`
 - `pytest>=9.0.1`
 - `mypy>=1.19.0` — the static check's None check (`scenario-check`)
@@ -298,6 +304,11 @@ The package's runtime dependencies (declared in `pyproject.toml`):
 - `orjson>=3.13.0` — serialises the trajectory log
 - `sentry-sdk>=2.20,<4` (2.x and 3.x) — builds the [crash reports](crash_reports.md), written
   to files; nothing is sent unless `SCENARIO_CRASH_REPORT_DSN` is set
+- `hilspy>=0.19,<0.20` (not on Pyodide) — the [HILS bridge](hils.md)'s
+  channels (`scenario-hils`). A dependency rather than only an extra, as
+  `mini-carla` is, so an installation that requests no extras (rosdep's
+  `python3-autoware-carla-scenario-pip` key) has it; the `hils` extra is
+  kept, and adds nothing
 
 ## Troubleshooting
 

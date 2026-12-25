@@ -12,7 +12,7 @@ this repository controls:
   virtualenv (some packages ship their API only as stubs) and whose mypy reads
   the standard library from its bundled typeshed (:data:`PRUNE_KEEP_TREES`);
 * run ``strip --strip-unneeded`` over the bundled shared objects, which the
-  wheels for scipy, numpy and OpenCV ship unstripped.
+  wheels for scipy and numpy ship unstripped.
 
 Stripping is verified rather than trusted.  GNU binutils up to and including
 2.40 (the version in Debian bookworm) rewrites some shared objects into a
@@ -47,8 +47,7 @@ PRUNE_DIRS = frozenset({"__pycache__", "tests", "include"})
 #: Files that only a compiler reads.  Not ``.pyi``: the image runs the scenario
 #: check, and ty resolves imports from stubs.  simple-lanelet2 ships
 #: ``lanelet2.core``, ``lanelet2.geometry`` and the rest only as ``.pyi``
-#: beside its extension module, and OpenCV's API is only in
-#: ``cv2/__init__.pyi`` -- without them ``import lanelet2.geometry`` is
+#: beside its extension module -- without them ``import lanelet2.geometry`` is
 #: ``import-not-found`` and the runner refuses the built-in ``cut_in`` (#3139).
 #: Nor only the stub-only ones: where a ``.pyi`` sits beside a ``.py``, ty reads
 #: the stub, not the source (numpy's), so dropping it would change what the

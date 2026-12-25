@@ -90,8 +90,12 @@ scenario, but an ego spawned after it does.
 
 ## Running it
 
-The bridge is the `hils` extra. With [uv](https://docs.astral.sh/uv/), one
-command installs it in a cached environment and runs it:
+The bridge comes with the package: hilspy is one of its dependencies, so a
+plain `pip install autoware-carla-scenario` (rosdep's
+`python3-autoware-carla-scenario-pip` key, too) has it. The `hils` extra
+is kept for the commands below and adds nothing. With
+[uv](https://docs.astral.sh/uv/), one command installs it in a cached
+environment and runs it:
 
 ```bash
 # Write a commented example configuration and edit it.
