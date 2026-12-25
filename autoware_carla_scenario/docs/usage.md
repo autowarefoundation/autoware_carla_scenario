@@ -1037,12 +1037,30 @@ sample's number and the key. So:
   so its values moved when another match appeared or was excluded; the values
   every route case draws changed with the fix;
 - adding a distribution does not move the values the others draw;
-- two scenarios drawing the same key (`ego.initial_speed_kmh`) do not draw the
-  same values;
+- the seed uses `scenario.name`, the registered class name. For example,
+  `cut_in/left` and `cut_in/right` both use `cut_in`. With the same seed,
+  case overrides, sample index and distribution for `ego.initial_speed_kmh`,
+  both variants draw the same speed. This lets you compare the two directions
+  at matched speeds. To sample them separately, set a different `sweep.seed`
+  for each variant and record both seeds for replay;
 - `sweep.seed` draws another set of values without moving the run's other
   randomness (the traffic, the pedestrians), which follows the run's `seed`. It seeds
   only these draws: the ODD sample's follow `sweep.odd_sample.seed`, so a
   `sweep.seed` in a sweep with no distribution is refused (#3125).
+
+To see the pairing without running CARLA, replace each side's lanelet sweep
+with the same speed distribution. This removes differences in lanelet
+overrides so you can compare the speed draws sample by sample.
+
+```bash
+scenario-expand scenario=cut_in/left '~sweep' \
+  '+sweep={constraints: {ego.initial_speed_kmh: [{type: uniform, low: 20, high: 40}]}, samples: 2, seed: 41}'
+scenario-expand scenario=cut_in/right '~sweep' \
+  '+sweep={constraints: {ego.initial_speed_kmh: [{type: uniform, low: 20, high: 40}]}, samples: 2, seed: 41}'
+```
+
+For separate draws, keep `seed: 41` for the left and use `seed: 42` for the
+right inside `+sweep`. Repeating either command replays its two speeds.
 
 `sweep.case_index` counts the drawn cases.
 
