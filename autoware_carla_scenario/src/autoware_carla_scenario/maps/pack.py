@@ -23,9 +23,10 @@ Hugging Face is public, and read without one):
   (``opendrive``) the road network the run reads.
 * **Running on it** (:meth:`MapPack.deploy`, once the server is up): the pack
   is installed into :func:`packs_dir` and mounted on the server, so
-  ``load_world(map.name)`` finds it.  A pack already mounted is left as it is,
-  and nothing is downloaded twice: the install is made from the same cached,
-  verified tarball.
+  ``load_world(map.name)`` finds it.  The same version already mounted is
+  left as it is, another version of it or another pack providing the map is
+  refused, and nothing is downloaded twice: the install is made from the same
+  cached, verified tarball.
 
 Nothing here is imported unless a config names a pack, and carla-pack-registry
 and the CARLA client are only imported when they are used.
