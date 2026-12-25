@@ -24,6 +24,7 @@ from ..value_text import huge_integer
 from .signals import SIGNALS
 
 __all__ = [
+    "CAMERA_BLUEPRINTS",
     "CAMERA_PREFIX",
     "CLOCKS",
     "LIDAR_BLUEPRINT",
@@ -44,9 +45,24 @@ __all__ = [
 CLOCKS: Tuple[str, ...] = ("simulation", "wall")
 
 #: The sensors a device can carry: a ray-cast LiDAR (with a ``lidar:``
-#: codec) and the cameras (whose frames are BGRA images).
+#: codec) and the cameras whose raw data is a BGRA image, 4 bytes a pixel
+#: (CARLA's ``carla.Image``), which is what a camera frame is made of
+#: (:func:`~.measurements.camera_frame`).  The other ``sensor.camera.*``
+#: blueprints measure something else -- ``optical_flow`` two float32 a
+#: pixel, ``dvs`` 13-byte events -- and are refused rather than attached to
+#: send nothing (#4159).
 LIDAR_BLUEPRINT = "sensor.lidar.ray_cast"
 CAMERA_PREFIX = "sensor.camera."
+CAMERA_BLUEPRINTS: Tuple[str, ...] = tuple(
+    CAMERA_PREFIX + name
+    for name in (
+        "rgb",
+        "depth",
+        "semantic_segmentation",
+        "instance_segmentation",
+        "normals",
+    )
+)
 
 #: When the bridge runs a lifecycle's steps:
 #:
@@ -82,7 +98,8 @@ class SensorSpec:
     """A CARLA sensor the bridge attaches to the ego, forwarding what it measures.
 
     Attributes:
-        blueprint: ``sensor.lidar.ray_cast`` or a ``sensor.camera.*``.
+        blueprint: ``sensor.lidar.ray_cast`` or one of
+            :data:`CAMERA_BLUEPRINTS`.
         transform: ``(x, y, z, roll, pitch, yaw)`` relative to the ego, in
             CARLA's convention (metres, degrees; y right).
         attributes: Blueprint attributes, as strings.

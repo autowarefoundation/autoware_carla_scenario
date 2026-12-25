@@ -73,6 +73,7 @@ from .protocol import (
     parse_address,
 )
 from .sensor_spec import (
+    CAMERA_BLUEPRINTS,
     CAMERA_PREFIX,
     CLOCKS,
     LIDAR_BLUEPRINT,
@@ -739,7 +740,7 @@ def _sensor(value: Any, codec: str, where: str) -> SensorSpec:
                 f"not {codec!r}"
             )
         _lidar_attributes(spec.attributes, f"{where}.attributes")
-    elif blueprint.startswith(CAMERA_PREFIX):
+    elif blueprint in CAMERA_BLUEPRINTS:
         if codec_name != "raw":
             raise HilsConfigError(
                 f"{where}: camera frames are sent raw (codec raw), not {codec!r}"
@@ -749,10 +750,16 @@ def _sensor(value: Any, codec: str, where: str) -> SensorSpec:
                 f"{where}.encoding: {spec.encoding!r} is not one of "
                 f"{', '.join(CAMERA_ENCODINGS)}"
             )
+    elif blueprint.startswith(CAMERA_PREFIX):
+        # Its raw data is not a BGRA image: every frame would fail (#4159).
+        raise HilsConfigError(
+            f"{where}.blueprint: {blueprint!r} is not a camera whose raw data is "
+            f"a BGRA image; one of {', '.join(CAMERA_BLUEPRINTS)}"
+        )
     else:
         raise HilsConfigError(
             f"{where}.blueprint: {blueprint!r} is neither {LIDAR_BLUEPRINT} nor a "
-            f"{CAMERA_PREFIX}* camera"
+            f"camera ({', '.join(CAMERA_BLUEPRINTS)})"
         )
     return spec
 

@@ -275,6 +275,23 @@ def test_a_sensor_s_codec_name_is_read_in_any_case(codec: str, blueprint: str) -
 
 
 @pytest.mark.parametrize(
+    "blueprint",
+    [
+        "sensor.camera.rgb",
+        "sensor.camera.depth",
+        "sensor.camera.semantic_segmentation",
+        "sensor.camera.instance_segmentation",
+        "sensor.camera.normals",
+    ],
+)
+def test_a_camera_whose_raw_data_is_bgra_is_accepted(blueprint: str) -> None:
+    # Their raw data is a BGRA image, what a camera frame is made of (#4159).
+    sensor = parse_config(_device(sensor={"blueprint": blueprint})).devices[0].sensor
+    assert sensor is not None and sensor.blueprint == blueprint
+    assert not sensor.is_lidar
+
+
+@pytest.mark.parametrize(
     "codec, blueprint, refusal",
     [
         ("RAW", "sensor.lidar.ray_cast", "lidar:MODEL codec"),
@@ -355,6 +372,17 @@ def test_fields_are_constants_signals_or_scaled_signals() -> None:
             "'gif'",
         ),
         (_device(sensor={"blueprint": "sensor.other.gnss"}), "neither"),
+        # Cameras whose raw data is not a BGRA image: every frame would fail,
+        # and the ECU get none (#4159).
+        (
+            _device(sensor={"blueprint": "sensor.camera.optical_flow"}),
+            r"d\.sensor\.blueprint: 'sensor\.camera\.optical_flow' is not a camera "
+            r"whose raw data is a BGRA image; one of sensor\.camera\.rgb, ",
+        ),
+        (
+            _device(sensor={"blueprint": "sensor.camera.dvs"}),
+            r"d\.sensor\.blueprint: 'sensor\.camera\.dvs' is not a camera",
+        ),
         (
             _device(sensor={"blueprint": "sensor.camera.rgb", "transform": {"w": 1}}),
             "unknown key",
@@ -1351,6 +1379,9 @@ def test_camera_frames_in_every_encoding() -> None:
         )
     with pytest.raises(ValueError, match="unknown camera encoding"):
         camera_frame(raw, 3, 2, "gif")
+    # Not a BGRA image of that size (an optical flow's two float32 a pixel).
+    with pytest.raises(ValueError, match="a 3x2 BGRA frame is 24 bytes, got 48"):
+        camera_frame(bytes(48), 3, 2, "bgra")
 
 
 # -- the bridge, against a fake CARLA ---------------------------------------------

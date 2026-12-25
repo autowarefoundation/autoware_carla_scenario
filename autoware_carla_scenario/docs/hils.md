@@ -515,8 +515,14 @@ front_camera:
     - A revolution without points (only sky in view, a narrow field of view,
       `dropoff_general_rate` near 1) is not sent; the first measurement
       without points is logged.
-- **Cameras** (`sensor.camera.*`, codec `raw`). Each image is one frame,
-  in `encoding`: `bgra` (CARLA's raw image), `bgr`, `rgb`, `jpeg` or `png`.
+- **Cameras** (codec `raw`) whose raw data is a BGRA image:
+  `sensor.camera.rgb`, `sensor.camera.depth`,
+  `sensor.camera.semantic_segmentation`,
+  `sensor.camera.instance_segmentation` and `sensor.camera.normals`. Each
+  image is one frame, in `encoding`: `bgra` (CARLA's raw image), `bgr`,
+  `rgb`, `jpeg` or `png`. The other cameras (`sensor.camera.optical_flow`,
+  `sensor.camera.dvs`) measure no image and are refused when the
+  configuration is loaded.
   `v4l2://` makes it a V4L2 camera any client on the PC sees (hilspy built
   with its `v4l2` feature, and v4l2loopback: hilspy's README, "Cameras");
   `udp://` or `tcp://` send the bytes.
