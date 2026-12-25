@@ -1010,6 +1010,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         assert self._map is not None
         from ..driver.hdmap_export import MAP_FORMATS, export_map  # noqa: PLC0415
 
+        local_offset = _given_map_offset(self._config.lanelet2_path)
         if self._t4 is not None and self._config.t4_scene_map == "map_set":
             # The scenes go on the set's Lanelet2 map: write the set without
             # them first, then again with the map they reference.
@@ -1019,6 +1020,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 map_dir,
                 ("lanelet2",),
                 lanelet2_path=self._config.lanelet2_path,
+                local_offset=local_offset,
             )
             self._t4.use_map(Path(map_dir) / plain / MAP_FORMATS["lanelet2"])
         resource = None if self._t4 is None else self._t4.map_resource
@@ -1028,6 +1030,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             map_dir,
             self._config.map_formats,
             lanelet2_path=self._config.lanelet2_path,
+            local_offset=local_offset,
             t4_map=(
                 None
                 if resource is None
@@ -2045,3 +2048,35 @@ def _live_t4_scene(
             for camera in (config.cameras if config.t4_scene_cameras else ())
         ],
     )
+
+
+def _given_map_offset(
+    lanelet2_path: Optional[str],
+) -> Optional[Tuple[float, float, float]]:
+    """The offset to move the given Lanelet2 map (``driver.lanelet2_path``)
+    into the ``local`` frame by, for :func:`export_map`'s ``local_offset``.
+
+    Only the run's own map (the file the ``MapManager`` read, ``map.pack`` or
+    ``map.lanelet2_path``) is known to be in the map frame -- the run's MGRS
+    offset away from ``local``, which is how the ``MapManager`` reads it. Any
+    other file is taken to be in the ``local`` frame already (as
+    carla-ue5-maps' are) and copied as it is: ``None``.
+    """
+    if lanelet2_path is None:
+        return None
+    from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+
+    manager = MapManager.get_instance()
+    try:
+        own = Path(manager.lanelet2_path)
+        offset = (*manager.mgrs_offset, manager.z_offset)
+    except RuntimeError:
+        return None
+    given = Path(lanelet2_path).expanduser()
+    try:
+        same = given.resolve() == own.resolve() or given.samefile(own)
+    except OSError:
+        same = False
+    if not same:
+        return None
+    return (float(offset[0]), float(offset[1]), float(offset[2]))

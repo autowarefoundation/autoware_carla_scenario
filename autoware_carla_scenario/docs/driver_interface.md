@@ -1076,9 +1076,17 @@ finds each light on the map instead (carla-driver-interface 2.3 and later):
   off the approach or off the junction lanes past the line;
 - `light_ids` are the line strings those elements refer to.
 
-The map's `local_x` / `local_y` must be the `local` frame (CARLA's world with y
-mirrored, as carla-ue5-maps' are). Nothing checks that the file and the world's
-OpenDRIVE describe the same roads in the same frame.
+The set's copy is in the `local` frame (CARLA's world with y mirrored), as every
+reader of the set takes it. A file in that frame already (carla-ue5-maps') is
+copied as it is. The run's own map -- the file the run loaded, `map.pack`'s or
+`map.lanelet2_path`'s -- is in the map frame, the run's MGRS offset away (a
+content pack's Autoware map): its copy is moved into `local`, every `local_x` /
+`local_y` / `ele` less the offset (`lat` / `lon` kept), the manifest entry says
+by how much (`"local_offset": [x, y, z]`), and the offset is in the set's id.
+Before, such a map was copied as it is, and every lookup a policy made on it --
+the junctions, the lights' lanelets, the road's edges -- missed by the offset
+(tens of kilometres on Odaiba). Nothing checks that any other file and the
+world's OpenDRIVE describe the same roads in the same frame.
 
 roadgen validates the OpenDRIVE before it writes any format and has no option to skip
 that: a map it refuses (`ValueError: the map failed validation (N issues): ...`) ends

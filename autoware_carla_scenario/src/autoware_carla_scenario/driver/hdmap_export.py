@@ -23,6 +23,15 @@ element on or ahead of its stop point. A set whose every format
 is given that way is written without roadgen, its IR and read trace empty too:
 every set has the same shape, so any reader of these files opens it.
 
+The set's Lanelet2 map is in the ``local`` frame (CARLA's world with y
+mirrored), which is what every reader of the set takes its ``local_x`` /
+``local_y`` for. A given map that is the run's own map (the file the
+``MapManager`` read) is in the map frame instead: the run's MGRS offset away
+(a content pack's Autoware map, ``mgrs_offset``). Given that offset
+(``local_offset``), the copy is moved into the ``local`` frame: its
+``local_x`` / ``local_y`` and ``ele`` less the offset, and the offset is in the
+set's id. Without it the file is copied as it is, as before.
+
 Needs roadgen, a dependency of the package on Linux (x86_64 and aarch64, where
 the CARLA client is), imported only when a map is converted: a policy reading
 the files does not need it.
@@ -34,6 +43,7 @@ import errno
 import hashlib
 import json
 import logging
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -87,6 +97,7 @@ def export_map(
     formats: Iterable[str] = ("lanelet2",),
     lanelet2_path: Union[str, Path, None] = None,
     t4_map: Optional[bytes] = None,
+    local_offset: Optional[Tuple[float, float, float]] = None,
 ) -> str:
     """Write ``opendrive`` as ``formats`` under ``<map_dir>/<map_id>/``; returns the id.
 
@@ -96,7 +107,10 @@ def export_map(
     beside it, if any; both files' content is in the id. With ``t4_map``, a serialized ``MapResource`` of the
     run's Lanelet2 map, the set holds it as its ``t4`` format (and ``t4`` is
     written even if ``formats`` leaves it out); without, ``t4`` cannot be
-    written. A complete set already holding every format is reused
+    written. With ``local_offset`` (the run's ``(mgrs_x, mgrs_y, z)``
+    offset, for a ``lanelet2_path`` in the map frame), the copy of the
+    Lanelet2 map is moved into the ``local`` frame by it, and the offset is in
+    the id; an offset of zero is none. A complete set already holding every format is reused
     as it is -- unless the installed roadgen is not the one that converted
     it (its manifest's ``roadgen_version``), or the framework's
     ``sanitize_opendrive`` now gives roadgen other text than it read (its
@@ -117,6 +131,7 @@ def export_map(
     provided: Dict[str, Path] = {}
     if lanelet2_path is not None:
         provided["lanelet2"] = Path(lanelet2_path).expanduser()
+    shift = _local_shift(local_offset) if "lanelet2" in provided else None
     given: Dict[str, bytes] = {} if t4_map is None else {"t4": t4_map}
     formats = tuple(dict.fromkeys((*formats, *provided, *given)))
     if "t4" in formats and "t4" not in given:
@@ -132,7 +147,12 @@ def export_map(
     for name, path in provided.items():
         if not path.is_file():
             raise FileNotFoundError(f"the {name} map {path} is not a file")
-    map_id = map_id_for(map_name, opendrive, _provided_digests(provided, given))
+    digests = _provided_digests(provided, given)
+    if shift is not None:
+        # Another offset is another file in the set: a set moved by one is
+        # never reused for another (nor for the file copied as it is).
+        digests["lanelet2:local_offset"] = json.dumps(shift).encode("utf-8")
+    map_id = map_id_for(map_name, opendrive, digests)
     root = Path(map_dir)
     target = root / map_id
     present = _current_formats(target, opendrive)
@@ -160,7 +180,15 @@ def export_map(
         with tempfile.TemporaryDirectory(dir=root, prefix=f".{map_id}.") as scratch:
             out = Path(scratch) / "set"
             formats = _build(
-                out, map_id, map_name, opendrive, formats, requested, provided, given
+                out,
+                map_id,
+                map_name,
+                opendrive,
+                formats,
+                requested,
+                provided,
+                given,
+                shift,
             )
             dropped |= set(present) - set(formats)
 
@@ -289,6 +317,7 @@ def _build(
     required: Set[str],
     provided: Mapping[str, Path],
     given: Mapping[str, bytes],
+    shift: Optional[Tuple[float, float, float]] = None,
 ) -> Tuple[str, ...]:
     """Write the set holding ``formats`` to the new directory ``out``.
 
@@ -336,7 +365,9 @@ def _build(
         _write_json(out / IR_FILE, {})
         _write_json(out / READ_TRACE_FILE, _EMPTY_TRACE)
     for name, path in provided.items():
-        written[name] = _copy_provided(path, out / MAP_FORMATS[name])
+        written[name] = _copy_provided(
+            path, out / MAP_FORMATS[name], shift if name == "lanelet2" else None
+        )
     for name, data in given.items():
         written[name] = _write_given(data, out / MAP_FORMATS[name])
     formats = tuple(name for name in formats if name in written)
@@ -379,12 +410,22 @@ def _provided_digests(
     return digests
 
 
-def _copy_provided(source: Path, destination: Path) -> Dict[str, Any]:
+def _copy_provided(
+    source: Path,
+    destination: Path,
+    shift: Optional[Tuple[float, float, float]] = None,
+) -> Dict[str, Any]:
     """Copy a given map file, and the projector beside it; its manifest entry.
 
-    The trace is empty: nothing relates a given file to the OpenDRIVE.
+    The trace is empty: nothing relates a given file to the OpenDRIVE. With
+    ``shift``, a Lanelet2 file in the map frame, the copy is moved into the
+    ``local`` frame (:func:`_shift_lanelet2`) and the entry says by how much
+    (``local_offset``).
     """
-    shutil.copyfile(source, destination)
+    if shift is None:
+        shutil.copyfile(source, destination)
+    else:
+        _shift_lanelet2(source, destination, shift)
     trace = f"{destination.name}.trace.json"
     _write_json(destination.parent / trace, _EMPTY_TRACE)
     entry: Dict[str, Any] = {
@@ -392,6 +433,8 @@ def _copy_provided(source: Path, destination: Path) -> Dict[str, Any]:
         "trace": trace,
         "provided": True,
     }
+    if shift is not None:
+        entry["local_offset"] = list(shift)
     # Only the descriptor the run reads the map with: a link out of the map
     # directory is ignored there (maps.resolver.projector_info_path).
     projector = projector_info_path(source.parent)
@@ -399,6 +442,51 @@ def _copy_provided(source: Path, destination: Path) -> Dict[str, Any]:
         shutil.copyfile(projector, destination.parent / PROJECTOR_FILE)
         entry["projector"] = PROJECTOR_FILE
     return entry
+
+
+def _local_shift(
+    offset: Optional[Tuple[float, float, float]],
+) -> Optional[Tuple[float, float, float]]:
+    """``offset`` as the shift a given map is moved by; ``None`` for none or
+    one of zero (the map is in the ``local`` frame already)."""
+    if offset is None:
+        return None
+    shift = tuple(float(v) for v in offset)
+    if len(shift) != 3 or not all(map(_finite, shift)):
+        raise ValueError(f"local_offset must be three finite numbers, got {offset!r}")
+    if not any(shift):
+        return None
+    return (shift[0], shift[1], shift[2])
+
+
+def _finite(value: float) -> bool:
+    return value == value and value not in (float("inf"), float("-inf"))
+
+
+#: A node's coordinate tag: ``<tag k="local_x" v="..."/>``, either quote.
+_COORD_TAG = re.compile(
+    r"""(<tag\s+k=(["'])(local_x|local_y|ele)\2\s+v=(["']))([^"']*)(\4)"""
+)
+
+
+def _shift_lanelet2(
+    source: Path, destination: Path, shift: Tuple[float, float, float]
+) -> None:
+    """Write the Lanelet2 file ``source`` to ``destination`` with every
+    ``local_x`` / ``local_y`` / ``ele`` less ``shift`` (x, y, z): from the
+    map frame into the ``local`` one. ``lat`` / ``lon`` are left as they are
+    (the projector beside the copy still reads them into the map frame)."""
+    by = {"local_x": shift[0], "local_y": shift[1], "ele": shift[2]}
+
+    def moved(match: "re.Match[str]") -> str:
+        try:
+            value = float(match.group(5)) - by[match.group(3)]
+        except ValueError:
+            return match.group(0)  # not a number: left for the reader to refuse
+        return f"{match.group(1)}{value:.4f}{match.group(6)}"
+
+    text = source.read_text(encoding="utf-8")
+    destination.write_text(_COORD_TAG.sub(moved, text), encoding="utf-8")
 
 
 def _write_given(data: bytes, destination: Path) -> Dict[str, Any]:
