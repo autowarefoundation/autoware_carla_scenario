@@ -919,13 +919,19 @@ def _takeover_setup(lock: str, mutexes: str) -> Callable[[Path], Any]:
             path.write_bytes(b"live-host:2:task")
         elif lock == "rewritten":  # the same inode, a later mtime
             path.write_bytes(b"dead-host:1:task")
+        # Every file is given an mtime of its own: two written within the
+        # clock's tick (a few ms) would share one, and the fake clock, which
+        # names a file by its mtime, would name the one written last for both.
+        now = time.time()
+        if lock in ("replaced", "rewritten"):
+            os.utime(path, (now, now))
         prefix = f"{path.name}.takeover.{stale[1]}-{stale[2]}."
         mtimes = {st.st_mtime: "lock"}
         for generation, aged in _MUTEXES[mutexes]:
             mutex = root / f"{prefix}{generation}"
             mutex.write_bytes(b"waiter:%d" % generation)
-            if aged:
-                os.utime(mutex, (old - generation, old - generation))
+            then = old - generation if aged else now + generation
+            os.utime(mutex, (then, then))
             mtimes[mutex.stat().st_mtime] = f"mutex{generation}"
         if path.exists():
             mtimes[path.stat().st_mtime] = "lock"
