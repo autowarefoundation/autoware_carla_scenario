@@ -75,7 +75,7 @@ others, and a package exported from the Scenario Editor pins the exact patch
 release it was exported with.
 
 The runtime is **not** Alpine, and cannot be. `typesafe-carla` (its native
-library), `opencv-python-headless` and `simple-lanelet2` publish manylinux
+library) and `simple-lanelet2` publish manylinux
 wheels only. There is no musllinux wheel to fall back to, so a musl runtime
 cannot install them at all. Debian slim is the smallest base that runs the
 code.
@@ -99,7 +99,7 @@ the one that changes on every commit:
 | # | Layer | Holds | Rebuilt when |
 | --- | --- | --- | --- |
 | 1 | `client` | The virtualenv, typesafe-carla with its native library (`import typesafe_carla.carla as carla`) and its one dependency, typing-extensions, at the versions `uv.lock` pins | `uv.lock` moves typesafe-carla or typing-extensions, or `python-version` or the base image changes |
-| 2 | `deps` | The rest of the framework's third-party dependency closure — OpenCV, scipy, numpy, the matplotlib stack, … | `uv.lock`, `python-version` or the base image changes |
+| 2 | `deps` | The rest of the framework's third-party dependency closure — scipy, numpy, Pillow, the matplotlib stack, … | `uv.lock`, `python-version` or the base image changes |
 | 3 | `framework` | `autoware-carla-scenario` | Framework code changes |
 | 4 | `scenario` | The scenario wheel, plus any dependency it adds of its own | The scenario package changes |
 
@@ -187,14 +187,18 @@ CARLA 0.10.0 client (before the move to typesafe_carla):
 | `opencv-python-headless` instead of `opencv-python` | 512 MB |
 | …plus the `slim` pass | **413 MB** |
 
-- **Headless OpenCV.** The framework's only OpenCV calls are `imencode` and
-  `pointPolygonTest`; there is no `imshow` or `namedWindow` anywhere, so the GUI
-  build's GTK/GStreamer payload is dead weight. Dropping it also removes the
+- **Headless OpenCV.** The framework's only OpenCV calls were `imencode` and
+  `pointPolygonTest`; there was no `imshow` or `namedWindow` anywhere, so the GUI
+  build's GTK/GStreamer payload was dead weight. Dropping it also removed the
   *last* external shared-library dependency: every `.so` in the venv now needs
   nothing beyond glibc, `libgcc_s`, `libstdc++` and `libz`, all of which the
   base image already has. The runtime therefore installs no apt packages and
   carries no apt layer (the `with-ffmpeg` input went with the video in
-  15.0.0).
+  15.0.0). OpenCV itself has since gone too: the framework encodes and
+  decodes its camera images with Pillow (already in the closure through
+  `carla-driver-interface`), as newer `opencv-python-headless` wheels need
+  numpy 2. The table was measured with OpenCV in the image; the image is now
+  lighter by the whole `opencv-python-headless` wheel.
 - **The `slim` pass** (on by default, `slim: "false"` to disable) drops
   byte-code caches, vendored test suites, C headers and Cython sources (about
   23 MB: the earlier 26 MB less the stubs now kept). It keeps every YAML
@@ -204,12 +208,11 @@ CARLA 0.10.0 client (before the move to typesafe_carla):
   keeps every type stub (`.pyi`, a few MB): the scenario check's ty resolves
   imports from them, and some packages ship their API only as stubs
   -- simple-lanelet2's `lanelet2.core`, `lanelet2.geometry` and the rest sit
-  beside its extension module as `.pyi` alone, and OpenCV's API is only in
-  `cv2/__init__.pyi`. Without them the check refuses the built-in `cut_in`
+  beside its extension module as `.pyi` alone. Without them the check refuses the built-in `cut_in`
   with *"Cannot resolve imported module `lanelet2.geometry`"* (#3139), so the
-  build also runs ty on a program that imports both and fails if ty reports an
+  build also runs ty on a program that imports them and fails if ty reports an
   error. The pass then runs `strip --strip-unneeded` over every bundled
-  shared object (64 MB) — the manylinux wheels for scipy, numpy and OpenCV
+  shared object (64 MB) — the manylinux wheels for scipy and numpy
   ship unstripped. Stripping leaves the dynamic symbol table intact. The
   whole of mypy's bundled typeshed (`mypy/typeshed/`, about 3 MB) is kept,
   its `include` and `tests` directories too: the image runs mypy for the scenario check's always-false comparisons and
@@ -235,8 +238,8 @@ The [layer layout](#layer-layout) does not change any of these totals — the
 same bytes are simply split across four layers instead of one, so that a
 rebuild transfers only the layers that changed.
 
-What is left is dominated by dependencies with no smaller variant: OpenCV,
-scipy and numpy.
+What is left is dominated by dependencies with no smaller variant: scipy
+and numpy.
 
 ## Pinning the CARLA client — and everything else
 

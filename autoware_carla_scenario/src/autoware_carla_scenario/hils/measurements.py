@@ -84,11 +84,22 @@ def camera_frame(
         return np.ascontiguousarray(bgra[:, :, :3])
     if encoding == "rgb":
         return np.ascontiguousarray(bgra[:, :, 2::-1])
-    import cv2  # noqa: PLC0415 - only the compressed encodings need it
+    import io  # noqa: PLC0415
 
-    ok, buffer = cv2.imencode(
-        ".jpg" if encoding == "jpeg" else ".png", np.ascontiguousarray(bgra[:, :, :3])
-    )
-    if not ok:
-        raise ValueError(f"failed to encode a {width}x{height} frame as {encoding}")
-    return buffer.tobytes()
+    from PIL import Image  # noqa: PLC0415 - only the compressed encodings need it
+
+    # Pillow takes RGB; the file holds the same colours CARLA rendered. JPEG at
+    # quality 95 and PNG at compression level 1, the defaults OpenCV's
+    # imencode wrote them with before the move to Pillow.
+    image = Image.fromarray(np.ascontiguousarray(bgra[:, :, 2::-1]))
+    buffer = io.BytesIO()
+    try:
+        if encoding == "jpeg":
+            image.save(buffer, format="JPEG", quality=95)
+        else:
+            image.save(buffer, format="PNG", compress_level=1)
+    except (OSError, ValueError) as exc:
+        raise ValueError(
+            f"failed to encode a {width}x{height} frame as {encoding}"
+        ) from exc
+    return buffer.getvalue()

@@ -9,9 +9,7 @@ LOCAL = [
 ] + ["/extra/" + f for f in sorted(os.listdir("/extra")) if f.endswith(".whl")]
 await micropip.install(["emfs:" + w for w in LOCAL], deps=False)
 reqs = [r for r in md.requires("autoware-carla-scenario") if "extra ==" not in r]
-SUBST = {
-    "opencv-python-headless": "opencv-python"
-}  # Pyodide ships the GUI-less build under this name
+SUBST: dict[str, str] = {}  # PyPI names Pyodide ships under another name
 failed = {}
 for r in reqs:
     name = r.split(";")[0]

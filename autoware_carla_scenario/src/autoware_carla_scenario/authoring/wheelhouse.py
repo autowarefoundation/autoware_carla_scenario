@@ -30,7 +30,7 @@ wheelhouse rather than of this code:
   Jazzy's 3.12, which is the difference between a scenario that runs on a
   vehicle and one that needs a PPA first;
 * it is **large** -- the CARLA client (``typesafe-carla`` and its native
-  library), OpenCV and the lanelet2 bindings alone are well over a hundred
+  library), scipy and the lanelet2 bindings alone are well over a hundred
   megabytes.  That is the cost of not
   needing a network.
 

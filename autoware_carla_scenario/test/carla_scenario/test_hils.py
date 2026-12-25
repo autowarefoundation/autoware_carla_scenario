@@ -1333,13 +1333,22 @@ def test_camera_frames_in_every_encoding() -> None:
     assert np.asarray(camera_frame(raw, 3, 2, "bgra")).shape == (2, 3, 4)
     assert list(np.asarray(camera_frame(raw, 3, 2, "bgr"))[0, 0]) == [10, 20, 30]
     assert list(np.asarray(camera_frame(raw, 3, 2, "rgb"))[0, 0]) == [30, 20, 10]
-    import cv2
+    import io
+
+    from PIL import Image
 
     for encoding in ("jpeg", "png"):
         data = camera_frame(raw, 3, 2, encoding)
         assert isinstance(data, bytes)
-        decoded = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+        with Image.open(io.BytesIO(data)) as image:
+            assert image.format == encoding.upper()
+            decoded = np.asarray(image.convert("RGB"))
         assert decoded.shape == (2, 3, 3)
+        # The file shows the colours CARLA rendered (BGRA 10, 20, 30 is RGB
+        # 30, 20, 10): PNG exactly, JPEG within its loss.
+        np.testing.assert_allclose(
+            decoded[0, 0].astype(int), [30, 20, 10], atol=0 if encoding == "png" else 3
+        )
     with pytest.raises(ValueError, match="unknown camera encoding"):
         camera_frame(raw, 3, 2, "gif")
 

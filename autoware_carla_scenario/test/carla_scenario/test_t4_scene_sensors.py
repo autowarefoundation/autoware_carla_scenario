@@ -153,11 +153,12 @@ def test_a_sweep_is_the_datasets_verbatim(run_log: Path) -> None:
 def test_an_image_is_rgb_with_its_cameras_calibration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import cv2
+    from autoware_carla_scenario.driver.observation import encode_frame_jpeg
 
     bgr = np.zeros((48, 64, 3), dtype=np.uint8)
     bgr[:] = (200, 100, 10)
-    jpeg = cv2.imencode(".jpg", bgr)[1].tobytes()
+    jpeg = encode_frame_jpeg(bgr, quality=95)
+    assert jpeg is not None
     driver = _driver()
     log = _fed_run(tmp_path, monkeypatch, [("cam_front", jpeg, 0)])
     scene = trajectory_log_to_t4_scene(log, cameras=True).scene

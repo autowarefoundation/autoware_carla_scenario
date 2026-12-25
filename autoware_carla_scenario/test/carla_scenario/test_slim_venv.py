@@ -253,8 +253,7 @@ def test_prune_keeps_stub_only_modules(slim: ModuleType, tmp_path: Path) -> None
     """ty resolves a module from its stub; some packages ship nothing else.
 
     simple-lanelet2 ships ``lanelet2.core``, ``lanelet2.geometry`` and the rest
-    only as ``.pyi`` beside its one extension module, and OpenCV's API is only
-    in ``cv2/__init__.pyi``.  Pruning them made the scenario check refuse the
+    only as ``.pyi`` beside its one extension module.  Pruning them made the scenario check refuse the
     built-in ``cut_in`` in a slim image with "Cannot resolve imported module
     `lanelet2.geometry`" (#3139).
     """
@@ -264,9 +263,10 @@ def test_prune_keeps_stub_only_modules(slim: ModuleType, tmp_path: Path) -> None
         tmp_path / "lanelet2" / "_lanelet2.abi3.so",
         tmp_path / "lanelet2" / "core.pyi",
         tmp_path / "lanelet2" / "geometry.pyi",
-        tmp_path / "cv2" / "__init__.py",
-        tmp_path / "cv2" / "__init__.pyi",
-        tmp_path / "cv2" / "dnn" / "__init__.pyi",
+        # A subpackage that is a stub alone, with no source beside it.
+        tmp_path / "stubbed" / "__init__.py",
+        tmp_path / "stubbed" / "__init__.pyi",
+        tmp_path / "stubbed" / "sub" / "__init__.pyi",
     ]
     for path in kept:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -355,6 +355,5 @@ def test_image_build_checks_ty_on_stub_only_modules() -> None:
     check = check[: check.index("\n\n")]
     assert "/opt/venv/bin/ty check --python /opt/venv/bin/python" in check
     assert "import lanelet2.geometry" in check
-    assert "import cv2" in check
-    assert "cv2.imencode" in check
+    assert "lanelet2.geometry.distance" in check
     assert "exit 1" in check.split("/opt/venv/bin/ty check", 1)[1]

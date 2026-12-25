@@ -323,19 +323,26 @@ def _read_sweep(path: Path) -> npt.NDArray[np.float32]:
 
 def _read_image(image: _Image) -> npt.NDArray[np.uint8]:
     """The image's RGB pixels."""
-    import cv2  # noqa: PLC0415
+    import io  # noqa: PLC0415
 
-    encoded = np.fromfile(image.path, dtype=np.uint8)
-    bgr = cv2.imdecode(encoded, cv2.IMREAD_COLOR) if encoded.size else None
-    if bgr is None:
-        raise ValueError(f"{image.path}: not an image")
-    if bgr.shape[:2] != (image.height, image.width):
+    from PIL import Image, ImageOps  # noqa: PLC0415
+
+    encoded = image.path.read_bytes()
+    try:
+        if not encoded:
+            raise ValueError("empty")
+        with Image.open(io.BytesIO(encoded)) as opened:
+            # Turned as its EXIF orientation says, as OpenCV's decoder did.
+            rgb = np.asarray(ImageOps.exif_transpose(opened).convert("RGB"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"{image.path}: not an image") from exc
+    if rgb.shape[:2] != (image.height, image.width):
         # Its camera's intrinsics are of the size the dataset says.
         raise ValueError(
-            f"{image.path}: {bgr.shape[1]}x{bgr.shape[0]}, but the dataset says "
+            f"{image.path}: {rgb.shape[1]}x{rgb.shape[0]}, but the dataset says "
             f"{image.width}x{image.height}"
         )
-    return np.asarray(bgr[:, :, ::-1], dtype=np.uint8)
+    return np.asarray(rgb, dtype=np.uint8)
 
 
 # -- writing it into a scene ----------------------------------------------------

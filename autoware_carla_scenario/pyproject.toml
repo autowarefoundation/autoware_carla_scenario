@@ -69,14 +69,17 @@ dependencies = [
     # maps/opendrive_reader.py samples with numpy) and the other XML the
     # framework reads and writes.
     "lxml>=5.0",
-    # Headless: the only OpenCV calls in this package are imencode and
-    # pointPolygonTest -- there is no imshow/namedWindow anywhere, so the GUI
-    # build would add ~125 MB of GTK/GStreamer libraries (and a libGL system
-    # dependency) that nothing calls. Not on Pyodide (#3570): there is no
-    # wasm wheel of it on PyPI (Pyodide's distribution has its own
-    # opencv-python, which provides cv2 too); the JPEG encoding of a driver
-    # camera, its only use on the run path, imports it when it encodes.
-    "opencv-python-headless>=4.8; sys_platform != 'emscripten'",
+    # Pillow encodes the JPEG of a driver camera (driver/observation.py) and
+    # a HILS camera's JPEG or PNG frame (hils/measurements.py), and decodes a
+    # T4 dataset's images into a T4Scene (t4_scene/sensors.py). It replaced
+    # opencv-python-headless, whose newest wheels (5.x) need numpy 2: under
+    # ROS 2 (rosdep's `python3-autoware-carla-scenario-pip` key, a plain
+    # install) pip then put a numpy 2 in ~/.local over the system numpy 1.x
+    # that cv_bridge and the rest of ROS 2's compiled modules are built
+    # against. Pillow needs no numpy, and the floor is low enough that
+    # Ubuntu 24.04's python3-pil (10.2) satisfies it, so pip leaves it alone.
+    # carla-driver-interface (below) requires it too. Pyodide ships it.
+    "pillow>=10.0",
     "numpy>=1.21",
     "pytest>=9.0.1",
     # The static check (typecheck/, docs/typecheck.md): ty type-checks a
@@ -170,6 +173,15 @@ dependencies = [
     # `level` that of Sentry Logs (#2429). The ceiling is the newest major
     # tested (CI runs test_crash_report.py on the floor and on 3.x).
     "sentry-sdk>=2.20,<4",
+    # The HILS bridge's channels (`scenario-hils`, docs/hils.md): hilspy, a
+    # Rust core in one abi3 wheel with no dependencies of its own, from 0.19
+    # for a Septentrio receiver's PosCovGeodetic and the SBF codec's `epoch`.
+    # A core dependency rather than only the `hils` extra's, as mini-carla
+    # is: rosdep's `python3-autoware-carla-scenario-pip` key installs the
+    # plain distribution, and the ROS 2 package that declares it runs the
+    # bridge with the hilspy this release is tested against. Not on Pyodide
+    # (#3570): there is no wasm wheel; the bridge imports it when it starts.
+    "hilspy>=0.19,<0.20; sys_platform != 'emscripten'",
 ]
 
 [project.urls]
@@ -237,14 +249,11 @@ t4 = [
     "mcap>=1.2,<2",
     "mcap-ros2-support>=0.5,<0.8",
 ]
-# A HILS bridge (`scenario-hils`, docs/hils.md): a separate process, on the
-# HILS PC, that follows the run's ego through typesafe_carla (its sensors
-# optionally rendered by carla_canvas) and streams it to the ECUs under test
-# as their own traffic -- CAN frames, GNSS receiver output, LiDAR UDP packets,
-# camera frames -- through hilspy (a Rust core in one abi3 wheel), from 0.19
-# for a Septentrio receiver's PosCovGeodetic and the SBF codec's `epoch`.
+# Kept for `autoware-carla-scenario[hils]`, which installations and docs
+# written before hilspy became a core dependency (above) request: it repeats
+# the core requirement, so it adds nothing and still resolves.
 hils = [
-    "hilspy>=0.19,<0.20",
+    "hilspy>=0.19,<0.20; sys_platform != 'emscripten'",
 ]
 # `scenario-hils --setup` (docs/hils.md, "Setting up the HILS PC"): the
 # configuration's virtual devices -- vcan interfaces, v4l2loopback cameras --

@@ -1,7 +1,7 @@
 """Dependencies that are not installed everywhere (#3570).
 
 A few dependencies have no build for every platform the framework runs on --
-Pyodide (``sys_platform == 'emscripten'``) has no grpcio, OpenCV, Z3, ty or
+Pyodide (``sys_platform == 'emscripten'``) has no grpcio, hilspy, Z3, ty or
 mypy wheel the package can depend on, so ``pyproject.toml`` marks them out
 there.  Nothing imports them when the package is imported: the code that
 needs one imports it on first use, and a missing one is a
