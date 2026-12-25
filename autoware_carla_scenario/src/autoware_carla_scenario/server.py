@@ -360,6 +360,26 @@ def _dying_with_this_process(argv: List[str], port: int) -> List[str]:
     ] + argv
 
 
+def _exit_description(code: int) -> str:
+    """How the process :func:`_dying_with_this_process` ran exited, given
+    its return code: the watchdog exits with the server's own code, or with
+    128 plus the signal that killed the server, as a shell does; a negative
+    code is the signal that killed the watchdog itself."""
+    if code < 0:
+        return f"been killed by {_signal_name(-code)}"
+    if code > 128:
+        return f"exited with code {code} (killed by {_signal_name(code - 128)})"
+    return f"exited with code {code}"
+
+
+def _signal_name(number: int) -> str:
+    """``SIGKILL`` for 9; ``signal 99`` for a number that names none."""
+    try:
+        return signal.Signals(number).name
+    except ValueError:
+        return f"signal {number}"
+
+
 def _unbracketed_host(host: str) -> str:
     """*host* without the brackets of an IPv6 literal (``"[::1]"`` is
     ``"::1"``), as the socket API and ``carla.Client`` take it; any other
@@ -791,8 +811,9 @@ class CarlaServerManager:
         except BaseException:
             # A server that never became reachable (or a Ctrl-C while
             # waiting) is not left for atexit: the caller gets no manager to
-            # stop, since a failed __enter__ skips __exit__ (#711).
-            self.stop()
+            # stop, since a failed __enter__ skips __exit__ (#711).  One that
+            # exited is not reported again: the error quotes its log.
+            self._stop(report_exit=False)
             raise
 
     def _start_in_process(self) -> None:
@@ -1102,8 +1123,17 @@ class CarlaServerManager:
         process group with signal 0 and send SIGKILL if it has not fully
         disappeared within the grace period.
 
+        A launched server that already exited on its own (a crash, a panic,
+        the OOM killer) is reported in a warning with its exit code and the
+        tail of its log, before the directory holding that log is removed.
+
         An in-process simulator (``backend="in_process"``) is closed.
         """
+        self._stop(report_exit=True)
+
+    def _stop(self, report_exit: bool) -> None:
+        """:meth:`stop`; *report_exit*: warn if the launched server had
+        already exited on its own."""
         simulator = self._in_process
         if simulator is not None:
             self._in_process = None
@@ -1114,6 +1144,15 @@ class CarlaServerManager:
         if self._reused or self._process is None:
             self._remove_work_dir()
             return
+        code = self._process.poll()
+        if report_exit and code is not None:
+            # Before _remove_work_dir(), which takes mini-carla's log with it.
+            logger.warning(
+                "The CARLA server launched at %s had already %s%s",
+                _host_port(self.host, self.port),
+                _exit_description(code),
+                self._log_hint(),
+            )
         # start_new_session makes the watchdog its group's leader, so the
         # group's id is its pid.  os.getpgid() cannot stand in for this: once
         # poll() (is_alive(), _wait_until_ready()) has reaped the watchdog it

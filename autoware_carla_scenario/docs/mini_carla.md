@@ -40,6 +40,12 @@ The maps of `server.mini_carla_maps_dir` are only offered, not needed, so one
 the reused simulator lacks is warned about and the simulator is reused, as
 is one that does not answer the question.
 
+The mini-carla a run starts writes its output to a temporary directory, which
+is removed when it is stopped. One that exits on its own, before it becomes
+reachable or after (a panic, an abort, the OOM killer), has its exit code and
+the last 20 lines of that output quoted, in the startup error or in a warning
+when it is stopped -- as a batch does before it restarts the server.
+
 ## Versions
 
 mini-carla is released with typesafe-carla under the same version and tested
