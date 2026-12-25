@@ -548,6 +548,10 @@ single file can be overridden without abandoning the source.
 unset, and a number is read as its text, but a boolean
 (`map.xodr_path=false`) or a list is refused before anything runs, naming the
 key and the value, rather than read as a file or repository called `False`.
+A `map.name` left unset takes the name of the map `map.directory`, `map.pack`
+or `map.source` names; with none of them set, nothing names the CARLA map to
+load, and the run is refused before anything starts, naming `map.name`, rather
+than once CARLA is up (#4163).
 
 ### From Python
 

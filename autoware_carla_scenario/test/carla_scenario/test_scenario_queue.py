@@ -1105,6 +1105,38 @@ class TestScenarioQueueUnit:
         manager.assert_not_called()
         runner.assert_not_called()
 
+    @pytest.mark.parametrize("map_name", ["", " ", "\t\n"])
+    @pytest.mark.parametrize("overwrite_xodr", [False, True])
+    def test_a_blank_map_name_is_refused_before_carla_starts(
+        self, map_name: str, overwrite_xodr: bool
+    ) -> None:
+        """#4163: a blank map_name passed the overwrite_xodr guard (which
+        checks for None) and reached load_map_by_name('') once CARLA was up,
+        or the install of map.xodr into the asset of a map named ''."""
+        server = MagicMock()
+        with (
+            patch("autoware_carla_scenario.scenario_queue.ScenarioRunner") as runner,
+            patch(
+                "autoware_carla_scenario.scenario_queue.CarlaServerManager"
+            ) as manager,
+        ):
+            for given in (server, None):
+                with pytest.raises(
+                    ValueError,
+                    match=r"^ScenarioQueue: map_name must name a CARLA map, got "
+                    + repr(map_name).replace("\\", "\\\\"),
+                ):
+                    ScenarioQueue(
+                        server=given,
+                        overwrite_xodr=overwrite_xodr,
+                        xodr_path=Path("map.xodr"),
+                        map_name=map_name,
+                    )
+        server.start.assert_not_called()
+        server.serve_map.assert_not_called()
+        manager.assert_not_called()
+        runner.assert_not_called()
+
     def test_overwrite_xodr_installs_the_given_map(self) -> None:
         server = MagicMock()
         with patch("autoware_carla_scenario.scenario_queue.ScenarioRunner") as runner:

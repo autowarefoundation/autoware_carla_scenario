@@ -3305,6 +3305,37 @@ def _check_projector_type(cfg: DictConfig) -> None:
         )
 
 
+#: The ``map`` settings naming a map whose name a blank ``map.name`` takes
+#: (:func:`resolve_map_paths`): the map directory's, or the pack's one map.
+_MAP_NAMING_KEYS = ("directory", "source", "pack")
+
+
+def _check_map_name(cfg: DictConfig) -> None:
+    """Refuse *cfg* when its ``map.name`` is unset, null or blank and nothing
+    else names the map: :func:`resolve_map_paths` takes the name from the map
+    ``map.directory``, ``map.source`` or ``map.pack`` resolves to, and from
+    nothing else.  The run passed the blank name on to the queue, and was
+    refused only once CARLA was up, by a map named ``''`` or a ``_PATH``
+    environment variable with ``map.overwrite_xodr`` (#4163).  Read as
+    configured: nothing is fetched.
+
+    Raises:
+        ValueError: naming ``map.name``.
+    """
+    map_cfg = cfg.get("map")
+    if map_cfg is None or map_setting(map_cfg, "name") is not None:
+        # No map group: a config no scenario runs from (a sweeper's own app).
+        return
+    if any(map_setting(map_cfg, key) is not None for key in _MAP_NAMING_KEYS):
+        return
+    name = map_cfg.get("name") if isinstance(map_cfg, Mapping) else None
+    raise ValueError(
+        f"map.name must name the CARLA map to load, got {name!r}: set it, or "
+        "set map.directory, map.source or map.pack, whose map it is then "
+        "named after"
+    )
+
+
 #: The ``map`` settings naming a file the run reads as it is, and what the
 #: file is: :func:`resolve_map_paths` takes either, when set, over the map
 #: ``map.directory``, ``map.source`` or ``map.pack`` resolves to.
@@ -3777,7 +3808,9 @@ def check_batch_configs(
     First that the cases share a map (:func:`check_batch_map`, which names
     them by *labels*), and that a declarative scenario's case is on the map
     its document names (:func:`check_scenario_maps`), and each case's
-    ``map.projector_type`` (:func:`_check_projector_type`).
+    ``map.projector_type`` (:func:`_check_projector_type`) and ``map.name``,
+    unless ``map.directory``, ``map.source`` or ``map.pack`` names the map
+    (:func:`_check_map_name`).
 
     That they share one traffic backend (:func:`check_batch_traffic`): its
     ``traffic.backend``, ``traffic.options`` and ``traffic_manager.port``,
@@ -3865,6 +3898,8 @@ def check_batch_configs(
             check_config_keys(cfg)
             run_timeout_seconds(cfg)
             _check_projector_type(cfg)
+            # A map named by nothing: loaded as '' once CARLA is up (#4163).
+            _check_map_name(cfg)
             # When the scenario is statically checked, and which ego drives
             # it: each refused only once the scenario was built (#2089).
             typecheck_mode(cfg)

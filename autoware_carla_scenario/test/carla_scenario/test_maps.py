@@ -1845,6 +1845,24 @@ class TestResolveMapPaths:
         assert paths.name == "TownA"
         assert paths.lanelet2_path is not None
 
+    @pytest.mark.parametrize("name", ["", " ", None])
+    def test_a_blank_name_is_the_sources_and_otherwise_stays_blank(
+        self,
+        name: str | None,
+        origin_repo: Path,
+        cache: GitMapCache,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """What the run's pre-run check (_check_map_name, #4163) relies on: a
+        blank map.name is filled by the map map.source names, and by nothing
+        else -- the files alone leave it blank, which the run refuses."""
+        monkeypatch.setenv(CACHE_ROOT_ENV, str(cache.root))
+        assert resolve_map_paths({"source": _uri(origin_repo), "name": name}).name == (
+            "TownA"
+        )
+        files = {"lanelet2_path": "a.osm", "xodr_path": "a.xodr", "name": name}
+        assert resolve_map_paths(files).name == ""
+
     def test_an_explicit_path_overrides_the_source(
         self, origin_repo: Path, cache: GitMapCache, monkeypatch: pytest.MonkeyPatch
     ) -> None:

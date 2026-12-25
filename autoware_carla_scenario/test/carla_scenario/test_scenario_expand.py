@@ -1098,14 +1098,22 @@ class TestExpandConfig:
     def test_the_sweeper_refuses_a_directory_as_the_lanelet2_map(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path
     ) -> None:
-        caught = self._sweep_on({"lanelet2_path": str(tmp_path)}, monkeypatch)
+        caught = self._sweep_on(
+            # Named: a blank map.name is refused first (#4163).
+            {"name": "Town10HD_Opt", "lanelet2_path": str(tmp_path)},
+            monkeypatch,
+        )
         assert f"Could not read the Lanelet2 map {tmp_path}" in str(caught.value)
         assert isinstance(caught.value.__cause__, (OSError, RuntimeError))
 
     @pytest.mark.parametrize(
         ("config", "message"),
         [
-            ({"map": {}}, "No 'sweep' section found in config."),
+            (
+                # Named: a blank map.name is refused first (#4163).
+                {"map": {"name": "Town10HD_Opt"}},
+                "No 'sweep' section found in config.",
+            ),
             (
                 {"sweep": {"constraints": {"a.id": [{}], "b.id": [{}]}}},
                 "one parameter",
@@ -1149,6 +1157,40 @@ class TestExpandConfig:
         assert len(lines) == 1, lines
         assert lines[0].startswith("Error: cut_in/left: "), lines
         assert message in lines[0], lines
+        sweeper.launcher.launch.assert_not_called()
+
+    @pytest.mark.parametrize("name", ["", " "])
+    def test_the_sweeper_refuses_a_blank_map_name_before_reading_the_map(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture,
+        name: str,
+    ) -> None:
+        """#4163: as the run's own check refuses it (exit 2), before the map
+        is read: every case would be refused, once CARLA was up before."""
+        from unittest.mock import MagicMock
+
+        from autoware_carla_scenario.sweeper import lanelet_constraint_sweeper as mod
+
+        def _no_map(*_args, **_kwargs):
+            raise AssertionError("a refused config's map must not be read")
+
+        monkeypatch.setattr(mod, "load_sweep_map", _no_map)
+        monkeypatch.delenv("HYDRA_FULL_ERROR", raising=False)
+        sweeper = mod.LaneletConstraintSweeper()
+        sweeper.config = OmegaConf.create(
+            {
+                "map": {"name": name, "lanelet2_path": "/no/such/map.osm"},
+                "sweep": {"constraints": {"ego.spawn_lanelet_id": [{}]}},
+            }
+        )
+        sweeper.launcher = MagicMock()
+        with pytest.raises(SystemExit) as caught:
+            sweeper.sweep([])
+        assert caught.value.code == 2
+        assert capsys.readouterr().err.startswith(
+            f"Error: map.name must name the CARLA map to load, got {name!r}: "
+        )
         sweeper.launcher.launch.assert_not_called()
 
     #: A sweep whose `controls` have two errors, on a map that must not be
