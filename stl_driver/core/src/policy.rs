@@ -510,8 +510,14 @@ impl StlDriver {
             .junction_ahead_m
             .or(input.traffic_light.map(|light| light.distance_m))
             .filter(|m| m.is_finite() && *m >= 0.0);
-        let (indicator, mut indicator_scalars, situation) =
-            self.indicator(route, lane_change_m, junction_entry_m, input.time_now_us);
+        let junction = input.junction().map(|j| (j.entry_m, j.exit_m));
+        let (indicator, mut indicator_scalars, situation) = self.indicator(
+            route,
+            lane_change_m,
+            junction_entry_m,
+            junction,
+            input.time_now_us,
+        );
         for (name, value) in [
             ("junction_ahead_m", input.junction_ahead_m),
             ("junction_exit_m", input.junction_exit_m),
@@ -662,14 +668,16 @@ impl StlDriver {
         route: &[[f64; 3]],
         lane_change_m: f64,
         junction_entry_m: Option<f64>,
+        junction: Option<(f64, f64)>,
         time_now_us: i64,
     ) -> (TurnIndicator, Scalars, Situation) {
         let lit = self.memory.indicator;
         let xy: Vec<P2> = route.iter().map(|p| [p[0], p[1]]).collect();
-        let situation = Situation::read(
+        let situation = Situation::read_in(
             &xy,
             lane_change_m,
             junction_entry_m,
+            junction,
             &self.config.signalling,
         );
         let (wanted, scores) = choose_indicator_in(
