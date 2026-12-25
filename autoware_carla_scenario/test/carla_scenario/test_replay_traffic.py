@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from autoware_carla_scenario.action_state import ActionState
+from autoware_carla_scenario.actions.base import check_required_blueprints
 from autoware_carla_scenario.actions.replay_traffic import (
     ReplayTrafficAction,
     forget_replay_roles,
@@ -678,6 +679,26 @@ def test_a_road_user_unseen_for_a_while_is_hidden_then_shown_again(
     _run(action, world, 13, start=6 * _TICK)  # to 0.9 s: seen again
     assert car.physics and car.transform.location.x == pytest.approx(9.0 - 1000.0 - 0.1)
     assert list(world.alive.values()) == [car]  # the same actor
+
+
+def test_replay_checks_only_included_kinds_at_setup(dataset: Path) -> None:
+    world = _World()
+    missing = {"car": "vehicle.absent"}
+    with pytest.raises(ValueError, match="blueprint.*car"):
+        check_required_blueprints(
+            [ReplayTrafficAction(dataset, blueprints=missing)], world
+        )
+    partial = ReplayTrafficAction(dataset, blueprints=missing, include_pedestrians=True)
+    check_required_blueprints([partial], world)
+    assert not world.alive
+
+
+def test_replay_checks_server_defaults_at_setup(
+    dataset: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delitem(_SERVER, "vehicle.mini.cooper")
+    with pytest.raises(ValueError, match="blueprint.*car"):
+        check_required_blueprints([ReplayTrafficAction(dataset)], _World())
 
 
 def test_blueprints_name_a_kind_s_vehicle(

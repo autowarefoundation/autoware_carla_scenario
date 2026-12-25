@@ -236,6 +236,9 @@ class BaseAction(ABC):
         none: list[tuple[str, int]] = []
         return none
 
+    def check_world_blueprints(self, world: "carla.World") -> None:
+        """Check requirements based on blueprint attributes rather than ids."""
+
     def required_blueprints(self) -> Mapping[str, frozenset[str]]:
         """The CARLA blueprints the action needs the server to have, checked
         once at setup (:func:`check_required_blueprints`): by what needs them
@@ -870,6 +873,8 @@ def check_required_blueprints(
     Raises:
         ValueError: Naming the action's label and the blueprints it needs.
     """
+    for action in actions:
+        action.check_world_blueprints(world)
     wanted = [needs for needs in (a.required_blueprints() for a in actions) if needs]
     if not wanted:
         return

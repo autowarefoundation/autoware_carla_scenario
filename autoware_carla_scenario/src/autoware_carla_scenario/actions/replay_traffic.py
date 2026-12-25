@@ -383,6 +383,17 @@ class ReplayTrafficAction(BaseAction):
             self._offsets = offsets
         return self._offsets
 
+    def check_world_blueprints(self, world: "carla.World") -> None:
+        """Refuse a nonempty replay when no included kind can be played."""
+        kinds = sorted({track.kind for track in self._tracks})
+        if kinds and not any(
+            self._blueprint(world, kind) is not None for kind in kinds
+        ):
+            raise ValueError(
+                f"{self.label}: no replay blueprint for {', '.join(kinds)} "
+                "on this server"
+            )
+
     def _blueprint(
         self, world: "carla.World", kind: str
     ) -> Optional["carla.ActorBlueprint"]:
