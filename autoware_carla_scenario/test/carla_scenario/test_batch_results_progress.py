@@ -180,11 +180,13 @@ def test_an_atomic_write_that_fails_leaves_the_old_file_and_no_scratch(
 def test_an_atomic_write_replaces_the_file_whole(tmp_path: Path) -> None:
     path = tmp_path / "batch_results.json"
     path.write_text("old, and longer than the new text", encoding="utf-8")
+    os.chmod(path, 0o640)
 
     write_text_atomically(path, "[]")
 
     assert path.read_text(encoding="utf-8") == "[]"
-    assert os.stat(path).st_mode & 0o777 == 0o644
+    # The file keeps its mode, whatever the umask (0o644 only under 0o022).
+    assert os.stat(path).st_mode & 0o777 == 0o640
     assert [p.name for p in tmp_path.iterdir()] == ["batch_results.json"]
 
 
