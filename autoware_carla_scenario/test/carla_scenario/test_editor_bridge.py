@@ -607,6 +607,129 @@ def test_the_bridge_speaks_mcp_on_stdio() -> None:
     assert len(second["result"]["tools"]) == len(TOOLS)
 
 
+#: The bridge's process without its listener: ``run`` serves stdio alone, so
+#: nothing binds a port, and ``main`` turns Ctrl-C into its exit code.
+_STDIO_ONLY = """
+import sys
+from autoware_carla_scenario.agent import editor_bridge as bridge
+
+async def run(url, origins):
+    await bridge._serve_stdio(bridge.McpServer(bridge.EditorLink(url.token, origins)))
+
+bridge.run = run
+sys.exit(bridge.main(sys.argv[1:]))
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="sends SIGINT to the process")
+def test_ctrl_c_ends_the_bridge_while_stdin_is_open() -> None:
+    """Ctrl-C exits with 130 at once, not when stdin next gets a line (#4144)."""
+    import select  # noqa: PLC0415
+    import signal  # noqa: PLC0415
+
+    process = subprocess.Popen(
+        [sys.executable, "-c", _STDIO_ONLY, f"ws://127.0.0.1:9/#{TOKEN}"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env={**os.environ, "PYTHONUNBUFFERED": "1"},
+    )
+    try:
+        assert process.stdin is not None and process.stdout is not None
+        process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}))
+        process.stdin.write("\n")
+        process.stdin.flush()
+        # The answer shows the loop is serving, with the reader waiting on stdin.
+        ready, _, _ = select.select([process.stdout], [], [], 60)
+        assert ready, "the bridge did not answer the ping"
+        assert json.loads(process.stdout.readline()) == {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {},
+        }
+        process.send_signal(signal.SIGINT)
+        try:
+            code = process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            pytest.fail("the bridge was still running 15 s after Ctrl-C")
+        assert not process.stdin.closed
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        if process.stdin is not None:
+            process.stdin.close()
+    stderr = process.stderr.read() if process.stderr is not None else ""
+    assert code == 130, stderr
+
+
+class _QueuedStdin:
+    """A ``sys.stdin`` whose ``readline`` hands out one line at a time (``""``
+    is EOF), recording which thread asked, and after which :attr:`mark`."""
+
+    def __init__(self) -> None:
+        import queue  # noqa: PLC0415
+
+        self.lines: queue.Queue[str] = queue.Queue()
+        self.calls: list[tuple[int | None, int]] = []
+        self.mark = 0
+
+    def readline(self) -> str:
+        import threading  # noqa: PLC0415
+
+        self.calls.append((threading.current_thread().ident, self.mark))
+        return self.lines.get()
+
+
+def test_a_cancelled_stdio_serve_leaves_stdin_to_the_next(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A serve cancelled and started again in one loop: the first one's reader
+    stops at the next line it reads, and the second serve gets the rest."""
+    import io  # noqa: PLC0415
+
+    stdin = _QueuedStdin()
+    stdout = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", stdin)
+    monkeypatch.setattr(sys, "stdout", stdout)
+    count = 20
+
+    async def go() -> int | None:
+        server = McpServer(EditorLink(TOKEN))
+        first = asyncio.create_task(editor_bridge._serve_stdio(server))
+        await _until(lambda: len(stdin.calls) == 1)  # its reader waits
+        first_reader = stdin.calls[0][0]
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        stdin.mark = 1
+        second = asyncio.create_task(editor_bridge._serve_stdio(server))
+        await _until(lambda: len(stdin.calls) == 2)
+        for i in range(count):
+            stdin.lines.put(json.dumps({"jsonrpc": "2.0", "id": i, "method": "ping"}))
+        # EOF twice: a first reader that kept reading must not take the
+        # second serve's EOF too.
+        stdin.lines.put("")
+        stdin.lines.put("")
+        await asyncio.wait_for(second, timeout=60)
+        # The answers' tasks: let each one finish.
+        await asyncio.gather(
+            *(t for t in asyncio.all_tasks() if t is not asyncio.current_task())
+        )
+        return first_reader
+
+    try:
+        first_reader = asyncio.run(go())
+    finally:
+        for _ in range(count + 2):  # whatever happened, no reader waits on
+            stdin.lines.put("")
+    answered = [json.loads(line)["id"] for line in stdout.getvalue().splitlines()]
+    assert len(answered) >= count - 1, answered
+    after_cancel = [call for call in stdin.calls if call == (first_reader, 1)]
+    assert len(after_cancel) <= 1, after_cancel
+
+
 def test_an_answer_over_a_mebibyte_reaches_the_agent() -> None:
     """describe_lanelets on every lanelet of a city map answers with some
     2 MB: more than websockets' default limit, which dropped the page."""

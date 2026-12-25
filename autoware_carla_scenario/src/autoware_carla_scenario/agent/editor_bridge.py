@@ -25,6 +25,7 @@ import json
 import logging
 import re
 import sys
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -436,8 +437,52 @@ def _version() -> str:
         return "0"
 
 
+def _read_stdin(
+    loop: asyncio.AbstractEventLoop, lines: asyncio.Queue[Any], stop: threading.Event
+) -> None:
+    """Hand *loop* stdin's lines, then ``None`` at EOF or the error that ended it.
+
+    It runs in a daemon thread rather than the loop's default executor, which
+    ``asyncio.run`` waits for on the way out: a ``readline`` that waits for a
+    line would hold up Ctrl-C until stdin got one or closed (#4144).  Once
+    *stop* is set (the serve ended), it stops at the next line it reads, which
+    is lost: a later serve's reader gets the lines after it.
+    """
+
+    def put(item: Any) -> bool:
+        try:
+            loop.call_soon_threadsafe(lines.put_nowait, item)
+        except RuntimeError:  # the loop is closed: nobody reads any more
+            return False
+        return True
+
+    while True:
+        try:
+            line = sys.stdin.readline()
+        except Exception as error:  # noqa: BLE001 - raised in the serve, as before
+            if not stop.is_set():
+                put(error)
+            return
+        if stop.is_set():
+            return
+        if not put(line or None) or not line:
+            return
+
+
 async def _serve_stdio(server: McpServer) -> None:
     loop = asyncio.get_running_loop()
+    lines: asyncio.Queue[Any] = asyncio.Queue()
+    stop = threading.Event()
+    threading.Thread(
+        target=_read_stdin, args=(loop, lines, stop), name="stdin", daemon=True
+    ).start()
+    try:
+        await _serve_lines(server, lines)
+    finally:
+        stop.set()
+
+
+async def _serve_lines(server: McpServer, lines: asyncio.Queue[Any]) -> None:
     lock = asyncio.Lock()
     tasks: set[asyncio.Task[None]] = set()
 
@@ -450,9 +495,11 @@ async def _serve_stdio(server: McpServer) -> None:
             sys.stdout.flush()
 
     while True:
-        line = await loop.run_in_executor(None, sys.stdin.readline)
-        if not line:
+        line = await lines.get()
+        if line is None:
             break
+        if isinstance(line, Exception):
+            raise line
         line = line.strip()
         if not line:
             continue
