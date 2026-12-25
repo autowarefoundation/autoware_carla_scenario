@@ -3613,6 +3613,46 @@ def test_a_null_knob_field_is_its_default(field: str) -> None:
     assert [d for d in found if d.severity == "error"] == []
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("pool", "x"),
+        ("threshold", [1]),
+        ("directions", True),
+        ("perturbations", 2.5),
+        ("draws", None),
+        ("epsilon", math.inf),
+        ("explore_fraction", 1.1),
+        ("coverage_depth", -1),
+    ],
+)
+def test_bad_flaky_options_name_the_setting(field: str, value: Any) -> None:
+    with pytest.raises(ValueError, match=re.escape(f"sweep.odd_sample.flaky.{field}")):
+        check_sample_settings({"flaky": {field: value}})
+
+
+def test_flaky_numeric_strings_are_normalized() -> None:
+    assert sample_flaky({"flaky": {"pool": "4", "threshold": "0.5"}}) == {
+        "pool": 4,
+        "threshold": 0.5,
+    }
+
+
+def test_huge_sweep_key_is_reported_as_an_unknown_setting() -> None:
+    from autoware_carla_scenario.sweeper.expand import check_sweep_keys, sweep_section  # noqa: PLC0415
+
+    section = sweep_section({1 << 16000: 1})
+    assert section is not None
+    with pytest.raises(ValueError, match="sweep has unknown key"):
+        check_sweep_keys(section)
+
+
+def test_knobs_cannot_overwrite_one_another_after_conversion() -> None:
+    raw: dict[Any, Any] = {5: {"key": "x"}, "5": {"key": "y"}}
+    with pytest.raises(ValueError, match="sweep.odd_sample.knobs.*5"):
+        controls_from_mapping(raw, _KNOBS)
+
+
 def test_a_knob_error_is_a_value_error_naming_each_field() -> None:
     with pytest.raises(ValueError) as caught:
         controls_from_mapping(
