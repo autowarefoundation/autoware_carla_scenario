@@ -35,7 +35,7 @@ use crate::signalling::{
 use crate::signals::Signal;
 use crate::signals::{col, DRIVING_COLUMNS};
 use crate::stop_sign::{read_stop_line, waited_s, StopLineObservation, StopSignMemory};
-use crate::turning::{turn_span, turn_zone, JunctionSpan};
+use crate::turning::{turn_span_on, turn_zone, JunctionSpan};
 use crate::Error;
 
 /// The longest interval the acceleration anchor is rate-limited over: a
@@ -1068,7 +1068,14 @@ impl StlDriver {
             })
             .collect();
         let gate = config.limits.gate_magnitude_m;
-        let turn = turn_span(config, input.junction(), table, &mut self.memory.turning);
+        let published: Vec<[f64; 2]> = input.route.iter().map(|p| [p[0], p[1]]).collect();
+        let turn = turn_span_on(
+            config,
+            input.junction(),
+            table,
+            &published,
+            &mut self.memory.turning,
+        );
         let mut inputs = RolloutInputs {
             route_xy: table.xy.clone(),
             route_tangent: table.tangent.clone(),

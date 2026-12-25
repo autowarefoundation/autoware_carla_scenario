@@ -54,17 +54,45 @@ pub fn turn_span(
     table: &RouteTable,
     turning: &mut bool,
 ) -> Option<(f64, f64)> {
+    turn_span_on(config, junction, table, &[], turning)
+}
+
+/// [`turn_span`], with the swing read off `route_xy` (the route as published,
+/// rig frame, from the ego) when it has two points or more, else off `table`.
+///
+/// The table runs only as far as the plan can reach (`route_table_length_m`,
+/// some 80 m): past its end it holds its last heading, so across a junction
+/// longer than that -- one running straight for most of its length before it
+/// bends, as Odaiba's do -- the swing out to the exit read off it is none,
+/// and the turn would go uncapped. The published route reaches the exit.
+pub fn turn_span_on(
+    config: &StlDriverConfig,
+    junction: Option<JunctionSpan>,
+    table: &RouteTable,
+    route_xy: &[[f64; 2]],
+    turning: &mut bool,
+) -> Option<(f64, f64)> {
     let Some(junction) = junction else {
         *turning = false;
         return None;
     };
     let entry = table.route_start_m + junction.entry_m;
     let exit = table.route_start_m + junction.exit_m;
-    let (a, b) = (table.lookup(entry).1, table.lookup(exit).1);
-    let swing_deg = (a[0] * b[1] - a[1] * b[0])
-        .atan2(a[0] * b[0] + a[1] * b[1])
+    let swing_deg = if route_xy.len() >= 2 {
+        crate::signalling::swing_between(
+            route_xy,
+            junction.entry_m,
+            junction.exit_m,
+            config.signalling.sample_m,
+        )
         .abs()
-        .to_degrees();
+    } else {
+        let (a, b) = (table.lookup(entry).1, table.lookup(exit).1);
+        (a[0] * b[1] - a[1] * b[0])
+            .atan2(a[0] * b[0] + a[1] * b[1])
+            .abs()
+            .to_degrees()
+    };
     let is_turn = swing_deg >= config.signalling.on_deg;
     *turning = is_turn || (*turning && junction.entry_m == 0.0);
     turning.then_some((entry - config.limits.ego_front_m(), exit))
@@ -121,6 +149,39 @@ mod tests {
     ) -> Option<SpeedZone> {
         let junction = span.map(|(entry_m, exit_m)| JunctionSpan { entry_m, exit_m });
         turn_zone(config, turn_span(config, junction, table, turning))
+    }
+
+    #[test]
+    fn a_turn_past_the_tables_end_is_read_off_the_published_route() {
+        // A junction straight for 85 m before it bends: the table (80 m)
+        // ends before the bend, the published route does not.
+        let radius = 20.0 / std::f64::consts::FRAC_PI_2;
+        let mut xy: Vec<[f64; 2]> = (0..115).map(|i| [i as f64, 0.0]).collect();
+        for i in 0..20 {
+            let a = i as f64 / radius;
+            xy.push([115.0 + radius * a.sin(), -radius * (1.0 - a.cos())]);
+        }
+        xy.extend((0..60).map(|i| [115.0 + radius, -radius - i as f64]));
+        let table = RouteTable::build(&xy, 1.0, 80.0, 0.0).unwrap();
+        let config = capped(2.5);
+        let junction = Some(JunctionSpan {
+            entry_m: 28.0,
+            exit_m: 145.0,
+        });
+        let mut turning = false;
+        assert_eq!(turn_span(&config, junction, &table, &mut turning), None);
+        let span = turn_span_on(&config, junction, &table, &xy, &mut turning);
+        assert!(turning);
+        let (from, to) = span.unwrap();
+        assert!((from - (28.0 - config.limits.ego_front_m())).abs() < 1e-9);
+        assert!((to - 145.0).abs() < 1e-9);
+        // Straight through, read off the route, is still no turn.
+        let straight: Vec<[f64; 2]> = (0..200).map(|i| [i as f64, 0.0]).collect();
+        let mut turning = false;
+        assert_eq!(
+            turn_span_on(&config, junction, &table, &straight, &mut turning),
+            None
+        );
     }
 
     #[test]

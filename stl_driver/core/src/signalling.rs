@@ -319,7 +319,7 @@ fn turn_start_in(
 /// How far the route swings between `from_m` and `to_m` along it from the
 /// ego, degrees, positive to the left: the heading at `to_m` less that at
 /// `from_m`, read off the route as [`swing_over`] reads it.
-fn swing_between(route_xy: &[[f64; 2]], from_m: f64, to_m: f64, sample_m: f64) -> f64 {
+pub(crate) fn swing_between(route_xy: &[[f64; 2]], from_m: f64, to_m: f64, sample_m: f64) -> f64 {
     let from = crate::config::round_half_even(from_m.max(0.0) / sample_m) as usize;
     let to = crate::config::round_half_even(to_m.max(0.0) / sample_m) as usize;
     if to <= from {
