@@ -1793,7 +1793,15 @@ def _route_lanelets(
     *via, goal = stops
     try:
         mm = MapManager.get_instance()
-        route = PlannedRoute(start=to_lanelet2(start), goal=goal, via=via)
+        origin = to_lanelet2(start)
+        try:
+            across = _across_at_once(origin, via[0] if via else goal, mm)
+        except Exception:  # noqa: BLE001 -- routed as before, the change made later
+            logger.debug("Could not route the ego across at once", exc_info=True)
+            across = None
+        if across is not None:
+            via = [across, *via]
+        route = PlannedRoute(start=origin, goal=goal, via=via)
         lanelets = route_lanelets(route, mm.lanelet_map, mm.routing_graph)
         return [int(lanelet.id) for lanelet in lanelets]
     except RouteError as error:
@@ -1827,6 +1835,60 @@ def _roads_of(lanelet_ids: List[int]) -> Optional[Set[str]]:
             exc_info=True,
         )
         return None
+
+
+#: How far ahead of the ego (metres) the route lanelet beside it is routed
+#: through, for an ego spawned beside its route (:func:`_across_at_once`).
+_ACROSS_AHEAD_M = 1.0
+
+
+def _across_at_once(
+    origin: "Lanelet2Pose", stop: "Lanelet2Pose", mm: Any
+) -> Optional["Lanelet2Pose"]:
+    """A stop to route through first, abreast of *origin* (the ego) on the lane
+    beside it: for an ego spawned beside its route (``route.ego_spawn_d_lane``),
+    whose first stop *stop* the lane beside it leads on to and its own lane
+    does not.
+
+    The shortest path changes lanes anywhere the lanes run side by side, as
+    likely at their far end as at the ego, and a route that moves across
+    further on is driven along as it bends, never signalled. Through this
+    stop it changes lanes at the start, which :func:`_from_the_route_lane`
+    shows the policy as the route's lane from the start: the policy sees
+    itself a lane off it, signals and moves across (#4166). ``None`` when
+    the ego is on its route's lane, or the map relates no such lane.
+    """
+    import lanelet2  # noqa: PLC0415
+
+    from ..coordinate import Lanelet2Pose  # noqa: PLC0415
+
+    layer = mm.lanelet_map.laneletLayer
+    graph = mm.routing_graph
+    here = layer[origin.lanelet_id]
+    target = int(stop.lanelet_id)
+
+    def leads_to(lanelet: Any) -> bool:
+        return int(lanelet.id) == target or any(
+            int(f.id) == target for f in graph.following(lanelet)
+        )
+
+    if leads_to(here):
+        return None
+    for beside in (graph.left(here), graph.right(here)):
+        if beside is None or not leads_to(beside):
+            continue
+        geometry = lanelet2.geometry
+        point = geometry.interpolatedPointAtDistance(
+            geometry.to2D(here.centerline), origin.s
+        )
+        s = geometry.toArcCoordinates(geometry.to2D(beside.centerline), point).length
+        s += _ACROSS_AHEAD_M
+        if int(beside.id) == target and s >= float(stop.s):
+            return None
+        if s >= _lanelet_length(beside):
+            return None
+        return Lanelet2Pose(lanelet_id=int(beside.id), s=max(s, 0.0))
+    return None
 
 
 #: How far (metres) before the end of a route's last lanelet the road ahead

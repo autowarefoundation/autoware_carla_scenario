@@ -239,6 +239,67 @@ class TestTheFrame:
             pytest.approx(45.0),
         )
 
+    def test_the_driver_is_routed_across_at_once(self, frame: RouteFrame) -> None:
+        """#4166: a driven ego spawned beside its route is routed onto the
+        route's lane from its spawn, not wherever the shortest path changes
+        lanes -- the road ahead then starts on the route's lane, and the
+        policy signals the move across."""
+        from types import SimpleNamespace
+
+        from autoware_carla_scenario.coordinate import Lanelet2Pose
+        from autoware_carla_scenario.entity.carla_driver_entity import (
+            _across_at_once,
+        )
+
+        (spawn_id, spawn_s), goal = ego_placement(frame, 5.0, True, 10.0, d_lane=-1)
+        assert goal is not None
+        mm: Any = SimpleNamespace(lanelet_map=frame.map, routing_graph=frame.graph)
+        origin = Lanelet2Pose(lanelet_id=spawn_id, s=spawn_s)
+        ids = list(frame.match.lanelet_ids)
+        abreast = frame.locate(5.0)[0]
+        stop = Lanelet2Pose(lanelet_id=ids[ids.index(abreast) + 1], s=0.0)
+        across = _across_at_once(origin, stop, mm)
+        assert across is not None
+        assert across.lanelet_id == abreast
+        assert across.s == pytest.approx(spawn_s + 1.0, abs=0.05)
+        # On the route's own lane, nothing is added.
+        on_route = Lanelet2Pose(lanelet_id=abreast, s=spawn_s)
+        assert _across_at_once(on_route, stop, mm) is None
+
+    def test_ego_placement_refuses_a_route_round_the_block(
+        self, frame: RouteFrame, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#4166: where the map allows no lane change onto the route, the
+        route from a spawn beside it goes round, off the route's lanes."""
+        layer = frame.map.laneletLayer
+        ids = list(frame.match.lanelet_ids)
+        graph = frame.graph
+        beside = {
+            int(b.id)
+            for i in ids
+            for way in ("left", "right", "adjacentLeft", "adjacentRight")
+            if (b := getattr(graph, way)(layer[i])) is not None
+        }
+        off = next(int(ll.id) for ll in layer if int(ll.id) not in {*ids, *beside})
+
+        from autoware_carla_scenario.odd import route_plan
+
+        # The lane route a run plans moves across onto the route.
+        ego_placement(frame, 5.0, True, 10.0, d_lane=-1)
+        planned = route_plan.route_lanelets
+
+        def round_about(route: Any, *args: Any, **kwargs: Any) -> Any:
+            path = planned(route, *args, **kwargs)
+            return [path[0], layer[off], *path[1:]]
+
+        monkeypatch.setattr(route_plan, "route_lanelets", round_about)
+        with pytest.raises(
+            ValueError, match=f"only by going round, through lanelet {off}"
+        ):
+            ego_placement(frame, 5.0, True, 10.0, d_lane=-1)
+        # On the route the graph is not asked.
+        assert ego_placement(frame, 5.0, True, 10.0)[0][0] == rm.W_IN1
+
     @pytest.mark.parametrize("bad", [math.nan, math.inf, -1.0])
     def test_ego_placement_refuses_a_spawn_off_the_route(
         self, frame: RouteFrame, bad: float

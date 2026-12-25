@@ -246,14 +246,21 @@ right-hand map alike ([Sides named by the traffic](#sides-named-by-the-traffic))
   on which the spawn has no such lane, or from which the routing graph has no
   route to the goal (lane changes included -- a solid line refuses one), is a
   match the ego cannot be placed on: an expansion and an unexpanded run alike
-  skip it.
+  skip it. So is one whose lane route -- from the spawn through the route's
+  lanelets after the one abreast of it, as a run hands them -- leaves the
+  route and the lanes beside it: where the map allows no lane change onto
+  the route before its next lanelet (a line tagged `lane_change=no`, as
+  Autoware maps mark many dashed lines), that route goes on along the ego's
+  own lane and round the block back, with no lane change in it.
 * Route s, anchors and `route_progress` are measured on the route as ever:
   the ego is projected onto it abreast, so it starts at about `ego_spawn_s`.
   To require that the ego has changed lanes, also ask that it came close to
   a place on the route's own lane, held once it has (`sticky`): a `distance`
   to `lane anchor=end ds=-6` at most `1.5` m.
 * A `carla_driver` ego is shown the road ahead along its lane route to the
-  goal. It starts on the route's own lane, so the ego sees itself a lane off
+  goal, routed onto the lane beside it just ahead of the spawn where that
+  lane leads on to the route (the shortest path could change lanes anywhere
+  the lanes run side by side). It starts on the route's own lane, so the ego sees itself a lane off
   it and changes lanes as a driver does: the STL driver lights the indicator
   and moves across once it has been lit for 3 s
   (`Signalling.lane_change_lead_s`). Where the route changes lanes further

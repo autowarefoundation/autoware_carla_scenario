@@ -435,6 +435,7 @@ def ego_placement(
             f"({frame.length:.1f} m)"
         )
     spawn = frame.locate(spawn_s)
+    abreast = spawn
     if d_lane:
         # Imported here: positions imports this module.
         from .positions import _shift, _towards  # noqa: PLC0415
@@ -453,13 +454,82 @@ def ego_placement(
     goal_at: Optional[tuple[int, float]] = frame.locate(goal_s)
     if d_lane and goal_at is not None:
         layer = frame.map.laneletLayer
-        if frame.graph.getRoute(layer[spawn[0]], layer[goal_at[0]]) is None:
+        found = frame.graph.getRoute(layer[spawn[0]], layer[goal_at[0]])
+        if found is None:
             raise ValueError(
                 f"the ego's spawn {d_lane:+d} lane(s) towards the {side} "
                 f"(lanelet {spawn[0]}) "
                 f"has no route to the goal (lanelet {goal_at[0]})"
             )
+        astray = _off_the_route(frame, spawn, abreast[0], goal_at, abs(d_lane))
+        if astray is not None:
+            raise ValueError(
+                f"the ego's spawn {d_lane:+d} lane(s) towards the {side} "
+                f"(lanelet {spawn[0]}) reaches the goal (lanelet {goal_at[0]}) "
+                f"only by going round, through lanelet {astray}: the map allows "
+                "no lane change onto the route there (lane_change=no)"
+            )
     return spawn, goal_at
+
+
+def _off_the_route(
+    frame: RouteFrame,
+    spawn: tuple[int, float],
+    abreast: int,
+    goal: tuple[int, float],
+    d_lane: int,
+) -> Optional[int]:
+    """The first lanelet of the ego's lane route that is neither the route's
+    nor within *d_lane* lanes beside one of its lanelets; ``None`` when there
+    is none.
+
+    The lane route is the one a run plans
+    (:func:`~autoware_carla_scenario.odd.route_plan.route_lanelets`): from
+    *spawn* through the route's lanelets after *abreast* (the one beside the
+    spawn), as waypoints, to *goal* -- as
+    :meth:`~autoware_carla_scenario.declarative.DeclarativeScenario._send_ego_along`
+    hands them. An ego spawned lanes across from the route
+    (``ego_spawn_d_lane``) that the map lets change lanes onto it before the
+    first waypoint moves across onto the route. Where it may not -- a line
+    tagged ``lane_change=no``, as Autoware maps mark many dashed lines -- its
+    route goes on along its own lane and round the block back onto the
+    route's: there is no lane change in it to make or signal (#4166).
+    """
+    from ..coordinate import Lanelet2Pose  # noqa: PLC0415
+    from ..odd.route_plan import PlannedRoute, RouteError, route_lanelets  # noqa: PLC0415
+
+    ids = [int(i) for i in frame.match.lanelet_ids]
+    first = ids.index(abreast) + 1 if abreast in ids else 0
+    last = ids.index(goal[0]) if goal[0] in ids else len(ids)
+    planned = PlannedRoute(
+        start=Lanelet2Pose(lanelet_id=spawn[0], s=spawn[1]),
+        goal=Lanelet2Pose(lanelet_id=goal[0], s=goal[1]),
+        via=[Lanelet2Pose(lanelet_id=i, s=0.0) for i in ids[first:last]],
+    )
+    try:
+        lanelets = route_lanelets(planned, frame.map, frame.graph)
+    except RouteError as error:
+        raise ValueError(
+            f"the ego's spawn (lanelet {spawn[0]}) has no lane route to the goal "
+            f"through the route's lanelets: {error}"
+        ) from error
+    near = set(ids)
+    edge = set(near)
+    graph = frame.graph
+    for _ in range(d_lane):
+        step: set[int] = set()
+        for lanelet_id in edge:
+            lanelet = frame.map.laneletLayer[lanelet_id]
+            for way in ("left", "right", "adjacentLeft", "adjacentRight"):
+                beside = getattr(graph, way)(lanelet)
+                if beside is not None and int(beside.id) not in near:
+                    step.add(int(beside.id))
+        near |= step
+        edge = step
+    for lanelet in lanelets:
+        if int(lanelet.id) not in near:
+            return int(lanelet.id)
+    return None
 
 
 def goal_clear_of_stop_lines(frame: RouteFrame, goal_s: float) -> float:
