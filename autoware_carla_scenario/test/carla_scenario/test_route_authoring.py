@@ -287,6 +287,24 @@ class TestTheDocument:
         # A junction asking for none says nothing of them.
         assert "paths" not in _document().route.to_sweep_dict()["segments"][1]  # type: ignore[union-attr]
 
+    def test_a_route_timeout_reaches_the_search(self) -> None:
+        raw = _raw()
+        raw["route"]["timeout"] = {"lane_speed_mps": 5.0, "junction_speed_mps": 1.5}
+        document = ScenarioDocument.model_validate(raw)
+        assert document.route is not None
+        dumped = document.route.to_sweep_dict()
+        assert dumped["timeout"] == {
+            "lane_speed_mps": 5.0,
+            "junction_speed_mps": 1.5,
+            "margin_s": 0.0,
+        }
+        timeout = parse_route_search(dumped).timeout
+        assert timeout is not None and timeout.junction_speed_mps == 1.5
+        assert "timeout" not in _document().route.to_sweep_dict()  # type: ignore[union-attr]
+        raw["route"]["timeout"] = {"lane_speed_mps": 0.0, "junction_speed_mps": 1.5}
+        with pytest.raises(ValueError, match="lane_speed_mps"):
+            ScenarioDocument.model_validate(raw)
+
     def test_a_document_without_a_route_says_nothing_of_one(self) -> None:
         assert "route" not in ScenarioDocument().to_yaml_dict()
 

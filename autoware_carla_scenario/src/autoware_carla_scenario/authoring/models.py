@@ -100,6 +100,7 @@ __all__ = [
     "MAX_COLUMN_HINT",
     "RouteSearch",
     "RouteSegment",
+    "RouteTimeout",
     "ScenarioDocument",
     "SIGNAL_STATE_NAMES",
     "SignalControllerRef",
@@ -1796,6 +1797,30 @@ class EgoStop(_Node):
         return value.strip()
 
 
+class RouteTimeout(_Node):
+    """How long each case of a route search may run, worked out from its
+    match (``route.model.RouteTimeoutSpec``): *margin_s*, plus the match
+    from the ego's spawn to its goal driven at *lane_speed_mps* along its
+    lanes and *junction_speed_mps* through its junctions, plus the ego
+    stops' ``dwell_s``.  The expansion writes it as each case's
+    ``scenario.timeout_seconds``, in place of the document's
+    ``timeout_seconds``, which a run that was not expanded keeps.
+
+    Attributes:
+        lane_speed_mps: The speed a lane segment is driven at, at least (m/s).
+        junction_speed_mps: The speed a junction is crossed at, at least (m/s).
+        margin_s: Seconds added for what the speeds leave out.
+    """
+
+    lane_speed_mps: float = Field(gt=0.0, allow_inf_nan=False)
+    junction_speed_mps: float = Field(gt=0.0, allow_inf_nan=False)
+    margin_s: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+
+    _numbers_not_bools = field_validator(
+        "lane_speed_mps", "junction_speed_mps", "margin_s", mode="before"
+    )(_refuse_bool)
+
+
 class RouteSearch(_Node):
     """A logical scenario's route: the ego's drive as a pattern of road.
 
@@ -1825,6 +1850,9 @@ class RouteSearch(_Node):
             the list; ``None`` keeps them sorted by lanelet ids.
         ego_stops: Where along the route the ego stops on its way to its
             goal, in order, ahead of its spawn.
+        timeout: How long each case may run, from its match
+            (:class:`RouteTimeout`); ``None`` keeps the document's
+            ``timeout_seconds``.
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)
@@ -1838,6 +1866,7 @@ class RouteSearch(_Node):
     max_matches: int = Field(default=64, ge=1, le=1000)
     seed: Optional[int] = None
     ego_stops: list[EgoStop] = Field(default_factory=list)
+    timeout: Optional[RouteTimeout] = None
 
     @field_validator(
         "match_index", "max_matches", "seed", "ego_spawn_d_lane", mode="before"
