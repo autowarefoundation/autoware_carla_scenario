@@ -1221,6 +1221,10 @@ self.register_pre_tick(
 | T4Scene | a file (`.t4scene.pb`, as `scenario-t4scene` writes, [T4 Scene](t4_scene.md)) | The boxes and cylinders of its reference objects (`annotations`): each with a track id and a road user's label; its polygons are not |
 | T4 dataset | a directory: the dataset (its highest version), a version, or its `annotation/` | `sample`, `sample_annotation`, `instance` and `category`: no sensor data is needed. A category is read by its words, so `car` and `vehicle.car`, `pedestrian` and `pedestrian.adult` are known; `animal` or `movable_object.*` is not a road user |
 
+A recording with a road user's position, heading or size that is not finite
+(NaN or infinite, and not masked in a T4Scene) is refused when the action is
+built, naming the file and the row or object (#4157).
+
 - **Time.** The recording's clock starts when the action fires, at
   `start_time_s` into it, and runs at the simulation's pace. Between two of a
   road user's samples it is interpolated (its centre linearly, its heading the

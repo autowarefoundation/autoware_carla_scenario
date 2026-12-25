@@ -199,6 +199,19 @@ def _read_group(
                 continue
             width, length, height = (float(v) for v in dimensions[k])
             cx, cy, cz = (float(v) for v in centres[k])
+            # Only a masked value is left out; an unmasked NaN or inf would
+            # be replayed (#4157).  The centre is in the map frame, so an
+            # origin that is not finite is caught here too.
+            for column, values in (
+                ("positions", (cx, cy, cz)),
+                ("headings", (float(headings[k]) + yaw_origin,)),
+                ("dimensions", (width, length, height)),
+            ):
+                if not all(math.isfinite(v) for v in values):
+                    raise ValueError(
+                        f"{source}: {name}.{column}[{k}] "
+                        f"(track {track_ids[k].value!r}) is not finite"
+                    )
             samples.setdefault(track_ids[k].value, TrackSamples(kind)).add(
                 t,
                 (cx, cy, cz),

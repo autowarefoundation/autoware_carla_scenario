@@ -120,6 +120,18 @@ class RecordedTrack:
             )
         if n > 1 and not bool(np.all(np.diff(self.times_s) > 0.0)):
             raise ValueError(f"track {self.track_id!r}: times are not increasing")
+        # A NaN pose would be sent to the world, an infinite yaw raise
+        # mid-run in math.cos (#4157); the readers name the row first.
+        for name, values in (
+            ("times_s", self.times_s),
+            ("centres", self.centres),
+            ("yaws", self.yaws),
+            ("size", np.asarray(self.size, dtype=np.float64)),
+        ):
+            if not bool(np.all(np.isfinite(values))):
+                raise ValueError(
+                    f"track {self.track_id!r}: its {name} are not all finite"
+                )
 
     @property
     def end_s(self) -> float:

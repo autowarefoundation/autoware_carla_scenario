@@ -183,6 +183,17 @@ def load_t4_dataset(path: Path) -> Recording:
             raise ValueError(
                 f"{tables}: sample_annotation {row.get('token')!r}: {error}"
             ) from error
+        # float() takes NaN and Infinity, which json reads (#4157).
+        for name, values in (
+            ("translation", (x, y, z)),
+            ("size", (width, length, height)),
+            ("rotation", (w, qx, qy, qz)),
+        ):
+            if not all(math.isfinite(v) for v in values):
+                raise ValueError(
+                    f"{tables / 'sample_annotation'}.json: row "
+                    f"{row.get('token')!r}: {name} {list(values)} is not finite"
+                )
         gathered.setdefault(str(instance["token"]), TrackSamples(kind)).add(
             (stamp - first_us) * 1e-6,
             (x, y, z),
