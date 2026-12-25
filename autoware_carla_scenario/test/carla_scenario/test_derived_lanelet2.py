@@ -166,7 +166,11 @@ def _sweep_config(xodr: Path) -> "DictConfig":
 
     cfg = OmegaConf.create(
         {
-            "map": {"xodr_path": str(xodr), "lanelet2_path": None},
+            "map": {
+                "name": "Town10HD_Opt",
+                "xodr_path": str(xodr),
+                "lanelet2_path": None,
+            },
             "sweep": {
                 "constraints": {
                     "ego.spawn_lanelet_id": [{"type": "lanelet_length", "value": 90.0}]
