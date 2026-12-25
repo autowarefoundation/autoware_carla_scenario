@@ -114,9 +114,14 @@ map:
    running -- the pack is installed into `server.packs_dir` and mounted on the
    server, before the map is loaded. A pack already installed is not
    downloaded again (the install is made from the same cached tarball), and
-   one already mounted is left as it is. A server the queue restarts after it
-   died mounts it again. With `map.pack=OWNER/REPO`, a server that already
-   has the map mounts nothing (below).
+   the same version already mounted is left as it is. Another version of the
+   pack mounted -- from any directory: the server's own `Packs`,
+   `-carla-packs`, an earlier run's `server.packs_dir` -- or another mounted
+   pack providing `map.name` is refused, before anything is installed, since
+   the run would read this version's map files on another world: restart the
+   server, or unmount it. A server the queue restarts after it died mounts it
+   again. With `map.pack=OWNER/REPO`, a server that already has the map
+   mounts nothing (below).
 3. The map is loaded by `map.name` and the scenario runs as on any other map.
 
 With `map.pack=OWNER/REPO`, a server that already has `map.name` (built in,
