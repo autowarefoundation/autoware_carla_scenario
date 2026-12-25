@@ -102,3 +102,78 @@ def test_formats_another_roadgen_converted_are_converted_again(
 ) -> None:
     """#2446: the id digests the inputs only; the roadgen is checked apart."""
     assert hdmap_files.converted_by_another_roadgen(set_version, installed) is expected
+
+
+_MAP_FRAME_OSM = (
+    "<?xml version='1.0'?>\n<osm version='0.6'>"
+    "<node id='1' lat='35.6' lon='139.7'>"
+    '<tag k="local_x" v="89338.2831"/><tag k="local_y" v="43125.8105"/>'
+    '<tag k="ele" v="6.706"/></node>'
+    "<node id='2' lat='35.6' lon='139.7'>"
+    "<tag k='local_x' v='92008.5'/><tag k='local_y' v='45335.1'/>"
+    "<tag k='type' v='begin'/></node></osm>\n"
+)
+
+
+def test_a_given_map_in_the_map_frame_is_moved_into_the_local_frame(
+    tmp_path: Path,
+) -> None:
+    """A content pack's map is the run's MGRS offset away from ``local``:
+    with that offset the set's copy is in ``local`` (lat/lon kept), the
+    manifest says by how much, and the offset is in the id."""
+    given = tmp_path / "given" / "lanelet2_map.osm"
+    given.parent.mkdir()
+    given.write_text(_MAP_FRAME_OSM, encoding="utf-8")
+    maps = tmp_path / "maps"
+    plain = hdmap_export.export_map(
+        "<OpenDRIVE/>", "Town", maps, formats=(), lanelet2_path=given
+    )
+    moved = hdmap_export.export_map(
+        "<OpenDRIVE/>",
+        "Town",
+        maps,
+        formats=(),
+        lanelet2_path=given,
+        local_offset=(92008.5, 45335.1, -0.054),
+    )
+    assert moved != plain
+    assert (maps / plain / "lanelet2_map.osm").read_text() == _MAP_FRAME_OSM
+    text = (maps / moved / "lanelet2_map.osm").read_text()
+    assert '<tag k="local_x" v="-2670.2169"/>' in text
+    assert '<tag k="local_y" v="-2209.2895"/>' in text
+    assert '<tag k="ele" v="6.7600"/>' in text
+    assert "<tag k='local_x' v='0.0000'/><tag k='local_y' v='0.0000'/>" in text
+    assert "lat='35.6' lon='139.7'" in text and "<tag k='type' v='begin'/>" in text
+    entry = hdmap_files.read_manifest(maps / moved)["formats"]["lanelet2"]
+    assert entry["local_offset"] == [92008.5, 45335.1, -0.054]
+    assert entry["provided"] is True
+
+
+def test_a_zero_offset_copies_the_given_map_as_it_is(
+    given_osm: Path, tmp_path: Path
+) -> None:
+    """A map in ``local`` already (offset zero) keeps the set it had."""
+    map_id = hdmap_export.export_map(
+        "<OpenDRIVE/>",
+        "Town",
+        tmp_path / "maps",
+        formats=(),
+        lanelet2_path=given_osm,
+        local_offset=(0.0, 0.0, 0.0),
+    )
+    assert map_id == "Town-c1e43f649d0f"
+
+
+@pytest.mark.parametrize("offset", [(1.0, 2.0), (float("nan"), 0.0, 0.0)])
+def test_a_malformed_offset_is_refused(
+    given_osm: Path, tmp_path: Path, offset: tuple
+) -> None:
+    with pytest.raises(ValueError, match="local_offset"):
+        hdmap_export.export_map(
+            "<OpenDRIVE/>",
+            "Town",
+            tmp_path / "maps",
+            formats=(),
+            lanelet2_path=given_osm,
+            local_offset=offset,  # type: ignore[arg-type]
+        )

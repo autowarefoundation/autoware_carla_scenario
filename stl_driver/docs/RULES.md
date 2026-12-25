@@ -206,7 +206,12 @@ with a `turn_direction`): without a map there is no zone. The junction is a
 turn when the route's heading swings by at least `signalling.on_deg` (the
 swing that lights an indicator) between its entry and its exit, and stays
 one while the ego is in it, though what is left of the swing shrinks; one
-the route goes straight through is not capped. The debug scalar
+the route goes straight through is not capped. The swing is read off the
+route as published, not the plan's route table (which runs only as far as
+the plan reaches, some 80 m): a junction longer than that is still a turn.
+The published route has to reach the junction's exit for the turn to be seen
+(`driver.route_horizon_m`, 80 m by default; Odaiba's junctions run 100 m and
+more). The debug scalar
 `zone_speed_limit_mps` is the limit at the ego while a zone is ahead.
 
 ### `no_reverse` — hard, weight 4, margin 0.5
@@ -646,7 +651,12 @@ light that governs the ego.  Without either, the route says nothing about
 junctions, and the turn starts where the route has swung `turn_start_deg`
 (3°) towards it -- where the turning lane begins to bend, which across a wide
 junction is well past its entry.  A curve that does not swing `on_deg` within
-`lookahead_m` of its start is still no turn.  The two swing thresholds are
+`lookahead_m` of its start is still no turn.  A junction whose span the map
+gives (`junction_ahead_m`, `junction_exit_m`) and across which the route
+swings `on_deg` or more, between its entry and its exit, is a turn starting
+at its entry whatever its length: one straight for most of its length before
+it bends would otherwise be seen only once the bend came within
+`lookahead_m`, well inside it.  The two swing thresholds are
 hysteresis: an indicator goes on for a turn and stays on until the turn is
 all but done (`off_deg`, 12°), rather than going out half-way round the
 corner.

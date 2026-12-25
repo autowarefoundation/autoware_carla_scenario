@@ -21,8 +21,8 @@ use stl_driver_core::road::{offsets_on_road, PrecomputedExtents, RoadMap};
 use stl_driver_core::rules::build_signalling_rules;
 use stl_driver_core::ruleset::{Rule, RuleSet};
 use stl_driver_core::signalling::{
-    choose_indicator, indicator_command, scol, swing_ahead_deg, turn_start_ahead_m, Signalling,
-    TurnIndicator, SIGNALLING_COLUMNS,
+    choose_indicator, choose_indicator_in, indicator_command, scol, swing_ahead_deg,
+    turn_start_ahead_m, Signalling, Situation, TurnIndicator, SIGNALLING_COLUMNS,
 };
 use stl_driver_core::stl::gt;
 use stl_driver_core::{Error, StepInput, StepOutput, StlDriver, StlDriverConfig};
@@ -282,6 +282,56 @@ fn at_a_signalised_junction_the_turn_starts_at_the_stop_line() {
         state: LightState::Green,
         distance_m: 25.0,
     });
+    assert_eq!(
+        driver.step(&input).turn_indicator,
+        TurnIndicator::EnableRight
+    );
+}
+
+#[test]
+fn a_turn_deep_in_a_long_junction_is_signalled_from_before_its_entry() {
+    // Odaiba: the junction's lanes run straight 85 m before they bend, so
+    // from 28 m before its entry the bend is past the lookahead. The
+    // junction's span (the map's) says the turn is made in it.
+    let route = turn_route(113.0, -90.0, 12.0, 5.0);
+    let signalling = config().signalling;
+    let junction = Some((28.0, 140.0));
+    assert_eq!(
+        turn_start_ahead_m(&route, -1.0, Some(28.0), &signalling),
+        None
+    );
+    let situation = Situation::read_in(&route, 0.0, Some(28.0), junction, &signalling);
+    assert_eq!(situation.turn_start_m, [None, Some(28.0)]);
+    let rules = RuleSet::new(
+        build_signalling_rules(&config()).unwrap(),
+        &SIGNALLING_COLUMNS,
+    )
+    .unwrap();
+    let chosen = |situation: &Situation| {
+        choose_indicator_in(
+            &rules,
+            &route,
+            TurnIndicator::Disable,
+            situation,
+            &signalling,
+        )
+        .0
+    };
+    assert_eq!(chosen(&situation), TurnIndicator::EnableRight);
+    // Not from further away than `turn_lead_m`, nor at a junction gone
+    // straight through.
+    let far = Situation::read_in(&route, 0.0, Some(45.0), Some((45.0, 140.0)), &signalling);
+    assert_eq!(far.turn_start_m, [None, None]);
+    let straight = turn_route(200.0, 0.0, 12.0, 5.0);
+    let through = Situation::read_in(&straight, 0.0, Some(28.0), junction, &signalling);
+    assert_eq!(through.turn_start_m, [None, None]);
+    // The policy reads the span from the map's junction ahead.
+    let mut input = context(&with_z(&route), 8.0, TIME_NOW_US);
+    let mut driver = StlDriver::new(config()).unwrap();
+    assert_eq!(driver.step(&input).turn_indicator, TurnIndicator::NoCommand);
+    input.junction_ahead_m = Some(28.0);
+    input.junction_exit_m = Some(140.0);
+    let mut driver = StlDriver::new(config()).unwrap();
     assert_eq!(
         driver.step(&input).turn_indicator,
         TurnIndicator::EnableRight

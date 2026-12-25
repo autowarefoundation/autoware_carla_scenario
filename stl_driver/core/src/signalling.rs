@@ -316,6 +316,45 @@ fn turn_start_in(
     (start_m <= signalling.turn_lead_m && span_m <= signalling.lookahead_m).then_some(start_m)
 }
 
+/// How far the route swings between `from_m` and `to_m` along it from the
+/// ego, degrees, positive to the left: the heading at `to_m` less that at
+/// `from_m`, read off the route as [`swing_over`] reads it.
+pub(crate) fn swing_between(route_xy: &[[f64; 2]], from_m: f64, to_m: f64, sample_m: f64) -> f64 {
+    let from = crate::config::round_half_even(from_m.max(0.0) / sample_m) as usize;
+    let to = crate::config::round_half_even(to_m.max(0.0) / sample_m) as usize;
+    if to <= from {
+        return 0.0;
+    }
+    let heading = swing_over(route_xy, to + 1, sample_m);
+    heading[to] - heading[from]
+}
+
+/// Where a turn made in the junction ahead starts, for `side` (+1 left, -1
+/// right): its entry, `junction.0` ahead (0 inside it), when the route swings
+/// `on_deg` or more that way between there and its exit `junction.1` and the
+/// entry is within `turn_lead_m`; `None` otherwise.
+///
+/// [`turn_start_in`] only sees a swing within `lookahead_m` of the ego: across
+/// a junction longer than that (one running straight for most of its length
+/// before it bends) the turn is not seen until the ego is well inside, too
+/// late to signal from `turn_lead_m` before the junction. The junction's
+/// span says where the turn is made whatever its length.
+fn junction_turn_start(
+    route_xy: &[[f64; 2]],
+    side: f64,
+    junction: Option<(f64, f64)>,
+    signalling: &Signalling,
+) -> Option<f64> {
+    let (entry_m, exit_m) = junction.filter(|(entry, exit)| {
+        entry.is_finite() && exit.is_finite() && *entry >= 0.0 && exit > entry
+    })?;
+    if entry_m > signalling.turn_lead_m {
+        return None;
+    }
+    let swing = swing_between(route_xy, entry_m, exit_m, signalling.sample_m);
+    (side * swing >= signalling.on_deg).then_some(entry_m)
+}
+
 /// What the signalling rules read besides the swing and the candidates.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Situation {
@@ -337,12 +376,26 @@ impl Situation {
         junction_entry_m: Option<f64>,
         signalling: &Signalling,
     ) -> Situation {
+        Situation::read_in(route_xy, lane_change_m, junction_entry_m, None, signalling)
+    }
+
+    /// [`Situation::read`] with the junction ahead's span `(entry, exit)`,
+    /// m ahead, when the map says where it starts and ends: a turn made in it
+    /// starts at its entry however long it is ([`junction_turn_start`]).
+    pub fn read_in(
+        route_xy: &[[f64; 2]],
+        lane_change_m: f64,
+        junction_entry_m: Option<f64>,
+        junction: Option<(f64, f64)>,
+        signalling: &Signalling,
+    ) -> Situation {
         let swing = swing_over(route_xy, signalling.n_turn_samples(), signalling.sample_m);
+        let start = |side: f64| {
+            turn_start_in(&swing, side, junction_entry_m, signalling)
+                .or_else(|| junction_turn_start(route_xy, side, junction, signalling))
+        };
         Situation {
-            turn_start_m: [
-                turn_start_in(&swing, 1.0, junction_entry_m, signalling),
-                turn_start_in(&swing, -1.0, junction_entry_m, signalling),
-            ],
+            turn_start_m: [start(1.0), start(-1.0)],
             lane_change_m: if lane_change_m.is_finite() {
                 lane_change_m
             } else {
