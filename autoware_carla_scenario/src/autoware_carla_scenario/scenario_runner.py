@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Collection, Dict, Optional, Union, cast
 
@@ -1207,6 +1208,12 @@ def check_max_tick_rate(rate: Optional[float]) -> Optional[float]:
     return number
 
 
+def _offers(available: Sequence[str], map_name: str) -> bool:
+    """Whether *map_name*, a full asset path or its last segment, is one of the
+    server's *available* maps."""
+    return any(map_name in (m, m.split("/")[-1]) for m in available)
+
+
 class ScenarioRunner:
     """Orchestrates scenario execution: map loading, tick loop, and recording.
 
@@ -1675,6 +1682,11 @@ class ScenarioRunner:
         """
         self._load_map(map_name, True)
 
+    def offers_map(self, map_name: str) -> bool:
+        """Whether the server has *map_name*, as :meth:`load_map_by_name`
+        takes it."""
+        return _offers(self._client.get_available_maps(), map_name)
+
     def _load_map(self, map_name: str, capture_baseline: bool) -> None:
         """:meth:`load_map_by_name`, capturing the soft reset's baseline only
         when *capture_baseline*: :meth:`_reload_world` captures it itself,
@@ -1682,11 +1694,7 @@ class ScenarioRunner:
         (#2200)."""
         available: list[str] = self._client.get_available_maps()
 
-        # Accept either a full asset path or the short name (last path segment).
-        def _matches(candidate: str) -> bool:
-            return candidate == map_name or candidate.split("/")[-1] == map_name
-
-        if not any(_matches(m) for m in available):
+        if not _offers(available, map_name):
             short_names = sorted(m.split("/")[-1] for m in available)
             raise ValueError(
                 f"Map {map_name!r} is not available on the CARLA server. "

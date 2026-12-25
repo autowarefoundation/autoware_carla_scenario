@@ -521,6 +521,44 @@ them, and the run warns that they disagree -- the map is still read in the
 right place. A Lanelet2 map given with `map.lanelet2_path` still needs a
 readable geoReference: without one, the run is refused.
 
+## A map with only a Lanelet2 file
+
+A Lanelet2 map of a place no simulator has -- `map.lanelet2_path`, or a
+`map.directory` or `map.source` that ships no `.xodr` -- runs on mini-carla
+(`server.backend=mini_carla`, or `in_process`) as it is:
+
+```yaml
+# conf/map/my_map.yaml
+# @package _global_
+map:
+  name: MyMap
+  directory: /path/to/my_map   # holds lanelet2_map.osm, no .xodr
+```
+
+The run serves the OpenDRIVE map roadgen converts the Lanelet2 file to
+(`roadgen.read_lanelet2`). It is converted once, under the cache's
+`.derived/opendrive_from_lanelet2/`, named by the file's content and the roadgen
+that converted it. The Lanelet2 file itself stays the map the scenario, the
+sweep and the conditions read, so its lanelet ids are the map's own.
+
+- **Only a map the simulator does not have.** A CARLA town (`Town10HD_Opt`)
+  keeps CARLA's roads, and an OpenDRIVE already read off a CARLA that has the map
+  ([above](#opendrive-comes-from-carla)) is served rather than a converted one.
+  With `server.backend=carla` nothing is converted: CARLA's maps are its assets.
+- **Traffic lights keep their ids.** Each `<signal>` names the Lanelet2
+  regulatory elements it shows (`<userData code="lanelet2_regulatory_element">`),
+  so a traffic light action, condition or signal controller finds its light by
+  the element's id. Lights over a crosswalk are not converted: their elements
+  resolve to no light.
+- **`mgrs` and `utm` maps only.** A map read with another projection
+  (`projector_type: Local`, `LocalCartesian`, `TransverseMercator`) is refused,
+  since the two maps would not line up: give it a `map.xodr_path`.
+- **A mini-carla already running** cannot be given a map: let the run start its
+  own.
+
+The conversion needs a roadgen with `read_lanelet2`. With one that has none, the
+run is refused, saying so.
+
 ## In the library
 
 ### Selecting a published map

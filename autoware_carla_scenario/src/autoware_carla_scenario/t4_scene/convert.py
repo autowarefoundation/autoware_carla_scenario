@@ -463,9 +463,9 @@ class _Map(NamedTuple):
     resource: pb.MapResource
     digest: str
     #: The OpenDRIVE signals each traffic light regulatory element switches,
-    #: by the controller named after it (``Controller_TL_{id}``, the
-    #: Lanelet2-to-OpenDRIVE convention ``TrafficSignalAction`` follows);
-    #: empty without an OpenDRIVE file or such controllers.
+    #: as the OpenDRIVE file says and ``TrafficSignalAction`` follows
+    #: (:func:`~..utils.traffic_light.signals_of_lanelet2_element`); empty
+    #: without an OpenDRIVE file or one that says so.
     signals: Mapping[int, tuple[str, ...]]
     lanes: LightLanes
     #: The drivable lanelets' graph a live scene's route is walked on
@@ -499,25 +499,20 @@ def _read_map(
 def map_of(lanelet_map: Any, digest: str, network: Any = None) -> _Map:
     """A loaded Lanelet2 map, ready for scenes: its resource, its lanelets as
     a light's stop waypoint is looked up on, and -- with the OpenDRIVE
-    *network* -- the signals each traffic light regulatory element's
-    controller switches.  *digest* names its source."""
+    *network* -- the signals that show each traffic light regulatory
+    element.  *digest* names its source."""
     lanes = light_lanes(lanelet_map)
     signals: dict[int, tuple[str, ...]] = {}
     if network is not None:
         from ..utils.traffic_light import (  # noqa: PLC0415
-            get_signal_ids_for_controller,
-            lanelet2_traffic_light_id_to_opendrive_controller_id,
+            signals_of_lanelet2_element,
         )
 
         # Every element a lanelet carries, once: those are the lights' ids.
         for element_id in {i for ids in lanes.elements.values() for i in ids}:
-            controller = lanelet2_traffic_light_id_to_opendrive_controller_id(
-                network, element_id
-            )
-            if controller is not None:
-                signals[element_id] = tuple(
-                    get_signal_ids_for_controller(network, controller)
-                )
+            named = signals_of_lanelet2_element(network, element_id)
+            if named is not None:
+                signals[element_id] = named
     return _Map(map_resource(lanelet_map), digest, signals, lanes)
 
 
@@ -613,7 +608,7 @@ def _load_map(
 def _element_lights(log: _Log, loaded: _Map, frame: _MapFrame) -> dict[int, int]:
     """The CARLA light (its id) each traffic light regulatory element shows.
 
-    One switching an OpenDRIVE signal the element's controller names, as
+    One switching an OpenDRIVE signal that shows the element, as
     ``TrafficSignalAction`` maps them; else the first light, in the log's
     order, with a stop waypoint on a lanelet the element governs or before
     it (:func:`~..utils.light_lanes.elements_ahead`) -- where CARLA puts its stop waypoints, at
@@ -632,7 +627,9 @@ def _element_lights(log: _Log, loaded: _Map, frame: _MapFrame) -> dict[int, int]
         for stop in light.get("stops") or ():
             point = frame.positions(np.array(stop[:3], dtype=np.float64))[:2]
             for element in elements_ahead(loaded.lanes, point):
-                lights.setdefault(element, int(light["id"]))
+                # An element the network says no signal shows is not guessed at.
+                if loaded.signals.get(element) != ():
+                    lights.setdefault(element, int(light["id"]))
     return lights
 
 

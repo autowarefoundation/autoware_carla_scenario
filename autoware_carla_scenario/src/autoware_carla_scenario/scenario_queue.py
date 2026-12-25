@@ -1101,6 +1101,7 @@ class ScenarioQueue:
                 self._map_name or "",
                 timeout=self._server.timeout,
             )
+        self._serve_converted_map(self._runner)
         install_xodr = self._xodr_path
         install_name = self._map_name
         if (
@@ -1156,6 +1157,45 @@ class ScenarioQueue:
                 carla_world=self._runner._world,
                 projector_type=projector_type,
             )
+
+    def _serve_converted_map(self, runner: ScenarioRunner) -> None:
+        """Give a simulator that runs on an ``.xodr`` alone the OpenDRIVE of a
+        map that has only a Lanelet2 file.
+
+        Only a map the simulator does not have: a CARLA town's roads are the
+        town's own, whatever Lanelet2 map a scenario names for it.  The one an
+        earlier run read off a CARLA that has the map is served where there is
+        one (:meth:`_capture_opendrive`), as those are its roads too; else the
+        one roadgen converts the Lanelet2 map to
+        (:mod:`.maps.derived_opendrive`).  From then on it is the queue's
+        ``xodr_path``, as if the config had named it.  A server the queue
+        reuses cannot be given a map, so loading it fails there as it did.
+
+        Raises:
+            OpenDriveUnavailable: The Lanelet2 map cannot be converted.
+        """
+        name, lanelet2_path = self._map_name, self._lanelet2_path
+        if (
+            self._server.backend not in SERVED_MAP_BACKENDS
+            or self._map_pack is not None
+            or self._xodr_path is not None
+            or lanelet2_path is None
+            or name is None
+            or self._server.reused
+            or runner.offers_map(name)
+        ):
+            return
+        captured = self._opendrive_path
+        if captured is not None and captured.is_file():
+            xodr: Path = captured
+        else:
+            from .maps.derived_opendrive import (  # noqa: PLC0415
+                opendrive_from_lanelet2,
+            )
+
+            xodr = opendrive_from_lanelet2(lanelet2_path, self._projector_type)
+        self._server.serve_map(name, str(xodr))
+        self._xodr_path = xodr
 
     def _server_down(self) -> bool:
         """Whether the server is the queue's own and needs restarting.

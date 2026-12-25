@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Optional, Tuple, Union
 from ..utils.traffic_light import (
     get_signal_ids_for_controller as _signal_ids_of,
     lanelet2_traffic_light_id_to_opendrive_controller_id as _controller_id_of,
+    signals_of_lanelet2_element,
 )
 from ..utils.light_lanes import lights_of_element
 from .map_manager import MapManager
@@ -102,14 +103,26 @@ def _loaded_map() -> "Optional[tuple[lanelet2.core.LaneletMap, tuple[float, floa
     return lanelet_map, (float(offset[0]), float(offset[1]))
 
 
+def _named_signals(lanelet2_tl_id: int) -> Optional[Tuple[str, ...]]:
+    """:func:`~..utils.traffic_light.signals_of_lanelet2_element` of the road
+    network the run loaded; ``None`` when none is."""
+    try:
+        network = MapManager.get_instance().road_network
+    except RuntimeError:
+        return None
+    return signals_of_lanelet2_element(network, lanelet2_tl_id)
+
+
 def find_traffic_lights_for_lanelet2_id(
     world: "carla.World", lanelet2_tl_id: int
 ) -> "list[carla.Actor]":
     """Return the CARLA traffic lights a Lanelet2 regulatory element names.
 
-    The Lanelet2 id resolves to an OpenDRIVE controller and thence to the
-    signal ids the controller drives.  A light no controller is named after
-    (a roadgen map, #659 and #901; a carla-ue5-maps map) is found by its
+    The Lanelet2 id resolves to the OpenDRIVE signals that show it: those of
+    the controller named after it, or those that name it, on a map converted
+    from a Lanelet2-only one
+    (:func:`~..utils.traffic_light.signals_of_lanelet2_element`).  On a map
+    that says neither (a roadgen map, #659 and #901; a carla-ue5-maps map) it is found by its
     lanes instead (:func:`~..utils.light_lanes.lights_of_element`), as a
     run's T4Scene finds it.  This is the one resolution
     :class:`~autoware_carla_scenario.actions.TrafficSignalAction`,
@@ -125,14 +138,18 @@ def find_traffic_lights_for_lanelet2_id(
         The matching light actors, empty when the id resolves to nothing.
     """
     controller_id = lanelet2_traffic_light_id_to_opendrive_controller_id(lanelet2_tl_id)
-    if controller_id is None:
+    if controller_id is not None:
+        controller: int = controller_id
+        signal_ids = set(get_signal_ids_for_controller(controller))
+    else:
         loaded = _loaded_map()
         if loaded is None:
             return []
-        lanelet_map, offset = loaded
-        return lights_of_element(world, lanelet_map, offset, lanelet2_tl_id)
-    controller: int = controller_id
-    signal_ids = set(get_signal_ids_for_controller(controller))
+        named = _named_signals(lanelet2_tl_id)
+        if named is None:
+            lanelet_map, offset = loaded
+            return lights_of_element(world, lanelet_map, offset, lanelet2_tl_id)
+        signal_ids = set(named)
     if not signal_ids:
         return []
     return [

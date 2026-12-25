@@ -1213,9 +1213,9 @@ def test_a_turn_across_a_wide_junction_is_signalled_from_30_m_before_its_entry(t
 
 
 def test_the_junction_entry_is_read_off_the_map_along_the_route(tmp_path):
-    from stl_driver.policy import _Junctions
+    from stl_driver.policy import _Junctions, _MapLines
 
-    junctions = _Junctions(_junction_osm(tmp_path / "map.osm"))
+    junctions = _Junctions(_MapLines(_junction_osm(tmp_path / "map.osm")))
     route = _across_a_junction()[:, :2]
     assert junctions.span_ahead(route).entry_m == pytest.approx(24.0)
     assert junctions.span_ahead(route[13:]).entry_m == 0.0
@@ -1223,9 +1223,9 @@ def test_the_junction_entry_is_read_off_the_map_along_the_route(tmp_path):
 
 
 def test_the_junction_exit_is_read_off_the_map_along_the_route(tmp_path):
-    from stl_driver.policy import _Junctions
+    from stl_driver.policy import _Junctions, _MapLines
 
-    junctions = _Junctions(_junction_osm(tmp_path / "map.osm"))
+    junctions = _Junctions(_MapLines(_junction_osm(tmp_path / "map.osm")))
     route = _across_a_junction()[:, :2]
     assert junctions.span_ahead(route).exit_m > 90.0
     straight = np.array([[30.0, 0.0], [40.0, 0.0], [70.0, 0.0], [80.0, 0.0]])

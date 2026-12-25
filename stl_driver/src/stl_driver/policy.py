@@ -121,28 +121,53 @@ class _RoadQuery:
 _BARRIER_TYPES = frozenset({"road_border", "curbstone", "fence", "guard_rail", "wall"})
 
 
-class _Barriers:
-    """A Lanelet2 map's barrier lines (:data:`_BARRIER_TYPES`) as segments,
-    in the map's ``local`` frame (``local_x``/``local_y``)."""
+class _MapLines:
+    """What this policy reads of a Lanelet2 file, in one pass over it: a
+    city's is tens of megabytes, and it is read in the first drive, inside the
+    runtime's deadline for a step."""
 
     def __init__(self, path: Path) -> None:
-        xy: dict[str, tuple[float, float]] = {}
-        lines: list[list[str]] = []
+        #: Each node's ``local_x``/``local_y``, by its id; none without them.
+        self.xy: dict[str, tuple[float, float]] = {}
+        #: Each way's nodes, by its id.
+        self.ways: dict[str, list[str]] = {}
+        #: The nodes of each barrier line (:data:`_BARRIER_TYPES`).
+        self.barriers: list[list[str]] = []
+        #: The members, by role, of each lanelet with a ``turn_direction``.
+        self.turns: list[dict[str, str]] = []
         for _, element in ET.iterparse(path, events=("end",)):
             if element.tag == "node":
                 tags = _osm_tags(element)
                 if "local_x" in tags and "local_y" in tags:
-                    xy[element.get("id", "")] = (float(tags["local_x"]), float(tags["local_y"]))
-                element.clear()
+                    self.xy[element.get("id", "")] = (
+                        float(tags["local_x"]),
+                        float(tags["local_y"]),
+                    )
             elif element.tag == "way":
+                nodes = [nd.get("ref", "") for nd in element.iter("nd")]
+                self.ways[element.get("id", "")] = nodes
                 if _osm_tags(element).get("type") in _BARRIER_TYPES:
-                    lines.append([nd.get("ref", "") for nd in element.iter("nd")])
-                element.clear()
+                    self.barriers.append(nodes)
             elif element.tag == "relation":
-                element.clear()
+                tags = _osm_tags(element)
+                if tags.get("type") == "lanelet" and "turn_direction" in tags:
+                    self.turns.append(
+                        {m.get("role", ""): m.get("ref", "") for m in element.iter("member")}
+                    )
+            else:
+                continue
+            element.clear()
+
+
+class _Barriers:
+    """A Lanelet2 map's barrier lines (:data:`_BARRIER_TYPES`) as segments,
+    in the map's ``local`` frame (``local_x``/``local_y``)."""
+
+    def __init__(self, lines: _MapLines) -> None:
+        xy = lines.xy
         segments = [
             (*xy[a], *xy[b])
-            for refs in lines
+            for refs in lines.barriers
             for a, b in zip(refs, refs[1:], strict=False)
             if a in xy and b in xy
         ]
@@ -180,9 +205,11 @@ def _cross(u: np.ndarray, v: np.ndarray) -> np.ndarray:
 
 
 @lru_cache(maxsize=4)
-def _barriers_of(path: str) -> _Barriers:
-    """The barrier lines of the Lanelet2 map at ``path``, read once."""
-    return _Barriers(Path(path))
+def _shapes_of(path: str) -> tuple[_Barriers, _Junctions]:
+    """The barrier lines and the junctions of the Lanelet2 map at ``path``,
+    read once."""
+    lines = _MapLines(Path(path))
+    return _Barriers(lines), _Junctions(lines)
 
 
 def _barriers_of_map(road: Any) -> _Barriers | None:
@@ -192,7 +219,7 @@ def _barriers_of_map(road: Any) -> _Barriers | None:
     if path is None or getattr(road, "format", "lanelet2") != "lanelet2":
         return None
     try:
-        return _barriers_of(str(path))
+        return _shapes_of(str(path))[0]
     except (OSError, ET.ParseError, ValueError):
         if str(path) not in _UNREADABLE_BARRIERS:
             _UNREADABLE_BARRIERS.add(str(path))
@@ -214,28 +241,10 @@ class _Junctions:
     starts, the map does.
     """
 
-    def __init__(self, path: Path) -> None:
-        xy: dict[str, tuple[float, float]] = {}
-        ways: dict[str, list[str]] = {}
+    def __init__(self, lines: _MapLines) -> None:
+        xy, ways = lines.xy, lines.ways
         outlines: list[np.ndarray] = []
-        relations: list[ET.Element] = []
-        for _, element in ET.iterparse(path, events=("end",)):
-            if element.tag == "node":
-                tags = _osm_tags(element)
-                if "local_x" in tags and "local_y" in tags:
-                    xy[element.get("id", "")] = (float(tags["local_x"]), float(tags["local_y"]))
-                element.clear()
-            elif element.tag == "way":
-                ways[element.get("id", "")] = [nd.get("ref", "") for nd in element.iter("nd")]
-                element.clear()
-            elif element.tag == "relation":
-                tags = _osm_tags(element)
-                if tags.get("type") == "lanelet" and "turn_direction" in tags:
-                    relations.append(element)
-                else:
-                    element.clear()
-        for relation in relations:
-            members = {m.get("role"): m.get("ref", "") for m in relation.iter("member")}
+        for members in lines.turns:
             try:
                 left = [xy[n] for n in ways[members["left"]]]
                 right = [xy[n] for n in ways[members["right"]]]
@@ -307,12 +316,6 @@ def _in_polygon(
     return bool(np.count_nonzero(crosses & (x < at)) % 2)
 
 
-@lru_cache(maxsize=4)
-def _junctions_of(path: str) -> _Junctions:
-    """The junctions of the Lanelet2 map at ``path``, read once."""
-    return _Junctions(Path(path))
-
-
 def _junction_ahead(
     ctx: DriveContext, route: np.ndarray, anchor: Pose | None
 ) -> _JunctionSpan | None:
@@ -329,7 +332,7 @@ def _junction_ahead(
     if getattr(road, "format", "lanelet2") != "lanelet2":
         return None
     try:
-        junctions = _junctions_of(str(path))
+        junctions = _shapes_of(str(path))[1]
     except (OSError, ET.ParseError, ValueError):
         if str(path) not in _UNREADABLE_MAPS:
             _UNREADABLE_MAPS.add(str(path))

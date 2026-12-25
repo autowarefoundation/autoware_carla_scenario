@@ -11,7 +11,9 @@ network is the singleton's.
 
 from __future__ import annotations
 
+import functools
 import operator
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ..enum_settings import enum_setting
@@ -20,6 +22,12 @@ from ..value_text import shown
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
     from ..maps.road_network import OpenDriveNetwork
+
+
+#: The ``code`` of the ``<userData>`` of a ``<signal>`` whose ``value`` is a
+#: Lanelet2 traffic light regulatory element the signal shows, as
+#: :mod:`~..maps.derived_opendrive` writes them: one for each element.
+LANELET2_ELEMENT_CODE = "lanelet2_regulatory_element"
 
 
 def traffic_light_state_name(state: Union[carla.TrafficLightState, int]) -> str:
@@ -131,3 +139,46 @@ def get_signal_ids_for_controller(
                     signal_ids.append(signal_id)
             return signal_ids
     return []
+
+
+@functools.lru_cache(maxsize=2)
+def _signals_of_elements(
+    road_network: "OpenDriveNetwork",
+) -> Mapping[int, tuple[str, ...]]:
+    """The signals that name each Lanelet2 regulatory element
+    (:data:`LANELET2_ELEMENT_CODE`), read once for a network: a condition asks at
+    every tick."""
+    found: dict[int, list[str]] = {}
+    for data in road_network.root.iterfind(".//signal/userData"):
+        if data.get("code") != LANELET2_ELEMENT_CODE:
+            continue
+        signal = data.getparent()
+        element, signal_id = data.get("value"), signal.get("id")
+        if element is not None and signal_id is not None:
+            found.setdefault(int(element), []).append(signal_id)
+    return {element: tuple(signals) for element, signals in found.items()}
+
+
+def signals_of_lanelet2_element(
+    road_network: "OpenDriveNetwork", lanelet2_tl_id: int
+) -> Optional[tuple[str, ...]]:
+    """The OpenDRIVE signals that show a Lanelet2 traffic light regulatory
+    element, as the road network itself says.
+
+    By the controller named after the element (``Controller_TL_{id}``), or by the
+    signals that name it (:data:`LANELET2_ELEMENT_CODE`), as those of a map
+    converted from a Lanelet2-only one do.
+
+    Returns:
+        The signal ids.  Empty when the network names elements on its signals
+        and this is none of them (a crosswalk's light, which such a map does not
+        have); ``None`` when the network says nothing about elements, so a
+        caller may look for the light another way.
+    """
+    controller = lanelet2_traffic_light_id_to_opendrive_controller_id(
+        road_network, lanelet2_tl_id
+    )
+    if controller is not None:
+        return tuple(get_signal_ids_for_controller(road_network, controller))
+    signals = _signals_of_elements(road_network)
+    return signals.get(lanelet2_tl_id, ()) if signals else None
