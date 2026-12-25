@@ -2208,6 +2208,11 @@ def _excluded_key(
     return None
 
 
+#: The key a route search's ``timeout`` sets in each case
+#: (:meth:`~autoware_carla_scenario.route.model.RouteSearchSpec.timeout_seconds`).
+TIMEOUT_KEY = "scenario.timeout_seconds"
+
+
 class PlacedRoute(NamedTuple):
     """A route match a case can be made of (:func:`placed_route_matches`).
 
@@ -2217,7 +2222,8 @@ class PlacedRoute(NamedTuple):
         spawn: ``(lanelet, s)`` of the ego's spawn on it.
         goal: ``(lanelet, s)`` of its goal, or ``None`` without ``ego_goal``.
         values: The case's overrides, ``{key: value}`` as written: the ego's
-            spawn and goal and the ``scenario.route.*`` keys.
+            spawn and goal, the ``scenario.route.*`` keys and, with the
+            search's ``timeout``, ``scenario.timeout_seconds``.
     """
 
     match: "RouteMatch"
@@ -2293,6 +2299,11 @@ def placed_route_matches(
             values["ego.goal_s"] = round(goal[1], 4)
         for key, value in match.to_config().items():
             values[f"scenario.route.{key}"] = value
+        timeout = spec.timeout_seconds(match)
+        if timeout is not None:
+            # The route's own timeout (sweep.route.timeout): its time at the
+            # speeds the search gives, rounded up to a tenth of a second.
+            values[TIMEOUT_KEY] = math.ceil(timeout * 10.0) / 10.0
         hit = _excluded_key(values, excluded)
         if hit is not None:
             logger.log(

@@ -928,6 +928,81 @@ def _parse_ego_stops(raw: Any) -> tuple[EgoStopSpec, ...]:
     return tuple(stops)
 
 
+#: What a route search's ``timeout`` takes (:class:`RouteTimeoutSpec`).
+_TIMEOUT_KEYS = {"lane_speed_mps", "junction_speed_mps", "margin_s"}
+
+
+@dataclass(frozen=True)
+class RouteTimeoutSpec:
+    """How long a case of a route search may run: worked out from its match.
+
+    A fixed ``timeout_seconds`` is the time of the longest route the search
+    can match, at the speed the ego drives it slowest -- or too short for a
+    long junction crossed at a turn's speed, which times out a run that was
+    on its way.  With a ``timeout``, the expansion writes each case's own
+    ``scenario.timeout_seconds``: *margin_s*, plus the time to drive the
+    match from the ego's spawn to its goal at *lane_speed_mps* along its lane
+    segments and *junction_speed_mps* through its junctions, plus every ego
+    stop's ``dwell_s``.
+
+    Attributes:
+        lane_speed_mps: The speed a lane segment is driven at, at least (m/s).
+        junction_speed_mps: The speed a junction is crossed at, at least (m/s).
+        margin_s: Seconds added for what the speeds leave out: starting off,
+            slowing down to the goal, waiting at a light.
+    """
+
+    lane_speed_mps: float
+    junction_speed_mps: float
+    margin_s: float = 0.0
+
+    def seconds(
+        self,
+        segments: Sequence["RouteSegmentMatch"],
+        start: float,
+        end: float,
+        dwell_s: float = 0.0,
+    ) -> float:
+        """The timeout of a match of *segments* driven from route s *start*
+        to *end*, with *dwell_s* seconds of stops on the way."""
+        seconds = self.margin_s + dwell_s
+        for segment in segments:
+            length = max(0.0, min(segment.end, end) - max(segment.start, start))
+            speed = (
+                self.junction_speed_mps
+                if segment.kind == "junction"
+                else self.lane_speed_mps
+            )
+            seconds += length / speed
+        return seconds
+
+
+def _parse_route_timeout(raw: Any) -> Optional[RouteTimeoutSpec]:
+    """A route search's ``timeout``; ``None`` (the document's own timeout)
+    when it is missing or null."""
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"timeout must be a mapping, got {raw!r}")
+    unknown = sorted(set(raw) - _TIMEOUT_KEYS)
+    if unknown:
+        raise ValueError(f"timeout does not take {unknown}")
+
+    def speed(name: str) -> float:
+        if raw.get(name) is None:
+            raise ValueError(f"timeout.{name} is required")
+        value = _finite(f"timeout.{name}", raw.get(name), 0.0)
+        if value <= 0.0:
+            raise ValueError(f"timeout.{name} must be positive, got {shown(value)}")
+        return value
+
+    return RouteTimeoutSpec(
+        lane_speed_mps=speed("lane_speed_mps"),
+        junction_speed_mps=speed("junction_speed_mps"),
+        margin_s=_distance("timeout.margin_s", raw.get("margin_s")),
+    )
+
+
 @dataclass(frozen=True)
 class RouteSearchSpec:
     """A route search: the segment pattern, and how the ego is put on a match.
@@ -953,6 +1028,9 @@ class RouteSearchSpec:
             cuts the list, for a sample spread over the map.
         ego_stops: Where along the route the ego stops on its way to its
             goal, in order, ahead of its spawn (:class:`EgoStopSpec`).
+        timeout: How each case's ``scenario.timeout_seconds`` is worked out
+            from its match (:class:`RouteTimeoutSpec`); ``None`` leaves the
+            document's own.
     """
 
     segments: tuple["LaneSegmentSpec | JunctionSegmentSpec", ...]
@@ -965,6 +1043,19 @@ class RouteSearchSpec:
     max_matches: int = DEFAULT_MAX_MATCHES
     seed: Optional[int] = None
     ego_stops: tuple[EgoStopSpec, ...] = ()
+    timeout: Optional[RouteTimeoutSpec] = None
+
+    def timeout_seconds(self, match: "RouteMatch") -> Optional[float]:
+        """The timeout of a case on *match* (:attr:`timeout`), from the
+        ego's spawn to its goal (the route's end less ``ego_goal_margin``,
+        or the route's end without a goal); ``None`` without a ``timeout``."""
+        if self.timeout is None or not match.segments:
+            return None
+        end = match.segments[-1].end
+        if self.ego_goal:
+            end = max(0.0, end - self.ego_goal_margin)
+        dwell = sum(stop.dwell_s for stop in self.ego_stops)
+        return self.timeout.seconds(match.segments, self.ego_spawn_s, end, dwell)
 
     @property
     def needs_sight(self) -> bool:
@@ -1012,6 +1103,7 @@ _SEARCH_KEYS = {
     "max_matches",
     "seed",
     "ego_stops",
+    "timeout",
 }
 
 
@@ -1062,6 +1154,7 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
         max_matches=max_matches,
         seed=_search_number("seed", raw.get("seed")),
         ego_stops=_parse_ego_stops(raw.get("ego_stops")),
+        timeout=_parse_route_timeout(raw.get("timeout")),
     )
 
 

@@ -1391,7 +1391,7 @@
       },
       "RouteSearch": {
         "additionalProperties": false,
-        "description": "A logical scenario's route: the ego's drive as a pattern of road.\n\nInstead of lanelet ids, the ego's route is an ordered list of segments --\nlanes and junctions with the properties the drive had -- that a route\nsearch finds on whatever map the scenario runs on\n(:mod:`autoware_carla_scenario.route`).  Each match is one concrete\nscenario: ``scenario-expand`` lists them, and a run that was not expanded\ntakes match :attr:`match_index`.  The ego spawns on the match and is\nrouted along it; route poses and ``route_progress`` conditions are measured\non it.  See ``docs/logical_scenarios.md``.\n\nAttributes:\n    segments: The pattern, in driving order.\n    ego_spawn_s: Where the ego spawns, metres along the route from its\n        start.\n    ego_spawn_d_lane: How many same-direction lanes across from the route\n        the ego spawns (``+1`` one towards *ego_spawn_side*, ``-1`` one\n        away): an ego that must change lanes to follow the route.\n    ego_spawn_side: The side a positive *ego_spawn_d_lane* is towards,\n        as an ego stop's ``side``.\n    ego_goal: Whether the ego's goal is the route's end.\n    ego_goal_margin: How far before the route's end the goal is (m).\n    match_index: Which match a run that was not expanded takes.\n    max_matches: How many matches the search returns at most.\n    seed: Shuffle the matches with this seed before ``max_matches`` cuts\n        the list; ``None`` keeps them sorted by lanelet ids.\n    ego_stops: Where along the route the ego stops on its way to its\n        goal, in order, ahead of its spawn.",
+        "description": "A logical scenario's route: the ego's drive as a pattern of road.\n\nInstead of lanelet ids, the ego's route is an ordered list of segments --\nlanes and junctions with the properties the drive had -- that a route\nsearch finds on whatever map the scenario runs on\n(:mod:`autoware_carla_scenario.route`).  Each match is one concrete\nscenario: ``scenario-expand`` lists them, and a run that was not expanded\ntakes match :attr:`match_index`.  The ego spawns on the match and is\nrouted along it; route poses and ``route_progress`` conditions are measured\non it.  See ``docs/logical_scenarios.md``.\n\nAttributes:\n    segments: The pattern, in driving order.\n    ego_spawn_s: Where the ego spawns, metres along the route from its\n        start.\n    ego_spawn_d_lane: How many same-direction lanes across from the route\n        the ego spawns (``+1`` one towards *ego_spawn_side*, ``-1`` one\n        away): an ego that must change lanes to follow the route.\n    ego_spawn_side: The side a positive *ego_spawn_d_lane* is towards,\n        as an ego stop's ``side``.\n    ego_goal: Whether the ego's goal is the route's end.\n    ego_goal_margin: How far before the route's end the goal is (m).\n    match_index: Which match a run that was not expanded takes.\n    max_matches: How many matches the search returns at most.\n    seed: Shuffle the matches with this seed before ``max_matches`` cuts\n        the list; ``None`` keeps them sorted by lanelet ids.\n    ego_stops: Where along the route the ego stops on its way to its\n        goal, in order, ahead of its spawn.\n    timeout: How long each case may run, from its match\n        (:class:`RouteTimeout`); ``None`` keeps the document's\n        ``timeout_seconds``.",
         "properties": {
           "segments": {
             "items": {
@@ -1492,9 +1492,48 @@
             },
             "title": "Ego Stops",
             "type": "array"
+          },
+          "timeout": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/RouteTimeout"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "title": "RouteSearch",
+        "type": "object"
+      },
+      "RouteTimeout": {
+        "additionalProperties": false,
+        "description": "How long each case of a route search may run, worked out from its\nmatch (``route.model.RouteTimeoutSpec``): *margin_s*, plus the match\nfrom the ego's spawn to its goal driven at *lane_speed_mps* along its\nlanes and *junction_speed_mps* through its junctions, plus the ego\nstops' ``dwell_s``.  The expansion writes it as each case's\n``scenario.timeout_seconds``, in place of the document's\n``timeout_seconds``, which a run that was not expanded keeps.\n\nAttributes:\n    lane_speed_mps: The speed a lane segment is driven at, at least (m/s).\n    junction_speed_mps: The speed a junction is crossed at, at least (m/s).\n    margin_s: Seconds added for what the speeds leave out.",
+        "properties": {
+          "lane_speed_mps": {
+            "exclusiveMinimum": 0.0,
+            "title": "Lane Speed Mps",
+            "type": "number"
+          },
+          "junction_speed_mps": {
+            "exclusiveMinimum": 0.0,
+            "title": "Junction Speed Mps",
+            "type": "number"
+          },
+          "margin_s": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Margin S",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lane_speed_mps",
+          "junction_speed_mps"
+        ],
+        "title": "RouteTimeout",
         "type": "object"
       },
       "SValue": {

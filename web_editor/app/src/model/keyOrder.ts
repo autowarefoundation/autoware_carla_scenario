@@ -88,7 +88,9 @@ export const MODEL_KEY_ORDER: Record<string, string[]> = {
     "max_matches",
     "seed",
     "ego_stops",
+    "timeout",
   ],
+  RouteTimeout: ["lane_speed_mps", "junction_speed_mps", "margin_s"],
   LaneSegment: [
     "kind",
     "length",

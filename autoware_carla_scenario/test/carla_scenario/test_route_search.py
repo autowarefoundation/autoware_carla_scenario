@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import re
+from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -100,6 +101,84 @@ class TestParsing:
         assert junction.traffic_light == "yes"
         assert junction.crosswalk_exit == "no"
         assert (spec.ego_spawn_s, spec.ego_goal_margin, spec.seed) == (5.0, 2.0, 7)
+
+    def test_a_timeout_is_read(self) -> None:
+        spec = parse_route_search(
+            {
+                "segments": [_lane()],
+                "timeout": {
+                    "lane_speed_mps": 5,
+                    "junction_speed_mps": 1.5,
+                    "margin_s": 30,
+                },
+            }
+        )
+        assert spec.timeout is not None
+        assert (
+            spec.timeout.lane_speed_mps,
+            spec.timeout.junction_speed_mps,
+            spec.timeout.margin_s,
+        ) == (5.0, 1.5, 30.0)
+        assert parse_route_search({"segments": [_lane()]}).timeout is None
+
+    @pytest.mark.parametrize(
+        ("timeout", "message"),
+        [
+            (30, r"^timeout must be a mapping"),
+            ({"lane_speed_mps": 5}, r"^timeout\.junction_speed_mps is required"),
+            (
+                {"lane_speed_mps": 0, "junction_speed_mps": 1},
+                r"^timeout\.lane_speed_mps must be positive",
+            ),
+            (
+                {"lane_speed_mps": 5, "junction_speed_mps": float("nan")},
+                r"^timeout\.junction_speed_mps must be finite",
+            ),
+            (
+                {"lane_speed_mps": 5, "junction_speed_mps": 1, "margin_s": -1},
+                r"^timeout\.margin_s must not be negative",
+            ),
+            (
+                {"lane_speed_mps": 5, "junction_speed_mps": 1, "speed": 1},
+                r"^timeout does not take \['speed'\]",
+            ),
+        ],
+    )
+    def test_a_malformed_timeout_is_refused(self, timeout: Any, message: str) -> None:
+        with pytest.raises(ValueError, match=message):
+            parse_route_search({"segments": [_lane()], "timeout": timeout})
+
+    def test_the_timeout_is_the_drive_from_the_spawn_to_the_goal(self) -> None:
+        # 40 m of lane, a 30 m junction and 20 m of lane: from the spawn at
+        # 10 m to the goal 5 m before the end, 30 m and 15 m of lane at 5 m/s
+        # (9 s), the junction at 1.5 m/s (20 s), a stop's 8 s and 30 s more.
+        match = RouteMatch(
+            (1, 2, 3),
+            0.0,
+            20.0,
+            (
+                RouteSegmentMatch("lane", 0.0, 40.0, (1,)),
+                RouteSegmentMatch("junction", 40.0, 70.0, (2,), "left"),
+                RouteSegmentMatch("lane", 70.0, 90.0, (3,)),
+            ),
+        )
+        spec = parse_route_search(
+            {
+                "segments": [_lane(), _junction(), _lane()],
+                "ego_spawn_s": 10,
+                "ego_goal_margin": 5,
+                "ego_stops": [{"ds": 20, "dwell_s": 8}],
+                "timeout": {
+                    "lane_speed_mps": 5,
+                    "junction_speed_mps": 1.5,
+                    "margin_s": 30,
+                },
+            }
+        )
+        assert spec.timeout_seconds(match) == pytest.approx(30 + 9 + 20 + 8)
+        # Without a goal the ego drives to the route's end.
+        assert replace(spec, ego_goal=False).timeout_seconds(match) == pytest.approx(68)
+        assert replace(spec, timeout=None).timeout_seconds(match) is None
 
     # ego_goal is read strictly, not by truthiness: "false" hands over no
     # goal, as the docs say, and a typo is refused, named (#1756).
@@ -1244,6 +1323,48 @@ class TestExpansion:
         # (docs/gate.md) is counted against it.
         assert all("scenario.route.case_count=4" in case for case in cases)
         assert first[-1] == "extra=1"
+
+    def test_a_timeout_is_each_case_s_own(self, road: tuple[Any, Any]) -> None:
+        lanelet_map, _graph = road
+        route = {
+            "segments": [
+                _lane(length={"min": 30, "max": 60}),
+                _junction(turn="left"),
+                _lane(length={"max": 20}),
+            ],
+            "ego_spawn_s": 5.0,
+            "ego_goal_margin": 2.0,
+        }
+        timeout = {"lane_speed_mps": 4.0, "junction_speed_mps": 1.0, "margin_s": 10}
+        cases = expand_sweep({"route": {**route, "timeout": timeout}}, lanelet_map)
+        assert len(cases) == 4
+        for case in cases:
+            values = dict(o.split("=", 1) for o in case)
+            ends = [
+                float(v) for v in values["scenario.route.segment_ends"][1:-1].split(",")
+            ]
+            lane = (ends[0] - 5.0) + (ends[2] - 2.0 - ends[1])
+            want = 10 + lane / 4.0 + (ends[1] - ends[0]) / 1.0
+            assert float(values["scenario.timeout_seconds"]) == pytest.approx(
+                want, abs=0.1
+            )
+        # Without one, the cases leave the document's timeout as it is.
+        assert not any(
+            o.startswith("scenario.timeout_seconds=")
+            for case in expand_sweep({"route": route}, lanelet_map)
+            for o in case
+        )
+
+    def test_a_timeout_override_is_refused_over_a_route_timeout(
+        self, road: tuple[Any, Any]
+    ) -> None:
+        lanelet_map, _graph = road
+        route = {
+            "segments": [_lane(length={"max": 20})],
+            "timeout": {"lane_speed_mps": 4.0, "junction_speed_mps": 1.0},
+        }
+        with pytest.raises(ValueError, match="scenario.timeout_seconds"):
+            expand_sweep({"route": route}, lanelet_map, ["scenario.timeout_seconds=5"])
 
     # A route match's keys were never checked against the overrides, which
     # come after each case: every case ran the override's value (#4107).

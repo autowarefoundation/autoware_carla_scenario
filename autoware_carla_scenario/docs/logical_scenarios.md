@@ -165,6 +165,7 @@ assertions:
 | `match_index` | int >= 0 | `0` | Which match a run that was **not** expanded takes, counted over the matches the expansion makes cases of (those the ego can be placed on, none through an excluded lanelet): match `N` is the expansion's route case `N`. Must be below `max_matches` (validation error). |
 | `max_matches` | int 1..1000 | `64` | How many matches the search returns at most. |
 | `ego_stops` | list | `[]` | Places along the route where the ego stops on its way to its goal, and for how long ([An ego that stops on the way](#an-ego-that-stops-on-the-way-bus-stops)). |
+| `timeout` | mapping or null | `null` | How long each case may run, worked out from its match: `scenario.timeout_seconds` written into every case in place of the document's `timeout_seconds` ([A timeout from the route](#a-timeout-from-the-route)). |
 | `seed` | int or null | `null` | `null` keeps matches sorted (by lanelet ids, then start); an int shuffles the full list with `random.Random(seed)` before `max_matches` cuts it -- a deterministic sample spread over the map. |
 
 The distances must be finite numbers (`nan`, `inf`, a boolean and a blank are
@@ -268,6 +269,35 @@ right-hand map alike ([Sides named by the traffic](#sides-named-by-the-traffic))
   lanelets side by side.
 * Ask for the lane in the segment (`lanes_left: {min: 1}` for `+1`), so the
   search finds only roads that have it.
+
+### A timeout from the route
+
+A document's `timeout_seconds` is one number for every case, while the route
+search matches routes of many lengths: a long junction crossed at a turn's
+speed takes a minute where a short one takes seconds. A timeout long enough
+for the longest match lets a case that stands still run that long too. With
+`timeout`, each case gets its own:
+
+```yaml
+route:
+  segments: [...]
+  timeout:
+    lane_speed_mps: 5.0      # a lane segment driven at 5 m/s at least
+    junction_speed_mps: 1.5  # a junction crossed at 1.5 m/s at least
+    margin_s: 30.0           # starting off, stopping at the goal, a red light
+```
+
+The expansion writes `scenario.timeout_seconds` into each case: `margin_s`,
+plus the match from the ego's spawn (`ego_spawn_s`) to its goal (the route's
+end less `ego_goal_margin`; the route's end with `ego_goal: false`) driven at
+`lane_speed_mps` along its `lane` segments and at `junction_speed_mps`
+through its `junction` segments, plus every ego stop's `dwell_s`, rounded up
+to a tenth of a second. `lane_speed_mps` and `junction_speed_mps` are
+required and positive, `margin_s` is not negative (`0` by default). A run
+that sets `scenario.timeout_seconds` itself is refused, as it is for the
+other keys a route match sets; a run that was not expanded keeps the
+document's `timeout_seconds`. A `timeout` failure condition the document
+lists keeps its own `timeout_seconds`.
 
 ### An ego that stops on the way: bus stops
 
