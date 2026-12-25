@@ -2102,6 +2102,7 @@ def _crashing_queue(
     retries: int = 0,
     reused: bool = False,
     start_failures: int = 0,
+    cooldown: float = 0.0,
 ) -> tuple[ScenarioQueue, _DyingServer, list[str], list[_CrashingRunner]]:
     """A started queue of *cases* scenarios on a :class:`_DyingServer` that
     dies after the case at *crash_after*, its own unless *given*."""
@@ -2127,6 +2128,7 @@ def _crashing_queue(
         map_name="Town10HD_Opt",
         output_dir=tmp_path,
         cooldown_max_retries=retries,
+        cooldown_seconds=cooldown,
     )
     queue.start()
     for _ in range(cases):
@@ -2164,6 +2166,43 @@ def test_a_server_that_dies_mid_batch_is_restarted_before_the_next_case(
     ]
     assert len(runners) == 2
     assert queue._runner is runners[-1]
+
+
+def test_a_restarted_server_s_first_case_does_not_cool_down(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#4161: the case after a restart runs on a freshly loaded world, which
+    needs no cooldown -- as a SLURM worker's case after a restart does not."""
+    from autoware_carla_scenario import scenario_queue as sq
+
+    queue, server, events, runners = _crashing_queue(
+        monkeypatch, tmp_path, crash_after=1, cases=4, cooldown=5.0
+    )
+    monkeypatch.setattr(
+        sq, "_wait_with_progress", lambda _s, *, desc: events.append(f"wait {desc}")
+    )
+
+    results = queue.run_all(continue_on_error=True)
+
+    assert [r.passed for r in results] == [True, True, True, True]
+    assert events == [
+        "is_alive",
+        "run 0",
+        "is_alive",
+        "reset",
+        "wait CARLA cooldown",
+        "run 1",
+        "is_alive",
+        "stop",
+        "start",
+        "runner",
+        "load_map",
+        "run 2",
+        "is_alive",
+        "reset",
+        "wait CARLA cooldown",
+        "run 3",
+    ]
 
 
 def test_a_server_that_died_between_run_alls_is_restarted_not_reset(
