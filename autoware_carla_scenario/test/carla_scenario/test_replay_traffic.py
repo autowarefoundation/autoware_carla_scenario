@@ -360,6 +360,98 @@ def test_a_t4_dataset_table_missing_a_field_is_refused_naming_it(
         load_recording(tmp_path / "Run.t4")
 
 
+@pytest.mark.parametrize(
+    ("field", "index", "value"),
+    [
+        ("translation", 0, math.nan),
+        ("translation", 1, math.inf),
+        ("rotation", 3, math.nan),
+        ("size", 1, -math.inf),
+    ],
+)
+def test_a_t4_dataset_with_a_non_finite_box_is_refused_naming_it(
+    dataset: Path, field: str, index: int, value: float
+) -> None:
+    """Refused when the action is built, naming the table, row and field, not
+    replayed as a NaN transform (#4157)."""
+    path = dataset / "0" / "annotation" / "sample_annotation.json"
+    rows = json.loads(path.read_text())
+    (row,) = (r for r in rows if r["token"] == "car-2")
+    row[field][index] = value
+    path.write_text(json.dumps(rows))  # json writes NaN and Infinity
+    with pytest.raises(
+        ValueError,
+        match=rf"sample_annotation\.json: row 'car-2': {field} .* is not finite",
+    ):
+        ReplayTrafficAction(dataset)
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [("headings", math.inf), ("headings", math.nan), ("positions", math.nan)],
+)
+def test_a_t4_scene_with_a_non_finite_box_is_refused_naming_it(
+    tmp_path: Path, column: str, value: float
+) -> None:
+    """An unmasked inf heading or NaN position is refused when the action is
+    built, naming the file, the object and its track, not replayed until a
+    tick raises a math domain error (#4157)."""
+    from t4scene.protobuf import t4_scene_pb2
+
+    from autoware_carla_scenario.t4_scene.convert import _array
+
+    log = _write_log(
+        tmp_path / "Run.trajectory.jsonl",
+        EGO,
+        CAR,
+        *[
+            _tick(100 + i, _state(1, 0.5 * i, 0.0), _state(2, 5.0 + i, 1.0))
+            for i in range(6)
+        ],
+    )
+    path, _ = write_t4_scene(log, tmp_path / "out", with_map=False)
+    scene = t4_scene_pb2.T4Scene.FromString(path.read_bytes())
+    boxes = scene.annotations.values.boxes
+    array = getattr(boxes, column)
+    written = np.frombuffer(array.data, dtype="<f8").copy()
+    written.reshape(-1, 3 if column == "positions" else 1)[-1, 0] = value
+    shaped = written.reshape(-1, 3) if column == "positions" else written
+    array.CopyFrom(_array(shaped, "f8"))
+    bad = tmp_path / "bad.t4scene.pb"
+    bad.write_bytes(scene.SerializeToString())
+    last = len(shaped) - 1
+    with pytest.raises(
+        ValueError,
+        match=(
+            rf"bad\.t4scene\.pb: annotations\.values\.boxes\.{column}\[{last}\] "
+            r"\(track '2'\) is not finite"
+        ),
+    ):
+        ReplayTrafficAction(bad)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("centres", math.nan), ("yaws", math.inf), ("size", math.nan)],
+)
+def test_a_track_with_a_non_finite_pose_is_refused(field: str, value: float) -> None:
+    """The check every reader's tracks pass through (#4157)."""
+    fields: dict[str, Any] = {
+        "track_id": "t",
+        "kind": "car",
+        "size": (4.0, 1.8, 1.5),
+        "times_s": np.array([0.0, 0.1]),
+        "centres": np.zeros((2, 3)),
+        "yaws": np.zeros(2),
+    }
+    if field == "size":
+        fields["size"] = (4.0, value, 1.5)
+    else:
+        fields[field].reshape(2, -1)[1, 0] = value  # a view of its second sample
+    with pytest.raises(ValueError, match=rf"track 't': its {field} are not all finite"):
+        RecordedTrack(**fields)
+
+
 # -- where a track is ------------------------------------------------------------
 
 
