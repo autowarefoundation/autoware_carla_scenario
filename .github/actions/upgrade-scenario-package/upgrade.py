@@ -653,7 +653,7 @@ def parse(argv: Optional[Sequence[str]]) -> Options:
         on_behavior_change=a.on_behavior_change,
         branch_prefix=a.branch_prefix,
         base=a.base or None,
-        labels=[s for s in re.split(r"[,\n]", a.labels) if s.strip()],
+        labels=[s.strip() for s in re.split(r"[,\n]", a.labels) if s.strip()],
         token=os.environ.get("UPGRADE_TOKEN") or None,
         repository=os.environ.get("GITHUB_REPOSITORY") or None,
         work=Path(a.work)

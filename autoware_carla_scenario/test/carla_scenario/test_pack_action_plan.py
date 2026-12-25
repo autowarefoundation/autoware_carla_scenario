@@ -77,7 +77,10 @@ def _plan(
     push: str = "false",
     smoke_test: str = "true",
     runner_arch: str = "X64",
+    image: str = "ghcr.io/example/my-scenario",
+    tags: str = "",
     action: dict[str, Any],
+    log: list[str] | None = None,
 ) -> dict[str, str]:
     bash = shutil.which("bash")
     if bash is None:
@@ -89,8 +92,8 @@ def _plan(
         "GITHUB_OUTPUT": str(output),
         "GITHUB_SHA": "0123456789abcdef",
         "RUNNER_ARCH": runner_arch,
-        "IMAGE": "ghcr.io/example/my-scenario",
-        "TAGS_IN": "",
+        "IMAGE": image,
+        "TAGS_IN": tags,
         "CACHE_SCOPE_IN": "",
         "PLATFORMS": platforms,
         "LOAD": load,
@@ -105,6 +108,8 @@ def _plan(
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    if log is not None:
+        log.extend(result.stdout.splitlines())
     outputs: dict[str, str] = {}
     lines = iter(output.read_text().splitlines())
     for line in lines:
@@ -200,3 +205,56 @@ def test_smoke_test_without_load_is_rejected(
 ) -> None:
     with pytest.raises(AssertionError, match="requires load=true"):
         _plan(tmp_path, load="false", action=action)
+
+
+def test_default_tags_lowercase_the_image(
+    tmp_path: Path, action: dict[str, Any]
+) -> None:
+    """An owner such as ``MyOrg`` still names a valid reference (#4153)."""
+    log: list[str] = []
+    out = _plan(tmp_path, image="ghcr.io/MyOrg/My-Scenario", action=action, log=log)
+    assert out["tags"].splitlines() == [
+        "ghcr.io/myorg/my-scenario:latest",
+        "ghcr.io/myorg/my-scenario:0123456",
+    ]
+    assert out["image-ref"] == "ghcr.io/myorg/my-scenario:latest"
+    assert any(
+        line.startswith("::notice::") and "ghcr.io/myorg/my-scenario" in line
+        for line in log
+    )
+    # The cache scope is the image's as given, as it was before.
+    assert out["cache-scope"] == "pack-scenario-ghcr-io-MyOrg-My-Scenario"
+
+
+def test_given_tags_lowercase_their_name_and_keep_their_tag(
+    tmp_path: Path, action: dict[str, Any]
+) -> None:
+    tags = "\n".join(
+        [
+            "ghcr.io/MyOrg/my-scenario:Abc123-AMD64",
+            # A registry port is no tag, with or without a tag after it.
+            "  localhost:5000/MyOrg/my-scenario:V1  ",
+            "Registry.Local:5000/MyOrg/my-scenario",
+            "ghcr.io/MyOrg/my-scenario:Ref@sha256:ABCDEF",
+            "",
+        ]
+    )
+    log: list[str] = []
+    out = _plan(tmp_path, tags=tags, action=action, log=log)
+    assert out["tags"].splitlines() == [
+        "ghcr.io/myorg/my-scenario:Abc123-AMD64",
+        "localhost:5000/myorg/my-scenario:V1",
+        "registry.local:5000/myorg/my-scenario",
+        "ghcr.io/myorg/my-scenario:Ref@sha256:ABCDEF",
+    ]
+    assert out["image-ref"] == "ghcr.io/myorg/my-scenario:Abc123-AMD64"
+    assert sum(line.startswith("::notice::") for line in log) == 4
+
+
+def test_lowercase_references_are_left_alone(
+    tmp_path: Path, action: dict[str, Any]
+) -> None:
+    log: list[str] = []
+    out = _plan(tmp_path, tags="ghcr.io/example/x:V2\n", action=action, log=log)
+    assert out["tags"] == "ghcr.io/example/x:V2"
+    assert not any(line.startswith("::notice::") for line in log)

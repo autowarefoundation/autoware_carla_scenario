@@ -319,6 +319,13 @@ def test_the_action_passes_every_input_to_the_script() -> None:
         assert f"--{name} " in step["run"], name
 
 
+def test_labels_are_split_and_stripped(tmp_path: Path) -> None:
+    """``labels`` is comma- or newline-separated: spaces around one are not its name."""
+    labels = "dependencies, automated\n  scenario ,,\n"
+    opts = action.parse(["--labels", labels, "--work", str(tmp_path)])
+    assert opts.labels == ["dependencies", "automated", "scenario"]
+
+
 def _with_document(root: Path, maps: dict[str, str]) -> None:
     document = root / "src" / "my_cut_in_scenario" / "document.yaml"
     document.parent.mkdir(parents=True)
