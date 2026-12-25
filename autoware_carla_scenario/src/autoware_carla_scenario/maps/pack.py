@@ -130,6 +130,16 @@ def _failure(
     return MapPackError(f"{action}: {message}")
 
 
+def _new_client(registry: Any, action: str, reference: str) -> Any:
+    """A new carla-pack ``Client``, or the :class:`MapPackError` for the
+    :class:`CarlaPackError` building one raises -- carla-pack reads its own
+    configuration then (``CARLA_PACK_REPOS``, say), which may be malformed."""
+    try:
+        return registry.Client()
+    except registry.CarlaPackError as exc:
+        raise _failure(action, exc, None, reference) from exc
+
+
 @dataclass(frozen=True)
 class MapPack:
     """A CARLA map's content pack (``map.pack``).
@@ -176,7 +186,9 @@ class MapPack:
                 access to the pack repository, expired storage credentials.
         """
         registry = _registry()
-        client = client if client is not None else registry.Client()
+        action = f"Could not find the pack {self.reference}"
+        if client is None:
+            client = _new_client(registry, action, self.reference)
         try:
             if self.is_repository:
                 if not map_name:
@@ -190,9 +202,7 @@ class MapPack:
             else:
                 release = client.resolve(self.reference, sha256=self.sha256)
         except registry.CarlaPackError as exc:
-            raise _failure(
-                f"Could not find the pack {self.reference}", exc, client, self.reference
-            ) from exc
+            raise _failure(action, exc, client, self.reference) from exc
         return release
 
     def files(self, map_name: str = "", client: Any = None) -> PackFiles:
@@ -212,7 +222,10 @@ class MapPack:
                 access to the pack repository, expired storage credentials.
         """
         registry = _registry()
-        client = client if client is not None else registry.Client()
+        if client is None:
+            client = _new_client(
+                registry, f"Could not find the pack {self.reference}", self.reference
+            )
         release = self.release(map_name, client)
         reference = str(release.get("ref") or self.reference)
         try:
@@ -293,9 +306,9 @@ class MapPack:
         For a pack repository (:attr:`is_repository`) nothing is done when
         the server already lists *map_name*; otherwise the newest readable
         pack providing it is installed and mounted.  A named pack is
-        installed and mounted unless it is already; another version of it
-        mounted is refused (unmount it, or restart the server).  Either way,
-        with :attr:`sha256` set the pack is pinned to that artifact.
+        resolved once, then installed and mounted unless it is already.
+        Either way, with :attr:`sha256` set the pack is pinned to that
+        artifact.
 
         A repository whose map the server already has is checked against
         :attr:`resolved`: when a mounted pack provides *map_name* and is
@@ -303,6 +316,13 @@ class MapPack:
         pack's map files on another's world, so it is refused (#3149).  A
         map the server ships, or one mounted from the resolved pack, is used
         as it is.
+
+        A named pack is checked the same way, against the release it resolved
+        to, before anything is installed: another version of it mounted (from
+        any directory: the server's own ``Packs``, ``-carla-packs``, an
+        earlier run's ``server.packs_dir``), or another mounted pack
+        providing *map_name*, is refused (unmount it, or restart the server)
+        (#4173).  The same version mounted is left as it is.
 
         Raises:
             MapPackError: carla-pack or the CARLA client is not installed,
@@ -324,7 +344,8 @@ class MapPack:
         target.mkdir(parents=True, exist_ok=True)
         carla_client = carla.Client(host, port)
         carla_client.set_timeout(timeout)
-        client = registry.Client()
+        action = f"Could not deploy the pack {self.reference} to {host}:{port}"
+        client = _new_client(registry, action, self.reference)
         try:
             if self.is_repository:
                 pack = registry.ensure_map(
@@ -347,20 +368,31 @@ class MapPack:
                     )
                     return
             else:
+                # Resolved here rather than by deploy_pack, once, so that what
+                # the server has mounted is checked against the version the
+                # reference resolves to before anything is installed: carla-pack
+                # compares a mounted pack's name only, and refuses another
+                # version only when it is installed in the same packs_dir
+                # (#4173).  The same version mounted is deploy_pack's no-op.
+                release: dict[str, Any] = client.resolve(
+                    self.reference, sha256=self.sha256
+                )
+                self._check_mounted(
+                    carla_client,
+                    host,
+                    port,
+                    map_name,
+                    resolved=str(release.get("ref") or self.reference),
+                )
                 pack = registry.deploy_pack(
-                    self.reference,
+                    release,
                     os.fspath(target),
                     carla_client=carla_client,
                     sha256=self.sha256,
                     client=client,
                 )
         except registry.CarlaPackError as exc:
-            raise _failure(
-                f"Could not deploy the pack {self.reference} to {host}:{port}",
-                exc,
-                client,
-                self.reference,
-            ) from exc
+            raise _failure(action, exc, client, self.reference) from exc
         if not pack.get("mounted"):
             raise MapPackError(
                 f"The CARLA server at {host}:{port} did not mount the pack "
@@ -378,15 +410,23 @@ class MapPack:
         )
 
     def _check_mounted(
-        self, carla_client: Any, host: str, port: int, map_name: str
+        self,
+        carla_client: Any,
+        host: str,
+        port: int,
+        map_name: str,
+        resolved: Optional[str] = None,
     ) -> None:
         """Refuse a server whose *map_name* comes from a mounted pack that is
-        not :attr:`resolved` (:meth:`deploy`).  Every mounted pack providing
-        the map must be the resolved one: the map is loaded by its short
-        name, so with several mounted nothing says whose world CARLA loads.
-        Nothing to check without :attr:`resolved`, or on a server that cannot
-        list its content packs (one that predates them)."""
-        if self.resolved is None or self.resolved.count("/") != 2:
+        not *resolved* (:attr:`resolved` by default; :meth:`deploy`), or
+        that has another version of *resolved* mounted.  Every mounted pack
+        providing the map must be the resolved one: the map is loaded by its
+        short name, so with several mounted nothing says whose world CARLA
+        loads.  Nothing to check without a resolved pack, or on a server that
+        cannot list its content packs (one that predates them)."""
+        if resolved is None:
+            resolved = self.resolved
+        if resolved is None or resolved.count("/") != 2:
             return
         try:
             packs = list(carla_client.get_content_packs())
@@ -397,19 +437,28 @@ class MapPack:
                 host,
                 port,
                 map_name,
-                self.resolved,
+                resolved,
             )
             return
-        name, _, version = self.resolved.split("/", 2)[2].partition("@")
+        name, _, version = resolved.split("/", 2)[2].partition("@")
         wanted = _short(map_name)
         providers: list[tuple[str, str]] = []
         for info in packs:
             if not getattr(info, "mounted", False):
                 continue
+            info_name = str(getattr(info, "name", ""))
+            info_version = str(getattr(info, "version", ""))
             maps = [str(m) for m in getattr(info, "maps", None) or []]
             if any(m == map_name or _short(m) == wanted for m in maps):
-                providers.append(
-                    (str(getattr(info, "name", "")), str(getattr(info, "version", "")))
+                providers.append((info_name, info_version))
+            elif info_name == name and version and info_version != version:
+                # Another version of the pack, though not providing the map:
+                # carla-pack would take it for the pack mounted already.
+                raise MapPackError(
+                    f"The CARLA server at {host}:{port} has the pack "
+                    f"{info_name}@{info_version} mounted, but "
+                    f"{self._resolved_as(resolved)}, whose map files the run "
+                    f"reads: restart the server (or unmount {info_name})"
                 )
         others = [
             (n, v) for n, v in providers if n != name or (version and v != version)
@@ -422,17 +471,23 @@ class MapPack:
             raise MapPackError(
                 f"The CARLA server at {host}:{port} has {wanted} from "
                 f"{len(providers)} mounted packs ({mounted}), so which world "
-                f"loads is ambiguous, and map.pack={self.reference} resolved to "
-                f"{self.resolved}, whose map files the run reads: restart the "
-                "server, or unmount every pack providing it but "
-                f"{name}@{version or 'any version'}"
+                f"loads is ambiguous, and {self._resolved_as(resolved)}, whose "
+                "map files the run reads: restart the server, or unmount every "
+                f"pack providing it but {name}@{version or 'any version'}"
             )
         other_name, other_version = others[0]
         raise MapPackError(
             f"The CARLA server at {host}:{port} has {wanted} from the "
             f"mounted pack {other_name}@{other_version}, but "
-            f"map.pack={self.reference} resolved to {self.resolved}, whose "
+            f"{self._resolved_as(resolved)}, whose "
             "map files the run reads: restart the server (or unmount "
             f"{other_name}), or set map.pack to the mounted pack "
             f"({repository}/{other_name}@{other_version})"
         )
+
+    def _resolved_as(self, resolved: str) -> str:
+        """``map.pack=<reference> resolved to <resolved>``, or
+        ``map.pack names <resolved>`` when the reference names that version."""
+        if resolved == self.reference:
+            return f"map.pack names {resolved}"
+        return f"map.pack={self.reference} resolved to {resolved}"

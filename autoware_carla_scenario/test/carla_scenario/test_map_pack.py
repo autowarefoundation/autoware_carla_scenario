@@ -621,9 +621,11 @@ def test_a_pack_is_installed_and_mounted(
     seen: list[Any] = []
 
     def deploy_pack(
-        ref: str, target: str, *, carla_client: Any, sha256: Any, client: Any
+        release: Any, target: str, *, carla_client: Any, sha256: Any, client: Any
     ) -> Any:
-        seen.append((ref, target, carla_client.address, carla_client.timeout, sha256))
+        seen.append(
+            (release["ref"], target, carla_client.address, carla_client.timeout, sha256)
+        )
         return {"name": "TownPack", "mounted": True, "maps": ["Town"], "path": target}
 
     _deploying(monkeypatch, deploy_pack=deploy_pack)
@@ -631,7 +633,8 @@ def test_a_pack_is_installed_and_mounted(
     MapPack(REF, sha256=SHA, packs_dir=target).deploy(
         "carla", 2000, "Town", timeout=9.0
     )
-    assert seen == [(REF, str(target), ("carla", 2000), 9.0, SHA)]
+    # Resolved once, by the framework, and handed over as the release.
+    assert seen == [(f"{REF}@1.2.0", str(target), ("carla", 2000), 9.0, SHA)]
     assert target.is_dir()
 
 
@@ -740,6 +743,181 @@ def test_a_repository_uses_the_servers_map_when_it_is_the_resolved_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, packs: Optional[list[Any]]
 ) -> None:
     _deploy_on_a_server_with_the_map(tmp_path, monkeypatch, packs)
+
+
+class _InstallingClient(FakeClient):
+    """A FakeClient that installs, as carla-pack's Rust core does: into
+    ``<packs_dir>/<name>``, a no-op when that version is installed there."""
+
+    def __init__(self) -> None:
+        super().__init__(Path("/nonexistent"), {}, ["/TownPack/Maps/Town"])
+        self.installs: list[tuple[str, str]] = []
+
+    def _release(self) -> dict[str, Any]:
+        return {**super()._release(), "version": "1.2.0"}
+
+    def install(
+        self, release: dict[str, Any], packs_dir: str, **_: Any
+    ) -> dict[str, Any]:
+        self.installs.append((release["ref"], packs_dir))
+        return {
+            "name": release["name"],
+            "version": release["version"],
+            "maps": list(release["maps"]),
+            "path": str(Path(packs_dir) / release["name"]),
+            "already_installed": False,
+        }
+
+
+class _MountingServer(_ServerWithPacks):
+    """A server listing *packs* that mounts what it is asked to."""
+
+    mounts: list[str] = []
+
+    def mount_content_pack(self, path: str) -> Any:
+        self.mounts.append(path)
+        return SimpleNamespace(mounted=True, maps=["/TownPack/Maps/Town"])
+
+
+def _named_pack_server(
+    monkeypatch: pytest.MonkeyPatch, packs: list[Any]
+) -> tuple[_InstallingClient, list[str]]:
+    """carla-pack's own deploy_pack, with a registry client that installs and
+    a server listing *packs*; the client and what the server mounts."""
+    registry = pytest.importorskip("carla_pack_registry")
+    client = _InstallingClient()
+    mounts: list[str] = []
+    monkeypatch.setattr(_MountingServer, "packs", packs)
+    monkeypatch.setattr(_MountingServer, "mounts", mounts)
+    monkeypatch.setattr("typesafe_carla.carla.Client", _MountingServer)
+    namespace = SimpleNamespace(
+        CarlaPackError=FakeCarlaPackError,
+        Client=lambda: client,
+        deploy_pack=registry.deploy_pack,
+    )
+    monkeypatch.setattr(pack_module, "_registry", lambda: namespace)
+    return client, mounts
+
+
+def _deploy_a_named_pack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, packs: list[Any]
+) -> tuple[_InstallingClient, list[str]]:
+    """Deploy ``TownPack@1.2.0`` on a :func:`_named_pack_server`."""
+    client, mounts = _named_pack_server(monkeypatch, packs)
+    MapPack(f"{REF}@1.2.0", packs_dir=tmp_path).deploy("localhost", 2000, "Town")
+    return client, mounts
+
+
+@pytest.mark.parametrize(
+    "mounted",
+    [
+        pytest.param(_pack_info("TownPack", "1.1.0"), id="providing-the-map"),
+        pytest.param(
+            SimpleNamespace(
+                name="TownPack", version="1.1.0", mounted=True, maps=["/TownPack/X"]
+            ),
+            id="not-providing-the-map",
+        ),
+    ],
+)
+def test_a_named_pack_refuses_another_version_mounted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mounted: Any
+) -> None:
+    # carla-pack compares the mounted pack's name only: 1.1.0 mounted from
+    # another directory ran the run on 1.1.0's world with 1.2.0's files (#4173).
+    with pytest.raises(MapPackError) as excinfo:
+        _deploy_a_named_pack(tmp_path, monkeypatch, [mounted])
+    message = str(excinfo.value)
+    assert "TownPack@1.1.0" in message
+    assert f"{REF}@1.2.0" in message
+    assert "restart the server" in message
+
+
+def test_a_named_pack_refused_installs_and_mounts_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, mounts = _named_pack_server(monkeypatch, [_pack_info("TownPack", "1.1.0")])
+    with pytest.raises(MapPackError, match="TownPack@1.1.0"):
+        MapPack(f"{REF}@1.2.0", packs_dir=tmp_path).deploy("localhost", 2000, "Town")
+    assert client.installs == []
+    assert mounts == []
+
+
+def test_a_named_pack_refuses_another_pack_providing_the_map(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(MapPackError) as excinfo:
+        _deploy_a_named_pack(tmp_path, monkeypatch, [_pack_info("OtherPack", "2.0.0")])
+    message = str(excinfo.value)
+    assert "OtherPack@2.0.0" in message
+    assert f"map.pack names {REF}@1.2.0" in message
+    assert "acme/carla-packs/OtherPack@2.0.0" in message
+
+
+def test_a_named_pack_already_mounted_is_left_as_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, mounts = _deploy_a_named_pack(
+        tmp_path, monkeypatch, [_pack_info("TownPack", "1.2.0")]
+    )
+    # deploy_pack's fast path: the one install is carla-pack's no-op check of
+    # the installed version, and nothing is mounted again; resolved once.
+    assert client.installs == [(f"{REF}@1.2.0", str(tmp_path))]
+    assert mounts == []
+    assert [c[0] for c in client.calls] == ["resolve"]
+
+
+def test_a_named_pack_on_a_server_without_it_is_installed_and_mounted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, mounts = _deploy_a_named_pack(
+        tmp_path, monkeypatch, [_pack_info("OtherPack", "2.0.0", mounted=False)]
+    )
+    assert client.installs == [(f"{REF}@1.2.0", str(tmp_path))]
+    assert mounts == [str(tmp_path / "TownPack")]
+    assert [c[0] for c in client.calls] == ["resolve"]
+
+
+def _malformed_repos(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """carla-pack itself, offline, with a malformed ``CARLA_PACK_REPOS``."""
+    registry = pytest.importorskip("carla_pack_registry")
+    monkeypatch.setenv("CARLA_PACK_OFFLINE", "1")
+    monkeypatch.setenv("CARLA_PACK_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("CARLA_PACK_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("CARLA_PACK_TOKEN", "unused")
+    monkeypatch.setenv("CARLA_PACK_REPOS", "tier4/carla-packs,typo")
+    monkeypatch.setattr("typesafe_carla.carla.Client", _FakeCarlaClient)
+    return registry
+
+
+@pytest.mark.parametrize("call", ["release", "files", "deploy"])
+def test_a_malformed_carla_pack_repos_is_a_map_pack_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, call: str
+) -> None:
+    # Building the client escaped as carla-pack's raw error (#4173).
+    registry = _malformed_repos(tmp_path, monkeypatch)
+    pack = MapPack(REF, packs_dir=tmp_path / "packs")
+    with pytest.raises(MapPackError, match="typo") as excinfo:
+        if call == "release":
+            pack.release("Town")
+        elif call == "files":
+            pack.files("Town")
+        else:
+            pack.deploy("localhost", 2000, "Town")
+    assert not isinstance(excinfo.value, registry.CarlaPackError)
+    assert isinstance(excinfo.value.__cause__, registry.CarlaPackError)
+
+
+def test_a_malformed_carla_pack_repos_is_an_invalid_sweep(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from autoware_carla_scenario.sweeper.expand import load_sweep_map
+
+    _malformed_repos(tmp_path, monkeypatch)
+    map_cfg = OmegaConf.create({"name": "Town", "pack": REF})
+    with pytest.raises(ValueError, match=r"^sweep: .*map\.pack=.*typo") as excinfo:
+        load_sweep_map(map_cfg, prefix="sweep: ")
+    assert isinstance(excinfo.value.__cause__, MapPackError)
 
 
 def test_a_failed_deploy_is_a_map_pack_error(
