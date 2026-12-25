@@ -4259,9 +4259,17 @@ finds each light on the map instead (carla-driver-interface 2.3 and later):</p>
   off the approach or off the junction lanes past the line;</li>
 <li><code>light_ids</code> are the line strings those elements refer to.</li>
 </ul>
-<p>The map's <code>local_x</code> / <code>local_y</code> must be the <code>local</code> frame (CARLA's world with y
-mirrored, as carla-ue5-maps' are). Nothing checks that the file and the world's
-OpenDRIVE describe the same roads in the same frame.</p>
+<p>The set's copy is in the <code>local</code> frame (CARLA's world with y mirrored), as every
+reader of the set takes it. A file in that frame already (carla-ue5-maps') is
+copied as it is. The run's own map -- the file the run loaded, <code>map.pack</code>'s or
+<code>map.lanelet2_path</code>'s -- is in the map frame, the run's MGRS offset away (a
+content pack's Autoware map): its copy is moved into <code>local</code>, every <code>local_x</code> /
+<code>local_y</code> / <code>ele</code> less the offset (<code>lat</code> / <code>lon</code> kept), the manifest entry says
+by how much (<code>"local_offset": [x, y, z]</code>), and the offset is in the set's id.
+Before, such a map was copied as it is, and every lookup a policy made on it --
+the junctions, the lights' lanelets, the road's edges -- missed by the offset
+(tens of kilometres on Odaiba). Nothing checks that any other file and the
+world's OpenDRIVE describe the same roads in the same frame.</p>
 <p>roadgen validates the OpenDRIVE before it writes any format and has no option to skip
 that: a map it refuses (<code>ValueError: the map failed validation (N issues): ...</code>) ends
 the run at scenario start, before the driver session opens. The nishishinjuku fixture
@@ -4573,7 +4581,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 06:44:00 UTC"><span class="timeago" datetime="2026-12-24T06:44:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 06:44:00 UTC">2026-12-24</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 25, 2026 16:40:05 UTC"><span class="timeago" datetime="2026-12-25T16:40:05+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 25, 2026 16:40:05 UTC">2026-12-25</span>
   </span>
 
     
