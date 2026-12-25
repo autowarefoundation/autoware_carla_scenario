@@ -784,14 +784,14 @@ def test_claude_gets_the_bridge_through_mcp_config() -> None:
     command = launch_command(
         AGENTS["claude"], "make it rain", ["/py", "-m", "bridge", "ws://x"]
     )
-    # The prompt first: --mcp-config takes every argument after it.
-    assert command[:3] == ["claude", "make it rain", "--mcp-config"]
-    assert json.loads(command[3]) == {
+    # The prompt last, after the ``--`` that ends --mcp-config's variadic list.
+    assert command[:2] == ["claude", "--mcp-config"]
+    assert json.loads(command[2]) == {
         "mcpServers": {
             EDITOR_SERVER: {"command": "/py", "args": ["-m", "bridge", "ws://x"]}
         }
     }
-    assert len(command) == 4
+    assert command[3:] == ["--", "make it rain"]
 
 
 def test_codex_gets_the_bridge_through_config_overrides() -> None:
@@ -867,7 +867,7 @@ def test_editor_outside_a_repository_starts_the_agent_without_skills(
     assert server["command"] == sys.executable
     assert server["args"] == ["-m", "autoware_carla_scenario.agent.editor_bridge", url]
     # The request goes to the agent as it is, not to the write-scenario skill.
-    assert argv[1] == "add a pedestrian"
+    assert argv[-2:] == ["--", "add a pedestrian"]
 
 
 def test_editor_in_a_repository_installs_the_skills_too(

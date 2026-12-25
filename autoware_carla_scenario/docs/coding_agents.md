@@ -149,6 +149,10 @@ alone). The page connects to it, and its tools act on the page:
   package needs `map.directory` or `map.source` to find the map.
 - **The agent's request.** A request after `--editor` goes to the agent as it
   is, not to `write-scenario`: that skill writes a scenario package's files.
+  It is the agent's last argument, after `--`, so a request that starts with
+  `-` (a markdown bullet) is the prompt, not an option. A request that
+  starts with `-` itself needs `--` before it on `scenario-agent`'s own
+  command line: `scenario-agent codex --editor '<url>' -- "--continue ..."`.
 - **Outside a Git repository.** The agent starts without the skills.
 - **Keep the page open.** A reload reconnects; a second tab needs its own
   pairing. A tab that pairs with the same bridge (a duplicated tab copies the

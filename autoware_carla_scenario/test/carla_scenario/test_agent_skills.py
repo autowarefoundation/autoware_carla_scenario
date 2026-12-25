@@ -106,7 +106,7 @@ def test_first_prompt_invokes_the_skill(agent: str, expected: str) -> None:
         cli.AGENTS[agent], "write-scenario", ["stop at", "a stop sign"]
     )
     assert prompt == expected
-    assert cli.launch_command(cli.AGENTS[agent], prompt) == [agent, expected]
+    assert cli.launch_command(cli.AGENTS[agent], prompt) == [agent, "--", expected]
 
 
 def test_no_request_starts_the_agent_without_a_prompt() -> None:

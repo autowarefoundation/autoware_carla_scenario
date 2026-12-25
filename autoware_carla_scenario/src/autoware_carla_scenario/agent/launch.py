@@ -70,13 +70,20 @@ def launch_command(
     quoted with :func:`~..text_escape.toml_string`: ``json.dumps`` writes a
     character outside the BMP as a surrogate pair, which TOML refuses,
     #4071).
+
+    The prompt comes last, after ``--``, which ends option parsing in both
+    agents' command lines (commander in Claude Code, clap in Codex): a
+    request starting with ``-`` (a markdown bullet, ``-5 m/s``,
+    ``--continue ...``) is the prompt, not an option, and for Claude Code it
+    also ends ``--mcp-config``'s variadic list (#4168).  With no prompt there
+    is no ``--`` either.
     """
-    command = [agent.name] if prompt is None else [agent.name, prompt]
+    command = [agent.name]
     if editor_server:
         program, *args = editor_server
         if agent.name == "claude":
-            # Last: --mcp-config takes every argument up to the next option,
-            # so a prompt after it would be read as another config.
+            # --mcp-config takes every argument up to the next option or
+            # ``--``: the ``--`` before the prompt ends it.
             config = {"mcpServers": {EDITOR_SERVER: {"command": program, "args": args}}}
             command += ["--mcp-config", json.dumps(config)]
         else:
@@ -86,4 +93,6 @@ def launch_command(
                 "-c",
                 f"mcp_servers.{EDITOR_SERVER}.args=[{', '.join(map(toml_string, args))}]",
             ]
+    if prompt is not None:
+        command += ["--", prompt]
     return command
