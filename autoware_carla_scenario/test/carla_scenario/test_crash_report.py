@@ -3172,6 +3172,10 @@ def test_many_json_values_stopped_at_an_escaped_quote_are_read_in_linear_time() 
             "+run.cmd=scenario 'db.password=[Filtered]' x=1",
         ),
         (
+            "+run.cmd=scenario 'password=a''bSECRET' x=1",
+            "+run.cmd=scenario 'password=[Filtered]' x=1",
+        ),
+        (
             "+run.cmd=[scenario, '++api_token=a''bSECRET', x=1]",
             "+run.cmd=[scenario, '++api_token=[Filtered]', x=1]",
         ),
@@ -3444,6 +3448,8 @@ def test_a_doubled_double_quote_of_no_secret_or_never_closed_is_kept() -> None:
     [
         ("+x='++api_token: a''bSECRET'", "+x='++api_token: [Filtered]'"),
         ('+x="auth: SECRET" y=1', '+x="auth: [Filtered]" y=1'),
+        ('"+db.auth: "SECRET', '"+db.auth: [Filtered]'),
+        ("'api_token: 'SECRET", "'api_token: [Filtered]"),
         ("password: SECRET more", "password: [Filtered]"),
         ("+run.cmd=x --auth: SECRET y=1", "+run.cmd=x --auth: [Filtered] y=1"),
         ("+x='db.password: a SECRET", "+x='db.password: [Filtered]"),
