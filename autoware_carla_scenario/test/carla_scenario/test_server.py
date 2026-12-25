@@ -435,10 +435,14 @@ def listener() -> Iterator[int]:
 
 
 def test_a_launched_server_that_exits_fails_though_another_answers(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, free_port: int
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    free_port: int,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A launched CARLA that died is not taken for the server answering the
-    port: start() fails with its exit code and points to its log."""
+    port: start() fails with its exit code and points to its log, which the
+    stop() after it does not warn about again (#4175)."""
     launcher = tmp_path / "CarlaUnreal.sh"
     launcher.write_text("#!/bin/sh\nexit 1\n")
     launcher.chmod(0o755)
@@ -464,6 +468,7 @@ def test_a_launched_server_that_exits_fails_though_another_answers(
     )
     assert str(tmp_path / "CarlaUnreal" / "Saved" / "Logs") in message
     assert manager._process is None
+    assert not [r for r in caplog.records if "had already" in r.getMessage()]
     assert not manager.reused
 
 
@@ -702,3 +707,101 @@ def test_a_dotenv_that_is_not_utf8_does_not_break_the_import(tmp_path: Path) -> 
     assert result.returncode == 0, result.stderr
     assert f"Warning: ignoring {tmp_path / '.env'}: not UTF-8" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+# ---------------------------------------------------------------------------
+# stop() of a server that exited on its own (#4175)
+# ---------------------------------------------------------------------------
+
+
+class _ExitedOrLiveProcess:
+    """A launched watchdog: exited with *code* already, or (``None``) live
+    until stop() signals it."""
+
+    pid = 4242
+
+    def __init__(self, code: Optional[int]) -> None:
+        self.returncode = code
+
+    def poll(self) -> Optional[int]:
+        return self.returncode
+
+    def wait(self, timeout: Optional[float] = None) -> int:
+        if self.returncode is None:
+            self.returncode = 0
+        return self.returncode
+
+
+def _mini_carla_with_log(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, code: Optional[int]
+) -> tuple[CarlaServerManager, Path, list[tuple[str, bool]]]:
+    """A manager holding a launched mini-carla (*code*) whose log holds a
+    panic; the log, and the warnings logged as (text, whether the log still
+    existed then)."""
+    manager = CarlaServerManager(
+        host="127.0.0.1", port=2000, reuse_if_running=False, backend="mini_carla"
+    )
+    work = tmp_path / "mini-carla-work"
+    work.mkdir()
+    log = work / "mini-carla.log"
+    log.write_text(
+        "mini-carla listening\n"
+        "thread 'sim' panicked at src/world.rs:42: index out of bounds\n"
+    )
+    manager._work_dir = str(work)
+    manager._process = _ExitedOrLiveProcess(code)  # type: ignore[assignment]
+    manager._reused = False
+    signalled: list[tuple[int, int]] = []
+
+    def killpg(pgid: int, sig: int) -> None:
+        # Nothing real is signalled: the group is gone.
+        signalled.append((pgid, sig))
+        raise ProcessLookupError
+
+    monkeypatch.setattr(server_module.os, "killpg", killpg)
+    warnings: list[tuple[str, bool]] = []
+
+    def warning(message: str, *args: object) -> None:
+        warnings.append((message % args, log.exists()))
+
+    monkeypatch.setattr(server_module.logger, "warning", warning)
+    return manager, log, warnings
+
+
+@pytest.mark.parametrize(
+    ("code", "described"),
+    [
+        (101, "exited with code 101"),
+        (134, "exited with code 134 (killed by SIGABRT)"),
+        (-9, "been killed by SIGKILL"),
+    ],
+)
+def test_a_mini_carla_that_exited_on_its_own_has_its_log_quoted_when_stopped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, code: int, described: str
+) -> None:
+    """A mini-carla that crashed after it became ready has its exit code and
+    log tail warned about before stop() removes the log with its work dir:
+    as the queue's restart and a batch's end stop it (#4175)."""
+    manager, log, warnings = _mini_carla_with_log(monkeypatch, tmp_path, code)
+    manager.stop()
+    assert len(warnings) == 1
+    text, log_existed = warnings[0]
+    assert log_existed
+    assert f"The CARLA server launched at 127.0.0.1:2000 had already {described}" in (
+        text
+    )
+    assert "mini-carla said:" in text
+    assert "panicked at src/world.rs:42: index out of bounds" in text
+    assert not log.parent.exists()
+    assert manager._process is None
+
+
+def test_a_live_mini_carla_stopped_normally_warns_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """stop() of a server still running logs no warning, its log removed."""
+    manager, log, warnings = _mini_carla_with_log(monkeypatch, tmp_path, None)
+    manager.stop()
+    assert warnings == []
+    assert not log.parent.exists()
+    assert manager._process is None
