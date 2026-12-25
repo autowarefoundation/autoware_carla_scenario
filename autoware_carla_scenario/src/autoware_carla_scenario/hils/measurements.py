@@ -77,7 +77,13 @@ def camera_frame(
         raise ValueError(
             f"unknown camera encoding {encoding!r}; one of {', '.join(CAMERA_ENCODINGS)}"
         )
-    bgra = np.frombuffer(raw, dtype=np.uint8).reshape(height, width, 4)
+    data = np.frombuffer(raw, dtype=np.uint8)
+    if data.size != width * height * 4:
+        raise ValueError(
+            f"a {width}x{height} BGRA frame is {width * height * 4} bytes, "
+            f"got {data.size}"
+        )
+    bgra = data.reshape(height, width, 4)
     if encoding == "bgra":
         return bgra
     if encoding == "bgr":
