@@ -785,6 +785,9 @@ class ScenarioQueue:
                 for attempt in range(max_attempts):
                     # Whether this attempt reset the world a run left.
                     reset = False
+                    # Whether it restarted the server, on a freshly loaded
+                    # world that needs no cooldown (#4161).
+                    restarted = False
                     # Whether it got as far as the runner's run, whose
                     # last_rerun_recording is then this attempt's.
                     ran = False
@@ -805,6 +808,7 @@ class ScenarioQueue:
                         if self._server_down():
                             self._restart_server(i + 1, total)
                             self._world_dirty = False
+                            restarted = True
                         if not run_stem and max_attempts > 1:
                             run_stem = _run_file_stem(
                                 self._output_dir, type(scenario).__name__
@@ -862,6 +866,7 @@ class ScenarioQueue:
                         # or restarted server's).
                         if (
                             attempt == 0
+                            and not restarted
                             and (i > 0 or reset)
                             and self._cooldown_seconds > 0
                         ):
