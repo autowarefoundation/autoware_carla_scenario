@@ -1995,7 +1995,7 @@ one warns that it is ignored and says the above.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `map.name` | str | **required** | CARLA map name (e.g., `NishishinjukuMap`) |
+| `map.name` | str | **required** | CARLA map name (e.g., `NishishinjukuMap`). Unset, null or blank, it is taken from the map `map.directory`, `map.pack` or `map.source` names; with none of them set, the run, batch or sweep is refused before anything starts, naming `map.name` (#4163) |
 | `map.source` | str \| null | `null` | Git repository holding the HD map (see [maps.md](maps.md)) |
 | `map.directory` | str \| null | `null` | Local map directory, read in place. Wins over `map.source` |
 | `map.xodr_path` | str \| null | `null` | Path to custom OpenDRIVE file. If `null`, loads built-in CARLA map by name |

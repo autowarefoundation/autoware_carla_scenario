@@ -1026,6 +1026,54 @@ def test_map_files_named_otherwise_are_left_to_the_resolution(
         run.check_batch_configs([_shipped(["map.projector_type=MGRS"])])
 
 
+@pytest.mark.parametrize("name", ["''", "' '", "null"])
+@pytest.mark.parametrize("overwrite_xodr", ["true", "false"])
+def test_a_blank_map_name_is_refused_up_front(
+    name: str, overwrite_xodr: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A blank map.name, with nothing else to name the map, passed every
+    check: CARLA was started, then asked for a map named '' or for the
+    ``_PATH`` variable of its asset, with map.overwrite_xodr (#4163).  A
+    batch's case, a sweep's base and a SLURM batch, checked by
+    check_batch_configs too, are refused alike."""
+    from autoware_carla_scenario.examples import run
+
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    cfg = _shipped([f"map.name={name}", f"map.overwrite_xodr={overwrite_xodr}"])
+    got = {"''": "''", "' '": "' '", "null": "None"}[name]
+    message = (
+        rf"map\.name must name the CARLA map to load, got {got}: set it, or "
+        r"set map\.directory, map\.source or map\.pack"
+    )
+    with pytest.raises(run.RunConfigError, match="^" + message):
+        run.check_run_config(cfg)
+    with pytest.raises(run.RunConfigError, match="^" + message):
+        run.check_run_config(cfg, sweeping=True)
+    with pytest.raises(run.RunConfigError, match="^cut_in/left: " + message):
+        run.check_batch_configs([cfg, cfg], ["cut_in/left", "cut_in/right"])
+
+
+@pytest.mark.parametrize("name", ["''", "' '"])
+def test_a_blank_map_name_another_setting_names_is_accepted(
+    name: str, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """resolve_map_paths names the map after the one map.directory,
+    map.source or map.pack resolves to when map.name is blank (#4163): left
+    to it, as the map may yet be fetched."""
+    from autoware_carla_scenario.examples import run
+
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    files = ["map.lanelet2_path=null", "map.xodr_path=null"]
+    for naming in (
+        f"map.directory={tmp_path}",
+        "map.source=https://example.com/no/such/map.git",
+        "map.pack=owner/repo",
+    ):
+        cfg = _shipped([f"map.name={name}", "map.overwrite_xodr=false", *files, naming])
+        run.check_run_config(cfg)
+        run.check_batch_configs([cfg])
+
+
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
