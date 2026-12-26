@@ -367,6 +367,10 @@ class _Search:
                 seg.opposite_lane, f.opposite(ll) is not None
             ):
                 return False
+            if seg.opposite_lane_gap.is_set:
+                gap = f.opposite_gap(ll)
+                if gap is None or not seg.opposite_lane_gap.contains(gap):
+                    return False
             if not tristate_holds(seg.private, f.is_private(ll)):
                 return False
             if seg.speed_limit.is_set:

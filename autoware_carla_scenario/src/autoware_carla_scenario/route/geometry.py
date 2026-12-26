@@ -537,6 +537,7 @@ class MapFeatures:
     _lengths: dict[int, float]
     _lanes: dict[tuple[int, str], int]
     _opposite: dict[int, Optional[tuple[ConstLanelet, str]]]
+    _opposite_gaps: dict[int, Optional[float]]
     _crosswalks: Optional[
         list[
             tuple[
@@ -571,6 +572,7 @@ class MapFeatures:
         self._lengths = {}
         self._lanes = {}
         self._opposite = {}
+        self._opposite_gaps = {}
         self._crosswalks = None
         self._conflicting = {}
         self._following = {}
@@ -1044,6 +1046,36 @@ class MapFeatures:
             x, y = _point_at(points, self.length(lanelet) / 2.0)
             self._opposite[key] = self.opposite_abreast(lanelet, x, y)
         return self._opposite[key]
+
+    def opposite_gap(self, lanelet: ConstLanelet) -> Optional[float]:
+        """How wide the unmapped area between it and its :meth:`opposite`
+        lane is (m), abreast of its middle; ``None`` when it has none.
+
+        From the outer bound of the outermost same-direction lane on the
+        opposite road's side -- its point nearest the point abreast on that
+        lane's centreline -- to the opposite lanelet: ``0`` where the two
+        share that bound (or the opposite lanelet reaches over it), the
+        width of a median or of a gap the map leaves unmapped otherwise.
+        """
+        key = int(lanelet.id)
+        if key not in self._opposite_gaps:
+            found = self.opposite(lanelet)
+            gap: Optional[float] = None
+            if found is not None:
+                other, side = found
+                x, y = _point_at(_centreline(lanelet), self.length(lanelet) / 2.0)
+                edge = self.abreast(self.outermost(lanelet, side, x, y), x, y)
+                along, _t = _arc(edge, x, y)
+                mx, my = _point_at(_centreline(edge), along)
+                bound = edge.leftBound if side == "left" else edge.rightBound
+                bx, by = self.nearest_on(bound, mx, my)
+                gap = float(
+                    lanelet2.geometry.distance(
+                        other, lanelet2.core.BasicPoint2d(bx, by)
+                    )
+                )
+            self._opposite_gaps[key] = gap
+        return self._opposite_gaps[key]
 
     def opposite_abreast(
         self, lanelet: ConstLanelet, x: float, y: float

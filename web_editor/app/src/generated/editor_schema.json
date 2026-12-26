@@ -569,6 +569,40 @@
         "title": "EntitySize",
         "type": "object"
       },
+      "GapRange": {
+        "additionalProperties": false,
+        "description": "An inclusive range of metres, either bound 0 or more; an unset bound\nis open.",
+        "properties": {
+          "min": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Min"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max"
+          }
+        },
+        "title": "GapRange",
+        "type": "object"
+      },
       "GateCoverageItem": {
         "additionalProperties": false,
         "description": "One cover item a gate asks a grade of.\n\nAttributes:\n    item: The cover item's (or cross's) name, as the coverage report\n        names it (``speed_at_cut_in``, ``odd.scenery.speed_limit``).\n    min: The grade it needs, 0..1: its covered buckets over its buckets.",
@@ -1156,6 +1190,9 @@
             ],
             "title": "Opposite Lane",
             "type": "string"
+          },
+          "opposite_lane_gap": {
+            "$ref": "#/$defs/GapRange"
           },
           "shape": {
             "default": "any",

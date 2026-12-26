@@ -442,6 +442,13 @@ class LaneSegmentSpec:
         opposite_lane: Whether a lane of the opposite direction runs beside
             the road -- on every lanelet of the segment (``yes``), on none
             (``no``), or either.
+        opposite_lane_gap: How wide the unmapped area between the road and
+            its opposite lane is (m), on every lanelet of the segment,
+            abreast of its middle (:meth:`~.geometry.MapFeatures.opposite_gap`):
+            ``0`` where they share a bound, a median's width where the map
+            leaves one between them.  Set, a lanelet without an opposite lane
+            holds no range, so it asks for one (``opposite_lane: no`` with it
+            is refused).
         shape: ``straight``, ``curved_left`` or ``curved_right`` by its net
             heading change (:data:`STRAIGHT_MAX_TURN_DEG`); ``any``.
         stop_line: Whether the segment ends at a stop line no traffic
@@ -465,6 +472,7 @@ class LaneSegmentSpec:
     lanes_kerb: Range = field(default_factory=Range)
     lanes_offside: Range = field(default_factory=Range)
     opposite_lane: str = "any"
+    opposite_lane_gap: Range = field(default_factory=Range)
     shape: str = "any"
     stop_line: str = "any"
     traffic_light_stop_line: str = "any"
@@ -649,6 +657,7 @@ _LANE_KEYS = {
     "lanes_kerb",
     "lanes_offside",
     "opposite_lane",
+    "opposite_lane_gap",
     "shape",
     "stop_line",
     "traffic_light_stop_line",
@@ -772,6 +781,17 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
             speed_limit.max is not None and speed_limit.max < 0.0
         ):
             raise ValueError(f"{where}.speed_limit must not be negative")
+        opposite_lane = _tristate(f"{where}.opposite_lane", raw.get("opposite_lane"))
+        gap = Range.parse(f"{where}.opposite_lane_gap", raw.get("opposite_lane_gap"))
+        if (gap.min or 0.0) < 0.0 or (gap.max is not None and gap.max < 0.0):
+            raise ValueError(f"{where}.opposite_lane_gap must not be negative")
+        if gap.is_set and opposite_lane == "no":
+            # A gap is measured to an opposite lane, so a lanelet without
+            # one holds no range: the segment could never match.
+            raise ValueError(
+                f"{where}: opposite_lane_gap measures the way to an opposite"
+                ' lane, so it cannot go with opposite_lane: "no"'
+            )
 
         return _one_naming(
             where,
@@ -781,9 +801,8 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
                 lanes_right=lanes("lanes_right"),
                 lanes_kerb=lanes("lanes_kerb"),
                 lanes_offside=lanes("lanes_offside"),
-                opposite_lane=_tristate(
-                    f"{where}.opposite_lane", raw.get("opposite_lane")
-                ),
+                opposite_lane=opposite_lane,
+                opposite_lane_gap=gap,
                 shape=shape,
                 stop_line=_tristate(f"{where}.stop_line", raw.get("stop_line")),
                 traffic_light_stop_line=_tristate(
