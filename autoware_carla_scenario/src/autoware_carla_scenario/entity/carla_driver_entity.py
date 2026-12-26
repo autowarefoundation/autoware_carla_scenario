@@ -991,6 +991,11 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         config = self._config
         if config.lanelet2_path is not None or config.t4_scene:
             return False
+        if _driver_lanelet2_path(None) is not None and set(config.map_formats) <= {
+            "lanelet2"
+        }:
+            # The run's own map is the set's: nothing for roadgen to convert.
+            return False
         if importlib.util.find_spec("roadgen") is not None:
             return False
         global _WARNED_NO_ROADGEN
@@ -1010,7 +1015,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         assert self._map is not None
         from ..driver.hdmap_export import MAP_FORMATS, export_map  # noqa: PLC0415
 
-        local_offset = _given_map_offset(self._config.lanelet2_path)
+        lanelet2_path = _driver_lanelet2_path(self._config.lanelet2_path)
+        local_offset = _given_map_offset(lanelet2_path)
         if self._t4 is not None and self._config.t4_scene_map == "map_set":
             # The scenes go on the set's Lanelet2 map: write the set without
             # them first, then again with the map they reference.
@@ -1019,7 +1025,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 str(self._map.name),
                 map_dir,
                 ("lanelet2",),
-                lanelet2_path=self._config.lanelet2_path,
+                lanelet2_path=lanelet2_path,
                 local_offset=local_offset,
             )
             self._t4.use_map(Path(map_dir) / plain / MAP_FORMATS["lanelet2"])
@@ -1029,7 +1035,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             str(self._map.name),
             map_dir,
             self._config.map_formats,
-            lanelet2_path=self._config.lanelet2_path,
+            lanelet2_path=lanelet2_path,
             local_offset=local_offset,
             t4_map=(
                 None
@@ -2083,6 +2089,25 @@ def _live_t4_scene(
             for camera in (config.cameras if config.t4_scene_cameras else ())
         ],
     )
+
+
+def _driver_lanelet2_path(lanelet2_path: Optional[str]) -> Optional[str]:
+    """The Lanelet2 map the driver's map set holds: ``driver.lanelet2_path``
+    when given, else the run's own map (the file the ``MapManager`` read,
+    ``map.pack``'s or ``map.lanelet2_path``'s), so the policy reads the map the
+    scenario runs on -- its stop lines, crosswalks, junctions and barriers --
+    in the ``local`` frame (:func:`_given_map_offset`).  ``None`` for a run
+    with no Lanelet2 map of its own: the set's is then converted from the
+    OpenDRIVE."""
+    if lanelet2_path is not None:
+        return lanelet2_path
+    from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+
+    try:
+        own = Path(MapManager.get_instance().lanelet2_path)
+    except RuntimeError:
+        return None
+    return str(own) if own.is_file() else None
 
 
 def _given_map_offset(

@@ -39,13 +39,14 @@ from __future__ import annotations
 
 import heapq
 import math
-import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
 import numpy as np
+
+from stl_driver.lanelet2_osm import Osm, read_osm
 
 __all__ = [
     "ROAD_MARKING",
@@ -109,8 +110,6 @@ _BUILT_SUBTYPES = frozenset(
         "roundabout",
     }
 )
-#: A node's coordinate tags.
-_COORDINATE_TAGS = frozenset({"local_x", "local_y", "ele"})
 #: The way subtypes a vehicle may use (German rules, ``subtype_allows``).
 _VEHICLE_SUBTYPES = frozenset({"", "road", "highway", "play_street", "exit"})
 
@@ -161,7 +160,7 @@ def unsignalled_stop_lines(path: str | Path) -> list[StopLine]:
         OSError, xml.etree.ElementTree.ParseError, ValueError: When the map
             cannot be read.
     """
-    return _Index(_Map(Path(path))).unsignalled()
+    return _Index(_Map(read_osm(str(path)))).unsignalled()
 
 
 # -- the map -----------------------------------------------------------------
@@ -260,6 +259,15 @@ class _View:
         line = self.base.centreline()
         return line[::-1] if self.inverted else line
 
+    def start(self) -> Point2:
+        """Its centreline's first point, without computing the centreline:
+        a computed one always starts halfway between its bounds' starts."""
+        base = self.base
+        if base.custom_centreline is not None or not self.left.points or not self.right.points:
+            return self.centreline()[0]
+        (lx, ly), (rx, ry) = self.left.points[0], self.right.points[0]
+        return (lx + rx) / 2.0, (ly + ry) / 2.0
+
     def outline(self) -> list[Point2]:
         return list(self.left.points) + list(self.right.points[::-1])
 
@@ -273,47 +281,15 @@ class _View:
 class _Map:
     """A Lanelet2 map's lanelets and regulatory elements, in its ``local`` frame."""
 
-    def __init__(self, path: Path) -> None:
-        xy: dict[str, Point2] = {}
-        node_tags: dict[str, dict[str, str]] = {}
-        ways: dict[str, tuple[list[str], dict[str, str]]] = {}
-        relations: list[tuple[int, dict[str, str], list[tuple[str, str, str]]]] = []
-        for _, element in ET.iterparse(path, events=("end",)):
-            if element.tag == "node":
-                tags = _tags(element)
-                if "local_x" in tags and "local_y" in tags:
-                    node = element.get("id", "")
-                    xy[node] = (float(tags["local_x"]), float(tags["local_y"]))
-                    extra = {
-                        k: v for k, v in tags.items() if k not in ("local_x", "local_y", "ele")
-                    }
-                    if extra:
-                        node_tags[node] = extra
-                element.clear()
-            elif element.tag == "way":
-                ways[element.get("id", "")] = (
-                    [nd.get("ref", "") for nd in element.iter("nd")],
-                    _tags(element),
-                )
-                element.clear()
-            elif element.tag == "relation":
-                relations.append(
-                    (
-                        int(element.get("id", "0")),
-                        _tags(element),
-                        [
-                            (m.get("type", ""), m.get("ref", ""), m.get("role", ""))
-                            for m in element.iter("member")
-                        ],
-                    )
-                )
-                element.clear()
+    def __init__(self, osm: Osm) -> None:
+        xy = osm.xy
+        relations = [(r.id, r.tags, r.members) for r in osm.relations]
         self.xy = xy
-        self.node_tags = node_tags
+        self.node_tags = osm.node_tags
         #: The ways Lanelet2 builds: every point of theirs there, and one at least.
         self.ways = {
             way: (nodes, tags)
-            for way, (nodes, tags) in ways.items()
+            for way, (nodes, tags) in osm.ways.items()
             if nodes and all(n in xy for n in nodes)
         }
         types = {rid: tags.get("type") for rid, tags, _ in relations}
@@ -401,10 +377,6 @@ class _Map:
 
     def way_points(self, ref: str) -> tuple[Point2, ...]:
         return tuple(self.xy[n] for n in self.ways[ref][0])
-
-
-def _tags(element: ET.Element) -> dict[str, str]:
-    return {t.get("k", ""): t.get("v", "") for t in element.iter("tag")}
 
 
 def _int(text: str) -> int:
@@ -1040,6 +1012,16 @@ class _Index:
 
     def records(self) -> list[_Record]:
         placed: dict[tuple[int, int], tuple[str, int, int, _View, float, tuple[Point2, ...]]] = {}
+        # Another kind's line only matters where it takes an unsignalised
+        # line's place (``_RANK``), and is only placed then: placing a line
+        # needs the centrelines about it, the costly part on a large map.
+        unsignalised = {
+            line_id
+            for lanelet in self.map.lanelets.values()
+            for element in lanelet.elements
+            if element is not None and self._kind(element) in UNSIGNALISED_KINDS
+            for line_id, _ in self._lines(element)
+        }
         for key in sorted(self.map.lanelets):
             lanelet = _View(self.map.lanelets[key])
             for element in lanelet.base.elements:
@@ -1047,7 +1029,7 @@ class _Index:
                 if kind is None or element is None:
                     continue
                 for line_id, points in self._lines(element):
-                    if len(points) < 2:
+                    if len(points) < 2 or line_id not in unsignalised:
                         continue
                     s = self._line_s(lanelet, points, self.length(lanelet))
                     if math.isfinite(s):
@@ -1076,7 +1058,9 @@ class _Index:
         for kind, element_id, line_id, where, s, points in placed.values():
             crossed = _View(self.map.lanelets[where.id])
             inside = False
-            if _is_junction(crossed):
+            # Only an unsignalised line's is asked (:meth:`unsignalled`): a
+            # light's line is never kept, wherever it lies.
+            if kind in UNSIGNALISED_KINDS and _is_junction(crossed):
                 inside = not math.isfinite(self._entry_m(crossed, s))
             records.append(_Record(kind, element_id, line_id, where.id, s, inside, points))
         return records
@@ -1149,7 +1133,7 @@ class _Index:
 
     @staticmethod
     def _same_approach(lanelet: _View, other: _View) -> bool:
-        a, b = lanelet.centreline()[0], other.centreline()[0]
+        a, b = lanelet.start(), other.start()
         if math.hypot(a[0] - b[0], a[1] - b[1]) > _ABREAST_M:
             return False
         delta = math.degrees(

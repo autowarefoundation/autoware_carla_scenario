@@ -43,6 +43,7 @@ from carla_driver_interface.protocol import CarlaRendererData, TrafficLightState
 
 from stl_driver import _core
 from stl_driver.config import STLDriverConfig, config_from_mapping, config_to_json
+from stl_driver.lanelet2_osm import Osm, read_osm
 from stl_driver.rules import build_passing_rules, build_rules, build_signalling_rules
 from stl_driver.stl import RuleSet
 from stl_driver.stop_lines import UNSIGNALISED_KINDS, unsignalled_stop_lines
@@ -126,21 +127,9 @@ class _Barriers:
     """A Lanelet2 map's barrier lines (:data:`_BARRIER_TYPES`) as segments,
     in the map's ``local`` frame (``local_x``/``local_y``)."""
 
-    def __init__(self, path: Path) -> None:
-        xy: dict[str, tuple[float, float]] = {}
-        lines: list[list[str]] = []
-        for _, element in ET.iterparse(path, events=("end",)):
-            if element.tag == "node":
-                tags = _osm_tags(element)
-                if "local_x" in tags and "local_y" in tags:
-                    xy[element.get("id", "")] = (float(tags["local_x"]), float(tags["local_y"]))
-                element.clear()
-            elif element.tag == "way":
-                if _osm_tags(element).get("type") in _BARRIER_TYPES:
-                    lines.append([nd.get("ref", "") for nd in element.iter("nd")])
-                element.clear()
-            elif element.tag == "relation":
-                element.clear()
+    def __init__(self, osm: Osm) -> None:
+        xy = osm.xy
+        lines = [refs for refs, tags in osm.ways.values() if tags.get("type") in _BARRIER_TYPES]
         segments = [
             (*xy[a], *xy[b])
             for refs in lines
@@ -183,7 +172,7 @@ def _cross(u: np.ndarray, v: np.ndarray) -> np.ndarray:
 @lru_cache(maxsize=4)
 def _barriers_of(path: str) -> _Barriers:
     """The barrier lines of the Lanelet2 map at ``path``, read once."""
-    return _Barriers(Path(path))
+    return _Barriers(read_osm(path))
 
 
 def _barriers_of_map(road: Any) -> _Barriers | None:
@@ -215,31 +204,17 @@ class _Junctions:
     starts, the map does.
     """
 
-    def __init__(self, path: Path) -> None:
-        xy: dict[str, tuple[float, float]] = {}
-        ways: dict[str, list[str]] = {}
+    def __init__(self, osm: Osm) -> None:
+        xy, ways = osm.xy, osm.ways
         outlines: list[np.ndarray] = []
-        relations: list[ET.Element] = []
-        for _, element in ET.iterparse(path, events=("end",)):
-            if element.tag == "node":
-                tags = _osm_tags(element)
-                if "local_x" in tags and "local_y" in tags:
-                    xy[element.get("id", "")] = (float(tags["local_x"]), float(tags["local_y"]))
-                element.clear()
-            elif element.tag == "way":
-                ways[element.get("id", "")] = [nd.get("ref", "") for nd in element.iter("nd")]
-                element.clear()
-            elif element.tag == "relation":
-                tags = _osm_tags(element)
-                if tags.get("type") == "lanelet" and "turn_direction" in tags:
-                    relations.append(element)
-                else:
-                    element.clear()
-        for relation in relations:
-            members = {m.get("role"): m.get("ref", "") for m in relation.iter("member")}
+        for relation in osm.relations:
+            tags = relation.tags
+            if tags.get("type") != "lanelet" or "turn_direction" not in tags:
+                continue
+            members = {role: ref for _, ref, role in relation.members}
             try:
-                left = [xy[n] for n in ways[members["left"]]]
-                right = [xy[n] for n in ways[members["right"]]]
+                left = [xy[n] for n in ways[members["left"]][0]]
+                right = [xy[n] for n in ways[members["right"]][0]]
             except KeyError:
                 continue  # a lanelet without both bounds, or off the local frame
             # Either bound may be written against the other: the outline that
@@ -289,10 +264,6 @@ class _JunctionSpan(NamedTuple):
     exit_m: float
 
 
-def _osm_tags(element: ET.Element) -> dict[str, str]:
-    return {t.get("k", ""): t.get("v", "") for t in element.iter("tag")}
-
-
 def _in_polygon(
     x: float, y: float, outline: np.ndarray, previous: np.ndarray | None = None
 ) -> bool:
@@ -308,10 +279,22 @@ def _in_polygon(
     return bool(np.count_nonzero(crosses & (x < at)) % 2)
 
 
+def _in_polygon_each(points: np.ndarray, outline: np.ndarray) -> np.ndarray:
+    """:func:`_in_polygon` of each ``(N, 2)`` point, at once."""
+    xs, ys = outline[None, :, 0], outline[None, :, 1]
+    previous = np.roll(outline, 1, axis=0)
+    xj, yj = previous[None, :, 0], previous[None, :, 1]
+    x, y = points[:, 0:1], points[:, 1:2]
+    crosses = (ys > y) != (yj > y)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        at = (xj - xs) * (y - ys) / (yj - ys) + xs
+    return np.count_nonzero(crosses & (x < at), axis=1) % 2 == 1
+
+
 @lru_cache(maxsize=4)
 def _junctions_of(path: str) -> _Junctions:
     """The junctions of the Lanelet2 map at ``path``, read once."""
-    return _Junctions(Path(path))
+    return _Junctions(read_osm(path))
 
 
 def _junction_ahead(
@@ -545,36 +528,26 @@ class _Crosswalks:
     included, and a median between them. The core reads it as ``road_ends``.
     """
 
-    def __init__(self, path: Path) -> None:
-        xy: dict[str, tuple[float, float]] = {}
-        ways: dict[str, list[str]] = {}
-        crosswalks: list[tuple[int, list[str], list[str]]] = []
-        roads: list[tuple[list[str], list[str]]] = []
-        for _, element in ET.iterparse(path, events=("end",)):
-            if element.tag == "node":
-                tags = _osm_tags(element)
-                if "local_x" in tags and "local_y" in tags:
-                    xy[element.get("id", "")] = (float(tags["local_x"]), float(tags["local_y"]))
-                element.clear()
-            elif element.tag == "way":
-                ways[element.get("id", "")] = [nd.get("ref", "") for nd in element.iter("nd")]
-                element.clear()
-            elif element.tag == "relation":
-                tags = _osm_tags(element)
-                if tags.get("type") == "lanelet":
-                    members = {m.get("role"): m.get("ref", "") for m in element.iter("member")}
-                    bounds = (members.get("left", ""), members.get("right", ""))
-                    subtype = tags.get("subtype")
-                    if subtype == "crosswalk":
-                        crosswalks.append((int(element.get("id", "0")), *bounds))
-                    elif subtype not in _NOT_ROADS:
-                        roads.append(bounds)
-                element.clear()
+    def __init__(self, osm: Osm) -> None:
+        xy, ways = osm.xy, osm.ways
+        crosswalks: list[tuple[int, str, str]] = []
+        roads: list[tuple[str, str]] = []
+        for relation in osm.relations:
+            tags = relation.tags
+            if tags.get("type") != "lanelet":
+                continue
+            members = {role: ref for _, ref, role in relation.members}
+            bounds = (members.get("left", ""), members.get("right", ""))
+            subtype = tags.get("subtype")
+            if subtype == "crosswalk":
+                crosswalks.append((relation.id, *bounds))
+            elif subtype not in _NOT_ROADS:
+                roads.append(bounds)
 
         def bounds_of(left_id: str, right_id: str) -> tuple[np.ndarray, np.ndarray] | None:
             try:
-                left = [xy[n] for n in ways[left_id]]
-                right = [xy[n] for n in ways[right_id]]
+                left = [xy[n] for n in ways[left_id][0]]
+                right = [xy[n] for n in ways[right_id][0]]
             except KeyError:
                 return None  # a lanelet without both bounds, or off the local frame
             if len(left) < 2 or len(right) < 2:
@@ -691,13 +664,12 @@ def _road_ends(
     near = np.flatnonzero(
         (b[:, 0] <= hi[0]) & (lo[0] <= b[:, 2]) & (b[:, 1] <= hi[1]) & (lo[1] <= b[:, 3])
     )
-    over = [
-        float(np.dot(p - m0, u))
-        for p in centre
-        if any(_in_polygon(float(p[0]), float(p[1]), roads[k]) for k in near)
-    ]
-    if not over:
+    covered = np.zeros(len(centre), dtype=bool)
+    for k in near:
+        covered |= _in_polygon_each(centre, roads[k])
+    if not covered.any():
         return None
+    over = ((centre[covered] - m0) @ u).tolist()
     s0 = min(max(min(over), 0.0), length)
     back = length - min(max(max(over), s0), length)
     (a0, b0), (a1, b1) = (left[0], right[0]), (left[-1], right[-1])
@@ -710,7 +682,7 @@ def _road_ends(
 @lru_cache(maxsize=4)
 def _crosswalks_of(path: str) -> _Crosswalks:
     """The crosswalks of the Lanelet2 map at ``path``, read once."""
-    return _Crosswalks(Path(path))
+    return _Crosswalks(read_osm(path))
 
 
 def _crosswalks_ahead(

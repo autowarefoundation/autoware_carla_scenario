@@ -364,3 +364,55 @@ def test_the_stl_driver_policy_stops_a_route_at_them(lanelet_map_path: Path) -> 
     assert along(100.0, westbound=True) == [(LINE_X[WESTBOUND], "stop_sign")]
     # Eastbound on the westbound lane: against the way it runs.
     assert along(100.0) == []
+
+
+def test_the_driver_set_has_the_lines_of_the_runs_own_map(tmp_path: Path) -> None:
+    """Without ``driver.lanelet2_path`` the set holds the run's map, moved into
+    ``local``: the policy reads the lines the run's map has, where they are
+    -- what a run used to write as ``stop_lines.json``, the run's lines less
+    its MGRS offset -- not those of a map converted from the OpenDRIVE."""
+    policy_lines = pytest.importorskip("stl_driver.stop_lines").unsignalled_stop_lines
+    from autoware_carla_scenario.coordinate.map_manager import MapManager
+    from autoware_carla_scenario.driver.hdmap_export import MAP_FORMATS, export_map
+    from autoware_carla_scenario.entity.carla_driver_entity import (
+        _driver_lanelet2_path,
+        _given_map_offset,
+    )
+
+    MapManager.reset()
+    mm = MapManager.get_instance()
+    mm.initialize(_DATA / "nishishinjuku_carla.xodr", _DATA / "nishishinjuku.osm")
+    try:
+        lanelet2_path = _driver_lanelet2_path(None)
+        assert lanelet2_path is not None
+        offset = _given_map_offset(lanelet2_path)
+        assert offset is not None
+        map_id = export_map(
+            (_DATA / "nishishinjuku_carla.xodr").read_text(encoding="utf-8"),
+            "NishishinjukuMap",
+            tmp_path,
+            ("lanelet2",),
+            lanelet2_path=lanelet2_path,
+            local_offset=offset,
+        )
+        ours = policy_lines(tmp_path / map_id / MAP_FORMATS["lanelet2"])
+        theirs = unsignalled_stop_lines(mm.features)
+        ox, oy = mm.mgrs_offset
+    finally:
+        mm._routing_graph = None
+        mm._lanelet_map = None
+        mm._road_network = None
+        mm._geo_origin = None
+        mm._mgrs_offset = None
+        MapManager.reset()
+    assert len(theirs) == 20
+    assert [(line.line_id, line.kind) for line in ours] == [
+        (line.line_id, line.kind) for line in theirs
+    ]
+    for mine, line in zip(ours, theirs):
+        assert [lanelet.lanelet_id for lanelet in mine.lanelets] == [
+            lanelet.lanelet_id for lanelet in line.lanelets
+        ]
+        # The map frame's lat/lon against the local tags: within a millimetre.
+        local = [(x - ox, y - oy) for x, y in line.points]
+        assert _flat(mine.points) == pytest.approx(_flat(local), abs=1e-3)

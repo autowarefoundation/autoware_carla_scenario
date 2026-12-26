@@ -1053,15 +1053,27 @@ the run gives it its map directory -- `driver.map_dir`, or the default one when 
 is unset -- when it names none of its own: the policy gets `ctx.map` with no
 setting at all.
 
-To hand the policy a Lanelet2 map of your own instead of roadgen's conversion, name it
-with `driver.lanelet2_path`:
+A run with a Lanelet2 map of its own -- the file the `MapManager` loaded,
+`map.pack`'s or `map.lanelet2_path`'s, as every map group here has -- puts
+that map into the set, moved into `local` (below): the policy reads the map
+the scenario runs on, its lights, stop lines, crosswalks, junctions and
+barriers, not roadgen's conversion of the world's OpenDRIVE. Only a run with
+no Lanelet2 map of its own gets the converted one. To hand the policy another
+Lanelet2 map, name it with `driver.lanelet2_path`, which wins over the run's:
 
 ```yaml
 driver:
   lanelet2_path: /path/to/lanelet2_map.osm   # into the default map directory
 ```
 
-The file is copied into the set as `lanelet2_map.osm`, as it is (with the
+Before, the run's map went into the set only when `driver.lanelet2_path` named
+it; a set converted from OpenDRIVE then had roadgen's stop signs and markings,
+lanelet ids and geometry, which need not be the run's (on Town10HD_Opt the
+lines lay 4 to 5 m away from the run's map's). The set's id holds the given
+file's content, so a run now gets another set than before, and an old one is
+not reused for it.
+
+The file -- the run's or the given one -- is copied into the set as `lanelet2_map.osm`, as it is (with the
 `map_projector_info.yaml` beside it, if any), and its content is part
 of `map_id`, as is the projector's, so another file -- or the same file with
 another projector, say another MGRS grid -- gets another set. A file with no
@@ -1093,9 +1105,9 @@ that: a map it refuses (`ValueError: the map failed validation (N issues): ...`)
 the run at scenario start, before the driver session opens. The nishishinjuku fixture
 map (`data/nishishinjuku_carla.xodr`) passes since its conversion with
 autoware_lanelet2_to_opendrive v2.63.3 (#2065, [metrics.md](metrics.md)). On a map it
-refuses, hand the policy its Lanelet2 map with `driver.lanelet2_path`: with the default
+refuses, the run's own Lanelet2 map (or `driver.lanelet2_path`'s) is the set's: with the default
 `driver.map_formats: [lanelet2]` nothing is left for roadgen to convert, so it is not
-run at all (the set's IR and read trace are left empty). Any other format in
+run at all, nor needed installed (the set's IR and read trace are left empty). Any other format in
 `driver.map_formats` still goes through roadgen, and fails the same way.
 
 #### Stop lines no light governs
@@ -1123,15 +1135,22 @@ nothing refers to. Each lies across the lanelets that name its element (or,
 for a line before such a lanelet's start or past its end, those before or
 after it).
 
-The policy reads the set's map, not the run's: what the set's
-`lanelet2_map.osm` holds is what it stops at. With `driver.lanelet2_path` the
-run's own map (the `MapManager`'s), the set holds that map moved into `local`,
-so the lines are the run's. A set converted from OpenDRIVE has the stop signs
-and markings roadgen converted, which need not be the run's map's: give the
-run's map as `driver.lanelet2_path` for the policy to stop at its lines. Before,
-a run wrote the run's map's lines beside the set as `stop_lines.json` (listed
-in the manifest as `"stop_lines"`); a set holding one from an earlier run keeps
-it, and nothing reads it.
+The policy reads the set's map: what the set's `lanelet2_map.osm` holds is
+what it stops at. That is the run's own map, moved into `local`, unless
+`driver.lanelet2_path` names another, so the lines are the run's -- the same
+lines, lanelets and places a run used to write beside the set as
+`stop_lines.json` (listed in the manifest as `"stop_lines"`; a test here
+checks it on Nishishinjuku, and Town10HD_Opt's and Odaiba's match too). Only a
+run with no Lanelet2 map of its own reads roadgen's conversion. A set holding
+a `stop_lines.json` from an earlier run keeps it, and nothing reads it.
+
+The map is parsed once per file, and the junctions, the barrier lines, the
+crosswalks and the stop lines are all read off that one parse
+(`stl_driver.lanelet2_osm`), on the policy's first step on the map. On
+Odaiba's (46 MB) that takes about 6 s -- about 10 s with
+carla-driver-interface's own read of the map for `ctx.stop_lines()` -- well
+inside a step's deadline (`driver.timeout_s`, 60 s by default); a town's takes
+a fraction of a second.
 
 The STL driver policy stops at a stop sign's or a road marking's line, on a
 lanelet the line lies across: it stops before the first its route crosses

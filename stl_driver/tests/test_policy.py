@@ -1213,9 +1213,9 @@ def test_a_turn_across_a_wide_junction_is_signalled_from_30_m_before_its_entry(t
 
 
 def test_the_junction_entry_is_read_off_the_map_along_the_route(tmp_path):
-    from stl_driver.policy import _Junctions
+    from stl_driver.policy import _junctions_of
 
-    junctions = _Junctions(_junction_osm(tmp_path / "map.osm"))
+    junctions = _junctions_of(str(_junction_osm(tmp_path / "map.osm")))
     route = _across_a_junction()[:, :2]
     assert junctions.span_ahead(route).entry_m == pytest.approx(24.0)
     assert junctions.span_ahead(route[13:]).entry_m == 0.0
@@ -1223,9 +1223,9 @@ def test_the_junction_entry_is_read_off_the_map_along_the_route(tmp_path):
 
 
 def test_the_junction_exit_is_read_off_the_map_along_the_route(tmp_path):
-    from stl_driver.policy import _Junctions
+    from stl_driver.policy import _junctions_of
 
-    junctions = _Junctions(_junction_osm(tmp_path / "map.osm"))
+    junctions = _junctions_of(str(_junction_osm(tmp_path / "map.osm")))
     route = _across_a_junction()[:, :2]
     assert junctions.span_ahead(route).exit_m > 90.0
     straight = np.array([[30.0, 0.0], [40.0, 0.0], [70.0, 0.0], [80.0, 0.0]])
@@ -1388,6 +1388,28 @@ def test_the_stop_lines_the_route_crosses_are_read_off_the_lanelet2_map(tmp_path
     # point; which line is ahead of the ego is the core's to say.
     behind = straight_route() - np.array([10.0, 0.0, 0.0])
     assert _crossings(ctx, behind)[0]["route_m"] == pytest.approx(40.0)
+
+
+def test_every_reader_of_the_map_shares_one_parse_of_it(tmp_path, monkeypatch):
+    """The junctions, barriers, crosswalks and stop lines are read off one
+    parse of the file (``lanelet2_osm.read_osm``), not one parse each."""
+    from stl_driver import lanelet2_osm, policy
+
+    road = _stop_line_map(tmp_path, [_line(30.0)])
+    parsed: list[str] = []
+    real = lanelet2_osm.ET.iterparse
+
+    def counted(source, *args, **kwargs):
+        parsed.append(str(source))
+        return real(source, *args, **kwargs)
+
+    monkeypatch.setattr(lanelet2_osm.ET, "iterparse", counted)
+    path = str(road.path)
+    policy._junctions_of(path)
+    policy._barriers_of(path)
+    policy._crosswalks_of(path)
+    policy._stop_lines_of(path)
+    assert parsed == [path]
 
 
 def test_only_a_line_on_a_lanelet_the_route_runs_along_is_crossed(tmp_path):
