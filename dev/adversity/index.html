@@ -3147,6 +3147,34 @@ Unlike a vehicle, a prop may appear while a run is under way. When the zone appe
 placed: a closure Autoware cannot see is one it drives into. At <code>end_time</code> the
 props are removed and the lane is reopened; when the run ends, the lane is
 reopened and the runner takes the props away with every other.</p>
+<h4 id="closing-the-whole-road">Closing the whole road<a class="headerlink" href="#closing-the-whole-road" title="Permanent link">&para;</a></h4>
+<p>A zone closes one lane, from its <code>side</code>; traffic may still go round it in
+the lanes beside, the opposite ones among them. With <code>close_road=True</code> (the
+card's <em>Close the whole road</em>) the zone closes the road instead: where the
+work starts (<code>start_s</code>) and where it ends (<code>end_s</code>) a barricade stands
+across every lane of the road there -- the zone's lane, the same-direction
+lanes on each side of it and the opposite road's lanes, read off the map
+(<code>MapFeatures.lanes_across</code>, which finds a lane beside even where the
+routing graph does not relate it) -- so the road is shut from the outer
+bound of its outermost lane on one side to the other's. A one-way road's
+barricade is across its own lanes. Each barricade is of barriers (the
+<code>barrier</code> kind's prop, <code>static.prop.streetbarrier</code> by default) stood
+broadside on, turned a right angle from the lane. How broad one is comes
+from the map and the prop, not a set number: it is read off the box of the
+first one put down, at the first lane's centreline; the rest stand that far
+apart out from it, and the outermost on each side against the lane's bound,
+overlapping its neighbour, so no gap is left between the bounds of any lane
+(on a 3.5 m lane, three street barriers, 1.215 m long). The barricades' props
+are named <code>&lt;label&gt;#&lt;k&gt;/barricade_in/&lt;n&gt;</code> and <code>.../barricade_out/&lt;n&gt;</code>, and
+come and go with the zone's other props. The rest of the layout (warning
+signs, tapers, work zone) is laid out on the zone's lane as without it.</p>
+<p><code>clear_traffic</code> and <code>close_lane</code> then take in every lane of the road between
+the barricades: a lane running the zone's way from where the work starts, one
+running the other way from where it ends, each for the zone's length along
+itself. The zone needs the barrier's prop as well as its layout's
+(<code>required_blueprints</code>); a server without it places the rest, with the
+warning of a missing prop, and the road is not closed. Neither is it where
+the lane ends before the zone does, said with a warning.</p>
 <p>A kind of object whose prop the server does not have is skipped: one
 warning names the action and the missing blueprints, and the zone's other
 objects are placed. A zone none of whose props the server has, such as on
@@ -3386,7 +3414,7 @@ action starts from these values.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 09:38:34 UTC"><span class="timeago" datetime="2026-12-24T09:38:34+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 09:38:34 UTC">2026-12-24</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 18:53:59 UTC"><span class="timeago" datetime="2026-12-26T18:53:59+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 18:53:59 UTC">2026-12-26</span>
   </span>
 
     
