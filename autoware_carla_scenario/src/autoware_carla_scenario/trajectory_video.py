@@ -402,13 +402,44 @@ class Renderer:
         if scene.ended:
             verdict, color, message = "NO RESULT", LIGHTS["Yellow"], "the log ends here"
             if scene.result is not None:
-                passed = scene.result["passed"]
-                verdict = "PASSED" if passed else "FAILED"
-                color = LIGHTS["Green" if passed else "Red"]
+                verdict, color = _verdict(scene.result)
                 message = str(scene.result.get("message", ""))
             draw.rectangle((0, height * 0.78, width, height * 0.9), fill=BACKGROUND)
             text(margin, height * 0.79, verdict, color, self.large)
             text(margin, height * 0.85, " ".join(message.split()))
+
+
+def _invalid(result: dict[str, Any]) -> bool:
+    """Whether the result record *result* is an invalid run's: one an invalid
+    condition ended (docs/usage.md), so neither a pass nor a failure.
+
+    The record carries no verdict; a run is invalid when it did not pass and
+    one of its ``conditions`` with the role ``invalid`` held -- the runner
+    checks those first, so one that holds decides the run
+    (``ScenarioResult.verdict``). A record of a version before invalid
+    conditions, without ``conditions`` or ``role``, is never invalid.
+    """
+    conditions = result.get("conditions")
+    return (
+        not result["passed"]
+        and isinstance(conditions, list)
+        and any(
+            isinstance(status, dict)
+            and status.get("role") == "invalid"
+            and status.get("satisfied") is True
+            for status in conditions
+        )
+    )
+
+
+def _verdict(result: dict[str, Any]) -> tuple[str, Color]:
+    """The verdict the last picture names for the result record *result*, and
+    its colour: an invalid run is not a failure of the ego, so it is not red."""
+    if _invalid(result):
+        return "INVALID", BOUNDARY
+    if result["passed"]:
+        return "PASSED", LIGHTS["Green"]
+    return "FAILED", LIGHTS["Red"]
 
 
 # -- the video -----------------------------------------------------------------------------

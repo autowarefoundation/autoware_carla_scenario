@@ -130,6 +130,79 @@ def test_the_picture(write_log):
     assert picture.getpixel((300, 130)) == tv.BACKGROUND
 
 
+def _status(role, satisfied):
+    return {
+        "label": f"{role}[0](c)",
+        "role": role,
+        "condition_type": "C",
+        "satisfied": satisfied,
+        "message": "m",
+    }
+
+
+def _drawn(write_log, monkeypatch, result):
+    """The texts the last picture of a run ending with *result* draws, with
+    their colours."""
+    drawn = []
+    text = tv.ImageDraw.ImageDraw.text
+
+    def spy(self, xy, value, fill=None, *args, **kwargs):
+        drawn.append((value, fill))
+        return text(self, xy, value, fill, *args, **kwargs)
+
+    monkeypatch.setattr(tv.ImageDraw.ImageDraw, "text", spy)
+    *_, (scene, _) = tv.scenes(write_log([_tick(0), _tick(1)], result), 20.0)
+    tv.Renderer((400, 200), 100.0).draw(scene)
+    return dict(drawn)
+
+
+# As TrajectoryRecorder.record_result writes them (#4222).
+INVALID = {
+    **RESULT,
+    "passed": False,
+    "message": "seen",
+    "elapsed_seconds": 0.05,
+    "conditions": [
+        _status("pass", False),
+        _status("fail", True),
+        _status("invalid", True),
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    "result, verdict, color",
+    [
+        (INVALID, "INVALID", tv.BOUNDARY),
+        (
+            {**RESULT, "elapsed_seconds": 0.05, "conditions": [_status("pass", True)]},
+            "PASSED",
+            tv.LIGHTS["Green"],
+        ),
+        (
+            {
+                **INVALID,
+                "conditions": [_status("fail", True), _status("invalid", False)],
+            },
+            "FAILED",
+            tv.LIGHTS["Red"],
+        ),
+        # Of a version before invalid conditions: no conditions, or no role.
+        (RESULT, "PASSED", tv.LIGHTS["Green"]),
+        ({**RESULT, "passed": False}, "FAILED", tv.LIGHTS["Red"]),
+        (
+            {**INVALID, "conditions": [{"label": "c", "satisfied": True}]},
+            "FAILED",
+            tv.LIGHTS["Red"],
+        ),
+    ],
+)
+def test_the_verdict(write_log, monkeypatch, result, verdict, color):
+    drawn = _drawn(write_log, monkeypatch, result)
+    assert drawn[verdict] == color
+    assert not ({"PASSED", "FAILED", "INVALID"} - {verdict}) & drawn.keys()
+
+
 def test_a_missing_map_leaves_the_traffic(tmp_path, write_log, caplog):
     log = write_log([_tick(0)], RESULT)
     (tmp_path / "map.osm").rename(tmp_path / "gone.osm")

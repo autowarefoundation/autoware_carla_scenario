@@ -2007,8 +2007,9 @@ uv run scenario-video outputs/.../CutInScenario.trajectory.jsonl -o videos/ --wi
 
 `{ScenarioName}.mp4` is written beside its log, or into `-o`: the road from
 above, north up and centred on the ego, with the ego's route and plan, the other
-traffic, the traffic lights at their stop lines, and at the end the verdict. It
-plays in the scenario's own time. `--width-m` is how much road is in view (100),
+traffic, the traffic lights at their stop lines, and at the end the verdict:
+`PASSED`, `FAILED`, or `INVALID` in grey for a run an invalid condition ended
+(it did not test its scenario). It plays in the scenario's own time. `--width-m` is how much road is in view (100),
 `--size` (`1280x720`) and `--fps` (20) the video's format, `--jobs` how many
 logs are drawn at a time (half the processors).
 
