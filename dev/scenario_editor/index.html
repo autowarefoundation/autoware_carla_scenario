@@ -3054,6 +3054,19 @@ use <code>scenario-document</code>:</p>
 the wheelhouse, zipped, with <code>-o archive.zip</code>). The wheelhouse holds every
 wheel the run needs, the framework and the CARLA client included, so the
 scenario installs offline.</p>
+<p>An output that is taken is refused. <code>--force</code> replaces it -- the whole
+<code>&lt;package&gt;/</code> directory, nothing under it kept -- which is for writing over
+an earlier plain export. It refuses a directory that is a Git work tree
+(holds <code>.git</code>), whose history, CI workflows and your own files it would
+delete. To change an exported package after editing its document, update it
+in place instead, from the package's directory:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>upgrade<span class="w"> </span>.<span class="w"> </span>-n<span class="w">   </span><span class="c1"># list what would change</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>upgrade<span class="w"> </span>.
+</code></pre></div>
+<p><code>upgrade</code> (<a href="#upgrading-an-exported-package">Upgrading an exported package</a>)
+writes only the files the export generated and keeps everything else; the
+refusal names it when the output is an exported package. It does not rebuild
+the wheelhouse: export to another directory for a new one.</p>
 <h3 id="document-formats">Document formats<a class="headerlink" href="#document-formats" title="Permanent link">&para;</a></h3>
 <p>A document records the format it is written in (<code>version</code>). When a release
 changes the shape of a document incompatibly, the format version goes up and
@@ -3063,7 +3076,7 @@ them -- the framework (<code>authoring/document_migrations.py</code>) and the ed
 the same documents. So a document an earlier release wrote opens and runs
 in a later one, and is saved in the current format. To rewrite one on disk,
 in a scenario package for example:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>migrate<span class="w"> </span>-i<span class="w"> </span>src/my_cut_in_scenario/document.yaml
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>migrate<span class="w"> </span>-i<span class="w"> </span>src/my_cut_in_scenario/document.yaml
 </code></pre></div>
 <p>A document already in the current format is left as it is. One in a format
 newer than the release reading it is refused, by the editor too (a draft a
@@ -3122,11 +3135,11 @@ with the CLI:</p>
 <p>An exported package is generated from its document, so it is upgraded by
 exporting the document again with the newer release -- <code>scenario-document
 upgrade</code> does that in place:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># Upgrade to the installed release (-n lists what would change first)</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>upgrade<span class="w"> </span>path/to/my_cut_in_scenario<span class="w"> </span>-n
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>upgrade<span class="w"> </span>path/to/my_cut_in_scenario
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="c1"># ... or to a given one</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>uvx<span class="w"> </span>--from<span class="w"> </span>autoware-carla-scenario<span class="o">==</span>X.Y.Z<span class="w"> </span>scenario-document<span class="w"> </span>upgrade<span class="w"> </span>path/to/my_cut_in_scenario
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="c1"># Upgrade to the installed release (-n lists what would change first)</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>upgrade<span class="w"> </span>path/to/my_cut_in_scenario<span class="w"> </span>-n
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>upgrade<span class="w"> </span>path/to/my_cut_in_scenario
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="c1"># ... or to a given one</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>uvx<span class="w"> </span>--from<span class="w"> </span>autoware-carla-scenario<span class="o">==</span>X.Y.Z<span class="w"> </span>scenario-document<span class="w"> </span>upgrade<span class="w"> </span>path/to/my_cut_in_scenario
 </code></pre></div>
 <p>It migrates the document to the current format, exports it into a scratch
 directory with the same checks as any export (lock, <code>uv sync --locked</code>, the
@@ -3185,16 +3198,16 @@ gives its inputs, to use it in a workflow of your own.</p>
 <p>An upgrade must not change what the scenario does. Run its preview -- the
 framework on mini-carla with the STL driver as the ego, deterministic --
 on the old release and on the new one, and compare the two runs:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nv">PKG</span><span class="o">=</span>path/to/my_cut_in_scenario
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="nv">DOC</span><span class="o">=</span><span class="nv">$PKG</span>/src/my_cut_in_scenario/document.yaml
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="nv">MAPS</span><span class="o">=</span><span class="s2">"--xodr map.xodr --osm map.osm"</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="c1"># Before: the release the package was exported with (the STL driver is</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="c1"># released with the framework, under its version)</span>
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>uvx<span class="w"> </span>--from<span class="w"> </span><span class="s1">'autoware-carla-scenario[mini-carla,rerun]==34.12.0'</span><span class="w"> </span>--with<span class="w"> </span>stl-driver<span class="o">==</span><span class="m">34</span>.12.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">  </span>python<span class="w"> </span>-m<span class="w"> </span>autoware_carla_scenario.authoring.preview<span class="w"> </span><span class="nv">$DOC</span><span class="w"> </span>-o<span class="w"> </span>before<span class="w"> </span><span class="nv">$MAPS</span>
-<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>upgrade<span class="w"> </span><span class="nv">$PKG</span>
-<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>autoware_carla_scenario.authoring.preview<span class="w"> </span><span class="nv">$DOC</span><span class="w"> </span>-o<span class="w"> </span>after<span class="w"> </span><span class="nv">$MAPS</span>
-<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>compare-runs<span class="w"> </span>before/run<span class="w"> </span>after/run
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="nv">PKG</span><span class="o">=</span>path/to/my_cut_in_scenario
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="nv">DOC</span><span class="o">=</span><span class="nv">$PKG</span>/src/my_cut_in_scenario/document.yaml
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="nv">MAPS</span><span class="o">=</span><span class="s2">"--xodr map.xodr --osm map.osm"</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="c1"># Before: the release the package was exported with (the STL driver is</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="c1"># released with the framework, under its version)</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>uvx<span class="w"> </span>--from<span class="w"> </span><span class="s1">'autoware-carla-scenario[mini-carla,rerun]==34.12.0'</span><span class="w"> </span>--with<span class="w"> </span>stl-driver<span class="o">==</span><span class="m">34</span>.12.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">  </span>python<span class="w"> </span>-m<span class="w"> </span>autoware_carla_scenario.authoring.preview<span class="w"> </span><span class="nv">$DOC</span><span class="w"> </span>-o<span class="w"> </span>before<span class="w"> </span><span class="nv">$MAPS</span>
+<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>upgrade<span class="w"> </span><span class="nv">$PKG</span>
+<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>autoware_carla_scenario.authoring.preview<span class="w"> </span><span class="nv">$DOC</span><span class="w"> </span>-o<span class="w"> </span>after<span class="w"> </span><span class="nv">$MAPS</span>
+<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario-document<span class="w"> </span>compare-runs<span class="w"> </span>before/run<span class="w"> </span>after/run
 </code></pre></div>
 <p>A condition the document gives no id is labelled by the id its place gives
 it (<a href="#node-ids">Node ids</a>), the same on every read of the file -- <code>upgrade</code>
@@ -3237,12 +3250,12 @@ refuses an id whose package would be the framework's own
 <p>An exported scenario plugs in through the entry point every scenario package
 uses (see <a href="../architecture/">Architecture</a>); installed from its wheelhouse, the
 <code>scenario</code> command is on the venv's <code>PATH</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>.venv/bin/scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>my_cut_in<span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="c1"># For a document whose entity is spawned by a constraint search, sweep</span>
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="c1"># every lanelet its constraints match (the starter's spawns are fixed):</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>.venv/bin/scenario<span class="w"> </span>--multirun<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>my_cut_in<span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">    </span>hydra/sweeper<span class="o">=</span>lanelet_constraint
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>.venv/bin/scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>my_cut_in<span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="c1"># For a document whose entity is spawned by a constraint search, sweep</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="c1"># every lanelet its constraints match (the starter's spawns are fixed):</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>.venv/bin/scenario<span class="w"> </span>--multirun<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>my_cut_in<span class="w"> </span><span class="nv">map</span><span class="o">=</span>nishishinjuku<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="w">    </span>hydra/sweeper<span class="o">=</span>lanelet_constraint
 </code></pre></div>
 <p><code>map=nishishinjuku</code> is the starter's <strong>Hydra map group</strong>. A document whose map
 is named by a <code>source</code> or a <code>directory</code> is on no built-in group, so its package
@@ -3271,7 +3284,7 @@ ships one of its own, <code>conf/map/&lt;id&gt;_map.yaml</code>, and is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 13:59:10 UTC"><span class="timeago" datetime="2026-12-24T13:59:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 13:59:10 UTC">2026-12-24</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 08:14:03 UTC"><span class="timeago" datetime="2026-12-26T08:14:03+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 08:14:03 UTC">2026-12-26</span>
   </span>
 
     
