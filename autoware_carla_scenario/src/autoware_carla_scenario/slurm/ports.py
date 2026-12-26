@@ -20,9 +20,14 @@ it -- an exclusive ``flock`` on
 ``<lock dir>/autoware_carla_scenario-port-<first port>.lock``, released when the
 task's process ends, however it ends -- and none of its ports is bound;
 otherwise the next one is tried.  The lock directory must be one every job on
-the node sees: not ``/tmp`` where a cluster gives each job a private one, so
-``/dev/shm/acs-slurm-ports-<uid>`` by default (:func:`default_lock_dir`), or
-``launcher.port_lock_dir``.  The default directory is used only if it is
+the node sees: ``/dev/shm/acs-slurm-ports-<uid>`` by default
+(:func:`default_lock_dir`), or ``launcher.port_lock_dir``.  Where SLURM gives
+each job a ``/dev/shm`` and a ``/tmp`` of its own (``job_container/tmpfs`` and
+``namespace/linux`` privatise both by default), no default directory is one:
+a default on a mount that is not PID 1's (:func:`_job_private`) is refused,
+and a task with no other stops, asking for ``launcher.port_lock_dir`` (#4179).
+Where that cannot be told (no access to PID 1's mount table), the default is
+taken as before.  The default directory is used only if it is
 private (:func:`_private_dir_problem`): a real directory, not a symlink, of
 this user's that its group and others cannot write to, so that no other user
 on the node can create, hold or replace its lock files.  One that is not --
@@ -113,6 +118,99 @@ _S_IWGRP_IWOTH = 18
 #: How :func:`_private_dir_problem` begins when the directory cannot be made
 #: at all (no ``/dev/shm``): passed over without a warning, as before.
 _UNMADE = "cannot be made"
+#: How a default directory's problem begins when it is on a mount PID 1 does
+#: not share (:func:`_job_private`): a SLURM job's or a container's own.
+_JOB_PRIVATE = "is on a mount PID 1 does not share"
+
+#: Where :func:`_job_private` reads the mount tables, ``<proc>/self`` and
+#: ``<proc>/1``.
+PROC = Path("/proc")
+
+
+def _unescape(field: str) -> str:
+    """A mountinfo path field as a path: ``\\040`` (a space) and the other
+    octal escapes the kernel writes undone."""
+    if "\\" not in field:
+        return field
+    out: list[str] = []
+    i = 0
+    while i < len(field):
+        code = field[i + 1 : i + 4]
+        if field[i] == "\\" and len(code) == 3 and all(c in "01234567" for c in code):
+            out.append(chr(int(code, 8)))
+            i += 4
+        else:
+            out.append(field[i])
+            i += 1
+    return "".join(out)
+
+
+def _backing(mountinfo: str, path: str) -> tuple[str, str] | None:
+    """What *path* (absolute, resolved) is in a ``mountinfo`` table: the
+    device (``major:minor``) of the mount it is on and its path inside that
+    file system; ``None`` when no mount holds it or the table cannot be read.
+
+    The mount is the one with the longest mount point holding *path*, the
+    top one where several are stacked there (none of the others is mounted
+    on it).
+    """
+    found: list[tuple[str, str, str, str, str]] = []
+    for line in mountinfo.splitlines():
+        fields = line.split()
+        if len(fields) < 5:
+            continue
+        mount_id, parent, device, root, point = fields[:5]
+        point = _unescape(point)
+        if point == "/" or path == point or path.startswith(point + "/"):
+            found.append((mount_id, parent, device, _unescape(root), point))
+    if not found:
+        return None
+    longest = max(len(entry[4]) for entry in found)
+    stacked = [entry for entry in found if len(entry[4]) == longest]
+    parents = {entry[1] for entry in stacked}
+    top = next(
+        (entry for entry in reversed(stacked) if entry[0] not in parents),
+        stacked[-1],
+    )
+    _mount_id, _parent, device, root, point = top
+    inside = path[len(point) :].lstrip("/") if point != "/" else path.lstrip("/")
+    return device, os.path.normpath(os.path.join(root, inside))
+
+
+def _job_private(path: Path, proc: Path = PROC) -> bool | None:
+    """Whether *path* is on a mount of this process's own that PID 1 does not
+    see -- a job's private ``/dev/shm`` or ``/tmp`` (``job_container/tmpfs``,
+    ``namespace/linux``), where other jobs on the node never see its locks;
+    ``None`` when that cannot be told.
+
+    The same mount namespace as PID 1's (``<proc>/self/ns/mnt``) means no.
+    Otherwise the mount tables (``<proc>/self/mountinfo`` and
+    ``<proc>/1/mountinfo``) decide: *path* is private unless it is the same
+    file system and the same directory in it for both.  A namespace of its
+    own alone is not enough: a container's has the host's ``/dev/shm`` bound
+    in.  PID 1's namespace often cannot be read (not this user's process),
+    its mount table sometimes not either (``hidepid``, no ``/proc``): then
+    ``None``, and the caller takes the directory, as before.
+    """
+    try:
+        if os.readlink(proc / "self" / "ns" / "mnt") == os.readlink(
+            proc / "1" / "ns" / "mnt"
+        ):
+            return False
+    except OSError:
+        pass  # PID 1's is not this user's to read: the mount tables tell
+    resolved = os.path.realpath(path)
+    try:
+        mine = (proc / "self" / "mountinfo").read_text(encoding="utf-8")
+        init = (proc / "1" / "mountinfo").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        logger.debug("Cannot tell whether %s is this job's own (%s)", resolved, error)
+        return None
+    here, there = _backing(mine, resolved), _backing(init, resolved)
+    if here is None or there is None:
+        logger.debug("Cannot tell whether %s is this job's own", resolved)
+        return None
+    return here != there
 
 
 def _private_dir_problem(path: Path) -> str:
@@ -147,19 +245,26 @@ def _private_dir_problem(path: Path) -> str:
     return ""
 
 
-def default_lock_dir(shm: Path = Path("/dev/shm"), tmp: Path = LOCK_DIR) -> Path:
+def default_lock_dir(
+    shm: Path = Path("/dev/shm"), tmp: Path = LOCK_DIR, *, proc: Path | None = None
+) -> Path:
     """A node-wide directory for the slot locks: ``<shm>/acs-slurm-ports-<uid>``
-    when it can be made and is private (:func:`_private_dir_problem`), else
+    when it can be made, is private (:func:`_private_dir_problem`) and is the
+    node's (:func:`_job_private`, reading the mount tables in *proc*,
+    :data:`PROC` by default), else
     ``<tmp>/acs-slurm-ports-<uid>`` (*tmp* is :data:`LOCK_DIR`), checked alike.
 
-    ``/dev/shm`` is the node's own even where SLURM gives each job a private
-    ``/tmp`` (``job_container/tmpfs``), in which two tasks would not see each
-    other's locks.  One another user made (or opened) first is passed over
-    with a warning: whoever owns or may write to it could hold every lock in
-    it, or replace one.
+    One another user made (or opened) first is passed over with a warning:
+    whoever owns or may write to it could hold every lock in it, or replace
+    one.  So is one on a mount of this job's own: SLURM's
+    ``job_container/tmpfs`` and ``namespace/linux`` give each job a
+    ``/dev/shm`` and a ``/tmp`` of its own by default, where two tasks on the
+    node would not see each other's locks and take the same port slot and
+    ROS domains (#4179).  Where that cannot be told, the directory is taken.
 
     Raises:
-        RuntimeError: Neither is private: both are another user's.
+        RuntimeError: Neither can be used: both are another user's, or this
+            job's own (the message asks for ``launcher.port_lock_dir``).
     """
     name = f"acs-slurm-ports-{os.getuid()}"
     problems: list[str] = []
@@ -167,6 +272,8 @@ def default_lock_dir(shm: Path = Path("/dev/shm"), tmp: Path = LOCK_DIR) -> Path
     for parent in (shm, tmp):
         path = parent / name
         problem = _private_dir_problem(path)
+        if not problem and _job_private(path, PROC if proc is None else proc):
+            problem = f"{_JOB_PRIVATE} (this job's or container's own)"
         if not problem:
             if squatted:
                 logger.warning(
@@ -178,6 +285,19 @@ def default_lock_dir(shm: Path = Path("/dev/shm"), tmp: Path = LOCK_DIR) -> Path
         problems.append(f"{path} ({problem})")
         if not problem.startswith(_UNMADE):
             squatted.append(f"{path} ({problem})")
+    if any(_JOB_PRIVATE in problem for problem in problems):
+        raise RuntimeError(
+            "No node-wide directory for the port slots' and ROS domains' locks: "
+            + "; ".join(problems)
+            + ". A directory on a mount PID 1 does not share -- a /dev/shm or"
+            " /tmp SLURM gives each job (JobContainerType job_container/tmpfs"
+            " or namespace/linux), or a container's own -- is not seen by the"
+            " other tasks on the node, which would take the same ports and ROS"
+            " domains. Set launcher.port_lock_dir to a node-local directory"
+            " every job of yours on the node sees, one that is not made per job"
+            f" (for example /var/tmp/{name}, unless the site lists /var/tmp in"
+            " the job container's Dirs)"
+        )
     raise RuntimeError(
         "No private directory for the port slots' locks: "
         + "; ".join(problems)

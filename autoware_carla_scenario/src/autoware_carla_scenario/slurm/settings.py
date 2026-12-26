@@ -469,9 +469,9 @@ class SlurmSettings:
     #: Each task's ports: a slot of ``PORT_SLOT_WIDTH`` from ``port_base``.
     port_base: int = 20000
     port_slots: int = 1000
-    #: Where the slot locks are; ``None``: a node-wide directory
-    #: (``/dev/shm/acs-slurm-ports-<uid>``, else ``/tmp``), not a job's
-    #: private ``/tmp``.
+    #: Where the slot locks are, a directory every job on the node sees;
+    #: ``None``: ``/dev/shm/acs-slurm-ports-<uid>``, else ``/tmp``'s, refused
+    #: where SLURM gives each job its own (``job_container/tmpfs``).
     port_lock_dir: str | None = None
     #: Unset ``DISPLAY`` in the job, so CARLA renders off-screen.
     headless: bool = True

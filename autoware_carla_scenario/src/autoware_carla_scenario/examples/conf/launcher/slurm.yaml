@@ -86,5 +86,6 @@ signal_grace_seconds: 120
 port_base: 20000
 port_slots: 1000
 # Where the slots' locks are: a directory every job on a node sees. null:
-# /dev/shm/acs-slurm-ports-<uid> (else /tmp), not a job's private /tmp.
+# /dev/shm/acs-slurm-ports-<uid> (else /tmp), refused where SLURM gives each
+# job its own /dev/shm and /tmp (job_container/tmpfs, namespace/linux).
 port_lock_dir: null

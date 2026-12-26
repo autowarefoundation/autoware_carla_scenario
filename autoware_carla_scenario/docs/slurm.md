@@ -340,7 +340,7 @@ expanded.
 | `collect_mem` | `2G` | its `--mem` |
 | `signal_grace_seconds` | `120` | `--signal=B:TERM@N`; 0 to 65535, what `--signal` takes |
 | `port_base`, `port_slots` | `20000`, `1000` | where the tasks' port slots are ([Ports](#ports)); `port_base` at least 1024, `port_slots` at least 1, and every slot's ports within 65535 |
-| `port_lock_dir` | `null` | where the slots' locks are; `null`: `/dev/shm/acs-slurm-ports-<uid>` (per user, so slots are exclusive among your own tasks only), else `/tmp/acs-slurm-ports-<uid>`, each used only if private; users sharing nodes set one group directory ([Ports](#ports)) |
+| `port_lock_dir` | `null` | where the slots' locks are; `null`: `/dev/shm/acs-slurm-ports-<uid>` (per user, so slots are exclusive among your own tasks only), else `/tmp/acs-slurm-ports-<uid>`, each used only if private and not the job's own (set one under `job_container/tmpfs`); users sharing nodes set one group directory ([Ports](#ports)) |
 
 Each value is checked before a scenario is built or the batch's directory
 made, and one of the wrong type is refused with an error naming its key
@@ -579,11 +579,28 @@ of an array start on different slots. It takes one only when no other task
 using the same lock directory holds it (an exclusive lock,
 `<lock dir>/autoware_carla_scenario-port-<base>.lock`, which goes when the
 task's process does) and none of its ports is bound; else the next. The lock
-directory must be one every job on the node sees, which `/tmp` is not where
-SLURM gives each job a private one (`job_container/tmpfs`): it is
+directory must be one every job on the node sees: it is
 `/dev/shm/acs-slurm-ports-<uid>` (or `/tmp/acs-slurm-ports-<uid>` where that
 cannot be made), or `launcher.port_lock_dir`. The default range, 20000-29999, is below Linux's
 ephemeral ports.
+
+Where SLURM gives each job a private `/tmp` **and** a private `/dev/shm` --
+`JobContainerType=job_container/tmpfs` or `namespace/linux`, whose `Dirs`
+default to both -- neither default is one every job sees, and tasks on one
+node would take the same slot and the same [ROS domains](#ros-domains). A
+task therefore checks that the default directory is on the same mount as for
+the node's PID 1 (`/proc/self/mountinfo` against `/proc/1/mountinfo`), and
+stops with an error asking for `launcher.port_lock_dir` when neither is --
+even a task alone on its node, as another job of yours may start beside it.
+Set it to a node-local directory the plugin does not privatise, for example
+`/var/tmp/acs-slurm-ports-<uid>` (unless your site lists `/var/tmp` in `Dirs`).
+Where PID 1's mount table cannot be read, the default is taken unchecked.
+The check cannot tell either where a job has a PID namespace of its own
+(`namespace/linux` with `clone_ns_flags=CLONE_NEWPID`): PID 1 is then the
+job's, with the job's mounts, so set `port_lock_dir` there. A `slurmd` in a
+container that sees the host's processes but not its IPC namespace
+(`--pid=host` without `--ipc=host`) has a `/dev/shm` of its own, so its tasks
+are refused and need `port_lock_dir` too.
 
 The default lock directory is per user, so slots and [ROS domains](#ros-domains)
 are exclusive among **your own** tasks only. Another user's
@@ -593,9 +610,9 @@ it took the slot. Users who share nodes set `launcher.port_lock_dir` to one
 directory they all write to, for example a group's own:
 
 ```bash
-mkdir -p /dev/shm/acs-slurm-ports-mygroup
-chgrp mygroup /dev/shm/acs-slurm-ports-mygroup
-chmod 2770 /dev/shm/acs-slurm-ports-mygroup   # group-only, setgid, no sticky bit
+mkdir -p /var/tmp/acs-slurm-ports-mygroup   # node-local, seen by every job
+chgrp mygroup /var/tmp/acs-slurm-ports-mygroup
+chmod 2770 /var/tmp/acs-slurm-ports-mygroup   # group-only, setgid, no sticky bit
 ```
 
 The lock files are created `0644` less your umask, so keep a umask that
