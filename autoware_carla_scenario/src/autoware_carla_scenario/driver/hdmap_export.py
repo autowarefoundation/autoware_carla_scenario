@@ -63,7 +63,6 @@ from typing import (
 from ..maps.resolver import projector_info_path
 from ..utils.opendrive import sanitize_opendrive
 from .hdmap_files import (
-    CROSSWALKS_FILE,  # noqa: F401 -- every name of hdmap_files is here too
     IR_FILE,
     MANIFEST_FILE,
     MAP_FORMATS,

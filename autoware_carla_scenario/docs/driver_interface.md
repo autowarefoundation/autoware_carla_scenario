@@ -1147,46 +1147,22 @@ at; version 3 leaves it out. What the
 policy does is what `temporary_stop_at_stop_lines` checks (`stop_duration`
 1 s at no more than `speed_threshold` 0.1 m/s).
 
-#### Crosswalks: `crosswalks.json`
+#### Crosswalks
 
 Pedestrians reach the policy as actors (`renderer_data.actors`, their
 `type_id` starting `walker.`), but nothing on the wire says where a crosswalk
 is, and the protocol stays carla-driver-interface's (a superset of
-alpasim's): it is not extended for this. As with the stop lines, a run
-writes every crosswalk of its own Lanelet2 map -- each lanelet of
-`subtype=crosswalk` -- into the set, and lists the file in the manifest with
-its version:
-
-```json
-"crosswalks": {"path": "crosswalks.json", "version": 1, "key": "<sha256>"}
-```
-
-```json
-{"version": 1, "frame": "local", "key": "<sha256>",
- "crosswalks": [{"id": 901, "left": [[x, y], ...], "right": [[x, y], ...],
-                 "road_m": [2.3, 17.6]}]}
-```
-
-`id` is the lanelet's, and `left` and `right` its bounds as the map draws
-them, in the `local` frame: they run the way a pedestrian walks across, so
-the crosswalk's two ends -- where one steps onto it from the kerb -- join
-their first points and their last. `road_m`, when the crosswalk lies over
-any road, is the stretch of it that does: from the first to the last point
-of its centreline over any road lanelet of the map (a junction's included,
-whatever the route), in metres along it from the middle of its first end
-towards the middle of its last; a crosswalk is often drawn onto the pavement
-past the kerb, and only that stretch is where a pedestrian is crossing. `key` works as the stop lines' does (its
-own digest of the map's content, the offset and the version); a map without
-any writes an empty list; a run that cannot write it says so and goes on.
-
-The STL driver policy reads only a file of the version it knows and gives
-way at the first crosswalk its route crosses while a pedestrian is on it --
-on its stretch over the road, `road_m` -- or
-stands or walks beyond one of its ends (on its stretch over the pavement, or
-within 2 m) without walking away: it
-stops before the crosswalk's near edge and goes on once no pedestrian is at
-it (`yield_at_crosswalk`, [stl_driver/docs/RULES.md](https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/stl_driver/docs/RULES.md)).
-A set without the file, or a run without pedestrians, drives as before.
+alpasim's): it is not extended for this. Nothing more is written into the
+set either: the STL driver policy reads the crosswalks -- the lanelets of
+`subtype=crosswalk` -- from the set's Lanelet2 map (`ctx.map`), in its
+`local` frame, as it reads the junctions and the barrier lines, once per map.
+It gives way at the first crosswalk its route crosses while a pedestrian is
+on it -- on its stretch over the road, over any road lanelet of the map, a
+junction's included -- or stands or walks beyond one of its ends (on its
+stretch over the pavement, or within 2 m) without walking away: it stops
+before the crosswalk's near edge and goes on once no pedestrian is at it
+(`yield_at_crosswalk`, [stl_driver/docs/RULES.md](https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/stl_driver/docs/RULES.md)).
+A set without a Lanelet2 map, or a run without pedestrians, drives as before.
 
 ### Diagnostics coming back
 

@@ -351,32 +351,30 @@ the crosswalk's near edge -- where the route enters it -- less
 front bumper stops short of the crosswalk.  `makes_progress` asks for ground
 only up to the nearest of the stop stations.
 
-Where the crosswalks are comes from the map, as the stop lines do: the wire
-carries no crosswalk, and the protocol is carla-driver-interface's, a
-superset of alpasim's, which is not extended for this.  The runtime writes
-every `subtype=crosswalk` lanelet of its Lanelet2 map into the map set --
-its id and its two bounds, in the `local` frame -- and lists the file, with
-its version, in the set's manifest (`"crosswalks"`; version 1).  The bounds
-run the way a pedestrian walks across, so the crosswalk's two ends, where
-one steps onto it from the kerb, join their first points and their last.
-The policy reads only a file of the version it knows and passes the core
-every crosswalk its route crosses, where the route enters it, in order
-along the route, at every step.  The pedestrians are the runtime's actors
-whose `type_id` starts `walker.`, with the positions and velocities the
-collision rules read.
+Where the crosswalks are comes from the map: the wire carries no
+crosswalk, and the protocol is carla-driver-interface's, a superset of
+alpasim's, which is not extended for this.  The policy reads the map set's
+Lanelet2 map (`ctx.map`) as it does for the junctions and the barrier lines,
+in its `local` frame (`local_x`/`local_y`), once per map: every
+`subtype=crosswalk` lanelet, its id and its two bounds, and every road
+lanelet.  The bounds run the way a pedestrian walks across, so the
+crosswalk's two ends, where one steps onto it from the kerb, join their
+first points and their last.  At every step it passes the core every
+crosswalk its route crosses, where the route enters it, in order along the
+route.  The pedestrians are the runtime's actors whose `type_id` starts
+`walker.`, with the positions and velocities the collision rules read.
 
 The crosswalk is its stretch over the road.  A map often draws the
 crosswalk onto the pavement past the kerb, and a pedestrian standing there,
-still in its outline, is waiting -- or has crossed -- not on it.  The
-runtime says which stretch of each crosswalk lies over the road (`road_m`
-in the file: from the first to the last point of its centreline over any
-road lanelet of the map -- every lane it spans, a junction's lanelets and
-those off the route included, and a median between them), and the policy
-passes the core where those edges cross it (`road_ends`), beside the
-outline's own ends.  A file without `road_m` has the policy ask the map set
-instead (`drivable_extent`, as for lateral offsets, along the crosswalk
-from where the route crosses it), which knows only the stretch of road the
-route is on; where neither can say, the outline is all road.
+still in its outline, is waiting -- or has crossed -- not on it.  The stretch
+runs from the first to the last point of the crosswalk's centreline over any
+road lanelet of the map -- every lanelet but a `crosswalk`, `walkway`,
+`stairs`, `bicycle_lane`, `road_shoulder` or `parking` one, as the
+framework's route search counts roads: every lane it spans, a junction's
+lanelets and those off the route included, and a median between them.  The
+policy passes the core where those edges cross it (`road_ends`), beside the
+outline's own ends; a crosswalk over no road lanelet is all road.  A map
+that cannot be read is warned about once, and no crosswalk is yielded at.
 
 A pedestrian is *at* a crosswalk when
 
@@ -415,7 +413,7 @@ Two things say a pedestrian beyond an end is no longer waiting:
   crossing and goes on.  They are not waited for again while they stay
   where they are; one who steps onto the crosswalk is.
 
-No crosswalk file, no crosswalk on the route or no pedestrian at one, and
+No Lanelet2 map, no crosswalk on the route or no pedestrian at one, and
 the rule is silent.  The debug scalars say which crosswalk is yielded at
 (`crosswalk_id`), how many pedestrians are on it, walking at its ends or
 standing there, and how long the patience has run (`crosswalk_waited_s`).

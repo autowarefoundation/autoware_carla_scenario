@@ -5,8 +5,8 @@
 //! pedestrian is at the crosswalk any more -- not only off the ego's own
 //! lane: off the crosswalk. See `docs/RULES.md`, `yield_at_crosswalk`.
 //!
-//! Where the crosswalks are is the runtime's to say (the map set's
-//! crosswalk file); where the pedestrians are is the runtime's actors, those
+//! Where the crosswalks are is the policy's to read off the map set's
+//! Lanelet2 map; where the pedestrians are is the runtime's actors, those
 //! it marks as pedestrians.
 
 use serde::{Deserialize, Serialize};

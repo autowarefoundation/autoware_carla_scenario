@@ -554,25 +554,26 @@ def test_it_yields_to_a_pedestrian_waiting_at_a_crosswalk(tmp_path):
     """Stops with its front before the crosswalk, stays while the pedestrian
     crosses -- past its own lane, until off the road -- then goes on, though
     they still stand in the crosswalk's outline, over the pavement."""
-    import json
-
-    from stl_driver.policy import CROSSWALKS_VERSION, MANIFEST_FILE
     from tests.test_road import _MAP_ID, _write_map_set
 
     _write_map_set(tmp_path)
     near, far, half = 40.0, 44.0, 8.0
-    directory = tmp_path / _MAP_ID
-    crosswalk = {
-        "id": 1,
-        "left": [[near, -half], [near, half]],
-        "right": [[far, -half], [far, half]],
-    }
-    (directory / "crosswalks.json").write_text(
-        json.dumps({"version": CROSSWALKS_VERSION, "crosswalks": [crosswalk]})
+    # A crosswalk lanelet across the map's road, walked from y -half to +half.
+    corners = {1: (near, -half), 2: (near, half), 3: (far, -half), 4: (far, half)}
+    crosswalk = "".join(
+        f'<node id="{80_000 + k}" lat="0" lon="0"><tag k="local_x" v="{x}"/>'
+        f'<tag k="local_y" v="{y}"/></node>'
+        for k, (x, y) in corners.items()
     )
-    manifest = json.loads((directory / MANIFEST_FILE).read_text())
-    manifest["crosswalks"] = {"path": "crosswalks.json", "version": CROSSWALKS_VERSION}
-    (directory / MANIFEST_FILE).write_text(json.dumps(manifest))
+    crosswalk += '<way id="8001"><nd ref="80001"/><nd ref="80002"/></way>'
+    crosswalk += '<way id="8002"><nd ref="80003"/><nd ref="80004"/></way>'
+    crosswalk += (
+        '<relation id="8000"><member type="way" ref="8001" role="left"/>'
+        '<member type="way" ref="8002" role="right"/>'
+        '<tag k="type" v="lanelet"/><tag k="subtype" v="crosswalk"/></relation>'
+    )
+    osm = tmp_path / _MAP_ID / "lanelet2_map.osm"
+    osm.write_text(osm.read_text().replace("</osm>", crosswalk + "</osm>"))
     policy = shared_policy()
     front = policy.config.limits.ego_front_m()
     policy.map_dir = str(tmp_path)

@@ -16,7 +16,6 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from ..utils.cache_dir import user_cache_dir
 
 __all__ = [
-    "CROSSWALKS_FILE",
     "IR_FILE",
     "MANIFEST_FILE",
     "MAP_FORMATS",
@@ -49,11 +48,6 @@ PROJECTOR_FILE = "map_projector_info.yaml"
 #: manifest's ``"stop_lines"`` with its version: not one of the formats, as it
 #: is read off the run's own Lanelet2 map.
 STOP_LINES_FILE = "stop_lines.json"
-#: The crosswalks (Lanelet2 ``subtype=crosswalk`` lanelets), in the ``local``
-#: frame, written beside the set's formats by a run (:mod:`.crosswalks`) and
-#: listed in the manifest's ``"crosswalks"`` with its version, as
-#: :data:`STOP_LINES_FILE` is.
-CROSSWALKS_FILE = "crosswalks.json"
 
 #: Where each format is written, relative to the set's directory.
 MAP_FORMATS: Dict[str, str] = {
