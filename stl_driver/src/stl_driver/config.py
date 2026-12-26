@@ -381,7 +381,10 @@ class Limits:
     liveness_stop_gap_m: float = _default("limits", "liveness_stop_gap_m")
 
     # -- geometry ----------------------------------------------------------
-    #: Ego body dimensions, used to build its collision footprint.
+    #: Ego body dimensions, used to build its collision footprint. These and
+    #: `ego_rear_axle_to_centre_m` are nominal: a session whose runtime
+    #: declares the vehicle's box drives that vehicle instead
+    #: (`EgoPolicy.session_config`).
     ego_length_m: float = _default("limits", "ego_length_m")
     ego_width_m: float = _default("limits", "ego_width_m")
     #: Distance from the rig origin to the centre of the body. The rig frame

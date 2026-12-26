@@ -60,6 +60,7 @@ from ..driver.geometry import Pose, Trajectory
 from ..driver.observation import (
     AccelerationEstimate,
     RouteLine,
+    ego_box,
     ego_observation,
     encode_frame_jpeg,
     lidar_points_to_rig,
@@ -555,6 +556,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 session_uuid,
                 str(self._map.name),
                 rear_axle_offset_m=self._rear_axle_offset_m,
+                box=ego_box(actor, self._rear_axle_offset_m),
             )
         except BaseException:
             # No session, so nothing feeds a dataset: do not leave the offer

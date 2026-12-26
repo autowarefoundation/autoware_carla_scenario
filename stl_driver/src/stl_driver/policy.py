@@ -823,16 +823,52 @@ class EgoPolicy(BaseDriver):
         self._rollouts_lock = threading.Lock()
         self._actor_readings = _ActorReadingLog()
 
-    def _new_driver(self) -> _core.Driver:
-        """A core driver for one session, with this policy's config and rules."""
-        return _core.Driver(*self._driver_args)
+    def _new_driver(self, config: STLDriverConfig | None = None) -> _core.Driver:
+        """A core driver for one session, with this policy's rules and its
+        config (`config`, by default this policy's)."""
+        if config is None:
+            return _core.Driver(*self._driver_args)
+        return _core.Driver(config_to_json(config), *self._driver_args[1:])
+
+    def session_config(self, session: SessionState) -> STLDriverConfig:
+        """This policy's config, with the ego's body as the session declares it.
+
+        The runtime declares the vehicle's box (alpasim's
+        ``VehicleDefinition.bounding_box``) and where its centre sits in the
+        rig (``rig_to_bounding_box``): they give `ego_length_m`, `ego_width_m`
+        and `ego_rear_axle_to_centre_m`, which then describe the vehicle being
+        driven rather than a nominal one. A session that declares neither
+        keeps the config's. The footprint is laid along the rig's x, so the
+        centre's lateral offset and the box's rotation are not read.
+
+        Raises:
+            ValueError: If the declared box is not one: a size not finite and
+                positive, or a centre not finite.
+        """
+        limits = self.config.limits
+        changes: dict[str, float] = {}
+        if session.bounding_box is not None:
+            changes["ego_length_m"] = float(session.bounding_box.size_x)
+            changes["ego_width_m"] = float(session.bounding_box.size_y)
+        if session.rig_to_bounding_box is not None:
+            changes["ego_rear_axle_to_centre_m"] = float(session.rig_to_bounding_box.position[0])
+        for name, value in changes.items():
+            if not math.isfinite(value) or (name != "ego_rear_axle_to_centre_m" and value <= 0.0):
+                raise ValueError(f"the session declares the ego's {name} as {value!r}")
+        if not changes:
+            return self.config
+        return replace(self.config, limits=replace(limits, **changes))
 
     # -- session hooks -----------------------------------------------------
 
     def on_session_start(self, session: SessionState) -> None:
         """Reset this rollout's state, and only this session's: others the
-        service is driving keep theirs."""
-        driver = self._new_driver()
+        service is driving keep theirs.
+
+        The rollout drives the vehicle the session declares
+        (`session_config`); a declared box that is not one refuses the session.
+        """
+        driver = self._new_driver(self.session_config(session))
         with self._rollouts_lock:
             self._rollouts.pop(session.uuid, None)
             self._remember(session.uuid, driver)
@@ -842,9 +878,9 @@ class EgoPolicy(BaseDriver):
         with self._rollouts_lock:
             self._rollouts.pop(session.uuid, None)
 
-    def _memory(self, uuid: str) -> _core.Driver:
+    def _memory(self, uuid: str, session: SessionState | None = None) -> _core.Driver:
         """The core driver -- the step-to-step memory -- of session ``uuid``,
-        made on first use.
+        made on first use (for ``session``'s vehicle, when given).
 
         A session the policy was never told about -- driven without
         `on_session_start`, or after a cap eviction -- starts with an empty
@@ -855,7 +891,7 @@ class EgoPolicy(BaseDriver):
             if driver is not None:
                 self._rollouts.move_to_end(uuid)
                 return driver
-        fresh = self._new_driver()
+        fresh = self._new_driver(None if session is None else self.session_config(session))
         with self._rollouts_lock:
             # Another thread may have made one meanwhile; the first one wins.
             driver = self._rollouts.get(uuid)
@@ -909,7 +945,7 @@ class EgoPolicy(BaseDriver):
         session = ctx.session
         # This rollout's driver, held for the whole step: should the session
         # close meanwhile, the step finishes on it and it is dropped with it.
-        driver = self._memory(session.uuid)
+        driver = self._memory(session.uuid, session)
         # Hold the lock only for the snapshot: gRPC handler threads write to
         # the session concurrently, but the search must not block them.
         with session.lock:
@@ -930,7 +966,13 @@ class EgoPolicy(BaseDriver):
         stop_lines = _stop_lines_ahead(ctx, route, anchor)
         if stop_lines:
             step_input["stop_lines"] = stop_lines
-        crosswalks = _crosswalks_ahead(ctx, route, anchor, 0.5 * self.config.limits.ego_width_m)
+        half_width_m = 0.5 * (
+            self.config.limits.ego_width_m
+            if session.bounding_box is None
+            # The width `session_config` gives the rollout.
+            else float(session.bounding_box.size_y)
+        )
+        crosswalks = _crosswalks_ahead(ctx, route, anchor, half_width_m)
         if crosswalks:
             step_input["crosswalks"] = crosswalks
         road = None if ctx.map is None else _RoadQuery(ctx.map)

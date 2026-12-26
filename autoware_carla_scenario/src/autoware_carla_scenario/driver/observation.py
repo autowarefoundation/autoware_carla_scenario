@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "AccelerationEstimate",
     "camera_extrinsics_to_rig",
+    "EgoBox",
+    "ego_box",
     "encode_frame_jpeg",
     "ego_observation",
     "ego_observations",
@@ -318,6 +320,66 @@ def rear_axle_offset(actor: "carla.Actor", override: Optional[float] = None) -> 
     if not math.isfinite(offset):
         return _no_rear_axle_offset()
     return offset
+
+
+@dataclasses.dataclass(frozen=True)
+class EgoBox:
+    """The ego's bounding box as alpasim's ``VehicleDefinition`` declares it.
+
+    Attributes:
+        size_m: The box's full size along its own x, y and z (m): twice CARLA's
+            ``extent``.
+        rig_to_box: The box centre's pose in the rig (the active
+            ``rig -> bounding box`` transform, ``rig_to_bounding_box``).
+    """
+
+    size_m: Tuple[float, float, float]
+    rig_to_box: Pose
+
+
+def ego_box(actor: "carla.Actor", rear_axle_offset_m: float) -> Optional[EgoBox]:
+    """Return *actor*'s bounding box, its centre placed in the rig.
+
+    CARLA gives the box relative to the actor origin (``bounding_box.location``,
+    ``rotation``); the rig origin is *rear_axle_offset_m* along the actor's x from
+    it (:func:`rear_axle_offset`), so the centre is moved the way a sensor mount is
+    (:func:`sensor_pose_in_rig`).  A policy reads from it where its body is: a
+    mini.cooper's centre is 1.58 m ahead of its rear axle.
+
+    Returns:
+        ``None`` when the box cannot be read, or is not finite or not a box.
+    """
+    try:
+        box = actor.bounding_box
+        extent = [float(box.extent.x), float(box.extent.y), float(box.extent.z)]
+        centre = [float(box.location.x), float(box.location.y), float(box.location.z)]
+        # mini_carla's box has no rotation: CARLA's is the identity on a vehicle.
+        rotation = getattr(box, "rotation", None)
+        angles = [
+            float(getattr(rotation, name, 0.0)) for name in ("roll", "pitch", "yaw")
+        ]
+    except AttributeError:
+        return None
+    except RuntimeError:
+        return None
+    except TypeError:
+        return None
+    readings = [*extent, *centre, *angles, rear_axle_offset_m]
+    if not all(math.isfinite(value) for value in readings) or min(extent) <= 0.0:
+        logger.warning("The ego's bounding box %s is not a box; not declared", extent)
+        return None
+    return EgoBox(
+        size_m=(2.0 * extent[0], 2.0 * extent[1], 2.0 * extent[2]),
+        rig_to_box=sensor_pose_in_rig(
+            centre[0],
+            centre[1],
+            centre[2],
+            angles[0],
+            angles[1],
+            angles[2],
+            rear_axle_offset_m,
+        ),
+    )
 
 
 def _half_width(actor: "carla.Actor") -> float:
