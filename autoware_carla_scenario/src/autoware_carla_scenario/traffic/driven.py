@@ -168,6 +168,13 @@ class BackendDriven(DrivenEntity):
         entity: DrivenEntity = self
         self._resolve_backend().set_desired_speed(entity, world, speed_kmh)
 
+    def following_reach_m(self, speed_mps: float) -> Optional[float]:
+        """How far ahead of its front this vehicle's driver takes over to
+        follow a slower vehicle, at *speed_mps*
+        (:meth:`TrafficBackend.following_reach_m`)."""
+        entity: DrivenEntity = self
+        return self._resolve_backend().following_reach_m(entity, speed_mps)
+
     def turn_at_junction(
         self, world: "carla.World", direction: TurnDirection, **kwargs: Any
     ) -> None:

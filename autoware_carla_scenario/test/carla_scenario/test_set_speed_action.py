@@ -25,7 +25,10 @@ import pytest
 
 from autoware_carla_scenario import SetSpeedAction
 from autoware_carla_scenario.action_state import ActionState
-from autoware_carla_scenario.actions.set_speed import ARRIVAL_TOLERANCE_KMH
+from autoware_carla_scenario.actions.set_speed import (
+    ARRIVAL_TOLERANCE_KMH,
+    _gap_in_path_m,
+)
 from autoware_carla_scenario.conditions.base import BaseCondition, ScenarioResult
 from autoware_carla_scenario.entity import (
     AutowareEgoEntity,
@@ -37,6 +40,7 @@ from autoware_carla_scenario.entity.registry import (
 )
 from autoware_carla_scenario.entity.externally_driven import ExternallyDrivenEgo
 from autoware_carla_scenario.entity.ros2_entity import Ros2EgoEntity
+from autoware_carla_scenario.kinematics import Vector3
 from autoware_carla_scenario.traffic.driven import BackendDriven
 
 from ._fake_world import ActorsById
@@ -1427,3 +1431,222 @@ class TestAnImmediateRelativeChangeRegisteredForInit:
         # Released: a speed action on the vehicle on the first tick is free.
         SetSpeedAction("npc1", 30.0).tick(_FakeWorld(vehicle), 0.0)
         assert vehicle.commanded == [30.0]
+
+
+class _InLane(_RecordingVehicle):
+    """A vehicle heading along +x at *x* (*y* across), with a box, whose
+    driver follows a slower vehicle in its path on its own terms within
+    :meth:`following_reach_m` at most -- as the TrafficManager does, whose
+    look-ahead is laid on its waypoints and so reaches somewhere short of
+    what its backend answers; here 2.5 m short, :meth:`takes_over_m`."""
+
+    reach_min_m = 2.5 + 5.0
+
+    def __init__(
+        self, x: float, speed_kmh: float, *, role_name: str, y: float = 0.0
+    ) -> None:
+        super().__init__(speed_kmh, role_name=role_name)
+        self.x = x
+        self.y = y
+        self.actor.get_location.side_effect = lambda: carla.Location(
+            self.x, self.y, 0.5
+        )
+        self.actor.get_transform.return_value.get_forward_vector.return_value = (
+            carla.Vector3D(1.0, 0.0, 0.0)
+        )
+        self.actor.bounding_box = carla.BoundingBox(
+            carla.Location(0.0, 0.0, 0.0), carla.Vector3D(2.0, 0.9, 0.8)
+        )
+
+    def following_reach_m(self, speed_mps: float) -> Optional[float]:
+        return self.takes_over_m(speed_mps) + 2.5
+
+    def takes_over_m(self, speed_mps: float) -> float:
+        return self.reach_min_m - 2.5 + (0.36 * speed_mps) ** 2
+
+
+def _come_up_behind(
+    *,
+    gap_m: float,
+    follower_kmh: float,
+    lead_kmh: float,
+    delta_kmh: float,
+    rate_kmh_s: float = 9.0,
+    lead_braking_mps2: float = 0.0,
+    lead_y: float = 0.0,
+    seconds: float = 30.0,
+) -> tuple[list[float], list[float]]:
+    """Run a continuous rate-limited ``delta_kmh`` over the lead against a
+    follower *gap_m* behind it (box to box), whose driver brakes at
+    8 m/s² for the lead once it is within its reach still faster.
+
+    Returns the follower's deceleration (m/s², positive braking) and the gap
+    (m) at every tick."""
+    dt = 0.05
+    follower = _InLane(0.0, follower_kmh, role_name="npc1")
+    lead = _InLane(4.0 + gap_m, lead_kmh, role_name="ego", y=lead_y)
+    register_entity("npc1", follower)
+    action = SetSpeedAction(
+        entity_name="npc1",
+        relative_to="ego",
+        delta_kmh=delta_kmh,
+        continuous=True,
+        rate_kmh_s=rate_kmh_s,
+    )
+    world = _TimedWorld(follower, lead)
+    world._delta_seconds = dt
+    braking: list[float] = []
+    gaps: list[float] = []
+    try:
+        for tick in range(round(seconds / dt)):
+            world.seconds = tick * dt
+            action.tick(world, tick * dt)
+            v = follower.speed_kmh / _KMH_PER_MS
+            v_lead = lead.speed_kmh / _KMH_PER_MS
+            gap = lead.x - follower.x - 4.0
+            command = follower.commanded[-1] / _KMH_PER_MS
+            if gap < follower.takes_over_m(v) and v > v_lead and lead_y == 0.0:
+                # Its own following: the lead's speed, braking hard for it.
+                new_v = max(v_lead, v - 8.0 * dt)
+            else:
+                new_v = v + 3.0 * (command - v) * dt
+            braking.append((v - new_v) / dt)
+            follower.speed_kmh = new_v * _KMH_PER_MS
+            follower.x += new_v * dt
+            v_lead = max(0.0, v_lead - lead_braking_mps2 * dt)
+            lead.speed_kmh = v_lead * _KMH_PER_MS
+            lead.x += v_lead * dt
+            gaps.append(lead.x - follower.x - 4.0)
+    finally:
+        action.close()
+        unregister_entity("npc1")
+    return braking, gaps
+
+
+class TestClosingOnTheReference:
+    """A vehicle sent to come up behind its reference faster than it slows to
+    its speed at the rate before its driver's own following -- which brakes
+    as hard as it takes -- reaches it."""
+
+    @pytest.mark.parametrize("delta_kmh", [10.0, 16.0, 30.0])
+    def test_it_slows_at_the_rate_to_the_speed_of_the_one_in_front(
+        self, delta_kmh: float
+    ) -> None:
+        braking, gaps = _come_up_behind(
+            gap_m=40.0, follower_kmh=27.0, lead_kmh=27.0, delta_kmh=delta_kmh
+        )
+
+        assert max(braking) <= 2.5 + 1e-6
+        # Came up, and keeps behind its driver's reach.
+        reach = _InLane.reach_min_m + (0.36 * 7.5) ** 2
+        assert gaps[-1] == pytest.approx(reach, abs=0.5)
+
+    def test_a_reference_braking_meanwhile_is_shed_too(self) -> None:
+        braking, _ = _come_up_behind(
+            gap_m=40.0,
+            follower_kmh=27.0,
+            lead_kmh=36.0,
+            delta_kmh=16.0,
+            lead_braking_mps2=1.0,
+            seconds=8.0,
+        )
+
+        assert max(braking) <= 2.5 + 1e-6
+
+    def test_without_a_rate_nothing_holds_it(self, vehicle: _RecordingVehicle) -> None:
+        follower = _InLane(0.0, 27.0, role_name="npc1")
+        lead = _InLane(14.0, 27.0, role_name="ego")
+        register_entity("npc1", follower)
+        action = SetSpeedAction(
+            entity_name="npc1", relative_to="ego", delta_kmh=16.0, continuous=True
+        )
+        world = _TimedWorld(follower, lead)
+        action.tick(world, 0.0)
+
+        assert follower.commanded == pytest.approx([43.0])
+
+    def test_one_in_the_next_lane_does_not_hold_it(self) -> None:
+        """Passing a vehicle in the next lane is not closing on it."""
+        braking, gaps = _come_up_behind(
+            gap_m=40.0,
+            follower_kmh=27.0,
+            lead_kmh=27.0,
+            delta_kmh=16.0,
+            lead_y=3.5,
+            seconds=20.0,
+        )
+
+        assert gaps[-1] < -20.0
+
+    def test_a_driver_that_keeps_its_own_limits_is_not_held(self) -> None:
+        """A vehicle whose backend answers no reach (SUMO's) is not held."""
+        follower = _InLane(0.0, 27.0, role_name="npc1")
+        follower.following_reach_m = lambda speed_mps: None  # type: ignore[method-assign]
+        lead = _InLane(14.0, 27.0, role_name="ego")
+        register_entity("npc1", follower)
+        try:
+            action = SetSpeedAction(
+                entity_name="npc1",
+                relative_to="ego",
+                delta_kmh=16.0,
+                continuous=True,
+                rate_kmh_s=9.0,
+            )
+            world = _TimedWorld(follower, lead)
+            action.tick(world, 0.0)
+        finally:
+            unregister_entity("npc1")
+
+        assert follower.commanded[-1] > 27.0
+
+
+def _on_a_bend(radius_m: float, arc_m: float, *, role_name: str) -> _InLane:
+    """A vehicle on a circle of *radius_m* about the origin, *arc_m* along it
+    from the +y axis, heading along it (turning right, in CARLA's frame)."""
+    angle = arc_m / radius_m
+    vehicle = _InLane(0.0, 27.0, role_name=role_name)
+    vehicle.x, vehicle.y = radius_m * math.sin(angle), radius_m * math.cos(angle)
+    vehicle.actor.get_transform.return_value.get_forward_vector.return_value = (
+        carla.Vector3D(math.cos(angle), -math.sin(angle), 0.0)
+    )
+    return vehicle
+
+
+class TestClosingRoundABend:
+    """The one ahead round a bend in the same lane is in the path; one in
+    the next lane is not."""
+
+    def test_the_same_lane_round_a_bend_is_in_the_path(self) -> None:
+        follower = _on_a_bend(40.0, 0.0, role_name="npc1")
+        lead = _on_a_bend(40.0, 30.0, role_name="ego")
+
+        gap = _gap_in_path_m(follower.actor, lead.actor, _forward(follower))
+
+        # The chord of 30 m of arc, less what each box reaches along it: each
+        # is turned half the bend's angle from it.
+        half_angle = 30.0 / 80.0
+        chord = 2 * 40.0 * math.sin(half_angle)
+        reach = 2.0 * math.cos(half_angle) + 0.9 * math.sin(half_angle)
+        assert gap == pytest.approx(chord - 2 * reach, abs=0.01)
+
+    def test_the_next_lane_round_a_bend_is_not(self) -> None:
+        follower = _on_a_bend(40.0, 0.0, role_name="npc1")
+        lead = _on_a_bend(43.5, 30.0 * 43.5 / 40.0, role_name="ego")
+
+        assert _gap_in_path_m(follower.actor, lead.actor, _forward(follower)) is None
+
+    def test_one_coming_the_other_way_is_not(self) -> None:
+        follower = _InLane(0.0, 27.0, role_name="npc1")
+        oncoming = _InLane(30.0, 27.0, role_name="ego")
+        oncoming.actor.get_transform.return_value.get_forward_vector.return_value = (
+            carla.Vector3D(-1.0, 0.0, 0.0)
+        )
+
+        assert (
+            _gap_in_path_m(follower.actor, oncoming.actor, _forward(follower)) is None
+        )
+
+
+def _forward(vehicle: _InLane) -> Vector3:
+    forward = vehicle.actor.get_transform().get_forward_vector()
+    return Vector3(forward.x, forward.y, 0.0)

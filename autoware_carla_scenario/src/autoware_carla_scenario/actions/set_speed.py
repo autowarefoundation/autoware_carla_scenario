@@ -12,7 +12,8 @@ from ..conditions.always_true import NeverCondition
 from ..conditions.base import BaseCondition, ScenarioResult, find_actor_by_role_name
 from ..constants import tick_seconds
 from ..conditions.comparison import ComparisonRule
-from ..conditions.composition.base import CompositionCondition
+from ..conditions.composition.base import CompositionCondition, entity_axes
+from ..conditions.composition.distance_measure import _box_centre, half_extent_along
 from ..conditions.composition.speed import SpeedCondition
 from ..conditions.entity_existence import find_present_actor_by_role_name
 from ..entity.registry import fail_if_pedestrian, find_vehicle_entity
@@ -152,6 +153,25 @@ class SetSpeedAction(BaseAction):
     never reached.  A vehicle released from such a hold may briefly close that
     band faster than the rate, before the walk carries on at the rate.
 
+    **Closing on the reference.**  A driver that follows the vehicle in front
+    on its own terms takes over from the command once that vehicle is close
+    enough, and brakes for it however hard it takes: the TrafficManager does
+    within its look-ahead, ``2.5 + (0.36 * v)**2`` m past the vehicle's front
+    at ``v`` m/s and, as it is laid on its 5 m apart waypoints, up to three
+    spacings beyond
+    (:meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.following_reach_m`),
+    at 4-7 m/s² for a vehicle that comes up on it a few m/s faster.  So with
+    *relative_to* and a rate, while the reference is ahead in the vehicle's
+    path (going its way, overlapping its width), the walk heads no
+    faster than the reference's speed plus what the vehicle can shed at the
+    rate -- less the deceleration the reference is braking at -- before that
+    distance: ``v_ref + sqrt(2 * a * (gap - reach))``.  A vehicle sent to
+    come up behind another (``delta_kmh`` above it) slows to its speed at the
+    rate as it closes, and keeps behind at that distance; one that would
+    stay ahead is not held.  A backend whose driver keeps its own
+    deceleration limits when it follows (SUMO's) answers no distance, and
+    nothing is held.
+
     **A target relative to another entity.**  With *relative_to*, the target
     is that entity's speed times *factor* plus *delta_kmh* (OpenSCENARIO's
     ``RelativeTargetSpeed``; a result below 0 is 0): ``relative_to="ego",
@@ -260,6 +280,7 @@ class SetSpeedAction(BaseAction):
     _continuous: bool
     _resolved: _ResolvedTarget
     _commanded_kmh: Optional[float]
+    _reference_last: Optional[tuple[float, float]]
     _velocities: WalkerVelocities
     _awaits: Optional[BaseCondition]
     _dropped_without_vehicle: Optional[BaseCondition]
@@ -412,6 +433,9 @@ class SetSpeedAction(BaseAction):
         self._commanded_kmh = None
         # A walker reference's speed, measured from where it moved.
         self._velocities = WalkerVelocities()
+        # When the reference was last measured, and its speed along the
+        # vehicle's heading then (`_closing_cap_kmh`), else ``None``.
+        self._reference_last = None
         # The *until* an immediate relative change waits on, else ``None``.
         self._awaits = awaits
         # The default *until* a run with no vehicle drops (`execute`) and the
@@ -522,6 +546,7 @@ class SetSpeedAction(BaseAction):
             # move since then is an average over the gap, not its speed now.
             # Measured afresh, it reads as on a first run (#2831).
             self._velocities.clear()
+            self._reference_last = None
         entity = find_vehicle_entity(self._entity_name)
         if entity is None:
             fail_if_pedestrian(self._entity_name, "set_desired_speed")
@@ -591,6 +616,12 @@ class SetSpeedAction(BaseAction):
             return
 
         now_kmh = _current_speed_kmh(entity)
+        # Closing on the reference in its path, the walk heads no faster than
+        # lets the vehicle be down to the reference's speed, at the rate,
+        # before its driver's own following takes over (`_closing_cap_kmh`).
+        cap = self._closing_cap_kmh(world, entity, now_kmh)
+        if cap is not None and cap < target_kmh:
+            target_kmh = cap
         if abs(now_kmh - target_kmh) <= _arrival_tolerance_kmh(target_kmh):
             # Inside the arrival band the walk is over, so send the target
             # itself rather than one more step towards it.
@@ -620,10 +651,107 @@ class SetSpeedAction(BaseAction):
         self._commanded_kmh = walked
         entity.set_desired_speed(world, walked)
 
+    def _closing_cap_kmh(
+        self, world: "carla.World", entity: BackendDriven, now_kmh: float
+    ) -> Optional[float]:
+        """The fastest a rate-limited command may head for while the vehicle
+        closes on its reference ahead in its path, in km/h; ``None`` where
+        nothing holds it.
+
+        A driver that follows on its own terms -- the TrafficManager's, which
+        within its look-ahead takes the speed of a slower vehicle in its path
+        at once and brakes for it as hard as it takes -- breaks a rate when
+        the vehicle comes within that distance still faster than the one in
+        front (:meth:`TrafficBackend.following_reach_m`).  So the walk heads
+        no faster than the reference's speed along the vehicle's heading plus
+        ``sqrt(2 * a * room)``: what the vehicle can shed at the rate by the
+        time the room left before that distance is gone.  ``a`` is the rate
+        less the deceleration the reference is braking at, measured from its
+        speed between ticks, since the vehicle has to shed that as well.
+
+        The reference is in the path when it lies ahead of the vehicle, going
+        its way, and its box overlaps the vehicle's width across the heading
+        half way between the two: on a bend of one curvature the line between
+        them is parallel to that, so a vehicle round the bend ahead in the
+        same lane is in the path and one in the next lane is not.  The gap is
+        measured along that heading too.
+        """
+        if self._relative_to is None or self._rate_kmh_s is None:
+            return None
+        reach_of = getattr(entity, "following_reach_m", None)
+        actor = cast("Optional[carla.Actor]", getattr(entity, "actor", None))
+        if reach_of is None or actor is None:
+            return None
+        reference = find_present_actor_by_role_name(world, self._relative_to)
+        if reference is None:
+            return None
+        axes = entity_axes(actor)
+        now_s = simulated_seconds(world)
+        if axes is None or now_s is None:
+            return None
+        forward = axes[0]
+        read = self._velocities.velocity(reference, now_s)
+        if read is None:
+            return None
+        ahead_mps = max(0.0, read.dot(forward))
+        braking_mps2 = 0.0
+        last = self._reference_last
+        self._reference_last = (now_s, ahead_mps)
+        if last is not None and now_s > last[0]:
+            braking_mps2 = max(0.0, (last[1] - ahead_mps) / (now_s - last[0]))
+        gap = _gap_in_path_m(actor, reference, forward)
+        if gap is None:
+            return None
+        reach = reach_of(now_kmh / _KMH_PER_MS)
+        if reach is None:
+            return None
+        shed_mps2 = self._rate_kmh_s / _KMH_PER_MS - braking_mps2
+        room = max(0.0, gap - float(reach))
+        closing_mps = math.sqrt(2.0 * shed_mps2 * room) if shed_mps2 > 0.0 else 0.0
+        return (ahead_mps + closing_mps) * _KMH_PER_MS
+
 
 # ---------------------------------------------------------------------------
 # Internals
 # ---------------------------------------------------------------------------
+
+
+def _gap_in_path_m(
+    actor: "carla.Actor", reference: "carla.Actor", forward: Vector3
+) -> Optional[float]:
+    """How far *reference*'s box is ahead of *actor*'s (*forward* its
+    heading), box to box (0 once they touch), or ``None`` unless *reference*
+    is ahead going *actor*'s way and in its path.
+
+    Both are measured along the heading half way between the two, and the
+    boxes must overlap across it: the chord of a bend of one curvature is
+    parallel to that heading, so this holds round a bend as on the straight.
+    """
+    axes = entity_axes(reference)
+    if axes is None:
+        return None
+    ahead = forward + axes[0]
+    length = math.hypot(ahead.x, ahead.y)
+    if forward.dot(axes[0]) <= 0.0 or length <= 0.0:
+        # Coming the other way, or across: not a vehicle to follow.
+        return None
+    along_axis = Vector3(ahead.x / length, ahead.y / length, 0.0)
+    across_axis = Vector3(along_axis.y, -along_axis.x, 0.0)
+    offset = _box_centre(reference) - _box_centre(actor)
+    along = offset.x * along_axis.x + offset.y * along_axis.y
+    across = offset.x * across_axis.x + offset.y * across_axis.y
+    if along <= 0.0:
+        return None
+    if abs(across) >= half_extent_along(actor, across_axis) + half_extent_along(
+        reference, across_axis
+    ):
+        return None
+    gap = (
+        along
+        - half_extent_along(actor, along_axis)
+        - half_extent_along(reference, along_axis)
+    )
+    return max(0.0, gap)
 
 
 def _toward(now_kmh: float, target_kmh: float, step_kmh: float) -> float:
