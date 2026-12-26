@@ -1437,8 +1437,8 @@ class _InLane(_RecordingVehicle):
     """A vehicle heading along +x at *x* (*y* across), with a box, whose
     driver follows a slower vehicle in its path on its own terms within
     :meth:`following_reach_m` at most -- as the TrafficManager does, whose
-    look-ahead ends on one of its waypoints, up to a spacing (5 m) beyond
-    ``2.5 + (0.36 * v)**2``; here half way, :meth:`takes_over_m`."""
+    look-ahead is laid on its waypoints and so reaches somewhere short of
+    what its backend answers; here 2.5 m short, :meth:`takes_over_m`."""
 
     reach_min_m = 2.5 + 5.0
 

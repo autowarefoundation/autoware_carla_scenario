@@ -1641,3 +1641,37 @@ class TestTheDeadEndLookahead:
         assert _dead_end_within(_Branch(0, 0.0, branches), 30.0)  # type: ignore[arg-type]
         # The lane end is 25 m on: a shorter lookahead stops before it.
         assert not _dead_end_within(_Branch(0, 0.0, branches), 25.0)  # type: ignore[arg-type]
+
+
+class TestFollowingReach:
+    """How far ahead the TrafficManager takes over to follow a slower vehicle
+    (``TrafficBackend.following_reach_m``)."""
+
+    def test_the_trafficmanager_answers_its_look_ahead_and_its_waypoints(
+        self,
+    ) -> None:
+        """``2.5 + (0.36 v)**2`` m, and up to three 5 m waypoint spacings beyond."""
+        reach = TrafficManagerBackend().following_reach_m(
+            SimpleNamespace(actor=None),  # type: ignore[arg-type]
+            10.0,
+        )
+
+        assert reach == pytest.approx(2.5 + 3.6**2 + 15.0)
+
+    def test_standing_it_answers_its_least_look_ahead(self) -> None:
+        reach = TrafficManagerBackend().following_reach_m(
+            SimpleNamespace(actor=None),  # type: ignore[arg-type]
+            0.0,
+        )
+
+        assert reach == pytest.approx(2.5 + 15.0)
+
+    def test_the_base_answers_none(self) -> None:
+        """A driver that keeps its own deceleration limits (SUMO's)."""
+        assert (
+            NullTrafficBackend().following_reach_m(
+                SimpleNamespace(actor=None),  # type: ignore[arg-type]
+                10.0,
+            )
+            is None
+        )

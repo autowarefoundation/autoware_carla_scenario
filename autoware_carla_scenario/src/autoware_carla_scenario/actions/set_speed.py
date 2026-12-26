@@ -157,7 +157,8 @@ class SetSpeedAction(BaseAction):
     on its own terms takes over from the command once that vehicle is close
     enough, and brakes for it however hard it takes: the TrafficManager does
     within its look-ahead, ``2.5 + (0.36 * v)**2`` m past the vehicle's front
-    at ``v`` m/s and up to one spacing of its waypoints beyond
+    at ``v`` m/s and, as it is laid on its 5 m apart waypoints, up to three
+    spacings beyond
     (:meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.following_reach_m`),
     at 4-7 m/s² for a vehicle that comes up on it a few m/s faster.  So with
     *relative_to* and a rate, while the reference is ahead in the vehicle's
