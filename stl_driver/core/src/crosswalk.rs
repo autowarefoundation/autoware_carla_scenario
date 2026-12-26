@@ -92,8 +92,10 @@ impl Crosswalk {
 }
 
 /// A crosswalk the route crosses, as the policy reads it off the map: how
-/// far along the published route, from its first point, the route enters
-/// it (its near edge), where, and the crosswalk itself, in the local frame.
+/// far along the published route, from its first point, the ego's front,
+/// across its width, first touches it (its near edge: before the route
+/// itself enters it when crossed askew), where the route enters it, and
+/// the crosswalk itself, in the local frame.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CrosswalkObservation {

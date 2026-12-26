@@ -133,7 +133,7 @@ class _Barriers:
         segments = [
             (*xy[a], *xy[b])
             for refs in lines
-            for a, b in zip(refs, refs[1:], strict=False)
+            for a, b in zip(refs, refs[1:], strict=True)
             if a in xy and b in xy
         ]
         #: ``(M, 4)``: each segment's ``x0, y0, x1, y1``.
@@ -587,12 +587,19 @@ class _Crosswalks:
             [[*o.min(axis=0), *o.max(axis=0)] for o in self.outlines], dtype=np.float64
         ).reshape(-1, 4)
 
-    def crossings(self, route_local: np.ndarray) -> list[dict[str, Any]]:
-        """Where ``route_local`` (``(N, 2)``) enters each crosswalk it
-        crosses, in order along the route: ``{"id", "route_m", "position",
-        "outline", "ends"}`` each, and ``"road_ends"`` for one over the road,
-        ``route_m`` from its first point, as the core's ``crosswalks`` reads
-        them. A route that starts on one enters it at its first point."""
+    def crossings(self, route_local: np.ndarray, half_width_m: float = 0.0) -> list[dict[str, Any]]:
+        """Where a vehicle ``2 * half_width_m`` wide driving ``route_local``
+        (``(N, 2)``) reaches each crosswalk it crosses, in order along the
+        route: ``{"id", "route_m", "position", "outline", "ends"}`` each, and
+        ``"road_ends"`` for one over the road, ``route_m`` from its first
+        point, as the core's ``crosswalks`` reads them. A route that starts on
+        one enters it at its first point.
+
+        ``position`` is where the route itself enters the crosswalk;
+        ``route_m`` is where the vehicle's front, across its width, first
+        touches it (:func:`_front_reach`): a crosswalk the route crosses
+        askew is reached by a front corner before the route's own point, by
+        ``half_width_m`` times the tangent of the skew."""
         if len(route_local) < 2 or not len(self.outlines):
             return []
         lo, hi = route_local.min(axis=0), route_local.max(axis=0)
@@ -624,6 +631,8 @@ class _Crosswalks:
                 first = int(np.argmin(along))
                 entry_m = float(along[first])
                 point = a[i[first]] + t[i[first], j[first]] * d[i[first]]
+                reach = _front_reach(outline, point, d[i[first]], half_width_m)
+                entry_m = max(0.0, entry_m - reach)
             found.append(
                 {
                     "id": self.ids[k],
@@ -637,6 +646,31 @@ class _Crosswalks:
                 found[-1]["road_ends"] = self.road_ends[k]
         found.sort(key=lambda crossing: crossing["route_m"])
         return found
+
+
+def _front_reach(
+    outline: np.ndarray, point: np.ndarray, direction: np.ndarray, half_width_m: float
+) -> float:
+    """How far short of ``point``, where the route enters ``outline`` heading
+    along ``direction``, a front ``2 * half_width_m`` wide across the route
+    there first touches the outline: the furthest back the outline comes
+    within ``half_width_m`` of the route's line, 0 when nowhere behind
+    ``point``. The route is taken straight over that stretch."""
+    length = float(np.hypot(direction[0], direction[1]))
+    if not half_width_m > 0.0 or not length > 0.0:
+        return 0.0
+    u = direction / length
+    rel = outline - point
+    x = rel @ u
+    y = rel @ np.array([-u[1], u[0]])
+    behind = [float(v) for v, w in zip(x, y, strict=True) if abs(w) <= half_width_m]
+    x1, y1 = np.roll(x, -1), np.roll(y, -1)
+    for bound in (-half_width_m, half_width_m):
+        for x0_, y0_, x1_, y1_ in zip(x, y, x1, y1, strict=True):
+            if (y0_ - bound) * (y1_ - bound) < 0.0:
+                f = (bound - y0_) / (y1_ - y0_)
+                behind.append(float(x0_ + f * (x1_ - x0_)))
+    return max(0.0, -min(behind, default=0.0))
 
 
 def _road_ends(
@@ -686,11 +720,13 @@ def _crosswalks_of(path: str) -> _Crosswalks:
 
 
 def _crosswalks_ahead(
-    ctx: DriveContext, route: np.ndarray, anchor: Pose | None
+    ctx: DriveContext, route: np.ndarray, anchor: Pose | None, half_width_m: float = 0.0
 ) -> list[dict[str, Any]]:
     """The crosswalks the route crosses, in order along it, as the core's
     ``crosswalks`` reads them (the core picks the one to yield at), when
-    ``ctx.map`` is a Lanelet2 map that can say; empty otherwise.
+    ``ctx.map`` is a Lanelet2 map that can say; empty otherwise. Each is
+    reached where an ego ``2 * half_width_m`` wide first touches it
+    (:meth:`_Crosswalks.crossings`).
 
     A map that cannot be read is logged once and then left alone: no
     crosswalk is yielded at.
@@ -709,7 +745,7 @@ def _crosswalks_ahead(
             _UNREADABLE_MAPS.add(key)
             logger.warning("cannot read the crosswalks of %s", path, exc_info=True)
         return []
-    return crosswalks.crossings(_route_local(route, anchor))
+    return crosswalks.crossings(_route_local(route, anchor), half_width_m)
 
 
 class EgoPolicy(BaseDriver):
@@ -894,7 +930,7 @@ class EgoPolicy(BaseDriver):
         stop_lines = _stop_lines_ahead(ctx, route, anchor)
         if stop_lines:
             step_input["stop_lines"] = stop_lines
-        crosswalks = _crosswalks_ahead(ctx, route, anchor)
+        crosswalks = _crosswalks_ahead(ctx, route, anchor, 0.5 * self.config.limits.ego_width_m)
         if crosswalks:
             step_input["crosswalks"] = crosswalks
         road = None if ctx.map is None else _RoadQuery(ctx.map)

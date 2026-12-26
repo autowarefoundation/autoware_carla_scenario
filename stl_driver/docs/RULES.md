@@ -368,9 +368,13 @@ across -- not only out of the ego's own lane.
 `crosswalk_slack` and `crosswalk_gate` are `stop_slack` and `light_gate`
 for the crosswalk: the room left before its stop station, less what stopping
 from the plan's speed takes, and the same ±20 m gate.  The stop station is
-the crosswalk's near edge -- where the route enters it -- less
-`stop_line_margin_m`, and the margin gives way as it does for a light, so the
-front bumper stops short of the crosswalk.  `makes_progress` asks for ground
+the crosswalk's near edge -- where the ego's front, `ego_width_m` wide
+across the route, first touches it -- less `stop_line_margin_m`, and the
+margin gives way as it does for a light, so the front bumper stops short of
+the crosswalk.  A crosswalk the route crosses askew (at a junction's far
+side, often by 20 degrees and more) is reached by a front corner before the
+route itself enters it, by half the ego's width times the tangent of the
+skew: where the route enters it, a front corner would stand over it.  `makes_progress` asks for ground
 only up to the nearest of the stop stations.
 
 Where the crosswalks are comes from the map: the wire carries no
@@ -382,8 +386,8 @@ in its `local` frame (`local_x`/`local_y`), once per map: every
 lanelet.  The bounds run the way a pedestrian walks across, so the
 crosswalk's two ends, where one steps onto it from the kerb, join their
 first points and their last.  At every step it passes the core every
-crosswalk its route crosses, where the route enters it, in order along the
-route.  The pedestrians are the runtime's actors whose `type_id` starts
+crosswalk its route crosses, where the ego's front first touches it, in
+order along the route.  The pedestrians are the runtime's actors whose `type_id` starts
 `walker.`, with the positions and velocities the collision rules read.
 
 The crosswalk is its stretch over the road.  A map often draws the
