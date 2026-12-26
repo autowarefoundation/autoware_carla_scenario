@@ -2616,8 +2616,8 @@ verdict is `invalid`, and its result has an `invalid` record instead of a
 - **Not allowed:** a `MetricCondition`, judged once the run is over, is
   refused as an invalid condition, as it is as a pass condition.
 - **A batch:** tags the case `INVALID` and prints `N/M scenarios passed, K
-  invalid`. Its entry in `batch_results.json` has `"verdict": "invalid"`, and
-  a case that raised has `"verdict": "error"`.
+  invalid`. Its entry in `batch_results.json` has `"verdict": "invalid"` (a
+  case that raised has `"error": true`, as before).
 - **`scenario-gate`:** leaves invalid runs out of every criterion
   ([Gates](gate.md#what-a-run-records)).
 

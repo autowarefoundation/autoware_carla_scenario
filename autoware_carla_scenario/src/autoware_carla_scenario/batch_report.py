@@ -321,11 +321,6 @@ def write_batch_result_json(
             own["error"] = _member(
                 json.dumps({"error": True}, indent=2, ensure_ascii=False)
             )
-            # A case that raised has no verdict of its own run: its result
-            # is the queue's stand-in, a failure.
-            own["verdict"] = _member(
-                json.dumps({"verdict": "error"}, indent=2, ensure_ascii=False)
-            )
         if i in failed_recordings:
             own["rerun_error"] = _member(
                 json.dumps(
@@ -357,7 +352,7 @@ def write_batch_result_json(
         for key, value in data.items():
             if key in ("scenario", "overrides", "stem") and key in own:
                 continue
-            if key in ("error", "rerun_error", "verdict") and key in own:
+            if key in ("error", "rerun_error") and key in own:
                 members.append(own[key])
             else:
                 members.append(
@@ -367,7 +362,7 @@ def write_batch_result_json(
                         )
                     )
                 )
-        for key in ("verdict", "error", "rerun_error"):
+        for key in ("error", "rerun_error"):
             if key in own and key not in data:
                 members.append(own[key])
         entries.append("  {\n" + ",\n".join(members) + "\n  }")
@@ -442,7 +437,7 @@ def print_summary(
             print_printable(f"    Rerun: {_recording(result)}")
 
     tally = counts(results, errored)
-    passed = tally["passed"]
+    passed = sum(1 for r in results if r.passed)
     total = len(results)
     # A JSON file that cannot be written (an unwritable or read-only output
     # directory) raises once the rest of the summary is printed, so the

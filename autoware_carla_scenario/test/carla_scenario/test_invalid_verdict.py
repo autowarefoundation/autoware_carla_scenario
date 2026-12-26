@@ -233,7 +233,9 @@ class TestTheBatch:
             errored=[2],
         )
         entries: list[dict[str, Any]] = json.loads(path.read_text())
-        assert [e["verdict"] for e in entries] == ["passed", "invalid", "error"]
+        # A case that raised says so beside its stand-in result's verdict.
+        assert [e["verdict"] for e in entries] == ["passed", "invalid", "failed"]
+        assert entries[2]["error"] is True
         assert entries[1]["invalid"]["condition"] == "invalid[0](seen)"
 
 

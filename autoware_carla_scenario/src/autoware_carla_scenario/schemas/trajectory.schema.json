@@ -1053,11 +1053,12 @@
           "type": "number"
         },
         "role": {
-          "description": "Which list the condition is in: a pass condition ends the run passed, a fail condition failed.",
+          "description": "Which list the condition is in: a pass condition ends the run passed, a fail condition failed, an invalid condition invalid (the run did not test its scenario).",
           "type": "string",
           "enum": [
             "pass",
-            "fail"
+            "fail",
+            "invalid"
           ]
         },
         "index": {

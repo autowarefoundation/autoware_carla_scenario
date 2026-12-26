@@ -2144,9 +2144,9 @@ def test_the_runner_records_frames_and_judges_after_the_loop() -> None:
     assert "metric_recorder.record(" in source
     assert source.index("_judge_metrics(") < source.index("coverage.end(world")
     assert "if is_post_run(condition):" in source
-    # Only the pass and fail conditions' breaks say a condition ended the
-    # run, and the judgement is told (#3440).
-    assert source.count("ended_by_condition = True") == 2
+    # Only the invalid, pass and fail conditions' breaks say a condition
+    # ended the run, and the judgement is told (#3440).
+    assert source.count("ended_by_condition = True") == 3
     assert "ended_by_condition=ended_by_condition" in source
 
 

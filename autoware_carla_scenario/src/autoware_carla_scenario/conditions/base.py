@@ -117,8 +117,8 @@ class ConditionStatus:
 
 
 #: The verdicts of a run (:attr:`ScenarioResult.verdict`), as its result
-#: JSON writes them.  A batch's summary writes a fourth, ``"error"``, for a
-#: case that raised rather than ran.
+#: JSON writes them.  A batch's summary tells a case that raised rather than
+#: ran by its ``"error": true``.
 VERDICT_PASSED = "passed"
 VERDICT_FAILED = "failed"
 VERDICT_INVALID = "invalid"

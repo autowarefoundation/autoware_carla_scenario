@@ -943,15 +943,6 @@ class TrajectoryRecorder:
                 {
                     "type": "result",
                     "passed": bool(result.passed),
-                    # passed, failed or invalid; a result of another kind
-                    # (with no verdict of its own) by its passed.
-                    "verdict": str(
-                        getattr(
-                            result,
-                            "verdict",
-                            "passed" if result.passed else "failed",
-                        )
-                    ),
                     "message": str(result.message),
                     "elapsed_seconds": _r(result.elapsed_seconds),
                     "conditions": [
