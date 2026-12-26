@@ -4326,25 +4326,32 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 "A route pose is",
             )
 
+    # A route arrival time measures its point the way route progress does.
+    measured_on_route = {
+        "route_progress": "Route progress",
+        "route_arrival_time": "Route arrival time",
+    }
     for path, node in conditions:
-        if node.type != "route_progress":
+        title = measured_on_route.get(node.type)
+        if title is None:
             continue
         if route is None:
             out.error(
                 path,
-                "Route progress is measured on the scenario's route, and "
+                f"{title} is measured on the scenario's route, and "
                 "this scenario has no route search.",
                 node.id,
             )
             continue
         problem = anchor_problem(node.params.get("anchor"), segments, junctions)
         if problem is not None:
-            out.error(f"{path}.anchor", f"Route progress: {problem}.", node.id)
+            out.error(f"{path}.anchor", f"{title}: {problem}.", node.id)
             continue
         unasked = _anchor_crossing_unasked(route, node.params.get("anchor"))
         if unasked is not None:
-            out.warn(f"{path}.anchor", f"Route progress: {unasked}.", node.id)
-        _check_route_progress_bounds(out, path, node, route)
+            out.warn(f"{path}.anchor", f"{title}: {unasked}.", node.id)
+        if node.type == "route_progress":  # its rule compares the progress
+            _check_route_progress_bounds(out, path, node, route)
 
 
 def _condition_nodes(

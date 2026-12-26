@@ -28,6 +28,7 @@ from autoware_carla_scenario import (
     RouteCrossingPose,
     RouteCrosswalkPose,
     RouteLanePose,
+    RouteArrivalTimeCondition,
     RouteProgressCondition,
     SpawnTransform,
     TurnAction,
@@ -763,6 +764,43 @@ class TestBuild:
         )
         assert isinstance(condition, RouteProgressCondition)
         assert condition.get_details()["value"] == -1.0
+
+    def test_a_route_arrival_time_builds(self) -> None:
+        raw = _raw()
+        raw["assertions"]["pass"][0] = {
+            "type": "route_arrival_time",
+            "params": {
+                "seconds": 4.0,
+                "anchor": "junction:0:entry",
+                "value": -2.4,
+            },
+        }
+        document = ScenarioDocument.model_validate(raw)
+        assert validate_document(document).ok
+        condition = instantiate_condition(
+            compile_document(document).pass_conditions[0], BuildContext(scenario=None)
+        )
+        assert isinstance(condition, RouteArrivalTimeCondition)
+        details = condition.get_details()
+        assert (details["seconds"], details["anchor"], details["value"]) == (
+            4.0,
+            "junction:0:entry",
+            -2.4,
+        )
+        assert details["rule"] == "LESS_THAN_OR_EQUAL"
+        assert details["entity_name"] == "Ego"
+
+    def test_a_route_arrival_time_needs_a_route_and_an_anchor_it_has(self) -> None:
+        raw = _raw()
+        raw["assertions"]["pass"][0] = {
+            "type": "route_arrival_time",
+            "params": {"seconds": 4.0, "anchor": "junction:3:entry"},
+        }
+        messages = _messages(ScenarioDocument.model_validate(raw))
+        assert any(m.startswith("Route arrival time: ") for m in messages)
+        del raw["route"]
+        messages = _messages(ScenarioDocument.model_validate(raw))
+        assert any("Route arrival time is measured" in m for m in messages)
 
     def test_the_hydra_config(self) -> None:
         config = build_scenario_config(_document())

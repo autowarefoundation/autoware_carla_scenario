@@ -652,6 +652,38 @@ assertion, inside `all`/`any`/`not`, and as a **waypoint condition**
 (`advance_conditions`) -- a vertex departs when the ego has progressed to the
 recorded point.
 
+### `route_arrival_time` condition
+
+```yaml
+type: route_arrival_time
+params:
+  entity: null                 # null: the ego
+  rule: less_than_or_equal     # the default: "will be there within seconds"
+  seconds: 6.0                 # time to the point, s (>= 0)
+  anchor: "cross:0:opposite:straight"  # the point, as route_progress names it
+  value: -2.4                  # metres past the anchor; negative is before it
+```
+
+Holds when the entity's **time to a route point at its present speed** --
+the distance still to go along the route (the point's route s less the
+entity's, measured as [`route_progress`](#route_progress-condition) measures
+it) over its speed -- compares with `seconds` by `rule`. At or past the point
+the time is `0`; standing short of it (speed exactly `0`) it is infinite, so
+`less_than`/`less_than_or_equal` never hold for a stopped entity and
+`greater_than`/`greater_than_or_equal` always do: an event timed on the ego
+waits while the ego waits. The speed is the entity's speed (a walker's
+measured from its moves), not a component along the route.
+
+Use it where an event is timed by **when** the entity will get somewhere, not
+where it is: a road user that must appear far enough away to drive at its own
+speed and still reach a crossing a set time before the ego. A slow ego in a
+large junction is near in metres but far in time, and a distance trigger then
+brings the road user in too early, to wait on the road for the ego. The
+speed is the present one, so an ego still braking towards the point reads
+nearer in time than it will be: combine it in an `all` with a `route_progress`
+that holds once the ego is where its speed has settled. An entity hidden
+below the route or not in the world has no time, as it has no progress.
+
 ### Traffic lights: the `traffic_signal` card on a route junction
 
 A **Set Traffic Signal** card with `target: route` sets the lights of a path

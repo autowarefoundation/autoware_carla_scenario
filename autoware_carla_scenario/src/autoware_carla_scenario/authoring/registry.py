@@ -5313,6 +5313,72 @@ register_condition_spec(
 
 register_condition_spec(
     ConditionSpec(
+        type_id="route_arrival_time",
+        title="Route arrival time",
+        category="Entity",
+        builder="build_route_arrival_time_condition",
+        target="..conditions:RouteArrivalTimeCondition",
+        argmap=(("entity", "entity_name"),),
+        visual=ConditionVisual(
+            metric="Time to route point",
+            subject="entity",
+            rule="rule",
+            value="seconds",
+            unit="s",
+            details=("anchor", "value"),
+        ),
+        fields=(
+            _entity_field("entity", "Subject", required=False),
+            _rule_field("less_than_or_equal"),
+            FieldSpec(
+                name="seconds",
+                label="Time",
+                kind="number",
+                default=5.0,
+                unit="s",
+                minimum=0.0,
+                help=(
+                    "The distance still to go to the point over the entity's "
+                    "present speed: 0 at or past it, infinite while it stands "
+                    "short of it (so a 'less than' rule waits for it to move)."
+                ),
+            ),
+            FieldSpec(
+                name="anchor",
+                label="From",
+                kind="text",
+                default="start",
+                required=False,
+                help=(
+                    "The route point counted from, as Route progress names it: "
+                    "start, end, segment:K:start, segment:K:end, "
+                    "junction:K:entry, junction:K:exit, junction:K:centre or "
+                    "cross:K:<approach>[:<turn>[:<path>]]."
+                ),
+            ),
+            FieldSpec(
+                name="value",
+                label="Distance",
+                kind="number",
+                default=0.0,
+                unit="m",
+                required=False,
+                help="The point this far past the anchor; negative is before it.",
+            ),
+            _tolerance_field("s", "0.1 s"),
+        ),
+        description=(
+            "How soon an entity (the ego when none is named) reaches a point of "
+            "the scenario's route at its present speed: the distance still to "
+            "go along the route over its speed.  Times an event by when the "
+            "entity will get somewhere rather than by where it is.  Needs the "
+            "scenario's route search."
+        ),
+    )
+)
+
+register_condition_spec(
+    ConditionSpec(
         type_id="acceleration",
         title="Acceleration",
         category="Entity",
