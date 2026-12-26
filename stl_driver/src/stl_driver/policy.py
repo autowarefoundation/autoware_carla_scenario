@@ -133,7 +133,7 @@ class _Barriers:
         segments = [
             (*xy[a], *xy[b])
             for refs in lines
-            for a, b in zip(refs, refs[1:], strict=True)
+            for a, b in zip(refs, refs[1:], strict=False)
             if a in xy and b in xy
         ]
         #: ``(M, 4)``: each segment's ``x0, y0, x1, y1``.
