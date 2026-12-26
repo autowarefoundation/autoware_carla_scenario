@@ -300,6 +300,17 @@ handed to Lanelet2 as a broken map.
 Nothing re-reads a map's *contents* over the network once it is cached;
 `refresh` is the only way to make it fetch again.
 
+Whenever a directory is checked out -- the first time it is resolved, and on
+every `refresh` -- its files that differ from the commit are checked out again
+from it, offline: a file a checkout left half written (a full disk, Ctrl-C, a
+SLURM or OOM kill) is not served, nor recorded as checked out, and a cached
+file someone edited or deleted is put back. Only the directory resolved is
+looked at, never another map's in the same entry, and a clean checkout costs
+one `git diff`. Content pulled out of git-lfs reads as unchanged, so it is not
+put back to a pointer or pulled again; a pull that was cut short is pulled
+again. A warm resolve of a directory already checked out runs no checkout at
+all, so a file damaged after that is repaired by **Refresh**.
+
 One entry under `.repos/` holds one repository at one commit, and every map
 in that repository shares it. Its sparse checkout only grows: resolving
 `#autoware_maps/TownB` after `#autoware_maps/TownA` adds TownB beside TownA
@@ -658,6 +669,7 @@ without one. A map whose CARLA assets need it installed is run with
 | Symptom | Cause |
 | --- | --- |
 | `git is not installed` | The cache clones with `git`; install it. |
+| A cached map file is cut short or was edited | **Refresh** the source: the files of its directory that differ from the commit are checked out again. |
 | A map resolves but the `.osm` is a few hundred bytes | git-lfs did not pull it. Install `git-lfs`, then **Refresh**. |
 | `is a git-lfs pointer, not a map` / `is a git-lfs pointer, not the file's content` | The `.osm`, or the `.xodr` or `map_projector_info.yaml`, named is a git-lfs pointer: its content was never pulled. Run `git lfs pull` where it came from, or **Refresh** a source. |
 | `holds git-lfs pointers in place of its map files, and git-lfs is not installed` | The map keeps its files in LFS. Install `git-lfs` (and put it on `PATH`), then resolve it again. |
