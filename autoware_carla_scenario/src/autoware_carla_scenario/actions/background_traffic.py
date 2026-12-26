@@ -430,6 +430,9 @@ class TrafficSourceAction(_BackendAction):
     _started: bool
     _last_time: Optional[float]
     _owed: float
+    _warned_short: bool  # the first shortfall of this run said
+    _short_total: int  # vehicles due this run that found no spot
+    _short_first: int  # of them, the ones the first warning counted
 
     def __init__(
         self,
@@ -522,6 +525,9 @@ class TrafficSourceAction(_BackendAction):
         self._started = False
         self._last_time: Optional[float] = None
         self._owed = 0.0
+        self._warned_short = False
+        self._short_total = 0
+        self._short_first = 0
 
     def reset(self) -> None:
         """Start the next run as the first (:meth:`BaseAction.reset`): its
@@ -532,6 +538,25 @@ class TrafficSourceAction(_BackendAction):
         self._started = False
         self._last_time = None
         self._owed = 0.0
+        self._warned_short = False
+        self._short_total = 0
+        self._short_first = 0
+
+    def close(self) -> None:
+        """As :meth:`BaseAction.close`, and say, at the run's end, how many
+        vehicles in all found no spot, where more did after the first
+        warning (:meth:`_report_shortfall`)."""
+        super().close()
+        if self._short_total > self._short_first:
+            logger.warning(
+                "%s: %d background vehicle(s) due in this run were not placed "
+                "in all: no spot clear of min_gap_m=%g m",
+                self.label,
+                self._short_total,
+                self._min_gap,
+            )
+        self._short_total = 0
+        self._short_first = 0
 
     @property
     def spawned(self) -> int:
@@ -587,6 +612,46 @@ class TrafficSourceAction(_BackendAction):
             added += 1
         if added:
             logger.info("%s: %d background vehicle(s) added", self.label, added)
+        if added < due:
+            self._report_shortfall(due, added)
+
+    def _report_shortfall(self, due: int, added: int) -> None:
+        """Say that this tick placed *added* of the *due* vehicles (#4185).
+
+        The rest are dropped -- a rate source has already taken them off what
+        it owes -- so a run would have less traffic than its config says, and
+        no word why.  Warned on the first shortfall of a run; later ones, a
+        rate source's on every tick of a full road, are counted and logged at
+        debug level, and :meth:`close` gives the total.  An empty region has
+        warned already (:class:`LaneletRegion`) and is not warned again.
+        """
+        if not self._region.lanelet_ids:
+            return
+        missed = due - added
+        self._short_total += missed
+        if self._warned_short:
+            logger.debug(
+                "%s: placed %d of %d background vehicle(s) due",
+                self.label,
+                added,
+                due,
+            )
+            return
+        self._warned_short = True
+        self._short_first = missed
+        logger.warning(
+            "%s: placed %d of %d background vehicle(s) due: for %d no spot "
+            "clear of min_gap_m=%g m (or one the backend would take) in %d "
+            "tries each; lower min_gap_m or the number of vehicles, or give "
+            "the source a larger region.  Further shortfalls of this run are "
+            "counted, and the total given at its end",
+            self.label,
+            added,
+            due,
+            missed,
+            self._min_gap,
+            _SPAWN_ATTEMPTS,
+        )
 
     def _spawn_one(
         self,
