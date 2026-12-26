@@ -684,6 +684,26 @@ nearer in time than it will be: combine it in an `all` with a `route_progress`
 that holds once the ego is where its speed has settled. An entity hidden
 below the route or not in the world has no time, as it has no progress.
 
+**Against a road user crossing the route.** With `partner` (an entity) and
+`partner_speed_ms`, the point is where the partner stands abreast of on the
+route (projected onto it like the entity; `value` is metres past that, and no
+`anchor` is given), and the time compared is the entity's time to it **less
+the partner's time to the route**: its distance from the route's reference
+line over `partner_speed_ms`.
+
+```yaml
+type: route_arrival_time
+params:
+  seconds: 1.5                 # Tgap: the ego due at the crossing 1.5 s after the walker
+  partner: walker              # stands at the kerb, abreast of its crossing
+  partner_speed_ms: 1.4        # its walking speed
+  value: -2.4                  # the ego's front, 2.4 m ahead of its origin
+```
+
+Start the crossing on it, at the partner's own speed, and the partner reaches
+the ego's path `seconds` before the ego does without being paced on the way,
+so it never stops in the road for an ego that slows to let it go.
+
 ### Traffic lights: the `traffic_signal` card on a route junction
 
 A **Set Traffic Signal** card with `target: route` sets the lights of a path

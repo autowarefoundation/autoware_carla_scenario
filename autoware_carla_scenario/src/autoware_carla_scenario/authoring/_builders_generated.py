@@ -521,6 +521,8 @@ def build_route_arrival_time_condition(
         anchor=(str(params["anchor"]) if params["anchor"] is not None else None),
         value=params["value"],
         tolerance=params["tolerance"],
+        partner=(str(params["partner"]) if params["partner"] is not None else None),
+        partner_speed_ms=params["partner_speed_ms"],
         label=compiled.label,
     )
 

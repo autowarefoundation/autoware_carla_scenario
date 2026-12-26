@@ -701,6 +701,60 @@ class TestRouteArrivalTime:
         with pytest.raises(ValueError, match="not a route anchor"):
             RouteArrivalTimeCondition(anchor="junction:0", label="x")
 
+    def test_against_a_partner_crossing_the_route(self, loaded: None) -> None:
+        # The partner stands 4 m off the route's line, abreast of route s 55:
+        # the ego (s 40, 5 m/s) is due there in 3 s, the partner at 2 m/s
+        # would reach the route in 2 s, so the ego is 1 s after it.
+        ego = self._moving(-30.0, -1.75, 5.0)
+        npc = _Actor(x=-15.0, y=5.75)
+        world = _RouteWorld(ego, npc)
+        after = RouteArrivalTimeCondition(
+            seconds=1.0, partner="npc1", partner_speed_ms=2.0, label="after"
+        )
+        result = after.check(world, 0.0)
+        assert result is not None and result.passed
+        assert after.time_to_arrival == pytest.approx(1.0)
+        assert "npc1" in result.message
+        sooner = RouteArrivalTimeCondition(
+            seconds=0.9, partner="npc1", partner_speed_ms=2.0, label="sooner"
+        )
+        assert sooner.check(world, 0.0) is None
+        # The ego's front 2.5 m ahead of its origin: 0.5 s less.
+        front = RouteArrivalTimeCondition(
+            seconds=0.5,
+            partner="npc1",
+            partner_speed_ms=2.0,
+            value=-2.5,
+            label="front",
+        )
+        assert front.check(world, 0.0) is not None
+        assert front.time_to_arrival == pytest.approx(0.5)
+
+    def test_a_partner_not_in_the_world_gives_no_time(self, loaded: None) -> None:
+        world = _RouteWorld(self._moving(-30.0, -1.75, 5.0))
+        condition = RouteArrivalTimeCondition(
+            seconds=100.0, partner="npc1", partner_speed_ms=2.0, label="x"
+        )
+        assert condition.check(world, 0.0) is None
+        assert condition.time_to_arrival is None
+
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            ({"partner_speed_ms": 2.0}, "needs a partner"),
+            ({"partner": "npc1"}, "positive and finite"),
+            ({"partner": "npc1", "partner_speed_ms": 0.0}, "positive and finite"),
+            ({"partner": "npc1", "partner_speed_ms": math.inf}, "positive and finite"),
+            (
+                {"partner": "npc1", "partner_speed_ms": 2.0, "anchor": "end"},
+                "no anchor",
+            ),
+        ],
+    )
+    def test_refuses_a_partner_half_given(self, kwargs: Any, match: str) -> None:
+        with pytest.raises(ValueError, match=match):
+            RouteArrivalTimeCondition(label="x", **kwargs)
+
 
 class TestTrajectoriesOnTheRoute:
     def test_vertices_placed_against_the_ego(self, loaded: None) -> None:

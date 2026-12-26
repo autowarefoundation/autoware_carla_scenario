@@ -5347,13 +5347,14 @@ register_condition_spec(
                 name="anchor",
                 label="From",
                 kind="text",
-                default="start",
+                default=None,
                 required=False,
                 help=(
                     "The route point counted from, as Route progress names it: "
-                    "start, end, segment:K:start, segment:K:end, "
-                    "junction:K:entry, junction:K:exit, junction:K:centre or "
-                    "cross:K:<approach>[:<turn>[:<path>]]."
+                    "start (when none is given), end, segment:K:start, "
+                    "segment:K:end, junction:K:entry, junction:K:exit, "
+                    "junction:K:centre or cross:K:<approach>[:<turn>[:<path>]]. "
+                    "None with a partner: the partner's place gives the point."
                 ),
             ),
             FieldSpec(
@@ -5366,6 +5367,21 @@ register_condition_spec(
                 help="The point this far past the anchor; negative is before it.",
             ),
             _tolerance_field("s", "0.1 s"),
+            _entity_field("partner", "Crossing road user", required=False),
+            FieldSpec(
+                name="partner_speed_ms",
+                label="Its speed",
+                kind="number",
+                default=None,
+                unit="m/s",
+                required=False,
+                help=(
+                    "With a partner: its speed to the route.  The point is "
+                    "where the partner is abreast of on the route, and the "
+                    "time compared is the entity's time to it less the "
+                    "partner's distance from the route over this speed."
+                ),
+            ),
         ),
         description=(
             "How soon an entity (the ego when none is named) reaches a point of "

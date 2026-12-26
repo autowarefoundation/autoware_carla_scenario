@@ -790,6 +790,22 @@ class TestBuild:
         assert details["rule"] == "LESS_THAN_OR_EQUAL"
         assert details["entity_name"] == "Ego"
 
+    def test_a_route_arrival_time_against_a_partner_builds(self) -> None:
+        raw = _raw()
+        raw["assertions"]["pass"][0] = {
+            "type": "route_arrival_time",
+            "params": {"seconds": 1.5, "partner": "PARTNER", "partner_speed_ms": 1.4},
+        }
+        raw["assertions"]["pass"][0]["params"]["partner"] = "walker"
+        condition = instantiate_condition(
+            compile_document(ScenarioDocument.model_validate(raw)).pass_conditions[0],
+            BuildContext(scenario=None),
+        )
+        details = condition.get_details()
+        assert details["partner_speed_ms"] == 1.4
+        assert details["partner"] == "npc2"  # its role name
+        assert details["anchor"] == "start"  # none given: the partner's place
+
     def test_a_route_arrival_time_needs_a_route_and_an_anchor_it_has(self) -> None:
         raw = _raw()
         raw["assertions"]["pass"][0] = {
