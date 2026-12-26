@@ -103,7 +103,7 @@
       },
       "Assertions": {
         "additionalProperties": false,
-        "description": "The scenario's verdict: what makes it pass and what makes it fail.",
+        "description": "The scenario's verdict: what makes it pass, what makes it fail, and\nwhat makes the run *invalid* -- one that did not test the scenario.\n\nAn ``invalid`` condition says a precondition of the scenario did not\nhold (a road user meant to dart out unseen was in sight): the run stops\non the tick it holds, with the verdict ``invalid``, which a batch and a\ngate leave out of what they count.  It is checked every tick and fires\non any result, as a fail condition does, and decides a tick a pass or\nfail condition holds on too (docs/usage.md, \"Why a run was invalid\").",
         "properties": {
           "pass": {
             "items": {
@@ -117,6 +117,13 @@
               "$ref": "#/$defs/ConditionNode"
             },
             "title": "Fail",
+            "type": "array"
+          },
+          "invalid": {
+            "items": {
+              "$ref": "#/$defs/ConditionNode"
+            },
+            "title": "Invalid",
             "type": "array"
           }
         },

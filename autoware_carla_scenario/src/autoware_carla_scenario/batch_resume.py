@@ -35,7 +35,7 @@ from typing import Any
 from .nesting import loads_json
 from .batch_report import BATCH_RESULTS as BATCH_RESULTS
 from .batch_report import is_plain_stem
-from .failure import Failure
+from .failure import Failure, InvalidRun
 
 __all__ = [
     "BATCH_RESULTS",
@@ -257,6 +257,15 @@ class KeptResult:
         if not isinstance(failure, dict):
             return None
         return Failure.from_dict(failure)
+
+    @property
+    def invalid(self) -> InvalidRun | None:
+        """Why the case did not test its scenario, as its entry recorded it
+        (``None`` for a case of a version without invalid conditions)."""
+        invalid = json.loads(self._members.get("invalid", "null"))
+        if not isinstance(invalid, dict):
+            return None
+        return InvalidRun.from_dict(invalid)
 
     @property
     def passed(self) -> bool:

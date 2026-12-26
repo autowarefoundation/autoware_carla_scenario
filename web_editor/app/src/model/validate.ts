@@ -7,10 +7,12 @@
 import type { LaneletMap } from "../map/osm";
 import {
   type ActionNode,
+  assertionList,
   type ConditionNode,
   conditionRoots,
   egoStopDepartureIds,
   type ScenarioDocument,
+  VERDICTS,
   walkConditions,
 } from "./doc";
 import {
@@ -439,8 +441,11 @@ export function validateDocument(doc: ScenarioDocument, map: LaneletMap | null):
       });
   });
   doc.actions.forEach((a, i) => checkAction(a, i, doc, ctx, out));
-  doc.assertions.pass.forEach((c, i) => checkCondition(c, `assertions.pass[${i}]`, ctx, out));
-  doc.assertions.fail.forEach((c, i) => checkCondition(c, `assertions.fail[${i}]`, ctx, out));
+  for (const side of VERDICTS) {
+    assertionList(doc, side).forEach((c, i) =>
+      checkCondition(c, `assertions.${side}[${i}]`, ctx, out),
+    );
+  }
   if (doc.assertions.pass.length === 0 && doc.assertions.fail.length === 0)
     out.push({
       level: "warning",

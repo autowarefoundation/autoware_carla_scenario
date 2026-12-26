@@ -47,14 +47,22 @@ def verdict_markdown(
     criteria: Sequence[CriterionResult],
     warnings: Sequence[str],
     errors: Sequence[str],
+    *,
+    invalid_runs: int = 0,
 ) -> str:
     """A logical scenario's gate, judged over its runs, as Markdown: the
-    criteria's table, then the warnings and the errors."""
+    criteria's table, then the warnings and the errors.  *invalid_runs* ran
+    and did not test the scenario: they are left out of *runs*."""
     mark = "PASSED" if passed else "FAILED"
+    left_out = (
+        f" {invalid_runs} invalid run(s) left out: they did not test the scenario."
+        if invalid_runs
+        else ""
+    )
     lines = [
         f"## {title or scenario} (`{scenario}`): {mark}",
         "",
-        f"{passed_runs} of {runs} run(s) passed.",
+        f"{passed_runs} of {runs} run(s) passed.{left_out}",
         "",
         "| Criterion | Measured | Required | Result |",
         "|---|---|---|---|",

@@ -13,6 +13,7 @@
   --warn: #e8890c;
   --pass: #2f9e44;
   --fail: #e03131;
+  --invalid: #868e96;
   --head-w: 210px;
   --radius: 8px;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.08);
@@ -377,6 +378,12 @@ code {
 .tl-head.verdict.fail b {
   color: var(--fail);
 }
+.tl-head.verdict.invalid {
+  border-left-color: var(--invalid);
+}
+.tl-head.verdict.invalid b {
+  color: var(--invalid);
+}
 .tl-cell {
   border-bottom: 1px solid var(--border);
   border-left: 1px solid var(--border);
@@ -479,6 +486,9 @@ code {
 }
 .chip.fail {
   border-color: color-mix(in srgb, var(--fail) 50%, var(--border));
+}
+.chip.invalid {
+  border-color: color-mix(in srgb, var(--invalid) 50%, var(--border));
 }
 .chip.selected {
   outline: 2px solid var(--accent);
@@ -845,6 +855,9 @@ code {
 }
 .verdict-banner.error {
   background: var(--bad);
+}
+.verdict-banner.invalid {
+  background: var(--invalid);
 }
 .rerun-view {
   flex: 1;

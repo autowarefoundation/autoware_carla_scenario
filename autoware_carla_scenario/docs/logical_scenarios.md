@@ -2129,6 +2129,37 @@ ego's driver is told: that is `driver.actor_sensors` and
 `driver.actor_occlusion`
 ([driver_interface.md](driver_interface.md#reporting-only-what-the-sensors-see)).
 
+A scenario that is about a road user the ego could not see can check that it
+really was hidden, and say otherwise with an **invalid** condition
+(`assertions.invalid`, [Usage](usage.md#why-a-run-was-invalid)). This run is
+invalid if the pedestrian was in the ego's sight, the traffic alone
+considered, before it stepped out. The check holds only until the crossing
+starts, and only while the pedestrian is in the scene:
+
+```yaml
+assertions:
+  pass: [...]
+  fail: [{type: collision, params: {}}]
+  invalid:
+    - id: seen_before_dart
+      type: all
+      children:
+        - type: entity_sight
+          params: {observer: ego, target: pedestrian, state: VISIBLE, layer: DYNAMIC}
+        # Until the crossing has started once: sticky keeps it started, and
+        # the NOT holds while that has not fired.
+        - type: not
+          params: {holds_when_pending: true}
+          children:
+            - type: sticky
+              children:
+                - type: action_state
+                  params: {action: pedestrian_crosses, state: runningState}
+```
+
+An invalid run is neither a pass nor a failure: a batch and a gate leave it out
+of what they count.
+
 ### Junction forms
 
 A junction's **arms** are the roads meeting it. Each path through it -- the

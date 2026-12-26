@@ -216,7 +216,7 @@ logged):
     "drawn_parameters": "",
     "matches_counted": false
   },
-  "outcome": {"passed": true, "message": "...", "elapsed_seconds": 21.4, "failure_category": null},
+  "outcome": {"passed": true, "message": "...", "elapsed_seconds": 21.4, "failure_category": null, "invalid": false},
   "files": {
     "result": "logical_left_turn-3_result.json",
     "coverage": "logical_left_turn-3_coverage.json",
@@ -259,6 +259,17 @@ logged):
   `coverage` files of the runs judged. A record that names no coverage file
   is warned about; a coverage file a record names that is missing, or
   cannot be read, is an error (exit code 2).
+- `outcome.invalid` is `true` for a run an invalid condition ended
+  (`assertions.invalid`, [Usage](usage.md#why-a-run-was-invalid)): it did
+  not test the scenario, so `scenario-gate` leaves it out of every
+  criterion -- `min_runs`, `min_success_rate`, the case coverage, the
+  coverage files merged and the trajectory consistency -- and in a
+  comparison it is neither a pass nor a failure of its case. The verdict
+  says how many were left out (`invalid_runs` in the JSON, "N invalid run(s)
+  left out" in the report). A record written before there were invalid
+  conditions has no `invalid` and counts as before; one whose `invalid` is
+  not a JSON boolean is refused, as a malformed `passed` is. A gate whose
+  runs were all invalid judged none: its `min_runs` fails.
 - The record is compact JSON: a row a tick adds up over a long run.
 
 ## Judging: `scenario-gate`

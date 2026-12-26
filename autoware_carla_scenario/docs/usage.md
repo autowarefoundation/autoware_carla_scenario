@@ -2392,10 +2392,10 @@ started in the same second as another run or a batch gets `HH-MM-SS-1`, then
 
 **Result JSON format:**
 
-`{ScenarioName}_result.json` holds the result (`passed`, `message`,
-`elapsed_seconds`, `condition_statuses`), then `rerun_recording` (the
-`.rrd` made of the run, with `rerun.enabled=true`) and `failure` (on a failed
-run, below) when they apply, then `environment` (the summary of
+`{ScenarioName}_result.json` holds the result (`passed`, `verdict`,
+`message`, `elapsed_seconds`, `condition_statuses`), then `rerun_recording`
+(the `.rrd` made of the run, with `rerun.enabled=true`), `failure` (on a
+failed run, below) and `invalid` (on an invalid run, below) when they apply, then `environment` (the summary of
 `_environment.json`) and `traffic` (what drove the traffic: the backend's
 name, its settings and seed, and with SUMO how many vehicles it simulated at
 each level when the run ended). Either of the last two is left out when it
@@ -2415,7 +2415,8 @@ message still saying 3 s.
 
 `condition_statuses` has one entry per registered condition (none when the
 ego gave up before the tick loop began, as no condition was checked), pass
-conditions first, each labelled `pass[i](label)` or `fail[i](label)`: whether it was
+conditions first, then fail and invalid conditions, each labelled `pass[i](label)`,
+`fail[i](label)` or `invalid[i](label)`: whether it was
 satisfied -- had fired, so `true` for a fail condition that triggered --
 when the run ended, its message (`not triggered` for a fail
 condition that was not, `not yet satisfied` for a pass condition), its class,
@@ -2426,6 +2427,7 @@ check, with an empty `message` when it had not fired). A run of `intersection_pa
 ```json
 {
   "passed": true,
+  "verdict": "passed",
   "message": "Entity 'Ego' is on road '5' (any lane) (s=12.40, t=-1.75) at 1.10s AND Entity 'Ego' is on road '12' (any lane) (s=3.05, t=-1.80) at 3.42s",
   "elapsed_seconds": 3.42,
   "condition_statuses": [
@@ -2581,6 +2583,44 @@ nothing, and the run's failure is `other`: give it a category.
 > Only a direct child is recognised: a failure-only condition under a sticky,
 > AND or OR condition inside the persistent one draws no warning.
 
+`verdict` is `passed`, `failed` or `invalid`. `passed` is `false` for an
+invalid run, so a reader that knows only `passed` never counts it as a pass.
+
+#### Why a run was invalid
+
+A run can end without testing what its scenario is about: a road user meant
+to dart out unseen from behind a parked car was in the ego's sight before it
+darted. A scenario says so with an *invalid* condition: `assertions.invalid`
+in a [document](scenario_editor.md) (the same form as `pass` and `fail`), or
+`register_invalid_condition()` in Python. It is checked every tick and fires
+on any result, as a fail condition does. When one holds the run stops, its
+verdict is `invalid`, and its result has an `invalid` record instead of a
+`failure`:
+
+```json
+"invalid": {
+  "condition": "invalid[0](all:seen_before_dart)",
+  "at": 6.35,
+  "message": "Entity 'pedestrian' is visible to 'ego' ... AND ...",
+  "also_triggered": []
+}
+```
+
+- **On the same tick as a pass or fail condition**, the invalid condition
+  decides. That tick shows the scenario was not set up, so a pass or a
+  failure on it is not about the scenario. The fail conditions that held too
+  are named in `also_triggered`, and stay `satisfied` in
+  `condition_statuses`, so a collision is never hidden.
+- **What an invalid run skips:** its metric conditions are not judged, and
+  its coverage file records no outcome, so no failure rate counts it.
+- **Not allowed:** a `MetricCondition`, judged once the run is over, is
+  refused as an invalid condition, as it is as a pass condition.
+- **A batch:** tags the case `INVALID` and prints `N/M scenarios passed, K
+  invalid`. Its entry in `batch_results.json` has `"verdict": "invalid"`, and
+  a case that raised has `"verdict": "error"`.
+- **`scenario-gate`:** leaves invalid runs out of every criterion
+  ([Gates](gate.md#what-a-run-records)).
+
 `detail` tells a `progress` failure apart by how the ego ended the run:
 `never_moved` (it never drove 1 m), `stalled` (it had stood
 still for 3 s or more: waiting for something that never cleared) or `moving`
@@ -2593,7 +2633,7 @@ driver ending the run is `driver`, and a case that raised on every attempt is
 
 | Code | Meaning |
 |------|---------|
-| 0 | All scenarios passed |
+| 0 | All scenarios passed: every case of a batch that was not invalid passed, and at least one did ([Why a run was invalid](#why-a-run-was-invalid)). A single run that is invalid exits 1 |
 | 1 | One or more scenarios failed or errored, or configuration/runtime error (a batch refusing a config value a case would refuse prints `Error: <case>: <key> ...` before anything is built; so does a batch whose cases name two `canvas.config` files, and a single run whose scenario's config sets `launcher.type`, which only a glob batch reads) |
 | 2 | Refused before anything ran: the scenario does not type-check, an extra it asks for (`rerun`, `t4`, the Rerun SDK `rerun.lidar` and `rerun.cameras` record with) is not installed, carla_canvas is not installed or the `canvas.config` file is not there (or it is another file than the one the process already applied: a later job of Hydra's own sweeper), a `scenario=` glob that matches no config or is not a valid pattern, `scenario=` given more than once with different values, a `--no-wait` without `launcher=slurm`, a `--resume-from` that is not a whole number of at least 1 or that nothing would read (a single run, Hydra's own sweeper), a `--resume-into` directory the batch cannot resume into, `launcher=slurm` without `scenario=`, a batch's command line that does not compose (an override of a key the config does not have: `Error: <scenario>: could not override ...`), a batch's `hydra.run.dir=` (`hydra.sweep.dir=`) that is not empty or is given with `--resume-into`, or (in a lanelet sweep) a Hydra sweep override on its command line (`seed=1,2`) or a config value its runs would refuse, such as a `t4scene.step_s` that is not a multiple of the tick or a `sweep.resume_from` that is not a whole number |
 | 130, 143 | Stopped by Ctrl-C (130) or `SIGTERM` (143), after the run stopped what it started (its CARLA server, its Autoware stack); a sweep first stops the case it is running. Ctrl-C prints `scenario: interrupted` rather than a traceback, and the process still dies by `SIGINT`, as Python's own does, so a parent sees the signal (a shell's 130) |

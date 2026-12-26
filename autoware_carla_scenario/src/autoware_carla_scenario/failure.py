@@ -19,7 +19,10 @@ what went wrong:
   :attr:`~FailureCategory.OTHER`.
 
 A run that failed records it as :class:`Failure` in its result
-(``"failure"`` in the result JSON and ``batch_results.json``).  A timeout is
+(``"failure"`` in the result JSON and ``batch_results.json``).  A run that
+did not test its scenario -- an *invalid* condition held: a precondition of
+the scenario did not -- is no failure: it records :class:`InvalidRun`
+instead (``"invalid"``), and its verdict is ``invalid``.  A timeout is
 told apart further by how the ego ended it (:func:`progress_detail`): never
 moving, standing still, or moving without reaching what the scenario asked.
 """
@@ -34,6 +37,7 @@ from typing import Any, Optional
 __all__ = [
     "Failure",
     "FailureCategory",
+    "InvalidRun",
     "NEVER_MOVED",
     "MOVING",
     "STALLED",
@@ -168,5 +172,54 @@ class Failure:
             at=seconds,
             message=message,
             detail=detail_text,
+            also_triggered=[str(label) for label in labels] if labels else [],
+        )
+
+
+@dataclass
+class InvalidRun:
+    """Why a run did not test its scenario: the invalid condition that ended it.
+
+    An invalid condition (``assertions.invalid``,
+    :meth:`~autoware_carla_scenario.scenario_base.BaseScenario.register_invalid_condition`)
+    says the run did not set up what the scenario is about -- a road user
+    meant to be hidden was in sight -- so it neither passed nor failed: its
+    verdict is ``invalid``, and a batch or a gate leaves it out of what it
+    counts.
+
+    Attributes:
+        condition: The invalid condition that ended the run, as its status is
+            labelled (``"invalid[0](seen_before_dart)"``).
+        at: When, in simulated seconds.
+        message: What the condition said.
+        also_triggered: The fail conditions that held on the same tick, by
+            their status labels, in the order they were registered: the
+            invalid condition decides that tick (docs/usage.md), and these
+            say what else it saw.
+    """
+
+    condition: str
+    at: float
+    message: str
+    also_triggered: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-serialisable dict."""
+        return {
+            "condition": self.condition,
+            "at": self.at,
+            "message": self.message,
+            "also_triggered": list(self.also_triggered),
+        }
+
+    @staticmethod
+    def from_dict(data: Mapping[str, Any]) -> InvalidRun:
+        """The record :meth:`to_dict` wrote; a missing field empty."""
+        at = data.get("at")
+        labels = data.get("also_triggered")
+        return InvalidRun(
+            condition=str(data.get("condition", "")),
+            at=float(at) if at else 0.0,
+            message=str(data.get("message", "")),
             also_triggered=[str(label) for label in labels] if labels else [],
         )

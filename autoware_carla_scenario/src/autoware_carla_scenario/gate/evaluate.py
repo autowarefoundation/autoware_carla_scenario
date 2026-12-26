@@ -9,6 +9,10 @@ whose thresholds have since changed (``--document``) -- at no cost.
 
 The criteria, each judged only when the gate sets it:
 
+A run that did not test its scenario -- an invalid condition held
+(``assertions.invalid``; its record's ``outcome.invalid``) -- is left out of
+every criterion, and the verdict says how many were (``invalid_runs``).
+
 * ``min_runs`` -- how many runs there were;
 * ``min_success_rate`` -- the share that passed;
 * ``min_case_coverage`` -- the share of the route search's cases (its matches,
@@ -131,7 +135,9 @@ class GateVerdict:
         scenario: The logical scenario's id.
         title: Its title.
         gate: The gate judged.
-        records: The runs judged.
+        records: The runs judged: those that were not invalid.
+        invalid_records: The runs left out: an invalid condition ended
+            them, so they did not test the scenario.
         criteria: Each criterion judged, in :data:`GATE_CRITERIA` order.
         warnings: What the judging noticed and went on past.
         errors: Files the judging needed and could not read (a run's
@@ -145,6 +151,12 @@ class GateVerdict:
     criteria: list[CriterionResult] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    invalid_records: list[GateRecord] = field(default_factory=list)
+
+    @property
+    def invalid_runs(self) -> int:
+        """How many runs were left out as invalid."""
+        return len(self.invalid_records)
 
     @property
     def passed(self) -> bool:
@@ -166,11 +178,15 @@ class GateVerdict:
             "passed": self.passed,
             "runs": self.runs,
             "passed_runs": self.passed_runs,
+            "invalid_runs": self.invalid_runs,
             "gate": self.gate.to_dict(),
             "criteria": [c.to_dict() for c in self.criteria],
             "warnings": list(self.warnings),
             "errors": list(self.errors),
             "records": [str(r.path) for r in self.records if r.path is not None],
+            "invalid_records": [
+                str(r.path) for r in self.invalid_records if r.path is not None
+            ],
         }
 
     def to_markdown(self) -> str:
@@ -183,6 +199,7 @@ class GateVerdict:
             self.criteria,
             self.warnings,
             self.errors,
+            invalid_runs=self.invalid_runs,
         )
 
 
@@ -440,19 +457,29 @@ def judge(
     digests = {r.digest for r in records}
     if len(digests) > 1:
         warnings.append(f"the runs ran {len(digests)} versions of the document")
+    # A run that did not test the scenario is left out of every criterion.
+    valid = [r for r in records if not r.invalid]
     verdict = GateVerdict(
         scenario=latest.scenario,
         title=latest.title,
         gate=gate,
-        records=list(records),
+        records=valid,
         warnings=warnings,
+        invalid_records=[r for r in records if r.invalid],
     )
+    records = valid
     runs, passed = verdict.runs, verdict.passed_runs
+    left_out = (
+        f", {verdict.invalid_runs} invalid left out" if verdict.invalid_runs else ""
+    )
     out = verdict.criteria
-    out.append(_criterion("min_runs", runs, ">=", gate.min_runs, f"{runs} run(s)"))
+    out.append(
+        _criterion("min_runs", runs, ">=", gate.min_runs, f"{runs} run(s){left_out}")
+    )
     if gate.min_success_rate is not None:
-        rate = passed / runs
-        detail = f"{passed} of {runs} passed"
+        # No valid run measured nothing, which fails the criterion.
+        rate = passed / runs if runs else None
+        detail = f"{passed} of {runs} passed{left_out}"
         out.append(
             _criterion("min_success_rate", rate, ">=", gate.min_success_rate, detail)
         )

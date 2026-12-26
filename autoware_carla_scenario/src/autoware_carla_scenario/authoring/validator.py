@@ -678,8 +678,8 @@ def _check_condition(
     else -- inside a composition, a trigger, an assertion -- it would quietly
     read the scenario clock instead, so it is refused there.
 
-    *verdict* is ``"pass"`` or ``"fail"`` when the subtree is a whole pass or
-    fail condition.  A whole fail condition is the one place a condition
+    *verdict* is ``"pass"``, ``"fail"`` or ``"invalid"`` when the subtree is a
+    whole pass, fail or invalid condition.  A whole fail condition is the one place a condition
     judged once the run is over (a Metric) means something: a trigger, a
     waypoint condition or a composition reads its conditions every tick,
     where such a one reads nothing, and ``register_pass_condition`` refuses
@@ -703,6 +703,12 @@ def _check_condition(
             message = (
                 f"{spec.title} is judged once the run is over: it can fail a "
                 "run, never pass one. Use it as a fail condition."
+            )
+        elif verdict == "invalid":
+            message = (
+                f"{spec.title} is judged once the run is over, and an invalid "
+                "condition stops the run on the tick it holds: it can fail a "
+                "run, never make it invalid. Use it as a fail condition."
             )
         else:
             message = (
@@ -821,6 +827,7 @@ _FIRING_ROOTS = {
     "trigger": "an action's trigger, which fires on any result",
     "pass": "a pass condition, which is met by any result",
     "fail": "a fail condition, which fails the run on any result",
+    "invalid": "an invalid condition, which makes the run invalid on any result",
     "waypoint": "a waypoint condition, which opens on any result",
 }
 
@@ -3096,16 +3103,11 @@ def _validate_concrete(
     _check_path_speed_cards(out, document)
     _check_arrive_together_cards(out, document)
 
-    for index, condition in enumerate(document.assertions.pass_conditions):
-        _check_condition(
-            out, f"assertions.pass[{index}]", condition, refs, verdict="pass"
-        )
-        _check_firing_nots(out, f"assertions.pass[{index}]", condition, "pass")
-    for index, condition in enumerate(document.assertions.fail_conditions):
-        _check_condition(
-            out, f"assertions.fail[{index}]", condition, refs, verdict="fail"
-        )
-        _check_firing_nots(out, f"assertions.fail[{index}]", condition, "fail")
+    for verdict, conditions in document.assertions.by_verdict():
+        for index, condition in enumerate(conditions):
+            path = f"assertions.{verdict}[{index}]"
+            _check_condition(out, path, condition, refs, verdict=verdict)
+            _check_firing_nots(out, path, condition, verdict)
 
     if not document.assertions.pass_conditions:
         out.error(
@@ -3867,10 +3869,9 @@ def _reference_sites(
                 action,
                 gate.condition,
             )
-    for index, node in enumerate(document.assertions.pass_conditions):
-        walk(f"assertions.pass[{index}]", None, node)
-    for index, node in enumerate(document.assertions.fail_conditions):
-        walk(f"assertions.fail[{index}]", None, node)
+    for verdict, nodes in document.assertions.by_verdict():
+        for index, node in enumerate(nodes):
+            walk(f"assertions.{verdict}[{index}]", None, node)
     return found
 
 
@@ -4019,10 +4020,9 @@ def _node_ids(document: ScenarioDocument) -> list[tuple[str, str, str]]:
                     gate.condition,
                 )
             )
-    for index, condition in enumerate(document.assertions.pass_conditions):
-        found.extend(_condition_ids(f"assertions.pass[{index}]", condition))
-    for index, condition in enumerate(document.assertions.fail_conditions):
-        found.extend(_condition_ids(f"assertions.fail[{index}]", condition))
+    for verdict, conditions in document.assertions.by_verdict():
+        for index, condition in enumerate(conditions):
+            found.extend(_condition_ids(f"assertions.{verdict}[{index}]", condition))
     return found
 
 
@@ -4378,10 +4378,9 @@ def _condition_nodes(
             walk(f"{path}.trigger", action.trigger)
         for gate_index, gate in enumerate(action.advance_conditions):
             walk(f"{path}.advance_conditions[{gate_index}].condition", gate.condition)
-    for index, condition in enumerate(document.assertions.pass_conditions):
-        walk(f"assertions.pass[{index}]", condition)
-    for index, condition in enumerate(document.assertions.fail_conditions):
-        walk(f"assertions.fail[{index}]", condition)
+    for verdict, conditions in document.assertions.by_verdict():
+        for index, condition in enumerate(conditions):
+            walk(f"assertions.{verdict}[{index}]", condition)
     return found
 
 
@@ -4773,9 +4772,8 @@ def signal_controller_nodes(
                 f"{path}.advance_conditions[{gate_index}].condition", gate.condition
             )
 
-    for index, condition in enumerate(document.assertions.pass_conditions):
-        walk_condition(f"assertions.pass[{index}]", condition)
-    for index, condition in enumerate(document.assertions.fail_conditions):
-        walk_condition(f"assertions.fail[{index}]", condition)
+    for verdict, conditions in document.assertions.by_verdict():
+        for index, condition in enumerate(conditions):
+            walk_condition(f"assertions.{verdict}[{index}]", condition)
 
     return found

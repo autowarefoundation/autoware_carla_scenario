@@ -79,11 +79,18 @@ function download(name: string, bytes: Uint8Array) {
 }
 
 function Verdict(props: { outcome: PreviewOutcome }) {
-  const { passed, message, elapsed } = props.outcome;
-  const kind = passed === null ? "error" : passed ? "pass" : "fail";
+  const { passed, verdict, message, elapsed } = props.outcome;
+  const kind =
+    passed === null ? "error" : verdict === "invalid" ? "invalid" : passed ? "pass" : "fail";
   return (
     <div class={`verdict-banner ${kind}`}>
-      {passed === null ? "NO VERDICT" : passed ? "PASS" : "FAIL"}
+      {passed === null
+        ? "NO VERDICT"
+        : verdict === "invalid"
+          ? "INVALID"
+          : passed
+            ? "PASS"
+            : "FAIL"}
       {elapsed !== null ? ` at ${elapsed.toFixed(2)} s` : ""}
       <span class="small"> · {message}</span>
     </div>

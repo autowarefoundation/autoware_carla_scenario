@@ -212,6 +212,8 @@ class CompiledScenario:
         actions: Compiled actions in document order.
         pass_conditions: Compiled PASS assertions.
         fail_conditions: Compiled FAIL assertions.
+        invalid_conditions: Compiled INVALID assertions: a run one of them
+            holds in did not test the scenario.
         warnings: The validator's warnings about the document (advisory; an
             error would have stopped compilation).
         disabled_entities: The ids of the entities this case leaves out
@@ -229,6 +231,7 @@ class CompiledScenario:
     actions: "tuple[CompiledAction, ...]" = ()
     pass_conditions: "tuple[CompiledCondition, ...]" = ()
     fail_conditions: "tuple[CompiledCondition, ...]" = ()
+    invalid_conditions: "tuple[CompiledCondition, ...]" = ()
     warnings: "tuple[Issue, ...]" = field(default=())
     disabled_entities: "tuple[str, ...]" = ()
     disabled_actions: "tuple[str, ...]" = ()
@@ -423,6 +426,9 @@ def compile_document(
         ),
         fail_conditions=tuple(
             _compile_condition(c, roles) for c in document.assertions.fail_conditions
+        ),
+        invalid_conditions=tuple(
+            _compile_condition(c, roles) for c in document.assertions.invalid_conditions
         ),
         warnings=report.warnings,
         disabled_entities=disabled_entities,
