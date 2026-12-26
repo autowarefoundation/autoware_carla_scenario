@@ -818,6 +818,100 @@ class TestBuild:
         messages = _messages(ScenarioDocument.model_validate(raw))
         assert any("Route arrival time is measured" in m for m in messages)
 
+    @staticmethod
+    def _arrival_issues(params: dict[str, Any], **extra: Any) -> list[tuple[str, str]]:
+        """The errors of the document with a route arrival time of *params*
+        as its pass condition, as (path, message)."""
+        raw = _raw()
+        raw["assertions"]["pass"][0] = {"type": "route_arrival_time", "params": params}
+        raw.update(extra)
+        return [
+            (i.path, i.message)
+            for i in validate_document(ScenarioDocument.model_validate(raw)).issues
+            if i.severity == "error"
+        ]
+
+    @pytest.mark.parametrize(
+        ("params", "path"),
+        [
+            pytest.param(
+                {"partner": "walker", "seconds": 1.5},
+                "assertions.pass[0].partner_speed_ms",
+                id="no-speed",
+            ),
+            pytest.param(
+                {"partner": "walker", "seconds": 1.5, "partner_speed_ms": None},
+                "assertions.pass[0].partner_speed_ms",
+                id="null-speed",
+            ),
+            pytest.param(
+                {"partner": "walker", "partner_speed_ms": 0},
+                "assertions.pass[0].partner_speed_ms",
+                id="speed-0",
+            ),
+            pytest.param(
+                {"partner": "walker", "partner_speed_ms": -1.4},
+                "assertions.pass[0].partner_speed_ms",
+                id="negative-speed",
+            ),
+            pytest.param(
+                {"partner_speed_ms": 1.4},
+                "assertions.pass[0].partner_speed_ms",
+                id="speed-without-partner",
+            ),
+            pytest.param(
+                {"partner": "walker", "partner_speed_ms": 1.4, "anchor": "start"},
+                "assertions.pass[0].anchor",
+                id="partner-and-anchor",
+            ),
+        ],
+    )
+    def test_a_partner_combination_the_condition_refuses_is_an_error(
+        self, params: dict[str, Any], path: str
+    ) -> None:
+        """Each one passed validation and compiled, then raised in the
+        constructor at scenario setup (#4217)."""
+        issues = self._arrival_issues(params)
+        assert path in [p for p, _ in issues], issues
+        # The constructor refuses it too: the check says no more than it.
+        with pytest.raises(ValueError):
+            RouteArrivalTimeCondition(**params, label="arrival")
+
+    @pytest.mark.parametrize(
+        "params",
+        [
+            pytest.param({"partner": "walker", "partner_speed_ms": 1.4}, id="partner"),
+            pytest.param(
+                {"partner": "walker", "partner_speed_ms": 1.4, "anchor": ""},
+                id="partner-blank-anchor",
+            ),
+            pytest.param(
+                {"partner": "", "partner_speed_ms": None, "anchor": "end"},
+                id="blank-partner",
+            ),
+            pytest.param({"anchor": "junction:0:entry", "value": -2.0}, id="anchor"),
+            pytest.param({}, id="neither"),
+        ],
+    )
+    def test_the_forms_the_condition_takes_are_no_error(
+        self, params: dict[str, Any]
+    ) -> None:
+        assert self._arrival_issues({"seconds": 1.5, **params}) == []
+        RouteArrivalTimeCondition(seconds=1.5, **params, label="arrival")
+
+    def test_a_parameterised_partner_speed_is_judged_case_by_case(self) -> None:
+        parameters = [{"name": "v", "default": 1.4, "min": 0.0, "max": 3.0}]
+        params = {"partner": "walker", "partner_speed_ms": "${v}"}
+        assert self._arrival_issues(params, parameters=parameters) == []
+        swept = self._arrival_issues(
+            params,
+            parameters=parameters,
+            sweep={"constraints": {"v": [{"type": "values", "values": [1.4, 0.0]}]}},
+        )
+        assert any(
+            path == "assertions.pass[0].partner_speed_ms" for path, _ in swept
+        ), swept
+
     def test_the_hydra_config(self) -> None:
         config = build_scenario_config(_document())
         assert config["sweep"] == {

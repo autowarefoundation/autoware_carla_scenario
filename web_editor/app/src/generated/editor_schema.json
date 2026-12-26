@@ -8886,7 +8886,7 @@
           "place": "watched",
           "item_fields": [],
           "minimum": null,
-          "exclusive_minimum": null,
+          "exclusive_minimum": 0.0,
           "maximum": null
         }
       ],

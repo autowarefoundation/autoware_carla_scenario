@@ -744,6 +744,7 @@ def _check_condition(
         )
 
     _check_collision_names_one_target(out, path, node)
+    _check_route_arrival_partner(out, path, node)
     _check_persistent_child(out, path, node)
     _check_persistent_nots(out, path, node)
     _check_filter_ranges(out, path, node)
@@ -777,6 +778,50 @@ def _check_collision_names_one_target(
             "A collision condition names an entity or a class of object, not "
             "both: they are two ways of saying what was hit, so one of them "
             "would have to be ignored.",
+            node.id,
+        )
+
+
+def _check_route_arrival_partner(
+    out: _Collector, path: str, node: ConditionNode
+) -> None:
+    """Reject a ``route_arrival_time`` partner combination its constructor
+    refuses (#4217): a partner without a speed, a speed without a partner,
+    or a partner with an anchor.
+
+    The constructor raises on each at ``DeclarativeScenario`` setup, after the
+    world and every entity are up.  A field is given as the compiler builds
+    it: a blank one is ``None`` (:func:`_with_default`, none of the three has
+    a default), and the constructor reads a blank partner or anchor as none
+    too.  A speed that is given but not positive and finite is the field
+    check's (the field's ``exclusive_minimum``), and an unknown partner too.
+    """
+    if node.type != "route_arrival_time":
+        return
+    partner = not _is_blank(_value(node, "partner"))
+    speed = not _is_blank(_value(node, "partner_speed_ms"))
+    anchor = not _is_blank(_value(node, "anchor"))
+    if partner and not speed:
+        out.error(
+            f"{path}.partner_speed_ms",
+            "Route arrival time against a partner needs the partner's speed "
+            "(partner_speed_ms): the time compared takes off the partner's "
+            "distance from the route over it.",
+            node.id,
+        )
+    if speed and not partner:
+        out.error(
+            f"{path}.partner_speed_ms",
+            "Route arrival time: a partner speed needs a partner. Name the "
+            "crossing road user, or drop the speed.",
+            node.id,
+        )
+    if partner and anchor:
+        out.error(
+            f"{path}.anchor",
+            "Route arrival time: a partner gives the point (where it is abreast "
+            "of on the route), so there is no anchor with it. Drop the anchor, "
+            "or the partner.",
             node.id,
         )
 
