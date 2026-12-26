@@ -529,11 +529,11 @@ front_camera:
   URL says, so the URL must match the sensor, and one that does not is
   refused when the configuration is loaded:
 
-    - `format` is the one `encoding` sends: `BGRA` for `bgra`, `BGR` for
-      `bgr`, `RGB` for `rgb`, `jpeg` for `jpeg` and `png` for `png` (in any
-      letter case). Left out, hilspy reads `RGB`, so a `bgra` camera writes
-      `format=BGRA`.
-    - For `BGRA`, `BGR` and `RGB`, `width` and `height` are given, and are
+    - `format` is one that takes the frames `encoding` sends: `BGRA` (or
+      `BGRx`, the same bytes) for `bgra`, `BGR` for `bgr`, `RGB` for `rgb`,
+      `jpeg` for `jpeg` and `png` for `png` (in any letter case). Left out,
+      hilspy reads `RGB`, so a `bgra` camera writes `format=BGRA`.
+    - For the raw formats, `width` and `height` are given, and are
       the sensor's `image_size_x` and `image_size_y`: CARLA's 800 and 600
       when those are left out. A `jpeg` or `png` frame carries its own size,
       which hilspy scales to `width` and `height` when they are given.

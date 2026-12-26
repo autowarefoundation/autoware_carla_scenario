@@ -1416,7 +1416,24 @@ _HD: Dict[str, Any] = {"image_size_x": 1280, "image_size_y": 720}
             ),
             r"devices\.cam\.url: no format \(hilspy's default, RGB\) does not "
             r"match the sensor's encoding 'bgra', which sends BGRA frames; "
-            r"write format=BGRA",
+            r"write format=BGRA \(accepted: BGRA, BGRx\)",
+        ),
+        # RGBA has BGRA's size but not its colours.
+        (
+            _v4l2_camera_document(
+                "v4l2:///dev/video10?format=RGBA&width=800&height=600", "bgra"
+            ),
+            r"format=RGBA does not match the sensor's encoding 'bgra', which "
+            r"sends BGRA frames; write format=BGRA \(accepted: BGRA, BGRx\)",
+        ),
+        (
+            _v4l2_camera_document("v4l2:///dev/video10?format=BGRx", "bgr"),
+            r"format=BGRx does not match the sensor's encoding 'bgr', which "
+            r"sends BGR frames; write format=BGR \(accepted: BGR\)",
+        ),
+        (
+            _v4l2_camera_document("v4l2:///dev/video10?format=BGRx&height=600"),
+            r"devices\.cam\.url: format BGRx needs width and height",
         ),
         (
             _v4l2_camera_document("v4l2:///dev/video10?format=jpeg", "bgra"),
@@ -1496,6 +1513,9 @@ def test_a_v4l2_camera_must_send_what_its_url_takes(
         ("v4l2:///dev/video10?format=RGB&format=BGR&width=1280&height=720", "bgr", _HD),
         ("V4L2:///dev/video10?width=1280&height=720", "rgb", _HD),
         ("v4l2:///dev/video10?format=RGB&width=+1280&height=0720", "rgb", _HD),
+        # A format of the same bytes: hilspy reads a BGRx pixel as a BGRA one.
+        ("v4l2:///dev/video10?format=BGRx&width=1280&height=720", "bgra", _HD),
+        ("v4l2:///dev/video10?format=bgrx&width=800&height=600", None, {}),
         # CARLA's 800x600 when the size is left out.
         ("v4l2:///dev/video10?format=BGRA&width=800&height=600", None, {}),
         # An encoded image carries its own size, which hilspy scales.

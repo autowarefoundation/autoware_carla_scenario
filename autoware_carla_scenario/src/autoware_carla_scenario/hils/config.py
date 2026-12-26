@@ -1090,14 +1090,16 @@ def _device(name: str, value: Any, base: Path, mode: str) -> DeviceSpec:
     )
 
 
-#: The ``v4l2://`` format of the frames each camera encoding sends
-#: (:func:`~.measurements.camera_frame`), as hilspy names it.
-_V4L2_FORMATS: Dict[str, str] = {
-    "bgra": "BGRA",
-    "bgr": "BGR",
-    "rgb": "RGB",
-    "jpeg": "jpeg",
-    "png": "png",
+#: The ``v4l2://`` formats that take the frames each camera encoding sends
+#: (:func:`~.measurements.camera_frame`), as hilspy names them: the first
+#: the encoding's own, then those of the same bytes (hilspy reads a
+#: ``BGRx`` pixel as a ``BGRA`` one, its fourth byte unused).
+_V4L2_FORMATS: Dict[str, Tuple[str, ...]] = {
+    "bgra": ("BGRA", "BGRx"),
+    "bgr": ("BGR",),
+    "rgb": ("RGB",),
+    "jpeg": ("jpeg",),
+    "png": ("png",),
 }
 #: CARLA's size of a camera image whose ``image_size_x`` / ``image_size_y``
 #: are left out (every camera blueprint's default).
@@ -1154,16 +1156,19 @@ def _v4l2_camera(url: str, sensor: SensorSpec, where: str) -> None:
     except ValueError:
         return  # Not a URL: hilspy.open() refuses it.
     options = _v4l2_options(url)
-    expected = _V4L2_FORMATS[sensor.encoding]
+    accepted = _V4L2_FORMATS[sensor.encoding]
+    expected = accepted[0]
     given = options.get("format")
-    if _v4l2_format("RGB" if given is None else given) != _v4l2_format(expected):
+    if _v4l2_format("RGB" if given is None else given) not in {
+        _v4l2_format(name) for name in accepted
+    }:
         shown = (
             "no format (hilspy's default, RGB)" if given is None else f"format={given}"
         )
         raise HilsConfigError(
             f"{where}.url: {shown} does not match the sensor's encoding "
             f"{sensor.encoding!r}, which sends {expected} frames; write "
-            f"format={expected}"
+            f"format={expected} (accepted: {', '.join(accepted)})"
         )
     if expected in ("jpeg", "png"):
         return
@@ -1177,7 +1182,7 @@ def _v4l2_camera(url: str, sensor: SensorSpec, where: str) -> None:
     given_width, given_height = options.get("width"), options.get("height")
     if given_width is None or given_height is None:
         raise HilsConfigError(
-            f"{where}.url: format {expected} needs width and height, the "
+            f"{where}.url: format {given or expected} needs width and height, the "
             f"sensor's image_size_x and image_size_y {size}; write "
             f"width={width}&height={height}"
         )
