@@ -11,7 +11,7 @@
   },
   "autoware-carla-scenario": {
    "source": "local",
-   "version": "36.9.6"
+   "version": "36.9.7"
   },
   "autoware-carla-scenario-rerun": {
    "source": "pypi",
@@ -103,7 +103,7 @@
   },
   "stl-driver": {
    "source": "local",
-   "version": "36.9.6"
+   "version": "36.9.7"
   },
   "t4scene": {
    "source": "pypi",
