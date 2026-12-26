@@ -1598,6 +1598,30 @@ def test_the_crosswalks_the_route_crosses_are_read_off_the_lanelet2_map(tmp_path
     assert _crosswalks(dataclasses.replace(ctx, map=_lanelet_map(beside, [aside]))) == []
 
 
+def test_a_crosswalk_crossed_askew_is_reached_where_the_front_corner_touches_it(tmp_path):
+    """The SXF-WAIT-1 run on Odaiba: the far-side crosswalk of a junction
+    lay 22 degrees askew of the route, and the ego, stopped with its front's
+    middle short of it, stood with one front corner over it. Its near edge
+    here runs from (30, -8) to (34, 8): the route enters it at x = 32, a
+    front 2 m wide first touches it at y = -1, x = 31.75."""
+    askew = {"id": 1, "left": [[30.0, -8.0], [34.0, 8.0]], "right": [[34.0, -8.0], [38.0, 8.0]]}
+    road = _lanelet_map(tmp_path, [askew])
+    ctx = dataclasses.replace(context(route=straight_route()), map=road)
+    from stl_driver.policy import _crosswalks_ahead
+
+    (centre,) = _crosswalks(ctx)
+    assert centre["route_m"] == pytest.approx(32.0)
+    (wide,) = _crosswalks_ahead(ctx, straight_route(), Pose.identity(), 1.0)
+    assert wide["route_m"] == pytest.approx(31.75)
+    assert wide["position"] == pytest.approx([32.0, 0.0])
+    # Square to the route, the front reaches it where the route does.
+    square = tmp_path / "square"
+    square.mkdir()
+    ctx = dataclasses.replace(ctx, map=_lanelet_map(square, [_crosswalk(30.0)]))
+    (found,) = _crosswalks_ahead(ctx, straight_route(), Pose.identity(), 1.0)
+    assert found["route_m"] == pytest.approx(30.0)
+
+
 def test_without_a_readable_lanelet2_map_there_is_none(tmp_path, caplog):
     ctx = context(route=straight_route())
     assert _crosswalks(ctx) == []
