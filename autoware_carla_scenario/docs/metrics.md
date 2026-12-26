@@ -1074,11 +1074,14 @@ when it is not finite, a CriMe BTN of infinity say: the result files are
 strict JSON, which has no `NaN` or `Infinity`, and any value of a result that
 is not finite is written as `null`). A metric condition the run was not
 judged on -- its metric is heavy and the heavy metrics are off, the run
-recorded no frame, or judging the metrics of a run that had already failed
-raised (below) -- neither fails nor passes it, and its status says so: the
-message `not judged: heavy metrics off` (or `not judged: no frame recorded`,
-or `not judged: ` and the error, `not judged: CommonRoadWorkerError: ...`),
-and `"judged": false` and the `reason` in its details. In the
+recorded no frame, judging the metrics of a run that had already failed
+raised (below), or the run was invalid (an invalid condition ended it,
+[Why a run was invalid](usage.md#why-a-run-was-invalid)) -- neither fails nor passes it, and its
+status says so: the message `not judged: heavy metrics off` (or
+`not judged: no frame recorded`, `not judged: ` and the error,
+`not judged: CommonRoadWorkerError: ...`, or
+`not judged: the run was invalid`), and `"judged": false` and the `reason` in
+its details. In the
 [Scenario Editor](scenario_editor.md) it is the **Metric** card, under World,
 with its **Max NG seconds**.
 

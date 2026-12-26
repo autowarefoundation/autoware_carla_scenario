@@ -1859,7 +1859,7 @@ A sweep's `sweep.odd_sample.tire_friction` and `sweep.odd_sample.visibility`
 and a route search's `ego_goal` ([Logical Scenarios](logical_scenarios.md))
 are read the same way, except that a missing or null one is true.
 `autoware.launcher.rosdep` ([Autoware](autoware.md)) is read the same way,
-and so is `metrics.heavy` ([Metrics](metrics.md)), except that a null one
+and so is `metrics.heavy` ([Metric conditions](metrics.md#metric-conditions)), except that a null one
 leaves the decision to `$AUTOWARE_CARLA_SCENARIO_HEAVY_METRICS`; a batch is
 refused for a bad one in any of its cases before the first case runs.
 
@@ -2612,7 +2612,10 @@ verdict is `invalid`, and its result has an `invalid` record instead of a
   failure on it is not about the scenario. The fail conditions that held too
   are named in `also_triggered`, and stay `satisfied` in
   `condition_statuses`, so a collision is never hidden.
-- **What an invalid run skips:** its metric conditions are not judged, and
+- **What an invalid run skips:** its metric conditions are not judged --
+  each status reads `not judged: the run was invalid`, with `"judged": false`
+  and the `reason` in its details
+  ([Judging a run on a metric](metrics.md#judging-a-run-on-a-metric)) -- and
   its coverage file records no outcome, so no failure rate counts it.
 - **Not allowed:** a `MetricCondition`, judged once the run is over, is
   refused as an invalid condition, as it is as a pass condition.
