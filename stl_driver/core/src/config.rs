@@ -485,6 +485,11 @@ impl Limits {
             ("max_lat_accel_mps2", self.max_lat_accel_mps2),
             ("max_curvature_per_m", self.max_curvature_per_m),
             ("emergency_decel_mps2", self.emergency_decel_mps2),
+            // Magnitudes, as `max_decel_mps2` is: at zero or below the speed
+            // reference never slows (or never speeds up), and NaN poisons
+            // every speed the reference reckons from them.
+            ("pace_accel_mps2", self.pace_accel_mps2),
+            ("pace_decel_mps2", self.pace_decel_mps2),
         ] {
             if !value.is_finite() || value <= 0.0 {
                 return Err(Error::new(format!(
@@ -1304,6 +1309,26 @@ mod tests {
         let text = serde_json::to_string(&config).unwrap();
         let back: StlDriverConfig = serde_json::from_str(&text).unwrap();
         assert_eq!(back.limits.route_ends_within_m, f64::INFINITY);
+    }
+
+    #[test]
+    fn the_pace_accelerations_must_be_positive_and_finite() {
+        let defaults = StlDriverConfig::default();
+        assert!(defaults.limits.validate().is_ok());
+        assert!(defaults.validate().is_ok());
+        for name in ["pace_accel_mps2", "pace_decel_mps2"] {
+            for (value, shown) in [
+                (json!(0.0), "0.0"),
+                (json!(-1.5), "-1.5"),
+                (json!("nan"), "nan"),
+            ] {
+                let error = config_from_value(&json!({"limits": {name: value}}), None)
+                    .unwrap_err()
+                    .to_string();
+                let message = format!("{name} must be positive, got {shown}");
+                assert!(error.contains(&message), "{error} lacks {message}");
+            }
+        }
     }
 
     #[test]
