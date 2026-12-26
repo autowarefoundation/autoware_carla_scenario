@@ -3730,6 +3730,191 @@ def test_a_cancelled_lane_change_is_dropped_and_its_mode_given_back() -> None:
     assert traci.modes == modes
 
 
+class _ReleasedLaneChangeTraci:
+    """The TraCI calls a lane change, a release mid-way and a resume make, on
+    one vehicle on lane 0 of a two-lane edge (#4203)."""
+
+    OWN_LANE_CHANGE_MODE = 1621
+    OWN_SPEED_MODE = 31
+    OWN_MAX_LATERAL_SPEED = 1.0
+
+    def __init__(self) -> None:
+        self.vehicle = self
+        self.lane = self
+        self.speed_mode = self.OWN_SPEED_MODE
+        self.lane_change_mode = self.OWN_LANE_CHANGE_MODE
+        self.max_lateral_speed = self.OWN_MAX_LATERAL_SPEED
+        self.lateral_accel = "1.5"
+        self.distance = 0.0
+        self.speeds: list[float] = []
+        self.sublane_moves: list[float] = []
+        self.lane_changes: list[int] = []
+
+    def getIDList(self) -> list[str]:
+        # Published, the released vehicle stays in SUMO.
+        return ["veh0"]
+
+    def getTeleportingIDList(self) -> list[str]:
+        return []
+
+    def getDistance(self, sumo_id: str) -> float:
+        return self.distance
+
+    def getSpeedMode(self, sumo_id: str) -> int:
+        return self.speed_mode
+
+    def setSpeedMode(self, sumo_id: str, mode: int) -> None:
+        self.speed_mode = mode
+
+    def getLaneChangeMode(self, sumo_id: str) -> int:
+        return self.lane_change_mode
+
+    def setLaneChangeMode(self, sumo_id: str, mode: int) -> None:
+        self.lane_change_mode = mode
+
+    def getMaxSpeedLat(self, sumo_id: str) -> float:
+        return self.max_lateral_speed
+
+    def setMaxSpeedLat(self, sumo_id: str, speed: float) -> None:
+        self.max_lateral_speed = speed
+
+    def getParameter(self, sumo_id: str, key: str) -> str:
+        return self.lateral_accel
+
+    def setParameter(self, sumo_id: str, key: str, value: str) -> None:
+        self.lateral_accel = value
+
+    def getLaneIndex(self, sumo_id: str) -> int:
+        return 0
+
+    def getRoadID(self, sumo_id: str) -> str:
+        return "E0"
+
+    def getLaneID(self, sumo_id: str) -> str:
+        return "E0_0"
+
+    def getVehicleClass(self, sumo_id: str) -> str:
+        return "passenger"
+
+    def getChangePermissions(self, lane_id: str, step: int) -> list[str]:
+        return ["passenger"]
+
+    def getWidth(self, lane_id: str) -> float:
+        return 3.5
+
+    def getLateralLanePosition(self, sumo_id: str) -> float:
+        return 0.0
+
+    def changeSublane(self, sumo_id: str, lateral: float) -> None:
+        self.sublane_moves.append(lateral)
+
+    def changeLane(self, sumo_id: str, lane: int, duration: float) -> None:
+        self.lane_changes.append(lane)
+
+    def setSpeed(self, sumo_id: str, speed: float) -> None:
+        self.speeds.append(speed)
+
+    def setColor(self, sumo_id: str, color: Any) -> None:
+        pass
+
+
+def _released_lane_change_backend() -> tuple[Any, _ReleasedLaneChangeTraci, Any]:
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    backend = SumoTrafficBackend(SumoBackendConfig(scenario_vehicles="sumo"))
+    traci = _ReleasedLaneChangeTraci()
+    backend._running = True
+    backend._traci = traci
+    actor = SimpleNamespace(id=7, attributes={}, disable_constant_velocity=lambda: None)
+    entity = SimpleNamespace(actor=actor, role_name="npc")
+    backend._driven["veh0"] = entity
+    return backend, traci, entity
+
+
+@pytest.mark.parametrize(
+    ("start_after_m", "lane_change_length_m"),
+    [(0.0, 20.0), (30.0, 0.0), (30.0, 20.0)],
+    ids=["stretched", "delayed", "delayed-stretched"],
+)
+def test_a_vehicle_released_mid_lane_change_resumes_with_its_own_lane_changes(
+    start_after_m: float, lane_change_length_m: float
+) -> None:
+    """Released while a lane change waits for its ``start_after_m`` or is
+    stretched over its ``lane_change_length_m``, a vehicle has the lane
+    change dropped, as cancel_lane_change drops it: it is not carried out on
+    the vehicle CARLA drives, and resume() gives the vehicle its own
+    lane-change mode back, not the one the lane change set (#4203)."""
+    from autoware_carla_scenario.traffic.sumo.options import (
+        _LANE_CHANGE_MODE_EXTERNAL,
+    )
+
+    backend, traci, entity = _released_lane_change_backend()
+    backend.change_lane(
+        entity, None, LaneChangeDirection.LEFT, start_after_m, lane_change_length_m
+    )
+    assert "veh0" in backend._lane_change_requests
+    assert traci.lane_change_mode == _LANE_CHANGE_MODE_EXTERNAL
+    if lane_change_length_m > 0.0 and start_after_m <= 0.0:
+        assert traci.max_lateral_speed != traci.OWN_MAX_LATERAL_SPEED
+        assert backend._lane_targets["veh0"] == 1
+    # Held back for one ahead (_slow_for_way_ahead): given its own speed back.
+    backend._lane_change_requests["veh0"].slowed = True
+
+    backend.release(entity, None)
+    assert traci.speeds == [-1.0]
+    assert backend._lane_change_requests == {}
+    assert "veh0" not in backend._lane_targets
+    assert traci.max_lateral_speed == traci.OWN_MAX_LATERAL_SPEED
+    assert traci.lateral_accel == "1.5"
+    # Published: CARLA's lane changes, not SUMO's.
+    assert traci.lane_change_mode == _LANE_CHANGE_MODE_EXTERNAL
+    assert backend._handed[id(entity)] == (
+        "veh0",
+        traci.OWN_SPEED_MODE,
+        traci.OWN_LANE_CHANGE_MODE,
+    )
+    # Driven far past where the lane change was to start and end: nothing
+    # of it is carried out on the vehicle CARLA drives.
+    traci.distance = 100.0
+    backend._carry_out_lane_changes()
+    assert traci.sublane_moves == [] and traci.lane_changes == []
+    assert traci.lane_change_mode == _LANE_CHANGE_MODE_EXTERNAL
+
+    backend.resume(entity, None)
+    assert traci.lane_change_mode == traci.OWN_LANE_CHANGE_MODE
+    assert traci.speed_mode == traci.OWN_SPEED_MODE
+    assert backend._lane_change_requests == {}
+    assert not backend.lane_change_finished(entity, None)
+
+
+def test_a_vehicle_released_with_no_lane_change_pending_resumes_as_it_was() -> None:
+    """Released with no lane change waiting nor stretched -- one asked for at
+    once is SUMO's own -- a vehicle is handed over and back as before, its
+    target lane kept."""
+    from autoware_carla_scenario.traffic.sumo.options import (
+        _LANE_CHANGE_MODE_EXTERNAL,
+        _SPEED_MODE_EXTERNAL,
+    )
+
+    backend, traci, entity = _released_lane_change_backend()
+    backend.change_lane(entity, None, LaneChangeDirection.LEFT, 0.0, 0.0)
+    assert traci.lane_changes == [1]
+    assert backend._lane_change_requests == {}
+    speeds = list(traci.speeds)
+
+    backend.release(entity, None)
+    assert backend._lane_targets == {"veh0": 1}
+    assert traci.speeds == speeds  # nothing given back
+    assert traci.speed_mode == _SPEED_MODE_EXTERNAL
+    assert traci.lane_change_mode == _LANE_CHANGE_MODE_EXTERNAL
+    assert traci.max_lateral_speed == traci.OWN_MAX_LATERAL_SPEED
+
+    backend.resume(entity, None)
+    assert traci.lane_change_mode == traci.OWN_LANE_CHANGE_MODE
+    assert traci.speed_mode == traci.OWN_SPEED_MODE
+    assert backend._lane_targets == {"veh0": 1}
+
+
 @needs_sumo
 def test_ambient_traffic_is_mirrored_into_carla_and_cleaned_up(
     crossroads: Path, tmp_path: Path

@@ -2801,7 +2801,8 @@ class SumoTrafficBackend(TrafficBackend):
 
         The vehicle stays in SUMO -- SUMO's own traffic still has to see it --
         but as one CARLA drives, like the ego: its pose is pushed in every tick
-        rather than pulled out.
+        rather than pulled out.  A lane change it waits to start or is
+        stretched over is dropped, as :meth:`cancel_lane_change` drops it.
         """
         if self._tm_drives_scenario:
             self._tm.release(entity, world)
@@ -2815,6 +2816,11 @@ class SumoTrafficBackend(TrafficBackend):
             # Not in SUMO yet: start() publishes it rather than driving it.
             return
         self._driven.pop(sumo_id, None)
+        # A lane change still waiting or being stretched is dropped, as
+        # cancel_lane_change drops it: carried on, it would act on a vehicle
+        # CARLA drives, and the lane-change mode saved below would be its
+        # external one, SUMO's lane changes off after resume() (#4203).
+        self._drop_released_lane_change(sumo_id)
         actor = getattr(entity, "actor", None)
         if actor is None:
             return
@@ -2827,6 +2833,30 @@ class SumoTrafficBackend(TrafficBackend):
             speed_mode = modes[0] if unstuck is None else unstuck
             self._handed[id(entity)] = (sumo_id, speed_mode, modes[1])
         logger.info("SUMO: %s released; it is published from CARLA now", sumo_id)
+
+    def _drop_released_lane_change(self, sumo_id: str) -> None:
+        """Drop the lane change *sumo_id* waits to start or is stretched over,
+        released mid-way, and give it its own lane changes, lateral limits and
+        speed back; its lane change never reads as finished.  One SUMO was
+        asked for at once (``changeLane``) is left as it is."""
+        pending = self._lane_change_requests.pop(sumo_id, None)
+        if pending is None:
+            return
+        self._lane_targets.pop(sumo_id, None)
+        try:
+            self._end_lane_change_request(pending)
+        except Exception as exc:  # noqa: BLE001 - one must not end the run
+            logger.warning(
+                "SUMO could not drop the lane change of released %s: %s",
+                sumo_id,
+                exc,
+            )
+            return
+        logger.info(
+            "SUMO: %s released; the %s lane change asked of it will not happen",
+            sumo_id,
+            pending.direction.value,
+        )
 
     def resume(self, entity: Any, world: Any) -> None:
         """Drive *entity* in SUMO again, from where CARLA has it now.
