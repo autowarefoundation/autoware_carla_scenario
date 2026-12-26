@@ -824,6 +824,26 @@ the pass's move is, from the ego's own lane -- waits for its side's
 indicator however the stopped thing ahead is judged (a wall at the kerb
 reads as a parked vehicle).
 
+A lane change -- the route's, or to an offset the runtime asks for --
+that the indicator no longer holds still waits, the indicator on, while
+traffic coming up behind in the lane it moves into would be alongside the
+ego before it is across (#3563; `lane_change_way_blocked` is 1 in
+`debug_scalars` while it does).  `collision_free` leaves such a road user
+out until a plan moves towards it (above), and a plan's lateral offset,
+once it does, is too slow to get back: the ego moved out in front of a car
+closing at 8 m/s from 10 m back and was struck in its side.  The check is
+the pass's (`way_round_is_clear`, below) with two differences.  Only road
+users not yet clear ahead of the ego's front count: one ahead is followed,
+and `collision_free` keeps the ego off it.  And the band's back end keeps
+up with the ego, moving on at its speed now, where a pass's stays where
+the ego is, since a pass may stop out in the next lane: a road user slower
+than the ego falls back from it and is no reason to wait, so one that
+yields is let by.  The move is looked over until the ego is across -- its
+offset settled, `offset_settle_m` on -- and a plan horizon after.  Once
+the ego has left its lane (by `lane_change_settled_m`) the move is not
+held again, and the way back from going round something is not held at
+all: either would leave the ego standing out of its lane.
+
 The command changes only when the choice does; the runtime holds the last
 one.
 

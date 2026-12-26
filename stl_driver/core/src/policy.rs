@@ -19,8 +19,8 @@ use crate::jsonf;
 use crate::optimizer::{Clock, Optimizer, PlanSolution};
 use crate::passing::{
     choose_pass, find_stopped_obstacle, is_parked, on_any_box, pass_back_m, pass_offsets,
-    pass_shift, share_a_box, way_round_is_clear, BoxXY, Obstacle, PassGeometry, PassSweep,
-    PassingHistory, STALL_WAIT_S, STALL_WIDEN_MPS,
+    pass_shift, share_a_box, way_across_is_clear, way_round_is_clear, BoxXY, Obstacle,
+    PassGeometry, PassSweep, PassingHistory, STALL_WAIT_S, STALL_WIDEN_MPS,
 };
 use crate::perception::{
     actors_in_rig, coming_from_behind, forecast_actors, light_requires_stop, pad_actor_discs,
@@ -572,6 +572,26 @@ impl StlDriver {
             held = None;
             indicator_scalars.set("lane_change_unsignalled", 1.0);
         }
+        // A lane change, the route's or the runtime's, not yet set out on
+        // waits too, its indicator lit, while a road user coming up behind
+        // in the lane it moves into would be alongside the ego before it is
+        // across (`way_across_is_clear`, #3563). Not the way back from going
+        // round something: that would leave the ego standing out of its lane.
+        if held.is_none() && pass_target.is_none() && !returning {
+            if let (Some(here), Some(frame)) = (ego_offset, published.as_ref()) {
+                if self.lane_change_blocked(
+                    input,
+                    &anchor,
+                    frame,
+                    offset_here,
+                    move_m,
+                    target_speed,
+                ) {
+                    held = Some(here);
+                    indicator_scalars.set("lane_change_way_blocked", 1.0);
+                }
+            }
+        }
         if passing {
             self.memory.pass_back = true;
         } else if lane_change_m.abs() < self.config.signalling.lane_change_settled_m {
@@ -754,6 +774,56 @@ impl StlDriver {
             _ => return true,
         };
         lit_s < signalling.lane_change_lead_s
+    }
+
+    /// Whether a lane change of `move_m` to `target_m` across the route as
+    /// published (`frame`) has to wait for traffic: it is one to signal
+    /// (`Signalling::lane_change_min_m`), the ego has not yet left its lane
+    /// (by `lane_change_settled_m`), and the way across is not clear
+    /// ([`way_across_is_clear`]) until the ego is across -- its offset
+    /// settled, [`crate::rollout::offset_settle_m`] on -- and a plan
+    /// horizon after ([`PassSweep`]).
+    fn lane_change_blocked(
+        &self,
+        input: &StepInput,
+        anchor: &Pose,
+        frame: &Frame,
+        target_m: f64,
+        move_m: f64,
+        target_speed: f64,
+    ) -> bool {
+        let signalling = &self.config.signalling;
+        let (table, station0, here) = frame;
+        let in_lane = self
+            .memory
+            .lane_anchor_m
+            .is_none_or(|lane| (here - lane).abs() < signalling.lane_change_settled_m);
+        if move_m.abs() < signalling.lane_change_min_m || !in_lane {
+            return false;
+        }
+        let actors = actors_in_rig(&input.actors, anchor);
+        let to_rig = anchor.inverse();
+        let velocities: Vec<P2> = input
+            .actors
+            .iter()
+            .map(|a| {
+                let v = to_rig.rotate(a.velocity_mps);
+                [v[0], v[1]]
+            })
+            .collect();
+        let back = station0 + crate::rollout::offset_settle_m(&self.config);
+        let sweep = PassSweep::new(&self.config, *station0, back, input.speed_mps, target_speed);
+        !way_across_is_clear(
+            &actors,
+            &velocities,
+            table,
+            *here,
+            target_m,
+            input.speed_mps,
+            &sweep,
+            &self.pass_geometry,
+            &self.config.passing,
+        )
     }
 
     /// The shift round a stopped vehicle when the passing rules call for one
