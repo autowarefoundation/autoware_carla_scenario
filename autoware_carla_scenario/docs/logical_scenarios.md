@@ -2020,17 +2020,29 @@ hides changes tick by tick, and is asked during the run by two conditions
   1.7 m). For what is not in the scene yet.
 
 With `state: HIDDEN` (the default) the condition holds while the target is in
-a blind spot; with `state: VISIBLE`, while some of it is seen. What hides:
+a blind spot; with `state: VISIBLE`, while some of it is seen. What hides is
+in two layers:
 
-* The **bounding box** of every other vehicle, pedestrian and prop
+* **`DYNAMIC`**: the **bounding box** of every other vehicle, pedestrian and prop
   (`static.prop.*`) in the scene, moving or not, where it stands on that tick,
   in three dimensions: an adult's head is seen over a low car, a child behind
   it is not. The observer and the target hide nothing, and neither does an
   entity still parked under the map.
-* The map's **static background**, where it has one (as for a sight distance,
-  above), unless `static_background: false`. Unlike a search, the condition
-  runs on any map: without a point cloud map only road users and props hide
-  (said once in the log). A CARLA map's own building meshes are never read.
+  A parked car is an actor too, so it is in this layer.
+* **`STATIC`**: the map's **static background**, its point cloud map (as for a
+  sight distance, above). A CARLA map's own building meshes are never read.
+
+`layer` says which hides, so a scenario of the map's blind spots and one of the
+traffic's can be written apart:
+
+| `layer` | What hides | On a map without a point cloud map |
+|---|---|---|
+| `ALL` (default) | Both, each sight line cut by either | Road users and props only (said once in the log) |
+| `DYNAMIC` | Road users and props only, as if there were no buildings | The same |
+| `STATIC` | The static background only, as if the road were empty | The run fails, saying so: nothing could ever hide |
+
+To ask that the traffic hides what the map alone does not, put a `DYNAMIC`
+`HIDDEN` card and a `STATIC` `VISIBLE` one under an `all`.
 
 The observer looks all round, at any distance, from `eye_height` (1.2 m) above
 the bottom of its box, at its middle. It sees the target when the straight line

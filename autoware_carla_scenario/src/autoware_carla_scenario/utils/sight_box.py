@@ -36,6 +36,25 @@ def _direction(vector: Union["carla.Vector3D", "carla.Location"]) -> Point3:
     return float(vector.x), float(vector.y), float(vector.z)
 
 
+def _axes(rotation: "carla.Rotation") -> tuple[Point3, Point3, Point3]:
+    """The forward, right and up directions of *rotation*, as Unreal turns an
+    actor: a positive pitch lifts its nose.  Not the transform's own
+    ``get_forward_vector()`` and the like, whose pitch the ``ue5-dev`` client
+    turns the other way."""
+    roll, pitch, yaw = (
+        math.radians(float(angle))
+        for angle in (rotation.roll, rotation.pitch, rotation.yaw)
+    )
+    cr, sr = math.cos(roll), math.sin(roll)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    return (
+        (cp * cy, cp * sy, sp),
+        (sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp),
+        (-cr * sp * cy - sr * sy, sr * cy - cr * sp * sy, cr * cp),
+    )
+
+
 @dataclass(frozen=True)
 class SightBox:
     """A box in CARLA's world: its centre, the unit directions of its length,
@@ -50,11 +69,7 @@ class SightBox:
         """*actor*'s bounding box where it stands: CARLA gives its centre in
         the actor's own frame, off its origin."""
         transform = actor.get_transform()
-        axes = (
-            _direction(transform.get_forward_vector()),
-            _direction(transform.get_right_vector()),
-            _direction(transform.get_up_vector()),
-        )
+        axes = _axes(transform.rotation)
         box = actor.bounding_box
         centre = _along(_direction(transform.location), axes, _direction(box.location))
         return cls(centre, axes, _direction(box.extent))

@@ -758,6 +758,7 @@ def build_entity_sight_condition(
     """Build an :class:`EntitySightCondition`."""
     from ..conditions import EntitySightCondition  # noqa: PLC0415
     from ..conditions import SightState  # noqa: PLC0415
+    from ..conditions import SightLayer  # noqa: PLC0415
 
     params = compiled.params
     return EntitySightCondition(
@@ -765,7 +766,7 @@ def build_entity_sight_condition(
         target=str(params["target"]),
         state=SightState[str(params["state"])],
         eye_height=params["eye_height"],
-        static_background=params["static_background"],
+        layer=SightLayer[str(params["layer"])],
         label=compiled.label,
     )
 
@@ -779,6 +780,7 @@ def build_place_sight_condition(
     from ..conditions import PlaceSightCondition  # noqa: PLC0415
     from ..trajectory.authoring import authored_place  # noqa: PLC0415
     from ..conditions import SightState  # noqa: PLC0415
+    from ..conditions import SightLayer  # noqa: PLC0415
 
     params = compiled.params
     position = authored_place(
@@ -795,7 +797,7 @@ def build_place_sight_condition(
         width=params["width"],
         height=params["height"],
         eye_height=params["eye_height"],
-        static_background=params["static_background"],
+        layer=SightLayer[str(params["layer"])],
         label=compiled.label,
     )
 

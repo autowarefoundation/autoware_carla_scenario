@@ -17,7 +17,7 @@ from .entity_lane_position import (
 )
 from .entity_position_distance import EntityPositionDistanceCondition
 from .relative_speed import RelativeSpeedCondition
-from .sight import EntitySightCondition, PlaceSightCondition, SightState
+from .sight import EntitySightCondition, PlaceSightCondition, SightLayer, SightState
 from .speed import SpeedCondition, SpeedCoordinateSystem, SpeedDirection
 from .standstill import StandstillCondition
 from .temporary_stop import TemporaryStopCondition
@@ -47,6 +47,7 @@ __all__ = [
     "PlaceSightCondition",
     "RelativeSpeedCondition",
     "RequestedIndicator",
+    "SightLayer",
     "SightState",
     "SpeedCondition",
     "SpeedCoordinateSystem",

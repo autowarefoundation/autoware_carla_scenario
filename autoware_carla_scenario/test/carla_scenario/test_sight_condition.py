@@ -15,13 +15,14 @@ from autoware_carla_scenario import (
     CarlaWorldPose,
     EntitySightCondition,
     PlaceSightCondition,
+    SightLayer,
     SightState,
 )
 from autoware_carla_scenario.authoring.models import ScenarioDocument
 from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.driver import renderer
 from autoware_carla_scenario.driver.actor_visibility import StaticBackground
-from autoware_carla_scenario.utils.sight_box import SightBox
+from autoware_carla_scenario.utils.sight_box import SightBox, _axes
 
 CAR = (4.6, 2.0, 1.5)
 TRUCK = (8.0, 2.5, 3.5)
@@ -82,7 +83,7 @@ def _ped(size: tuple[float, float, float] = ADULT, x: float = 20.0) -> Any:
 
 def _hidden(world: Any, **kwargs: Any) -> bool:
     """Whether 'ped' is hidden from the ego; exactly one state holds."""
-    kwargs.setdefault("static_background", False)
+    kwargs.setdefault("layer", SightLayer.DYNAMIC)
     hidden = EntitySightCondition("Ego", "ped", label="h", **kwargs)
     visible = EntitySightCondition(
         "Ego", "ped", state=SightState.VISIBLE, label="v", **kwargs
@@ -98,7 +99,7 @@ def test_nothing_between_is_visible() -> None:
 
 def test_a_truck_between_hides_and_is_named() -> None:
     world = _world(_ego(), _ped(), _actor(3, "truck", TRUCK, 12.0))
-    condition = EntitySightCondition("Ego", "ped", static_background=False, label="h")
+    condition = EntitySightCondition("Ego", "ped", layer=SightLayer.DYNAMIC, label="h")
     result = condition.check(world, 1.0)
     assert result is not None and result.passed
     assert "truck" in result.message
@@ -152,6 +153,18 @@ def test_a_pitched_box_is_pitched() -> None:
     assert not box.cuts((-3.0, -5.0, 3.5), (-3.0, 5.0, 3.5))
 
 
+def test_the_axes_are_unreals_whatever_the_client() -> None:
+    # Read off the angles: the ue5-dev client's own vectors turn the pitch
+    # the other way.  A quarter turn about each axis.
+    def axes(**angles: float) -> list[tuple[float, ...]]:
+        rotation = carla.Rotation(**angles)
+        return [tuple(round(v, 6) + 0.0 for v in a) for a in _axes(rotation)]
+
+    assert axes(pitch=90.0) == [(0, 0, 1), (0, 1, 0), (-1, 0, 0)]
+    assert axes(yaw=90.0) == [(0, 1, 0), (-1, 0, 0), (0, 0, 1)]
+    assert axes(roll=90.0) == [(1, 0, 0), (0, 0, -1), (0, 1, 0)]
+
+
 def test_a_line_along_a_side_is_not_cut() -> None:
     box = SightBox.standing(0.0, 0.0, 0.0, 0.0, 4.0, 2.0, 2.0)
     assert not box.cuts((-9.0, 1.0, 1.0), (9.0, 1.0, 1.0))
@@ -173,7 +186,7 @@ def test_props_hide_and_what_is_parked_under_the_map_does_not() -> None:
 @pytest.mark.parametrize("state", list(SightState))
 def test_an_absent_or_parked_entity_is_neither(state: SightState) -> None:
     condition = EntitySightCondition(
-        "Ego", "ped", state, static_background=False, label="c"
+        "Ego", "ped", state, layer=SightLayer.DYNAMIC, label="c"
     )
     parked = _actor(2, "ped", ADULT, 20.0, z=-500.0, kind="walker.any")
     assert condition.check(_world(_ego()), 0.0) is None
@@ -218,7 +231,7 @@ def test_the_static_background_hides_too(monkeypatch: pytest.MonkeyPatch) -> Non
     # Half behind the wall, half behind a truck: hidden by both.
     truck = _actor(3, "truck", TRUCK, 12.0, 1.2)
     assert not _hidden(_world(_ego(), _ped(), truck))
-    assert _hidden(_world(_ego(), _ped(), truck), static_background=True)
+    assert _hidden(_world(_ego(), _ped(), truck), layer=SightLayer.ALL)
     # What road users hide already is not asked of the background.
     asked = wall.asked
     truck = _actor(3, "truck", TRUCK, 12.0)
@@ -226,9 +239,38 @@ def test_the_static_background_hides_too(monkeypatch: pytest.MonkeyPatch) -> Non
     assert wall.asked == asked
 
 
+def test_each_layer_hides_on_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        renderer, "static_background", lambda reader: StaticBackground(_Wall(15.0))
+    )
+    behind_wall = _actor(2, "ped", ADULT, 20.0, -3.0, kind="walker.any")
+    truck = _actor(3, "truck", TRUCK, 12.0)
+    open_road = _world(_ego(), behind_wall)
+    in_traffic = _world(
+        _ego(), _actor(2, "ped", ADULT, 20.0, 0.5, kind="walker.any"), truck
+    )
+    held = {
+        layer: (_hidden(open_road, layer=layer), _hidden(in_traffic, layer=layer))
+        for layer in SightLayer
+    }
+    assert held == {
+        SightLayer.ALL: (True, True),
+        SightLayer.DYNAMIC: (False, True),
+        SightLayer.STATIC: (True, False),
+    }
+
+
+def test_a_map_without_a_background(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(renderer, "static_background", lambda reader: None)
+    world = _world(_ego(), _ped(), _actor(3, "truck", TRUCK, 12.0))
+    assert _hidden(world, layer=SightLayer.ALL)
+    with pytest.raises(ValueError, match="layer STATIC needs the point cloud map"):
+        _hidden(world, layer=SightLayer.STATIC)
+
+
 def test_a_place_is_hidden_before_anyone_stands_there() -> None:
     condition = PlaceSightCondition(
-        "Ego", CarlaWorldPose(20.0, 0.0, 0.0, 0.0), static_background=False, label="p"
+        "Ego", CarlaWorldPose(20.0, 0.0, 0.0, 0.0), layer=SightLayer.DYNAMIC, label="p"
     )
     assert condition.check(_world(_ego()), 0.0) is None
     truck = _actor(3, "truck", TRUCK, 12.0)
@@ -240,7 +282,7 @@ def test_a_place_is_hidden_before_anyone_stands_there() -> None:
         "Ego",
         CarlaWorldPose(20.0, 0.0, 0.0, 0.0),
         height=1.0,
-        static_background=False,
+        layer=SightLayer.DYNAMIC,
         label="p",
     )
     assert low.check(_world(_ego(), car), 0.0) is not None
@@ -252,7 +294,7 @@ def test_a_place_is_hidden_before_anyone_stands_there() -> None:
         {"state": "GONE"},
         {"eye_height": -1.0},
         {"eye_height": float("nan")},
-        {"static_background": "false"},
+        {"layer": "WALLS"},
         {"length": 0.0},
         {"height": 0.0},
         {"height": True},

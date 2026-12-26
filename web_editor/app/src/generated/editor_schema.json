@@ -10295,8 +10295,8 @@
         "unit": "",
         "details": [
           "state",
-          "eye_height",
-          "static_background"
+          "layer",
+          "eye_height"
         ]
       },
       "fields": [
@@ -10370,13 +10370,26 @@
           "maximum": null
         },
         {
-          "name": "static_background",
-          "label": "Static background hides too",
-          "kind": "bool",
-          "default": true,
-          "options": [],
+          "name": "layer",
+          "label": "Hidden by",
+          "kind": "select",
+          "default": "ALL",
+          "options": [
+            {
+              "value": "ALL",
+              "label": "Road users, props and static background"
+            },
+            {
+              "value": "DYNAMIC",
+              "label": "Road users and props only"
+            },
+            {
+              "value": "STATIC",
+              "label": "Static background only"
+            }
+          ],
           "unit": "",
-          "help": "The buildings, walls and hedges of the map's point cloud map, on a content pack's Autoware map that has one; elsewhere only road users and props hide.",
+          "help": "Which layer hides.  Road users and props: their bounding boxes, moving or not.  Static background: the buildings, walls and hedges of the point cloud map of a content pack's Autoware map; alone, it is refused at run time on a map without one.",
           "required": false,
           "place": "watched",
           "item_fields": [],
@@ -10407,8 +10420,8 @@
         "details": [
           "s",
           "state",
-          "eye_height",
-          "static_background"
+          "layer",
+          "eye_height"
         ]
       },
       "fields": [
@@ -10572,13 +10585,26 @@
           "maximum": null
         },
         {
-          "name": "static_background",
-          "label": "Static background hides too",
-          "kind": "bool",
-          "default": true,
-          "options": [],
+          "name": "layer",
+          "label": "Hidden by",
+          "kind": "select",
+          "default": "ALL",
+          "options": [
+            {
+              "value": "ALL",
+              "label": "Road users, props and static background"
+            },
+            {
+              "value": "DYNAMIC",
+              "label": "Road users and props only"
+            },
+            {
+              "value": "STATIC",
+              "label": "Static background only"
+            }
+          ],
           "unit": "",
-          "help": "The buildings, walls and hedges of the map's point cloud map, on a content pack's Autoware map that has one; elsewhere only road users and props hide.",
+          "help": "Which layer hides.  Road users and props: their bounding boxes, moving or not.  Static background: the buildings, walls and hedges of the point cloud map of a content pack's Autoware map; alone, it is refused at run time on a map without one.",
           "required": false,
           "place": "watched",
           "item_fields": [],

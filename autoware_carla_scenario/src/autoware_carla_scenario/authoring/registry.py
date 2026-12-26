@@ -4753,15 +4753,21 @@ def _sight_eye_fields() -> tuple[FieldSpec, ...]:
             help="Above the bottom of the observer's bounding box, at its middle.",
         ),
         FieldSpec(
-            name="static_background",
-            label="Static background hides too",
-            kind="bool",
-            default=True,
+            name="layer",
+            label="Hidden by",
+            kind="select",
+            default="ALL",
+            options=(
+                SelectOption("ALL", "Road users, props and static background"),
+                SelectOption("DYNAMIC", "Road users and props only"),
+                SelectOption("STATIC", "Static background only"),
+            ),
             required=False,
             help=(
-                "The buildings, walls and hedges of the map's point cloud map, "
-                "on a content pack's Autoware map that has one; elsewhere only "
-                "road users and props hide."
+                "Which layer hides.  Road users and props: their bounding "
+                "boxes, moving or not.  Static background: the buildings, walls "
+                "and hedges of the point cloud map of a content pack's Autoware "
+                "map; alone, it is refused at run time on a map without one."
             ),
         ),
     )
@@ -4778,7 +4784,7 @@ register_condition_spec(
             metric="Sight",
             subject="observer",
             target="target",
-            details=("state", "eye_height", "static_background"),
+            details=("state", "layer", "eye_height"),
         ),
         fields=(
             _entity_field("observer", "Observer"),
@@ -4822,7 +4828,7 @@ register_condition_spec(
             subject="observer",
             target="lanelet_id",
             target_prefix="Lanelet",
-            details=("s", "state", "eye_height", "static_background"),
+            details=("s", "state", "layer", "eye_height"),
         ),
         fields=(
             _entity_field("observer", "Observer"),
