@@ -101,8 +101,14 @@ zero, saturated above -- without summoning the emergency plan.  Only
 `speed_limit` has it: all it ever asks for is less speed.  That is not free
 of safety trades -- braking can shrink the clearance to an actor behind or
 crossing -- but to a lower target it never asks for more braking than a
-comfortable slow-down: `limits.pace_accel_mps2` (1.5 m/s^2 by default), eased
-in and out at the plan's jerk limit (the speed reference, below).  A plan
+comfortable slow-down: `limits.pace_decel_mps2` (1.5 m/s^2 by default), eased
+in and out at the plan's jerk limit (the speed reference, below).  It is its
+own setting, apart from `limits.pace_accel_mps2`, the pace speeding up is held
+to: requirements often allow far more braking than speeding up (a campaign's
+0.8 m/s^2 of acceleration, pace 0.64, against 2.0 m/s^2 of braking), and
+braking towards a lower speed ahead at the pace started too late.  From
+8.5-10.7 m/s 40 m short of a turn capped at 2.778 m/s, the ego took the turn
+at about 3.1 m/s, or braked at 2.6 m/s^2 at the end.  A plan
 that slows down at least that fast meets it, and braking harder earns it
 nothing, so the rule never pays for braking beyond that rate at the cost of a
 safety rule.  Two cases ask for more: a stop request, and a speed zone ahead
@@ -132,7 +138,7 @@ what is "posted" is the simulator's default.
 The limit a row is judged against is never lower than the *speed
 reference* there (`rollout::speed_reference`, computed once a step): a
 comfortable slow-down from the measured speed and acceleration to the
-target, braking at no more than `limits.pace_accel_mps2`, its acceleration
+target, braking at no more than `limits.pace_decel_mps2`, its acceleration
 changing no faster than the plan's jerk limit, and easing off to arrive at
 the target rather than at full braking.  From under
 the limit with no positive measured acceleration the reference is never
@@ -190,8 +196,13 @@ from behind, or plain progress, used to buy a pass through a turn well over
 its cap.  It reads `zone_headroom`, the hard zones' limit as this rule holds
 it (the tolerance under their speed, which is the tracking's and not the
 plan's) less the planned speed; where the ego is over that already, the speed
-of the plan braking at `limits.pace_accel_mps2` as soon as its jerk allows
-stands in for the limit, so slowing at least that fast keeps to it.  A plan
+of the plan braking at `limits.pace_decel_mps2` as soon as its jerk allows
+stands in for the limit, so slowing at least that fast keeps to it.  Where
+that rate no longer meets a zone's speed at its start (a zone seen late),
+the stand-in brakes as hard as meeting it needs, `(v^2 - v_zone^2) / (2 *
+distance)`, up to the envelope's braking, as the speed reference does:
+let off at the comfortable rate, an ego at 10.7 m/s 36 m short of a turn
+capped at 2.778 m/s turned at 2.8 m/s.  A plan
 that settles at the zone's limit is added to the sampled ones while a hard
 zone binds, since few random plans hold a speed exactly.  The rule is there
 only with `turning.speed_mps` set.
@@ -199,7 +210,7 @@ only with `turning.speed_mps` set.
 Traffic law in several countries has a vehicle turn at an intersection slowly
 enough to stop at once (often read as about 10 km/h). With
 `turning.speed_mps` set (off by default), a turn through a junction on the
-route is a hard zone at that speed, braked into at `limits.pace_accel_mps2`,
+route is a hard zone at that speed, braked into at `limits.pace_decel_mps2`,
 from where the ego's front enters the junction until its rear axle leaves it.
 Where the junction starts and ends comes from the Lanelet2 map (its lanelets
 with a `turn_direction`): without a map there is no zone. The junction is a

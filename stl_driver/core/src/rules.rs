@@ -239,7 +239,7 @@ pub fn build_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
                 0.05,
                 false,
                 "Keep under a hard speed zone's limit (a turn through a junction under \
-                 turning.speed_mps), or slow towards it at limits.pace_accel_mps2."
+                 turning.speed_mps), or slow towards it at limits.pace_decel_mps2."
                     .into(),
             )
             .with_priority(1),

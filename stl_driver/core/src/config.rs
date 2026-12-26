@@ -224,6 +224,14 @@ pub struct Limits {
     /// that a pull-away to the speed set can keep `comfort`.
     #[serde(with = "crate::jsonf::num")]
     pub pace_accel_mps2: f64,
+    /// The deceleration a comfortable slow-down brakes at, towards a lower
+    /// speed ahead -- a speed zone, the turning speed through a junction,
+    /// a limit below the speed -- inside `max_decel_mps2`. Apart from
+    /// `pace_accel_mps2`: requirements often allow braking well beyond the
+    /// acceleration they allow, and braking at the pace instead started a
+    /// slow-down too late to keep to (`docs/RULES.md`, `speed_limit`).
+    #[serde(with = "crate::jsonf::num")]
+    pub pace_decel_mps2: f64,
     /// Surplus distance beyond the progress target that stops earning reward.
     /// Finite on purpose -- an unbounded liveness reward would eventually
     /// outbid a hard safety rule.
@@ -328,6 +336,7 @@ impl Default for Limits {
             progress_fraction: 0.5,
             pace_fraction: 0.98,
             pace_accel_mps2: 1.5,
+            pace_decel_mps2: 1.5,
             progress_margin_m: 5.0,
             creep_speed_mps: 1.0,
             liveness_clearance_m: 2.0,

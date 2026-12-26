@@ -758,7 +758,7 @@ fn headings_along(positions: &[P2], tangents: &[P2], dt: f64) -> Vec<f64> {
 /// from the measured speed and acceleration to the scalar limit (the posted
 /// one, or a velocity limit), its acceleration changing at no more than the
 /// plan's jerk limit, and easing off to arrive at the limit rather than
-/// reach it at full braking. It brakes at `pace_accel_mps2`, or, for a stop
+/// reach it at full braking. It brakes at `pace_decel_mps2`, or, for a stop
 /// request (a target of 0), at three fifths of the envelope's braking --
 /// stopped from 12 m/s within five seconds -- easing off at half the jerk
 /// limit, so that the vehicle comes to rest gently and is held there.
@@ -780,7 +780,7 @@ pub fn speed_reference(inputs: &RolloutInputs, config: &StlDriverConfig) -> Vec<
     let (brake, ease_jerk) = if stop {
         (-lowest * 0.6, 0.5 * jerk)
     } else {
-        (limits.pace_accel_mps2, jerk)
+        (limits.pace_decel_mps2, jerk)
     };
     let mut speed = inputs.speed0_mps.max(0.0);
     let mut accel = if inputs.accel0_mps2.is_finite() {
@@ -862,7 +862,7 @@ pub fn rollout<R: Real>(
         * inputs.speed_reference_mps.iter().sum::<f64>()
         * config.horizon.step_s;
     // A hard zone is kept by a plan under its limit, or slowing at least as
-    // the plan braking at `pace_accel_mps2` does (`docs/RULES.md`,
+    // the plan braking at `pace_decel_mps2` does (`docs/RULES.md`,
     // `speed_zone`).
     let braking = inputs
         .speed_zones
@@ -990,12 +990,32 @@ fn headroom<R: Real>(raw: R, scale: f64) -> R {
     }
 }
 
-/// The speeds of the plan that brakes at `pace_accel_mps2` as soon as its
-/// jerk allows.
+/// The speeds of the plan that brakes at `pace_decel_mps2` as soon as its
+/// jerk allows -- or, where that no longer meets a hard zone's speed at its
+/// start (a zone seen late), as hard as meeting it there needs,
+/// `(v^2 - v_zone^2) / (2 * distance)`, up to the envelope's braking: as
+/// the speed reference does ([`speed_reference`]). Braking at the pace
+/// alone, a vehicle over the curve was let into the zone over its speed.
 fn pace_braking_speeds(inputs: &RolloutInputs, config: &StlDriverConfig) -> Vec<f64> {
     let limits = &config.limits;
     let comfort = Envelope::Comfort.bounds(config);
-    let params = knot_params([-limits.pace_accel_mps2; 4], &comfort, inputs.accel0_mps2);
+    let tolerance = limits.speed_tolerance_mps;
+    let (speed, station) = (inputs.speed0_mps.max(0.0), inputs.station0_m);
+    let mut brake = limits.pace_decel_mps2;
+    for zone in inputs.speed_zones.iter().filter(|z| z.hard) {
+        let zone_speed = zone.limit_m(zone.from_m, tolerance);
+        if station > zone.to_m || speed <= zone_speed {
+            continue;
+        }
+        let gap = zone.from_m - station;
+        brake = brake.max(if gap > 0.0 {
+            (speed * speed - zone_speed * zone_speed) / (2.0 * gap)
+        } else {
+            f64::INFINITY
+        });
+    }
+    // `knot_params` holds the knots inside the envelope.
+    let params = knot_params([-brake; 4], &comfort, inputs.accel0_mps2);
     kinematics(&params, inputs, config, &comfort).speed
 }
 

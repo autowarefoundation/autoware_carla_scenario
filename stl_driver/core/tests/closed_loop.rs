@@ -280,6 +280,26 @@ fn turn_route(s: f64, turn: bool) -> ([f64; 2], f64) {
 fn through_a_junction(turn: bool, v0: f64, entry_x: f64) -> (f64, f64, usize) {
     let mut config = StlDriverConfig::default();
     config.turning.speed_mps = Some(2.5);
+    let run = junction_run(config, turn, v0, entry_x);
+    (run.inside_peak, run.after_peak, run.fallbacks)
+}
+
+/// What [`junction_run`] saw.
+#[derive(Debug)]
+struct JunctionRun {
+    /// The peak speed while the ego's front is in the junction and its rear
+    /// axle not yet out.
+    inside_peak: f64,
+    /// The peak speed once 30 m past the junction.
+    after_peak: f64,
+    /// How often the emergency plan was needed.
+    fallbacks: usize,
+    /// The hardest the ego braked, step to step, m/s^2 (positive).
+    hardest_braking: f64,
+}
+
+/// [`through_a_junction`] under `config`, its turn cap as `config` sets.
+fn junction_run(config: StlDriverConfig, turn: bool, v0: f64, entry_x: f64) -> JunctionRun {
     let front = config.limits.ego_front_m();
     let mut driver = StlDriver::new(config).unwrap();
     let mut world = World::new();
@@ -290,9 +310,12 @@ fn through_a_junction(turn: bool, v0: f64, entry_x: f64) -> (f64, f64, usize) {
     let exit_x = entry_x + 20.0;
     // `turn_route` turns at 60 m.
     let shift = 60.0 - entry_x;
-    let mut inside_peak: f64 = 0.0;
-    let mut after_peak: f64 = 0.0;
-    let mut fallbacks = 0;
+    let mut run = JunctionRun {
+        inside_peak: 0.0,
+        after_peak: 0.0,
+        fallbacks: 0,
+        hardest_braking: 0.0,
+    };
     for _ in 0..300 {
         // `world.x` is how far along the route the ego is.
         let mut input = world.input();
@@ -311,18 +334,19 @@ fn through_a_junction(turn: bool, v0: f64, entry_x: f64) -> (f64, f64, usize) {
         }
         let output = driver.step(&input);
         if output.scalar("stl_fallback") == Some(1.0) {
-            fallbacks += 1;
+            run.fallbacks += 1;
         }
         world.advance(&output);
+        run.hardest_braking = run.hardest_braking.max(-world.accel);
         if world.x + front >= entry_x && world.x <= exit_x {
-            inside_peak = inside_peak.max(world.speed);
+            run.inside_peak = run.inside_peak.max(world.speed);
         }
         if world.x > exit_x + 30.0 {
-            after_peak = after_peak.max(world.speed);
+            run.after_peak = run.after_peak.max(world.speed);
         }
     }
     assert!(world.x > exit_x + 30.0, "stuck at {}", world.x);
-    (inside_peak, after_peak, fallbacks)
+    run
 }
 
 /// A junction from 60 m to 80 m ahead, the cap at 2.5 m/s: turning through
@@ -354,6 +378,45 @@ fn slows_down_for_a_turn_seen_late() {
             inside <= bound,
             "from {v0} m/s, {entry_x} m out: turned at {inside} m/s"
         );
+    }
+}
+
+/// A campaign's limits, whose requirements allow far more braking than
+/// speeding up (`max_accel_mps2` 0.8, pace 0.64 m/s^2; `max_decel_mps2`
+/// 2.0), and the Odaiba turn cap of 2.778 m/s: an ego coming up at 8.5 to
+/// 10.7 m/s 40 m short of a turn is at the cap by the time its front
+/// enters, and never brakes harder than the requirements allow. With room
+/// to spare (from 8.5 m/s) it brakes no harder than `pace_decel_mps2`:
+/// braked into at the pace, it started gently and finished at 1.75 m/s^2.
+/// From 10.7 m/s even that deceleration no longer reaches the cap in time,
+/// and the zone is braked into as hard as meeting it needs: braking at
+/// `pace_decel_mps2` alone, the ego turned at 2.8 m/s.
+#[test]
+fn slows_down_for_a_turn_at_the_comfortable_deceleration_when_the_pace_is_low() {
+    let cap = 2.778;
+    let mut config = StlDriverConfig {
+        cruise_speed_mps: 11.111,
+        ..StlDriverConfig::default()
+    };
+    config.turning.speed_mps = Some(cap);
+    config.limits.max_accel_mps2 = 0.8;
+    config.limits.pace_accel_mps2 = 0.64;
+    config.limits.rss_response_accel_mps2 = 0.8;
+    config.limits.max_decel_mps2 = 2.0;
+    let decel = config.limits.pace_decel_mps2;
+    assert!(decel > config.limits.pace_accel_mps2);
+    for v0 in [8.5, 9.6, 10.7] {
+        let run = junction_run(config.clone(), true, v0, 40.0);
+        let what = format!("from {v0} m/s: {run:?}");
+        assert_eq!(run.fallbacks, 0, "needed the emergency plan: {what}");
+        assert!(run.inside_peak <= cap, "turned too fast: {what}");
+        assert!(
+            run.hardest_braking <= config.limits.max_decel_mps2,
+            "braked too hard: {what}"
+        );
+        if v0 == 8.5 {
+            assert!(run.hardest_braking <= decel, "braked too hard: {what}");
+        }
     }
 }
 

@@ -268,7 +268,7 @@ impl Optimizer {
         // A linear ramp to `a` over the first interval and back to 0 over
         // the second changes the speed by `a0 / 2 + a`.
         let accel = (target - inputs.speed0_mps - 0.5 * inputs.accel0_mps2)
-            .clamp(-limits.pace_accel_mps2, limits.pace_accel_mps2);
+            .clamp(-limits.pace_decel_mps2, limits.pace_accel_mps2);
         Some(knot_params(
             [accel, 0.0, 0.0, 0.0],
             &self.comfort,

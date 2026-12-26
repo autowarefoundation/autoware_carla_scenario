@@ -339,6 +339,13 @@ class Limits:
     #: The acceleration that pace is reached at: inside `max_accel_mps2`, so
     #: that a pull-away to the speed set can keep `comfort`.
     pace_accel_mps2: float = _default("limits", "pace_accel_mps2")
+    #: The deceleration a comfortable slow-down brakes at, towards a lower
+    #: speed ahead -- a speed zone, the turning speed through a junction, a
+    #: limit below the speed -- inside `max_decel_mps2`. Apart from
+    #: `pace_accel_mps2`: requirements often allow braking well beyond the
+    #: acceleration they allow, and braking at the pace instead started a
+    #: slow-down too late to keep to.
+    pace_decel_mps2: float = _default("limits", "pace_decel_mps2")
     #: Surplus distance beyond the progress target that stops earning reward.
     #: Finite on purpose -- an unbounded liveness reward would eventually
     #: outbid a hard safety rule, which is exactly the trade no specification
