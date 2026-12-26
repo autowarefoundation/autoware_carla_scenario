@@ -162,14 +162,9 @@ class PlaceClearCondition(BaseCondition):
             ``None`` while something does (its actor said once), while the
             world cannot be read (said once), or while the place is nowhere.
         """
-        spot = self._spot
-        if spot is None or self._follows:
-            if self._unplaced:
-                return None
-            spot = self._placed(world)
-            self._spot = spot
-            if spot is None:
-                return None
+        spot = self.place(world)
+        if spot is None:
+            return None
         x, y, yaw = spot
         blocker = _occupant(
             world,
@@ -213,6 +208,22 @@ class PlaceClearCondition(BaseCondition):
             message=f"The place ({x:.1f}, {y:.1f}) is clear at {elapsed:.2f}s",
             elapsed_seconds=elapsed,
         )
+
+    def place(self, world: "carla.World") -> Optional[tuple[float, float, float]]:
+        """CARLA ``(x, y, yaw)`` of the place now, placed the first time it is
+        asked for (on every call, one written against an entity); ``None``
+        while it is nowhere."""
+        if self._spot is None or self._follows:
+            if self._unplaced:
+                return None
+            self._spot = self._placed(world)
+        return self._spot
+
+    @property
+    def place_z(self) -> Optional[float]:
+        """The height of the road at the place last answered by
+        :meth:`place`, where known."""
+        return self._spot_z
 
     def _placed(self, world: "carla.World") -> Optional[tuple[float, float, float]]:
         """CARLA ``(x, y, yaw)`` of the place now; ``None`` while the entity it

@@ -56,6 +56,8 @@ __all__ = [
     "build_entity_distance_condition",
     "build_distance_condition",
     "build_area_distance_condition",
+    "build_entity_sight_condition",
+    "build_place_sight_condition",
     "build_relative_speed_condition",
     "build_entity_count_condition",
     "build_ttc_condition",
@@ -745,6 +747,56 @@ def build_area_distance_condition(
         tolerance=params["tolerance"],
         label=compiled.label,
         levels=str(params["levels"]),
+    )
+
+
+def build_entity_sight_condition(
+    compiled: "CompiledCondition",
+    children: "list[BaseCondition]",
+    ctx: "BuildContext",
+) -> "BaseCondition":
+    """Build an :class:`EntitySightCondition`."""
+    from ..conditions import EntitySightCondition  # noqa: PLC0415
+    from ..conditions import SightState  # noqa: PLC0415
+
+    params = compiled.params
+    return EntitySightCondition(
+        observer=str(params["observer"]),
+        target=str(params["target"]),
+        state=SightState[str(params["state"])],
+        eye_height=params["eye_height"],
+        static_background=params["static_background"],
+        label=compiled.label,
+    )
+
+
+def build_place_sight_condition(
+    compiled: "CompiledCondition",
+    children: "list[BaseCondition]",
+    ctx: "BuildContext",
+) -> "BaseCondition":
+    """Build a :class:`PlaceSightCondition`."""
+    from ..conditions import PlaceSightCondition  # noqa: PLC0415
+    from ..trajectory.authoring import authored_place  # noqa: PLC0415
+    from ..conditions import SightState  # noqa: PLC0415
+
+    params = compiled.params
+    position = authored_place(
+        lanelet_id=params["lanelet_id"],
+        s=params["s"],
+        t=params["t"],
+        route_vertex=params["route_pose"],
+    )
+    return PlaceSightCondition(
+        observer=str(params["observer"]),
+        position=position,
+        state=SightState[str(params["state"])],
+        length=params["length"],
+        width=params["width"],
+        height=params["height"],
+        eye_height=params["eye_height"],
+        static_background=params["static_background"],
+        label=compiled.label,
     )
 
 

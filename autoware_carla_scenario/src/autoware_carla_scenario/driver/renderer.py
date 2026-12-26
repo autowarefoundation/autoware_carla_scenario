@@ -642,8 +642,11 @@ class RendererDataBuilder:
         return [candidate for candidate, flag in zip(candidates, seen) if flag]
 
 
-def static_background() -> Optional[StaticBackground]:
-    """The run's static background, for ``driver.actor_occlusion``: that of
+def static_background(
+    reader: str = "driver.actor_occlusion",
+) -> Optional[StaticBackground]:
+    """The run's static background, for *reader* (what the log says reads it:
+    ``driver.actor_occlusion``, or a sight condition's label): that of
     the Lanelet2 map :class:`MapManager` read
     (:func:`~autoware_carla_scenario.route.sight.pack_background`), placed in
     the local frame; ``None`` on a map without one (or none loaded)."""
@@ -658,14 +661,16 @@ def static_background() -> Optional[StaticBackground]:
     background = pack_background(source)
     if background is None:
         logger.info(
-            "driver.actor_occlusion: %s is not a content pack's Autoware map with "
+            "%s: %s is not a content pack's Autoware map with "
             "a point cloud map, so only road users hide one another",
+            reader,
             source,
         )
         return None
     logger.info(
-        "driver.actor_occlusion: road users are hidden behind the static "
+        "%s: road users are hidden behind the static "
         "background of %s too (%d occupied voxels)",
+        reader,
         source,
         len(background.occlusion),
     )

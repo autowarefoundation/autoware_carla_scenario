@@ -1988,6 +1988,13 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
             "or a route pose.",
             node.id,
         )
+    if node.type == "place_sight" and not _has_place(node):
+        out.error(
+            f"{path}.lanelet_id",
+            "A place in sight needs a place to look at: give a lanelet (and "
+            "s, t) or a route pose.",
+            node.id,
+        )
     # A bool is read as the compiler reads it, so "yes" or "on" is checked as
     # True is (#1462).
     if (
@@ -4312,7 +4319,9 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
 
     conditions = _condition_nodes(document)
     for path, node in conditions:
-        if node.type in ("place_clear", "distance") and node.params.get("route_pose"):
+        if node.type in ("place_clear", "distance", "place_sight") and node.params.get(
+            "route_pose"
+        ):
             route_rows(
                 f"{path}.route_pose",
                 node.id,

@@ -4720,6 +4720,190 @@ register_condition_spec(
     )
 )
 
+
+def _sight_state_field() -> FieldSpec:
+    return FieldSpec(
+        name="state",
+        label="Is",
+        kind="select",
+        default="HIDDEN",
+        options=(
+            SelectOption("HIDDEN", "Hidden (in a blind spot)"),
+            SelectOption("VISIBLE", "Visible"),
+        ),
+        help=(
+            "Hidden: every line of sight to it is cut by another road user's "
+            "or prop's bounding box, or by the static background.  Visible: "
+            "some of it is seen."
+        ),
+    )
+
+
+def _sight_eye_fields() -> tuple[FieldSpec, ...]:
+    """Where a sight card's observer looks from, and what else hides."""
+    return (
+        FieldSpec(
+            name="eye_height",
+            label="Eye height",
+            kind="number",
+            minimum=0.0,
+            default=1.2,
+            required=False,
+            unit="m",
+            help="Above the bottom of the observer's bounding box, at its middle.",
+        ),
+        FieldSpec(
+            name="static_background",
+            label="Static background hides too",
+            kind="bool",
+            default=True,
+            required=False,
+            help=(
+                "The buildings, walls and hedges of the map's point cloud map, "
+                "on a content pack's Autoware map that has one; elsewhere only "
+                "road users and props hide."
+            ),
+        ),
+    )
+
+
+register_condition_spec(
+    ConditionSpec(
+        type_id="entity_sight",
+        title="Entity in sight",
+        category="Relative",
+        builder="build_entity_sight_condition",
+        target="..conditions:EntitySightCondition",
+        visual=ConditionVisual(
+            metric="Sight",
+            subject="observer",
+            target="target",
+            details=("state", "eye_height", "static_background"),
+        ),
+        fields=(
+            _entity_field("observer", "Observer"),
+            _entity_field("target", "Target"),
+            _sight_state_field(),
+            *_sight_eye_fields(),
+        ),
+        description=(
+            "Whether one entity sees another, or has it in a blind spot: "
+            "behind the bounding box of another road user or prop, moving or "
+            "not, or behind the map's static background."
+        ),
+    )
+)
+
+register_condition_spec(
+    ConditionSpec(
+        type_id="place_sight",
+        title="Place in sight",
+        category="Relative",
+        builder="build_place_sight_condition",
+        target="..conditions:PlaceSightCondition",
+        builds=(
+            BuiltArgument(
+                kwarg="position",
+                target="..trajectory.authoring:authored_place",
+                parts=(
+                    BuiltPart(
+                        args=(
+                            ("lanelet_id", "lanelet_id"),
+                            ("s", "s"),
+                            ("t", "t"),
+                            ("route_vertex", "route_pose"),
+                        )
+                    ),
+                ),
+            ),
+        ),
+        visual=ConditionVisual(
+            metric="Sight",
+            subject="observer",
+            target="lanelet_id",
+            target_prefix="Lanelet",
+            details=("s", "state", "eye_height", "static_background"),
+        ),
+        fields=(
+            _entity_field("observer", "Observer"),
+            FieldSpec(
+                name="route_pose",
+                label="Route pose",
+                kind="route_trajectory",
+                default=None,
+                required=False,
+                help=(
+                    "The place as one route vertex ('kind key=value ...', as Route "
+                    "vertices take them), placed on the scenario's route (one "
+                    "without an anchor follows the ego, placed afresh every "
+                    "tick); it takes the place of lanelet, s and t."
+                ),
+            ),
+            FieldSpec(
+                name="lanelet_id",
+                label="Lanelet",
+                kind="lanelet",
+                default=0,
+                required=False,
+                help="The lanelet holding the place (with no route pose).",
+            ),
+            FieldSpec(
+                name="s",
+                label="s",
+                kind="number",
+                default=0.0,
+                required=False,
+                unit="m",
+                help="Along the lanelet from its start.",
+            ),
+            FieldSpec(
+                name="t",
+                label="t",
+                kind="number",
+                default=0.0,
+                required=False,
+                unit="m",
+                help="Off the centreline, positive to the left.",
+            ),
+            _sight_state_field(),
+            FieldSpec(
+                name="length",
+                label="Length",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=0.6,
+                required=False,
+                unit="m",
+                help="Of what is to stand there, along its heading: a walker's.",
+            ),
+            FieldSpec(
+                name="width",
+                label="Width",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=0.6,
+                required=False,
+                unit="m",
+            ),
+            FieldSpec(
+                name="height",
+                label="Height",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=1.7,
+                required=False,
+                unit="m",
+            ),
+            *_sight_eye_fields(),
+        ),
+        description=(
+            "Whether an entity would see something standing at a place, or has "
+            "the place in a blind spot -- where an entity is to appear, so it "
+            "is brought in unseen, behind a truck passing by, say."
+        ),
+    )
+)
+
 #: The grounds of a Distance to an area card, as :class:`~..conditions.AreaGround`
 #: names them: lanelets by subtype first, then the polygon layer's types.
 _AREA_GROUNDS = (
