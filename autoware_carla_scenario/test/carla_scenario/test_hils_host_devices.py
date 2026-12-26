@@ -70,7 +70,6 @@ def _old_playbooks(
                     "hilspy_user": user if user is not None else _old_user(),
                     # The wheel hilspy is installed from has no v4l2
                     # feature to build; the bridge only needs the devices.
-                    "hilspy_build": False,
                 },
             )
         )

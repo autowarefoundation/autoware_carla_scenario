@@ -211,9 +211,7 @@ def run_host_setup(
             return status
     if setup.cameras and not check:
         print(
-            "v4l2:// needs hilspy built with its `v4l2` feature (hilspy's README, "
-            '"Cameras"); log out and in (or `newgrp video`) if you were just '
-            "added to `video`",
+            "log out and in (or `newgrp video`) if you were just added to `video`",
             file=out,
         )
     return 0

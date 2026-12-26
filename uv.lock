@@ -390,9 +390,9 @@ requires-dist = [
     { name = "cyclonedds", marker = "python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'ros2'", specifier = ">=11.0.1" },
     { name = "eclipse-sumo", marker = "extra == 'sumo'", specifier = ">=1.23" },
     { name = "grpcio", marker = "sys_platform != 'emscripten'", specifier = ">=1.60" },
-    { name = "hilspy", marker = "sys_platform != 'emscripten'", specifier = ">=0.19,<0.20" },
-    { name = "hilspy", marker = "sys_platform != 'emscripten' and extra == 'hils'", specifier = ">=0.19,<0.20" },
-    { name = "hilspy", marker = "extra == 'hils-setup'", specifier = ">=0.19,<0.20" },
+    { name = "hilspy", marker = "sys_platform != 'emscripten'", specifier = ">=0.19.5,<0.20" },
+    { name = "hilspy", marker = "sys_platform != 'emscripten' and extra == 'hils'", specifier = ">=0.19.5,<0.20" },
+    { name = "hilspy", marker = "extra == 'hils-setup'", specifier = ">=0.19.5,<0.20" },
     { name = "hydra-core", specifier = ">=1.3.2" },
     { name = "jinja2", specifier = ">=3.1.0" },
     { name = "libsumo", marker = "extra == 'sumo'", specifier = ">=1.23" },
@@ -1585,15 +1585,15 @@ wheels = [
 
 [[package]]
 name = "hilspy"
-version = "0.19.1"
+version = "0.19.5"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/25/5d/1523e1664866b2f5cd080f147df6172bc609e9698e40705e3df00ce59592/hilspy-0.19.1.tar.gz", hash = "sha256:8e6e55039eafddf781cb0811a7a7518123b672208cadae8ab96ea402b28fbd91", size = 353560, upload-time = "2026-12-21T11:30:05.45Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/50/47/fd40f0bb4d7d36b26c20f5ea26d899f6917c0392532a86686247ca221375/hilspy-0.19.5.tar.gz", hash = "sha256:6e347632ecdbbada9e9ad0c2c203c691f878bf6b1b9a44c53354518a7b42a22f", size = 360211, upload-time = "2026-12-25T20:44:04.69Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0d/eb/b7f0427deddb39ea9c1c10cb146d4549e5ce5ff0f57bff3b9a7eb8381438/hilspy-0.19.1-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:5fd596b1afc0d1592b23874f0edff508b344455ec618ea561f8d7c4b0826baf5", size = 3571974, upload-time = "2026-12-21T11:29:57.602Z" },
-    { url = "https://files.pythonhosted.org/packages/4c/54/3d5dee2387f29d49877ea5b7dce4ebc6b09f17c049991bbcb9b27756baf1/hilspy-0.19.1-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:c8c44baecb08b2be942cafe2fe5f45dc22743f9d6632d6aad639f78c34e8a1e1", size = 3413440, upload-time = "2026-12-21T11:29:59.368Z" },
-    { url = "https://files.pythonhosted.org/packages/05/2e/0fd6eeecaf29fcecbc2417416ffc69e1d1a2fd18ce6e7d2fb97ca79373a7/hilspy-0.19.1-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:a1a6292f8f2cd18904506ef26dbe51f5c97b602b22706fcfa74ab61f47d09839", size = 3614747, upload-time = "2026-12-21T11:30:01.003Z" },
-    { url = "https://files.pythonhosted.org/packages/30/c6/00cf90d64885d922a6b4f4c9d3771fcea34800d38d9356c8382fbcf14df0/hilspy-0.19.1-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:c6f02f9e1564922aa34dc1729966bfdeea6960d6b739a190aa25ced022900643", size = 3726347, upload-time = "2026-12-21T11:30:02.535Z" },
-    { url = "https://files.pythonhosted.org/packages/8f/e0/149ea01ad63add5473b3cce81049c32c86118a729ee027e0ace8f6bd8f3f/hilspy-0.19.1-cp310-abi3-win_amd64.whl", hash = "sha256:1d69ee5ae849a9e5f7fe48baf399bfcfd775646e06bd24a8e98688a7910d854a", size = 3673046, upload-time = "2026-12-21T11:30:03.969Z" },
+    { url = "https://files.pythonhosted.org/packages/5c/fe/439046429aa6a01c35c0891a1ee7e9e3fa42764b8ca3ddc5a0264d32579b/hilspy-0.19.5-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:0a67b00475ec800a4d11e78b2ebb90cca524676b1b93ca6083250b37689b0056", size = 3571956, upload-time = "2026-12-25T20:43:54.227Z" },
+    { url = "https://files.pythonhosted.org/packages/d3/6f/06cee187c18baf84402d47d97fd486fcb009c72b87ad0752efd79bf6661e/hilspy-0.19.5-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:f3e2a3fdb6439161b1b50fd658d20e7a1d999aa2865733dbb480e1d3680a7916", size = 3413157, upload-time = "2026-12-25T20:43:56.651Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/17/01e823f6e4491c6ed52b647087cb629342d5423c9e202d0fadec6b4cd130/hilspy-0.19.5-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:a03fe497902be760a07cbc237e0054bc307cdfe56a42c85c1bad7fcd5d6491f7", size = 4005487, upload-time = "2026-12-25T20:43:58.75Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/cc/211ab9b999dbc6b08d4709b242cdbb077915e2f3437ee2f29586b899e43e/hilspy-0.19.5-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:38d2f63f03aefc211046b24a5ac5115d9dddef41f9cc89edd4e4bdf26f541a27", size = 4122074, upload-time = "2026-12-25T20:44:01.042Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/18/db5b2e04a46c4d407b17b7999b944d4e09b7d86394960defef02204f3a38/hilspy-0.19.5-cp310-abi3-win_amd64.whl", hash = "sha256:1c92ad7170d977f98cb5149b9e82b1660961c62964b534093e2a367d74545812", size = 3672941, upload-time = "2026-12-25T20:44:03.108Z" },
 ]
 
 [[package]]
