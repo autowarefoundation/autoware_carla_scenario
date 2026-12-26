@@ -51,7 +51,7 @@ from pydantic import ValidationError
 from ..atomic_file import _scratch as _new_scratch
 from .document_migrations import DocumentFormatError, document_format
 from .models import DOCUMENT_FORMAT_VERSION, ScenarioDocument
-from .package_export import PackageExportError, export_package
+from .package_export import MANIFEST_PATH, PackageExportError, export_package
 from .persistence import load_yaml
 
 if TYPE_CHECKING:
@@ -63,9 +63,6 @@ __all__ = [
     "UpgradeResult",
     "upgrade_package",
 ]
-
-#: Where an exported package keeps its manifest, relative to the package.
-MANIFEST_PATH = "scenario/manifest.yaml"
 
 
 class PackageUpgradeError(RuntimeError):

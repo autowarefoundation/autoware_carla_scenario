@@ -77,6 +77,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "ExportResult",
     "MANIFEST_FORMAT_VERSION",
+    "MANIFEST_PATH",
     "PackageExportError",
     "export_package",
     "package_names",
@@ -91,6 +92,9 @@ __all__ = [
 #: (:mod:`.package_upgrade`) knows which files are the generator's to replace
 #: or remove and which are the package author's own.
 MANIFEST_FORMAT_VERSION = 4
+
+#: Where an exported package keeps its manifest, relative to the package.
+MANIFEST_PATH = "scenario/manifest.yaml"
 
 #: Where an exported package's upgrade workflow goes: the
 #: upgrade-scenario-package action, on a schedule (templates/upgrade_workflow.yml.jinja).
@@ -440,7 +444,7 @@ def _write_package_tree(
     return {
         "document": document_rel,
         "hydra_config": hydra_rel,
-        "manifest": "scenario/manifest.yaml",
+        "manifest": MANIFEST_PATH,
         "lockfile": "uv.lock",
         "python_version": ".python-version",
         **map_files,
@@ -1029,15 +1033,37 @@ def export_package(
     for occupied in (target, wheelhouse_target):
         if not _occupied(occupied):
             continue
+        # An exported package is updated in place by `upgrade`, which keeps
+        # what the export did not write; force replaces the whole directory
+        # (#4189).
+        exported = occupied.is_dir() and _occupied(occupied / MANIFEST_PATH)
+        upgrade_hint = (
+            f"`scenario-document upgrade {occupied}` updates its generated "
+            "files and keeps everything else. "
+            if exported
+            else ""
+        )
         if not force:
             raise PackageExportError(
-                f"{occupied} already exists. Choose another destination or "
-                "export with force to replace it."
+                f"{occupied} already exists. {upgrade_hint}Choose another "
+                "destination or export with force to replace it."
             )
         # A dangling symlink is replaced as a directory is; one that resolves
         # must resolve to a directory.
         if occupied.exists() and not occupied.is_dir():
             raise PackageExportError(f"{occupied} exists and is not a directory.")
+        # Force replaces the whole directory: in a Git work tree that would
+        # delete its history, its CI workflows and the author's own files
+        # with it (#4189).  A symlink is replaced as itself, never what it
+        # points at (#3664), so only a real directory is looked into.
+        if not occupied.is_symlink() and _occupied(occupied / ".git"):
+            raise PackageExportError(
+                f"{occupied} is a Git work tree; export with force would "
+                "delete it, .git included. To update an exported package, "
+                f"run `scenario-document upgrade {occupied}`, which keeps "
+                "everything the export did not write; to export it anew, "
+                "choose another destination."
+            )
 
     if lock_template is not None:
         token = _RECORDED_PYTHON.set(lock_template.python)

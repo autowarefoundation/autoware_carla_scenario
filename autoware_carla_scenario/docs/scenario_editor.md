@@ -285,6 +285,23 @@ the wheelhouse, zipped, with `-o archive.zip`). The wheelhouse holds every
 wheel the run needs, the framework and the CARLA client included, so the
 scenario installs offline.
 
+An output that is taken is refused. `--force` replaces it -- the whole
+`<package>/` directory, nothing under it kept -- which is for writing over
+an earlier plain export. It refuses a directory that is a Git work tree
+(holds `.git`), whose history, CI workflows and your own files it would
+delete. To change an exported package after editing its document, update it
+in place instead, from the package's directory:
+
+```bash
+uv run scenario-document upgrade . -n   # list what would change
+uv run scenario-document upgrade .
+```
+
+`upgrade` ([Upgrading an exported package](#upgrading-an-exported-package))
+writes only the files the export generated and keeps everything else; the
+refusal names it when the output is an exported package. It does not rebuild
+the wheelhouse: export to another directory for a new one.
+
 ### Document formats
 
 A document records the format it is written in (`version`). When a release
