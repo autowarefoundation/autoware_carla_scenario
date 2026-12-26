@@ -1957,6 +1957,35 @@ class TestExportRefusals:
             export_package(new_document(), tmp_path, **OFFLINE)
         export_package(new_document(), tmp_path, force=True, **OFFLINE)
 
+    def test_the_refusal_names_upgrade_for_an_exported_package(
+        self, tmp_path: Path
+    ) -> None:
+        """Re-exporting over a package is what `upgrade` is for (#4189)."""
+        package = export_package(new_document(), tmp_path, **OFFLINE).root
+        with pytest.raises(PackageExportError) as raised:
+            export_package(new_document(), tmp_path, **OFFLINE)
+        message = str(raised.value)
+        assert f"scenario-document upgrade {package}" in message
+        assert message.index("upgrade") < message.index("force")
+
+    def test_the_refusal_does_not_name_upgrade_for_another_directory(
+        self, tmp_path: Path
+    ) -> None:
+        name = package_names(new_document())["package_name"]
+        (tmp_path / name).mkdir()
+        with pytest.raises(PackageExportError) as raised:
+            export_package(new_document(), tmp_path, **OFFLINE)
+        assert "upgrade" not in str(raised.value)
+
+    def test_the_readme_edits_the_package_with_upgrade(self, package: Path) -> None:
+        """The README's edit loop must not export over the package (#4189):
+        that is refused, and with force it deletes the repository."""
+        readme = (package / "README.md").read_text()
+        edit = readme.split("## Edit it\n", 1)[1]
+        assert "uv run scenario-document upgrade .\n" in edit
+        assert "uv run scenario-document upgrade . -n" in edit
+        assert "-o ../" not in readme
+
     def test_a_failed_lock_leaves_nothing_behind(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2184,6 +2213,57 @@ class TestForcedReExport:
         assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
             [package.name, wheelhouse.name]
         )
+
+
+class TestForceKeepsOffAGitWorkTree:
+    """A forced export replaces the whole directory, so it refuses one holding
+    a Git repository, whose history and files it would delete (#4189)."""
+
+    @pytest.fixture
+    def stubbed(self, stubbed_export: Any) -> Any:
+        return stubbed_export
+
+    @pytest.mark.parametrize("git", ["directory", "file"])
+    def test_a_git_work_tree_is_refused_and_left_as_it_was(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        stubbed: Any,
+        git: str,
+    ) -> None:
+        package = export_package(new_document(), tmp_path, dev_mode=True).root
+        if git == "directory":
+            (package / ".git").mkdir()
+            (package / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+        else:  # a linked worktree's or a submodule's .git is a file
+            (package / ".git").write_text("gitdir: /elsewhere\n")
+        workflow = package / ".github" / "workflows" / "ci.yml"
+        workflow.parent.mkdir(parents=True, exist_ok=True)
+        workflow.write_text("on: push\n")
+        (package / "NOTES.md").write_text("mine\n")
+        before = sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*"))
+
+        def _never(_root: Path) -> str:
+            raise AssertionError("the lock ran for a refused target")
+
+        monkeypatch.setattr(stubbed, "_lock", _never)
+        with pytest.raises(PackageExportError, match="Git work tree") as raised:
+            export_package(new_document(), tmp_path, dev_mode=True, force=True)
+        assert f"scenario-document upgrade {package}" in str(raised.value)
+        assert sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*")) == before
+        assert (package / ".git").exists()
+        assert workflow.read_text() == "on: push\n"
+        assert (package / "NOTES.md").read_text() == "mine\n"
+
+    def test_force_still_replaces_an_earlier_plain_export(
+        self, tmp_path: Path, stubbed: Any
+    ) -> None:
+        package = export_package(new_document(), tmp_path, dev_mode=True).root
+        (package / "STALE").write_text("old\n")
+        result = export_package(new_document(), tmp_path, dev_mode=True, force=True)
+        assert result.root == package
+        assert not (package / "STALE").exists()
+        assert (package / "pyproject.toml").is_file()
 
 
 class TestASymlinkAtTheTarget:

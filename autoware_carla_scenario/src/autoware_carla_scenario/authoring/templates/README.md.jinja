@@ -129,13 +129,22 @@ secret to have this package's CI run on it. `scenario-document upgrade
 ## Edit it
 
 Open `src/{{ package_name }}/document.yaml` in the web Scenario Editor
-(the framework documentation's `/editor/` page), then check and export it
-again with the framework:
+(the framework documentation's `/editor/` page), then check it and update the
+files generated from it, from this directory:
 
 ```bash
 uv run scenario-document validate src/{{ package_name }}/document.yaml
-uv run scenario-document export src/{{ package_name }}/document.yaml -o ../
+uv run scenario-document upgrade . -n   # list what would change
+uv run scenario-document upgrade .
 ```
+
+`upgrade` writes only the files the export generated (the manifest lists
+them) and leaves everything else -- `.git`, CI workflows, files of your own
+-- alone; a generated file you edited is overwritten, so commit first. Do not
+export over this directory: `export --force` replaces all of it, and refuses
+a Git work tree. `upgrade` does not rebuild the wheelhouse;
+`uv run scenario-document export src/{{ package_name }}/document.yaml -o <elsewhere>`
+builds a new one beside a fresh copy of the package.
 
 Editing the YAML by hand works too -- it is validated on load, and
 `uv run pytest` tells you whether it still compiles.

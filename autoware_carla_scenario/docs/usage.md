@@ -2845,7 +2845,8 @@ the package's own tests before it builds the wheelhouse
 ([Exporting](scenario_editor.md)); `--no-verify` and `--no-tests` skip those
 checks, `--dev-mode` allows a local-path dependency on the framework (not
 portable; the manifest says so), `--force` replaces what an earlier export
-left at the output, and `-v` prints the tools' log. A symlink at the package,
+left at the output (but refuses a Git work tree: update an exported package
+with `upgrade` instead), and `-v` prints the tools' log. A symlink at the package,
 the wheelhouse or the archive, dangling or not, counts as taken: without
 `--force` the export refuses it before locking anything, and with it the link
 itself is replaced, never what it points at. It needs `uv` and the
