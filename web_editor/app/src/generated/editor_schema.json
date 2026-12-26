@@ -1197,6 +1197,9 @@
             ],
             "title": "Private",
             "type": "string"
+          },
+          "speed_limit": {
+            "$ref": "#/$defs/SpeedRange"
           }
         },
         "title": "LaneSegment",
@@ -1765,6 +1768,40 @@
           }
         },
         "title": "SpawnSpec",
+        "type": "object"
+      },
+      "SpeedRange": {
+        "additionalProperties": false,
+        "description": "An inclusive range of speeds (km/h); an unset bound is open.",
+        "properties": {
+          "min": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Min"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max"
+          }
+        },
+        "title": "SpeedRange",
         "type": "object"
       },
       "UiLayout": {

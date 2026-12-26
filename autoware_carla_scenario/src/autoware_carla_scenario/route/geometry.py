@@ -1281,6 +1281,20 @@ class MapFeatures:
         return "location" in attributes and str(attributes["location"]) == "private"
 
     @staticmethod
+    def speed_limit_kmh(lanelet: ConstLanelet) -> Optional[float]:
+        """Its speed limit (km/h): Lanelet2's ``speed_limit`` attribute,
+        ``None`` when it has none or one that is no finite number."""
+        attributes = lanelet.attributes
+        if "speed_limit" not in attributes:
+            return None
+        text = str(attributes["speed_limit"]).strip()
+        try:
+            value = float(text.removesuffix("km/h").strip())
+        except ValueError:
+            return None
+        return value if math.isfinite(value) else None
+
+    @staticmethod
     def light_arrows(element: RegulatoryElement) -> set[str]:
         """The ``arrow`` attributes of the light bulbs of traffic light
         *element* (an Autoware map's ``light_bulbs``: ``left``, ``right``,

@@ -453,6 +453,10 @@ class LaneSegmentSpec:
         private: Whether its lanelets lie in a private area (a car park, a
             site) off the public road: every one (``yes``), none (``no``),
             or either.
+        speed_limit: The speed limit (km/h, Lanelet2's ``speed_limit``) of
+            every lanelet of the segment that has one: a road an ego can be
+            put on at a given speed without braking at once to its limit.
+            A lanelet without one holds any range.
     """
 
     length: Range = field(default_factory=Range)
@@ -465,6 +469,7 @@ class LaneSegmentSpec:
     stop_line: str = "any"
     traffic_light_stop_line: str = "any"
     private: str = "any"
+    speed_limit: Range = field(default_factory=Range)
     kind: str = "lane"
 
     @property
@@ -648,6 +653,7 @@ _LANE_KEYS = {
     "stop_line",
     "traffic_light_stop_line",
     "private",
+    "speed_limit",
 }
 _JUNCTION_KEYS = {
     "kind",
@@ -761,6 +767,12 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
         def lanes(key: str) -> Range:
             return Range.parse(f"{where}.{key}", raw.get(key), whole=True)
 
+        speed_limit = Range.parse(f"{where}.speed_limit", raw.get("speed_limit"))
+        if (speed_limit.min or 0.0) < 0.0 or (
+            speed_limit.max is not None and speed_limit.max < 0.0
+        ):
+            raise ValueError(f"{where}.speed_limit must not be negative")
+
         return _one_naming(
             where,
             LaneSegmentSpec(
@@ -779,6 +791,7 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
                     raw.get("traffic_light_stop_line"),
                 ),
                 private=_tristate(f"{where}.private", raw.get("private")),
+                speed_limit=speed_limit,
             ),
         )
     if kind == "junction":

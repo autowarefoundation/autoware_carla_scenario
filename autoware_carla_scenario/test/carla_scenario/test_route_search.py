@@ -1773,6 +1773,58 @@ class TestNishishinjuku:
         assert "right" in sides
 
 
+class TestASpeedLimit:
+    """A lane segment's ``speed_limit`` keeps the roads whose lanelets'
+    Lanelet2 ``speed_limit`` (km/h) lies in its range."""
+
+    def _road(self, slow: int) -> tuple[Any, Any]:
+        lanelet_map = rm.crossroads()
+        lanelet_map.laneletLayer[slow].attributes["speed_limit"] = "15"
+        return lanelet_map, rm.routing_graph(lanelet_map)
+
+    def test_a_slower_road_is_not_matched(self) -> None:
+        road = self._road(rm.W_IN1)
+        segments = [_lane(length={"max": 60}), _junction(turn="left")]
+        every = _find(road, segments=segments)
+        assert any(rm.W_IN1 in m.segments[0].lanelet_ids for m in every)
+        fast = _find(
+            road, segments=[{**segments[0], "speed_limit": {"min": 30}}, segments[1]]
+        )
+        assert fast
+        assert not any(rm.W_IN1 in m.segments[0].lanelet_ids for m in fast)
+        # A lanelet without a limit holds any range: the others still match.
+        assert len(fast) == len(
+            [m for m in every if rm.W_IN1 not in m.segments[0].lanelet_ids]
+        )
+        slow = _find(
+            road, segments=[{**segments[0], "speed_limit": {"max": 20}}, segments[1]]
+        )
+        assert {m.lanelet_ids for m in slow} == {m.lanelet_ids for m in every}
+
+    @pytest.mark.parametrize(
+        ("value", "message"),
+        [
+            ({"min": -1}, r"speed_limit must not be negative"),
+            ({"min": 40, "max": 30}, r"above its max"),
+            ({"min": float("inf")}, r"finite"),
+        ],
+    )
+    def test_a_malformed_speed_limit_is_refused(self, value: Any, message: str) -> None:
+        with pytest.raises(ValueError, match=message):
+            parse_route_search({"segments": [_lane(speed_limit=value)]})
+
+    def test_the_document_says_nothing_of_an_unset_one(self) -> None:
+        search = RouteSearch.model_validate({"segments": [{"kind": "lane"}]})
+        assert "speed_limit" not in search.to_sweep_dict()["segments"][0]
+        search = RouteSearch.model_validate(
+            {"segments": [{"kind": "lane", "speed_limit": {"min": 40}}]}
+        )
+        assert search.to_sweep_dict()["segments"][0]["speed_limit"] == {"min": 40.0}
+        spec = parse_route_search(search.to_sweep_dict()).segments[0]
+        assert isinstance(spec, LaneSegmentSpec) and spec.speed_limit.min == 40.0
+        assert "speed limit >= 40 km/h" in search.segments[0].summary()
+
+
 class TestAPrivateArea:
     """#3517: ``private`` keeps or drops lanelets tagged ``location=private``
     (a car park, a filling station) -- on the route, and on a junction path."""
