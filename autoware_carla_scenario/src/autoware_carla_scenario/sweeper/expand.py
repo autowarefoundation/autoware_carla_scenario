@@ -270,8 +270,8 @@ def expand_sweep(
     -- those whose cases survive ``sweep.relations`` and
     ``sweep.case_tags_filter``, in the order they were drawn, since a case
     dropped never runs and must not count as covered (#4183).  Not
-    ``sweep.case_index``: every task of an array expands the whole batch and
-    keeps one case, so each must leave the same record.
+    ``sweep.case_index``: runs that each expand the batch and keep one case
+    with it must leave the same record.
     *seed* is the run's (the config's ``seed``): the
     draws' when ``odd_sample.seed`` is not given or null, and
     :data:`~autoware_carla_scenario.seed.DEFAULT_SEED` when both are.
@@ -457,8 +457,8 @@ def expand_sweep(
         base_cases = _with_case_tags(base_cases, grid, run_overrides, config_value)
     kept = _keep_case(base_cases, index)
     if drawn is not None:
-        # From the cases before case_index keeps one: every task of an array
-        # records alike (#4183).
+        # From the cases before case_index keeps one: runs that each keep a
+        # different case record alike (#4183).
         _record_kept_draws(drawn, odd_draws, base_cases)
     return [[*case, *arguments] for case in kept]
 
