@@ -188,6 +188,12 @@ pub struct Limits {
     pub max_jerk_mps3: f64,
     #[serde(with = "crate::jsonf::num")]
     pub max_lat_accel_mps2: f64,
+    /// The tightest the ego can turn, 1/m: the reciprocal of its smallest
+    /// turning radius (its wheelbase over the tangent of its full steering
+    /// lock). A move across, round a parked vehicle, is laid out no tighter
+    /// than this, at any speed (`passing::taper_m`).
+    #[serde(with = "crate::jsonf::num")]
+    pub max_curvature_per_m: f64,
     /// The hardest a plan may brake, beyond `max_decel_mps2`: only a plan
     /// the search turns to when no comfortable one keeps the hard rules
     /// ([`crate::rollout::Envelope::Emergency`]), and the fallback plan.
@@ -315,6 +321,8 @@ impl Default for Limits {
             max_decel_mps2: 4.0,
             max_jerk_mps3: 4.0,
             max_lat_accel_mps2: 2.5,
+            // A 2.8 m wheelbase at 35 degrees of lock.
+            max_curvature_per_m: 0.25,
             emergency_decel_mps2: 7.0,
             plan_bound_inset: 0.98,
             progress_fraction: 0.5,
@@ -466,6 +474,7 @@ impl Limits {
             ("max_decel_mps2", self.max_decel_mps2),
             ("max_jerk_mps3", self.max_jerk_mps3),
             ("max_lat_accel_mps2", self.max_lat_accel_mps2),
+            ("max_curvature_per_m", self.max_curvature_per_m),
             ("emergency_decel_mps2", self.emergency_decel_mps2),
         ] {
             if !value.is_finite() || value <= 0.0 {

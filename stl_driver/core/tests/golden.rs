@@ -835,7 +835,7 @@ fn passing_is_pythons() {
             })
             .collect();
         let station0 = num(&case["station0_m"]);
-        let obstacle = find_stopped_obstacle(&actors, &table, station0, false, &geometry, passing);
+        let obstacle = find_stopped_obstacle(&actors, &table, station0, 0.0, false, &geometry, passing);
         if case["obstacle"].is_null() {
             assert!(obstacle.is_none(), "{name}: {obstacle:?}");
             continue;
@@ -862,6 +862,7 @@ fn passing_is_pythons() {
         let offsets = pass_offsets(
             &vecf(&case["waypoint_stations"]),
             -2.0,
+            0.0,
             &obstacle,
             &geometry,
             0.0,

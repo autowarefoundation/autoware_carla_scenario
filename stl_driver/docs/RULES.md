@@ -453,6 +453,11 @@ sits at its cap and the rule is silent, which is why it needs no gate.  The
 rig, the rear axle, is stopped at the end itself: the end is where the
 vehicle is to be.
 
+A pass round a parked vehicle that is waited out ends the route too, where
+the ego is to wait for it (see *Passing a stopped vehicle*), once it is
+seen with room to stop there comfortably; seen later, the end is where a
+comfortable stop from the ego's speed brings it, short of the vehicle.
+
 `makes_progress` asks for ground up to the route's end as it does up to a
 red light's line, and `stay_on_route` stands aside where the route ends.
 Its margin is sized for a road ahead that rolls on; on a route that ends it
@@ -888,8 +893,9 @@ follow (the same per-disc test as lead capture: a disc's centre within
 the ego would otherwise queue behind it for ever.
 
 Parked vehicles one after another on the same side are one obstacle when
-each is less than `2 x taper_m` plus the ego's reach ahead of and behind
-its rig (about 30 m by default) on from the last: from the first one's rear
+each is less than a taper off the one and a taper on to the next (below),
+at the ego's speed, plus the ego's reach ahead of and behind its rig
+(about 29 m from rest by default) on from the last: from the first one's rear
 to the last one's front, shifted as far as whichever needs the widest
 shift, and held until the ego's rear is past the last one's front.  That is
 too little room for a pass round one to give its shift back and a pass
@@ -934,8 +940,40 @@ until the pass ends, and starts again from none when the obstacle changes.
 Vehicles gone round as one stay the same obstacle while any of them is
 still in the group: the first dropping out -- pulling away, or unseen for a
 step -- does not start the widening again beside the next.
-This is a last resort: the pass commits only a few metres before the
-obstacle, so no plan ramp could be short enough on its own.
+This is a last resort, for a shift the plans cannot follow in the room
+left.
+
+The shift is taken on, and given back, along half a cosine wave,
+`shift x (1 - cos(pi s / L)) / 2`, over a taper `L` that follows from the
+ego's limits and the speed the pass is set out on, not from a fixed
+length: no tighter than `limits.max_curvature_per_m` (0.25 /m, a 2.8 m
+wheelbase at 35 degrees of lock), and, speeding up at `pace_accel_mps2`
+along it, within `limits.max_lat_accel_mps2` at the speed reached by its
+end -- `L >= pi sqrt(shift / 2 k)` and
+`shift pi^2 (v^2 + 2 pace L) <= 2 a_lat L^2`, the shorter that meets both.
+A car's shift of 1.9 m takes 11 m from rest and 22 m set out on at 8 m/s.
+The taper ends a little before the obstacle's rear, where the ego's discs
+reach it (`ego_ahead`), and starts no sooner than where the ego is.  The
+pass is held until the ego's rear is past the obstacle's front, and the
+shift is given back over the same taper at the speed the pass set out at.
+
+From its lane a pass sets out only with room for that taper at the speed
+the ego has; with less it waits.  While a pass is pending (the wait, or a
+way round not yet clear), the route ends where the ego is to wait: the
+whole taper from rest, plus `ego_ahead`, behind the obstacle's rear
+(`stop_at_route_end`, braking at the comfortable rate), so a pass set out
+on from rest takes its whole shift on before it is beside the obstacle.
+A stopped vehicle counts as blocking from far enough off for that stop:
+`passing.reach_m` (20 m) ahead of the ego's front, or the comfortable
+stopping distance from the ego's speed plus that hold, if farther (about
+25 m at 8 m/s).  An ego already closer than that, or than its stopping
+distance, stops as soon as it comfortably can and sets out from rest over
+what room is left, as slowly as `comfort` holds it to on a move that
+short -- never over less than it can turn across in at full lock,
+`pi sqrt(shift / 2 k)`, so too little room leaves it behind.  Committed
+a few metres before a truck at 2.2 m/s over a ramp squeezed to 6 m, the ego
+arrived yawed against a route-aligned footprint and crept by short of the
+side margin (#4193).
 
 The road a pass is kept on goes on across an unmapped painted area between
 lanelets, up to `road_bridge_m` (2.5 m) wide, to the road beyond it: where

@@ -1199,3 +1199,46 @@ fn goes_round_a_parked_car_across_an_unmapped_painted_area() {
     let run = round_parked_cars(config, 6.0, &parked, ground, Vec::new(), 300, |_, _| true);
     assert!(run.final_x < parked[0].xy[0], "{run:?}");
 }
+
+/// A truck (8.0 m x 2.9 m) parked at the kerb, passed by a car whose side
+/// margin is a metre and whose limits are a campaign's (pace 0.64 m/s^2,
+/// braking 2 m/s^2): seen from a cruise far off, it is gone round with the
+/// whole taper its speed needs; seen too late for that -- the car coming
+/// up at 9.6 m/s or 5 m/s with less room than the taper takes -- the car
+/// stops behind it first and goes round from rest. Either way the gap
+/// beside it, box to box at the car's heading, is never under the margin.
+/// (Committed a few metres before the truck at 2.2 m/s, the shift was taken
+/// on over 6 m, the car arrived yawed and crept by at 0.98 m, #4193.)
+#[test]
+fn goes_round_a_parked_truck_with_its_whole_taper_or_from_rest() {
+    let mut config = StlDriverConfig {
+        cruise_speed_mps: 11.111,
+        ..StlDriverConfig::default()
+    };
+    config.limits.max_accel_mps2 = 0.8;
+    config.limits.pace_accel_mps2 = 0.64;
+    config.limits.rss_response_accel_mps2 = 0.8;
+    config.limits.max_decel_mps2 = 2.0;
+    config.limits.collision_margin_m = 1.0;
+    config.limits.ego_width_m = 2.096;
+    config.limits.ego_length_m = 4.552;
+    config.passing.side_margin_m = 1.0;
+    for (x, y, v0) in [(80.0, 0.75, 9.6), (35.0, 0.75, 9.6), (30.0, 0.6, 5.0), (25.0, 0.75, 0.0)] {
+        let parked = [Vehicle {
+            size: [8.004, 2.912],
+            ..Vehicle::at(x, y, 0.0, 0.0)
+        }];
+        let run = round_parked_cars(
+            config.clone(),
+            v0,
+            &parked,
+            Ground::Unbounded,
+            Vec::new(),
+            500,
+            |_, _| true,
+        );
+        let what = format!("truck at ({x}, {y}), from {v0} m/s: {run:?}");
+        assert!(run.final_x > x + 20.0, "never got by: {what}");
+        assert!(run.nearest >= 1.0, "passed too close: {what}");
+    }
+}
