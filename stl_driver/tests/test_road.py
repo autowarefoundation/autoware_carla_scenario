@@ -175,11 +175,15 @@ _MAP_ID = "Strip-000000000000"
 
 
 def _write_map_set(
-    map_dir: Path, oncoming_from_m: float = 1.75, road_border_at_m: float | None = None
+    map_dir: Path,
+    oncoming_from_m: float = 1.75,
+    road_border_at_m: float | None = None,
+    stop_sign_at_m: float | None = None,
 ) -> None:
     """A Lanelet2 map set: the ego's lane (y -1.75..1.75), an oncoming one left
     of it from ``oncoming_from_m``, and a bicycle lane right of it; with a
-    ``road_border`` line along y ``road_border_at_m``, when given."""
+    ``road_border`` line along y ``road_border_at_m``, and a stop sign's
+    line across the ego's lane at x ``stop_sign_at_m``, when given."""
     directory = map_dir / _MAP_ID
     directory.mkdir(parents=True)
     xs = np.linspace(-50.0, 1600.0, 34)
@@ -205,6 +209,22 @@ def _write_map_set(
         border = [9000 + j for j in range(len(xs))]
         nodes += [(border[j], x, road_border_at_m) for j, x in enumerate(xs)]
         ways.append((90, border, '<tag k="type" v="road_border"/>'))
+    if stop_sign_at_m is not None:
+        nodes += [(9500, stop_sign_at_m, -1.75), (9501, stop_sign_at_m, 1.75)]
+        nodes += [(9502, stop_sign_at_m + 1.0, -2.5), (9503, stop_sign_at_m + 1.0, -2.0)]
+        ways.append((95, [9500, 9501], '<tag k="type" v="stop_line"/>'))
+        ways.append(
+            (96, [9502, 9503], '<tag k="type" v="traffic_sign"/><tag k="subtype" v="stop_sign"/>')
+        )
+        relations.append(
+            '<relation id="9600"><member type="way" ref="96" role="refers"/>'
+            '<member type="way" ref="95" role="ref_line"/>'
+            '<tag k="type" v="regulatory_element"/><tag k="subtype" v="traffic_sign"/></relation>'
+        )
+        relations[0] = relations[0].replace(
+            "</relation>",
+            '<member type="relation" ref="9600" role="regulatory_element"/></relation>',
+        )
     osm = ["<osm>"]
     osm += [
         f'<node id="{i}" lat="0" lon="0"><tag k="local_x" v="{x}"/>'

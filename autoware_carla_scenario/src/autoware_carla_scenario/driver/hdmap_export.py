@@ -70,7 +70,6 @@ from .hdmap_files import (
     READ_FILE,
     READ_TRACE_FILE,
     SOURCE_FILE,
-    STOP_LINES_FILE,  # noqa: F401 -- every name of hdmap_files is here too
     converted_by_another_roadgen,
     default_map_dir,
     file_digest,

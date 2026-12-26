@@ -279,8 +279,8 @@ longer `driver.route_horizon_m`.
 
 The shift stays on the road when the policy has the map, as Autoware's side
 shift stays in its drivable area. The run writes the map by default (into the
-user's cache, or the directory `driver.map_dir` names; for a map of your own,
-`driver.lanelet2_path`). The policy then cuts the offset back,
+user's cache, or the directory `driver.map_dir` names): the run's own
+Lanelet2 map, or another one `driver.lanelet2_path` names. The policy then cuts the offset back,
 waypoint by waypoint, to what keeps its side `road_edge_margin_m` (0.15 m)
 inside the road. The road here is every lanelet a vehicle drives on, whichever
 way it runs (`MapFiles.drivable_extent`, carla_driver_interface 2.8). A drift
@@ -302,13 +302,14 @@ its own. `stl-driver serve --map-dir`
 gives one served elsewhere its copy.
 
 The map set also tells the policy where to stop with no light to say so. The
-run writes the stop lines of its Lanelet2 map that are a stop sign's or a road
-marking's into it, each with its kind and the lanelets it lies across, and
-lists the file in the set's manifest. The policy stops before the first line
-its route crosses on a lanelet the line lies across, stands there for a second
-(`stop_sign.dwell_s`), and goes on (`stop_at_stop_line`, `docs/RULES.md`). A
-detection area's line is not written: Autoware stops there only for an
-obstacle in the area. Without a map it stops at none.
+policy reads the stop lines of the set's Lanelet2 map that are a stop sign's or
+a road marking's itself, once per map, each with its kind and the lanelets it
+lies across (`stl_driver.stop_lines`, the framework's stop-line index ported).
+It stops before the first line its route crosses on a lanelet the line lies
+across, stands there for a second (`stop_sign.dwell_s`), and goes on
+(`stop_at_stop_line`, `docs/RULES.md`). A detection area's line is none:
+Autoware stops there only for an obstacle in the area. Without a map it stops
+at none.
 
 autoware_carla_scenario loads the policy into its own process
 (`driver.transport=direct`, [docs/driver_interface.md](../autoware_carla_scenario/docs/driver_interface.md)),

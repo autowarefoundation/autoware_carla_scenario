@@ -1,17 +1,17 @@
-"""The stop lines no traffic light governs, as the driver policy is told them.
+"""The stop lines no traffic light governs, as the driver policy reads them.
 
 :func:`~autoware_carla_scenario.route.geometry.unsignalled_stop_lines` picks
 them from a Lanelet2 map read as Autoware reads one, each with its kind and
-the lanelets it lies across, and :mod:`~autoware_carla_scenario.driver.stop_signs`
-writes them into the map set in the policy's ``local`` frame, listed in its
-manifest.
+the lanelets it lies across.  The STL driver policy, which cannot depend on
+this package, reads them off the map set's Lanelet2 map with a port of it
+(``stl_driver.stop_lines``): the two must list the same lines, kinds and
+lanelets, at the same places, on every map here.
 """
 
 from __future__ import annotations
 
-import json
-import logging
 import math
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -25,18 +25,11 @@ import lanelet2.core  # noqa: E402
 import lanelet2.io  # noqa: E402
 import lanelet2.projection  # noqa: E402
 
-from autoware_carla_scenario.driver.hdmap_files import (  # noqa: E402
-    MANIFEST_FILE,
-    STOP_LINES_FILE,
-)
-from autoware_carla_scenario.driver.stop_signs import (  # noqa: E402
-    STOP_LINES_VERSION,
-    stop_lines_document,
-    stop_lines_key,
-    write_stop_lines,
-)
+from autoware_carla_scenario.coordinate.projection import AUTOWARE_PARSER  # noqa: E402
 from autoware_carla_scenario.route.geometry import unsignalled_stop_lines  # noqa: E402
 
+_DATA = Path(__file__).resolve().parents[3] / "data"
+_TEST_DATA = Path(__file__).resolve().parents[1] / "data"
 _ORIGIN = lanelet2.io.Origin(35.0, 139.0)
 
 # One lane each, 50 m long and 3.5 m wide, 20 m apart; what each carries.
@@ -71,8 +64,10 @@ class _Osm:
         for x, y in points:
             gps = self._projector.reverse(lanelet2.core.BasicPoint3d(x, y, 0.0))
             node = self._id()
+            # Its local_x / local_y too: the frame the policy reads a map in.
             self.nodes.append(
-                f'<node id="{node}" lat="{gps.lat:.12f}" lon="{gps.lon:.12f}"/>'
+                f'<node id="{node}" lat="{gps.lat:.12f}" lon="{gps.lon:.12f}">'
+                f'<tag k="local_x" v="{x!r}"/><tag k="local_y" v="{y!r}"/></node>'
             )
             refs.append(f'<nd ref="{node}"/>')
         way = self._id()
@@ -127,7 +122,10 @@ def _stop_line(osm: _Osm, kind: int) -> int:
 
 
 @pytest.fixture(scope="module")
-def lanelet_map(tmp_path_factory: pytest.TempPathFactory) -> Any:
+def lanelet_map_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A lane each with a stop sign's, a road marking's, a detection area's
+    and a traffic light's line, one with a line nothing refers to, and a
+    westbound one with a stop sign's."""
     osm = _Osm()
     sign_face = osm.way(
         [(41.0, -3.0), (41.5, -3.0)], type="traffic_sign", subtype="stop_sign"
@@ -175,9 +173,13 @@ def lanelet_map(tmp_path_factory: pytest.TempPathFactory) -> Any:
         subtype="traffic_sign",
     )
     _lane(osm, 100.0, [west], westbound=True)
-    path = osm.write(tmp_path_factory.mktemp("stop_signs") / "lanelet2_map.osm")
+    return osm.write(tmp_path_factory.mktemp("stop_signs") / "lanelet2_map.osm")
+
+
+@pytest.fixture(scope="module")
+def lanelet_map(lanelet_map_path: Path) -> Any:
     return lanelet2.io.load(
-        str(path), lanelet2.projection.LocalCartesianProjector(_ORIGIN)
+        str(lanelet_map_path), lanelet2.projection.LocalCartesianProjector(_ORIGIN)
     )
 
 
@@ -245,124 +247,115 @@ def test_a_junction_s_stop_sign_counts_at_its_entry_only() -> None:
     assert unsignalled_stop_lines(_features(rm.crossroads())) == []
 
 
-def _manifest(directory: Path) -> Path:
-    path = directory / MANIFEST_FILE
-    path.write_text(json.dumps({"map_id": "m", "formats": {}}), encoding="utf-8")
+# -- the policy's port -----------------------------------------------------------
+
+
+def _in_local_frame(path: Path) -> list[Any]:
+    """:func:`unsignalled_stop_lines` of the Lanelet2 map at *path*, read in
+    its ``local_x`` / ``local_y`` frame, as the policy reads a map set's."""
+    from autoware_carla_scenario.sweeper.constraints import create_routing_graph
+
+    lanelet_map = lanelet2.io.load(
+        str(path),
+        lanelet2.projection.LocalCartesianProjector(_ORIGIN),
+        parser=AUTOWARE_PARSER,
+    )
+    return unsignalled_stop_lines(_features_of(lanelet_map, create_routing_graph))
+
+
+def _features_of(lanelet_map: Any, create_routing_graph: Any) -> Any:
+    from autoware_carla_scenario.route.geometry import MapFeatures
+
+    return MapFeatures(lanelet_map, create_routing_graph(lanelet_map))
+
+
+def _written(lanelet_map: Any, path: Path) -> Path:
+    """*lanelet_map*, built in memory, written to *path* with each point's
+    ``local_x`` / ``local_y``."""
+    for lanelet in list(lanelet_map.laneletLayer):
+        for element in lanelet.regulatoryElements:
+            if not lanelet_map.regulatoryElementLayer.exists(element.id):
+                lanelet_map.add(element)
+    lanelet2.io.write(
+        str(path), lanelet_map, lanelet2.projection.LocalCartesianProjector(_ORIGIN)
+    )
+    xy = {int(p.id): (float(p.x), float(p.y)) for p in lanelet_map.pointLayer}
+    tree = ET.parse(path)
+    for node in tree.getroot().iter("node"):
+        x, y = xy[int(node.get("id", "0"))]
+        ET.SubElement(node, "tag", k="local_x", v=repr(x))
+        ET.SubElement(node, "tag", k="local_y", v=repr(y))
+    tree.write(path, encoding="utf-8", xml_declaration=True)
     return path
 
 
-def test_the_file_is_in_the_local_frame_and_listed_in_the_manifest(
-    lanelet_map: Any, tmp_path: Path
-) -> None:
-    manifest = _manifest(tmp_path)
-    features = _features(lanelet_map)
-    assert write_stop_lines(tmp_path, features, (100.0, -200.0), "abc")
-    document = json.loads((tmp_path / STOP_LINES_FILE).read_text(encoding="utf-8"))
-    key = stop_lines_key("abc", (100.0, -200.0))
-    assert document["version"] == STOP_LINES_VERSION
-    assert document["frame"] == "local"
-    assert document["key"] == key
-    lines = unsignalled_stop_lines(features)
-    assert len(document["stop_lines"]) == len(lines) == 3
-    for line, entry in zip(lines, document["stop_lines"]):
-        assert entry["kind"] == line.kind
-        assert entry["element_id"] == line.element_id
-        assert entry["line_id"] == line.line_id
-        assert entry["points"] == [[x - 100.0, y + 200.0] for x, y in line.points]
-        (lanelet,) = line.lanelets
-        assert entry["lanelets"] == [
-            {
-                "id": lanelet.lanelet_id,
-                "s": lanelet.s,
-                "outline": [[x - 100.0, y + 200.0] for x, y in lanelet.outline],
-                "heading_rad": lanelet.heading_rad,
-            }
-        ]
-    listed = json.loads(manifest.read_text(encoding="utf-8"))
-    assert listed["stop_lines"] == {
-        "path": STOP_LINES_FILE,
-        "version": STOP_LINES_VERSION,
-        "key": key,
-    }
-    assert listed["map_id"] == "m"
-
-
-def test_it_is_written_only_when_the_map_or_offset_changed(
-    lanelet_map: Any, tmp_path: Path
-) -> None:
-    manifest = _manifest(tmp_path)
-    features = _features(lanelet_map)
-    assert write_stop_lines(tmp_path, features, (0.0, 0.0), "abc")
-    stamp = (tmp_path / STOP_LINES_FILE).stat().st_mtime_ns
-    listed = manifest.stat().st_mtime_ns
-    assert not write_stop_lines(tmp_path, features, (0.0, 0.0), "abc")
-    assert (tmp_path / STOP_LINES_FILE).stat().st_mtime_ns == stamp
-    assert manifest.stat().st_mtime_ns == listed
-    assert write_stop_lines(tmp_path, features, (1.0, 0.0), "abc")
-    assert write_stop_lines(tmp_path, features, (1.0, 0.0), "abd")
-    # A file of another version is written again.
-    held = json.loads((tmp_path / STOP_LINES_FILE).read_text(encoding="utf-8"))
-    held["version"] = 1
-    (tmp_path / STOP_LINES_FILE).write_text(json.dumps(held), encoding="utf-8")
-    assert write_stop_lines(tmp_path, features, (1.0, 0.0), "abd")
-
-
-def test_a_map_without_any_writes_an_empty_file(tmp_path: Path) -> None:
-    assert stop_lines_document([], (0.0, 0.0), "k")["stop_lines"] == []
+def _maps(tmp_path: Path, name: str, lanelet_map_path: Path) -> Path:
     from . import _route_maps as rm
 
-    assert write_stop_lines(tmp_path, _features(rm.crossroads()), (0.0, 0.0), "k")
-    document = json.loads((tmp_path / STOP_LINES_FILE).read_text(encoding="utf-8"))
-    assert document["stop_lines"] == []
-    # No manifest: no map set, nothing listed.
-    assert not (tmp_path / MANIFEST_FILE).exists()
+    if name == "lanes":
+        return lanelet_map_path
+    if name == "junction_stop_sign":
+        return _written(rm.crossroads(junction_stop_x=-10.0), tmp_path / "map.osm")
+    if name == "crossroads":
+        return _written(rm.crossroads(), tmp_path / "map.osm")
+    if name == "two_way_street":
+        return _TEST_DATA / "two_way_street" / "lanelet2_map.osm"
+    return _DATA / "nishishinjuku.osm"
 
 
-def test_without_a_loaded_map_the_run_goes_on(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+#: How near (m, rad) the policy's places must be the framework's.
+_TOLERANCE = 1e-6
+
+
+def _flat(points: Any) -> list[float]:
+    return [float(v) for point in points for v in point]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["lanes", "junction_stop_sign", "crossroads", "two_way_street", "nishishinjuku"],
+)
+def test_the_policy_reads_the_lines_the_stop_line_index_lists(
+    name: str, tmp_path: Path, lanelet_map_path: Path
 ) -> None:
-    from autoware_carla_scenario.coordinate.map_manager import MapManager
-    from autoware_carla_scenario.entity import carla_driver_entity
-
-    class _Unloaded:
-        @property
-        def lanelet2_path(self) -> Any:
-            raise RuntimeError(
-                "MapManager is not initialized. Call initialize() first."
+    """The port in stl_driver and the framework's index agree: the same
+    lines, of the same kinds and elements, across the same lanelets, at the
+    same places -- so a fix to one that is not made to the other fails here."""
+    policy_lines = pytest.importorskip("stl_driver.stop_lines").unsignalled_stop_lines
+    path = _maps(tmp_path, name, lanelet_map_path)
+    theirs = _in_local_frame(path)
+    ours = policy_lines(path)
+    assert [(line.line_id, line.element_id, line.kind) for line in ours] == [
+        (line.line_id, line.element_id, line.kind) for line in theirs
+    ]
+    for mine, line in zip(ours, theirs):
+        assert [lanelet.lanelet_id for lanelet in mine.lanelets] == [
+            lanelet.lanelet_id for lanelet in line.lanelets
+        ]
+        assert _flat(mine.points) == pytest.approx(_flat(line.points), abs=_TOLERANCE)
+        for a, b in zip(mine.lanelets, line.lanelets):
+            assert a.s == pytest.approx(b.s, abs=_TOLERANCE)
+            assert (
+                abs(math.remainder(a.heading_rad - b.heading_rad, math.tau))
+                < _TOLERANCE
             )
-
-    monkeypatch.setattr(
-        MapManager, "get_instance", classmethod(lambda cls: _Unloaded())
-    )
-    with caplog.at_level(logging.WARNING):
-        carla_driver_entity._write_stop_lines(tmp_path)
-    assert not (tmp_path / STOP_LINES_FILE).exists()
-    assert "stops at no stop sign" in caplog.text
+            assert _flat(a.outline) == pytest.approx(_flat(b.outline), abs=_TOLERANCE)
+    if name in ("lanes", "junction_stop_sign", "nishishinjuku"):
+        assert ours, "a map with stop signs or markings lists some"
 
 
-def test_the_stl_driver_policy_reads_what_is_written(
-    lanelet_map: Any, tmp_path: Path
-) -> None:
-    """The contract end to end: the file listed in the manifest, read by the
-    policy, gives the lines a route along each lane crosses, with their kinds;
-    the lane beside gives none."""
+def test_the_stl_driver_policy_stops_a_route_at_them(lanelet_map_path: Path) -> None:
+    """End to end: the policy, given the map, finds the lines a route along
+    each lane crosses, with their kinds; the lane beside gives none."""
     np = pytest.importorskip("numpy")
     policy = pytest.importorskip("stl_driver.policy")
 
-    _manifest(tmp_path)
-    offset = (100.0, -200.0)
-    write_stop_lines(tmp_path, _features(lanelet_map), offset, "abc")
-    path = policy._stop_lines_file(tmp_path)
-    assert path == tmp_path / STOP_LINES_FILE
-    lines = policy._StopLines(path)
+    lines = policy._stop_lines_of(str(lanelet_map_path))
 
     def along(y: float, westbound: bool = False) -> list[tuple[float, str]]:
         xs = np.linspace(50.0, 0.0, 51) if westbound else np.linspace(0.0, 50.0, 51)
-        route = np.stack([xs - offset[0], np.full_like(xs, y - offset[1])], axis=1)
-        return [
-            (round(c["position"][0] + offset[0], 1), c["kind"])
-            for c in lines.crossings(route)
-        ]
+        route = np.stack([xs, np.full_like(xs, y)], axis=1)
+        return [(round(c["position"][0], 1), c["kind"]) for c in lines.crossings(route)]
 
     assert along(0.0) == [(LINE_X[SIGN], "stop_sign")]
     assert along(20.0) == [(LINE_X[MARKING], "road_marking")]
@@ -371,3 +364,55 @@ def test_the_stl_driver_policy_reads_what_is_written(
     assert along(100.0, westbound=True) == [(LINE_X[WESTBOUND], "stop_sign")]
     # Eastbound on the westbound lane: against the way it runs.
     assert along(100.0) == []
+
+
+def test_the_driver_set_has_the_lines_of_the_runs_own_map(tmp_path: Path) -> None:
+    """Without ``driver.lanelet2_path`` the set holds the run's map, moved into
+    ``local``: the policy reads the lines the run's map has, where they are
+    -- what a run used to write as ``stop_lines.json``, the run's lines less
+    its MGRS offset -- not those of a map converted from the OpenDRIVE."""
+    policy_lines = pytest.importorskip("stl_driver.stop_lines").unsignalled_stop_lines
+    from autoware_carla_scenario.coordinate.map_manager import MapManager
+    from autoware_carla_scenario.driver.hdmap_export import MAP_FORMATS, export_map
+    from autoware_carla_scenario.entity.carla_driver_entity import (
+        _driver_lanelet2_path,
+        _given_map_offset,
+    )
+
+    MapManager.reset()
+    mm = MapManager.get_instance()
+    mm.initialize(_DATA / "nishishinjuku_carla.xodr", _DATA / "nishishinjuku.osm")
+    try:
+        lanelet2_path = _driver_lanelet2_path(None)
+        assert lanelet2_path is not None
+        offset = _given_map_offset(lanelet2_path)
+        assert offset is not None
+        map_id = export_map(
+            (_DATA / "nishishinjuku_carla.xodr").read_text(encoding="utf-8"),
+            "NishishinjukuMap",
+            tmp_path,
+            ("lanelet2",),
+            lanelet2_path=lanelet2_path,
+            local_offset=offset,
+        )
+        ours = policy_lines(tmp_path / map_id / MAP_FORMATS["lanelet2"])
+        theirs = unsignalled_stop_lines(mm.features)
+        ox, oy = mm.mgrs_offset
+    finally:
+        mm._routing_graph = None
+        mm._lanelet_map = None
+        mm._road_network = None
+        mm._geo_origin = None
+        mm._mgrs_offset = None
+        MapManager.reset()
+    assert len(theirs) == 20
+    assert [(line.line_id, line.kind) for line in ours] == [
+        (line.line_id, line.kind) for line in theirs
+    ]
+    for mine, line in zip(ours, theirs):
+        assert [lanelet.lanelet_id for lanelet in mine.lanelets] == [
+            lanelet.lanelet_id for lanelet in line.lanelets
+        ]
+        # The map frame's lat/lon against the local tags: within a millimetre.
+        local = [(x - ox, y - oy) for x, y in line.points]
+        assert _flat(mine.points) == pytest.approx(_flat(local), abs=1e-3)

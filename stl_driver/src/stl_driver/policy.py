@@ -43,8 +43,10 @@ from carla_driver_interface.protocol import CarlaRendererData, TrafficLightState
 
 from stl_driver import _core
 from stl_driver.config import STLDriverConfig, config_from_mapping, config_to_json
+from stl_driver.lanelet2_osm import Osm, read_osm
 from stl_driver.rules import build_passing_rules, build_rules, build_signalling_rules
 from stl_driver.stl import RuleSet
+from stl_driver.stop_lines import UNSIGNALISED_KINDS, unsignalled_stop_lines
 
 __all__ = ["EgoPolicy", "warmed_up_policy"]
 
@@ -125,21 +127,9 @@ class _Barriers:
     """A Lanelet2 map's barrier lines (:data:`_BARRIER_TYPES`) as segments,
     in the map's ``local`` frame (``local_x``/``local_y``)."""
 
-    def __init__(self, path: Path) -> None:
-        xy: dict[str, tuple[float, float]] = {}
-        lines: list[list[str]] = []
-        for _, element in ET.iterparse(path, events=("end",)):
-            if element.tag == "node":
-                tags = _osm_tags(element)
-                if "local_x" in tags and "local_y" in tags:
-                    xy[element.get("id", "")] = (float(tags["local_x"]), float(tags["local_y"]))
-                element.clear()
-            elif element.tag == "way":
-                if _osm_tags(element).get("type") in _BARRIER_TYPES:
-                    lines.append([nd.get("ref", "") for nd in element.iter("nd")])
-                element.clear()
-            elif element.tag == "relation":
-                element.clear()
+    def __init__(self, osm: Osm) -> None:
+        xy = osm.xy
+        lines = [refs for refs, tags in osm.ways.values() if tags.get("type") in _BARRIER_TYPES]
         segments = [
             (*xy[a], *xy[b])
             for refs in lines
@@ -182,7 +172,7 @@ def _cross(u: np.ndarray, v: np.ndarray) -> np.ndarray:
 @lru_cache(maxsize=4)
 def _barriers_of(path: str) -> _Barriers:
     """The barrier lines of the Lanelet2 map at ``path``, read once."""
-    return _Barriers(Path(path))
+    return _Barriers(read_osm(path))
 
 
 def _barriers_of_map(road: Any) -> _Barriers | None:
@@ -214,31 +204,17 @@ class _Junctions:
     starts, the map does.
     """
 
-    def __init__(self, path: Path) -> None:
-        xy: dict[str, tuple[float, float]] = {}
-        ways: dict[str, list[str]] = {}
+    def __init__(self, osm: Osm) -> None:
+        xy, ways = osm.xy, osm.ways
         outlines: list[np.ndarray] = []
-        relations: list[ET.Element] = []
-        for _, element in ET.iterparse(path, events=("end",)):
-            if element.tag == "node":
-                tags = _osm_tags(element)
-                if "local_x" in tags and "local_y" in tags:
-                    xy[element.get("id", "")] = (float(tags["local_x"]), float(tags["local_y"]))
-                element.clear()
-            elif element.tag == "way":
-                ways[element.get("id", "")] = [nd.get("ref", "") for nd in element.iter("nd")]
-                element.clear()
-            elif element.tag == "relation":
-                tags = _osm_tags(element)
-                if tags.get("type") == "lanelet" and "turn_direction" in tags:
-                    relations.append(element)
-                else:
-                    element.clear()
-        for relation in relations:
-            members = {m.get("role"): m.get("ref", "") for m in relation.iter("member")}
+        for relation in osm.relations:
+            tags = relation.tags
+            if tags.get("type") != "lanelet" or "turn_direction" not in tags:
+                continue
+            members = {role: ref for _, ref, role in relation.members}
             try:
-                left = [xy[n] for n in ways[members["left"]]]
-                right = [xy[n] for n in ways[members["right"]]]
+                left = [xy[n] for n in ways[members["left"]][0]]
+                right = [xy[n] for n in ways[members["right"]][0]]
             except KeyError:
                 continue  # a lanelet without both bounds, or off the local frame
             # Either bound may be written against the other: the outline that
@@ -288,10 +264,6 @@ class _JunctionSpan(NamedTuple):
     exit_m: float
 
 
-def _osm_tags(element: ET.Element) -> dict[str, str]:
-    return {t.get("k", ""): t.get("v", "") for t in element.iter("tag")}
-
-
 def _in_polygon(
     x: float, y: float, outline: np.ndarray, previous: np.ndarray | None = None
 ) -> bool:
@@ -307,10 +279,22 @@ def _in_polygon(
     return bool(np.count_nonzero(crosses & (x < at)) % 2)
 
 
+def _in_polygon_each(points: np.ndarray, outline: np.ndarray) -> np.ndarray:
+    """:func:`_in_polygon` of each ``(N, 2)`` point, at once."""
+    xs, ys = outline[None, :, 0], outline[None, :, 1]
+    previous = np.roll(outline, 1, axis=0)
+    xj, yj = previous[None, :, 0], previous[None, :, 1]
+    x, y = points[:, 0:1], points[:, 1:2]
+    crosses = (ys > y) != (yj > y)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        at = (xj - xs) * (y - ys) / (yj - ys) + xs
+    return np.count_nonzero(crosses & (x < at), axis=1) % 2 == 1
+
+
 @lru_cache(maxsize=4)
 def _junctions_of(path: str) -> _Junctions:
     """The junctions of the Lanelet2 map at ``path``, read once."""
-    return _Junctions(Path(path))
+    return _Junctions(read_osm(path))
 
 
 def _junction_ahead(
@@ -341,17 +325,9 @@ def _junction_ahead(
 #: Maps whose junctions could not be read, warned about once.
 _UNREADABLE_MAPS: set[str] = set()
 
-#: The manifest of a map set (``carla_driver_interface.hdmap``'s), whose
-#: ``stop_lines`` entry names the set's stop-line file.
-MANIFEST_FILE = "manifest.json"
-#: The stop-line file's version this policy reads (the file's own
-#: ``version``): a set holding another is read as having none, with a
-#: warning.
-STOP_LINES_VERSION = 3
-#: The kinds of line the file lists and the core reads (``StopLineKind``):
-#: the lines a vehicle stops at that no traffic light governs. The runtime
-#: lists no other; a line of another kind is dropped as it is read.
-_STOP_LINE_KINDS = frozenset({"stop_sign", "road_marking"})
+#: The kinds of line the core reads (``StopLineKind``): the lines a vehicle
+#: stops at that no traffic light governs (:mod:`stl_driver.stop_lines`).
+_STOP_LINE_KINDS = UNSIGNALISED_KINDS
 
 #: How far, in degrees, the route may run off the way a lanelet a stop line
 #: lies across runs and still be on it: junction lanelets overlap, and a
@@ -385,34 +361,24 @@ class _Outline(NamedTuple):
 
 
 class _StopLines:
-    """A map set's stop lines no traffic light governs, as autoware_carla_scenario
-    lists them (``driver/stop_signs.py`` there): each with its kind, and the
-    lanelets it lies across, their outlines and the way each runs, in the
-    ``local`` frame. Which lines count and which lanes each stops is the
-    runtime's to say -- it lists only the lines a vehicle stops at; the
-    policy only finds where its route crosses one on a lanelet it lies
-    across."""
+    """A Lanelet2 map's stop lines no traffic light governs
+    (:func:`stl_driver.stop_lines.unsignalled_stop_lines`): each with its
+    kind, and the lanelets it lies across, their outlines and the way each
+    runs, in the map's ``local`` frame. Which lines count and which lanes
+    each stops is said there -- only the lines a vehicle stops at; the policy
+    only finds where its route crosses one on a lanelet it lies across."""
 
     def __init__(self, path: Path) -> None:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if data.get("version") != STOP_LINES_VERSION:
-            raise ValueError(
-                f"{path} is version {data.get('version')!r}; "
-                f"this policy reads version {STOP_LINES_VERSION}"
-            )
         lines: list[np.ndarray] = []
         kinds: list[str] = []
         lanes: list[list[tuple[_Outline, float]]] = []
-        for entry in data["stop_lines"]:
-            if str(entry["kind"]) not in _STOP_LINE_KINDS:
+        for line in unsignalled_stop_lines(path):
+            if line.kind not in _STOP_LINE_KINDS:
                 continue
-            points = np.asarray(entry["points"], dtype=np.float64).reshape(-1, 2)
+            points = np.asarray(line.points, dtype=np.float64).reshape(-1, 2)
             on = [
-                (
-                    np.asarray(lanelet["outline"], dtype=np.float64).reshape(-1, 2),
-                    float(lanelet["heading_rad"]),
-                )
-                for lanelet in entry["lanelets"]
+                (np.asarray(lanelet.outline, dtype=np.float64).reshape(-1, 2), lanelet.heading_rad)
+                for lanelet in line.lanelets
             ]
             usable = [
                 (_Outline.of(o), h)
@@ -421,7 +387,7 @@ class _StopLines:
             ]
             if len(points) >= 2 and np.isfinite(points).all() and usable:
                 lines.append(points)
-                kinds.append(str(entry["kind"]))
+                kinds.append(line.kind)
                 lanes.append(usable)
         self.lines = lines
         self.kinds = kinds
@@ -493,29 +459,10 @@ def _near_polygon(point: np.ndarray, outline: _Outline, within_m: float) -> bool
 
 
 @lru_cache(maxsize=4)
-def _stop_lines_of(path: str, _mtime_ns: int) -> _StopLines:
-    """The stop lines of the map set file at ``path``, read once a version."""
+def _stop_lines_of(path: str) -> _StopLines:
+    """The stop lines no traffic light governs of the Lanelet2 map at
+    ``path``, read once."""
     return _StopLines(Path(path))
-
-
-@lru_cache(maxsize=16)
-def _listed_stop_lines(directory: str, _manifest_mtime_ns: int) -> Path | None:
-    """The stop-line file the manifest of the set at ``directory`` lists,
-    ``None`` when it lists none: read once a version of the manifest. The
-    file says its own version (:class:`_StopLines`)."""
-    path = Path(directory)
-    manifest = json.loads((path / MANIFEST_FILE).read_text(encoding="utf-8"))
-    entry = manifest.get("stop_lines")
-    if entry is None:
-        return None
-    return path / str(entry["path"])
-
-
-def _stop_lines_file(directory: Path) -> Path | None:
-    """:func:`_listed_stop_lines` of the set at ``directory``, its manifest
-    parsed again only when it changes, not every step."""
-    manifest = directory / MANIFEST_FILE
-    return _listed_stop_lines(str(directory), manifest.stat().st_mtime_ns)
 
 
 def _route_local(route: np.ndarray, anchor: Pose) -> np.ndarray:
@@ -528,26 +475,25 @@ def _stop_lines_ahead(
 ) -> list[dict[str, Any]]:
     """The stop lines no light governs that the route crosses, in order
     along it, as the core's ``stop_lines`` reads them (the core picks the one
-    ahead of the ego), when ``ctx.map``'s set lists its stop lines; empty
+    ahead of the ego), when ``ctx.map`` is a Lanelet2 map that can say; empty
     otherwise.
 
-    A list that cannot be read is logged once and then left alone.
+    A map that cannot be read is logged once and then left alone: no stop
+    line is stopped at.
     """
-    directory = getattr(ctx.map, "directory", None)
-    if directory is None or anchor is None or route.size == 0:
+    road = ctx.map
+    path = getattr(road, "path", None)
+    if road is None or anchor is None or path is None or route.size == 0:
+        return []
+    if getattr(road, "format", "lanelet2") != "lanelet2":
         return []
     try:
-        path = _stop_lines_file(Path(directory))
-        if path is None:
-            return []
-        lines = _stop_lines_of(str(path), path.stat().st_mtime_ns)
-    except FileNotFoundError:
-        return []
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        key = str(Path(directory) / MANIFEST_FILE)
+        lines = _stop_lines_of(str(path))
+    except (OSError, ET.ParseError, ValueError):
+        key = f"{path} stop lines"
         if key not in _UNREADABLE_MAPS:
             _UNREADABLE_MAPS.add(key)
-            logger.warning("cannot read the stop lines of %s: %s", directory, error)
+            logger.warning("cannot read the stop lines of %s", path, exc_info=True)
         return []
     # Every step: the runtime sends a rolling window of the route in the rig
     # frame, which moves with the vehicle, so a crossing found on one step's
@@ -582,36 +528,26 @@ class _Crosswalks:
     included, and a median between them. The core reads it as ``road_ends``.
     """
 
-    def __init__(self, path: Path) -> None:
-        xy: dict[str, tuple[float, float]] = {}
-        ways: dict[str, list[str]] = {}
-        crosswalks: list[tuple[int, list[str], list[str]]] = []
-        roads: list[tuple[list[str], list[str]]] = []
-        for _, element in ET.iterparse(path, events=("end",)):
-            if element.tag == "node":
-                tags = _osm_tags(element)
-                if "local_x" in tags and "local_y" in tags:
-                    xy[element.get("id", "")] = (float(tags["local_x"]), float(tags["local_y"]))
-                element.clear()
-            elif element.tag == "way":
-                ways[element.get("id", "")] = [nd.get("ref", "") for nd in element.iter("nd")]
-                element.clear()
-            elif element.tag == "relation":
-                tags = _osm_tags(element)
-                if tags.get("type") == "lanelet":
-                    members = {m.get("role"): m.get("ref", "") for m in element.iter("member")}
-                    bounds = (members.get("left", ""), members.get("right", ""))
-                    subtype = tags.get("subtype")
-                    if subtype == "crosswalk":
-                        crosswalks.append((int(element.get("id", "0")), *bounds))
-                    elif subtype not in _NOT_ROADS:
-                        roads.append(bounds)
-                element.clear()
+    def __init__(self, osm: Osm) -> None:
+        xy, ways = osm.xy, osm.ways
+        crosswalks: list[tuple[int, str, str]] = []
+        roads: list[tuple[str, str]] = []
+        for relation in osm.relations:
+            tags = relation.tags
+            if tags.get("type") != "lanelet":
+                continue
+            members = {role: ref for _, ref, role in relation.members}
+            bounds = (members.get("left", ""), members.get("right", ""))
+            subtype = tags.get("subtype")
+            if subtype == "crosswalk":
+                crosswalks.append((relation.id, *bounds))
+            elif subtype not in _NOT_ROADS:
+                roads.append(bounds)
 
         def bounds_of(left_id: str, right_id: str) -> tuple[np.ndarray, np.ndarray] | None:
             try:
-                left = [xy[n] for n in ways[left_id]]
-                right = [xy[n] for n in ways[right_id]]
+                left = [xy[n] for n in ways[left_id][0]]
+                right = [xy[n] for n in ways[right_id][0]]
             except KeyError:
                 return None  # a lanelet without both bounds, or off the local frame
             if len(left) < 2 or len(right) < 2:
@@ -728,13 +664,12 @@ def _road_ends(
     near = np.flatnonzero(
         (b[:, 0] <= hi[0]) & (lo[0] <= b[:, 2]) & (b[:, 1] <= hi[1]) & (lo[1] <= b[:, 3])
     )
-    over = [
-        float(np.dot(p - m0, u))
-        for p in centre
-        if any(_in_polygon(float(p[0]), float(p[1]), roads[k]) for k in near)
-    ]
-    if not over:
+    covered = np.zeros(len(centre), dtype=bool)
+    for k in near:
+        covered |= _in_polygon_each(centre, roads[k])
+    if not covered.any():
         return None
+    over = ((centre[covered] - m0) @ u).tolist()
     s0 = min(max(min(over), 0.0), length)
     back = length - min(max(max(over), s0), length)
     (a0, b0), (a1, b1) = (left[0], right[0]), (left[-1], right[-1])
@@ -747,7 +682,7 @@ def _road_ends(
 @lru_cache(maxsize=4)
 def _crosswalks_of(path: str) -> _Crosswalks:
     """The crosswalks of the Lanelet2 map at ``path``, read once."""
-    return _Crosswalks(Path(path))
+    return _Crosswalks(read_osm(path))
 
 
 def _crosswalks_ahead(
