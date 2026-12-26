@@ -104,7 +104,9 @@ def test_a_roaming_vehicle_is_still_held(monkeypatch: pytest.MonkeyPatch) -> Non
     backend, _ = _on_autopilot(npc)
     _stand(backend, 5.0)
     assert _Approach.made == []
-    assert [(c.throttle, c.brake) for c in npc.controls] == [(0.0, 1.0)]
+    # Braked where it is, on every tick it is held.
+    assert npc.controls
+    assert {(c.throttle, c.brake) for c in npc.controls} == {(0.0, 1.0)}
 
 
 def test_a_path_given_before_the_vehicle_is_kept_counts(

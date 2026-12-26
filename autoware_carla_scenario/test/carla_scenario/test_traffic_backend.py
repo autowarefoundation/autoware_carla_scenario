@@ -1288,9 +1288,39 @@ class TestTheTrafficManagerKeepsScenarioVehicles:
         with caplog.at_level(logging.INFO):
             _stand(backend, 200.0)
         assert npc.autopilot == [(True, 8123), (False, 8123)]
-        assert [(c.throttle, c.brake) for c in npc.controls] == [(0.0, 1.0)]
+        # Braked on every tick it is held, not once.
+        assert len(npc.controls) > 1
+        assert {(c.throttle, c.brake, c.steer, c.reverse) for c in npc.controls} == {
+            (0.0, 1.0, 0.0, False)
+        }
         held = [r for r in caplog.records if "its road ends" in r.getMessage()]
         assert len(held) == 1 and held[0].getMessage().startswith("npc14:")
+
+    def test_a_held_vehicle_keeps_braking_over_the_last_control_it_had(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Off autopilot, a vehicle keeps the last control it was given, and
+        on the tick it is taken off that may be the TrafficManager's, sent
+        after the brake: in reverse, wheel turned over (AXF-LEAD-1).  The next
+        tick brakes it again, straight and in forward gear."""
+        import typesafe_carla.carla as carla  # noqa: PLC0415
+
+        _road(monkeypatch, 20.0, dead=True)
+        npc = _Actor(2)
+        backend, _ = _on_autopilot(npc)
+        _stand(backend, 1.0)
+        assert backend._kept[2].held
+        npc.controls.append(
+            carla.VehicleControl(throttle=0.5, steer=-0.8, brake=0.0, reverse=True)
+        )
+        backend.tick(_World(), 1.5)
+        last = npc.controls[-1]
+        assert (last.throttle, last.brake, last.steer, last.reverse) == (
+            0.0,
+            1.0,
+            0.0,
+            False,
+        )
 
     def test_a_dead_end_beyond_the_horizon_is_no_reason(
         self, monkeypatch: pytest.MonkeyPatch
