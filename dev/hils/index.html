@@ -2928,7 +2928,7 @@ and are idempotent: run <code>--setup</code> again after editing the devices.</p
 <tr>
 <td><code>v4l2:///dev/videoN</code></td>
 <td><code>v4l2loopback.yml</code></td>
-<td><code>v4l2loopback_numbers: [N, ...]</code>, <code>v4l2loopback_labels: [&lt;device name&gt;, ...]</code> (cut to 31 bytes, <code>"</code> and <code>,</code> made <code>_</code>): GStreamer, v4l2loopback (DKMS) and its devices with <code>exclusive_caps</code>, and the user who ran it (<code>SUDO_USER</code>) in the <code>video</code> group</td>
+<td><code>v4l2loopback_numbers: [N, ...]</code>, <code>v4l2loopback_labels: [&lt;device name&gt;, ...]</code> (cut to 31 bytes, <code>"</code> and <code>,</code> made <code>_</code>): v4l2loopback (DKMS) and its devices with <code>exclusive_caps</code>, and the user who ran it (<code>SUDO_USER</code>) in the <code>video</code> group</td>
 </tr>
 <tr>
 <td>anything else</td>
@@ -2947,17 +2947,15 @@ and are idempotent: run <code>--setup</code> again after editing the devices.</p
 <a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="go">    "v4l2loopback_numbers": [10],</span>
 <a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="go">    "v4l2loopback_labels": ["front_camera"],</span>
 <a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="go">    "v4l2loopback_exclusive_caps": true,</span>
-<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="go">    "hilspy_user": "hils",</span>
-<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="go">    "hilspy_build": false</span>
-<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="go">  }</span>
-<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="go">}</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="go">    "hilspy_user": "hils"</span>
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="go">  }</span>
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="go">}</span>
 </code></pre></div>
 <p>A <code>v4l2://</code> path that is not <code>/dev/videoN</code>, two cameras on one device, or a
 <code>vcan</code> name Linux does not take (at most 15 letters, digits, <code>_</code>, <code>.</code> or <code>-</code>)
-stops <code>--setup</code> with status 1 before anything runs. The cameras also need
-hilspy built with its <code>v4l2</code> feature, which the published wheels are not
-(hilspy's README, "Cameras"); <code>--setup</code> prepares the devices and GStreamer,
-not that build. With ansible of your own (another inventory, a fleet of HILS
+stops <code>--setup</code> with status 1 before anything runs. The cameras need nothing
+more: hilspy's published Linux wheels have <code>v4l2://</code> (from 0.19.5, the
+version this package requires). With ansible of your own (another inventory, a fleet of HILS
 PCs), run the playbooks with the variables <code>--setup-vars</code> prints.</p>
 <h3 id="keeping-it-resident">Keeping it resident<a class="headerlink" href="#keeping-it-resident" title="Permanent link">&para;</a></h3>
 <p>The bridge waits for a CARLA server that is not up yet, and for runs, for as
@@ -3374,8 +3372,8 @@ run a scenario without the data they expect:</p>
   <code>rgb</code>, <code>jpeg</code> or <code>png</code>. The other cameras (<code>sensor.camera.optical_flow</code>,
   <code>sensor.camera.dvs</code>) measure no image and are refused when the
   configuration is loaded.
-  <code>v4l2://</code> makes it a V4L2 camera any client on the PC sees (hilspy built
-  with its <code>v4l2</code> feature, and v4l2loopback: hilspy's README, "Cameras");
+  <code>v4l2://</code> makes it a V4L2 camera any client on the PC sees (a
+  v4l2loopback device: hilspy's README, "Cameras");
   <code>udp://</code> or <code>tcp://</code> send the bytes.</li>
 </ul>
 <h3 id="ecu-to-simulation">ECU to simulation<a class="headerlink" href="#ecu-to-simulation" title="Permanent link">&para;</a></h3>
@@ -3781,7 +3779,7 @@ one over the rendering time) and reach the ECUs that much later. So:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 25, 2026 10:16:05 UTC"><span class="timeago" datetime="2026-12-25T10:16:05+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 25, 2026 10:16:05 UTC">2026-12-25</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 02:53:24 UTC"><span class="timeago" datetime="2026-12-26T02:53:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 02:53:24 UTC">2026-12-26</span>
   </span>
 
     
