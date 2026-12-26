@@ -403,6 +403,73 @@ fn the_ego_signals_for_3_s_before_moving_across_to_its_route() {
     assert!(plan_end_y(&across) > 1.5, "{}", plan_end_y(&across));
 }
 
+/// The ego at 8 m/s one lane to the right of its route, a car `car` in
+/// view throughout (the same where it is, relative to the ego): driven
+/// past the indicator's lead, the last step.
+fn across_with(car: Actor) -> StepOutput {
+    let route: Vec<P2> = (0..150).map(|i| [i as f64 * 2.0 - 40.0, 3.5]).collect();
+    let mut driver = StlDriver::new(config()).unwrap();
+    let lead = config().signalling.lane_change_lead_s;
+    let mut output = None;
+    for step in 0..=((lead / 0.1).round() as i64 + 2) {
+        let mut input = context(&with_z(&route), 8.0, TIME_NOW_US + step * 100_000);
+        input.speed_limit_mps = 13.9;
+        input.actors = vec![car];
+        output = Some(driver.step(&input));
+    }
+    output.unwrap()
+}
+
+/// A car in the lane the route moves into, its centre at `x`, at `speed`.
+fn car_in_the_route_lane(x: f64, speed_mps: f64) -> Actor {
+    Actor {
+        velocity_mps: [speed_mps, 0.0, 0.0],
+        ..stopped_car(x, 3.5, 0.0)
+    }
+}
+
+/// A lane change onto the route waits, its indicator lit, while a faster car
+/// comes up behind in the lane it moves into, and goes once that car would
+/// not be alongside before the ego is across (#3563): one slower than the
+/// ego falls back, and one ahead of the ego's front is `collision_free`'s.
+#[test]
+fn a_lane_change_waits_for_a_faster_car_coming_up_in_the_lane_it_moves_into() {
+    let waiting = across_with(car_in_the_route_lane(-15.0, 12.0));
+    assert_eq!(waiting.turn_indicator, TurnIndicator::NoCommand);
+    assert_eq!(scalar(&waiting, "lane_change_held"), 1.0);
+    assert_eq!(scalar(&waiting, "lane_change_way_blocked"), 1.0);
+    assert!(plan_end_y(&waiting).abs() < 0.3, "{}", plan_end_y(&waiting));
+    // Beside the ego, faster: waited for too.
+    let beside = across_with(car_in_the_route_lane(0.0, 10.0));
+    assert_eq!(scalar(&beside, "lane_change_way_blocked"), 1.0);
+    for clear in [
+        // Slower than the ego, behind it.
+        car_in_the_route_lane(-8.0, 6.0),
+        // Far enough back not to come alongside before the ego is across.
+        car_in_the_route_lane(-150.0, 12.0),
+        // Ahead of the ego's front, slower: followed, not waited for.
+        car_in_the_route_lane(12.0, 6.0),
+        // Coming up behind in the ego's own lane.
+        Actor {
+            velocity_mps: [12.0, 0.0, 0.0],
+            ..stopped_car(-15.0, 0.0, 0.0)
+        },
+    ] {
+        let going = across_with(clear);
+        assert!(
+            going.scalar("lane_change_way_blocked").is_none(),
+            "{:?}",
+            clear.pose
+        );
+        assert!(
+            going.scalar("lane_change_held").is_none(),
+            "{:?}",
+            clear.pose
+        );
+        assert!(plan_end_y(&going) > 1.5, "{}", plan_end_y(&going));
+    }
+}
+
 #[test]
 fn an_asked_offset_of_a_lane_is_a_lane_change_too() {
     let mut input = context(&with_z(&turn(200.0, 0.0)), 6.0, TIME_NOW_US);

@@ -838,6 +838,10 @@ struct WayRound {
     /// Along the route from; to, by each time looked at: `(t, to)`.
     from_m: f64,
     steps: Vec<(f64, f64)>,
+    /// How fast the band's back end moves on along the route, m/s: 0 for
+    /// a pass, which may stop out in the next lane; the ego's speed for a
+    /// lane change ([`way_across_is_clear`]).
+    trail_mps: f64,
     /// How far from the rig a point in the band can be, its own extent
     /// aside, m.
     reach_m: f64,
@@ -850,8 +854,12 @@ impl WayRound {
         shift_m: f64,
         sweep: &PassSweep,
         geometry: &PassGeometry,
+        trail_mps: f64,
     ) -> WayRound {
-        let side = shift_m.signum();
+        // Towards where the ego moves: the side of the shift for a pass,
+        // set out on from its lane; the side of the route for a lane change,
+        // from beside it.
+        let side = (shift_m - here_m).signum();
         let ego_m = geometry.ego_half_width_m;
         let margin_m = geometry.collision_margin_m;
         let swept_m = side * (shift_m - here_m) + ego_m;
@@ -881,6 +889,7 @@ impl WayRound {
             swept_m,
             from_m,
             steps,
+            trail_mps,
             reach_m: along + 2.0 * across + rig[0].hypot(rig[1]),
         }
     }
@@ -904,8 +913,9 @@ impl WayRound {
             ]);
             let across = self.side * (d - self.here_m);
             let in_band = across > self.ego_m && across - half_width - self.margin_m < self.swept_m;
-            let alongside = s + half_length + self.margin_m > self.from_m
-                && s - half_length - self.margin_m < to;
+            let from = self.from_m + self.trail_mps * t;
+            let alongside =
+                s + half_length + self.margin_m > from && s - half_length - self.margin_m < to;
             in_band && alongside
         })
     }
@@ -933,11 +943,51 @@ pub fn way_round_is_clear(
     geometry: &PassGeometry,
     passing: &Passing,
 ) -> bool {
-    let band = WayRound::new(table, here_m, shift_m, sweep, geometry);
+    let band = WayRound::new(table, here_m, shift_m, sweep, geometry, 0.0);
     actors.iter().zip(velocities).all(|(a, v)| {
         a.speed_mps <= passing.stopped_speed_mps
             || gone_round.is_some_and(|o| on_any_box(&o.boxes, a.centre))
             || band.out_of_reach(a, *v)
+            || !band.holds(a, *v, table)
+    })
+}
+
+/// Whether a lane change -- onto the route from beside it, or to an offset
+/// the runtime asks for -- may set out (`docs/RULES.md`, signalling; #3563):
+/// no road user coming up from behind, moving at more than
+/// `stopped_speed_mps` and not yet clear ahead of the ego's front, is
+/// forecast, at constant velocity over `sweep.horizon_s`, within
+/// `collision_margin_m` of the band the ego sweeps moving across from
+/// `here_m` to `target_m`, alongside the ego as it goes on at its speed now:
+/// from its rear, moving on at that speed, to as far as it can have got by
+/// then ([`PassSweep::reach_m`]).
+///
+/// Such a road user answers for its own gap once the ego is in its lane
+/// ahead of it, but not for the ego's moving into its path: the ego yields
+/// to it, as one changing lanes does to traffic in the lane it moves into.
+/// What is ahead of the ego's front is left to `collision_free`: the ego
+/// may move in behind a slower vehicle and follow it. Unlike a pass, the
+/// band's back end keeps up with the ego: a road user slower than the ego
+/// falls back from it and is no reason to wait, where a pass, which may
+/// stop out in the next lane, waits for it.
+#[allow(clippy::too_many_arguments)]
+pub fn way_across_is_clear(
+    actors: &[VehicleBox],
+    velocities: &[P2],
+    table: &RouteTable,
+    here_m: f64,
+    target_m: f64,
+    speed_mps: f64,
+    sweep: &PassSweep,
+    geometry: &PassGeometry,
+    passing: &Passing,
+) -> bool {
+    let band = WayRound::new(table, here_m, target_m, sweep, geometry, speed_mps.max(0.0));
+    let front_m = sweep.station0_m + geometry.ego_ahead_m;
+    actors.iter().zip(velocities).all(|(a, v)| {
+        a.speed_mps <= passing.stopped_speed_mps
+            || band.out_of_reach(a, *v)
+            || table.project(a.centre).0 - a.length_m / 2.0 >= front_m
             || !band.holds(a, *v, table)
     })
 }
@@ -1014,7 +1064,7 @@ mod tests {
             for (here, shift, speed) in [(0.0, -2.6, 0.0), (0.4, 2.9, 6.0), (-0.3, -3.1, 12.0)] {
                 let back = 14.0 + geometry.ego_rear_m + crate::rollout::offset_settle_m(&config);
                 let sweep = PassSweep::new(&config, 0.0, back, speed, config.cruise_speed_mps);
-                let band = WayRound::new(&table, here, shift, &sweep, &geometry);
+                let band = WayRound::new(&table, here, shift, &sweep, &geometry, 0.0);
                 for i in -30..=30 {
                     for j in -12..=12 {
                         for v in [
