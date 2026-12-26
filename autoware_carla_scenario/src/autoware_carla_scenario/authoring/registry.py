@@ -5375,6 +5375,7 @@ register_condition_spec(
                 default=None,
                 unit="m/s",
                 required=False,
+                exclusive_minimum=0.0,
                 help=(
                     "With a partner: its speed to the route.  The point is "
                     "where the partner is abreast of on the route, and the "
