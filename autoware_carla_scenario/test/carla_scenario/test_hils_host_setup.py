@@ -4,6 +4,7 @@ replaced by a recorder; the playbooks themselves are hilspy's, tested there)."""
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import sys
@@ -150,7 +151,6 @@ def test_a_label_is_cut_to_what_v4l2loopback_holds() -> None:
     ("devices", "message"),
     [
         ({"cam": "v4l2:///dev/camera"}, "/dev/videoN"),
-        ({"a": "v4l2:///dev/video10", "b": "v4l2:///dev/video10"}, "already"),
         ({"bus": "can://vcan0?fd=maybe"}, "not a boolean"),
         ({"bus": "can://vcan_far_too_long0"}, "not an interface name"),
     ],
@@ -158,6 +158,17 @@ def test_a_label_is_cut_to_what_v4l2loopback_holds() -> None:
 def test_devices_it_cannot_create(devices: Dict[str, str], message: str) -> None:
     with pytest.raises(HostSetupError, match=message):
         host_setup(_config(**devices))
+
+
+def test_two_cameras_on_one_device_cannot_be_created() -> None:
+    # parse_config refuses them too (#4196): the configuration is put
+    # together by hand, as a caller of host_setup() may.
+    first = _config(a="v4l2:///dev/video10")
+    config = dataclasses.replace(
+        first, devices=first.devices + _config(b="v4l2:///dev/video10").devices
+    )
+    with pytest.raises(HostSetupError, match="already 'a''s"):
+        host_setup(config)
 
 
 class _Recorder:

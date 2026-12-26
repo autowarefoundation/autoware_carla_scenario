@@ -1384,6 +1384,207 @@ def test_camera_frames_in_every_encoding() -> None:
         camera_frame(bytes(48), 3, 2, "bgra")
 
 
+# -- a camera on a v4l2:// device (#4196) -----------------------------------------
+#
+# hilspy's v4l2:// transport (0.19.5) reads format (RGB when left out, in any
+# letter case; jpeg or png an encoded image), width and height (required for
+# a raw format) off the URL, and refuses every frame of another format or
+# size: the configuration refuses a camera that would send such frames.
+
+
+def _v4l2_camera_document(
+    url: str, encoding: Optional[str] = None, **attributes: Any
+) -> Any:
+    sensor: Dict[str, Any] = {"blueprint": "sensor.camera.rgb"}
+    if encoding is not None:
+        sensor["encoding"] = encoding
+    if attributes:
+        sensor["attributes"] = attributes
+    return {"devices": {"cam": {"url": url, "sensor": sensor}}}
+
+
+_HD: Dict[str, Any] = {"image_size_x": 1280, "image_size_y": 720}
+
+
+@pytest.mark.parametrize(
+    ("document", "message"),
+    [
+        # hilspy README's form: no format is RGB, the sensor sends BGRA.
+        (
+            _v4l2_camera_document(
+                "v4l2:///dev/video10?width=1280&height=720&fps=20", **_HD
+            ),
+            r"devices\.cam\.url: no format \(hilspy's default, RGB\) does not "
+            r"match the sensor's encoding 'bgra', which sends BGRA frames; "
+            r"write format=BGRA \(accepted: BGRA, BGRx\)",
+        ),
+        # RGBA has BGRA's size but not its colours.
+        (
+            _v4l2_camera_document(
+                "v4l2:///dev/video10?format=RGBA&width=800&height=600", "bgra"
+            ),
+            r"format=RGBA does not match the sensor's encoding 'bgra', which "
+            r"sends BGRA frames; write format=BGRA \(accepted: BGRA, BGRx\)",
+        ),
+        (
+            _v4l2_camera_document("v4l2:///dev/video10?format=BGRx", "bgr"),
+            r"format=BGRx does not match the sensor's encoding 'bgr', which "
+            r"sends BGR frames; write format=BGR \(accepted: BGR\)",
+        ),
+        (
+            _v4l2_camera_document("v4l2:///dev/video10?format=BGRx&height=600"),
+            r"devices\.cam\.url: format BGRx needs width and height",
+        ),
+        (
+            _v4l2_camera_document("v4l2:///dev/video10?format=jpeg", "bgra"),
+            r"devices\.cam\.url: format=jpeg does not match the sensor's "
+            r"encoding 'bgra', which sends BGRA frames",
+        ),
+        (
+            _v4l2_camera_document(
+                "v4l2:///dev/video10?format=BGRA&width=1280&height=720", "rgb"
+            ),
+            r"format=BGRA does not match the sensor's encoding 'rgb', which "
+            r"sends RGB frames",
+        ),
+        (
+            _v4l2_camera_document("v4l2:///dev/video10?format=png", "jpeg"),
+            r"format=png does not match the sensor's encoding 'jpeg'",
+        ),
+        (
+            _v4l2_camera_document(
+                "v4l2:///dev/video10?format=BGR&width=1280&height=720", "png"
+            ),
+            r"format=BGR does not match the sensor's encoding 'png'",
+        ),
+        # The size left at CARLA's 800x600.
+        (
+            _v4l2_camera_document(
+                "v4l2:///dev/video10?format=BGRA&width=1280&height=720"
+            ),
+            r"devices\.cam\.url: width=1280&height=720 does not match the "
+            r"sensor's image_size_x and image_size_y 800x600 \(CARLA's default "
+            r"800x600 for what is left out\); write width=800&height=600",
+        ),
+        (
+            _v4l2_camera_document(
+                "v4l2:///dev/video10?format=BGRA&width=1280&height=720",
+                image_size_x=1280,
+            ),
+            r"width=1280&height=720 does not match the sensor's image_size_x "
+            r"and image_size_y 1280x600 \(CARLA's default",
+        ),
+        (
+            _v4l2_camera_document(
+                "v4l2:///dev/video10?format=BGR&width=640&height=720", "bgr", **_HD
+            ),
+            r"width=640&height=720 does not match the sensor's image_size_x and "
+            r"image_size_y 1280x720; write width=1280&height=720",
+        ),
+        (
+            _v4l2_camera_document(
+                "v4l2:///dev/video10?format=BGRA&width=1280&height=x", **_HD
+            ),
+            r"width=1280&height=x does not match",
+        ),
+        # hilspy refuses a raw format without a size when it opens the device.
+        (
+            _v4l2_camera_document("v4l2:///dev/video10?format=BGRA&width=1280", **_HD),
+            r"devices\.cam\.url: format BGRA needs width and height, the "
+            r"sensor's image_size_x and image_size_y 1280x720; write "
+            r"width=1280&height=720",
+        ),
+    ],
+)
+def test_a_v4l2_camera_must_send_what_its_url_takes(
+    document: Any, message: str
+) -> None:
+    with pytest.raises(HilsConfigError, match=message):
+        parse_config(document)
+
+
+@pytest.mark.parametrize(
+    ("url", "encoding", "attributes"),
+    [
+        ("v4l2:///dev/video10?format=BGRA&width=1280&height=720&fps=20", None, _HD),
+        # hilspy reads the format in any letter case, and a later key over an
+        # earlier one.
+        ("v4l2:///dev/video10?format=bgra&width=1280&height=720", "bgra", _HD),
+        ("v4l2:///dev/video10?format=RGB&format=BGR&width=1280&height=720", "bgr", _HD),
+        ("V4L2:///dev/video10?width=1280&height=720", "rgb", _HD),
+        ("v4l2:///dev/video10?format=RGB&width=+1280&height=0720", "rgb", _HD),
+        # A format of the same bytes: hilspy reads a BGRx pixel as a BGRA one.
+        ("v4l2:///dev/video10?format=BGRx&width=1280&height=720", "bgra", _HD),
+        ("v4l2:///dev/video10?format=bgrx&width=800&height=600", None, {}),
+        # CARLA's 800x600 when the size is left out.
+        ("v4l2:///dev/video10?format=BGRA&width=800&height=600", None, {}),
+        # An encoded image carries its own size, which hilspy scales.
+        ("v4l2:///dev/video10?format=jpeg", "jpeg", _HD),
+        ("v4l2:///dev/video10?format=JPG&width=640&height=480", "jpeg", _HD),
+        ("v4l2:///dev/video10?format=png", "png", {}),
+        # Not a v4l2:// device: the bytes go as they are.
+        ("udp://127.0.0.1:5000", "jpeg", _HD),
+        ("mem://cam?format=RGB", "bgra", {}),
+    ],
+)
+def test_a_v4l2_camera_that_sends_what_its_url_takes(
+    url: str, encoding: Optional[str], attributes: Dict[str, Any]
+) -> None:
+    (device,) = parse_config(_v4l2_camera_document(url, encoding, **attributes)).devices
+    assert device.url == url
+
+
+def test_the_examples_camera_matches_its_device(tmp_path: Path) -> None:
+    import yaml
+
+    config = parse_config(yaml.safe_load(example_config()), tmp_path)
+    assert any(d.url.startswith("v4l2://") for d in config.devices)
+
+
+def test_two_v4l2_devices_on_one_device_are_refused() -> None:
+    # --setup refuses them (hils.host_devices): a run does too.
+    url = "v4l2:///dev/video10?format=BGRA&width=800&height=600"
+    camera = {"url": url, "sensor": {"blueprint": "sensor.camera.rgb"}}
+    with pytest.raises(
+        HilsConfigError,
+        match=r"devices\.rear\.url: /dev/video10 is already 'front''s; give "
+        r"each camera its own device",
+    ):
+        parse_config({"devices": {"front": camera, "rear": camera}})
+    with pytest.raises(HilsConfigError, match="already 'front''s"):
+        parse_config(
+            {"devices": {"front": camera, "rear": {"url": "v4l2:///dev/video10"}}}
+        )
+    # Each on its own device, and other schemes sharing an address, are fine.
+    config = parse_config(
+        {
+            "devices": {
+                "front": camera,
+                "rear": {**camera, "url": url.replace("video10", "video11")},
+                "a": {"url": "mem://x"},
+                "b": {"url": "mem://x"},
+            }
+        }
+    )
+    assert [d.name for d in config.devices] == ["front", "rear", "a", "b"]
+
+
+def test_a_lidar_is_not_a_v4l2_camera() -> None:
+    # A non-camera sensor's URL is not read as a camera's.
+    config = parse_config(
+        {
+            "devices": {
+                "lidar": {
+                    "url": "udp://127.0.0.1:2368?format=RGB",
+                    "codec": "lidar:vlp16",
+                    "sensor": {"blueprint": "sensor.lidar.ray_cast"},
+                }
+            }
+        }
+    )
+    assert config.devices[0].sensor is not None
+
+
 # -- the bridge, against a fake CARLA ---------------------------------------------
 
 

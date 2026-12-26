@@ -56,6 +56,8 @@ from __future__ import annotations
 
 import logging
 import math
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple, Union, cast
@@ -64,6 +66,7 @@ from ..constants import EGO_ROLE_NAME
 from ..entity_role import canonical_role_name
 from ..number_settings import is_port
 from ..value_text import huge_integer
+from .host_devices import v4l2_device_path
 from .measurements import CAMERA_ENCODINGS
 from .protocol import (
     COMMAND_FIELDS,
@@ -1066,6 +1069,8 @@ def _device(name: str, value: Any, base: Path, mode: str) -> DeviceSpec:
         )
     if sensor is not None and sensor.is_lidar:
         _codec_rpm(options, sensor, where)
+    if sensor is not None and not sensor.is_lidar:
+        _v4l2_camera(url, sensor, where)
     if sensor is not None and canonical_role_name(name) == str(EGO_ROLE_NAME):
         # The sensor is spawned under the device's name, and the framework
         # reads 'Ego', 'ego' and 'hero' (any case) as the ego (#2046).
@@ -1083,6 +1088,110 @@ def _device(name: str, value: Any, base: Path, mode: str) -> DeviceSpec:
         sensor=sensor,
         inputs=inputs,
     )
+
+
+#: The ``v4l2://`` formats that take the frames each camera encoding sends
+#: (:func:`~.measurements.camera_frame`), as hilspy names them: the first
+#: the encoding's own, then those of the same bytes (hilspy reads a
+#: ``BGRx`` pixel as a ``BGRA`` one, its fourth byte unused).
+_V4L2_FORMATS: Dict[str, Tuple[str, ...]] = {
+    "bgra": ("BGRA", "BGRx"),
+    "bgr": ("BGR",),
+    "rgb": ("RGB",),
+    "jpeg": ("jpeg",),
+    "png": ("png",),
+}
+#: CARLA's size of a camera image whose ``image_size_x`` / ``image_size_y``
+#: are left out (every camera blueprint's default).
+_CARLA_IMAGE_SIZE: Tuple[str, str] = ("800", "600")
+_DIGITS = re.compile(r"[0-9]+")
+
+
+def _v4l2_format(name: str) -> str:
+    """A ``v4l2://`` format as hilspy reads it: in any letter case, ``jpg``
+    for ``jpeg`` and ``YUYV`` for ``YUY2``."""
+    lower = name.lower()
+    if lower in ("jpeg", "jpg"):
+        return "jpeg"
+    if lower == "png":
+        return "png"
+    upper = name.upper()
+    return "YUY2" if upper == "YUYV" else upper
+
+
+def _v4l2_options(url: str) -> Dict[str, str]:
+    """A ``v4l2://`` URL's query, as hilspy reads it: ``key=value`` pairs
+    split on ``&``, nothing unescaped, a later key replacing an earlier."""
+    query = url.split("://", 1)[-1].partition("?")[2]
+    options: Dict[str, str] = {}
+    for pair in query.split("&"):
+        if pair:
+            key, _, value = pair.partition("=")
+            options[key] = value
+    return options
+
+
+def _same_size(given: str, size: str) -> bool:
+    """Whether the URL's *given* size is the image's *size*, both decimal
+    (hilspy also reads a leading ``+``)."""
+    digits = given[1:] if given.startswith("+") else given
+    return _DIGITS.fullmatch(digits) is not None and (
+        digits.lstrip("0") == size.lstrip("0")
+    )
+
+
+def _v4l2_camera(url: str, sensor: SensorSpec, where: str) -> None:
+    """That a camera on a ``v4l2://`` device sends the frames the URL says:
+    hilspy refuses every frame of another format or size (#4196).
+
+    The URL's ``format`` (hilspy's default ``RGB`` when left out) is the one
+    the sensor's ``encoding`` sends, and for a raw format its ``width`` and
+    ``height`` are the sensor's ``image_size_x`` and ``image_size_y``
+    (CARLA's 800x600 when left out). A ``jpeg`` or ``png`` frame carries its
+    own size, which hilspy scales to any ``width`` and ``height`` given.
+    """
+    try:
+        if v4l2_device_path(url) is None:
+            return
+    except ValueError:
+        return  # Not a URL: hilspy.open() refuses it.
+    options = _v4l2_options(url)
+    accepted = _V4L2_FORMATS[sensor.encoding]
+    expected = accepted[0]
+    given = options.get("format")
+    if _v4l2_format("RGB" if given is None else given) not in {
+        _v4l2_format(name) for name in accepted
+    }:
+        shown = (
+            "no format (hilspy's default, RGB)" if given is None else f"format={given}"
+        )
+        raise HilsConfigError(
+            f"{where}.url: {shown} does not match the sensor's encoding "
+            f"{sensor.encoding!r}, which sends {expected} frames; write "
+            f"format={expected} (accepted: {', '.join(accepted)})"
+        )
+    if expected in ("jpeg", "png"):
+        return
+    width = sensor.attributes.get("image_size_x", _CARLA_IMAGE_SIZE[0])
+    height = sensor.attributes.get("image_size_y", _CARLA_IMAGE_SIZE[1])
+    if not (_DIGITS.fullmatch(width) and _DIGITS.fullmatch(height)):
+        return  # Not a size CARLA reads: left to CARLA.
+    size = f"{width}x{height}"
+    if not {"image_size_x", "image_size_y"} <= sensor.attributes.keys():
+        size += " (CARLA's default 800x600 for what is left out)"
+    given_width, given_height = options.get("width"), options.get("height")
+    if given_width is None or given_height is None:
+        raise HilsConfigError(
+            f"{where}.url: format {given or expected} needs width and height, the "
+            f"sensor's image_size_x and image_size_y {size}; write "
+            f"width={width}&height={height}"
+        )
+    if not (_same_size(given_width, width) and _same_size(given_height, height)):
+        raise HilsConfigError(
+            f"{where}.url: width={given_width}&height={given_height} does not "
+            f"match the sensor's image_size_x and image_size_y {size}; write "
+            f"width={width}&height={height}"
+        )
 
 
 #: The codec options that name a file: a ``lidar:MODEL`` codec's profiles
@@ -1220,6 +1329,7 @@ def parse_config(document: Any, base: Union[str, Path] = ".") -> HilsConfig:
         k: _device(k, v, base, mode)
         for k, v in _keys(devices_section, "devices").items()
     }
+    _one_device_a_camera(devices.values())
     host = _text(_get(carla, "host", "localhost"), "carla.host")
     if not host.strip():
         raise HilsConfigError(
@@ -1245,6 +1355,25 @@ def parse_config(document: Any, base: Union[str, Path] = ".") -> HilsConfig:
         canvas=canvas,
         clock=clock,
     )
+
+
+def _one_device_a_camera(devices: Iterable[DeviceSpec]) -> None:
+    """That no two ``v4l2://`` devices write to one device, which
+    ``--setup`` refuses too (:func:`~.host_devices.host_devices`)."""
+    owners: Dict[str, str] = {}
+    for device in devices:
+        try:
+            path = v4l2_device_path(device.url)
+        except ValueError:
+            continue  # Not a URL: hilspy.open() refuses it.
+        if path is None:
+            continue
+        if path in owners:
+            raise HilsConfigError(
+                f"devices.{device.name}.url: {path} is already "
+                f"{owners[path]!r}'s; give each camera its own device"
+            )
+        owners[path] = device.name
 
 
 def _loader() -> Any:
