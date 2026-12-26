@@ -2982,6 +2982,20 @@ def _check_arrive_together_cards(out: _Collector, document: ScenarioDocument) ->
                 f"The final speed {final:g} m/s is above the max speed {top:g} m/s.",
                 action.id,
             )
+        least = _node_number(action, "min_speed_ms")
+        if least is not None and top is not None and least > top:
+            out.error(
+                f"{path}.min_speed_ms",
+                f"The min speed {least:g} m/s is above the max speed {top:g} m/s.",
+                action.id,
+            )
+        if least is not None and final is not None and least > final:
+            out.error(
+                f"{path}.min_speed_ms",
+                f"The min speed {least:g} m/s is above the final speed "
+                f"{final:g} m/s.",
+                action.id,
+            )
         partner = action.params.get("partner")
         partner_id = (
             str(partner)
