@@ -2342,6 +2342,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#blind-spots-during-the-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Blind spots during the run
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#junction-forms" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3205,6 +3216,17 @@
     <span class="md-ellipsis">
       
         Sight distances
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#blind-spots-during-the-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Blind spots during the run
       
     </span>
   </a>
@@ -5538,6 +5560,90 @@ constants above and mini-carla's version name it, so a changed one starts
 another), under <code>.derived/sight</code> in the map cache root
 (<a href="../maps/">maps.md</a>). <code>AUTOWARE_CARLA_SCENARIO_SIGHT_CACHE</code> names another
 directory, or <code>0</code> keeps none.</p>
+<h3 id="blind-spots-during-the-run">Blind spots during the run<a class="headerlink" href="#blind-spots-during-the-run" title="Permanent link">&para;</a></h3>
+<p>A sight distance is the map's: it picks a junction before the run, against
+what never moves. What a parked truck, a bus passing by or a queue of cars
+hides changes tick by tick, and is asked during the run by two conditions
+(category <em>Relative</em>), as a trigger or an assertion:</p>
+<ul>
+<li><strong><code>entity_sight</code></strong> (<em>Entity in sight</em>): whether <code>observer</code> sees the entity
+  <code>target</code>.</li>
+<li><strong><code>place_sight</code></strong> (<em>Place in sight</em>): whether <code>observer</code> would see something
+  standing at a place (<code>route_pose</code>, or <code>lanelet_id</code>, <code>s</code> and <code>t</code>), a box of
+  <code>length</code> x <code>width</code> x <code>height</code> (a pedestrian's by default: 0.6 x 0.6 x
+  1.7 m). For what is not in the scene yet.</li>
+</ul>
+<p>With <code>state: HIDDEN</code> (the default) the condition holds while the target is in
+a blind spot; with <code>state: VISIBLE</code>, while some of it is seen. What hides is
+in two layers:</p>
+<ul>
+<li><strong><code>DYNAMIC</code></strong>: the <strong>bounding box</strong> of every other vehicle, pedestrian and prop
+  (<code>static.prop.*</code>) in the scene, moving or not, where it stands on that tick,
+  in three dimensions: an adult's head is seen over a low car, a child behind
+  it is not. The observer and the target hide nothing, and neither does an
+  entity still parked under the map.
+  A parked car is an actor too, so it is in this layer.</li>
+<li><strong><code>STATIC</code></strong>: the map's <strong>static background</strong>, its point cloud map (as for a
+  sight distance, above). A CARLA map's own building meshes are never read.</li>
+</ul>
+<p><code>layer</code> says which hides, so a scenario of the map's blind spots and one of the
+traffic's can be written apart:</p>
+<table>
+<thead>
+<tr>
+<th><code>layer</code></th>
+<th>What hides</th>
+<th>On a map without a point cloud map</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ALL</code> (default)</td>
+<td>Both, each sight line cut by either</td>
+<td>Road users and props only (said once in the log)</td>
+</tr>
+<tr>
+<td><code>DYNAMIC</code></td>
+<td>Road users and props only, as if there were no buildings</td>
+<td>The same</td>
+</tr>
+<tr>
+<td><code>STATIC</code></td>
+<td>The static background only, as if the road were empty</td>
+<td>The run fails, saying so: nothing could ever hide</td>
+</tr>
+</tbody>
+</table>
+<p>To ask that the traffic hides what the map alone does not, put a <code>DYNAMIC</code>
+<code>HIDDEN</code> card and a <code>STATIC</code> <code>VISIBLE</code> one under an <code>all</code>.</p>
+<p>The observer looks all round, at any distance, from <code>eye_height</code> (1.2 m) above
+the bottom of its box, at its middle. It sees the target when the straight line
+to any of 18 points of the target's box is not cut: its centre, corners and
+side middles seen from above, at half its height and at its top. So a target
+half hidden is seen, and two vehicles can hide together what neither hides
+alone. Put an <code>entity_distance</code> or <code>distance</code> condition beside it for a range.
+While an entity it names is not in the scene, neither state holds. Its details
+in the run's result (<code>hidden_by</code>) name what cut a line of sight.</p>
+<p>This Spawn card brings a pedestrian in only while the place it steps out from
+is hidden from the ego, by a truck passing by, say:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pedestrian_enters</span>
+<a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a><span class="w">  </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">spawn</span>
+<a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a><span class="w">  </span><span class="nt">actor</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pedestrian</span>
+<a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a><span class="w">  </span><span class="nt">trigger</span><span class="p">:</span>
+<a id="__codelineno-27-5" name="__codelineno-27-5" href="#__codelineno-27-5"></a><span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">all</span>
+<a id="__codelineno-27-6" name="__codelineno-27-6" href="#__codelineno-27-6"></a><span class="w">    </span><span class="nt">children</span><span class="p">:</span>
+<a id="__codelineno-27-7" name="__codelineno-27-7" href="#__codelineno-27-7"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">distance</span>
+<a id="__codelineno-27-8" name="__codelineno-27-8" href="#__codelineno-27-8"></a><span class="w">        </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">entity</span><span class="p">:</span><span class="w"> </span><span class="nv">ego</span><span class="p p-Indicator">,</span><span class="nt"> route_pose</span><span class="p">:</span><span class="w"> </span><span class="s">"roadside</span><span class="nv"> </span><span class="s">anchor=junction:0:entry</span><span class="nv"> </span><span class="s">ds=-10</span><span class="nv"> </span><span class="s">side=left"</span><span class="p p-Indicator">,</span><span class="nt"> distance</span><span class="p">:</span><span class="w"> </span><span class="nv">40.0</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-27-9" name="__codelineno-27-9" href="#__codelineno-27-9"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">place_sight</span>
+<a id="__codelineno-27-10" name="__codelineno-27-10" href="#__codelineno-27-10"></a><span class="w">        </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">observer</span><span class="p">:</span><span class="w"> </span><span class="nv">ego</span><span class="p p-Indicator">,</span><span class="nt"> route_pose</span><span class="p">:</span><span class="w"> </span><span class="s">"roadside</span><span class="nv"> </span><span class="s">anchor=junction:0:entry</span><span class="nv"> </span><span class="s">ds=-10</span><span class="nv"> </span><span class="s">side=left"</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-27-11" name="__codelineno-27-11" href="#__codelineno-27-11"></a><span class="w">  </span><span class="nt">params</span><span class="p">:</span>
+<a id="__codelineno-27-12" name="__codelineno-27-12" href="#__codelineno-27-12"></a><span class="w">    </span><span class="nt">route_pose</span><span class="p">:</span><span class="w"> </span><span class="s">"roadside</span><span class="nv"> </span><span class="s">anchor=junction:0:entry</span><span class="nv"> </span><span class="s">ds=-10</span><span class="nv"> </span><span class="s">side=left"</span>
+</code></pre></div>
+<p>Once it is in the scene, <code>entity_sight</code> with <code>state: VISIBLE</code> holds from when it
+comes into the ego's view. These conditions say what is hidden, not what the
+ego's driver is told: that is <code>driver.actor_sensors</code> and
+<code>driver.actor_occlusion</code>
+(<a href="../driver_interface/#reporting-only-what-the-sensors-see">driver_interface.md</a>).</p>
 <h3 id="junction-forms">Junction forms<a class="headerlink" href="#junction-forms" title="Permanent link">&para;</a></h3>
 <p>A junction's <strong>arms</strong> are the roads meeting it. Each path through it -- the
 ego's, and each member's -- enters from one, pointing opposite its heading
@@ -5645,8 +5751,8 @@ kerb past the lanes beside the route; <code>opposite</code> past the opposite ro
 <code>construction_zone</code> / <code>urban_construction_zone</code> card's <code>side</code> (read where
 the zone starts, as it is placed), and the sweep's <code>adjacent</code> binding's
 <code>side</code> (read at the pick's middle):</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a><span class="nt">route_vertices</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">|</span>
-<a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a><span class="w">  </span><span class="no">roadside anchor=start ds=40 side=kerb kerb_distance=1.0</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a><span class="nt">route_vertices</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">|</span>
+<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a><span class="w">  </span><span class="no">roadside anchor=start ds=40 side=kerb kerb_distance=1.0</span>
 </code></pre></div>
 <p>places a pedestrian 1 m beyond the kerb on a left- and on a right-hand map
 alike.</p>
@@ -5654,8 +5760,8 @@ alike.</p>
 route vertex's and an ego stop's positive <code>offset</code> (and a vertex's <code>d_lane</code>,
 and the route's <code>ego_spawn_d_lane</code> with its <code>ego_spawn_side</code>) go towards it,
 read on the lane the pose is placed from, so</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a><span class="nt">route_vertices</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">|</span>
-<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a><span class="w">  </span><span class="no">lane anchor=junction:0:entry ds=-20 offset=1.2 side=kerb</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a><span class="nt">route_vertices</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">|</span>
+<a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a><span class="w">  </span><span class="no">lane anchor=junction:0:entry ds=-20 offset=1.2 side=kerb</span>
 </code></pre></div>
 <p>is 1.2 m towards the kerb on either map. The default <code>left</code> keeps <code>offset</code>
 and <code>d_lane</code> counting to the left.</p>
@@ -5688,10 +5794,10 @@ opposite lane abreast:</p>
 </tr>
 </tbody>
 </table>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a><span class="nt">segments</span><span class="p">:</span>
-<a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="nv">lane</span><span class="p p-Indicator">,</span><span class="nt"> length</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min</span><span class="p">:</span><span class="w"> </span><span class="nv">40</span><span class="p p-Indicator">},</span><span class="nt"> lanes_kerb</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">max</span><span class="p">:</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">}}</span>
-<a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="nv">junction</span><span class="p p-Indicator">,</span><span class="nt"> turn</span><span class="p">:</span><span class="w"> </span><span class="nv">offside</span><span class="p p-Indicator">,</span><span class="nt"> crossing_from_kerb</span><span class="p">:</span><span class="w"> </span><span class="s">"yes"</span><span class="p p-Indicator">,</span>
-<a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a><span class="nt">     paths</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[{</span><span class="nt">approach</span><span class="p">:</span><span class="w"> </span><span class="nv">kerb</span><span class="p p-Indicator">,</span><span class="nt"> turn</span><span class="p">:</span><span class="w"> </span><span class="nv">straight</span><span class="p p-Indicator">,</span><span class="nt"> crosses</span><span class="p">:</span><span class="w"> </span><span class="s">"yes"</span><span class="p p-Indicator">}]}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a><span class="nt">segments</span><span class="p">:</span>
+<a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="nv">lane</span><span class="p p-Indicator">,</span><span class="nt"> length</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min</span><span class="p">:</span><span class="w"> </span><span class="nv">40</span><span class="p p-Indicator">},</span><span class="nt"> lanes_kerb</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">max</span><span class="p">:</span><span class="w"> </span><span class="nv">0</span><span class="p p-Indicator">}}</span>
+<a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="nv">junction</span><span class="p p-Indicator">,</span><span class="nt"> turn</span><span class="p">:</span><span class="w"> </span><span class="nv">offside</span><span class="p p-Indicator">,</span><span class="nt"> crossing_from_kerb</span><span class="p">:</span><span class="w"> </span><span class="s">"yes"</span><span class="p p-Indicator">,</span>
+<a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a><span class="nt">     paths</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[{</span><span class="nt">approach</span><span class="p">:</span><span class="w"> </span><span class="nv">kerb</span><span class="p p-Indicator">,</span><span class="nt"> turn</span><span class="p">:</span><span class="w"> </span><span class="nv">straight</span><span class="p p-Indicator">,</span><span class="nt"> crosses</span><span class="p">:</span><span class="w"> </span><span class="s">"yes"</span><span class="p p-Indicator">}]}</span>
 </code></pre></div>
 <p>is a turn across opposite traffic from the kerb lane, with traffic from the
 kerb side crossing it: a right turn on a left-hand map, a left turn on a
@@ -5705,9 +5811,9 @@ with <code>state: KERB</code> (or <code>OFFSIDE</code>) expects or lights the in
 kerb (towards opposite traffic), read by the loaded map's traffic side each
 time the condition is checked or the card runs, so a document that turns
 towards the kerb checks the ego's indicator on either map:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a><span class="nt">success</span><span class="p">:</span>
-<a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">turn_indicator</span>
-<a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a><span class="w">    </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">entity</span><span class="p">:</span><span class="w"> </span><span class="nv">ego</span><span class="p p-Indicator">,</span><span class="nt"> state</span><span class="p">:</span><span class="w"> </span><span class="nv">KERB</span><span class="p p-Indicator">}</span><span class="w">   </span><span class="c1"># LEFT on a left-hand map, RIGHT on a right-hand one</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a><span class="nt">success</span><span class="p">:</span>
+<a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">turn_indicator</span>
+<a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a><span class="w">    </span><span class="nt">params</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">entity</span><span class="p">:</span><span class="w"> </span><span class="nv">ego</span><span class="p p-Indicator">,</span><span class="nt"> state</span><span class="p">:</span><span class="w"> </span><span class="nv">KERB</span><span class="p p-Indicator">}</span><span class="w">   </span><span class="c1"># LEFT on a left-hand map, RIGHT on a right-hand one</span>
 </code></pre></div>
 <p>On a map that does not tell its traffic side the condition or the card
 raises, naming the state.</p>
@@ -5754,16 +5860,16 @@ match -- takes about 3.5-4 s. Properties are cached per lanelet.</p>
 read the exported config's <code>sweep.route</code> -- the document's route search as it
 was when the package was exported, not the document's as it is at run time --
 and emit, per match:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a>ego.spawn_lanelet_id=101 ego.spawn_s=45.0
-<a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a>ego.goal_lanelet_id=301 ego.goal_s=38.0                 # with ego_goal
-<a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a>scenario.route.index=0
-<a id="__codelineno-31-4" name="__codelineno-31-4" href="#__codelineno-31-4"></a>scenario.route.lanelet_ids=[101,102,602,301]
-<a id="__codelineno-31-5" name="__codelineno-31-5" href="#__codelineno-31-5"></a>scenario.route.start_s=40.0 scenario.route.end_s=40.0
-<a id="__codelineno-31-6" name="__codelineno-31-6" href="#__codelineno-31-6"></a>scenario.route.segment_kinds=[lane,junction,lane]
-<a id="__codelineno-31-7" name="__codelineno-31-7" href="#__codelineno-31-7"></a>scenario.route.segment_ends=[60.0,78.5,118.5]           # route s where each segment ends
-<a id="__codelineno-31-8" name="__codelineno-31-8" href="#__codelineno-31-8"></a>scenario.route.segment_lanelet_counts=[2,1,1]
-<a id="__codelineno-31-9" name="__codelineno-31-9" href="#__codelineno-31-9"></a>scenario.route.junction_turns=[left]
-<a id="__codelineno-31-10" name="__codelineno-31-10" href="#__codelineno-31-10"></a>scenario.route.case_count=4                             # cases on this map, for the gate
+<div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a>ego.spawn_lanelet_id=101 ego.spawn_s=45.0
+<a id="__codelineno-32-2" name="__codelineno-32-2" href="#__codelineno-32-2"></a>ego.goal_lanelet_id=301 ego.goal_s=38.0                 # with ego_goal
+<a id="__codelineno-32-3" name="__codelineno-32-3" href="#__codelineno-32-3"></a>scenario.route.index=0
+<a id="__codelineno-32-4" name="__codelineno-32-4" href="#__codelineno-32-4"></a>scenario.route.lanelet_ids=[101,102,602,301]
+<a id="__codelineno-32-5" name="__codelineno-32-5" href="#__codelineno-32-5"></a>scenario.route.start_s=40.0 scenario.route.end_s=40.0
+<a id="__codelineno-32-6" name="__codelineno-32-6" href="#__codelineno-32-6"></a>scenario.route.segment_kinds=[lane,junction,lane]
+<a id="__codelineno-32-7" name="__codelineno-32-7" href="#__codelineno-32-7"></a>scenario.route.segment_ends=[60.0,78.5,118.5]           # route s where each segment ends
+<a id="__codelineno-32-8" name="__codelineno-32-8" href="#__codelineno-32-8"></a>scenario.route.segment_lanelet_counts=[2,1,1]
+<a id="__codelineno-32-9" name="__codelineno-32-9" href="#__codelineno-32-9"></a>scenario.route.junction_turns=[left]
+<a id="__codelineno-32-10" name="__codelineno-32-10" href="#__codelineno-32-10"></a>scenario.route.case_count=4                             # cases on this map, for the gate
 </code></pre></div>
 <p>A match the ego cannot be placed on (spawn past the end, goal not ahead of the
 spawn) is skipped and logged. So is a match that holds a value <code>sweep.exclude</code>
@@ -5773,17 +5879,17 @@ elements is named). Neither is counted in <code>scenario.route.case_count</code>
 export writes the map's exclusion list for those three keys, so a logical
 scenario does not spawn on, drive through or end on a lanelet CARLA does not
 draw:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a><span class="nt">sweep</span><span class="p">:</span>
-<a id="__codelineno-32-2" name="__codelineno-32-2" href="#__codelineno-32-2"></a><span class="w">  </span><span class="nt">route</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nv">...</span><span class="p p-Indicator">}</span>
-<a id="__codelineno-32-3" name="__codelineno-32-3" href="#__codelineno-32-3"></a><span class="w">  </span><span class="nt">exclude</span><span class="p">:</span>
-<a id="__codelineno-32-4" name="__codelineno-32-4" href="#__codelineno-32-4"></a><span class="w">    </span><span class="nt">ego.spawn_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
-<a id="__codelineno-32-5" name="__codelineno-32-5" href="#__codelineno-32-5"></a><span class="w">    </span><span class="nt">ego.goal_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
-<a id="__codelineno-32-6" name="__codelineno-32-6" href="#__codelineno-32-6"></a><span class="w">    </span><span class="nt">scenario.route.lanelet_ids</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a><span class="nt">sweep</span><span class="p">:</span>
+<a id="__codelineno-33-2" name="__codelineno-33-2" href="#__codelineno-33-2"></a><span class="w">  </span><span class="nt">route</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nv">...</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-33-3" name="__codelineno-33-3" href="#__codelineno-33-3"></a><span class="w">  </span><span class="nt">exclude</span><span class="p">:</span>
+<a id="__codelineno-33-4" name="__codelineno-33-4" href="#__codelineno-33-4"></a><span class="w">    </span><span class="nt">ego.spawn_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
+<a id="__codelineno-33-5" name="__codelineno-33-5" href="#__codelineno-33-5"></a><span class="w">    </span><span class="nt">ego.goal_lanelet_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
+<a id="__codelineno-33-6" name="__codelineno-33-6" href="#__codelineno-33-6"></a><span class="w">    </span><span class="nt">scenario.route.lanelet_ids</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
 </code></pre></div>
 <p>The export also writes the same list as <code>scenario.route_exclude</code>, for a run
 that is not expanded (below), which cannot read <code>sweep.exclude</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a><span class="nt">scenario</span><span class="p">:</span>
-<a id="__codelineno-33-2" name="__codelineno-33-2" href="#__codelineno-33-2"></a><span class="w">  </span><span class="nt">route_exclude</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a><span class="nt">scenario</span><span class="p">:</span>
+<a id="__codelineno-34-2" name="__codelineno-34-2" href="#__codelineno-34-2"></a><span class="w">  </span><span class="nt">route_exclude</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${map.no_3d_model_lanelet_ids}</span>
 </code></pre></div>
 <p>A document's own exclusion list on a built-in map group is written in place
 of the reference here too. A package exported before this key existed has no
@@ -5842,20 +5948,20 @@ and how consistently the ego drives the pattern. Each run records what the
 gate needs (<code>{stem}_gate.json</code>) and <code>scenario-gate</code> judges it afterwards: see
 <a href="../gate/">Gates for Logical Scenarios</a>.</p>
 <h2 id="python-api">Python API<a class="headerlink" href="#python-api" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-<a id="__codelineno-34-2" name="__codelineno-34-2" href="#__codelineno-34-2"></a>    <span class="n">RouteLanePose</span><span class="p">,</span> <span class="n">RouteOppositePose</span><span class="p">,</span> <span class="n">RouteCrossingPose</span><span class="p">,</span> <span class="n">RouteCrosswalkPose</span><span class="p">,</span>
-<a id="__codelineno-34-3" name="__codelineno-34-3" href="#__codelineno-34-3"></a>    <span class="n">RouteRoadsidePose</span><span class="p">,</span> <span class="n">RouteProgressCondition</span><span class="p">,</span> <span class="n">RoutingAction</span><span class="p">,</span> <span class="n">RoutingMode</span><span class="p">,</span>
-<a id="__codelineno-34-4" name="__codelineno-34-4" href="#__codelineno-34-4"></a><span class="p">)</span>
-<a id="__codelineno-34-5" name="__codelineno-34-5" href="#__codelineno-34-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-<a id="__codelineno-34-6" name="__codelineno-34-6" href="#__codelineno-34-6"></a>    <span class="n">parse_route_search</span><span class="p">,</span> <span class="n">RouteMatch</span><span class="p">,</span> <span class="n">set_scenario_route</span><span class="p">,</span> <span class="n">scenario_route</span><span class="p">,</span>
-<a id="__codelineno-34-7" name="__codelineno-34-7" href="#__codelineno-34-7"></a><span class="p">)</span>
-<a id="__codelineno-34-8" name="__codelineno-34-8" href="#__codelineno-34-8"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.search</span><span class="w"> </span><span class="kn">import</span> <span class="n">find_route_matches</span>
-<a id="__codelineno-34-9" name="__codelineno-34-9" href="#__codelineno-34-9"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.frame</span><span class="w"> </span><span class="kn">import</span> <span class="n">RouteFrame</span><span class="p">,</span> <span class="n">ego_placement</span>
-<a id="__codelineno-34-10" name="__codelineno-34-10" href="#__codelineno-34-10"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.positions</span><span class="w"> </span><span class="kn">import</span> <span class="n">resolve_route_pose</span>
-<a id="__codelineno-34-11" name="__codelineno-34-11" href="#__codelineno-34-11"></a>
-<a id="__codelineno-34-12" name="__codelineno-34-12" href="#__codelineno-34-12"></a><span class="n">spec</span> <span class="o">=</span> <span class="n">parse_route_search</span><span class="p">({</span><span class="s2">"segments"</span><span class="p">:</span> <span class="p">[</span><span class="o">...</span><span class="p">]})</span>
-<a id="__codelineno-34-13" name="__codelineno-34-13" href="#__codelineno-34-13"></a><span class="n">matches</span> <span class="o">=</span> <span class="n">find_route_matches</span><span class="p">(</span><span class="n">spec</span><span class="p">,</span> <span class="n">lanelet_map</span><span class="p">,</span> <span class="n">routing_graph</span><span class="p">)</span>
-<a id="__codelineno-34-14" name="__codelineno-34-14" href="#__codelineno-34-14"></a><span class="n">set_scenario_route</span><span class="p">(</span><span class="n">matches</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>          <span class="c1"># laid on the loaded map when first used</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-35-2" name="__codelineno-35-2" href="#__codelineno-35-2"></a>    <span class="n">RouteLanePose</span><span class="p">,</span> <span class="n">RouteOppositePose</span><span class="p">,</span> <span class="n">RouteCrossingPose</span><span class="p">,</span> <span class="n">RouteCrosswalkPose</span><span class="p">,</span>
+<a id="__codelineno-35-3" name="__codelineno-35-3" href="#__codelineno-35-3"></a>    <span class="n">RouteRoadsidePose</span><span class="p">,</span> <span class="n">RouteProgressCondition</span><span class="p">,</span> <span class="n">RoutingAction</span><span class="p">,</span> <span class="n">RoutingMode</span><span class="p">,</span>
+<a id="__codelineno-35-4" name="__codelineno-35-4" href="#__codelineno-35-4"></a><span class="p">)</span>
+<a id="__codelineno-35-5" name="__codelineno-35-5" href="#__codelineno-35-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-35-6" name="__codelineno-35-6" href="#__codelineno-35-6"></a>    <span class="n">parse_route_search</span><span class="p">,</span> <span class="n">RouteMatch</span><span class="p">,</span> <span class="n">set_scenario_route</span><span class="p">,</span> <span class="n">scenario_route</span><span class="p">,</span>
+<a id="__codelineno-35-7" name="__codelineno-35-7" href="#__codelineno-35-7"></a><span class="p">)</span>
+<a id="__codelineno-35-8" name="__codelineno-35-8" href="#__codelineno-35-8"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.search</span><span class="w"> </span><span class="kn">import</span> <span class="n">find_route_matches</span>
+<a id="__codelineno-35-9" name="__codelineno-35-9" href="#__codelineno-35-9"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.frame</span><span class="w"> </span><span class="kn">import</span> <span class="n">RouteFrame</span><span class="p">,</span> <span class="n">ego_placement</span>
+<a id="__codelineno-35-10" name="__codelineno-35-10" href="#__codelineno-35-10"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario.route.positions</span><span class="w"> </span><span class="kn">import</span> <span class="n">resolve_route_pose</span>
+<a id="__codelineno-35-11" name="__codelineno-35-11" href="#__codelineno-35-11"></a>
+<a id="__codelineno-35-12" name="__codelineno-35-12" href="#__codelineno-35-12"></a><span class="n">spec</span> <span class="o">=</span> <span class="n">parse_route_search</span><span class="p">({</span><span class="s2">"segments"</span><span class="p">:</span> <span class="p">[</span><span class="o">...</span><span class="p">]})</span>
+<a id="__codelineno-35-13" name="__codelineno-35-13" href="#__codelineno-35-13"></a><span class="n">matches</span> <span class="o">=</span> <span class="n">find_route_matches</span><span class="p">(</span><span class="n">spec</span><span class="p">,</span> <span class="n">lanelet_map</span><span class="p">,</span> <span class="n">routing_graph</span><span class="p">)</span>
+<a id="__codelineno-35-14" name="__codelineno-35-14" href="#__codelineno-35-14"></a><span class="n">set_scenario_route</span><span class="p">(</span><span class="n">matches</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>          <span class="c1"># laid on the loaded map when first used</span>
 </code></pre></div>
 <p>Every name imported from the top-level package is annotated, so a
 hand-written scenario using them is checked by the <a href="../typecheck/">static check</a>.</p>
@@ -5901,7 +6007,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 10:36:15 UTC"><span class="timeago" datetime="2026-12-26T10:36:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 10:36:15 UTC">2026-12-26</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 12:41:12 UTC"><span class="timeago" datetime="2026-12-26T12:41:12+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 12:41:12 UTC">2026-12-26</span>
   </span>
 
     
