@@ -597,13 +597,63 @@ class _Crosswalks:
         self.boxes = np.array(
             [[*o.min(axis=0), *o.max(axis=0)] for o in self.outlines], dtype=np.float64
         ).reshape(-1, 4)
+        #: Where the road's edges cross each crosswalk, by index, once asked
+        #: of the map (``None``: it cannot tell).
+        self._on_road: dict[int, list[list[list[float]]] | None] = {}
 
-    def crossings(self, route_local: np.ndarray) -> list[dict[str, Any]]:
+    def road_ends(self, k: int, point: np.ndarray, road: Any) -> list[list[list[float]]] | None:
+        """Where the road's edges cross crosswalk ``k``, as segments across
+        it like its ends: a crosswalk is often drawn onto the pavement past
+        the kerb, and only its stretch over the road is the crosswalk a
+        pedestrian is on; the rest is where one waits. Found from
+        ``road.drivable_extent`` (the map set's), measured along the
+        crosswalk from where the route crosses it (``point``), the outline's
+        ends moved along it to the road's edges -- no further than the ends.
+        ``None`` where the map cannot tell."""
+        if k in self._on_road:
+            return self._on_road[k]
+        extent = getattr(road, "drivable_extent", None)
+        if extent is None:
+            return None
+        (a0, b0), (a1, b1) = (np.asarray(end, dtype=np.float64) for end in self.ends[k])
+        m0, m1 = 0.5 * (a0 + b0), 0.5 * (a1 + b1)
+        length = float(np.linalg.norm(m1 - m0))
+        if not length > 0.0:
+            return None
+        u = (m1 - m0) / length
+        t = float(np.clip(np.dot(np.asarray(point, dtype=np.float64) - m0, u), 0.0, length))
+        # Square to this heading is along the crosswalk, from end 0 to end 1.
+        heading = math.atan2(float(u[1]), float(u[0])) - math.pi / 2.0
+        on_road: list[list[list[float]]] | None = None
+        try:
+            left, right = extent(
+                (m0 + t * u)[None, :], np.array([heading], dtype=np.float64), length + 1.0
+            )
+            towards_1, towards_0 = float(np.asarray(left)[0]), float(np.asarray(right)[0])
+        except Exception as error:  # noqa: BLE001 -- the outline's ends will do
+            logger.debug("cannot say where the road crosses crosswalk %s: %s", self.ids[k], error)
+        else:
+            if (
+                math.isfinite(towards_0)
+                and math.isfinite(towards_1)
+                and (towards_0 > 0.0 or towards_1 > 0.0)
+            ):
+                s0 = max(t - towards_0, 0.0)
+                back = length - min(t + towards_1, length)
+                on_road = [
+                    [(a0 + s0 * u).tolist(), (b0 + s0 * u).tolist()],
+                    [(a1 - back * u).tolist(), (b1 - back * u).tolist()],
+                ]
+        self._on_road[k] = on_road
+        return on_road
+
+    def crossings(self, route_local: np.ndarray, road: Any = None) -> list[dict[str, Any]]:
         """Where ``route_local`` (``(N, 2)``) enters each crosswalk it
         crosses, in order along the route: ``{"id", "route_m", "position",
         "outline", "ends"}`` each, ``route_m`` from its first point, as the
         core's ``crosswalks`` reads them. A route that starts on one enters
-        it at its first point."""
+        it at its first point. With ``road`` (the map set), each says too
+        where the road's edges cross it (``"road_ends"``, :meth:`road_ends`)."""
         if len(route_local) < 2 or not len(self.outlines):
             return []
         lo, hi = route_local.min(axis=0), route_local.max(axis=0)
@@ -644,6 +694,9 @@ class _Crosswalks:
                     "ends": self.ends[k],
                 }
             )
+            on_road = None if road is None else self.road_ends(k, point, road)
+            if on_road is not None:
+                found[-1]["road_ends"] = on_road
         found.sort(key=lambda crossing: crossing["route_m"])
         return found
 
@@ -693,7 +746,7 @@ def _crosswalks_ahead(
             _UNREADABLE_MAPS.add(key)
             logger.warning("cannot read the crosswalks of %s: %s", directory, error)
         return []
-    return crosswalks.crossings(_route_local(route, anchor))
+    return crosswalks.crossings(_route_local(route, anchor), ctx.map)
 
 
 class EgoPolicy(BaseDriver):

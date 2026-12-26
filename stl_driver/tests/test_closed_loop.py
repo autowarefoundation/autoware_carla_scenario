@@ -552,7 +552,8 @@ class CrosswalkWorld(StopSignWorld):
 
 def test_it_yields_to_a_pedestrian_waiting_at_a_crosswalk(tmp_path):
     """Stops with its front before the crosswalk, stays while the pedestrian
-    crosses -- past its own lane, until off the crosswalk -- then goes on."""
+    crosses -- past its own lane, until off the road -- then goes on, though
+    they still stand in the crosswalk's outline, over the pavement."""
     import json
 
     from stl_driver.policy import CROSSWALKS_VERSION, MANIFEST_FILE
@@ -582,7 +583,11 @@ def test_it_yields_to_a_pedestrian_waiting_at_a_crosswalk(tmp_path):
         policy.map_dir = None
 
     stations = np.asarray(rollout.stations_m)
-    on = np.asarray(world.walker_ys[: len(stations)]) <= half
+    # The crosswalk is drawn past the road, which is the ego's lane and the
+    # oncoming one (y -1.75..5.25; a bicycle lane right of it): on it is over
+    # the road, before its far edge.
+    road_edge = 5.25
+    on = np.asarray(world.walker_ys[: len(stations)]) <= road_edge
     assert world.crossing, "the pedestrian never crossed"
     assert (rollout.speeds[on] <= 0.1).any(), "never stopped for the pedestrian"
     # The front stayed before the crosswalk until the pedestrian was off it.

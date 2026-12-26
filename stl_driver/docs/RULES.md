@@ -365,14 +365,26 @@ along the route, at every step.  The pedestrians are the runtime's actors
 whose `type_id` starts `walker.`, with the positions and velocities the
 collision rules read.
 
+The crosswalk is its stretch over the road.  A map often draws the
+crosswalk onto the pavement past the kerb, and a pedestrian standing there,
+still in its outline, is waiting -- or has crossed -- not on it.  So the
+policy asks the map set where the road is (`drivable_extent`, as for
+lateral offsets), along the crosswalk from where the route crosses it, and
+passes the core where the road's edges cross it (`road_ends`), beside the
+outline's own ends.  Where the map cannot say, the outline is all road, as
+it is where the road reaches past it.
+
 A pedestrian is *at* a crosswalk when
 
-* their centre is on it (in its outline), anywhere along it -- the far half
-  too, so the ego waits until they are off it, not only out of its lane; or
-* they stand or walk within `crosswalk.kerb_zone_m` (2 m) beyond one of its
-  ends, on the far side of the end, and are not walking away from it -- not
-  moving away along the crosswalk faster than `crosswalk.walking_mps`
-  (0.3 m/s).  That is someone waiting at the kerb, or walking up to cross.
+* their centre is on it -- in its outline, between its two ends -- anywhere
+  along it: the far half too, so the ego waits until they are off it, not
+  only out of its lane; or
+* they stand or walk beyond one of its ends -- on the outline's stretch over
+  the pavement, or within `crosswalk.kerb_zone_m` (2 m) beyond the outline's
+  end -- and
+  are not walking away from it: not moving away along the crosswalk faster
+  than `crosswalk.walking_mps` (0.3 m/s).  That is someone waiting at the
+  kerb, or walking up to cross.
 
 The rule is active for the first crosswalk along the route, its near edge
 not yet reached by the rear axle, that a pedestrian is at and that the ego

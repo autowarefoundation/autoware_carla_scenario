@@ -137,6 +137,7 @@ fn yields_to_a_pedestrian_waiting_at_a_crosswalk() {
         position: [near, 0.0],
         outline: vec![[near, -half], [far, -half], [far, half], [near, half]],
         ends: [[[near, -half], [far, -half]], [[near, half], [far, half]]],
+        road_ends: None,
     };
     let x = 0.5 * (near + far);
     let mut y: f64 = -half - 1.0;

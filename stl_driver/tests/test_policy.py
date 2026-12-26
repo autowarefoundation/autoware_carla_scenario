@@ -1415,15 +1415,42 @@ def test_a_line_of_a_kind_not_stopped_at_is_dropped_as_it_is_read(tmp_path):
 # -- crosswalks ---------------------------------------------------------------
 
 
+class _CrosswalkMap(_StopLineMap):
+    """A map set as ``ctx.map`` is: a road from y = ``road_y[0]`` to
+    ``road_y[1]`` along x, or, with ``road_y`` ``None``, one that cannot say
+    where its road is."""
+
+    def __init__(self, directory: Path, road_y: tuple[float, float] | None = None) -> None:
+        super().__init__(directory)
+        self.road_y = road_y
+
+    def drivable_extent(self, points, headings, reach_m=20.0):
+        if self.road_y is None:
+            raise ValueError("no Lanelet2 map")
+        points = np.asarray(points, dtype=np.float64).reshape(len(headings), -1)
+        left, right = [], []
+        for (_x, y, *_), heading in zip(points, headings, strict=True):
+            # Square to `heading`, along y here (the crosswalks run along y).
+            up = math.cos(heading) >= 0.0
+            on = self.road_y[0] <= y <= self.road_y[1]
+            to_hi = min(self.road_y[1] - y, reach_m) if on else 0.0
+            to_lo = min(y - self.road_y[0], reach_m) if on else 0.0
+            left.append(to_hi if up else to_lo)
+            right.append(to_lo if up else to_hi)
+        return np.asarray(left), np.asarray(right)
+
+
 def _crosswalk_map(
     directory: Path,
     crosswalks: list[dict[str, Any]],
     version: int | None = None,
     *,
     listed: bool = True,
+    road_y: tuple[float, float] | None = None,
 ) -> _StopLineMap:
     """A set listing ``crosswalks`` in its manifest, as autoware_carla_scenario
-    writes them, in a file of ``version`` (this policy's by default)."""
+    writes them, in a file of ``version`` (this policy's by default); its road
+    from y ``road_y[0]`` to ``road_y[1]``, or unknown."""
     from stl_driver.policy import CROSSWALKS_VERSION, MANIFEST_FILE
 
     version = CROSSWALKS_VERSION if version is None else version
@@ -1434,7 +1461,7 @@ def _crosswalk_map(
     if listed:
         manifest["crosswalks"] = {"path": "crosswalks.json", "version": version}
     (directory / MANIFEST_FILE).write_text(json.dumps(manifest))
-    return _StopLineMap(directory)
+    return _CrosswalkMap(directory, road_y)
 
 
 def _crosswalk(x: float, *, id: int = 1, width: float = 4.0, half: float = 8.0) -> dict[str, Any]:
@@ -1562,3 +1589,57 @@ def test_a_pedestrian_is_waited_for_until_off_the_crosswalk(tmp_path):
         )
         scalars = policy.drive(dataclasses.replace(ctx, map=road)).debug_scalars
         assert scalars["crosswalk_active"] == active, k
+
+
+def test_a_crosswalk_s_ends_are_where_the_road_s_edges_cross_it(tmp_path):
+    """Drawn 1.5 m onto the pavement past each edge of a road from y -8 to
+    +8: the crosswalk is the stretch over the road."""
+    road = _crosswalk_map(tmp_path, [_crosswalk(30.0, half=9.5)], road_y=(-8.0, 8.0))
+    ctx = dataclasses.replace(context(route=straight_route()), map=road)
+    (found,) = _crosswalks(ctx)
+    (e0, e1) = np.asarray(found["road_ends"])
+    assert e0 == pytest.approx(np.array([[30.0, -8.0], [34.0, -8.0]]))
+    assert e1 == pytest.approx(np.array([[30.0, 8.0], [34.0, 8.0]]))
+    assert found["ends"] == [[[30.0, -9.5], [34.0, -9.5]], [[30.0, 9.5], [34.0, 9.5]]]
+    # A road wider than the crosswalk: no further than its ends.
+    wide = tmp_path / "wide"
+    wide.mkdir()
+    road = _crosswalk_map(wide, [_crosswalk(30.0)], road_y=(-20.0, 20.0))
+    (found,) = _crosswalks(dataclasses.replace(ctx, map=road))
+    assert found["road_ends"] == found["ends"]
+    # A map that cannot say: none.
+    unknown = tmp_path / "unknown"
+    unknown.mkdir()
+    road = _crosswalk_map(unknown, [_crosswalk(30.0)])
+    (found,) = _crosswalks(dataclasses.replace(ctx, map=road))
+    assert "road_ends" not in found
+
+
+def test_a_pedestrian_who_crossed_onto_the_pavement_part_of_a_crosswalk_is_not_waited_for(
+    tmp_path,
+):
+    """The deadlock a run on Odaiba found: the crosswalk's outline reaches
+    onto the pavement, and the pedestrian stops there, 0.5 m past the road's
+    edge, still in it. Waiting there before crossing, they are yielded to;
+    having crossed, they are not."""
+    road = _crosswalk_map(tmp_path, [_crosswalk(30.0, half=9.5)], road_y=(-8.0, 8.0))
+    policy = EgoPolicy()
+    steps = [
+        (_walker(32.0, -8.5), 1.0),
+        (_walker(32.0, -4.0, vy=1.4), 1.0),
+        (_walker(32.0, 4.0, vy=1.4), 1.0),
+        (_walker(32.0, 7.9, vy=1.4), 1.0),
+        (_walker(32.0, 8.5), 0.0),
+        (_walker(32.0, 8.5), 0.0),
+    ]
+    for k, (walker, active) in enumerate(steps):
+        ctx = context(
+            route=straight_route(),
+            uuid="pavement",
+            renderer_data=_with_actors(walker),
+            time_now_us=TIME_NOW_US + 500_000 * k,
+        )
+        scalars = policy.drive(dataclasses.replace(ctx, map=road)).debug_scalars
+        assert scalars["crosswalk_active"] == active, k
+        if k == 0:
+            assert scalars["crosswalk_pedestrians_standing"] == 1.0

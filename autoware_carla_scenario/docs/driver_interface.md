@@ -1174,8 +1174,10 @@ own digest of the map's content, the offset and the version); a map without
 any writes an empty list; a run that cannot write it says so and goes on.
 
 The STL driver policy reads only a file of the version it knows and gives
-way at the first crosswalk its route crosses while a pedestrian is on it, or
-stands or walks within 2 m beyond one of its ends without walking away: it
+way at the first crosswalk its route crosses while a pedestrian is on it --
+on its stretch over the road, found with the set's `drivable_extent` -- or
+stands or walks beyond one of its ends (on its stretch over the pavement, or
+within 2 m) without walking away: it
 stops before the crosswalk's near edge and goes on once no pedestrian is at
 it (`yield_at_crosswalk`, [stl_driver/docs/RULES.md](https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/stl_driver/docs/RULES.md)).
 A set without the file, or a run without pedestrians, drives as before.

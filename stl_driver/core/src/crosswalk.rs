@@ -103,9 +103,14 @@ pub struct CrosswalkObservation {
     pub position: P2,
     /// Its outline, a polygon.
     pub outline: Vec<P2>,
-    /// Its two ends, where a pedestrian steps onto it from the kerb: each
-    /// a segment.
+    /// Its outline's two ends, where a pedestrian steps onto it from the
+    /// pavement: each a segment across it.
     pub ends: [[P2; 2]; 2],
+    /// Where the road's edges cross it, as segments across it like `ends`,
+    /// when the policy can tell: a crosswalk drawn onto the pavement is on
+    /// the road only between them. `None` reads as `ends`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub road_ends: Option<[[P2; 2]; 2]>,
 }
 
 /// The pedestrians that have left a crosswalk, or were taken for not
@@ -221,7 +226,9 @@ fn midpoint(segment: &[P2; 2]) -> P2 {
 }
 
 /// Where the pedestrians among `actors` are at `crosswalk`
-/// (`kerb_zone_m`, `walking_mps`): on it, or beyond one of its ends and not
+/// (`kerb_zone_m`, `walking_mps`): on it -- in its outline, between the
+/// road's edges -- or beyond one of its ends, on the outline's stretch over
+/// the pavement or within `kerb_zone_m` beyond the outline's end, and not
 /// walking away. One beyond an end found within `track_m` of where one of
 /// `left` was is not waiting to cross.
 pub fn pedestrians_at(
@@ -233,6 +240,8 @@ pub fn pedestrians_at(
 ) -> AtCrosswalk {
     let mut at = AtCrosswalk::default();
     let mids = [midpoint(&crosswalk.ends[0]), midpoint(&crosswalk.ends[1])];
+    let road = crosswalk.road_ends.unwrap_or(crosswalk.ends);
+    let road_mids = [midpoint(&road[0]), midpoint(&road[1])];
     // Away from the crosswalk, beyond end `k`.
     let out = |k: usize| [mids[k][0] - mids[1 - k][0], mids[k][1] - mids[1 - k][1]];
     for actor in actors.iter().filter(|a| a.pedestrian) {
@@ -240,17 +249,25 @@ pub fn pedestrians_at(
         if !p.iter().all(|v| v.is_finite()) {
             continue;
         }
-        if in_polygon(p, &crosswalk.outline) {
+        let inside = in_polygon(p, &crosswalk.outline);
+        // How far beyond end `k` -- of `of` -- along the crosswalk, scaled.
+        let ahead = |of: &[P2; 2], k: usize| {
+            let o = out(k);
+            (p[0] - of[k][0]) * o[0] + (p[1] - of[k][1]) * o[1]
+        };
+        // On it: over the road, between the road's edges.
+        if inside && ahead(&road_mids, 0) < 0.0 && ahead(&road_mids, 1) < 0.0 {
             at.on += 1;
             at.gone.push(p);
             continue;
         }
-        // Beyond an end: within `kerb_zone_m` of it, on its far side.
+        // Beyond an end: on the outline past the road's edge, over the
+        // pavement, or within `kerb_zone_m` beyond the outline's end.
         let beyond = (0..2).find(|&k| {
-            let o = out(k);
-            let ahead = (p[0] - mids[k][0]) * o[0] + (p[1] - mids[k][1]) * o[1];
-            ahead >= 0.0
-                && to_segment(p, crosswalk.ends[k][0], crosswalk.ends[k][1]) <= settings.kerb_zone_m
+            (inside && ahead(&road_mids, k) >= 0.0)
+                || (ahead(&mids, k) >= 0.0
+                    && to_segment(p, crosswalk.ends[k][0], crosswalk.ends[k][1])
+                        <= settings.kerb_zone_m)
         });
         let Some(k) = beyond else {
             continue;
@@ -416,6 +433,7 @@ mod tests {
             position: [near_m, 0.0],
             outline: vec![[x0, -8.0], [x1, -8.0], [x1, 8.0], [x0, 8.0]],
             ends: [[[x0, -8.0], [x1, -8.0]], [[x0, 8.0], [x1, 8.0]]],
+            road_ends: None,
         }
     }
 
@@ -563,6 +581,53 @@ mod tests {
             !run.step(t + 100_000, stop + 0.2, 1.0, &[pedestrian(42.0, 9.0, 0.0)])
                 .active
         );
+    }
+
+    /// A crosswalk drawn 1.5 m onto the pavement past each road edge (the road
+    /// from y = -8 to y = +8): the ends are the road's edges. A pedestrian
+    /// who crosses and stands on its pavement part, still in its outline, is
+    /// off the crosswalk; one standing there before crossing waits.
+    #[test]
+    fn the_part_of_a_crosswalk_over_the_pavement_is_its_kerb() {
+        let mut run = Run::new(40.0);
+        run.crosswalk.outline = vec![[40.0, -9.5], [44.0, -9.5], [44.0, 9.5], [40.0, 9.5]];
+        run.crosswalk.road_ends = Some(run.crosswalk.ends);
+        run.crosswalk.ends = [[[40.0, -9.5], [44.0, -9.5]], [[40.0, 9.5], [44.0, 9.5]]];
+        let stop = 36.0;
+        // Waiting on the pavement part of the outline: at the crosswalk.
+        let mut t = 0;
+        assert!(
+            run.step(t, stop, 0.0, &[pedestrian(42.0, -9.0, 0.0)])
+                .active
+        );
+        let (_, found) = read_crosswalk(
+            std::slice::from_ref(&run.crosswalk),
+            &[pedestrian(42.0, -9.0, 0.0)],
+            &run.table,
+            stop,
+            &run.config,
+            0.0,
+            0.0,
+            t + 50_000,
+            &mut run.memory.clone(),
+        );
+        assert_eq!((found.on, found.standing), (0, 1));
+        let mut y = -9.0;
+        while y < 9.0 {
+            t += 100_000;
+            y = (y + 0.14_f64).min(9.0);
+            let walking = if y < 9.0 { 1.4 } else { 0.0 };
+            let r = run.step(t, stop, 0.0, &[pedestrian(42.0, y, walking)]);
+            assert_eq!(r.active, y <= 8.0, "y = {y}");
+        }
+        // Standing on the pavement part beyond the far edge: not waited for.
+        for k in 0..30 {
+            t += 100_000;
+            assert!(
+                !run.step(t, stop, 0.0, &[pedestrian(42.0, 9.0, 0.0)]).active,
+                "{k}"
+            );
+        }
     }
 
     #[test]
