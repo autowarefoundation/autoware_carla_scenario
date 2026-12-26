@@ -496,3 +496,103 @@ def test_it_stops_at_a_stop_line_stands_and_goes_on(tmp_path):
     # And on past the line, never standing at it again.
     assert stations[-1] > line_m + 15.0
     assert not still[longest_end + 1 :].any()
+
+
+# ---------------------------------------------------------------------------
+# A pedestrian waiting at a crosswalk
+# ---------------------------------------------------------------------------
+
+
+class CrosswalkWorld(StopSignWorld):
+    """The SIF-WAIT-1 pattern under a green light: a pedestrian stands 1 m
+    beyond the kerb-side end of a crosswalk and crosses it, at 1.4 m/s to
+    1 m beyond the other end, where they stand, once the ego has slowed under
+    0.5 m/s within 20 m of them."""
+
+    def __init__(self, *args, x_m: float, half_m: float, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.walker_xy = np.array([x_m, -half_m - 1.0])
+        self.half_m = half_m
+        self.crossing = False
+        #: Where the walker is, per step, and whether it is off the far end.
+        self.walker_ys: list[float] = []
+        self._last: tuple[np.ndarray, int] | None = None
+
+    def environment(self, pose: Pose, now_us: int) -> CarlaRendererData:
+        data = super().environment(pose, now_us)
+        ego = np.asarray(pose.position[:2], dtype=np.float64)
+        speed = 0.0
+        if self._last is not None and now_us > self._last[1]:
+            speed = float(np.linalg.norm(ego - self._last[0])) / ((now_us - self._last[1]) * 1e-6)
+            if self.crossing and self.walker_xy[1] < self.half_m + 1.0:
+                dt = (now_us - self._last[1]) * 1e-6
+                self.walker_xy[1] = min(self.walker_xy[1] + 1.4 * dt, self.half_m + 1.0)
+        self._last = (ego, now_us)
+        if not self.crossing and speed < 0.5 and 0.0 < self.walker_xy[0] - ego[0] <= 20.0:
+            self.crossing = True
+        walking = self.crossing and self.walker_xy[1] < self.half_m + 1.0
+        self.walker_ys.append(float(self.walker_xy[1]))
+        data.ego_traffic_light = TrafficLightState.TRAFFIC_LIGHT_STATE_GREEN
+        data.actors.append(
+            CarlaActorState(
+                track_id="walker",
+                type_id="walker.pedestrian.0001",
+                pose_local_to_aabb=PoseProto(
+                    vec=Vec3(x=float(self.walker_xy[0]), y=float(self.walker_xy[1]), z=0.0),
+                    quat=QuatProto(w=1.0, x=0.0, y=0.0, z=0.0),
+                ),
+                aabb=AABB(size_x=0.5, size_y=0.5, size_z=1.8),
+                dynamic_state=DynamicState(
+                    linear_velocity=Vec3(x=0.0, y=1.4 if walking else 0.0, z=0.0)
+                ),
+            )
+        )
+        return data
+
+
+def test_it_yields_to_a_pedestrian_waiting_at_a_crosswalk(tmp_path):
+    """Stops with its front before the crosswalk, stays while the pedestrian
+    crosses -- past its own lane, until off the road -- then goes on, though
+    they still stand in the crosswalk's outline, over the pavement."""
+    from tests.test_road import _MAP_ID, _write_map_set
+
+    _write_map_set(tmp_path)
+    near, far, half = 40.0, 44.0, 8.0
+    # A crosswalk lanelet across the map's road, walked from y -half to +half.
+    corners = {1: (near, -half), 2: (near, half), 3: (far, -half), 4: (far, half)}
+    crosswalk = "".join(
+        f'<node id="{80_000 + k}" lat="0" lon="0"><tag k="local_x" v="{x}"/>'
+        f'<tag k="local_y" v="{y}"/></node>'
+        for k, (x, y) in corners.items()
+    )
+    crosswalk += '<way id="8001"><nd ref="80001"/><nd ref="80002"/></way>'
+    crosswalk += '<way id="8002"><nd ref="80003"/><nd ref="80004"/></way>'
+    crosswalk += (
+        '<relation id="8000"><member type="way" ref="8001" role="left"/>'
+        '<member type="way" ref="8002" role="right"/>'
+        '<tag k="type" v="lanelet"/><tag k="subtype" v="crosswalk"/></relation>'
+    )
+    osm = tmp_path / _MAP_ID / "lanelet2_map.osm"
+    osm.write_text(osm.read_text().replace("</osm>", crosswalk + "</osm>"))
+    policy = shared_policy()
+    front = policy.config.limits.ego_front_m()
+    policy.map_dir = str(tmp_path)
+    world = CrosswalkWorld(map_id=_MAP_ID, speed_limit_mps=8.0, x_m=0.5 * (near + far), half_m=half)
+    try:
+        rollout = run_rollout(world, steps=400)
+    finally:
+        policy.map_dir = None
+
+    stations = np.asarray(rollout.stations_m)
+    # The crosswalk is drawn past the road, which is the ego's lane and the
+    # oncoming one (y -1.75..5.25; a bicycle lane right of it): on it is over
+    # the road, before its far edge.
+    road_edge = 5.25
+    on = np.asarray(world.walker_ys[: len(stations)]) <= road_edge
+    assert world.crossing, "the pedestrian never crossed"
+    assert (rollout.speeds[on] <= 0.1).any(), "never stopped for the pedestrian"
+    # The front stayed before the crosswalk until the pedestrian was off it.
+    assert stations[on].max() + front <= near + 1e-6, stations[on].max()
+    assert near - (stations[on].max() + front) < 2.5
+    # And on past it.
+    assert stations[-1] > far + 15.0, stations[-1]

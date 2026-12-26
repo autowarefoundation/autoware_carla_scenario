@@ -11,6 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::StlDriverConfig;
+use crate::crosswalk::{read_crosswalk, CrosswalkMemory, CrosswalkObservation};
 use crate::fallback::{emergency_brake_plan, hold_plan, trajectory, PlanPoint};
 use crate::frenet::{distance_behind_start, shift_route, RouteTable, P2};
 use crate::geometry::Pose;
@@ -103,6 +104,11 @@ pub struct StepInput {
     /// is stopped at is `stop_sign::read_stop_line`'s to choose.
     #[serde(default)]
     pub stop_lines: Vec<StopLineObservation>,
+    /// The crosswalks the route crosses, in order along it, when a map can
+    /// say; empty when unknown or none. Which one is yielded at is
+    /// `crosswalk::read_crosswalk`'s to choose.
+    #[serde(default)]
+    pub crosswalks: Vec<CrosswalkObservation>,
 }
 
 impl StepInput {
@@ -190,6 +196,9 @@ pub struct Memory {
     /// The stop lines no light governs: the one ahead, and those stopped at.
     #[serde(default)]
     pub stop_sign: StopSignMemory,
+    /// The crosswalk yielded at, and who has left the crosswalks ahead.
+    #[serde(default)]
+    pub crosswalk: CrosswalkMemory,
     /// Set once the map has failed to say where the road is.
     pub road_unreadable: bool,
     /// The turn indicator last shown.
@@ -613,6 +622,17 @@ impl StlDriver {
                 waited_s(&self.memory.stop_sign, input.time_now_us),
             );
         }
+        let crosswalk = self.memory.crosswalk.found;
+        if let Some(id) = crosswalk.id {
+            scalars.set("crosswalk_id", id as f64);
+            scalars.set("crosswalk_pedestrians_on", crosswalk.on as f64);
+            scalars.set("crosswalk_pedestrians_walking", crosswalk.walking as f64);
+            scalars.set("crosswalk_pedestrians_standing", crosswalk.standing as f64);
+            scalars.set(
+                "crosswalk_waited_s",
+                crate::crosswalk::waited_s(&self.memory.crosswalk, input.time_now_us),
+            );
+        }
         if offset != 0.0 {
             scalars.set("lateral_offset_asked_m", offset);
             scalars.set("lateral_offset_on_road_m", offset_here);
@@ -1031,6 +1051,18 @@ impl StlDriver {
             input.time_now_us,
             &mut self.memory.stop_sign,
         );
+        let (crosswalk, found) = read_crosswalk(
+            &input.crosswalks,
+            &input.actors,
+            table,
+            *station0,
+            config,
+            speed_mps,
+            accel_mps2,
+            input.time_now_us,
+            &mut self.memory.crosswalk,
+        );
+        self.memory.crosswalk.found = found;
         let forecast = forecast_actors(
             &input.actors,
             anchor,
@@ -1098,6 +1130,8 @@ impl StlDriver {
             light_gate: if light.active { gate } else { -gate },
             sign_station_m: sign.stop_station_m,
             sign_gate: if sign.active { gate } else { -gate },
+            crosswalk_station_m: crosswalk.stop_station_m,
+            crosswalk_gate: if crosswalk.active { gate } else { -gate },
             speed_limit_mps: target_speed,
             progress_target_m: match velocity_limit {
                 None => config.progress_target_m(target_speed, speed_mps),
@@ -1166,6 +1200,14 @@ impl StlDriver {
         s.set(
             "stop_line_active",
             if inputs.sign_gate > 0.0 { 1.0 } else { 0.0 },
+        );
+        s.set(
+            "crosswalk_active",
+            if inputs.crosswalk_gate > 0.0 {
+                1.0
+            } else {
+                0.0
+            },
         );
         for (name, value) in &solution.per_rule {
             s.set(format!("stl_rule_{name}"), *value);

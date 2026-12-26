@@ -25,6 +25,7 @@ from typing import Any
 from stl_driver import _core
 
 __all__ = [
+    "Crosswalk",
     "Horizon",
     "Limits",
     "OptimizerConfig",
@@ -60,6 +61,7 @@ _SECTIONS: dict[str, str | None] = {
     "Passing": "passing",
     "Turning": "turning",
     "StopSign": "stop_sign",
+    "Crosswalk": "crosswalk",
     "STLDriverConfig": None,
 }
 
@@ -793,6 +795,32 @@ class StopSign:
 
 
 @dataclass(frozen=True)
+class Crosswalk:
+    """Yielding to a pedestrian at a crosswalk (``core/src/crosswalk.rs``;
+    ``docs/RULES.md``, ``yield_at_crosswalk``)."""
+
+    #: How far beyond either end of the crosswalk a pedestrian still counts as
+    #: at it, m: waiting at the kerb to cross, unless walking away.
+    kerb_zone_m: float = _default("crosswalk", "kerb_zone_m")
+    #: The speed a pedestrian beyond an end walks away from the crosswalk at,
+    #: at least, to no longer count as at it, m/s; slower, it stands.
+    walking_mps: float = _default("crosswalk", "walking_mps")
+    #: How long the ego stands at the crosswalk for pedestrians that only
+    #: stand beyond its ends before it takes them for not crossing and goes
+    #: on, s; one that steps onto the crosswalk is given way to again.
+    kerb_patience_s: float = _default("crosswalk", "kerb_patience_s")
+    #: The speed at or under which the ego stands, m/s.
+    standstill_mps: float = _default("crosswalk", "standstill_mps")
+    #: How far short of where it stops for the crosswalk a standstill still
+    #: counts as at it, m: further back -- queueing behind a vehicle --
+    #: ``kerb_patience_s`` does not run.
+    at_stop_m: float = _default("crosswalk", "at_stop_m")
+
+    def __post_init__(self) -> None:
+        _validate(self)
+
+
+@dataclass(frozen=True)
 class STLDriverConfig:
     """Everything :class:`~stl_driver.policy.EgoPolicy` needs."""
 
@@ -810,6 +838,8 @@ class STLDriverConfig:
     turning: Turning = field(default_factory=Turning)
     #: How long the ego stands at a stop line no light governs.
     stop_sign: StopSign = field(default_factory=StopSign)
+    #: When the ego gives way to a pedestrian at a crosswalk.
+    crosswalk: Crosswalk = field(default_factory=Crosswalk)
 
     #: Spacing of the resampled route table. Uniform on purpose: it turns the
     #: differentiable station lookup into index arithmetic.

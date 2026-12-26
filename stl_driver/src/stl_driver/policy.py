@@ -555,6 +555,228 @@ def _stop_lines_ahead(
     return lines.crossings(_route_local(route, anchor))
 
 
+#: The Lanelet2 subtypes that are no road a vehicle drives on: what is under
+#: a crosswalk but beside the road. The same as the framework's route
+#: geometry (``MapFeatures.is_road``'s ``_NOT_ROADS``), which depends on
+#: this package rather than the other way round.
+_NOT_ROADS = frozenset(
+    {"crosswalk", "walkway", "stairs", "bicycle_lane", "road_shoulder", "parking"}
+)
+
+#: How finely, m, a crosswalk's centreline is walked for where it is over the
+#: road.
+_CROSSWALK_SAMPLE_M = 0.2
+
+
+class _Crosswalks:
+    """A Lanelet2 map's crosswalks (its ``subtype=crosswalk`` lanelets), in
+    the map's ``local`` frame (``local_x``/``local_y``): each with its id,
+    its outline, its two ends -- where a pedestrian steps onto it from the
+    kerb, joining its bounds' first points and their last, as the bounds run
+    the way one walks across -- and the stretch of it over the road.
+
+    A map often draws a crosswalk past the kerb, onto the pavement. Only its
+    stretch over the road is where a pedestrian is crossing: from the first
+    to the last point of its centreline over any road lanelet of the map
+    (:data:`_NOT_ROADS` aside), a junction's and those off the route
+    included, and a median between them. The core reads it as ``road_ends``.
+    """
+
+    def __init__(self, path: Path) -> None:
+        xy: dict[str, tuple[float, float]] = {}
+        ways: dict[str, list[str]] = {}
+        crosswalks: list[tuple[int, list[str], list[str]]] = []
+        roads: list[tuple[list[str], list[str]]] = []
+        for _, element in ET.iterparse(path, events=("end",)):
+            if element.tag == "node":
+                tags = _osm_tags(element)
+                if "local_x" in tags and "local_y" in tags:
+                    xy[element.get("id", "")] = (float(tags["local_x"]), float(tags["local_y"]))
+                element.clear()
+            elif element.tag == "way":
+                ways[element.get("id", "")] = [nd.get("ref", "") for nd in element.iter("nd")]
+                element.clear()
+            elif element.tag == "relation":
+                tags = _osm_tags(element)
+                if tags.get("type") == "lanelet":
+                    members = {m.get("role"): m.get("ref", "") for m in element.iter("member")}
+                    bounds = (members.get("left", ""), members.get("right", ""))
+                    subtype = tags.get("subtype")
+                    if subtype == "crosswalk":
+                        crosswalks.append((int(element.get("id", "0")), *bounds))
+                    elif subtype not in _NOT_ROADS:
+                        roads.append(bounds)
+                element.clear()
+
+        def bounds_of(left_id: str, right_id: str) -> tuple[np.ndarray, np.ndarray] | None:
+            try:
+                left = [xy[n] for n in ways[left_id]]
+                right = [xy[n] for n in ways[right_id]]
+            except KeyError:
+                return None  # a lanelet without both bounds, or off the local frame
+            if len(left) < 2 or len(right) < 2:
+                return None
+            # Either bound may be written against the other: the right one
+            # starts at the end nearer the left's start.
+            if math.dist(left[0], right[0]) > math.dist(left[0], right[-1]):
+                right = right[::-1]
+            return np.array(left, dtype=np.float64), np.array(right, dtype=np.float64)
+
+        road_outlines = []
+        for left_id, right_id in roads:
+            got = bounds_of(left_id, right_id)
+            if got is not None:
+                road_outlines.append(np.concatenate([got[0], got[1][::-1]]))
+        road_boxes = np.array(
+            [[*o.min(axis=0), *o.max(axis=0)] for o in road_outlines], dtype=np.float64
+        ).reshape(-1, 4)
+        self.ids: list[int] = []
+        self.outlines: list[np.ndarray] = []
+        self.ends: list[list[list[list[float]]]] = []
+        #: Where the road's edges cross each crosswalk, as segments across it
+        #: like its ends; ``None`` for one over no road.
+        self.road_ends: list[list[list[list[float]]] | None] = []
+        for lanelet_id, left_id, right_id in sorted(crosswalks):
+            got = bounds_of(left_id, right_id)
+            if got is None:
+                continue
+            left, right = got
+            self.ids.append(lanelet_id)
+            self.outlines.append(np.concatenate([left, right[::-1]]))
+            self.ends.append(
+                [[left[0].tolist(), right[0].tolist()], [left[-1].tolist(), right[-1].tolist()]]
+            )
+            self.road_ends.append(_road_ends(left, right, road_outlines, road_boxes))
+        self.boxes = np.array(
+            [[*o.min(axis=0), *o.max(axis=0)] for o in self.outlines], dtype=np.float64
+        ).reshape(-1, 4)
+
+    def crossings(self, route_local: np.ndarray) -> list[dict[str, Any]]:
+        """Where ``route_local`` (``(N, 2)``) enters each crosswalk it
+        crosses, in order along the route: ``{"id", "route_m", "position",
+        "outline", "ends"}`` each, and ``"road_ends"`` for one over the road,
+        ``route_m`` from its first point, as the core's ``crosswalks`` reads
+        them. A route that starts on one enters it at its first point."""
+        if len(route_local) < 2 or not len(self.outlines):
+            return []
+        lo, hi = route_local.min(axis=0), route_local.max(axis=0)
+        b = self.boxes
+        near = np.flatnonzero(
+            (b[:, 0] <= hi[0]) & (lo[0] <= b[:, 2]) & (b[:, 1] <= hi[1]) & (lo[1] <= b[:, 3])
+        )
+        stations = polyline.arc_lengths(route_local)
+        a, d = route_local[:-1], np.diff(route_local, axis=0)
+        found: list[dict[str, Any]] = []
+        for k in near:
+            outline = self.outlines[k]
+            if _in_polygon(float(route_local[0, 0]), float(route_local[0, 1]), outline):
+                entry_m, point = 0.0, route_local[0]
+            else:
+                q = outline
+                e = np.roll(outline, -1, axis=0) - outline
+                # Route segment i at t, outline edge j at u: a + t d = q + u e.
+                cross = d[:, None, 0] * e[None, :, 1] - d[:, None, 1] * e[None, :, 0]
+                w = q[None, :, :] - a[:, None, :]
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    t = (w[..., 0] * e[None, :, 1] - w[..., 1] * e[None, :, 0]) / cross
+                    u = (w[..., 0] * d[:, None, 1] - w[..., 1] * d[:, None, 0]) / cross
+                hit = (cross != 0.0) & (t >= 0.0) & (t <= 1.0) & (u >= 0.0) & (u <= 1.0)
+                if not hit.any():
+                    continue
+                i, j = np.nonzero(hit)
+                along = stations[i] + t[i, j] * (stations[i + 1] - stations[i])
+                first = int(np.argmin(along))
+                entry_m = float(along[first])
+                point = a[i[first]] + t[i[first], j[first]] * d[i[first]]
+            found.append(
+                {
+                    "id": self.ids[k],
+                    "route_m": entry_m,
+                    "position": [float(point[0]), float(point[1])],
+                    "outline": outline.tolist(),
+                    "ends": self.ends[k],
+                }
+            )
+            if self.road_ends[k] is not None:
+                found[-1]["road_ends"] = self.road_ends[k]
+        found.sort(key=lambda crossing: crossing["route_m"])
+        return found
+
+
+def _road_ends(
+    left: np.ndarray, right: np.ndarray, roads: list[np.ndarray], boxes: np.ndarray
+) -> list[list[list[float]]] | None:
+    """Where the road's edges cross the crosswalk between ``left`` and
+    ``right``: its ends moved along it to the first and the last point of its
+    centreline (walked every :data:`_CROSSWALK_SAMPLE_M`) in any of ``roads``
+    (outlines, with their ``boxes``); ``None`` when no point is."""
+    m0, m1 = 0.5 * (left[0] + right[0]), 0.5 * (left[-1] + right[-1])
+    length = float(np.linalg.norm(m1 - m0))
+    if not length > 0.0 or not len(roads):
+        return None
+    u = (m1 - m0) / length
+    n = max(2, int(math.ceil(length / _CROSSWALK_SAMPLE_M)) + 1)
+
+    def resampled(points: np.ndarray) -> np.ndarray:
+        arc = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
+        at = np.linspace(0.0, float(arc[-1]), n)
+        return np.column_stack([np.interp(at, arc, points[:, 0]), np.interp(at, arc, points[:, 1])])
+
+    centre = 0.5 * (resampled(left) + resampled(right))
+    lo, hi = centre.min(axis=0), centre.max(axis=0)
+    b = boxes
+    near = np.flatnonzero(
+        (b[:, 0] <= hi[0]) & (lo[0] <= b[:, 2]) & (b[:, 1] <= hi[1]) & (lo[1] <= b[:, 3])
+    )
+    over = [
+        float(np.dot(p - m0, u))
+        for p in centre
+        if any(_in_polygon(float(p[0]), float(p[1]), roads[k]) for k in near)
+    ]
+    if not over:
+        return None
+    s0 = min(max(min(over), 0.0), length)
+    back = length - min(max(max(over), s0), length)
+    (a0, b0), (a1, b1) = (left[0], right[0]), (left[-1], right[-1])
+    return [
+        [(a0 + s0 * u).tolist(), (b0 + s0 * u).tolist()],
+        [(a1 - back * u).tolist(), (b1 - back * u).tolist()],
+    ]
+
+
+@lru_cache(maxsize=4)
+def _crosswalks_of(path: str) -> _Crosswalks:
+    """The crosswalks of the Lanelet2 map at ``path``, read once."""
+    return _Crosswalks(Path(path))
+
+
+def _crosswalks_ahead(
+    ctx: DriveContext, route: np.ndarray, anchor: Pose | None
+) -> list[dict[str, Any]]:
+    """The crosswalks the route crosses, in order along it, as the core's
+    ``crosswalks`` reads them (the core picks the one to yield at), when
+    ``ctx.map`` is a Lanelet2 map that can say; empty otherwise.
+
+    A map that cannot be read is logged once and then left alone: no
+    crosswalk is yielded at.
+    """
+    road = ctx.map
+    path = getattr(road, "path", None)
+    if road is None or anchor is None or path is None or route.size == 0:
+        return []
+    if getattr(road, "format", "lanelet2") != "lanelet2":
+        return []
+    try:
+        crosswalks = _crosswalks_of(str(path))
+    except (OSError, ET.ParseError, ValueError):
+        key = f"{path} crosswalks"
+        if key not in _UNREADABLE_MAPS:
+            _UNREADABLE_MAPS.add(key)
+            logger.warning("cannot read the crosswalks of %s", path, exc_info=True)
+        return []
+    return crosswalks.crossings(_route_local(route, anchor))
+
+
 class EgoPolicy(BaseDriver):
     """Drive by maximising the robustness of an STL specification.
 
@@ -737,6 +959,9 @@ class EgoPolicy(BaseDriver):
         stop_lines = _stop_lines_ahead(ctx, route, anchor)
         if stop_lines:
             step_input["stop_lines"] = stop_lines
+        crosswalks = _crosswalks_ahead(ctx, route, anchor)
+        if crosswalks:
+            step_input["crosswalks"] = crosswalks
         road = None if ctx.map is None else _RoadQuery(ctx.map)
         unreadable_before = road is not None and driver.road_unreadable
         # `allow_nan=False`: a non-finite number would be written as a bare
@@ -932,12 +1157,17 @@ def _actor(actor: Any, notes: list[str] | None = None) -> dict[str, Any] | None:
             )
         quat_xyzw = [0.0, 0.0, 0.0, 1.0]
         size_m = [side, side]
-    return {
+    read = {
         "pose": {"position": position, "quat_xyzw": quat_xyzw},
         "velocity_mps": velocity_mps,
         "size_m": size_m,
         "heading_unknown": heading_unknown,
     }
+    # A pedestrian, which `yield_at_crosswalk` gives way to: the runtime
+    # tells road users apart by their `type_id`'s prefix.
+    if str(actor.type_id).startswith("walker."):
+        read["pedestrian"] = True
+    return read
 
 
 def _trajectory(points: list[dict[str, Any]]) -> Trajectory:

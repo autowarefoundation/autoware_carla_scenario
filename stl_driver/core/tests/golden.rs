@@ -186,8 +186,9 @@ fn plan_rows(plan: &[PlanPoint]) -> Vec<Vec<f64>> {
         .collect()
 }
 
-/// The driving signal's rows, less the `zone_headroom` column the fixtures
-/// predate (no plan of theirs has a hard speed zone).
+/// The driving signal's rows, less the columns the fixtures predate, from
+/// `zone_headroom` on (no plan of theirs has a hard speed zone, a stop line
+/// no light governs or a crosswalk).
 fn signal_rows(s: &Signal<f64>) -> Vec<Vec<f64>> {
     s.to_rows()
         .into_iter()
@@ -201,9 +202,9 @@ fn signal_rows(s: &Signal<f64>) -> Vec<Vec<f64>> {
 }
 
 /// The rules the fixtures predate, left out of what is compared with them:
-/// none of their situations has a stop line no light governs, where the rule
-/// is vacuous.
-const NEWER_RULES: [&str; 1] = ["stop_at_stop_line"];
+/// none of their situations has a stop line no light governs, or a
+/// crosswalk, where the rule is vacuous.
+const NEWER_RULES: [&str; 2] = ["stop_at_stop_line", "yield_at_crosswalk"];
 
 /// The driving rules the fixtures know ([`NEWER_RULES`] left out).
 fn fixture_rules(config: &StlDriverConfig) -> Vec<Rule> {
@@ -1179,11 +1180,13 @@ fn policy_steps_are_pythons() {
             expected_names.sort();
             // Which rule summoned the fallback, and whether the plan brakes
             // beyond comfort instead, is plan-dependent; the rest is not.
-            // `stop_line_active` the fixtures predate, as they do the rule.
+            // `stop_line_active` and `crosswalk_active` the fixtures
+            // predate, as they do the rules.
             let plan_dependent = |n: &&str| {
                 n.starts_with("stl_fallback_rule_")
                     || *n == "stl_beyond_comfort"
                     || *n == "stop_line_active"
+                    || *n == "crosswalk_active"
             };
             sorted.retain(|n| !plan_dependent(n));
             expected_names.retain(|n| !plan_dependent(n));

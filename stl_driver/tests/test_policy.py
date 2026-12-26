@@ -1410,3 +1410,269 @@ def test_a_line_of_a_kind_not_stopped_at_is_dropped_as_it_is_read(tmp_path):
     road = _stop_line_map(tmp_path, [_line(30.0, kind="detection_area")])
     ctx = dataclasses.replace(context(route=straight_route(), uuid="area"), map=road)
     assert EgoPolicy().drive(ctx).debug_scalars["stop_line_active"] == 0.0
+
+
+# -- crosswalks ---------------------------------------------------------------
+
+
+class _LaneletMap(_StopLineMap):
+    """A map set as ``ctx.map`` is, as far as its Lanelet2 map goes."""
+
+    def __init__(self, directory: Path) -> None:
+        super().__init__(directory)
+        self.path = directory / "lanelet2_map.osm"
+
+
+def _lanelet_map(
+    directory: Path,
+    crosswalks: list[dict[str, Any]],
+    roads: list[dict[str, Any]] = (),  # type: ignore[assignment]
+) -> _LaneletMap:
+    """A Lanelet2 map (``local_x``/``local_y``) of ``crosswalks`` and
+    ``roads``, each ``{"id", "left", "right"}`` and, for a road, any
+    ``"tags"``: a road's subtype is ``road`` unless its tags say."""
+    nodes: list[str] = []
+    ways: list[str] = []
+    relations: list[str] = []
+    ids = iter(range(100_000, 200_000))
+
+    def way(points: list[list[float]]) -> int:
+        refs = []
+        for x, y in points:
+            node = next(ids)
+            nodes.append(
+                f'<node id="{node}" lat="0" lon="0"><tag k="local_x" v="{x}"/>'
+                f'<tag k="local_y" v="{y}"/></node>'
+            )
+            refs.append(f'<nd ref="{node}"/>')
+        way_id = next(ids)
+        ways.append(f'<way id="{way_id}">{"".join(refs)}</way>')
+        return way_id
+
+    def relation(entry: dict[str, Any], tags: dict[str, str]) -> None:
+        left, right = way(entry["left"]), way(entry["right"])
+        body = "".join(f'<tag k="{k}" v="{v}"/>' for k, v in tags.items())
+        relations.append(
+            f'<relation id="{entry["id"]}"><member type="way" ref="{left}" role="left"/>'
+            f'<member type="way" ref="{right}" role="right"/>{body}</relation>'
+        )
+
+    for entry in crosswalks:
+        relation(entry, {"type": "lanelet", "subtype": "crosswalk"})
+    for entry in roads:
+        relation(entry, {"type": "lanelet", "subtype": "road", **entry.get("tags", {})})
+    (directory / "lanelet2_map.osm").write_text(
+        "<osm>" + "".join(nodes + ways + relations) + "</osm>", encoding="utf-8"
+    )
+    return _LaneletMap(directory)
+
+
+def _crosswalk(x: float, *, id: int = 1, width: float = 4.0, half: float = 8.0) -> dict[str, Any]:
+    """A crosswalk from ``x`` to ``x + width`` across the road, walked from
+    ``y = -half`` to ``y = +half``."""
+    return {
+        "id": id,
+        "left": [[x, -half], [x, half]],
+        "right": [[x + width, -half], [x + width, half]],
+    }
+
+
+def _road(lo: float, hi: float, *, id: int = 50, **tags: str) -> dict[str, Any]:
+    """A road lanelet along x, from y ``lo`` to ``hi``."""
+    return {
+        "id": id,
+        "left": [[-50.0, hi], [500.0, hi]],
+        "right": [[-50.0, lo], [500.0, lo]],
+        "tags": tags,
+    }
+
+
+def _walker(x: float, y: float, vy: float = 0.0, type_id: str = "walker.pedestrian.0001"):
+    return CarlaActorState(
+        track_id="p",
+        type_id=type_id,
+        pose_local_to_aabb=PoseProto(
+            vec=Vec3(x=x, y=y, z=0.0), quat=QuatProto(w=1.0, x=0.0, y=0.0, z=0.0)
+        ),
+        aabb=AABB(size_x=0.5, size_y=0.5, size_z=1.8),
+        dynamic_state=DynamicState(linear_velocity=Vec3(x=0.0, y=vy, z=0.0)),
+    )
+
+
+def _with_actors(*actors: CarlaActorState) -> CarlaRendererData:
+    return CarlaRendererData(
+        ego_traffic_light=TrafficLightState.TRAFFIC_LIGHT_STATE_GREEN,
+        ego_traffic_light_distance_m=40.0,
+        speed_limit_mps=13.9,
+        actors=list(actors),
+    )
+
+
+def _crosswalks(ctx, route=None):
+    from stl_driver.policy import _crosswalks_ahead
+
+    route = straight_route() if route is None else route
+    return _crosswalks_ahead(ctx, route, Pose.identity())
+
+
+def _yields(road, steps, uuid: str) -> list[dict[str, float]]:
+    """Each step's debug scalars, ``steps`` walkers half a second apart."""
+    policy = EgoPolicy()
+    seen = []
+    for k, walker in enumerate(steps):
+        ctx = context(
+            route=straight_route(),
+            uuid=uuid,
+            renderer_data=_with_actors(walker),
+            time_now_us=TIME_NOW_US + 500_000 * k,
+        )
+        seen.append(policy.drive(dataclasses.replace(ctx, map=road)).debug_scalars)
+    return seen
+
+
+def test_the_crosswalks_the_route_crosses_are_read_off_the_lanelet2_map(tmp_path):
+    road = _lanelet_map(tmp_path, [_crosswalk(60.0, id=2), _crosswalk(30.0)])
+    ctx = dataclasses.replace(context(route=straight_route()), map=road)
+    first, second = _crosswalks(ctx)
+    assert (first["id"], second["id"]) == (1, 2)
+    assert first["route_m"] == pytest.approx(30.0)
+    assert first["position"] == pytest.approx([30.0, 0.0])
+    assert first["ends"] == [[[30.0, -8.0], [34.0, -8.0]], [[30.0, 8.0], [34.0, 8.0]]]
+    assert len(first["outline"]) == 4
+    # Over no road lanelet: all of it is road.
+    assert "road_ends" not in first
+    assert second["route_m"] == pytest.approx(60.0)
+    # Beside the route: not crossed.
+    beside = tmp_path / "beside"
+    beside.mkdir()
+    aside = {"id": 3, "left": [[30, 5], [30, 9]], "right": [[34, 5], [34, 9]]}
+    assert _crosswalks(dataclasses.replace(ctx, map=_lanelet_map(beside, [aside]))) == []
+
+
+def test_without_a_readable_lanelet2_map_there_is_none(tmp_path, caplog):
+    ctx = context(route=straight_route())
+    assert _crosswalks(ctx) == []
+    road = _lanelet_map(tmp_path, [_crosswalk(30.0)])
+    road.format = "opendrive"
+    assert _crosswalks(dataclasses.replace(ctx, map=road)) == []
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "lanelet2_map.osm").write_text("<osm><node", encoding="utf-8")
+    with caplog.at_level(logging.WARNING):
+        assert _crosswalks(dataclasses.replace(ctx, map=_LaneletMap(broken))) == []
+    assert "cannot read the crosswalks" in caplog.text
+
+
+def test_a_walker_is_read_as_a_pedestrian():
+    from stl_driver.policy import _actor
+
+    assert _actor(_walker(10.0, 0.0))["pedestrian"] is True
+    assert "pedestrian" not in _actor(_walker(10.0, 0.0, type_id="vehicle.tesla.model3"))
+
+
+def test_a_pedestrian_waiting_at_a_crosswalk_is_yielded_to(tmp_path):
+    road = _lanelet_map(tmp_path, [_crosswalk(30.0)])
+
+    def scalars(uuid: str, *actors: CarlaActorState) -> dict[str, float]:
+        ctx = context(route=straight_route(), uuid=uuid, renderer_data=_with_actors(*actors))
+        return EgoPolicy().drive(dataclasses.replace(ctx, map=road)).debug_scalars
+
+    waiting = scalars("waiting", _walker(32.0, -9.0))
+    assert waiting["crosswalk_active"] == 1.0
+    assert waiting["crosswalk_pedestrians_standing"] == 1.0
+    assert waiting["stl_rule_yield_at_crosswalk"] >= 0.0
+    # Nobody there, or a vehicle on it: nothing to yield to.
+    assert scalars("nobody")["crosswalk_active"] == 0.0
+    car = _walker(32.0, 5.0, type_id="vehicle.tesla.model3")
+    assert scalars("car", car)["crosswalk_active"] == 0.0
+    # Walking away from it, beyond its end.
+    assert scalars("away", _walker(32.0, -9.0, vy=-1.4))["crosswalk_active"] == 0.0
+    assert (
+        scalars("plain", _walker(32.0, -20.0))["plan_mean_speed_mps"]
+        > (waiting["plan_mean_speed_mps"])
+    )
+
+
+def test_a_pedestrian_is_waited_for_until_off_the_crosswalk(tmp_path):
+    """Waiting at the kerb end, then crossing, then standing beyond the far
+    end: yielded to, still yielded to past the ego's own lane, then not."""
+    road = _lanelet_map(tmp_path, [_crosswalk(30.0)])
+    steps = [(32.0, -9.0, 0.0), (32.0, -4.0, 1.4), (32.0, 4.0, 1.4), (32.0, 7.9, 1.4)]
+    steps += [(32.0, 9.0, 0.0), (32.0, 9.0, 0.0)]
+    seen = _yields(road, [_walker(*s) for s in steps], "crossing")
+    assert [s["crosswalk_active"] for s in seen] == [1.0, 1.0, 1.0, 1.0, 0.0, 0.0]
+
+
+def test_a_crosswalk_s_road_is_its_stretch_over_road_lanelets(tmp_path):
+    """Drawn 1.5 m onto the pavement past each edge of a road from y -8 to
+    +8: the crosswalk is the stretch over the road."""
+    road = _lanelet_map(tmp_path, [_crosswalk(30.0, half=9.5)], [_road(-8.0, 8.0)])
+    ctx = dataclasses.replace(context(route=straight_route()), map=road)
+    (found,) = _crosswalks(ctx)
+    (e0, e1) = np.asarray(found["road_ends"])
+    assert e0 == pytest.approx(np.array([[30.0, -8.0], [34.0, -8.0]]), abs=0.2)
+    assert e1 == pytest.approx(np.array([[30.0, 8.0], [34.0, 8.0]]), abs=0.2)
+    assert found["ends"] == [[[30.0, -9.5], [34.0, -9.5]], [[30.0, 9.5], [34.0, 9.5]]]
+    # A walkway or a bicycle lane is no road.
+    other = tmp_path / "other"
+    other.mkdir()
+    lanes = [_road(-8.0, 8.0), _road(8.0, 9.5, id=51, subtype="bicycle_lane")]
+    lanes.append(_road(-9.5, -8.0, id=52, subtype="walkway"))
+    road = _lanelet_map(other, [_crosswalk(30.0, half=9.5)], lanes)
+    (found,) = _crosswalks(dataclasses.replace(ctx, map=road))
+    assert np.asarray(found["road_ends"])[:, :, 1] == pytest.approx(
+        np.array([[-8.0, -8.0], [8.0, 8.0]]), abs=0.2
+    )
+
+
+def test_a_pedestrian_who_crossed_onto_the_pavement_part_of_a_crosswalk_is_not_waited_for(
+    tmp_path,
+):
+    """The deadlock a run on Odaiba found: the crosswalk's outline reaches
+    onto the pavement, and the pedestrian stops there, 0.5 m past the road's
+    edge, still in it. Waiting there before crossing, they are yielded to;
+    having crossed, they are not."""
+    road = _lanelet_map(tmp_path, [_crosswalk(30.0, half=9.5)], [_road(-8.0, 8.0)])
+    steps = [(32.0, -8.5, 0.0), (32.0, -4.0, 1.4), (32.0, 4.0, 1.4), (32.0, 7.7, 1.4)]
+    steps += [(32.0, 8.5, 0.0), (32.0, 8.5, 0.0)]
+    seen = _yields(road, [_walker(*s) for s in steps], "pavement")
+    assert [s["crosswalk_active"] for s in seen] == [1.0, 1.0, 1.0, 1.0, 0.0, 0.0]
+    assert seen[0]["crosswalk_pedestrians_standing"] == 1.0
+
+
+def test_a_pedestrian_on_the_far_carriageway_is_still_waited_for(tmp_path):
+    """A divided road under the crosswalk: the ego's carriageway (y
+    -1.75..1.75), a median, and the far one (y 4..7.5), a junction's
+    right-turn lanelet the route never takes. A pedestrian crossing the
+    median and the far lanes is still crossing the road, and is waited for
+    until off it; standing on the pavement part beyond, they are not."""
+    lanes = [
+        _road(-1.75, 1.75),
+        {
+            "id": 51,
+            "left": [[500.0, 4.0], [-50.0, 4.0]],
+            "right": [[500.0, 7.5], [-50.0, 7.5]],
+            "tags": {"turn_direction": "right"},
+        },
+    ]
+    road = _lanelet_map(
+        tmp_path,
+        [
+            {
+                **_crosswalk(30.0),
+                "left": [[30.0, -4.0], [30.0, 10.0]],
+                "right": [[34.0, -4.0], [34.0, 10.0]],
+            }
+        ],
+        lanes,
+    )
+    ctx = dataclasses.replace(context(route=straight_route()), map=road)
+    (found,) = _crosswalks(ctx)
+    assert np.asarray(found["road_ends"])[:, :, 1] == pytest.approx(
+        np.array([[-1.75, -1.75], [7.5, 7.5]]), abs=0.2
+    )
+    steps = [(32.0, -3.0, 0.0), (32.0, 0.0, 1.4), (32.0, 3.0, 1.4), (32.0, 6.0, 1.4)]
+    steps += [(32.0, 7.3, 1.4), (32.0, 8.5, 0.0)]
+    seen = _yields(road, [_walker(*s) for s in steps], "far-carriageway")
+    assert [s["crosswalk_active"] for s in seen] == [1.0, 1.0, 1.0, 1.0, 1.0, 0.0]
+    assert [s["crosswalk_pedestrians_on"] for s in seen[1:5]] == [1.0, 1.0, 1.0, 1.0]

@@ -1147,6 +1147,23 @@ at; version 3 leaves it out. What the
 policy does is what `temporary_stop_at_stop_lines` checks (`stop_duration`
 1 s at no more than `speed_threshold` 0.1 m/s).
 
+#### Crosswalks
+
+Pedestrians reach the policy as actors (`renderer_data.actors`, their
+`type_id` starting `walker.`), but nothing on the wire says where a crosswalk
+is, and the protocol stays carla-driver-interface's (a superset of
+alpasim's): it is not extended for this. Nothing more is written into the
+set either: the STL driver policy reads the crosswalks -- the lanelets of
+`subtype=crosswalk` -- from the set's Lanelet2 map (`ctx.map`), in its
+`local` frame, as it reads the junctions and the barrier lines, once per map.
+It gives way at the first crosswalk its route crosses while a pedestrian is
+on it -- on its stretch over the road, over any road lanelet of the map, a
+junction's included -- or stands or walks beyond one of its ends (on its
+stretch over the pavement, or within 2 m) without walking away: it stops
+before the crosswalk's near edge and goes on once no pedestrian is at it
+(`yield_at_crosswalk`, [stl_driver/docs/RULES.md](https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/stl_driver/docs/RULES.md)).
+A set without a Lanelet2 map, or a run without pedestrians, drives as before.
+
 ### Diagnostics coming back
 
 `DriveResponse.debug_info.unstructured_debug_info` is decoded as

@@ -50,6 +50,8 @@ pub struct Scenario {
     /// A stop line no light governs, still to be stopped at: its stop
     /// station; `+inf` for none.
     pub sign_station_m: f64,
+    /// Station to stop at for a crosswalk a pedestrian is at; `+inf` for none.
+    pub crosswalk_station_m: f64,
     pub speed_limit_mps: Option<f64>,
     pub published_length_m: Option<f64>,
     pub route_end_station_m: Option<f64>,
@@ -68,6 +70,7 @@ impl Default for Scenario {
             stop_station_m: f64::INFINITY,
             light_active: false,
             sign_station_m: f64::INFINITY,
+            crosswalk_station_m: f64::INFINITY,
             speed_limit_mps: None,
             published_length_m: None,
             route_end_station_m: None,
@@ -132,6 +135,12 @@ impl Scenario {
             light_gate: if self.light_active { gate } else { -gate },
             sign_station_m: self.sign_station_m,
             sign_gate: if self.sign_station_m.is_finite() {
+                gate
+            } else {
+                -gate
+            },
+            crosswalk_station_m: self.crosswalk_station_m,
+            crosswalk_gate: if self.crosswalk_station_m.is_finite() {
                 gate
             } else {
                 -gate

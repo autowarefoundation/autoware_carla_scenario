@@ -1,4 +1,4 @@
-//! **The driving specification** (`rules.py`): eleven formulas (twelve with
+//! **The driving specification** (`rules.py`): twelve formulas (thirteen with
 //! the turn speed cap) that say what the vehicle may and may not do, ten that say
 //! when it signals a turn or a lane change, and three that say when it goes
 //! round a stopped vehicle. Built
@@ -41,7 +41,8 @@ pub(crate) fn fmt_g(x: f64) -> String {
 }
 
 /// The weight of the rules that stop the vehicle short of a line,
-/// `stop_on_red` and `stop_at_stop_line`: one stop is worth what the other is.
+/// `stop_on_red`, `stop_at_stop_line` and `yield_at_crosswalk`: one stop is
+/// worth what another is.
 const STOP_WEIGHT: f64 = 6.0;
 /// Their margin: small, or the rule pays the vehicle to stay away from the
 /// line.
@@ -118,6 +119,21 @@ pub fn build_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
             STOP_MARGIN,
             true,
             "At a stop line no light governs, stop before it and stand there before going on."
+                .into(),
+        ),
+        // A crosswalk a pedestrian is on, or waits at the end of, until no
+        // pedestrian is at it: phrased, weighted and gated as `stop_on_red`.
+        Rule::new(
+            "yield_at_crosswalk",
+            always(
+                implies(gt(col::CROSSWALK_GATE, 0.0), gt(col::CROSSWALK_SLACK, 0.0)),
+                None,
+            ),
+            STOP_WEIGHT,
+            STOP_MARGIN,
+            true,
+            "While a pedestrian is on a crosswalk ahead, or waits at its end to cross, stop \
+             before it."
                 .into(),
         ),
         Rule::new(

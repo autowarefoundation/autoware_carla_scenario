@@ -61,6 +61,7 @@ fn context(route: &[[f64; 3]], speed_mps: f64, time_now_us: i64) -> StepInput {
         junction_ahead_m: None,
         junction_exit_m: None,
         stop_lines: Vec::new(),
+        crosswalks: Vec::new(),
     }
 }
 
@@ -550,6 +551,7 @@ fn stopped_car(x: f64, y: f64, yaw_deg: f64) -> Actor {
         velocity_mps: [0.0, 0.0, 0.0],
         size_m: [3.9, 1.8],
         heading_unknown: false,
+        pedestrian: false,
     }
 }
 
