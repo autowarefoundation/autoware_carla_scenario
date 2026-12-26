@@ -3457,3 +3457,20 @@ def test_a_metrics_block_that_is_not_a_mapping_is_refused(
     with pytest.raises(ValueError, match=r"^metrics must be a mapping, got ") as info:
         metrics_heavy(OmegaConf.create({"metrics": block}))
     assert str(info.value).endswith(shown)
+
+
+@pytest.mark.parametrize(
+    "umask, mode", [(0o002, 0o775), (0o022, 0o755)], ids=["002", "022"]
+)
+def test_a_cache_entry_has_the_umasks_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, umask: int, mode: int
+) -> None:
+    """#4199: the entry is staged with a plain mkdir, not mkdtemp's 0700, so
+    the other users of a shared cache can open it."""
+    _stub_roadgen(monkeypatch)
+    previous = os.umask(umask)
+    try:
+        path = cr_map.commonroad_map("<OpenDRIVE/>", tmp_path)
+    finally:
+        os.umask(previous)
+    assert path.parent.stat().st_mode & 0o777 == mode

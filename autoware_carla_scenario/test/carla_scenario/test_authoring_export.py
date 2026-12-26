@@ -2133,12 +2133,12 @@ class TestExportPermissions:
     def test_a_staging_directory_is_new_and_has_the_umasks_mode(
         self, tmp_path: Path, umask: int, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import autoware_carla_scenario.authoring.package_export as module
+        import autoware_carla_scenario.atomic_file as module
 
         tokens = iter(["taken", "taken", "free"])
         monkeypatch.setattr(module.secrets, "token_hex", lambda _n: next(tokens))
         (tmp_path / ".pkg.export-taken").mkdir(mode=0o700)
-        made = module._staging_dir(tmp_path, ".pkg.export-")
+        made = module.make_staging_dir(tmp_path, ".pkg.export-")
         assert made == tmp_path / ".pkg.export-free"
         assert stat.S_IMODE(made.stat().st_mode) == 0o777 & ~umask
         assert list(made.iterdir()) == []

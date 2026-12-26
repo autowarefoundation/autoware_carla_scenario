@@ -14,8 +14,17 @@ the mode ``write_text`` would make, ``0o666`` less the umask: the scratch file
 is created with ``0o666`` and the system takes the umask off, so the umask is
 never read (and never set, as reading it takes in Python).
 
+A directory built beside its place and renamed into it -- a package export,
+a git map cache entry, a CommonRoad or SUMO cache entry -- is staged in
+:func:`make_staging_dir`, a plain ``mkdir`` for the same reason: its mode is
+``0o777`` less the umask, what any directory its owner makes gets, not
+``tempfile.mkdtemp``'s 0700 (#2582, #4199).
+
 Free of imports of the package, so that any module can use it
 (:mod:`~autoware_carla_scenario.maps.cache`,
+:mod:`~autoware_carla_scenario.authoring.package_export`,
+:mod:`~autoware_carla_scenario.commonroad.map`,
+:mod:`~autoware_carla_scenario.traffic.sumo.network`,
 :mod:`~autoware_carla_scenario.batch_report`,
 :mod:`~autoware_carla_scenario.t4_scene.convert`,
 :mod:`~autoware_carla_scenario.wosac.convert`,
@@ -25,6 +34,7 @@ Free of imports of the package, so that any module can use it
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import stat
 import uuid
@@ -32,6 +42,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 __all__ = [
+    "make_staging_dir",
     "write_bytes_atomically",
     "write_chunks_atomically",
     "write_text_atomically",
@@ -61,6 +72,24 @@ def _scratch(path: str) -> str:
     fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o666)
     os.close(fd)
     return name
+
+
+def make_staging_dir(parent: Path, prefix: str) -> Path:
+    """Create a new, empty directory in *parent* named *prefix* and a random
+    suffix, as ``tempfile.mkdtemp`` does, but with a plain ``mkdir``: its
+    mode is the umask's (``0o777 & ~umask``), not mkdtemp's 0700.  For a
+    directory that is moved into place once complete, which must then be as
+    readable as any directory its owner creates -- by the other users of a
+    shared cache or package (#2582, #4199).  The system takes the umask off,
+    so the umask is never read (nor set, which reading it takes in Python,
+    racing other threads)."""
+    while True:
+        path = parent / f"{prefix}{secrets.token_hex(4)}"
+        try:
+            path.mkdir()
+        except FileExistsError:
+            continue
+        return path
 
 
 def _replace(name: str, path: str, follow_symlinks: bool = True) -> None:
