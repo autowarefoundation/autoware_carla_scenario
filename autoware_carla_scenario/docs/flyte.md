@@ -212,10 +212,13 @@ failed workflow; `collect` fails only when the batch cannot be collected.
   the same path in each pod. The default, under `/dev/shm`, is the pod's own:
   in a pod whose PID 1 is its own (the usual case) it is taken, so two tasks
   that start on one slot (two batches, say) may both take it, and co-located
-  pods that ask for one ROS domain all get it. In a pod with `hostPID: true`,
-  PID 1 is the node's, so the pod's own `/dev/shm` and `/tmp` are refused and
-  the task stops, asking for `port_lock_dir`. A pod on its own network needs
-  none of this.
+  pods that ask for one ROS domain all get it. A pod on its own network needs
+  none of this, unless it has `hostPID: true`.
+- **`hostPID: true`.** Every task takes its slot and ROS domains, whatever its
+  pod's network. In a pod with `hostPID: true`, PID 1 is the node's, so the
+  default lock directory -- the pod's own `/dev/shm`, or its `/tmp` -- is
+  refused and the task stops, asking for `port_lock_dir`: set it to a
+  directory the pod can write (on the host's network, the shared `hostPath`).
 
 ## `scenario-flyte`
 
@@ -272,7 +275,7 @@ resources, retries and timeout are the workflow's.
 | `max_tasks` | `5000` | without `cases_per_task`, the cases spread over no more tasks than this: set it to your Flyte deployment's limit on a `map_task`'s size |
 | `headless` | `true` | unset `DISPLAY` in the task, so CARLA renders off-screen |
 | `start_stagger_seconds` | `0` | no task of the batch starts sooner than this after another did (a lock in the batch's directory) |
-| `port_base`, `port_slots`, `port_lock_dir` | `20000`, `1000`, `null` | each task's ports, as [SLURM's](slurm.md#ports): they matter only to pods on the host's network, which want `port_lock_dir` on a `hostPath` the node's pods share ([Pods and nodes](#pods-and-nodes)) |
+| `port_base`, `port_slots`, `port_lock_dir` | `20000`, `1000`, `null` | each task's ports, as [SLURM's](slurm.md#ports): they matter only to pods on the host's network, which want `port_lock_dir` on a `hostPath` the node's pods share, and to pods with `hostPID: true`, where `port_lock_dir` must name a directory the pod can write ([Pods and nodes](#pods-and-nodes)) |
 
 Each value is checked as the SLURM launcher checks it, before anything is
 built, and an unknown key is refused, naming it. `--no-wait` and

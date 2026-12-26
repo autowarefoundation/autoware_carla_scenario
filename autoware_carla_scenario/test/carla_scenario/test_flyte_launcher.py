@@ -563,7 +563,7 @@ def test_a_config_mismatch_under_flyte_gives_flyte_advice() -> None:
         "case c0: its config here differs from the one it was submitted with, "
         "at ego.speed. "
     )
-    assert "image that ran prepare" in message
+    assert "does not compose the same config as the image that ran prepare" in message
     assert "scenario package and framework versions" in message
     assert "pod template" in message
     assert "docs/flyte.md" in message

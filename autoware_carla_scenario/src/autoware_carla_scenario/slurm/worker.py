@@ -37,7 +37,7 @@ import threading
 import time
 import traceback
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -420,7 +420,7 @@ def _check_same_config(
     case: dict[str, Any],
     cfg: "DictConfig",
     submit_cwd: str | None = None,
-    launcher: Any = None,
+    launcher: Mapping[str, Any] | None = None,
 ) -> None:
     """Refuse a case whose config here is not the one it was submitted with.
 
@@ -458,8 +458,8 @@ def _check_same_config(
         shown = ", ".join(differing[:10]) + (" ..." if len(differing) > 10 else "")
         if is_flyte_launcher(launcher):
             hint = (
-                "The task's image does not compose the config the image that "
-                "ran prepare did: run both with the same scenario package and "
+                "The task's image does not compose the same config as the image "
+                "that ran prepare: run both with the same scenario package and "
                 "framework versions, and set environment variables in the "
                 "pod template (docs/flyte.md)"
             )
