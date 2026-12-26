@@ -854,6 +854,7 @@ class GitMapCache:
                 [path for path in wanted if not (worktree / path).exists()],
                 ["/" + _literal_pattern(path) for path in wanted],
                 f"{', '.join(wanted)} in {worktree} hold git-lfs pointers",
+                restore=wanted,
             )
 
     # -- git ------------------------------------------------------------
@@ -1080,11 +1081,14 @@ class GitMapCache:
         paths: Sequence[str],
         lfs: Sequence[str],
         what: str,
+        restore: Optional[Sequence[str]] = None,
     ) -> tuple[str, ...]:
         """Add *paths* (repository-relative) to the sparse checkout of the
-        entry's *worktree* and check them out, pull the LFS content of the
-        patterns *lfs* that is still pointers, and record *paths* in the
-        entry's ``meta.json``.  Under the entry's lock.
+        entry's *worktree* and check them out, restore what differs from
+        ``HEAD`` under *restore* (*paths* when ``None``,
+        :meth:`_restore_changed`), pull the LFS content of the patterns *lfs*
+        that is still pointers, and record *paths* in the entry's
+        ``meta.json``.  Under the entry's lock.
 
         *what* says, for :meth:`_require_lfs`, which pointers git-lfs is
         missing for.
@@ -1105,6 +1109,11 @@ class GitMapCache:
                 *[_sparse_pattern(path) for path in paths],
             )
             self._git_waiting(worktree, "checkout")
+        # Neither command above rewrites a file already on disk, so one a
+        # failed checkout left half written would be served from here on
+        # (#4244).  Before the LFS pull: a file restored to its pointer is
+        # then pulled again.
+        self._restore_changed(worktree, paths if restore is None else restore)
 
         # Only for content that is still a pointer, refreshed or not: a fetch
         # that changed a file leaves it a pointer again, and one it did not
@@ -1119,6 +1128,81 @@ class GitMapCache:
         if paths:
             self._write_entry_meta(entry, replace(recorded, materialised=materialised))
         return materialised
+
+    def _restore_changed(self, worktree: Path, paths: Sequence[str]) -> None:
+        """Check the files under *paths* that differ from ``HEAD`` out again.
+
+        ``git sparse-checkout add`` and ``git checkout`` keep a file already
+        on disk at a path they bring into the checkout, so one a checkout
+        left half written -- a full disk, Ctrl-C, an OOM kill -- or that
+        someone edited or deleted in the cache stays as it is (#4244).  Only
+        *paths* are looked at, and a clean checkout costs one ``git diff``,
+        which reads no file whose stat git already has.
+
+        Pulled LFS content reads as unchanged: git-lfs checks content out
+        only with its filter configured, whose ``clean`` turns the content
+        back into the pointer ``HEAD`` holds.  A file that still differs and
+        is LFS content of the size its pointer names is kept all the same,
+        should the filter have gone since, rather than put back to a pointer
+        that pull would then refuse to replace.  Anything else -- a truncated
+        pull among it -- is restored, and :meth:`_check_out` pulls it again.
+        """
+        if not paths:
+            return
+        # Literal: a directory may be named `Town[1]` or `T*` (#2233).
+        specs = [":(literal)" + path if path else "." for path in paths]
+        out = self._git(
+            worktree,
+            "diff",
+            "--no-renames",
+            "--no-ext-diff",
+            "--name-only",
+            "-z",
+            "HEAD",
+            "--",
+            *specs,
+            capture=True,
+        )
+        changed = [
+            path
+            for path in out.split("\0")
+            if path and not self._pulled_content(worktree, path)
+        ]
+        if not changed:
+            return
+        logger.info(
+            "Restoring %d file(s) in %s that differ from the commit: %s",
+            len(changed),
+            worktree,
+            ", ".join(changed[:5]) + (", ..." if len(changed) > 5 else ""),
+        )
+        self._git_waiting(
+            worktree,
+            "checkout",
+            "HEAD",
+            "--",
+            *[":(literal)" + path for path in changed],
+        )
+
+    def _pulled_content(self, worktree: Path, path: str) -> bool:
+        """Whether *path* holds LFS content of the size its pointer at
+        ``HEAD`` names, rather than the pointer or other bytes."""
+        file = worktree / path
+        if not file.is_file() or is_lfs_pointer(file):
+            return False
+        blob = f"HEAD:{path}"
+        try:
+            # The size first: a pointer is a few hundred bytes, and the blob
+            # of a big file that is not one need not be read to say so.
+            if int(self._git(worktree, "cat-file", "-s", blob, capture=True)) > 1024:
+                return False
+            pointer = self._git(worktree, "cat-file", "blob", blob, capture=True)
+        except (MapCacheError, ValueError):
+            return False
+        if not pointer.startswith(_LFS_POINTER_PREFIX.decode()):
+            return False
+        size = re.search(r"^size (\d+)$", pointer, re.MULTILINE)
+        return size is not None and file.stat().st_size == int(size.group(1))
 
     def _is_sparse(self, worktree: Path) -> bool:
         """Whether the checkout at *worktree* has sparse checkout turned on."""

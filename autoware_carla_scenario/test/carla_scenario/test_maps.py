@@ -5238,3 +5238,186 @@ class TestEntryMode:
             if p.is_dir() and not p.name.startswith(".")
         }
         assert modes == dict.fromkeys(modes, umask)
+
+
+# ---------------------------------------------------------------------------
+# A checkout that failed half way (#4244)
+# ---------------------------------------------------------------------------
+
+#: A Lanelet2 map well past the 20 KiB a full-disk ``git`` below may write.
+_BIG_OSM = (
+    "<?xml version='1.0' encoding='UTF-8'?>\n<osm version=\"0.6\">\n"
+    + "".join(
+        f'  <node id="{i}" lat="0.0" lon="0.0" version="1"/>\n' for i in range(1, 1500)
+    )
+    + "</osm>\n"
+)
+
+
+def _full_disk_path(tmp_path: Path) -> str:
+    """A ``PATH`` whose ``git`` cannot write a file past 20 KiB, as on a
+    full disk: the write fails (EFBIG) rather than the process being killed."""
+    real = shutil.which("git")
+    assert real is not None
+    bin_dir = tmp_path / "full-disk-bin"
+    bin_dir.mkdir()
+    wrapper = bin_dir / "git"
+    wrapper.write_text(f"#!/bin/sh\ntrap '' XFSZ\nulimit -f 40\nexec {real} \"$@\"\n")
+    wrapper.chmod(0o755)
+    return f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+
+
+def _git_argv(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
+    """Record every git command line the cache runs."""
+    seen: list[tuple[str, ...]] = []
+    original = GitMapCache._git
+
+    def _spy(self: Any, cwd: Any, *args: str, **kwargs: Any) -> str:
+        seen.append(args)
+        return str(original(self, cwd, *args, **kwargs))
+
+    monkeypatch.setattr(GitMapCache, "_git", _spy)
+    return seen
+
+
+def _restores(calls: list[tuple[str, ...]]) -> list[tuple[str, ...]]:
+    return [args for args in calls if "checkout" in args and "HEAD" in args]
+
+
+class TestAPartialCheckout:
+    """A file a failed checkout left half written is checked out again, not
+    served -- and recorded -- as the map (#4244)."""
+
+    @pytest.fixture
+    def big_repo(self, tmp_path: Path) -> Path:
+        repo = tmp_path / "big"
+        for town in ("T", "U", "T[1]"):
+            (repo / "maps" / town).mkdir(parents=True)
+            (repo / "maps" / town / "lanelet2_map.osm").write_text(_BIG_OSM)
+        _git(repo, "init", "--quiet", "--initial-branch", "main", ".")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "Two big maps")
+        return repo
+
+    def test_a_file_a_full_disk_cut_short_is_restored_on_the_next_resolve(
+        self,
+        big_repo: Path,
+        cache: GitMapCache,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The issue's reproduction: the directory was never recorded."""
+        assert len(_BIG_OSM) > 40 * 1024
+        resolve_map(_uri(big_repo, "maps/U"), cache=cache)
+        with monkeypatch.context() as full:
+            full.setenv("PATH", _full_disk_path(tmp_path))
+            with pytest.raises(MapCacheError, match="unable to write"):
+                resolve_map(_uri(big_repo, "maps/T"), cache=cache)
+
+        resolved = resolve_map(_uri(big_repo, "maps/T"), cache=cache)
+        assert resolved.lanelet2_path.read_text() == _BIG_OSM
+        peeked = cache.peek(MapSource.parse(_uri(big_repo, "maps/T", resolved.commit)))
+        assert peeked is not None
+        assert peeked.materialised == ("maps/T", "maps/U")
+
+    def test_a_half_written_file_at_an_unrecorded_path_is_restored(
+        self, big_repo: Path, cache: GitMapCache
+    ) -> None:
+        """What a hard kill leaves: the bytes on disk, nothing recorded."""
+        first = resolve_map(_uri(big_repo, "maps/U"), cache=cache)
+        partial = first.directory.parent / "T" / "lanelet2_map.osm"
+        partial.parent.mkdir()
+        partial.write_text(_BIG_OSM[:20480])
+
+        resolved = resolve_map(_uri(big_repo, "maps/T"), cache=cache)
+        assert resolved.lanelet2_path == partial
+        assert partial.read_text() == _BIG_OSM
+        # And only the paths asked for: another map's edit is left alone.
+        first.lanelet2_path.write_text("edited")
+        resolve_map(_uri(big_repo, "maps/T"), cache=cache, refresh=True)
+        assert first.lanelet2_path.read_text() == "edited"
+
+    @pytest.mark.parametrize("damage", ["truncated", "deleted"])
+    @pytest.mark.parametrize("town", ["T", "T[1]"])
+    def test_refresh_restores_a_recorded_path(
+        self, big_repo: Path, cache: GitMapCache, damage: str, town: str
+    ) -> None:
+        """Named as itself, not as a glob (#2233)."""
+        resolved = resolve_map(_uri(big_repo, f"maps/{town}"), cache=cache)
+        if damage == "truncated":
+            resolved.lanelet2_path.write_text(_BIG_OSM[:20480])
+        else:
+            resolved.lanelet2_path.unlink()
+
+        again = resolve_map(_uri(big_repo, f"maps/{town}"), cache=cache, refresh=True)
+        assert again.lanelet2_path == resolved.lanelet2_path
+        assert again.lanelet2_path.read_text() == _BIG_OSM
+
+    def test_a_clean_checkout_is_not_checked_out_again(
+        self, big_repo: Path, cache: GitMapCache, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        resolve_map(_uri(big_repo, "maps/T"), cache=cache)
+        calls = _git_argv(monkeypatch)
+        resolve_map(_uri(big_repo, "maps/U"), cache=cache)
+        resolve_map(_uri(big_repo, "maps/T"), cache=cache, refresh=True)
+        assert sum("diff" in args for args in calls) == 2
+        assert _restores(calls) == []
+
+    def test_checking_files_out_restores_a_half_written_one(
+        self, big_repo: Path, cache: GitMapCache
+    ) -> None:
+        resolved = resolve_map(_uri(big_repo, "maps/U"), cache=cache)
+        worktree = next(p for p in resolved.directory.parents if p.name == "repo")
+        partial = worktree / "maps" / "T" / "lanelet2_map.osm"
+        partial.parent.mkdir()
+        partial.write_text(_BIG_OSM[:20480])
+
+        cache.checkout_files(worktree, ["maps/T/lanelet2_map.osm"])
+        assert partial.read_text() == _BIG_OSM
+
+    @pytest.mark.skipif(shutil.which("git-lfs") is None, reason="needs git-lfs")
+    def test_pulled_lfs_content_is_neither_reverted_nor_pulled_again(
+        self, tmp_path: Path, cache: GitMapCache, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo = tmp_path / "lfs"
+        (repo / "maps" / "T").mkdir(parents=True)
+        _git(repo, "init", "--quiet", "--initial-branch", "main", ".")
+        _git(repo, "lfs", "install", "--local")
+        _git(repo, "lfs", "track", "*.osm")
+        (repo / "maps" / "T" / "lanelet2_map.osm").write_text(_BIG_OSM)
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "A map in LFS")
+        resolved = resolve_map(_uri(repo, "maps/T"), cache=cache)
+        assert resolved.lanelet2_path.read_text() == _BIG_OSM
+
+        calls = _git_argv(monkeypatch)
+        again = resolve_map(_uri(repo, "maps/T"), cache=cache, refresh=True)
+        assert again.lanelet2_path.read_text() == _BIG_OSM
+        assert _restores(calls) == []
+        assert not [args for args in calls if args[:2] == ("lfs", "pull")]
+
+        # Without git-lfs's filter configured any more, git reads the
+        # content as a change; it is still not put back to a pointer.
+        monkeypatch.setenv("HOME", str(tmp_path / "no-lfs-home"))
+        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+        again = resolve_map(_uri(repo, "maps/T"), cache=cache, refresh=True)
+        assert again.lanelet2_path.read_text() == _BIG_OSM
+
+    @pytest.mark.skipif(shutil.which("git-lfs") is None, reason="needs git-lfs")
+    def test_cut_short_lfs_content_is_pulled_again(
+        self, tmp_path: Path, cache: GitMapCache
+    ) -> None:
+        repo = tmp_path / "lfs"
+        (repo / "maps" / "T").mkdir(parents=True)
+        _git(repo, "init", "--quiet", "--initial-branch", "main", ".")
+        _git(repo, "lfs", "install", "--local")
+        _git(repo, "lfs", "track", "*.osm")
+        (repo / "maps" / "T" / "lanelet2_map.osm").write_text(_BIG_OSM)
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "A map in LFS")
+        resolved = resolve_map(_uri(repo, "maps/T"), cache=cache)
+        resolved.lanelet2_path.write_text(_BIG_OSM[:20480])
+
+        again = resolve_map(_uri(repo, "maps/T"), cache=cache, refresh=True)
+        assert again.lanelet2_path.read_text() == _BIG_OSM
