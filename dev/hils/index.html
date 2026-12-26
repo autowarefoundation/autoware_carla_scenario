@@ -3376,6 +3376,20 @@ run a scenario without the data they expect:</p>
   v4l2loopback device: hilspy's README, "Cameras");
   <code>udp://</code> or <code>tcp://</code> send the bytes.</li>
 </ul>
+<p>hilspy refuses every frame of another format or size than its <code>v4l2://</code>
+  URL says, so the URL must match the sensor, and one that does not is
+  refused when the configuration is loaded:</p>
+<div class="highlight"><pre><span></span><code>- `format` is one that takes the frames `encoding` sends: `BGRA` (or
+  `BGRx`, the same bytes) for `bgra`, `BGR` for `bgr`, `RGB` for `rgb`,
+  `jpeg` for `jpeg` and `png` for `png` (in any letter case). Left out,
+  hilspy reads `RGB`, so a `bgra` camera writes `format=BGRA`.
+- For the raw formats, `width` and `height` are given, and are
+  the sensor's `image_size_x` and `image_size_y`: CARLA's 800 and 600
+  when those are left out. A `jpeg` or `png` frame carries its own size,
+  which hilspy scales to `width` and `height` when they are given.
+- Each camera has its own device: two `v4l2://` devices on one
+  `/dev/videoN` are refused, as `--setup` refuses them.
+</code></pre></div>
 <h3 id="ecu-to-simulation">ECU to simulation<a class="headerlink" href="#ecu-to-simulation" title="Permanent link">&para;</a></h3>
 <p>A device's <code>inputs</code> name the messages an ECU sends that carry the command
 driving the ego, and which message field fills which command field:</p>
@@ -3779,7 +3793,7 @@ one over the rendering time) and reach the ECUs that much later. So:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 02:53:24 UTC"><span class="timeago" datetime="2026-12-26T02:53:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 02:53:24 UTC">2026-12-26</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 12:18:27 UTC"><span class="timeago" datetime="2026-12-26T12:18:27+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 12:18:27 UTC">2026-12-26</span>
   </span>
 
     
