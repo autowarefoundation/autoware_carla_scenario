@@ -339,6 +339,9 @@ def test_a_blank_entity_name_with_a_prop_name_takes_the_prop_away() -> None:
 
 class _DespawnActor:
     id = 7
+    #: In the world until the despawn takes it out (its entity's actor then
+    #: becomes None).
+    is_alive = True
 
     def get_velocity(self) -> carla.Vector3D:
         return carla.Vector3D(10.0, 0.0, 0.0)
