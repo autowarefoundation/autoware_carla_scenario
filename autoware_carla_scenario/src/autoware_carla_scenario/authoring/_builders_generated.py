@@ -1296,6 +1296,7 @@ def build_construction_zone_action(
         timing=timing,
         label=compiled.label,
         route_pose=route_pose,
+        close_road=params["close_road"],
     )
 
 

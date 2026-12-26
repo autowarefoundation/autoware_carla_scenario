@@ -485,6 +485,37 @@ placed: a closure Autoware cannot see is one it drives into. At `end_time` the
 props are removed and the lane is reopened; when the run ends, the lane is
 reopened and the runner takes the props away with every other.
 
+#### Closing the whole road
+
+A zone closes one lane, from its `side`; traffic may still go round it in
+the lanes beside, the opposite ones among them. With `close_road=True` (the
+card's *Close the whole road*) the zone closes the road instead: where the
+work starts (`start_s`) and where it ends (`end_s`) a barricade stands
+across every lane of the road there -- the zone's lane, the same-direction
+lanes on each side of it and the opposite road's lanes, read off the map
+(`MapFeatures.lanes_across`, which finds a lane beside even where the
+routing graph does not relate it) -- so the road is shut from the outer
+bound of its outermost lane on one side to the other's. A one-way road's
+barricade is across its own lanes. Each barricade is of barriers (the
+`barrier` kind's prop, `static.prop.streetbarrier` by default) stood
+broadside on, turned a right angle from the lane. How broad one is comes
+from the map and the prop, not a set number: it is read off the box of the
+first one put down, at the first lane's centreline; the rest stand that far
+apart out from it, and the outermost on each side against the lane's bound,
+overlapping its neighbour, so no gap is left between the bounds of any lane
+(on a 3.5 m lane, three street barriers, 1.215 m long). The barricades' props
+are named `<label>#<k>/barricade_in/<n>` and `.../barricade_out/<n>`, and
+come and go with the zone's other props. The rest of the layout (warning
+signs, tapers, work zone) is laid out on the zone's lane as without it.
+
+`clear_traffic` and `close_lane` then take in every lane of the road between
+the barricades: a lane running the zone's way from where the work starts, one
+running the other way from where it ends, each for the zone's length along
+itself. The zone needs the barrier's prop as well as its layout's
+(`required_blueprints`); a server without it places the rest, with the
+warning of a missing prop, and the road is not closed. Neither is it where
+the lane ends before the zone does, said with a warning.
+
 A kind of object whose prop the server does not have is skipped: one
 warning names the action and the missing blueprints, and the zone's other
 objects are placed. A zone none of whose props the server has, such as on

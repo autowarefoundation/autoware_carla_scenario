@@ -2728,6 +2728,19 @@ register_action_spec(
                 kind="bool",
                 default=True,
             ),
+            FieldSpec(
+                name="close_road",
+                label="Close the whole road",
+                kind="bool",
+                default=False,
+                required=False,
+                help=(
+                    "Where the work starts and where it ends, a barricade of "
+                    "barriers across every lane of the road, both ways, read "
+                    "off the map; the backend's closure and clearing take in "
+                    "every one of those lanes."
+                ),
+            ),
         ),
         description=(
             "TeraSim's construction zone: warning signs, an entry taper of "

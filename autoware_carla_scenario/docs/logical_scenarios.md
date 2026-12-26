@@ -828,6 +828,23 @@ checks its anchor against the route search as `route_vertices` are, and
 refuses a card with neither a lanelet nor a route pose (lanelet 0). Without `route_pose`
 the card is placed on its lanelet as before.
 
+`close_road: true` closes the whole road at the zone, not only the lane:
+where the work starts and where it ends, a barricade of barriers stands across
+every lane of the road there, both directions, read off the map -- so the ego
+cannot go round the zone through the lane beside or the opposite one, and has
+to stop before it ([Closing the whole road](adversity.md#closing-the-whole-road)):
+
+```yaml
+- id: road_works
+  type: construction_zone
+  params:
+    lanelet_id: 0
+    route_pose: "lane anchor=start ds=80"
+    start_s: 0
+    end_s: 100
+    close_road: true
+```
+
 ### Braking and accelerating targets
 
 A road user a *Set Goal* card drives in `follow` (or `position`) mode along
