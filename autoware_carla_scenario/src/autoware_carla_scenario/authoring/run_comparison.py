@@ -7,7 +7,8 @@ preview (:mod:`.preview`, mini-carla with the STL driver as the ego, so the
 run is deterministic) of the package before the upgrade, on the old release,
 and after it, on the new one:
 
-- **breaking**: the verdict changed (passed / failed), a condition was
+- **breaking**: the verdict changed (passed / failed / invalid: a run an
+  invalid condition ended did not test its scenario), a condition was
   satisfied in one run and not the other, a condition or an actor is in only
   one of them, a condition was first satisfied more than *time_tolerance*
   seconds apart, an actor's path drifted more than *position_tolerance*
@@ -41,6 +42,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ..run_results.cases import loads_displayable
+from ..run_results.comparison import is_invalid
 
 __all__ = [
     "DEFAULT_POSITION_TOLERANCE_M",
@@ -67,7 +69,9 @@ class RunReadError(ValueError):
 @dataclass
 class _Run:
     directory: Path
-    passed: Optional[bool]
+    #: ``passed``, ``failed``, ``invalid`` (an invalid condition held) or
+    #: ``None`` (no verdict).
+    verdict: Optional[str]
     message: str
     elapsed: Optional[float]
     #: label -> (satisfied, message)
@@ -245,7 +249,7 @@ def _read(directory: Path) -> _Run:
     passed = result.get("passed")
     return _Run(
         directory=directory,
-        passed=passed if isinstance(passed, bool) else None,
+        verdict=_verdict_of(passed if isinstance(passed, bool) else None, result),
         message=str(result.get("message") or ""),
         elapsed=_number(result.get("elapsed_seconds")),
         conditions=conditions,
@@ -282,8 +286,19 @@ def _read_prop(
     props.setdefault(key, []).append(prop)
 
 
-def _verdict(passed: Optional[bool]) -> str:
-    return {True: "passed", False: "failed", None: "no verdict"}[passed]
+def _verdict_of(passed: Optional[bool], result: dict[str, Any]) -> Optional[str]:
+    """The verdict of the run whose *result* says it *passed*: ``invalid``
+    when an invalid condition held (a result of a version before invalid
+    conditions is never invalid), else ``passed``, ``failed`` or ``None``."""
+    if is_invalid(result):
+        return "invalid"
+    if passed is None:
+        return None
+    return "passed" if passed else "failed"
+
+
+def _verdict(verdict: Optional[str]) -> str:
+    return "no verdict" if verdict is None else verdict
 
 
 def _max_drift(
@@ -452,9 +467,9 @@ def compare_runs(
     comparison = RunComparison(before=str(a.directory), after=str(b.directory))
     breaking, notes = comparison.breaking, comparison.notes
 
-    if a.passed != b.passed:
+    if a.verdict != b.verdict:
         breaking.append(
-            f"verdict: {_verdict(a.passed)} before, {_verdict(b.passed)} after "
+            f"verdict: {_verdict(a.verdict)} before, {_verdict(b.verdict)} after "
             f"({b.message or 'no message'})"
         )
     for label in sorted(a.conditions.keys() | b.conditions.keys()):

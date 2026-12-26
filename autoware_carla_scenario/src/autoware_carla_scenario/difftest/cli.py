@@ -29,7 +29,7 @@ from typing import TextIO
 from ..hydra_override import OutputDirRefused, refuse_interpolation
 from ..value_text import printable_text
 from .compare import OUTCOME_KINDS, DiffReport, Tolerances, compare_runs
-from .runs import RunsError, load_runs
+from .runs import RunCase, RunsError, load_runs
 from .sides import Side, SideError, parse_side, run_side
 
 __all__ = ["main", "markdown_report", "text_report"]
@@ -129,14 +129,20 @@ def _parser(prog: str) -> argparse.ArgumentParser:
     return parser
 
 
+def _passed(cases: list[RunCase | None]) -> str:
+    """``passed/ran`` of one side's *cases* (``None``: a case it did not
+    run), with how many were invalid after it when any was: an invalid case
+    (an invalid condition held) ran, but is neither a pass nor a failure."""
+    ran = [case for case in cases if case is not None]
+    passed = sum(1 for case in ran if case.outcome == "pass")
+    invalid = sum(1 for case in ran if case.outcome == "invalid")
+    return f"{passed}/{len(ran)}" + (f" ({invalid} invalid)" if invalid else "")
+
+
 def _outcomes(report: DiffReport) -> str:
-    base = sum(1 for c in report.cases if c.base and c.base.outcome == "pass")
-    candidate = sum(
-        1 for c in report.cases if c.candidate and c.candidate.outcome == "pass"
-    )
-    ran_base = sum(1 for c in report.cases if c.base)
-    ran_candidate = sum(1 for c in report.cases if c.candidate)
-    return f"passed: base {base}/{ran_base}, candidate {candidate}/{ran_candidate}"
+    base = _passed([c.base for c in report.cases])
+    candidate = _passed([c.candidate for c in report.cases])
+    return f"passed: base {base}, candidate {candidate}"
 
 
 def text_report(report: DiffReport, show_same: bool = False) -> str:
@@ -369,12 +375,14 @@ def _main(argv: Sequence[str] | None, out: TextIO, err: TextIO) -> int:
         print(f"{PROG}: {exc}", file=err)  # noqa: T201
         return 2
     for side, cases in zip((base, candidate), sets):
+        # Only a pass or a failure is a verdict: an invalid case did not test
+        # its scenario.
         if not any(case.outcome in ("pass", "fail") for case in cases):
             # Alike, perhaps, but nothing ran: a side whose package does not
             # import errs on every case, and two such sides compare alike.
             print(  # noqa: T201
                 f"{PROG}: warning: no case of {side.name} reached a verdict "
-                f"(each raised, or left no result)"
+                f"(each raised, left no result, or was invalid)"
                 + (
                     f": see {workdir / (side.name + '.log')}"
                     if side.is_package and workdir

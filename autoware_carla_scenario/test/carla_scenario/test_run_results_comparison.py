@@ -18,6 +18,32 @@ def test_a_case_s_outcome_is_read_off_its_verdict() -> None:
     assert comparison.scenario_of("pkg/cut_in") == "pkg/cut_in"
 
 
+def test_an_invalid_run_is_neither_a_pass_nor_a_failure() -> None:
+    # After an error, before the rest (#4228).
+    for passed in (True, False, None):
+        assert comparison.outcome_of(False, passed, invalid=True) == "invalid"
+        assert comparison.outcome_of(True, passed, invalid=True) == "error"
+
+
+@pytest.mark.parametrize(
+    ("document", "invalid"),
+    [
+        ({"passed": False, "verdict": "invalid"}, True),
+        ({"passed": False, "invalid": {"condition": "invalid[0](x)"}}, True),
+        ({"passed": False, "verdict": "failed"}, False),
+        ({"passed": False, "invalid": None}, False),
+        # A result of a version before invalid conditions.
+        ({"passed": False}, False),
+        (None, False),
+        ([], False),
+    ],
+)
+def test_an_invalid_run_is_read_off_its_document(
+    document: object, invalid: bool
+) -> None:
+    assert comparison.is_invalid(document) is invalid
+
+
 def _key_before_1721(scenario: str, overrides: list[str]) -> str | None:
     """A case's key by its overrides as it was built before it moved to
     ``override_key`` (#1721), but for Hydra's own overrides, which are left

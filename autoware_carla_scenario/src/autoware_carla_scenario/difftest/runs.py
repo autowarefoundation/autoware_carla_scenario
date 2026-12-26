@@ -44,6 +44,7 @@ from ..run_results.cases import (
     session_overrides,
 )
 from ..run_results.comparison import (
+    is_invalid,
     outcome_of,
     override_key,
     own_override,
@@ -71,7 +72,8 @@ class RunCase:
     key: str
     #: What the set calls it (a batch's ``cut_in/left#1``, a job's scenario).
     label: str
-    #: ``pass``, ``fail``, ``error`` or ``none`` (no result).
+    #: ``pass``, ``fail``, ``invalid`` (an invalid condition held), ``error``
+    #: or ``none`` (no result).
     outcome: str
     message: str
     elapsed_seconds: float | None
@@ -174,12 +176,14 @@ def _batch_cases(directory: Path) -> list[RunCase]:
         label = label if isinstance(label, str) and label else f"case-{index}"
         overrides = _strings(entry.get("overrides"))
         errored = entry.get("error") is True
-        passed = None if entry.get("pending") is True else _passed(entry.get("passed"))
+        pending = entry.get("pending") is True
+        passed = None if pending else _passed(entry.get("passed"))
+        invalid = not pending and is_invalid(entry)
         cases.append(
             RunCase(
                 key=override_key(scenario_of(label), overrides) or scenario_of(label),
                 label=label,
-                outcome=outcome_of(errored, passed),
+                outcome=outcome_of(errored, passed, invalid),
                 message=str(entry.get("message") or ""),
                 elapsed_seconds=_seconds(entry.get("elapsed_seconds")),
                 overrides=overrides,
@@ -257,7 +261,7 @@ def _result_case(
     return RunCase(
         key=key,
         label=label,
-        outcome=outcome_of(False, passed),
+        outcome=outcome_of(False, passed, is_invalid(result)),
         message=str(result.get("message") or ""),
         elapsed_seconds=_seconds(result.get("elapsed_seconds")),
         overrides=overrides,

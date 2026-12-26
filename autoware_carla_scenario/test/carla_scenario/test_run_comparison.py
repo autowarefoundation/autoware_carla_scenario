@@ -30,6 +30,7 @@ def _run(
     end: float = 2.0,
     npc_ticks: Optional[range] = None,
     before_tick: Optional[dict[int, list[dict[str, Any]]]] = None,
+    result_extra: Optional[dict[str, Any]] = None,
 ) -> Path:
     """Write a run: an ego and an npc driving along x at 20 Hz until *end*,
     the pass condition first satisfied at *goal_at*.
@@ -101,6 +102,7 @@ def _run(
             {"label": "fail[0](collision)", "satisfied": not passed, "message": ""},
         ],
         "environment": {"host": str(directory)},
+        **(result_extra or {}),
     }
     (directory / "S_result.json").write_text(json.dumps(result))
     return directory
@@ -121,6 +123,71 @@ def test_a_changed_verdict_breaks(tmp_path: Path) -> None:
     assert not comparison.compatible
     assert "verdict: passed before, failed after (hit)" in comparison.breaking
     assert any("fail[0](collision)" in line for line in comparison.breaking)
+
+
+#: What a result an invalid condition ended adds (#4212), ``passed`` false.
+_INVALID = {
+    "verdict": "invalid",
+    "invalid": {"condition": "invalid[0](npc_not_spawned)", "message": "no npc"},
+}
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "line"),
+    [
+        (
+            {"passed": False},
+            {"passed": False, "result_extra": _INVALID},
+            "failed before, invalid after",
+        ),
+        (
+            {"passed": False, "result_extra": _INVALID},
+            {"passed": False},
+            "invalid before, failed after",
+        ),
+        (
+            {},
+            {"passed": False, "result_extra": _INVALID},
+            "passed before, invalid after",
+        ),
+        # Either key says it.
+        (
+            {"passed": False},
+            {"passed": False, "result_extra": {"invalid": _INVALID["invalid"]}},
+            "failed before, invalid after",
+        ),
+        (
+            {"passed": False},
+            {"passed": False, "result_extra": {"verdict": "invalid"}},
+            "failed before, invalid after",
+        ),
+    ],
+)
+def test_an_invalid_run_is_its_own_verdict(
+    tmp_path: Path, before: dict[str, Any], after: dict[str, Any], line: str
+) -> None:
+    # A run that was not tested is not a failure (#4228).
+    comparison = compare_runs(
+        _run(tmp_path / "a", **before), _run(tmp_path / "b", **after, message="m")
+    )
+    assert f"verdict: {line} (m)" in comparison.breaking
+
+
+def test_two_invalid_runs_share_their_verdict(tmp_path: Path) -> None:
+    comparison = compare_runs(
+        _run(tmp_path / "a", passed=False, result_extra=_INVALID),
+        _run(tmp_path / "b", passed=False, result_extra=_INVALID),
+    )
+    assert comparison.compatible, comparison.breaking
+    assert not any(line.startswith("verdict:") for line in comparison.breaking)
+
+
+def test_a_result_with_a_null_invalid_keeps_its_verdict(tmp_path: Path) -> None:
+    comparison = compare_runs(
+        _run(tmp_path / "a", passed=False, result_extra={"invalid": None}),
+        _run(tmp_path / "b", passed=False),
+    )
+    assert comparison.compatible, comparison.breaking
 
 
 def test_a_condition_that_no_longer_holds_breaks(tmp_path: Path) -> None:
