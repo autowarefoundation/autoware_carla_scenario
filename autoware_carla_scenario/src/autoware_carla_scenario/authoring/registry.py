@@ -837,6 +837,59 @@ def _entity_field(name: str, label: str, *, required: bool = True) -> FieldSpec:
     )
 
 
+def _place_fields(
+    replaces: str, lanelet_help: str, *, lateral: bool = True
+) -> tuple[FieldSpec, ...]:
+    """Where a card's place is: a route pose, which takes the place of
+    *replaces*, or a lanelet, s and (*lateral*) t."""
+    along = (
+        FieldSpec(
+            name="route_pose",
+            label="Route pose",
+            kind="route_trajectory",
+            default=None,
+            required=False,
+            help=(
+                "The place as one route vertex ('kind key=value ...', as Route "
+                "vertices take them), placed on the scenario's route (one "
+                "without an anchor follows the ego, placed afresh every "
+                f"tick); it takes the place of {replaces}."
+            ),
+        ),
+        FieldSpec(
+            name="lanelet_id",
+            label="Lanelet",
+            kind="lanelet",
+            default=0,
+            required=False,
+            help=lanelet_help,
+        ),
+        FieldSpec(
+            name="s",
+            label="s",
+            kind="number",
+            default=0.0,
+            required=False,
+            unit="m",
+            help="Along the lanelet from its start.",
+        ),
+    )
+    if not lateral:
+        return along
+    return (
+        *along,
+        FieldSpec(
+            name="t",
+            label="t",
+            kind="number",
+            default=0.0,
+            required=False,
+            unit="m",
+            help="Off the centreline, positive to the left.",
+        ),
+    )
+
+
 def _temporary_stop_fields(place: str) -> tuple[FieldSpec, ...]:
     """Return what makes a temporary stop: how near *place*, how still, how long."""
     return (
@@ -4666,42 +4719,16 @@ register_condition_spec(
         ),
         fields=(
             _entity_field("entity", "Subject"),
-            FieldSpec(
-                name="route_pose",
-                label="Route pose",
-                kind="route_trajectory",
-                default=None,
-                required=False,
-                help=(
-                    "The place as one route vertex ('kind key=value ...', as Route "
-                    "vertices take them), placed on the scenario's route (one "
-                    "without an anchor follows the ego, placed afresh every "
-                    "tick); it "
-                    "takes the place of lanelet and s."
-                ),
-            ),
-            FieldSpec(
-                name="lanelet_id",
-                label="Lanelet",
-                kind="lanelet",
-                default=0,
-                required=False,
-                help=(
+            *_place_fields(
+                "lanelet and s",
+                (
                     "The lanelet holding the place to measure to (with no route "
                     "pose).  Unlike "
                     "Position (Lanelet2), which asks whether the entity is on "
                     "a lane, this measures to a point: say where along the "
                     "lanelet with s."
                 ),
-            ),
-            FieldSpec(
-                name="s",
-                label="s",
-                kind="number",
-                default=0.0,
-                required=False,
-                unit="m",
-                help="Along the lanelet from its start.",
+                lateral=False,
             ),
             _rule_field(),
             FieldSpec(
@@ -4832,44 +4859,9 @@ register_condition_spec(
         ),
         fields=(
             _entity_field("observer", "Observer"),
-            FieldSpec(
-                name="route_pose",
-                label="Route pose",
-                kind="route_trajectory",
-                default=None,
-                required=False,
-                help=(
-                    "The place as one route vertex ('kind key=value ...', as Route "
-                    "vertices take them), placed on the scenario's route (one "
-                    "without an anchor follows the ego, placed afresh every "
-                    "tick); it takes the place of lanelet, s and t."
-                ),
-            ),
-            FieldSpec(
-                name="lanelet_id",
-                label="Lanelet",
-                kind="lanelet",
-                default=0,
-                required=False,
-                help="The lanelet holding the place (with no route pose).",
-            ),
-            FieldSpec(
-                name="s",
-                label="s",
-                kind="number",
-                default=0.0,
-                required=False,
-                unit="m",
-                help="Along the lanelet from its start.",
-            ),
-            FieldSpec(
-                name="t",
-                label="t",
-                kind="number",
-                default=0.0,
-                required=False,
-                unit="m",
-                help="Off the centreline, positive to the left.",
+            *_place_fields(
+                "lanelet, s and t",
+                "The lanelet holding the place (with no route pose).",
             ),
             _sight_state_field(),
             FieldSpec(
@@ -5964,45 +5956,9 @@ register_condition_spec(
             details=("s",),
         ),
         fields=(
-            FieldSpec(
-                name="route_pose",
-                label="Route pose",
-                kind="route_trajectory",
-                default=None,
-                required=False,
-                help=(
-                    "The place as one route vertex ('kind key=value ...', as Route "
-                    "vertices take them), placed on the scenario's route (one "
-                    "without an anchor follows the ego, placed afresh every "
-                    "tick); it "
-                    "takes the place of lanelet, s, t and heading."
-                ),
-            ),
-            FieldSpec(
-                name="lanelet_id",
-                label="Lanelet",
-                kind="lanelet",
-                default=0,
-                required=False,
-                help="The lanelet holding the place's centre (with no route pose).",
-            ),
-            FieldSpec(
-                name="s",
-                label="s",
-                kind="number",
-                default=0.0,
-                required=False,
-                unit="m",
-                help="Along the lanelet from its start.",
-            ),
-            FieldSpec(
-                name="t",
-                label="t",
-                kind="number",
-                default=0.0,
-                required=False,
-                unit="m",
-                help="Off the centreline, positive to the left.",
+            *_place_fields(
+                "lanelet, s, t and heading",
+                "The lanelet holding the place's centre (with no route pose).",
             ),
             FieldSpec(
                 name="heading",

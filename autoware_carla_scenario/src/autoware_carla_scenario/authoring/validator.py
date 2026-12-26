@@ -1962,9 +1962,16 @@ def _check_metric_routes(out: _Collector, document: ScenarioDocument) -> None:
             )
 
 
+#: The condition cards that must name a place, and what for.
+_NEEDS_PLACE = {
+    "distance": "A distance needs a place to measure to",
+    "place_sight": "A place in sight needs a place to look at",
+}
+
+
 def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> None:
-    """A Distance condition measures to a place it names (a route pose or a
-    lanelet: lanelet 0 is the empty field); an Entity Distance's signed
+    """A Distance condition measures to a place it names, and a Place in sight
+    one looks at one (a route pose or a lanelet: lanelet 0 is the empty field); an Entity Distance's signed
     distance is ahead or behind along the road, so it is measured in the lane
     frame.  Along the road, a distance is one-dimensional (no lateral
     component) and neither it nor a TTC can be taken between bounding boxes
@@ -1981,18 +1988,10 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
         )
     if node.type == "metric":
         _check_metric_route(out, path, node)
-    if node.type == "distance" and not _has_place(node):
+    if node.type in _NEEDS_PLACE and not _has_place(node):
         out.error(
             f"{path}.lanelet_id",
-            "A distance needs a place to measure to: give a lanelet (and s) "
-            "or a route pose.",
-            node.id,
-        )
-    if node.type == "place_sight" and not _has_place(node):
-        out.error(
-            f"{path}.lanelet_id",
-            "A place in sight needs a place to look at: give a lanelet (and "
-            "s, t) or a route pose.",
+            f"{_NEEDS_PLACE[node.type]}: give a lanelet (and s) or a route pose.",
             node.id,
         )
     # A bool is read as the compiler reads it, so "yes" or "on" is checked as
@@ -4319,9 +4318,7 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
 
     conditions = _condition_nodes(document)
     for path, node in conditions:
-        if node.type in ("place_clear", "distance", "place_sight") and node.params.get(
-            "route_pose"
-        ):
+        if node.params.get("route_pose"):
             route_rows(
                 f"{path}.route_pose",
                 node.id,

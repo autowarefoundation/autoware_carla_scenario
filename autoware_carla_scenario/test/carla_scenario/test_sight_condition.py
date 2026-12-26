@@ -3,7 +3,6 @@ background (``entity_sight`` and ``place_sight``)."""
 
 from __future__ import annotations
 
-import fnmatch
 from collections.abc import Sequence
 from typing import Any, Optional
 from unittest.mock import MagicMock
@@ -20,19 +19,17 @@ from autoware_carla_scenario import (
 )
 from autoware_carla_scenario.authoring.models import ScenarioDocument
 from autoware_carla_scenario.authoring.validator import validate_document
-from autoware_carla_scenario.driver import renderer
-from autoware_carla_scenario.driver.actor_visibility import StaticBackground
-from autoware_carla_scenario.utils.sight_box import SightBox, _axes
+from autoware_carla_scenario.conditions.composition import sight
+from autoware_carla_scenario.route.sight import StaticBackground
+from autoware_carla_scenario.utils.body_axes import body_axes
+from autoware_carla_scenario.utils.sight_box import SightBox
+
+from ._fake_world import FakeActorList
 
 CAR = (4.6, 2.0, 1.5)
 TRUCK = (8.0, 2.5, 3.5)
 ADULT = (0.5, 0.5, 1.8)
 CHILD = (0.4, 0.4, 1.1)
-
-
-class _Actors(list):  # type: ignore[type-arg]
-    def filter(self, pattern: str) -> "_Actors":
-        return _Actors(a for a in self if fnmatch.fnmatch(a.type_id, pattern))
 
 
 def _actor(
@@ -69,7 +66,7 @@ def _actor(
 
 def _world(*actors: Any) -> Any:
     world = MagicMock()
-    world.get_actors.return_value = _Actors(actors)
+    world.get_actors.return_value = FakeActorList(actors)
     return world
 
 
@@ -156,9 +153,13 @@ def test_a_pitched_box_is_pitched() -> None:
 def test_the_axes_are_unreals_whatever_the_client() -> None:
     # Read off the angles: the ue5-dev client's own vectors turn the pitch
     # the other way.  A quarter turn about each axis.
-    def axes(**angles: float) -> list[tuple[float, ...]]:
-        rotation = carla.Rotation(**angles)
-        return [tuple(round(v, 6) + 0.0 for v in a) for a in _axes(rotation)]
+    def axes(
+        pitch: float = 0.0, yaw: float = 0.0, roll: float = 0.0
+    ) -> list[tuple[float, ...]]:
+        return [
+            tuple(round(v, 6) + 0.0 for v in axis)
+            for axis in body_axes(pitch, yaw, roll)
+        ]
 
     assert axes(pitch=90.0) == [(0, 0, 1), (0, 1, 0), (-1, 0, 0)]
     assert axes(yaw=90.0) == [(0, 1, 0), (-1, 0, 0), (0, 0, 1)]
@@ -172,6 +173,12 @@ def test_a_line_along_a_side_is_not_cut() -> None:
     # It ends before the box, or starts after it.
     assert not box.cuts((-9.0, 0.0, 1.0), (-2.0, 0.0, 1.0))
     assert not box.cuts((3.0, 0.0, 1.0), (9.0, 0.0, 1.0))
+
+
+def test_a_long_offset_box_far_from_its_origin_still_hides() -> None:
+    # Its origin is 30 m off the sight line, its box on it: not ruled out.
+    far = _actor(3, "truck", TRUCK, 12.0, -30.0, yaw=90.0, ahead=30.0)
+    assert _hidden(_world(_ego(), _ped(), far))
 
 
 def test_props_hide_and_what_is_parked_under_the_map_does_not() -> None:
@@ -215,9 +222,7 @@ class _Wall:
 
 def test_the_static_background_hides_too(monkeypatch: pytest.MonkeyPatch) -> None:
     wall = _Wall(15.0)
-    monkeypatch.setattr(
-        renderer, "static_background", lambda reader: StaticBackground(wall)
-    )
+    monkeypatch.setattr(sight, "static_background", lambda: StaticBackground(wall))
 
     def ped(y: float) -> Any:
         return _actor(2, "ped", ADULT, 20.0, y, kind="walker.any")
@@ -241,7 +246,7 @@ def test_the_static_background_hides_too(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_each_layer_hides_on_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        renderer, "static_background", lambda reader: StaticBackground(_Wall(15.0))
+        sight, "static_background", lambda: StaticBackground(_Wall(15.0))
     )
     behind_wall = _actor(2, "ped", ADULT, 20.0, -3.0, kind="walker.any")
     truck = _actor(3, "truck", TRUCK, 12.0)
@@ -261,7 +266,7 @@ def test_each_layer_hides_on_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_a_map_without_a_background(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(renderer, "static_background", lambda reader: None)
+    monkeypatch.setattr(sight, "static_background", lambda: None)
     world = _world(_ego(), _ped(), _actor(3, "truck", TRUCK, 12.0))
     assert _hidden(world, layer=SightLayer.ALL)
     with pytest.raises(ValueError, match="layer STATIC needs the point cloud map"):

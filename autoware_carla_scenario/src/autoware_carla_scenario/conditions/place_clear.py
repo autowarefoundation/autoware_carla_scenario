@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import logging
-from typing import TYPE_CHECKING, Any, Optional, Union
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional, Union
 
 from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
 from ..trajectory.model import (
@@ -26,6 +26,138 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 __all__ = ["PlaceClearCondition"]
+
+
+#: Where a condition's place can be: a map pose, or any position a trajectory
+#: vertex takes.
+PlacePosition = Union[
+    CarlaWorldPose,
+    Lanelet2Pose,
+    OpenDrivePose,
+    MapPose,
+    RelativeLanePose,
+    RouteLanePose,
+    RouteOppositePose,
+    RouteCrossingPose,
+    RouteCrosswalkPose,
+    RouteRoadsidePose,
+]
+
+
+class Spot(NamedTuple):
+    """Where a place is in CARLA's world: its heading in degrees, and the
+    height of the road there, where known (#1588)."""
+
+    x: float
+    y: float
+    z: Optional[float]
+    yaw: float
+
+
+class PlacedSpot:
+    """A condition's place, found in CARLA's world: once a run, or on every
+    call for one written against an entity (:func:`placed_against_entity`).
+
+    Args:
+        position: The place.
+        label: The condition's label, for what is said of it in the log.
+    """
+
+    # Declared for the static check (docs/typecheck.md).
+    # The position, held as a vertex.
+    _at: TrajectoryVertex
+    _label: str
+    _spot: Optional[Spot]
+    _follows: bool
+    _unplaced: bool
+    _said_unplaced: bool
+
+    def __init__(self, position: PlacePosition, label: str) -> None:
+        self._at = TrajectoryVertex(position)
+        self._label = label
+        self._follows = placed_against_entity(position)
+        self.reset()
+
+    def reset(self) -> None:
+        """Place it afresh next time it is asked for: a route pose is placed
+        on the run's route, which may be another."""
+        self._spot = None
+        self._unplaced = False
+        self._said_unplaced = False
+
+    def details(self) -> dict[str, Any]:
+        """The place as written, and where it was last found."""
+        details: dict[str, Any] = {}
+        position = self._at.position
+        if isinstance(position, Lanelet2Pose):
+            lane: Lanelet2Pose = position
+            details["lanelet_id"] = int(lane.lanelet_id)
+            details["s"] = float(lane.s)
+            details["t"] = float(lane.t)
+        else:
+            details["position"] = type(position).__name__
+        spot = self._spot
+        if spot is not None:
+            details["x"], details["y"] = spot.x, spot.y
+        return details
+
+    def locate(self, world: "carla.World") -> Optional[Spot]:
+        """Where the place is now; ``None`` while the entity it is written
+        against is not in the scene, or where it cannot be placed (said
+        once; a fixed place is not tried again)."""
+        if self._spot is None or self._follows:
+            if self._unplaced:
+                return None
+            self._spot = self._placed(world)
+        return self._spot
+
+    def _placed(self, world: "carla.World") -> Optional[Spot]:
+        """:meth:`locate`, worked out afresh."""
+        from ..trajectory.resolve import (  # noqa: PLC0415
+            heading_without_yaw,
+            resolve_along_lane,
+            resolve_position,
+        )
+        from .entity_existence import ReferenceAbsentError, ReferencePoses  # noqa: PLC0415
+
+        reference = ReferencePoses(world, present_only=True)
+        position = self._at.position
+        try:
+            if self._follows:
+                # Without a heading of its own, along the lane it is placed
+                # on: no lane is looked up for it afterwards (lane_place).
+                x0, y0, z0, yaw0 = resolve_along_lane(position, reference.pose)
+            else:
+                x0, y0, z0, yaw0 = resolve_position(position, reference.pose)
+        except ReferenceAbsentError:
+            # Waited for, quietly: the place is nowhere until it is there.
+            return None
+        except ValueError as exc:
+            # A fixed place will not resolve on a later tick; one that moves
+            # with an entity may, so it is tried again, said once.
+            if not self._follows:
+                self._unplaced = True
+            if not self._said_unplaced:
+                self._said_unplaced = True
+                logger.warning("%s: no place to look at: %s", self._label, exc)
+            return None
+        yaw_deg = 0.0
+        if yaw0 is not None:
+            yaw_deg = float(yaw0)
+        else:
+            # No heading of its own (a route pose without a yaw): the way a
+            # spawn there faces it (heading_without_yaw) -- along the lane it
+            # is on, else along the route (a roadside place) or across the
+            # crosswalk, not East (#4134).
+            unstated = heading_without_yaw(position, reference.pose)
+            if unstated is not None:
+                yaw_deg = float(unstated)
+        # On the level of road it is on: one on a bridge over it, or under
+        # one, does not stand on it (#1588).
+        height = None
+        if z0 is not None:
+            height = float(z0)
+        return Spot(x0, y0, height, yaw_deg)
 
 
 class PlaceClearCondition(BaseCondition):
@@ -66,35 +198,16 @@ class PlaceClearCondition(BaseCondition):
     """
 
     # Declared for the static check (docs/typecheck.md).
-    # The position, held as a vertex.
-    _at: TrajectoryVertex
+    _place: PlacedSpot
     _length: float
     _width: float
     _margin: float
-    _spot: Optional[tuple[float, float, float]]
-    # The height of the road at the place, where known (#1588).
-    _spot_z: Optional[float]
-    # Placed against an entity, afresh on every tick (placed_against_entity).
-    _follows: bool
-    _unplaced: bool
-    _said_unplaced: bool
     _said_blocker: int
     _said_unreadable: bool
 
     def __init__(
         self,
-        position: Union[
-            CarlaWorldPose,
-            Lanelet2Pose,
-            OpenDrivePose,
-            MapPose,
-            RelativeLanePose,
-            RouteLanePose,
-            RouteOppositePose,
-            RouteCrossingPose,
-            RouteCrosswalkPose,
-            RouteRoadsidePose,
-        ],
+        position: PlacePosition,
         length: float,
         width: float,
         margin: float = 0.3,
@@ -108,15 +221,10 @@ class PlaceClearCondition(BaseCondition):
             raise ValueError("width must be positive and finite")
         if isinstance(margin, bool) or not math.isfinite(margin) or margin < 0.0:
             raise ValueError("margin must be non-negative and finite")
-        self._at = TrajectoryVertex(position)
+        self._place = PlacedSpot(position, label)
         self._length = float(length)
         self._width = float(width)
         self._margin = float(margin)
-        self._spot = None
-        self._spot_z = None
-        self._follows = placed_against_entity(position)
-        self._unplaced = False
-        self._said_unplaced = False
         self._said_blocker = -1
         self._said_unreadable = False
 
@@ -124,10 +232,7 @@ class PlaceClearCondition(BaseCondition):
         """Place it afresh next time it is looked at (:meth:`BaseCondition.reset`):
         a route pose is placed on the run's route, which may be another."""
         super().reset()
-        self._spot = None
-        self._spot_z = None
-        self._unplaced = False
-        self._said_unplaced = False
+        self._place.reset()
         self._said_blocker = -1
         self._said_unreadable = False
 
@@ -137,17 +242,7 @@ class PlaceClearCondition(BaseCondition):
             "width": self._width,
             "margin": self._margin,
         }
-        position = self._at.position
-        if isinstance(position, Lanelet2Pose):
-            lane: Lanelet2Pose = position
-            details["lanelet_id"] = int(lane.lanelet_id)
-            details["s"] = float(lane.s)
-            details["t"] = float(lane.t)
-        else:
-            details["position"] = type(position).__name__
-        spot = self._spot
-        if spot is not None:
-            details["x"], details["y"] = spot[0], spot[1]
+        details.update(self._place.details())
         return details
 
     def check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
@@ -162,10 +257,10 @@ class PlaceClearCondition(BaseCondition):
             ``None`` while something does (its actor said once), while the
             world cannot be read (said once), or while the place is nowhere.
         """
-        spot = self.place(world)
+        spot = self._place.locate(world)
         if spot is None:
             return None
-        x, y, yaw = spot
+        x, y, z, yaw = spot
         blocker = _occupant(
             world,
             x,
@@ -174,7 +269,7 @@ class PlaceClearCondition(BaseCondition):
             self._length / 2.0,
             self._width / 2.0,
             self._margin,
-            self._spot_z,
+            z,
         )
         if blocker == _UNREADABLE:
             if not self._said_unreadable:
@@ -208,72 +303,6 @@ class PlaceClearCondition(BaseCondition):
             message=f"The place ({x:.1f}, {y:.1f}) is clear at {elapsed:.2f}s",
             elapsed_seconds=elapsed,
         )
-
-    def place(self, world: "carla.World") -> Optional[tuple[float, float, float]]:
-        """CARLA ``(x, y, yaw)`` of the place now, placed the first time it is
-        asked for (on every call, one written against an entity); ``None``
-        while it is nowhere."""
-        if self._spot is None or self._follows:
-            if self._unplaced:
-                return None
-            self._spot = self._placed(world)
-        return self._spot
-
-    @property
-    def place_z(self) -> Optional[float]:
-        """The height of the road at the place last answered by
-        :meth:`place`, where known."""
-        return self._spot_z
-
-    def _placed(self, world: "carla.World") -> Optional[tuple[float, float, float]]:
-        """CARLA ``(x, y, yaw)`` of the place now; ``None`` while the entity it
-        is written against is not in the scene, or where it cannot be placed
-        (said once; a fixed place is not tried again)."""
-        from ..trajectory.resolve import (  # noqa: PLC0415
-            heading_without_yaw,
-            resolve_along_lane,
-            resolve_position,
-        )
-        from .entity_existence import ReferenceAbsentError, ReferencePoses  # noqa: PLC0415
-
-        reference = ReferencePoses(world, present_only=True)
-        position = self._at.position
-        try:
-            if self._follows:
-                # Without a heading of its own, along the lane it is placed
-                # on: no lane is looked up for it afterwards (lane_place).
-                x0, y0, z0, yaw0 = resolve_along_lane(position, reference.pose)
-            else:
-                x0, y0, z0, yaw0 = resolve_position(position, reference.pose)
-        except ReferenceAbsentError:
-            # Waited for, quietly: the place is nowhere until it is there.
-            return None
-        except ValueError as exc:
-            # A fixed place will not resolve on a later tick; one that moves
-            # with an entity may, so it is tried again, said once.
-            if not self._follows:
-                self._unplaced = True
-            if not self._said_unplaced:
-                self._said_unplaced = True
-                logger.warning("%s: no place to look at: %s", self.label, exc)
-            return None
-        yaw_deg = 0.0
-        if yaw0 is not None:
-            yaw_deg = float(yaw0)
-        else:
-            # No heading of its own (a route pose without a yaw): the way a
-            # spawn there faces it (heading_without_yaw) -- along the lane it
-            # is on, else along the route (a roadside place) or across the
-            # crosswalk, not East (#4134).
-            unstated = heading_without_yaw(position, reference.pose)
-            if unstated is not None:
-                yaw_deg = float(unstated)
-        # On the level of road it is on: one on a bridge over it, or under
-        # one, does not stand on it (#1588).
-        self._spot_z = None
-        if z0 is not None:
-            self._spot_z = float(z0)
-        return (x0, y0, yaw_deg)
 
 
 # What _occupant() returns when the world cannot be read.

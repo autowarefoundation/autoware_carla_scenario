@@ -8,52 +8,36 @@ the map's static background.
 from __future__ import annotations
 
 import logging
-import math
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional, Union
 
-from ...coordinate.poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
-from ...entity_role import EntityRole
+from ...entity_role import EntityRole, _role_name_in
 from ...enum_settings import enum_setting
 from ...number_settings import finite_number_setting
-from ...trajectory.model import (
-    MapPose,
-    RelativeLanePose,
-    RouteCrossingPose,
-    RouteCrosswalkPose,
-    RouteLanePose,
-    RouteOppositePose,
-    RouteRoadsidePose,
-)
-from ...utils.clearance import HIDDEN_BELOW_M
+from ...route.sight import EYE_HEIGHT_M, StaticBackground, static_background
+from ...utils.clearance import BODY_PATTERNS, HIDDEN_BELOW_M
+from ...utils.polygon import point_segment_distance
 from ...utils.sight_box import Point3, SightBox
 from ..base import ScenarioResult, find_actor_by_role_name
 from ..entity_existence import find_present_actor_by_role_name
-from ..place_clear import PlaceClearCondition
+from ..place_clear import PlacedSpot, PlacePosition
 from .base import CompositionCondition
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
 
-    from ...driver.actor_visibility import StaticBackground
-
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "DEFAULT_EYE_HEIGHT_M",
     "EntitySightCondition",
     "PlaceSightCondition",
     "SightLayer",
     "SightState",
 ]
 
-#: How far above the bottom of its bounding box an entity looks from (m), as
-#: :data:`~autoware_carla_scenario.route.sight.EYE_HEIGHT_M` for a route
-#: search's sight distances: a car driver's eye.
-DEFAULT_EYE_HEIGHT_M = 1.2
-
-#: What can hide something: the road users and the props.
-_OCCLUDERS = ("vehicle.*", "walker.*", "static.prop.*")
+#: How far (m) past an occluder's reach a sight line still counts as near it:
+#: rounding only.
+_REACH_MARGIN_M = 1e-3
 
 #: What the static background is called among what hides something.
 _BACKGROUND = "the static background"
@@ -103,7 +87,7 @@ class _SightCondition(CompositionCondition):
     _state: SightState
     _eye_height: float
     _layer: SightLayer
-    _background: Optional["StaticBackground"]
+    _background: Optional[StaticBackground]
     _background_read: bool
     _hidden_by: tuple[str, ...]
 
@@ -157,29 +141,18 @@ class _SightCondition(CompositionCondition):
         """How *observer* sees *target* now (the box of actor *target_id*,
         where it is one's).  Neither hides itself."""
         eye = SightBox.of_actor(observer).eye(self._eye_height)
-        skipped = {int(observer.id), target_id}
-        occluders: list[tuple[str, SightBox]] = []
-        actors = world.get_actors()
-        for pattern in () if self._layer is SightLayer.STATIC else _OCCLUDERS:
-            for actor in actors.filter(pattern):
-                if int(actor.id) in skipped:
-                    continue
-                if float(actor.get_location().z) < HIDDEN_BELOW_M:
-                    continue
-                name = str(actor.attributes.get("role_name", "")) or (
-                    f"{actor.type_id} ({int(actor.id)})"
-                )
-                occluders.append((name, SightBox.of_actor(actor)))
+        occluders = self._occluders(world, eye, target, {int(observer.id), target_id})
         # In the order met; a dict keeps it.
-        hidden_by: dict[str, None] = {}
+        cutting: dict[int, "carla.Actor"] = {}
         clear: list[Point3] = []
         for point in target.samples():
-            for name, box in occluders:
+            for actor, box in occluders:
                 if box.cuts(eye, point):
-                    hidden_by[name] = None
+                    cutting[int(actor.id)] = actor
                     break
             else:
                 clear.append(point)
+        hidden_by = [_name_of(world, actor) for actor in cutting.values()]
         background = self._static_background() if clear else None
         if background is not None:
             # The background is in the local frame: CARLA's with y flipped.
@@ -187,11 +160,48 @@ class _SightCondition(CompositionCondition):
                 (eye[0], -eye[1], eye[2]), [(x, -y, z) for x, y, z in clear]
             )
             if not all(seen):
-                hidden_by[_BACKGROUND] = None
-            return _Sight(any(seen), tuple(hidden_by))
-        return _Sight(bool(clear), tuple(hidden_by))
+                hidden_by.append(_BACKGROUND)
+            clear = [point for point, flag in zip(clear, seen) if flag]
+        return _Sight(bool(clear), tuple(dict.fromkeys(hidden_by)))
 
-    def _static_background(self) -> Optional["StaticBackground"]:
+    def _occluders(
+        self,
+        world: "carla.World",
+        eye: Point3,
+        target: SightBox,
+        skipped: set[Optional[int]],
+    ) -> list[tuple["carla.Actor", SightBox]]:
+        """The actors that can cut a line from *eye* to *target*, with their
+        boxes: none for :attr:`SightLayer.STATIC`."""
+        if self._layer is SightLayer.STATIC:
+            return []
+        found: list[tuple["carla.Actor", SightBox]] = []
+        # Every sight line stays within the target's radius of the one to its
+        # centre: a planar distance rules most actors out before any box is
+        # built (as driver.actor_visibility's does).
+        start, end = eye[:2], target.centre[:2]
+        actors = world.get_actors()
+        for pattern in BODY_PATTERNS:
+            for actor in actors.filter(pattern):
+                if int(actor.id) in skipped:
+                    continue
+                transform = actor.get_transform()
+                location = transform.location
+                if float(location.z) < HIDDEN_BELOW_M:
+                    continue
+                box = actor.bounding_box
+                reach = (
+                    target.radius
+                    + float(box.extent.length())
+                    + float(box.location.length())
+                    + _REACH_MARGIN_M
+                )
+                origin = (float(location.x), float(location.y))
+                if point_segment_distance(origin, start, end) <= reach:
+                    found.append((actor, SightBox.of_actor(actor, transform)))
+        return found
+
+    def _static_background(self) -> Optional[StaticBackground]:
         """The run's static background, read when it is first needed;
         ``None`` where the map has none or it is not asked for.
 
@@ -202,9 +212,7 @@ class _SightCondition(CompositionCondition):
         if self._layer is SightLayer.DYNAMIC:
             return None
         if not self._background_read:
-            from ...driver.renderer import static_background  # noqa: PLC0415
-
-            self._background = static_background(self.label)
+            self._background = static_background()
             self._background_read = True
         if self._background is None and self._layer is SightLayer.STATIC:
             raise ValueError(
@@ -241,7 +249,8 @@ class EntitySightCondition(_SightCondition):
     middles seen from above, at half its height and at its top -- is cut
     neither by another road user's or prop's bounding box (as it stands now,
     in three dimensions: one sees over a low car) nor by the map's static
-    background, or by the one of the two *layer* names.  So a target half hidden is seen.  There is no range limit
+    background, or by the one of the two *layer* names.  So a target half
+    hidden is seen.  There is no range limit
     and no field of view: combine it with a distance condition for one.
     While either is not in the scene (absent, or parked under the map)
     neither state holds.
@@ -268,7 +277,7 @@ class EntitySightCondition(_SightCondition):
         observer: Union[EntityRole, str],
         target: Union[EntityRole, str],
         state: SightState = SightState.HIDDEN,
-        eye_height: float = DEFAULT_EYE_HEIGHT_M,
+        eye_height: float = EYE_HEIGHT_M,
         layer: SightLayer = SightLayer.ALL,
         *,
         label: str,
@@ -322,7 +331,7 @@ class PlaceSightCondition(_SightCondition):
     """
 
     # Declared for the static check (docs/typecheck.md).
-    _place: PlaceClearCondition
+    _place: PlacedSpot
     _length: float
     _width: float
     _height: float
@@ -330,47 +339,33 @@ class PlaceSightCondition(_SightCondition):
     def __init__(
         self,
         observer: Union[EntityRole, str],
-        position: Union[
-            CarlaWorldPose,
-            Lanelet2Pose,
-            OpenDrivePose,
-            MapPose,
-            RelativeLanePose,
-            RouteLanePose,
-            RouteOppositePose,
-            RouteCrossingPose,
-            RouteCrosswalkPose,
-            RouteRoadsidePose,
-        ],
+        position: PlacePosition,
         state: SightState = SightState.HIDDEN,
         length: float = 0.6,
         width: float = 0.6,
         height: float = 1.7,
-        eye_height: float = DEFAULT_EYE_HEIGHT_M,
+        eye_height: float = EYE_HEIGHT_M,
         layer: SightLayer = SightLayer.ALL,
         *,
         label: str,
     ) -> None:
         super().__init__(observer, state, eye_height, layer, label=label)
-        if isinstance(height, bool) or not math.isfinite(height) or height <= 0.0:
-            raise ValueError("height must be positive and finite")
-        # Checks the length and the width, and finds the place.
-        self._place = PlaceClearCondition(position, length, width, label=label)
-        self._length = float(length)
-        self._width = float(width)
-        self._height = float(height)
+        self._place = PlacedSpot(position, label)
+        self._length = _size("length", length)
+        self._width = _size("width", width)
+        self._height = _size("height", height)
 
     def reset(self) -> None:
-        """Place it afresh in the next run (:meth:`PlaceClearCondition.reset`)."""
+        """Place it afresh in the next run (:meth:`PlacedSpot.reset`)."""
         super().reset()
         self._place.reset()
 
     def get_details(self) -> dict[str, Any]:
         details = super().get_details()
-        place = self._place.get_details()
-        place.pop("margin")
-        details.update(place)
-        details["height"] = self._height
+        details.update(
+            {"length": self._length, "width": self._width, "height": self._height}
+        )
+        details.update(self._place.details())
         return details
 
     def _check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
@@ -379,13 +374,14 @@ class PlaceSightCondition(_SightCondition):
         observer = find_actor_by_role_name(world, self._entity_name)
         if observer is None:
             return None
-        spot = self._place.place(world)
+        spot = self._place.locate(world)
         if spot is None:
             return None
-        x, y, yaw = spot
-        z = self._place.place_z
+        x, y, z, yaw = spot
         if z is None:
-            z = _road_z(world, x, y, float(observer.get_location().z))
+            from ...trajectory.resolve import road_height_near  # noqa: PLC0415
+
+            z = road_height_near(world, x, y, float(observer.get_location().z))
         target = SightBox.standing(
             x, y, z, yaw, self._length, self._width, self._height
         )
@@ -396,11 +392,14 @@ class PlaceSightCondition(_SightCondition):
         )
 
 
-def _road_z(world: "carla.World", x: float, y: float, near: float) -> float:
-    """The height of the road at CARLA ``(x, y)``, the one nearest *near*
-    where roads are stacked; *near* itself where none can be read."""
-    from ...coordinate.map_manager import run_carla_map  # noqa: PLC0415
-    from ...trajectory.resolve import road_height  # noqa: PLC0415
+def _name_of(world: "carla.World", actor: "carla.Actor") -> str:
+    """*actor*'s role name, or its type and id where it has none."""
+    return _role_name_in(world, actor) or f"{actor.type_id} ({int(actor.id)})"
 
-    surface = road_height(run_carla_map(world))(x, y, near)
-    return near if surface is None else float(surface)
+
+def _size(key: str, value: float) -> float:
+    """*value* of the size *key* (m), which must be positive and finite."""
+    size = finite_number_setting(key, value)
+    if size <= 0.0:
+        raise ValueError(f"{key} must be positive, got {size}")
+    return size

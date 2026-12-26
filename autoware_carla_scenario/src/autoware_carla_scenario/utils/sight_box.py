@@ -13,15 +13,15 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Union
+from typing import TYPE_CHECKING, Optional, Union
+
+from .body_axes import Vector as Point3
+from .body_axes import body_axes
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
 
 __all__ = ["Point3", "SightBox"]
-
-#: A point (or a direction) in three dimensions.
-Point3 = tuple[float, float, float]
 
 #: The shortest part of a sight line (as a fraction of it) inside a box that
 #: cuts it: a line that only touches a corner or runs along a side is not cut.
@@ -36,25 +36,6 @@ def _direction(vector: Union["carla.Vector3D", "carla.Location"]) -> Point3:
     return float(vector.x), float(vector.y), float(vector.z)
 
 
-def _axes(rotation: "carla.Rotation") -> tuple[Point3, Point3, Point3]:
-    """The forward, right and up directions of *rotation*, as Unreal turns an
-    actor: a positive pitch lifts its nose.  Not the transform's own
-    ``get_forward_vector()`` and the like, whose pitch the ``ue5-dev`` client
-    turns the other way."""
-    roll, pitch, yaw = (
-        math.radians(float(angle))
-        for angle in (rotation.roll, rotation.pitch, rotation.yaw)
-    )
-    cr, sr = math.cos(roll), math.sin(roll)
-    cp, sp = math.cos(pitch), math.sin(pitch)
-    cy, sy = math.cos(yaw), math.sin(yaw)
-    return (
-        (cp * cy, cp * sy, sp),
-        (sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp),
-        (-cr * sp * cy - sr * sy, sr * cy - cr * sp * sy, cr * cp),
-    )
-
-
 @dataclass(frozen=True)
 class SightBox:
     """A box in CARLA's world: its centre, the unit directions of its length,
@@ -65,11 +46,16 @@ class SightBox:
     half: Point3
 
     @classmethod
-    def of_actor(cls, actor: "carla.Actor") -> "SightBox":
-        """*actor*'s bounding box where it stands: CARLA gives its centre in
-        the actor's own frame, off its origin."""
-        transform = actor.get_transform()
-        axes = _axes(transform.rotation)
+    def of_actor(
+        cls, actor: "carla.Actor", transform: Optional["carla.Transform"] = None
+    ) -> "SightBox":
+        """*actor*'s bounding box where it stands (*transform*, where it is
+        read already): CARLA gives its centre in the actor's own frame, off
+        its origin."""
+        if transform is None:
+            transform = actor.get_transform()
+        rotation = transform.rotation
+        axes = body_axes(rotation.pitch, rotation.yaw, rotation.roll)
         box = actor.bounding_box
         centre = _along(_direction(transform.location), axes, _direction(box.location))
         return cls(centre, axes, _direction(box.extent))
@@ -87,13 +73,16 @@ class SightBox:
     ) -> "SightBox":
         """An upright box standing on the ground at CARLA ``(x, y, z)``,
         facing *yaw_deg*."""
-        yaw = math.radians(yaw_deg)
-        cos, sin = math.cos(yaw), math.sin(yaw)
         return cls(
             (x, y, z + height / 2.0),
-            ((cos, sin, 0.0), (-sin, cos, 0.0), (0.0, 0.0, 1.0)),
+            body_axes(0.0, yaw_deg, 0.0),
             (length / 2.0, width / 2.0, height / 2.0),
         )
+
+    @property
+    def radius(self) -> float:
+        """How far the box reaches from its centre (m)."""
+        return math.hypot(*self.half)
 
     def eye(self, height: float) -> Point3:
         """The point *height* metres above the middle of the box's bottom."""

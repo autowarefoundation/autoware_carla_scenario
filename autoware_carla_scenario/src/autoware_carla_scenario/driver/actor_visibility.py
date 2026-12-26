@@ -37,11 +37,12 @@ from typing import TYPE_CHECKING, Any, List, Mapping, Optional, Sequence
 
 from ..kinematics.angle import normalize_angle_rad
 from ..number_settings import finite_number_setting, number_setting
+from ..route.sight import StaticBackground
 from ..utils.polygon import Point, cross, oriented_box, point_segment_distance
 from .geometry import Pose
 
 if TYPE_CHECKING:
-    from ..route.sight import Occlusion, Point3
+    from ..route.sight import Point3
 
 __all__ = [
     "DEFAULT_ACTOR_SENSOR_LOGICAL_ID",
@@ -267,28 +268,6 @@ class _Occluder:
             if low >= high:
                 return False
         return True
-
-
-@dataclass(frozen=True)
-class StaticBackground:
-    """A map's static background (a content pack's point cloud map), placed
-    relative to the local frame."""
-
-    occlusion: Occlusion
-    offset: Point3 = (0.0, 0.0, 0.0)
-    """The local frame's origin in the background's (the map frame): CARLA's
-    world is the map's with y flipped, shifted by the projector's offset and
-    the elevation's (:attr:`~autoware_carla_scenario.coordinate.MapManager.mgrs_offset`,
-    :attr:`~autoware_carla_scenario.coordinate.MapManager.z_offset`)."""
-
-    def visible(self, eye: Point3, targets: Sequence[Point3]) -> List[bool]:
-        """Whether each of *targets* is seen from *eye*, both in the local
-        frame."""
-        dx, dy, dz = self.offset
-        return self.occlusion.visible(
-            (eye[0] + dx, eye[1] + dy, eye[2] + dz),
-            [(x + dx, y + dy, z + dz) for x, y, z in targets],
-        )
 
 
 def visible_actors(

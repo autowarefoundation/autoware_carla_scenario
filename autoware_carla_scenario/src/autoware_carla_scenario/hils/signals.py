@@ -15,6 +15,8 @@ import math
 from dataclasses import dataclass
 from typing import Dict, Tuple
 
+from ..utils.body_axes import body_axes
+
 __all__ = ["SIGNALS", "EgoState", "ego_signals"]
 
 Vector = Tuple[float, float, float]
@@ -94,19 +96,6 @@ class EgoState:
     gear: int = 0
 
 
-def _axes(pitch: float, yaw: float, roll: float) -> Tuple[Vector, Vector, Vector]:
-    """Unreal's ``FRotationMatrix`` rows: the body's forward, right and up axes
-    in world coordinates (as carla_canvas's ``geometry.rotation_matrix``)."""
-    p, y, r = math.radians(pitch), math.radians(yaw), math.radians(roll)
-    sp, cp = math.sin(p), math.cos(p)
-    sy, cy = math.sin(y), math.cos(y)
-    sr, cr = math.sin(r), math.cos(r)
-    forward = (cp * cy, cp * sy, sp)
-    right = (sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp)
-    up = (-(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp)
-    return forward, right, up
-
-
 def _dot(a: Vector, b: Vector) -> float:
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
@@ -142,7 +131,7 @@ def _bearing(east: float, north: float) -> float:
 def ego_signals(state: EgoState) -> Dict[str, float]:
     """Every signal of :data:`SIGNALS` for *state*."""
     pitch, yaw, roll = state.rotation
-    axes = _axes(pitch, yaw, roll)
+    axes = body_axes(pitch, yaw, roll)
     lon_v, lat_v, vert_v = _to_body(state.velocity, axes)
     lon_a, lat_a, vert_a = _to_body(state.acceleration, axes)
     # An angular velocity is a pseudo-vector: the reflection into the

@@ -44,6 +44,7 @@ __all__ = [
     "resolve_position",
     "resolve_trajectory",
     "road_height",
+    "road_height_near",
 ]
 
 # The signatures below spell these aliases out.
@@ -437,6 +438,22 @@ def road_height(
         return float(waypoint.transform.location.z)
 
     return height
+
+
+def road_height_near(world: carla.World, x: float, y: float, hint: float) -> float:
+    """The road surface's height under CARLA ``(x, y)``, read near *hint* from
+    the run's map (:func:`road_height`, as a trajectory reads a vertex without
+    a height); *hint* where CARLA has no road there."""
+    from ..coordinate.map_manager import run_carla_map  # noqa: PLC0415
+
+    try:
+        carla_map = run_carla_map(world)
+    except (AttributeError, RuntimeError):
+        return hint
+    surface = road_height(carla_map)(x, y, hint)
+    if surface is None:
+        return hint
+    return float(surface)
 
 
 def resolve_trajectory(
