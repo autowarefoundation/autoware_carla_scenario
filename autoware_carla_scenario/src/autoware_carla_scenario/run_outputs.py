@@ -71,6 +71,7 @@ __all__ = [
     "T4SCENE_SUFFIX",
     "T4_FRAMES_SUFFIX",
     "TRAJECTORY_SUFFIX",
+    "VIDEO_SUFFIX",
     "WOSAC_AGENTS_SUFFIX",
     "WOSAC_SUFFIX",
     "extracting_path",
@@ -93,6 +94,8 @@ RESULT_SUFFIX = "_result.json"
 COVERAGE_SUFFIX = "_coverage.json"
 #: A run's trajectory log: ``{stem}.trajectory.jsonl``.
 TRAJECTORY_SUFFIX = ".trajectory.jsonl"
+#: The bird's-eye video drawn from it (``scenario-video``): ``{stem}.mp4``.
+VIDEO_SUFFIX = ".mp4"
 #: The Rerun recording made of it: ``{stem}.rrd``.
 RECORDING_SUFFIX = ".rrd"
 #: The sensors recorded during the run: ``{stem}.sensors.rrd``.
@@ -163,6 +166,8 @@ RUN_FILE_SUFFIXES: tuple[str, ...] = (
     # export): a run again under the stem must not leave one to be packed.
     WOSAC_SUFFIX,
     WOSAC_AGENTS_SUFFIX,
+    # The video of the trajectory log (scenario-video).
+    VIDEO_SUFFIX,
 )
 
 #: The directories a run writes as ``{stem}{suffix}``.

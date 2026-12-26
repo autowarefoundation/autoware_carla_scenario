@@ -26,6 +26,7 @@ The package provides these CLI commands:
 | [`scenario-hils`](hils.md) | argparse | Stream a run's ego to devices under test (CAN, GNSS, LiDAR, cameras); hilspy comes with the package (the `hils` extra adds nothing) |
 | [`scenario-t4scene`](t4_scene.md) | argparse | Write runs' trajectory logs as T4Scenes (tier4/T4Scene) |
 | [`scenario-wosac`](wosac.md) | argparse | Write runs' trajectory logs as WOSAC rollouts, and pack them as a submission |
+| [`scenario-video`](#as-a-video) | argparse | Draw runs' trajectory logs as bird's-eye MP4 videos; needs `ffmpeg` |
 
 ---
 
@@ -1715,7 +1716,8 @@ non-negative and finite, got -1.0`).
 
 #### Seeing a run
 
-A run renders no video (since 15.0.0). What it leaves to look at is its
+A run renders no video itself (since 15.0.0; [`scenario-video`](#as-a-video)
+draws one from its log afterwards). What it leaves to look at is its
 trajectory log, `{ScenarioName}.trajectory.jsonl`: every vehicle and pedestrian
 tick by tick, the traffic lights, the map it ran on, the ego's plan (its debug
 markers), each condition's state and the verdict ([Trajectory Log](trajectory_log.md)).
@@ -1992,6 +1994,30 @@ with a `ValueError`.
 `video.*` settings (`video.enabled`, `video.width`, `video.height`) are
 accepted for old command lines and configs, and do nothing: a run that sets
 one warns that it is ignored and says the above.
+
+##### As a video
+
+`scenario-video` draws trajectory logs as MP4 videos (H.264), to watch without
+a viewer or to attach to a report:
+
+```bash
+uv run scenario-video outputs/2026-10-18/08-48-12/                    # every log under it
+uv run scenario-video outputs/.../CutInScenario.trajectory.jsonl -o videos/ --width-m 60
+```
+
+`{ScenarioName}.mp4` is written beside its log, or into `-o`: the road from
+above, north up and centred on the ego, with the ego's route and plan, the other
+traffic, the traffic lights at their stop lines, and at the end the verdict. It
+plays in the scenario's own time. `--width-m` is how much road is in view (100),
+`--size` (`1280x720`) and `--fps` (20) the video's format, `--jobs` how many
+logs are drawn at a time (half the processors).
+
+It reads nothing but the log and the Lanelet2 map the log names, so it needs no
+CARLA and no GPU, but it does need the `ffmpeg` command. The map's nodes need
+`local_x`/`local_y`; without them, or without a Lanelet2 map, the traffic is
+drawn alone, with a warning if there was a map. A killed run's log is drawn as
+far as it goes. It exits 0 when every video was written, 1 when a log could not
+be drawn (the others still are), and 2 when no path holds a log.
 
 #### Map Configuration
 
@@ -2355,6 +2381,7 @@ started in the same second as another run or a batch gets `HH-MM-SS-1`, then
 | `{ScenarioName}_environment.json` | The same, structured; `_result.json` carries its summary (`environment`: the framework, the scenario's package -- the distribution providing the scenario class's module, or, for one installed editable, the checkout holding its file; of a namespace package shared by several distributions, or installed editable beside one that provides it, the first listed whose installed files hold the module's file; else the first listed whose files cannot rule it out (no readable RECORD, such as an egg-info install); else, only when every listed one's RECORD was read and lists that file nowhere, the editable or local one whose checkout holds it; else the first listed --, key dependencies, and the lock's id -- the SHA-256 of what it pins -- so runs on one environment can be found by it) |
 | `{ScenarioName}.trajectory.jsonl` | The run, tick by tick, and the map, plan, conditions and verdict ([Trajectory Log](trajectory_log.md)); make it a Rerun recording to see the run ([Seeing a run](#seeing-a-run)), or a T4Scene (tier4/T4Scene) with `scenario-t4scene` ([T4 Scene](t4_scene.md)), or a Waymo Open Sim Agents Challenge rollout with `scenario-wosac` ([WOSAC Rollouts](wosac.md)) |
 | `{ScenarioName}.rrd` | The Rerun recording of the trajectory log, with `rerun.enabled=true` ([Seeing a run](#seeing-a-run)) |
+| `{ScenarioName}.mp4` | The bird's-eye video of the trajectory log, when `scenario-video` drew one ([As a video](#as-a-video)) |
 | `{ScenarioName}.sensors.rrd` | The driver's sensors recorded during the run (`rerun.lidar`, `rerun.cameras`); merged into `{ScenarioName}.rrd` and removed, so only left behind by a run or merge that did not finish ([Sensors in the recording](#sensors-in-the-recording)) |
 | `{ScenarioName}.metrics.rrd` | No longer written: the converter draws the metrics itself ([Metrics in the recording](#metrics-in-the-recording)). Older versions wrote the run's metrics here before merging them into `{ScenarioName}.rrd`, so one is only left behind by such a version's run killed during that merge; it still counts as the run's output |
 | `{ScenarioName}.t4scene.pb`, `{ScenarioName}.t4scene.map.pb` | The trajectory log as a T4Scene and the map it names, with `t4scene.enabled=true` ([T4 Scene](t4_scene.md)) |

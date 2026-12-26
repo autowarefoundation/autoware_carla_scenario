@@ -358,3 +358,5 @@ scenario-t4scene = "autoware_carla_scenario.t4_scene.__main__:main"
 # Write runs' trajectory logs as Waymo Open Sim Agents Challenge rollouts, and
 # pack them by scenario as a submission (docs/wosac.md).
 scenario-wosac = "autoware_carla_scenario.wosac.__main__:main"
+# Draw runs' trajectory logs as bird's-eye MP4 videos (docs/usage.md, "As a video").
+scenario-video = "autoware_carla_scenario.trajectory_video:main"

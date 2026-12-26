@@ -13,6 +13,7 @@ recording of it, which is how a run is seen ([Seeing a run](usage.md#seeing-a-ru
 `scenario-t4scene` writes it as a T4Scene, the scene exchange format of
 tier4/T4Scene ([T4 Scene](t4_scene.md)), and `scenario-wosac` as a rollout
 of the Waymo Open Sim Agents Challenge ([WOSAC Rollouts](wosac.md)).
+`scenario-video` draws it as a bird's-eye MP4 ([As a video](usage.md#as-a-video)).
 
 Its format is published as a JSON Schema of one line, the contract for readers
 in any language: `schemas/trajectory.schema.json` in the package and in the

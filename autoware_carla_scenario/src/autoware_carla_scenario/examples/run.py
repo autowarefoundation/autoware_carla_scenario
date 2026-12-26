@@ -2575,6 +2575,7 @@ VIDEO_REMOVED = (
     "viewer: pip install 'autoware-carla-scenario[rerun,viewer]' and run with "
     "rerun.enabled=true (or, after a run, python -m "
     "autoware_carla_scenario.rerun <output dir>), then rerun {{Scenario}}.rrd; "
+    "scenario-video <output dir> draws a bird's-eye MP4 of the log after a run; "
     "the CARLA recording ({{Scenario}}.log) is still written, for CARLA's "
     "replayer (docs/usage.md#seeing-a-run)."
 )
