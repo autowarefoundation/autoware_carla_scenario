@@ -162,7 +162,7 @@ uvx --from 'autoware-carla-scenario[hils-setup]' scenario-hils hils.yaml --setup
 | Device `url` | Playbook | Variables |
 | --- | --- | --- |
 | `can://vcanN` (`?fd`: CAN FD) | `vcan.yml` | `vcan_interfaces: [{name: vcanN, fd: ...}]`: the `vcan` module, the interface with the CAN FD MTU (72) or the classic one (16), kept by the systemd unit `hilspy-vcan.service`; an interface that two devices share is FD if one of them is; one no longer named is deleted |
-| `v4l2:///dev/videoN` | `v4l2loopback.yml` | `v4l2loopback_numbers: [N, ...]`, `v4l2loopback_labels: [<device name>, ...]` (cut to 31 bytes, `"` and `,` made `_`): GStreamer, v4l2loopback (DKMS) and its devices with `exclusive_caps`, and the user who ran it (`SUDO_USER`) in the `video` group |
+| `v4l2:///dev/videoN` | `v4l2loopback.yml` | `v4l2loopback_numbers: [N, ...]`, `v4l2loopback_labels: [<device name>, ...]` (cut to 31 bytes, `"` and `,` made `_`): v4l2loopback (DKMS) and its devices with `exclusive_caps`, and the user who ran it (`SUDO_USER`) in the `video` group |
 | anything else | -- | left alone, and listed as such: a CAN adapter (`can://can0`: its bitrate is the adapter's), the network of `udp://` and `tcp://` devices, a serial port |
 
 For the example configuration:
@@ -177,18 +177,16 @@ $ scenario-hils hils.yaml --setup-vars
     "v4l2loopback_numbers": [10],
     "v4l2loopback_labels": ["front_camera"],
     "v4l2loopback_exclusive_caps": true,
-    "hilspy_user": "hils",
-    "hilspy_build": false
+    "hilspy_user": "hils"
   }
 }
 ```
 
 A `v4l2://` path that is not `/dev/videoN`, two cameras on one device, or a
 `vcan` name Linux does not take (at most 15 letters, digits, `_`, `.` or `-`)
-stops `--setup` with status 1 before anything runs. The cameras also need
-hilspy built with its `v4l2` feature, which the published wheels are not
-(hilspy's README, "Cameras"); `--setup` prepares the devices and GStreamer,
-not that build. With ansible of your own (another inventory, a fleet of HILS
+stops `--setup` with status 1 before anything runs. The cameras need nothing
+more: hilspy's published Linux wheels have `v4l2://` (from 0.19.5, the
+version this package requires). With ansible of your own (another inventory, a fleet of HILS
 PCs), run the playbooks with the variables `--setup-vars` prints.
 
 ### Keeping it resident
@@ -523,8 +521,8 @@ front_camera:
   `rgb`, `jpeg` or `png`. The other cameras (`sensor.camera.optical_flow`,
   `sensor.camera.dvs`) measure no image and are refused when the
   configuration is loaded.
-  `v4l2://` makes it a V4L2 camera any client on the PC sees (hilspy built
-  with its `v4l2` feature, and v4l2loopback: hilspy's README, "Cameras");
+  `v4l2://` makes it a V4L2 camera any client on the PC sees (a
+  v4l2loopback device: hilspy's README, "Cameras");
   `udp://` or `tcp://` send the bytes.
 
 ### ECU to simulation

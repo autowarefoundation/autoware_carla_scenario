@@ -114,9 +114,6 @@ class HostSetup:
                         "v4l2loopback_labels": [c.label for c in self.cameras],
                         "v4l2loopback_exclusive_caps": True,
                         "hilspy_user": user if user is not None else _user(),
-                        # The wheel hilspy is installed from has no v4l2
-                        # feature to build; the bridge only needs the devices.
-                        "hilspy_build": False,
                     },
                 )
             )

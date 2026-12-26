@@ -68,7 +68,6 @@ def test_the_playbook_variables() -> None:
                 "v4l2loopback_labels": ["front", "rear"],
                 "v4l2loopback_exclusive_caps": True,
                 "hilspy_user": "hils",
-                "hilspy_build": False,
             },
         ),
     ]
