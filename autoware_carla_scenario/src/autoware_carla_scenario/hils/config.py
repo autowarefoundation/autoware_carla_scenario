@@ -965,6 +965,13 @@ def _step(
                 f"{where}.fields: {', '.join(signals)} use(s) a signal, but there "
                 f"is no ego at {phase}"
             )
+    # hilspy's raw codec encodes no named message: the send could only fail
+    # at run time, stopping the bridge at startup (#4248). Its data is sent.
+    if _is_raw(devices[device].codec):
+        raise HilsConfigError(
+            f"{where}: device {device}'s codec is raw: its messages have no "
+            "name to send; send data instead"
+        )
     return StepSpec(kind="send", device=device, name=name, fields=fields)
 
 
@@ -1066,6 +1073,13 @@ def _device(name: str, value: Any, base: Path, mode: str) -> DeviceSpec:
         raise HilsConfigError(
             f"{where}.inputs: the device's codec is raw: its messages have no "
             "name to drive the ego by"
+        )
+    # hilspy's raw codec encodes no named message either: every() failed at
+    # every scenario start (#4248).
+    if messages and _is_raw(codec):
+        raise HilsConfigError(
+            f"{where}.messages: the device's codec is raw: its messages have no "
+            "name to send periodically"
         )
     if sensor is not None and sensor.is_lidar:
         _codec_rpm(options, sensor, where)

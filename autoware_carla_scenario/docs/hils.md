@@ -320,6 +320,15 @@ carry its command), **or** a `sensor` (a CARLA sensor on the ego whose
 measurements it is sent). A device with neither still serves the lifecycle
 steps (a power supply on a serial port, say).
 
+A `raw` channel (the codec when omitted, in any case) carries bytes with no
+name: hilspy's `raw` codec encodes no named message, and decodes none. So a
+`raw` device's lifecycle steps send it raw `data` (and `id`), and its
+`messages`, its `inputs`, a `send` with a `name` and a `wait` on it are refused
+when the file loads, naming the key
+(`devices.d.messages: the device's codec is raw: its messages have no name to
+send periodically`), rather than fail at every start. Give such a device a
+codec that names messages (`dbc:FILE`, `nmea`, ...).
+
 ### Message devices
 
 Each message is sent periodically through the codec, and its fields are
@@ -665,7 +674,11 @@ A raw frame's `data` is a quoted string of hex bytes, with or without spaces
 is octal 66, `0x10` is 16), so the bridge refuses it rather than send other
 bytes.
 A `send` has either a `name` (and `fields`) or raw `data` (and `id`), never
-keys of both: only a missing or null key counts as absent.
+keys of both: only a missing or null key counts as absent. A `send` with a
+`name` goes to a device whose codec names messages: on a `raw` one it is
+refused when the file loads (`lifecycle.startup[0]: device d's codec is raw:
+its messages have no name to send; send data instead`), rather than stop the
+bridge at `startup` or fail every run.
 A raw frame's `id` is a whole number from 0 to 0xFFFFFFFF, what hilspy's
 `Message` takes; another is refused at load.
 
