@@ -3408,7 +3408,22 @@ arrives early</strong> rather than slow down -- to a standstill, if need be -- t
 wait for its partner. That is for a road user the test gives a speed: a car
 approaching in the adjacent lane at its speed, which the ego has to yield to
 when it comes early, should not stop behind an ego that stopped to yield and
-then surge after it as it moves off (a mutual wait). It is said once
+then surge after it as it moves off (a mutual wait). <strong>Early, it still
+arrives at its final speed.</strong> With a final speed, an entity at or above
+<code>min_speed_ms</code> counts as early when it would be early even going as slowly
+as it may: down to <code>min_speed_ms</code> at the full rate
+(<code>max_deceleration_mps2</code>), held, then up to the final speed at the full rate
+(<code>max_acceleration_mps2</code>) as late as still reaches it at its point -- or
+where its steady state begins. That is then its plan: the last ramp is
+placed against the distance left, not the partner's time of arrival, so the
+entity is never braked partway up it, and it arrives early at its final
+speed (where the distance is too short to slow all the way to
+<code>min_speed_ms</code>, it slows less far). <strong>Its steady state still begins</strong>: by
+<code>steady_state_distance_m</code> as usual, and by <code>steady_state_time_s</code> as soon as
+it is no further from its point than the final speed covers in that time --
+not only once the partner's time of arrival is that short. An early entity
+holds the final speed itself in its steady state, untrimmed: it has no
+arrival time to trim it to. It is said once
 (<code>... holds min_speed_ms ... m/s</code>), not warned about as a plan that cannot
 reach its point. It is at most <code>max_speed_ms</code> and, when both are given,
 <code>final_speed_ms</code>; a final speed relative to the partner's is raised to it,
@@ -4111,7 +4126,7 @@ built, naming the file and the row or object (#4157).</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 19:44:10 UTC"><span class="timeago" datetime="2026-12-26T19:44:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 19:44:10 UTC">2026-12-26</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 22:44:09 UTC"><span class="timeago" datetime="2026-12-26T22:44:09+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 22:44:09 UTC">2026-12-26</span>
   </span>
 
     
