@@ -1125,6 +1125,17 @@ self.register_pre_tick(TrafficSinkAction(dead_ends))
   vehicle to any other, a waiting one included) must be finite and not negative; NaN or infinity is
   refused by `TrafficSourceAction` and by `background_traffic.source.*`, naming
   the key, rather than crashing the run or being dropped without a word.
+- **A source that finds no room says so.** It tries 8 random spots for each
+  vehicle it is due (`_SPAWN_ATTEMPTS`); where none is `min_gap_m` clear of
+  every other vehicle (or the backend refuses it), that vehicle is dropped --
+  a rate source has already taken it off what it owes. The first time a tick
+  places fewer than it was due, the source logs a WARNING naming its label,
+  the number due and placed, and suggests a lower `min_gap_m`, fewer vehicles
+  or a larger region (#4185). Later shortfalls of the same run -- a rate
+  source on a full road falls short on every tick -- are only counted, and the
+  run's end gives the total in one more WARNING. Which vehicles are placed is
+  unchanged: the warning draws nothing from the seed. `examples/run.py` logs
+  the numbers asked for (`Background traffic asked: ...`), not those placed.
 - `background_traffic.source.speed_kmh`, `.min_gap_m` and
   `.vehicles_per_minute` left null are their defaults (30 km/h, 15 m and none
   a minute), as they are when absent; a value that is no number (`fast`) is

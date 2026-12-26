@@ -5914,7 +5914,7 @@ def add_background_traffic(cfg: DictConfig, scenario: BaseScenario) -> None:
             )
         )
     logger.info(
-        "Background traffic: %d at start, %.1f/min after, sink %s",
+        "Background traffic asked: %d at start, %.1f/min after, sink %s",
         initial if constraints else 0,
         rate if constraints else 0.0,
         "on" if sink_constraints else "off",

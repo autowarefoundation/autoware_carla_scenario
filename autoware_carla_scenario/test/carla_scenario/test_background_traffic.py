@@ -1152,3 +1152,125 @@ class TestLaneletRegionParsesEagerly:
         parsed = parse_constraint({"type": "is_junction"})
         region = background_traffic.LaneletRegion([parsed])
         assert region._constraints == [parsed]
+
+
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelname == "WARNING" and record.name == background_traffic.__name__
+    ]
+
+
+class TestShortfallWarning:
+    """A source that places fewer vehicles than it was due says so (#4185).
+
+    Three 100 m lanelets 10 m apart hold no more than a handful of vehicles
+    20 m clear of each other: the rest found no spot in _SPAWN_ATTEMPTS tries
+    and were dropped, which only an INFO line with the number placed said.
+    """
+
+    #: What master placed for these sources, seed 1: the warning draws nothing.
+    _INITIAL = [
+        (66.811775, 10.0),
+        (48.346729, 0.0),
+        (96.125404, 10.0),
+        (3.806032, 0.0),
+        (31.420378, 20.0),
+        (5.62433, 20.0),
+    ]
+    _RATE = [*_INITIAL, (27.125677, 0.0)]
+
+    @staticmethod
+    def _source(**kwargs: Any) -> tuple[TrafficSourceAction, _Backend]:
+        backend = _Backend()
+        source = TrafficSourceAction(_NOT_JUNCTION, min_gap_m=20.0, seed=1, **kwargs)
+        source.set_traffic_backend(backend)
+        return source, backend
+
+    @staticmethod
+    def _placed(backend: _Backend) -> list[tuple[float, float]]:
+        return [(round(x, 6), y) for x, y, _ in backend.vehicles.values()]
+
+    def test_a_shortfall_warns_once_with_due_and_placed(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        source, backend = self._source(initial_vehicles=10, label="crowded")
+        with caplog.at_level("INFO"):
+            source.tick(_World(), 0.0)
+        assert len(backend.vehicles) == 6
+        (message,) = _warnings(caplog)
+        assert "crowded" in message
+        assert "placed 6 of 10" in message
+        assert "min_gap_m=20" in message
+        assert f"{background_traffic._SPAWN_ATTEMPTS} tries" in message  # noqa: SLF001
+        # Nothing more at the run's end: the one warning said it all.
+        caplog.clear()
+        source.close()
+        assert _warnings(caplog) == []
+
+    def test_no_shortfall_no_warning(self, caplog: pytest.LogCaptureFixture) -> None:
+        backend, world = _Backend(), _World()
+        source = TrafficSourceAction(
+            _NOT_JUNCTION, initial_vehicles=5, vehicles_per_minute=60.0, min_gap_m=0.0
+        )
+        source.set_traffic_backend(backend)
+        with caplog.at_level("INFO"):
+            _run(source, world, 3.0)
+            source.close()
+        assert len(backend.vehicles) > 5
+        assert _warnings(caplog) == []
+
+    def test_a_cap_is_no_shortfall(self, caplog: pytest.LogCaptureFixture) -> None:
+        # max_vehicles holding the count back is what was asked for.
+        backend, world = _Backend(), _World()
+        source = TrafficSourceAction(
+            _NOT_JUNCTION, initial_vehicles=6, max_vehicles=4, min_gap_m=0.0
+        )
+        source.set_traffic_backend(backend)
+        with caplog.at_level("INFO"):
+            source.tick(world, 0.0)
+        assert len(backend.vehicles) == 4
+        assert _warnings(caplog) == []
+
+    def test_a_rate_source_on_a_full_road_warns_once_then_totals(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # The default label: the label keys the seed's stream, and these are
+        # the draws _RATE was taken with.
+        source, backend = self._source(initial_vehicles=10, vehicles_per_minute=60.0)
+        world = _World()
+        with caplog.at_level("INFO"):
+            _run(source, world, 10.0)
+        # Short on the first tick and on nearly every one after: one warning.
+        assert len(_warnings(caplog)) == 1
+        caplog.clear()
+        with caplog.at_level("INFO"):
+            source.close()
+        (total,) = _warnings(caplog)
+        assert "traffic_source" in total
+        # 10 at once and 9 by the rate were due; 7 were placed.
+        assert "12 background vehicle(s)" in total
+        assert len(backend.vehicles) == 7
+
+    def test_a_rerun_warns_again(self, caplog: pytest.LogCaptureFixture) -> None:
+        source, _ = self._source(initial_vehicles=10)
+        for _ in range(2):
+            source.reset()
+            backend = _Backend()
+            source.set_traffic_backend(backend)
+            with caplog.at_level("INFO"):
+                source.tick(_World(), 0.0)
+        assert len(_warnings(caplog)) == 2
+
+    def test_the_same_vehicles_are_placed_as_before(self) -> None:
+        source, backend = self._source(initial_vehicles=10)
+        source.tick(_World(), 0.0)
+        assert self._placed(backend) == self._INITIAL
+
+        source, backend = self._source(initial_vehicles=10, vehicles_per_minute=60.0)
+        _run(source, _World(), 10.0)
+        assert self._placed(backend) == self._RATE
+        # What it still owes and its next draw, too: the warning took none.
+        assert source._owed == pytest.approx(0.95)  # noqa: SLF001
+        assert source._rng.random() == pytest.approx(0.31526014535485025)  # noqa: SLF001
