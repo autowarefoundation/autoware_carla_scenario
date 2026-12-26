@@ -46,6 +46,7 @@ __all__ = [
     "build_off_road_fraction_condition",
     "build_entity_lane_position_condition",
     "build_entity_road_position_condition",
+    "build_route_arrival_time_condition",
     "build_route_progress_condition",
     "build_speed_condition",
     "build_standstill_condition",
@@ -499,6 +500,29 @@ def build_entity_road_position_condition(
         entity_name=str(params["entity"]),
         position=position,
         rules=rules,
+        label=compiled.label,
+    )
+
+
+def build_route_arrival_time_condition(
+    compiled: "CompiledCondition",
+    children: "list[BaseCondition]",
+    ctx: "BuildContext",
+) -> "BaseCondition":
+    """Build a :class:`RouteArrivalTimeCondition`."""
+    from ..conditions import RouteArrivalTimeCondition  # noqa: PLC0415
+    from ..conditions import ComparisonRule  # noqa: PLC0415
+
+    params = compiled.params
+    return RouteArrivalTimeCondition(
+        entity_name=(str(params["entity"]) if params["entity"] is not None else None),
+        seconds=params["seconds"],
+        rule=ComparisonRule[str(params["rule"]).upper()],
+        anchor=(str(params["anchor"]) if params["anchor"] is not None else None),
+        value=params["value"],
+        tolerance=params["tolerance"],
+        partner=(str(params["partner"]) if params["partner"] is not None else None),
+        partner_speed_ms=params["partner_speed_ms"],
         label=compiled.label,
     )
 

@@ -25,6 +25,7 @@ from autoware_carla_scenario.conditions import (
     PersistentCondition,
     PlaceClearCondition,
     RelativeSpeedCondition,
+    RouteArrivalTimeCondition,
     RouteProgressCondition,
     ScalarComparisonRule,
     SpeedCondition,
@@ -95,6 +96,7 @@ _TOLERANCE: dict[str, Callable[..., object]] = {
     ),
     "elapsed_time": lambda **kw: ElapsedTimeCondition(10.0, label="t", **kw),
     "route_progress": lambda **kw: RouteProgressCondition(label="t", **kw),
+    "route_arrival_time": lambda **kw: RouteArrivalTimeCondition(label="t", **kw),
     "metric": lambda **kw: MetricCondition(_METRIC, label="t", **kw),
 }
 
@@ -119,6 +121,7 @@ _VALUE: dict[str, Callable[[float], object]] = {
     "time_headway": lambda v: TimeHeadwayCondition("ego", "npc", v, label="t"),
     "time_to_collision": lambda v: TimeToCollisionCondition("ego", "npc", v, label="t"),
     "route_progress": lambda v: RouteProgressCondition(value=v, label="t"),
+    "route_arrival_time": lambda v: RouteArrivalTimeCondition(value=v, label="t"),
     "metric": lambda v: MetricCondition(_METRIC, value=v, label="t"),
 }
 

@@ -8730,6 +8730,173 @@
       "accepts_children": false
     },
     {
+      "type_id": "route_arrival_time",
+      "title": "Route arrival time",
+      "category": "Entity",
+      "visual": {
+        "metric": "Time to route point",
+        "subject": "entity",
+        "target": null,
+        "target_prefix": "",
+        "rule": "rule",
+        "value": "seconds",
+        "value_label": "",
+        "unit": "s",
+        "details": [
+          "anchor",
+          "value"
+        ]
+      },
+      "fields": [
+        {
+          "name": "entity",
+          "label": "Subject",
+          "kind": "entity",
+          "default": null,
+          "options": [],
+          "unit": "",
+          "help": "",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "rule",
+          "label": "Predicate",
+          "kind": "select",
+          "default": "less_than_or_equal",
+          "options": [
+            {
+              "value": "less_than",
+              "label": "<"
+            },
+            {
+              "value": "less_than_or_equal",
+              "label": "≤"
+            },
+            {
+              "value": "greater_than",
+              "label": ">"
+            },
+            {
+              "value": "greater_than_or_equal",
+              "label": "≥"
+            },
+            {
+              "value": "equal_to",
+              "label": "="
+            }
+          ],
+          "unit": "",
+          "help": "",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "seconds",
+          "label": "Time",
+          "kind": "number",
+          "default": 5.0,
+          "options": [],
+          "unit": "s",
+          "help": "The distance still to go to the point over the entity's present speed: 0 at or past it, infinite while it stands short of it (so a 'less than' rule waits for it to move).",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": 0.0,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "anchor",
+          "label": "From",
+          "kind": "text",
+          "default": null,
+          "options": [],
+          "unit": "",
+          "help": "The route point counted from, as Route progress names it: start (when none is given), end, segment:K:start, segment:K:end, junction:K:entry, junction:K:exit, junction:K:centre or cross:K:<approach>[:<turn>[:<path>]]. None with a partner: the partner's place gives the point.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "value",
+          "label": "Distance",
+          "kind": "number",
+          "default": 0.0,
+          "options": [],
+          "unit": "m",
+          "help": "The point this far past the anchor; negative is before it.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "tolerance",
+          "label": "Tolerance (=)",
+          "kind": "number",
+          "default": 1e-06,
+          "options": [],
+          "unit": "s",
+          "help": "Only read by the \"=\" predicate, which holds while the measured value is within this much of the threshold, either side.  A measured value almost never lands exactly on a threshold, so give a margin such as 0.1 s; the other predicates ignore it.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "partner",
+          "label": "Crossing road user",
+          "kind": "entity",
+          "default": null,
+          "options": [],
+          "unit": "",
+          "help": "",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "partner_speed_ms",
+          "label": "Its speed",
+          "kind": "number",
+          "default": null,
+          "options": [],
+          "unit": "m/s",
+          "help": "With a partner: its speed to the route.  The point is where the partner is abreast of on the route, and the time compared is the entity's time to it less the partner's distance from the route over this speed.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        }
+      ],
+      "kind": "leaf",
+      "min_children": 0,
+      "max_children": 0,
+      "description": "How soon an entity (the ego when none is named) reaches a point of the scenario's route at its present speed: the distance still to go along the route over its speed.  Times an event by when the entity will get somewhere rather than by where it is.  Needs the scenario's route search.",
+      "accepts_children": false
+    },
+    {
       "type_id": "route_progress",
       "title": "Route progress",
       "category": "Entity",

@@ -33,6 +33,7 @@ from autoware_carla_scenario import (
     RouteCrosswalkPose,
     RouteLanePose,
     RouteOppositePose,
+    RouteArrivalTimeCondition,
     RouteProgressCondition,
     RouteRoadsidePose,
     RoutingAction,
@@ -626,6 +627,133 @@ class TestRouteProgress:
     def test_a_bad_anchor_is_refused_up_front(self) -> None:
         with pytest.raises(ValueError, match="not a route anchor"):
             RouteProgressCondition(anchor="junction:0", label="x")
+
+
+class TestRouteArrivalTime:
+    """The ego's time to a route point at its present speed (#4204)."""
+
+    @staticmethod
+    def _moving(x: float, y: float, speed: float) -> _Ego:
+        ego = _Ego(x, y)
+        ego.vx, ego.vy = speed, 0.0  # eastbound, along the straight route
+        return ego
+
+    def test_distance_to_go_over_the_speed(self, loaded: None) -> None:
+        # 40 m along the route, the junction entry at 60 m: 20 m to go at 5 m/s.
+        ego = self._moving(-30.0, -1.75, 5.0)
+        world = _RouteWorld(ego)
+        soon = RouteArrivalTimeCondition(
+            seconds=3.5, anchor="junction:0:entry", label="soon"
+        )
+        assert soon.check(world, 0.0) is None
+        assert soon.time_to_arrival == pytest.approx(4.0)
+        later = RouteArrivalTimeCondition(
+            seconds=4.5, anchor="junction:0:entry", label="later"
+        )
+        result = later.check(world, 0.0)
+        assert result is not None and result.passed
+        # The point 5 m before the anchor: 15 m to go.
+        before = RouteArrivalTimeCondition(
+            seconds=3.0, anchor="junction:0:entry", value=-5.0, label="before"
+        )
+        assert before.check(world, 0.0) is not None
+        assert before.time_to_arrival == pytest.approx(3.0)
+
+    def test_a_standing_entity_is_not_arriving(self, loaded: None) -> None:
+        world = _RouteWorld(self._moving(-30.0, -1.75, 0.0))
+        within = RouteArrivalTimeCondition(
+            seconds=1000.0, anchor="junction:0:entry", label="within"
+        )
+        assert within.check(world, 0.0) is None
+        assert within.time_to_arrival == math.inf
+        beyond = RouteArrivalTimeCondition(
+            seconds=1000.0,
+            rule=ComparisonRule.GREATER_THAN,
+            anchor="junction:0:entry",
+            label="beyond",
+        )
+        assert beyond.check(world, 0.0) is not None
+
+    def test_at_or_past_the_point_it_has_arrived(self, loaded: None) -> None:
+        world = _RouteWorld(self._moving(-30.0, -1.75, 0.0))
+        past = RouteArrivalTimeCondition(
+            seconds=0.0, anchor="junction:0:entry", value=-20.0, label="past"
+        )
+        assert past.check(world, 0.0) is not None
+        assert past.time_to_arrival == 0.0
+
+    def test_an_entity_not_in_the_world_has_no_time(self, loaded: None) -> None:
+        condition = RouteArrivalTimeCondition("npc9", seconds=5.0, label="missing")
+        assert condition.check(_RouteWorld(), 0.0) is None
+        assert condition.time_to_arrival is None
+
+    def test_without_a_route(self) -> None:
+        clear_scenario_route()
+        with pytest.raises(ValueError, match="has none"):
+            RouteArrivalTimeCondition(label="x").check(_RouteWorld(), 0.0)
+
+    @pytest.mark.parametrize("seconds", [-1.0, math.inf, math.nan])
+    def test_refuses_seconds_out_of_range(self, seconds: float) -> None:
+        with pytest.raises(ValueError, match="seconds must be"):
+            RouteArrivalTimeCondition(seconds=seconds, label="x")
+
+    def test_a_bad_anchor_is_refused_up_front(self) -> None:
+        with pytest.raises(ValueError, match="not a route anchor"):
+            RouteArrivalTimeCondition(anchor="junction:0", label="x")
+
+    def test_against_a_partner_crossing_the_route(self, loaded: None) -> None:
+        # The partner stands 4 m off the route's line, abreast of route s 55:
+        # the ego (s 40, 5 m/s) is due there in 3 s, the partner at 2 m/s
+        # would reach the route in 2 s, so the ego is 1 s after it.
+        ego = self._moving(-30.0, -1.75, 5.0)
+        npc = _Actor(x=-15.0, y=5.75)
+        world = _RouteWorld(ego, npc)
+        after = RouteArrivalTimeCondition(
+            seconds=1.0, partner="npc1", partner_speed_ms=2.0, label="after"
+        )
+        result = after.check(world, 0.0)
+        assert result is not None and result.passed
+        assert after.time_to_arrival == pytest.approx(1.0)
+        assert "npc1" in result.message
+        sooner = RouteArrivalTimeCondition(
+            seconds=0.9, partner="npc1", partner_speed_ms=2.0, label="sooner"
+        )
+        assert sooner.check(world, 0.0) is None
+        # The ego's front 2.5 m ahead of its origin: 0.5 s less.
+        front = RouteArrivalTimeCondition(
+            seconds=0.5,
+            partner="npc1",
+            partner_speed_ms=2.0,
+            value=-2.5,
+            label="front",
+        )
+        assert front.check(world, 0.0) is not None
+        assert front.time_to_arrival == pytest.approx(0.5)
+
+    def test_a_partner_not_in_the_world_gives_no_time(self, loaded: None) -> None:
+        world = _RouteWorld(self._moving(-30.0, -1.75, 5.0))
+        condition = RouteArrivalTimeCondition(
+            seconds=100.0, partner="npc1", partner_speed_ms=2.0, label="x"
+        )
+        assert condition.check(world, 0.0) is None
+        assert condition.time_to_arrival is None
+
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            ({"partner_speed_ms": 2.0}, "needs a partner"),
+            ({"partner": "npc1"}, "positive and finite"),
+            ({"partner": "npc1", "partner_speed_ms": 0.0}, "positive and finite"),
+            ({"partner": "npc1", "partner_speed_ms": math.inf}, "positive and finite"),
+            (
+                {"partner": "npc1", "partner_speed_ms": 2.0, "anchor": "end"},
+                "no anchor",
+            ),
+        ],
+    )
+    def test_refuses_a_partner_half_given(self, kwargs: Any, match: str) -> None:
+        with pytest.raises(ValueError, match=match):
+            RouteArrivalTimeCondition(label="x", **kwargs)
 
 
 class TestTrajectoriesOnTheRoute:
