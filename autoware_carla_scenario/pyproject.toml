@@ -151,7 +151,7 @@ dependencies = [
     # major: the contract revision each side declares on the wire
     # (`carla_driver_interface.contract`) covers that.
     # 2.11.0 adds CarlaVehicleService.drive_carla for planning and control.
-    "carla-driver-interface>=2.11.0,<3",
+    "carla-driver-interface>=2.12.0,<3",
     # Not on Pyodide (#3570): no wasm wheel. Only the gRPC transports need
     # it (the egodriver client, the Autoware bridge server, the pedestrian
     # motion client), and each imports it when it is used.

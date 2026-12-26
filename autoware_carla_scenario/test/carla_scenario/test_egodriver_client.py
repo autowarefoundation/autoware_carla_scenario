@@ -336,6 +336,31 @@ def test_start_session_advertises_the_camera_in_the_rig_off_the_rear_axle(
     assert advertised.position[0] == pytest.approx(2.9, abs=1e-5)
 
 
+def test_start_session_declares_the_ego_box(policy: _StubPolicy) -> None:
+    """The vehicle's ``bounding_box`` and ``rig_to_bounding_box``, as alpasim
+    declares them; none when the runtime has no box."""
+    from autoware_carla_scenario.driver.observation import EgoBox
+
+    client = _client(policy)
+    box = EgoBox(
+        size_m=(3.8, 1.97, 1.5), rig_to_box=Pose.from_xyz_yaw(1.58, 0.0, 0.75, 0.0)
+    )
+    client.start_session("session-1", "scene", box=box)
+    client.close_session()
+    client.start_session("session-2", "scene")
+    client.close_session()
+
+    declared, bare = (session.rollout_spec.vehicle for session in policy.sessions)
+    assert (declared.bounding_box.size_x, declared.bounding_box.size_y) == (
+        pytest.approx(3.8),
+        pytest.approx(1.97),
+    )
+    assert declared.rig_to_bounding_box.vec.x == pytest.approx(1.58)
+    assert declared.rig_to_bounding_box.vec.z == pytest.approx(0.75)
+    assert not bare.HasField("bounding_box")
+    assert not bare.HasField("rig_to_bounding_box")
+
+
 def test_close_session_is_idempotent(policy: _StubPolicy) -> None:
     client = _client(policy)
     client.start_session("session-1", "scene")

@@ -1377,3 +1377,42 @@ def test_a_route_line_with_nowhere_to_walk_on_ends_where_it_ends(ego_x: float) -
     assert len(route) >= 2
     assert route[-1, 0] == pytest.approx(40.0 - ego_x, abs=2.1)
     assert np.all(np.diff(route[:, 0]) > 0.0)
+
+
+def test_the_ego_box_centre_is_placed_ahead_of_the_rear_axle() -> None:
+    """A vehicle.mini.cooper: rear axle 1.626 m behind the actor origin, box
+    centre 0.046 m behind it, so the centre is 1.58 m ahead of the rig; CARLA's
+    y (right) becomes the rig's -y (left)."""
+    from autoware_carla_scenario.driver.observation import ego_box
+
+    actor = SimpleNamespace(
+        bounding_box=SimpleNamespace(
+            extent=SimpleNamespace(x=1.9, y=0.985, z=0.75),
+            location=SimpleNamespace(x=-0.046, y=0.01, z=0.75),
+            rotation=SimpleNamespace(roll=0.0, pitch=0.0, yaw=0.0),
+        )
+    )
+    box = ego_box(actor, -1.626)
+    assert box is not None
+    assert box.size_m == pytest.approx((3.8, 1.97, 1.5))
+    np.testing.assert_allclose(box.rig_to_box.position, [1.58, -0.01, 0.75])
+    np.testing.assert_allclose(box.rig_to_box.quat_xyzw, [0.0, 0.0, 0.0, 1.0])
+
+
+@pytest.mark.parametrize(
+    "extent",
+    [
+        SimpleNamespace(x=math.nan, y=1.0, z=0.7),
+        SimpleNamespace(x=0.0, y=1.0, z=0.7),
+    ],
+)
+def test_no_ego_box_is_declared_where_there_is_none(extent: SimpleNamespace) -> None:
+    from autoware_carla_scenario.driver.observation import ego_box
+
+    located = SimpleNamespace(
+        bounding_box=SimpleNamespace(
+            extent=extent, location=SimpleNamespace(x=0.0, y=0.0, z=0.7)
+        )
+    )
+    assert ego_box(located, -1.4) is None
+    assert ego_box(SimpleNamespace(), -1.4) is None

@@ -1749,3 +1749,43 @@ def test_a_pedestrian_on_the_far_carriageway_is_still_waited_for(tmp_path):
     seen = _yields(road, [_walker(*s) for s in steps], "far-carriageway")
     assert [s["crosswalk_active"] for s in seen] == [1.0, 1.0, 1.0, 1.0, 1.0, 0.0]
     assert [s["crosswalk_pedestrians_on"] for s in seen[1:5]] == [1.0, 1.0, 1.0, 1.0]
+
+
+def _declared(uuid: str, length: float, width: float, centre_ahead: float) -> SessionState:
+    """A session whose runtime declares the ego's box, as alpasim's
+    ``VehicleDefinition`` does: its size, and its centre in the rig."""
+    declared = session(uuid)
+    declared.bounding_box = AABB(size_x=length, size_y=width, size_z=1.5)
+    declared.rig_to_bounding_box = Pose.from_xyz_yaw(centre_ahead, 0.0, 0.75, 0.0)
+    return declared
+
+
+def test_a_session_drives_the_vehicle_it_declares():
+    """A vehicle.mini.cooper: 3.8 m by 1.97 m, its centre 1.58 m ahead of the
+    rear axle, so its front is 3.48 m ahead of the rig rather than the
+    nominal car's."""
+    policy = EgoPolicy()
+    built: list[Any] = []
+    new_driver = policy._new_driver
+    policy._new_driver = lambda config=None: built.append(config) or new_driver(config)  # type: ignore[method-assign]
+
+    policy.on_session_start(_declared("mini", 3.8, 1.97, 1.58))
+    policy.on_session_start(session("nominal"))
+
+    mini, nominal = built
+    assert (mini.limits.ego_length_m, mini.limits.ego_width_m) == (
+        pytest.approx(3.8),
+        pytest.approx(1.97),
+    )
+    assert mini.limits.ego_rear_axle_to_centre_m == pytest.approx(1.58)
+    assert mini.limits.ego_front_m() == pytest.approx(3.48)
+    # The rest of the config is the policy's.
+    assert dataclasses.replace(mini, limits=policy.config.limits) == policy.config
+    # A session that declares no vehicle keeps the config's.
+    assert nominal == policy.config
+    policy.drive(context(route=straight_route(), uuid="mini"))
+
+
+def test_a_session_declaring_no_box_is_refused():
+    with pytest.raises(ValueError, match="ego_length_m"):
+        EgoPolicy().on_session_start(_declared("flat", 0.0, 1.97, 1.58))

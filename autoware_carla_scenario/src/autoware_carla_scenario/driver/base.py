@@ -46,6 +46,8 @@ from .hdmap_files import MAP_FORMATS
 if TYPE_CHECKING:
     from t4scene import ControlOutput
 
+    from .observation import EgoBox
+
 
 __all__ = [
     "DRIVER_TRANSPORTS",
@@ -1255,7 +1257,12 @@ class BaseEgoDriverClient(ABC):
 
     @abstractmethod
     def start_session(
-        self, session_uuid: str, scene_id: str, *, rear_axle_offset_m: float = 0.0
+        self,
+        session_uuid: str,
+        scene_id: str,
+        *,
+        rear_axle_offset_m: float = 0.0,
+        box: Optional["EgoBox"] = None,
     ) -> None:
         """Open a rollout session with the policy.
 
@@ -1266,6 +1273,10 @@ class BaseEgoDriverClient(ABC):
                 actor origin, along the actor's x axis (negative behind).  The
                 cameras are mounted relative to the actor origin, so the pose
                 each is declared at in the rig is its mount moved by this.
+            box: The ego's bounding box, its centre in the rig
+                (:func:`~autoware_carla_scenario.driver.observation.ego_box`),
+                declared as the vehicle's ``bounding_box`` and
+                ``rig_to_bounding_box``; ``None`` declares none.
         """
         ...
 

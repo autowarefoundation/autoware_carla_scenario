@@ -103,7 +103,7 @@ Use `t4scene.PlanningOutput` and `t4scene.ControlOutput` for individual policy d
 The SDK validates the whole plan, including any supplied motion fields, before ACS
 tracks candidate zero. A plan with only poses and timing remains valid.
 
-ACS now installs [`carla-driver-interface>=2.11.0,<3`](https://pypi.org/project/carla-driver-interface/2.11.0/)
+ACS now installs [`carla-driver-interface>=2.12.0,<3`](https://pypi.org/project/carla-driver-interface/2.12.0/)
 from PyPI. Update the external policy environment to the same version range
 when using `CarlaVehicleService.drive_carla`. Remove any Git override for
 `carla-driver-interface` from your project and refresh its lockfile.

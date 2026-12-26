@@ -72,7 +72,7 @@ from .base import (
 )
 from .control_output import decode_control_output
 from .geometry import Pose, Trajectory, waypoints_to_proto
-from .observation import sensor_pose_in_rig
+from .observation import EgoBox, sensor_pose_in_rig
 
 logger = logging.getLogger(__name__)
 
@@ -197,7 +197,12 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
     # ------------------------------------------------------------------
 
     def start_session(
-        self, session_uuid: str, scene_id: str, *, rear_axle_offset_m: float = 0.0
+        self,
+        session_uuid: str,
+        scene_id: str,
+        *,
+        rear_axle_offset_m: float = 0.0,
+        box: Optional[EgoBox] = None,
     ) -> None:
         """Open a rollout session with the policy.
 
@@ -213,6 +218,9 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
             rear_axle_offset_m: Where the rig origin (the rear axle) is from the
                 actor origin, along the actor's x axis (negative behind); the
                 cameras' ``rig_to_camera`` is moved by it.
+            box: The ego's bounding box, declared as the vehicle's
+                ``bounding_box`` and ``rig_to_bounding_box``; ``None`` declares
+                none.
 
         Raises:
             grpc.RpcError: If the policy cannot be reached.
@@ -221,7 +229,7 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         """
         stub = self._connect()
         try:
-            self._open_session(stub, session_uuid, scene_id, rear_axle_offset_m)
+            self._open_session(stub, session_uuid, scene_id, rear_axle_offset_m, box)
         except BaseException:
             # Do not leave what _connect opened behind: nothing will call
             # close_session for a session that never opened.  A failure while
@@ -240,6 +248,7 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         session_uuid: str,
         scene_id: str,
         rear_axle_offset_m: float,
+        box: Optional[EgoBox] = None,
     ) -> None:
         """Negotiate the contract revision and open the session on *stub*."""
         version, revision = negotiate(stub, timeout=self._config.timeout_s)
@@ -266,6 +275,13 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
                 )
             ),
         )
+        if box is not None:
+            vehicle = request.rollout_spec.vehicle
+            size_x, size_y, size_z = box.size_m
+            vehicle.bounding_box.CopyFrom(
+                common_pb2.AABB(size_x=size_x, size_y=size_y, size_z=size_z)
+            )
+            vehicle.rig_to_bounding_box.CopyFrom(box.rig_to_box.to_proto())
         # Recorded before the call: a call that fails on this side (its
         # deadline passing while the policy's on_session_start runs, say) may
         # still have opened the session on the server, and start_session's

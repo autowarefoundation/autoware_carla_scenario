@@ -88,16 +88,24 @@ class _FakeDriverClient(BaseEgoDriverClient):
         self.closed = 0
         #: The rear-axle offset each start_session was given.
         self.rear_axle_offsets: List[float] = []
+        #: The ego box each start_session was given.
+        self.boxes: List[object] = []
         self._terminate_after = terminate_after
         #: The turn indicator each drive answers, in order; then none.
         self._turn_indicators = list(turn_indicators)
         self._control_outputs = list(control_outputs)
 
     def start_session(
-        self, session_uuid: str, scene_id: str, *, rear_axle_offset_m: float = 0.0
+        self,
+        session_uuid: str,
+        scene_id: str,
+        *,
+        rear_axle_offset_m: float = 0.0,
+        box=None,  # noqa: ANN001
     ) -> None:
         self.started.append((session_uuid, scene_id))
         self.rear_axle_offsets.append(rear_axle_offset_m)
+        self.boxes.append(box)
 
     def submit_route(self, timestamp_us: int, waypoints_in_rig) -> None:
         self.routes.append(np.asarray(waypoints_in_rig))
@@ -348,7 +356,11 @@ def test_a_session_that_fails_to_start_leaves_no_sensors_on_offer(
     entity, client = _entity()
 
     def _refuse(
-        session_uuid: str, scene_id: str, *, rear_axle_offset_m: float = 0.0
+        session_uuid: str,
+        scene_id: str,
+        *,
+        rear_axle_offset_m: float = 0.0,
+        box=None,  # noqa: ANN001
     ) -> None:
         raise ConnectionError("policy unreachable")
 
