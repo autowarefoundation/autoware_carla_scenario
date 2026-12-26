@@ -29,6 +29,7 @@ fn actor(x: f64, y: f64, yaw: f64, vx: f64, length: f64, width: f64) -> Actor {
         velocity_mps: [vx, 0.0, 0.0],
         size_m: [length, width],
         heading_unknown: false,
+        pedestrian: false,
     }
 }
 
@@ -403,6 +404,7 @@ fn forecast_heading_unknown(x: f64, y: f64, map_yaw: f64) -> ActorForecast {
         velocity_mps: [0.0; 3],
         size_m: [side, side],
         heading_unknown: true,
+        pedestrian: false,
     };
     forecast_actors(&[unknown], &anchor, &table(), 0.0, &config(), None)
 }

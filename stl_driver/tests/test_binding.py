@@ -288,9 +288,15 @@ def _number(value: Any) -> float:
     return float(value)
 
 
-#: What the fixtures predate: the stop line no light governs, its rule and
-#: whether one is to be stopped at (vacuous in every situation of theirs).
-_NEWER_SCALARS = ("stl_rule_stop_at_stop_line", "stop_line_active")
+#: What the fixtures predate: the stop line no light governs and the
+#: crosswalk, their rules and whether one is to be stopped at (vacuous in
+#: every situation of theirs).
+_NEWER_SCALARS = (
+    "stl_rule_stop_at_stop_line",
+    "stop_line_active",
+    "stl_rule_yield_at_crosswalk",
+    "crosswalk_active",
+)
 
 
 def _plan_dependent(name: str) -> bool:

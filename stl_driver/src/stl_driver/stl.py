@@ -89,6 +89,11 @@ class Col(IntEnum):
     #: ``+gate_magnitude_m`` while such a line is still to be stopped at,
     #: ``-gate`` else.
     SIGN_GATE = 16
+    #: Room left to stop before a crosswalk a pedestrian is at, m.
+    CROSSWALK_SLACK = 17
+    #: ``+gate_magnitude_m`` while a pedestrian is at that crosswalk,
+    #: ``-gate`` else.
+    CROSSWALK_GATE = 18
 
 
 class SCol(IntEnum):

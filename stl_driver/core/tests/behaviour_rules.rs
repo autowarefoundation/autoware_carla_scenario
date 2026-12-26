@@ -154,6 +154,29 @@ fn stop_at_stop_line_reports_the_overshoot_while_the_line_is_to_be_stopped_at() 
     assert!(robustness("stop_at_stop_line", &s) >= g);
 }
 
+#[test]
+fn yield_at_crosswalk_is_vacuous_without_a_pedestrian_to_yield_to() {
+    let l = config().limits;
+    let s = signal_from_columns(&[
+        ("crosswalk_gate", constant(-l.gate_magnitude_m)),
+        ("crosswalk_slack", constant(-30.0)),
+    ]);
+    approx(robustness("yield_at_crosswalk", &s), l.gate_magnitude_m);
+}
+
+#[test]
+fn yield_at_crosswalk_reports_the_overshoot_while_a_pedestrian_is_at_it() {
+    let g = config().limits.gate_magnitude_m;
+    let s = signal_from_columns(&[
+        ("crosswalk_gate", constant(g)),
+        ("crosswalk_slack", spike(15.0, -1.5, 30)),
+    ]);
+    approx(robustness("yield_at_crosswalk", &s), -1.5);
+    // A stop line is no crosswalk: its columns leave the rule alone.
+    let s = signal_from_columns(&[("sign_gate", constant(g)), ("sign_slack", constant(-3.0))]);
+    assert!(robustness("yield_at_crosswalk", &s) >= g);
+}
+
 // -- safety -----------------------------------------------------------------------
 
 #[test]
@@ -512,6 +535,7 @@ fn the_rule_set_covers_the_four_declared_families() {
         "no_reverse",
         "stop_on_red",
         "stop_at_stop_line",
+        "yield_at_crosswalk",
         "stop_at_route_end",
         "collision_free",
         "safe_headway",

@@ -68,6 +68,7 @@ impl World {
                 velocity_mps: [self.lead_speed, 0.0, 0.0],
                 size_m: [4.5, 2.0],
                 heading_unknown: false,
+                pedestrian: false,
             })
             .into_iter()
             .collect();
@@ -97,6 +98,7 @@ impl World {
                 })
                 .into_iter()
                 .collect(),
+            crosswalks: Vec::new(),
         }
     }
 

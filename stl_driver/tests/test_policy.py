@@ -1410,3 +1410,155 @@ def test_a_line_of_a_kind_not_stopped_at_is_dropped_as_it_is_read(tmp_path):
     road = _stop_line_map(tmp_path, [_line(30.0, kind="detection_area")])
     ctx = dataclasses.replace(context(route=straight_route(), uuid="area"), map=road)
     assert EgoPolicy().drive(ctx).debug_scalars["stop_line_active"] == 0.0
+
+
+# -- crosswalks ---------------------------------------------------------------
+
+
+def _crosswalk_map(
+    directory: Path,
+    crosswalks: list[dict[str, Any]],
+    version: int | None = None,
+    *,
+    listed: bool = True,
+) -> _StopLineMap:
+    """A set listing ``crosswalks`` in its manifest, as autoware_carla_scenario
+    writes them, in a file of ``version`` (this policy's by default)."""
+    from stl_driver.policy import CROSSWALKS_VERSION, MANIFEST_FILE
+
+    version = CROSSWALKS_VERSION if version is None else version
+    (directory / "crosswalks.json").write_text(
+        json.dumps({"version": version, "frame": "local", "crosswalks": crosswalks})
+    )
+    manifest: dict[str, Any] = {"map_id": "m", "formats": {}}
+    if listed:
+        manifest["crosswalks"] = {"path": "crosswalks.json", "version": version}
+    (directory / MANIFEST_FILE).write_text(json.dumps(manifest))
+    return _StopLineMap(directory)
+
+
+def _crosswalk(x: float, *, id: int = 1, width: float = 4.0, half: float = 8.0) -> dict[str, Any]:
+    """A crosswalk from ``x`` to ``x + width`` across the road, walked from
+    ``y = -half`` to ``y = +half``."""
+    return {
+        "id": id,
+        "left": [[x, -half], [x, half]],
+        "right": [[x + width, -half], [x + width, half]],
+    }
+
+
+def _walker(x: float, y: float, vy: float = 0.0, type_id: str = "walker.pedestrian.0001"):
+    return CarlaActorState(
+        track_id="p",
+        type_id=type_id,
+        pose_local_to_aabb=PoseProto(
+            vec=Vec3(x=x, y=y, z=0.0), quat=QuatProto(w=1.0, x=0.0, y=0.0, z=0.0)
+        ),
+        aabb=AABB(size_x=0.5, size_y=0.5, size_z=1.8),
+        dynamic_state=DynamicState(linear_velocity=Vec3(x=0.0, y=vy, z=0.0)),
+    )
+
+
+def _with_actors(*actors: CarlaActorState) -> CarlaRendererData:
+    return CarlaRendererData(
+        ego_traffic_light=TrafficLightState.TRAFFIC_LIGHT_STATE_GREEN,
+        ego_traffic_light_distance_m=40.0,
+        speed_limit_mps=13.9,
+        actors=list(actors),
+    )
+
+
+def _crosswalks(ctx, route=None):
+    from stl_driver.policy import _crosswalks_ahead
+
+    route = straight_route() if route is None else route
+    return _crosswalks_ahead(ctx, route, Pose.identity())
+
+
+def test_the_crosswalks_the_route_crosses_are_read_off_the_map_set(tmp_path):
+    road = _crosswalk_map(tmp_path, [_crosswalk(60.0, id=2), _crosswalk(30.0)])
+    ctx = dataclasses.replace(context(route=straight_route()), map=road)
+    first, second = _crosswalks(ctx)
+    assert (first["id"], second["id"]) == (1, 2)
+    assert first["route_m"] == pytest.approx(30.0)
+    assert first["position"] == pytest.approx([30.0, 0.0])
+    assert first["ends"] == [[[30.0, -8.0], [34.0, -8.0]], [[30.0, 8.0], [34.0, 8.0]]]
+    assert len(first["outline"]) == 4
+    assert second["route_m"] == pytest.approx(60.0)
+    # Beside the route: not crossed.
+    beside = tmp_path / "beside"
+    beside.mkdir()
+    road = _crosswalk_map(
+        beside, [{"id": 3, "left": [[30, 5], [30, 9]], "right": [[34, 5], [34, 9]]}]
+    )
+    assert _crosswalks(dataclasses.replace(ctx, map=road)) == []
+
+
+def test_without_a_listed_crosswalk_file_of_this_version_there_is_none(tmp_path, caplog):
+    ctx = dataclasses.replace(context(route=straight_route()), map=_StopLineMap(tmp_path))
+    assert _crosswalks(ctx) == []
+    assert _crosswalks(context(route=straight_route())) == []
+    unlisted = tmp_path / "unlisted"
+    unlisted.mkdir()
+    road = _crosswalk_map(unlisted, [_crosswalk(30.0)], listed=False)
+    assert _crosswalks(dataclasses.replace(ctx, map=road)) == []
+    other = tmp_path / "other"
+    other.mkdir()
+    road = _crosswalk_map(other, [_crosswalk(30.0)], 2)
+    with caplog.at_level(logging.WARNING):
+        assert _crosswalks(dataclasses.replace(ctx, map=road)) == []
+    assert "is version 2" in caplog.text
+
+
+def test_a_walker_is_read_as_a_pedestrian():
+    from stl_driver.policy import _actor
+
+    assert _actor(_walker(10.0, 0.0))["pedestrian"] is True
+    assert "pedestrian" not in _actor(_walker(10.0, 0.0, type_id="vehicle.tesla.model3"))
+
+
+def test_a_pedestrian_waiting_at_a_crosswalk_is_yielded_to(tmp_path):
+    road = _crosswalk_map(tmp_path, [_crosswalk(30.0)])
+
+    def scalars(uuid: str, *actors: CarlaActorState) -> dict[str, float]:
+        ctx = context(route=straight_route(), uuid=uuid, renderer_data=_with_actors(*actors))
+        return EgoPolicy().drive(dataclasses.replace(ctx, map=road)).debug_scalars
+
+    waiting = scalars("waiting", _walker(32.0, -9.0))
+    assert waiting["crosswalk_active"] == 1.0
+    assert waiting["crosswalk_pedestrians_standing"] == 1.0
+    assert waiting["stl_rule_yield_at_crosswalk"] >= 0.0
+    # Nobody there, or a vehicle on it: nothing to yield to.
+    assert scalars("nobody")["crosswalk_active"] == 0.0
+    car = _walker(32.0, 5.0, type_id="vehicle.tesla.model3")
+    assert scalars("car", car)["crosswalk_active"] == 0.0
+    # Walking away from it, beyond its end.
+    assert scalars("away", _walker(32.0, -9.0, vy=-1.4))["crosswalk_active"] == 0.0
+    assert (
+        scalars("plain", _walker(32.0, -20.0))["plan_mean_speed_mps"]
+        > (waiting["plan_mean_speed_mps"])
+    )
+
+
+def test_a_pedestrian_is_waited_for_until_off_the_crosswalk(tmp_path):
+    """Waiting at the kerb end, then crossing, then standing beyond the far
+    end: yielded to, still yielded to past the ego's own lane, then not."""
+    road = _crosswalk_map(tmp_path, [_crosswalk(30.0)])
+    policy = EgoPolicy()
+    steps = [
+        (_walker(32.0, -9.0), 1.0),
+        (_walker(32.0, -4.0, vy=1.4), 1.0),
+        (_walker(32.0, 4.0, vy=1.4), 1.0),
+        (_walker(32.0, 7.9, vy=1.4), 1.0),
+        (_walker(32.0, 9.0), 0.0),
+        (_walker(32.0, 9.0), 0.0),
+    ]
+    for k, (walker, active) in enumerate(steps):
+        ctx = context(
+            route=straight_route(),
+            uuid="crossing",
+            renderer_data=_with_actors(walker),
+            time_now_us=TIME_NOW_US + 500_000 * k,
+        )
+        scalars = policy.drive(dataclasses.replace(ctx, map=road)).debug_scalars
+        assert scalars["crosswalk_active"] == active, k

@@ -5,6 +5,7 @@
 mod common;
 
 use common::{Strips, World};
+use stl_driver_core::crosswalk::CrosswalkObservation;
 use stl_driver_core::geometry::Pose;
 use stl_driver_core::perception::Actor;
 use stl_driver_core::policy::RoadExtents;
@@ -113,6 +114,82 @@ fn stops_at_a_stop_line_stands_and_goes_on() {
         "did not go on past the line: {}",
         world.x
     );
+    assert_eq!(fallbacks, 0, "needed the emergency plan");
+}
+
+/// The SIF-WAIT-1 pattern: a pedestrian waits 1 m beyond the kerb-side end
+/// of a crosswalk 50 m on, under a green light, and crosses -- at 1.4 m/s,
+/// to 1 m beyond the other end, where they stand -- only once the ego has
+/// slowed under 0.5 m/s within 20 m of them. The ego stops with its front
+/// before the near edge, stays there while they cross, and then goes on.
+#[test]
+fn yields_to_a_pedestrian_waiting_at_a_crosswalk() {
+    let config = StlDriverConfig::default();
+    let front = config.limits.ego_front_m();
+    let mut driver = StlDriver::new(config).unwrap();
+    let mut world = World::new();
+    world.green_at_s = 0.0;
+    world.lead_x = None;
+    let (near, far, half) = (50.0, 54.0, 8.0);
+    let crosswalk = CrosswalkObservation {
+        id: 1,
+        route_m: 0.0,
+        position: [near, 0.0],
+        outline: vec![[near, -half], [far, -half], [far, half], [near, half]],
+        ends: [[[near, -half], [far, -half]], [[near, half], [far, half]]],
+    };
+    let x = 0.5 * (near + far);
+    let mut y: f64 = -half - 1.0;
+    let mut crossing = false;
+    let mut furthest_while_on = f64::NEG_INFINITY;
+    let mut stood = false;
+    let mut fallbacks = 0;
+    for _ in 0..450 {
+        let mut input = world.input();
+        // The route starts at the rig.
+        input.crosswalks = vec![CrosswalkObservation {
+            route_m: near - world.x,
+            ..crosswalk.clone()
+        }];
+        let walking = crossing && y < half + 1.0;
+        input.actors.push(Actor {
+            pose: Pose::from_xyz_yaw(x, y, 0.0, std::f64::consts::FRAC_PI_2),
+            velocity_mps: [0.0, if walking { 1.4 } else { 0.0 }, 0.0],
+            size_m: [0.5, 0.5],
+            heading_unknown: false,
+            pedestrian: true,
+        });
+        let output = driver.step(&input);
+        if output.scalar("stl_fallback") == Some(1.0) {
+            fallbacks += 1;
+        }
+        world.advance(&output);
+        if !crossing && world.speed < 0.5 && x - world.x <= 20.0 {
+            crossing = true;
+        }
+        if world.speed <= 0.1 && world.x > 1.0 {
+            stood = true;
+        }
+        if walking {
+            y = (y + 0.14).min(half + 1.0);
+        }
+        // Until they are off the far end.
+        if y <= half {
+            furthest_while_on = furthest_while_on.max(world.x + front);
+        }
+    }
+    assert!(crossing, "the pedestrian never crossed");
+    assert!(stood, "never stopped for the pedestrian");
+    assert!(
+        furthest_while_on <= near,
+        "the front reached the crosswalk before the pedestrian was off it: {furthest_while_on}"
+    );
+    assert!(
+        near - furthest_while_on < 2.5,
+        "stood {} m short of the crosswalk",
+        near - furthest_while_on
+    );
+    assert!(world.x > far + 20.0, "did not go on: {}", world.x);
     assert_eq!(fallbacks, 0, "needed the emergency plan");
 }
 
@@ -352,6 +429,7 @@ fn turn_with_a_cyclist(cap: f64, cyclist: bool) -> CyclistRun {
                 velocity_mps: [cos * cyclist_speed, -sin * cyclist_speed, 0.0],
                 size_m: cyclist_size,
                 heading_unknown: false,
+                pedestrian: false,
             }];
         }
         let output = driver.step(&input);
@@ -489,6 +567,7 @@ fn pass_a_pedestrian(
             velocity_mps: [0.0, 0.0, 0.0],
             size_m: ped_size,
             heading_unknown: false,
+            pedestrian: false,
         }];
         let output = driver.step(&input);
         if output.scalar("stl_fallback") == Some(1.0) {
@@ -580,6 +659,7 @@ fn a_cyclist_darting_out() -> DartOut {
             velocity_mps: [vx, vy, 0.0],
             size_m: cyclist_size,
             heading_unknown: false,
+            pedestrian: false,
         }];
         let output = driver.step(&input);
         if output.scalar("stl_beyond_comfort") == Some(1.0) {
@@ -859,6 +939,7 @@ fn round_parked_cars(
                 velocity_mps: [v.speed * v.yaw.cos(), v.speed * v.yaw.sin(), 0.0],
                 size_m: v.size,
                 heading_unknown: false,
+                pedestrian: false,
             })
             .collect();
         let trace = match map.as_mut() {

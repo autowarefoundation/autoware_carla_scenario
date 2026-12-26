@@ -127,7 +127,13 @@ pub mod col {
     /// `+gate_magnitude` while such a line is still to be stopped at, `-gate`
     /// else.
     pub const SIGN_GATE: usize = 16;
-    pub const N_COLUMNS: usize = 17;
+    /// Room left to stop before a crosswalk a pedestrian is at, m. Cap when
+    /// none.
+    pub const CROSSWALK_SLACK: usize = 17;
+    /// `+gate_magnitude` while a pedestrian is at that crosswalk, `-gate`
+    /// else.
+    pub const CROSSWALK_GATE: usize = 18;
+    pub const N_COLUMNS: usize = 19;
 }
 
 /// The driving signal's column names, in column order: what a predicate in
@@ -150,6 +156,8 @@ pub const DRIVING_COLUMNS: [&str; col::N_COLUMNS] = [
     "zone_headroom",
     "sign_slack",
     "sign_gate",
+    "crosswalk_slack",
+    "crosswalk_gate",
 ];
 
 /// Squash a distance-like quantity into `(-cap, cap)`, smoothly: within a
@@ -172,7 +180,7 @@ pub fn signal_from_columns(columns: &[(&str, Vec<f64>)]) -> Signal<f64> {
     );
     let defaults = [
         8.0, 0.0, 0.0, 0.0, 0.0, 50.0, 50.0, 50.0, -20.0, 50.0, 10.0, 5.0, 50.0, 50.0, 5.0, 50.0,
-        -20.0,
+        -20.0, 50.0, -20.0,
     ];
     let mut signal = Signal::<f64>::filled(n_steps, col::N_COLUMNS, 0.0);
     for t in 0..n_steps {

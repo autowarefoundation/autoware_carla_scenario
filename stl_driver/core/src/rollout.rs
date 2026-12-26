@@ -86,6 +86,14 @@ pub struct RolloutInputs {
     /// as `-gate_magnitude_m`'s default when missing.
     #[serde(default = "no_gate")]
     pub sign_gate: f64,
+    /// Station to stop at for a crosswalk a pedestrian is at
+    /// (`crosswalk::read_crosswalk`); `+inf` when none.
+    #[serde(default = "no_station", with = "jsonf::num")]
+    pub crosswalk_station_m: f64,
+    /// `+gate` while the ego is to yield there, `-gate` otherwise; read as
+    /// `-gate_magnitude_m`'s default when missing.
+    #[serde(default = "no_gate")]
+    pub crosswalk_gate: f64,
     /// The speed to hold ourselves to (`StlDriverConfig::target_speed_mps`).
     pub speed_limit_mps: f64,
     /// Distance `makes_progress` asks the plan to cover.
@@ -835,7 +843,8 @@ pub fn rollout<R: Real>(
         Some(end) => inputs.stop_station_m.min(end),
         None => inputs.stop_station_m,
     }
-    .min(inputs.sign_station_m);
+    .min(inputs.sign_station_m)
+    .min(inputs.crosswalk_station_m);
     // The lesser of free-flow progress and what the stop line (or the end of
     // a route that ends) leaves room for, less the room the stop takes and
     // the gap a stopped vehicle may leave; floored a little below zero.
@@ -897,6 +906,7 @@ pub fn rollout<R: Real>(
         };
         let stop_slack = slack_to(inputs.stop_station_m);
         let sign_slack = slack_to(inputs.sign_station_m);
+        let crosswalk_slack = slack_to(inputs.crosswalk_station_m);
         let mut route_slack = saturate(-station + inputs.published_length_m, cap);
         let progress_slack = if stop_requested {
             saturate(
@@ -962,6 +972,8 @@ pub fn rollout<R: Real>(
             zone_headroom,
             sign_slack,
             R::cst(inputs.sign_gate),
+            crosswalk_slack,
+            R::cst(inputs.crosswalk_gate),
         ];
         data.extend_from_slice(&row);
     }

@@ -92,7 +92,8 @@ from stl_driver.stl import (
 __all__ = ["Rule", "RuleSet", "build_passing_rules", "build_rules", "build_signalling_rules"]
 
 #: The weight of the rules that stop the vehicle short of a line,
-#: `stop_on_red` and `stop_at_stop_line`: one stop is worth what the other is.
+#: `stop_on_red`, `stop_at_stop_line` and `yield_at_crosswalk`: one stop is
+#: worth what another is.
 _STOP_WEIGHT = 6.0
 #: Their margin (`stop_on_red` says why it is small).
 _STOP_MARGIN = 0.5
@@ -126,6 +127,8 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
     zone_headroom = column("zone_headroom", Col.ZONE_HEADROOM)
     sign_slack = column("sign_slack", Col.SIGN_SLACK)
     sign = column("sign_gate", Col.SIGN_GATE)
+    crosswalk_slack = column("crosswalk_slack", Col.CROSSWALK_SLACK)
+    crosswalk = column("crosswalk_gate", Col.CROSSWALK_GATE)
 
     # "Nothing is stopping us" -- what the liveness rules are gated on, so that
     # waiting for a legitimate reason is not reported as a failure to make
@@ -245,6 +248,24 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
             hard=True,
             description=(
                 "At a stop line no light governs, stop before it and stand there before going on."
+            ),
+        ),
+        Rule(
+            "yield_at_crosswalk",
+            # A crosswalk the route crosses, read off the map, while a
+            # pedestrian is on it or waits beyond one of its ends: stop before
+            # its near edge until no pedestrian is at it -- off the crosswalk,
+            # not only out of the ego's lane (`core/src/crosswalk.rs`). One the
+            # ego can no longer stop before is left to `collision_free`.
+            # Weighted, margined and hard as `stop_on_red`, for the same
+            # reasons.
+            Always(Implies(crosswalk > 0.0, crosswalk_slack > 0.0)),
+            weight=_STOP_WEIGHT,
+            margin=_STOP_MARGIN,
+            hard=True,
+            description=(
+                "While a pedestrian is on a crosswalk ahead, or waits at its end to cross, stop "
+                "before it."
             ),
         ),
         Rule(

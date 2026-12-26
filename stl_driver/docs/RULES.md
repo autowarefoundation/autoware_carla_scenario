@@ -49,7 +49,7 @@ breach of a `hard` rule.  `speed_zone`
 (below, `speed_limit`) is the one.  Everywhere else the best plan found is
 driven, violations and all.
 
-Every rule is an STL formula over a signal of seventeen columns, sampled at
+Every rule is an STL formula over a signal of nineteen columns, sampled at
 0.1 s over a 4 s horizon.  Each column is a **slack**: a quantity that should
 stay positive.  Speed limits, stop-line positions and route lengths change
 every step, so they are folded into the column rather than written into the
@@ -332,6 +332,86 @@ as at a green light.  The dwell and the standstill speed are those of the
 `speed_threshold`, 0.1 m/s), so a stop that satisfies the rule satisfies
 that check.
 
+### `yield_at_crosswalk` — hard, weight 6, margin 0.5
+```
+□ ((crosswalk_gate > 0) ⇒ (crosswalk_slack > 0))
+```
+While a pedestrian is on a crosswalk ahead, or waits at one of its ends to
+cross, stop before it; go on once no pedestrian is at it.  It is
+`stop_on_red` for a crosswalk that is "red" while a pedestrian is at it, as
+the Japanese road law asks of a driver at a pedestrian crossing: stop before
+it for a pedestrian crossing or about to cross, and wait until they are
+across -- not only out of the ego's own lane.
+
+`crosswalk_slack` and `crosswalk_gate` are `stop_slack` and `light_gate`
+for the crosswalk: the room left before its stop station, less what stopping
+from the plan's speed takes, and the same ±20 m gate.  The stop station is
+the crosswalk's near edge -- where the route enters it -- less
+`stop_line_margin_m`, and the margin gives way as it does for a light, so the
+front bumper stops short of the crosswalk.  `makes_progress` asks for ground
+only up to the nearest of the stop stations.
+
+Where the crosswalks are comes from the map, as the stop lines do: the wire
+carries no crosswalk, and the protocol is carla-driver-interface's, a
+superset of alpasim's, which is not extended for this.  The runtime writes
+every `subtype=crosswalk` lanelet of its Lanelet2 map into the map set --
+its id and its two bounds, in the `local` frame -- and lists the file, with
+its version, in the set's manifest (`"crosswalks"`; version 1).  The bounds
+run the way a pedestrian walks across, so the crosswalk's two ends, where
+one steps onto it from the kerb, join their first points and their last.
+The policy reads only a file of the version it knows and passes the core
+every crosswalk its route crosses, where the route enters it, in order
+along the route, at every step.  The pedestrians are the runtime's actors
+whose `type_id` starts `walker.`, with the positions and velocities the
+collision rules read.
+
+A pedestrian is *at* a crosswalk when
+
+* their centre is on it (in its outline), anywhere along it -- the far half
+  too, so the ego waits until they are off it, not only out of its lane; or
+* they stand or walk within `crosswalk.kerb_zone_m` (2 m) beyond one of its
+  ends, on the far side of the end, and are not walking away from it -- not
+  moving away along the crosswalk faster than `crosswalk.walking_mps`
+  (0.3 m/s).  That is someone waiting at the kerb, or walking up to cross.
+
+The rule is active for the first crosswalk along the route, its near edge
+not yet reached by the rear axle, that a pedestrian is at and that the ego
+can still stop before: its front bumper short of the near edge with
+`Limits.stop_room_m` to spare from its speed, as for a light first seen.
+One it can no longer stop before is left to `collision_free` -- stopping on
+it would leave the ego standing on the crosswalk in the pedestrian's way,
+and freezing there would never end -- and the rule looks to the next.  Once
+the ego is stopping for a crosswalk it keeps stopping for it, the margin
+held as for a light, while a pedestrian is still at it.
+
+Two things say a pedestrian beyond an end is no longer waiting:
+
+* they came off the crosswalk.  The core remembers, from one step to the
+  next, where the pedestrians on it were, and one beyond an end within
+  0.5 m plus 2.5 m/s of travel since the last step of where one of those
+  was has crossed (or turned back): standing there, they are not waited for.
+  Without that, a pedestrian who crossed and stands at the far kerb would
+  hold the ego for good;
+* the ego's patience ran out.  Once it has stood at the crosswalk -- at or
+  under `crosswalk.standstill_mps` (0.1 m/s), within `crosswalk.at_stop_m`
+  (2 m) of its stop station -- for `crosswalk.kerb_patience_s` (5 s) while
+  the only pedestrians at it stand beyond its ends, it takes them for not
+  crossing and goes on.  They are not waited for again while they stay
+  where they are; one who steps onto the crosswalk is.
+
+No crosswalk file, no crosswalk on the route or no pedestrian at one, and
+the rule is silent.  The debug scalars say which crosswalk is yielded at
+(`crosswalk_id`), how many pedestrians are on it, walking at its ends or
+standing there, and how long the patience has run (`crosswalk_waited_s`).
+
+| setting | default | meaning |
+|---|---|---|
+| `crosswalk.kerb_zone_m` | 2.0 | how far beyond either end a pedestrian is still at the crosswalk, m |
+| `crosswalk.walking_mps` | 0.3 | how fast a pedestrian beyond an end walks away to no longer be at it; slower is standing, m/s |
+| `crosswalk.kerb_patience_s` | 5.0 | how long the ego stands for pedestrians who only stand beyond the ends, s |
+| `crosswalk.standstill_mps` | 0.1 | the speed at or under which the ego stands, m/s |
+| `crosswalk.at_stop_m` | 2.0 | how far short of its stop station a standstill still counts as at the crosswalk, m |
+
 ### `stop_at_route_end` — hard, weight 6, margin 0.5
 ```
 □ (route_end_slack > 0)
@@ -573,7 +653,8 @@ junctions, which is most of what actually stops a car in a city: of 165
 reported violations over 500 steps, 90 had no lead vehicle at all but
 something within two metres, and only 15 were genuine.
 
-A red light is deliberately *not* in the gate, nor is a stop line.  What the
+A red light is deliberately *not* in the gate, nor is a stop line or a
+crosswalk.  What the
 rule demands is capped by the room the nearer stop line leaves -- the distance to the stop station
 less the stopping distance from the current speed and `liveness_stop_gap_m`
 (1 m), floored at `-liveness_stop_gap_m` -- so approaching a red light

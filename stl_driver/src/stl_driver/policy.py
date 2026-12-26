@@ -555,6 +555,147 @@ def _stop_lines_ahead(
     return lines.crossings(_route_local(route, anchor))
 
 
+#: The crosswalk file's version this policy reads (the file's own
+#: ``version``): a set holding another is read as having none, with a
+#: warning.
+CROSSWALKS_VERSION = 1
+
+
+class _Crosswalks:
+    """A map set's crosswalks, as autoware_carla_scenario lists them
+    (``driver/crosswalks.py`` there): each Lanelet2 ``subtype=crosswalk``
+    lanelet with its id and its two bounds, in the ``local`` frame. The
+    bounds run the way a pedestrian walks across, so the crosswalk's ends --
+    where one steps onto it from the kerb -- join their first points and
+    their last."""
+
+    def __init__(self, path: Path) -> None:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("version") != CROSSWALKS_VERSION:
+            raise ValueError(
+                f"{path} is version {data.get('version')!r}; "
+                f"this policy reads version {CROSSWALKS_VERSION}"
+            )
+        self.ids: list[int] = []
+        self.outlines: list[np.ndarray] = []
+        self.ends: list[list[list[list[float]]]] = []
+        for entry in data["crosswalks"]:
+            left = np.asarray(entry["left"], dtype=np.float64).reshape(-1, 2)
+            right = np.asarray(entry["right"], dtype=np.float64).reshape(-1, 2)
+            if len(left) < 2 or len(right) < 2:
+                continue
+            if not (np.isfinite(left).all() and np.isfinite(right).all()):
+                continue
+            self.ids.append(int(entry["id"]))
+            self.outlines.append(np.concatenate([left, right[::-1]]))
+            self.ends.append(
+                [
+                    [left[0].tolist(), right[0].tolist()],
+                    [left[-1].tolist(), right[-1].tolist()],
+                ]
+            )
+        self.boxes = np.array(
+            [[*o.min(axis=0), *o.max(axis=0)] for o in self.outlines], dtype=np.float64
+        ).reshape(-1, 4)
+
+    def crossings(self, route_local: np.ndarray) -> list[dict[str, Any]]:
+        """Where ``route_local`` (``(N, 2)``) enters each crosswalk it
+        crosses, in order along the route: ``{"id", "route_m", "position",
+        "outline", "ends"}`` each, ``route_m`` from its first point, as the
+        core's ``crosswalks`` reads them. A route that starts on one enters
+        it at its first point."""
+        if len(route_local) < 2 or not len(self.outlines):
+            return []
+        lo, hi = route_local.min(axis=0), route_local.max(axis=0)
+        b = self.boxes
+        near = np.flatnonzero(
+            (b[:, 0] <= hi[0]) & (lo[0] <= b[:, 2]) & (b[:, 1] <= hi[1]) & (lo[1] <= b[:, 3])
+        )
+        stations = polyline.arc_lengths(route_local)
+        a, d = route_local[:-1], np.diff(route_local, axis=0)
+        found: list[dict[str, Any]] = []
+        for k in near:
+            outline = self.outlines[k]
+            if _in_polygon(float(route_local[0, 0]), float(route_local[0, 1]), outline):
+                entry_m, point = 0.0, route_local[0]
+            else:
+                q = outline
+                e = np.roll(outline, -1, axis=0) - outline
+                # Route segment i at t, outline edge j at u: a + t d = q + u e.
+                cross = d[:, None, 0] * e[None, :, 1] - d[:, None, 1] * e[None, :, 0]
+                w = q[None, :, :] - a[:, None, :]
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    t = (w[..., 0] * e[None, :, 1] - w[..., 1] * e[None, :, 0]) / cross
+                    u = (w[..., 0] * d[:, None, 1] - w[..., 1] * d[:, None, 0]) / cross
+                hit = (cross != 0.0) & (t >= 0.0) & (t <= 1.0) & (u >= 0.0) & (u <= 1.0)
+                if not hit.any():
+                    continue
+                i, j = np.nonzero(hit)
+                along = stations[i] + t[i, j] * (stations[i + 1] - stations[i])
+                first = int(np.argmin(along))
+                entry_m = float(along[first])
+                point = a[i[first]] + t[i[first], j[first]] * d[i[first]]
+            found.append(
+                {
+                    "id": self.ids[k],
+                    "route_m": entry_m,
+                    "position": [float(point[0]), float(point[1])],
+                    "outline": outline.tolist(),
+                    "ends": self.ends[k],
+                }
+            )
+        found.sort(key=lambda crossing: crossing["route_m"])
+        return found
+
+
+@lru_cache(maxsize=4)
+def _crosswalks_of(path: str, _mtime_ns: int) -> _Crosswalks:
+    """The crosswalks of the map set file at ``path``, read once a version."""
+    return _Crosswalks(Path(path))
+
+
+@lru_cache(maxsize=16)
+def _listed_crosswalks(directory: str, _manifest_mtime_ns: int) -> Path | None:
+    """The crosswalk file the manifest of the set at ``directory`` lists
+    (``"crosswalks"``), ``None`` when it lists none: read once a version of
+    the manifest. The file says its own version (:class:`_Crosswalks`)."""
+    path = Path(directory)
+    manifest = json.loads((path / MANIFEST_FILE).read_text(encoding="utf-8"))
+    entry = manifest.get("crosswalks")
+    if entry is None:
+        return None
+    return path / str(entry["path"])
+
+
+def _crosswalks_ahead(
+    ctx: DriveContext, route: np.ndarray, anchor: Pose | None
+) -> list[dict[str, Any]]:
+    """The crosswalks the route crosses, in order along it, as the core's
+    ``crosswalks`` reads them (the core picks the one to yield at), when
+    ``ctx.map``'s set lists its crosswalks; empty otherwise.
+
+    A list that cannot be read is logged once and then left alone.
+    """
+    directory = getattr(ctx.map, "directory", None)
+    if directory is None or anchor is None or route.size == 0:
+        return []
+    try:
+        manifest = Path(directory) / MANIFEST_FILE
+        path = _listed_crosswalks(str(directory), manifest.stat().st_mtime_ns)
+        if path is None:
+            return []
+        crosswalks = _crosswalks_of(str(path), path.stat().st_mtime_ns)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        key = f"{Path(directory) / MANIFEST_FILE} crosswalks"
+        if key not in _UNREADABLE_MAPS:
+            _UNREADABLE_MAPS.add(key)
+            logger.warning("cannot read the crosswalks of %s: %s", directory, error)
+        return []
+    return crosswalks.crossings(_route_local(route, anchor))
+
+
 class EgoPolicy(BaseDriver):
     """Drive by maximising the robustness of an STL specification.
 
@@ -737,6 +878,9 @@ class EgoPolicy(BaseDriver):
         stop_lines = _stop_lines_ahead(ctx, route, anchor)
         if stop_lines:
             step_input["stop_lines"] = stop_lines
+        crosswalks = _crosswalks_ahead(ctx, route, anchor)
+        if crosswalks:
+            step_input["crosswalks"] = crosswalks
         road = None if ctx.map is None else _RoadQuery(ctx.map)
         unreadable_before = road is not None and driver.road_unreadable
         # `allow_nan=False`: a non-finite number would be written as a bare
@@ -932,12 +1076,17 @@ def _actor(actor: Any, notes: list[str] | None = None) -> dict[str, Any] | None:
             )
         quat_xyzw = [0.0, 0.0, 0.0, 1.0]
         size_m = [side, side]
-    return {
+    read = {
         "pose": {"position": position, "quat_xyzw": quat_xyzw},
         "velocity_mps": velocity_mps,
         "size_m": size_m,
         "heading_unknown": heading_unknown,
     }
+    # A pedestrian, which `yield_at_crosswalk` gives way to: the runtime
+    # tells road users apart by their `type_id`'s prefix.
+    if str(actor.type_id).startswith("walker."):
+        read["pedestrian"] = True
+    return read
 
 
 def _trajectory(points: list[dict[str, Any]]) -> Trajectory:

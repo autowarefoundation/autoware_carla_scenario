@@ -18,6 +18,7 @@
 #![allow(clippy::needless_range_loop)]
 
 pub mod config;
+pub mod crosswalk;
 pub mod fallback;
 pub mod frenet;
 pub mod geometry;

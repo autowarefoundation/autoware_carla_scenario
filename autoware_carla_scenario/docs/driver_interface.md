@@ -1147,6 +1147,39 @@ at; version 3 leaves it out. What the
 policy does is what `temporary_stop_at_stop_lines` checks (`stop_duration`
 1 s at no more than `speed_threshold` 0.1 m/s).
 
+#### Crosswalks: `crosswalks.json`
+
+Pedestrians reach the policy as actors (`renderer_data.actors`, their
+`type_id` starting `walker.`), but nothing on the wire says where a crosswalk
+is, and the protocol stays carla-driver-interface's (a superset of
+alpasim's): it is not extended for this. As with the stop lines, a run
+writes every crosswalk of its own Lanelet2 map -- each lanelet of
+`subtype=crosswalk` -- into the set, and lists the file in the manifest with
+its version:
+
+```json
+"crosswalks": {"path": "crosswalks.json", "version": 1, "key": "<sha256>"}
+```
+
+```json
+{"version": 1, "frame": "local", "key": "<sha256>",
+ "crosswalks": [{"id": 901, "left": [[x, y], ...], "right": [[x, y], ...]}]}
+```
+
+`id` is the lanelet's, and `left` and `right` its bounds as the map draws
+them, in the `local` frame: they run the way a pedestrian walks across, so
+the crosswalk's two ends -- where one steps onto it from the kerb -- join
+their first points and their last. `key` works as the stop lines' does (its
+own digest of the map's content, the offset and the version); a map without
+any writes an empty list; a run that cannot write it says so and goes on.
+
+The STL driver policy reads only a file of the version it knows and gives
+way at the first crosswalk its route crosses while a pedestrian is on it, or
+stands or walks within 2 m beyond one of its ends without walking away: it
+stops before the crosswalk's near edge and goes on once no pedestrian is at
+it (`yield_at_crosswalk`, [stl_driver/docs/RULES.md](https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/stl_driver/docs/RULES.md)).
+A set without the file, or a run without pedestrians, drives as before.
+
 ### Diagnostics coming back
 
 `DriveResponse.debug_info.unstructured_debug_info` is decoded as
