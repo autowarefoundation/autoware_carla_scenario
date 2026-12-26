@@ -32,6 +32,7 @@ __all__ = [
     "VCAN_PREFIX",
     "VcanInterface",
     "host_devices",
+    "v4l2_device_path",
 ]
 
 #: The prefix of the ``can://`` interfaces that are virtual (``vcan0``).
@@ -152,6 +153,17 @@ def _label(name: str) -> str:
     while len(label.encode("utf-8")) > _LABEL_BYTES:
         label = label[:-1]
     return label
+
+
+def v4l2_device_path(address: str) -> Optional[str]:
+    """The device a ``v4l2://`` URL writes to (``/dev/video10``), as
+    :func:`host_devices` reads it; ``None`` for a URL of another scheme.
+
+    Raises:
+        ValueError: *address* is not a URL ``urlsplit()`` reads.
+    """
+    url = urlsplit(address)
+    return url.netloc + url.path if url.scheme == "v4l2" else None
 
 
 def host_devices(devices: Iterable[Tuple[str, str]]) -> HostSetup:
