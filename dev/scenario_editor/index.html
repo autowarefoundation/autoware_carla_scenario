@@ -2924,7 +2924,8 @@ drag to pan.</p>
 <h2 id="the-arrangement">The arrangement<a class="headerlink" href="#the-arrangement" title="Permanent link">&para;</a></h2>
 <p>The left pane is the scenario as a <strong>swimlane arrangement</strong>: one track per
 entity, an <strong>Environment</strong> track for actions no entity performs (signals,
-traffic, weather, props), and the <strong>PASS</strong> and <strong>FAIL</strong> rows below.</p>
+traffic, weather, props), and the <strong>PASS</strong>, <strong>FAIL</strong> and <strong>INVALID</strong> rows
+below.</p>
 <ul>
 <li>An action is a card in a <strong>step</strong> column. A step is presentation only
   (<code>ui.column_hint</code>): an action fires when its <strong>trigger</strong> holds, wherever it
@@ -2937,7 +2938,11 @@ traffic, weather, props), and the <strong>PASS</strong> and <strong>FAIL</strong
   (<code>ActionSpec.actor_kinds</code>); the Environment track offers the environment's
   actions and the props' <em>Spawn</em> / <em>Despawn</em>.</li>
 <li>The run <strong>passes</strong> once every PASS condition holds and <strong>fails</strong> as soon as
-  any FAIL condition does.</li>
+  any FAIL condition does. It is <strong>invalid</strong> as soon as any INVALID condition
+  holds: a precondition of the scenario did not, so the run did not test it
+  (<code>assertions.invalid</code>, <a href="../usage/#why-a-run-was-invalid">Usage</a>). A batch and a
+  gate leave an invalid run out of what they count, and the preview shows
+  it as INVALID.</li>
 </ul>
 <h2 id="the-inspector">The inspector<a class="headerlink" href="#the-inspector" title="Permanent link">&para;</a></h2>
 <p>The right pane edits what is selected. Every form is generated from the
@@ -2959,7 +2964,7 @@ added to the registry gets its form without a change to the editor.</p>
   <em>Override a running action</em>, its parameters and its <strong>trigger</strong>: a tree of
   conditions composed with <em>All</em>, <em>Any</em> and <em>Not</em> (and <em>Sticky</em>, <em>Held for</em>);
   each node can be wrapped, unwrapped, retyped or removed.</li>
-<li><strong>PASS / FAIL condition</strong>: the same condition editor.</li>
+<li><strong>PASS / FAIL / INVALID condition</strong>: the same condition editor.</li>
 <li><strong>Parameters, sweep and raw YAML</strong> (Scenario inspector → <em>Logical
   scenario</em>): <code>parameters</code>, <code>sweep</code>, <code>route</code>, <code>gate</code> and the map's signal
   controllers as YAML, and the whole document as YAML
@@ -3284,7 +3289,7 @@ ships one of its own, <code>conf/map/&lt;id&gt;_map.yaml</code>, and is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 08:14:03 UTC"><span class="timeago" datetime="2026-12-26T08:14:03+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 08:14:03 UTC">2026-12-26</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 18:20:57 UTC"><span class="timeago" datetime="2026-12-26T18:20:57+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 18:20:57 UTC">2026-12-26</span>
   </span>
 
     

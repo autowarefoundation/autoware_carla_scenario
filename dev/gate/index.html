@@ -2902,7 +2902,7 @@ logged):</p>
 <a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a><span class="w">    </span><span class="nt">"drawn_parameters"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
 <a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a><span class="w">    </span><span class="nt">"matches_counted"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span>
 <a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a><span class="w">  </span><span class="p">},</span>
-<a id="__codelineno-2-19" name="__codelineno-2-19" href="#__codelineno-2-19"></a><span class="w">  </span><span class="nt">"outcome"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"passed"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"elapsed_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mf">21.4</span><span class="p">,</span><span class="w"> </span><span class="nt">"failure_category"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">},</span>
+<a id="__codelineno-2-19" name="__codelineno-2-19" href="#__codelineno-2-19"></a><span class="w">  </span><span class="nt">"outcome"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"passed"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"elapsed_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mf">21.4</span><span class="p">,</span><span class="w"> </span><span class="nt">"failure_category"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"invalid"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">},</span>
 <a id="__codelineno-2-20" name="__codelineno-2-20" href="#__codelineno-2-20"></a><span class="w">  </span><span class="nt">"files"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
 <a id="__codelineno-2-21" name="__codelineno-2-21" href="#__codelineno-2-21"></a><span class="w">    </span><span class="nt">"result"</span><span class="p">:</span><span class="w"> </span><span class="s2">"logical_left_turn-3_result.json"</span><span class="p">,</span>
 <a id="__codelineno-2-22" name="__codelineno-2-22" href="#__codelineno-2-22"></a><span class="w">    </span><span class="nt">"coverage"</span><span class="p">:</span><span class="w"> </span><span class="s2">"logical_left_turn-3_coverage.json"</span><span class="p">,</span>
@@ -2945,6 +2945,17 @@ logged):</p>
   <code>coverage</code> files of the runs judged. A record that names no coverage file
   is warned about; a coverage file a record names that is missing, or
   cannot be read, is an error (exit code 2).</li>
+<li><code>outcome.invalid</code> is <code>true</code> for a run an invalid condition ended
+  (<code>assertions.invalid</code>, <a href="../usage/#why-a-run-was-invalid">Usage</a>): it did
+  not test the scenario, so <code>scenario-gate</code> leaves it out of every
+  criterion -- <code>min_runs</code>, <code>min_success_rate</code>, the case coverage, the
+  coverage files merged and the trajectory consistency -- and in a
+  comparison it is neither a pass nor a failure of its case. The verdict
+  says how many were left out (<code>invalid_runs</code> in the JSON, "N invalid run(s)
+  left out" in the report). A record written before there were invalid
+  conditions has no <code>invalid</code> and counts as before; one whose <code>invalid</code> is
+  not a JSON boolean is refused, as a malformed <code>passed</code> is. A gate whose
+  runs were all invalid judged none: its <code>min_runs</code> fails.</li>
 <li>The record is compact JSON: a row a tick adds up over a long run.</li>
 </ul>
 <h2 id="judging-scenario-gate">Judging: <code>scenario-gate</code><a class="headerlink" href="#judging-scenario-gate" title="Permanent link">&para;</a></h2>
@@ -3380,7 +3391,7 @@ whatever its <code>gate_record(result, file_stem)</code> method returns (a
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 13:08:59 UTC"><span class="timeago" datetime="2026-12-24T13:08:59+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 13:08:59 UTC">2026-12-24</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 18:20:57 UTC"><span class="timeago" datetime="2026-12-26T18:20:57+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 18:20:57 UTC">2026-12-26</span>
   </span>
 
     
