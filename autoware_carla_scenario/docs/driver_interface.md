@@ -1163,19 +1163,25 @@ its version:
 
 ```json
 {"version": 1, "frame": "local", "key": "<sha256>",
- "crosswalks": [{"id": 901, "left": [[x, y], ...], "right": [[x, y], ...]}]}
+ "crosswalks": [{"id": 901, "left": [[x, y], ...], "right": [[x, y], ...],
+                 "road_m": [2.3, 17.6]}]}
 ```
 
 `id` is the lanelet's, and `left` and `right` its bounds as the map draws
 them, in the `local` frame: they run the way a pedestrian walks across, so
 the crosswalk's two ends -- where one steps onto it from the kerb -- join
-their first points and their last. `key` works as the stop lines' does (its
+their first points and their last. `road_m`, when the crosswalk lies over
+any road, is the stretch of it that does: from the first to the last point
+of its centreline over any road lanelet of the map (a junction's included,
+whatever the route), in metres along it from the middle of its first end
+towards the middle of its last; a crosswalk is often drawn onto the pavement
+past the kerb, and only that stretch is where a pedestrian is crossing. `key` works as the stop lines' does (its
 own digest of the map's content, the offset and the version); a map without
 any writes an empty list; a run that cannot write it says so and goes on.
 
 The STL driver policy reads only a file of the version it knows and gives
 way at the first crosswalk its route crosses while a pedestrian is on it --
-on its stretch over the road, found with the set's `drivable_extent` -- or
+on its stretch over the road, `road_m` -- or
 stands or walks beyond one of its ends (on its stretch over the pavement, or
 within 2 m) without walking away: it
 stops before the crosswalk's near edge and goes on once no pedestrian is at

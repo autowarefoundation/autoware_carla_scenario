@@ -1643,3 +1643,32 @@ def test_a_pedestrian_who_crossed_onto_the_pavement_part_of_a_crosswalk_is_not_w
         assert scalars["crosswalk_active"] == active, k
         if k == 0:
             assert scalars["crosswalk_pedestrians_standing"] == 1.0
+
+
+def test_a_pedestrian_on_the_far_lanes_of_the_crosswalk_is_still_waited_for(tmp_path):
+    """The file says the crosswalk is over the road from y -8 to +8 -- every
+    road lanelet under it, a junction's off the route included -- while the
+    map set's stretch of road the route is on is only y -1.75..1.75: a
+    pedestrian crossing the far lanes is still crossing, and is waited for
+    until off the road."""
+    crosswalk = {**_crosswalk(30.0, half=9.5), "road_m": [1.5, 17.5]}
+    road = _crosswalk_map(tmp_path, [crosswalk], road_y=(-1.75, 1.75))
+    policy = EgoPolicy()
+    steps = [
+        (_walker(32.0, -9.0), 1.0),
+        (_walker(32.0, -4.0, vy=1.4), 1.0),
+        (_walker(32.0, 4.0, vy=1.4), 1.0),
+        (_walker(32.0, 7.9, vy=1.4), 1.0),
+        (_walker(32.0, 8.5), 0.0),
+    ]
+    for k, (walker, active) in enumerate(steps):
+        ctx = context(
+            route=straight_route(),
+            uuid="far-lanes",
+            renderer_data=_with_actors(walker),
+            time_now_us=TIME_NOW_US + 500_000 * k,
+        )
+        scalars = policy.drive(dataclasses.replace(ctx, map=road)).debug_scalars
+        assert scalars["crosswalk_active"] == active, k
+        if k in (2, 3):
+            assert scalars["crosswalk_pedestrians_on"] == 1.0, k

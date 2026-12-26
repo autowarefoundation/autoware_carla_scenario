@@ -367,12 +367,16 @@ collision rules read.
 
 The crosswalk is its stretch over the road.  A map often draws the
 crosswalk onto the pavement past the kerb, and a pedestrian standing there,
-still in its outline, is waiting -- or has crossed -- not on it.  So the
-policy asks the map set where the road is (`drivable_extent`, as for
-lateral offsets), along the crosswalk from where the route crosses it, and
-passes the core where the road's edges cross it (`road_ends`), beside the
-outline's own ends.  Where the map cannot say, the outline is all road, as
-it is where the road reaches past it.
+still in its outline, is waiting -- or has crossed -- not on it.  The
+runtime says which stretch of each crosswalk lies over the road (`road_m`
+in the file: from the first to the last point of its centreline over any
+road lanelet of the map -- every lane it spans, a junction's lanelets and
+those off the route included, and a median between them), and the policy
+passes the core where those edges cross it (`road_ends`), beside the
+outline's own ends.  A file without `road_m` has the policy ask the map set
+instead (`drivable_extent`, as for lateral offsets, along the crosswalk
+from where the route crosses it), which knows only the stretch of road the
+route is on; where neither can say, the outline is all road.
 
 A pedestrian is *at* a crosswalk when
 

@@ -22,6 +22,7 @@ from autoware_carla_scenario.driver.crosswalks import (  # noqa: E402
     crosswalks_document,
     crosswalks_key,
     map_crosswalks,
+    road_stretch,
     write_crosswalks,
 )
 from autoware_carla_scenario.driver.hdmap_files import (  # noqa: E402
@@ -54,7 +55,7 @@ def test_every_crosswalk_is_listed_with_its_bounds(features: Any) -> None:
     """By lanelet id, each bound as the map draws it: across the road."""
     crosswalks = map_crosswalks(features)
     assert [c[0] for c in crosswalks] == [rm.CROSSWALK_W, rm.CROSSWALK_E]
-    _, left, right = crosswalks[0]
+    _, left, right, _ = crosswalks[0]
     assert left == ((-16.0, -7.0), (-16.0, 7.0))
     assert right == ((-14.0, -7.0), (-14.0, 7.0))
 
@@ -158,3 +159,93 @@ def test_the_stl_driver_policy_reads_what_is_written(
         [[-116.0, 193.0], [-114.0, 193.0]],
         [[-116.0, 207.0], [-114.0, 207.0]],
     ]
+
+
+#: A divided road: an eastbound carriageway (y -1.75..1.75), a median, and a
+#: westbound one (y 4..7.5) -- a junction's lanelet, say, which the ego's
+#: route never takes -- under a crosswalk drawn from y = -4 to y = 10 at
+#: x 19..21, onto the pavement either side.
+CROSSWALK = 991
+
+
+def _divided() -> Any:
+    from lanelet2.core import AttributeMap, Lanelet, LaneletMap, LineString3d, Point3d
+
+    ids = iter(range(40_000, 50_000))
+
+    def line(points: list[tuple[float, float]]) -> Any:
+        return LineString3d(
+            next(ids),
+            [Point3d(next(ids), x, y, 0.0) for x, y in points],
+            AttributeMap({"type": "line_thin", "subtype": "solid"}),
+        )
+
+    road = {"type": "lanelet", "subtype": "road", "location": "urban", "one_way": "yes"}
+    lanelet_map = LaneletMap()
+    lanelet_map.add(
+        Lanelet(
+            981,
+            line([(0, 1.75), (40, 1.75)]),
+            line([(0, -1.75), (40, -1.75)]),
+            AttributeMap(road),
+        )
+    )
+    lanelet_map.add(
+        Lanelet(
+            982,
+            line([(40, 4.0), (0, 4.0)]),
+            line([(40, 7.5), (0, 7.5)]),
+            AttributeMap({**road, "turn_direction": "right"}),
+        )
+    )
+    lanelet_map.add(
+        Lanelet(
+            CROSSWALK,
+            line([(19, -4.0), (19, 10.0)]),
+            line([(21, -4.0), (21, 10.0)]),
+            AttributeMap({"type": "lanelet", "subtype": "crosswalk"}),
+        )
+    )
+    return lanelet_map
+
+
+def test_the_stretch_over_the_road_covers_every_road_lanelet_under_it() -> None:
+    """From the near carriageway's far kerb to the far one's: the lanes off
+    the route and the median between included, the pavement past either
+    edge not."""
+    (crosswalk,) = map_crosswalks(_features(_divided()))
+    lanelet_id, _, _, road = crosswalk
+    assert lanelet_id == CROSSWALK
+    assert road is not None
+    assert road[0] == pytest.approx(2.25, abs=0.25)
+    assert road[1] == pytest.approx(11.5, abs=0.25)
+    # Over no road at all: none.
+    assert (
+        road_stretch(((0.0, 50.0), (0.0, 60.0)), ((2.0, 50.0), (2.0, 60.0)), []) is None
+    )
+
+
+def test_the_policy_reads_the_stretch_over_the_road(tmp_path: Path) -> None:
+    """Written as ``road_m`` and read as where the road's edges cross it,
+    whatever the map set says of the route's own stretch of road."""
+    np = pytest.importorskip("numpy")
+    policy = pytest.importorskip("stl_driver.policy")
+
+    _manifest(tmp_path)
+    write_crosswalks(tmp_path, _features(_divided()), (0.0, 0.0), "abc")
+    document = json.loads((tmp_path / CROSSWALKS_FILE).read_text(encoding="utf-8"))
+    (entry,) = document["crosswalks"]
+    assert len(entry["road_m"]) == 2
+    crosswalks = policy._Crosswalks(tmp_path / CROSSWALKS_FILE)
+
+    class _NearCarriagewayOnly:
+        def drivable_extent(
+            self, points: Any, headings: Any, reach_m: float = 20.0
+        ) -> Any:
+            return np.array([1.75]), np.array([1.75])
+
+    route = np.stack([np.linspace(0.0, 40.0, 41), np.zeros(41)], axis=1)
+    (found,) = crosswalks.crossings(route, _NearCarriagewayOnly())
+    (e0, e1) = np.asarray(found["road_ends"])
+    assert e0[:, 1] == pytest.approx([-1.75, -1.75], abs=0.25)
+    assert e1[:, 1] == pytest.approx([7.5, 7.5], abs=0.25)

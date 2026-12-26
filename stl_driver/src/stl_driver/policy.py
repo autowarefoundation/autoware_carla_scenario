@@ -567,7 +567,10 @@ class _Crosswalks:
     lanelet with its id and its two bounds, in the ``local`` frame. The
     bounds run the way a pedestrian walks across, so the crosswalk's ends --
     where one steps onto it from the kerb -- join their first points and
-    their last."""
+    their last. Each may say too which stretch of it lies over the road
+    (``road_m``: from and to, along it from the middle of its first end),
+    over any road lanelet of the map; where the file does not, the map set's
+    ``drivable_extent`` is asked (:meth:`road_ends`)."""
 
     def __init__(self, path: Path) -> None:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -579,6 +582,7 @@ class _Crosswalks:
         self.ids: list[int] = []
         self.outlines: list[np.ndarray] = []
         self.ends: list[list[list[list[float]]]] = []
+        stretches: list[Any] = []
         for entry in data["crosswalks"]:
             left = np.asarray(entry["left"], dtype=np.float64).reshape(-1, 2)
             right = np.asarray(entry["right"], dtype=np.float64).reshape(-1, 2)
@@ -587,6 +591,7 @@ class _Crosswalks:
             if not (np.isfinite(left).all() and np.isfinite(right).all()):
                 continue
             self.ids.append(int(entry["id"]))
+            stretches.append(entry.get("road_m"))
             self.outlines.append(np.concatenate([left, right[::-1]]))
             self.ends.append(
                 [
@@ -597,16 +602,39 @@ class _Crosswalks:
         self.boxes = np.array(
             [[*o.min(axis=0), *o.max(axis=0)] for o in self.outlines], dtype=np.float64
         ).reshape(-1, 4)
-        #: Where the road's edges cross each crosswalk, by index, once asked
-        #: of the map (``None``: it cannot tell).
+        #: Where the road's edges cross each crosswalk, by index: from the
+        #: file's ``road_m``, else once asked of the map (``None``: it cannot
+        #: tell).
         self._on_road: dict[int, list[list[list[float]]] | None] = {}
+        for k, stretch in enumerate(stretches):
+            if stretch is None:
+                continue
+            s0, s1 = (float(v) for v in stretch)
+            if math.isfinite(s0) and math.isfinite(s1) and s0 <= s1:
+                self._on_road[k] = self._shifted(k, s0, s1)
+
+    def _shifted(self, k: int, s0: float, s1: float) -> list[list[list[float]]]:
+        """Crosswalk ``k``'s ends moved along it to ``s0`` and ``s1`` from the
+        middle of its first end, no further than the ends themselves."""
+        (a0, b0), (a1, b1) = (np.asarray(end, dtype=np.float64) for end in self.ends[k])
+        m0, m1 = 0.5 * (a0 + b0), 0.5 * (a1 + b1)
+        length = float(np.linalg.norm(m1 - m0))
+        u = (m1 - m0) / length if length > 0.0 else np.zeros(2)
+        s0 = min(max(s0, 0.0), length)
+        back = length - min(max(s1, s0), length)
+        return [
+            [(a0 + s0 * u).tolist(), (b0 + s0 * u).tolist()],
+            [(a1 - back * u).tolist(), (b1 - back * u).tolist()],
+        ]
 
     def road_ends(self, k: int, point: np.ndarray, road: Any) -> list[list[list[float]]] | None:
         """Where the road's edges cross crosswalk ``k``, as segments across
         it like its ends: a crosswalk is often drawn onto the pavement past
         the kerb, and only its stretch over the road is the crosswalk a
-        pedestrian is on; the rest is where one waits. Found from
-        ``road.drivable_extent`` (the map set's), measured along the
+        pedestrian is on; the rest is where one waits. The file's
+        ``road_m`` where it says, which covers every road lanelet of the map
+        under the crosswalk; else found from ``road.drivable_extent`` (the
+        map set's: the stretch of road the route is on), measured along the
         crosswalk from where the route crosses it (``point``), the outline's
         ends moved along it to the road's edges -- no further than the ends.
         ``None`` where the map cannot tell."""
@@ -638,12 +666,7 @@ class _Crosswalks:
                 and math.isfinite(towards_1)
                 and (towards_0 > 0.0 or towards_1 > 0.0)
             ):
-                s0 = max(t - towards_0, 0.0)
-                back = length - min(t + towards_1, length)
-                on_road = [
-                    [(a0 + s0 * u).tolist(), (b0 + s0 * u).tolist()],
-                    [(a1 - back * u).tolist(), (b1 - back * u).tolist()],
-                ]
+                on_road = self._shifted(k, t - towards_0, t + towards_1)
         self._on_road[k] = on_road
         return on_road
 
