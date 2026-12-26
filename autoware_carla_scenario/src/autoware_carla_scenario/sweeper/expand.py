@@ -24,7 +24,9 @@ The run's own overrides may not set what a drawn case sets
 (:func:`expand_sweep`).
 A batch expanding several scenarios hands each the cases the earlier ones
 drew (``drawn``, an :class:`~autoware_carla_scenario.odd.sampler.OddDraws`),
-so scenarios on one ODD go on from each other rather than draw alike. Each
+so scenarios on one ODD go on from each other rather than draw alike: only
+the draws whose cases the sweep keeps (past ``sweep.relations`` and
+``sweep.case_tags_filter``, not ``sweep.case_index``) are added to it. Each
 drawn case also carries itself, encoded (``++odd_case=...``), for its run to
 record with its outcome; with ``odd_sample.flaky``, part of the cases are
 chosen where the earlier runs left the outcome unsure.
@@ -52,6 +54,7 @@ test suite fanning them out over a cluster.
 
 from __future__ import annotations
 
+import dataclasses
 import difflib
 import logging
 import math
@@ -263,7 +266,12 @@ def expand_sweep(
     weather rules (its ``environment.rules``), which the CARLA weather a
     case is given follows, as its run's does.
     *drawn*, in a batch, holds the cases earlier scenarios drew from the ODD:
-    the sampler goes on from them, and the cases drawn here are added to it.
+    the sampler goes on from them, and the cases drawn here are added to it
+    -- those whose cases survive ``sweep.relations`` and
+    ``sweep.case_tags_filter``, in the order they were drawn, since a case
+    dropped never runs and must not count as covered (#4183).  Not
+    ``sweep.case_index``: every task of an array expands the whole batch and
+    keeps one case, so each must leave the same record.
     *seed* is the run's (the config's ``seed``): the
     draws' when ``odd_sample.seed`` is not given or null, and
     :data:`~autoware_carla_scenario.seed.DEFAULT_SEED` when both are.
@@ -342,6 +350,8 @@ def expand_sweep(
     # The cases the relations judged, and those they kept.
     judged: list[list[str]] = []
     held: list[list[str]] = []
+    # The ODD's draws, recorded in *drawn* once the cases dropped are known.
+    odd_draws: list[_OddDraw] = []
     if sweep.get("route"):
         if lanelet_constraints:
             raise ValueError(
@@ -409,6 +419,7 @@ def expand_sweep(
             config_value=config_value,
             grid=grid,
             sweep_keys=_sweep_set_keys(grid, distributions, base_cases),
+            recorded=odd_draws,
         )
     if solver is not None and base_cases:
         judged = base_cases
@@ -444,8 +455,37 @@ def expand_sweep(
         )
     if grid.tags and base_cases:
         base_cases = _with_case_tags(base_cases, grid, run_overrides, config_value)
-    base_cases = _keep_case(base_cases, index)
-    return [[*case, *arguments] for case in base_cases]
+    kept = _keep_case(base_cases, index)
+    if drawn is not None:
+        # From the cases before case_index keeps one: every task of an array
+        # records alike (#4183).
+        _record_kept_draws(drawn, odd_draws, base_cases)
+    return [[*case, *arguments] for case in kept]
+
+
+@dataclasses.dataclass(frozen=True)
+class _OddDraw:
+    """What ``sweep.odd_sample`` drew (:func:`_with_odd_samples`): the ODD
+    drawn from, the samples in the order drawn, and each one's
+    ``++odd_case`` override, which every case made of it carries."""
+
+    odd: Any
+    samples: list[Any]
+    overrides: list[str]
+
+
+def _record_kept_draws(
+    drawn: OddDraws, odd_draws: Sequence[_OddDraw], cases: Sequence[Sequence[str]]
+) -> None:
+    """Add to *drawn* the samples of *odd_draws* one of *cases* was made of
+    (one sample may make several cases, with distributions; it is kept if
+    any of them is), in the order they were drawn (#4183)."""
+    carried = {override for case in cases for override in case}
+    for draw in odd_draws:
+        drawn.add(
+            draw.odd,
+            [s for s, o in zip(draw.samples, draw.overrides) if o in carried],
+        )
 
 
 def _keep_case(cases: list[list[str]], index: int | None) -> list[list[str]]:
@@ -1233,6 +1273,7 @@ def _with_odd_samples(
     config_value: Callable[[str], Any] | None = None,
     grid: Grid | None = None,
     sweep_keys: Collection[str] = (),
+    recorded: list[_OddDraw] | None = None,
 ) -> list[list[str]]:
     """``odd_sample.count`` cases (as many as base cases by default), each a
     base case -- a lanelet or a route match -- and settings drawn from the ODD.
@@ -1254,7 +1295,11 @@ def _with_odd_samples(
     or a derived term of it reads is refused
     (:func:`_refuse_case_set_grid_keys`).  *sweep_keys* are the keys the
     sweep sets in a case besides the ODD's draw (:func:`_sweep_set_keys`): a
-    cause of the visibility among them has its quantile drawn (#3391)."""
+    cause of the visibility among them has its quantile drawn (#3391).
+
+    The samples drawn are added to *drawn* -- or, with *recorded*, appended
+    to *recorded* instead, for the caller to add those whose cases it keeps
+    (:func:`_record_kept_draws`, #4183)."""
     from openodd import ParameterSpace  # noqa: PLC0415
 
     from ..odd.control_fields import sets_any  # noqa: PLC0415
@@ -1340,7 +1385,10 @@ def _with_odd_samples(
         _refuse_case_set_grid_keys(
             grid, [s.overrides for s in samples], "the ODD sample"
         )
-    if drawn is not None:
+    odd_cases = [f"++{ODD_CASE_KEY}={encode_case(sample, space)}" for sample in samples]
+    if recorded is not None:
+        recorded.append(_OddDraw(sampler.odd, list(samples), odd_cases))
+    elif drawn is not None:
         drawn.add(sampler.odd, samples)
     logger.info(
         "Drew %d case(s) from ODD %s over %s (%s)%s",
@@ -1372,8 +1420,8 @@ def _with_odd_samples(
     # Each run gets its case, to record with its outcome in its coverage file:
     # as it runs it, on the lanelet it is put on.
     return [
-        [*case, *sample.overrides, f"++{ODD_CASE_KEY}={encode_case(sample, space)}"]
-        for case, sample in zip(cases, samples)
+        [*case, *sample.overrides, odd_case]
+        for case, sample, odd_case in zip(cases, samples, odd_cases)
     ]
 
 

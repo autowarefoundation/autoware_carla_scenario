@@ -826,7 +826,13 @@ the batch lists them: with `strategy: coverage` a later scenario counts the
 earlier ones' cases as covered and aims at the buckets and situations they
 left (see [How a case is drawn](#how-a-case-is-drawn)); with
 `strategy: uniform` it draws from a random stream of its own rather than
-repeat their values. Here `cut_in/right`'s 3 cases aim at what
+repeat their values. Only the draws a scenario runs count: one whose cases
+its `sweep.relations` or `sweep.case_tags_filter` drop is left out of the
+record (one that makes several cases, with distributions, counts when any of
+them is kept), so a later scenario still aims at it (#4183).
+`sweep.case_index` does not change the record: every task of an array
+expands the whole batch and keeps one case, so each task goes on from the same
+draws. Here `cut_in/right`'s 3 cases aim at what
 `cut_in/left`'s 3 left uncovered:
 
 ```bash
