@@ -417,13 +417,19 @@ def _differences(
 
 
 def _check_same_config(
-    case: dict[str, Any], cfg: "DictConfig", submit_cwd: str | None = None
+    case: dict[str, Any],
+    cfg: "DictConfig",
+    submit_cwd: str | None = None,
+    launcher: Any = None,
 ) -> None:
     """Refuse a case whose config here is not the one it was submitted with.
 
     A path that differs counts as the same when it is the submitting
     directory's (*submit_cwd*) seen from here, or a file with the content it
-    had where it was submitted (the manifest's ``files``, by SHA-256).
+    had where it was submitted (the manifest's ``files``, by SHA-256).  The
+    message's advice is the batch's launcher's (*launcher*, the manifest's):
+    a Flyte batch takes none of SLURM's ``launcher.export``, ``env`` and
+    ``setup`` (#4210).
 
     Raises:
         RuntimeError: They differ (the environment or the installed scenario
@@ -447,12 +453,24 @@ def _check_same_config(
     same = SameFiles(dict(case.get("files") or {}), submit_cwd)
     differing = _differences(expected, actual, same=same)
     if differing:
+        from ..flyte.settings import is_flyte_launcher  # noqa: PLC0415
+
         shown = ", ".join(differing[:10]) + (" ..." if len(differing) > 10 else "")
+        if is_flyte_launcher(launcher):
+            hint = (
+                "The task's image does not compose the config the image that "
+                "ran prepare did: run both with the same scenario package and "
+                "framework versions, and set environment variables in the "
+                "pod template (docs/flyte.md)"
+            )
+        else:
+            hint = (
+                "The job does not run in the submitting environment: check "
+                "launcher.export, launcher.env and launcher.setup (docs/slurm.md)"
+            )
         raise RuntimeError(
             f"case {case['label']}: its config here differs from the one it was "
-            f"submitted with, at {shown}. The job does not run in the submitting "
-            "environment: check launcher.export, launcher.env and launcher.setup "
-            "(docs/slurm.md)"
+            f"submitted with, at {shown}. {hint}"
         )
 
 
@@ -694,7 +712,7 @@ def _batch_configs(
             continue
         case = manifest["cases"][index]
         cfg = run._compose_config(case["scenario"], list(case["overrides"]))
-        _check_same_config(case, cfg, manifest.get("cwd"))
+        _check_same_config(case, cfg, manifest.get("cwd"), manifest.get("launcher"))
         worker_overrides(cfg, slot, domains if index == first else None)
         found[index] = cfg
     return found
@@ -890,7 +908,7 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
         timeouts = []
         for case in cases:
             cfg = run._compose_config(case["scenario"], list(case["overrides"]))
-            _check_same_config(case, cfg, manifest.get("cwd"))
+            _check_same_config(case, cfg, manifest.get("cwd"), manifest.get("launcher"))
             worker_overrides(cfg, slot, domains)
             # Refused before anything is built, as a local batch refuses it
             # (the submitting process already did, for a batch it checked).

@@ -209,10 +209,13 @@ failed workflow; `collect` fails only when the batch cannot be collected.
   tasks, as SLURM's do). The slot locks -- and the ROS domains, which share
   them -- coordinate the tasks on a node only when `port_lock_dir` is a
   directory every such pod on the node shares: a `hostPath` volume mounted at
-  the same path in each pod. The default, under `/dev/shm`, is the pod's own,
-  so two tasks that start on one slot (two batches, say) may both take it, and
-  co-located pods that ask for one ROS domain all get it. A pod on its own
-  network needs none of this.
+  the same path in each pod. The default, under `/dev/shm`, is the pod's own:
+  in a pod whose PID 1 is its own (the usual case) it is taken, so two tasks
+  that start on one slot (two batches, say) may both take it, and co-located
+  pods that ask for one ROS domain all get it. In a pod with `hostPID: true`,
+  PID 1 is the node's, so the pod's own `/dev/shm` and `/tmp` are refused and
+  the task stops, asking for `port_lock_dir`. A pod on its own network needs
+  none of this.
 
 ## `scenario-flyte`
 

@@ -541,6 +541,46 @@ def test_flyte_is_a_launcher_type() -> None:
     assert not is_flyte_launcher(None)
 
 
+def _config_mismatch(launcher: Any) -> str:
+    """The message of a case whose config in the task differs from the one
+    it was prepared with, under the batch's *launcher*."""
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.slurm.worker import _check_same_config
+
+    case = {"label": "c0", "config": {"ego": {"speed": 10}}, "files": {}}
+    cfg = OmegaConf.create({"ego": {"speed": 12}})
+    with pytest.raises(RuntimeError) as refused:
+        _check_same_config(case, cfg, None, launcher)
+    return str(refused.value)
+
+
+def test_a_config_mismatch_under_flyte_gives_flyte_advice() -> None:
+    """#4210: a Flyte task names the images and the pod template, not
+    SLURM's launcher.export, env and setup, which Flyte refuses."""
+    message = _config_mismatch({"type": "flyte"})
+    assert message.startswith(
+        "case c0: its config here differs from the one it was submitted with, "
+        "at ego.speed. "
+    )
+    assert "image that ran prepare" in message
+    assert "scenario package and framework versions" in message
+    assert "pod template" in message
+    assert "docs/flyte.md" in message
+    for slurm_only in ("launcher.export", "launcher.env", "launcher.setup"):
+        assert slurm_only not in message
+    assert "docs/slurm.md" not in message
+
+
+@pytest.mark.parametrize("launcher", [{"type": "slurm"}, None])
+def test_a_config_mismatch_under_slurm_keeps_its_advice(launcher: Any) -> None:
+    assert _config_mismatch(launcher) == (
+        "case c0: its config here differs from the one it was submitted with, "
+        "at ego.speed. The job does not run in the submitting environment: "
+        "check launcher.export, launcher.env and launcher.setup (docs/slurm.md)"
+    )
+
+
 def test_shipped_flyte_config_is_read() -> None:
     import yaml
 
