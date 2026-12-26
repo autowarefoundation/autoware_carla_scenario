@@ -306,6 +306,8 @@ Scenarios that draw from one ODD go on from each other's draws rather than
 each draw the same cases: with `strategy: coverage` a later scenario aims at
 what the earlier ones left uncovered (see
 [Sampling scenarios from the ODD](odd.md#sampling-scenarios-from-the-odd)).
+A draw whose cases `sweep.relations` or `sweep.case_tags_filter` drop never
+runs, so it is not counted (#4183).
 
 A scenario with more than one case is listed as `name#k` in the summary, and
 `batch_results.json` gives each case its `overrides`. `hydra/sweeper=...` may

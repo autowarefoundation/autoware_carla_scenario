@@ -1839,6 +1839,122 @@ def test_expanding_configs_in_turn_goes_on_from_the_earlier_draws() -> None:
     assert expand_config(cfg) == expand_config(cfg) == first
 
 
+_NOT_NIGHT = 'environment.time_of_day != "night"'
+_TOD = "environment.time_of_day"
+
+
+def _setting(case: list[str], key: str) -> str:
+    return next(o for o in case if o.startswith(f"{key}=")).split("=", 1)[1]
+
+
+def _drawn_of(cases: list[list[str]]) -> list[tuple[int, list[str]]]:
+    """The ODD samples *cases* carry, each once, in their order."""
+    seen = [(s.index, s.overrides) for s in (_decoded(case)[0] for case in cases)]
+    return [d for i, d in enumerate(seen) if d not in seen[:i]]
+
+
+def _batch_record(drawn: OddDraws) -> list[tuple[int, list[str]]]:
+    return [(s.index, s.overrides) for s in drawn.of(default_odd())]
+
+
+def _night_free_batch(**extra: Any) -> tuple[OddDraws, list[list[str]]]:
+    """Scenario a, its night draws dropped (by *extra*), then b, drawing on
+    from what a's cases left uncovered (#4183)."""
+    drawn = OddDraws()
+    sweep: dict[str, Any] = {
+        "odd_sample": {"count": 6, "strategy": "coverage"},
+        **extra,
+    }
+    first = expand_sweep(sweep, None, odd="default", drawn=drawn, seed=1)
+    assert len(first) == 4
+    assert all(_setting(case, _TOD) != "night" for case in first)
+    # Only the draws a's cases run, in the order they were drawn.
+    assert _batch_record(drawn) == _drawn_of(first)
+    second = expand_sweep(
+        {"odd_sample": {"count": 6, "strategy": "coverage"}},
+        None,
+        odd="default",
+        drawn=drawn,
+        seed=1,
+    )
+    return drawn, second
+
+
+def test_draws_the_relations_drop_are_not_counted_as_covered() -> None:
+    """A sample whose cases the relations drop never runs: the batch's record
+    leaves it out, so the next scenario aims at it (#4183)."""
+    drawn, second = _night_free_batch(relations=[_NOT_NIGHT])
+    assert [_setting(case, _TOD) for case in second] == [
+        "night",
+        "night",
+        "dusk",
+        "day",
+        "night",
+        "dawn",
+    ]
+    assert len(drawn.of(default_odd())) == 10
+
+
+def test_draws_the_tag_filter_drops_are_not_counted_as_covered() -> None:
+    drawn, second = _night_free_batch(
+        tags={"lit": _NOT_NIGHT}, case_tags_filter=["lit"]
+    )
+    assert [_setting(case, _TOD) for case in second][:2] == ["night", "night"]
+    assert len(drawn.of(default_odd())) == 10
+
+
+def test_case_index_leaves_the_record_alone() -> None:
+    """Runs that each keep one case with ``sweep.case_index`` all record
+    what the whole expansion keeps."""
+    sweep: dict[str, Any] = {
+        "odd_sample": {"count": 6, "strategy": "coverage"},
+        "relations": [_NOT_NIGHT],
+    }
+    whole = OddDraws()
+    cases = expand_sweep(sweep, None, odd="default", drawn=whole, seed=1)
+    assert _batch_record(whole) == _drawn_of(cases) and len(cases) == 4
+    for index in range(len(cases)):
+        task = OddDraws()
+        (case,) = expand_sweep(
+            {**sweep, "case_index": index}, None, odd="default", drawn=task, seed=1
+        )
+        assert case == cases[index]
+        assert task.of(default_odd()) == whole.of(default_odd())
+
+
+def test_a_sample_is_kept_when_one_of_its_cases_is() -> None:
+    """With distributions, one draw makes several cases; it counts as covered
+    when the filter keeps any of them."""
+    gap = "scenario.gap_m"
+    sweep: dict[str, Any] = {
+        "odd_sample": {"count": 6, "strategy": "coverage"},
+        "constraints": {gap: [{"type": "uniform", "low": 0.0, "high": 10.0}]},
+        "samples": 3,
+        "seed": 4,
+        "tags": {"near": f"{gap} < 3"},
+        "case_tags_filter": ["near"],
+    }
+    drawn = OddDraws()
+    cases = expand_sweep(sweep, None, odd="default", drawn=drawn, seed=1)
+    unfiltered = {k: v for k, v in sweep.items() if k != "case_tags_filter"}
+    every = _drawn_of(expand_sweep(unfiltered, None, odd="default", seed=1))
+    recorded = _batch_record(drawn)
+    assert len(every) == 6 and 0 < len(recorded) < 6
+    # Some of the draws kept had a case of theirs dropped too.
+    assert len(recorded) < len(cases) < 3 * len(recorded)
+    # In the order drawn, each with a case kept.
+    assert recorded == _drawn_of(cases)
+    assert recorded == [d for d in every if d in recorded]
+
+
+def test_nothing_dropped_records_every_draw() -> None:
+    drawn = OddDraws()
+    sweep = {"odd_sample": {"count": 6, "strategy": "coverage"}}
+    cases = expand_sweep(sweep, None, odd="default", drawn=drawn, seed=1)
+    assert len(cases) == 6
+    assert _batch_record(drawn) == _drawn_of(cases)
+
+
 # ---------------------------------------------------------------------------
 # Recording the cases and their outcomes; the flaky search
 # ---------------------------------------------------------------------------
