@@ -224,11 +224,10 @@ this run*; run it again to see the change.
 The first run downloads the bundle (Pyodide, the framework and every wheel
 its run installs, about 46 MB, from this site, PyPI and Pyodide's CDN) and
 takes a minute; later runs in the same tab reuse it. What a run derives from
-the map -- its Lanelet2 height and the sight distances a route search
-measured on it -- is kept in the browser's IndexedDB, so the first run after
-the page is opened again does not work it out again. The browser keeps up to
-64 MiB of it, what was used least recently dropped first; a private window keeps it
-for the tab only.
+the map -- its Lanelet2 height -- is kept in the browser's IndexedDB, so the
+first run after the page is opened again does not work it out again. The
+browser keeps up to 64 MiB of it, what was used least recently dropped
+first; a private window keeps it for the tab only.
 
 The preview's backend is fixed, and it is **not CARLA**: mini-carla, a
 kinematic simulator that speaks CARLA's client API. So:
