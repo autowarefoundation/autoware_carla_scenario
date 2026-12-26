@@ -121,3 +121,57 @@ def test_a_call_that_raises_leaves_its_traceback(
     monkeypatch.setattr(boot, "compare", fail)
     assert boot.call(str(answer), "compare") is False
     assert "ValueError: no such map: 地図" in answer.read_text(encoding="utf-8")
+
+
+def _z_offset_of(
+    boot: ModuleType, tmp_path: Path, name: str, value: float
+) -> tuple[float, Path]:
+    """Map *name*'s z offset read through the cache in the derived dir (*value*
+    when it is worked out), and the cache entry."""
+    from autoware_carla_scenario.maps.z_offset_cache import (
+        cached_z_offset,
+        z_offset_key,
+    )
+
+    lanelet2 = tmp_path / "maps_in" / name / "lanelet2_map.osm"
+    xodr = lanelet2.with_name("map.xodr")
+    lanelet2.parent.mkdir(parents=True, exist_ok=True)
+    lanelet2.write_text(f"<osm name='{name}'/>", encoding="utf-8")
+    xodr.write_text(f"<OpenDRIVE name='{name}'/>", encoding="utf-8")
+    root = Path(boot.derived_dir()) / "z_offset"
+
+    def compute() -> float:
+        return value
+
+    offset = cached_z_offset(lanelet2, xodr, "Town", compute, root=root)
+    return offset, root / f"{z_offset_key(lanelet2, xodr, 'Town')}.json"
+
+
+def test_pruning_keeps_the_z_offset_read_last(boot: ModuleType, tmp_path: Path) -> None:
+    # #4246: A written long ago, B after it, then A read again: A is the one
+    # used last, so a budget of one entry keeps A and drops B.
+    _, a = _z_offset_of(boot, tmp_path, "a", 1.5)
+    os.utime(a, (1_000, 1_000))
+    _, b = _z_offset_of(boot, tmp_path, "b", 2.5)
+    os.utime(b, (2_000, 2_000))
+
+    assert _z_offset_of(boot, tmp_path, "a", 99.0) == (1.5, a)  # a hit
+    assert a.stat().st_mtime > 2_000
+
+    budget = max(a.stat().st_size, b.stat().st_size)
+    report = json.loads(boot.prune_derived(budget))
+
+    assert report["removed"] == [str(b.relative_to(boot.derived_dir()))]
+    assert a.exists() and not b.exists()
+
+
+def test_a_z_offset_that_cannot_be_touched_is_still_read(
+    boot: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _z_offset_of(boot, tmp_path, "a", 1.5)
+
+    def read_only(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError("read-only file system")
+
+    monkeypatch.setattr(os, "utime", read_only)
+    assert _z_offset_of(boot, tmp_path, "a", 99.0)[0] == 1.5

@@ -523,3 +523,27 @@ class TestTheSightCache:
         assert cache.get((3,)) is None
         cache.put((3,), {"right": 4.0})
         assert sight.SightCache(path).get((3,)) == {"right": 4.0}
+
+    def test_a_hit_refreshes_the_file_s_mtime(self, tmp_path: Path) -> None:
+        # #4246: the editor's preview prunes the derived data by mtime, so a
+        # file read is one used.
+        path = tmp_path / "c.jsonl"
+        path.write_text('{"key": "1,2", "sight": {"left": 12.0}}\n')
+        os.utime(path, (1_000, 1_000))
+        cache = sight.SightCache(path)
+        assert cache.get((9,)) is None
+        assert path.stat().st_mtime == 1_000  # a miss is no use
+        assert cache.get((1, 2)) == {"left": 12.0}
+        assert path.stat().st_mtime > 1_000
+
+    def test_a_file_that_cannot_be_touched_is_still_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "c.jsonl"
+        path.write_text('{"key": "1,2", "sight": {"left": 12.0}}\n')
+
+        def read_only(*_args: object, **_kwargs: object) -> None:
+            raise PermissionError("read-only file system")
+
+        monkeypatch.setattr(os, "utime", read_only)
+        assert sight.SightCache(path).get((1, 2)) == {"left": 12.0}
