@@ -1904,8 +1904,8 @@ def test_draws_the_tag_filter_drops_are_not_counted_as_covered() -> None:
 
 
 def test_case_index_leaves_the_record_alone() -> None:
-    """Every task of an array expands the batch and keeps one case: each
-    records what the whole expansion keeps, the same in every task."""
+    """Runs that each keep one case with ``sweep.case_index`` all record
+    what the whole expansion keeps."""
     sweep: dict[str, Any] = {
         "odd_sample": {"count": 6, "strategy": "coverage"},
         "relations": [_NOT_NIGHT],

@@ -831,8 +831,8 @@ its `sweep.relations` or `sweep.case_tags_filter` drop is left out of the
 record (one that makes several cases, with distributions, counts when any of
 them is kept), so a later scenario still aims at it (#4183).
 `sweep.case_index` does not change the record: runs that each expand the
-batch and keep one case with it go on from the same draws. Here `cut_in/right`'s 3 cases aim at what
-`cut_in/left`'s 3 left uncovered:
+batch and keep one case with `sweep.case_index` go on from the same draws.
+Here `cut_in/right`'s 3 cases aim at what `cut_in/left`'s 3 left uncovered:
 
 ```bash
 uv run scenario --multirun 'scenario=cut_in/*' map=town10hd_opt \

@@ -271,7 +271,7 @@ def expand_sweep(
     ``sweep.case_tags_filter``, in the order they were drawn, since a case
     dropped never runs and must not count as covered (#4183).  Not
     ``sweep.case_index``: runs that each expand the batch and keep one case
-    with it must leave the same record.
+    with ``sweep.case_index`` must leave the same record.
     *seed* is the run's (the config's ``seed``): the
     draws' when ``odd_sample.seed`` is not given or null, and
     :data:`~autoware_carla_scenario.seed.DEFAULT_SEED` when both are.
