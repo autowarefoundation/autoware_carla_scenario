@@ -61,7 +61,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional, Sequence
 
-from ..atomic_file import write_text_atomically
+from ..atomic_file import make_staging_dir, write_text_atomically
 from ..git_env import git_environment
 from .source import (
     MapSource,
@@ -862,9 +862,9 @@ class GitMapCache:
         """Clone *source* into a staging directory and move it into place."""
         entry = self.entry_dir(source)
         entry.parent.mkdir(parents=True, exist_ok=True)
-        staging = Path(
-            tempfile.mkdtemp(prefix=f".{entry.name}.", dir=str(entry.parent))
-        )
+        # Not mkdtemp: its 0700 would become the entry's, which the other
+        # users of a shared map root could then not open (#4199).
+        staging = make_staging_dir(entry.parent, f".{entry.name}.")
         worktree = staging / "repo"
         try:
             if source.ref:

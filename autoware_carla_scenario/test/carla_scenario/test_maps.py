@@ -5197,3 +5197,44 @@ class TestMapTipNoteScan:
 
         (entry,) = list_maps(uri, cache=cache)
         assert entry.problem == ""
+
+
+class TestEntryMode:
+    """A cache entry is as readable as any directory its owner makes, not
+    mkdtemp's 0700: the other users of a shared map root open it (#4199)."""
+
+    @pytest.fixture(params=[(0o002, 0o775), (0o022, 0o755)], ids=["002", "022"])
+    def umask(self, request: pytest.FixtureRequest) -> Any:
+        mask, mode = request.param
+        previous = os.umask(mask)
+        try:
+            yield mode
+        finally:
+            os.umask(previous)
+
+    @pytest.fixture
+    def bare(self, tmp_path: Path, origin_repo: Path) -> Path:
+        bare = tmp_path / "bare.git"
+        _git(tmp_path, "clone", "--quiet", "--bare", str(origin_repo), str(bare))
+        return bare
+
+    @pytest.mark.parametrize("ref", ["main", ""], ids=["ref", "default-branch"])
+    def test_a_resolved_entry_has_the_umasks_mode(
+        self, bare: Path, cache: GitMapCache, umask: int, ref: str
+    ) -> None:
+        uri = f"git+file://{bare}{'@' + ref if ref else ''}#autoware_maps/TownA"
+        resolved = resolve_map(uri, cache=cache)
+        repo = next(p for p in resolved.lanelet2_path.parents if p.name == "repo")
+        entry = repo.parent
+        assert entry.parent.name == ".repos"
+        assert entry.stat().st_mode & 0o777 == umask
+        # As everything around it already was.
+        assert entry.parent.stat().st_mode & 0o777 == umask
+        assert repo.stat().st_mode & 0o777 == umask
+        # And any other entry the resolve made.
+        modes = {
+            p.name: p.stat().st_mode & 0o777
+            for p in entry.parent.iterdir()
+            if p.is_dir() and not p.name.startswith(".")
+        }
+        assert modes == dict.fromkeys(modes, umask)

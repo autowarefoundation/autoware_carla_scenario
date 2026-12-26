@@ -49,12 +49,12 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 from xml.etree import ElementTree
 
+from ...atomic_file import make_staging_dir
 from ...utils.cache_entry import publish_entry
 from ...utils.opendrive import sanitize_opendrive
 from ...utils.process_group import kill_group
@@ -323,7 +323,8 @@ def build_network(
         return network
 
     cache_dir.mkdir(parents=True, exist_ok=True)
-    tmp = Path(tempfile.mkdtemp(prefix=f".{key}.", dir=cache_dir))
+    # Not mkdtemp: its 0700 would become the entry's (#4199).
+    tmp = make_staging_dir(cache_dir, f".{key}.")
     try:
         xodr = tmp / "map.xodr"
         xodr.write_text(sanitized, encoding="utf-8")

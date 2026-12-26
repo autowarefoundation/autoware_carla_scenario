@@ -17,10 +17,10 @@ from __future__ import annotations
 import hashlib
 import logging
 import shutil
-import tempfile
 from pathlib import Path
 from typing import Optional
 
+from ..atomic_file import make_staging_dir
 from ..utils.cache_dir import user_cache_dir
 from ..utils.cache_entry import publish_entry
 from ..utils.opendrive import sanitize_opendrive
@@ -92,7 +92,8 @@ def commonroad_map(opendrive: str, cache_dir: Optional[Path] = None) -> Path:
         return path
 
     root.mkdir(parents=True, exist_ok=True)
-    tmp = Path(tempfile.mkdtemp(prefix=f".{key}.", dir=root))
+    # Not mkdtemp: its 0700 would become the entry's (#4199).
+    tmp = make_staging_dir(root, f".{key}.")
     try:
         xodr = tmp / "map.xodr"
         xodr.write_text(sanitized, encoding="utf-8")

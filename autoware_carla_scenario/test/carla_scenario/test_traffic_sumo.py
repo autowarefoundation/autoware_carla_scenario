@@ -10431,3 +10431,34 @@ def test_the_queue_model_passes_a_signal_switched_off(state: str, passes: bool) 
     )
     assert backend._meso_gate("a", "b") is passes
     assert backend._meso_gate("a", "c")  # no signal on the move
+
+
+@pytest.mark.parametrize(
+    "umask, mode", [(0o002, 0o775), (0o022, 0o755)], ids=["002", "022"]
+)
+def test_a_network_cache_entry_has_the_umasks_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, umask: int, mode: int
+) -> None:
+    """#4199: the entry is staged with a plain mkdir, not mkdtemp's 0700, so
+    the other users of a shared cache can open it.  Built by a stand-in
+    netconvert, through its own OpenDRIVE import (roadgen refusing)."""
+    import os
+    import sys
+
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+
+    netconvert = tmp_path / "netconvert"
+    netconvert.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in *--output-file*) echo "<net/>" > network.net.xml;; esac\n'
+    )
+    netconvert.chmod(0o755)
+    monkeypatch.setattr(network_module, "_binary", lambda name: str(netconvert))
+    monkeypatch.setitem(sys.modules, "roadgen", _RefusingRoadgen)
+    previous = os.umask(umask)
+    try:
+        network = network_module.build_network("<OpenDRIVE/>", tmp_path / "cache")
+    finally:
+        os.umask(previous)
+    assert network.net_file.is_file()
+    assert network.net_file.parent.stat().st_mode & 0o777 == mode

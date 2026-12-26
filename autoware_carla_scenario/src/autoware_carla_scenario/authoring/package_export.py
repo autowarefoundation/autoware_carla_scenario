@@ -28,7 +28,6 @@ built in a temporary directory and moved into place only once the checks pass.
 from __future__ import annotations
 
 import logging
-import secrets
 import shutil
 import subprocess
 import sys
@@ -40,6 +39,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
+from ..atomic_file import make_staging_dir
 from ..templating import code_environment
 from ..text_escape import toml_string
 from .framework_pin import Pin, PinResolutionError, resolve_framework_pin
@@ -754,22 +754,6 @@ def _build_wheelhouse(
         ) from exc
 
 
-def _staging_dir(parent: Path, prefix: str) -> Path:
-    """Create a new, empty directory in *parent* named *prefix* and a random
-    suffix, as ``tempfile.mkdtemp`` does, but with a plain ``mkdir``: its
-    mode is the umask's (``0o777 & ~umask``), not mkdtemp's 0700.  The
-    staging directories are moved into place as the package and its
-    wheelhouse, which must be as readable as any directory their owner
-    creates (#2582)."""
-    while True:
-        path = parent / f"{prefix}{secrets.token_hex(4)}"
-        try:
-            path.mkdir()
-        except FileExistsError:
-            continue
-        return path
-
-
 def _occupied(path: Path) -> bool:
     """Whether anything, a dangling symlink included, is at *path* (#3664).
 
@@ -910,7 +894,7 @@ def _export_from_template(
         "and `scenario-document export` for a wheelhouse."
     )
     parent.mkdir(parents=True, exist_ok=True)
-    staging = _staging_dir(parent, f".{names['package_name']}.export-")
+    staging = make_staging_dir(parent, f".{names['package_name']}.export-")
     try:
         files = _write_package_tree(
             staging, document, names, pin, template.uv, warnings, upgrade_workflow
@@ -1097,10 +1081,11 @@ def export_package(
     # staging one level deeper and then moving would leave a lockfile whose
     # relative paths no longer resolve.  So a scaffold's holder directory
     # (scaffold.generator) cannot be used here; both are made with a plain
-    # mkdir instead (:func:`_staging_dir`), with the umask's mode (#2582).
-    staging = _staging_dir(parent, f".{names['package_name']}.export-")
+    # mkdir instead (atomic_file.make_staging_dir), with the umask's mode
+    # (#2582).
+    staging = make_staging_dir(parent, f".{names['package_name']}.export-")
     try:
-        wheelhouse_staging = _staging_dir(
+        wheelhouse_staging = make_staging_dir(
             parent, f".{names['package_name']}_wheelhouse.-"
         )
     except BaseException:
