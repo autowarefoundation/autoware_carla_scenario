@@ -3650,6 +3650,11 @@ lanelet with a <code>turn_direction</code> tag):</p>
 <td>Whether an opposite-direction lane runs beside the road, on every lanelet of the segment (<code>yes</code>) or on none (<code>no</code>).</td>
 </tr>
 <tr>
+<td><code>opposite_lane_gap</code></td>
+<td><code>{min, max}</code> metres</td>
+<td>How wide the unmapped area between the road and its opposite lane is, on <strong>every</strong> lanelet of the segment, abreast of its middle (<a href="#opposite-lanes">Opposite lanes</a>): 0 where they share a bound, a median's width where the map leaves one between them. A lanelet with no opposite lane holds no range, so the key asks for one; <code>opposite_lane: "no"</code> with it is refused. <code>{max: 2.5}</code> reads "an opposite lane a driver crossing at most 2.5 m of unmapped ground can pull into".</td>
+</tr>
+<tr>
 <td><code>shape</code></td>
 <td><code>any</code> / <code>straight</code> / <code>curved_left</code> / <code>curved_right</code></td>
 <td>By the <strong>net heading change</strong> from the segment's start point to its end point: within +-15 deg is <code>straight</code>, above +15 deg (anticlockwise) <code>curved_left</code>, below -15 deg <code>curved_right</code>. An S-bend with no net change reads straight. The turn is added up along the segment, so a loop ramp turning 270 deg left is <code>curved_left</code> (#3216).</td>
@@ -5789,6 +5794,17 @@ lanelet actually abreast. Both sides are looked at, so a left-hand-traffic map
 (opposite road on the right) answers the same way as a right-hand one. For
 the search's <code>opposite_lane</code>, a lanelet "has" an opposite lane when one is
 abreast of its middle.</p>
+<p>The gap to it (<code>opposite_lane_gap</code>) is measured there too: from the outer
+bound of the outermost same-direction lane on the opposite road's side --
+the bound's point nearest the point abreast on that lane's centreline -- to
+the opposite lanelet. It is 0 where the two share that bound (or the
+opposite lanelet reaches over it) and the width of what lies between them
+otherwise: a median, or ground the map does not map. An opposite lane is
+found across a gap of up to <strong>5 m</strong> (the 1 m probe and the 4 m it is looked
+for within), so a road whose two directions a median parts reads
+<code>opposite_lane: "yes"</code>; a segment that needs the ego to
+pull into the opposite lane -- to pass a parked car -- bounds the gap by
+what the driver crosses.</p>
 <h3 id="sides-named-by-the-traffic">Sides named by the traffic<a class="headerlink" href="#sides-named-by-the-traffic" title="Permanent link">&para;</a></h3>
 <p>A placement's <code>side</code> names a side of the lane: <code>left</code> or <code>right</code> of its
 direction of travel, which ties the document to one traffic direction -- a
@@ -6072,7 +6088,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 15:18:36 UTC"><span class="timeago" datetime="2026-12-26T15:18:36+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 15:18:36 UTC">2026-12-26</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 18:19:07 UTC"><span class="timeago" datetime="2026-12-26T18:19:07+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 18:19:07 UTC">2026-12-26</span>
   </span>
 
     
