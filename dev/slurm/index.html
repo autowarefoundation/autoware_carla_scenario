@@ -3123,7 +3123,7 @@ expanded.</p>
 <tr>
 <td><code>port_lock_dir</code></td>
 <td><code>null</code></td>
-<td>where the slots' locks are; <code>null</code>: <code>/dev/shm/acs-slurm-ports-&lt;uid&gt;</code> (per user, so slots are exclusive among your own tasks only), else <code>/tmp/acs-slurm-ports-&lt;uid&gt;</code>, each used only if private; users sharing nodes set one group directory (<a href="#ports">Ports</a>)</td>
+<td>where the slots' locks are; <code>null</code>: <code>/dev/shm/acs-slurm-ports-&lt;uid&gt;</code> (per user, so slots are exclusive among your own tasks only), else <code>/tmp/acs-slurm-ports-&lt;uid&gt;</code>, each used only if private and not the job's own (set one under <code>job_container/tmpfs</code>); users sharing nodes set one group directory (<a href="#ports">Ports</a>)</td>
 </tr>
 </tbody>
 </table>
@@ -3371,20 +3371,36 @@ of an array start on different slots. It takes one only when no other task
 using the same lock directory holds it (an exclusive lock,
 <code>&lt;lock dir&gt;/autoware_carla_scenario-port-&lt;base&gt;.lock</code>, which goes when the
 task's process does) and none of its ports is bound; else the next. The lock
-directory must be one every job on the node sees, which <code>/tmp</code> is not where
-SLURM gives each job a private one (<code>job_container/tmpfs</code>): it is
+directory must be one every job on the node sees: it is
 <code>/dev/shm/acs-slurm-ports-&lt;uid&gt;</code> (or <code>/tmp/acs-slurm-ports-&lt;uid&gt;</code> where that
 cannot be made), or <code>launcher.port_lock_dir</code>. The default range, 20000-29999, is below Linux's
 ephemeral ports.</p>
+<p>Where SLURM gives each job a private <code>/tmp</code> <strong>and</strong> a private <code>/dev/shm</code> --
+<code>JobContainerType=job_container/tmpfs</code> or <code>namespace/linux</code>, whose <code>Dirs</code>
+default to both -- neither default is one every job sees, and tasks on one
+node would take the same slot and the same <a href="#ros-domains">ROS domains</a>. A
+task therefore checks that the default directory is on the same mount as for
+the node's PID 1 (<code>/proc/self/mountinfo</code> against <code>/proc/1/mountinfo</code>), and
+stops with an error asking for <code>launcher.port_lock_dir</code> when neither is --
+even a task alone on its node, as another job of yours may start beside it.
+Set it to a node-local directory the plugin does not privatise, for example
+<code>/var/tmp/acs-slurm-ports-&lt;uid&gt;</code> (unless your site lists <code>/var/tmp</code> in <code>Dirs</code>).
+Where PID 1's mount table cannot be read, the default is taken unchecked.
+The check cannot tell either where a job has a PID namespace of its own
+(<code>namespace/linux</code> with <code>clone_ns_flags=CLONE_NEWPID</code>): PID 1 is then the
+job's, with the job's mounts, so set <code>port_lock_dir</code> there. A <code>slurmd</code> in a
+container that sees the host's processes but not its IPC namespace
+(<code>--pid=host</code> without <code>--ipc=host</code>) has a <code>/dev/shm</code> of its own, so its tasks
+are refused and need <code>port_lock_dir</code> too.</p>
 <p>The default lock directory is per user, so slots and <a href="#ros-domains">ROS domains</a>
 are exclusive among <strong>your own</strong> tasks only. Another user's
 task on the same node may take the same slot: the check that none of its ports is bound stops
 that only once the other task's CARLA has bound them, tens of seconds after
 it took the slot. Users who share nodes set <code>launcher.port_lock_dir</code> to one
 directory they all write to, for example a group's own:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>mkdir<span class="w"> </span>-p<span class="w"> </span>/dev/shm/acs-slurm-ports-mygroup
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>chgrp<span class="w"> </span>mygroup<span class="w"> </span>/dev/shm/acs-slurm-ports-mygroup
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>chmod<span class="w"> </span><span class="m">2770</span><span class="w"> </span>/dev/shm/acs-slurm-ports-mygroup<span class="w">   </span><span class="c1"># group-only, setgid, no sticky bit</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>mkdir<span class="w"> </span>-p<span class="w"> </span>/var/tmp/acs-slurm-ports-mygroup<span class="w">   </span><span class="c1"># node-local, seen by every job</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>chgrp<span class="w"> </span>mygroup<span class="w"> </span>/var/tmp/acs-slurm-ports-mygroup
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>chmod<span class="w"> </span><span class="m">2770</span><span class="w"> </span>/var/tmp/acs-slurm-ports-mygroup<span class="w">   </span><span class="c1"># group-only, setgid, no sticky bit</span>
 </code></pre></div>
 <p>The lock files are created <code>0644</code> less your umask, so keep a umask that
 leaves them readable by the group (<code>022</code>, <code>002</code> or <code>027</code>). Do not use a
@@ -3539,7 +3555,7 @@ another's <code>auto</code> build uses it rather than build again.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 21, 2026 04:54:19 UTC"><span class="timeago" datetime="2026-12-21T04:54:19+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 21, 2026 04:54:19 UTC">2026-12-21</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 14:27:54 UTC"><span class="timeago" datetime="2026-12-26T14:27:54+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 14:27:54 UTC">2026-12-26</span>
   </span>
 
     
