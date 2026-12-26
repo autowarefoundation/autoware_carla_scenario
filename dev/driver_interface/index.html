@@ -1886,6 +1886,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#crosswalks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Crosswalks
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2926,6 +2937,17 @@
     <span class="md-ellipsis">
       
         Stop lines no light governs: stop_lines.json
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#crosswalks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Crosswalks
       
     </span>
   </a>
@@ -4319,6 +4341,21 @@ Version 2 also listed a detection area's line, which the policy did not stop
 at; version 3 leaves it out. What the
 policy does is what <code>temporary_stop_at_stop_lines</code> checks (<code>stop_duration</code>
 1 s at no more than <code>speed_threshold</code> 0.1 m/s).</p>
+<h4 id="crosswalks">Crosswalks<a class="headerlink" href="#crosswalks" title="Permanent link">&para;</a></h4>
+<p>Pedestrians reach the policy as actors (<code>renderer_data.actors</code>, their
+<code>type_id</code> starting <code>walker.</code>), but nothing on the wire says where a crosswalk
+is, and the protocol stays carla-driver-interface's (a superset of
+alpasim's): it is not extended for this. Nothing more is written into the
+set either: the STL driver policy reads the crosswalks -- the lanelets of
+<code>subtype=crosswalk</code> -- from the set's Lanelet2 map (<code>ctx.map</code>), in its
+<code>local</code> frame, as it reads the junctions and the barrier lines, once per map.
+It gives way at the first crosswalk its route crosses while a pedestrian is
+on it -- on its stretch over the road, over any road lanelet of the map, a
+junction's included -- or stands or walks beyond one of its ends (on its
+stretch over the pavement, or within 2 m) without walking away: it stops
+before the crosswalk's near edge and goes on once no pedestrian is at it
+(<code>yield_at_crosswalk</code>, <a href="https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/stl_driver/docs/RULES.md">stl_driver/docs/RULES.md</a>).
+A set without a Lanelet2 map, or a run without pedestrians, drives as before.</p>
 <h3 id="diagnostics-coming-back">Diagnostics coming back<a class="headerlink" href="#diagnostics-coming-back" title="Permanent link">&para;</a></h3>
 <p><code>DriveResponse.debug_info.unstructured_debug_info</code> is decoded as
 <code>carla_driver.v0.CarlaDriveDebugInfo</code> when it parses as one, surfacing the policy's name,
@@ -4581,7 +4618,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 25, 2026 16:40:05 UTC"><span class="timeago" datetime="2026-12-25T16:40:05+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 25, 2026 16:40:05 UTC">2026-12-25</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 09:08:01 UTC"><span class="timeago" datetime="2026-12-26T09:08:01+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 09:08:01 UTC">2026-12-26</span>
   </span>
 
     
