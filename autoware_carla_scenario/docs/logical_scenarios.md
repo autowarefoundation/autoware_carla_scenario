@@ -2005,6 +2005,78 @@ another), under `.derived/sight` in the map cache root
 ([maps.md](maps.md)). `AUTOWARE_CARLA_SCENARIO_SIGHT_CACHE` names another
 directory, or `0` keeps none.
 
+### Blind spots during the run
+
+A sight distance is the map's: it picks a junction before the run, against
+what never moves. What a parked truck, a bus passing by or a queue of cars
+hides changes tick by tick, and is asked during the run by two conditions
+(category *Relative*), as a trigger or an assertion:
+
+* **`entity_sight`** (*Entity in sight*): whether `observer` sees the entity
+  `target`.
+* **`place_sight`** (*Place in sight*): whether `observer` would see something
+  standing at a place (`route_pose`, or `lanelet_id`, `s` and `t`), a box of
+  `length` x `width` x `height` (a pedestrian's by default: 0.6 x 0.6 x
+  1.7 m). For what is not in the scene yet.
+
+With `state: HIDDEN` (the default) the condition holds while the target is in
+a blind spot; with `state: VISIBLE`, while some of it is seen. What hides is
+in two layers:
+
+* **`DYNAMIC`**: the **bounding box** of every other vehicle, pedestrian and prop
+  (`static.prop.*`) in the scene, moving or not, where it stands on that tick,
+  in three dimensions: an adult's head is seen over a low car, a child behind
+  it is not. The observer and the target hide nothing, and neither does an
+  entity still parked under the map.
+  A parked car is an actor too, so it is in this layer.
+* **`STATIC`**: the map's **static background**, its point cloud map (as for a
+  sight distance, above). A CARLA map's own building meshes are never read.
+
+`layer` says which hides, so a scenario of the map's blind spots and one of the
+traffic's can be written apart:
+
+| `layer` | What hides | On a map without a point cloud map |
+|---|---|---|
+| `ALL` (default) | Both, each sight line cut by either | Road users and props only (said once in the log) |
+| `DYNAMIC` | Road users and props only, as if there were no buildings | The same |
+| `STATIC` | The static background only, as if the road were empty | The run fails, saying so: nothing could ever hide |
+
+To ask that the traffic hides what the map alone does not, put a `DYNAMIC`
+`HIDDEN` card and a `STATIC` `VISIBLE` one under an `all`.
+
+The observer looks all round, at any distance, from `eye_height` (1.2 m) above
+the bottom of its box, at its middle. It sees the target when the straight line
+to any of 18 points of the target's box is not cut: its centre, corners and
+side middles seen from above, at half its height and at its top. So a target
+half hidden is seen, and two vehicles can hide together what neither hides
+alone. Put an `entity_distance` or `distance` condition beside it for a range.
+While an entity it names is not in the scene, neither state holds. Its details
+in the run's result (`hidden_by`) name what cut a line of sight.
+
+This Spawn card brings a pedestrian in only while the place it steps out from
+is hidden from the ego, by a truck passing by, say:
+
+```yaml
+- id: pedestrian_enters
+  type: spawn
+  actor: pedestrian
+  trigger:
+    type: all
+    children:
+      - type: distance
+        params: {entity: ego, route_pose: "roadside anchor=junction:0:entry ds=-10 side=left", distance: 40.0}
+      - type: place_sight
+        params: {observer: ego, route_pose: "roadside anchor=junction:0:entry ds=-10 side=left"}
+  params:
+    route_pose: "roadside anchor=junction:0:entry ds=-10 side=left"
+```
+
+Once it is in the scene, `entity_sight` with `state: VISIBLE` holds from when it
+comes into the ego's view. These conditions say what is hidden, not what the
+ego's driver is told: that is `driver.actor_sensors` and
+`driver.actor_occlusion`
+([driver_interface.md](driver_interface.md#reporting-only-what-the-sensors-see)).
+
 ### Junction forms
 
 A junction's **arms** are the roads meeting it. Each path through it -- the

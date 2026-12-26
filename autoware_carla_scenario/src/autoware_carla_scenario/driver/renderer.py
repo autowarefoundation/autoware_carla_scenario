@@ -43,13 +43,14 @@ import numpy as np
 import numpy.typing as npt
 from carla_driver_interface.protocol import carla_driver_pb2, common_pb2
 
-from ..coordinate.map_manager import MapManager, run_carla_map
+from ..coordinate.map_manager import run_carla_map
 from ..kinematics.vector import Vector3
 from ..kinematics.walker_motion import WalkerVelocities, is_walker
 from ..perception_fault import PerceivedCategory, perception_fault, renderer_type_id
-from ..utils.clearance import HIDDEN_BELOW_M
+from ..utils.clearance import BODY_PATTERNS, HIDDEN_BELOW_M
 from ..utils.traffic_light import traffic_light_state_name
-from .actor_visibility import ActorFootprint, StaticBackground, visible_actors
+from ..route.sight import static_background
+from .actor_visibility import ActorFootprint, visible_actors
 from .base import DriverClientConfig, PolicyStep
 from .geometry import Pose
 from .observation import to_local_pose, to_local_vector
@@ -113,14 +114,6 @@ _WEATHER_FIELDS = (
     "fog_density",
     "wetness",
 )
-
-#: The road users and obstacles reported to the policy, as CARLA blueprint
-#: patterns: other vehicles, pedestrians and the props a scenario puts on the
-#: road (cones, barriers, boxes).  Nothing else in the world is something to
-#: drive around: a walker's AI controller (``controller.ai.walker``) is not a
-#: body, sensors ride on actors, and the spectator and traffic lights and signs
-#: are not in the way.
-_ACTOR_PATTERNS: Tuple[str, ...] = ("vehicle.*", "walker.*", "static.prop.*")
 
 
 class RendererDataBuilder:
@@ -397,7 +390,7 @@ class RendererDataBuilder:
         """Every other road user and prop within the horizon, in the local frame.
 
         Vehicles (``vehicle.*``), pedestrians (``walker.*``) and the props a
-        scenario places (``static.prop.*``, :data:`_ACTOR_PATTERNS`), each told
+        scenario places (``static.prop.*``, :data:`BODY_PATTERNS`), each told
         apart by its ``type_id``.  Not the ego, not a walker's AI controller,
         a sensor or the spectator; and not an actor parked under the map
         (hidden): one whose CARLA ``z`` is below ``HIDDEN_BELOW_M``
@@ -552,9 +545,7 @@ class RendererDataBuilder:
         # One fetch from the server; CARLA's filter matches type_ids locally.
         world_actors = self._world.get_actors()
         actors = [
-            actor
-            for pattern in _ACTOR_PATTERNS
-            for actor in world_actors.filter(pattern)
+            actor for pattern in BODY_PATTERNS for actor in world_actors.filter(pattern)
         ]
         walker_ids: set[int] = set()
         for actor in actors:
@@ -640,36 +631,6 @@ class RendererDataBuilder:
             background=self._background,
         )
         return [candidate for candidate, flag in zip(candidates, seen) if flag]
-
-
-def static_background() -> Optional[StaticBackground]:
-    """The run's static background, for ``driver.actor_occlusion``: that of
-    the Lanelet2 map :class:`MapManager` read
-    (:func:`~autoware_carla_scenario.route.sight.pack_background`), placed in
-    the local frame; ``None`` on a map without one (or none loaded)."""
-    from ..route.sight import pack_background  # noqa: PLC0415 -- lanelet2
-
-    manager = MapManager.get_instance()
-    try:
-        source = manager.lanelet2_path
-        offset = (*manager.mgrs_offset, manager.z_offset)
-    except RuntimeError:
-        return None
-    background = pack_background(source)
-    if background is None:
-        logger.info(
-            "driver.actor_occlusion: %s is not a content pack's Autoware map with "
-            "a point cloud map, so only road users hide one another",
-            source,
-        )
-        return None
-    logger.info(
-        "driver.actor_occlusion: road users are hidden behind the static "
-        "background of %s too (%d occupied voxels)",
-        source,
-        len(background.occlusion),
-    )
-    return StaticBackground(background.occlusion, offset)
 
 
 def _vec3(values: npt.NDArray[np.float64]) -> common_pb2.Vec3:

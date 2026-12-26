@@ -10281,6 +10281,345 @@
       "accepts_children": false
     },
     {
+      "type_id": "entity_sight",
+      "title": "Entity in sight",
+      "category": "Relative",
+      "visual": {
+        "metric": "Sight",
+        "subject": "observer",
+        "target": "target",
+        "target_prefix": "",
+        "rule": null,
+        "value": null,
+        "value_label": "",
+        "unit": "",
+        "details": [
+          "state",
+          "layer",
+          "eye_height"
+        ]
+      },
+      "fields": [
+        {
+          "name": "observer",
+          "label": "Observer",
+          "kind": "entity",
+          "default": null,
+          "options": [],
+          "unit": "",
+          "help": "",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "target",
+          "label": "Target",
+          "kind": "entity",
+          "default": null,
+          "options": [],
+          "unit": "",
+          "help": "",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "state",
+          "label": "Is",
+          "kind": "select",
+          "default": "HIDDEN",
+          "options": [
+            {
+              "value": "HIDDEN",
+              "label": "Hidden (in a blind spot)"
+            },
+            {
+              "value": "VISIBLE",
+              "label": "Visible"
+            }
+          ],
+          "unit": "",
+          "help": "Hidden: every line of sight to it is cut by another road user's or prop's bounding box, or by the static background.  Visible: some of it is seen.",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "eye_height",
+          "label": "Eye height",
+          "kind": "number",
+          "default": 1.2,
+          "options": [],
+          "unit": "m",
+          "help": "Above the bottom of the observer's bounding box, at its middle.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": 0.0,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "layer",
+          "label": "Hidden by",
+          "kind": "select",
+          "default": "ALL",
+          "options": [
+            {
+              "value": "ALL",
+              "label": "Road users, props and static background"
+            },
+            {
+              "value": "DYNAMIC",
+              "label": "Road users and props only"
+            },
+            {
+              "value": "STATIC",
+              "label": "Static background only"
+            }
+          ],
+          "unit": "",
+          "help": "Which layer hides.  Road users and props: their bounding boxes, moving or not.  Static background: the buildings, walls and hedges of the point cloud map of a content pack's Autoware map; alone, it is refused at run time on a map without one.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        }
+      ],
+      "kind": "leaf",
+      "min_children": 0,
+      "max_children": 0,
+      "description": "Whether one entity sees another, or has it in a blind spot: behind the bounding box of another road user or prop, moving or not, or behind the map's static background.",
+      "accepts_children": false
+    },
+    {
+      "type_id": "place_sight",
+      "title": "Place in sight",
+      "category": "Relative",
+      "visual": {
+        "metric": "Sight",
+        "subject": "observer",
+        "target": "lanelet_id",
+        "target_prefix": "Lanelet",
+        "rule": null,
+        "value": null,
+        "value_label": "",
+        "unit": "",
+        "details": [
+          "s",
+          "state",
+          "layer",
+          "eye_height"
+        ]
+      },
+      "fields": [
+        {
+          "name": "observer",
+          "label": "Observer",
+          "kind": "entity",
+          "default": null,
+          "options": [],
+          "unit": "",
+          "help": "",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "route_pose",
+          "label": "Route pose",
+          "kind": "route_trajectory",
+          "default": null,
+          "options": [],
+          "unit": "",
+          "help": "The place as one route vertex ('kind key=value ...', as Route vertices take them), placed on the scenario's route (one without an anchor follows the ego, placed afresh every tick); it takes the place of lanelet, s and t.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "lanelet_id",
+          "label": "Lanelet",
+          "kind": "lanelet",
+          "default": 0,
+          "options": [],
+          "unit": "",
+          "help": "The lanelet holding the place (with no route pose).",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "s",
+          "label": "s",
+          "kind": "number",
+          "default": 0.0,
+          "options": [],
+          "unit": "m",
+          "help": "Along the lanelet from its start.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "t",
+          "label": "t",
+          "kind": "number",
+          "default": 0.0,
+          "options": [],
+          "unit": "m",
+          "help": "Off the centreline, positive to the left.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "state",
+          "label": "Is",
+          "kind": "select",
+          "default": "HIDDEN",
+          "options": [
+            {
+              "value": "HIDDEN",
+              "label": "Hidden (in a blind spot)"
+            },
+            {
+              "value": "VISIBLE",
+              "label": "Visible"
+            }
+          ],
+          "unit": "",
+          "help": "Hidden: every line of sight to it is cut by another road user's or prop's bounding box, or by the static background.  Visible: some of it is seen.",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "length",
+          "label": "Length",
+          "kind": "number",
+          "default": 0.6,
+          "options": [],
+          "unit": "m",
+          "help": "Of what is to stand there, along its heading: a walker's.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": 0.0,
+          "maximum": null
+        },
+        {
+          "name": "width",
+          "label": "Width",
+          "kind": "number",
+          "default": 0.6,
+          "options": [],
+          "unit": "m",
+          "help": "",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": 0.0,
+          "maximum": null
+        },
+        {
+          "name": "height",
+          "label": "Height",
+          "kind": "number",
+          "default": 1.7,
+          "options": [],
+          "unit": "m",
+          "help": "",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": 0.0,
+          "maximum": null
+        },
+        {
+          "name": "eye_height",
+          "label": "Eye height",
+          "kind": "number",
+          "default": 1.2,
+          "options": [],
+          "unit": "m",
+          "help": "Above the bottom of the observer's bounding box, at its middle.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": 0.0,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "layer",
+          "label": "Hidden by",
+          "kind": "select",
+          "default": "ALL",
+          "options": [
+            {
+              "value": "ALL",
+              "label": "Road users, props and static background"
+            },
+            {
+              "value": "DYNAMIC",
+              "label": "Road users and props only"
+            },
+            {
+              "value": "STATIC",
+              "label": "Static background only"
+            }
+          ],
+          "unit": "",
+          "help": "Which layer hides.  Road users and props: their bounding boxes, moving or not.  Static background: the buildings, walls and hedges of the point cloud map of a content pack's Autoware map; alone, it is refused at run time on a map without one.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        }
+      ],
+      "kind": "leaf",
+      "min_children": 0,
+      "max_children": 0,
+      "description": "Whether an entity would see something standing at a place, or has the place in a blind spot -- where an entity is to appear, so it is brought in unseen, behind a truck passing by, say.",
+      "accepts_children": false
+    },
+    {
       "type_id": "relative_speed",
       "title": "Relative speed",
       "category": "Relative",

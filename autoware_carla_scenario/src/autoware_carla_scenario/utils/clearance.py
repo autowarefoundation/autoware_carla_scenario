@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     import typesafe_carla.carla as carla
 
 __all__ = [
+    "BODY_PATTERNS",
     "HIDDEN_BELOW_M",
     "KERB_SHIFT_MAX_M",
     "KERB_SHIFT_STEP_M",
@@ -50,6 +51,15 @@ __all__ = [
 #: spawned hidden and not yet brought in.  The one definition (#2191): an actor
 #: is hidden when ``z < HIDDEN_BELOW_M``, and in the world otherwise.
 HIDDEN_BELOW_M: float = -100.0
+
+#: The type ids of the bodies on and beside the road, as ``ActorList.filter``
+#: patterns: vehicles, pedestrians and the props a scenario puts on the road
+#: (cones, barriers, boxes).  What a policy is told of, and what hides
+#: something from a road user.  Nothing else in the world is something to
+#: drive around: a walker's AI controller (``controller.ai.walker``) is not a
+#: body, sensors ride on actors, and the spectator and traffic lights and signs
+#: are not in the way.
+BODY_PATTERNS: tuple[str, ...] = ("vehicle.*", "walker.*", "static.prop.*")
 
 #: How far (m) one road user's box may be clear of another's in height and
 #: still be on the same level of road (#1580).  The same idea as

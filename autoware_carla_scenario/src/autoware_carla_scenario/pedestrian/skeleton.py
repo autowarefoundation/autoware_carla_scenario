@@ -25,6 +25,8 @@ from typing import Optional, Sequence
 
 import typesafe_carla.carla as carla
 
+from ..utils.body_axes import body_axes
+
 __all__ = [
     "BONE_CHILDREN",
     "CARLA_BONES",
@@ -116,17 +118,7 @@ Vector = tuple[float, float, float]
 def rotation_matrix(rotation: "carla.Rotation") -> Matrix:
     """*rotation*'s matrix, as Unreal's ``FRotationMatrix``: its columns are
     the forward, right and up axes, in CARLA's coordinates."""
-    p, y, r = (
-        math.radians(rotation.pitch),
-        math.radians(rotation.yaw),
-        math.radians(rotation.roll),
-    )
-    sp, cp = math.sin(p), math.cos(p)
-    sy, cy = math.sin(y), math.cos(y)
-    sr, cr = math.sin(r), math.cos(r)
-    forward = (cp * cy, cp * sy, sp)
-    right = (sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp)
-    up = (-(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp)
+    forward, right, up = body_axes(rotation.pitch, rotation.yaw, rotation.roll)
     return (
         (forward[0], right[0], up[0]),
         (forward[1], right[1], up[1]),

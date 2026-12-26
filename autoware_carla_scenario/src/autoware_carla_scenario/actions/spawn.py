@@ -67,6 +67,7 @@ from ..trajectory.resolve import (
     resolve_along_lane,
     resolve_position,
     road_height,
+    road_height_near,
 )
 from ..utils.clearance import HIDDEN_BELOW_M
 from .base import BaseAction, TickTiming
@@ -963,7 +964,7 @@ class SpawnAction(BaseAction):
         # crosswalk or roadside route pose) is on the road surface under it,
         # as a trajectory's vertex is (#3441).
         if z0 is None:
-            due_z = _road_z(world, x0, y0, _height_hint(position, reference))
+            due_z = road_height_near(world, x0, y0, _height_hint(position, reference))
         else:
             due_z = float(z0)
         due_yaw = 0.0
@@ -1010,7 +1011,7 @@ class SpawnAction(BaseAction):
                 further: Lanelet2Pose = on
                 x1, y1, z1, yaw1 = resolve_position(further, reference.pose)
                 if z1 is None:
-                    there_z = _road_z(world, x1, y1, due_z)
+                    there_z = road_height_near(world, x1, y1, due_z)
                 else:
                     there_z = float(z1)
                 there_yaw = 0.0
@@ -1155,20 +1156,6 @@ def _height_hint(
         return float(reference.pose(against).z)
     except ValueError:
         return 0.0
-
-
-def _road_z(world: "carla.World", x: float, y: float, hint: float) -> float:
-    """The road surface's height under CARLA ``(x, y)``, read near *hint*
-    (:func:`~..trajectory.resolve.road_height`, as a trajectory reads a vertex
-    without a height); *hint* where CARLA has no road there."""
-    try:
-        carla_map = run_carla_map(world)
-    except (AttributeError, RuntimeError):
-        return hint
-    surface = road_height(carla_map)(x, y, hint)
-    if surface is None:
-        return hint
-    return float(surface)
 
 
 def _along_lane(
