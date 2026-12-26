@@ -69,7 +69,11 @@ from autoware_carla_scenario.route.model import (
     RouteSegmentMatch,
 )
 from autoware_carla_scenario.route.search import find_route_matches
-from autoware_carla_scenario.sweeper.expand import expand_route
+from autoware_carla_scenario.sweeper.expand import (
+    expand_route,
+    find_placed_route_matches,
+    placed_route_matches,
+)
 
 from . import _route_maps as rm
 from ._exported_config import registered_document, resolved_config
@@ -1250,6 +1254,118 @@ class TestTheUnexpandedRunExcludesWhatTheExpansionDoes:
         assert expected and {3, 4, 41} <= set(expected)
         assert route_exclude == expected
         DeclarativeScenarioConfig(route_exclude=route_exclude)
+
+
+class TestMaxMatchesCountsThePlacedMatches:
+    """#4227: ``max_matches`` counts only the matches a case is made of.  A
+    match the ego cannot be placed on (or one through an excluded lanelet)
+    is skipped before the cap, and the search goes on to the next.
+
+    On the crossroads the lane-only search finds ten matches; only the last,
+    (501, 502), is longer than 100 m, so with the ego spawning 105 m along
+    the route it is the only one the ego can be placed on, and the first
+    found, (101, 102), is not."""
+
+    def test_a_later_placeable_match_is_found(self, road: tuple[Any, Any]) -> None:
+        cases = _expanded_routes(_lane_only(ego_spawn_s=105.0, max_matches=1), road, [])
+        assert [c["scenario.route.lanelet_ids"] for c in cases] == ["[501,502]"]
+        assert cases[0]["scenario.route.index"] == "0"
+        assert cases[0]["scenario.route.case_count"] == "1"
+
+    def test_an_unexpanded_run_finds_it_too(self, loaded: None) -> None:
+        scenario = _unexpanded(_lane_only(ego_spawn_s=105.0, max_matches=1))
+        scenario._prepare_route()
+        match = scenario_route()
+        assert match is not None and match.lanelet_ids == (501, 502)
+        assert match.index == 0
+        assert scenario._case_count == 1
+
+    def test_an_excluded_match_does_not_use_up_the_cap(
+        self, road: tuple[Any, Any]
+    ) -> None:
+        cases = _expanded_routes(_lane_only(max_matches=2), road, [102])
+        assert [c["scenario.route.lanelet_ids"] for c in cases] == [
+            "[111,112]",
+            "[121,122]",
+        ]
+
+    @pytest.mark.parametrize("seed", [None, 0, 3, 11])
+    @pytest.mark.parametrize("cap", [1, 2, 4, 7])
+    def test_it_is_the_uncapped_list_placed_then_cut(
+        self, road: tuple[Any, Any], seed: int | None, cap: int
+    ) -> None:
+        """The same as placing every match of an uncapped search and cutting
+        that list: deterministic for a seed, the cap filled where the map
+        has enough.  At 85 m, matches (201, 202) and (211, 212) are too
+        short for the ego."""
+        lanelet_map, graph = road
+
+        def spec(max_matches: int) -> Any:
+            document = _lane_only(ego_spawn_s=85.0, max_matches=max_matches, seed=seed)
+            assert document.route is not None
+            return parse_route_search(document.route.to_sweep_dict())
+
+        everything = spec(1000)
+        uncapped = placed_route_matches(
+            everything, find_route_matches(everything, *road), *road
+        )
+        assert len(uncapped) == 8
+        found = find_placed_route_matches(spec(cap), lanelet_map, graph)
+        assert [p.match.lanelet_ids for p in found.placed] == [
+            p.match.lanelet_ids for p in uncapped[:cap]
+        ]
+        assert [p.match.index for p in found.placed] == list(range(cap))
+        assert [p.values for p in found.placed] == [
+            {**p.values, "scenario.route.index": i}
+            for i, p in enumerate(uncapped[:cap])
+        ]
+        again = find_placed_route_matches(spec(cap), lanelet_map, graph)
+        assert [p.values for p in again.placed] == [p.values for p in found.placed]
+
+    def test_accept_is_asked_no_further_than_it_has_to_be(
+        self, road: tuple[Any, Any]
+    ) -> None:
+        document = _lane_only(max_matches=2)
+        assert document.route is not None
+        spec = parse_route_search(document.route.to_sweep_dict())
+        asked: list[tuple[tuple[int, ...], int]] = []
+
+        def accept(match: RouteMatch) -> bool:
+            asked.append((match.lanelet_ids, match.index))
+            return match.lanelet_ids[0] != 101
+
+        matches = find_route_matches(spec, *road, accept=accept)
+        assert [(m.lanelet_ids, m.index) for m in matches] == [
+            ((111, 112), 0),
+            ((121, 122), 1),
+        ]
+        # Each match is asked once, in order, with the index it gets.
+        assert asked == [((101, 102), 0), ((111, 112), 0), ((121, 122), 1)]
+
+    def test_without_accept_the_search_is_as_it_was(
+        self, road: tuple[Any, Any]
+    ) -> None:
+        document = _lane_only(max_matches=3)
+        assert document.route is not None
+        spec = parse_route_search(document.route.to_sweep_dict())
+        matches = find_route_matches(spec, *road)
+        assert [(m.lanelet_ids, m.index) for m in matches] == [
+            ((101, 102), 0),
+            ((111, 112), 1),
+            ((121, 122), 2),
+        ]
+
+    def test_no_placeable_match_still_expands_to_nothing(
+        self, road: tuple[Any, Any], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import logging
+
+        caplog.set_level(logging.WARNING)
+        assert _expanded_routes(_lane_only(ego_spawn_s=125.0), road, []) == []
+        # The search found matches: it is not the map having none.
+        assert not any(
+            "No route of the map matches" in r.getMessage() for r in caplog.records
+        )
 
 
 class TestTheRunPicksItsRoute:

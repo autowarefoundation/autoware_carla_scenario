@@ -163,10 +163,10 @@ assertions:
 | `ego_goal` | bool | `true` | The ego's goal is the route's end (less `ego_goal_margin`). With `true` the ego must not name a goal of its own (validation error); set `false` to keep the ego's own goal. `true` or `false`, or one of their spellings as [the run's switches](usage.md#the-switches) take (`"false"`, `"off"`, `"no"`, `0` are false); anything else (`ture`, `2`) is refused, naming `ego_goal`. |
 | `ego_goal_margin` | float >= 0 | `0.0` | How far before the route's end the goal is; further back where a traffic light's stop line would be less than 5 m past it, along the route or any way on past its end, so the goal stays short of where the ego stops for a red light ([Stop lines](#stop-lines)). The goal must be ahead of the spawn. |
 | `match_index` | int >= 0 | `0` | Which match a run that was **not** expanded takes, counted over the matches the expansion makes cases of (those the ego can be placed on, none through an excluded lanelet): match `N` is the expansion's route case `N`. Must be below `max_matches` (validation error). |
-| `max_matches` | int 1..1000 | `64` | How many matches the search returns at most. |
+| `max_matches` | int 1..1000 | `64` | How many matches the search returns at most, counting only those a case is made of: a match the ego cannot be placed on, or one through an excluded lanelet, is skipped before the cap, and the search goes on to the next (#4227). |
 | `ego_stops` | list | `[]` | Places along the route where the ego stops on its way to its goal, and for how long ([An ego that stops on the way](#an-ego-that-stops-on-the-way-bus-stops)). |
 | `timeout` | mapping or null | `null` | How long each case may run, worked out from its match: `scenario.timeout_seconds` written into every case in place of the document's `timeout_seconds` ([A timeout from the route](#a-timeout-from-the-route)). |
-| `seed` | int or null | `null` | `null` keeps matches sorted (by lanelet ids, then start); an int shuffles the full list with `random.Random(seed)` before `max_matches` cuts it -- a deterministic sample spread over the map. |
+| `seed` | int or null | `null` | `null` keeps matches sorted (by lanelet ids, then start); an int shuffles the full list with `random.Random(seed)` before the skips and `max_matches` cut it -- a deterministic sample spread over the map. |
 
 The distances must be finite numbers (`nan`, `inf`, a boolean and a blank are
 refused; an absent key is the default, as `null` is in a `sweep.route`), and the counts
@@ -249,7 +249,10 @@ right-hand map alike ([Sides named by the traffic](#sides-named-by-the-traffic))
   on which the spawn has no such lane, or from which the routing graph has no
   route to the goal (lane changes included -- a solid line refuses one), is a
   match the ego cannot be placed on: an expansion and an unexpanded run alike
-  skip it. So is one whose lane route -- from the spawn through the route's
+  skip it, and it does not count against `max_matches` -- the search goes on
+  until it has that many matches the ego can be placed on, or the map has no
+  more, so `max_matches: 2` still finds the one road of a big map that
+  suits (#4227). So is one whose lane route -- from the spawn through the route's
   lanelets after the one abreast of it, as a run hands them -- leaves the
   route and the lanes beside it: where the map allows no lane change onto
   the route before its next lanelet (a line tagged `lane_change=no`, as
@@ -2367,11 +2370,17 @@ raises, naming the state.
 
 The search is a depth-first walk from every lanelet that may start the first
 segment, in id order. Unshuffled (`seed: null`) it stops once it has
-`max_matches` matches, since later starting lanelets sort later. Measured on
+`max_matches` matches, since later starting lanelets sort later; the
+matches the ego cannot be placed on are not counted, so it walks on past them
+(each is laid on the map and tried once, in the order the list is made). Measured on
 the nishishinjuku fixture map (884 road lanelets): a lane / junction / lane
 pattern with the default `max_matches: 64` takes about 0.2 s; one that has to
 walk the whole map -- `max_matches: 200`, or a five-segment pattern with no
-match -- takes about 3.5-4 s. Properties are cached per lanelet.
+match -- takes about 3.5-4 s. Properties are cached per lanelet. On Odaiba
+a lane / junction / lane pattern whose ego spawns a lane over
+(`ego_spawn_d_lane: 1`) walks the whole map and tries all its 21-36 matches
+in about 0.2 s, as a search for 64 matches did before the skipped ones were
+left uncounted.
 
 ## Running it
 

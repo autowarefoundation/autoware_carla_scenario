@@ -556,9 +556,10 @@ class DeclarativeScenario(BaseScenario):
         runs on the loaded map and match ``route.match_index`` is taken of
         the matches an expansion would make cases of -- those the ego can be
         placed on, none through a lanelet of ``scenario.route_exclude``
-        (:func:`~autoware_carla_scenario.sweeper.expand.placed_route_matches`,
-        #3835) -- the ego spawning ``ego_spawn_s`` along it and -- unless the
-        run named a goal -- sent to its end.  Either way the route becomes the scenario's
+        (:func:`~autoware_carla_scenario.sweeper.expand.find_placed_route_matches`,
+        #3835), ``max_matches`` of them, the skipped ones not counted
+        (#4227) -- the ego spawning ``ego_spawn_s`` along it and -- unless
+        the run named a goal -- sent to its end.  Either way the route becomes the scenario's
         (:func:`~autoware_carla_scenario.route.set_scenario_route`), and the ego
         is sent along it: an Autoware ego through the route's lanelets as
         waypoints, an ego the TrafficManager drives by a turn at each of the
@@ -604,47 +605,41 @@ class DeclarativeScenario(BaseScenario):
         placed_at: Optional[float] = None
         if match is None:
             from .authoring.hydra_config import ROUTE_EXCLUDED_KEYS  # noqa: PLC0415
-            from .route.search import find_route_matches  # noqa: PLC0415
-            from .sweeper.expand import placed_route_matches  # noqa: PLC0415
+            from .sweeper.expand import find_placed_route_matches  # noqa: PLC0415
 
             excluded = _route_exclude_setting(self._config.route_exclude)
-            matches = find_route_matches(
+            # The matches an expansion makes its cases of, in its order: the
+            # ego placed on each, none through an excluded lanelet (#3835),
+            # max_matches of them, the skipped ones not counted (#4227).
+            placed, skipped = find_placed_route_matches(
                 spec,
                 lanelet_map,
                 routing_graph,
                 lanelet2_path=manager.lanelet2_path if spec.needs_sight else None,
+                exclude={key: excluded for key in ROUTE_EXCLUDED_KEYS},
+                exclude_label="scenario.route_exclude",
+                quiet=True,
             )
-            if not matches:
+            if not placed and not skipped:
                 raise ValueError(
                     f"DeclarativeScenario '{self._document.id}': no route of "
                     "this map matches the document's route search"
                 )
-            # The matches an expansion makes its cases of, in its order: the
-            # ego placed on each, none through an excluded lanelet (#3835).
-            placed = placed_route_matches(
-                spec,
-                matches,
-                lanelet_map,
-                routing_graph,
-                exclude={key: excluded for key in ROUTE_EXCLUDED_KEYS},
-                features=manager.features,
-                exclude_label="scenario.route_exclude",
-                quiet=True,
-            )
-            if len(placed) < len(matches):
+            found = len(placed) + skipped
+            if skipped:
                 logger.info(
                     "DeclarativeScenario '%s': %d of the %d route match(es) "
                     "skipped, as an expansion skips them: the ego cannot be "
                     "placed on them, or they hold a lanelet "
                     "scenario.route_exclude names",
                     self._document.id,
-                    len(matches) - len(placed),
-                    len(matches),
+                    skipped,
+                    found,
                 )
             if not placed:
                 raise ValueError(
                     f"DeclarativeScenario '{self._document.id}': every one of "
-                    f"the {len(matches)} route(s) of this map matching the "
+                    f"the {found} route(s) of this map matching the "
                     "document's route search cannot place the ego or goes "
                     "through a lanelet scenario.route_exclude names "
                     f"({excluded})"
@@ -655,7 +650,7 @@ class DeclarativeScenario(BaseScenario):
                     f"is {spec.match_index}, but this map has {len(placed)} "
                     f"matching route(s) the ego can be placed on, none through "
                     f"a lanelet scenario.route_exclude names (of "
-                    f"{len(matches)} found)"
+                    f"{found} found)"
                 )
             chosen = placed[spec.match_index]
             match = chosen.match
