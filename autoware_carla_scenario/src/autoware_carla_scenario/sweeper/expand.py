@@ -2298,20 +2298,132 @@ def placed_route_matches(
     A match the ego cannot be placed on is skipped (and logged); so is one
     that holds an excluded value on one of the keys a case writes -- a spawn
     or goal lanelet, or a lanelet of ``scenario.route.lanelet_ids`` (any
-    element of a list) -- #2454.  What :func:`expand_route` makes its cases
-    of, and what a run that was not expanded takes ``match_index`` of (#3835),
-    so that the two count the same list.
+    element of a list) -- #2454.
+
+    *matches* already found: to search for the matches a case is made of,
+    ``max_matches`` of them, use :func:`find_placed_route_matches`, which
+    skips these before the cap rather than after it.
 
     *exclude_label* names where *exclude* came from in the log
     (``scenario.route_exclude`` for a run).  *quiet* logs each skip at debug
     level, without the placement error's traceback: a run that searches its
     route on every start says once how many it skipped instead.
     """
+    place = _route_placer(
+        spec,
+        lanelet_map,
+        routing_graph,
+        exclude=exclude,
+        features=features,
+        exclude_label=exclude_label,
+        quiet=quiet,
+    )
+    placed: list[PlacedRoute] = []
+    for match in matches:
+        one = place(match)
+        if one is not None:
+            placed.append(one)
+    return placed
+
+
+class PlacedSearch(NamedTuple):
+    """What :func:`find_placed_route_matches` found.
+
+    Attributes:
+        placed: The matches a case is made of, ``max_matches`` at most.
+        skipped: How many matches the search found and skipped on the way:
+            the ego cannot be placed on them, or they hold an excluded value.
+    """
+
+    placed: list[PlacedRoute]
+    skipped: int
+
+
+def find_placed_route_matches(
+    spec: "RouteSearchSpec",
+    lanelet_map: Any,
+    routing_graph: Any = None,
+    *,
+    features: Any = None,
+    lanelet2_path: Optional[Path] = None,
+    exclude: Mapping[Any, Any] | None = None,
+    exclude_label: str = "sweep.exclude",
+    quiet: bool = False,
+) -> PlacedSearch:
+    """The route matches a case is made of: up to ``spec.max_matches`` of
+    those the ego can be placed on that hold no value *exclude*
+    (``sweep.exclude``) names (:func:`placed_route_matches`).
+
+    The skip runs inside the search
+    (:func:`~autoware_carla_scenario.route.search.find_route_matches`'
+    ``accept``), so a match the ego cannot be placed on does not count
+    against ``max_matches``: the search goes on, in its order (shuffled by
+    ``spec.seed``), until it has that many or the map has no more (#4227).
+    Each match's index is its position among those placed.  What
+    :func:`expand_route` makes its cases of, and what a run that was not
+    expanded takes ``match_index`` of (#3835), so that the two count the same
+    list.
+
+    It searches with *features*, else the map's shared ones
+    (:func:`~autoware_carla_scenario.route.search.search_features`, reading
+    *lanelet2_path* for a sight distance), and lays every match on them.
+    *exclude_label* and *quiet* are :func:`placed_route_matches`'.
+
+    Raises:
+        ValueError: As
+            :func:`~autoware_carla_scenario.route.search.find_route_matches`
+            does.
+    """
+    from ..route.search import find_route_matches, search_features  # noqa: PLC0415
+
+    if features is None:
+        features = search_features(spec, lanelet_map, routing_graph, lanelet2_path)
+    if routing_graph is None:
+        routing_graph = features.graph
+    place = _route_placer(
+        spec,
+        lanelet_map,
+        routing_graph,
+        exclude=exclude,
+        features=features,
+        exclude_label=exclude_label,
+        quiet=quiet,
+    )
+    placed: list[PlacedRoute] = []
+    skipped = 0
+
+    def accept(match: "RouteMatch") -> bool:
+        nonlocal skipped
+        one = place(match)
+        if one is None:
+            skipped += 1
+            return False
+        placed.append(one)
+        return True
+
+    find_route_matches(
+        spec, lanelet_map, routing_graph, features=features, accept=accept
+    )
+    return PlacedSearch(placed, skipped)
+
+
+def _route_placer(
+    spec: "RouteSearchSpec",
+    lanelet_map: Any,
+    routing_graph: Any,
+    *,
+    exclude: Mapping[Any, Any] | None,
+    features: Any,
+    exclude_label: str,
+    quiet: bool,
+) -> Callable[["RouteMatch"], Optional[PlacedRoute]]:
+    """What places a route match for :func:`placed_route_matches`: the match
+    as a case, or ``None`` when it is skipped (and logged)."""
     from ..route.frame import RouteFrame, ego_placement  # noqa: PLC0415
 
     excluded = _excluded_overrides({"exclude": exclude})
-    placed: list[PlacedRoute] = []
-    for match in matches:
+
+    def place(match: "RouteMatch") -> Optional[PlacedRoute]:
         frame = RouteFrame(match, lanelet_map, routing_graph, features=features)
         try:
             spawn, goal = ego_placement(
@@ -2325,19 +2437,17 @@ def placed_route_matches(
         except ValueError as exc:
             if quiet:
                 logger.debug(
-                    "Route match %d (%s) cannot place the ego (%s); skipping it.",
-                    match.index,
+                    "Route match %s cannot place the ego (%s); skipping it.",
                     list(match.lanelet_ids),
                     exc,
                 )
             else:
                 logger.warning(
-                    "Route match %d (%s) cannot place the ego; skipping it.",
-                    match.index,
+                    "Route match %s cannot place the ego; skipping it.",
                     list(match.lanelet_ids),
                     exc_info=True,
                 )
-            continue
+            return None
         values: dict[str, Any] = {
             "ego.spawn_lanelet_id": spawn[0],
             "ego.spawn_s": round(spawn[1], 4),
@@ -2356,16 +2466,16 @@ def placed_route_matches(
         if hit is not None:
             logger.log(
                 logging.DEBUG if quiet else logging.INFO,
-                "Route match %d (%s) holds %s=%s, which %s names; skipping it.",
-                match.index,
+                "Route match %s holds %s=%s, which %s names; skipping it.",
                 list(match.lanelet_ids),
                 hit,
                 _override_value(values[hit]),
                 exclude_label,
             )
-            continue
-        placed.append(PlacedRoute(match, frame, spawn, goal, values))
-    return placed
+            return None
+        return PlacedRoute(match, frame, spawn, goal, values)
+
+    return place
 
 
 def expand_route(
@@ -2397,29 +2507,19 @@ def expand_route(
             *exclude* names a key no route match sets.
     """
     from ..route.model import parse_route_search  # noqa: PLC0415
-    from ..route.search import find_route_matches, search_features  # noqa: PLC0415
 
     # Before the search: no match sets such a key, on any map (#4126).
     _refuse_route_exclude_keys(exclude)
     spec = parse_route_search(route)
-    # The map's shared features, for the search and every match's frame, so
-    # the map's stop lines are read once.
-    features = search_features(spec, lanelet_map, lanelet2_path=lanelet2_path)
-    routing_graph = features.graph
-    matches = find_route_matches(spec, lanelet_map, routing_graph, features=features)
-    if not matches:
+    found = find_placed_route_matches(
+        spec, lanelet_map, exclude=exclude, lanelet2_path=lanelet2_path
+    )
+    if not found.placed and not found.skipped:
         logger.warning("No route of the map matches the route search.")
         return []
     cases = [
         [f"{key}={_override_value(v)}" for key, v in placed.values.items()]
-        for placed in placed_route_matches(
-            spec,
-            matches,
-            lanelet_map,
-            routing_graph,
-            exclude=exclude,
-            features=features,
-        )
+        for placed in found.placed
     ]
     # Every case says how many there are on this map: what a logical
     # scenario's gate counts its case coverage against (docs/gate.md).
@@ -2724,6 +2824,7 @@ __all__ = [
     "expand_sweep",
     "hydra_sweep_overrides",
     "PlacedRoute",
+    "find_placed_route_matches",
     "placed_route_matches",
     "scenario_controls",
     "scenario_name",

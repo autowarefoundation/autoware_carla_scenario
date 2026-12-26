@@ -38,7 +38,7 @@ from __future__ import annotations
 import logging
 import math
 import random
-from collections.abc import Sequence
+from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
 
@@ -169,7 +169,11 @@ class _Search:
 
     # -- the walk ------------------------------------------------------------
 
-    def run(self, stop_after: Optional[int]) -> None:
+    def walk(self) -> Generator[None, None, None]:
+        """Walk the map from each starting lanelet in turn, by id, yielding
+        once each one's matches are in :attr:`found`: every match of a later
+        starting lanelet sorts after them (its lanelet ids begin with its
+        start), so a caller that has enough can stop."""
         first = self.spec.segments[0]
         for lanelet in sorted(
             self.features.map.laneletLayer, key=lambda ll: int(ll.id)
@@ -197,8 +201,7 @@ class _Search:
                     continue
             start: ConstLanelet = lanelet
             self._extend([start], 0, [0])
-            if stop_after is not None and len(self.found) >= stop_after:
-                return
+            yield
 
     def _step(self) -> None:
         self.expansions += 1
@@ -728,6 +731,19 @@ def search_features(
     return features
 
 
+def _match_order(
+    m: RouteMatch,
+) -> tuple[tuple[int, ...], float, float, tuple[int, ...]]:
+    """The order of the matches a search returns: by lanelet ids, then by
+    start, end and segment boundaries."""
+    return (
+        m.lanelet_ids,
+        m.start_s,
+        m.end_s,
+        tuple(len(seg.lanelet_ids) for seg in m.segments),
+    )
+
+
 def find_route_matches(
     spec: RouteSearchSpec,
     lanelet_map: LaneletMap,
@@ -735,6 +751,7 @@ def find_route_matches(
     *,
     features: Optional[MapFeatures] = None,
     lanelet2_path: Optional[Path] = None,
+    accept: Optional[Callable[[RouteMatch], bool]] = None,
 ) -> list[RouteMatch]:
     """Every route of *lanelet_map* that matches *spec*, up to ``spec.max_matches``.
 
@@ -745,6 +762,17 @@ def find_route_matches(
     first.  Each match's :attr:`~.model.RouteMatch.index` is its position in
     the list returned.  When the search runs out of steps
     (:data:`~.model.MAX_EXPANSIONS`) it returns what it found, and logs that.
+
+    With *accept*, only the matches it accepts are returned and counted
+    against ``spec.max_matches``: the search goes on, in the same order,
+    until it has that many or runs out, so a match *accept* refuses (one the
+    ego cannot be placed on,
+    :func:`~autoware_carla_scenario.sweeper.expand.find_placed_route_matches`)
+    leaves room for the next one.  *accept* is asked of each match in the
+    order the list is made, once, and no further than it has to be; the
+    match it is asked of already carries the index it gets if accepted.  The
+    result is what accepting the matches of a search without a cap would
+    give, cut to ``spec.max_matches``.
 
     A search asking for a sight distance reads the static background of the
     file the map was read from, *lanelet2_path*
@@ -769,11 +797,35 @@ def find_route_matches(
     # refused before the search too.
     spec = spec.by_traffic(features.traffic_side)
     search = _Search(spec, features)
+    out: list[RouteMatch] = []
+    checked = 0
+
+    def take(found: list[RouteMatch]) -> bool:
+        """Accept *found* (in order) until there are enough; whether there are."""
+        nonlocal checked
+        for m in found:
+            candidate = RouteMatch(
+                m.lanelet_ids, m.start_s, m.end_s, m.segments, index=len(out)
+            )
+            checked += 1
+            if accept is None or accept(candidate):
+                out.append(candidate)
+                if len(out) >= spec.max_matches:
+                    return True
+        return False
+
     # Sorted by lanelet ids, the matches from one starting lanelet come before
-    # those of any later one: unshuffled, the walk can stop once it has enough.
-    stop_after = spec.max_matches if spec.seed is None else None
+    # those of any later one: unshuffled, the walk can stop once it has enough
+    # (accepted) matches.  Shuffled, the whole map is walked first.
+    taken = 0
+    walk = search.walk()
     try:
-        search.run(stop_after)
+        for _ in walk:
+            if spec.seed is None:
+                fresh = sorted(list(search.found.values())[taken:], key=_match_order)
+                taken = len(search.found)
+                if take(fresh):
+                    break
     except _Exhausted:
         logger.warning(
             "Route search stopped after %d steps with %d match(es); the map may "
@@ -781,21 +833,19 @@ def find_route_matches(
             MAX_EXPANSIONS,
             len(search.found),
         )
-    matches = sorted(
-        search.found.values(),
-        key=lambda m: (
-            m.lanelet_ids,
-            m.start_s,
-            m.end_s,
-            tuple(len(seg.lanelet_ids) for seg in m.segments),
-        ),
-    )
-    if spec.seed is not None:
-        random.Random(spec.seed).shuffle(matches)
-    matches = matches[: spec.max_matches]
-    out = [
-        RouteMatch(m.lanelet_ids, m.start_s, m.end_s, m.segments, index=i)
-        for i, m in enumerate(matches)
-    ]
-    logger.info("Route search found %d match(es)", len(out))
+    finally:
+        walk.close()
+    if len(out) < spec.max_matches:
+        rest = sorted(list(search.found.values())[taken:], key=_match_order)
+        if spec.seed is not None:
+            random.Random(spec.seed).shuffle(rest)
+        take(rest)
+    if accept is None:
+        logger.info("Route search found %d match(es)", len(out))
+    else:
+        logger.info(
+            "Route search found %d match(es), of the %d it checked",
+            len(out),
+            checked,
+        )
     return out

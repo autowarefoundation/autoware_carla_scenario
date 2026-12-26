@@ -397,7 +397,8 @@ See [Logical Scenarios from Routes](logical_scenarios.md).
 | `parse_route_search` -> `RouteSearchSpec` | Read a route search (`LaneSegmentSpec` / `JunctionSegmentSpec` segments, `Range` bounds, ego placement, `max_matches`, `seed`). No map needed. |
 | `RouteMatch`, `RouteSegmentMatch` | A concrete route: lanelet ids, start / end s, each segment's route-s span and lanelets; `anchor_s(anchor)`, `to_config()` / `from_config()` (the `scenario.route.*` keys). |
 | `parse_anchor` | `start`, `end`, `segment:K:start|end`, `junction:K:entry|exit`. |
-| `route.search.find_route_matches` | Every route of a Lanelet2 map matching a search, sorted (or shuffled by `seed`). |
+| `route.search.find_route_matches` | Every route of a Lanelet2 map matching a search, sorted (or shuffled by `seed`); with `accept`, only the matches it accepts count against `max_matches`. |
+| `sweeper.expand.find_placed_route_matches` | The matches a case is made of: up to `max_matches` the ego can be placed on, none through an excluded lanelet, skipped ones not counted (#4227). |
 | `route.frame.RouteFrame`, `ego_placement` | A match on its map: `locate(s)`, `point(s)`, `project(x, y)`; where the ego spawns and its goal is. |
 | `route.positions.resolve_route_pose` | Place a route pose against a frame and the ego's route s. |
 | `set_scenario_route`, `scenario_route`, `scenario_route_frame`, `clear_scenario_route` | The route the running scenario is about. |

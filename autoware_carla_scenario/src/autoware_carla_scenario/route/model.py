@@ -1054,7 +1054,9 @@ class RouteSearchSpec:
         ego_goal: Whether the ego's goal is the route's end.
         ego_goal_margin: How far before the route's end the goal is (m).
         match_index: Which match a run that was not expanded takes.
-        max_matches: How many matches the search returns at most.
+        max_matches: How many matches the search returns at most; with
+            an ``accept`` (the matches a case is made of), how many it
+            accepts (:func:`~.search.find_route_matches`).
         seed: ``None`` keeps the matches in their sorted order; a number
             shuffles them with it (deterministically) before ``max_matches``
             cuts the list, for a sample spread over the map.
