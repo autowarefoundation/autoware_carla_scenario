@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Optional, Union
 
 from ..action_state import ActionState
 from ..conditions.base import BaseCondition, ScenarioResult, find_actor_by_role_name
-from ..constants import EGO_ROLE_NAME, tick_seconds
+from ..constants import EGO_ROLE_NAME, tick_seconds, tick_seconds_or_fixed
 from ..control_domain import ControlDomain
 from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
 from ..entity_role import EntityRole, canonical_role_name
@@ -42,6 +42,7 @@ from ..trajectory.model import (
     TrajectoryVertex,
 )
 from ._arrival_plan import (
+    ARRIVAL_SLACK_M,
     ArrivalPlan,
     plan_arrival,
     trim_rate,
@@ -830,9 +831,15 @@ class ArriveTogetherAction(BaseAction):
         steady_distance = 0.0
         if final is not None:
             kept: float = final
-            # Early even at the least speed: the plan reaches the final
-            # speed where the steady state begins, long before it is due.
-            early = self._floored()
+            # Early even at the least speed, read now: the final speed held
+            # from here would reach the point more than the slack (and a
+            # tick, beyond the dead band an entity on time is ahead by)
+            # before it is due.  Its plan, placed by the distance, reaches
+            # the final speed where the steady state begins, long before.
+            early = False
+            if self._min_speed > 0.0:
+                margin = max(ARRIVAL_SLACK_M, kept * tick_seconds_or_fixed(world))
+                early = kept * eta - left > margin
             if self._steady_time is not None:
                 hold_time: float = self._steady_time
                 steady_time = hold_time
@@ -880,15 +887,6 @@ class ArriveTogetherAction(BaseAction):
             return
         self._committed = SpeedRamp(at + plan.delay, pace, plan.target, plan.rate)
         self._watch_reach(plan, at, left, eta)
-
-    def _floored(self) -> bool:
-        """Whether the plan in force holds the least speed and arrives early
-        (:attr:`~._arrival_plan.ArrivalPlan.floored`)."""
-        plan = self._plan
-        if plan is None:
-            return False
-        made: ArrivalPlan = plan
-        return made.floored
 
     def _average_speed(self, at: float, measured: float, left: float) -> float:
         """The partner's speed (m/s) over the last
@@ -1005,8 +1003,11 @@ class ArriveTogetherAction(BaseAction):
         early: bool = False,
     ) -> None:
         """Hold the final speed to the point from now on, whatever the
-        partner does; *early* (the plan before it was floored, so it is
-        early anyway), the final speed itself, untrimmed."""
+        partner does.
+
+        It is trimmed to arrive exactly when the entity is now due, unless
+        *early*: an entity early even at its least speed holds the final
+        speed itself, as it has no arrival time to trim it to."""
         kept = min(max(final, 0.0), self._max_speed)
         # A change within the trim is spread over STEADY_TRIM_SETTLE_S (half
         # the time left at most); a larger one, to a final speed not yet
