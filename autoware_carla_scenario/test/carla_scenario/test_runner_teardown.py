@@ -1499,7 +1499,7 @@ def test_metrics_not_judged_keeps_an_earlier_reason() -> None:
     )
 
     after = _metrics_not_judged(
-        scenario, MagicMock(), result, RuntimeError("worker died")
+        scenario, MagicMock(), result, "RuntimeError: worker died"
     )
 
     assert after is result and not after.passed

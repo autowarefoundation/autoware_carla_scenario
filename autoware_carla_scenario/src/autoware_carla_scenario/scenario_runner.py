@@ -709,22 +709,31 @@ def _judge_metrics(
     )
 
 
+_INVALID_RUN_NOT_JUDGED = "the run was invalid"
+"""Why an invalid run's MetricConditions are not judged
+(:func:`_metrics_not_judged`): what its metrics read is not about its
+scenario."""
+
+
 def _metrics_not_judged(
     scenario: BaseScenario,
     world: "carla.World",
     result: ScenarioResult,
-    error: BaseException,
+    reason: str,
 ) -> ScenarioResult:
-    """*result*, a run its live conditions already failed, once judging its
-    MetricConditions raised *error* (:func:`_judge_metrics`): the failure
-    stands -- a metric can only fail a run, never pass a failed one
-    (:func:`_merge_metric_verdicts`) -- and each MetricCondition is marked
-    not judged, with the error, unless it was already for a reason of its
-    own (the heavy metrics off), its status in *result* replaced in place.
+    """*result*, a run whose MetricConditions are not judged, for *reason*:
+    a run its live conditions already failed, once judging them raised
+    (:func:`_judge_metrics`; the error, ``"<type>: <message>"``), or an
+    invalid run, which skips judging them ("the run was invalid").  The
+    verdict stands -- a metric can only fail a run, never pass a failed one
+    (:func:`_merge_metric_verdicts`), nor judge a run that did not test its
+    scenario -- and each MetricCondition is marked not judged, for *reason*,
+    unless it was already for a reason of its own (the heavy metrics off),
+    its status in *result* replaced in place; the other conditions'
+    statuses are left as they were.
 
     Reads nothing off *world*: a MetricCondition's status does not, and the
     error may be a server that is gone (#3585)."""
-    reason = f"{type(error).__name__}: {error}"
     statuses: dict[str, ConditionStatus] = {}
     for i, c in enumerate(scenario._fail_conditions):
         if not is_post_run(c):
@@ -2877,6 +2886,12 @@ class ScenarioRunner:
                             trajectory,
                             ended_by_condition=ended_by_condition,
                         )
+                    else:
+                        # Their statuses say so, as for the other runs not
+                        # judged on them (#4234).
+                        result = _metrics_not_judged(
+                            scenario, world, loop_result, _INVALID_RUN_NOT_JUDGED
+                        )
                 except Exception as error:
                     # A pass the metrics could not judge cannot be trusted:
                     # the run errors (a dead CommonRoad worker, a metric that
@@ -2893,7 +2908,12 @@ class ScenarioRunner:
                         loop_result.message,
                         exc_info=True,
                     )
-                    result = _metrics_not_judged(scenario, world, loop_result, error)
+                    result = _metrics_not_judged(
+                        scenario,
+                        world,
+                        loop_result,
+                        f"{type(error).__name__}: {error}",
+                    )
 
                 # Sampled before teardown, while the ego still exists.  Best
                 # effort, as the coverage file (#2747): it does not judge the

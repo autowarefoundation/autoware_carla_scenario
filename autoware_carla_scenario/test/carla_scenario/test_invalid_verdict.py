@@ -179,6 +179,44 @@ class TestTheRun:
         assert result.verdict == "invalid"
         assert result.invalid.also_triggered == ["fail[0](late)"]
 
+    def test_its_metric_conditions_read_not_judged(self, tmp_path: Path) -> None:
+        """An invalid run skips judging its metric conditions, and their
+        statuses say so, as for the other runs not judged on them (#4234):
+        not "judged after the run", which reads as a judgement still to
+        come.  The verdict, and the other conditions' statuses -- the
+        invalid condition's satisfied, which the video reads -- stand."""
+        result, _ = _run(
+            tmp_path,
+            [
+                TimeoutCondition(60.0, label="late"),
+                MetricCondition(
+                    STEERING_REVERSALS,
+                    ComparisonRule.GREATER_THAN,
+                    3.0,
+                    label="weave",
+                ),
+            ],
+            invalid_conditions=[TimeoutCondition(0.01, label="seen")],
+            loops=20,
+        )
+        assert result.verdict == "invalid"
+        assert result.passed is False
+        assert result.failure is None
+        statuses = {s.label: s for s in result.condition_statuses}
+        assert list(statuses) == ["fail[0](late)", "fail[1](weave)", "invalid[0](seen)"]
+        metric = statuses["fail[1](weave)"]
+        assert metric.satisfied is False
+        assert metric.message == "not judged: the run was invalid"
+        assert metric.details["judged"] is False
+        assert metric.details["reason"] == "the run was invalid"
+        assert "ng_seconds" not in metric.details
+        assert statuses["fail[0](late)"].satisfied is False
+        assert statuses["fail[0](late)"].message == "not triggered"
+        assert statuses["invalid[0](seen)"].satisfied is True
+        entry = result.to_dict()["condition_statuses"][1]
+        assert entry["message"] == "not judged: the run was invalid"
+        assert entry["details"]["judged"] is False
+
     def test_one_that_never_holds_leaves_the_verdict_alone(
         self, tmp_path: Path
     ) -> None:
