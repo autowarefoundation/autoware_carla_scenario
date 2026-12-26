@@ -103,6 +103,7 @@ export const MODEL_KEY_ORDER: Record<string, string[]> = {
     "stop_line",
     "traffic_light_stop_line",
     "private",
+    "speed_limit",
   ],
   JunctionSegment: [
     "kind",
@@ -129,6 +130,7 @@ export const MODEL_KEY_ORDER: Record<string, string[]> = {
   JunctionPath: ["approach", "turn", "before", "after", "path", "crosses", "private"],
   LengthRange: ["min", "max"],
   CountRange: ["min", "max"],
+  SpeedRange: ["min", "max"],
   EgoStop: ["anchor", "ds", "offset", "side", "dwell_s"],
   GateSpec: [
     "min_runs",

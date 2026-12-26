@@ -369,6 +369,10 @@ class _Search:
                 return False
             if not tristate_holds(seg.private, f.is_private(ll)):
                 return False
+            if seg.speed_limit.is_set:
+                limit = f.speed_limit_kmh(ll)
+                if limit is not None and not seg.speed_limit.contains(limit):
+                    return False
         if seg.shape != "any":
             last = lanelets[-1]
             stop_s = f.length(last) if end_s is None else end_s

@@ -188,6 +188,7 @@ lanelet with a `turn_direction` tag):
 | `stop_line` | `any` / `yes` / `no` | Whether the segment ends at a stop line no traffic light governs: a stop sign's or a road marking's ([Stop lines](#stop-lines)) within **5 m** either side of where the segment ends. A detection area's line is not one. |
 | `traffic_light_stop_line` | `any` / `yes` / `no` | Whether the segment ends at a traffic light's stop line, read the same way. |
 | `private` | `any` / `yes` / `no` | Whether its lanelets are tagged `location=private` -- a car park, a filling station, a private drive: every lanelet of the segment (`yes`) or none (`no`). A route leaving a car park for the road is `private: yes` lane, `private: yes` junction, `private: no` lane. |
+| `speed_limit` | `{min, max}` (km/h) | The speed limit (Lanelet2's `speed_limit`) of every lanelet of the segment that has one; a lanelet without one holds any range. An ego that starts at a speed (`initial_speed_kmh`) needs a first segment with `speed_limit: {min: <that speed>}`: put on a slower road, it must brake to the limit at once. |
 
 **Junction segment** (`kind: junction`) -- the ego's way through a junction:
 one to four consecutive lanelets carrying `turn_direction`:

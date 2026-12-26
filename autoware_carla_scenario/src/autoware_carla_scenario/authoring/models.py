@@ -109,6 +109,7 @@ __all__ = [
     "SignalStateRef",
     "SpawnMode",
     "SpawnSpec",
+    "SpeedRange",
     "SValue",
     "ActionPhaseName",
     "TICK_PHASES",
@@ -1539,6 +1540,15 @@ class CountRange(_Node):
     _not_a_bool = field_validator("min", "max", mode="before")(_refuse_bool)
 
 
+class SpeedRange(_Node):
+    """An inclusive range of speeds (km/h); an unset bound is open."""
+
+    min: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    max: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+
+    _not_a_bool = field_validator("min", "max", mode="before")(_refuse_bool)
+
+
 class LaneSegment(_Node):
     """A stretch of road between junctions, by its properties.
 
@@ -1558,6 +1568,7 @@ class LaneSegment(_Node):
     stop_line: Tristate = "any"
     traffic_light_stop_line: Tristate = "any"
     private: Tristate = "any"
+    speed_limit: SpeedRange = Field(default_factory=SpeedRange)
 
     _yes_no = field_validator(
         "opposite_lane",
@@ -1579,6 +1590,9 @@ class LaneSegment(_Node):
             text = _range_text(getattr(self, name), "")
             if text != "any":
                 parts.append(f"{label} {text}")
+        speed = _range_text(self.speed_limit, "km/h")
+        if speed != "any":
+            parts.append(f"speed limit {speed}")
         if self.shape != "any":
             parts.append(self.shape.replace("_", " "))
         for name, label in (
@@ -1724,7 +1738,7 @@ def _bound_text(value: "float | int | str") -> str:
     return value if isinstance(value, str) else f"{value:g}"
 
 
-def _range_text(value: "LengthRange | CountRange", unit: str) -> str:
+def _range_text(value: "LengthRange | CountRange | SpeedRange", unit: str) -> str:
     low, high = value.min, value.max
     suffix = f" {unit}" if unit else ""
     if low is None and high is None:
@@ -1913,6 +1927,10 @@ class RouteSearch(_Node):
                 del segment["paths"]
             if segment.get("kind") == "junction" and segment.get("length") == {}:
                 del segment["length"]
+            if segment.get("kind") == "lane" and segment.get("speed_limit") == {}:
+                # As before there was one: a search asking for none says
+                # nothing of it.
+                del segment["speed_limit"]
             if isinstance(model, JunctionSegment) and "paths" in segment:
                 segment["paths"] = [
                     _without_defaults(path, dumped)
