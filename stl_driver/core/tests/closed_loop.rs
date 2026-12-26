@@ -1029,7 +1029,12 @@ fn round_parked_cars(
         {
             Some(solution) => {
                 world.speed = solution.signal.get(0, 0);
+                // A car standing still is not braking, whatever the plan
+                // standing it there commands.
                 world.accel = solution.signal.get(0, 1);
+                if world.speed <= 0.0 {
+                    world.accel = world.accel.max(0.0);
+                }
             }
             None => {
                 let speed = first.x.hypot(first.y) / dt;
@@ -1309,4 +1314,53 @@ fn goes_round_a_parked_truck_with_its_whole_taper_or_from_rest() {
         assert!(run.final_x > x + 20.0, "never got by: {what}");
         assert!(run.nearest >= 1.0, "passed too close: {what}");
     }
+}
+
+/// A truck (8.0 m x 2.9 m) parked 0.65 m off the lane's centre, its rear
+/// 11.65 m ahead of a car coming up at 6.85 m/s (NIF-CWSTOP-1 #5, the
+/// campaign's settings: a 4.55 m x 2.10 m car, cruising at 11.1 m/s): too
+/// close to go round at speed, the car stops behind it and goes round from
+/// rest, with the side margin to spare. (The loop fed the plan standing the
+/// car still back as its measured deceleration, -3.9 m/s^2, so no plan
+/// could pull away within the horizon, and it stood there for good.)
+#[test]
+fn goes_round_a_truck_seen_too_late_from_a_standstill() {
+    let mut config = StlDriverConfig {
+        cruise_speed_mps: 11.111,
+        ..StlDriverConfig::default()
+    };
+    config.limits.ego_width_m = 2.096;
+    config.limits.ego_length_m = 4.552;
+    let margin = config.passing.side_margin_m;
+    let truck = |rear_m: f64| {
+        [Vehicle {
+            size: [8.004, 2.912],
+            ..Vehicle::at(rear_m + 4.002, 0.65, 0.0, 0.0)
+        }]
+    };
+    let run = round_parked_cars(
+        config.clone(),
+        6.85,
+        &truck(11.65),
+        Ground::Unbounded,
+        Vec::new(),
+        400,
+        |_, _| true,
+    );
+    assert!(run.final_x > 40.0, "never got by: {run:?}");
+    assert!(run.nearest >= margin, "passed too close: {run:?}");
+    // Stopped with its rig 6.44 m behind the truck, where the campaign's
+    // car came to rest: no move a car can steer keeps `collision_free`
+    // from there, so it keeps behind rather than squeeze by.
+    let run = round_parked_cars(
+        config,
+        0.0,
+        &truck(6.44),
+        Ground::Unbounded,
+        Vec::new(),
+        200,
+        |_, _| true,
+    );
+    assert!(run.final_x < 0.5, "squeezed out: {run:?}");
+    assert!(run.nearest >= margin, "came too close: {run:?}");
 }
