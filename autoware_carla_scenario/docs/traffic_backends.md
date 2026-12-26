@@ -763,7 +763,9 @@ picks its path up where it comes back to it.
 itself -- a `RoutingAction` in `position` mode places it on a trajectory every tick -- asks
 the backend to stop driving it first. The TrafficManager takes it off autopilot
 (and never puts it on, if `start` has not run yet); SUMO keeps it in its own
-simulation but publishes it from CARLA, as it does the ego. The base class does
+simulation but publishes it from CARLA, as it does the ego, and drops a lane
+change it keeps to carry out later, as `cancel_lane_change` does, giving the
+vehicle its own lane changes, lateral limits and speed back first (#4203). The base class does
 nothing, which is right for a backend that never drives the scenario's vehicles.
 
 `resume(entity, world)` undoes it, for an action that hands the vehicle back
