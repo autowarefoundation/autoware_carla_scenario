@@ -488,7 +488,8 @@ document was already in that format; otherwise, write the ids in by hand.
 `compare-runs` matches actors by role, props by name (unnamed ones of a
 blueprint by where they stand) and conditions by label (ids and frames are
 each run's own) and exits 1 when the runs differ as scenarios:
-the verdict changed, a condition held in one run and not the other, a
+the verdict changed (passed, failed, or invalid: an invalid condition held,
+so the run did not test its scenario), a condition held in one run and not the other, a
 condition first held, or the run ended, more than `--time-tolerance` seconds
 apart, an actor drifted more than `--position-tolerance` metres at the
 same simulated time (both 0.5 by default), an actor or a prop is in one run

@@ -3,7 +3,8 @@
 Cases pair up by their key (:mod:`.runs`); a case only one side ran is a
 difference of its own.  A pair is compared on
 
-* ``outcome`` -- the verdict (``pass``, ``fail``, ``error``, ``none``);
+* ``outcome`` -- the verdict (``pass``, ``fail``, ``invalid``, ``error``,
+  ``none``);
 * ``condition`` -- each condition's verdict;
 * ``timing`` -- when each condition first held (by more than ``time_s``, or on
   one side only: a condition that held for a while and then let go);

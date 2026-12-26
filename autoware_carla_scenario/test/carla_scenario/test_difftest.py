@@ -1996,3 +1996,176 @@ def test_sides_where_nothing_ran_are_warned_of(
     err = capsys.readouterr().err
     assert "no case of base reached a verdict" in err
     assert "no case of candidate reached a verdict" in err
+
+
+# --- invalid runs (#4228) -----------------------------------------------------
+
+
+def _invalid_result(*, verdict: bool = True, field: bool = True) -> dict[str, Any]:
+    """A result an invalid condition ended (#4212): ``passed`` is false, and
+    it says it was invalid by its ``verdict``, its ``invalid`` or both."""
+    result = _result(False)
+    result["condition_statuses"] = [
+        {"label": "pass[0](arrived)", "satisfied": False, "role": "pass"},
+        {"label": "fail[0](timeout)", "satisfied": False, "role": "fail"},
+        {
+            "label": "invalid[0](npc_not_spawned)",
+            "satisfied": True,
+            "role": "invalid",
+        },
+    ]
+    result["message"] = "npc not spawned"
+    if verdict:
+        result["verdict"] = "invalid"
+    if field:
+        result["invalid"] = {
+            "condition": "invalid[0](npc_not_spawned)",
+            "category": "npc_not_spawned",
+            "at": 0.0,
+            "message": "npc not spawned",
+            "detail": {},
+            "also_triggered": [],
+        }
+    return result
+
+
+def _verdict_result(verdict: str) -> dict[str, Any]:
+    if verdict == "invalid":
+        return _invalid_result()
+    result = _result(verdict == "passed")
+    result["verdict"] = verdict
+    return result
+
+
+def _verdict_batch(root: Path, verdicts: list[str]) -> Path:
+    """A batch of seeds 0, 1, ... of one scenario, each with its verdict."""
+    root.mkdir(parents=True)
+    entries = []
+    for seed, verdict in enumerate(verdicts):
+        stem = f"Demo-{seed}"
+        result = _verdict_result(verdict)
+        entries.append(
+            {"scenario": "demo/one", "overrides": [f"seed={seed}"], "stem": stem}
+            | result
+        )
+        (root / f"{stem}_result.json").write_text(json.dumps(result))
+        _trajectory(root / f"{stem}.trajectory.jsonl", _XS)
+    (root / "batch_results.json").write_text(json.dumps(entries))
+    return root
+
+
+def test_an_invalid_batch_entry_is_its_own_outcome(tmp_path: Path) -> None:
+    runs = _verdict_batch(tmp_path / "b", ["passed", "failed", "invalid"])
+    assert [c.outcome for c in load_runs(runs)] == ["pass", "fail", "invalid"]
+
+
+@pytest.mark.parametrize(
+    ("verdict", "field"), [(True, True), (True, False), (False, True)]
+)
+def test_an_invalid_result_is_its_own_outcome(
+    tmp_path: Path, verdict: bool, field: bool
+) -> None:
+    # Either key says it: ``"verdict": "invalid"`` or an ``invalid``.
+    root = tmp_path / "runs"
+    _job(root, 0, 1, _XS)
+    (root / "0" / "Demo_result.json").write_text(
+        json.dumps(_invalid_result(verdict=verdict, field=field))
+    )
+    (case,) = load_runs(root)
+    assert case.outcome == "invalid"
+
+
+def test_a_result_without_the_invalid_keys_keeps_its_verdict(tmp_path: Path) -> None:
+    # A result of a version before invalid conditions, ``"invalid": null``
+    # too, is a pass or a failure as before.
+    root = tmp_path / "runs"
+    _job(root, 0, 1, _XS, passed=False)
+    result = _result(False)
+    result["invalid"] = None
+    (root / "0" / "Demo_result.json").write_text(json.dumps(result))
+    (case,) = load_runs(root)
+    assert case.outcome == "fail"
+
+
+def test_a_given_up_job_is_an_error_whatever_its_result(tmp_path: Path) -> None:
+    # Error stays first: an invalid result beside a job given up is not it.
+    from autoware_carla_scenario.gate.errored import write_case_errored
+
+    root = tmp_path / "runs"
+    _job(root, 0, 1, _XS)
+    (root / "0" / "Demo_result.json").write_text(json.dumps(_invalid_result()))
+    write_case_errored(
+        root / "0", overrides=["seed=1"], exit_code=1, attempts=1, reason="boom"
+    )
+    (case,) = load_runs(root)
+    assert case.outcome == "error"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "differ"),
+    [
+        ("passed", "invalid", True),
+        ("failed", "invalid", True),
+        ("invalid", "failed", True),
+        ("invalid", "passed", True),
+        ("invalid", "invalid", False),
+    ],
+)
+def test_an_invalid_case_is_compared_as_its_own_outcome(
+    tmp_path: Path, before: str, after: str, differ: bool
+) -> None:
+    base = load_runs(_verdict_batch(tmp_path / "a", [before]))
+    candidate = load_runs(_verdict_batch(tmp_path / "b", [after]))
+    report = compare_runs(base, candidate)
+    (case,) = report.cases
+    outcomes = [d for d in case.differences if d.kind == "outcome"]
+    if differ:
+        (outcome,) = outcomes
+        short = {"passed": "pass", "failed": "fail", "invalid": "invalid"}
+        assert (outcome.base, outcome.candidate) == (short[before], short[after])
+        assert report.failing(OUTCOME_KINDS) == [case]
+    else:
+        assert outcomes == []
+        assert report.failing(OUTCOME_KINDS) == []
+
+
+def test_the_cli_reports_invalid_cases(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The issue's sides: passed, failed, invalid against invalid, invalid,
+    # failed.
+    base = _verdict_batch(tmp_path / "a", ["passed", "failed", "invalid"])
+    candidate = _verdict_batch(tmp_path / "b", ["invalid", "invalid", "failed"])
+    json_out = tmp_path / "difftest.json"
+    code = cli.main(
+        [str(base), str(candidate), "--fail-on", "outcome", "--json", str(json_out)]
+    )
+    captured = capsys.readouterr()
+    assert code == 1, captured.out
+    assert "[pass -> invalid]" in captured.out
+    assert "[fail -> invalid]" in captured.out
+    assert "[invalid -> fail]" in captured.out
+    assert "outcome: fail -> invalid" in captured.out
+    # An invalid case ran but did not pass: counted, and said so.
+    assert "passed: base 1/3 (1 invalid), candidate 0/3 (2 invalid)" in captured.out
+    assert "reached a verdict" not in captured.err
+    report = json.loads(json_out.read_text())
+    assert [(c["base_outcome"], c["candidate_outcome"]) for c in report["cases"]] == [
+        ("pass", "invalid"),
+        ("fail", "invalid"),
+        ("invalid", "fail"),
+    ]
+
+
+def test_sides_of_invalid_cases_alone_are_warned_of(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Alike, but neither side tested its scenario.
+    base = _verdict_batch(tmp_path / "a", ["invalid", "invalid"])
+    candidate = _verdict_batch(tmp_path / "b", ["invalid", "invalid"])
+    assert cli.main([str(base), str(candidate)]) == 0
+    captured = capsys.readouterr()
+    assert "no case of base reached a verdict" in captured.err
+    assert "no case of candidate reached a verdict" in captured.err
+    assert "or was invalid" in captured.err
+    assert "passed: base 0/2 (2 invalid), candidate 0/2 (2 invalid)" in captured.out

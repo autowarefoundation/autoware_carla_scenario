@@ -105,7 +105,7 @@ their runs did (#3749).
 | Kind | Difference |
 |---|---|
 | `missing` | the case ran on one side only |
-| `outcome` | its verdict: `pass`, `fail`, `error` (raised; in a multirun, a job given up: its `case_errored.json`, unless it says the job did not finish and the job's result is no older) or `none` (no result) |
+| `outcome` | its verdict: `pass`, `fail`, `invalid` (an invalid condition held, so the run did not test its scenario: its result or batch entry says `"verdict": "invalid"` or has an `invalid`, [Why a run was invalid](usage.md#why-a-run-was-invalid); a result of a version before invalid conditions is a `pass` or a `fail`), `error` (raised; in a multirun, a job given up: its `case_errored.json`, unless it says the job did not finish and the job's result is no older; before `invalid`) or `none` (no result) |
 | `condition` | a condition's verdict (`_result.json`'s `condition_statuses`) |
 | `timing` | when a condition first held (the [trajectory log](trajectory_log.md)'s `condition` lines), by more than `--time-tolerance-s`, or on one side only |
 | `elapsed` | the scenario time the run took, by more than `--time-tolerance-s` |
@@ -148,6 +148,14 @@ tolerance when it was not given and the cases' logs have different ticks
 | 1 | a case differs; with `--fail-on outcome`, only a `missing`, `outcome` or `condition` difference counts (trajectories, timing and metrics are reported, and do not fail) |
 | 2 | an option is invalid (a NaN or negative tolerance, a `--timeout` not > 0, a `--workdir` that cannot be made or whose path holds a `${`, a `--cwd` that is not a directory, a side under a package side's `{workdir}/{side}`, `--json` and `--markdown` naming the same file, which writes neither), a side cannot be prepared or run, holds no runs, no `scenario=` was given for a package side, or a report cannot be written |
 | 130 | Ctrl-C |
+
+The first line counts the cases and, for each side, how many passed of those
+it ran: `passed: base 2/3, candidate 1/3`. An `invalid` case ran but neither
+passed nor failed, so it is in the count of those run, and the side's
+`invalid` cases follow it when there is one (`base 1/3 (1 invalid)`). A side
+none of whose cases passed or failed -- each raised, left no result, or was
+invalid -- tested nothing, and the command warns of it on stderr (`no case
+of base reached a verdict`), even when the two sides compare alike.
 
 The cases that differ are printed (`--show-same` lists the others too).
 `--markdown` writes a summary and a table of the differing cases, for a pull

@@ -2,18 +2,20 @@
 
 A case is keyed by its scenario and the overrides it ran with, less the
 positional ones and Hydra's own (:func:`override_key`), and its outcome is
-one of ``pass``, ``fail``, ``error`` or ``none`` (:func:`outcome_of`).
+one of ``pass``, ``fail``, ``invalid``, ``error`` or ``none``
+(:func:`outcome_of`).
 ``scenario-difftest`` pairs the cases of two sets of runs so.
 """
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 
 __all__ = [
     "HYDRA_PREFIXES",
     "POSITIONAL_OVERRIDES",
+    "is_invalid",
     "outcome_of",
     "override_key",
     "own_override",
@@ -40,10 +42,25 @@ def scenario_of(label: str) -> str:
     return label.split("#", 1)[0]
 
 
-def outcome_of(errored: bool, passed: Optional[bool]) -> str:
-    """``pass``, ``fail``, ``error`` (raised, or no result), or ``none``."""
+def is_invalid(document: Any) -> bool:
+    """Whether the run *document* records (a result's JSON, or a batch
+    summary's entry) was invalid: an invalid condition held, so it did not
+    test its scenario (``"verdict": "invalid"``, or an ``invalid`` that is
+    not null, as ``ScenarioResult.to_dict`` writes them).  A document of a
+    version before invalid conditions has neither, and is never invalid."""
+    if not isinstance(document, dict):
+        return False
+    return document.get("verdict") == "invalid" or document.get("invalid") is not None
+
+
+def outcome_of(errored: bool, passed: Optional[bool], invalid: bool = False) -> str:
+    """``error`` (raised, or no result), ``invalid`` (an invalid condition
+    held: neither a pass nor a failure), ``none`` (no verdict), ``pass`` or
+    ``fail``."""
     if errored:
         return "error"
+    if invalid:
+        return "invalid"
     if passed is None:
         return "none"
     return "pass" if passed else "fail"
