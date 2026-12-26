@@ -2679,7 +2679,7 @@ their runs did (#3749).</p>
 </tr>
 <tr>
 <td><code>outcome</code></td>
-<td>its verdict: <code>pass</code>, <code>fail</code>, <code>error</code> (raised; in a multirun, a job given up: its <code>case_errored.json</code>, unless it says the job did not finish and the job's result is no older) or <code>none</code> (no result)</td>
+<td>its verdict: <code>pass</code>, <code>fail</code>, <code>invalid</code> (an invalid condition held, so the run did not test its scenario: its result or batch entry says <code>"verdict": "invalid"</code> or has an <code>invalid</code>, <a href="../usage/#why-a-run-was-invalid">Why a run was invalid</a>; a result of a version before invalid conditions is a <code>pass</code> or a <code>fail</code>), <code>error</code> (raised; in a multirun, a job given up: its <code>case_errored.json</code>, unless it says the job did not finish and the job's result is no older; before <code>invalid</code>) or <code>none</code> (no result)</td>
 </tr>
 <tr>
 <td><code>condition</code></td>
@@ -2766,6 +2766,13 @@ tolerance when it was not given and the cases' logs have different ticks
 </tr>
 </tbody>
 </table>
+<p>The first line counts the cases and, for each side, how many passed of those
+it ran: <code>passed: base 2/3, candidate 1/3</code>. An <code>invalid</code> case ran but neither
+passed nor failed, so it is in the count of those run, and the side's
+<code>invalid</code> cases follow it when there is one (<code>base 1/3 (1 invalid)</code>). A side
+none of whose cases passed or failed -- each raised, left no result, or was
+invalid -- tested nothing, and the command warns of it on stderr (<code>no case
+of base reached a verdict</code>), even when the two sides compare alike.</p>
 <p>The cases that differ are printed (<code>--show-same</code> lists the others too).
 <code>--markdown</code> writes a summary and a table of the differing cases, for a pull
 request's comment or a CI job's summary; <code>--json</code> writes every case with its
@@ -2802,7 +2809,7 @@ tolerances and the exit code.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 24, 2026 11:54:56 UTC"><span class="timeago" datetime="2026-12-24T11:54:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 24, 2026 11:54:56 UTC">2026-12-24</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 20:12:37 UTC"><span class="timeago" datetime="2026-12-26T20:12:37+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 20:12:37 UTC">2026-12-26</span>
   </span>
 
     
