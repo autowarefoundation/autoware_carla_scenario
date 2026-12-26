@@ -701,6 +701,21 @@ own bookkeeping on the vehicle rather than in a table of its own:
     def end_route(self, entity, world) -> None: ...
 ```
 
+`following_reach_m(entity, speed_mps)` says how far ahead of the vehicle's front
+its driver takes over from the speed it was given, to follow a slower vehicle in
+its path, at `speed_mps`; the base answers `None`. A rate-limited
+`SetSpeedAction` relative to a vehicle ahead uses it to slow to that vehicle's
+speed at the rate before then (see `docs/api.md`). The TrafficManager follows
+within its collision stage's look-ahead, `2.5 + (0.36 * v)**2` m at `v` m/s
+(`CollisionStage::GetBoundingBoxExtention`), or the vehicle's distance to the
+leading vehicle where longer, and that look-ahead ends on the first of its
+waypoints past it, which are 5 m apart (`MAP_RESOLUTION`): it answers that and
+5 m. Within it the TrafficManager's target becomes the slower vehicle's speed at
+once and it brakes as hard as it takes (`MotionPlanStage::CollisionHandling`):
+4-7 m/s² for one coming up a few m/s faster, whatever it was commanded. SUMO's
+driver keeps its own deceleration (`decel`) when it follows, so `sumo` answers
+`None`.
+
 `direction` is `LaneChangeDirection` or `TurnDirection` — intents, not CARLA
 values. `stops` is the whole way a vehicle is to drive, as Lanelet2 poses:
 where it is, its waypoints, its goal -- what a vehicle given a goal is handed

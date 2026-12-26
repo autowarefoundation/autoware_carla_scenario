@@ -908,6 +908,23 @@ class TrafficBackend:
         """
         self._unavailable("set_desired_speed", entity)
 
+    def following_reach_m(
+        self, entity: DrivenEntity, speed_mps: float
+    ) -> Optional[float]:
+        """How far ahead of *entity*'s front its driver takes over from the
+        speed it was given, to follow a slower vehicle in its path, at
+        *speed_mps*; ``None`` where no such distance applies.
+
+        A driver that follows on its own terms brakes for the vehicle ahead
+        however hard it takes once it is that close, whatever speed it was
+        commanded, so a rate-limited change of speed
+        (:class:`~autoware_carla_scenario.actions.set_speed.SetSpeedAction`)
+        can only keep its rate in front of a slower vehicle if the change is
+        done before then.  The base answers ``None``: a driver that keeps its
+        own deceleration limits when it follows (SUMO's) needs no such help.
+        """
+        return None
+
     def turn_at_junction(
         self,
         entity: DrivenEntity,
