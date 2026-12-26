@@ -992,7 +992,10 @@ on the target times the path its *Set Goal* card (Follow or Position mode,
 its point (`position`) when its partner (`partner`, empty: the ego) reaches
 the partner's (`partner_position`) -- re-planned every tick from the ego's
 progress along the route. It changes only the target's speed along its path,
-within `max_acceleration_mps2`, `max_deceleration_mps2` and `max_speed_ms`.
+within `max_acceleration_mps2`, `max_deceleration_mps2` and `max_speed_ms`
+-- and, with `min_speed_ms`, never below that pace: a target that would be
+early holds it and arrives early (a road user the test gives a speed, that
+the ego has to yield to) instead of slowing down to wait for the ego.
 With a final speed (`final_speed_ms`, or relative to the partner's:
 `final_speed_delta_ms`, `final_speed_factor`) and a steady state
 (`steady_state_time_s` or `steady_state_distance_m`), the target arrives at

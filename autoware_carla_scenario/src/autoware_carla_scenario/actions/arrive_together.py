@@ -345,6 +345,21 @@ class ArriveTogetherAction(BaseAction):
     limits, best effort, warned about once it has been short for a
     second.
 
+    **Least speed.**  With *min_speed_ms* the pace planned never drops below
+    it: an entity that would be due late still speeds up (to *max_speed_ms*),
+    but one that would be early holds *min_speed_ms* and arrives early,
+    said once -- for a road user the test gives a speed it does not give up
+    to wait for the partner (a car approaching behind the ego, which the ego
+    has to yield to when it comes early).  A final speed from the partner's
+    (*final_speed_delta_ms*, *final_speed_factor*) is raised to it, and the
+    steady state's trim does not go below it.  It bounds only what the plan
+    asks for: an entity slower than it -- spawned at rest, or slowed by
+    something else -- is never slowed further, and is brought up to it as
+    the plan ramps (with ``start=GENTLE`` from rest, at the gentle rate to
+    the final speed; with ``HOLD``, at the full rate at the latest moment);
+    spawned at *min_speed_ms* or above, it is never below it.  The pace is
+    also left as it is while the partner stands.
+
     *max_acceleration_mps2*, *max_deceleration_mps2* and *max_speed_ms* are
     this framework's: the plan needs limits, which the speeds and positions
     alone do not give.
@@ -370,6 +385,9 @@ class ArriveTogetherAction(BaseAction):
         max_acceleration_mps2: The most the entity's speed may rise (m/s²).
         max_deceleration_mps2: The most it may fall (m/s²).
         max_speed_ms: The most it may be (m/s).
+        min_speed_ms: The least pace (m/s) the plan asks for: early, it
+            holds this and arrives early; ``None`` (default): any, down to
+            a standstill.
         start: How it changes to the final speed: gently from now, or held
             then at the full rate at the latest moment.
         partner_reference_ahead_m: ``meet=PATHS_CROSS``: the partner's
@@ -392,8 +410,8 @@ class ArriveTogetherAction(BaseAction):
             than one final speed, or both steady states; with a steady state
             and no final speed; with a number out of range (a speed,
             factor, steady state, limit or tolerance negative or, where it
-            has to be, not positive; any not finite or a boolean), or a final
-            speed above *max_speed_ms*; with a *meet* or *start* that names
+            has to be, not positive; any not finite or a boolean), a final
+            speed above *max_speed_ms*, or a *min_speed_ms* above either; with a *meet* or *start* that names
             no member.
     """
 
@@ -418,6 +436,7 @@ class ArriveTogetherAction(BaseAction):
     _max_acceleration: float
     _max_deceleration: float
     _max_speed: float
+    _min_speed: float
     _start: ArrivalStart
     _partner_ahead: float
     _across: float
@@ -496,6 +515,7 @@ class ArriveTogetherAction(BaseAction):
         condition: Optional[BaseCondition] = None,
         timing: TickTiming = TickTiming.PRE_TICK,
         *,
+        min_speed_ms: Optional[float] = None,
         label: str = "arrive_together",
         once: bool = True,
     ) -> None:
@@ -547,6 +567,7 @@ class ArriveTogetherAction(BaseAction):
             "max_deceleration_mps2", max_deceleration_mps2, minimum=0.0, strict=True
         )
         _finite("max_speed_ms", max_speed_ms, minimum=0.0, strict=True)
+        _finite("min_speed_ms", min_speed_ms, minimum=0.0, strict=False)
         _finite(
             "partner_reference_ahead_m",
             partner_reference_ahead_m,
@@ -568,6 +589,18 @@ class ArriveTogetherAction(BaseAction):
                 raise ValueError(
                     f"{label}: final_speed_ms {final} is above max_speed_ms "
                     f"{max_speed_ms}"
+                )
+        if min_speed_ms is not None:
+            least: float = min_speed_ms
+            if least > max_speed_ms:
+                raise ValueError(
+                    f"{label}: min_speed_ms {least} is above max_speed_ms "
+                    f"{max_speed_ms}"
+                )
+            if final_speed_ms is not None and least > final_speed_ms:
+                raise ValueError(
+                    f"{label}: min_speed_ms {least} is above final_speed_ms "
+                    f"{final_speed_ms}"
                 )
         outcome = _Outcome()
         over: BaseCondition = _Over(outcome, label=f"{label}_arrived")
@@ -606,6 +639,7 @@ class ArriveTogetherAction(BaseAction):
         self._max_acceleration = float(max_acceleration_mps2)
         self._max_deceleration = float(max_deceleration_mps2)
         self._max_speed = float(max_speed_ms)
+        self._min_speed = 0.0 if min_speed_ms is None else float(min_speed_ms)
         self._start = start
         self._partner_ahead = float(partner_reference_ahead_m)
         self._across = float(across_partner_m)
@@ -825,6 +859,7 @@ class ArriveTogetherAction(BaseAction):
             tick,
             self._start is ArrivalStart.HOLD,
             overrun,
+            self._min_speed,
         )
         self._plan = plan
         why = driving._retime_path(plan.target, plan.rate, at, plan.delay)
@@ -910,7 +945,19 @@ class ArriveTogetherAction(BaseAction):
         self, plan: ArrivalPlan, at: float, left: float, eta: float
     ) -> None:
         """Warn, once, about a plan short of the point for
-        :data:`UNREACHABLE_WARN_S`."""
+        :data:`UNREACHABLE_WARN_S`; say, once, that one held at the least
+        speed arrives early."""
+        if plan.floored:
+            self._short_since = None
+            self._say(
+                "early",
+                f"'{self._entity_name}' would be early at its point "
+                f"({left:.1f} m on, due in {eta:.2f} s) even at its least "
+                f"speed: it holds min_speed_ms {self._min_speed:g} m/s and "
+                f"is {-plan.error:.1f} m past it when due",
+                warn=False,
+            )
+            return
         if plan.reachable:
             self._short_since = None
             return
@@ -960,6 +1007,7 @@ class ArriveTogetherAction(BaseAction):
                 self._max_deceleration,
                 STEADY_TRIM_FRACTION,
                 settle,
+                self._min_speed,
             ),
             self._max_speed,
         )
@@ -990,15 +1038,16 @@ class ArriveTogetherAction(BaseAction):
     def _final(self, partner_speed: float) -> Optional[float]:
         """The final speed (m/s) for the partner's *partner_speed*, or
         ``None`` without one."""
+        least = self._min_speed
         if self._final_speed is not None:
             absolute: float = self._final_speed
             return absolute
         if self._final_delta is not None:
             delta: float = self._final_delta
-            return min(max(partner_speed + delta, 0.0), self._max_speed)
+            return min(max(partner_speed + delta, least), self._max_speed)
         if self._final_factor is not None:
             factor: float = self._final_factor
-            return min(max(partner_speed * factor, 0.0), self._max_speed)
+            return min(max(partner_speed * factor, least), self._max_speed)
         none: Optional[float] = None
         return none
 

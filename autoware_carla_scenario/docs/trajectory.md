@@ -638,6 +638,26 @@ speed is spread over 0.5 s (half the time left at most; at the limit rate
 for a final speed not reached yet). 1 % over a 4 s steady state absorbs
 0.04 s; at 40 km/h it is 0.4 km/h, inside Euro NCAP's speed tolerance.
 
+**Least speed.** `min_speed_ms` (default none) is the least pace the plan
+asks for: **an entity that would be due late still speeds up** (to
+`max_speed_ms`), **but one that would be early holds `min_speed_ms` and
+arrives early** rather than slow down -- to a standstill, if need be -- to
+wait for its partner. That is for a road user the test gives a speed: a car
+approaching in the adjacent lane at its speed, which the ego has to yield to
+when it comes early, should not stop behind an ego that stopped to yield and
+then surge after it as it moves off (a mutual wait). It is said once
+(`... holds min_speed_ms ... m/s`), not warned about as a plan that cannot
+reach its point. It is at most `max_speed_ms` and, when both are given,
+`final_speed_ms`; a final speed relative to the partner's is raised to it,
+and the steady state's trim does not go below it. It bounds only what the
+plan asks for: an entity slower than it -- spawned at rest, or slowed by
+another card -- is never slowed further, and is brought up to it as the plan
+ramps (with `start: gentle` from rest, at the gentlest rate to its final
+speed that arrives on time; with `start: hold`, it stands and launches at
+the full rate at the latest moment). Spawned (or set going by its *Set Goal*
+card) at `min_speed_ms` or above, it is never below it. While the partner
+stands the pace is left as it is, as without it.
+
 **Lead time.** `lead_time_s` (seconds, default 0) has the entity arrive
 that long **before** its partner reaches its point (negative: **after** it).
 It is a time, not a distance: every tick the entity's own time of arrival is
@@ -747,6 +767,7 @@ In OpenSCENARIO terms this is the `SynchronizeAction`; its attributes map so:
 | `FinalSpeed/RelativeSpeedToMaster` (`delta` / `factor`) | `final_speed_delta_ms` / `final_speed_factor` |
 | `TargetTimeSteadyState@time` | `steady_state_time_s` |
 | `TargetDistanceSteadyState@distance` | `steady_state_distance_m` |
+| -- | `min_speed_ms` (this framework's, like the limits) |
 
 ```python
 from autoware_carla_scenario import (

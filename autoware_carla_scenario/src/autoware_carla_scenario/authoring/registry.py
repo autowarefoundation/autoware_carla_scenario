@@ -3403,6 +3403,21 @@ register_action_spec(
                 help="Set a pedestrian's to what it can walk or run.",
             ),
             FieldSpec(
+                name="min_speed_ms",
+                label="Min speed",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                required=False,
+                unit="m/s",
+                help=(
+                    "The least pace it is planned at: early, it holds this and "
+                    "arrives early rather than slow down to wait for the "
+                    "partner (late, it still speeds up). At most the final "
+                    "speed. Empty: down to a standstill."
+                ),
+            ),
+            FieldSpec(
                 name="start",
                 label="Start",
                 kind="select",

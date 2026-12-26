@@ -274,6 +274,54 @@ class TestPlanArrival:
         )
 
 
+class TestLeastSpeed:
+    """``min_speed``: no cruise below it -- early, it is held and the entity
+    arrives early; late, the plan speeds up as without it."""
+
+    def test_early_it_holds_the_least_speed(self) -> None:
+        # As test_too_near_waits_at_a_standstill, but not below 4 m/s.
+        plan = plan_arrival(10.0, 5.0, 30.0, None, 1.0, 1.0, 30.0, min_speed=4.0)
+        assert plan.target == pytest.approx(4.0) and plan.cruise == pytest.approx(4.0)
+        assert plan.floored and not plan.reachable and plan.error < 0.0
+        # With a final speed it may equal: 14 m/s held, 60 m with 20 s to go.
+        held = plan_arrival(14.0, 60.0, 20.0, 14.0, 3.0, 6.0, 15.0, min_speed=14.0)
+        assert held.target == pytest.approx(14.0) and held.floored
+
+    def test_above_it_the_plan_is_as_without_it(self) -> None:
+        for args in [
+            (8.0, 60.0, 10.0, 8.0, 2.0, 2.0, 30.0),
+            (0.0, 100.0, 15.0, None, 2.0, 6.0, 30.0),
+            (0.0, 60.0, 10.0, 8.0, 2.0, 6.0, 30.0),
+        ]:
+            plain = plan_arrival(*args)
+            least = plan_arrival(*args, min_speed=min(plain.cruise, 4.0) * 0.9)
+            assert least.target == pytest.approx(plain.target)
+            assert least.rate == pytest.approx(plain.rate)
+            assert not least.floored
+
+    def test_late_it_still_speeds_up(self) -> None:
+        plan = plan_arrival(5.0, 500.0, 10.0, None, 2.0, 6.0, 20.0, min_speed=5.0)
+        assert plan.target == pytest.approx(20.0) and not plan.floored
+
+    def test_below_it_the_plan_only_rises(self) -> None:
+        # From rest, early: up to the least speed, not left standing.
+        plan = plan_arrival(0.0, 5.0, 30.0, None, 2.0, 6.0, 30.0, min_speed=4.0)
+        assert plan.target == pytest.approx(4.0) and plan.floored
+        # Gently to a final speed above it, as without it.
+        gentle = plan_arrival(0.0, 60.0, 10.0, 8.0, 2.0, 6.0, 30.0, min_speed=4.0)
+        assert gentle.target == 8.0 and gentle.reachable
+
+    def test_a_final_speed_below_it_is_raised(self) -> None:
+        plan = plan_arrival(6.0, 5.0, 30.0, 2.0, 2.0, 6.0, 30.0, min_speed=6.0)
+        assert plan.target == pytest.approx(6.0) and plan.floored
+
+    def test_the_steady_trim_stays_above_it(self) -> None:
+        vf = 10.0
+        assert trimmed_steady_speed(
+            vf, 30.0, 4.0, vf, 2.0, 6.0, 0.01, min_speed=vf
+        ) == pytest.approx(vf)
+
+
 class TestSteadyTrim:
     """The steady state's speed: the final speed trimmed so the arrival the
     plan's dead band left early or late is exact."""
@@ -537,6 +585,12 @@ class TestConstruction:
             ({"final_speed_ms": True}, "final_speed_ms"),
             ({"partner_reference": (1.0, math.inf)}, "partner_reference y"),
             ({"actor_reference": (1.0, 2.0, 3.0)}, "actor_reference"),
+            ({"min_speed_ms": -1.0}, "min_speed_ms"),
+            ({"min_speed_ms": 31.0}, "min_speed_ms 31.0 is above max_speed_ms"),
+            (
+                {"min_speed_ms": 6.0, "final_speed_ms": 5.0},
+                "min_speed_ms 6.0 is above final_speed_ms",
+            ),
             ({"lead_time_s": math.nan}, "lead_time_s"),
             ({"lead_time_s": True}, "lead_time_s"),
         ],
@@ -703,6 +757,38 @@ class TestClosedLoop:
         delta = _arrive(final_speed_delta_ms=-3.0)
         assert delta._final(10.0) == pytest.approx(7.0)
         assert delta._final(1.0) == 0.0
+
+    @pytest.mark.parametrize("least", [None, 10.0])
+    def test_a_least_speed_does_not_wait_for_a_slow_partner(
+        self, car: _Entity, least: Optional[float], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # The partner, due with the entity at 10 m/s, crawls from 2 s on
+        # (an ego yielding): without a least speed the entity slows to wait
+        # for it; with one it holds 10 m/s and arrives early, said.
+        car.actor.vx = car.actor.speed = 10.0
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(
+            final_speed_ms=10.0, steady_state_distance_m=30.0, min_speed_ms=least
+        )
+        with caplog.at_level(logging.INFO):
+            run = _loop(
+                route,
+                sync,
+                car.actor,
+                _partner(),
+                14.0,
+                lambda t: 10.0 if t < 2.0 else 0.5,
+            )
+        slowest = min(pace for _t, pace in run.paces)
+        if least is None:
+            assert slowest < 5.0
+            assert run.entity_at is None or run.entity_at > 12.0
+            return
+        assert slowest == pytest.approx(10.0)
+        assert run.entity_at == pytest.approx(10.0, abs=1.5 * _DT)
+        assert "holds min_speed_ms 10 m/s" in caplog.text
+        assert "cannot reach its point" not in caplog.text
+        assert sync.state is ActionState.COMPLETE
 
     def test_a_tolerance_ends_it_short_of_the_point(self, car: _Entity) -> None:
         route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
@@ -1336,6 +1422,7 @@ class TestSpec:
             "tolerance_m",
             "partner_tolerance_m",
             "max_acceleration_mps2",
+            "min_speed_ms",
             "across_partner_m",
         ):
             assert name in names
@@ -1399,6 +1486,15 @@ class TestSpec:
         unset = _built(_document({"meet": "reference_points"}))
         assert unset._partner_reference == (0.0, 0.0)
 
+    def test_a_least_speed_builds(self) -> None:
+        document = _document(
+            {**_CROSSING, "final_speed_ms": 14.0, "min_speed_ms": 14.0}
+        )
+        errors, _ = _issues(document)
+        assert errors == []
+        assert _built(document)._min_speed == 14.0
+        assert _built(_document(_CROSSING))._min_speed == 0.0
+
     def test_it_builds_at_lanelet_positions(self) -> None:
         document = _document(
             {
@@ -1437,6 +1533,11 @@ class TestValidator:
             ),
             ({"steady_state_time_s": 3.5}, "give a final speed"),
             ({"final_speed_ms": 40.0}, "above the max speed"),
+            ({"min_speed_ms": 31.0}, "min speed 31 m/s is above the max speed"),
+            (
+                {"final_speed_ms": 5.0, "min_speed_ms": 6.0},
+                "min speed 6 m/s is above the final speed",
+            ),
             ({"partner": "cross"}, "with itself"),
             ({"partner": "nobody"}, "unknown entity"),
         ],

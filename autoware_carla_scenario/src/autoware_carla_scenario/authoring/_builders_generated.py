@@ -2059,6 +2059,7 @@ def build_arrive_together_action(
         actor_reference=actor_reference,
         condition=condition,
         timing=timing,
+        min_speed_ms=params["min_speed_ms"],
         label=compiled.label,
         once=compiled.node.once,
     )

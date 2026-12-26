@@ -6338,6 +6338,21 @@
           "maximum": null
         },
         {
+          "name": "min_speed_ms",
+          "label": "Min speed",
+          "kind": "number",
+          "default": null,
+          "options": [],
+          "unit": "m/s",
+          "help": "The least pace it is planned at: early, it holds this and arrives early rather than slow down to wait for the partner (late, it still speeds up). At most the final speed. Empty: down to a standstill.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": 0.0,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
           "name": "start",
           "label": "Start",
           "kind": "select",
