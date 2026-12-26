@@ -1825,6 +1825,47 @@ class TestASpeedLimit:
         assert "speed limit >= 40 km/h" in search.segments[0].summary()
 
 
+class TestAnOppositeLaneGap:
+    """A lane segment's ``opposite_lane_gap`` is read and written as a range
+    of metres; the map's side of it is in test_route_lanes_beside."""
+
+    @pytest.mark.parametrize(
+        ("value", "message"),
+        [
+            ({"min": -1}, r"opposite_lane_gap must not be negative"),
+            ({"max": -0.5}, r"opposite_lane_gap must not be negative"),
+            ({"min": 3, "max": 2}, r"above its max"),
+            ({"max": float("nan")}, r"finite"),
+        ],
+    )
+    def test_a_malformed_one_is_refused(self, value: Any, message: str) -> None:
+        with pytest.raises(ValueError, match=message):
+            parse_route_search({"segments": [_lane(opposite_lane_gap=value)]})
+
+    def test_it_cannot_go_with_no_opposite_lane(self) -> None:
+        segment = _lane(opposite_lane="no", opposite_lane_gap={"max": 2.5})
+        with pytest.raises(ValueError, match=r"cannot go with opposite_lane"):
+            parse_route_search({"segments": [segment]})
+        with pytest.raises(ValueError, match=r"cannot go with opposite_lane"):
+            RouteSearch.model_validate({"segments": [segment]})
+
+    def test_the_document_says_nothing_of_an_unset_one(self) -> None:
+        search = RouteSearch.model_validate({"segments": [{"kind": "lane"}]})
+        assert "opposite_lane_gap" not in search.to_sweep_dict()["segments"][0]
+        assert parse_route_search(search.to_sweep_dict()).segments[0] == (
+            LaneSegmentSpec()
+        )
+        search = RouteSearch.model_validate(
+            {"segments": [{"kind": "lane", "opposite_lane_gap": {"max": 0}}]}
+        )
+        segment = search.to_sweep_dict()["segments"][0]
+        assert segment["opposite_lane_gap"] == {"max": 0.0}
+        spec = parse_route_search(search.to_sweep_dict()).segments[0]
+        assert isinstance(spec, LaneSegmentSpec)
+        assert spec.opposite_lane_gap.max == 0.0
+        assert "opposite lane gap <= 0 m" in search.segments[0].summary()
+
+
 class TestAPrivateArea:
     """#3517: ``private`` keeps or drops lanelets tagged ``location=private``
     (a car park, a filling station) -- on the route, and on a junction path."""

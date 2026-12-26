@@ -74,6 +74,7 @@ __all__ = [
     "CountRange",
     "EgoDriver",
     "AUTO_MODEL",
+    "GapRange",
     "KIND_MODEL_FIELDS",
     "PEDESTRIAN_AUTO_MODELS",
     "ChoosableKind",
@@ -1549,6 +1550,16 @@ class SpeedRange(_Node):
     _not_a_bool = field_validator("min", "max", mode="before")(_refuse_bool)
 
 
+class GapRange(_Node):
+    """An inclusive range of metres, either bound 0 or more; an unset bound
+    is open."""
+
+    min: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    max: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+
+    _not_a_bool = field_validator("min", "max", mode="before")(_refuse_bool)
+
+
 class LaneSegment(_Node):
     """A stretch of road between junctions, by its properties.
 
@@ -1564,6 +1575,7 @@ class LaneSegment(_Node):
     lanes_kerb: CountRange = Field(default_factory=CountRange)
     lanes_offside: CountRange = Field(default_factory=CountRange)
     opposite_lane: Tristate = "any"
+    opposite_lane_gap: GapRange = Field(default_factory=GapRange)
     shape: Literal["any", "straight", "curved_left", "curved_right"] = "any"
     stop_line: Tristate = "any"
     traffic_light_stop_line: Tristate = "any"
@@ -1578,6 +1590,16 @@ class LaneSegment(_Node):
         mode="before",
     )(classmethod(lambda cls, v: _tristate_from_yaml(v)))
 
+    @model_validator(mode="after")
+    def _gap_needs_an_opposite_lane(self) -> "LaneSegment":
+        gap = self.opposite_lane_gap
+        if (gap.min is not None or gap.max is not None) and self.opposite_lane == "no":
+            raise ValueError(
+                "opposite_lane_gap measures the way to an opposite lane, so it"
+                ' cannot go with opposite_lane: "no"'
+            )
+        return self
+
     def summary(self) -> str:
         """One line for the editor: what this segment asks for."""
         parts = [f"lane {_range_text(self.length, 'm')}"]
@@ -1590,6 +1612,9 @@ class LaneSegment(_Node):
             text = _range_text(getattr(self, name), "")
             if text != "any":
                 parts.append(f"{label} {text}")
+        gap = _range_text(self.opposite_lane_gap, "m")
+        if gap != "any":
+            parts.append(f"opposite lane gap {gap}")
         speed = _range_text(self.speed_limit, "km/h")
         if speed != "any":
             parts.append(f"speed limit {speed}")
@@ -1738,7 +1763,9 @@ def _bound_text(value: "float | int | str") -> str:
     return value if isinstance(value, str) else f"{value:g}"
 
 
-def _range_text(value: "LengthRange | CountRange | SpeedRange", unit: str) -> str:
+def _range_text(
+    value: "LengthRange | CountRange | SpeedRange | GapRange", unit: str
+) -> str:
     low, high = value.min, value.max
     suffix = f" {unit}" if unit else ""
     if low is None and high is None:
@@ -1927,10 +1954,11 @@ class RouteSearch(_Node):
                 del segment["paths"]
             if segment.get("kind") == "junction" and segment.get("length") == {}:
                 del segment["length"]
-            if segment.get("kind") == "lane" and segment.get("speed_limit") == {}:
-                # As before there was one: a search asking for none says
-                # nothing of it.
-                del segment["speed_limit"]
+            for key in ("speed_limit", "opposite_lane_gap"):
+                if segment.get("kind") == "lane" and segment.get(key) == {}:
+                    # As before there was one: a search asking for none
+                    # says nothing of it.
+                    del segment[key]
             if isinstance(model, JunctionSegment) and "paths" in segment:
                 segment["paths"] = [
                     _without_defaults(path, dumped)

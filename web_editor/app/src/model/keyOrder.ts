@@ -99,6 +99,7 @@ export const MODEL_KEY_ORDER: Record<string, string[]> = {
     "lanes_kerb",
     "lanes_offside",
     "opposite_lane",
+    "opposite_lane_gap",
     "shape",
     "stop_line",
     "traffic_light_stop_line",
@@ -130,6 +131,7 @@ export const MODEL_KEY_ORDER: Record<string, string[]> = {
   JunctionPath: ["approach", "turn", "before", "after", "path", "crosses", "private"],
   LengthRange: ["min", "max"],
   CountRange: ["min", "max"],
+  GapRange: ["min", "max"],
   SpeedRange: ["min", "max"],
   EgoStop: ["anchor", "ds", "offset", "side", "dwell_s"],
   GateSpec: [

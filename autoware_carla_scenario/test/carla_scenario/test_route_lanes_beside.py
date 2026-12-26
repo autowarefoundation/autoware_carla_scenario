@@ -292,6 +292,50 @@ class TestASyntheticRoad:
             features.opposite(lanelet)
         assert stepped == []
 
+    @pytest.mark.parametrize("gap", [0.0, 0.2, 2.9])
+    def test_the_gap_to_the_opposite_lane_is_measured(self, gap: float) -> None:
+        """From the outer bound of the outermost lane (1) to the opposite
+        lane (9), whichever lane of the road it is asked of."""
+        features: Any = MapFeatures(*_road(2.0 * rm._HALF + gap))
+        for lanelet_id in (1, 2, 3):
+            measured = features.opposite_gap(features.lanelet(lanelet_id))
+            assert measured == pytest.approx(gap, abs=1e-6)
+
+    def test_a_one_way_road_has_no_gap(self) -> None:
+        builder = rm._Builder()
+        builder.lanelet(1, rm._line((0.0, 0.0), (100.0, 0.0)))
+        features: Any = MapFeatures(builder.map, rm.routing_graph(builder.map))
+        assert features.opposite_gap(features.lanelet(1)) is None
+
+    @pytest.mark.parametrize(
+        ("gap", "kept", "dropped"),
+        [
+            ({"max": 2.5}, [0.0, 0.2], [2.9]),
+            ({"min": 1.0}, [2.9], [0.0, 0.2]),
+            ({"max": 0}, [0.0], [0.2, 2.9]),
+        ],
+    )
+    def test_opposite_lane_gap_keeps_the_roads_in_its_range(
+        self, gap: dict[str, float], kept: list[float], dropped: list[float]
+    ) -> None:
+        spec = parse_route_search(
+            {"segments": [{"kind": "lane", "opposite_lane_gap": gap}]}
+        )
+        for each in kept + dropped:
+            matches = find_route_matches(spec, *_road(2.0 * rm._HALF + each))
+            # 9 is measured to 1 across the same gap.
+            starts = {m.lanelet_ids[0] for m in matches}
+            assert starts == ({1, 2, 3, 9} if each in kept else set()), each
+
+    def test_opposite_lane_gap_asks_for_an_opposite_lane(self) -> None:
+        builder = rm._Builder()
+        builder.lanelet(1, rm._line((0.0, 0.0), (100.0, 0.0)))
+        spec = parse_route_search(
+            {"segments": [{"kind": "lane", "opposite_lane_gap": {"min": 0}}]}
+        )
+        road = (builder.map, rm.routing_graph(builder.map))
+        assert find_route_matches(spec, *road) == []
+
     def test_the_opposite_road_is_not_a_lane_beside(self) -> None:
         features: Any = MapFeatures(*_road(2.0 * rm._HALF + 0.2))
         lanelet = features.lanelet(1)
