@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Callable
 
@@ -128,6 +129,13 @@ def cached_z_offset(
         pass
     else:
         logger.info("Lanelet2 z offset %.3f m from the cache (%s)", value, entry.name)
+        # A hit is a use: the editor's preview prunes the derived-data
+        # directory by mtime, least recently used first (#4246).  A cache it
+        # cannot touch (a read-only file system) still answers.
+        try:
+            os.utime(entry)
+        except OSError:
+            pass
         return value
 
     value = compute()

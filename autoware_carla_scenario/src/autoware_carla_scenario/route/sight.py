@@ -144,6 +144,10 @@ class SightCache:
     appended since, before it is measured.  Measures of one key by two
     processes at once are the same: either is read.
 
+    The first measure read from the file refreshes its mtime: the editor's
+    preview prunes the derived-data directory by mtime, least recently used
+    first (#4246).
+
     It also keeps, in memory only, the sight distance of each approaching
     lane from each eye (:func:`junction_sight`): the ways through a junction
     from one entry share them.
@@ -154,6 +158,7 @@ class SightCache:
     _known: dict[str, dict[str, float]]
     _offset: int
     _broken: bool
+    _touched: bool
 
     def __init__(self, path: Optional[Path] = None) -> None:
         self.path = path
@@ -161,6 +166,7 @@ class SightCache:
         self._known = {}
         self._offset = 0
         self._broken = False
+        self._touched = False
         self._read_tail()
 
     def _read_tail(self) -> None:
@@ -201,7 +207,21 @@ class SightCache:
         if text not in self._known:
             self._read_tail()
         known = self._known.get(text)
-        return None if known is None else dict(known)
+        if known is None:
+            return None
+        self._touch()
+        return dict(known)
+
+    def _touch(self) -> None:
+        """Refresh the file's mtime, once: a hit is a use.  A file that
+        cannot be touched (a read-only file system) is still read."""
+        if self.path is None or self._touched:
+            return
+        self._touched = True
+        try:
+            os.utime(self.path)
+        except OSError:
+            pass
 
     def put(self, key: Sequence[int], sight: dict[str, float]) -> None:
         """Keep *sight* for *key*.  A cache that cannot be written is said
