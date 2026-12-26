@@ -18,6 +18,7 @@ use stl_driver_core::rules::build_rules;
 use stl_driver_core::ruleset::RuleSet;
 use stl_driver_core::signals::{col, saturate, Signal, DRIVING_COLUMNS};
 use stl_driver_core::stl::{Eval, Formula};
+use stl_driver_core::turning::turn_zone;
 use stl_driver_core::StlDriverConfig;
 
 fn config() -> StlDriverConfig {
@@ -664,7 +665,7 @@ fn with_reference(scenario: &Scenario) -> RolloutInputs {
 }
 
 /// The speed reference over a limit that just dropped below the speed: a
-/// comfortable slow-down, braking at no more than `pace_accel_mps2` with
+/// comfortable slow-down, braking at no more than `pace_decel_mps2` with
 /// its acceleration changing no faster than the plan's jerk limit, that
 /// eases off to arrive at the limit.
 #[test]
@@ -681,7 +682,7 @@ fn the_speed_reference_slows_down_comfortably_and_eases_into_the_limit() {
     speeds.extend(&reference);
     let accel: Vec<f64> = speeds.windows(2).map(|w| (w[1] - w[0]) / dt).collect();
     for a in &accel {
-        assert!(*a <= 1e-9 && *a >= -limits.pace_accel_mps2 - 1e-9, "{a}");
+        assert!(*a <= 1e-9 && *a >= -limits.pace_decel_mps2 - 1e-9, "{a}");
     }
     for w in accel.windows(2) {
         assert!((w[1] - w[0]).abs() / dt <= limits.plan_jerk_limit() + 1e-6);
@@ -695,6 +696,36 @@ fn the_speed_reference_slows_down_comfortably_and_eases_into_the_limit() {
     assert!(speed_reference(&with_reference(&under), &cfg)
         .iter()
         .all(|v| *v <= 8.0 + 1e-9));
+}
+
+/// Requirements that allow far more braking than speeding up (pace 0.64
+/// m/s^2, `pace_decel_mps2` 1.5): the speed reference slows down to a
+/// limit that dropped below the speed at the comfortable deceleration, not
+/// at the pace speeding up is held to.
+#[test]
+fn the_speed_reference_slows_down_at_the_comfortable_deceleration_not_the_pace() {
+    let mut cfg = config();
+    cfg.limits.max_accel_mps2 = 0.8;
+    cfg.limits.pace_accel_mps2 = 0.64;
+    cfg.limits.max_decel_mps2 = 2.0;
+    let limits = &cfg.limits;
+    let dt = cfg.horizon.step_s;
+    let scenario = Scenario {
+        speed_limit_mps: Some(2.0),
+        ..Scenario::at(8.0)
+    };
+    let mut inputs = scenario.inputs(&cfg);
+    inputs.speed_reference_mps = speed_reference(&inputs, &cfg);
+    let mut speeds = vec![8.0];
+    speeds.extend(&inputs.speed_reference_mps);
+    let hardest = speeds
+        .windows(2)
+        .map(|w| (w[1] - w[0]) / dt)
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        (hardest + limits.pace_decel_mps2).abs() < 1e-9,
+        "braked at {hardest} m/s^2"
+    );
 }
 
 /// Over a limit that just dropped below the speed, a row is judged against
@@ -1117,4 +1148,36 @@ fn the_emergency_envelope_brakes_beyond_comfort_within_a_step() {
     assert!(jerk[1..]
         .iter()
         .all(|j| j.abs() <= limits.max_jerk_mps3 + 1e-9));
+}
+
+/// A hard zone seen late -- at 10.7 m/s, 30 m short of a turn capped at
+/// 2.778 m/s, where braking at `pace_decel_mps2` no longer reaches its speed
+/// at its start -- is kept by a plan braking as hard as meeting it there
+/// needs, `(v^2 - v_zone^2) / (2 * distance)`; braking at the comfortable
+/// deceleration alone is not let off (`zone_headroom` reads below zero).
+#[test]
+fn a_zone_seen_late_is_kept_by_braking_as_hard_as_it_needs() {
+    let mut cfg = config();
+    cfg.limits.max_decel_mps2 = 2.0;
+    cfg.turning.speed_mps = Some(2.778);
+    let tolerance = cfg.limits.speed_tolerance_mps;
+    let v = 10.7;
+    let mut inputs = Scenario::at(v).inputs(&cfg);
+    let from = inputs.station0_m + 30.0;
+    let zone = turn_zone(&cfg, Some((from, from + 20.0))).unwrap();
+    inputs.speed_zones = vec![zone];
+    inputs.speed_reference_mps = speed_reference(&inputs, &cfg);
+    let held = zone.limit_m(zone.from_m, tolerance);
+    let needed = (v * v - held * held) / (2.0 * 30.0);
+    assert!(needed > cfg.limits.pace_decel_mps2, "{needed}");
+    let headroom = |accel: f64| {
+        let params = knot_params(
+            [-accel; 4],
+            &Envelope::Comfort.bounds(&cfg),
+            inputs.accel0_mps2,
+        );
+        min(&rollout(&params, &inputs, &cfg).column(col::ZONE_HEADROOM))
+    };
+    assert!(headroom(needed) > -1e-9, "{}", headroom(needed));
+    assert!(headroom(cfg.limits.pace_decel_mps2) < -0.1);
 }

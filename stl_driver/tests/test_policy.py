@@ -1241,7 +1241,7 @@ def test_a_turn_through_a_junction_is_capped_only_when_asked(tmp_path):
     # Braking gently, from 24 m before the entry.
     capped_policy = EgoPolicy(
         config=config_from_mapping(
-            {"turning": {"speed_mps": 2.5}, "limits": {"pace_accel_mps2": 0.5}}
+            {"turning": {"speed_mps": 2.5}, "limits": {"pace_decel_mps2": 0.5}}
         )
     )
     ctx = dataclasses.replace(context(route=route, uuid="capped"), map=road)

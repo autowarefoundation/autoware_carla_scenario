@@ -179,7 +179,7 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
             # up. All the rule ever asks for is less speed. Braking can still
             # trade against safety -- less clearance to an actor behind or
             # crossing -- but to a lower target it never asks for more
-            # braking than the reference's `pace_accel_mps2`, and braking
+            # braking than the reference's `pace_decel_mps2`, and braking
             # harder earns it nothing; a stop request, and a speed zone the
             # comfortable rate no longer reaches in time, ask for more
             # (`rollout::speed_reference`, docs/RULES.md).
@@ -416,7 +416,7 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
                 priority=1,
                 description=(
                     "Keep under a hard speed zone's limit (a turn through a junction under"
-                    " turning.speed_mps), or slow towards it at limits.pace_accel_mps2."
+                    " turning.speed_mps), or slow towards it at limits.pace_decel_mps2."
                 ),
             ),
         )

@@ -17,6 +17,7 @@ use stl_driver_core::rules::build_rules;
 use stl_driver_core::ruleset::RuleSet;
 use stl_driver_core::signals::{col, signal_from_columns};
 use stl_driver_core::stl::Eval;
+use stl_driver_core::turning::turn_zone;
 use stl_driver_core::StlDriverConfig;
 
 fn config() -> StlDriverConfig {
@@ -787,4 +788,74 @@ fn without_a_clock_the_budget_is_not_enforced() {
     let solution = optimizer_for(&config).solve(&Scenario::at(6.0).inputs(&config), None, None);
     assert_eq!(solution.n_refine_steps, config.optimizer.n_refine_steps);
     assert_eq!(solution.solve_seconds, 0.0);
+}
+
+/// A hard speed zone ahead -- a turn capped at 2.778 m/s -- under
+/// requirements that allow far more braking than speeding up (pace 0.64
+/// m/s^2, `pace_decel_mps2` 1.5, `max_decel_mps2` 2.0). The zone's approach
+/// curve meets the speed `(v^2 - v_zone^2) / (2 pace_decel_mps2)` before it,
+/// not the far longer distance the pace would take; and a plan setting out
+/// as far before it as that deceleration takes, its braking built up at
+/// the jerk limit, reaches the zone at or below its speed, within comfort.
+#[test]
+fn a_slow_zone_ahead_is_braked_for_at_the_comfortable_deceleration() {
+    let mut config = gentle();
+    config.limits.max_accel_mps2 = 0.8;
+    config.limits.pace_accel_mps2 = 0.64;
+    config.limits.rss_response_accel_mps2 = 0.8;
+    config.turning.speed_mps = Some(2.778);
+    let limits = config.limits.clone();
+    let tolerance = limits.speed_tolerance_mps;
+    let decel = limits.pace_decel_mps2;
+    assert!(decel > limits.pace_accel_mps2);
+    let v = 7.0;
+    let mut inputs = Scenario::at(v).inputs(&config);
+    let station0 = inputs.station0_m;
+
+    // Where the curve meets the speed: braking at `pace_decel_mps2` from
+    // there reaches the zone's held speed at its start.
+    let probe = turn_zone(&config, Some((station0 + 100.0, station0 + 120.0))).unwrap();
+    let held = probe.limit_m(probe.from_m, tolerance);
+    let braking_m = (v * v - held * held) / (2.0 * decel);
+    let curve_meets = probe.from_m - braking_m;
+    assert!((probe.limit_m(curve_meets, tolerance) - v).abs() < 1e-9);
+    assert!(probe.limit_m(curve_meets - 0.5, tolerance) > v);
+    assert!(probe.limit_m(curve_meets + 0.5, tolerance) < v);
+    let at_pace_m = (v * v - held * held) / (2.0 * limits.pace_accel_mps2);
+    assert!(braking_m < 0.5 * at_pace_m, "{braking_m} m, {at_pace_m} m");
+
+    // The zone as far ahead as braking at that deceleration takes, its
+    // braking built up from none at the plan's jerk limit: `a / j` s of
+    // ramp, over which the speed falls by `a^2 / 2j`.
+    let ramp_s = decel / limits.plan_jerk_limit();
+    let ramped = v - 0.5 * decel * ramp_s;
+    let ramp_m = v * ramp_s - decel * ramp_s * ramp_s / 6.0;
+    let from = station0 + ramp_m + (ramped * ramped - held * held) / (2.0 * decel);
+    let zone = turn_zone(&config, Some((from, from + 20.0))).unwrap();
+    inputs.speed_zones = vec![zone];
+    inputs.progress_target_m =
+        config.zoned_progress_target_m(inputs.progress_target_m, v, |ahead_m| {
+            inputs.limit_at(station0 + ahead_m, tolerance)
+        });
+    inputs.speed_reference_mps = stl_driver_core::rollout::speed_reference(&inputs, &config);
+
+    let solution = optimizer_for(&config).solve(&inputs, None, None);
+    assert_eq!(solution.plan.envelope, Envelope::Comfort);
+    assert!(
+        rule(&solution, "speed_zone") >= 0.0,
+        "{:?}",
+        solution.per_rule
+    );
+    assert!(rule(&solution, "comfort") >= 0.0, "{:?}", solution.per_rule);
+    let speeds = speeds(&solution);
+    let stations = stations(&solution, &inputs);
+    let entry = stations
+        .iter()
+        .position(|s| *s >= zone.from_m)
+        .expect("the plan reaches the zone");
+    assert!(
+        speeds[entry] <= zone.speed_mps,
+        "entered at {} m/s",
+        speeds[entry]
+    );
 }

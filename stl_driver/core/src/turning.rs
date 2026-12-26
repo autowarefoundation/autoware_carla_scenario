@@ -106,7 +106,7 @@ pub fn turn_zone(config: &StlDriverConfig, span: Option<(f64, f64)>) -> Option<S
         from_m,
         to_m,
         speed_mps,
-        decel_mps2: config.limits.pace_accel_mps2,
+        decel_mps2: config.limits.pace_decel_mps2,
         // A law's cap: kept to, not exceeded by the rule's tolerance.
         hard: true,
     })
