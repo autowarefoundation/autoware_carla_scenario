@@ -162,6 +162,11 @@ def standing_props() -> list[str]:
     return list(_STANDING.keys())
 
 
+def standing_prop(name: str) -> Optional["carla.Actor"]:
+    """The actor of the prop *name* standing now; ``None`` for none."""
+    return _STANDING.get(name)
+
+
 def prop_name(actor_id: int) -> Optional[str]:
     """The name of the standing prop whose actor is *actor_id*; ``None`` for
     one no :class:`SpawnAction` added (or one taken away since)."""

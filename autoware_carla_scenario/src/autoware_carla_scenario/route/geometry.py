@@ -1105,6 +1105,48 @@ class MapFeatures:
             return None
         return best[2], best[3]
 
+    def lanes_across(
+        self, lanelet: ConstLanelet, x: float, y: float
+    ) -> list[tuple[ConstLanelet, bool]]:
+        """Every lane of the road abreast of ``(x, y)``, a point on *lanelet*:
+        ``(lanelet, same)`` of each lane's lanelet abreast of the point,
+        *same* whether it runs *lanelet*'s way.
+
+        *lanelet* first, then the same-direction lanes on its left and on its
+        right (as :meth:`outermost` walks them), then the opposite road's
+        lane abreast of the point (:meth:`opposite_abreast`) and the lanes of
+        that road on each side of it.  A one-way road has only its own lanes.
+        """
+        found: list[tuple[ConstLanelet, bool]] = []
+        seen: set[int] = set()
+
+        def walk(start: ConstLanelet, same: bool) -> None:
+            first = self.abreast(start, x, y)
+            if int(first.id) in seen:
+                return
+            seen.add(int(first.id))
+            found.append((first, same))
+            for side in ("left", "right"):
+                current: ConstLanelet = first
+                for _step in range(_MAX_LANES):
+                    beside = self.neighbour(current, side)
+                    if beside is None:
+                        beside = self.beside_by_position(current, side, x, y)
+                    if beside is None:
+                        break
+                    step: ConstLanelet = self.abreast(beside, x, y)
+                    if int(step.id) in seen:
+                        break
+                    seen.add(int(step.id))
+                    found.append((step, same))
+                    current = step
+
+        walk(lanelet, True)
+        opposite = self.opposite_abreast(lanelet, x, y)
+        if opposite is not None:
+            walk(opposite[0], False)
+        return found
+
     def traffic_side(self) -> Optional[str]:
         """The side of a lane its opposite traffic keeps to on this map:
         ``"left"`` in right-hand traffic, ``"right"`` in left-hand traffic.

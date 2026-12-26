@@ -1052,6 +1052,182 @@ def test_an_urban_zone_is_placed_by_the_same_action() -> None:
     assert backend.removed == ["in_zone"] and len(backend.closed) == 2
 
 
+class _BoxedWorld(_World):
+    """A world whose props have CARLA's box: the street barrier's, 1.215 m
+    long and 0.37 m wide (mini-carla's, as CARLA's)."""
+
+    def try_spawn_actor(self, blueprint: str, transform: Any) -> Optional[_Prop]:
+        prop = super().try_spawn_actor(blueprint, transform)
+        assert prop is not None
+        prop.bounding_box = SimpleNamespace(  # type: ignore[attr-defined]
+            extent=SimpleNamespace(x=0.6075, y=0.1858, z=0.5346)
+        )
+        return prop
+
+
+def _barricades(world: _World) -> list[tuple[float, float, float]]:
+    """``(x, y, yaw)`` (CARLA's) of each barrier standing broadside on."""
+    return [
+        (
+            p.transform.location.x,
+            p.transform.location.y,
+            p.transform.rotation.yaw % 180.0,
+        )
+        for p in world.spawned
+        if p.blueprint == DEFAULT_PROP_BLUEPRINTS[BARRIER]
+    ]
+
+
+def test_a_zone_that_closes_the_road_barricades_every_lane_of_it() -> None:
+    """With ``close_road``, a barricade stands across the W road where the
+    work starts (x = -90) and where it ends (x = -40): its two eastbound
+    lanes (W_IN, W_OUT_LANE) and its westbound one (W_BACK), from y = -7 to
+    +3.5 in the map (CARLA's y flipped), barriers abutting broadside on,
+    each lane's outermost against its bound."""
+    world, backend = _BoxedWorld(), _Backend()
+    action = ConstructionZoneAction(rm.W_IN1, 20.0, 70.0, SHORT, close_road=True)
+    action.set_traffic_backend(backend)  # type: ignore[arg-type]
+    _run(action, world, [0.0])
+    placed = _barricades(world)
+    # SHORT's layout has no barrier: these are the barricades', three a lane.
+    assert len(placed) == 18 and action.prop_count == 11 + 18
+    assert {round(yaw) for _x, _y, yaw in placed} == {90}
+    for x in (-90.0, -40.0):
+        ys = sorted(-y for px, y, _yaw in placed if px == pytest.approx(x))
+        assert len(ys) == 9
+        # Every lane covered from bound to bound, with no gap between pieces.
+        covered = sorted((y - 0.6075, y + 0.6075) for y in ys)
+        assert covered[0][0] == pytest.approx(-7.0)
+        assert covered[-1][1] == pytest.approx(3.5)
+        for (_lo, hi), (lo, _hi) in zip(covered, covered[1:]):
+            assert lo <= hi + 1e-6
+    names = prop_module.standing_props()
+    assert (
+        sum(name.startswith(f"{action._prefix}/barricade_in/") for name in names) == 9
+    )
+    assert (
+        sum(name.startswith(f"{action._prefix}/barricade_out/") for name in names) == 9
+    )
+    # The backend's vehicles on any lane of it between the two are gone,
+    # and every lane is closed there: each eastbound one from x = -90 on,
+    # the westbound one from x = -40 on, over the zone's 50 m.
+    assert sorted(backend.removed) == ["elsewhere", "in_zone"]
+    closed = sorted((t.location.x, -t.location.y) for t in backend.closed)
+    assert closed == pytest.approx(
+        sorted(
+            [(-75.0, -1.75), (-50.0, -1.75), (-75.0, -5.25), (-50.0, -5.25)]
+            + [(-75.0, 1.75), (-50.0, 1.75)]
+        )
+    )
+    # Cleared away with the rest of the zone.
+    action.close()
+    prop_module.clear_props()
+    assert all(p.destroyed for p in world.spawned)
+
+
+def test_a_one_way_road_across_is_its_own_lanes() -> None:
+    from autoware_carla_scenario.route.active import map_features
+    from autoware_carla_scenario.route.geometry import _centreline, _point_at
+
+    features = map_features()
+    lanelet = features.map.laneletLayer[rm.ONE_WAY1]
+    x, y = _point_at(_centreline(lanelet), 10.0)
+    across = features.lanes_across(lanelet, x, y)
+    assert [(int(each.id), same) for each, same in across] == [(rm.ONE_WAY1, True)]
+
+
+def test_a_zone_that_closes_the_road_needs_its_barrier() -> None:
+    action = ConstructionZoneAction(rm.W_IN1, 20.0, 70.0, SHORT, close_road=True)
+    assert action.required_blueprints() == {
+        action.label: frozenset(
+            DEFAULT_PROP_BLUEPRINTS[kind] for kind in {*SHORT_KINDS, BARRIER}
+        )
+    }
+
+
+def test_without_a_barrier_the_road_is_not_closed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A server without the barrier's prop places the rest of the zone, said
+    once, as any missing prop is."""
+    world = _BoxedWorld(props=("constructioncone", "warningconstruction"))
+    action = ConstructionZoneAction(
+        rm.W_IN1,
+        20.0,
+        70.0,
+        SHORT,
+        close_lane=False,
+        clear_traffic=False,
+        close_road=True,
+    )
+    with caplog.at_level(logging.WARNING):
+        _run(action, world, [0.0])
+    assert _barricades(world) == [] and action.prop_count == 11
+    (said,) = [r.getMessage() for r in caplog.records if "no prop" in r.getMessage()]
+    assert "streetbarrier" in said
+
+
+def test_a_barrier_with_no_box_closes_no_road(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Its breadth is read off the first barrier's box: with none to read,
+    the barricade stops at that one, said."""
+    world = _World()
+    for prop in ("constructioncone", "warningconstruction", "streetbarrier"):
+        assert prop in world.props
+    action = ConstructionZoneAction(
+        rm.W_IN1,
+        20.0,
+        70.0,
+        SHORT,
+        close_lane=False,
+        clear_traffic=False,
+        close_road=True,
+    )
+    original = world.try_spawn_actor
+
+    def no_box(blueprint: str, transform: Any) -> Optional[_Prop]:
+        prop = original(blueprint, transform)
+        assert prop is not None
+        prop.bounding_box = SimpleNamespace(  # type: ignore[attr-defined]
+            extent=SimpleNamespace(x=0.0, y=0.0, z=0.0)
+        )
+        return prop
+
+    world.try_spawn_actor = no_box  # type: ignore[method-assign]
+    with caplog.at_level(logging.WARNING):
+        _run(action, world, [0.0])
+    assert len(_barricades(world)) == 2  # the first of each barricade
+    said = [r.getMessage() for r in caplog.records if "not closed" in r.getMessage()]
+    assert len(said) == 2 and "breadth" in said[0]
+
+
+@pytest.mark.parametrize(
+    ("right", "left", "breadth", "offsets"),
+    [
+        # A 3.5 m lane, 1.215 m pieces: the centre one, one against each bound.
+        (1.75, 1.75, 1.215, [0.0, 1.1425, -1.1425]),
+        # Pieces that fit a whole number of times abut, with none extra.
+        (1.5, 1.5, 1.0, [0.0, 1.0, -1.0]),
+        # A lane off its centreline: more pieces on its wider side.
+        (1.0, 2.5, 1.0, [0.0, 1.0, 2.0, -0.5]),
+        # A lane narrower than one piece: that one.
+        (0.4, 0.4, 1.0, [0.0]),
+    ],
+)
+def test_the_barricade_closes_a_lane_from_bound_to_bound(
+    right: float, left: float, breadth: float, offsets: list[float]
+) -> None:
+    from autoware_carla_scenario.actions.construction_zone import _barricade_offsets
+
+    found = _barricade_offsets(right, left, breadth)
+    assert found == pytest.approx(offsets)
+    covered = sorted((t - breadth / 2.0, t + breadth / 2.0) for t in found)
+    assert covered[0][0] <= -right + 1e-9 and covered[-1][1] >= left - 1e-9
+    for (_lo, hi), (lo, _hi) in zip(covered, covered[1:]):
+        assert lo <= hi + 1e-9
+
+
 def test_the_zone_is_cleared_by_each_vehicle_s_height_where_it_is_known(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1341,6 +1517,16 @@ def test_a_zone_card_takes_a_side_the_traffic_names(card: str, side: str) -> Non
     action = instantiate_action(built.actions[0], BuildContext(scenario=None))
     assert isinstance(action, ConstructionZoneAction)
     assert action._settings.side == side
+
+
+def test_a_zone_card_closes_the_road_when_asked() -> None:
+    for given, closes in ((None, False), (True, True)):
+        document, errors = _zone_card(close_road=given)
+        assert errors == []
+        built = compile_document(document)
+        action = instantiate_action(built.actions[0], BuildContext(scenario=None))
+        assert isinstance(action, ConstructionZoneAction)
+        assert action._close_road is closes
 
 
 def test_a_zone_card_refuses_a_side_it_does_not_know() -> None:

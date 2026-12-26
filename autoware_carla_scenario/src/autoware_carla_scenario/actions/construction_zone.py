@@ -41,7 +41,7 @@ import logging
 import math
 import operator
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 import lanelet2.core
 import lanelet2.geometry
@@ -66,11 +66,16 @@ from ..coordinate.transform import on_lanelet, project_onto_lanelet, to_carla_wo
 from ..route.geometry import MapFeatures
 from ..traffic.base import TrafficBackend
 from ..trajectory.model import RouteLanePose
-from ..trajectory.relative_lane import _centreline, _point_at, advance_along_lane
+from ..trajectory.relative_lane import (
+    _arc,
+    _centreline,
+    _point_at,
+    advance_along_lane,
+)
 from ..trajectory.resolve import road_height
 from .background_traffic import _BackendAction
 from .base import BaseAction, TickTiming
-from .spawn import SpawnAction, check_prop_blueprint, remove_prop
+from .spawn import SpawnAction, check_prop_blueprint, remove_prop, standing_prop
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -89,6 +94,10 @@ DEFAULT_PROP_BLUEPRINTS: dict[str, str] = {
 
 #: The lane width (m) a lanelet whose bounds cannot be read is taken to be.
 _DEFAULT_LANE_WIDTH_M = 3.5
+
+#: Slack (m) on whether a barricade's piece fits within a lane's bound, for
+#: the rounding of the bounds' distances.
+_FIT_M = 1e-6
 
 #: How many zone actions have been made: numbers each one's prop names, which
 #: its label alone does not make unique (#2013).  A list, so a method can
@@ -127,6 +136,13 @@ class ConstructionZoneAction(_BackendAction):
             (``ds``, ``d_lane``, ``anchor``; no ``anchor`` counts from the
             ego when the zone is placed), resolved on the route when the
             zone is placed.  *start_s* and *end_s* count from where it lands.
+        close_road: Close the whole road, not only the lane: at *start_s*
+            and at *end_s* a barricade of barriers stands across every lane
+            of the road there, of both directions (read off the map,
+            :meth:`~..route.geometry.MapFeatures.lanes_across`), from the
+            outer bound of the outermost lane on one side to the other's;
+            and the traffic backend's closure and clearing (*close_lane*,
+            *clear_traffic*) take in each of those lanes between the two.
 
     Raises:
         ValueError: a *lanelet_id* that is not an integer (a boolean, a
@@ -148,6 +164,7 @@ class ConstructionZoneAction(_BackendAction):
     _end_time: Optional[float]
     _close_lane: bool
     _clear_traffic: bool
+    _close_road: bool
     _blueprints: dict[str, str]
     _prefix: str
     _props: list[str]
@@ -172,6 +189,7 @@ class ConstructionZoneAction(_BackendAction):
         timing: TickTiming = TickTiming.PRE_TICK,
         label: str = "construction_zone",
         route_pose: Optional[RouteLanePose] = None,
+        close_road: bool = False,
     ) -> None:
         # A boolean is no lanelet, distance or time, though Python counts it
         # as 0 or 1 (#2899).
@@ -227,6 +245,7 @@ class ConstructionZoneAction(_BackendAction):
         self._end_time = end_time
         self._close_lane = bool_setting("close_lane", close_lane)
         self._clear_traffic = bool_setting("clear_traffic", clear_traffic)
+        self._close_road = bool_setting("close_road", close_road)
         chosen = dict(DEFAULT_PROP_BLUEPRINTS)
         if blueprints is not None:
             chosen.update(blueprints)
@@ -275,6 +294,8 @@ class ConstructionZoneAction(_BackendAction):
                 }
             except ValueError:
                 pass  # refused when the zone is placed, naming why
+        if self._close_road:
+            kinds.add(BARRIER)
         if not kinds:
             return {}
         return {self.label: frozenset(self._blueprints[kind] for kind in kinds)}
@@ -401,15 +422,33 @@ class ConstructionZoneAction(_BackendAction):
             return
         settings = dataclasses.replace(self._settings, side=side)
         objects = construction_layout(start_s, end_s, width, settings)
+        # The lanes across the road where the zone starts and where it ends,
+        # which a road closure's barricades stand across.
+        across_in: list[tuple["ConstLanelet", float, bool]] = []
+        across_out: list[tuple["ConstLanelet", float, bool]] = []
+        if self._close_road:
+            across_in = _across(features, lanelet_id, start_s)
+            across_out = _across(features, lanelet_id, end_s)
+            if not across_in or not across_out:
+                logger.warning(
+                    "%s: the road is not closed -- the lane ends before the "
+                    "zone's %s",
+                    self.label,
+                    "start" if not across_in else "end",
+                )
         backend = (
             self._require_backend() if self._clear_traffic or self._close_lane else None
         )
         if backend is not None:
             driver: TrafficBackend = backend
+            road = _road_spans(features, across_in, across_out, end_s - start_s)
             if self._clear_traffic:
-                self._clear_zone(world, driver, _spans(features, start, start_s, end_s))
+                own = _spans(features, start, start_s, end_s)
+                self._clear_zone(world, driver, own + road)
             closed = [item.s for item in objects if item.kind != SIGN]
-            if self._close_lane and closed:
+            if self._close_lane and road:
+                self._close(world, driver, road)
+            elif self._close_lane and closed:
                 self._close(
                     world, driver, _spans(features, start, min(closed), max(closed))
                 )
@@ -419,6 +458,8 @@ class ConstructionZoneAction(_BackendAction):
         # so a zone on a road under an overpass stands on that road.
         ground = road_height(run_carla_map(world))
         needed = {item.kind for item in objects}
+        if across_in or across_out:
+            needed.add(BARRIER)
         available: dict[str, "carla.ActorBlueprint"] = {}
         for kind in needed:
             found = library.filter(self._blueprints[kind])
@@ -456,6 +497,14 @@ class ConstructionZoneAction(_BackendAction):
             )
             if added.apply(world, library, ground, available[item.kind]):
                 self._props.append(name)
+        if BARRIER in available:
+            for zone, across in (
+                ("barricade_in", across_in),
+                ("barricade_out", across_out),
+            ):
+                self._barricade(
+                    world, zone, across, library, ground, available[BARRIER]
+                )
         logger.info(
             "%s: %d of %d objects placed on lanelet %d from s=%.1f to %.1f",
             self.label,
@@ -465,6 +514,71 @@ class ConstructionZoneAction(_BackendAction):
             start_s,
             end_s,
         )
+
+    def _barricade(
+        self,
+        world: "carla.World",
+        zone: str,
+        across: list[tuple["ConstLanelet", float, bool]],
+        library: "carla.BlueprintLibrary",
+        ground: "Callable[[float, float, float], Optional[float]]",
+        prop: "carla.ActorBlueprint",
+    ) -> None:
+        """Stand barriers across each lane of *across* (``(lanelet, s,
+        same)``), broadside on, abutting, from the lane's right bound to its
+        left: the barricade of a road closure, named ``<zone>``.
+
+        A barrier's breadth across the lane is its box's length, read off
+        the first one put down (at the first lane's centre): turned a right
+        angle from the lane, its own ``x`` lies across it.  The rest stand
+        that far apart out from the centre, and the outermost on each side
+        against the bound (overlapping its neighbour), so no gap is left
+        between the bounds (:func:`_barricade_offsets`)."""
+        if not across:
+            return
+        blueprint = self._blueprints[BARRIER]
+        breadth: Optional[float] = None
+        index = 0
+
+        def put(lanelet_id: int, s: float, t: float) -> bool:
+            nonlocal index
+            name = f"{self._prefix}/{zone}/{index}"
+            index += 1
+            added = SpawnAction(
+                name=name,
+                position=Lanelet2Pose(lanelet_id, s, t, heading=math.pi / 2.0),
+                blueprint=blueprint,
+                label=self.label,
+            )
+            if not added.apply(world, library, ground, prop):
+                return False
+            self._props.append(name)
+            return True
+
+        first, first_s, _same = across[0]
+        name = f"{self._prefix}/{zone}/{index}"
+        if put(int(first.id), first_s, 0.0):
+            actor = standing_prop(name)
+            if actor is not None:
+                extent = float(actor.bounding_box.extent.x)
+                if math.isfinite(extent) and extent > 0.0:
+                    breadth = 2.0 * extent
+        if breadth is None:
+            logger.warning(
+                "%s: the road is not closed at its %s -- no barrier %r stood "
+                "to read its breadth from",
+                self.label,
+                zone,
+                blueprint,
+            )
+            return
+        width: float = breadth
+        for number, (lanelet, s, _same) in enumerate(across):
+            right, left = _bound_offsets(lanelet, s)
+            for t in _barricade_offsets(right, left, width):
+                if number == 0 and t == 0.0:
+                    continue  # the first one, put down already
+                put(int(lanelet.id), s, t)
 
     def _clear_zone(
         self,
@@ -594,6 +708,78 @@ def _spans(
         begins += length
         lanelet = ahead
     return spans
+
+
+def _across(
+    features: MapFeatures, lanelet_id: int, s: float
+) -> list[tuple["ConstLanelet", float, bool]]:
+    """``(lanelet, s, same)`` of every lane across the road *s* metres along
+    the lane from lanelet *lanelet_id*'s start (past its end, along the
+    straightest successors): each lane's lanelet abreast of that point, how
+    far along it the point is, and whether it runs the zone's way
+    (:meth:`~..route.geometry.MapFeatures.lanes_across`).  None past the
+    lane's last lanelet."""
+    try:
+        on_id, along = advance_along_lane(
+            features.map, features.graph, lanelet_id, 0.0, s
+        )
+    except ValueError:
+        return []
+    lanelet: ConstLanelet = features.map.laneletLayer[on_id]
+    x, y = _point_at(_centreline(lanelet), along)
+    return [
+        (each, _arc(each, x, y)[0], same)
+        for each, same in features.lanes_across(lanelet, x, y)
+    ]
+
+
+def _road_spans(
+    features: MapFeatures,
+    across_in: list[tuple["ConstLanelet", float, bool]],
+    across_out: list[tuple["ConstLanelet", float, bool]],
+    length: float,
+) -> list[tuple[int, float, float]]:
+    """The lanelets of every lane of a closed road between its barricades, as
+    :func:`_spans`: a lane that runs the zone's way from where the zone
+    starts, one that runs the other way from where it ends, each on along
+    its own lane for the zone's *length*."""
+    spans: list[tuple[int, float, float]] = []
+    for across, ahead in ((across_in, True), (across_out, False)):
+        for lanelet, s, same in across:
+            if same == ahead:
+                spans += _spans(features, lanelet, s, s + length)
+    return spans
+
+
+def _bound_offsets(lanelet: "ConstLanelet", s: float) -> tuple[float, float]:
+    """How far (m) *lanelet*'s right and left bounds are off its centreline
+    at *s*."""
+    x, y = _point_at(_centreline(lanelet), s)
+    centre = lanelet2.core.BasicPoint2d(x, y)
+    return (
+        _bound_distance(lanelet.rightBound, centre),
+        _bound_distance(lanelet.leftBound, centre),
+    )
+
+
+def _barricade_offsets(right: float, left: float, breadth: float) -> list[float]:
+    """The offsets (m off the centreline, positive to the left) of the
+    pieces, each *breadth* across, that close a lane *right* and *left*
+    metres from its centreline to its bounds: one on the centreline, then
+    abutting outwards on each side while a piece stays within the bound, and
+    one more against the bound where a gap is left, overlapping the last."""
+    offsets = [0.0]
+    half = breadth / 2.0
+    for edge, sign in ((left, 1.0), (right, -1.0)):
+        reach = half  # how far out the pieces on this side cover
+        step = 1
+        while step * breadth + half <= edge + _FIT_M:
+            offsets.append(sign * step * breadth)
+            reach = step * breadth + half
+            step += 1
+        if reach < edge - _FIT_M:
+            offsets.append(sign * (edge - half))
+    return offsets
 
 
 def _bound_distance(

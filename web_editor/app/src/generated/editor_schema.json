@@ -2813,6 +2813,21 @@
           "minimum": null,
           "exclusive_minimum": null,
           "maximum": null
+        },
+        {
+          "name": "close_road",
+          "label": "Close the whole road",
+          "kind": "bool",
+          "default": false,
+          "options": [],
+          "unit": "",
+          "help": "Where the work starts and where it ends, a barricade of barriers across every lane of the road, both ways, read off the map; the backend's closure and clearing take in every one of those lanes.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
         }
       ],
       "scope": "environment",

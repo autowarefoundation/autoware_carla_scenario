@@ -86,6 +86,27 @@ class TestNishishinjuku:
         )
         assert beside == 3
 
+    @pytest.mark.parametrize("lanelet_id", [3, 98, 99])
+    def test_the_lanes_across_the_road_are_every_lane_both_ways(
+        self, nishishinjuku: tuple[Any, Any], lanelet_id: int
+    ) -> None:
+        """From any of its four southbound lanes, the road across is those
+        four, 99 among them though the graph relates it to none, and the
+        opposite road beyond them, which runs the other way."""
+        features: Any = MapFeatures(*nishishinjuku)
+        lanelet = features.lanelet(lanelet_id)
+        x, y = _point_at(_centreline(lanelet), features.length(lanelet) / 2.0)
+        across = features.lanes_across(lanelet, x, y)
+        assert int(across[0][0].id) == lanelet_id and across[0][1]
+        same = {int(each.id) for each, along in across if along}
+        assert same == {3, 4, 98, 99}
+        other = [int(each.id) for each, along in across if not along]
+        assert 107 in other
+        opposite = features.opposite(lanelet)
+        assert len(other) == 1 + features.lanes_beside(
+            opposite[0], "left"
+        ) + features.lanes_beside(opposite[0], "right")
+
     def test_opposite_lane_yes_matches_the_inner_lanes(
         self, nishishinjuku: tuple[Any, Any]
     ) -> None:

@@ -96,6 +96,10 @@ _FLAGS: dict[str, tuple[str, Callable[[Any], object]]] = {
         "clear_traffic",
         lambda v: ConstructionZoneAction(rm.W_IN1, 20.0, 70.0, SHORT, clear_traffic=v),
     ),
+    "construction_zone.close_road": (
+        "close_road",
+        lambda v: ConstructionZoneAction(rm.W_IN1, 20.0, 70.0, SHORT, close_road=v),
+    ),
     "adversarial_traffic.drive_background": (
         "drive_background",
         lambda v: AdversarialTrafficAction(
