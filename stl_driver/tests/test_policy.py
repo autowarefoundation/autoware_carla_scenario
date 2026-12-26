@@ -1269,71 +1269,105 @@ def test_an_ego_beside_its_route_signals_before_it_moves_across(policy):
 # ---------------------------------------------------------------------------
 
 
-class _StopLineMap:
-    """A map set as ``ctx.map`` is, as far as its stop lines go: its directory."""
+class _LaneletMap:
+    """A map set as ``ctx.map`` is, as far as its Lanelet2 map goes."""
 
     format = "lanelet2"
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
+        self.path = directory / "lanelet2_map.osm"
 
     def drivable_extent(self, points, headings, reach_m=20.0):
         n = len(headings)
         return np.full(n, 5.0), np.full(n, 5.0)
 
 
-def _stop_line_map(
-    directory: Path,
-    lines: list[dict[str, Any]],
-    version: int | None = None,
-    *,
-    listed: bool = True,
-) -> _StopLineMap:
-    """A set listing ``lines`` in its manifest, as autoware_carla_scenario
-    writes them, in a file of ``version`` (this policy's by default);
-    ``listed`` false lists no file."""
-    from stl_driver.policy import MANIFEST_FILE, STOP_LINES_VERSION
-
-    version = STOP_LINES_VERSION if version is None else version
-    (directory / "stop_lines.json").write_text(
-        json.dumps({"version": version, "stop_lines": lines})
-    )
-    manifest: dict[str, Any] = {"map_id": "m", "formats": {}}
-    if listed:
-        manifest["stop_lines"] = {"path": "stop_lines.json", "version": version}
-    (directory / MANIFEST_FILE).write_text(json.dumps(manifest))
-    return _StopLineMap(directory)
-
-
 #: The ego's lane (+x, y -1.75..1.75) and the oncoming one left of it.
-_EGO_LANE = {"y": (-1.75, 1.75), "heading_rad": 0.0}
-_ONCOMING_LANE = {"y": (1.75, 5.25), "heading_rad": math.pi}
+_EGO_LANE = {"id": 1, "y": (-1.75, 1.75), "heading_rad": 0.0}
+_ONCOMING_LANE = {"id": 2, "y": (1.75, 5.25), "heading_rad": math.pi}
 
 
 def _line(x: float, *lanes: dict[str, Any], kind: str = "stop_sign", y=None) -> dict[str, Any]:
-    """A line at ``x`` across ``lanes`` (the ego's by default), from ``y``
-    (the lanes' extent by default)."""
+    """A line at ``x``, of an element of ``kind`` the ``lanes`` (the ego's
+    by default) name, from ``y`` (the lanes' extent by default)."""
     lanes = lanes or (_EGO_LANE,)
     lo = min(lane["y"][0] for lane in lanes) if y is None else y[0]
     hi = max(lane["y"][1] for lane in lanes) if y is None else y[1]
-    return {
-        "kind": kind,
-        "points": [[x, lo], [x, hi]],
-        "lanelets": [
-            {
-                "id": k,
-                "s": x,
-                "outline": [
-                    [-50.0, lane["y"][1]],
-                    [500.0, lane["y"][1]],
-                    [500.0, lane["y"][0]],
-                    [-50.0, lane["y"][0]],
-                ],
-                "heading_rad": lane["heading_rad"],
-            }
-            for k, lane in enumerate(lanes)
-        ],
-    }
+    return {"kind": kind, "points": [[x, lo], [x, hi]], "lanes": [lane["id"] for lane in lanes]}
+
+
+def _stop_line_map(directory: Path, lines: list[dict[str, Any]]) -> _LaneletMap:
+    """A Lanelet2 map (``local_x``/``local_y``) of the lanes ``lines`` lie
+    across, from x -50 to 500 each the way its heading runs, and of
+    ``lines``: a stop line each, of a stop sign, a road marking, a detection
+    area or a traffic light (``kind``) its lanes name."""
+    nodes: list[str] = []
+    ways: list[str] = []
+    elements: dict[int, list[int]] = {}
+    relations: list[str] = []
+    ids = iter(range(100_000, 200_000))
+
+    def way(points, **tags: str) -> int:
+        refs = []
+        for x, y in points:
+            node = next(ids)
+            nodes.append(
+                f'<node id="{node}" lat="0" lon="0"><tag k="local_x" v="{x}"/>'
+                f'<tag k="local_y" v="{y}"/></node>'
+            )
+            refs.append(f'<nd ref="{node}"/>')
+        way_id = next(ids)
+        body = "".join(f'<tag k="{k}" v="{v}"/>' for k, v in tags.items())
+        ways.append(f'<way id="{way_id}">{"".join(refs)}{body}</way>')
+        return way_id
+
+    def relation(members: list[tuple[str, int, str]], **tags: str) -> int:
+        rid = next(ids)
+        body = "".join(f'<member type="{t}" ref="{r}" role="{role}"/>' for t, r, role in members)
+        body += "".join(f'<tag k="{k}" v="{v}"/>' for k, v in tags.items())
+        relations.append(f'<relation id="{rid}">{body}</relation>')
+        return rid
+
+    lanes: dict[int, dict[str, Any]] = {}
+    for entry in lines:
+        line = way(entry["points"], type="stop_line")
+        x, y = entry["points"][0]
+        # What the element refers to: a sign, a lamp, an area's outline.
+        subtype = "stop_sign" if entry["kind"] == "stop_sign" else entry["kind"]
+        mark = way([[x + 1.0, y - 1.0], [x + 1.0, y - 0.5]], subtype=subtype)
+        if entry["kind"] == "road_marking":
+            members = [("way", line, "refers")]
+        else:
+            members = [("way", mark, "refers"), ("way", line, "ref_line")]
+        subtype = "traffic_sign" if entry["kind"] == "stop_sign" else entry["kind"]
+        element = relation(members, type="regulatory_element", subtype=subtype)
+        for lane in entry["lanes"]:
+            elements.setdefault(lane, []).append(element)
+        for lane in (_EGO_LANE, _ONCOMING_LANE, _BACKWARD_LANE):
+            if lane["id"] in entry["lanes"]:
+                lanes[lane["id"]] = lane
+    for key, lane in sorted(lanes.items()):
+        lo, hi = lane["y"]
+        if lane["heading_rad"] == 0.0:
+            left, right = [[-50.0, hi], [500.0, hi]], [[-50.0, lo], [500.0, lo]]
+        else:
+            left, right = [[500.0, lo], [-50.0, lo]], [[500.0, hi], [-50.0, hi]]
+        members = [("way", way(left), "left"), ("way", way(right), "right")]
+        members += [("relation", e, "regulatory_element") for e in elements.get(key, [])]
+        body = "".join(f'<member type="{t}" ref="{r}" role="{role}"/>' for t, r, role in members)
+        relations.append(
+            f'<relation id="{key}">{body}<tag k="type" v="lanelet"/>'
+            '<tag k="subtype" v="road"/></relation>'
+        )
+    (directory / "lanelet2_map.osm").write_text(
+        "<osm>" + "".join(nodes + ways + relations) + "</osm>", encoding="utf-8"
+    )
+    return _LaneletMap(directory)
+
+
+#: A lane where the ego's is, running the other way.
+_BACKWARD_LANE = {"id": 3, "y": (-1.75, 1.75), "heading_rad": math.pi}
 
 
 def _crossings(ctx, route=None):
@@ -1343,7 +1377,7 @@ def _crossings(ctx, route=None):
     return _stop_lines_ahead(ctx, route, Pose.identity())
 
 
-def test_the_stop_lines_the_route_crosses_are_read_off_the_map_set(tmp_path):
+def test_the_stop_lines_the_route_crosses_are_read_off_the_lanelet2_map(tmp_path):
     road = _stop_line_map(tmp_path, [_line(30.0)])
     ctx = dataclasses.replace(context(route=straight_route()), map=road)
     (found,) = _crossings(ctx)
@@ -1362,7 +1396,7 @@ def test_only_a_line_on_a_lanelet_the_route_runs_along_is_crossed(tmp_path):
         # The oncoming lane's, crossed where it lies across that lane only.
         _line(20.0, _ONCOMING_LANE, y=(-1.75, 5.25)),
         # Across the ego's lane, but on a lanelet running the other way.
-        _line(25.0, {**_EGO_LANE, "heading_rad": math.pi}),
+        _line(25.0, _BACKWARD_LANE),
         # Beside the route: not crossed.
         _line(27.0, _ONCOMING_LANE),
         _line(30.0),
@@ -1375,20 +1409,19 @@ def test_only_a_line_on_a_lanelet_the_route_runs_along_is_crossed(tmp_path):
     ]
 
 
-def test_without_a_listed_file_of_this_version_there_is_none(tmp_path, caplog):
-    ctx = dataclasses.replace(context(route=straight_route()), map=_StopLineMap(tmp_path))
-    assert _crossings(ctx) == []
+def test_without_a_lanelet2_map_that_can_be_read_there_is_none(tmp_path, caplog):
     assert _crossings(context(route=straight_route())) == []
-    unlisted = tmp_path / "unlisted"
-    unlisted.mkdir()
-    road = _stop_line_map(unlisted, [_line(30.0)], listed=False)
-    assert _crossings(dataclasses.replace(ctx, map=road)) == []
-    other = tmp_path / "other"
-    other.mkdir()
-    road = _stop_line_map(other, [_line(30.0)], 2)
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "lanelet2_map.osm").write_text("<osm><node", encoding="utf-8")
+    ctx = dataclasses.replace(context(route=straight_route()), map=_LaneletMap(broken))
     with caplog.at_level(logging.WARNING):
-        assert _crossings(dataclasses.replace(ctx, map=road)) == []
-    assert "is version 2" in caplog.text
+        assert _crossings(ctx) == []
+        assert _crossings(ctx) == []
+    assert caplog.text.count("cannot read the stop lines") == 1
+    other = dataclasses.replace(ctx, map=_LaneletMap(tmp_path))
+    other.map.format = "opendrive"
+    assert _crossings(other) == []
 
 
 def test_a_stop_line_ahead_is_stopped_at(tmp_path):
@@ -1404,23 +1437,17 @@ def test_a_stop_line_ahead_is_stopped_at(tmp_path):
     assert plain["plan_mean_speed_mps"] > scalars["plan_mean_speed_mps"]
 
 
-def test_a_line_of_a_kind_not_stopped_at_is_dropped_as_it_is_read(tmp_path):
-    """The runtime lists none: a detection area's, say, which Autoware stops
-    at only for an obstacle in the area (#3776)."""
-    road = _stop_line_map(tmp_path, [_line(30.0, kind="detection_area")])
-    ctx = dataclasses.replace(context(route=straight_route(), uuid="area"), map=road)
+@pytest.mark.parametrize("kind", ["detection_area", "traffic_light"])
+def test_a_line_of_a_kind_not_stopped_at_is_none(tmp_path, kind):
+    """A detection area's, which Autoware stops at only for an obstacle in
+    the area (#3776), or a light's, which the wire governs."""
+    road = _stop_line_map(tmp_path, [_line(30.0, kind=kind)])
+    ctx = dataclasses.replace(context(route=straight_route(), uuid=kind), map=road)
+    assert _crossings(ctx) == []
     assert EgoPolicy().drive(ctx).debug_scalars["stop_line_active"] == 0.0
 
 
 # -- crosswalks ---------------------------------------------------------------
-
-
-class _LaneletMap(_StopLineMap):
-    """A map set as ``ctx.map`` is, as far as its Lanelet2 map goes."""
-
-    def __init__(self, directory: Path) -> None:
-        super().__init__(directory)
-        self.path = directory / "lanelet2_map.osm"
 
 
 def _lanelet_map(

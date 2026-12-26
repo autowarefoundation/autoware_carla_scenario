@@ -1037,7 +1037,6 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 else resource.SerializeToString(deterministic=True)
             ),
         )
-        _write_stop_lines(Path(map_dir) / map_id)
         return map_id
 
     def _remember_pose(
@@ -1745,32 +1744,6 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             "rear_axle_offset_m": self._rear_axle_offset_m,
             "turn_indicator": float(self._turn_indicator),
         }
-
-
-def _write_stop_lines(directory: Path) -> None:
-    """Write the run's stop lines no traffic light governs into the map set at
-    *directory* (:mod:`~..driver.stop_signs`), for the policy to stop at,
-    unless it holds them for this map and offset already.
-
-    Best effort: without a loaded map (no ``MapManager``), or on a map it
-    cannot read, the policy stops at none, which is said in the log; the run
-    goes on.
-    """
-    from ..coordinate.map_manager import MapManager  # noqa: PLC0415
-    from ..driver.hdmap_files import file_digest  # noqa: PLC0415
-    from ..driver.stop_signs import write_stop_lines  # noqa: PLC0415
-
-    try:
-        mm = MapManager.get_instance()
-        digest = file_digest(Path(mm.lanelet2_path)).hex()
-        write_stop_lines(directory, mm.features, mm.mgrs_offset, digest)
-    except Exception as exc:  # noqa: BLE001 -- the stop lines are an extra
-        logger.warning(
-            "could not write the stop lines for the driver policy to %s: %s; "
-            "it stops at no stop sign",
-            directory,
-            exc,
-        )
 
 
 def _route_lanelets(

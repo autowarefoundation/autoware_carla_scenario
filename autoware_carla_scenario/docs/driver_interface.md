@@ -1098,54 +1098,47 @@ refuses, hand the policy its Lanelet2 map with `driver.lanelet2_path`: with the 
 run at all (the set's IR and read trace are left empty). Any other format in
 `driver.map_formats` still goes through roadgen, and fails the same way.
 
-#### Stop lines no light governs: `stop_lines.json`
+#### Stop lines no light governs
 
 The wire carries the lights and nothing of a stop sign: `carla_driver.v0` comes
 from carla-driver-interface, which has no field for one, and this repository
-cannot add one. So a run also writes into the set the stop lines of its own
-Lanelet2 map (the `MapManager`'s, not the set's, so a set converted from
-OpenDRIVE and a given map without `local_x` / `local_y` have them too) that no
-light governs, and lists the file in the set's manifest with its version:
+cannot add one. Nothing is written into the set for them either: the STL
+driver policy reads the stop lines no light governs from the set's Lanelet2
+map (`ctx.map`), in its `local` frame, as it reads the junctions, the barrier
+lines and the crosswalks, once per map. A map it cannot read is warned about
+once, and the policy then stops at no stop line on it.
 
-```json
-"stop_lines": {"path": "stop_lines.json", "version": 3, "key": "<sha256>"}
-```
-
-The lines are those of a regulatory element a lanelet refers to: a
-`traffic_sign` whose sign type is a stop sign (its `ref_line`), a
-`road_marking` (a `stop_line` it refers to); on a junction lanelet only one
-at its entry, as route search
-counts them (the map's stop-line index, [logical_scenarios.md](logical_scenarios.md#stop-lines)).
-A traffic light's line is not among them, nor a detection area's (Autoware
+The lines are those the map's stop-line index lists for route search
+([logical_scenarios.md](logical_scenarios.md#stop-lines),
+`route.geometry.unsignalled_stop_lines`), ported into the policy
+(`stl_driver.stop_lines`), which cannot depend on this package; a test here
+(`test_driver_stop_signs.py`) checks on the repository's maps that the two
+list the same lines, kinds and lanelets, at the same places. They are those of
+a regulatory element a lanelet refers to: a `traffic_sign` whose sign type is
+a stop sign (its `ref_line`), a `road_marking` (a `stop_line` it refers to);
+on a junction lanelet only one at its entry, as route search counts them. A
+traffic light's line is not among them, nor a detection area's (Autoware
 stops there only for an obstacle in the area), nor a `stop_line` line string
-nothing refers to. Each line carries its kind and the lanelets it lies
-across:
+nothing refers to. Each lies across the lanelets that name its element (or,
+for a line before such a lanelet's start or past its end, those before or
+after it).
 
-```json
-{"version": 3, "frame": "local", "key": "<sha256>",
- "stop_lines": [{"kind": "stop_sign", "element_id": 12, "line_id": 34,
-                 "points": [[x, y], ...],
-                 "lanelets": [{"id": 56, "s": 41.2,
-                               "outline": [[x, y], ...], "heading_rad": 1.57}]}]}
-```
+The policy reads the set's map, not the run's: what the set's
+`lanelet2_map.osm` holds is what it stops at. With `driver.lanelet2_path` the
+run's own map (the `MapManager`'s), the set holds that map moved into `local`,
+so the lines are the run's. A set converted from OpenDRIVE has the stop signs
+and markings roadgen converted, which need not be the run's map's: give the
+run's map as `driver.lanelet2_path` for the policy to stop at its lines. Before,
+a run wrote the run's map's lines beside the set as `stop_lines.json` (listed
+in the manifest as `"stop_lines"`); a set holding one from an earlier run keeps
+it, and nothing reads it.
 
-`points` and `outline` are in the `local` frame (the map's less the run's MGRS
-offset); `s` is where the line lies along the lanelet, `outline` is the
-lanelet's left bound and then its right bound back, and `heading_rad` the way
-the lanelet runs there. `key` is a digest of the Lanelet2 file's content, the
-offset and the version: a run finding the file with its own key leaves it as
-it is, and writes it whole otherwise; it lists the file in the manifest after
-writing it. A map without any writes an empty list; a run that cannot write it
-says so and goes on.
-
-The STL driver policy reads only a file of the version it knows, and stops at
-a stop sign's or a road marking's line, on a lanelet the line lies across: it
-stops before the first its route crosses there, stands for a second, and goes
-on (`stop_at_stop_line`, [stl_driver/docs/RULES.md](https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/stl_driver/docs/RULES.md)).
-Version 2 also listed a detection area's line, which the policy did not stop
-at; version 3 leaves it out. What the
-policy does is what `temporary_stop_at_stop_lines` checks (`stop_duration`
-1 s at no more than `speed_threshold` 0.1 m/s).
+The STL driver policy stops at a stop sign's or a road marking's line, on a
+lanelet the line lies across: it stops before the first its route crosses
+there, stands for a second, and goes on (`stop_at_stop_line`,
+[stl_driver/docs/RULES.md](https://github.com/autowarefoundation/autoware_carla_scenario/blob/master/stl_driver/docs/RULES.md)).
+What the policy does is what `temporary_stop_at_stop_lines` checks
+(`stop_duration` 1 s at no more than `speed_threshold` 0.1 m/s).
 
 #### Crosswalks
 

@@ -303,24 +303,35 @@ ground only up to the nearer of the two stop stations.
 
 Where the line is comes from the map, not from the wire, which carries
 traffic lights only (`carla_driver.v0` has no field for a stop sign): the
-runtime writes the lines of its Lanelet2 map into the map set and lists the
-file, with its version, in the set's manifest (`"stop_lines"`; version 3).
-Each line comes with its kind and the lanelets it lies across -- their
-outlines in the `local` frame and the way each runs there.  The policy reads
-only a file of the version it knows, and passes the core every crossing of
-its route with a line that lies on a lanelet the route runs along (within
-45° of the lanelet's own way: junction lanelets overlap), in order along the
-route, at every step.  The core stops at the first ahead of the ego.
+policy reads the lines off the map set's Lanelet2 map (`ctx.map`) itself,
+in its `local` frame, once per map (`stl_driver.stop_lines`), as it reads
+the junctions, the barrier lines and the crosswalks.  Each line comes with
+its kind and the lanelets it lies across -- their outlines and the way each
+runs there.  The policy passes the core every crossing of its route with a
+line that lies on a lanelet the route runs along (within 45° of the
+lanelet's own way: junction lanelets overlap), in order along the route, at
+every step.  The core stops at the first ahead of the ego.
 
-Which lines are listed is the runtime's stop-line index's answer, the one
-its route search reads: the line of a regulatory element a lanelet refers to
--- `traffic_sign` (its `ref_line`, for a stop sign), `road_marking` (a
-`stop_line` it refers to) -- and, on a junction lanelet, only one at its
-entry.  A detection area's line is not listed: Autoware stops there only for
-an obstacle in the area, which `collision_free` and `safe_headway` keep clear
-of already.  The core refuses a kind it does not know.  A `stop_line` line string nothing refers to is not listed:
-Autoware does not stop there either.  No file, or no line ahead, and the rule
-is silent.
+Which lines count is the runtime's stop-line index's answer, the one its
+route search reads (autoware_carla_scenario's
+`route.geometry.unsignalled_stop_lines`), ported here as this package cannot
+depend on the framework; a test there checks the two agree on its maps.  It
+is the line of a regulatory element a lanelet refers to -- `traffic_sign`
+(its `ref_line`, for a stop sign), `road_marking` (a `stop_line` it refers
+to) -- on the lanelets naming the element, or those before or after one when
+the line lies before its start or past its end, and, on a junction lanelet,
+only one at its entry (before the way through meets another approach's, and
+always within 2 m of the junction's start).  A traffic light's line is not
+one (a line a light shares with a sign is the light's).  A detection area's
+line is not one: Autoware stops there only for an obstacle in the area, which
+`collision_free` and `safe_headway` keep clear of already.  The core refuses
+a kind it does not know.  A `stop_line` line string nothing refers to is not
+one: Autoware does not stop there either.  The map is read as Lanelet2 reads
+it, as far as the answer depends on it: the bounds oriented, the centreline
+Lanelet2 computes (or the map's own), the elements Lanelet2 would refuse
+left out, and a German routing graph's successors, predecessors and
+conflicts.  A map that cannot be read is warned about once; with no line
+ahead, or none read, the rule is silent.
 
 The gate closes once the vehicle has stood still (at or below
 `stop_sign.standstill_mps`, 0.1 m/s) within `stop_sign.at_line_m` (2 m) of

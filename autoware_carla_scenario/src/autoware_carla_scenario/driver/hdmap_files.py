@@ -23,7 +23,6 @@ __all__ = [
     "READ_FILE",
     "READ_TRACE_FILE",
     "SOURCE_FILE",
-    "STOP_LINES_FILE",
     "converted_by_another_roadgen",
     "default_map_dir",
     "file_digest",
@@ -43,11 +42,6 @@ READ_FILE = "map.roadgen.xodr"
 READ_TRACE_FILE = "map.roadgen.xodr.read.trace.json"
 #: The projection a given Lanelet2 map is read with, copied when it sits beside it.
 PROJECTOR_FILE = "map_projector_info.yaml"
-#: The stop lines no traffic light governs, in the ``local`` frame, written
-#: beside the set's formats by a run (:mod:`.stop_signs`) and listed in the
-#: manifest's ``"stop_lines"`` with its version: not one of the formats, as it
-#: is read off the run's own Lanelet2 map.
-STOP_LINES_FILE = "stop_lines.json"
 
 #: Where each format is written, relative to the set's directory.
 MAP_FORMATS: Dict[str, str] = {

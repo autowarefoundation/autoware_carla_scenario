@@ -1827,10 +1827,10 @@ into its last).
 Route search, the ego's goal, the `has_stop_line` and
 `has_traffic_light_stop_line` constraints, the `stop_line_offset` binding,
 the `stop_line_distance_m` measure, the `temporary_stop_at_stop_lines`
-condition (`get_stop_line_poses`) and the stop lines the driver policy is given
-([driver_interface.md](driver_interface.md))
-read the map's stop lines from one model of them
-(`MapFeatures.stop_lines`, `route/stop_index.py`, #3776):
+condition (`get_stop_line_poses`) read the map's stop lines from one model
+of them (`MapFeatures.stop_lines`, `route/stop_index.py`, #3776); the STL
+driver policy reads them off the map set's Lanelet2 map with a port of it,
+which a test checks against it ([driver_interface.md](driver_interface.md)):
 
 * **Which lines.** The lines of a regulatory element a lanelet refers to,
   every line of it: a traffic light's; a stop sign's (a `traffic_sign` whose
@@ -1838,7 +1838,7 @@ read the map's stop lines from one model of them
   -- is `stop_sign`, `stop` or `de206`; any other sign is none); a road
   marking's (`refers` a `stop_line`); a detection area's, which a vehicle
   stops at only for an obstacle in the area, so none of these reads it, and
-  neither does the driver policy's file. A `stop_line` line string nothing
+  neither does the driver policy. A `stop_line` line string nothing
   refers to is none.
 * **Where.** On the lanelet the line lies across, where its middle projects:
   a line lying before the start of the lanelet whose element names it is on
