@@ -55,7 +55,9 @@ CROSSWALKS_VERSION = 1
 
 #: A crosswalk: its lanelet id and its left and right bounds, ``(x, y)``
 #: points in the Lanelet2 map's frame.
-MapCrosswalk = Tuple[int, Tuple[Tuple[float, float], ...], Tuple[Tuple[float, float], ...]]
+MapCrosswalk = Tuple[
+    int, Tuple[Tuple[float, float], ...], Tuple[Tuple[float, float], ...]
+]
 
 
 def crosswalks_key(map_digest: str, offset: Tuple[float, float]) -> str:
@@ -63,7 +65,9 @@ def crosswalks_key(map_digest: str, offset: Tuple[float, float]) -> str:
     SHA-256 is *map_digest* (hex), moved by *offset*, in this version's
     layout."""
     ox, oy = offset
-    text = f"crosswalks\0{CROSSWALKS_VERSION}\0{map_digest}\0{float(ox)!r}\0{float(oy)!r}"
+    text = (
+        f"crosswalks\0{CROSSWALKS_VERSION}\0{map_digest}\0{float(ox)!r}\0{float(oy)!r}"
+    )
     return hashlib.sha256(text.encode()).hexdigest()
 
 
