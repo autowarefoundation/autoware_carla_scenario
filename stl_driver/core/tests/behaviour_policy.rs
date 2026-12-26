@@ -11,8 +11,9 @@ use stl_driver_core::fallback::{emergency_brake_plan, hold_plan, PlanPoint};
 use stl_driver_core::frenet::{distance_behind_start, shift_route, RouteTable};
 use stl_driver_core::geometry::Pose;
 use stl_driver_core::passing::{
-    find_stopped_obstacle, is_parked, pass_back_m, pass_offsets, pass_shift, way_round_is_clear,
-    Obstacle, PassGeometry, PassSweep, Passing, VehicleBox, CLEARANCE_EPSILON_M,
+    find_stopped_obstacle, is_parked, pass_back_m, pass_offsets, pass_shift, taper_m,
+    way_round_is_clear, Obstacle, PassGeometry, PassSweep, Passing, VehicleBox,
+    CLEARANCE_EPSILON_M,
 };
 use stl_driver_core::perception::{
     disc_layout, footprint_discs, standing_aside, Actor, LightObservation, LightState,
@@ -579,8 +580,11 @@ fn drive_for(car: Actor, red: bool, seconds: f64) -> StepOutput {
     output.unwrap()
 }
 
+/// Where a parked car 3.9 m long stands, its centre, for its rear to be
+/// 20 m ahead of the ego's front bumper: room to go round it from rest
+/// (`PassGeometry::hold_back_m`).
 fn ahead_of_bumper() -> f64 {
-    config().limits.ego_front_m() + 4.0 + 1.95
+    config().limits.ego_front_m() + 20.0 + 1.95
 }
 
 #[test]
@@ -660,8 +664,10 @@ fn a_pass_waits_for_a_car_coming_up_in_the_lane_it_moves_into() {
 fn a_joined_pass_keeps_its_widening_when_the_first_car_drops_out() {
     let mut driver = StlDriver::new(config()).unwrap();
     let route = with_z(&straight_route(300.0, 2.0));
-    let first = stopped_car(ahead_of_bumper(), 0.9, 0.0);
-    let second = stopped_car(ahead_of_bumper() + 8.0, 0.9, 0.0);
+    // Both within `passing.reach_m` of the ego, so seen as one group
+    // from the first step.
+    let first = stopped_car(ahead_of_bumper() - 10.0, 0.9, 0.0);
+    let second = stopped_car(ahead_of_bumper() - 2.0, 0.9, 0.0);
     let step = |driver: &mut StlDriver, k: i64, actors: Vec<Actor>| {
         let mut input = context(&route, 0.0, TIME_NOW_US + k * 100_000);
         input.actors = actors;
@@ -682,7 +688,7 @@ fn a_joined_pass_keeps_its_widening_when_the_first_car_drops_out() {
 
 /// While a parked car's pass is waited out, the indicator shows the side
 /// the pass will move to, so it has been on for `lane_change_lead_s` by
-/// the time it sets out.
+/// the time it sets out, and the ego stops where it waits.
 #[test]
 fn the_side_of_a_pass_is_signalled_while_it_waits() {
     let output = drive_for(stopped_car(ahead_of_bumper(), 0.9, 0.0), false, 0.5);
@@ -692,6 +698,9 @@ fn the_side_of_a_pass_is_signalled_while_it_waits() {
         TurnIndicator::EnableRight as i32 as f64
     );
     assert!(scalar(&output, "lane_change_m") < -1.5);
+    // And the ego is to stop where a pass from rest still takes its whole
+    // shift on short of the car: an end to the route, there.
+    assert!(scalar(&output, "stl_rule_stop_at_route_end") < 20.0);
 }
 
 /// The ego one lane right of its route, a car parked in the route's lane
@@ -702,7 +711,7 @@ fn the_side_of_a_pass_is_signalled_while_it_waits() {
 #[test]
 fn a_lane_change_waits_for_its_indicator_while_a_pass_is_pending() {
     let route: Vec<P2> = (0..150).map(|i| [i as f64 * 2.0 - 4.0, 3.5]).collect();
-    let car = stopped_car(ahead_of_bumper() + 6.0, 3.5 + 0.9, 0.0);
+    let car = stopped_car(ahead_of_bumper(), 3.5 + 0.9, 0.0);
     let input = |t_s: f64| {
         let mut input = context(&with_z(&route), 6.0, TIME_NOW_US + (t_s * 1e6) as i64);
         input.actors = vec![car];
@@ -730,7 +739,8 @@ fn a_lane_change_waits_for_its_indicator_while_a_pass_is_pending() {
     }
     let across = driver.step(&input(3.0));
     assert!(across.scalar("lane_change_held").is_none());
-    assert!(plan_end_y(&across) > 1.5, "{}", plan_end_y(&across));
+    // Across, while it stops where the pending pass waits.
+    assert!(plan_end_y(&across) > 0.5, "{}", plan_end_y(&across));
 }
 
 /// An ego on its way back to its lane after going round one car is not
@@ -744,7 +754,7 @@ fn a_pending_pass_does_not_hold_an_ego_on_its_way_back_to_its_lane() {
     driver.memory_mut().lane_anchor_m = Some(0.0);
     let shifted: Vec<[f64; 3]> = route.iter().map(|p| [p[0], p[1] + 2.0, p[2]]).collect();
     let mut input = context(&shifted, 6.0, TIME_NOW_US);
-    input.actors = vec![stopped_car(ahead_of_bumper() + 6.0, 2.0 + 0.9, 0.0)];
+    input.actors = vec![stopped_car(ahead_of_bumper(), 2.0 + 0.9, 0.0)];
     input.speed_limit_mps = 13.9;
     let output = driver.step(&input);
     assert_eq!(scalar(&output, "passing"), 0.0);
@@ -1053,6 +1063,7 @@ fn box_geometry() -> PassGeometry {
         collision_margin_m: 0.0,
         footprint_max_inflation_m: 0.15,
         lead_capture_half_width_m: 0.0,
+        ..PassGeometry::new(&config())
     }
 }
 
@@ -1079,6 +1090,7 @@ fn find(actor: VehicleBox) -> Option<Obstacle> {
     find_stopped_obstacle(
         &[actor],
         &table,
+        0.0,
         0.0,
         false,
         &PassGeometry::new(&config),
@@ -1133,6 +1145,7 @@ fn find_among(centres: &[P2], station0_m: f64, under_way: bool) -> Option<Obstac
         &actors,
         &table,
         station0_m,
+        0.0,
         under_way,
         &PassGeometry::new(&config),
         &config.passing,
@@ -1142,7 +1155,11 @@ fn find_among(centres: &[P2], station0_m: f64, under_way: bool) -> Option<Obstac
 #[test]
 fn cars_parked_one_after_the_other_on_one_side_are_one_obstacle() {
     let geometry = PassGeometry::new(&config());
-    let merge_gap = geometry.merge_gap_m(&config().passing);
+    let one = find_among(&[[12.0, 0.9]], 0.0, false).unwrap();
+    let shift = pass_shift(&one, &geometry, 0.0, &config().passing);
+    let merge_gap = geometry.merge_gap_m(shift, shift, 0.0);
+    // Each taper laid out from rest at `pace_accel_mps2`, within
+    // `max_lat_accel_mps2`, and the ego's discs clear at either end.
     assert!((25.0..35.0).contains(&merge_gap), "{merge_gap}");
     // 3.9 m long: room for one car between them, for a few, and for the
     // ego to get back in between.
@@ -1227,16 +1244,99 @@ fn a_pass_gives_its_shift_back_where_the_next_takes_it_on_at_the_merge_gap() {
     let passing = &config.passing;
     let geometry = PassGeometry::new(&config);
     let first = obstacle(30.0, 34.0, 0.9, 0.9, 1.0);
-    let at = first.front_m + geometry.merge_gap_m(passing);
+    let shift = pass_shift(&first, &geometry, 0.0, passing);
+    let at = first.front_m + geometry.merge_gap_m(shift, shift, 0.0);
     let second = obstacle(at, at + 4.0, 0.9, 0.9, 1.0);
-    let end = first.front_m + geometry.run_out_m(passing);
+    let end = first.front_m + geometry.run_out_m(shift, 0.0);
     let stations = [end - 0.5, end, end + 0.5];
-    let off = pass_offsets(&stations, 0.0, &first, &geometry, 0.0, passing);
-    let on = pass_offsets(&stations, 0.0, &second, &geometry, 0.0, passing);
+    let off = pass_offsets(&stations, 0.0, 0.0, &first, &geometry, 0.0, passing);
+    let on = pass_offsets(&stations, 0.0, 0.0, &second, &geometry, 0.0, passing);
     assert!(off[0] != 0.0 && on[0] == 0.0, "{off:?} {on:?}");
     close(off[1], 0.0, 1e-9);
     close(on[1], 0.0, 1e-9);
     assert!(off[2] == 0.0 && on[2] != 0.0, "{off:?} {on:?}");
+}
+
+/// A taper of `across` m, set out on at `v0` m/s and sped up along at
+/// `pace` m/s^2: its peak curvature and its peak lateral acceleration.
+fn taper_peaks(across: f64, v0: f64, length: f64, pace: f64) -> (f64, f64) {
+    let pi = std::f64::consts::PI;
+    (0..=1000)
+        .map(|k| {
+            let s = length * f64::from(k) / 1000.0;
+            let curvature = across * pi * pi / (2.0 * length * length) * (pi * s / length).cos();
+            (
+                curvature.abs(),
+                (v0 * v0 + 2.0 * pace * s) * curvature.abs(),
+            )
+        })
+        .fold((0.0, 0.0), |(k, a), (k1, a1)| (k.max(k1), a.max(a1)))
+}
+
+/// The taper a pass takes its shift on over is as short as the limits
+/// allow: no tighter than `max_curvature_per_m`, within
+/// `max_lat_accel_mps2` at the speed reached along it, and at one of the
+/// two exactly; longer the faster it is set out on.
+#[test]
+fn a_taper_is_as_short_as_the_turning_and_lateral_limits_allow() {
+    let limits = config().limits;
+    let (kappa, a_lat, pace) = (
+        limits.max_curvature_per_m,
+        limits.max_lat_accel_mps2,
+        limits.pace_accel_mps2,
+    );
+    let mut last = 0.0;
+    for v0 in [0.0, 2.0, 5.0, 9.6, 13.9] {
+        for across in [0.3, 1.0, 2.0, 3.5] {
+            let length = taper_m(across, v0, kappa, a_lat, pace);
+            let (curvature, lateral) = taper_peaks(across, v0, length, pace);
+            assert!(
+                curvature <= kappa + 1e-9,
+                "{across} m at {v0} m/s: {curvature}"
+            );
+            assert!(lateral <= a_lat + 1e-9, "{across} m at {v0} m/s: {lateral}");
+            let tight = (curvature - kappa).abs() < 1e-6 || (lateral - a_lat).abs() < 1e-6;
+            assert!(
+                tight,
+                "{across} m at {v0} m/s: {length} m, {curvature} {lateral}"
+            );
+            if across == 2.0 {
+                assert!(length > last, "{length} at {v0} m/s");
+                last = length;
+            }
+        }
+    }
+    close(taper_m(0.0, 9.6, kappa, a_lat, pace), 0.0, 0.0);
+}
+
+/// A parked vehicle is seen far enough off to stop, at the comfortable
+/// rate, where a pass round it waits -- the whole taper from rest short of
+/// it -- however fast the ego comes up; `reach_m` is only the least.
+#[test]
+fn a_stopped_vehicle_is_seen_in_time_to_wait_for_its_pass() {
+    let config = config();
+    let passing = &config.passing;
+    let geometry = PassGeometry::new(&config);
+    let parked = Obstacle {
+        disc_reach_m: footprint_discs(3.9, 1.8, 0.15).1,
+        ..obstacle(30.0, 33.9, 0.9, 0.9, 1.0)
+    };
+    let hold = geometry.hold_back_m(&parked, passing);
+    let shift = pass_shift(&parked, &geometry, 0.0, passing);
+    close(
+        hold,
+        geometry.ego_ahead_m + geometry.taper_m(shift, 0.0),
+        1e-12,
+    );
+    for v in [0.0, 5.0, 8.0, 13.9] {
+        let reach = geometry.reach_m(&parked, v, passing);
+        let needed = config.limits.stopping_distance_m(v) + hold - geometry.ego_front_m;
+        assert!(
+            reach >= passing.reach_m && reach >= needed - 1e-9,
+            "{v}: {reach}"
+        );
+    }
+    assert!(geometry.reach_m(&parked, 13.9, passing) > passing.reach_m);
 }
 
 #[test]
@@ -1245,6 +1345,7 @@ fn the_shift_ramps_on_holds_alongside_and_ramps_off() {
     let stations: Vec<f64> = (0..80).map(f64::from).collect();
     let offsets = pass_offsets(
         &stations,
+        0.0,
         0.0,
         &obstacle(30.0, 34.0, 0.9, 0.9, 1.0),
         &box_geometry(),
@@ -1272,7 +1373,7 @@ fn inconsistent_passing_constants_are_refused() {
             ..base.clone()
         },
         Passing {
-            taper_m: f64::NAN,
+            max_shift_m: f64::NAN,
             ..base.clone()
         },
         Passing {

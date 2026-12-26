@@ -221,6 +221,16 @@ pub struct Memory {
     /// ([`StlDriver::track_pass_stall`]), m.
     #[serde(default)]
     pub pass_widen_m: f64,
+    /// How fast the ego went as the pass under way set out from its lane,
+    /// m/s: what its tapers are laid out for ([`pass_offsets`]).
+    #[serde(default)]
+    pub pass_speed_mps: f64,
+    /// Where, on the route as published, the ego's rig waits while a pass
+    /// round a parked vehicle is pending: as far back as a pass setting out
+    /// from rest takes its shift on over ([`PassGeometry::hold_back_m`]).
+    /// `None` with no pass pending.
+    #[serde(default)]
+    pub pass_hold_m: Option<f64>,
     /// Since when, s, the pass under way has stood still; `None` while it
     /// moves.
     #[serde(default)]
@@ -453,6 +463,8 @@ impl StlDriver {
         let mut passing = false;
         // Where a pass round a stopped vehicle takes the ego, off the route.
         let mut pass_target: Option<f64> = None;
+        // Set again below while a pass is pending.
+        self.memory.pass_hold_m = None;
         if offset != 0.0 {
             let asked = vec![offset; route.len()];
             let offsets = self.offsets_on_road(
@@ -760,8 +772,15 @@ impl StlDriver {
         let actors = actors_in_rig(&input.actors, anchor);
         let memory = &mut self.memory;
         let was_passing = memory.pass_start_xy.is_some();
-        let obstacle =
-            find_stopped_obstacle(&actors, table, *station0, was_passing, geometry, passing);
+        let obstacle = find_stopped_obstacle(
+            &actors,
+            table,
+            *station0,
+            input.speed_mps,
+            was_passing,
+            geometry,
+            passing,
+        );
         let red = light_requires_stop(input.traffic_light.as_ref());
         // Judged without the widening: a stall must not turn the obstacle
         // into one too far out to go round.
@@ -818,15 +837,28 @@ impl StlDriver {
                 passing,
             )
         };
-        let going = obstacle
-            .as_ref()
-            .filter(|o| go && (!in_lane || sweep.is_some_and(|sweep| clear(o, &sweep))));
+        // From its lane, a pass sets out at speed only with room left
+        // before the vehicle to take its shift on at that speed
+        // ([`PassGeometry::taper_m`]); with less, the ego stops first, and
+        // sets out from rest over what room there is, as slowly as
+        // `comfort` then asks.
+        let room = |o: &Obstacle| {
+            input.speed_mps <= passing.stopped_speed_mps
+                || o.rear_m - geometry.ego_ahead_m - *station0
+                    >= geometry.taper_m(shift(o, memory.pass_widen_m), input.speed_mps)
+        };
+        let set_out = memory.pass_start_xy.is_some();
+        let going = obstacle.as_ref().filter(|o| {
+            go && (!in_lane
+                || ((set_out || room(o)) && sweep.is_some_and(|sweep| clear(o, &sweep))))
+        });
         let blocked = go && obstacle.is_some() && going.is_none();
         match going {
             None => memory.pass_start_xy = None,
             Some(_) if memory.pass_start_xy.is_none() || in_lane => {
                 let p = anchor.transform_point([0.0; 3]);
                 memory.pass_start_xy = Some([p[0], p[1]]);
+                memory.pass_speed_mps = input.speed_mps.max(0.0);
             }
             Some(_) => {}
         }
@@ -858,13 +890,13 @@ impl StlDriver {
             scalars.set("pass_obstacle_alignment", o.alignment);
             scalars.set("pass_obstacle_parked", if parked { 1.0 } else { 0.0 });
         }
+        memory.pass_hold_m = None;
         let (Some(going), Some(start_xy)) = (going, start_xy) else {
             // A parked vehicle the passing rules are waiting out: where going
             // round it takes the ego, for the indicator.
-            let pending = obstacle
-                .as_ref()
-                .filter(|_| parked && !red)
-                .map(|o| shift(o, 0.0));
+            let waited = obstacle.as_ref().filter(|_| parked && !red);
+            let pending = waited.map(|o| shift(o, 0.0));
+            memory.pass_hold_m = waited.map(|o| o.rear_m - geometry.hold_back_m(o, passing));
             return (
                 pending.map_or(Pass::None, |shift| Pass::Pending { shift }),
                 scalars,
@@ -882,7 +914,15 @@ impl StlDriver {
         if widen > 0.0 {
             scalars.set("pass_widen_m", widen);
         }
-        let offsets = pass_offsets(&stations, ramp_from, going, geometry, widen, passing);
+        let offsets = pass_offsets(
+            &stations,
+            ramp_from,
+            self.memory.pass_speed_mps,
+            going,
+            geometry,
+            widen,
+            passing,
+        );
         scalars.set("pass_shift_m", widest_shift(&offsets));
         // Where the ego is headed: beside the vehicle, until it is there.
         let target_m = going.rear_m.max(*station0);
@@ -891,6 +931,28 @@ impl StlDriver {
             .position(|s| *s >= target_m)
             .unwrap_or(stations.len() - 1);
         (Pass::Going { offsets, target }, scalars)
+    }
+
+    /// Where the plan stops before (`RolloutInputs::route_end_station_m`):
+    /// the end of a route that ends, or, while a pass round a parked vehicle
+    /// is pending, where it waits ([`Memory::pass_hold_m`]) -- if the ego
+    /// can still stop there comfortably. One it can no longer stop at is
+    /// left to the lead it follows and to `collision_free`, and the pass
+    /// sets out from where the ego stops, if a car can get round from there.
+    fn stop_before_m(&self, table: &RouteTable, station0_m: f64, speed_mps: f64) -> f64 {
+        let end = route_end_station_m(table, station0_m, &self.config);
+        let limits = &self.config.limits;
+        match self.memory.pass_hold_m {
+            Some(hold) if hold - station0_m >= limits.stopping_distance_m(speed_mps) => {
+                end.min(hold)
+            }
+            // Seen too late to stop there: stop as soon as a comfortable
+            // stop can, short of the vehicle.
+            Some(_) if speed_mps > self.config.passing.stopped_speed_mps => {
+                end.min(station0_m + limits.stopping_distance_m(speed_mps))
+            }
+            _ => end,
+        }
     }
 
     /// Widen a pass that has stalled, a last resort: the ego has stood
@@ -1138,7 +1200,7 @@ impl StlDriver {
                 Some(_) => config.paced_progress_target_m(target_speed, speed_mps),
             },
             actor_role: roles,
-            route_end_station_m: Some(route_end_station_m(table, *station0, config)),
+            route_end_station_m: Some(self.stop_before_m(table, *station0, speed_mps)),
             speed_zones: turn_zone(config, turn).into_iter().collect(),
             turning_m: turn,
             speed_reference_mps: Vec::new(),

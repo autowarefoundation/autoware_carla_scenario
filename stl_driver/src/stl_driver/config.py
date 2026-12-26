@@ -295,6 +295,10 @@ class Limits:
     max_decel_mps2: float = _default("limits", "max_decel_mps2")
     max_jerk_mps3: float = _default("limits", "max_jerk_mps3")
     max_lat_accel_mps2: float = _default("limits", "max_lat_accel_mps2")
+    #: The tightest the ego can turn, 1/m: its wheelbase over the tangent of
+    #: its full steering lock, inverted. A pass's move across is laid out no
+    #: tighter than this.
+    max_curvature_per_m: float = _default("limits", "max_curvature_per_m")
     #: The hardest a plan may brake, beyond `max_decel_mps2`: only a plan the
     #: search turns to when no comfortable one keeps the hard rules, and the
     #: fallback plan.
@@ -732,7 +736,9 @@ class Passing:
     sample_s: float = _default("passing", "sample_s")
     #: Below this speed a vehicle counts as stopped, m/s.
     stopped_speed_mps: float = _default("passing", "stopped_speed_mps")
-    #: How far ahead of the ego's front a stopped vehicle blocks us, m.
+    #: How far ahead of the ego's front a stopped vehicle blocks us, at
+    #: least, m: farther at speed, as far as the ego needs to stop where a
+    #: pass round it can still take its shift on.
     reach_m: float = _default("passing", "reach_m")
     #: How far off the route's centreline a stopped vehicle's centre must sit
     #: to count as parked rather than queued, m.
@@ -744,8 +750,6 @@ class Passing:
     side_margin_m: float = _default("passing", "side_margin_m")
     #: Largest shift asked for, m: about a lane.
     max_shift_m: float = _default("passing", "max_shift_m")
-    #: Distance over which the shift is taken on and given back, m.
-    taper_m: float = _default("passing", "taper_m")
     #: Magnitude of the gate columns.
     gate: float = _default("passing", "gate")
 

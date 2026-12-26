@@ -39,7 +39,10 @@ pub struct Passing {
     /// Below this speed a vehicle counts as stopped, m/s.
     #[serde(with = "crate::jsonf::num")]
     pub stopped_speed_mps: f64,
-    /// How far ahead of the ego's front a stopped vehicle blocks us, m.
+    /// How far ahead of the ego's front a stopped vehicle blocks us, at
+    /// least, m: farther at speed, as far as the ego needs to stop where a
+    /// pass round it can still take its shift on
+    /// ([`PassGeometry::reach_m`]).
     #[serde(with = "crate::jsonf::num")]
     pub reach_m: f64,
     /// How far off the route's centreline a stopped vehicle's centre must sit
@@ -58,9 +61,6 @@ pub struct Passing {
     /// Largest shift asked for, m: about a lane.
     #[serde(with = "crate::jsonf::num")]
     pub max_shift_m: f64,
-    /// Distance over which the shift is taken on and given back, m.
-    #[serde(with = "crate::jsonf::num")]
-    pub taper_m: f64,
     /// Magnitude of the gate columns.
     #[serde(with = "crate::jsonf::num")]
     pub gate: f64,
@@ -77,7 +77,6 @@ impl Default for Passing {
             aligned_deg: 30.0,
             side_margin_m: 0.6,
             max_shift_m: 3.5,
-            taper_m: 12.0,
             gate: 10.0,
         }
     }
@@ -103,7 +102,6 @@ impl Passing {
             ("aligned_deg", self.aligned_deg),
             ("side_margin_m", self.side_margin_m),
             ("max_shift_m", self.max_shift_m),
-            ("taper_m", self.taper_m),
             ("gate", self.gate),
         ] {
             if !value.is_finite() || value <= 0.0 {
@@ -317,15 +315,19 @@ pub(crate) fn corners(centre: P2, heading: P2, length: f64, width: f64) -> [P2; 
 /// queue behind it for ever.
 ///
 /// Parked vehicles one after another on the same side, each less than
-/// [`PassGeometry::merge_gap_m`] on from the last, are one obstacle
+/// [`PassGeometry::merge_gap_m`] at `speed_mps` on from the last, are one
+/// obstacle
 /// ([`Obstacle::joined`]), held until the ego's rear is past the last one's
 /// front: going round only the first, the shift would be given back into
 /// the next. Only a pass `under_way` holds on to vehicles the ego is already
 /// past: otherwise one behind it would size a pass that has yet to start.
+/// One is found as far ahead as [`PassGeometry::reach_m`] at `speed_mps`.
+#[allow(clippy::too_many_arguments)]
 pub fn find_stopped_obstacle(
     actors: &[VehicleBox],
     table: &RouteTable,
     station0_m: f64,
+    speed_mps: f64,
     under_way: bool,
     geometry: &PassGeometry,
     passing: &Passing,
@@ -342,7 +344,12 @@ pub fn find_stopped_obstacle(
         .collect();
     // `sort_by` is stable: of equal rears, the first actor leads.
     found.sort_by(|a, b| a.rear_m.total_cmp(&b.rear_m));
-    let merge_gap_m = geometry.merge_gap_m(passing);
+    let shift = |o: &Obstacle| {
+        pass_shift(o, geometry, 0.0, passing).clamp(-passing.max_shift_m, passing.max_shift_m)
+    };
+    let merge_gap_m = |first: &Obstacle, next: &Obstacle| {
+        geometry.merge_gap_m(shift(first), shift(next), speed_mps)
+    };
     // Let go of once the ego's rear is past its front.
     let let_go_m = station0_m - geometry.ego_rear_m;
     let held = |o: &Obstacle| o.front_m >= let_go_m;
@@ -352,7 +359,7 @@ pub fn find_stopped_obstacle(
     let mut obstacle = found.next()?;
     for next in found {
         let joins = next.offset_m.signum() == obstacle.offset_m.signum()
-            && next.rear_m - obstacle.front_m < merge_gap_m
+            && next.rear_m - obstacle.front_m < merge_gap_m(&obstacle, &next)
             && parked(&obstacle)
             && parked(&next);
         obstacle = if joins {
@@ -363,7 +370,8 @@ pub fn find_stopped_obstacle(
             next
         };
     }
-    (held(&obstacle) && obstacle.rear_m <= station0_m + geometry.ego_front_m + passing.reach_m)
+    let reach = geometry.reach_m(&obstacle, speed_mps, passing);
+    (held(&obstacle) && obstacle.rear_m <= station0_m + geometry.ego_front_m + reach)
         .then_some(obstacle)
 }
 
@@ -553,6 +561,17 @@ pub struct PassGeometry {
     pub collision_margin_m: f64,
     pub footprint_max_inflation_m: f64,
     pub lead_capture_half_width_m: f64,
+    /// The limits a move across is laid out within ([`taper_m`]): the
+    /// tightest the ego turns, 1/m, the lateral acceleration `comfort`
+    /// allows, m/s^2, and the acceleration `makes_progress` paces the ego
+    /// at, m/s^2.
+    pub max_curvature_per_m: f64,
+    pub max_lat_accel_mps2: f64,
+    pub pace_accel_mps2: f64,
+    /// `Limits::stopping_terms`: a comfortable stop from `v` takes
+    /// `v^2 / 2 brake + v ramp`, m.
+    pub stop_brake_mps2: f64,
+    pub stop_ramp_s: f64,
 }
 
 impl PassGeometry {
@@ -573,7 +592,57 @@ impl PassGeometry {
             collision_margin_m: limits.collision_margin_m,
             footprint_max_inflation_m: limits.footprint_max_inflation_m,
             lead_capture_half_width_m: limits.lead_capture_half_width_m,
+            max_curvature_per_m: limits.max_curvature_per_m,
+            max_lat_accel_mps2: limits.max_lat_accel_mps2,
+            pace_accel_mps2: limits.pace_accel_mps2,
+            stop_brake_mps2: limits.stopping_terms().0,
+            stop_ramp_s: limits.stopping_terms().1,
         }
+    }
+
+    /// How far the ego travels moving `across_m` sideways, setting out at
+    /// `speed_mps` (`taper_m`): see [`taper_m`].
+    pub fn taper_m(&self, across_m: f64, speed_mps: f64) -> f64 {
+        taper_m(
+            across_m,
+            speed_mps,
+            self.max_curvature_per_m,
+            self.max_lat_accel_mps2,
+            self.pace_accel_mps2,
+        )
+    }
+
+    /// The shortest a move `across_m` sideways can be at all: at a crawl,
+    /// turning as tightly as the ego can ([`taper_m`] at rest, its
+    /// curvature bound alone), m.
+    pub fn tightest_taper_m(&self, across_m: f64) -> f64 {
+        std::f64::consts::PI * (across_m.abs() / (2.0 * self.max_curvature_per_m)).sqrt()
+    }
+
+    /// Room a comfortable stop from `speed_mps` takes, m
+    /// (`Limits::stopping_distance_m`).
+    pub fn stopping_m(&self, speed_mps: f64) -> f64 {
+        let v = speed_mps.max(0.0);
+        v * v / (2.0 * self.stop_brake_mps2) + v * self.stop_ramp_s
+    }
+
+    /// How far behind `obstacle`'s rear the ego's rig waits while a pass
+    /// round it is pending: where a pass setting out from rest still takes
+    /// its whole shift on before the ego's discs reach it, m
+    /// ([`PassGeometry::lead_in_m`] at rest).
+    pub fn hold_back_m(&self, obstacle: &Obstacle, passing: &Passing) -> f64 {
+        let shift = pass_shift(obstacle, self, 0.0, passing)
+            .clamp(-passing.max_shift_m, passing.max_shift_m);
+        self.lead_in_m(shift, 0.0)
+    }
+
+    /// How far ahead of the ego's front `obstacle` blocks us, going at
+    /// `speed_mps`: `passing.reach_m`, or, farther, as far as the ego needs
+    /// to stop comfortably where a pass round it waits
+    /// ([`PassGeometry::hold_back_m`]), m.
+    pub fn reach_m(&self, obstacle: &Obstacle, speed_mps: f64, passing: &Passing) -> f64 {
+        let hold = self.hold_back_m(obstacle, passing) - self.ego_front_m;
+        passing.reach_m.max(self.stopping_m(speed_mps) + hold)
     }
 
     /// How far apart across the route the ego's centreline and the centre of
@@ -583,24 +652,61 @@ impl PassGeometry {
         abreast_gap_m(self.ego_disc_radius_m, reach_m, self.collision_margin_m)
     }
 
-    /// How far before an obstacle's rear a pass starts to take its shift
-    /// on ([`pass_offsets`]): a taper, and the ego's discs clear of it, m.
-    pub fn lead_in_m(&self, passing: &Passing) -> f64 {
-        self.ego_ahead_m + passing.taper_m
+    /// How far before an obstacle's rear a pass of `shift_m` setting out
+    /// at `speed_mps` starts to take its shift on ([`pass_offsets`]): its
+    /// taper, and the ego's discs clear of the obstacle, m.
+    pub fn lead_in_m(&self, shift_m: f64, speed_mps: f64) -> f64 {
+        self.ego_ahead_m + self.taper_m(shift_m, speed_mps)
     }
 
-    /// How far past an obstacle's front a pass has given its shift all
-    /// back ([`pass_offsets`]): the ego's discs clear of it, and a taper, m.
-    pub fn run_out_m(&self, passing: &Passing) -> f64 {
-        self.ego_behind_m + passing.taper_m
+    /// How far past an obstacle's front a pass of `shift_m` at `speed_mps`
+    /// has given its shift all back ([`pass_offsets`]): the ego's discs
+    /// clear of it, and a taper, m.
+    pub fn run_out_m(&self, shift_m: f64, speed_mps: f64) -> f64 {
+        self.ego_behind_m + self.taper_m(shift_m, speed_mps)
     }
 
-    /// The least gap between two stopped vehicles one after the other that
-    /// a pass round the first gives its shift back in and a pass round the
-    /// second takes it on again ([`pass_offsets`]), m.
-    pub fn merge_gap_m(&self, passing: &Passing) -> f64 {
-        self.run_out_m(passing) + self.lead_in_m(passing)
+    /// The least gap between two stopped vehicles one after the other, gone
+    /// round at `speed_mps` with shifts `first_m` and `next_m`, that a pass
+    /// round the first gives its shift back in and a pass round the second
+    /// takes it on again ([`pass_offsets`]), m.
+    pub fn merge_gap_m(&self, first_m: f64, next_m: f64, speed_mps: f64) -> f64 {
+        self.run_out_m(first_m, speed_mps) + self.lead_in_m(next_m, speed_mps)
     }
+}
+
+/// How far the ego travels moving `across_m` sideways along the shape a
+/// pass lays its shift out in (`taper_m`), setting out at `speed_mps` and
+/// speeding up at `pace_accel_mps2` all the way, m: half a cosine wave, the
+/// offset `A (1 - cos(pi s / L)) / 2`, whose curvature peaks at
+/// `A pi^2 / 2 L^2`. It turns no tighter than `max_curvature_per_m`, and at
+/// the speed it has reached by its end its lateral acceleration is within
+/// `max_lat_accel_mps2`: `L >= pi sqrt(A / 2 k)` and
+/// `A pi^2 (v^2 + 2 a L) <= 2 a_lat L^2`.
+pub fn taper_m(
+    across_m: f64,
+    speed_mps: f64,
+    max_curvature_per_m: f64,
+    max_lat_accel_mps2: f64,
+    pace_accel_mps2: f64,
+) -> f64 {
+    let across = across_m.abs();
+    if across == 0.0 {
+        return 0.0;
+    }
+    let pi2 = std::f64::consts::PI.powi(2);
+    let tightest = std::f64::consts::PI * (across / (2.0 * max_curvature_per_m)).sqrt();
+    let v = speed_mps.max(0.0);
+    let b = across * pi2 * pace_accel_mps2;
+    let comfortable = (b + (b * b + 2.0 * max_lat_accel_mps2 * across * pi2 * v * v).sqrt())
+        / (2.0 * max_lat_accel_mps2);
+    tightest.max(comfortable)
+}
+
+/// The share of a move across made `u` of the way along it, `u` in
+/// `[0, 1]`: [`taper_m`]'s half cosine wave.
+fn taper_share(u: f64) -> f64 {
+    0.5 * (1.0 - (std::f64::consts::PI * u.clamp(0.0, 1.0)).cos())
 }
 
 /// How far sideways to go round `obstacle`, positive left, unclipped
@@ -837,12 +943,21 @@ pub fn way_round_is_clear(
 }
 
 /// The lateral offset at each route waypoint that takes the ego round
-/// `obstacle`, positive left (`pass_offsets`): taken on from `ramp_from_m`
-/// to where the ego's discs reach its rear (over at least 3 m), and given
-/// back over `taper_m` once its front has cleared them.
+/// `obstacle`, positive left (`pass_offsets`), for a pass that set out at
+/// `speed_mps`: taken on, along [`taper_m`]'s half cosine wave, from
+/// `ramp_from_m` -- or, from farther back, a taper ahead of where the ego's
+/// discs reach its rear -- to there, and given back over a taper once its
+/// front has cleared them. A pass that set out late has only what room is
+/// left, which it takes on from rest (the policy stops it first), as slowly
+/// as `comfort` holds it to -- and never over less than the ego can turn
+/// across in at full lock ([`PassGeometry::tightest_taper_m`]): then the
+/// shift is all on a little past where the ego's discs reach the obstacle,
+/// and `collision_free` judges whether a plan gets by.
+#[allow(clippy::too_many_arguments)]
 pub fn pass_offsets(
     waypoint_stations_m: &[f64],
     ramp_from_m: f64,
+    speed_mps: f64,
     obstacle: &Obstacle,
     geometry: &PassGeometry,
     widen_m: f64,
@@ -851,15 +966,24 @@ pub fn pass_offsets(
     let shift = pass_shift(obstacle, geometry, widen_m, passing)
         .clamp(-passing.max_shift_m, passing.max_shift_m);
     let full_from = obstacle.rear_m - geometry.ego_ahead_m;
-    let ramp_on_from = ramp_from_m.max(obstacle.rear_m - geometry.lead_in_m(passing));
-    let ramp_length = (full_from - ramp_on_from).max(3.0);
-    let off_to = obstacle.front_m + geometry.run_out_m(passing);
+    let ramp_on_from = ramp_from_m.max(obstacle.rear_m - geometry.lead_in_m(shift, speed_mps));
+    let ramp_length = (full_from - ramp_on_from).max(geometry.tightest_taper_m(shift));
+    let off_taper = geometry.taper_m(shift, speed_mps);
+    let off_to = obstacle.front_m + geometry.ego_behind_m + off_taper;
     waypoint_stations_m
         .iter()
         .map(|s| {
-            let on = ((s - ramp_on_from) / ramp_length).clamp(0.0, 1.0);
-            let off = ((off_to - s) / passing.taper_m).clamp(0.0, 1.0);
-            shift * on.min(off)
+            let on = if ramp_length > 0.0 {
+                (s - ramp_on_from) / ramp_length
+            } else {
+                1.0
+            };
+            let off = if off_taper > 0.0 {
+                (off_to - s) / off_taper
+            } else {
+                1.0
+            };
+            shift * taper_share(on.min(off))
         })
         .collect()
 }
