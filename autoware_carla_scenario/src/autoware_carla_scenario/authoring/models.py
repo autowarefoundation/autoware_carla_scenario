@@ -1002,7 +1002,16 @@ def condition_refs(node: "ConditionNode", kind: str) -> list[str]:
 
 
 class Assertions(_Node):
-    """The scenario's verdict: what makes it pass and what makes it fail."""
+    """The scenario's verdict: what makes it pass, what makes it fail, and
+    what makes the run *invalid* -- one that did not test the scenario.
+
+    An ``invalid`` condition says a precondition of the scenario did not
+    hold (a road user meant to dart out unseen was in sight): the run stops
+    on the tick it holds, with the verdict ``invalid``, which a batch and a
+    gate leave out of what they count.  It is checked every tick and fires
+    on any result, as a fail condition does, and decides a tick a pass or
+    fail condition holds on too (docs/usage.md, "Why a run was invalid").
+    """
 
     model_config = ConfigDict(
         extra="forbid", validate_assignment=True, populate_by_name=True
@@ -1010,6 +1019,19 @@ class Assertions(_Node):
 
     pass_conditions: list[ConditionNode] = Field(default_factory=list, alias="pass")
     fail_conditions: list[ConditionNode] = Field(default_factory=list, alias="fail")
+    invalid_conditions: list[ConditionNode] = Field(
+        default_factory=list, alias="invalid"
+    )
+
+    def by_verdict(self) -> "list[tuple[str, list[ConditionNode]]]":
+        """Each list of conditions with the verdict it decides, as a path
+        names it (``assertions.fail[2]``): ``pass``, ``fail`` and
+        ``invalid``, in that order."""
+        return [
+            ("pass", self.pass_conditions),
+            ("fail", self.fail_conditions),
+            ("invalid", self.invalid_conditions),
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -2494,8 +2516,8 @@ class ScenarioDocument(_Node):
         roots.extend(
             gate.condition for a in self.actions for gate in a.advance_conditions
         )
-        roots.extend(self.assertions.pass_conditions)
-        roots.extend(self.assertions.fail_conditions)
+        for _verdict, conditions in self.assertions.by_verdict():
+            roots.extend(conditions)
         return roots
 
     def vertex_condition_of(
@@ -2742,6 +2764,7 @@ class ScenarioDocument(_Node):
             len(self.action_slots(None)),
             len(self.assertions.pass_conditions),
             len(self.assertions.fail_conditions),
+            len(self.assertions.invalid_conditions),
         ]
         return max(widths, default=0) + trailing_add
 
@@ -2831,8 +2854,8 @@ class ScenarioDocument(_Node):
         A document with no route search says nothing about one, as it did
         before routes existed; a route search leaves its unset bounds out.
         Likewise a document with no gate, and a gate its unset thresholds,
-        and a document with no parameters or no sweep, an entity with no
-        colour, and an entity or an action that is ``enabled`` (the default):
+        and a document with no parameters or no sweep or no invalid
+        conditions, an entity with no colour, and an entity or an action that is ``enabled`` (the default):
         a document written before
         they existed dumps (and digests) as it did.
         """
@@ -2858,6 +2881,10 @@ class ScenarioDocument(_Node):
         for action in out["actions"]:
             if action.get("enabled") is True:
                 action.pop("enabled")
+        if not self.assertions.invalid_conditions:
+            # Written only when there is one: a document from before invalid
+            # conditions existed dumps (and digests) as it did.
+            out["assertions"].pop("invalid", None)
         if not self.parameters:
             out.pop("parameters", None)
         if self.sweep is None:

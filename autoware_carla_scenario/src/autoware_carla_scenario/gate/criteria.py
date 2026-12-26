@@ -498,10 +498,13 @@ def _outcomes(
     """``(passed runs, runs)`` of each case, by :meth:`GateCase.key_among`
     *drawn* (the names of the parameters drawn, :func:`drawn_names`: of
     *records* when not given; a comparison gives those of both sides, so
-    an old baseline pairs with a new candidate)."""
+    an old baseline pairs with a new candidate).  An invalid run is neither
+    a pass nor a failure of its case, and is left out."""
     among = drawn_names(records) if drawn is None else drawn
     out: dict[tuple[str, tuple[int, ...], tuple[int, ...]], tuple[int, int]] = {}
     for record in records:
+        if record.invalid:
+            continue
         key = record.case.key_among(among)
         passed, runs = out.get(key, (0, 0))
         out[key] = (passed + int(record.passed), runs + 1)

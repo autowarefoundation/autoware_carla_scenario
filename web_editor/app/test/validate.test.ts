@@ -3,7 +3,17 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parseLaneletMap } from "../src/map/osm";
-import { newAction, newEntity, removeEntity, renameEntity, template } from "../src/model/doc";
+import {
+  conditionRoots,
+  newAction,
+  newCondition,
+  newEntity,
+  normaliseDocument,
+  removeEntity,
+  renameEntity,
+  replaceCondition,
+  template,
+} from "../src/model/doc";
 import { actorKind, ENTITY_KINDS } from "../src/model/schema";
 import { validateDocument } from "../src/model/validate";
 import { loadDocumentYaml } from "../src/model/yaml";
@@ -147,5 +157,22 @@ describe("browser validation", () => {
     removeEntity(doc, "cutter");
     // The ego's own speed hold is all that is left.
     expect(doc.actions.map((a) => a.actor)).toEqual(["ego"]);
+  });
+
+  it("checks the invalid conditions, and drops the list once it is empty", () => {
+    const doc = normaliseDocument(structuredClone(starter));
+    // A document with none says nothing of them.
+    expect(doc.assertions.invalid).toBeUndefined();
+    const sight = newCondition("entity_sight");
+    sight.params.observer = "ego";
+    sight.params.target = "ghost";
+    doc.assertions.invalid = [sight];
+    expect(conditionRoots(doc).some((r) => r.owner === "invalid" && r.root === sight)).toBe(true);
+    const issues = validateDocument(doc, map);
+    expect(
+      issues.some((i) => i.path.startsWith("assertions.invalid[0]") && i.message.includes("ghost")),
+    ).toBe(true);
+    replaceCondition(doc, sight.id, null);
+    expect("invalid" in doc.assertions).toBe(false);
   });
 });

@@ -79,6 +79,7 @@ class _Registrations:
     pass_conditions: List[BaseCondition]
     fail_conditions: List[BaseCondition]
     fail_categories: List[Optional[FailureCategory]]
+    invalid_conditions: List[BaseCondition]
     cover_items: List[CoverItem]
     cross_items: List[CrossItem]
     measures: dict[str, Measure]
@@ -96,6 +97,7 @@ class _Registrations:
         self.pass_conditions = []
         self.fail_conditions = []
         self.fail_categories = []
+        self.invalid_conditions = []
         self.cover_items = []
         self.cross_items = []
         self.measures = {}
@@ -175,6 +177,9 @@ class BaseScenario(ABC):
     _fail_conditions: List[BaseCondition]
     #: The category each fail condition was registered with, by index.
     _fail_categories: List[Optional[FailureCategory]]
+    #: The conditions that end a run as *invalid*: it did not test the
+    #: scenario (:meth:`register_invalid_condition`).
+    _invalid_conditions: List[BaseCondition]
     _cover_items: List[CoverItem]
     _cross_items: List[CrossItem]
     _measures: dict[str, Measure]
@@ -278,6 +283,7 @@ class BaseScenario(ABC):
         self._pass_conditions = []
         self._fail_conditions = []
         self._fail_categories = []
+        self._invalid_conditions = []
         self._cover_items = []
         self._cross_items = []
         self._measures = dict(BUILT_IN_MEASURES)
@@ -885,8 +891,8 @@ class BaseScenario(ABC):
         :meth:`close_conditions` and :meth:`_reset_registrations` do.
         """
         events: List[BaseCondition] = []
-        # The pass and fail conditions are closed and reset already.
-        seen: List[BaseCondition] = self._pass_conditions + self._fail_conditions
+        # The verdict's conditions are closed and reset already.
+        seen: List[BaseCondition] = self.verdict_conditions()
         for item in self._cover_items:
             event = item.event
             if isinstance(event, BaseCondition):
@@ -901,8 +907,8 @@ class BaseScenario(ABC):
         return events
 
     def close_conditions(self) -> None:
-        """Close every condition of the run: the pass and fail conditions, the
-        conditions cover items are sampled on and the actions' triggers
+        """Close every condition of the run: the pass, fail and invalid
+        conditions, the conditions cover items are sampled on and the actions' triggers
         (:meth:`BaseCondition.close`).
 
         The runner calls it at the run's end, while the world is still the
@@ -912,7 +918,7 @@ class BaseScenario(ABC):
         closed.
         """
         conditions: List[BaseCondition] = (
-            self._pass_conditions + self._fail_conditions + self._cover_events()
+            self.verdict_conditions() + self._cover_events()
         )
         for condition in conditions:
             try:
@@ -930,6 +936,11 @@ class BaseScenario(ABC):
                     action.label,
                     exc_info=True,
                 )
+
+    def verdict_conditions(self) -> List[BaseCondition]:
+        """The conditions the run's verdict is read from: the pass, the fail
+        and the invalid conditions, in that order (a new list)."""
+        return self._pass_conditions + self._fail_conditions + self._invalid_conditions
 
     def register_pass_condition(self, condition: BaseCondition) -> None:
         """Register a condition that marks the scenario as *passed*.
@@ -984,6 +995,37 @@ class BaseScenario(ABC):
             )
         self._fail_conditions.append(condition)
         self._fail_categories.append(category)
+
+    def register_invalid_condition(self, condition: BaseCondition) -> None:
+        """Register a condition that marks the run as *invalid*: it did not
+        test the scenario.
+
+        An invalid condition says that what the scenario is about did not
+        happen -- a precondition of it did not hold: a road user meant to be
+        hidden was in sight, say.  It is checked every tick, as a fail
+        condition is, and fires on any result: the run then stops with the
+        verdict ``invalid`` (:attr:`ScenarioResult.invalid
+        <autoware_carla_scenario.conditions.ScenarioResult.invalid>`), neither
+        a pass nor a failure, which a batch and a gate leave out of what they
+        count.  On a tick a pass or fail condition holds too, the invalid one
+        decides: the run did not set up the scenario, so neither verdict is
+        about it.  The fail conditions that held are named in the result
+        (``invalid.also_triggered``).
+
+        Args:
+            condition: Condition to add to the invalid-condition list.
+
+        Raises:
+            ValueError: *condition* is a MetricCondition, judged once the run
+                is over: a fail condition only.
+        """
+        if is_post_run(condition):
+            raise ValueError(
+                f"register_invalid_condition: {condition.label!r} is a "
+                "MetricCondition, judged once the run is over: register it "
+                "with register_fail_condition"
+            )
+        self._invalid_conditions.append(condition)
 
     def reference_route(self) -> Optional[RouteInput]:
         """The route the registered MetricConditions' route metrics read the
@@ -1088,7 +1130,7 @@ class BaseScenario(ABC):
         seen, a ``once`` action that fired.
         """
         self._restore_registrations()
-        for condition in self._pass_conditions + self._fail_conditions:
+        for condition in self.verdict_conditions():
             condition.reset()
         for event in self._cover_events():
             event.reset()
@@ -1112,6 +1154,7 @@ class BaseScenario(ABC):
             taken.pass_conditions = list(self._pass_conditions)
             taken.fail_conditions = list(self._fail_conditions)
             taken.fail_categories = list(self._fail_categories)
+            taken.invalid_conditions = list(self._invalid_conditions)
             taken.cover_items = list(self._cover_items)
             taken.cross_items = list(self._cross_items)
             taken.measures = dict(self._measures)
@@ -1128,6 +1171,7 @@ class BaseScenario(ABC):
         self._pass_conditions = list(initial.pass_conditions)
         self._fail_conditions = list(initial.fail_conditions)
         self._fail_categories = list(initial.fail_categories)
+        self._invalid_conditions = list(initial.invalid_conditions)
         self._cover_items = list(initial.cover_items)
         self._cross_items = list(initial.cross_items)
         self._measures = dict(initial.measures)

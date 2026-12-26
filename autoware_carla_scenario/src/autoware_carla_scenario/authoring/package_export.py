@@ -306,6 +306,7 @@ def _template_context(
         "action_count": len(document.actions),
         "pass_count": len(document.assertions.pass_conditions),
         "fail_count": len(document.assertions.fail_conditions),
+        "invalid_count": len(document.assertions.invalid_conditions),
         "warnings": warnings,
         "upgrade_workflow": UPGRADE_WORKFLOW_PATH if upgrade_workflow else None,
     }

@@ -9,7 +9,8 @@ the gate is judged on and what it needs to tell its runs apart:
   states, so the record is judged against the gate the run had;
 * the case -- the map and the route match the run drove, and how many matches
   the expansion found there, from which the share of the cases run follows;
-* the outcome -- passed or not, and why not;
+* the outcome -- passed or not, and why not; or *invalid*: the run did not
+  test its scenario (an invalid condition held), and the gate leaves it out;
 * the files beside it -- the result, the coverage file the coverage criteria
   are merged from, the trajectory log;
 * the ego's drive in the route's frame, a row per tick: the time, the route s,
@@ -335,6 +336,10 @@ class GateRecord:
         message: The result's message.
         elapsed_seconds: How long the run ran (simulated).
         failure_category: Why it failed (``failure.category``), or ``None``.
+        invalid: Whether an invalid condition ended the run: it did not test
+            the scenario, and the gate leaves it out of every criterion
+            (``passed`` is ``False``).  ``False`` in a record written before
+            there were invalid conditions.
         files: The run's other outputs by role (``result``, ``coverage``,
             ``trajectory``), as names beside the record.
         ego: The ego's rows, :data:`EGO_COLUMNS` each.
@@ -350,6 +355,7 @@ class GateRecord:
     message: str = ""
     elapsed_seconds: float = 0.0
     failure_category: Optional[str] = None
+    invalid: bool = False
     files: dict[str, str] = field(default_factory=dict)
     ego: list[tuple[float, float, float, float]] = field(default_factory=list)
     path: Optional[Path] = None
@@ -374,6 +380,7 @@ class GateRecord:
                 "message": self.message,
                 "elapsed_seconds": round(self.elapsed_seconds, 4),
                 "failure_category": self.failure_category,
+                "invalid": self.invalid,
             },
             "files": dict(self.files),
             "ego": {
@@ -395,7 +402,8 @@ class GateRecord:
                 the ego's rows arrays), an ego row value that is no finite
                 JSON number (:func:`_number`), or an outcome whose ``passed`` is not
                 a JSON boolean (missing, ``"false"``, ``0``, ...: counting it
-                as a pass or a failure would guess the run's result).
+                as a pass or a failure would guess the run's result), or
+                whose ``invalid`` is there and not a JSON boolean.
         """
         if not isinstance(raw, dict):
             raise ValueError("not a gate record (not a JSON object)")
@@ -439,6 +447,13 @@ class GateRecord:
                 f"outcome 'passed' is not a JSON boolean ({passed!r}, "
                 f"{type(passed).__name__})"
             )
+        invalid = outcome.get("invalid", False)
+        if not isinstance(invalid, bool):
+            # As 'passed': a run is left out only by a JSON true.
+            raise ValueError(
+                f"outcome 'invalid' is not a JSON boolean ({invalid!r}, "
+                f"{type(invalid).__name__})"
+            )
         category = outcome.get("failure_category")
         return cls(
             scenario=str(raw.get("scenario") or ""),
@@ -450,6 +465,7 @@ class GateRecord:
             message=str(outcome.get("message") or ""),
             elapsed_seconds=float(outcome.get("elapsed_seconds") or 0.0),
             failure_category=None if category is None else str(category),
+            invalid=invalid,
             files={str(k): str(v) for k, v in files.items()},
             ego=rows,
             path=path,

@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ..entity_role import EntityRole
-from ..failure import Failure, FailureCategory
+from ..failure import Failure, FailureCategory, InvalidRun
 
 # Re-exported: it lives in entity_role, below this package, so a module that
 # finds an actor by role need not import the conditions (and CARLA) for it.
@@ -92,7 +92,8 @@ class ConditionStatus:
             its result is a failure.
         message: Human-readable description of the state.
         condition_type: Class name of the condition (e.g. ``"TimeoutCondition"``).
-        role: Whether this is a ``"pass"`` or ``"fail"`` condition.
+        role: Whether this is a ``"pass"``, ``"fail"`` or ``"invalid"``
+            condition.
         details: Structured key/value pairs specific to the condition type.
     """
 
@@ -115,9 +116,23 @@ class ConditionStatus:
         }
 
 
+#: The verdicts of a run (:attr:`ScenarioResult.verdict`), as its result
+#: JSON writes them.  A batch's summary tells a case that raised rather than
+#: ran by its ``"error": true``.
+VERDICT_PASSED = "passed"
+VERDICT_FAILED = "failed"
+VERDICT_INVALID = "invalid"
+
+
 @dataclass
 class ScenarioResult:
-    """Result of a scenario execution."""
+    """Result of a scenario execution.
+
+    Its :attr:`verdict` is ``passed``, ``failed`` or ``invalid``: a run an
+    invalid condition ended (:attr:`invalid`) did not test its scenario, and
+    is neither.  :attr:`passed` is ``False`` for it, so a reader that knows
+    only :attr:`passed` never counts it as a pass.
+    """
 
     passed: bool
     message: str
@@ -129,11 +144,23 @@ class ScenarioResult:
     #: Why the run failed (:mod:`autoware_carla_scenario.failure`): ``None``
     #: when it passed, and in a condition's own result.
     failure: Optional[Failure] = None
+    #: Why the run did not test its scenario (an invalid condition held):
+    #: ``None`` unless its :attr:`verdict` is ``invalid``.
+    invalid: Optional[InvalidRun] = None
+
+    @property
+    def verdict(self) -> str:
+        """``"invalid"`` when an invalid condition ended the run, else
+        ``"passed"`` or ``"failed"``."""
+        if self.invalid is not None:
+            return VERDICT_INVALID
+        return VERDICT_PASSED if self.passed else VERDICT_FAILED
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serialisable nested dict of the full result."""
         data: dict[str, Any] = {
             "passed": self.passed,
+            "verdict": self.verdict,
             "message": self.message,
             "elapsed_seconds": self.elapsed_seconds,
             "condition_statuses": [cs.to_dict() for cs in self.condition_statuses],
@@ -142,6 +169,8 @@ class ScenarioResult:
             data["rerun_recording"] = self.rerun_recording
         if self.failure is not None:
             data["failure"] = self.failure.to_dict()
+        if self.invalid is not None:
+            data["invalid"] = self.invalid.to_dict()
         return data
 
     def to_json(self, **kwargs: Any) -> str:
@@ -195,6 +224,7 @@ def _at_tick(result: ScenarioResult, elapsed: float) -> ScenarioResult:
         condition_statuses=list(result.condition_statuses),
         rerun_recording=result.rerun_recording,
         failure=result.failure,
+        invalid=result.invalid,
     )
 
 

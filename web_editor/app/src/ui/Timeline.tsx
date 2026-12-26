@@ -8,6 +8,7 @@ import { describeAction, describeCondition } from "../model/describe";
 import {
   type ActionNode,
   actorOrder,
+  assertionList,
   columnOf,
   dependenciesOf,
   entityColor,
@@ -16,6 +17,7 @@ import {
   setColumn,
   spawnS,
   trackOf,
+  VERDICTS,
   walkConditions,
 } from "../model/doc";
 import { actionSpec, conditionSpec, kindText } from "../model/schema";
@@ -144,18 +146,25 @@ export function Timeline() {
             )),
           ];
         })}
-        {(["pass", "fail"] as const).map((side) => [
+        {VERDICTS.map((side) => [
           <div class={`tl-head verdict ${side}`} key={`h-${side}`}>
             <div class="tl-head-title">
               <b>{side.toUpperCase()}</b>
             </div>
-            <div class="muted small">{side === "pass" ? "all must hold" : "any ends the run"}</div>
+            <div class="muted small">
+              {side === "pass"
+                ? "all must hold"
+                : side === "fail"
+                  ? "any ends the run"
+                  : "any: the run did not test the scenario"}
+            </div>
             <ConditionTypeSelect
               placeholder="+ condition…"
               onChange={(type) => {
                 const node = newCondition(type);
                 edit((d) => {
-                  d.assertions[side].push(node);
+                  if (side === "invalid") d.assertions.invalid ??= [];
+                  d.assertions[side]?.push(node);
                 });
                 select({ kind: "condition", id: node.id });
               }}
@@ -166,9 +175,15 @@ export function Timeline() {
             key={`r-${side}`}
             style={{ gridColumn: `span ${columns.length}` }}
           >
-            {doc.assertions[side].map((c) => {
+            {assertionList(doc, side).map((c) => {
               const live = conditions[c.id];
-              const isReason = side === "fail" && outcome?.passed === false && live === true;
+              // What ended the run: a fail condition of a failed run, an
+              // invalid one of an invalid run.
+              const isReason =
+                live === true &&
+                (side === "invalid"
+                  ? outcome?.verdict === "invalid"
+                  : side === "fail" && outcome?.passed === false && outcome?.verdict !== "invalid");
               return (
                 <button
                   type="button"
@@ -182,7 +197,7 @@ export function Timeline() {
                 </button>
               );
             })}
-            {doc.assertions[side].length === 0 ? <span class="muted small">none</span> : null}
+            {assertionList(doc, side).length === 0 ? <span class="muted small">none</span> : null}
           </div>,
         ])}
       </div>

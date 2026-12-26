@@ -6044,7 +6044,7 @@ def _run_scenario(
         server_engine_settings=server_engine_settings(cfg),
     )
 
-    status = "PASSED" if result.passed else "FAILED"
+    status = result.verdict.upper()
     print(f"{status}: {result.message} ({result.elapsed_seconds:.2f}s)")  # noqa: T201
     print(_result_json_line(output_dir, file_stem))  # noqa: T201
     return result

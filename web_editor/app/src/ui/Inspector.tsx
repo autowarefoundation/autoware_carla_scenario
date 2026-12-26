@@ -4,6 +4,7 @@ import { useState } from "preact/hooks";
 import { describeCondition } from "../model/describe";
 import {
   type ActionNode,
+  assertionList,
   columnOf,
   type Entity,
   findCondition,
@@ -1070,17 +1071,17 @@ function ConditionInspector({ doc, id }: { doc: ScenarioDocument; id: string }) 
   const found = findCondition(doc, id);
   if (!found) return null;
   const owner = found.rootOwner;
-  if (owner !== "pass" && owner !== "fail") {
+  if (owner !== "pass" && owner !== "fail" && owner !== "invalid") {
     // A trigger node: edit it in its action.
     const action = doc.actions.find((a) => a.id === owner);
     return action ? <ActionInspector doc={doc} action={action} /> : null;
   }
   // The assertion root holding this node.
   const root =
-    doc.assertions[owner].find((r) => JSON.stringify(r).includes(`"${id}"`)) ?? found.node;
+    assertionList(doc, owner).find((r) => JSON.stringify(r).includes(`"${id}"`)) ?? found.node;
   return (
     <Section
-      title={owner === "pass" ? "PASS condition" : "FAIL condition"}
+      title={`${owner.toUpperCase()} condition`}
       actions={
         <button
           type="button"

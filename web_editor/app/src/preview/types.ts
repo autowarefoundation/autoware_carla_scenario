@@ -8,13 +8,15 @@ export interface ConditionStatus {
   label: string;
   satisfied: boolean;
   message: string;
-  role: "pass" | "fail" | string;
+  role: "pass" | "fail" | "invalid" | string;
   condition_type?: string;
 }
 
 /** `<scenario>_result.json`, as far as the editor reads it. */
 export interface RunResultFile {
   passed: boolean;
+  /** `passed`, `failed` or `invalid`; left out by a version before invalid runs. */
+  verdict?: string;
   message: string;
   elapsed_seconds?: number;
   condition_statuses?: ConditionStatus[];
@@ -34,6 +36,9 @@ export interface PreviewResult {
 export interface PreviewOutcome {
   /** `null` when the run ended without a verdict (it could not run). */
   passed: boolean | null;
+  /** `passed`, `failed` or `invalid` (an invalid condition ended the run: it
+   *  did not test the scenario); `null` with no verdict. */
+  verdict?: string | null;
   message: string;
   /** Scenario time at the verdict, s. */
   elapsed: number | null;
@@ -71,6 +76,7 @@ export function outcomeOf(
   }
   return {
     passed: file ? file.passed : null,
+    verdict: file ? (file.verdict ?? (file.passed ? "passed" : "failed")) : null,
     message: file?.message ?? `the run ended with status ${result.exit_status} and no result`,
     elapsed: typeof file?.elapsed_seconds === "number" ? file.elapsed_seconds : null,
     conditions,

@@ -85,13 +85,30 @@ export interface ScenarioDocument {
   map?: Record<string, any>;
   entities: Entity[];
   actions: ActionNode[];
-  assertions: { pass: ConditionNode[]; fail: ConditionNode[]; [key: string]: any };
+  /** `invalid` is optional: a document with none leaves it out. */
+  assertions: {
+    pass: ConditionNode[];
+    fail: ConditionNode[];
+    invalid?: ConditionNode[];
+    [key: string]: any;
+  };
   parameters?: any[];
   sweep?: any;
   route?: any;
   gate?: any;
   ui?: { actor_order?: string[]; nodes?: Record<string, { column_hint?: number }> };
   [key: string]: any;
+}
+
+/** The three lists of assertions, by the verdict they decide: `invalid`
+ * makes the run one that did not test its scenario (a precondition of it did
+ * not hold), which a batch and a gate leave out of what they count. */
+export const VERDICTS = ["pass", "fail", "invalid"] as const;
+export type Verdict = (typeof VERDICTS)[number];
+
+/** The document's conditions of *side* (none for an `invalid` it leaves out). */
+export function assertionList(doc: ScenarioDocument, side: Verdict): ConditionNode[] {
+  return doc.assertions[side] ?? [];
 }
 
 /** The action ids of the ego's departures from its stops (`route.ego_stops`):
@@ -125,6 +142,9 @@ export function normaliseDocument(input: unknown): ScenarioDocument {
   }
   if (!Array.isArray(out.assertions.pass)) out.assertions.pass = [];
   if (!Array.isArray(out.assertions.fail)) out.assertions.fail = [];
+  if (out.assertions.invalid !== undefined && !Array.isArray(out.assertions.invalid)) {
+    out.assertions.invalid = [];
+  }
   return out;
 }
 
@@ -163,8 +183,9 @@ export function conditionRoots(
       if (v?.condition) out.push({ root: v.condition, owner: a.id, where: `vertex ${v.vertex}` });
     }
   }
-  for (const c of doc.assertions.pass) out.push({ root: c, owner: "pass", where: "pass" });
-  for (const c of doc.assertions.fail) out.push({ root: c, owner: "fail", where: "fail" });
+  for (const side of VERDICTS) {
+    for (const c of assertionList(doc, side)) out.push({ root: c, owner: side, where: side });
+  }
   return out;
 }
 
@@ -422,13 +443,15 @@ export function replaceCondition(
       }
     }
   }
-  for (const side of ["pass", "fail"] as const) {
-    const list = doc.assertions[side];
+  for (const side of VERDICTS) {
+    const list = assertionList(doc, side);
     for (let i = 0; i < list.length; i++) {
       const r = inTree(list[i]);
       if (r !== undefined) {
         if (r === null) list.splice(i, 1);
         else list[i] = r;
+        // A document left with no invalid condition says nothing of them.
+        if (side === "invalid" && list.length === 0) delete doc.assertions.invalid;
         return true;
       }
     }

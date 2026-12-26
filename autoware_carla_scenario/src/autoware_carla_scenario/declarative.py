@@ -1064,6 +1064,10 @@ class DeclarativeScenario(BaseScenario):
             self.register_pass_condition(instantiate_condition(compiled_condition, ctx))
         for compiled_condition in self._compiled.fail_conditions:
             self.register_fail_condition(instantiate_condition(compiled_condition, ctx))
+        for compiled_condition in self._compiled.invalid_conditions:
+            self.register_invalid_condition(
+                instantiate_condition(compiled_condition, ctx)
+            )
         # The document's own timeout, registered here rather than left to the
         # runner's default: a document with a ``timeout`` node of its own
         # would otherwise lose it, since the runner adds no default to a
@@ -1073,11 +1077,13 @@ class DeclarativeScenario(BaseScenario):
         )
 
         logger.info(
-            "DeclarativeScenario '%s': %d action(s), %d pass / %d fail condition(s)",
+            "DeclarativeScenario '%s': %d action(s), %d pass / %d fail / "
+            "%d invalid condition(s)",
             self._document.id,
             len(self._compiled.actions),
             len(self._compiled.pass_conditions),
             len(self._compiled.fail_conditions),
+            len(self._compiled.invalid_conditions),
         )
 
     def is_done(self) -> bool:
@@ -1141,6 +1147,7 @@ class DeclarativeScenario(BaseScenario):
             failure_category=(
                 None if failure is None else failure.to_dict()["category"]
             ),
+            invalid=result.invalid is not None,
             ego=list(self._gate_probe.rows) if self._gate_probe is not None else [],
         )
 

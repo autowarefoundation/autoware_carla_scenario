@@ -139,7 +139,8 @@ drag to pan.
 
 The left pane is the scenario as a **swimlane arrangement**: one track per
 entity, an **Environment** track for actions no entity performs (signals,
-traffic, weather, props), and the **PASS** and **FAIL** rows below.
+traffic, weather, props), and the **PASS**, **FAIL** and **INVALID** rows
+below.
 
 - An action is a card in a **step** column. A step is presentation only
   (`ui.column_hint`): an action fires when its **trigger** holds, wherever it
@@ -152,7 +153,11 @@ traffic, weather, props), and the **PASS** and **FAIL** rows below.
   (`ActionSpec.actor_kinds`); the Environment track offers the environment's
   actions and the props' *Spawn* / *Despawn*.
 - The run **passes** once every PASS condition holds and **fails** as soon as
-  any FAIL condition does.
+  any FAIL condition does. It is **invalid** as soon as any INVALID condition
+  holds: a precondition of the scenario did not, so the run did not test it
+  (`assertions.invalid`, [Usage](usage.md#why-a-run-was-invalid)). A batch and a
+  gate leave an invalid run out of what they count, and the preview shows
+  it as INVALID.
 
 ## The inspector
 
@@ -175,7 +180,7 @@ added to the registry gets its form without a change to the editor.
   *Override a running action*, its parameters and its **trigger**: a tree of
   conditions composed with *All*, *Any* and *Not* (and *Sticky*, *Held for*);
   each node can be wrapped, unwrapped, retyped or removed.
-- **PASS / FAIL condition**: the same condition editor.
+- **PASS / FAIL / INVALID condition**: the same condition editor.
 - **Parameters, sweep and raw YAML** (Scenario inspector → *Logical
   scenario*): `parameters`, `sweep`, `route`, `gate` and the map's signal
   controllers as YAML, and the whole document as YAML

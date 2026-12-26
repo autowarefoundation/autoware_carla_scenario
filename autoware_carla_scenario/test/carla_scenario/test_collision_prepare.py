@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -133,6 +133,8 @@ def _run(
     npc_monitor: Any = None,
     rear_end: int = 0,
     loops: int = 3,
+    pass_conditions: Sequence[BaseCondition] = (),
+    invalid_conditions: Sequence[BaseCondition] = (),
 ) -> tuple[Any, _World]:
     """Run *loops* ticks of a scenario failing on *fail_conditions* through
     run_scenario; *hit* names the tick the ego hits the NPC on: ``"brake"``
@@ -141,7 +143,8 @@ def _run(
     With *rear_end*, the NPC stands 0.5 m behind the ego, which stands
     still, and its initial speed is 10 m/s: it runs into the ego on the tick
     loop's first tick, at 10 m/s, and stays in contact *rear_end* ticks,
-    pushing at 5 m/s after the first."""
+    pushing at 5 m/s after the first.  *pass_conditions* and
+    *invalid_conditions* are registered beside the fail conditions."""
     ego, npc = _actors()
     world = _World(ego, npc)
     if rear_end:
@@ -163,8 +166,9 @@ def _run(
     runner._release_latched_vehicles = lambda w, attempt, name: None  # type: ignore[method-assign,assignment]
     scenario = _mock_scenario()
     scenario.STABILIZE_TICKS = 2
-    scenario._pass_conditions = []
+    scenario._pass_conditions = list(pass_conditions)
     scenario._fail_conditions = list(fail_conditions)
+    scenario._invalid_conditions = list(invalid_conditions)
     scenario._pre_tick_actions = []
     scenario._post_tick_actions = []
     scenario._pre_tick_callbacks = []

@@ -4,8 +4,13 @@ Free of heavy imports (CARLA, Hydra), so that ``scenario-slurm collect``
 (docs/slurm.md) reports a batch that SLURM ran exactly as a batch run in one
 process reports itself (``examples/run.py``).  A result is anything with a
 :class:`~autoware_carla_scenario.conditions.ScenarioResult`'s attributes
-(``rerun_recording`` and ``failure`` optionally: a result without them has no
-recording, and says nothing of why it failed).
+(``rerun_recording``, ``failure`` and ``invalid`` optionally: a result without
+them has no recording, says nothing of why it failed, and is never invalid).
+
+A case is one of four verdicts: it passed, failed, was *invalid* (an invalid
+condition ended it: it did not test its scenario) or raised rather than ran
+(``errored``).  An invalid case is neither a pass nor a failure: the batch
+passes when every other case passed and at least one did.
 """
 
 from __future__ import annotations
@@ -16,13 +21,15 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .atomic_file import write_text_atomically
-from .failure import Failure
+from .failure import Failure, InvalidRun
 from .json_finite import finite_json
 from .rerun_report import summary_lines
 from .value_text import print_printable
 
 __all__ = [
     "BATCH_RESULTS",
+    "batch_passed",
+    "counts",
     "is_plain_stem",
     "json_member",
     "print_summary",
@@ -113,6 +120,46 @@ class _Result(Protocol):
 
     def to_dict(self) -> dict[str, Any]:
         return dict[str, Any]()
+
+
+def _invalid(result: _Result) -> InvalidRun | None:
+    """Why *result*'s run did not test its scenario, if an invalid condition
+    ended it.  Optional, so not in :class:`_Result`: a result without it (one
+    of a version before invalid conditions) is never invalid."""
+    try:
+        invalid = getattr(result, "invalid", None)
+    except (TypeError, ValueError):
+        # A result without one, or with one this version cannot read.
+        return None
+    return invalid if isinstance(invalid, InvalidRun) else None
+
+
+def _verdict(result: _Result, errored: bool) -> str:
+    """*result*'s verdict: ``error`` for a case that raised rather than ran,
+    else ``invalid``, ``passed`` or ``failed``."""
+    if errored:
+        return "error"
+    if _invalid(result) is not None:
+        return "invalid"
+    return "passed" if result.passed else "failed"
+
+
+def counts(results: Sequence[_Result], errored: Collection[int] = ()) -> dict[str, int]:
+    """How many of *results* passed, failed, were invalid and errored (a
+    case in *errored*, indices into *results*, raised rather than ran)."""
+    out = {"passed": 0, "failed": 0, "invalid": 0, "error": 0}
+    for index, result in enumerate(results):
+        out[_verdict(result, index in errored)] += 1
+    return out
+
+
+def batch_passed(results: Sequence[_Result], errored: Collection[int] = ()) -> bool:
+    """Whether a batch of *results* passed: none failed or errored, and at
+    least one passed.  An invalid case did not test its scenario, so it is
+    left out -- but a batch of invalid cases alone tested nothing, and does
+    not pass (exit 0 always means something ran and passed)."""
+    tally = counts(results, errored)
+    return tally["failed"] == 0 and tally["error"] == 0 and tally["passed"] > 0
 
 
 def _recording(result: _Result) -> str | None:
@@ -338,11 +385,14 @@ def print_summary(
     rerun_errors: Mapping[int, str] | None = None,
     stems: list[str] | None = None,
 ) -> bool:
-    """Print a formatted result table and return ``True`` if all passed.
+    """Print a formatted result table and return whether the batch passed
+    (:func:`batch_passed`: none failed or errored, and one at least passed).
 
     A case in *errored* (indices into *results*) raised on every attempt
     rather than ran: it is tagged ``ERROR``, not ``FAIL``, and counts as not
-    passed.  A machine-readable JSON file is also written to *output_dir*,
+    passed.  A case an invalid condition ended is tagged ``INVALID``: it did
+    not test its scenario, and is left out of the count of those that had to
+    pass.  A machine-readable JSON file is also written to *output_dir*,
     each entry with its file stem when *stems* are given
     (:func:`write_batch_result_json`).
     A case's Rerun recording (``rerun.enabled``) is listed under it, and when
@@ -362,11 +412,18 @@ def print_summary(
     print_printable("Batch Scenario Results")
     print_printable(sep)
     for index, (name, result) in enumerate(zip(names, results)):
-        tag = "ERROR" if index in errored else "PASS" if result.passed else "FAIL"
+        tag = {
+            "error": "ERROR",
+            "invalid": "INVALID",
+            "passed": "PASS",
+            "failed": "FAIL",
+        }[_verdict(result, index in errored)]
         print_printable(f"  [{tag}] {name} ({result.elapsed_seconds:.1f}s)")
         if not result.passed:
             category = _category(result)
-            if category is not None:
+            if tag == "INVALID":
+                print_printable("         [invalid: the scenario was not tested]")
+            elif category is not None:
                 print_printable(f"         [{category}]")
             for line in result.message.splitlines():
                 print_printable(f"         {line}")
@@ -379,6 +436,7 @@ def print_summary(
         if _recording(result) is not None:
             print_printable(f"    Rerun: {_recording(result)}")
 
+    tally = counts(results, errored)
     passed = sum(1 for r in results if r.passed)
     total = len(results)
     # A JSON file that cannot be written (an unwritable or read-only output
@@ -411,6 +469,7 @@ def print_summary(
 
         print_printable(thin)
         errors = f", {len(errored)} errored" if errored else ""
-        print_printable(f"{passed}/{total} scenarios passed{errors}")
+        invalid = f", {tally['invalid']} invalid" if tally["invalid"] else ""
+        print_printable(f"{passed}/{total} scenarios passed{invalid}{errors}")
         print_printable(sep)
-    return passed == total
+    return batch_passed(results, errored)

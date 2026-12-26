@@ -584,10 +584,9 @@ def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, A
             condition(
                 f"{path}.advance_conditions[{gate_index}].condition", gate.condition
             )
-    for index, node in enumerate(document.assertions.pass_conditions):
-        condition(f"assertions.pass[{index}]", node)
-    for index, node in enumerate(document.assertions.fail_conditions):
-        condition(f"assertions.fail[{index}]", node)
+    for verdict, nodes in document.assertions.by_verdict():
+        for index, node in enumerate(nodes):
+            condition(f"assertions.{verdict}[{index}]", node)
     if document.route is not None:
         sites.extend(_route_sites(document.route.to_sweep_dict()))
     return sites
@@ -853,10 +852,9 @@ def resolve_document(
             condition(action["trigger"])
         for gate in action.get("advance_conditions") or []:
             condition(gate["condition"])
-    for node in data["assertions"]["pass"]:
-        condition(node)
-    for node in data["assertions"]["fail"]:
-        condition(node)
+    for verdict in ("pass", "fail", "invalid"):
+        for node in data["assertions"].get(verdict) or []:
+            condition(node)
     if data.get("route") is not None:
         route = data["route"]
         # Not evaluating: the distance's own default, a bound left open.

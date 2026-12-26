@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from ..batch_report import _Result, print_summary
-from ..failure import Failure, FailureCategory
+from ..failure import Failure, FailureCategory, InvalidRun
 from ..value_text import print_printable
 from .manifest import (
     SBATCH_IN_FLIGHT_SECONDS,
@@ -102,6 +102,11 @@ class RecordedResult(_Result):
     def failure(self) -> Failure | None:
         failure = self.document.get("failure")
         return None if failure is None else Failure.from_dict(failure)
+
+    @property
+    def invalid(self) -> InvalidRun | None:
+        invalid = self.document.get("invalid")
+        return InvalidRun.from_dict(invalid) if isinstance(invalid, dict) else None
 
     def to_dict(self) -> dict[str, Any]:
         return dict(self.document)

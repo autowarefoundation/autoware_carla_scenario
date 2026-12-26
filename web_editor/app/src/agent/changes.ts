@@ -3,7 +3,7 @@
 // line diff, which the Changes dialog shows.
 
 import { describeAction, describeCondition } from "../model/describe";
-import type { ScenarioDocument } from "../model/doc";
+import { assertionList, type ScenarioDocument, VERDICTS } from "../model/doc";
 import { createStore } from "../state/createStore";
 
 export interface Change {
@@ -77,7 +77,7 @@ export function diffDocuments(before: ScenarioDocument, after: ScenarioDocument)
   const own = (d: ScenarioDocument) =>
     Object.fromEntries(Object.entries(d).filter(([k]) => !NODE_KEYS.includes(k)));
   const scenarioFields = changedPaths(own(before), own(after));
-  const conditions = (d: ScenarioDocument) => [...d.assertions.pass, ...d.assertions.fail];
+  const conditions = (d: ScenarioDocument) => VERDICTS.flatMap((side) => assertionList(d, side));
   return [
     ...(scenarioFields.length
       ? [

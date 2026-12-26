@@ -67,7 +67,7 @@ export const MODEL_KEY_ORDER: Record<string, string[]> = {
   ConditionNode: ["id", "type", "params", "children", "searches"],
   ConstraintNode: ["id", "type", "params", "constraints"],
   BindingRef: ["type", "params"],
-  Assertions: ["pass", "fail"],
+  Assertions: ["pass", "fail", "invalid"],
   VertexCondition: ["vertex", "condition"],
   UiLayout: ["actor_order", "nodes"],
   UiNode: ["column_hint"],
