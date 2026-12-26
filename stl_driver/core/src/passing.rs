@@ -631,7 +631,8 @@ impl PassGeometry {
     /// its whole shift on before the ego's discs reach it, m
     /// ([`PassGeometry::lead_in_m`] at rest).
     pub fn hold_back_m(&self, obstacle: &Obstacle, passing: &Passing) -> f64 {
-        let shift = pass_shift(obstacle, self, 0.0, passing).clamp(-passing.max_shift_m, passing.max_shift_m);
+        let shift = pass_shift(obstacle, self, 0.0, passing)
+            .clamp(-passing.max_shift_m, passing.max_shift_m);
         self.lead_in_m(shift, 0.0)
     }
 

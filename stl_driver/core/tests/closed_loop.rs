@@ -1223,7 +1223,12 @@ fn goes_round_a_parked_truck_with_its_whole_taper_or_from_rest() {
     config.limits.ego_width_m = 2.096;
     config.limits.ego_length_m = 4.552;
     config.passing.side_margin_m = 1.0;
-    for (x, y, v0) in [(80.0, 0.75, 9.6), (35.0, 0.75, 9.6), (30.0, 0.6, 5.0), (25.0, 0.75, 0.0)] {
+    for (x, y, v0) in [
+        (80.0, 0.75, 9.6),
+        (35.0, 0.75, 9.6),
+        (30.0, 0.6, 5.0),
+        (25.0, 0.75, 0.0),
+    ] {
         let parked = [Vehicle {
             size: [8.004, 2.912],
             ..Vehicle::at(x, y, 0.0, 0.0)

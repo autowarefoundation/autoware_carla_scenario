@@ -772,8 +772,15 @@ impl StlDriver {
         let actors = actors_in_rig(&input.actors, anchor);
         let memory = &mut self.memory;
         let was_passing = memory.pass_start_xy.is_some();
-        let obstacle =
-            find_stopped_obstacle(&actors, table, *station0, input.speed_mps, was_passing, geometry, passing);
+        let obstacle = find_stopped_obstacle(
+            &actors,
+            table,
+            *station0,
+            input.speed_mps,
+            was_passing,
+            geometry,
+            passing,
+        );
         let red = light_requires_stop(input.traffic_light.as_ref());
         // Judged without the widening: a stall must not turn the obstacle
         // into one too far out to go round.
@@ -936,7 +943,9 @@ impl StlDriver {
         let end = route_end_station_m(table, station0_m, &self.config);
         let limits = &self.config.limits;
         match self.memory.pass_hold_m {
-            Some(hold) if hold - station0_m >= limits.stopping_distance_m(speed_mps) => end.min(hold),
+            Some(hold) if hold - station0_m >= limits.stopping_distance_m(speed_mps) => {
+                end.min(hold)
+            }
             // Seen too late to stop there: stop as soon as a comfortable
             // stop can, short of the vehicle.
             Some(_) if speed_mps > self.config.passing.stopped_speed_mps => {

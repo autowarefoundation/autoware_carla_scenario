@@ -1265,7 +1265,10 @@ fn taper_peaks(across: f64, v0: f64, length: f64, pace: f64) -> (f64, f64) {
         .map(|k| {
             let s = length * f64::from(k) / 1000.0;
             let curvature = across * pi * pi / (2.0 * length * length) * (pi * s / length).cos();
-            (curvature.abs(), (v0 * v0 + 2.0 * pace * s) * curvature.abs())
+            (
+                curvature.abs(),
+                (v0 * v0 + 2.0 * pace * s) * curvature.abs(),
+            )
         })
         .fold((0.0, 0.0), |(k, a), (k1, a1)| (k.max(k1), a.max(a1)))
 }
@@ -1287,10 +1290,16 @@ fn a_taper_is_as_short_as_the_turning_and_lateral_limits_allow() {
         for across in [0.3, 1.0, 2.0, 3.5] {
             let length = taper_m(across, v0, kappa, a_lat, pace);
             let (curvature, lateral) = taper_peaks(across, v0, length, pace);
-            assert!(curvature <= kappa + 1e-9, "{across} m at {v0} m/s: {curvature}");
+            assert!(
+                curvature <= kappa + 1e-9,
+                "{across} m at {v0} m/s: {curvature}"
+            );
             assert!(lateral <= a_lat + 1e-9, "{across} m at {v0} m/s: {lateral}");
             let tight = (curvature - kappa).abs() < 1e-6 || (lateral - a_lat).abs() < 1e-6;
-            assert!(tight, "{across} m at {v0} m/s: {length} m, {curvature} {lateral}");
+            assert!(
+                tight,
+                "{across} m at {v0} m/s: {length} m, {curvature} {lateral}"
+            );
             if across == 2.0 {
                 assert!(length > last, "{length} at {v0} m/s");
                 last = length;
@@ -1314,11 +1323,18 @@ fn a_stopped_vehicle_is_seen_in_time_to_wait_for_its_pass() {
     };
     let hold = geometry.hold_back_m(&parked, passing);
     let shift = pass_shift(&parked, &geometry, 0.0, passing);
-    close(hold, geometry.ego_ahead_m + geometry.taper_m(shift, 0.0), 1e-12);
+    close(
+        hold,
+        geometry.ego_ahead_m + geometry.taper_m(shift, 0.0),
+        1e-12,
+    );
     for v in [0.0, 5.0, 8.0, 13.9] {
         let reach = geometry.reach_m(&parked, v, passing);
         let needed = config.limits.stopping_distance_m(v) + hold - geometry.ego_front_m;
-        assert!(reach >= passing.reach_m && reach >= needed - 1e-9, "{v}: {reach}");
+        assert!(
+            reach >= passing.reach_m && reach >= needed - 1e-9,
+            "{v}: {reach}"
+        );
     }
     assert!(geometry.reach_m(&parked, 13.9, passing) > passing.reach_m);
 }
