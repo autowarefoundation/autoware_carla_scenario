@@ -548,11 +548,20 @@ class SetSpeedAction(BaseAction):
             self._velocities.clear()
             self._reference_last = None
         entity = find_vehicle_entity(self._entity_name)
+        gone = entity is not None and _actor_gone(entity)
+        if gone:
+            # Its actor was destroyed (a traffic backend removed it): no
+            # vehicle to command, as when there is no entity at all, rather
+            # than read a destroyed actor's speed (#4239).
+            entity = None
         if entity is None:
-            fail_if_pedestrian(self._entity_name, "set_desired_speed")
+            if not gone:
+                fail_if_pedestrian(self._entity_name, "set_desired_speed")
             if self._report_missing():
                 logger.warning(
-                    "SetSpeedAction: entity '%s' not found", str(self._entity_name)
+                    "SetSpeedAction: entity '%s' %s",
+                    str(self._entity_name),
+                    "is gone" if gone else "not found",
                 )
             if self._dropped_without_vehicle is not None:
                 # No vehicle to command: an immediate relative change, and a
@@ -759,6 +768,22 @@ def _toward(now_kmh: float, target_kmh: float, step_kmh: float) -> float:
     if target_kmh > now_kmh:
         return min(now_kmh + step_kmh, target_kmh)
     return max(now_kmh - step_kmh, target_kmh)
+
+
+def _actor_gone(entity: BackendDriven) -> bool:
+    """Whether *entity* had an actor that is no longer in the world.
+
+    An entity with no actor yet is not gone: it reads as stopped
+    (:func:`_current_speed_kmh`).  CARLA keeps a destroyed actor's handle,
+    whose calls then fail, so it is asked whether it is alive.
+    """
+    actor = cast("Optional[carla.Actor]", getattr(entity, "actor", None))
+    if actor is None:
+        return False
+    try:
+        return not actor.is_alive
+    except RuntimeError:
+        return True
 
 
 def _current_speed_kmh(entity: BackendDriven) -> float:

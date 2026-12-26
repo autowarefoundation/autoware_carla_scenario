@@ -538,6 +538,58 @@ class TestMissingEntity:
         assert "not found" in caplog.text
 
 
+def _destroyed(vehicle: _RecordingVehicle) -> None:
+    """Destroy *vehicle*'s actor as CARLA does: the handle stays, and says it
+    is no longer alive, and reading it fails."""
+    vehicle.actor.is_alive = False
+    vehicle.actor.get_velocity.side_effect = RuntimeError(
+        "trying to operate on a destroyed actor"
+    )
+
+
+class TestDestroyedActor:
+    """The vehicle's actor was destroyed during the run (a traffic backend
+    removed it): there is no vehicle to command, rather than a crash on
+    reading it."""
+
+    @pytest.mark.parametrize("continuous", [False, True])
+    def test_a_rate_limited_relative_change_is_not_read_from_it(
+        self, vehicle: _RecordingVehicle, continuous: bool
+    ) -> None:
+        action = SetSpeedAction(
+            entity_name="npc1",
+            relative_to="ego",
+            delta_kmh=10.0,
+            rate_kmh_s=9.0,
+            continuous=continuous,
+        )
+        world = _FakeWorld(vehicle, _reference(30.0))
+        action.tick(world, 0.0)
+        sent = len(vehicle.commanded)
+        _destroyed(vehicle)
+
+        for tick in range(1, 4):
+            action.tick(world, tick * 0.1)
+
+        assert len(vehicle.commanded) == sent
+
+    def test_an_absolute_rate_limited_change_ends(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        """Its arrival can never come: it ends as one with no vehicle does."""
+        action = SetSpeedAction(
+            entity_name="npc1", target_speed_kmh=50.0, rate_kmh_s=9.0
+        )
+        world = _FakeWorld(vehicle)
+        _destroyed(vehicle)
+
+        for tick in range(3):
+            action.tick(world, tick * 0.1)
+
+        assert vehicle.commanded == []
+        assert action.state is ActionState.COMPLETE
+
+
 class TestSelfDrivenEgos:
     """An ego the TrafficManager does not drive must refuse, not pretend."""
 
