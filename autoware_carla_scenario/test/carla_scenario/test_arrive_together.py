@@ -321,6 +321,40 @@ class TestLeastSpeed:
             vf, 30.0, 4.0, vf, 2.0, 6.0, 0.01, min_speed=vf
         ) == pytest.approx(vf)
 
+    def test_early_it_still_ramps_to_the_final_speed_by_its_point(self) -> None:
+        # Early at 8 m/s with 14 m/s to arrive at (#4238): 8 m/s held, then
+        # the ramp to 14 m/s at the full 2 m/s^2 -- 33 m -- placed against
+        # the 100 m left, not against the 15 s it is given.
+        plan = plan_arrival(8.0, 100.0, 15.0, 14.0, 2.0, 6.0, 20.0, min_speed=8.0)
+        assert plan.target == pytest.approx(14.0) and plan.rate == pytest.approx(2.0)
+        assert plan.delay == pytest.approx(67.0 / 8.0)
+        assert plan.floored and plan.error < 0.0
+        # Arrives 8.375 + 3 s in, 15 - 11.375 s early at 14 m/s.
+        assert plan.error == pytest.approx(-14.0 * (15.0 - 11.375))
+        # Faster than the least speed: down to it at the full rate first.
+        down = plan_arrival(12.0, 100.0, 15.0, 14.0, 2.0, 6.0, 20.0, min_speed=8.0)
+        assert down.target == pytest.approx(8.0) and down.rate == pytest.approx(6.0)
+        assert down.floored
+        # Due within the tick: the ramp starts within it, as a floored plan.
+        due = plan_arrival(8.0, 33.2, 15.0, 14.0, 2.0, 6.0, 20.0, 0.05, min_speed=8.0)
+        assert due.target == pytest.approx(14.0) and due.floored
+        assert due.delay == pytest.approx(0.2 / 8.0)
+
+    def test_partway_up_its_last_ramp_early_it_is_not_braked(self) -> None:
+        # 12 m/s, 13 m from its point -- just the ramp to 14 m/s at 2 m/s^2
+        # -- with 3 s to go: early by the distance (there in 1 s) though
+        # the time left is too short for a cruise at 8 m/s, so it keeps
+        # ramping rather than brake at 6 m/s^2 to wait.
+        plan = plan_arrival(12.0, 13.0, 3.0, 14.0, 2.0, 6.0, 20.0, 0.05, min_speed=8.0)
+        assert plan.target == pytest.approx(14.0) and plan.rate == pytest.approx(2.0)
+        assert plan.delay == pytest.approx(0.0) and plan.floored
+        # There in 1 s, then 2 s at 14 m/s: 28 m past it when due.
+        assert plan.error == pytest.approx(-28.0)
+        # Too near even for that ramp: made now, its error measured alike.
+        near = plan_arrival(12.0, 10.0, 3.0, 14.0, 2.0, 6.0, 20.0, 0.05, min_speed=8.0)
+        assert near.target == pytest.approx(14.0) and near.floored
+        assert near.error == pytest.approx(10.0 - (13.0 + 28.0))
+
 
 class TestSteadyTrim:
     """The steady state's speed: the final speed trimmed so the arrival the
@@ -789,6 +823,131 @@ class TestClosedLoop:
         assert "holds min_speed_ms 10 m/s" in caplog.text
         assert "cannot reach its point" not in caplog.text
         assert sync.state is ActionState.COMPLETE
+
+    @pytest.mark.parametrize(
+        ("steady", "arrives"),
+        [
+            # 8 m/s held for 67 m, then 33 m ramping to 14 m/s at 2 m/s^2.
+            ({}, 67.0 / 8.0 + 3.0),
+            # The ramp ends where 14 m/s held for 2 s (28 m) begins.
+            ({"steady_state_time_s": 2.0}, 39.0 / 8.0 + 3.0 + 2.0),
+            ({"steady_state_distance_m": 20.0}, 47.0 / 8.0 + 3.0 + 20.0 / 14.0),
+        ],
+    )
+    def test_early_at_a_least_speed_it_arrives_at_its_final_speed(
+        self, car: _Entity, steady: dict[str, float], arrives: float
+    ) -> None:
+        # #4238: at 8 m/s, its least speed, with 14 m/s to arrive at, and a
+        # partner that crawls from 2 s on: it holds 8 m/s, then ramps at the
+        # full rate to reach 14 m/s at its point (or as its steady state
+        # begins), and arrives early -- not at 8 m/s.
+        car.actor.vx = car.actor.speed = 8.0
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(
+            final_speed_ms=14.0, max_speed_ms=20.0, min_speed_ms=8.0, **steady
+        )
+        run = _loop(
+            route,
+            sync,
+            car.actor,
+            _partner(),
+            14.0,
+            lambda t: 10.0 if t < 2.0 else 3.0,
+        )
+        assert run.entity_at is not None
+        assert run.entity_at == pytest.approx(arrives, abs=1.5 * _DT)
+        # Early: the partner is due at 2 + 130 / 3 s.
+        assert run.partner_at is None
+        assert sync.state is ActionState.COMPLETE
+        # At its final speed, to within the ramp's last tick (2 m/s^2 for
+        # under 0.05 s), not at 8 m/s.
+        arrival = [pace for t, pace in run.paces if t == run.entity_at]
+        assert arrival == [pytest.approx(14.0, abs=0.1)]
+        assert min(pace for _t, pace in run.paces) == pytest.approx(8.0)
+        assert sync.in_steady_state is bool(steady)
+        if steady:
+            # Its steady state holds the final speed itself, not trimmed.
+            assert sync._kept_final == pytest.approx(14.0)
+            held = [pace for t, pace in run.paces if run.entity_at - 1.4 <= t]
+            assert all(pace == pytest.approx(14.0, rel=1e-3) for pace in held)
+
+    @pytest.mark.parametrize(
+        "steady",
+        [{}, {"steady_state_time_s": 2.0}, {"steady_state_distance_m": 20.0}],
+    )
+    @pytest.mark.parametrize("crawl", [10.0, 11.0, 12.0, 13.0, 14.0, 15.0])
+    def test_at_a_least_speed_its_pace_never_falls_once_it_rises(
+        self,
+        car: _Entity,
+        steady: dict[str, float],
+        crawl: float,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # The #4238 setup, the partner going on at *crawl* from 2 s: early or
+        # not, the entity is never braked partway up its ramp to 14 m/s, and
+        # never planned past where its steady state begins.
+        distances: list[float] = []
+
+        def spied(*args: Any, **kwargs: Any) -> Any:
+            distances.append(args[1])
+            return plan_arrival(*args, **kwargs)
+
+        monkeypatch.setattr(
+            "autoware_carla_scenario.actions.arrive_together.plan_arrival", spied
+        )
+        car.actor.vx = car.actor.speed = 8.0
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(
+            final_speed_ms=14.0, max_speed_ms=20.0, min_speed_ms=8.0, **steady
+        )
+        run = _loop(
+            route,
+            sync,
+            car.actor,
+            _partner(),
+            16.0,
+            lambda t: 10.0 if t < 2.0 else crawl,
+        )
+        assert run.entity_at is not None and run.partner_at is not None
+        paces = [pace for t, pace in run.paces if t <= run.entity_at]
+        assert min(paces) == pytest.approx(8.0)
+        fastest = paces[0]
+        for pace in paces:
+            assert pace >= fastest - 1e-6
+            fastest = max(fastest, pace)
+        assert distances and min(distances) > 0.0
+        arrival = [pace for t, pace in run.paces if t == run.entity_at]
+        assert arrival == [pytest.approx(14.0, abs=0.1)]
+        assert sync.in_steady_state is bool(steady)
+        if run.entity_at < run.partner_at - 1.5 * _DT:
+            return
+        # Not early (crawling at 14 m/s or more, with no steady state): on
+        # time, as on master.
+        assert not steady and crawl >= 14.0
+        assert run.entity_at == pytest.approx(run.partner_at, abs=1.5 * _DT)
+
+    def test_without_a_least_speed_it_waits_and_arrives_on_time(
+        self, car: _Entity
+    ) -> None:
+        # The same run without min_speed_ms (unchanged by #4238): it slows
+        # to wait for the partner and arrives with it at its final speed.
+        car.actor.vx = car.actor.speed = 8.0
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(final_speed_ms=14.0, max_speed_ms=20.0)
+        run = _loop(
+            route,
+            sync,
+            car.actor,
+            _partner(),
+            47.0,
+            lambda t: 10.0 if t < 2.0 else 3.0,
+        )
+        assert run.partner_at == pytest.approx(2.0 + 130.0 / 3.0, abs=_DT)
+        assert run.entity_at is not None
+        assert run.entity_at == pytest.approx(run.partner_at, abs=1.5 * _DT)
+        arrival = [pace for t, pace in run.paces if t == run.entity_at]
+        assert arrival == [pytest.approx(14.0, rel=1e-2)]
+        assert min(pace for _t, pace in run.paces) < 8.0
 
     def test_a_tolerance_ends_it_short_of_the_point(self, car: _Entity) -> None:
         route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)

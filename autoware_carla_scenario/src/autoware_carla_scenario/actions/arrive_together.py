@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Optional, Union
 
 from ..action_state import ActionState
 from ..conditions.base import BaseCondition, ScenarioResult, find_actor_by_role_name
-from ..constants import EGO_ROLE_NAME, tick_seconds
+from ..constants import EGO_ROLE_NAME, tick_seconds, tick_seconds_or_fixed
 from ..control_domain import ControlDomain
 from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
 from ..entity_role import EntityRole, canonical_role_name
@@ -42,6 +42,7 @@ from ..trajectory.model import (
     TrajectoryVertex,
 )
 from ._arrival_plan import (
+    ARRIVAL_SLACK_M,
     ArrivalPlan,
     plan_arrival,
     trim_rate,
@@ -348,11 +349,17 @@ class ArriveTogetherAction(BaseAction):
     **Least speed.**  With *min_speed_ms* the pace planned never drops below
     it: an entity that would be due late still speeds up (to *max_speed_ms*),
     but one that would be early holds *min_speed_ms* and arrives early,
+    still at its final speed (its last ramp to it, at the full rate, placed
+    by the distance left, not the time: :func:`~._arrival_plan.plan_arrival`),
     said once -- for a road user the test gives a speed it does not give up
     to wait for the partner (a car approaching behind the ego, which the ego
     has to yield to when it comes early).  A final speed from the partner's
     (*final_speed_delta_ms*, *final_speed_factor*) is raised to it, and the
-    steady state's trim does not go below it.  It bounds only what the plan
+    steady state's trim does not go below it.  Early, its steady state still
+    begins: by *steady_state_time_s*, once it is that long at its final speed
+    from its point (``left <= final x steady_state_time_s``), not only once
+    its partner's time of arrival is; it then holds the final speed
+    untrimmed.  It bounds only what the plan
     asks for: an entity slower than it -- spawned at rest, or slowed by
     something else -- is never slowed further, and is brought up to it as
     the plan ramps (with ``start=GENTLE`` from rest, at the gentle rate to
@@ -386,8 +393,8 @@ class ArriveTogetherAction(BaseAction):
         max_deceleration_mps2: The most it may fall (m/s²).
         max_speed_ms: The most it may be (m/s).
         min_speed_ms: The least pace (m/s) the plan asks for: early, it
-            holds this and arrives early; ``None`` (default): any, down to
-            a standstill.
+            holds this and arrives early, at its final speed; ``None``
+            (default): any, down to a standstill.
         start: How it changes to the final speed: gently from now, or held
             then at the full rate at the latest moment.
         partner_reference_ahead_m: ``meet=PATHS_CROSS``: the partner's
@@ -824,19 +831,28 @@ class ArriveTogetherAction(BaseAction):
         steady_distance = 0.0
         if final is not None:
             kept: float = final
+            # Early even at the least speed, read now: the final speed held
+            # from here would reach the point more than the slack (and a
+            # tick, beyond the dead band an entity on time is ahead by)
+            # before it is due.  Its plan, placed by the distance, reaches
+            # the final speed where the steady state begins, long before.
+            early = False
+            if self._min_speed > 0.0:
+                margin = max(ARRIVAL_SLACK_M, kept * tick_seconds_or_fixed(world))
+                early = kept * eta - left > margin
             if self._steady_time is not None:
                 hold_time: float = self._steady_time
                 steady_time = hold_time
                 steady_distance = kept * hold_time
-                if eta <= hold_time:
-                    self._begin_steady(driving, pace, kept, at, eta, left)
+                if eta <= hold_time or (early and left <= steady_distance):
+                    self._begin_steady(driving, pace, kept, at, eta, left, early)
                     return
             elif self._steady_distance is not None:
                 hold_distance: float = self._steady_distance
                 steady_distance = hold_distance
                 steady_time = hold_distance / max(kept, PARTNER_STANDSTILL_MPS)
                 if left <= hold_distance:
-                    self._begin_steady(driving, pace, kept, at, eta, left)
+                    self._begin_steady(driving, pace, kept, at, eta, left, early)
                     return
         tick = tick_seconds(world)
         distance = left - steady_distance
@@ -984,9 +1000,14 @@ class ArriveTogetherAction(BaseAction):
         at: float,
         eta: float,
         left: float,
+        early: bool = False,
     ) -> None:
         """Hold the final speed to the point from now on, whatever the
-        partner does."""
+        partner does.
+
+        It is trimmed to arrive exactly when the entity is now due, unless
+        *early*: an entity early even at its least speed holds the final
+        speed itself, as it has no arrival time to trim it to."""
         kept = min(max(final, 0.0), self._max_speed)
         # A change within the trim is spread over STEADY_TRIM_SETTLE_S (half
         # the time left at most); a larger one, to a final speed not yet
@@ -1005,7 +1026,7 @@ class ArriveTogetherAction(BaseAction):
                 kept,
                 self._max_acceleration,
                 self._max_deceleration,
-                STEADY_TRIM_FRACTION,
+                0.0 if early else STEADY_TRIM_FRACTION,
                 settle,
                 self._min_speed,
             ),

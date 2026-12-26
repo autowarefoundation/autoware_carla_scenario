@@ -645,7 +645,22 @@ arrives early** rather than slow down -- to a standstill, if need be -- to
 wait for its partner. That is for a road user the test gives a speed: a car
 approaching in the adjacent lane at its speed, which the ego has to yield to
 when it comes early, should not stop behind an ego that stopped to yield and
-then surge after it as it moves off (a mutual wait). It is said once
+then surge after it as it moves off (a mutual wait). **Early, it still
+arrives at its final speed.** With a final speed, an entity at or above
+`min_speed_ms` counts as early when it would be early even going as slowly
+as it may: down to `min_speed_ms` at the full rate
+(`max_deceleration_mps2`), held, then up to the final speed at the full rate
+(`max_acceleration_mps2`) as late as still reaches it at its point -- or
+where its steady state begins. That is then its plan: the last ramp is
+placed against the distance left, not the partner's time of arrival, so the
+entity is never braked partway up it, and it arrives early at its final
+speed (where the distance is too short to slow all the way to
+`min_speed_ms`, it slows less far). **Its steady state still begins**: by
+`steady_state_distance_m` as usual, and by `steady_state_time_s` as soon as
+it is no further from its point than the final speed covers in that time --
+not only once the partner's time of arrival is that short. An early entity
+holds the final speed itself in its steady state, untrimmed: it has no
+arrival time to trim it to. It is said once
 (`... holds min_speed_ms ... m/s`), not warned about as a plan that cannot
 reach its point. It is at most `max_speed_ms` and, when both are given,
 `final_speed_ms`; a final speed relative to the partner's is raised to it,
