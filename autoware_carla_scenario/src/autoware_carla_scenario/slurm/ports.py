@@ -118,9 +118,9 @@ _S_IWGRP_IWOTH = 18
 #: How :func:`_private_dir_problem` begins when the directory cannot be made
 #: at all (no ``/dev/shm``): passed over without a warning, as before.
 _UNMADE = "cannot be made"
-#: How a default directory's problem begins when it is on a mount of this
-#: job's own (:func:`_job_private`).
-_JOB_PRIVATE = "is on a mount of this job's own"
+#: How a default directory's problem begins when it is on a mount PID 1 does
+#: not share (:func:`_job_private`): a SLURM job's or a container's own.
+_JOB_PRIVATE = "is on a mount PID 1 does not share"
 
 #: Where :func:`_job_private` reads the mount tables, ``<proc>/self`` and
 #: ``<proc>/1``.
@@ -273,7 +273,7 @@ def default_lock_dir(
         path = parent / name
         problem = _private_dir_problem(path)
         if not problem and _job_private(path, PROC if proc is None else proc):
-            problem = f"{_JOB_PRIVATE}, not the node's"
+            problem = f"{_JOB_PRIVATE} (this job's or container's own)"
         if not problem:
             if squatted:
                 logger.warning(
@@ -289,13 +289,14 @@ def default_lock_dir(
         raise RuntimeError(
             "No node-wide directory for the port slots' and ROS domains' locks: "
             + "; ".join(problems)
-            + ". SLURM gives this job a /dev/shm and a /tmp of its own"
-            " (JobContainerType job_container/tmpfs or namespace/linux), so"
-            " other tasks on the node would not see these locks and would take"
-            " the same ports and ROS domains. Set launcher.port_lock_dir to a"
-            " node-local directory every job of yours on the node sees, one the"
-            " plugin does not privatise (for example"
-            f" /var/tmp/{name}, unless the site lists /var/tmp in Dirs)"
+            + ". A directory on a mount PID 1 does not share -- a /dev/shm or"
+            " /tmp SLURM gives each job (JobContainerType job_container/tmpfs"
+            " or namespace/linux), or a container's own -- is not seen by the"
+            " other tasks on the node, which would take the same ports and ROS"
+            " domains. Set launcher.port_lock_dir to a node-local directory"
+            " every job of yours on the node sees, one that is not made per job"
+            f" (for example /var/tmp/{name}, unless the site lists /var/tmp in"
+            " the job container's Dirs)"
         )
     raise RuntimeError(
         "No private directory for the port slots' locks: "

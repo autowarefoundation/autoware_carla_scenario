@@ -595,6 +595,12 @@ even a task alone on its node, as another job of yours may start beside it.
 Set it to a node-local directory the plugin does not privatise, for example
 `/var/tmp/acs-slurm-ports-<uid>` (unless your site lists `/var/tmp` in `Dirs`).
 Where PID 1's mount table cannot be read, the default is taken unchecked.
+The check cannot tell either where a job has a PID namespace of its own
+(`namespace/linux` with `clone_ns_flags=CLONE_NEWPID`): PID 1 is then the
+job's, with the job's mounts, so set `port_lock_dir` there. A `slurmd` in a
+container that sees the host's processes but not its IPC namespace
+(`--pid=host` without `--ipc=host`) has a `/dev/shm` of its own, so its tasks
+are refused and need `port_lock_dir` too.
 
 The default lock directory is per user, so slots and [ROS domains](#ros-domains)
 are exclusive among **your own** tasks only. Another user's
@@ -604,9 +610,9 @@ it took the slot. Users who share nodes set `launcher.port_lock_dir` to one
 directory they all write to, for example a group's own:
 
 ```bash
-mkdir -p /dev/shm/acs-slurm-ports-mygroup
-chgrp mygroup /dev/shm/acs-slurm-ports-mygroup
-chmod 2770 /dev/shm/acs-slurm-ports-mygroup   # group-only, setgid, no sticky bit
+mkdir -p /var/tmp/acs-slurm-ports-mygroup   # node-local, seen by every job
+chgrp mygroup /var/tmp/acs-slurm-ports-mygroup
+chmod 2770 /var/tmp/acs-slurm-ports-mygroup   # group-only, setgid, no sticky bit
 ```
 
 The lock files are created `0644` less your umask, so keep a umask that

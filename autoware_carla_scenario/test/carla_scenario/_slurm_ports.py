@@ -41,7 +41,10 @@ _RANGES = (32700 - _FIRST) // RANGE_WIDTH
 @contextmanager
 def port_range(timeout: float = 600.0) -> Iterator[int]:
     """The first port of a range no other test holds until the block ends."""
-    lock_dir = default_lock_dir()
+    # Not checked against PID 1's mounts (a proc that does not exist): the
+    # tests sharing a range share this process's /dev/shm, wherever they run
+    # -- in a job_container/tmpfs allocation too (#4179).
+    lock_dir = default_lock_dir(proc=Path("/nonexistent-proc"))
     start = os.getpid() % _RANGES  # xdist workers try different ranges first
     deadline = time.monotonic() + timeout
     while True:

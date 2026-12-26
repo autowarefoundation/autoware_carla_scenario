@@ -19,6 +19,20 @@ from autoware_carla_scenario.slurm import ports
 from ._slurm_ports import RANGE_SLOTS, port_range
 
 
+@pytest.fixture(autouse=True)
+def _shared_proc(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The node's mount namespace for every default directory a test does not
+    give a ``proc`` of its own: the tests pass wherever they run, in a
+    ``job_container/tmpfs`` allocation too (#4179)."""
+    proc = tmp_path_factory.mktemp("shared-proc")
+    for pid in ("self", "1"):
+        (proc / pid / "ns").mkdir(parents=True)
+        (proc / pid / "ns" / "mnt").symlink_to("mnt:[4026531840]")
+    monkeypatch.setattr(ports, "PROC", proc)
+
+
 def _name() -> str:
     return f"acs-slurm-ports-{os.getuid()}"
 
@@ -248,7 +262,7 @@ def test_a_jobs_own_shm_and_tmp_are_refused(
         ports.default_lock_dir(shm, tmp, proc=proc)
     message = str(raised.value)
     for path in (shm / _name(), tmp / _name()):
-        assert f"{path} (is on a mount of this job's own, not the node's)" in message
+        assert f"{path} (is on a mount PID 1 does not share" in message
     assert "launcher.port_lock_dir" in message
     assert "job_container/tmpfs" in message
     assert f"/var/tmp/{_name()}" in message
@@ -262,7 +276,7 @@ def test_a_jobs_own_shm_falls_back_to_the_nodes_tmp(
     proc = _proc(tmp_path, _job_container(shm, tmp)[:1], [_mount(40, "0:24", "/", shm)])
     with caplog.at_level(logging.WARNING, logger=ports.__name__):
         assert ports.default_lock_dir(shm, tmp, proc=proc) == tmp / _name()
-    assert "is on a mount of this job's own" in caplog.text
+    assert "is on a mount PID 1 does not share" in caplog.text
 
 
 def test_without_shm_a_jobs_own_tmp_is_refused(tmp_path: Path) -> None:
