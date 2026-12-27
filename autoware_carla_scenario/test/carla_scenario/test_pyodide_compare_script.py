@@ -1,4 +1,4 @@
-"""Unit tests for how the preview's compare script names simulator ids.
+"""Unit tests for the preview's compare script: how it names simulator ids, and its tolerance.
 
 ``web_editor/pyodide/compare.py`` compares a native run with a Pyodide run,
 renaming each actor id by its role since each server numbers its actors from
@@ -226,3 +226,36 @@ def test_props_listed_in_another_order_agree(
     assert compare.compare(native, same) == []
     differences = compare.compare(native, other)
     assert len(differences) == 1 and "(prop_gone).id" in differences[0]
+
+
+@pytest.mark.parametrize(
+    ("pyodide_throttle", "agree"), [(0.037, True), (0.038, True), (0.039, False)]
+)
+def test_the_log_agrees_to_one_step_of_its_rounding(
+    compare: ModuleType, tmp_path: Path, pyodide_throttle: float, agree: bool
+) -> None:
+    """The trajectory log rounds to 1e-3: a throttle of 0.0374 natively and
+    0.0378 in Pyodide (libm's last bits, carried through the policy's
+    optimizer) is 0.037 and 0.038 in it, and the same run.  Two steps apart is
+    a difference (#4327, the starter run after #4316, Web Editor run 52157530394)."""
+    ego = _actor(1, "ego")
+    native = _run(
+        tmp_path / "native",
+        [ego, _tick(1, [_row(1, 0.0)], {"1": [0.037, 0.0, 0.0, 1]})],
+    )
+    pyodide = _run(
+        tmp_path / "pyodide",
+        [ego, _tick(1, [_row(1, 0.0)], {"1": [pyodide_throttle, 0.0, 0.0, 1]})],
+    )
+    assert (compare.compare(native, pyodide) == []) is agree
+
+
+def test_the_result_is_compared_to_the_last_bits(
+    compare: ModuleType, tmp_path: Path
+) -> None:
+    """The result is not the rounded log: its floats keep the tight tolerance."""
+    native = _run(tmp_path / "native", [_actor(1, "ego")])
+    pyodide = _run(tmp_path / "pyodide", [_actor(1, "ego")])
+    (native / "x_result.json").write_text(json.dumps({"passed": True, "v": 1.0}))
+    (pyodide / "x_result.json").write_text(json.dumps({"passed": True, "v": 1.0005}))
+    assert compare.compare(native, pyodide)
