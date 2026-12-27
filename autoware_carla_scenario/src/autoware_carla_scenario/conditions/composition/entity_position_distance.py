@@ -22,6 +22,7 @@ from ...trajectory.model import (
 )
 from ...entity_role import EntityRole
 from ...kinematics import Vector3
+from ...utils.clearance import actor_vertical_span_at
 from ..base import ScenarioResult, find_actor_by_role_name
 from ..comparison import ComparisonRule, ScalarComparisonRule
 from .base import CompositionCondition
@@ -81,7 +82,11 @@ class EntityPositionDistanceCondition(CompositionCondition):
         value: Threshold distance in metres.
         rule: Comparison operator applied to ``distance`` vs *value*.
         vertical: Include the height difference in the measurement.  Off by
-            default.
+            default.  The height is measured from the bottom of the entity's
+            bounding box -- where it stands -- not from its origin: a CARLA
+            walker's origin is in the middle of its box, so a pedestrian
+            standing on the place reads ``0``, as a vehicle does (#4331).  An
+            entity with no box to read is measured from its origin.
         distance_type: Which component of the separation is measured:
             the straight line (the default), or along or across the
             place's lane -- the way the lane runs there, as
@@ -273,7 +278,12 @@ class EntityPositionDistanceCondition(CompositionCondition):
         if entity is None:
             return None
         location = entity.get_location()
-        target = self._place(world, float(location.z))
+        # Where the entity stands: the bottom of its box, which for a vehicle
+        # is within a few cm of its origin and for a walker half its height
+        # below (#4331).  The road under a place with no height is read near
+        # it, too.
+        feet = actor_vertical_span_at(entity, float(location.z))[0]
+        target = self._place(world, feet)
         if target is None:
             return None
 
@@ -290,7 +300,7 @@ class EntityPositionDistanceCondition(CompositionCondition):
             return abs(along)
         dz = 0.0
         if self._vertical and self._height_known:
-            dz = target.z - location.z
+            dz = target.z - feet
         offset = Vector3(
             dx,
             dy,
