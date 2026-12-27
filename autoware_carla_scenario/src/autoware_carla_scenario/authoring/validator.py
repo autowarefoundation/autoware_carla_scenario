@@ -2224,8 +2224,21 @@ def _check_entity_numbers(out: _Collector, path: str, entity: Entity) -> None:
     if entity.goal is not None:
         numbers.append(("goal.s", entity.goal.s))
     if entity.size is not None:
-        numbers.append(("size.length", _plain_number(entity.size.length)))
-        numbers.append(("size.width", _plain_number(entity.size.width)))
+        for key in ("length", "width", "height"):
+            value = getattr(entity.size, key)
+            if value is None:
+                continue
+            if hasattr(value, "min"):
+                for bound in ("min", "max"):
+                    if getattr(value, bound) is not None:
+                        numbers.append(
+                            (
+                                f"size.{key}.{bound}",
+                                _plain_number(getattr(value, bound)),
+                            )
+                        )
+            else:
+                numbers.append((f"size.{key}", _plain_number(value)))
     for key, number in numbers:
         if not math.isfinite(number):
             out.error(f"{path}.{key}", "This must be a finite number.", entity.id)
@@ -3748,7 +3761,7 @@ def _union_tags() -> dict[str, frozenset[str]]:
     ``segments`` to ``lane`` and ``junction``.  Read off the models
     reachable from :class:`ScenarioDocument`, so a new union or member
     needs no change here."""
-    from pydantic import BaseModel  # noqa: PLC0415
+    from pydantic import BaseModel, Discriminator, Tag  # noqa: PLC0415
     from pydantic.fields import FieldInfo  # noqa: PLC0415
 
     unions: dict[str, frozenset[str]] = {}
@@ -3768,6 +3781,20 @@ def _union_tags() -> dict[str, frozenset[str]]:
                     if isinstance(member, type) and issubclass(member, BaseModel):
                         literal = member.model_fields[key].annotation
                         found.update(str(v) for v in get_args(literal))
+            if isinstance(key, Discriminator) or any(
+                isinstance(a, Discriminator)
+                or (
+                    isinstance(a, FieldInfo)
+                    and any(isinstance(m, Discriminator) for m in a.metadata)
+                )
+                for a in args[1:]
+            ):
+                # A callable discriminator's: each member's Tag.
+                for member in get_args(args[0]):
+                    if get_origin(member) is Annotated:
+                        found.update(
+                            a.tag for a in get_args(member)[1:] if isinstance(a, Tag)
+                        )
         for arg in args:
             if isinstance(arg, type) and issubclass(arg, BaseModel):
                 pending.append(arg)
@@ -3782,7 +3809,9 @@ def _union_tags() -> dict[str, frozenset[str]]:
         seen.add(model)
         for name, info in model.model_fields.items():
             annotation: Any = info.annotation
-            if info.discriminator is not None:
+            if info.discriminator is not None or any(
+                isinstance(m, Discriminator) for m in info.metadata
+            ):
                 annotation = Annotated[annotation, info]
             if isinstance(annotation, type) and issubclass(annotation, BaseModel):
                 pending.append(annotation)

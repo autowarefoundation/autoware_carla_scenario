@@ -530,6 +530,15 @@ class JunctionPathSpec:
             junction from a private area (its first junction lanelet lies in
             one, :meth:`~.geometry.MapFeatures.is_private`): a car park's or
             a site's exit onto the road.  Only such paths count as the path.
+        width_m: The width (m) of the widest road user the scenario drives
+            along that one path (the one a crossing pose takes): the most a
+            ``size.width`` range lets it be, or its width.  A match on which
+            that road user does not fit cannot place it
+            (:func:`~.frame.road_users_fit`): a lane of the path, outside the
+            junction, narrower than this, or, with the route's
+            ``ego_width_m``, a stretch where the path runs abreast of the
+            ego's way nearer it than half the two widths.  ``None`` checks
+            no width.
     """
 
     approach: str = "left"
@@ -539,6 +548,7 @@ class JunctionPathSpec:
     path: Optional[int] = None
     crosses: str = "any"
     private: str = "any"
+    width_m: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -721,7 +731,16 @@ def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:
             raise ValueError(f"{at} must be a mapping, got {item!r}")
         unknown = sorted(
             set(item)
-            - {"approach", "turn", "before", "after", "path", "crosses", "private"}
+            - {
+                "approach",
+                "turn",
+                "before",
+                "after",
+                "path",
+                "crosses",
+                "private",
+                "width_m",
+            }
         )
         if unknown:
             raise ValueError(f"{at}: a path does not take {unknown}")
@@ -750,6 +769,7 @@ def _parse_paths(where: str, raw: Any) -> tuple[JunctionPathSpec, ...]:
                 path=which,
                 crosses=_tristate(f"{at}.crosses", item.get("crosses")),
                 private=_tristate(f"{at}.private", item.get("private")),
+                width_m=_width(f"{at}.width_m", item.get("width_m")),
             )
         )
     return tuple(out)
@@ -1084,6 +1104,13 @@ class RouteSearchSpec:
             than this cannot place the ego (:func:`~.frame.ego_placement`): no
             vehicle that wide is driven inside its lane there.  ``None``
             checks no width.
+        road_user_width_m: The width (m) of the widest road user the
+            scenario drives along the ego's own lanes (a vehicle ahead of it
+            or behind): the most a ``size.width`` range lets it be, or its
+            width.  A match on which a lane of the route between the ego's
+            spawn and its goal, outside junctions, is narrower than this
+            cannot place that road user (:func:`~.frame.road_users_fit`).
+            ``None`` checks no width.
     """
 
     segments: tuple["LaneSegmentSpec | JunctionSegmentSpec", ...]
@@ -1098,6 +1125,7 @@ class RouteSearchSpec:
     ego_stops: tuple[EgoStopSpec, ...] = ()
     timeout: Optional[RouteTimeoutSpec] = None
     ego_width_m: Optional[float] = None
+    road_user_width_m: Optional[float] = None
 
     def timeout_seconds(self, match: "RouteMatch") -> Optional[float]:
         """The timeout of a case on *match* (:attr:`timeout`), from the
@@ -1159,6 +1187,7 @@ _SEARCH_KEYS = {
     "ego_stops",
     "timeout",
     "ego_width_m",
+    "road_user_width_m",
 }
 
 
@@ -1211,22 +1240,29 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
         ego_stops=_parse_ego_stops(raw.get("ego_stops")),
         timeout=_parse_route_timeout(raw.get("timeout")),
         ego_width_m=_ego_width(raw.get("ego_width_m")),
+        road_user_width_m=_width("road_user_width_m", raw.get("road_user_width_m")),
     )
 
 
 def _ego_width(value: Any) -> Optional[float]:
     """The ego's width (m) a route search reads: ``None`` when missing or
     null; else finite and above 0 (no boolean, no blank)."""
+    return _width("ego_width_m", value)
+
+
+def _width(name: str, value: Any) -> Optional[float]:
+    """A width (m) a route search reads under *name*: ``None`` when missing
+    or null; else finite and above 0 (no boolean, no blank)."""
     if value is None:
         return None
     if isinstance(value, bool) or (isinstance(value, str) and not value.strip()):
-        raise ValueError(f"ego_width_m must be a number, got {value!r}")
+        raise ValueError(f"{name} must be a number, got {value!r}")
     try:
         width = float(value)
     except (TypeError, ValueError):
-        raise ValueError(f"ego_width_m must be a number, got {value!r}") from None
+        raise ValueError(f"{name} must be a number, got {value!r}") from None
     if not math.isfinite(width) or width <= 0.0:
-        raise ValueError(f"ego_width_m must be finite and above 0, got {value!r}")
+        raise ValueError(f"{name} must be finite and above 0, got {value!r}")
     return width
 
 

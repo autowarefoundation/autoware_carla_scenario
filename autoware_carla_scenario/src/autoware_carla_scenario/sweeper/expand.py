@@ -2419,7 +2419,11 @@ def _route_placer(
 ) -> Callable[["RouteMatch"], Optional[PlacedRoute]]:
     """What places a route match for :func:`placed_route_matches`: the match
     as a case, or ``None`` when it is skipped (and logged)."""
-    from ..route.frame import RouteFrame, ego_placement  # noqa: PLC0415
+    from ..route.frame import (  # noqa: PLC0415
+        RouteFrame,
+        ego_placement,
+        road_users_fit,
+    )
 
     excluded = _excluded_overrides({"exclude": exclude})
 
@@ -2448,6 +2452,23 @@ def _route_placer(
                     list(match.lanelet_ids),
                     exc_info=True,
                 )
+            return None
+        try:
+            road_users_fit(
+                frame,
+                spec.segments,
+                spec.ego_spawn_s,
+                frame.length if goal is None else frame.route_s_of(*goal),
+                spec.ego_width_m,
+                spec.road_user_width_m,
+            )
+        except ValueError as exc:
+            logger.log(
+                logging.DEBUG if quiet else logging.INFO,
+                "Route match %s has no room for its road users (%s); skipping it.",
+                list(match.lanelet_ids),
+                exc,
+            )
             return None
         values: dict[str, Any] = {
             "ego.spawn_lanelet_id": spawn[0],

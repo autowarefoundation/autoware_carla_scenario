@@ -29,7 +29,10 @@ __all__ = [
     "FIT_BASE_TYPES",
     "FIT_EXCLUDED",
     "blueprint_sizes",
+    "bounded_vehicle",
+    "bounded_vehicles",
     "fitted_vehicle",
+    "vehicle_heights",
     "vehicle_sizes",
 ]
 
@@ -51,6 +54,12 @@ _SIZES: dict[int, dict[str, tuple[float, float]]] = {}
 #: Every box read (:func:`vehicle_sizes`, :func:`blueprint_sizes`), by the
 #: world's id, any blueprint.
 _BOXES: dict[int, dict[str, tuple[float, float]]] = {}
+#: The height (m) of every box read, as :data:`_BOXES`.
+_HEIGHTS: dict[int, dict[str, float]] = {}
+
+#: ``(target, low, high)`` of one dimension, as
+#: :class:`~..authoring.models.SizeBounds` holds it.
+Dimension = tuple[Optional[float], Optional[float], Optional[float]]
 
 
 def _candidate(blueprint: carla.ActorBlueprint) -> bool:
@@ -154,6 +163,7 @@ def _probe_boxes(
     from ..placement import _destroy_probes  # noqa: PLC0415
 
     sizes: dict[str, tuple[float, float]] = {}
+    heights: dict[str, float] = {}
     probes: list[carla.Actor] = []
     x, y, z = _OUT_OF_SIGHT
     try:
@@ -171,6 +181,7 @@ def _probe_boxes(
             probes.append(probe)
             extent = probe.bounding_box.extent
             sizes[blueprint.id] = (2.0 * float(extent.x), 2.0 * float(extent.y))
+            heights[blueprint.id] = 2.0 * float(extent.z)
     except Exception:
         # The error being raised is the one to report; the probes spawned so
         # far are destroyed as far as they can be.
@@ -182,6 +193,7 @@ def _probe_boxes(
     # Kept before the probes go: a probe left behind fails this setup, and
     # the next one does not spawn them all again.
     _BOXES.setdefault(int(world.id), {}).update(sizes)
+    _HEIGHTS.setdefault(int(world.id), {}).update(heights)
     keep(sizes)
     _destroy_probes(world, probes, what)
     return sizes
@@ -206,3 +218,61 @@ def fitted_vehicle(world: carla.World, length: float, width: float) -> Optional[
         return ((size_l - length) / length) ** 2 + ((size_w - width) / width) ** 2
 
     return min(sorted(sizes), key=gap)
+
+
+def vehicle_heights(world: carla.World) -> dict[str, float]:
+    """``{blueprint: height}`` (m) of every candidate vehicle of *world*,
+    read with their boxes (:func:`vehicle_sizes`)."""
+    sizes = vehicle_sizes(world)
+    known = _HEIGHTS.get(int(world.id), {})
+    return {name: known[name] for name in sizes if name in known}
+
+
+def _within(value: float, low: Optional[float], high: Optional[float]) -> bool:
+    return (low is None or value >= low) and (high is None or value <= high)
+
+
+def bounded_vehicles(
+    sizes: dict[str, tuple[float, float]],
+    heights: dict[str, float],
+    length: Dimension,
+    width: Dimension,
+    height: Dimension,
+) -> list[str]:
+    """The vehicles of *sizes* (and *heights*) whose box lies in each
+    dimension's range, nearest first: the least sum of the squared relative
+    differences from each dimension's target (ties by name).  A ranged
+    height leaves out a vehicle whose height is unknown."""
+    kept: list[tuple[float, str]] = []
+    for name in sorted(sizes):
+        size_l, size_w = sizes[name]
+        size_h = heights.get(name)
+        if not _within(size_l, length[1], length[2]):
+            continue
+        if not _within(size_w, width[1], width[2]):
+            continue
+        if height[1] is not None or height[2] is not None:
+            if size_h is None or not _within(size_h, height[1], height[2]):
+                continue
+        gap = 0.0
+        for value, (target, _low, _high) in (
+            (size_l, length),
+            (size_w, width),
+            (size_h, height),
+        ):
+            if target is not None and value is not None:
+                gap += ((value - target) / target) ** 2
+        kept.append((gap, name))
+    return [name for _gap, name in sorted(kept)]
+
+
+def bounded_vehicle(
+    world: carla.World, length: Dimension, width: Dimension, height: Dimension
+) -> Optional[str]:
+    """The candidate vehicle of *world* whose box lies in every range of
+    *length*, *width* and *height* and is nearest their targets
+    (:func:`bounded_vehicles`); ``None`` when none does."""
+    found = bounded_vehicles(
+        vehicle_sizes(world), vehicle_heights(world), length, width, height
+    )
+    return found[0] if found else None
