@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ...enum_settings import bool_setting
@@ -24,6 +25,7 @@ from ...kinematics import Vector3
 from ..base import ScenarioResult, find_actor_by_role_name
 from ..comparison import ComparisonRule, ScalarComparisonRule
 from .base import CompositionCondition
+from .distance_measure import RelativeDistanceType
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -80,6 +82,18 @@ class EntityPositionDistanceCondition(CompositionCondition):
         rule: Comparison operator applied to ``distance`` vs *value*.
         vertical: Include the height difference in the measurement.  Off by
             default.
+        distance_type: Which component of the separation is measured:
+            the straight line (the default), or along or across the
+            place's lane -- the way the lane runs there, as
+            :func:`~autoware_carla_scenario.trajectory.resolve.resolve_along_lane`
+            places a pose that states no heading.  Across reads how far the
+            entity is from the lane's centreline at the place, whatever the
+            place's ``s``: a route pose put on the lane beside the route at
+            the entity's route ``s`` is abreast of it only where the two
+            lanes run alike, and where one bends away at a lanelet's end and
+            the other does not (a lane that merges) the straight line also
+            counts how far ahead or behind the place is (#4272).  Height
+            is left out of both.
         tolerance: Tolerance for :attr:`ComparisonRule.EQUAL_TO`.
         label: Human-readable identifier for this condition.
 
@@ -99,6 +113,10 @@ class EntityPositionDistanceCondition(CompositionCondition):
     _said_unplaced: bool
     _placed_on_build: bool
     _vertical: bool
+    _distance_type: RelativeDistanceType
+    # The way the place's lane runs there, CARLA yaw (degrees); ``None`` until
+    # placed, or for a place with no heading.
+    _heading_deg: Optional[float]
     _comparison: ScalarComparisonRule
 
     def __init__(
@@ -120,6 +138,7 @@ class EntityPositionDistanceCondition(CompositionCondition):
         rule: ComparisonRule = ComparisonRule.LESS_THAN,
         vertical: bool = False,
         tolerance: float = 1e-6,
+        distance_type: RelativeDistanceType = RelativeDistanceType.EUCLIDEAN,
         *,
         label: str,
     ) -> None:
@@ -129,6 +148,8 @@ class EntityPositionDistanceCondition(CompositionCondition):
             field="distance", rule=rule, value=value, tolerance=tolerance
         )
         self._at = TrajectoryVertex(position)
+        self._distance_type = RelativeDistanceType(distance_type)
+        self._heading_deg = None
         self._target = None
         self._height_known = True
         self._follows = placed_against_entity(position)
@@ -147,7 +168,15 @@ class EntityPositionDistanceCondition(CompositionCondition):
             world_pose: CarlaWorldPose = held
             self._target = self._located(to_carla_location(world_pose))
         self._placed_on_build = self._target is not None
+        if self._placed_on_build and self._directional:
+            from ...trajectory.resolve import resolve_along_lane  # noqa: PLC0415
+
+            self._heading_deg = resolve_along_lane(held)[3]
         self._vertical = bool_setting("vertical", vertical)
+
+    @property
+    def _directional(self) -> bool:
+        return self._distance_type is not RelativeDistanceType.EUCLIDEAN
 
     @staticmethod
     def _located(location: "carla.Location") -> Vector3:
@@ -165,6 +194,7 @@ class EntityPositionDistanceCondition(CompositionCondition):
         details.update(
             {
                 "vertical": self._vertical,
+                "distance_type": self._distance_type.name,
                 "value": self._comparison.value,
                 "rule": self._comparison.rule.name,
             }
@@ -180,6 +210,7 @@ class EntityPositionDistanceCondition(CompositionCondition):
         self._said_unplaced = False
         if not self._placed_on_build:
             self._target = None
+            self._heading_deg = None
             self._height_known = True
 
     def _place(self, world: "carla.World", z_hint: float = 0.0) -> Optional[Vector3]:
@@ -196,12 +227,17 @@ class EntityPositionDistanceCondition(CompositionCondition):
         if self._unplaced or (target is not None and not self._follows):
             return target
         from ...coordinate.map_manager import run_carla_map  # noqa: PLC0415
-        from ...trajectory.resolve import resolve_position, road_height  # noqa: PLC0415
+        from ...trajectory.resolve import (  # noqa: PLC0415
+            resolve_along_lane,
+            resolve_position,
+            road_height,
+        )
         from ..entity_existence import ReferenceAbsentError, ReferencePoses  # noqa: PLC0415
 
         reference = ReferencePoses(world, present_only=True)
         try:
-            x, y, z, _yaw = resolve_position(self._at.position, reference.pose)
+            resolve = resolve_along_lane if self._directional else resolve_position
+            x, y, z, yaw = resolve(self._at.position, reference.pose)
         except ReferenceAbsentError:
             # Waited for, quietly: the place is nowhere until it is there.
             self._target = None
@@ -228,6 +264,7 @@ class EntityPositionDistanceCondition(CompositionCondition):
                 self._height_known = False
         placed = Vector3(float(x), float(y), height)
         self._target = placed
+        self._heading_deg = None if yaw is None else float(yaw)
         return placed
 
     def _measure(self, world: "carla.World") -> Optional[float]:
@@ -241,15 +278,32 @@ class EntityPositionDistanceCondition(CompositionCondition):
         if target is None:
             return None
 
+        dx, dy = target.x - location.x, target.y - location.y
+        if self._directional:
+            heading = self._heading_deg
+            if heading is None:
+                return None
+            yaw = math.radians(heading)
+            along = dx * math.cos(yaw) + dy * math.sin(yaw)
+            across = -dx * math.sin(yaw) + dy * math.cos(yaw)
+            if self._distance_type is RelativeDistanceType.LATERAL:
+                return abs(across)
+            return abs(along)
         dz = 0.0
         if self._vertical and self._height_known:
             dz = target.z - location.z
         offset = Vector3(
-            target.x - location.x,
-            target.y - location.y,
+            dx,
+            dy,
             dz,
         )
         return offset.magnitude()
+
+    @property
+    def _component(self) -> str:
+        if not self._directional:
+            return ""
+        return f" [{self._distance_type.value}]"
 
     def _check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
         """Return a pass result once the distance satisfies the rule."""
@@ -263,7 +317,7 @@ class EntityPositionDistanceCondition(CompositionCondition):
             passed=True,
             message=(
                 f"Entity '{self._entity_name}' is {distance:.2f} m from the"
-                f" position, which is {self._comparison.rule.text}"
+                f" position{self._component}, which is {self._comparison.rule.text}"
                 f" {self._comparison.value:.2f} m"
             ),
             elapsed_seconds=elapsed,

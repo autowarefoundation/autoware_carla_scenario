@@ -729,6 +729,7 @@ def build_distance_condition(
     from ..conditions import EntityPositionDistanceCondition  # noqa: PLC0415
     from ..trajectory.authoring import authored_place  # noqa: PLC0415
     from ..conditions import ComparisonRule  # noqa: PLC0415
+    from ..conditions import RelativeDistanceType  # noqa: PLC0415
 
     params = compiled.params
     position = authored_place(
@@ -742,6 +743,7 @@ def build_distance_condition(
         value=params["distance"],
         rule=ComparisonRule[str(params["rule"]).upper()],
         tolerance=params["tolerance"],
+        distance_type=RelativeDistanceType[str(params["distance_type"])],
         label=compiled.label,
     )
 
