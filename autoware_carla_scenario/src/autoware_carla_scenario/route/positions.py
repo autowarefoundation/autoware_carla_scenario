@@ -466,11 +466,37 @@ def _across(
     )
 
 
+def _past_end_one_way(frame: RouteFrame, s: float) -> tuple[int, float]:
+    """``(lanelet_id, s)`` of a lane, opposite or roadside pose at route s *s*.
+
+    Past the route's end the lane is followed only while one lanelet follows:
+    at a junction's entry the straightest start can be a turn's, and a pose
+    placed there would land off the ego's way (a stub of the turn, metres
+    beside the road).  There the pose is refused, saying how far past the end
+    it is, so that the route is made long enough to hold it.
+
+    Raises:
+        ValueError: If the map cannot give the place, or it is past the route's
+            end beyond a lanelet that several follow.
+    """
+    try:
+        return frame.locate(s, one_way_ahead=True)
+    except ValueError as exc:
+        if s <= frame.length:
+            raise
+        raise ValueError(
+            f"route s={s:.2f} m is {s - frame.length:.2f} m past the route's end "
+            f"(its length is {frame.length:.2f} m): {exc}. Make the route long "
+            "enough to hold the pose (its last segment's length.min), or bound "
+            "the pose's ds"
+        ) from exc
+
+
 def _lane(
     pose: RouteLanePose, frame: RouteFrame, ego_s: Optional[float]
 ) -> Lanelet2Pose:
     s = route_base_s(frame, pose.anchor, ego_s) + pose.ds
-    lanelet_id, along = frame.locate(s)
+    lanelet_id, along = _past_end_one_way(frame, s)
     return _across(frame, lanelet_id, along, pose)
 
 
@@ -478,7 +504,7 @@ def _opposite(
     pose: RouteOppositePose, frame: RouteFrame, ego_s: Optional[float]
 ) -> Lanelet2Pose:
     s = route_base_s(frame, pose.anchor, ego_s) + pose.ds
-    lanelet_id, along = frame.locate(s)
+    lanelet_id, along = _past_end_one_way(frame, s)
     lanelet = frame.map.laneletLayer[lanelet_id]
     x, y = _point_at(_centreline(lanelet), along)
     found = frame.features.opposite_abreast(lanelet, x, y)
@@ -755,7 +781,7 @@ def _roadside(
     pose: RouteRoadsidePose, frame: RouteFrame, ego_s: Optional[float]
 ) -> MapPose:
     s = route_base_s(frame, pose.anchor, ego_s) + pose.ds
-    lanelet_id, along = frame.locate(s)
+    lanelet_id, along = _past_end_one_way(frame, s)
     lanelet = frame.map.laneletLayer[lanelet_id]
     points = _centreline(lanelet)
     x, y = _point_at(points, along)

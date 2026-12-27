@@ -294,6 +294,8 @@ def advance_along_lane(
     lanelet_id: int,
     s: float,
     ds: float,
+    *,
+    one_way_ahead: bool = False,
 ) -> tuple[int, float]:
     """``(lanelet_id, s)`` *ds* metres along the lane from *s* on *lanelet_id*.
 
@@ -301,11 +303,15 @@ def advance_along_lane(
     *routing_graph*, before its start on the one that precedes it; where there
     are several, :func:`_straightest` chooses the one ahead and
     :func:`_lane_behind` the one behind (one that is no left or right turn
-    first: #3400).
+    first: #3400).  With *one_way_ahead*, a walk ahead that comes to several
+    lanelets following is refused instead: which way the lane goes on is not
+    known there (a junction's entry, where the straightest start can be a
+    turn's).
 
     Raises:
         ValueError: If the walk runs off a lanelet that nothing follows (or
-            precedes).
+            precedes), or, with *one_way_ahead*, comes ahead to a lanelet that
+            several follow.
     """
     # A Lanelet, then the routing graph's ConstLanelets.
     lanelet: ConstLanelet = lanelet_map.laneletLayer[lanelet_id]
@@ -315,9 +321,15 @@ def advance_along_lane(
         if -_EPSILON_M <= target <= length + _EPSILON_M:
             return int(lanelet.id), min(max(target, 0.0), length)
         if target > length:
-            following = _straightest(
-                routing_graph.following(lanelet), _end_heading(lanelet), ahead=True
-            )
+            options = list(routing_graph.following(lanelet))
+            if one_way_ahead and len(options) > 1:
+                raise ValueError(
+                    f"ds={ds:g} m runs {target - length:.2f} m past the end of "
+                    f"lanelet {lanelet.id}, which lanelets "
+                    f"{sorted(int(o.id) for o in options)} follow: which one "
+                    "the lane goes on along is not known"
+                )
+            following = _straightest(options, _end_heading(lanelet), ahead=True)
             if following is None:
                 raise ValueError(
                     f"ds={ds:g} m runs {target - length:.2f} m past the end of "
