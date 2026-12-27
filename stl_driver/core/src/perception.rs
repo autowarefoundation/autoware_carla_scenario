@@ -255,8 +255,9 @@ pub struct Actor {
     /// to cover the actor at any heading, so `min(l, w)` is its side.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub heading_unknown: bool,
-    /// `true` for a pedestrian (a `walker.` the runtime reports): what
-    /// `yield_at_crosswalk` gives way to (`crosswalk::pedestrians_at`).
+    /// `true` for a pedestrian (a `walker.` the runtime reports) or a cyclist
+    /// (one of CARLA's bicycle blueprints): what `yield_at_crosswalk` gives
+    /// way to (`crosswalk::pedestrians_at`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pedestrian: bool,
 }

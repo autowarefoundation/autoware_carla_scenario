@@ -64,6 +64,14 @@ ACTOR_READING_WARNING_INTERVAL_S = 10.0
 #: can still undersize a truck or a bus whose size reading is broken.
 FALLBACK_ACTOR_SIZE_M = (5.0, 2.2)
 
+#: CARLA's bicycles: the vehicle blueprints whose ``base_type`` is
+#: ``bicycle`` (autoware_carla_scenario's ``CARLA_BICYCLE_BLUEPRINTS``). The
+#: runtime reports an actor's blueprint, not its ``base_type``, so a cyclist
+#: is told by these. `yield_at_crosswalk` gives way to them as to a pedestrian.
+CARLA_BICYCLE_BLUEPRINTS = frozenset(
+    {"vehicle.bh.crossbike", "vehicle.diamondback.century", "vehicle.gazelle.omafiets"}
+)
+
 
 class _RoadQuery:
     """``ctx.map`` as the core asks it where the road is
@@ -1176,9 +1184,12 @@ def _actor(actor: Any, notes: list[str] | None = None) -> dict[str, Any] | None:
         "size_m": size_m,
         "heading_unknown": heading_unknown,
     }
-    # A pedestrian, which `yield_at_crosswalk` gives way to: the runtime
-    # tells road users apart by their `type_id`'s prefix.
-    if str(actor.type_id).startswith("walker."):
+    # One `yield_at_crosswalk` gives way to: a pedestrian -- the runtime
+    # tells road users apart by their `type_id`'s prefix -- or a cyclist, whom
+    # the Japanese road law puts with pedestrians at a crosswalk (Road Traffic
+    # Act art. 38: "pedestrians or bicycles").
+    type_id = str(actor.type_id)
+    if type_id.startswith("walker.") or type_id in CARLA_BICYCLE_BLUEPRINTS:
         read["pedestrian"] = True
     return read
 

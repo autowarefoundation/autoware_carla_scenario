@@ -1643,6 +1643,25 @@ def test_a_walker_is_read_as_a_pedestrian():
     assert "pedestrian" not in _actor(_walker(10.0, 0.0, type_id="vehicle.tesla.model3"))
 
 
+def test_a_cyclist_is_given_way_to_at_a_crosswalk_as_a_pedestrian_is(tmp_path):
+    """The Japanese road law puts a bicycle with pedestrians at a crosswalk
+    (Road Traffic Act art. 38): one waiting at its end is waited for."""
+    from stl_driver.policy import CARLA_BICYCLE_BLUEPRINTS, _actor
+
+    for type_id in sorted(CARLA_BICYCLE_BLUEPRINTS):
+        assert _actor(_walker(10.0, 0.0, type_id=type_id))["pedestrian"] is True
+    assert "pedestrian" not in _actor(_walker(10.0, 0.0, type_id="vehicle.yamaha.yzf"))
+    road = _lanelet_map(tmp_path, [_crosswalk(30.0)])
+    ctx = context(
+        route=straight_route(),
+        uuid="cyclist",
+        renderer_data=_with_actors(_walker(32.0, -9.0, type_id="vehicle.bh.crossbike")),
+    )
+    waiting = EgoPolicy().drive(dataclasses.replace(ctx, map=road)).debug_scalars
+    assert waiting["crosswalk_active"] == 1.0
+    assert waiting["crosswalk_pedestrians_standing"] == 1.0
+
+
 def test_a_pedestrian_waiting_at_a_crosswalk_is_yielded_to(tmp_path):
     road = _lanelet_map(tmp_path, [_crosswalk(30.0)])
 
