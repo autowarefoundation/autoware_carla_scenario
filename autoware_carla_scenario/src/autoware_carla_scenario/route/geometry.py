@@ -12,17 +12,20 @@ The definitions are the ones ``docs/logical_scenarios.md`` states:
   outwards: its routing-graph neighbour (``left()`` / ``adjacentLeft()``,
   lane-changeable or not), else -- on a map whose lanes have bounds of their
   own, unrelated in the graph -- the non-junction road lanelet just beyond
-  the outer bound (probed as the opposite lane is) heading within
-  :data:`BESIDE_MAX_TURN_DEG` of it;
+  the outer bound (probed as the opposite lane is), on its level, heading
+  within :data:`BESIDE_MAX_TURN_DEG` of it;
 * the **opposite lane** abreast of a point is a lanelet running the other way
   (heading difference over :data:`OPPOSITE_MIN_TURN_DEG`) next to the
   outermost same-direction lane on either side, there: one sharing that
-  lane's outer bound, else one within :data:`OPPOSITE_SEARCH_M` of it -- so a
-  map of left-hand traffic (opposite lanes on the right) answers as one of
-  right-hand traffic does.  Both lanes are followed along to the lanelet
-  actually abreast of the point (:meth:`MapFeatures.abreast`), since the two
-  directions of a road are often split into lanelets at different places; a
-  lanelet's own opposite lane is the one abreast of its middle;
+  lane's outer bound, else one within :data:`OPPOSITE_SEARCH_M` of it on its
+  level (as a lane beside is: within
+  :data:`~..coordinate.stacked.STACKED_HEIGHT_TOLERANCE_M` of its height,
+  not a road over or under it) -- so a map of left-hand traffic (opposite
+  lanes on the right) answers as one of right-hand traffic does.  Both
+  lanes are followed along to the lanelet actually abreast of the point
+  (:meth:`MapFeatures.abreast`), since the two directions of a road are
+  often split into lanelets at different places; a lanelet's own opposite
+  lane is the one abreast of its middle;
 * the **members** of a junction are the paths through it that are reachable
   from the ego's way through the routing graph's ``conflicting`` relation,
   within :data:`JUNCTION_RADIUS_M`; a member is named by the first junction
@@ -49,6 +52,7 @@ from autoware_lanelet2_extension_python.projection import MGRSProjector as _  # 
 import lanelet2.core
 import lanelet2.geometry
 
+from ..coordinate.stacked import STACKED_HEIGHT_TOLERANCE_M, height_at
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet
 from .model import PLACEMENT_SIDES, SIDES, by_traffic, side_by_traffic, side_sign
@@ -247,6 +251,25 @@ class Crosswalk:
     u: float
     point: tuple[float, float]
     heading: float
+
+
+def _height_on(lanelet: ConstLanelet, s: float) -> float:
+    """The height (m) of *lanelet*'s centreline *s* metres along it in plan
+    (:func:`~..coordinate.stacked.height_at`)."""
+    points = [(float(p.x), float(p.y), float(p.z)) for p in lanelet.centerline]
+    return height_at(points, s)
+
+
+def _on_level(lanelet: ConstLanelet, x: float, y: float, z: float) -> bool:
+    """Whether *lanelet* is at height *z* where ``(x, y)`` is: its
+    centreline's height at the arc position nearest the point is within
+    :data:`~..coordinate.stacked.STACKED_HEIGHT_TOLERANCE_M` of *z*.
+
+    A lanelet found near a point in plan only may be on another level -- a
+    deck over the road, the street under it (#4322).
+    """
+    s, _t = _arc(lanelet, x, y)
+    return abs(_height_on(lanelet, s) - z) <= STACKED_HEIGHT_TOLERANCE_M
 
 
 def _is_barrier(line: ConstLineString3d) -> bool:
@@ -859,7 +882,10 @@ class MapFeatures:
         :data:`_PROBE_M` past the bound's point nearest the point abreast,
         within :data:`OPPOSITE_SEARCH_M` of that.  The nearest road lanelet
         there that is not a junction lanelet, nor *lanelet*'s own lane ahead
-        or behind, is the one -- if it heads within
+        or behind, nor on another level (:func:`_on_level`: more than
+        :data:`~..coordinate.stacked.STACKED_HEIGHT_TOLERANCE_M` off
+        *lanelet*'s height abreast of the point, at the probe), is the one --
+        if it heads within
         :data:`BESIDE_MAX_TURN_DEG` of *lanelet* and no road border (nor
         kerb, fence, guard rail or wall) parts them: neither bound facing
         the other is one, nor does one cross the gap between those bounds; one
@@ -871,6 +897,7 @@ class MapFeatures:
         points = _centreline(lanelet)
         along, _t = _arc(lanelet, x, y)
         mx, my = _point_at(points, along)
+        level = _height_on(lanelet, along)
         heading = _heading_at(points, along)
         hx, hy = math.cos(heading), math.sin(heading)
         sign = side_sign(side)
@@ -885,6 +912,8 @@ class MapFeatures:
             if gap > OPPOSITE_SEARCH_M or int(nearby.id) == int(lanelet.id):
                 continue
             if not self.is_road(nearby) or self.is_junction(nearby):
+                continue
+            if not _on_level(nearby, px, py, level):
                 continue
             other_points = _centreline(nearby)
             s, _t = _arc(nearby, mx, my)
@@ -1299,7 +1328,10 @@ class MapFeatures:
     ) -> Optional[tuple[float, ConstLanelet]]:
         """The lanelet running the other way beyond *edge*'s *side* bound.
 
-        Looked for abreast of ``(px, py)``.
+        Looked for abreast of ``(px, py)``: one sharing the bound, else one
+        within :data:`OPPOSITE_SEARCH_M` of the point :data:`_PROBE_M` past
+        it that is on *edge*'s level there (:func:`_on_level`) -- not a road
+        over or under it (#4322).
         """
         points = _centreline(edge)
         along, _t = _arc(edge, px, py)
@@ -1320,6 +1352,7 @@ class MapFeatures:
         if not candidates:
             # Not connected through a shared bound: look just beyond it.
             px, py = self._probe_beyond(bound, mx, my)
+            level = _height_on(edge, along)
             for distance, near in lanelet2.geometry.findNearest(
                 self.map.laneletLayer, lanelet2.core.BasicPoint2d(px, py), 6
             ):
@@ -1329,6 +1362,8 @@ class MapFeatures:
                 if int(nearby.id) == int(edge.id) or not self.is_road(nearby):
                     continue
                 if self.is_junction(nearby) != self.is_junction(edge):
+                    continue
+                if not _on_level(nearby, px, py, level):
                     continue
                 if self._runs_opposite(nearby, mx, my, heading):
                     candidates.append((float(distance), nearby))
