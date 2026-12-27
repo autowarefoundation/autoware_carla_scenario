@@ -4300,7 +4300,16 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
             return  # already reported against the field
         for number, row in enumerate(rows, start=1):
             problem = anchor_problem(row.get("anchor"), segments, junctions)
-            if problem is None and "junction" in row and row["junction"] >= junctions:
+            lane_segment = row.get("segment")
+            if problem is None and lane_segment is not None:
+                # A crosswalk across a lane segment: its junction is not read.
+                kinds = [segment.kind for segment in route.segments]
+                if not 0 <= lane_segment < len(kinds) or kinds[lane_segment] != "lane":
+                    problem = (
+                        f"segment {lane_segment}: the route search's segment "
+                        f"{lane_segment} is no lane segment"
+                    )
+            elif problem is None and "junction" in row and row["junction"] >= junctions:
                 problem = (
                     f"junction {row['junction']}: the route search has "
                     f"{junctions} junction segment(s)"

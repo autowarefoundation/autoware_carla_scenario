@@ -230,13 +230,14 @@ class JunctionMember:
 
 @dataclass(frozen=True)
 class Crosswalk:
-    """A crosswalk across one leg of a junction.
+    """A crosswalk across one leg of a junction, or across a stretch of road
+    between junctions (:meth:`MapFeatures.lane_crosswalks`).
 
     Attributes:
         lanelet: The crosswalk lanelet.
-        leg: ``entry`` or ``exit``.
+        leg: ``entry`` or ``exit``; ``lane`` across a stretch of road.
         u: Where it crosses the ego's path, in metres from the junction entry
-            (negative: before it).
+            (negative: before it); from the stretch's start.
         point: That crossing point ``(x, y)``.
         heading: The ego's path direction there (rad).
     """
@@ -1690,7 +1691,59 @@ class MapFeatures:
         if len(path) < 2:
             return []
         through = sum(self.length(ll) for ll in way)
-        u0 = offsets[0]
+        return [
+            Crosswalk(
+                lanelet, "entry" if u <= through / 2.0 else "exit", u, point, heading
+            )
+            for lanelet, u, point, heading in self._crossings(
+                path, offsets[0], -CROSSWALK_WINDOW_M, through + CROSSWALK_WINDOW_M
+            )
+        ]
+
+    def lane_crosswalks(
+        self,
+        lanelets: Sequence[ConstLanelet],
+        start_s: float = 0.0,
+        stop_s: Optional[float] = None,
+    ) -> list[Crosswalk]:
+        """The crosswalks across a stretch of road between junctions, away
+        from them: those the centreline of *lanelets* (from *start_s* along
+        the first to *stop_s* along the last, its end: ``None``) crosses, but
+        not within :data:`CROSSWALK_WINDOW_M` of a junction it starts or
+        ends at -- those cross the junction's leg
+        (:meth:`junction_crosswalks`).  Each with ``leg`` ``"lane"`` and
+        ``u`` metres from *start_s*; ordered by where they cross."""
+        if not lanelets:
+            return []
+        last = len(lanelets) - 1
+        stop = self.length(lanelets[last]) if stop_s is None else stop_s
+        path: list[tuple[float, float]] = []
+        for i, ll in enumerate(lanelets):
+            lo = start_s if i == 0 else 0.0
+            hi = stop if i == last else self.length(ll)
+            points = _slice(_centreline(ll), lo, hi)
+            path.extend(points if not path else points[1:])
+        if len(path) < 2:
+            return []
+        span = math.fsum(self.length(ll) for ll in lanelets[:last]) + stop - start_s
+        lo_u, hi_u = 0.0, span
+        if any(self.is_junction(p) for p in self.previous(lanelets[0])):
+            lo_u = max(lo_u, CROSSWALK_WINDOW_M - start_s)
+        if any(self.is_junction(n) for n in self.following(lanelets[last])):
+            # The junction starts where the last lanelet ends.
+            junction_u = span + self.length(lanelets[last]) - stop
+            hi_u = min(hi_u, junction_u - CROSSWALK_WINDOW_M)
+        return [
+            Crosswalk(lanelet, "lane", u, point, heading)
+            for lanelet, u, point, heading in self._crossings(path, 0.0, lo_u, hi_u)
+        ]
+
+    def _crossings(
+        self, path: list[tuple[float, float]], u0: float, lo_u: float, hi_u: float
+    ) -> list[tuple[ConstLanelet, float, tuple[float, float], float]]:
+        """``(crosswalk, u, point, heading)`` of each crosswalk *path*
+        crosses between *lo_u* and *hi_u* metres along it (its first point
+        at *u0*), the first crossing of each, ordered by *u*."""
         arc = [u0]
         for (x0, y0), (x1, y1) in zip(path, path[1:]):
             arc.append(arc[-1] + math.hypot(x1 - x0, y1 - y0))
@@ -1698,7 +1751,7 @@ class MapFeatures:
         ys = [p[1] for p in path]
         lo_x, hi_x = min(xs) - 1.0, max(xs) + 1.0
         lo_y, hi_y = min(ys) - 1.0, max(ys) + 1.0
-        found: dict[int, Crosswalk] = {}
+        found: dict[int, tuple[ConstLanelet, float, tuple[float, float], float]] = {}
         for crosswalk, line, (min_x, max_x, min_y, max_y) in self._all_crosswalks():
             if max_x < lo_x or min_x > hi_x or max_y < lo_y or min_y > hi_y:
                 continue
@@ -1708,12 +1761,8 @@ class MapFeatures:
                     if hit is None:
                         continue
                     u = arc[i] + hit[0] * (arc[i + 1] - arc[i])
-                    if (
-                        u < -CROSSWALK_WINDOW_M - 1e-6
-                        or u > through + CROSSWALK_WINDOW_M
-                    ):
+                    if u < lo_u - 1e-6 or u > hi_u + 1e-6:
                         continue
-                    leg = "entry" if u <= through / 2.0 else "exit"
                     point = (
                         p0[0] + hit[0] * (p1[0] - p0[0]),
                         p0[1] + hit[0] * (p1[1] - p0[1]),
@@ -1721,8 +1770,8 @@ class MapFeatures:
                     heading = math.atan2(p1[1] - p0[1], p1[0] - p0[0])
                     cid = int(crosswalk.id)
                     if cid not in found:
-                        found[cid] = Crosswalk(crosswalk, leg, u, point, heading)
-        return sorted(found.values(), key=lambda c: (c.u, int(c.lanelet.id)))
+                        found[cid] = (crosswalk, u, point, heading)
+        return sorted(found.values(), key=lambda c: (c[1], int(c[0].id)))
 
 
 #: The last map's :class:`MapFeatures` (one slot, keyed by the map):

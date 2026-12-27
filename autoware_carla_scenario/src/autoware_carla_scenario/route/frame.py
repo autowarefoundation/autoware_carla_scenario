@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import bisect
 import math
+from dataclasses import replace
 from typing import TYPE_CHECKING, Optional
 
 from ..trajectory.relative_lane import (
@@ -24,6 +25,7 @@ from ..trajectory.relative_lane import (
     advance_along_lane,
 )
 from .geometry import (
+    Crosswalk,
     MapFeatures,
     _project_on_segment,
     _segment_intersection,
@@ -387,6 +389,28 @@ class RouteFrame:
         if last + 2 < len(self._offsets):
             end = self._offsets[last + 2]
         return start, end
+
+    def lane_crosswalks(self, index: int) -> list[Crosswalk]:
+        """The crosswalks across lane segment *index* (counting every
+        segment, as ``segment:K:...`` does) away from the junctions it meets
+        (:meth:`~.geometry.MapFeatures.lane_crosswalks`), each ``u`` the
+        route s where the route crosses it; ordered by it.
+
+        Raises:
+            ValueError: If the route has no such segment, or it is a junction.
+        """
+        segments = self.match.segments
+        if not 0 <= index < len(segments) or segments[index].kind != "lane":
+            raise ValueError(f"the route has no lane segment {index}")
+        segment = segments[index]
+        first = sum(len(s.lanelet_ids) for s in segments[:index])
+        last = first + len(segment.lanelet_ids) - 1
+        found = self.features.lane_crosswalks(
+            self.lanelets[first : last + 1],
+            segment.start - self._offsets[first],
+            segment.end - self._offsets[last],
+        )
+        return [replace(c, u=segment.start + c.u) for c in found]
 
     def _junction_lanelets(self, index: int) -> tuple[int, int]:
         """Indices (in :attr:`lanelets`) of junction *index*'s first and last lanelets."""

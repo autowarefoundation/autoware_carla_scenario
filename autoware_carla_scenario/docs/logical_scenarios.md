@@ -189,6 +189,7 @@ lanelet with a `turn_direction` tag):
 | `stop_line` | `any` / `yes` / `no` | Whether the segment ends at a stop line no traffic light governs: a stop sign's or a road marking's ([Stop lines](#stop-lines)) within **5 m** either side of where the segment ends. A detection area's line is not one. |
 | `traffic_light_stop_line` | `any` / `yes` / `no` | Whether the segment ends at a traffic light's stop line, read the same way. |
 | `private` | `any` / `yes` / `no` | Whether its lanelets are tagged `location=private` -- a car park, a filling station, a private drive: every lanelet of the segment (`yes`) or none (`no`). A route leaving a car park for the road is `private: yes` lane, `private: yes` junction, `private: no` lane. |
+| `crosswalk` | `any` / `yes` / `no` | Whether a crosswalk crosses the segment between its start and its end **away from the junctions it meets** -- a mid-block crosswalk ([Crosswalks](#crosswalks)): not within 10 m of a junction, where it crosses the junction's leg (`crosswalk_entry` / `crosswalk_exit`). `crosswalk segment=K` places on it and `segment:K:crosswalk` measures from it. |
 | `speed_limit` | `{min, max}` (km/h) | The speed limit (Lanelet2's `speed_limit`) of every lanelet of the segment that has one; a lanelet without one holds any range. An ego that starts at a speed (`initial_speed_kmh`) needs a first segment with `speed_limit: {min: <that speed>}`: put on a slower road, it must brake to the limit at once. |
 
 **Junction segment** (`kind: junction`) -- the ego's way through a junction:
@@ -495,10 +496,11 @@ thing on every map:
 | `segment:K:start`, `segment:K:end` | where segment `K` (from 0, all segments) starts / ends |
 | `junction:K:entry`, `junction:K:exit` | where junction segment `K` (from 0, junction segments only) starts / ends |
 | `junction:K:centre` | the route s nearest junction `K`'s **centre**: the area-weighted centroid of the junction's lanelets (the route's way through it and every other path's junction lanelets, each by its outline) -- the geometric centre of the area its lanes cover, which for a crossroads symmetric about its roads' crossing is that crossing; looked for on junction `K`'s own stretch, as `cross:K:...` is |
+| `segment:K:crosswalk` | where the route crosses the first crosswalk across lane segment `K` away from its junctions (a lane segment's `crosswalk`, [Crosswalks](#crosswalks)); refused when there is none |
 | `junction:K:stop` | where the route crosses the **stop line it stops at going into** junction `K`: the line (a traffic light's, a stop sign's or a road marking's) a lane segment ending there reads for `stop_line` / `traffic_light_stop_line` -- within 5 m (`STOP_LINE_WINDOW_M`) of `junction:K:entry`, or on a junction lanelet ahead of the first point where the way through meets another approach, however far in. A map that tags a turn lane before the junction proper with `turn_direction` starts junction `K` at that lane, and its line lies tens of metres past `junction:K:entry`: measure a stop at the line from here. Refused when the route meets no such line |
 | `cross:K:<approach>[:<turn>[:<path>]]` | where the route's reference line **crosses the centreline of the path** through junction `K` that a `crossing` vertex with that `approach` (`same`, `left`, `right`, `opposite`, `kerb`, `offside`), `turn` (`left`, `right`, `straight`, `kerb`, `offside`, or `any`/left out) and `path` (counted within a turn, so only after a turn: `cross:0:left:any:1` is refused) would pick -- the first such point along junction `K`'s own stretch of the route (from the start of the lanelet it is entered from to the end of the one it is left onto), so a route passing the same junction twice finds it on that pass |
 
-`junction:K:centre`, `junction:K:stop` and `cross:` are placed on the map's geometry, once a run: the validator
+`junction:K:centre`, `junction:K:stop`, `segment:K:crosswalk` and `cross:` are placed on the map's geometry, once a run: the validator
 checks their junction index; a path that does not cross the route (or a
 junction with no such path) is refused when the anchor is first used. Ask
 for the path with `crosses: "yes"` in the junction segment's `paths`
@@ -2219,6 +2221,15 @@ for `J/2 < u <= J + 10 m`. For a junction at the end of the route, the lanelet
 it leaves on is the straightest successor (and for one at the start, the
 predecessor that leads in -- no left or right turn first, then the
 straightest -- is the one it enters on).
+
+A crosswalk across a **lane segment** (its `crosswalk`) is one the route's
+reference line crosses between the segment's start and end, more than 10 m
+from a junction the segment starts or ends at (nearer, it is that junction's
+entry or exit leg's). A `crosswalk` vertex with `segment=K` (every segment
+counted, as `segment:K:...`) stands on the first such crosswalk of lane
+segment `K`, `junction` and `leg` not read, its `kerb` / `opposite` side read
+on the route's lanelet where it crosses; `segment:K:crosswalk` is the route s
+there.
 
 ### Lanes beside
 
