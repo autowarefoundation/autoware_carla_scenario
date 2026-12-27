@@ -940,9 +940,11 @@ def relit_visibility(
     time of day *light* the sun rendered before the action, carried to the
     time of day *new_light* it renders after it (#4114).
 
-    The run's causes are *run_conditions* (``rainfall_rate_mm_h``, ...) and
-    *run_labels* (``cloud_cover``), by their ``environment`` key
-    (:data:`CAUSE_SETTINGS`): the conditions an earlier action recorded.
+    The run's causes are *run_conditions* (``rainfall_rate_mm_h``, ...),
+    *run_labels* (``cloud_cover``) and the ``time_of_day`` an action named,
+    by their ``environment`` key (:data:`CAUSE_SETTINGS`): what an earlier
+    action recorded.  A ``time_of_day`` among them is a cause on its own
+    (#4308); its value is not read, the light being *light* and *new_light*.
     *visibility_m* is read as the quantile it is of what they leave in
     *light*, and the drivers get that quantile of what they leave in
     *new_light* -- as :func:`merged_visibility` carries a mid-run
@@ -959,11 +961,15 @@ def relit_visibility(
     if rules is None or light == new_light:
         return visibility_m
     causes: dict[str, Any] = {}
+    recorded = False
     for run in (run_conditions, run_labels):
         for key, value in run.items():
-            if key in CAUSE_SETTINGS and key != "time_of_day":
+            if key not in CAUSE_SETTINGS:
+                continue
+            recorded = True
+            if key != "time_of_day":
                 causes[key] = value
-    if not causes:
+    if not recorded:
         return visibility_m
     own = {**causes, "time_of_day": light}
     merged = {**causes, "time_of_day": new_light}

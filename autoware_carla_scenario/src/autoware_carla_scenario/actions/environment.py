@@ -201,12 +201,16 @@ def _water(wetness: float, precipitation_deposits: float) -> dict[str, float]:
 
 
 #: World (episode) id -> the rainfall rate (mm/h), the visibility through the
-#: fog (m), the wind speed (km/h) and the cloud cover (a label) the run was
-#: set to, where an action named them.
+#: fog (m), the wind speed (km/h), the cloud cover (a label) and the time of
+#: day (a label) the run was set to, where an action named them.
 _RAINFALL: dict[int, float] = {}
 _FOG_VISIBILITY: dict[int, float] = {}
 _WIND_SPEED: dict[int, float] = {}
 _CLOUD_COVER: dict[int, str] = {}
+#: The time of day an action named, so a visibility it set alone is seen
+#: again in the light a later sun move renders (#4308).  Only its presence is
+#: read: the light the sun renders is read from the weather at the time.
+_TIME_OF_DAY: dict[int, str] = {}
 
 
 def _record_condition(store: dict[int, float], world_id: int, value: float) -> None:
@@ -267,6 +271,7 @@ def forget_weather_conditions() -> None:
     _FOG_VISIBILITY.clear()
     _WIND_SPEED.clear()
     _CLOUD_COVER.clear()
+    _TIME_OF_DAY.clear()
 
 
 #: World (episode) id -> the grip share last applied in it.
@@ -1113,7 +1118,8 @@ class EnvironmentAction(BaseAction):
         """Whether the action carries the run's visibility in the world
         *world_id* into the light of the sun it moves (:meth:`_relit`): it
         moves the sun and names no *visibility_m*, and the run recorded a
-        visibility and a cause it may follow."""
+        visibility and a cause it may follow -- a condition, or the time of
+        day an action named (#4308)."""
         return (
             self._visibility_m is None
             and (
@@ -1126,6 +1132,7 @@ class EnvironmentAction(BaseAction):
                 or world_id in _FOG_VISIBILITY
                 or world_id in _WIND_SPEED
                 or world_id in _CLOUD_COVER
+                or world_id in _TIME_OF_DAY
             )
         )
 
@@ -1155,6 +1162,8 @@ class EnvironmentAction(BaseAction):
         run_labels: dict[str, str] = {}
         if world_id in _CLOUD_COVER:
             run_labels["cloud_cover"] = _CLOUD_COVER[world_id]
+        if world_id in _TIME_OF_DAY:
+            run_labels["time_of_day"] = _TIME_OF_DAY[world_id]
         relit = relit_visibility(
             seen,
             run_conditions,
@@ -1272,6 +1281,8 @@ class EnvironmentAction(BaseAction):
         sky = self._cloud_cover
         if sky is not None:
             _record_label(_CLOUD_COVER, world.id, sky)
+        if self._time_of_day is not None:
+            _record_label(_TIME_OF_DAY, world.id, self._time_of_day)
         # Before the grip, which may read it.
         if seen is not None:
             set_world_visibility(world.id, seen)

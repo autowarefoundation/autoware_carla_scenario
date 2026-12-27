@@ -1420,7 +1420,10 @@ with the run's where they meet (#2458):
   the sun rendered before, and the drivers get that quantile of what they
   leave in the light it renders after (`weather_rules.relit_visibility`).
   So the config's day fog at 800 m (325 m of sight) is seen through at
-  night as the same config at night sees it, 100 m. A sun moved within
+  night as the same config at night sees it, 100 m. The time of day an
+  action names is a cause too (#4308): a config with `time_of_day: day` and
+  no weather sees 325 m by day, and a mid-run sun move to night leaves it
+  at the night's 100 m. A sun moved within
   the same light (day to day, or only its azimuth by day) leaves the
   visibility as it is, and so does a run with no cause recorded (a
   visibility given outright, or no weather at all); a sun given with a

@@ -996,6 +996,25 @@ class TestVisibility:
         assert self._seen(world) == 320.0
         forget_weather_conditions()
 
+    def test_a_mid_run_sunset_on_time_of_day_alone_relights_the_visibility(
+        self,
+    ) -> None:
+        """A visibility set only by the time of day an action names is seen
+        again in the new light after a mid-run sun change, as it is when any
+        other cause was recorded (#4308)."""
+        from autoware_carla_scenario.weather_rules import resolve_environment
+
+        forget_weather_conditions()
+        world = _world(sun_altitude_angle=70.0)
+        world.id = next(_world_ids)
+        EnvironmentAction(**resolve_environment({"time_of_day": "day"})).execute(world)
+        day = self._seen(world)
+        expected = resolve_environment({"time_of_day": "night"})["visibility_m"]
+        assert day is not None and day > expected
+        EnvironmentAction(sun_altitude_angle=-30.0).execute(world)
+        assert self._seen(world) == pytest.approx(expected)
+        forget_weather_conditions()
+
     def test_a_mid_run_rain_at_night_is_seen_in_the_nights_light(self) -> None:
         from autoware_carla_scenario.weather_rules import resolve_environment
 
