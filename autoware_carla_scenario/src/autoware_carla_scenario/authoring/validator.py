@@ -72,7 +72,7 @@ from ..constants import FIXED_DELTA_SECONDS, MIN_BACKGROUND_SPEED_KMH
 from ..scaffold.names import SCENARIO_NAME_PATTERN
 from .field_bounds import bounds_text, within_bounds
 from .field_bounds import traffic_mean_bounds as _traffic_mean_bounds
-from .hydra_config import MAP_EXCLUSION_REF, swept_slot
+from .hydra_config import MAP_EXCLUSION_REF, swept_slot, unused_map_paths
 from .package_names import framework_name_problem, scenario_id_problem
 from .route_progress_checks import route_bound, route_progress_warning
 from ._builders_generated import (
@@ -3103,6 +3103,8 @@ def validate_document(
     _check_enabled(written, document)
     _check_model_choices(written, document)
     _check_kind_choices(written, document)
+    # The map group a run composes is the document's, not one case's.
+    _check_map_paths(written, document)
     if not written.issues:
         return report
     return ValidationReport(issues=report.issues + tuple(written.issues))
@@ -3971,6 +3973,28 @@ def _check_model_choices(out: _Collector, document: ScenarioDocument) -> None:
                 "blueprint, and set ego.vehicle_type to vary it.",
                 entity.id,
             )
+
+
+def _check_map_paths(out: _Collector, document: ScenarioDocument) -> None:
+    """Refuse a ``map.lanelet2_path`` or ``map.xodr_path`` a run would not use.
+
+    A document on a built-in map group (no ``map.source``, no
+    ``map.directory``) runs on that group's files: the group is composed
+    after the scenario, so a path of the document's that is not the group's
+    is dropped without a word and the run loads the group's map, where the
+    document's lanelet ids name other lanelets (#4335,
+    :func:`~.hydra_config.unused_map_paths`).  A path the group sets the same,
+    an empty one, and a group that cannot be found here are not refused.
+    """
+    for key, value, group_value in unused_map_paths(document):
+        out.error(
+            f"map.{key}",
+            f"The path {value!r} would not be used: the map group "
+            f"{document.map.group!r} sets its own ({group_value!r}), which a run "
+            "loads instead.  To ship these files, set map.directory (or "
+            "map.source) to the map they belong to; otherwise pick the map "
+            "group whose files they are, or clear the path.",
+        )
 
 
 def _check_kind_choices(out: _Collector, document: ScenarioDocument) -> None:

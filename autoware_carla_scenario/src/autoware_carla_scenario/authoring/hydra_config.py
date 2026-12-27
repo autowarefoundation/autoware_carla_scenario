@@ -87,8 +87,11 @@ The framework's ``config.yaml`` composes the ``scenario`` group *before* the
 scenario config writes -- and a scenario config cannot select another one
 (Hydra refuses ``override /map`` from a group composed before ``map``).  That
 is harmless for a document on a built-in group, which names the group's own
-map.  A document that names its map by ``source`` or ``directory`` describes a
-map no built-in group does, so an export ships it as a map group of its own
+map -- so long as the files it names are the group's: a ``lanelet2_path`` or
+``xodr_path`` the group sets differently would be dropped without a word, and
+the validator refuses it (:func:`unused_map_paths`, #4335).  A document
+that names its map by ``source`` or ``directory`` describes a map no built-in
+group does, so an export ships it as a map group of its own
 (:func:`build_map_group_config`, ``conf/map/<own_map_group>.yaml``) that sets
 every ``map`` key, and the package is run with ``map=<own_map_group>``
 (:func:`run_map_group`).  A run that composes another map group anyway --
@@ -119,6 +122,8 @@ references stay as they are.
 from __future__ import annotations
 
 import logging
+import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -157,6 +162,7 @@ __all__ = [
     "spawn_s_key",
     "swept_entity",
     "swept_slot",
+    "unused_map_paths",
 ]
 
 #: Hydra needs this on the first line for a config that writes into the root.
@@ -715,6 +721,97 @@ def _same_source(source: str | None, want: str | None) -> bool:
         return MapSource.parse(source) == MapSource.parse(want)
     except MapSourceError:
         return source == want
+
+
+#: ``${oc.env:VAR}`` or ``${oc.env:VAR,default}``: the one interpolation a map
+#: group's path is read through here (the Nishishinjuku group's).
+_OC_ENV = re.compile(r"^\$\{oc\.env:([A-Za-z_][A-Za-z0-9_]*)(?:,(.*))?\}$")
+
+
+def _group_path_values(value: Any) -> list[str] | None:
+    """The paths a map group's ``lanelet2_path``/``xodr_path`` *value* may
+    compose to here: itself, or an ``${oc.env:VAR,default}``'s default and
+    the variable's value when it is set.  ``[]`` for a key the group leaves
+    unset; ``None`` for any other interpolation, which only Hydra resolves."""
+    if value is None:
+        return []
+    text = str(value).strip()
+    if not text:
+        return []
+    if "${" not in text:
+        return [text]
+    match = _OC_ENV.match(text)
+    if match is None:
+        return None
+    values: list[str] = []
+    default = (match.group(2) or "").strip().strip("'\"").strip()
+    if default:
+        values.append(default)
+    env = os.environ.get(match.group(1), "").strip()
+    if env:
+        values.append(env)
+    return values or None
+
+
+def _same_path(path: str, other: str) -> bool:
+    """Whether two map file paths name the same file: compared as absolute,
+    normalised paths (``~`` expanded), as a run reads them from its working
+    directory; nothing is read from disk."""
+
+    def normal(text: str) -> str:
+        return os.path.abspath(os.path.expanduser(text.strip()))
+
+    return normal(path) == normal(other)
+
+
+def unused_map_paths(document: ScenarioDocument) -> list[tuple[str, str, str]]:
+    """The map file paths *document* names that a run of its export ignores.
+
+    A document on a built-in group -- no ``source``, no ``directory``, so it
+    ships no map group of its own (:func:`own_map_group`) -- runs on that
+    group, which is composed after the scenario: every ``map`` key the group
+    sets wins over the scenario config's (see the module docstring).  A
+    ``lanelet2_path`` or ``xodr_path`` that is not the group's own file would
+    be written into ``conf/scenario/<id>.yaml`` and then silently replaced by
+    the group's (#4335).
+
+    Nothing is reported for an empty path, for a key the group leaves unset
+    (the document's path stands then), for a group neither the framework nor
+    an installed scenario package ships (:func:`_map_group_file`), or for a
+    group value written with an interpolation other than ``${oc.env:...}``.
+
+    Returns:
+        ``(key, document's path, group's path)`` for each ignored path, in
+        ``lanelet2_path``, ``xodr_path`` order.
+    """
+    map_ref = document.map
+    if own_map_group(document) is not None:
+        return []
+    paths = [
+        (key, (getattr(map_ref, key) or "").strip())
+        for key in ("lanelet2_path", "xodr_path")
+    ]
+    if not any(value for _, value in paths):
+        return []
+    group = (map_ref.group or "").strip()
+    if not group or "/" in group or "\\" in group or group.startswith("."):
+        return []
+    path = _map_group_file(group)
+    if path is None:
+        return []
+    section = _map_group_section(path)
+    if section is None:
+        return []
+    unused: list[tuple[str, str, str]] = []
+    for key, value in paths:
+        if not value:
+            continue
+        accepted = _group_path_values(section.get(key))
+        if not accepted:
+            continue
+        if not any(_same_path(value, want) for want in accepted):
+            unused.append((key, value, accepted[0]))
+    return unused
 
 
 def scenario_map_refusal(
