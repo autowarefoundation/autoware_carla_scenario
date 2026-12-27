@@ -3741,6 +3741,7 @@ class _ReleasedLaneChangeTraci:
     def __init__(self) -> None:
         self.vehicle = self
         self.lane = self
+        self.edge = self
         self.speed_mode = self.OWN_SPEED_MODE
         self.lane_change_mode = self.OWN_LANE_CHANGE_MODE
         self.max_lateral_speed = self.OWN_MAX_LATERAL_SPEED
@@ -3793,6 +3794,9 @@ class _ReleasedLaneChangeTraci:
     def getLaneID(self, sumo_id: str) -> str:
         return "E0_0"
 
+    def getLaneNumber(self, edge_id: str) -> int:
+        return 2
+
     def getVehicleClass(self, sumo_id: str) -> str:
         return "passenger"
 
@@ -3816,6 +3820,323 @@ class _ReleasedLaneChangeTraci:
 
     def setColor(self, sumo_id: str, color: Any) -> None:
         pass
+
+
+@needs_sumo
+@pytest.mark.parametrize(
+    ("left_hand", "direction", "start_after_m", "lane_change_length_m"),
+    [
+        (False, LaneChangeDirection.RIGHT, 0.0, 0.0),
+        (False, LaneChangeDirection.RIGHT, 0.0, 30.0),
+        (False, LaneChangeDirection.RIGHT, 10.0, 0.0),
+        (False, LaneChangeDirection.RIGHT, 10.0, 30.0),
+        # The kerb lane is SUMO's lane 0 either way; the left one here.
+        (True, LaneChangeDirection.LEFT, 0.0, 0.0),
+        (True, LaneChangeDirection.LEFT, 0.0, 30.0),
+    ],
+    ids=[
+        "at-once",
+        "stretched",
+        "delayed",
+        "delayed-stretched",
+        "left-hand-at-once",
+        "left-hand-stretched",
+    ],
+)
+def test_a_lane_change_to_no_lane_warns_and_aims_nowhere(
+    crossroads: Path,
+    left_hand_crossroads: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    left_hand: bool,
+    direction: LaneChangeDirection,
+    start_after_m: float,
+    lane_change_length_m: float,
+) -> None:
+    """#4265: asked to change off the road's edge, a vehicle SUMO drives was
+    sent ``changeLane`` to lane -1, which SUMO ignores, its target recorded
+    as lane -1 and nothing said.  As on the TrafficManager, it now warns,
+    asks SUMO for nothing and is aimed nowhere; a stretched request ends,
+    its lane-change mode given back.  Like the TrafficManager's, the lane
+    change never reads as finished (#2898)."""
+    from autoware_carla_scenario.traffic.sumo import backend as backend_module
+
+    network = left_hand_crossroads if left_hand else crossroads
+    backend, world, _npc, _ego = _prepared(
+        network,
+        tmp_path,
+        npc_at=(-80.0, -5.25) if left_hand else (-80.0, 5.25),
+        ego_at=(-110.0, -1.75) if left_hand else (-110.0, 1.75),
+    )
+    sumo_id, entity = next(iter(backend._driven.items()))
+    vehicle = backend._traci.vehicle
+    asked: list[tuple[str, int]] = []
+    sideways: list[str] = []
+    change_lane = vehicle.changeLane
+    change_sublane = vehicle.changeSublane
+
+    def spy_change_lane(vehicle_id: str, lane: int, duration: float) -> None:
+        asked.append((vehicle_id, lane))
+        change_lane(vehicle_id, lane, duration)
+
+    def spy_change_sublane(vehicle_id: str, lateral: float) -> None:
+        sideways.append(vehicle_id)
+        change_sublane(vehicle_id, lateral)
+
+    monkeypatch.setattr(vehicle, "changeLane", spy_change_lane)
+    monkeypatch.setattr(vehicle, "changeSublane", spy_change_sublane)
+    try:
+        backend.tick(world, 0.0)
+        assert vehicle.getLaneIndex(sumo_id) == 0  # the kerb's
+        mode = vehicle.getLaneChangeMode(sumo_id)
+        with caplog.at_level("WARNING", logger=backend_module.__name__):
+            backend.change_lane(
+                entity, world, direction, start_after_m, lane_change_length_m
+            )
+            for i in range(160):
+                backend.tick(world, (i + 1) * 0.05)
+        wanted = f"SUMO: {sumo_id}: no lane {direction.value} to change into"
+        assert [r.getMessage() for r in caplog.records].count(wanted) == 1
+        assert not any("is not known" in r.getMessage() for r in caplog.records)
+        assert sumo_id not in asked and sumo_id not in sideways
+        assert sumo_id not in backend._lane_targets
+        assert sumo_id not in backend._lane_change_requests
+        assert vehicle.getLaneChangeMode(sumo_id) == mode
+        assert vehicle.getLaneIndex(sumo_id) == 0
+        assert not backend.lane_change_finished(entity, world)
+    finally:
+        backend.close()
+
+
+@needs_sumo
+def test_a_lane_change_to_no_lane_drops_the_last_ones_target(
+    crossroads: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#4265: on the inner lane, settled from a change to the left, a vehicle
+    asked to go left again has no lane to go to: it is aimed nowhere, as the
+    TrafficManager's is, not still at the lane it is on, which would read as
+    that change finished at once."""
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
+    sumo_id, entity = next(iter(backend._driven.items()))
+    vehicle = backend._traci.vehicle
+    try:
+        backend.tick(world, 0.0)
+        with caplog.at_level("WARNING"):
+            backend.change_lane(entity, world, LaneChangeDirection.LEFT)
+            ticks = 0
+            while ticks < 200 and not backend.lane_change_finished(entity, world):
+                ticks += 1
+                backend.tick(world, ticks * 0.05)
+        # A lane that is there is still changed into, and nothing is said.
+        assert backend.lane_change_finished(entity, world)
+        assert vehicle.getLaneIndex(sumo_id) == 1
+        assert not any("no lane" in r.getMessage() for r in caplog.records)
+        with caplog.at_level("WARNING"):
+            backend.change_lane(entity, world, LaneChangeDirection.LEFT)
+        assert any(
+            r.getMessage() == f"SUMO: {sumo_id}: no lane left to change into"
+            for r in caplog.records
+        )
+        assert sumo_id not in backend._lane_targets
+        assert not backend.lane_change_finished(entity, world)
+    finally:
+        backend.close()
+
+
+@needs_sumo
+@pytest.mark.parametrize(
+    "direction", [LaneChangeDirection.LEFT, LaneChangeDirection.RIGHT]
+)
+def test_a_lane_change_asked_on_a_junction_looks_at_the_lanes_after_it(
+    crossroads: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    direction: LaneChangeDirection,
+) -> None:
+    """#4265: on a junction's internal edge, which has one lane here, SUMO
+    makes a lane change asked for at once on the edge the route goes on to.
+    The lane the vehicle drives onto there has one to its left, so a change
+    to the left is asked of SUMO and made there; it has none to its right,
+    so one to the right is refused."""
+    from autoware_carla_scenario.traffic.sumo import backend as backend_module
+
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path, npc_at=(-30.0, 5.25))
+    sumo_id, entity = next(iter(backend._driven.items()))
+    tc = backend._traci
+    vehicle = tc.vehicle
+    try:
+        ticks = 0
+        backend.tick(world, 0.0)
+        while ticks < 400 and not vehicle.getRoadID(sumo_id).startswith(":"):
+            ticks += 1
+            backend.tick(world, ticks * 0.05)
+        junction = vehicle.getRoadID(sumo_id)
+        assert junction.startswith(":")
+        assert tc.edge.getLaneNumber(junction) == 1
+        following = vehicle.getRoute(sumo_id)[vehicle.getRouteIndex(sumo_id) + 1]
+        assert tc.edge.getLaneNumber(following) == 2
+        with caplog.at_level("WARNING", logger=backend_module.__name__):
+            backend.change_lane(entity, world, direction)
+        refused = any("no lane" in r.getMessage() for r in caplog.records)
+        if direction is LaneChangeDirection.RIGHT:
+            assert refused
+            assert sumo_id not in backend._lane_targets
+            return
+        assert not refused
+        assert backend._lane_targets[sumo_id] == 1
+        for _ in range(200):
+            ticks += 1
+            backend.tick(world, ticks * 0.05)
+            if vehicle.getLaneID(sumo_id) == f"{following}_1":
+                break
+        assert vehicle.getLaneID(sumo_id) == f"{following}_1"
+    finally:
+        backend.close()
+
+
+@needs_sumo
+@pytest.mark.parametrize(
+    ("ab_lanes", "bc_lanes", "links", "from_lane", "direction", "to_lane"),
+    [
+        # A third lane on the left.
+        (2, 3, ((0, 0), (1, 1)), 1, LaneChangeDirection.LEFT, 2),
+        # A lane added on the right: a turn pocket, lane -1 here.
+        (2, 3, ((0, 1), (1, 2)), 0, LaneChangeDirection.RIGHT, 0),
+        # A road that narrows, every lane into its left one.
+        (3, 2, ((0, 1), (1, 1), (2, 1)), 0, LaneChangeDirection.RIGHT, 0),
+        # As many lanes, shifted to the left.
+        (2, 2, ((0, 1),), 0, LaneChangeDirection.RIGHT, 0),
+        # Nothing to the right anywhere ahead: refused.
+        (2, 2, ((0, 0), (1, 1)), 0, LaneChangeDirection.RIGHT, None),
+    ],
+    ids=["added-left", "added-right", "narrowing", "shifted", "none-ahead"],
+)
+def test_a_lane_change_to_a_lane_the_road_ahead_has_is_still_asked_of_sumo(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    ab_lanes: int,
+    bc_lanes: int,
+    links: tuple[tuple[int, int], ...],
+    from_lane: int,
+    direction: LaneChangeDirection,
+    to_lane: Optional[int],
+) -> None:
+    """#4265: SUMO compares a ``changeLane``'s lane index with the vehicle's
+    at each step of the lane change, so a lane the edge it is on lacks is
+    changed into past the junction, wherever the lane the vehicle drives
+    onto there has one beside it that way.  Asked near the end of AB, the
+    vehicle is still sent there, as before, and gets there; with no lane
+    that way on any lane it can reach, it is refused."""
+    import subprocess
+
+    import libsumo
+    import sumolib
+
+    from autoware_carla_scenario.traffic.sumo import backend as backend_module
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    (tmp_path / "net.nod.xml").write_text(
+        '<nodes><node id="A" x="0.0" y="0.0"/><node id="B" x="100.0" y="0.0"/>'
+        '<node id="C" x="300.0" y="0.0"/></nodes>\n'
+    )
+    (tmp_path / "net.edg.xml").write_text(
+        f'<edges><edge id="AB" from="A" to="B" numLanes="{ab_lanes}" '
+        'speed="13.89"/>'
+        f'<edge id="BC" from="B" to="C" numLanes="{bc_lanes}" speed="13.89"/>'
+        "</edges>\n"
+    )
+    (tmp_path / "net.con.xml").write_text(
+        "<connections>"
+        + "".join(
+            f'<connection from="AB" to="BC" fromLane="{a}" toLane="{b}"/>'
+            for a, b in links
+        )
+        + "</connections>\n"
+    )
+    subprocess.run(
+        [
+            network_module._binary("netconvert"),
+            "--node-files",
+            "net.nod.xml",
+            "--edge-files",
+            "net.edg.xml",
+            "--connection-files",
+            "net.con.xml",
+            "--output-file",
+            "net.net.xml",
+        ],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    (tmp_path / "routes.rou.xml").write_text(
+        '<routes><route id="r" edges="AB BC"/><vehicle id="veh0" route="r" '
+        f'depart="0" departLane="{from_lane}" departPos="70" departSpeed="10"/>'
+        "</routes>\n"
+    )
+    net_file = tmp_path / "net.net.xml"
+    backend = SumoTrafficBackend(SumoBackendConfig(scenario_vehicles="sumo"))
+    actor = SimpleNamespace(id=7, attributes={}, disable_constant_velocity=lambda: None)
+    entity = SimpleNamespace(actor=actor, role_name="npc")
+    libsumo.start(
+        [
+            "sumo",
+            "--net-file",
+            str(net_file),
+            "--route-files",
+            str(tmp_path / "routes.rou.xml"),
+            "--step-length",
+            "0.1",
+            "--no-step-log",
+            "--no-warnings",
+        ]
+    )
+    try:
+        backend._running = True
+        backend._traci = libsumo
+        backend._net = sumolib.net.readNet(str(net_file), withInternal=True)
+        backend._driven["veh0"] = entity
+        vehicle = libsumo.vehicle
+        libsumo.simulationStep()
+        vehicle.setLaneChangeMode("veh0", 256)  # none of its own
+        while vehicle.getLanePosition("veh0") < 81.0:
+            libsumo.simulationStep()
+        assert vehicle.getLaneID("veh0") == f"AB_{from_lane}"
+        # Its own lane, the junction's internal lane and the lane after it.
+        reachable = backend._reachable_lanes("veh0")
+        assert f"AB_{from_lane}" in reachable
+        assert any(lane.startswith(":B_") for lane in reachable)
+        assert {lane for lane in reachable if lane.startswith("BC_")} == {
+            f"BC_{b}" for a, b in links if a == from_lane
+        }
+        with caplog.at_level("WARNING", logger=backend_module.__name__):
+            backend.change_lane(entity, None, direction)
+        refused = [
+            r.getMessage() for r in caplog.records if "no lane" in r.getMessage()
+        ]
+        if to_lane is None:
+            assert refused == [f"SUMO: veh0: no lane {direction.value} to change into"]
+            assert "veh0" not in backend._lane_targets
+            return
+        assert refused == []
+        # As before: SUMO's lane index, -1 for the right.
+        step = 1 if direction is LaneChangeDirection.LEFT else -1
+        assert backend._lane_targets["veh0"] == from_lane + step
+        for _ in range(100):
+            libsumo.simulationStep()
+            if vehicle.getLaneID("veh0") == f"BC_{to_lane}":
+                break
+        assert vehicle.getLaneID("veh0") == f"BC_{to_lane}"
+        if step > 0:
+            for _ in range(100):
+                libsumo.simulationStep()
+                if backend.lane_change_finished(entity, None):
+                    break
+            assert backend.lane_change_finished(entity, None)
+    finally:
+        libsumo.close()
 
 
 def _released_lane_change_backend() -> tuple[Any, _ReleasedLaneChangeTraci, Any]:
