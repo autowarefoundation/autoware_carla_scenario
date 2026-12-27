@@ -1268,10 +1268,9 @@ class TestMapAnchors:
         # Lit or not: past the conflict the light lights no way in.
         search = {
             "segments": [
-                {**segment, "traffic_light": "any"}
-                if segment["kind"] == "junction"
-                else segment
-                for segment in _STRAIGHT["segments"]
+                {"kind": "lane", "length": {"max": 60}},
+                {"kind": "junction", "turn": "straight"},
+                {"kind": "lane", "length": {"max": 50}},
             ]
         }
         (match,) = [
