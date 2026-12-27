@@ -132,8 +132,11 @@ def _restarted_bridge() -> GrpcAutowareBridgeServer:
     )
 
 
-def _past_the_restart(channel: grpc.Channel, call: Callable[[], None]) -> None:
+def _past_the_restart(channel: grpc.Channel, call: Callable[[float], None]) -> None:
     """Make *call*, the first RPC on *channel* since the server restarted.
+
+    *call* takes the RPC timeout to use: what is left of ``_RPC_TIMEOUT_S``,
+    which bounds the whole of it, retries and waits included.
 
     The channel may still hold its connection to the server before the restart
     (gRPC has not yet read that server's GOAWAY), so the RPC can go out on the
@@ -145,7 +148,7 @@ def _past_the_restart(channel: grpc.Channel, call: Callable[[], None]) -> None:
     deadline = time.monotonic() + _RPC_TIMEOUT_S
     while True:
         try:
-            call()
+            call(max(0.0, deadline - time.monotonic()))
             return
         except grpc.RpcError as error:
             if (
@@ -153,6 +156,7 @@ def _past_the_restart(channel: grpc.Channel, call: Callable[[], None]) -> None:
                 or time.monotonic() >= deadline
             ):
                 raise
+        time.sleep(0.05)  # not to hammer a server that refuses at once
         grpc.channel_ready_future(channel).result(
             timeout=max(0.0, deadline - time.monotonic())
         )
@@ -177,8 +181,8 @@ def test_a_report_for_the_previous_session_is_refused(
         bridge.start()  # session B, which the client never polled
         bridge.configure(_INITIAL, _GOAL)
 
-        def stale_report() -> None:
-            client.report_readiness(True, timeout=_RPC_TIMEOUT_S, session=held.session)
+        def stale_report(timeout: float = _RPC_TIMEOUT_S) -> None:
+            client.report_readiness(True, timeout=timeout, session=held.session)
 
         with caplog.at_level(logging.WARNING):
             for attempt in range(3):  # a node retries it every tick
