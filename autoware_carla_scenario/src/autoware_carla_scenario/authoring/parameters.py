@@ -915,7 +915,10 @@ def resolve_document(
         route = data["route"]
         # Not evaluating: the distance's own default, a bound left open.
         for key in _ROUTE_DISTANCE_KEYS:
-            route[key] = number(route.get(key), 0.0)
+            # A width that does not evaluate checks none; the validator
+            # reports the expression.
+            fallback = None if key == "road_user_width_m" else 0.0
+            route[key] = number(route.get(key), fallback)
 
         def bounds_open(_path: str, bounds: Mapping[str, Any]) -> dict[str, Any]:
             return {
@@ -925,7 +928,10 @@ def resolve_document(
             }
 
         route["segments"] = [
-            _segment_ranges(segment, bounds_open)
+            _segment_widths(
+                _segment_ranges(segment, bounds_open),
+                lambda width: number(width, None),
+            )
             for segment in route.get("segments") or []
         ]
     return ScenarioDocument.model_validate(data)

@@ -166,3 +166,32 @@ class TestTheMatchesCounted:
         assert plain.placed
         assert wide.placed == []
         assert wide.skipped == plain.skipped + len(plain.placed)
+
+
+def test_a_case_s_document_has_its_widths_evaluated() -> None:
+    """A run searches its case's route (the document resolved at the case's
+    parameters): its widths' expressions are evaluated there, as an
+    expansion evaluates them (#4339)."""
+    from autoware_carla_scenario.authoring.models import ScenarioDocument
+    from autoware_carla_scenario.authoring.parameters import resolve_document
+    from autoware_carla_scenario.authoring.validator import validate_document
+
+    document = ScenarioDocument.model_validate(
+        {
+            "version": 1,
+            "id": "widths",
+            "map": {"name": "Town01"},
+            "parameters": [{"name": "k", "default": 0}],
+            "entities": [{"id": "ego", "kind": "ego", "spawn": {"lanelet_id": 1}}],
+            "route": _straight(
+                "${2.5 if k == 1 else 0.8}", road_user_width_m="${2.3 if k else 1.0}"
+            ),
+        }
+    )
+    assert not [e for e in validate_document(document).errors if "width" in e.path]
+    for k, along, ours in ((0, 0.8, 1.0), (1, 2.5, 2.3)):
+        resolved = resolve_document(document, values={"k": k})
+        assert resolved.route is not None
+        spec = parse_route_search(resolved.route.to_sweep_dict())
+        assert _path_width(spec) == pytest.approx(along)
+        assert spec.road_user_width_m == pytest.approx(ours)
