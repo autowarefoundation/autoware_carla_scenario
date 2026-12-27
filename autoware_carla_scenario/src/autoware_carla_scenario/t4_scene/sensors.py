@@ -349,15 +349,22 @@ def _read_image(image: _Image) -> npt.NDArray[np.uint8]:
 
 
 def _taken_by_row(
-    frames: Sequence[int], rows: Sequence[int], step: int, taken: Mapping[int, Any]
+    frames: Sequence[int], rows: Sequence[int], span: int, taken: Mapping[int, Any]
 ) -> dict[int, int]:
-    """For each of *rows* (indices into *frames*, *step* ticks apart), the
-    newest frame of *taken* since the row before it, the row's own included;
-    a row with none is left out.  Never one after the row: a scene's row shows
-    what had been observed by then."""
+    """For each of *rows* (ascending indices into *frames*), the newest frame
+    of *taken* since the row before it in *rows*, the row's own included; a
+    row with none is left out.  Never one after the row: a scene's row shows
+    what had been observed by then.
+
+    The first of *rows* looks back *span* ticks, the time between two of them,
+    as every other one does: one sensor step, whether or not it starts before
+    the scene does (as a scene's first row looks back one step before it)."""
     found: dict[int, int] = {}
+    previous: Optional[int] = None
     for row in rows:
-        for frame in range(frames[row], frames[row] - step, -1):
+        since = frames[row] - span if previous is None else frames[previous]
+        previous = row
+        for frame in range(frames[row], since, -1):
             if frame in taken:
                 found[row] = frame
                 break
@@ -376,7 +383,8 @@ def fill_sensors(
 ) -> None:
     """Put the run's sweeps and images on the rows of *scene*.
 
-    A row gets the newest of each sensor's data taken since the row before it,
+    A row with sensor data gets the newest of each sensor's data taken since
+    the row with sensor data before it (one sensor step back for the first),
     stamped with the time it was taken: a sensor's key frames need not be on
     the scene's grid.  A row none came on has none.
 
@@ -387,7 +395,8 @@ def fill_sensors(
         step: The ticks between two rows.
         tick_ns: The time one tick covers.
         every_rows: Only every this many rows, counted from the scene's
-            current one, carries sensor data.
+            current one, carries sensor data: the newest taken in the
+            *every_rows* rows up to it.
         max_bytes: The most sensor data to write.
 
     Raises:
@@ -397,13 +406,14 @@ def fill_sensors(
     """
     count = len(frames)
     rows = range(scene.current_index % every_rows, count, every_rows)
+    span = step * every_rows
     sweeps = (
         {}
         if sensors.sweeps is None
-        else _taken_by_row(frames, rows, step, sensors.sweeps)
+        else _taken_by_row(frames, rows, span, sensors.sweeps)
     )
     images = {
-        name: _taken_by_row(frames, rows, step, taken)
+        name: _taken_by_row(frames, rows, span, taken)
         for name, taken in sensors.images.items()
     }
     size = sum(
