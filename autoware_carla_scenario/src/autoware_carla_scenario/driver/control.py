@@ -1261,6 +1261,9 @@ class TrajectoryFollower:
     _stop_distance: float
     # The low-passed pitch slope compensation reads; None before the first.
     _pitch_rad: Optional[float]
+    # The road's grade under the vehicle, from the map (observe_grade): read in
+    # place of the pitch; None while none is given.
+    _grade_rad: Optional[float]
 
     # The plan the speeds were put on (told apart by its length, its first and last
     # times and its first point), and those speeds.
@@ -1360,6 +1363,24 @@ class TrajectoryFollower:
             gain = self._config.lpf_pitch_gain
             self._pitch_rad = gain * self._pitch_rad + (1.0 - gain) * pitch_rad
 
+    def observe_grade(self, grade_rad: Optional[float]) -> None:
+        """Take *grade_rad*, the road's grade under the vehicle from the map,
+        positive uphill: the slope compensation reads it as it is, in place of
+        the low-passed pitch, until ``None`` is given (no map there).
+
+        The map's grade does not lag: the pitch's low-pass, there for a kerb's
+        spike, still compensated for a crest's climb 0.25 s past it, and the
+        vehicle sped up past its plan by what was left (about 0.1 m/s^2, past
+        a requirement's 1.0 for a plan at 0.98; autoware_carla_scenario#4269).
+        A kerb is not in the map. A non-finite one is refused: the last one
+        stands."""
+        if grade_rad is None:
+            self._grade_rad = None
+        elif not math.isfinite(grade_rad):
+            self._refuse_non_finite("grade")
+        else:
+            self._grade_rad = float(grade_rad)
+
     def follow_steering(self, actor: "carla.Actor") -> None:
         """Steer *actor*, the vehicle this follower drives, by its own steering
         response (:class:`VehicleSteering`) on mini-carla
@@ -1448,6 +1469,7 @@ class TrajectoryFollower:
         self._acceleration = 0.0
         self._stop_distance = 0.0
         self._pitch_rad = None
+        self._grade_rad = None
         self._has_profile = False
         self._profile_key = (0, 0, 0, 0.0, 0.0)
         self._velocities = []
@@ -1820,9 +1842,10 @@ class TrajectoryFollower:
 
     def _slope_compensated(self, acceleration: float) -> float:
         """``applySlopeCompensation``: *acceleration* plus what gravity takes off the
-        vehicle at its (low-passed, clamped) pitch, forward."""
+        vehicle at the road's grade from the map (:meth:`observe_grade`) or else
+        its low-passed pitch, clamped, forward."""
         config = self._config
-        pitch = self._pitch_rad
+        pitch = self._grade_rad if self._grade_rad is not None else self._pitch_rad
         if not config.enable_slope_compensation or pitch is None:
             return acceleration
         pitch = min(max(pitch, config.min_pitch_rad), config.max_pitch_rad)
@@ -2484,6 +2507,7 @@ class TrajectoryFollower:
         speed, acceleration, gap = _reference(
             plan_in_rig, now_us, config.speed_preview_s
         )
+        lowest, highest = _plan_envelope(plan_in_rig, acceleration)
         standing = current_speed_mps < config.standstill_speed_mps
         if standing:
             # The brake has nothing left to take off a standing car: what the
@@ -2498,7 +2522,7 @@ class TrajectoryFollower:
         )
         target = max(0.0, speed + correction)
         error = target - max(0.0, current_speed_mps)
-        self._integral = _finite_or(
+        integral = _finite_or(
             float(
                 np.clip(
                     self._integral + error * dt_s,
@@ -2508,9 +2532,25 @@ class TrajectoryFollower:
             ),
             self._integral,
         )
-        asked = (
-            acceleration + config.speed_kp * error + config.speed_ki * self._integral
-        )
+        proportional = acceleration + config.speed_kp * error
+        # The integral never takes what is asked past the plan's own envelope,
+        # the least and the most acceleration it has anywhere: it is held to
+        # what the feedforward and the speed error leave of it, and to nothing
+        # where they are past it already. A plan held under a requirement's
+        # bound was tracked past it by what the integral added on top
+        # (autoware_carla_scenario#4269). The speed error itself still asks
+        # for what it needs: a plan that does not start at the vehicle's speed
+        # is still caught up with.
+        if config.speed_ki > 0.0:
+            integral = float(
+                np.clip(
+                    integral,
+                    min(0.0, (lowest - proportional) / config.speed_ki),
+                    max(0.0, (highest - proportional) / config.speed_ki),
+                )
+            )
+        self._integral = integral
+        asked = proportional + config.speed_ki * integral
         return asked, target
 
 
@@ -2555,6 +2595,29 @@ def _reference(
     closest = int(np.argmin((nearest**2).sum(axis=1)))
     along = arc[closest] + fractions[closest] * lengths[closest]
     return speed, acceleration, float(np.interp(now_s, times_s, arc)) - along
+
+
+def _plan_envelope(plan_in_rig: Trajectory, acceleration: float) -> tuple[float, float]:
+    """The least and the most acceleration *plan_in_rig* has anywhere, m/s², from
+    the speeds of its segments as :func:`_reference` reads them; no narrower than
+    *acceleration*, the one read at now (nor than 0, with fewer than two moving
+    segments to read one from)."""
+    times_s = np.asarray(plan_in_rig.timestamps_us, dtype=np.float64) * 1e-6
+    lengths = np.linalg.norm(np.diff(plan_in_rig.positions[:, :2], axis=0), axis=1)
+    durations = np.diff(times_s)
+    moving = durations > _EPSILON
+    if moving.sum() < 2:
+        return min(0.0, acceleration), max(0.0, acceleration)
+    middles = (times_s[:-1] + durations / 2.0)[moving]
+    speeds = lengths[moving] / durations[moving]
+    gaps = np.diff(middles)
+    rates = np.diff(speeds)[gaps > _EPSILON] / gaps[gaps > _EPSILON]
+    if len(rates) == 0:
+        return min(0.0, acceleration), max(0.0, acceleration)
+    return (
+        min(float(rates.min()), acceleration),
+        max(float(rates.max()), acceleration),
+    )
 
 
 def _reach_m(points: npt.NDArray[np.float64]) -> float:

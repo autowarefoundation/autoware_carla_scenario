@@ -563,6 +563,20 @@ def test_empty_plan_brakes_and_resets_time_indexed() -> None:
     assert command.steer == pytest.approx(0.0)
 
 
+def _cruising_then_speeding_up(
+    speed_mps: float, acceleration_mps2: float
+) -> Trajectory:
+    """A straight 6 s plan at *speed_mps* for 3 s, then speeding up at
+    *acceleration_mps2*: an envelope of 0 to that, the feedforward 0 for now."""
+    plan = Trajectory.empty()
+    for index in range(61):
+        t_s = index * 0.1
+        late = max(0.0, t_s - 3.0)
+        x = speed_mps * t_s + 0.5 * acceleration_mps2 * late * late
+        plan.append(index * _STEP_US, Pose.from_xyz_yaw(x, 0.0, 0.0, 0.0))
+    return plan
+
+
 def test_integral_term_is_clamped() -> None:
     """Sustained error must not wind the integral term past its limit."""
     config = ControlConfig(
@@ -573,10 +587,32 @@ def test_integral_term_is_clamped() -> None:
         throttle_deadband=0.0,
     )
     follower = _timed(config)
-    plan = _straight(speed_mps=10.0)
+    plan = _cruising_then_speeding_up(10.0, 3.0)
     for _ in range(200):
         command = follower.step(plan, Pose.identity(), 0.0, _DT_S)
     assert _asked(command, 0.0) == pytest.approx(0.5, abs=1e-6)
+
+
+def test_the_integral_asks_for_no_more_than_the_plan_does() -> None:
+    """Wound up by a vehicle that lags a plan speeding up at 0.98 m/s^2, the
+    integral does not take what is asked past the plan's own acceleration:
+    a plan held under a requirement's 1.0 m/s^2 was otherwise tracked past it
+    (autoware_carla_scenario#4269). The speed error still asks for what it
+    needs: the same lag behind a plan that holds its speed asks for that."""
+    config = ControlConfig(
+        longitudinal_controller="time_indexed",
+        speed_kp=0.0,
+        speed_ki=1.0,
+        throttle_deadband=0.0,
+    )
+    follower = _timed(config)
+    plan = _accelerating(8.0, 0.98)
+    for _ in range(50):
+        command = follower.step(plan, Pose.identity(), 7.5, _DT_S)
+    assert command.acceleration_mps2 == pytest.approx(0.98, abs=0.01)
+    lagging = _timed(dataclasses.replace(config, speed_kp=1.0, speed_ki=0.0))
+    held = lagging.step(_straight(speed_mps=8.0), Pose.identity(), 7.5, _DT_S)
+    assert held.acceleration_mps2 == pytest.approx(0.5, abs=0.05)
 
 
 def test_reset_clears_controller_state() -> None:
@@ -587,7 +623,7 @@ def test_reset_clears_controller_state() -> None:
         throttle_deadband=0.0,
     )
     follower = _timed(config)
-    plan = _straight(speed_mps=10.0)
+    plan = _cruising_then_speeding_up(10.0, 3.0)
     for _ in range(10):
         follower.step(plan, Pose.identity(), 0.0, _DT_S)
     follower.reset()
@@ -1516,6 +1552,32 @@ def test_the_slope_compensation_adds_what_gravity_takes_off() -> None:
     assert _pitched(off, 0.05).step(
         plan, Pose.identity(), 8.0, _DT_S
     ).acceleration_mps2 == pytest.approx(flat)
+
+
+def test_the_maps_grade_is_compensated_in_place_of_the_pitch() -> None:
+    """Given the road's grade from the map, the compensation reads it as it is
+    -- no low-pass, so a crest is not compensated for past it -- and not the
+    pitch, whose kerb spike is not in the map; clamped as the pitch is. Without
+    one again, the pitch is read."""
+    plan = _accelerating(8.0, 0.5)
+    flat = _timed().step(plan, Pose.identity(), 8.0, _DT_S).acceleration_mps2
+    follower = _pitched(_timed(), 0.0)
+    _pitched(follower, 0.4)
+    follower.observe_grade(0.02)
+    graded = follower.step(plan, Pose.identity(), 8.0, _DT_S)
+    assert graded.acceleration_mps2 == pytest.approx(flat + _grade(0.02), abs=0.02)
+    follower.observe_grade(0.3)
+    steep = follower.step(plan, Pose.identity(), 8.0, _DT_S)
+    assert steep.acceleration_mps2 == pytest.approx(flat + _grade(0.1), abs=0.02)
+    follower.observe_grade(math.nan)
+    held = follower.step(plan, Pose.identity(), 8.0, _DT_S)
+    assert held.acceleration_mps2 == pytest.approx(steep.acceleration_mps2, abs=0.02)
+    follower.observe_grade(None)
+    pitched = follower.step(plan, Pose.identity(), 8.0, _DT_S)
+    gain = ControlConfig().lpf_pitch_gain
+    assert pitched.acceleration_mps2 == pytest.approx(
+        flat + _grade((1.0 - gain) * 0.4), abs=0.02
+    )
 
 
 def test_the_compensated_pitch_is_low_passed_and_clamped() -> None:
