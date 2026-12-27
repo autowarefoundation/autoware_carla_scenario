@@ -45,7 +45,6 @@ from ..enum_settings import bool_setting
 from ..conditions.base import BaseCondition
 from ..conditions.entity_existence import ReferencePoses
 from ..constants import EGO_ROLE_NAME
-from ..coordinate.map_manager import run_carla_map
 from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
 from ..entity_role import EntityRole, canonical_role_name
 from ..seed import check_whole_number
@@ -875,7 +874,7 @@ class SpawnAction(BaseAction):
             # Read near the place's own height, so that a prop on a road
             # under an overpass stays on that road (not the deck above).
             if ground is None:
-                surface = road_height(run_carla_map(world))(x, y, z)
+                surface = road_height(world)(x, y, z)
             else:
                 given: Callable[[float, float, float], Optional[float]] = ground
                 surface = given(x, y, z)

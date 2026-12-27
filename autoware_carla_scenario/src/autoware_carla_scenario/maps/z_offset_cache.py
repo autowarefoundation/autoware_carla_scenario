@@ -30,7 +30,10 @@ __all__ = ["cached_z_offset", "file_sha256", "z_offset_key"]
 #: LocalCartesian map's z (and so its offset) under an unchanged projection key.
 #: 3: spawn points matched to a lanelet on another level of stacked roads are
 #: left out of the mean (#1874), which moves a stacked map's offset.
-_METHOD_VERSION = 3
+#: 4: the road's height at a spawn point is the simulator's surface (a ray onto
+#: it), not the LibCarla waypoint's, which leaves out OpenDRIVE superelevation
+#: (#4317), which moves a banked map's offset.
+_METHOD_VERSION = 4
 
 
 #: Each file's digest by what it is now (``(path, device, inode, size,

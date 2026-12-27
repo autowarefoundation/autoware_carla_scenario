@@ -60,7 +60,6 @@ from ..conditions.base import (
     ScenarioResult,
     find_actor_by_role_name,
 )
-from ..coordinate.map_manager import run_carla_map
 from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose
 from ..coordinate.transform import on_lanelet, project_onto_lanelet, to_carla_world
 from ..route.geometry import MapFeatures
@@ -456,7 +455,7 @@ class ConstructionZoneAction(_BackendAction):
         library = world.get_blueprint_library()
         # Each prop reads the road near its lanelet's own height (SpawnAction),
         # so a zone on a road under an overpass stands on that road.
-        ground = road_height(run_carla_map(world))
+        ground = road_height(world)
         needed = {item.kind for item in objects}
         if across_in or across_out:
             needed.add(BARRIER)
