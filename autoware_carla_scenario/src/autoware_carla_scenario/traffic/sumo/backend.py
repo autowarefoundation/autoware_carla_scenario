@@ -2216,27 +2216,62 @@ class SumoTrafficBackend(TrafficBackend):
 
         SUMO takes a ``changeLane`` to a lane there is not and ignores it, and
         its change permissions of a lane there is not are every class's.  A
-        stretched crossing is steered on the edge the vehicle is on, so that
-        edge is asked.  A lane change asked of SUMO *along_route*
-        (``changeLane``) is not: SUMO checks its lane index against the edge
-        the vehicle is on at each step of the lane change's duration, so a
-        lane the edge here lacks is changed into on an edge ahead that has it
-        (a road that widens past a junction).  That is refused only when no
-        edge left on its route, nor the one it is on, has the lane: the
-        widest of them, however far ahead, never refuses a change SUMO would
-        make.
+        stretched crossing is steered on the edge the vehicle is on, so the
+        lane has to be there.
+
+        A lane change asked of SUMO *along_route* (``changeLane``) is refused
+        only when the lane is not on the edge the vehicle is on and the road
+        ahead does not widen (:meth:`_wider_ahead`).  SUMO compares the
+        vehicle's lane index with the one asked for at each step of the lane
+        change's duration, so on a road that gains a lane, on either side,
+        the change is made where there is room for it: a lane index past the
+        edge's last lane, or -1, moves it over once the road is wider.  Such
+        a change is asked of SUMO as it always was, its target recorded as
+        SUMO's lane index (one off the edge, which SUMO reaches on another,
+        never reads as finished).  So is any on a junction's internal edge
+        narrower than the road it leads to.  A road ahead that only shifts
+        its lanes sideways, with as many as here, is not seen: a lane change
+        that SUMO would make there is refused.
         """
         tc = self._traci
-        lanes = int(tc.edge.getLaneNumber(str(tc.vehicle.getRoadID(sumo_id))))
-        if along_route and target_lane >= lanes:
-            route = tc.vehicle.getRoute(sumo_id)
-            # On a junction's internal edge, the index of the edge before it.
-            ahead = max(int(tc.vehicle.getRouteIndex(sumo_id)), 0)
-            for edge in route[ahead:]:
-                lanes = max(lanes, int(tc.edge.getLaneNumber(str(edge))))
+        here = str(tc.vehicle.getRoadID(sumo_id))
+        lanes = int(tc.edge.getLaneNumber(here))
         if 0 <= target_lane < lanes:
             return True
+        if along_route and self._wider_ahead(sumo_id, here, lanes):
+            return True
         logger.warning("SUMO: %s: no lane %s to change into", sumo_id, direction.value)
+        return False
+
+    def _wider_ahead(self, sumo_id: str, here: str, lanes: int) -> bool:
+        """Whether an edge left on *sumo_id*'s route, or a junction's internal
+        edge between two of them, has more lanes than the *lanes* of the edge
+        *here* it is on."""
+        tc = self._traci
+        route = [str(edge) for edge in tc.vehicle.getRoute(sumo_id)]
+        # On a junction's internal edge, the index of the edge before it.
+        route = route[max(int(tc.vehicle.getRouteIndex(sumo_id)), 0) :]
+        if any(int(tc.edge.getLaneNumber(edge)) > lanes for edge in route):
+            return True
+        # The internal lanes the route crosses junctions by, chained ones too.
+        crossing: list[str] = []
+        if here.startswith(":"):
+            crossing.append(str(tc.vehicle.getLaneID(sumo_id)))
+        for edge, following in zip(route, route[1:]):
+            for index in range(int(tc.edge.getLaneNumber(edge))):
+                for link in tc.lane.getLinks(f"{edge}_{index}"):
+                    if lane_edge(str(link[0])) == following and str(link[4]):
+                        crossing.append(str(link[4]))
+        seen: set[str] = set()
+        while crossing:
+            lane = crossing.pop()
+            if lane in seen or not lane.startswith(":"):
+                continue
+            seen.add(lane)
+            if int(tc.edge.getLaneNumber(lane_edge(lane))) > lanes:
+                return True
+            for link in tc.lane.getLinks(lane):
+                crossing.append(str(link[0]))
         return False
 
     def _lane_change_allowed(self, sumo_id: str, step: int) -> bool:

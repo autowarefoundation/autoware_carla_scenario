@@ -3948,17 +3948,18 @@ def test_a_lane_change_to_no_lane_drops_the_last_ones_target(
 @pytest.mark.parametrize(
     "direction", [LaneChangeDirection.LEFT, LaneChangeDirection.RIGHT]
 )
-def test_a_lane_change_asked_on_a_junction_is_checked_on_the_road_after_it(
+def test_a_lane_change_asked_on_a_narrower_junction_is_asked_of_sumo(
     crossroads: Path,
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
     direction: LaneChangeDirection,
 ) -> None:
-    """#4265: on a junction's internal edge, which has a lane of its own
-    here, SUMO makes a lane change asked for at once on the edge the route
-    goes on to; whether there is a lane to change into is asked of that
-    edge, so a change to the left is still made there, and one off the
-    road's edge is refused."""
+    """#4265: on a junction's internal edge, which has one lane here, SUMO
+    makes a lane change asked for at once on the wider edge the route goes
+    on to.  The road ahead is wider than the edge the vehicle is on, so
+    either way is asked of SUMO, as before: the change to the left is made
+    there, and the one to the right, lane -1, is SUMO's to ignore and never
+    reads as finished."""
     from autoware_carla_scenario.traffic.sumo import backend as backend_module
 
     backend, world, _npc, _ego = _prepared(crossroads, tmp_path, npc_at=(-30.0, 5.25))
@@ -3979,31 +3980,32 @@ def test_a_lane_change_asked_on_a_junction_is_checked_on_the_road_after_it(
         with caplog.at_level("WARNING", logger=backend_module.__name__):
             backend.change_lane(entity, world, direction)
         refused = any("no lane" in r.getMessage() for r in caplog.records)
-        if direction is LaneChangeDirection.RIGHT:
-            assert refused
-            assert sumo_id not in backend._lane_targets
-            return
         assert not refused
-        assert backend._lane_targets[sumo_id] == 1
+        left = direction is LaneChangeDirection.LEFT
+        assert backend._lane_targets[sumo_id] == (1 if left else -1)
         for _ in range(200):
             ticks += 1
             backend.tick(world, ticks * 0.05)
             if vehicle.getLaneID(sumo_id) == f"{following}_1":
                 break
-        assert vehicle.getLaneID(sumo_id) == f"{following}_1"
+        assert vehicle.getLaneID(sumo_id) == f"{following}_{1 if left else 0}"
+        if not left:
+            assert not backend.lane_change_finished(entity, world)
     finally:
         backend.close()
 
 
 @needs_sumo
+@pytest.mark.parametrize("added", ["left", "right"])
 def test_a_lane_change_to_a_lane_the_road_ahead_has_is_still_asked_of_sumo(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, added: str
 ) -> None:
-    """#4265: SUMO checks a ``changeLane``'s lane index against the edge the
-    vehicle is on at each step of the lane change, so a lane the edge it is
-    on lacks is changed into on the wider road past the junction.  Asked
-    near the end of a two-lane edge for a third lane, the vehicle is still
-    sent there, as before, and settles on it."""
+    """#4265: SUMO compares a ``changeLane``'s lane index with the vehicle's
+    at each step of the lane change, so a lane the edge it is on lacks is
+    changed into on the wider road past the junction.  Asked near the end
+    of a two-lane edge, toward the lane the road gains -- on the left, a
+    third lane; on the right (a turn pocket), lane -1 here -- the vehicle is
+    still sent there, as before, and gets there."""
     import subprocess
 
     import libsumo
@@ -4021,8 +4023,14 @@ def test_a_lane_change_to_a_lane_the_road_ahead_has_is_still_asked_of_sumo(
         '<edge id="BC" from="B" to="C" numLanes="3" speed="13.89"/></edges>\n'
     )
     (tmp_path / "net.con.xml").write_text(
-        '<connections><connection from="AB" to="BC" fromLane="0" toLane="0"/>'
-        '<connection from="AB" to="BC" fromLane="1" toLane="1"/></connections>\n'
+        '<connections><connection from="AB" to="BC" fromLane="0" toLane="{0}"/>'
+        '<connection from="AB" to="BC" fromLane="1" toLane="{1}"/>'
+        "</connections>\n".format(*((0, 1) if added == "left" else (1, 2)))
+    )
+    from_lane, direction, to_lane = (
+        (1, LaneChangeDirection.LEFT, 2)
+        if added == "left"
+        else (0, LaneChangeDirection.RIGHT, 0)
     )
     subprocess.run(
         [
@@ -4042,8 +4050,8 @@ def test_a_lane_change_to_a_lane_the_road_ahead_has_is_still_asked_of_sumo(
     )
     (tmp_path / "routes.rou.xml").write_text(
         '<routes><route id="r" edges="AB BC"/><vehicle id="veh0" route="r" '
-        'depart="0" departLane="1" departPos="70" departSpeed="10"/>'
-        "</routes>\n"
+        'depart="0" departLane="{0}" departPos="70" departSpeed="10"/>'
+        "</routes>\n".format(from_lane)
     )
     net_file = tmp_path / "net.net.xml"
     backend = SumoTrafficBackend(SumoBackendConfig(scenario_vehicles="sumo"))
@@ -4072,17 +4080,25 @@ def test_a_lane_change_to_a_lane_the_road_ahead_has_is_still_asked_of_sumo(
         vehicle.setLaneChangeMode("veh0", 256)  # none of its own
         while vehicle.getLanePosition("veh0") < 81.0:
             libsumo.simulationStep()
-        assert vehicle.getLaneID("veh0") == "AB_1"
+        assert vehicle.getLaneID("veh0") == f"AB_{from_lane}"
         with caplog.at_level("WARNING"):
-            backend.change_lane(entity, None, LaneChangeDirection.LEFT)
+            backend.change_lane(entity, None, direction)
         assert not any("no lane" in r.getMessage() for r in caplog.records)
-        assert backend._lane_targets["veh0"] == 2
+        # As before: SUMO's lane index, -1 for the right.
+        assert backend._lane_targets["veh0"] == from_lane + (
+            1 if added == "left" else -1
+        )
         for _ in range(100):
             libsumo.simulationStep()
-            if backend.lane_change_finished(entity, None):
+            if vehicle.getLaneID("veh0") == f"BC_{to_lane}":
                 break
-        assert backend.lane_change_finished(entity, None)
-        assert vehicle.getLaneID("veh0") == "BC_2"
+        assert vehicle.getLaneID("veh0") == f"BC_{to_lane}"
+        if added == "left":
+            for _ in range(100):
+                libsumo.simulationStep()
+                if backend.lane_change_finished(entity, None):
+                    break
+            assert backend.lane_change_finished(entity, None)
     finally:
         libsumo.close()
 
