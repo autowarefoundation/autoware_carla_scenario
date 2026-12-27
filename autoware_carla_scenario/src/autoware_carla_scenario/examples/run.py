@@ -2462,6 +2462,35 @@ def metrics_heavy(cfg: DictConfig) -> bool | None:
     return check_flag("metrics.heavy", value)
 
 
+def metrics_record(cfg: DictConfig) -> list[str]:
+    """*cfg*'s ``metrics.record``: the metrics each run records whatever it is
+    judged on, each once, in the order given; none when unset or null
+    (docs/metrics.md, "Recording metrics without judging them").
+
+    Raises:
+        ValueError: naming ``metrics`` for a block that is not a mapping, or
+            ``metrics.record`` for a value that is not a list of metric keys.
+    """
+    from autoware_carla_scenario.metrics import BUILT_IN_METRICS  # noqa: PLC0415
+    from autoware_carla_scenario.utils.config import (  # noqa: PLC0415
+        checked_str_list,
+    )
+
+    value = _block(cfg, "metrics").get("record")
+    keys = list(dict.fromkeys(checked_str_list("metrics.record", value)))
+    for key in keys:
+        if key not in BUILT_IN_METRICS:
+            known = ", ".join(sorted(BUILT_IN_METRICS))
+            raise ValueError(f"metrics.record: {key!r} is not a metric; known: {known}")
+    return keys
+
+
+def add_recorded_metrics(cfg: DictConfig, scenario: BaseScenario) -> None:
+    """Have *scenario* record the metrics of *cfg*'s ``metrics.record``
+    (:func:`metrics_record`)."""
+    scenario._recorded_metrics = metrics_record(cfg)
+
+
 def apply_metrics(*cfgs: DictConfig) -> bool:
     """Turn the heavy CommonRoad metrics on or off as the first of *cfgs*
     that sets ``metrics.heavy`` (to ``true`` or ``false``) says; when none
@@ -5115,7 +5144,7 @@ CONFIG_BLOCK_KEYS: dict[str, frozenset[str]] = {
             "sensor_step_s",
         }
     ),
-    "metrics": frozenset({"heavy"}),
+    "metrics": frozenset({"heavy", "record"}),
     "canvas": frozenset({"config"}),
     # Only its port, read by _legacy_traffic_manager_options and
     # _traffic_manager_port; the rest of the TrafficManager's settings are
@@ -5340,6 +5369,7 @@ def build_scenario(
         add_background_traffic(cfg, scenario)
         add_environment(cfg, scenario)
         add_effect_measures(cfg, scenario)
+        add_recorded_metrics(cfg, scenario)
         return ego, scenario
 
     # Validate the name before doing any expensive work.
@@ -5373,6 +5403,7 @@ def build_scenario(
     add_background_traffic(cfg, scenario)
     add_environment(cfg, scenario)
     add_effect_measures(cfg, scenario)
+    add_recorded_metrics(cfg, scenario)
     return ego, scenario
 
 

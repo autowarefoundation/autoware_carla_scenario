@@ -201,6 +201,11 @@ class BaseScenario(ABC):
     #: measures them beside the ODD (``effects.samples``), for the drift
     #: view (openodd's docs/drift.md, "Effects: what a scenario sets up").
     _effect_measures: Dict[str, str]
+    #: The metrics each run records whatever it is judged on, from the
+    #: config's ``metrics.record`` (docs/metrics.md, "Recording metrics
+    #: without judging them").  No registration: a retry or a re-run keeps
+    #: them.
+    _recorded_metrics: List[str]
 
     def __init__(
         self,
@@ -294,6 +299,7 @@ class BaseScenario(ABC):
         self._weather_rules_default = None
         self._weather_rules_vehicles = []
         self._effect_measures = {}
+        self._recorded_metrics = []
 
     # ------------------------------------------------------------------
     # Ego construction

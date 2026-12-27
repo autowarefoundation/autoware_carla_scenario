@@ -1,23 +1,27 @@
-"""Log the collisions of the road users other than the ego, and walkers that fall.
+"""Log the road users' collisions, the ego's among them, and walkers that fall.
 
-The ego's collisions fail a run (:class:`~autoware_carla_scenario.conditions.CollisionCondition`);
+The ego's collisions fail a run when the scenario says so
+(:class:`~autoware_carla_scenario.conditions.CollisionCondition`);
 everyone else's go unremarked, though a scenario whose NPCs crash into each
 other, or knock a pedestrian over, is not the scenario that was written.
 :class:`NpcCollisionMonitor` makes them visible without judging them: each is
 logged as a warning and written to the trajectory log (``collision`` and
-``walker_fallen`` records).  Nothing is put right: a crashed vehicle is left
-where it is, and a fallen walker is taken out of the world once it has lain
+``walker_fallen`` records).  The ego's are written too, whatever conditions
+the scenario has, so every run's log says when the ego touched whom.
+Nothing is put right: a crashed vehicle is left where it is, and a fallen
+walker is taken out of the world once it has lain
 ``despawn_fallen_after_s`` seconds (:data:`FALLEN_DESPAWN_S` by default), or
 left where it is when that is ``None``.
 
 **Collisions** are heard the way the ego's condition hears its own: a
-``sensor.other.collision`` on each vehicle other than the ego, attached as
+``sensor.other.collision`` on each vehicle, the ego included, attached as
 the vehicle is first seen (the world's actors are listed once a second, not
-every tick).  A vehicle's sensor hears it hit another vehicle, a walker, or
-the ego; walker-to-walker contact and contact with map geometry are not
-recorded.  The two vehicles of one crash each report it, and a contact keeps
-reporting while it lasts: one pair's contact is recorded when it begins and
-again when it ends -- once no event has come from the pair for
+every tick).  A vehicle's sensor hears it hit another vehicle or a walker;
+walker-to-walker contact and contact with props or map geometry are not
+recorded.  The ego's own sensor is what hears it hit a walker, which has no
+sensor of its own.  The two vehicles of one crash each report it, and a
+contact keeps reporting while it lasts: one pair's contact is recorded when
+it begins and again when it ends -- once no event has come from the pair for
 :data:`REPEAT_S` seconds, or when the run ends with it still going
 (:meth:`NpcCollisionMonitor.finish`) -- with how long it lasted.  Each
 record's ``frame`` and ``t`` are one tick's: the tick that took the contact
@@ -86,7 +90,7 @@ _STANDING_LOOKS = 4
 
 @dataclass(frozen=True)
 class NpcCollision:
-    """A collision of a vehicle other than the ego, as the log records it.
+    """A collision of a vehicle, the ego or another, as the log records it.
 
     Attributes:
         frame: The world frame of the tick the record is of: the tick that
@@ -97,7 +101,8 @@ class NpcCollision:
         ids: The two actors' ids.
         impulse: The normal impulse's magnitude (N·s); at the end of a
             contact, the strongest during it.
-        ego: Whether one side is the ego (whose own condition fails the run).
+        ego: Whether one side is the ego (whose own condition, if the
+            scenario has one, fails the run).
         phase: ``"start"`` when the contact began, ``"end"`` when it ended.
         duration: How long (s) the contact lasted, at its end; ``None`` at
             its start.
@@ -203,7 +208,7 @@ def release_actor(actor_id: int) -> None:
 
 
 class NpcCollisionMonitor:
-    """Hears the collisions of every vehicle but the ego; sees walkers fall.
+    """Hears the collisions of every vehicle, the ego's too; sees walkers fall.
 
     Call :meth:`tick` once per world tick, :meth:`finish` once the ticks
     are over, and :meth:`close` before the world goes, as the runner does for
@@ -465,7 +470,9 @@ class NpcCollisionMonitor:
                     extent = float(actor.bounding_box.extent.z)
                     self._walkers[actor.id] = (math.nan, math.nan, math.nan, extent)
                 continue
-            if name == self._ego_role or actor.id in self._sensed:
+            # The ego too: its sensor is the only one that hears it hit a
+            # walker.  A contact two sensors hear is one pair's, recorded once.
+            if actor.id in self._sensed:
                 continue
             if blueprint is None:
                 blueprint = world.get_blueprint_library().find("sensor.other.collision")
