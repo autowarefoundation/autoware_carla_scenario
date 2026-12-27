@@ -2049,3 +2049,105 @@ def test_a_stray_route_driven_autonomously_is_stopped_then_cleared(
     _engage_and_report_ready(node)
     assert len(stops) == 1 and len(_clear_calls(node)) == 1
     assert bridge.is_ready()
+
+
+def _restart_and_clear_the_last_drive(
+    node: Any, bridge: GrpcAutowareBridgeServer, step: Callable[[], None]
+) -> GrpcAutowareBridgeServer:
+    """Restart *bridge* as a new session (goal x=150): the node, stepped by
+    *step*, stops the AUTONOMOUS drive, clears its SET route and routes the
+    new mission. Returns the new server, for the caller to close."""
+    port = bridge.port
+    assert port is not None
+    bridge.close()
+    second = _bridge_on(port)
+    second.configure(_INITIAL, BridgePose.from_yaw(150.0, 0.0, 0.0, 0.0))
+    stops = node.clients[_STOP_SERVICE].calls
+    clears = len(_clear_calls(node))
+    routes = len(_route_calls(node))
+    _repeat_until(step, lambda: stops)
+    assert not node._awaiting_cleared_state()  # noqa: SLF001
+    assert len(stops) == 1 and len(_clear_calls(node)) == clears
+    stops[-1][1].answer(True)
+    node._on_operation_mode_state(_operation_mode(1, False))  # noqa: SLF001 - STOP
+    assert len(_clear_calls(node)) == clears + 1
+    _clear_calls(node)[-1][1].answer(True)
+    assert len(_route_calls(node)) == routes  # the route reads SET still
+    node._on_route_state(_route_state(ROUTE_STATE_UNSET))  # noqa: SLF001
+    assert len(_route_calls(node)) == routes + 1
+    assert _xs(_route_calls(node)[-1][0])[1] == 150.0
+    return second
+
+
+def test_an_unset_ahead_of_the_clears_answer_leaves_nothing_to_wait_for(
+    node_module: types.ModuleType, fixed_bridge: GrpcAutowareBridgeServer
+) -> None:
+    """The UNSET arrives before the clear's answer: the route is set at once,
+    nothing waits for another UNSET, and the next session's reset still stops
+    and clears the last drive."""
+    fixed_bridge.configure(_INITIAL, _GOAL)
+    node = _node(node_module, fixed_bridge)
+    _a_stray_route_after_an_expired_request(node)
+    _tick_until(node, lambda: _clear_calls(node))
+    node._on_route_state(_route_state(ROUTE_STATE_UNSET))  # noqa: SLF001
+    assert len(_route_calls(node)) == 3  # set at once
+    _clear_calls(node)[-1][1].answer(True)
+    assert not node._awaiting_cleared_state()  # noqa: SLF001
+    _route_calls(node)[-1][1].answer(True)
+    node._on_route_state(_route_state(ROUTE_STATE_SET))  # noqa: SLF001
+    node._on_operation_mode_state(_operation_mode(1, False))  # noqa: SLF001
+    _engage_and_report_ready(node)
+    assert fixed_bridge.is_ready() and len(_clear_calls(node)) == 1
+
+    def _step() -> None:
+        """The route watch, which meets the new session, then the tick."""
+        timers = _active(node, node._watch_route) or _active(node, node._tick)  # noqa: SLF001
+        timers[0].callback()
+
+    second = _restart_and_clear_the_last_drive(node, fixed_bridge, _step)
+    second.close()
+
+
+def test_a_reset_while_a_clear_awaits_its_unset_stops_and_clears(
+    node_module: types.ModuleType, fixed_bridge: GrpcAutowareBridgeServer
+) -> None:
+    """A clear answered while the route still reads SET, then a new session
+    with the route SET and the stack AUTONOMOUS: the wait does not cross the
+    reset, which stops the drive, clears the route and routes."""
+    fixed_bridge.configure(_INITIAL, _GOAL)
+    node = _node(node_module, fixed_bridge)
+    _a_stray_route_after_an_expired_request(node)
+    _tick_until(node, lambda: _clear_calls(node))
+    _clear_calls(node)[-1][1].answer(True)
+    assert node._awaiting_cleared_state()  # noqa: SLF001
+    node._on_operation_mode_state(  # noqa: SLF001
+        _operation_mode(OPERATION_MODE_AUTONOMOUS, True)
+    )
+
+    second = _restart_and_clear_the_last_drive(
+        node,
+        fixed_bridge,
+        node._tick,  # noqa: SLF001
+    )
+    try:
+        _route_calls(node)[-1][1].answer(True)
+        node._on_route_state(_route_state(ROUTE_STATE_SET))  # noqa: SLF001
+        _engage_and_report_ready(node)
+        assert second.is_ready()
+    finally:
+        second.close()
+
+
+def test_a_clear_awaits_its_unset_no_longer_than_step_timeout_s(
+    node_module: types.ModuleType, bridge: GrpcAutowareBridgeServer
+) -> None:
+    """The wait for the cleared route's UNSET is bounded by step_timeout_s."""
+    bridge.configure(_INITIAL, _GOAL)
+    node = _node(node_module, bridge)
+    _a_stray_route_after_an_expired_request(node)
+    _tick_until(node, lambda: _clear_calls(node))
+    _clear_calls(node)[-1][1].answer(True)
+    assert node._awaiting_cleared_state()  # noqa: SLF001
+    node._step_timeout_s = 0.0  # noqa: SLF001
+    assert not node._awaiting_cleared_state()  # noqa: SLF001
+    assert node._cleared_while_set_at is None  # noqa: SLF001

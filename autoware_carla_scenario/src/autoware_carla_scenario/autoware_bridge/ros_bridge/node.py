@@ -310,10 +310,12 @@ class ScenarioBridgeNode(Node):
         self._leftover_pending = False
         self._stop_requested = False
         self._leftover_clear_requested = False
-        # Set when a leftover clear is accepted, until a RouteState that is not
-        # SET arrives: until then a SET read is the cleared route's, which its
-        # UNSET has not replaced yet, not a stray one to clear again.
-        self._awaiting_cleared_state = False
+        # The monotonic time a leftover clear was accepted while the route still
+        # read SET, until a RouteState that is not SET arrives (or a reset, or
+        # step_timeout_s): until then a SET read is the cleared route's, which
+        # its UNSET has not replaced yet, not a stray one to clear again.  See
+        # _awaiting_cleared_state.
+        self._cleared_while_set_at: Optional[float] = None
         # Whether the AD API was up at the last check, for logging its changes
         # (under _lock: the tick and the route watch both check it).
         self._ad_api_was_up = False
@@ -797,6 +799,7 @@ class ScenarioBridgeNode(Node):
         self._stop_requested = False
         self._leftover_clear_requested = False
         self._leftover_pending = True
+        self._cleared_while_set_at = None
         if self._init_localization:
             # Initialized again from the new mission's initial pose; until the
             # AD API says it is, the last session's localization is no use.
@@ -938,7 +941,10 @@ class ScenarioBridgeNode(Node):
                 # runs (its route still waits for the state to read UNSET).
                 with self._lock:
                     self._leftover_pending = False
-                    self._awaiting_cleared_state = True
+                    # Only a SET still read is stale: an UNSET that came ahead
+                    # of this answer has nothing left to replace (#4302).
+                    if self._aggregator.route_set:
+                        self._cleared_while_set_at = time.monotonic()
             return
         # Rejected (e.g. service not settled yet / ERROR_PLANNER_UNREADY): clear
         # the latch so the next pass retries.
@@ -979,10 +985,10 @@ class ScenarioBridgeNode(Node):
         not to be this node's (:meth:`_clear_stray_route`): Autoware still has
         the route the last session set (or the stray one), which the AD API
         takes no new route over (set_route_points wants UNSET), and may still be
-        driving it, which it does not clear a route under.  So a stack still AUTONOMOUS is stopped
-        (``change_to_stop``), then a route that is not UNSET cleared
-        (``clear_route``); each is latched and retried on rejection as the
-        startup's steps are.  UNKNOWN waits: the planner is not up.
+        driving it, which it does not clear a route under.  So a stack still
+        AUTONOMOUS is stopped (``change_to_stop``), then a route that is not
+        UNSET cleared (``clear_route``); each is latched and retried on
+        rejection as the startup's steps are.  UNKNOWN waits: the planner is not up.
 
         Returns:
             Whether the new mission's startup may run.
@@ -998,7 +1004,7 @@ class ScenarioBridgeNode(Node):
         # A clear accepted and its UNSET still to come; or a request of ours
         # that owns, changes or clears the route still in flight: nothing is
         # stopped or cleared under it.
-        if self._awaiting_cleared_state or any(
+        if self._awaiting_cleared_state() or any(
             latch in self._inflight
             for latch in ("_route_requested", "_reroute_requested", "_clear_requested")
         ):
@@ -1020,6 +1026,23 @@ class ScenarioBridgeNode(Node):
                 "route clear (the last session's route)",
             )
         return False
+
+    def _awaiting_cleared_state(self) -> bool:
+        """Whether a leftover clear accepted under SET awaits its UNSET (``_lock``).
+
+        Set only when the route still read SET as the clear's answer came, so
+        an UNSET processed ahead of the answer leaves nothing to wait for;
+        dropped by the next RouteState that is not SET, by a reset
+        (:meth:`_reset_startup`), and after ``step_timeout_s`` in case that
+        RouteState never comes.
+        """
+        since = self._cleared_while_set_at
+        if since is None:
+            return False
+        if time.monotonic() - since >= self._step_timeout_s:
+            self._cleared_while_set_at = None
+            return False
+        return True
 
     def _ensure_localization(self) -> None:
         """(Re)issue ``/api/localization/initialize`` until the AD API accepts it.
@@ -1139,15 +1162,15 @@ class ScenarioBridgeNode(Node):
         ``RouteState``, so it is cleared and set again rather than adopted.
         Nothing is cleared for a mission that would not be routed after it
         (a re-route's set given up on), nor while a leftover clear accepted
-        awaits its UNSET (``_awaiting_cleared_state``): the SET read until then
-        is the cleared route's, and clearing it again could land after the
+        awaits its UNSET (:meth:`_awaiting_cleared_state`): the SET read until
+        then is the cleared route's, and clearing it again could land after the
         mission's new route.
         """
         mission = self._mission
         if mission is None or mission.version == self._abandoned_version:
             return
         # The route a leftover clear was accepted for, its UNSET still to come.
-        if self._awaiting_cleared_state:
+        if self._awaiting_cleared_state():
             return
         if self._route_accepted or any(
             latch in self._inflight
@@ -1383,7 +1406,7 @@ class ScenarioBridgeNode(Node):
         with self._lock:
             self._aggregator.update_routing(msg.state)
             if not self._aggregator.route_set:
-                self._awaiting_cleared_state = False
+                self._cleared_while_set_at = None
         self._advance()
 
     def _on_operation_mode_state(self, msg: OperationModeState) -> None:
