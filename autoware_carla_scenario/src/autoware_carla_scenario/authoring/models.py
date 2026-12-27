@@ -1923,12 +1923,13 @@ class RouteSearch(_Node):
         timeout: How long each case may run, from its match
             (:class:`RouteTimeout`); ``None`` keeps the document's
             ``timeout_seconds``.
-        ego_width_m: The width (m) of the vehicle the ego is driven as, its
-            bounding box on the server the cases run on: a match a lane of
-            which the ego drives in, outside junctions, is narrower than this
-            is skipped, by an expansion and by a run that was not expanded
-            alike (#4295).  Whoever expands reads it from the server (a
-            ``sweep.route.ego_width_m`` override); ``None`` checks no width.
+        ego_width_m: The width (m) of the ego the route has to hold: a
+            specified ego's (which the vehicle a server has nearest it need
+            not match), or the box of the vehicle the ego is driven as.  A
+            match a lane of which the ego drives in, outside junctions, is
+            narrower than this is skipped, by an expansion and by a run that
+            was not expanded alike (#4295, #4306).  ``None`` checks no
+            width.
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)

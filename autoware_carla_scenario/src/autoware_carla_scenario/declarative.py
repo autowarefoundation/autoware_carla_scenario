@@ -69,8 +69,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: CARLA's float's relative precision (single precision, 2^-23): a bounding
-#: box read twice from one server agrees to it (``_check_ego_width``).
+#: CARLA's float's relative precision (single precision, 2^-23): a width
+#: read from a box agrees with the same width written to it
+#: (``_check_ego_width``).
 _SINGLE_PRECISION = 2.0**-23
 
 __all__ = [
@@ -696,37 +697,53 @@ class DeclarativeScenario(BaseScenario):
         self._send_ego_along(match, placed_at)
 
     def _check_ego_width(self, declared: float) -> None:
-        """Refuse a route search's ``ego_width_m`` other than the width of
-        the vehicle the ego is driven as on this server (``ego.vehicle_type``,
-        its box read as :func:`~.entity.fit.blueprint_sizes` reads it): the
-        matches it skips are those of that width, and an expansion made with
-        another would have counted a different list (#4295).
+        """Say how a route search's ``ego_width_m`` compares with the vehicle
+        the ego is driven as on this server (``ego.vehicle_type``, its box read
+        as :func:`~.entity.fit.blueprint_sizes` reads it).
 
-        The box is CARLA's, in single precision, and whoever expanded read the
-        same one: equal to that precision.
-
-        Raises:
-            ValueError: If this server has no such vehicle, or its width is
-                not *declared*.
+        The width is the one the route has to hold -- a specified ego's,
+        which the vehicle a server has nearest it need not match (#4306).
+        An expansion and a run read it from the same document, so both count
+        the same list of matches whatever the vehicle (``match_index``);
+        nothing is refused.  A vehicle wider than *declared* is warned of: it
+        may drive out of a lane the search kept for the narrower width.
         """
         from .entity.fit import blueprint_sizes  # noqa: PLC0415
 
         blueprint = str(self.ego_config.vehicle_type)
         sizes = blueprint_sizes(self.world, [blueprint])
         if blueprint not in sizes:
-            raise ValueError(
-                f"DeclarativeScenario '{self._document.id}': route.ego_width_m "
-                f"is {declared:g} m, but this server has no {blueprint} "
-                "(ego.vehicle_type) to read the ego's width from"
+            logger.warning(
+                "DeclarativeScenario '%s': route.ego_width_m is %g m; this "
+                "server has no %s (ego.vehicle_type) to compare it with",
+                self._document.id,
+                declared,
+                blueprint,
             )
+            return
         width = sizes[blueprint][1]
-        if not math.isclose(width, declared, rel_tol=_SINGLE_PRECISION):
-            raise ValueError(
-                f"DeclarativeScenario '{self._document.id}': route.ego_width_m "
-                f"is {declared:g} m, but the ego ({blueprint}, ego.vehicle_type) "
-                f"is {width:g} m wide on this server: read it from the server "
-                "the cases run on"
+        if width > declared and not math.isclose(
+            width, declared, rel_tol=_SINGLE_PRECISION
+        ):
+            logger.warning(
+                "DeclarativeScenario '%s': the ego (%s, ego.vehicle_type) is "
+                "%g m wide, %g m wider than the route's ego_width_m (%g m): it "
+                "may leave a lane the route search kept",
+                self._document.id,
+                blueprint,
+                width,
+                width - declared,
+                declared,
             )
+            return
+        logger.info(
+            "DeclarativeScenario '%s': route.ego_width_m %g m, the ego (%s) "
+            "%g m wide",
+            self._document.id,
+            declared,
+            blueprint,
+            width,
+        )
 
     def _restore_configured_route(self) -> None:
         """Start laying the route from the ego's spawn, goal and waypoints as
