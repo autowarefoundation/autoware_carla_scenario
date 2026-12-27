@@ -260,13 +260,6 @@ class Limits:
     #: road plans crossed it on 2.5% of steps against 0.2% before. 0.75 keeps
     #: the approach under gradient while refusing to pay for a dawdle.
     speed_headroom_scale_mps: float = _default("limits", "speed_headroom_scale_mps")
-    #: Stop this far short of the reported traffic-light distance.
-    #:
-    #: Both are measured at the rig origin, the rear axle, so this is what
-    #: keeps the front bumper (`ego_front_m`, 3.75 m) short of the line. It
-    #: gives way only to the room a moving vehicle can no longer stop short
-    #: of -- see `perception.read_traffic_light`.
-    stop_line_margin_m: float = _default("limits", "stop_line_margin_m")
     #: A published route shorter than this ends where it ends, and the vehicle
     #: stops there (`stop_at_route_end`). The runtime publishes a fixed length
     #: of road ahead (`route_horizon_m`, 80 m) wherever the road goes on, so a
@@ -425,8 +418,9 @@ class Limits:
     #: speed takes, so at rest it is simply the distance left -- and this is
     #: therefore how close to the line the vehicle must come before it may
     #: settle. Small, because the stop station is already backed off from the
-    #: line by `stop_line_margin_m`, which is about the distance from the rear
-    #: axle to the bumper.
+    #: line by `ego_front_m`, the distance from the rear axle to the front
+    #: bumper: at rest within this of the station, the front is within it of
+    #: the line.
     #:
     #: Gating on the light alone instead, which is what this replaced, made a
     #: red light anywhere ahead a licence to stand still: standing still

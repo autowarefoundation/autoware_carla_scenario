@@ -308,7 +308,8 @@ pub fn pedestrians_at(
 /// the one it already stopped for, which it keeps stopping for while the
 /// pedestrian is there. One it can no longer stop before is left to
 /// `collision_free`. The stop is placed as a red light's is
-/// ([`stop_short_of`]), `stop_line_margin_m` short of the near edge.
+/// ([`stop_short_of`]): its front (`Limits::ego_front_m` ahead of the rear
+/// axle) at the near edge.
 ///
 /// Pedestrians that only stand beyond the ends, the ego having stood at
 /// the crosswalk for them -- at or under `standstill_mps`, within
@@ -515,8 +516,29 @@ mod tests {
         // On the far half: not in the ego's lane, still on the crosswalk.
         let reading = run.step(0, 0.0, 5.0, &[pedestrian(42.0, 6.0, 0.0)]);
         assert!(reading.active);
-        assert_eq!(reading.margin_m, run.config.limits.stop_line_margin_m);
-        assert!((reading.stop_station_m - 36.0).abs() < 1e-9);
+        assert_eq!(reading.margin_m, run.config.limits.ego_front_m());
+        assert!((reading.stop_station_m - (40.0 - run.config.limits.ego_front_m())).abs() < 1e-9);
+    }
+
+    /// A long vehicle (a bus: the fuso.mitsubishi's front is 5.80 m ahead of
+    /// its rear axle) stops with its front at the near edge, not over it:
+    /// the margin is its own front, measured from the rear axle.
+    #[test]
+    fn a_long_vehicle_stops_with_its_front_short_of_the_near_edge() {
+        let mut run = Run::new(40.0);
+        run.config.limits.ego_length_m = 8.184;
+        run.config.limits.ego_width_m = 3.16;
+        run.config.limits.ego_rear_axle_to_centre_m = 1.711;
+        let front = run.config.limits.ego_front_m();
+        assert!((front - 5.803).abs() < 1e-9);
+        let reading = run.step(0, 0.0, 5.0, &[pedestrian(42.0, 6.0, 0.0)]);
+        assert!(reading.active);
+        assert!((reading.margin_m - front).abs() < 1e-9);
+        assert!((reading.stop_station_m + front - 40.0).abs() < 1e-9);
+        // Still held there while the pedestrian is on it.
+        let held = run.step(100_000, 40.0 - front, 0.0, &[pedestrian(42.0, 4.0, 0.0)]);
+        assert!(held.active);
+        assert!(held.stop_station_m + front <= 40.0 + 1e-9);
     }
 
     #[test]
@@ -555,7 +577,7 @@ mod tests {
     #[test]
     fn waiting_then_crossing_then_gone() {
         let mut run = Run::new(40.0);
-        let stop = 36.0;
+        let stop = 40.0 - run.config.limits.ego_front_m();
         // Approaching: the pedestrian waits 1 m beyond the kerb-side end.
         let r = run.step(0, 10.0, 5.0, &[pedestrian(42.0, -9.0, 0.0)]);
         assert!(r.active);
@@ -597,7 +619,7 @@ mod tests {
         run.crosswalk.outline = vec![[40.0, -9.5], [44.0, -9.5], [44.0, 9.5], [40.0, 9.5]];
         run.crosswalk.road_ends = Some(run.crosswalk.ends);
         run.crosswalk.ends = [[[40.0, -9.5], [44.0, -9.5]], [[40.0, 9.5], [44.0, 9.5]]];
-        let stop = 36.0;
+        let stop = 40.0 - run.config.limits.ego_front_m();
         // Waiting on the pavement part of the outline: at the crosswalk.
         let mut t = 0;
         assert!(
@@ -637,7 +659,9 @@ mod tests {
     #[test]
     fn standing_beyond_an_end_is_waited_for_only_so_long() {
         let mut run = Run::new(40.0);
-        let stop = 36.0;
+        // Standing a little short of the stop (within `at_stop_m`), so that
+        // moving off it keeps the front short of the near edge.
+        let stop = 40.0 - run.config.limits.ego_front_m() - 0.5;
         let waiting = [pedestrian(42.0, -9.0, 0.0)];
         let patience = run.config.crosswalk.kerb_patience_s;
         let mut t = 0;
@@ -700,7 +724,7 @@ mod tests {
         );
         assert!(reading.active);
         assert_eq!(found.id, Some(8));
-        assert!((reading.stop_station_m - 76.0).abs() < 1e-9);
+        assert!((reading.stop_station_m - (80.0 - two.config.limits.ego_front_m())).abs() < 1e-9);
     }
 
     #[test]

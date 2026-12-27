@@ -270,10 +270,15 @@ penalty stays linear and unbounded; only the reward for surplus is capped.
 
 `stop_slack` is the room left before the *stop station*, less what stopping
 from the plan's speed takes (`v²/2b + v·b/2j`, `Limits.stopping_distance_m`).
-The stop station is the reported distance to the line less
-`stop_line_margin_m`, 4 m.  Both are measured at the rig origin, the rear
-axle, so the margin is what keeps the front bumper (3.75 m ahead of it) short
-of the line.  Amber is treated as red.
+The stop station is the reported distance to the line less the ego's
+front, `Limits.ego_front_m`: both are measured at the rig origin, the rear
+axle, and the front bumper is that far ahead of it (`ego_rear_axle_to_centre_m
++ ego_length_m / 2`; 3.75 m by default, 5.80 m on a vehicle.fuso.mitsubishi,
+from the box and rear axle the session declares).  So the margin stops the
+front at the line, whatever the vehicle; nothing else is added.  (It was a
+fixed `stop_line_margin_m`, 4 m, which kept a car's front 0.25 m short and a
+bus's 1.8 m over a crosswalk, #4337.)  `gate_magnitude_m` must exceed it.
+Amber is treated as red.
 
 The margin gives way only to what can no longer be stopped short of: it is
 never more than the distance less `Limits.stop_room_m`, the most room this
@@ -297,9 +302,9 @@ hardest allowed stop violated the rule: closed loop, a light turning red with
 This replaced `min(margin, 0.5 · distance)` of the live distance, which within
 two margins of the line put the stop station halfway to it, so it slid
 forward as the vehicle crept: a red light 30 m ahead stopped the rear axle at
-28.1 m rather than 26 m.  Now it stops at 25.5 m -- short of 26 by less than
-`liveness_stop_gap_m`, the room `makes_progress` lets a stopped vehicle leave
-(#1147).
+28.1 m rather than 26 m (the 4 m margin then).  Now it stopped at 25.5 m --
+short of 26 by less than `liveness_stop_gap_m`, the room `makes_progress`
+lets a stopped vehicle leave (#1147).
 
 ### `stop_at_stop_line` — hard, weight 6, margin 0.5
 ```
@@ -312,8 +317,8 @@ once the vehicle has stood at it for `stop_sign.dwell_s` (1 s).
 `sign_slack` and `sign_gate` are `stop_slack` and `light_gate` for that
 line: the room left before its stop station, less what stopping from the
 plan's speed takes, and the same ±20 m gate.  The stop station is the line
-less `stop_line_margin_m`, and the margin gives way as it does for a light,
-so the front bumper stops short of the line.  `makes_progress` asks for
+less `ego_front_m`, and the margin gives way as it does for a light, so the
+front bumper stops at the line, not over it.  `makes_progress` asks for
 ground only up to the nearer of the two stop stations.
 
 Where the line is comes from the map, not from the wire, which carries
@@ -373,9 +378,9 @@ across -- not only out of the ego's own lane.
 for the crosswalk: the room left before its stop station, less what stopping
 from the plan's speed takes, and the same ±20 m gate.  The stop station is
 the crosswalk's near edge -- where the ego's front, `ego_width_m` wide
-across the route, first touches it -- less `stop_line_margin_m`, and the
-margin gives way as it does for a light, so the front bumper stops short of
-the crosswalk.  A crosswalk the route crosses askew (at a junction's far
+across the route, first touches it -- less `ego_front_m`, and the margin
+gives way as it does for a light, so the front bumper stops at the near
+edge, not over the crosswalk.  A crosswalk the route crosses askew (at a junction's far
 side, often by 20 degrees and more) is reached by a front corner before the
 route itself enters it, by half the ego's width times the tangent of the
 skew: where the route enters it, a front corner would stand over it.  `makes_progress` asks for ground

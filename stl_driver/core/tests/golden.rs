@@ -727,7 +727,8 @@ fn write(name: &str, fixture: &Value) {
 }
 
 /// Rewrite the expectations of the rollout fixtures, of the optimizer's
-/// search cases and acceleration parameters, and of the policy's steps from
+/// search cases and acceleration parameters, of the policy's steps and of
+/// the traffic lights' stops from
 /// the Rust core, their inputs, parameters and seeds kept
 /// as `gen_golden.py` wrote them. Run by hand, after a change to the rollout
 /// those fixtures hold the core to:
@@ -742,7 +743,9 @@ fn write(name: &str, fixture: &Value) {
 /// acceleration profile clamped between the knots rather than at them
 /// (autowarefoundation/autoware_carla_scenario#4269), and a plan's
 /// acceleration envelope from a fraction of the comfort bounds to the vehicle's
-/// tracking error inside them (#4293). Every other fixture is still Python's.
+/// tracking error inside them (#4293). The traffic lights' stops of the
+/// perception fixture too: a stop is the ego's front short of its line, no
+/// longer a fixed 4 m margin. Every other fixture is still Python's.
 #[test]
 #[ignore]
 fn rewrite_the_rollout_and_search_fixtures() {
@@ -914,6 +917,36 @@ fn rewrite_the_rollout_and_search_fixtures() {
         }
     }
     write("policy", &fixture);
+
+    // The traffic lights' stops: only what has moved past the tolerance.
+    let mut fixture = load("perception");
+    let station0 = num(&fixture["station0_m"]);
+    let mut previous: Option<TrafficLight> = None;
+    for case in fixture["lights"].as_array_mut().unwrap() {
+        let observation: LightObservation =
+            de(&serde_json::json!({"state": case["state"], "distance_m": case["distance_m"]}));
+        let anchor: Option<Pose> = (!case["anchor"].is_null()).then(|| de(&case["anchor"]));
+        let light = read_traffic_light(
+            Some(&observation),
+            station0,
+            &config,
+            num(&case["speed_mps"]),
+            num(&case["accel_mps2"]),
+            anchor.as_ref(),
+            previous.as_ref(),
+        );
+        let expected = case["light"].as_object_mut().unwrap();
+        for (key, got) in [
+            ("stop_station_m", jnum(light.stop_station_m)),
+            ("margin_m", jnum(light.margin_m)),
+        ] {
+            if !within(&got, &expected[key], F32) {
+                expected.insert(key.into(), got);
+            }
+        }
+        previous = Some(light);
+    }
+    write("perception", &fixture);
 }
 
 // -- frenet, signalling, passing, fallback, road ----------------------------------

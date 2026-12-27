@@ -116,14 +116,6 @@ pub struct Limits {
     /// gradient while refusing to pay for a dawdle.
     #[serde(with = "crate::jsonf::num")]
     pub speed_headroom_scale_mps: f64,
-    /// Stop this far short of the reported traffic-light distance.
-    ///
-    /// Both are measured at the rig origin, the rear axle, so this is what
-    /// keeps the front bumper (`ego_front_m`, 3.75 m) short of the line. It
-    /// gives way only to the room a moving vehicle can no longer stop short
-    /// of -- see `perception::read_traffic_light`.
-    #[serde(with = "crate::jsonf::num")]
-    pub stop_line_margin_m: f64,
     /// A published route shorter than this ends where it ends, and the
     /// vehicle stops there (`stop_at_route_end`). The runtime publishes a
     /// fixed length of road ahead (80 m) wherever the road goes on, so a
@@ -263,7 +255,8 @@ pub struct Limits {
     #[serde(with = "crate::jsonf::num")]
     pub liveness_clearance_m: f64,
     /// How little room to stop must be left before a red light excuses being
-    /// stopped rather than merely slowing: how close to the line the vehicle
+    /// stopped rather than merely slowing: how close to its stop station
+    /// (`ego_front_m` short of the line, the front at the line) the rear axle
     /// must come before it may settle.
     #[serde(with = "crate::jsonf::num")]
     pub liveness_stop_gap_m: f64,
@@ -330,7 +323,6 @@ impl Default for Limits {
             speed_tolerance_mps: 0.5,
             default_speed_limit_mps: 13.9,
             speed_headroom_scale_mps: 0.75,
-            stop_line_margin_m: 4.0,
             route_ends_within_m: 60.0,
             collision_margin_m: 0.6,
             rss_response_s: 0.5,
@@ -472,11 +464,16 @@ impl Limits {
                 py_float(self.gate_magnitude_m)
             )));
         }
-        if self.gate_magnitude_m <= self.stop_line_margin_m {
-            return Err(Error::new(
-                "gate_magnitude_m must exceed stop_line_margin_m, or ordinary \
-                 stop-line overshoots would be clipped",
-            ));
+        // A stop station is `ego_front_m` short of its line
+        // (`perception::stop_short_of`): a plan overrunning it with its front
+        // still short of the line reads a slack down to `-ego_front_m`, which
+        // `-gate` must not clip.
+        if self.gate_magnitude_m <= self.ego_front_m() {
+            return Err(Error::new(format!(
+                "gate_magnitude_m must exceed ego_front_m ({}), how far short of a \
+                 line the ego stops, or ordinary stop-line overshoots would be clipped",
+                py_float(self.ego_front_m())
+            )));
         }
         if !self.route_ends_within_m.is_finite() || self.route_ends_within_m < 0.0 {
             return Err(Error::new(format!(
