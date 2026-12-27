@@ -307,6 +307,10 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: What the policy is told the ego accelerates at: Autoware's estimate,
         #: not CARLA's per-step one.
         self._acceleration = AccelerationEstimate()
+        #: The ego's initial speed, m/s, while the session has opened on the
+        #: ego standing still and the runner has yet to set it going at it
+        #: (no run-up); ``None`` once it has, or with nothing to wait for.
+        self._initial_speed_pending: Optional[float] = None
         #: The turn indicators last lit at the policy's request; ``NO_COMMAND``
         #: until it asks for any.
         self._turn_indicator: TurnIndicator = TurnIndicator.NO_COMMAND
@@ -505,6 +509,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._attach_cameras(world, actor)
         self._world = world
         self._acceleration.reset()
+        self._initial_speed_pending = None
         self._turn_indicator = TurnIndicator.NO_COMMAND
         self._pending_indicator = None
         # A new session: nothing of a previous run's plans or control state.
@@ -593,6 +598,13 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             # pose here would duplicate the first observation and route.
             return
         observation = self._ego_observation(actor)
+        initial = self._initial_speeds.get(actor.id, 0.0)
+        if initial > 0.0 and observation.speed_mps < initial:
+            # The runner sets the ego going at its initial speed after this
+            # frame, from standing (#2927): that jump is no acceleration of the
+            # ego's, and differenced into the estimate it read as the envelope's
+            # full acceleration on the first plan.
+            self._initial_speed_pending = initial
         self._pending_egomotion = [observation]
         self._submit_route(actor, observation)
 
@@ -1179,9 +1191,14 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
     def _ego_observation(self, actor: "carla.Actor") -> EgoObservation:
         """Return the ego's state at the current simulation time: its own
         motion as CARLA measures it, through the run-up as after it."""
-        return self._acceleration(
-            ego_observation(actor, self._sim_time_us, self._rear_axle_offset_m)
-        )
+        raw = ego_observation(actor, self._sim_time_us, self._rear_axle_offset_m)
+        if self._initial_speed_pending is not None and raw.speed_mps > 0.0:
+            # The first observation at the initial speed the runner set: the
+            # estimate starts here, at zero, as a session that opened at that
+            # speed would.
+            self._initial_speed_pending = None
+            self._acceleration.reset()
+        return self._acceleration(raw)
 
     def _submit_route(self, actor: "carla.Actor", observation: EgoObservation) -> None:
         """Send the road ahead of the ego to the policy.

@@ -1911,6 +1911,33 @@ def test_the_clock_follows_the_frames_across_the_brake_release_after_a_run_up(
     assert times == sorted(times) and min(times) >= 0
 
 
+def test_the_initial_speed_set_after_the_session_opens_is_no_acceleration() -> None:
+    """The session opens on the ego standing still, and the runner then sets
+    it going at its initial speed (#2927). Differenced into the acceleration
+    estimate, that jump read as the envelope's full acceleration on the first
+    plan, and a bus 43 m short of a stop at 10.9 m/s braked at 4 m/s^2 on it.
+    The estimate starts at the first observation at speed instead; the ego's
+    own acceleration after it still counts."""
+    entity, client = _entity()
+    actor = entity.actor
+    assert isinstance(actor, MagicMock)
+    actor.id = 1
+    entity.set_initial_speeds({1: 10.0})
+    world = _world_with_route()
+    entity.on_scenario_start(world)
+    actor.get_velocity.return_value = SimpleNamespace(x=10.0, y=0.0, z=0.0)
+    for tick in range(3):
+        entity.on_tick(world, tick * _TICK_S)
+    observations = [obs for batch in client.egomotion for obs in batch]
+    at_speed = [obs for obs in observations if obs.speed_mps > 0.0]
+    assert at_speed
+    assert all(obs.linear_acceleration[0] == pytest.approx(0.0) for obs in at_speed)
+    actor.get_velocity.return_value = SimpleNamespace(x=10.5, y=0.0, z=0.0)
+    entity.on_tick(world, 3 * _TICK_S)
+    latest = entity._ego_observation(actor)  # noqa: SLF001 - the estimate the policy is sent
+    assert latest.linear_acceleration[0] > 0.0
+
+
 @pytest.mark.usefixtures("_map_frame_without_a_map")
 def test_a_stack_that_never_comes_up_ends_the_run() -> None:
     entity, client = _bridged_entity(
