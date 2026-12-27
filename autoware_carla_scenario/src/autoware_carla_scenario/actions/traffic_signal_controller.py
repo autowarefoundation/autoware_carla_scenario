@@ -44,6 +44,10 @@ class TrafficSignalControllerAction(BaseAction):
     scenario that wants it makes it by naming a phase whose duration is long
     enough, or by declaring a controller with one phase.
 
+    The phase it jumps to counts as shown on the tick the jump lands, once,
+    for :class:`~autoware_carla_scenario.TrafficSignalControllerCondition` --
+    a 0 s phase too, which the cycle leaves within that tick (#4258).
+
     Args:
         controller: Name of the controller, as declared in the document under
             ``map.traffic_signal_controllers``.
@@ -86,7 +90,11 @@ class TrafficSignalControllerAction(BaseAction):
                 )
             return
 
-        if controller.change_phase_to(self._phase, world):
+        # A pre-tick action jumps ahead of the controller's own tick, which
+        # then counts a 0 s phase it leaves at once as shown (#4258); a
+        # post-tick one jumps after it, and its phase is the current one.
+        pre_tick = self.timing is not TickTiming.POST_TICK
+        if controller.change_phase_to(self._phase, world, pre_tick=pre_tick):
             logger.info(
                 "TrafficSignalControllerAction [%s]: '%s' now in phase '%s'",
                 self.label,

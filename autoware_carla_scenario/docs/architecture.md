@@ -1002,7 +1002,12 @@ way (#2805): it sets the named phase's lights, and the run's first tick starts
 the cycle in that phase, for its full `duration_seconds`, without setting them
 again. The wait is not counted against it, and a controller offset from this one
 measures its delay from the run's first tick. A jump during the run starts the
-phase's duration at the jump.
+phase's duration at the jump, and its phase counts as shown on the tick the jump
+lands, once, a 0 s phase included (#4258): a pre-tick action's jump lands ahead
+of the controller's own tick, which leaves a 0 s phase at once and counts it as
+passed for the conditions read until the next tick, as it counts a 0 s phase
+the cycle passes; a post-tick action's jump is the current phase for every
+condition read until then.
 
 A `traffic_signal` card on a light a controller's phases drive therefore holds
 only **until that controller's next phase change**, which sets every light the
