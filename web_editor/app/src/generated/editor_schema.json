@@ -474,6 +474,17 @@
             ],
             "default": null
           },
+          "specified_vehicle": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SpecifiedVehicle"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "initial_speed_kmh": {
             "anyOf": [
               {
@@ -1835,6 +1846,92 @@
           }
         },
         "title": "SpawnSpec",
+        "type": "object"
+      },
+      "SpecifiedVehicle": {
+        "additionalProperties": false,
+        "description": "The vehicle a scenario's specification says the ego is, in metres.\n\nA specification may give its ego's real size and how tight it turns (an\nL4 bus's ``vehicle_info``); the runtime drives whichever vehicle\n``ego.vehicle_type`` names, which need not match it.  The document keeps\nthe specified one, so whoever runs it can choose the nearest vehicle,\nhold the route to its width (:attr:`RouteSearch.ego_width_m`) and give\nthe driver its turning limit, and can say how far the run's vehicle is\nfrom it (#4311).  Nothing at run time reads it.\n\nAttributes:\n    category: The vehicle's category (``bus``, ``passenger_car``, ...),\n        as the specification names it; ``None`` names none.\n    length_m: Overall length.\n    width_m: Overall width.\n    height_m: Overall height; ``None`` gives none.\n    wheelbase_m: Front axle to rear axle; ``None`` gives none.\n    wheel_tread_m: Front wheels' track, centre to centre; ``None`` gives\n        none.\n    minimum_turning_radius_m: The radius the outer front wheel's centre\n        draws at full lock; ``None`` gives none.",
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Category"
+          },
+          "length_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Length M",
+            "type": "number"
+          },
+          "width_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Width M",
+            "type": "number"
+          },
+          "height_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Height M"
+          },
+          "wheelbase_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Wheelbase M"
+          },
+          "wheel_tread_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Wheel Tread M"
+          },
+          "minimum_turning_radius_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Minimum Turning Radius M"
+          }
+        },
+        "required": [
+          "length_m",
+          "width_m"
+        ],
+        "title": "SpecifiedVehicle",
         "type": "object"
       },
       "SpeedRange": {
@@ -13481,6 +13578,7 @@
           "title": "Ego",
           "vehicle_type": "vehicle.mini.cooper",
           "size": null,
+          "specified_vehicle": null,
           "initial_speed_kmh": 10.0,
           "spawn": {
             "mode": "fixed",
@@ -13511,6 +13609,7 @@
           "title": "NPC1",
           "vehicle_type": "vehicle.mini.cooper",
           "size": null,
+          "specified_vehicle": null,
           "initial_speed_kmh": 30.0,
           "spawn": {
             "mode": "fixed",
@@ -13679,6 +13778,7 @@
           "title": "Ego",
           "vehicle_type": "vehicle.mini.cooper",
           "size": null,
+          "specified_vehicle": null,
           "initial_speed_kmh": 0.0,
           "spawn": {
             "mode": "fixed",

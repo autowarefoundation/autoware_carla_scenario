@@ -2136,6 +2136,13 @@ def _check_entity(
     """
     _check_entity_numbers(out, path, entity)
     _check_goal(out, path, entity, routed=routed_goal)
+    if entity.specified_vehicle is not None and entity.kind != "ego":
+        out.error(
+            f"{path}.specified_vehicle",
+            "Only the ego has a specified vehicle: the specification's ego, "
+            "which nothing reads on another entity.",
+            entity.id,
+        )
     _check_model(out, path, entity)
     _check_color(out, path, entity)
     _check_unread_fields(out, path, entity)

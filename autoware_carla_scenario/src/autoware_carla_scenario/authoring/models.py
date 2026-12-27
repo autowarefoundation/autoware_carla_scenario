@@ -80,6 +80,7 @@ __all__ = [
     "ChoosableKind",
     "Entity",
     "EntitySize",
+    "SpecifiedVehicle",
     "KindChoice",
     "KindOption",
     "ModelChoice",
@@ -679,6 +680,51 @@ class EntitySize(_Node):
         return self.length, self.width
 
 
+class SpecifiedVehicle(_Node):
+    """The vehicle a scenario's specification says the ego is, in metres.
+
+    A specification may give its ego's real size and how tight it turns (an
+    L4 bus's ``vehicle_info``); the runtime drives whichever vehicle
+    ``ego.vehicle_type`` names, which need not match it.  The document keeps
+    the specified one, so whoever runs it can choose the nearest vehicle,
+    hold the route to its width (:attr:`RouteSearch.ego_width_m`) and give
+    the driver its turning limit, and can say how far the run's vehicle is
+    from it (#4311).  Nothing at run time reads it.
+
+    Attributes:
+        category: The vehicle's category (``bus``, ``passenger_car``, ...),
+            as the specification names it; ``None`` names none.
+        length_m: Overall length.
+        width_m: Overall width.
+        height_m: Overall height; ``None`` gives none.
+        wheelbase_m: Front axle to rear axle; ``None`` gives none.
+        wheel_tread_m: Front wheels' track, centre to centre; ``None`` gives
+            none.
+        minimum_turning_radius_m: The radius the outer front wheel's centre
+            draws at full lock; ``None`` gives none.
+    """
+
+    category: Optional[str] = None
+    length_m: float = Field(gt=0.0, allow_inf_nan=False)
+    width_m: float = Field(gt=0.0, allow_inf_nan=False)
+    height_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
+    wheelbase_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
+    wheel_tread_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
+    minimum_turning_radius_m: Optional[float] = Field(
+        default=None, gt=0.0, allow_inf_nan=False
+    )
+
+    _not_bools = field_validator(
+        "length_m",
+        "width_m",
+        "height_m",
+        "wheelbase_m",
+        "wheel_tread_m",
+        "minimum_turning_radius_m",
+        mode="before",
+    )(_refuse_bool)
+
+
 class ModelChoice(_Node):
     """A ``vehicle_type`` chosen for each case: ``choices[by]``.
 
@@ -801,6 +847,9 @@ class Entity(_Node):
     vehicle_type: Union[str, ModelChoice] = "vehicle.mini.cooper"
     #: The box a ``vehicle_type: auto`` vehicle is to fill (a recorded one).
     size: Optional[EntitySize] = None
+    #: The ego's alone: the vehicle the specification says it is
+    #: (:class:`SpecifiedVehicle`); ``None`` says none.
+    specified_vehicle: Optional[SpecifiedVehicle] = None
     #: km/h; may be an expression over the document's parameters.
     initial_speed_kmh: NumberOrExpression = 0.0
     spawn: SpawnSpec = Field(default_factory=SpawnSpec)

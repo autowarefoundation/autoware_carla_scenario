@@ -52,6 +52,11 @@ NOT_RUNTIME = {
     "kind": "chooses which entity is built; every case below is run per kind",
     "title": "a display name for the editor and reports",
     "spawn": "a container; its own fields are checked one by one",
+    "specified_vehicle": (
+        "the specification's ego vehicle, a record for the tools that choose"
+        " the run vehicle; the validator refuses it on any other entity"
+        " (test_specified_vehicle.py)"
+    ),
 }
 
 
