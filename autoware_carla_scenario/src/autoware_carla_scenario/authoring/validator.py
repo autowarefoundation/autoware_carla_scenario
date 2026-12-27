@@ -4239,6 +4239,8 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
     route = document.route
     segments = len(route.segments) if route is not None else 0
     junctions = route.junction_count if route is not None else 0
+    # Each segment's kind: a segment:K:crosswalk anchor needs a lane one.
+    kinds = [segment.kind for segment in route.segments] if route is not None else []
     if route is not None:
         if not route.segments:
             out.error("route.segments", "A route search needs at least one segment.")
@@ -4275,7 +4277,7 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
         # anchor is (#3543); a null one is the route's start.
         for number, stop in enumerate(route.ego_stops):
             where = f"route.ego_stops[{number}].anchor"
-            problem = anchor_problem(stop.anchor, segments, junctions)
+            problem = anchor_problem(stop.anchor, segments, junctions, kinds)
             if problem is not None:
                 out.error(where, f"Ego stop: {problem}.")
                 continue
@@ -4299,11 +4301,10 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
         except ValueError:
             return  # already reported against the field
         for number, row in enumerate(rows, start=1):
-            problem = anchor_problem(row.get("anchor"), segments, junctions)
+            problem = anchor_problem(row.get("anchor"), segments, junctions, kinds)
             lane_segment = row.get("segment")
             if problem is None and lane_segment is not None:
                 # A crosswalk across a lane segment: its junction is not read.
-                kinds = [segment.kind for segment in route.segments]
                 if not 0 <= lane_segment < len(kinds) or kinds[lane_segment] != "lane":
                     problem = (
                         f"segment {lane_segment}: the route search's segment "
@@ -4411,7 +4412,7 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 node.id,
             )
             continue
-        problem = anchor_problem(node.params.get("anchor"), segments, junctions)
+        problem = anchor_problem(node.params.get("anchor"), segments, junctions, kinds)
         if problem is not None:
             out.error(f"{path}.anchor", f"{title}: {problem}.", node.id)
             continue

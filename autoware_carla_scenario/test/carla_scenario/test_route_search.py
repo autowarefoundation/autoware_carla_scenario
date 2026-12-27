@@ -625,6 +625,14 @@ class TestParsing:
         with pytest.raises(ValueError, match="counted within a turn"):
             parse_cross("left:any:1")
         assert anchor_problem("cross:0:left:straight:2", 3, 1) is None
+        # A segment's crosswalk is a lane segment's (#4292); without the
+        # kinds only the index is checked.
+        kinds = ["lane", "junction", "lane"]
+        problem = anchor_problem("segment:1:crosswalk", 3, 1, kinds)
+        assert problem is not None and "segment 1 is no lane segment" in problem
+        assert anchor_problem("segment:2:crosswalk", 3, 1, kinds) is None
+        assert anchor_problem("segment:1:end", 3, 1, kinds) is None
+        assert anchor_problem("segment:1:crosswalk", 3, 1) is None
         match = RouteMatch(
             (1, 2), 0.0, 10.0, (RouteSegmentMatch("lane", 0.0, 20.0, (1, 2)),)
         )

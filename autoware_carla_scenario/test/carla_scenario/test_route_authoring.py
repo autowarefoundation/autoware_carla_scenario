@@ -369,6 +369,39 @@ class TestValidation:
         else:
             assert any(f"Route vertex 1: segment {segment}" in m for m in messages)
 
+    @pytest.mark.parametrize(("segment", "fine"), [(0, True), (2, True), (1, False)])
+    def test_a_segment_s_crosswalk_anchor_names_a_lane_segment(
+        self, segment: int, fine: bool
+    ) -> None:
+        """``segment:K:crosswalk`` is refused on a junction segment, as the
+        ``crosswalk segment=K`` vertex is (#4292): a route progress, a route
+        arrival time, an ego stop and a route vertex's ``anchor``."""
+        anchor = f"segment:{segment}:crosswalk"
+        raw = _raw()
+        raw["route"]["segments"][segment if fine else 0]["crosswalk"] = "yes"
+        raw["actions"][0]["trigger"]["params"]["anchor"] = anchor
+        raw["assertions"]["pass"][0] = {
+            "type": "route_arrival_time",
+            "params": {"seconds": 4.0, "anchor": anchor},
+        }
+        raw["route"]["ego_stops"] = [{"anchor": anchor, "ds": -5}]
+        raw["actions"][2]["params"]["route_vertices"][1]["anchor"] = anchor
+        issues = {
+            i.path: i.message
+            for i in validate_document(ScenarioDocument.model_validate(raw)).issues
+            if i.severity == "error"
+        }
+        if fine:
+            assert issues == {}
+            return
+        why = f"anchor {anchor!r}: the route search's segment 1 is no lane segment."
+        assert issues == {
+            "actions[0].trigger.anchor": f"Route progress: {why}",
+            "assertions.pass[0].anchor": f"Route arrival time: {why}",
+            "route.ego_stops[0].anchor": f"Ego stop: {why}",
+            "actions[2].route_vertices": f"Route vertex 2: {why}",
+        }, issues
+
     def test_a_crossing_found_on_the_map_wants_crosses_yes(self) -> None:
         # Where the oncoming path crosses the route: a crossing pose from
         # origin=cross and a cross: anchor are refused at run time on a match
