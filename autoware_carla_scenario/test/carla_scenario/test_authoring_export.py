@@ -1080,6 +1080,128 @@ def installed(
         forget()
 
 
+_EDITOR_STARTER = (
+    Path(__file__).resolve().parents[3]
+    / "web_editor"
+    / "app"
+    / "test"
+    / "fixtures"
+    / "starter.yaml"
+)
+
+
+def _map_issues(document: Any) -> list[Any]:
+    return [i for i in validate_document(document).issues if i.path.startswith("map.")]
+
+
+class TestPathsOnABuiltInGroup:
+    """A document on a built-in group runs on the group's files (#4335).
+
+    The ``map`` group is composed after the scenario, so a ``lanelet2_path``
+    or ``xodr_path`` that is not the group's own would be written into the
+    scenario's config and then dropped: the validator refuses it, and so do
+    compiling and exporting the document.
+    """
+
+    @staticmethod
+    def _edited() -> Any:
+        document = new_document()
+        assert document.map.group == "nishishinjuku"
+        document.map.lanelet2_path = "/maps/edited/lanelet2_map.osm"
+        document.map.xodr_path = "/maps/edited/map.xodr"
+        return document
+
+    def test_paths_the_group_does_not_set_are_refused(self) -> None:
+        issues = _map_issues(self._edited())
+        assert [(i.severity, i.path) for i in issues] == [
+            ("error", "map.lanelet2_path"),
+            ("error", "map.xodr_path"),
+        ]
+        said = issues[0].message
+        assert "'/maps/edited/lanelet2_map.osm' would not be used" in said
+        assert "'nishishinjuku'" in said
+        assert "'data/nishishinjuku.osm'" in said
+        assert "map.directory" in said
+
+    def test_one_path_of_another_map_is_refused_alone(self) -> None:
+        document = new_document()
+        document.map.xodr_path = "/maps/edited/map.xodr"
+        assert [i.path for i in _map_issues(document)] == ["map.xodr_path"]
+
+    def test_compiling_refuses_them(self) -> None:
+        from autoware_carla_scenario.authoring.compiler import CompilationError
+
+        with pytest.raises(CompilationError, match="map.lanelet2_path"):
+            compile_document(self._edited())
+
+    def test_an_export_refuses_them(self, tmp_path: Path) -> None:
+        with pytest.raises(PackageExportError, match="would not be used"):
+            export_package(self._edited(), tmp_path, **OFFLINE)
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.parametrize(
+        ("lanelet2", "xodr"),
+        [
+            ("data/nishishinjuku.osm", "data/nishishinjuku_carla.xodr"),
+            ("./data/nishishinjuku.osm", "data//nishishinjuku_carla.xodr"),
+            (
+                str(Path.cwd() / "data" / "nishishinjuku.osm"),
+                str(Path.cwd() / "data" / "nishishinjuku_carla.xodr"),
+            ),
+            (None, None),
+            ("", "  "),
+            ("data/nishishinjuku.osm", None),
+        ],
+    )
+    def test_the_groups_own_files_or_none_are_valid(
+        self, lanelet2: str | None, xodr: str | None
+    ) -> None:
+        document = new_document()
+        document.map.lanelet2_path = lanelet2
+        document.map.xodr_path = xodr
+        assert _map_issues(document) == []
+
+    def test_the_groups_environment_variable_is_its_file(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(
+            "NISHISHINJUKU_LANELET2_PATH", "/maps/edited/lanelet2_map.osm"
+        )
+        assert [i.path for i in _map_issues(self._edited())] == ["map.xodr_path"]
+
+    def test_a_key_the_group_leaves_unset_stands(self) -> None:
+        """Town10HD_Opt's group names a source and no file: the document's
+        file is not overridden, so it is used."""
+        document = self._edited()
+        document.map.group = "town10hd_opt"
+        document.map.name = "Town10HD_Opt"
+        assert _map_issues(document) == []
+
+    def test_an_unknown_group_is_not_judged(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import autoware_carla_scenario.registry as registry
+
+        monkeypatch.setattr(registry, "load_scenario_plugins", lambda: None)
+        document = self._edited()
+        document.map.group = "a_group_another_package_ships"
+        assert _map_issues(document) == []
+
+    def test_a_document_on_its_own_map_is_not_judged(self) -> None:
+        document = _document_on_own_map("directory")
+        document.map.lanelet2_path = "/maps/Town10HD_Opt/lanelet2_map.osm"
+        assert _map_issues(document) == []
+
+    def test_the_editors_starter_is_valid(self) -> None:
+        from autoware_carla_scenario.authoring.persistence import load_document
+
+        document = load_document(_EDITOR_STARTER)
+        assert document.map.group == "nishishinjuku"
+        assert document.map.lanelet2_path == "data/nishishinjuku.osm"
+        assert _map_issues(document) == []
+        assert _map_issues(new_document()) == []
+
+
 class TestTheDocumentDecides:
     """An exported package runs its document as it is when the run starts
     (#2235): one edited after the export, or another one its

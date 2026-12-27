@@ -130,6 +130,19 @@ The map the editor draws is only for picking places. What a run uses is the
 document's `map` block (`group`, `name`, `lanelet2_path`, `xodr_path`), edited
 in the Scenario inspector.
 
+On a built-in `group` (`nishishinjuku`, `town10hd_opt`, or one an installed
+scenario package ships) a run loads the group's files: the `map` group is
+composed after the scenario, so a `lanelet2_path` or `xodr_path` the group
+sets differently would not be used. The framework's validator
+(`scenario-document validate`) refuses such a path, and so do compiling and
+exporting the document (#4335); the page's own checks do not. To ship your own files, set
+`map.directory` (or `map.source`) to the map they belong to, which gives the
+export a map group of its own; otherwise pick the group whose files they are,
+or clear the paths. The group's own files (the starter's
+`data/nishishinjuku.osm` and `data/nishishinjuku_carla.xodr`) and empty paths
+are fine, as is a path the group leaves unset, or any path on a group that
+cannot be found here.
+
 Pins mark what the document names, in each entity's colour: a dot with a
 heading arrow for a spawn, a flag for a goal, a dashed outline for a lanelet a
 condition or an action watches. Hover a lanelet to read its id; scroll to zoom,
