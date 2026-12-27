@@ -38,7 +38,12 @@ from autoware_carla_scenario.actions._trajectory_run import (
     _ReferenceMissing,
     _TrajectoryEnd,
 )
-from autoware_carla_scenario.conditions import AlwaysTrueCondition
+from autoware_carla_scenario.conditions import (
+    ActionStateCondition,
+    AlwaysTrueCondition,
+    BaseCondition,
+    ScenarioResult,
+)
 from autoware_carla_scenario.driver.control import ControlConfig, steer_angle
 from autoware_carla_scenario.trajectory.model import ResolvedTrajectory
 from autoware_carla_scenario.entity.registry import (
@@ -107,6 +112,8 @@ class _Actor:
         self.control: Any = carla.VehicleControl()
         self.walker_controls: list[Any] = []
         self.teleports = 0
+        # Every velocity set_target_velocity wrote, as (vx, vy).
+        self.target_velocities: list[tuple[float, float]] = []
         self.powertrain = mkz_powertrain()
         self.config = ControlConfig()
 
@@ -140,6 +147,7 @@ class _Actor:
         self.teleports += 1
 
     def set_target_velocity(self, velocity: carla.Vector3D) -> None:
+        self.target_velocities.append((velocity.x, velocity.y))
         self.vx, self.vy = velocity.x, velocity.y
         self.speed = math.hypot(self.vx, self.vy)
 
@@ -943,6 +951,8 @@ class TestFollow:
             elapsed += _DT
             assert action._resolved is not None
             near = action._resolved.project(entity.actor.x, entity.actor.y)
+            if near >= action._resolved.length - 1e-6:
+                continue  # braked to a stop past the end, off the path
             sample = action._resolved.at_distance(near)
             worst = max(
                 worst, math.hypot(entity.actor.x - sample.x, entity.actor.y - sample.y)
@@ -953,7 +963,13 @@ class TestFollow:
         # Round the bend to the right (CARLA's yaw grows clockwise), and within
         # the arrival band of where it ends.
         assert entity.actor.yaw > 60.0
-        assert math.hypot(entity.actor.x - 40.0, entity.actor.y - 20.0) < 1.5
+        # Braked to a stop from 6 m/s once in the band (#4326): v²/2a, about
+        # 2.6 m on the MKZ's brakes, takes it a little past the end -- along
+        # the bend's last heading (+y), its steer kept, not out across it
+        # (straightened, it ended 0.34 m off).
+        assert math.hypot(entity.actor.x - 40.0, entity.actor.y - 20.0) < 2.0
+        assert abs(entity.actor.x - 40.0) < 0.15
+        assert entity.actor.speed == 0.0
         # Pursued from its rear axle with its centre on the path: within a
         # few decimetres round the bend (from its centre it cut 0.4 m in).
         assert worst < 0.3
@@ -1319,3 +1335,440 @@ class TestUntil:
         until = AlwaysTrueCondition()
         action = _route("npc1", _line(), TrajectoryTiming(), until=until)
         assert action._until is until
+
+
+# ---------------------------------------------------------------------------
+# #4326: a FOLLOW vehicle is braked to a stop, not stopped in a tick
+# ---------------------------------------------------------------------------
+
+#: The hardest a car brakes on dry asphalt, about 1.2 g: a tick's speed lost
+#: faster than this is no brake's doing.
+_REALISTIC_DECEL_MPS2 = 12.0
+
+
+class _From(BaseCondition):
+    """Holds from scenario time *t* on."""
+
+    def __init__(self, t: float) -> None:
+        super().__init__(label="from")
+        self._t = t
+
+    def check(self, world: Any, elapsed: float) -> Optional[ScenarioResult]:
+        if elapsed >= self._t - 1e-9:
+            return ScenarioResult(True, "", elapsed)
+        return None
+
+
+class _Resumed(_Entity):
+    """A vehicle that counts its hand-backs to traffic."""
+
+    def __init__(self, actor: _Actor) -> None:
+        super().__init__(actor)
+        self.resumed = 0
+
+    def resume_traffic(self, world: Any) -> None:
+        self.resumed += 1
+
+
+@pytest.fixture
+def moving() -> Iterator[_Resumed]:
+    """A vehicle at 8 m/s along +x, its movement free for the run to take."""
+    from autoware_carla_scenario.actions.base import reset_control_slots
+
+    reset_control_slots()
+    registered = _Resumed(_Actor(speed=8.0))
+    register_entity("npc1", registered)
+    yield registered
+    unregister_entity("npc1")
+    reset_control_slots()
+
+
+def _drive_to_the_end(
+    action: RoutingAction, actor: _Actor, seconds: float
+) -> tuple[float, float, Optional[float]]:
+    """Tick the action and the vehicle's physics for *seconds*: the hardest
+    deceleration (m/s²) seen in one tick, the clock, and when it finished."""
+    world, elapsed = _World(), 0.0
+    worst, finished_at = 0.0, None
+    for _ in range(int(round(seconds / _DT))):
+        # Measured across the whole tick: the action's commands, then the world.
+        before = actor.speed
+        action.tick(world, elapsed)
+        actor.step(_DT, driven=True)
+        worst = max(worst, (before - actor.speed) / _DT)
+        elapsed += _DT
+        if finished_at is None and action.finished:
+            finished_at = elapsed
+    return worst, elapsed, finished_at
+
+
+class TestFollowStopsOnItsBrakes:
+    @pytest.mark.parametrize("duration", [None, 5.0], ids=["untimed", "timed"])
+    def test_it_is_braked_to_a_stop_at_the_end(
+        self, moving: _Resumed, duration: Optional[float]
+    ) -> None:
+        """8 m/s to the end of a 40 m path: braked to rest on its own brakes
+        (the MKZ's about 7 m/s², a few metres past the end), never stopped in
+        one tick by a velocity written over its physics."""
+        action = _route(
+            "npc1",
+            _line(length=40.0, duration=duration),
+            None if duration is None else TrajectoryTiming(),
+            RoutingMode.FOLLOW,
+        )
+        actor = moving.actor
+        worst, _, finished_at = _drive_to_the_end(action, actor, 9.0)
+        assert finished_at is not None
+        assert action.state is ActionState.COMPLETE
+        assert worst < _REALISTIC_DECEL_MPS2
+        assert actor.target_velocities == []
+        assert actor.speed == 0.0
+        assert actor.control.throttle == 0.0
+        assert actor.control.brake == 1.0
+        # v²/2a = 4.5 m past where it is in the arrival band (1 m short).
+        assert 40.0 < actor.x < 45.0
+        assert moving.resumed == 0
+
+    def test_the_run_ends_once_it_is_at_rest(self, moving: _Resumed) -> None:
+        """Held on the brake until it stops, as a brake check's end is: not
+        let go still braking."""
+        action = _route(
+            "npc1", _line(length=40.0, duration=None), mode=RoutingMode.FOLLOW
+        )
+        actor = moving.actor
+        world, elapsed = _World(), 0.0
+        while actor.x < 39.0 and elapsed < 9.0:
+            action.tick(world, elapsed)
+            actor.step(_DT, driven=True)
+            elapsed += _DT
+        action.tick(world, elapsed)
+        assert actor.speed > 5.0
+        assert not action.finished
+        assert action.state is ActionState.RUNNING
+        assert actor.control.brake == 1.0
+
+    def test_position_mode_is_still_stopped_at_the_end(self, entity: _Entity) -> None:
+        """Placed kinematically, it is left at the end with no velocity."""
+        action = _route("npc1", _line(), TrajectoryTiming())
+        _run(action, entity.actor, 2.5)
+        assert action.finished
+        assert entity.actor.target_velocities[-1] == (0.0, 0.0)
+        assert entity.actor.speed == 0.0
+        assert entity.actor.control.brake == 1.0
+
+    def test_not_stopping_at_the_end_it_ends_at_speed(self, moving: _Resumed) -> None:
+        """stop_at_end=False: it ends the tick it arrives, still moving."""
+        action = _route(
+            "npc1",
+            _line(length=40.0, duration=None),
+            mode=RoutingMode.FOLLOW,
+            stop_at_end=False,
+        )
+        actor = moving.actor
+        world, elapsed = _World(), 0.0
+        while not action.finished and elapsed < 9.0:
+            action.tick(world, elapsed)
+            actor.step(_DT, driven=True)
+            elapsed += _DT
+        assert action.finished
+        assert 39.0 <= actor.x < 40.0 + 8.0 * _DT
+        assert actor.speed > 7.0
+        assert actor.control.brake < 1.0
+        assert actor.target_velocities == []
+
+    def test_the_stop_transition_brakes_it_rather_than_stops_it(
+        self, moving: _Resumed
+    ) -> None:
+        """An until that ends the run mid-path: braked and handed back as it
+        is, at speed, not stopped in a tick."""
+        action = _route(
+            "npc1",
+            _line(length=400.0, duration=None),
+            mode=RoutingMode.FOLLOW,
+            until=_From(2.0),
+        )
+        actor = moving.actor
+        # Ended at 2 s, and a tick on: two ticks on the brake (0.35 m/s each).
+        worst, _, _ = _drive_to_the_end(action, actor, 2.1)
+        assert action.state is ActionState.COMPLETE
+        assert moving.resumed == 1
+        assert worst < _REALISTIC_DECEL_MPS2
+        assert actor.target_velocities == []
+        assert actor.speed > 7.0
+        assert actor.control.throttle == 0.0
+        assert actor.control.brake == 1.0
+
+    def test_the_stop_transition_still_stops_a_placed_vehicle(
+        self, moving: _Resumed
+    ) -> None:
+        action = _route(
+            "npc1",
+            _line(length=400.0, duration=50.0),
+            TrajectoryTiming(),
+            until=_From(2.0),
+        )
+        _run(action, moving.actor, 2.5)
+        assert action.state is ActionState.COMPLETE
+        assert moving.resumed == 1
+        assert moving.actor.target_velocities[-1] == (0.0, 0.0)
+        assert moving.actor.control.brake == 1.0
+
+    def test_an_until_holding_as_it_brakes_at_the_end_keeps_it(
+        self, moving: _Resumed
+    ) -> None:
+        """It has arrived: held there, not handed back, as an until that
+        holds after the end leaves it."""
+        action = _route(
+            "npc1",
+            _line(length=40.0, duration=None),
+            mode=RoutingMode.FOLLOW,
+            until=_From(4.95),
+        )
+        actor = moving.actor
+        _drive_to_the_end(action, actor, 6.0)
+        assert action.state is ActionState.COMPLETE
+        assert moving.resumed == 0
+        assert actor.target_velocities == []
+        assert actor.control.brake == 1.0
+
+
+class _Creeping(_Actor):
+    """A vehicle never slower than 0.5 m/s, braked or not: pushed along, or
+    its measured speed noisy."""
+
+    def step(self, dt: float, *, driven: bool) -> None:
+        super().step(dt, driven=driven)
+        if self.speed < 0.5:
+            heading = math.radians(self.yaw)
+            self.speed = 0.5
+            self.vx, self.vy = 0.5 * math.cos(heading), 0.5 * math.sin(heading)
+
+
+class TestFollowBrakingAtTheEnd:
+    """What else goes on while a FOLLOW vehicle brakes to rest at the end."""
+
+    def _braking(self, moving: _Resumed) -> tuple[RoutingAction, float]:
+        """A run along 40 m at 8 m/s, ticked until it brakes at the end."""
+        action = _route(
+            "npc1", _line(length=40.0, duration=None), mode=RoutingMode.FOLLOW
+        )
+        world, elapsed = _World(), 0.0
+        while not action._braking_to_end and elapsed < 9.0:
+            action.tick(world, elapsed)
+            moving.actor.step(_DT, driven=True)
+            elapsed += _DT
+        assert action._braking_to_end
+        return action, elapsed
+
+    def test_an_action_after_it_takes_the_vehicle_over_without_overriding(
+        self, moving: _Resumed
+    ) -> None:
+        """A second routing fired as the first brakes at the end: no
+        ControlConflictError, the second drives on, the first ends as an
+        arrived run (not handed back), and nothing stops it in a tick."""
+        first = _route(
+            "npc1",
+            _line(length=40.0, duration=None),
+            mode=RoutingMode.FOLLOW,
+            label="first",
+        )
+        onward = Trajectory(
+            "onward",
+            [
+                TrajectoryVertex(CarlaWorldPose(x, 0.0, 0.0, yaw=0.0), None)
+                for x in (40.0, 120.0, 200.0)
+            ],
+        )
+        second = _route(
+            "npc1",
+            onward,
+            mode=RoutingMode.FOLLOW,
+            condition=_From(5.2),
+            speed=5.0,
+            label="second",
+        )
+        actor = moving.actor
+        world, elapsed, worst = _World(), 0.0, 0.0
+        braking_when_taken = False
+        while elapsed < 9.0:
+            before = actor.speed
+            if abs(elapsed - 5.2) < _DT / 2:
+                braking_when_taken = first._braking_to_end
+            first.tick(world, elapsed)
+            second.tick(world, elapsed)
+            actor.step(_DT, driven=True)
+            worst = max(worst, (before - actor.speed) / _DT)
+            elapsed += _DT
+        assert braking_when_taken
+        assert first.state is ActionState.COMPLETE
+        assert first.finished
+        assert second.state is ActionState.RUNNING
+        assert moving.resumed == 0
+        assert worst < _REALISTIC_DECEL_MPS2
+        assert actor.target_velocities == []
+        # Driven on by the second at its 5 m/s.
+        assert actor.x > 50.0
+        assert actor.speed == pytest.approx(5.0, abs=0.5)
+
+    def test_a_vehicle_that_never_stops_ends_its_run_after_a_bound(self) -> None:
+        """Never below 0.5 m/s: the run ends after max(2 s, v0/3 + 1 s) of
+        braking (3.7 s from 8 m/s), left on the brake."""
+        from autoware_carla_scenario.actions.base import reset_control_slots
+
+        reset_control_slots()
+        registered = _Resumed(_Creeping(speed=8.0))
+        register_entity("npc1", registered)
+        try:
+            action, braked_at = self._braking(registered)
+            until = action._brake_until
+            world, elapsed = _World(), braked_at
+            while not action.finished and elapsed < 20.0:
+                action.tick(world, elapsed)
+                registered.actor.step(_DT, driven=True)
+                elapsed += _DT
+        finally:
+            unregister_entity("npc1")
+            reset_control_slots()
+        assert action.finished
+        assert registered.actor.speed == pytest.approx(0.5)
+        # Braked from about 8 m/s on the tick before braked_at: 3.7 s.
+        assert until - (braked_at - _DT) == pytest.approx(8.0 / 3.0 + 1.0, abs=0.1)
+        # Ended on the first tick at or after the bound.
+        assert until - 1e-9 <= elapsed - _DT < until + _DT
+        assert registered.actor.control.brake == 1.0
+        assert registered.actor.target_velocities == []
+
+    def test_a_retime_while_it_brakes_at_the_end_is_refused(
+        self, moving: _Resumed
+    ) -> None:
+        action, elapsed = self._braking(moving)
+        why = action._retime_path(5.0, 2.0, elapsed)
+        assert "no run under way" in why
+
+    @pytest.mark.parametrize(
+        ("x0", "y0"), [(33.0, 0.8), (31.0, -0.6)], ids=["left", "right"]
+    )
+    def test_it_brakes_along_a_straight_end_from_an_offset_approach(
+        self, x0: float, y0: float
+    ) -> None:
+        """Started a few metres short of the end and off the path, it reaches
+        the end still converging on it -- where the follower's target has
+        collapsed onto the end point and its last steer is a correction --
+        and is braked along the path's line, not swerving across it."""
+        from autoware_carla_scenario.actions.base import reset_control_slots
+
+        reset_control_slots()
+        registered = _Resumed(_Actor(x=x0, y=y0, speed=8.0))
+        register_entity("npc1", registered)
+        actor = registered.actor
+        try:
+            action = _route(
+                "npc1",
+                _line(length=40.0, duration=None),
+                mode=RoutingMode.FOLLOW,
+                initial_distance_offset=x0,
+            )
+            world, elapsed = _World(), 0.0
+            while not action._braking_to_end and elapsed < 9.0:
+                action.tick(world, elapsed)
+                actor.step(_DT, driven=True)
+                elapsed += _DT
+            assert action._braking_to_end
+            start_y = actor.y
+            widest = abs(actor.y)
+            while not action.finished and elapsed < 15.0:
+                action.tick(world, elapsed)
+                actor.step(_DT, driven=True)
+                elapsed += _DT
+                widest = max(widest, abs(actor.y))
+        finally:
+            unregister_entity("npc1")
+            reset_control_slots()
+        assert action.finished
+        assert actor.speed == 0.0
+        # Within a few centimetres of where it started braking from the
+        # path's line all the way (heading 8 degrees across it, it swings a
+        # little wide first), and stopped on it heading along it (its last
+        # steer held, it ended 0.26 m off or 6 degrees across).
+        assert widest <= max(abs(start_y), 0.1) + 0.05
+        assert abs(actor.y) < 0.1
+        assert abs(actor.yaw) < 3.0
+
+
+class TestFollowTakenOverAsItBrakes:
+    """A run taken over while it brakes at the end ends as an arrived one:
+    through endTransition, then as *once* says."""
+
+    def _taken_over(self, moving: _Resumed, **kwargs: Any) -> tuple[Any, ...]:
+        """A run along 40 m at 8 m/s, a second routing fired at 5.2 s (as it
+        brakes at the end), and the first one's state on each tick after."""
+        first = _route(
+            "npc1",
+            _line(length=40.0, duration=None),
+            mode=RoutingMode.FOLLOW,
+            label="first",
+            **kwargs,
+        )
+        onward = Trajectory(
+            "onward",
+            [
+                TrajectoryVertex(CarlaWorldPose(x, 0.0, 0.0, yaw=0.0), None)
+                for x in (40.0, 120.0)
+            ],
+        )
+        second = _route(
+            "npc1",
+            onward,
+            mode=RoutingMode.FOLLOW,
+            condition=_From(5.2),
+            speed=5.0,
+            label="second",
+        )
+        ended = ActionStateCondition(
+            "first", ActionState.END_TRANSITION, {"first": first}
+        )
+        world, elapsed = _World(), 0.0
+        states: list[tuple[float, ActionState]] = []
+        seen_ending: list[float] = []
+        while elapsed < 6.0:
+            first.tick(world, elapsed)
+            second.tick(world, elapsed)
+            if ended.check(world, elapsed) is not None:
+                seen_ending.append(elapsed)
+            if elapsed > 5.2 - 1e-9:
+                states.append((elapsed, first.state))
+            moving.actor.step(_DT, driven=True)
+            elapsed += _DT
+        return first, second, states, seen_ending
+
+    def test_an_end_transition_condition_sees_it(self, moving: _Resumed) -> None:
+        first, second, states, seen = self._taken_over(moving)
+        assert seen and seen[0] == pytest.approx(5.2)
+        assert states[0][1] is ActionState.END_TRANSITION
+        assert states[1][1] is ActionState.COMPLETE
+        assert first.finished
+        assert second.state is ActionState.RUNNING
+        assert moving.resumed == 0
+
+    def test_a_repeating_run_is_armed_again(self, moving: _Resumed) -> None:
+        """once=False: back in standby, as after arrival, not retired."""
+        first, second, states, _ = self._taken_over(
+            moving, once=False, condition=_Before(0.01)
+        )
+        assert states[0][1] is ActionState.END_TRANSITION
+        assert states[1][1] is ActionState.STANDBY
+        assert first.state is ActionState.STANDBY
+        assert second.state is ActionState.RUNNING
+
+
+class _Before(BaseCondition):
+    """Holds before scenario time *t* only."""
+
+    def __init__(self, t: float) -> None:
+        super().__init__(label="before")
+        self._t = t
+
+    def check(self, world: Any, elapsed: float) -> Optional[ScenarioResult]:
+        if elapsed < self._t:
+            return ScenarioResult(True, "", elapsed)
+        return None

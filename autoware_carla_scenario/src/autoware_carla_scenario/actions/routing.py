@@ -384,7 +384,8 @@ class RoutingAction(TrajectoryRun):
             ``None`` takes its own (``follow``/``position``: the speed it has
             when the run starts; ``driver``: its driver's).
         stop_at_end: Brake a vehicle to a stop where a ``follow`` or
-            ``position`` run ends (default).
+            ``position`` run ends (default; ``follow``: on its own brakes,
+            a little past the end, the run ending once it is at rest).
         stop_for_walkers: In ``follow`` mode, brake a vehicle for a walker
             in its way, as the TrafficManager would (default); ``False``
             drives it on along its route whatever is in its way (a test's
