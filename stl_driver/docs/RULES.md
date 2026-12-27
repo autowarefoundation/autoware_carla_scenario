@@ -503,6 +503,46 @@ let by, not cut off.
 The debug scalars `hook_yielding_to` (how many) and `hook_arrives_s` (when
 the first reaches the ego's way) are set while it stops for one.
 
+**Oncoming traffic.**  The same stop gives way to oncoming traffic at a turn
+across its way (`core/src/oncoming.rs`): a vehicle turning right (left, on
+the right) at a junction must not hinder one coming the other way going
+straight on or turning left (Japan's Road Traffic Act, art. 37; the Vienna
+Convention, art. 18.4).  Without it, `collision_free` alone, which the plan
+may trade, kept an oncoming vehicle that came into view late behind by
+speeding up through the turn over `turning.speed_mps`, then stopped in its
+way.  A road user is given way to while it is
+
+* a vehicle or a two-wheeler (not a pedestrian), its heading known;
+* coming the other way -- its velocity against the route where the junction
+  starts -- faster than `crosswalk.walking_mps`; and
+* going to reach the ego's way before the ego could be past, as a hook's road
+  user (above), along its lanes: one of its ways (`actor_lanes`, the lanelet
+  it is on and every lanelet that follows, through the first junction they go
+  through, which the policy reads off the map, `lane_paths.py`), driven at
+  the speed it has now, enters the band the ego's body sweeps through the
+  junction, out to half the ego's width and half the road user's either
+  side, sooner than the ego's rear could pass where that way leaves the band.
+
+Its way is its lane's, not a straight line from its velocity: a truck on a
+curved oncoming lane turns into the ego's way off its line, and ran into an
+ego stopped beside the line.  A road user on no lane of the map (or with no
+map) is not read by this rule.  No side is read: the geometry is the test, so
+a turn away from oncoming traffic, whose band no oncoming lane enters, gives
+way to none, whichever side traffic keeps to.
+
+The ego stops with its front where its route meets the band of the nearest
+such way: the stop station is that station less `ego_front_m`, with no
+margin (the band is the bodies' own).  The stop is given way as a
+crosswalk's (the nearest of the crosswalk's, the hook's and this one).
+Unlike a hook's road user, an oncoming one the ego can no longer stop short
+of (`limits.stop_room_m`), or whose band the ego's front is already in, is
+not stopped for: stopped there the ego would stand where the road user is to
+go, so it goes on through and `collision_free` keeps clear.  Once it stops
+for one, it keeps stopping for every road user whose way still crosses its
+own while it is to come: one slowing for the stopped ego is let by, not cut
+off.  The debug scalars `oncoming_yielding_to` and `oncoming_arrives_s` are
+set while it stops for one.
+
 ### `stop_at_route_end` — hard, weight 6, margin 0.5
 ```
 □ (route_end_slack > 0)
