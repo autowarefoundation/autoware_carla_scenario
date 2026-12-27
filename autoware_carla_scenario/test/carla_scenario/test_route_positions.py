@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 
@@ -1416,3 +1416,43 @@ def test_the_ego_s_stops_are_known_until_the_route_is_cleared() -> None:
     finally:
         clear_scenario_route()
     assert not is_ego_stop(Lanelet2Pose(lanelet_id=7, s=12.0))
+
+
+class TestALaneThatMergesIntoTheRoute:
+    """#4272: a spawn beside the route whose own lane runs into the route's
+    asks for a lane change there is none of."""
+
+    @staticmethod
+    def _frame(path: Optional[list[int]], junctions: set[int]) -> Any:
+        from types import SimpleNamespace
+
+        lanelets = {i: SimpleNamespace(id=i) for i in [*(path or []), 1, 2, 3, 11]}
+        graph = SimpleNamespace(
+            shortestPath=lambda a, b, withLaneChanges=True: (
+                None if path is None else [lanelets[i] for i in path]
+            )
+        )
+        return SimpleNamespace(
+            map=SimpleNamespace(laneletLayer=lanelets),
+            graph=graph,
+            match=SimpleNamespace(lanelet_ids=(1, 2, 3)),
+            features=SimpleNamespace(is_junction=lambda ll: int(ll.id) in junctions),
+        )
+
+    def test_a_lane_that_runs_into_the_route_merges(self) -> None:
+        from autoware_carla_scenario.route.frame import _merges_into_the_route
+
+        assert _merges_into_the_route(
+            self._frame([11, 12, 2, 3], set()), (11, 0.0), (3, 0.0)
+        )
+
+    def test_a_way_round_the_block_is_not_a_merge(self) -> None:
+        from autoware_carla_scenario.route.frame import _merges_into_the_route
+
+        frame = self._frame([11, 20, 21, 2, 3], {20})
+        assert not _merges_into_the_route(frame, (11, 0.0), (3, 0.0))
+
+    def test_no_way_without_a_lane_change_is_not_a_merge(self) -> None:
+        from autoware_carla_scenario.route.frame import _merges_into_the_route
+
+        assert not _merges_into_the_route(self._frame(None, set()), (11, 0.0), (3, 0.0))
