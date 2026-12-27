@@ -396,19 +396,30 @@ vehicle that reaches its end early stands there on the brake until the last
 vertex's time. Then a vehicle is braked to a stop and a walker stood still
 where the trajectory ended. In `POSITION` mode the vehicle stands at the end,
 its velocity zeroed. In `FOLLOW` mode it is braked on its own brakes (full
-brake, no throttle), on every tick until it is at rest, and the run ends once
-it is: braked from the speed it arrived at, it stops a little past the end,
-`v²/2a` on (about 4.5 m from 8 m/s at the 7 m/s² of the unit tests' MKZ), rather
-than stopping dead in one tick.
+brake, no throttle, the steer it arrived with kept, so it brakes along a bend
+rather than straight off it), on every tick until it is at rest (below
+0.1 m/s), and the run ends once it is: braked from the speed it arrived at, it
+stops a little past the end, `v²/2a` on (about 4.5 m from 8 m/s at the 7 m/s²
+of the unit tests' MKZ), rather than stopping dead in one tick. A vehicle that
+does not come to rest (pushed, or its speed noisy) ends its run all the same
+after `max(2 s, v0 / 3 m/s² + 1 s)` of braking from the speed `v0` it arrived
+at, left on the brake, with a warning. While it brakes there the run still
+holds the vehicle's movement domain, but yields it: an action that fires to
+command the vehicle takes it over without `overrides` (no
+`ControlConflictError`), and the run ends as an arrived one does, the vehicle
+left on the brake for the newcomer and not handed back to traffic. A
+`FollowSpeedAction` finds no run under way to retime then.
 Pass `until=` to end it on a condition of your own.
 One that ends the run before the entity reaches the end is OpenSCENARIO's stop
 transition, as an override is: a vehicle is braked where it is and handed back
 to its traffic backend (`resume_traffic`) on that tick, a walker stood still.
 A `POSITION` vehicle is handed back at a standstill (its velocity zeroed); a
-`FOLLOW` one at the speed it has, braking, for the backend and the action
-taking over to slow from there on its own brakes. One that holds only after
-the end -- while a `FOLLOW` vehicle is still braking there included -- leaves
-the entity held there.
+`FOLLOW` one at the speed it has, with the brake applied: what it does from
+there is for the backend and the action taking over to say (a TrafficManager
+drives it at its own target speed, or the one it is given), and a backend that
+does not drive it leaves it on the brake. One that holds only after the end --
+while a `FOLLOW` vehicle is still braking there included -- leaves the entity
+held there.
 `stop_at_end=False` (an extension) leaves a vehicle moving as it arrived instead
 -- in `POSITION` mode with the last segment's velocity -- for an action that
 hands it straight back to traffic, as the adversarial actions do

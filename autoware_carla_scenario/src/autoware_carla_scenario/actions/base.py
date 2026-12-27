@@ -298,6 +298,18 @@ class BaseAction(ABC):
         """
         return self.REISSUES_BY_DEFAULT
 
+    @property
+    def _yields_control(self) -> bool:
+        """Whether the run gives the domains it holds to any action that
+        fires to command one, ``overrides`` or not: stopped as an override
+        stops it (:meth:`_stop_overridden`), with no
+        :class:`~autoware_carla_scenario.control_domain.ControlConflictError`.
+        ``False`` by default; asked as the newcomer fires.  For a run that is
+        only finishing what it did -- a vehicle braked to rest at the end of
+        its path -- which nothing written after it should have to override.
+        """
+        return False
+
     def _control_claims(self) -> list[tuple[str, ControlDomain]]:
         """The ``(entity, domain)`` the action commands when it fires
         (:mod:`~autoware_carla_scenario.control_domain`); none unless it
@@ -701,7 +713,7 @@ class _ControlSlots:
             if held is None:
                 continue
             holder: BaseAction = held
-            if not owner.overrides:
+            if not owner.overrides and not holder._yields_control:
                 raise ControlConflictError(
                     entity, domain, holder._control_name, owner._control_name
                 )
