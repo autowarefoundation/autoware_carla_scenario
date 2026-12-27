@@ -794,6 +794,43 @@ class TestJunctions:
         lanes = [m.segments[1].lanelet_ids for m in found]
         assert (rm.J[("W", "S")],) in lanes
 
+    @pytest.mark.parametrize(
+        ("mid_x", "length", "found"),
+        [
+            # 30 m along the 60 m approach: a mid-block crosswalk.
+            (-40.0, 60.0, "yes"),
+            # 9 m before the junction: across its W leg, not the lane's.
+            (-19.0, 60.0, "no"),
+            # Before where a 25 m approach starts (x = -35).
+            (-40.0, 25.0, "no"),
+            (None, 60.0, "no"),
+        ],
+    )
+    def test_a_crosswalk_across_a_lane_segment(
+        self, mid_x: float | None, length: float, found: str
+    ) -> None:
+        lanelet_map = rm.crossroads(mid_crosswalk_x=mid_x)
+        road = (lanelet_map, rm.routing_graph(lanelet_map))
+        into_w = (rm.W_IN1, rm.W_IN2, rm.J[("W", "E")])
+
+        def matched(crosswalk: str) -> bool:
+            matches = _find(
+                road,
+                segments=[
+                    _lane(
+                        length={"max": length},
+                        lanes_left={"max": 0},
+                        crosswalk=crosswalk,
+                    ),
+                    _junction(turn="straight"),
+                ],
+            )
+            return any(m.lanelet_ids[-1] == into_w[-1] for m in matches)
+
+        assert matched("yes") is (found == "yes")
+        assert matched("no") is (found == "no")
+        assert matched("any")
+
     def test_crosswalks_on_the_legs(self, road: tuple[Any, Any]) -> None:
         def ways(**crosswalks: str) -> set[int]:
             found = _find(

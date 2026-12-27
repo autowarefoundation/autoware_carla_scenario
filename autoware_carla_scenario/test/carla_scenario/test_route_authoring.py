@@ -349,6 +349,26 @@ class TestValidation:
         assert any("has 1 junction(s)" in m for m in messages)
         assert any("Route vertex 1: junction 2" in m for m in messages)
 
+    @pytest.mark.parametrize(
+        ("segment", "fine"), [(0, True), (2, True), (1, False), (3, False)]
+    )
+    def test_a_lane_segment_s_crosswalk_names_a_lane_segment(
+        self, segment: int, fine: bool
+    ) -> None:
+        """``crosswalk segment=K`` stands on lane segment K's crosswalk: its
+        junction is not read, the segment must be a lane one."""
+        raw = _raw()
+        raw["actions"][0]["params"]["route_vertices"] = (
+            f"crosswalk segment={segment} side=kerb along=-0.5\n"
+            f"crosswalk segment={segment} side=opposite along=-0.5\n"
+        )
+        raw["route"]["segments"][segment if fine else 0]["crosswalk"] = "yes"
+        messages = _messages(ScenarioDocument.model_validate(raw))
+        if fine:
+            assert messages == []
+        else:
+            assert any(f"Route vertex 1: segment {segment}" in m for m in messages)
+
     def test_a_crossing_found_on_the_map_wants_crosses_yes(self) -> None:
         # Where the oncoming path crosses the route: a crossing pose from
         # origin=cross and a cross: anchor are refused at run time on a match

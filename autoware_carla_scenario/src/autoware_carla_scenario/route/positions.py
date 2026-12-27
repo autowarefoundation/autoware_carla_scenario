@@ -41,6 +41,7 @@ from .frame import RouteFrame
 from .model import SIDES, side_sign, tristate_holds
 from .geometry import (
     BESIDE_MAX_TURN_DEG,
+    Crosswalk,
     JunctionMember,
     MapFeatures,
     _joined_centreline,
@@ -107,7 +108,10 @@ def route_anchor_s(frame: RouteFrame, anchor: Optional[str]) -> float:
     * ``junction:K:stop`` -- where the route crosses the stop line it stops at
       going into junction ``K`` (:func:`junction_stop_s`): ``junction:K:entry``
       where the line is at the junction's start, further in where the map
-      paints it on a junction lanelet ahead of every conflict.
+      paints it on a junction lanelet ahead of every conflict;
+    * ``segment:K:crosswalk`` -- where the route crosses the first crosswalk
+      across lane segment ``K`` away from the junctions it meets (a lane
+      segment's ``crosswalk``; :meth:`~.frame.RouteFrame.lane_crosswalks`).
 
     Both are looked for on junction ``K``'s own stretch of the route
     (:meth:`~.frame.RouteFrame.junction_stretch`: from the start of the
@@ -144,6 +148,14 @@ def route_anchor_s(frame: RouteFrame, anchor: Optional[str]) -> float:
         s = crossing[0]
     elif end == "stop":
         s = junction_stop_s(frame, index)
+    elif end == "crosswalk":
+        crosswalks = frame.lane_crosswalks(index)
+        if not crosswalks:
+            raise ValueError(
+                f"anchor {text!r}: no crosswalk crosses lane segment {index} of "
+                'the route (ask for one with the segment\'s crosswalk: "yes")'
+            )
+        s = crosswalks[0].u
     else:
         cx, cy = junction_centre(frame, index)
         from_s, to_s = frame.junction_stretch(index)
@@ -664,6 +676,8 @@ def junction_traffic_lights(
 
 
 def _crosswalk(pose: RouteCrosswalkPose, frame: RouteFrame) -> MapPose:
+    if pose.segment is not None:
+        return _lane_crosswalk(pose, frame, pose.segment)
     way, entry, exit_ = frame.junction_way(pose.junction)
     crosswalks = [
         c
@@ -679,6 +693,39 @@ def _crosswalk(pose: RouteCrosswalkPose, frame: RouteFrame) -> MapPose:
     # The one nearest the junction on that leg.
     boundary = 0.0 if pose.leg == "entry" else through
     crosswalk = min(crosswalks, key=lambda c: (abs(c.u - boundary), int(c.lanelet.id)))
+    # A kerb or opposite side is read on the leg's road lanelet, at the
+    # junction's end of it.
+    leg = entry if pose.leg == "entry" else exit_
+    on: ConstLanelet = leg if leg is not None else way[0]
+    at = frame.features.length(on) if pose.leg == "entry" else 0.0
+    return _on_crosswalk(pose, frame, crosswalk, on, at)
+
+
+def _lane_crosswalk(pose: RouteCrosswalkPose, frame: RouteFrame, index: int) -> MapPose:
+    """A pose on the first crosswalk across lane segment *index*
+    (:meth:`~.frame.RouteFrame.lane_crosswalks`), its kerb or opposite side
+    read on the route's lanelet where it crosses."""
+    crosswalks = frame.lane_crosswalks(index)
+    if not crosswalks:
+        raise ValueError(
+            f"no crosswalk crosses lane segment {index} of the route away from "
+            "its junctions"
+        )
+    crosswalk = crosswalks[0]
+    lanelet_id, along = frame.locate(crosswalk.u)
+    on: ConstLanelet = frame.map.laneletLayer[lanelet_id]
+    return _on_crosswalk(pose, frame, crosswalk, on, along)
+
+
+def _on_crosswalk(
+    pose: RouteCrosswalkPose,
+    frame: RouteFrame,
+    crosswalk: Crosswalk,
+    on: ConstLanelet,
+    at: float,
+) -> MapPose:
+    """*pose* on *crosswalk*, its kerb or opposite side read on lanelet *on*
+    *at* metres along it."""
     line = _centreline(crosswalk.lanelet)
     px, py = crosswalk.point
     hx, hy = math.cos(crosswalk.heading), math.sin(crosswalk.heading)
@@ -686,11 +733,6 @@ def _crosswalk(pose: RouteCrosswalkPose, frame: RouteFrame) -> MapPose:
     def left_of_path(point: tuple[float, float]) -> bool:
         return hx * (point[1] - py) - hy * (point[0] - px) > 0.0
 
-    # A kerb or opposite side is read on the leg's road lanelet, at the
-    # junction's end of it.
-    leg = entry if pose.leg == "entry" else exit_
-    on: ConstLanelet = leg if leg is not None else way[0]
-    at = frame.features.length(on) if pose.leg == "entry" else 0.0
     side = frame.features.placement_side(pose.side, on, at)
     first_left = left_of_path(line[0])
     if (side == "left") != first_left:

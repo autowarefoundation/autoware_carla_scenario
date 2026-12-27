@@ -1497,3 +1497,47 @@ class TestALaneThatMergesIntoTheRoute:
         from autoware_carla_scenario.route.frame import _merges_into_the_route
 
         assert not _merges_into_the_route(self._frame(None, set()), (11, 0.0), (3, 0.0))
+
+
+class TestMidBlockCrosswalk:
+    """A crosswalk across a lane segment, away from the junctions it meets
+    (a lane segment's ``crosswalk``): ``crosswalk segment=K`` places on it,
+    ``segment:K:crosswalk`` measures from it."""
+
+    @pytest.fixture
+    def mid(self) -> RouteFrame:
+        # The W road's crosswalk at x = -40; the route starts at x = -70.
+        lanelet_map = rm.crossroads(mid_crosswalk_x=-40.0)
+        road = (lanelet_map, rm.routing_graph(lanelet_map))
+        search = {
+            "segments": [
+                {"kind": "lane", "length": {"max": 60}, "crosswalk": "yes"},
+                {"kind": "junction", "turn": "straight", "traffic_light": "yes"},
+                {"kind": "lane", "length": {"max": 50}},
+            ]
+        }
+        (match,) = find_route_matches(parse_route_search(search), *road)
+        return RouteFrame(match, *road)
+
+    def test_the_anchor_is_where_the_route_crosses_it(self, mid: RouteFrame) -> None:
+        assert route_anchor_s(mid, "segment:0:crosswalk") == pytest.approx(30.0)
+        assert anchor_needs_map("segment:0:crosswalk")
+
+    def test_a_pose_on_it_reads_the_kerb_on_the_route_s_lane(
+        self, mid: RouteFrame
+    ) -> None:
+        pose = resolve_route_pose(
+            RouteCrosswalkPose(segment=0, side="right", along=-1.5, yaw=0.0), mid
+        )
+        assert isinstance(pose, MapPose)
+        assert (pose.x, pose.y) == pytest.approx((-40.0, -8.5))
+        assert pose.yaw == pytest.approx(math.pi / 2)
+
+    def test_a_leg_s_crosswalk_is_not_the_lane_s(self, frame: RouteFrame) -> None:
+        """The W leg's crosswalk (x = -15) is 5 m before the junction: it
+        crosses the junction's leg, not the lane segment."""
+        assert frame.lane_crosswalks(0) == []
+        with pytest.raises(ValueError, match="no crosswalk crosses lane segment 0"):
+            route_anchor_s(frame, "segment:0:crosswalk")
+        with pytest.raises(ValueError, match="no lane segment 1"):
+            frame.lane_crosswalks(1)

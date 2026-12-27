@@ -105,6 +105,7 @@ export const MODEL_KEY_ORDER: Record<string, string[]> = {
     "traffic_light_stop_line",
     "private",
     "speed_limit",
+    "crosswalk",
   ],
   JunctionSegment: [
     "kind",

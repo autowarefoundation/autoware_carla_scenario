@@ -461,6 +461,14 @@ class LaneSegmentSpec:
         private: Whether its lanelets lie in a private area (a car park, a
             site) off the public road: every one (``yes``), none (``no``),
             or either.
+        crosswalk: Whether a crosswalk crosses it between its start and its
+            end, away from the junctions it meets: not within
+            :data:`~.geometry.CROSSWALK_WINDOW_M` of one, where a crosswalk
+            crosses the junction's leg (a junction segment's
+            ``crosswalk_entry`` / ``crosswalk_exit``)
+            (:meth:`~.geometry.MapFeatures.lane_crosswalks`).  A mid-block
+            crosswalk; ``crosswalk segment=K`` places on it and
+            ``segment:K:crosswalk`` measures from it.
         speed_limit: The speed limit (km/h, Lanelet2's ``speed_limit``) of
             every lanelet of the segment that has one: a road an ego can be
             put on at a given speed without braking at once to its limit.
@@ -479,6 +487,7 @@ class LaneSegmentSpec:
     traffic_light_stop_line: str = "any"
     private: str = "any"
     speed_limit: Range = field(default_factory=Range)
+    crosswalk: str = "any"
     kind: str = "lane"
 
     @property
@@ -664,6 +673,7 @@ _LANE_KEYS = {
     "traffic_light_stop_line",
     "private",
     "speed_limit",
+    "crosswalk",
 }
 _JUNCTION_KEYS = {
     "kind",
@@ -812,6 +822,7 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
                 ),
                 private=_tristate(f"{where}.private", raw.get("private")),
                 speed_limit=speed_limit,
+                crosswalk=_tristate(f"{where}.crosswalk", raw.get("crosswalk")),
             ),
         )
     if kind == "junction":
@@ -1626,11 +1637,12 @@ class RouteMatch:
 # Anchors
 # ---------------------------------------------------------------------------
 
-#: ``start``, ``end``, ``segment:K:start|end``, ``junction:K:entry|exit|centre|stop``
+#: ``start``, ``end``, ``segment:K:start|end``, ``junction:K:entry|exit|centre|stop``,
+#: ``segment:K:crosswalk``
 #: or ``cross:K:<approach>[:<turn>[:<path>]]`` (a path only after a turn
 #: other than ``any``: :func:`parse_anchor` refuses ``any:<path>``).
 ANCHOR_PATTERN = re.compile(
-    r"^(?:(start|end)|(segment):(\d+):(start|end)"
+    r"^(?:(start|end)|(segment):(\d+):(start|end|crosswalk)"
     r"|(junction):(\d+):(entry|exit|centre|stop)"
     rf"|(cross):(\d+):((?:{'|'.join(PATH_APPROACHES)})"
     rf"(?::(?:{'|'.join((*PATH_TURNS, 'any'))})(?::[1-9]\d*)?)?))$"
@@ -1638,8 +1650,8 @@ ANCHOR_PATTERN = re.compile(
 
 #: The anchors whose route s needs the map, not only the match: where another
 #: path crosses the route, the junction's centre, the stop line the route
-#: stops at going into it (:func:`anchor_needs_map`).
-_MAP_ANCHORS = ("cross", "centre", "stop")
+#: stops at going into it, a lane segment's crosswalk (:func:`anchor_needs_map`).
+_MAP_ANCHORS = ("cross", "centre", "stop", "crosswalk")
 
 
 def parse_anchor(anchor: str) -> tuple[str, int, str]:
@@ -1658,7 +1670,7 @@ def parse_anchor(anchor: str) -> tuple[str, int, str]:
     if match is None:
         raise ValueError(
             f"{anchor!r} is not a route anchor: write start, end, "
-            "segment:K:start, segment:K:end, junction:K:entry, junction:K:exit, "
+            "segment:K:start, segment:K:end, segment:K:crosswalk, junction:K:entry, junction:K:exit, "
             "junction:K:centre, junction:K:stop or cross:K:<approach>[:<turn>[:<path>]]"
         )
     # These groups always matched.
@@ -1711,7 +1723,8 @@ def parse_cross(end: str) -> tuple[str, Optional[str], Optional[int]]:
 
 def anchor_needs_map(anchor: Optional[str]) -> bool:
     """Whether *anchor*'s route s needs the map's geometry
-    (``cross:...``, ``junction:K:centre``, ``junction:K:stop``), not only the
+    (``cross:...``, ``junction:K:centre``, ``junction:K:stop``,
+    ``segment:K:crosswalk``), not only the
     match's segments:
     resolved by :func:`~autoware_carla_scenario.route.positions.route_anchor_s`.
     """

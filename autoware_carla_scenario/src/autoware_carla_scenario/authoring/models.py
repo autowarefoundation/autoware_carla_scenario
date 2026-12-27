@@ -1607,12 +1607,14 @@ class LaneSegment(_Node):
     traffic_light_stop_line: Tristate = "any"
     private: Tristate = "any"
     speed_limit: SpeedRange = Field(default_factory=SpeedRange)
+    crosswalk: Tristate = "any"
 
     _yes_no = field_validator(
         "opposite_lane",
         "stop_line",
         "traffic_light_stop_line",
         "private",
+        "crosswalk",
         mode="before",
     )(classmethod(lambda cls, v: _tristate_from_yaml(v)))
 
@@ -1651,6 +1653,7 @@ class LaneSegment(_Node):
             ("stop_line", "stop line"),
             ("traffic_light_stop_line", "signal stop line"),
             ("private", "private area"),
+            ("crosswalk", "crosswalk"),
         ):
             value = getattr(self, name)
             if value != "any":

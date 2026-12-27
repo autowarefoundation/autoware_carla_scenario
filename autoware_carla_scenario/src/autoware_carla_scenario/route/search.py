@@ -387,6 +387,11 @@ class _Search:
             turned = _net_heading_change(lanelets, start_s, stop_s)
             if lane_shape(turned) != seg.shape:
                 return False
+        if seg.crosswalk != "any":
+            start_s = self._start_trim(path, starts) if k == 0 else 0.0
+            crosswalks = f.lane_crosswalks(lanelets, start_s, end_s)
+            if not tristate_holds(seg.crosswalk, bool(crosswalks)):
+                return False
         return True
 
     def _stop_window(

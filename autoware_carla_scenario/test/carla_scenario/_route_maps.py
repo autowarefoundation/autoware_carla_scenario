@@ -45,6 +45,8 @@ N_OUT, N_IN = 301, 311
 S_IN, S_OUT = 401, 411
 ONE_WAY1, ONE_WAY2 = 501, 502
 CROSSWALK_W, CROSSWALK_E = 901, 902
+#: The mid-block crosswalk of :func:`crossroads` (``mid_crosswalk_x``).
+CROSSWALK_MID = 903
 TRAFFIC_LIGHT = 951
 STOP_SIGN = 952
 
@@ -207,6 +209,7 @@ def crossroads(
     side_turn: bool = False,
     arrow: str | None = None,
     junction_stop_x: float | None = None,
+    mid_crosswalk_x: float | None = None,
 ) -> Any:
     """The map described in the module docstring (see also ``SPLIT_FIRST`` and
     ``SIDE_RIGHT``).  With *arrow*, the W approach's traffic light is an
@@ -217,7 +220,10 @@ def crossroads(
     them, on the junction lanelets: the W approach's light, its stop line at
     x = *junction_stop_x*, regulates the junction lanelets leaving W_IN2 but
     not W_IN2; and the S approach has a stop sign (``STOP_SIGN``), its stop
-    line 0.5 m into the junction, on the junction lanelets leaving S_IN."""
+    line 0.5 m into the junction, on the junction lanelets leaving S_IN.
+
+    With *mid_crosswalk_x*, a crosswalk (``CROSSWALK_MID``) across the W road
+    at that x, away from the junction."""
     b = _Builder()
     # Road reference lines are the centre lines (y = 0 / x = 0).
     # --- W road ---------------------------------------------------------------
@@ -377,7 +383,10 @@ def crossroads(
         for lid in (J[("S", "N")], J[("S", "W")], J[("S", "E")]):
             b.map.laneletLayer[lid].addRegulatoryElement(sign)
     # --- crosswalks -----------------------------------------------------------
-    for lid, x in ((CROSSWALK_W, -15.0), (CROSSWALK_E, 15.0)):
+    crosswalks = [(CROSSWALK_W, -15.0), (CROSSWALK_E, 15.0)]
+    if mid_crosswalk_x is not None:
+        crosswalks.append((CROSSWALK_MID, mid_crosswalk_x))
+    for lid, x in crosswalks:
         b.map.add(
             Lanelet(
                 lid,

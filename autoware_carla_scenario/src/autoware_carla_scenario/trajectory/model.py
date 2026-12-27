@@ -519,10 +519,14 @@ class RouteCrossingPose:
 
 @dataclass(frozen=True)
 class RouteCrosswalkPose:
-    """A pose on (or just off) a crosswalk at one of the route's junctions.
+    """A pose on (or just off) a crosswalk at one of the route's junctions,
+    or across one of its lane segments.
 
     The crosswalk that crosses the ego's path on the way into (``leg="entry"``)
-    or out of (``"exit"``) junction ``junction``.  ``side`` picks its end on
+    or out of (``"exit"``) junction ``junction``; with ``segment``, the first
+    that crosses lane segment ``segment`` away from its junctions (a mid-block
+    crosswalk: a lane segment's ``crosswalk``), ``junction`` and ``leg`` not
+    read.  ``side`` picks its end on
     the ego's left or right; ``along`` is metres along the crosswalk from that
     end towards the other -- negative stands that far back from it, on the
     pavement.  The pose faces across, towards the other end.
@@ -530,9 +534,12 @@ class RouteCrosswalkPose:
     Args:
         junction: Which junction of the route, from 0.
         leg: ``entry`` or ``exit``.
+        segment: Which segment of the route (from 0, every segment counted,
+            as ``segment:K:...``), a lane segment; ``None``: at a junction.
         side: ``left`` or ``right`` of the ego's path; ``kerb`` the side away
             from its opposite traffic, ``opposite`` the side towards it, as
-            the map has them on the leg's lane.
+            the map has them on the leg's lane (on the route's lane where it
+            crosses a lane segment's).
         along: Metres along the crosswalk from that end; negative is behind it.
         yaw: Heading relative to facing across; ``None`` faces along the
             trajectory.
@@ -543,9 +550,16 @@ class RouteCrosswalkPose:
     side: str = "right"
     along: float = 0.0
     yaw: Optional[float] = None
+    segment: Optional[int] = None
 
     def __post_init__(self) -> None:
         from ..route.model import CROSSWALK_LEGS  # noqa: PLC0415
+
+        if self.segment is not None:
+            segment = check_whole_number("RouteCrosswalkPose.segment", self.segment)
+            if segment < 0:
+                raise ValueError("RouteCrosswalkPose.segment counts from 0")
+            object.__setattr__(self, "segment", segment)
 
         object.__setattr__(
             self, "along", _finite("RouteCrosswalkPose", "along", self.along)
