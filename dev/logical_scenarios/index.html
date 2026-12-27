@@ -3652,7 +3652,7 @@ lanelet with a <code>turn_direction</code> tag):</p>
 <tr>
 <td><code>opposite_lane_gap</code></td>
 <td><code>{min, max}</code> metres</td>
-<td>How wide the unmapped area between the road and its opposite lane is, on <strong>every</strong> lanelet of the segment, abreast of its middle (<a href="#opposite-lanes">Opposite lanes</a>): 0 where they share a bound, a median's width where the map leaves one between them. A lanelet with no opposite lane holds no range, so the key asks for one; <code>opposite_lane: "no"</code> with it is refused. <code>{max: 2.5}</code> reads "an opposite lane a driver crossing at most 2.5 m of unmapped ground can pull into".</td>
+<td>How wide the unmapped area between the road and its opposite lane is, on <strong>every</strong> lanelet of the segment, abreast of its middle (<a href="#opposite-lanes">Opposite lanes</a>): 0 where they share a bound, a median's width where the map leaves one between them. A gap a barrier lies across (a road border, kerb, fence, guard rail or wall: a kerbed median island) is no way into the opposite lane and holds no range either. A lanelet with no opposite lane holds no range, so the key asks for one; <code>opposite_lane: "no"</code> with it is refused. <code>{max: 2.5}</code> reads "an opposite lane a driver crossing at most 2.5 m of unmapped ground can pull into".</td>
 </tr>
 <tr>
 <td><code>shape</code></td>
@@ -5846,7 +5846,14 @@ bound of the outermost same-direction lane on the opposite road's side --
 the bound's point nearest the point abreast on that lane's centreline -- to
 the opposite lanelet. It is 0 where the two share that bound (or the
 opposite lanelet reaches over it) and the width of what lies between them
-otherwise: a median, or ground the map does not map. An opposite lane is
+otherwise: a median, or ground the map does not map. A gap is open only
+where no barrier lies across it -- a linestring typed <code>road_border</code>,
+<code>curbstone</code>, <code>fence</code>, <code>guard_rail</code> or <code>wall</code> that is either bound facing it
+or crosses the line between the two bounds, as a kerbed median island's
+border does. A gap a barrier crosses holds no <code>opposite_lane_gap</code> range: the
+ego's driver (stl_driver) carries the road only across a gap no barrier
+crosses, so a segment asking to pull into the opposite lane does not match a
+road whose opposite lane lies beyond a kerb. An opposite lane is
 found across a gap of up to <strong>5 m</strong> (the 1 m probe and the 4 m it is looked
 for within), so a road whose two directions a median parts reads
 <code>opposite_lane: "yes"</code>; a segment that needs the ego to
@@ -6141,7 +6148,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 20:24:39 UTC"><span class="timeago" datetime="2026-12-26T20:24:39+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 20:24:39 UTC">2026-12-26</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 27, 2026 01:44:17 UTC"><span class="timeago" datetime="2026-12-27T01:44:17+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 27, 2026 01:44:17 UTC">2026-12-27</span>
   </span>
 
     
