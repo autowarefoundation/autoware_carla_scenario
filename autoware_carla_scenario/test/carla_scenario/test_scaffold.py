@@ -920,6 +920,35 @@ class TestCreateScenarioPackage:
             create_scenario_package("dup_pkg", output_dir=tmp_path, force=True)
         assert (tmp_path / "dup_pkg").read_text(encoding="utf-8") == "not a package"
 
+    def test_force_refuses_a_git_worktree(self, tmp_path: Path) -> None:
+        root = tmp_path / "dup_pkg"
+        root.mkdir()
+        (root / ".git").mkdir()
+        (root / "handwritten.py").write_text("sentinel = True\n", encoding="utf-8")
+
+        with pytest.raises(FileExistsError, match="Git work tree"):
+            create_scenario_package("dup_pkg", output_dir=tmp_path, force=True)
+
+        assert (root / ".git").is_dir()
+        assert (
+            (root / "handwritten.py").read_text(encoding="utf-8")
+            == "sentinel = True\n"
+        )
+
+    def test_cli_refuses_a_git_worktree(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from autoware_carla_scenario.scaffold.generator import main  # noqa: PLC0415
+
+        root = tmp_path / "dup_pkg"
+        root.mkdir()
+        (root / ".git").mkdir()
+
+        assert main(["dup_pkg", "--force", "-o", str(tmp_path)]) == 1
+        error = capsys.readouterr().err
+        assert "Git work tree" in error
+        assert "use --force" not in error
+
     @staticmethod
     def _fail_on_write(monkeypatch: pytest.MonkeyPatch, nth: int) -> None:
         """Make the *nth* ``Path.write_text`` call raise ``OSError``."""

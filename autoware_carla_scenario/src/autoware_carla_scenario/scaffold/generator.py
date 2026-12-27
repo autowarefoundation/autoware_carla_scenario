@@ -480,6 +480,14 @@ def create_scenario_package(
             raise PackageExistsError(root)
         if not root.is_dir():
             raise FileExistsError(f"{root} exists and is not a directory.")
+        # Replacing a Git work tree would delete its history and any files the
+        # author added by hand.  Keep scaffold generation consistent with
+        # package export, which refuses the same destructive operation.
+        if not root.is_symlink() and _occupied(root / ".git"):
+            raise FileExistsError(
+                f"{root} is a Git work tree; scenario-new with force would "
+                "delete it, .git included. Choose another destination."
+            )
 
     env = code_environment(TEMPLATES_DIR)
     root.parent.mkdir(parents=True, exist_ok=True)
