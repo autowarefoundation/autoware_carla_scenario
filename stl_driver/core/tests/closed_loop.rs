@@ -159,6 +159,7 @@ fn yields_to_a_pedestrian_waiting_at_a_crosswalk() {
             size_m: [0.5, 0.5],
             heading_unknown: false,
             pedestrian: true,
+            two_wheeler: false,
         });
         let output = driver.step(&input);
         if output.scalar("stl_fallback") == Some(1.0) {
@@ -496,6 +497,7 @@ fn turn_with_a_cyclist(cap: f64, cyclist: bool) -> CyclistRun {
                 size_m: cyclist_size,
                 heading_unknown: false,
                 pedestrian: false,
+                two_wheeler: false,
             }];
         }
         let output = driver.step(&input);
@@ -634,6 +636,7 @@ fn pass_a_pedestrian(
             size_m: ped_size,
             heading_unknown: false,
             pedestrian: false,
+            two_wheeler: false,
         }];
         let output = driver.step(&input);
         if output.scalar("stl_fallback") == Some(1.0) {
@@ -726,6 +729,7 @@ fn a_cyclist_darting_out() -> DartOut {
             size_m: cyclist_size,
             heading_unknown: false,
             pedestrian: false,
+            two_wheeler: false,
         }];
         let output = driver.step(&input);
         if output.scalar("stl_beyond_comfort") == Some(1.0) {
@@ -1006,6 +1010,7 @@ fn round_parked_cars(
                 size_m: v.size,
                 heading_unknown: false,
                 pedestrian: false,
+                two_wheeler: false,
             })
             .collect();
         let trace = match map.as_mut() {

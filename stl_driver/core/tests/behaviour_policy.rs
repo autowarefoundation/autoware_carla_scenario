@@ -700,6 +700,7 @@ fn stopped_car(x: f64, y: f64, yaw_deg: f64) -> Actor {
         size_m: [3.9, 1.8],
         heading_unknown: false,
         pedestrian: false,
+        two_wheeler: false,
     }
 }
 
@@ -2027,6 +2028,7 @@ fn cyclist_behind(y: f64) -> Actor {
         size_m: [1.8, 0.6],
         heading_unknown: false,
         pedestrian: true,
+        two_wheeler: false,
     }
 }
 
@@ -2055,4 +2057,38 @@ fn a_cyclist_coming_up_on_the_side_of_the_turn_is_given_way_to() {
     assert!(last.x + config.limits.ego_front_m() < 26.0, "{} m", last.x);
     let other = step(cyclist_behind(-1.8));
     assert!(other.scalar("hook_yielding_to").is_none());
+}
+
+/// The same hook gives way to a motorcycle (a two-wheeler, not a pedestrian)
+/// coming up on the kerb side, rather than keep ahead of it through the
+/// turn over the cap (#4325). A car there is not a hook's road user.
+#[test]
+fn a_motorcycle_coming_up_on_the_side_of_the_turn_is_given_way_to() {
+    let mut config = config();
+    config.turning.speed_mps = Some(2.778);
+    let route = with_z(&turn_route(30.0, 90.0, 12.0, 5.0));
+    let step = |actor: Actor| {
+        let mut input = context(&route, 5.0, TIME_NOW_US);
+        input.junction_ahead_m = Some(26.0);
+        input.junction_exit_m = Some(56.0);
+        input.actors = vec![actor];
+        StlDriver::new(config.clone()).unwrap().step(&input)
+    };
+    let motorcycle = Actor {
+        velocity_mps: [7.0, 0.0, 0.0],
+        size_m: [2.2, 0.8],
+        pedestrian: false,
+        two_wheeler: true,
+        ..cyclist_behind(1.8)
+    };
+    let yielded = step(motorcycle);
+    assert_eq!(scalar(&yielded, "hook_yielding_to"), 1.0);
+    let last = yielded.trajectory.last().unwrap();
+    assert!(last.x + config.limits.ego_front_m() < 26.0, "{} m", last.x);
+    let car = Actor {
+        two_wheeler: false,
+        size_m: [4.5, 1.8],
+        ..motorcycle
+    };
+    assert!(step(car).scalar("hook_yielding_to").is_none());
 }

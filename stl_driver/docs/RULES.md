@@ -460,7 +460,7 @@ standing there, and how long the patience has run (`crosswalk_waited_s`).
 | `crosswalk.standstill_mps` | 0.1 | the speed at or under which the ego stands, m/s |
 | `crosswalk.at_stop_m` | 2.0 | how far short of its stop station a standstill still counts as at the crosswalk, m |
 
-**A hook.**  The same stop gives way to a cyclist or pedestrian coming up
+**A hook.**  The same stop gives way to a pedestrian or two-wheeler coming up
 from behind on the side of a turn the ego is about to make through a
 junction (`core/src/hook.rs`): a vehicle turning left (right, on the right)
 must not cut across one going straight on from behind on that side (Japan's
@@ -469,8 +469,11 @@ of such a road user only once it is beside the turning ego or ahead of it
 (`collision_free`'s followers), could keep it behind by speeding up through
 the turn, over `turning.speed_mps`.  One is given way to while it is
 
-* one of the actors marked as pedestrians (walkers and cyclists, as above),
-  on the turn's side of the route and not yet clear ahead of the ego's front;
+* one of the actors marked as pedestrians (walkers and cyclists, as above)
+  or as two-wheelers (`two_wheeler`: CARLA's bicycle and motorcycle
+  blueprints, #4325 -- a motorcyclist, whom the crosswalk does not give way
+  to, kept behind by speeding up through the turn as a cyclist was), on the
+  turn's side of the route and not yet clear ahead of the ego's front;
 * moving on along the route, faster than `crosswalk.walking_mps` (slower,
   it stands); and
 * going to reach the ego's way before the ego could be past: going straight

@@ -446,6 +446,7 @@ mod tests {
             size_m: [0.5, 0.5],
             heading_unknown: false,
             pedestrian: true,
+            two_wheeler: false,
         }
     }
 
@@ -489,6 +490,7 @@ mod tests {
         // A vehicle on the crosswalk is no pedestrian.
         let car = Actor {
             pedestrian: false,
+            two_wheeler: false,
             ..pedestrian(41.0, 0.0, 0.0)
         };
         assert!(!run.step(100_000, 0.0, 5.0, &[car]).active);

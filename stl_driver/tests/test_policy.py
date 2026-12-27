@@ -1723,6 +1723,23 @@ def test_a_walker_is_read_as_a_pedestrian():
     assert "pedestrian" not in _actor(_walker(10.0, 0.0, type_id="vehicle.tesla.model3"))
 
 
+def test_a_cyclist_or_a_motorcyclist_is_read_as_a_two_wheeler():
+    """What a hook gives way to (#4325): a motorcyclist too, whom the
+    crosswalk does not; a walker or a car is not one."""
+    from stl_driver.policy import (
+        CARLA_BICYCLE_BLUEPRINTS,
+        CARLA_MOTORCYCLE_BLUEPRINTS,
+        _actor,
+    )
+
+    for type_id in sorted(CARLA_BICYCLE_BLUEPRINTS | CARLA_MOTORCYCLE_BLUEPRINTS):
+        assert _actor(_walker(10.0, 0.0, type_id=type_id))["two_wheeler"] is True
+    for type_id in sorted(CARLA_MOTORCYCLE_BLUEPRINTS):
+        assert "pedestrian" not in _actor(_walker(10.0, 0.0, type_id=type_id))
+    assert "two_wheeler" not in _actor(_walker(10.0, 0.0))
+    assert "two_wheeler" not in _actor(_walker(10.0, 0.0, type_id="vehicle.tesla.model3"))
+
+
 def test_a_cyclist_is_given_way_to_at_a_crosswalk_as_a_pedestrian_is(tmp_path):
     """The Japanese road law puts a bicycle with pedestrians at a crosswalk
     (Road Traffic Act art. 38): one waiting at its end is waited for."""

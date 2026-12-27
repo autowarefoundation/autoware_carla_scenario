@@ -72,6 +72,20 @@ CARLA_BICYCLE_BLUEPRINTS = frozenset(
     {"vehicle.bh.crossbike", "vehicle.diamondback.century", "vehicle.gazelle.omafiets"}
 )
 
+#: CARLA's motorcycles: the vehicle blueprints whose ``base_type`` is
+#: ``motorcycle``, the CARLA 1.0 library's and the 0.9.x names it keeps
+#: (mini-carla's ``--legacy-blueprints``). With the bicycles they are the
+#: two-wheelers a hook gives way to: one going straight on along the kerb
+#: side of a turn (Road Traffic Act arts. 34 and 37), #4325.
+CARLA_MOTORCYCLE_BLUEPRINTS = frozenset(
+    {
+        "vehicle.harley-davidson.low_rider",
+        "vehicle.yamaha.yzf",
+        "vehicle.kawasaki.ninja",
+        "vehicle.vespa.zx125",
+    }
+)
+
 
 class _RoadQuery:
     """``ctx.map`` as the core asks it where the road is
@@ -1255,6 +1269,10 @@ def _actor(actor: Any, notes: list[str] | None = None) -> dict[str, Any] | None:
     type_id = str(actor.type_id)
     if type_id.startswith("walker.") or type_id in CARLA_BICYCLE_BLUEPRINTS:
         read["pedestrian"] = True
+    # A hook gives way to a two-wheeler too: a cyclist, or a motorcyclist,
+    # whom the crosswalk does not (#4325).
+    if type_id in CARLA_BICYCLE_BLUEPRINTS or type_id in CARLA_MOTORCYCLE_BLUEPRINTS:
+        read["two_wheeler"] = True
     return read
 
 

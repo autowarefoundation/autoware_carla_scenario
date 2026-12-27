@@ -260,6 +260,12 @@ pub struct Actor {
     /// way to (`crosswalk::pedestrians_at`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pedestrian: bool,
+    /// `true` for a cyclist or motorcyclist (one of CARLA's bicycle or
+    /// motorcycle blueprints): with pedestrians, what a hook gives way to
+    /// (`hook::read_hook`), a two-wheeler going straight on along the kerb
+    /// side of a turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub two_wheeler: bool,
 }
 
 /// Heading of a local-frame orientation once brought into the rig frame.
