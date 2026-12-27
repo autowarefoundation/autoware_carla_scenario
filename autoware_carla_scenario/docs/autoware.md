@@ -283,6 +283,12 @@ What happens:
 
     Once it has reached the bridge, routing and engaging are measured in
     ticks, `autoware.ready_timeout_ticks`. The route itself waits for UNSET.
+    A route that is SET without being the node's -- an earlier run's, or one
+    Autoware set for a request the node had given up on (unanswered within
+    `step_timeout_s`, or the last session's), which then refuses the node's
+    own as already set -- is cleared (`/api/routing/clear_route`, after a
+    `change_to_stop` while AUTONOMOUS) and the mission routed again. A route
+    is never cleared while a route request of the node's is in flight.
     Ready is AUTONOMOUS with control enabled once the change to it is over
     (the AD API's `OperationModeState.is_in_transition` false): the AD API
     reports AUTONOMOUS as soon as it accepts the change, and a transition
