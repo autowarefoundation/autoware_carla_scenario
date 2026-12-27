@@ -78,39 +78,88 @@ def test_a_server_of_another_branch_names_the_client_to_select(
 
 @pytest.mark.version_check
 def test_the_version_check_notes_a_mini_carla(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The follower steers mini-carla's vehicles by their own response
     (#3522), told by the server version the check reads."""
     from autoware_carla_scenario import carla_release  # noqa: PLC0415
 
-    class _Mini(_VersionedClient):
-        server_version = "1.0.0-mini-carla"
-
-    # The client mini-carla speaks: with the 1.0 one it is refused (#4344).
-    monkeypatch.setenv(CARLA_REF_ENV, carla_release.MINI_CARLA_CLIENT_REF)
-    monkeypatch.setattr(carla_release, "_server_version", None)
-    monkeypatch.setattr(server_module.carla, "Client", _Mini)
-    manager = CarlaServerManager(host="127.0.0.1", port=2000, reuse_if_running=True)
-    monkeypatch.setattr(manager, "_ping", lambda: True)
+    manager, _ = _reusing_manager(
+        monkeypatch,
+        tmp_path,
+        backend="carla",
+        client_ref="1.0",
+        server_version="1.0.0-mini-carla",
+        layout="1.0",
+    )
     manager.start()
     assert carla_release.server_is_mini_carla()
 
 
+class _Actor:
+    def __init__(self, actor_id: int) -> None:
+        self.id = actor_id
+
+
+class _Snapshot:
+    """A world snapshot as the client read it: its frame, the episode its
+    header names, and the actors it holds."""
+
+    def __init__(self, frame: int, episode: int, actors: set[int]) -> None:
+        self.frame = frame
+        self.id = episode
+        self._actors = actors
+
+    def has_actor(self, actor_id: int) -> bool:
+        return actor_id in self._actors
+
+
+_SPECTATOR_ID = 7
+_EPISODE = 42
+
+
+class _World:
+    """A world whose snapshot the client reads (*readable*) or misreads (a
+    snapshot without the spectator), or none at all (*frame* 0)."""
+
+    def __init__(self, readable: bool, frame: int) -> None:
+        self.id = _EPISODE
+        self._readable = readable
+        self._frame = frame
+
+    def get_spectator(self) -> _Actor:
+        return _Actor(_SPECTATOR_ID)
+
+    def get_snapshot(self) -> _Snapshot:
+        actors = {_SPECTATOR_ID} if self._readable else set()
+        return _Snapshot(self._frame, _EPISODE, actors)
+
+
 class _CheckedClient(_VersionedClient):
-    """A fake client that records the mini-carla checks' questions: the
-    snapshot layout's (``get_world``, which it cannot answer, so the check
-    warns and the server is reused) and the served maps'."""
+    """A fake client of a mini-carla started with ``--carla-ref`` *layout*,
+    recording the mini-carla checks' questions: the snapshot layout's
+    (``get_world``) and the served maps' (``get_available_maps``).
+
+    As the real clients do: the client of the layout reads the world; the
+    ue58-dev client misreads a 1.0 snapshot (no spectator in it); the 1.0
+    client times out waiting for a ue58-dev world."""
 
     asked: list[str] = []
+    layout = "ue58-dev"
+    offered = ["/Game/Carla/Maps/Served"]
 
-    def get_world(self) -> object:
+    def get_world(self) -> _World:
         self.asked.append("get_world")
-        raise RuntimeError("no world here")
+        client = os.environ.get(CARLA_REF_ENV, "")
+        if client == self.layout:
+            return _World(readable=True, frame=1)
+        if client == "ue58-dev":
+            return _World(readable=False, frame=1)
+        raise RuntimeError("time-out of 10000ms while waiting for the simulator")
 
     def get_available_maps(self) -> list[str]:
         self.asked.append("get_available_maps")
-        return ["/Game/Carla/Maps/Served"]
+        return list(self.offered)
 
 
 def _reusing_manager(
@@ -120,10 +169,11 @@ def _reusing_manager(
     backend: str,
     client_ref: str,
     server_version: str,
+    layout: str = "ue58-dev",
 ) -> tuple[CarlaServerManager, list[str]]:
-    """A manager about to reuse a server of *server_version*, with the
-    client *client_ref* selected and one map served, and the list of the
-    questions its client is asked."""
+    """A manager about to reuse a server of *server_version* (a mini-carla
+    with the snapshot *layout*), with the client *client_ref* selected and
+    one map served, and the list of the questions its client is asked."""
     from autoware_carla_scenario import carla_release  # noqa: PLC0415
 
     asked: list[str] = []
@@ -133,6 +183,7 @@ def _reusing_manager(
 
     _Client.server_version = server_version
     _Client.asked = asked
+    _Client.layout = layout
     monkeypatch.setenv(CARLA_REF_ENV, client_ref)
     monkeypatch.setattr(carla_release, "_server_version", None)
     monkeypatch.setattr(server_module.carla, "Client", _Client)
@@ -145,54 +196,83 @@ def _reusing_manager(
 
 
 @pytest.mark.version_check
-def test_a_mini_carla_reached_on_the_carla_backend_with_the_1_0_client_is_refused(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("ref", ["1.0", "ue58-dev"])
+def test_a_mini_carla_reached_on_the_carla_backend_with_a_matching_layout_is_checked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, ref: str
 ) -> None:
-    """Its version is of the 1.0 client's family, but the 1.0 client times
-    out waiting for its world: refused, saying what to run with (#4344)."""
-    manager, asked = _reusing_manager(
-        monkeypatch,
-        tmp_path,
-        backend="carla",
-        client_ref="1.0",
-        server_version="1.0.0-mini-carla",
-    )
-    with pytest.raises(RuntimeError) as raised:
-        manager.start()
-    message = str(raised.value)
-    assert "The server at 127.0.0.1:2000 is mini-carla" in message
-    assert "server.backend=carla" in message
-    assert f"{CARLA_REF_ENV}=1.0" in message
-    assert "server=mini_carla" in message
-    assert "ue58-dev" in message
-    assert "server.port" in message
-    assert not manager.reused
-    assert asked == []
-
-
-@pytest.mark.version_check
-def test_a_mini_carla_reached_on_the_carla_backend_with_its_client_is_checked(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """With the ue58-dev client selected by hand the pairing works: it is
-    reused, and checked as a mini-carla is (snapshot layout, served maps)."""
+    """A mini-carla started with the client's --carla-ref (1.0 for the
+    default client, or ue58-dev selected by hand) works: it is reused, and
+    checked as a mini-carla is (snapshot layout, served maps, #4344)."""
     from autoware_carla_scenario import carla_release  # noqa: PLC0415
 
     manager, asked = _reusing_manager(
         monkeypatch,
         tmp_path,
         backend="carla",
-        client_ref="ue58-dev",
+        client_ref=ref,
         server_version="1.0.0-mini-carla",
+        layout=ref,
     )
-    with caplog.at_level("WARNING"):
-        manager.start()
+    manager.start()
     assert manager.reused
     assert carla_release.server_is_mini_carla()
     assert asked == ["get_world", "get_available_maps"]
-    assert "could not check that its snapshot layout" in caplog.text
+
+
+@pytest.mark.version_check
+@pytest.mark.parametrize(("ref", "layout"), [("1.0", "ue58-dev"), ("ue58-dev", "1.0")])
+def test_a_mini_carla_reached_on_the_carla_backend_with_another_layout_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, ref: str, layout: str
+) -> None:
+    """Its version is of the 1.0 client's family whatever its --carla-ref,
+    but a client of another layout cannot read its world (the 1.0 client
+    times out, the ue58-dev one sees no actors): refused, saying what to run
+    with, rather than left to time out in the run (#4344)."""
+    manager, asked = _reusing_manager(
+        monkeypatch,
+        tmp_path,
+        backend="carla",
+        client_ref=ref,
+        server_version="1.0.0-mini-carla",
+        layout=layout,
+    )
+    with pytest.raises(RuntimeError) as raised:
+        manager.start()
+    message = str(raised.value)
+    assert "The server at 127.0.0.1:2000 is mini-carla" in message
+    assert "server.backend=carla" in message
+    assert "snapshot layout does not match" in message
+    assert f"{CARLA_REF_ENV}={ref}" in message
+    assert "server=mini_carla" in message
+    assert f"--carla-ref {ref}" in message
+    assert "server.port" in message
+    assert not manager.reused
+    # Asked for its world (twice when it misreads one, to see it stayed the
+    # same), and never for its maps.
+    assert asked and set(asked) == {"get_world"}
+
+
+@pytest.mark.version_check
+def test_a_mini_carla_reached_on_the_carla_backend_that_sends_no_snapshot_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A world the client gets but no snapshot it reads, within the bounded
+    wait: refused, not left to hang the run (#4344)."""
+    manager, _ = _reusing_manager(
+        monkeypatch,
+        tmp_path,
+        backend="carla",
+        client_ref="1.0",
+        server_version="1.0.0-mini-carla",
+        layout="1.0",
+    )
+    monkeypatch.setattr(CarlaServerManager, "SNAPSHOT_WAIT_S", 0.2)
+    monkeypatch.setattr(
+        _CheckedClient, "get_world", lambda self: _World(readable=False, frame=0)
+    )
+    with pytest.raises(RuntimeError, match="no world snapshot the client could read"):
+        manager.start()
+    assert not manager.reused
 
 
 @pytest.mark.version_check
@@ -204,10 +284,11 @@ def test_a_mini_carla_reached_on_the_carla_backend_must_offer_the_served_map(
         monkeypatch,
         tmp_path,
         backend="carla",
-        client_ref="ue58-dev",
+        client_ref="1.0",
         server_version="1.0.0-mini-carla",
+        layout="1.0",
     )
-    monkeypatch.setattr(_CheckedClient, "get_available_maps", lambda self: [])
+    monkeypatch.setattr(_CheckedClient, "offered", [])
     with pytest.raises(RuntimeError, match="does not offer the map"):
         manager.start()
     assert not manager.reused
@@ -238,13 +319,15 @@ def test_a_carla_server_on_the_carla_backend_is_not_checked_as_mini_carla(
 def test_the_mini_carla_backend_still_refuses_the_1_0_client(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """backend=mini_carla keeps its own refusal, before the server is asked."""
+    """backend=mini_carla keeps its own refusal, before the server is asked,
+    even of a mini-carla whose layout the 1.0 client would read."""
     manager, asked = _reusing_manager(
         monkeypatch,
         tmp_path,
         backend="mini_carla",
         client_ref="1.0",
         server_version="1.0.0-mini-carla",
+        layout="1.0",
     )
     with pytest.raises(
         RuntimeError, match="server.backend=mini_carla speaks LibCarla ue58-dev"
@@ -269,6 +352,32 @@ def test_the_mini_carla_backend_still_checks_a_reused_mini_carla(
     manager.start()
     assert manager.reused
     assert asked == ["get_world", "get_available_maps"]
+
+
+@pytest.mark.version_check
+def test_the_mini_carla_backend_still_warns_of_a_world_it_cannot_read(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """backend=mini_carla: a snapshot check that cannot run warns and the
+    server is reused, as before (only another backend refuses it)."""
+    manager, _ = _reusing_manager(
+        monkeypatch,
+        tmp_path,
+        backend="mini_carla",
+        client_ref="ue58-dev",
+        server_version="1.0.0-mini-carla",
+    )
+
+    def unanswered(self: object) -> object:
+        raise RuntimeError("time-out")
+
+    monkeypatch.setattr(_CheckedClient, "get_world", unanswered)
+    with caplog.at_level("WARNING"):
+        manager.start()
+    assert manager.reused
+    assert "could not check that its snapshot layout" in caplog.text
 
 
 @pytest.mark.version_check

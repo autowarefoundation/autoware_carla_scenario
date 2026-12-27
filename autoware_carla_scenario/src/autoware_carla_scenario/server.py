@@ -515,6 +515,12 @@ def _is_local_host(host: str) -> bool:
     return False
 
 
+class _SnapshotLayoutMismatch(RuntimeError):
+    """A reached mini-carla whose snapshot layout the client selected cannot
+    read (:meth:`CarlaServerManager._check_snapshot_layout`), raised from
+    inside the check's ``try``, which turns other errors into a warning."""
+
+
 class CarlaServerManager:
     """Start and stop a CARLA UE5 server process.
 
@@ -1370,10 +1376,22 @@ class CarlaServerManager:
         that does not answer cannot tell, and is reused with a warning.
 
         Checked too on another backend when the server reached reports
-        itself as mini-carla (:meth:`_checks_mini_carla`).
+        itself as mini-carla (:meth:`_checks_mini_carla`, #4344), with the
+        client selected, which may be any ref mini-carla's ``--carla-ref``
+        can match (the 1.0 client reads a ``--carla-ref 1.0`` mini-carla).
+        There a server that sends no snapshot the client can read within
+        :attr:`SNAPSHOT_WAIT_S`, or whose world the client cannot read (the
+        1.0 client times out on a ue58-dev snapshot), is refused too: it
+        has just answered the version check, so a world it does not give is
+        the layout's fault. One whose world keeps changing is reused with a
+        warning, as on ``backend="mini_carla"``.
         """
         if not self._checks_mini_carla():
             return
+        # On backend=mini_carla the client is ue58-dev (_check_client_matches
+        # refused any other); on another backend, whatever is selected.
+        reached = self.backend != BACKEND_MINI_CARLA
+        ref = self._selected_client_ref() if reached else MINI_CARLA_CLIENT_REF
         where = _host_port(self.host, self.port)
         try:
             # self.host is unbracketed already, as the other clients take it.
@@ -1393,6 +1411,14 @@ class CarlaServerManager:
                 if snapshot.has_actor(spectator.id):
                     return
                 if not snapshot.frame:
+                    if reached:
+                        raise _SnapshotLayoutMismatch(
+                            self._reached_layout_problem(
+                                ref,
+                                f"it has sent no world snapshot the client "
+                                f"could read within {self.SNAPSHOT_WAIT_S:g}s",
+                            )
+                        )
                     logger.warning(
                         "Reusing the mini-carla at %s: it has sent no world "
                         "snapshot within %gs, so it is not checked that its "
@@ -1401,8 +1427,8 @@ class CarlaServerManager:
                         "actors",
                         where,
                         self.SNAPSHOT_WAIT_S,
-                        MINI_CARLA_CLIENT_REF,
-                        MINI_CARLA_CLIENT_REF,
+                        ref,
+                        ref,
                     )
                     return
                 # The episode the snapshot header names reads right in
@@ -1422,21 +1448,37 @@ class CarlaServerManager:
                     "its snapshot layout matches the %s client (start it with "
                     "--carla-ref %s)",
                     where,
-                    MINI_CARLA_CLIENT_REF,
-                    MINI_CARLA_CLIENT_REF,
+                    ref,
+                    ref,
                 )
                 return
+        except _SnapshotLayoutMismatch:
+            raise
         except Exception as exc:  # typesafe_carla raises RuntimeError and others
+            if reached:
+                raise _SnapshotLayoutMismatch(
+                    self._reached_layout_problem(
+                        ref, f"the client could not read its world: {exc}"
+                    )
+                ) from exc
             logger.warning(
                 "Reusing the mini-carla at %s: could not check that its "
                 "snapshot layout matches the %s client (start it with "
                 "--carla-ref %s) (%s)",
                 where,
-                MINI_CARLA_CLIENT_REF,
-                MINI_CARLA_CLIENT_REF,
+                ref,
+                ref,
                 exc,
             )
             return
+        if reached:
+            raise _SnapshotLayoutMismatch(
+                self._reached_layout_problem(
+                    ref,
+                    "the client would see no actors in it (or all of them at "
+                    "the origin)",
+                )
+            )
         raise RuntimeError(
             f"The world snapshot layout of the mini-carla already running at "
             f"{where} does not match the {MINI_CARLA_CLIENT_REF} client, which "
@@ -1445,6 +1487,27 @@ class CarlaServerManager:
             f"`mini-carla --carla-ref {MINI_CARLA_CLIENT_REF}` (or "
             f"TYPESAFE_CARLA_CARLA_REF={MINI_CARLA_CLIENT_REF}), or stop it and "
             "let the run start its own."
+        )
+
+    @staticmethod
+    def _selected_client_ref() -> str:
+        """The client selected (:data:`~.carla_release.CARLA_REF_ENV`, unset
+        meaning typesafe_carla's ``ue5-dev``)."""
+        return os.environ.get(CARLA_REF_ENV, "").strip() or "ue5-dev"
+
+    def _reached_layout_problem(self, ref: str, detail: str) -> str:
+        """Why the mini-carla reached on another backend than ``mini_carla``
+        cannot be used with the client *ref* (#4344): *detail* says what the
+        snapshot check saw."""
+        return (
+            f"The server at {_host_port(self.host, self.port)} is mini-carla, "
+            f"but server.backend={self.backend} and its world snapshot layout "
+            f"does not match the client selected ({CARLA_REF_ENV}={ref}): "
+            f"{detail}. mini-carla lays out its snapshot as its --carla-ref "
+            "says. Run with server=mini_carla (which selects the "
+            f"{MINI_CARLA_CLIENT_REF} client), or start mini-carla with "
+            f"--carla-ref {ref} to match the client, or stop that server or "
+            "choose another server.port."
         )
 
     def _check_client_matches(self) -> None:
@@ -1457,13 +1520,13 @@ class CarlaServerManager:
         check is about the branch, not about reaching the server.
 
         With ``backend="mini_carla"`` the client must be the one mini-carla
-        speaks to (:func:`~.carla_release.backend_client_problem`).  So must
-        it on another backend when the server reached reports itself as
-        mini-carla (:data:`~.carla_release.MINI_CARLA_VERSION_TAG`), whose
-        version is of the 1.0 client's family: a mini-carla left running on
-        the port would otherwise be reused through the 1.0 client, which
-        times out waiting for its world (#4344).  With the client it needs,
-        it is reused and checked as one (:meth:`_checks_mini_carla`).
+        speaks to (:func:`~.carla_release.backend_client_problem`).  On
+        another backend, a server that reports itself as mini-carla
+        (:data:`~.carla_release.MINI_CARLA_VERSION_TAG`, in its default
+        version string) is noted, and a reused one is checked as a mini-carla
+        (:meth:`_checks_mini_carla`): its version is of the 1.0 client's
+        family whatever its ``--carla-ref``, so whether the client selected
+        reads its world is told by its snapshot (#4344).
         """
         backend_problem = backend_client_problem(self.backend)
         if backend_problem is not None:
@@ -1484,30 +1547,15 @@ class CarlaServerManager:
             return
         server_version = str(versions[1])
         note_server_version(server_version)
-        if (
+        # Its snapshot layout, which follows its --carla-ref, is checked with
+        # the client selected when it is reused (_check_snapshot_layout).
+        self._reached_mini_carla = (
             self.backend != BACKEND_MINI_CARLA
             and MINI_CARLA_VERSION_TAG in server_version
-        ):
-            if backend_client_problem(BACKEND_MINI_CARLA) is not None:
-                raise RuntimeError(self._reached_mini_carla_problem(server_version))
-            self._reached_mini_carla = True
+        )
         problem = client_server_mismatch(*versions)
         if problem is not None:
             raise RuntimeError(problem)
-
-    def _reached_mini_carla_problem(self, server_version: str) -> str:
-        """Why the mini-carla reached on another backend cannot be used
-        with the client selected (#4344)."""
-        selected = os.environ.get(CARLA_REF_ENV, "").strip() or "ue5-dev"
-        return (
-            f"The server at {_host_port(self.host, self.port)} is mini-carla "
-            f"(version {server_version}), but server.backend={self.backend} and "
-            f"the client selected is {CARLA_REF_ENV}={selected}: mini-carla "
-            f"speaks LibCarla {MINI_CARLA_CLIENT_REF}'s RPC, so the run would "
-            "time out waiting for its world. Run with server=mini_carla (which "
-            f"selects the {MINI_CARLA_CLIENT_REF} client), or stop that server "
-            "or choose another server.port."
-        )
 
     def _log_hint(self) -> str:
         """Where the launched CARLA's own log is, as an error points to it
