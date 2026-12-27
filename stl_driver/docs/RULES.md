@@ -805,8 +805,10 @@ pass is waited out, so the move is not held back again once it may go.
 So the indicator goes on for a lane's worth of move, not for a wobble about
 the route, and stays on until the ego has settled on the target lane.  The
 rules decide when the indicator is lit; the policy holds the move back --
-it plans on the route shifted to where the ego already is, reporting
-`lane_change_held` -- until that side's indicator has been lit for
+it plans on the route shifted to the ego's own lane (where it last kept to
+one, not where it is: held where it is, a little drift each step went
+unchecked, and a move held after it had set out stayed part way across),
+reporting `lane_change_held` -- until that side's indicator has been lit for
 `lane_change_lead_s` (3 s).  Within `turn_lead_m` of a turn the other way,
 the turn's indicator is the one shown: the law asks for it from 30 m before
 the turn, and the two cannot both be lit.  A move across away from that turn

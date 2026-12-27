@@ -599,9 +599,19 @@ impl StlDriver {
         }
         if let Some(here) = held {
             // Not across before the indicator has been lit for
-            // `lane_change_lead_s`: keep to where the ego is meanwhile. A
-            // pass held so sets out from where the ego is once it may.
-            shifted = Some(shift_route(route, &vec![here; route.len()]));
+            // `lane_change_lead_s`, or while the way across is not clear:
+            // keep to the ego's lane meanwhile -- where it last kept to one
+            // (`lane_anchor_m`), not where it is. Held where it is, the plan
+            // started from wherever the last one left it: a little off the
+            // lane each step went unchecked (0.45 m out over 12 s waiting
+            // for a car coming up in the next lane, SIFLCL-LCREAR-1 #4), and
+            // a move that set out and was then held stayed part way across
+            // -- the car coming up slowed for it and the ego went in ahead
+            // of it. Held only while it has not left its lane
+            // (`lane_change_settled_m`), so this is a step back into it. A
+            // pass held so sets out from the ego's lane once it may.
+            let lane = self.memory.lane_anchor_m.unwrap_or(here);
+            shifted = Some(shift_route(route, &vec![lane; route.len()]));
             unshifted = None;
             indicator_scalars.set("lane_change_held", 1.0);
         }

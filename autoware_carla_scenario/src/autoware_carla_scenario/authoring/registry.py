@@ -4766,6 +4766,26 @@ register_condition_spec(
                 default=20.0,
                 unit="m",
             ),
+            FieldSpec(
+                name="distance_type",
+                label="Component",
+                kind="select",
+                default="EUCLIDEAN",
+                options=(
+                    SelectOption("EUCLIDEAN", "Straight line"),
+                    SelectOption("LONGITUDINAL", "Along the place's lane"),
+                    SelectOption("LATERAL", "Across the place's lane"),
+                ),
+                required=False,
+                help=(
+                    "Which part of the separation is meant.  Across the "
+                    "place's lane is how far the subject is from that lane's "
+                    "centreline at the place: whether it has left a lane, "
+                    "measured to a route pose on it, whatever how far ahead "
+                    "or behind the pose falls where the lane and the route "
+                    "do not run alike."
+                ),
+            ),
             _tolerance_field("m", "0.5 m"),
         ),
         description=(

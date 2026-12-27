@@ -17,6 +17,7 @@ from autoware_carla_scenario import (
     CarlaWorldPose,
     ComparisonRule,
     EntityPositionDistanceCondition,
+    RelativeDistanceType,
 )
 
 
@@ -263,3 +264,51 @@ class TestAPlaceWithoutHeight:
             distance = condition._measure(_world(_actor("Ego", (0, 0, -10.0))))
         assert distance is not None and math.isclose(distance, 10.0)
         ground.assert_not_called()
+
+
+class TestComponent:
+    """``distance_type``: along or across the way the place's lane runs."""
+
+    # A place on a lane running along +y (CARLA yaw 90 degrees).
+    _ON_A_LANE = CarlaWorldPose(x=10.0, y=50.0, z=0.0, yaw=90.0)
+
+    def _condition(
+        self, distance_type: RelativeDistanceType
+    ) -> EntityPositionDistanceCondition:
+        return EntityPositionDistanceCondition(
+            entity_name="Ego",
+            position=self._ON_A_LANE,
+            value=1000.0,
+            rule=ComparisonRule.LESS_THAN,
+            distance_type=distance_type,
+            label="from_the_lane",
+        )
+
+    def test_across_reads_the_offset_from_the_lane_whatever_the_place_s(self) -> None:
+        """An entity 0.3 m beside the lane and 0.75 m short of the place is
+        0.3 m from the lane: a route pose on a lane that does not run as the
+        route does falls ahead of or behind the entity (#4272)."""
+        result = self._condition(RelativeDistanceType.LATERAL).check(
+            _world(_actor("Ego", (10.3, 49.25, 0.0))), 0.0
+        )
+        assert result is not None
+        assert "0.30 m from the position [lateral]" in result.message
+
+    def test_along_reads_how_far_ahead_or_behind_the_place_is(self) -> None:
+        result = self._condition(RelativeDistanceType.LONGITUDINAL).check(
+            _world(_actor("Ego", (10.3, 49.25, 0.0))), 0.0
+        )
+        assert result is not None
+        assert "0.75 m from the position [longitudinal]" in result.message
+
+    def test_the_straight_line_is_the_default(self) -> None:
+        condition = EntityPositionDistanceCondition(
+            entity_name="Ego",
+            position=self._ON_A_LANE,
+            value=1000.0,
+            rule=ComparisonRule.LESS_THAN,
+            label="from_the_place",
+        )
+        result = condition.check(_world(_actor("Ego", (10.3, 49.25, 0.0))), 0.0)
+        assert result is not None
+        assert f"{math.hypot(0.3, 0.75):.2f} m from the position," in result.message

@@ -403,6 +403,34 @@ fn the_ego_signals_for_3_s_before_moving_across_to_its_route() {
     assert!(plan_end_y(&across) > 1.5, "{}", plan_end_y(&across));
 }
 
+/// A held lane change keeps the ego to its lane, not to wherever it is: an
+/// ego that has come 0.4 m off its lane towards the route while it waits
+/// (a plan's drift, or a move that set out and was then held for a car
+/// coming up) is taken back into it, where held at where it was it stayed
+/// out and drifted on (SIFLCL-LCREAR-1 #4: 0.45 m out over 12 s).
+#[test]
+fn a_held_lane_change_keeps_the_ego_to_its_lane_not_to_where_it_is() {
+    // The route one lane to the ego's left; the ego `off` metres left of
+    // where it set out, `t_s` in.
+    let input = |off: f64, t_s: f64| {
+        let route: Vec<P2> = (0..150)
+            .map(|i| [i as f64 * 2.0 - 4.0, 3.5 - off])
+            .collect();
+        context(&with_z(&route), 6.0, TIME_NOW_US + (t_s * 1e6) as i64)
+    };
+    let mut driver = StlDriver::new(config()).unwrap();
+    let first = driver.step(&input(0.0, 0.0));
+    assert_eq!(scalar(&first, "lane_change_held"), 1.0);
+    let held = driver.step(&input(0.4, 0.1));
+    assert_eq!(scalar(&held, "lane_change_held"), 1.0);
+    // Its lane is 0.4 m to its right now.
+    assert!(
+        (plan_end_y(&held) + 0.4).abs() < 0.3,
+        "{}",
+        plan_end_y(&held)
+    );
+}
+
 /// The ego at 8 m/s one lane to the right of its route, a car `car` in
 /// view throughout (the same where it is, relative to the ego): driven
 /// past the indicator's lead, the last step.
