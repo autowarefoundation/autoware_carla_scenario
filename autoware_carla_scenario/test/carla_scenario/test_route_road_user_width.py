@@ -17,13 +17,22 @@ import pytest
 from autoware_carla_scenario.authoring.models import RouteSearch
 from autoware_carla_scenario.authoring.parameters import resolve_route_dict
 from autoware_carla_scenario.route.frame import RouteFrame, road_users_fit
-from autoware_carla_scenario.route.model import parse_route_search
+from autoware_carla_scenario.route.model import (
+    JunctionSegmentSpec,
+    parse_route_search,
+)
 from autoware_carla_scenario.route.search import find_route_matches
 from autoware_carla_scenario.sweeper.expand import find_placed_route_matches
 
 from . import _route_maps as rm
 
 LANE_W = 3.5
+
+
+def _path_width(spec: Any) -> Any:
+    junction = spec.segments[1]
+    assert isinstance(junction, JunctionSegmentSpec)
+    return junction.paths[0].width_m
 
 
 def _straight(width_m: Any = None, **route: Any) -> dict[str, Any]:
@@ -73,7 +82,7 @@ class TestTheSearch:
     def test_it_reads_the_widths(self) -> None:
         spec = parse_route_search(_straight(2.5, road_user_width_m=2.3))
         assert spec.road_user_width_m == pytest.approx(2.3)
-        assert spec.segments[1].paths[0].width_m == pytest.approx(2.5)
+        assert _path_width(spec) == pytest.approx(2.5)
 
     @pytest.mark.parametrize("bad", [0, -1.0, float("nan"), True, "", "x"])
     def test_anything_but_a_width_is_refused(self, bad: Any) -> None:
@@ -86,7 +95,7 @@ class TestTheSearch:
         route = RouteSearch.model_validate(_straight(2.5, road_user_width_m=2.3))
         spec = parse_route_search(route.to_sweep_dict())
         assert spec.road_user_width_m == pytest.approx(2.3)
-        assert spec.segments[1].paths[0].width_m == pytest.approx(2.5)
+        assert _path_width(spec) == pytest.approx(2.5)
         plain = RouteSearch.model_validate(_straight()).to_sweep_dict()
         assert "road_user_width_m" not in plain
         assert "width_m" not in plain["segments"][1]["paths"][0]
@@ -97,7 +106,7 @@ class TestTheSearch:
         resolved = resolve_route_dict(raw, {"k": 1, "w": 2.3})
         spec = parse_route_search(resolved)
         assert spec.road_user_width_m == pytest.approx(2.3)
-        assert spec.segments[1].paths[0].width_m == pytest.approx(2.5)
+        assert _path_width(spec) == pytest.approx(2.5)
 
 
 class TestFitting:
