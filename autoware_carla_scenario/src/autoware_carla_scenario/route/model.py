@@ -446,7 +446,8 @@ class LaneSegmentSpec:
             its opposite lane is (m), on every lanelet of the segment,
             abreast of its middle (:meth:`~.geometry.MapFeatures.opposite_gap`):
             ``0`` where they share a bound, a median's width where the map
-            leaves one between them.  Set, a lanelet without an opposite lane
+            leaves one between them; a gap a barrier crosses (a kerbed median
+            island) holds no range.  Set, a lanelet without an opposite lane
             holds no range, so it asks for one (``opposite_lane: no`` with it
             is refused).
         shape: ``straight``, ``curved_left`` or ``curved_right`` by its net

@@ -184,7 +184,7 @@ lanelet with a `turn_direction` tag):
 | `lanes_left`, `lanes_right` | `{min, max}` counts | How many same-direction lanes lie on that side, on **every** lanelet of the segment, counted outwards abreast of its middle: routing-graph neighbours (lane-changeable or not), and lanes the graph does not relate that lie just beyond the outer bound ([Lanes beside](#lanes-beside)). `{min: 1}` reads "at least one". |
 | `lanes_kerb`, `lanes_offside` | `{min, max}` counts | The same, the side named by the traffic: towards the kerb, and towards opposite traffic ([Sides named by the traffic](#sides-named-by-the-traffic)). A segment gives `lanes_left` / `lanes_right` or these, not both. |
 | `opposite_lane` | `any` / `yes` / `no` | Whether an opposite-direction lane runs beside the road, on every lanelet of the segment (`yes`) or on none (`no`). |
-| `opposite_lane_gap` | `{min, max}` metres | How wide the unmapped area between the road and its opposite lane is, on **every** lanelet of the segment, abreast of its middle ([Opposite lanes](#opposite-lanes)): 0 where they share a bound, a median's width where the map leaves one between them. A lanelet with no opposite lane holds no range, so the key asks for one; `opposite_lane: "no"` with it is refused. `{max: 2.5}` reads "an opposite lane a driver crossing at most 2.5 m of unmapped ground can pull into". |
+| `opposite_lane_gap` | `{min, max}` metres | How wide the unmapped area between the road and its opposite lane is, on **every** lanelet of the segment, abreast of its middle ([Opposite lanes](#opposite-lanes)): 0 where they share a bound, a median's width where the map leaves one between them. A gap a barrier lies across (a road border, kerb, fence, guard rail or wall: a kerbed median island) is no way into the opposite lane and holds no range either. A lanelet with no opposite lane holds no range, so the key asks for one; `opposite_lane: "no"` with it is refused. `{max: 2.5}` reads "an opposite lane a driver crossing at most 2.5 m of unmapped ground can pull into". |
 | `shape` | `any` / `straight` / `curved_left` / `curved_right` | By the **net heading change** from the segment's start point to its end point: within +-15 deg is `straight`, above +15 deg (anticlockwise) `curved_left`, below -15 deg `curved_right`. An S-bend with no net change reads straight. The turn is added up along the segment, so a loop ramp turning 270 deg left is `curved_left` (#3216). |
 | `stop_line` | `any` / `yes` / `no` | Whether the segment ends at a stop line no traffic light governs: a stop sign's or a road marking's ([Stop lines](#stop-lines)) within **5 m** either side of where the segment ends. A detection area's line is not one. |
 | `traffic_light_stop_line` | `any` / `yes` / `no` | Whether the segment ends at a traffic light's stop line, read the same way. |
@@ -2259,7 +2259,14 @@ bound of the outermost same-direction lane on the opposite road's side --
 the bound's point nearest the point abreast on that lane's centreline -- to
 the opposite lanelet. It is 0 where the two share that bound (or the
 opposite lanelet reaches over it) and the width of what lies between them
-otherwise: a median, or ground the map does not map. An opposite lane is
+otherwise: a median, or ground the map does not map. A gap is open only
+where no barrier lies across it -- a linestring typed `road_border`,
+`curbstone`, `fence`, `guard_rail` or `wall` that is either bound facing it
+or crosses the line between the two bounds, as a kerbed median island's
+border does. A gap a barrier crosses holds no `opposite_lane_gap` range: the
+ego's driver (stl_driver) carries the road only across a gap no barrier
+crosses, so a segment asking to pull into the opposite lane does not match a
+road whose opposite lane lies beyond a kerb. An opposite lane is
 found across a gap of up to **5 m** (the 1 m probe and the 4 m it is looked
 for within), so a road whose two directions a median parts reads
 `opposite_lane: "yes"`; a segment that needs the ego to
