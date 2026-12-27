@@ -73,7 +73,7 @@ from ..driver.planning_output import planning_output_to_local
 from ..driver.renderer import RendererDataBuilder
 from ..ego_base_link import clear_ego_base_link, set_ego_base_link
 from ..ego_plan import ego_plan_markers
-from ..ego_route import EgoRoute
+from ..ego_route import EgoRoute, grade_along_rad
 from ..rerun_lidar import active_recorder
 from ..rerun_sensor_mount import CameraMount
 from ..route.model import side_sign
@@ -340,6 +340,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: That route as the run records it (:meth:`mission_route`): made with
         #: its centre line, one object per route.
         self._mission_route: Optional[EgoRoute] = None
+        # The mission route's points as an array, for its grade, and the route.
+        self._grade_line: Optional[Tuple[EgoRoute, "np.ndarray"]] = None
         #: The road ahead last sent: the ego's pose then and the rig-frame points.
         self._road_ahead: Optional[Tuple[Pose, Any]] = None
         #: The goal as ``(x, y, yaw, z)`` in Autoware's ``map`` frame, a
@@ -1696,6 +1698,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._follower.follow_wheel_grip(actor)
         self._follower.follow_steering(actor)
         self._follower.follow_pitch(actor)
+        self._follower.observe_grade(self._route_grade_rad(actor))
         command = self._follower.step(
             plan,
             observation.pose,
@@ -1723,6 +1726,24 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                     now_us,
                 )
         actor.apply_control(command.to_carla_control())
+
+    def _route_grade_rad(self, actor: "carla.Actor") -> Optional[float]:
+        """The grade of the mission route where *actor* is (:func:`grade_along_rad`),
+        what the slope compensation reads in place of the vehicle's pitch;
+        ``None`` without a route drawn, or an actor that reports no location."""
+        route = self._mission_route
+        if route is None or len(route.points) < 2:
+            return None
+        if self._grade_line is None or self._grade_line[0] is not route:
+            import numpy as np  # noqa: PLC0415
+
+            self._grade_line = (route, np.asarray(route.points, dtype=np.float64))
+        try:
+            location = actor.get_location()
+            here = (float(location.x), float(location.y), float(location.z))
+        except Exception:  # noqa: BLE001 - a fake actor has no location
+            return None
+        return grade_along_rad(self._grade_line[1], here)
 
     def debug_markers(self) -> DebugMarkers:
         """The policy's current plan, as a line along the road, carrying the

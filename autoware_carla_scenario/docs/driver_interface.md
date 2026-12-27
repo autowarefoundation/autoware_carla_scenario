@@ -469,7 +469,12 @@ What differs from Autoware, because CARLA or the plan has no counterpart:
   longitudinal controller: the powertrain model knows a flat road only. A policy
   that plans from the ego's measured speed wipes the tracking error a grade makes
   at every new plan, so without it the grade is felt in full. `lpf_pitch_gain` is
-  0.8 rather than Autoware's 0.95 (`ControlConfig.lpf_pitch_gain` says why).
+  0.8 rather than Autoware's 0.95 (`ControlConfig.lpf_pitch_gain` says why). The
+  ego of a `carla_driver` entity with a mission route reads the route's own grade
+  where it is instead (the Lanelet2 centre line, nearest in three dimensions,
+  interpolated between segments), unfiltered: the low-passed pitch still
+  compensated for a crest's climb a quarter of a second past it, and the ego sped
+  up past its plan by what was left. A kerb is not in the map.
 - The follower has no steering angle feedback: the steering counts as converged, so
   `enable_keep_stopped_until_steer_convergence` holds only the first tick of a
   departure, as Autoware's first check does.
@@ -529,7 +534,11 @@ selects the tracker this framework had before: the plan read on its own clock, a
 on the speed it has the ego at *now* and a pull towards where it has it (`speed_kp`,
 `speed_ki`, `integral_limit`, `position_gain`, `max_position_correction_mps`,
 `speed_preview_s`, `stop_distance_m`); `RoutingAction` in `follow` mode drives timed
-trajectories with it. Those keys are ignored, with a warning, for `pid`.
+trajectories with it. Those keys are ignored, with a warning, for `pid`. Its
+integral never takes what is asked past the plan's own envelope, the least and the
+most acceleration the plan has anywhere: a plan held under a requirement's bound is
+not tracked past it by what the integral wound up. The speed error itself still
+asks for what it needs.
 
 A policy that plans on its own clock and re-plans from the measured state every
 step -- stl_driver, say -- is best tracked with `time_indexed`. `pid` aims about
