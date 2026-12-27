@@ -2186,6 +2186,11 @@ class SumoTrafficBackend(TrafficBackend):
         tc = self._traci
         lane = tc.vehicle.getLaneIndex(sumo_id)
         step = _lane_step(direction, self._lefthand)
+        if not self._lane_exists(sumo_id, lane + step, direction):
+            # Not aimed anywhere, as the TrafficManager's is not: an earlier
+            # change's target would read as settled.
+            self._lane_targets.pop(sumo_id, None)
+            return
         if not self._lane_change_allowed(sumo_id, step):
             # SUMO obeys the line (a solid one, as roadgen reads the map),
             # where CARLA's TrafficManager would cross it.
@@ -2198,6 +2203,29 @@ class SumoTrafficBackend(TrafficBackend):
             )
         tc.vehicle.changeLane(sumo_id, lane + step, LANE_CHANGE_DURATION_S)
         self._lane_targets[sumo_id] = lane + step
+
+    def _lane_exists(
+        self, sumo_id: str, target_lane: int, direction: LaneChangeDirection
+    ) -> bool:
+        """Whether the edge *sumo_id* changes lane on has a lane *target_lane*;
+        warns, as the TrafficManager does, when it has not (#4265).
+
+        SUMO takes a ``changeLane`` to a lane there is not and ignores it, and
+        its change permissions of a lane there is not are every class's.  On
+        a junction's internal edge, where SUMO changes no lane, a lane change
+        asked for at once is made on the edge the route goes on to.
+        """
+        tc = self._traci
+        edge = str(tc.vehicle.getRoadID(sumo_id))
+        if edge.startswith(":"):
+            route = tc.vehicle.getRoute(sumo_id)
+            following = int(tc.vehicle.getRouteIndex(sumo_id)) + 1
+            if 0 <= following < len(route):
+                edge = str(route[following])
+        if 0 <= target_lane < int(tc.edge.getLaneNumber(edge)):
+            return True
+        logger.warning("SUMO: %s: no lane %s to change into", sumo_id, direction.value)
+        return False
 
     def _lane_change_allowed(self, sumo_id: str, step: int) -> bool:
         """Whether the marking lets *sumo_id* cross *step* lanes from its own."""
@@ -2287,6 +2315,12 @@ class SumoTrafficBackend(TrafficBackend):
         step = _lane_step(request.direction, self._lefthand)
         lane = tc.vehicle.getLaneIndex(sumo_id)
         edge = tc.vehicle.getRoadID(sumo_id)
+        if not edge.startswith(":") and not self._lane_exists(
+            sumo_id, lane + step, request.direction
+        ):
+            self._end_lane_change_request(request)
+            self._lane_change_requests.pop(sumo_id, None)
+            return
         if edge.startswith(":") or not self._lane_change_allowed(sumo_id, step):
             logger.warning(
                 "SUMO: a lane change %s is not allowed for %s on %s; it will not "

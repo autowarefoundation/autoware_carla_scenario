@@ -2167,7 +2167,10 @@ The options above were first checked against SUMO and a fake CARLA. These number
 **Manoeuvres** of SUMO-driven vehicles become TraCI calls: `change_lane` →
 `changeLane` (SUMO obeys a solid line, and says so; left and right are the
 driver's on a left-hand-traffic map too, whose network SUMO numbers from the
-left kerb), `set_desired_speed` →
+left kerb; toward a lane the edge does not have it warns
+`no lane <direction> to change into`, as the TrafficManager does, and asks
+SUMO for nothing -- on a junction, the edge the route goes on to is asked),
+`set_desired_speed` →
 `setSpeed`, `turn_at_junction` → a route onto the junction's outgoing edge in
 that direction. With the default, they go to the TrafficManager. `follow_route`
 goes to the TrafficManager only: a vehicle SUMO drives keeps its route, since
