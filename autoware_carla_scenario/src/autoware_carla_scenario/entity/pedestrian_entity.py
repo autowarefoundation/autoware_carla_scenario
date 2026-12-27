@@ -248,6 +248,29 @@ def resolve_walker_type(world: "carla.World", walker_type: str) -> str:
     return found[0]
 
 
+def find_walker_blueprint(
+    blueprint_library: "carla.BlueprintLibrary", walker_type: str
+) -> "carla.ActorBlueprint":
+    """The blueprint *walker_type* names in *blueprint_library*.
+
+    What :meth:`PedestrianEntity.spawn` spawns from, and what a hidden
+    pedestrian looks up when it is declared
+    (:meth:`~._deferred.Deferrable.defer`), so that one whose blueprint the
+    server lacks is refused at setup, as a visible one is, not when its
+    Spawn card fires (#4297).
+
+    Raises:
+        ValueError: If the library has no blueprint of that id.
+    """
+    try:
+        return blueprint_library.find(walker_type)
+    except (IndexError, RuntimeError) as exc:
+        raise ValueError(
+            f"pedestrian blueprint {walker_type!r} is not available in this "
+            f"CARLA build"
+        ) from exc
+
+
 @dataclass
 class PedestrianEntityConfig:
     """Configuration for spawning a pedestrian.
@@ -389,8 +412,18 @@ class PedestrianEntity(WalkedEntity, Deferrable):
     # ------------------------------------------------------------------
 
     def _choose_blueprint(self, world: "carla.World") -> str:
-        self._config.walker_type = resolve_walker_type(world, self._config.walker_type)
-        return self._config.walker_type
+        """The blueprint it will spawn as (:func:`resolve_walker_type`),
+        refused now, as :meth:`spawn` would refuse it, if *world* has no
+        blueprint of that id (#4297).
+
+        Raises:
+            ValueError: If the blueprint is not available, or the server has
+                no walker of the ``auto`` kind asked for.
+        """
+        walker_type = resolve_walker_type(world, self._config.walker_type)
+        find_walker_blueprint(world.get_blueprint_library(), walker_type)
+        self._config.walker_type = walker_type
+        return walker_type
 
     def enter_traffic(self, world: "carla.World") -> None:
         """Hand this pedestrian, declared but not spawned until now, to the
@@ -421,19 +454,9 @@ class PedestrianEntity(WalkedEntity, Deferrable):
             self.destroy()
         # Chosen once, and kept: a walker brought back later is the same one.
         self._config.walker_type = resolve_walker_type(world, self._config.walker_type)
-        blueprint_library = world.get_blueprint_library()
-        try:
-            blueprint = blueprint_library.find(self._config.walker_type)
-        except IndexError as exc:
-            raise ValueError(
-                f"pedestrian blueprint {self._config.walker_type!r} is not "
-                f"available in this CARLA build"
-            ) from exc
-        except RuntimeError as exc:
-            raise ValueError(
-                f"pedestrian blueprint {self._config.walker_type!r} is not "
-                f"available in this CARLA build"
-            ) from exc
+        blueprint = find_walker_blueprint(
+            world.get_blueprint_library(), self._config.walker_type
+        )
 
         # Not guarded on the attribute existing.  Every entity-based condition
         # -- existence, speed, distance, TTC, waypoint -- finds its actor by

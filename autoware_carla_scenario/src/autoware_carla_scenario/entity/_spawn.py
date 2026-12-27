@@ -134,6 +134,31 @@ SpawnLocation = Union[SpawnTransform, SpawnPointIndex]
 """Where to place a vehicle.  Exactly one variant must be chosen."""
 
 
+def check_vehicle_blueprint(
+    blueprint_library: "carla.BlueprintLibrary", vehicle_type: str
+) -> None:
+    """Refuse *vehicle_type* unless *blueprint_library* has a vehicle
+    blueprint of that id.
+
+    What :func:`spawn_vehicle_actor` checks before it spawns, and what a
+    hidden NPC checks when it is declared
+    (:meth:`~._deferred.Deferrable.defer`), so that one whose blueprint the
+    server lacks is refused at setup, as a visible one is, not when its
+    Spawn card fires (#4297).
+
+    Raises:
+        ValueError: If the library has no ``vehicle.*`` blueprint of that id.
+    """
+    # find() raises an opaque C++ exception when the ID does not exist, so
+    # pre-check with a set (O(n), no sort).
+    vehicle_ids = {bp.id for bp in blueprint_library.filter("vehicle.*")}
+    if vehicle_type not in vehicle_ids:
+        raise ValueError(
+            f"Vehicle blueprint {vehicle_type!r} is not available. "
+            f"Available vehicles: {sorted(vehicle_ids)}"
+        )
+
+
 def spawn_vehicle_actor(
     world: "carla.World",
     vehicle_type: str,
@@ -206,15 +231,7 @@ def spawn_vehicle_actor(
     import typesafe_carla.carla as carla  # noqa: PLC0415
 
     bp_lib = world.get_blueprint_library()
-
-    # Validate blueprint \u2013 bp_lib.find() raises an opaque C++ exception when
-    # the ID does not exist, so we pre-check with a set (O(n), no sort).
-    vehicle_ids = {bp.id for bp in bp_lib.filter("vehicle.*")}
-    if vehicle_type not in vehicle_ids:
-        raise ValueError(
-            f"Vehicle blueprint {vehicle_type!r} is not available. "
-            f"Available vehicles: {sorted(vehicle_ids)}"
-        )
+    check_vehicle_blueprint(bp_lib, vehicle_type)
 
     # Resolve spawn transform.  Only fetch spawn points when needed so that
     # the explicit-transform path avoids the get_map() RPC call.

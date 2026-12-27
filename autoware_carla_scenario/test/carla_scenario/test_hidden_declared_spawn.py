@@ -43,8 +43,9 @@ from autoware_carla_scenario.authoring.models import (
 )
 from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.coordinate.poses import CarlaWorldPose, Lanelet2Pose
-from autoware_carla_scenario.entity import fit, vehicle_entity
+from autoware_carla_scenario.entity import fit, pedestrian_entity, vehicle_entity
 from autoware_carla_scenario.entity.pedestrian_entity import (
+    ANY_WALKER,
     PedestrianEntity,
     PedestrianEntityConfig,
 )
@@ -332,6 +333,95 @@ class TestPendingEntity:
         assert not walker.pending
         spot = world.spawned[0][1].location
         assert (spot.x, spot.y) == (3.0, 4.0) and spot.z >= 0.5
+
+    # A hidden entity whose blueprint the server lacks is refused when it is
+    # declared, with the visible spawn's message, not when its Spawn card
+    # fires mid-run (#4297).
+
+    def test_a_vehicle_of_a_blueprint_the_server_lacks_is_refused(self) -> None:
+        entity = VehicleEntity(
+            VehicleEntityConfig(
+                role_name="npc1",
+                spawn_location=SpawnTransform(carla.Transform()),
+                vehicle_type="vehicle.mini.coper",
+            )
+        )
+        world = _CarlaWorld()
+        message = "Vehicle blueprint 'vehicle.mini.coper' is not available"
+        with pytest.raises(ValueError, match=message):
+            entity.defer(world)  # type: ignore[arg-type]
+        assert not entity.pending
+        assert entity.vehicle_type == "vehicle.mini.coper"
+        # The message a visible one is refused with.
+        with (
+            mock.patch.object(vehicle_entity, "_warmup_done", False),
+            pytest.raises(ValueError, match=message),
+        ):
+            entity.spawn(world)  # type: ignore[arg-type]
+        assert world.spawned == []
+
+    def test_a_pedestrian_of_a_blueprint_the_server_lacks_is_refused(self) -> None:
+        walker = PedestrianEntity(
+            PedestrianEntityConfig(
+                role_name="ped1",
+                spawn_location=SpawnTransform(carla.Transform()),
+                walker_type="walker.pedestrian.0099",
+            )
+        )
+        world = _CarlaWorld(("walker.pedestrian.0001",))
+        message = "pedestrian blueprint 'walker.pedestrian.0099' is not available"
+        with pytest.raises(ValueError, match=message):
+            walker.defer(world)  # type: ignore[arg-type]
+        assert not walker.pending
+        with pytest.raises(ValueError, match=message):
+            walker.spawn(world)  # type: ignore[arg-type]
+        assert world.spawned == []
+
+    def test_one_of_a_blueprint_the_server_has_still_spawns(self) -> None:
+        entity = self._vehicle()
+        world = _CarlaWorld()
+        assert entity.defer(world) == "vehicle.mini.cooper"  # type: ignore[arg-type]
+        assert entity.pending and world.spawned == []
+        with mock.patch.object(vehicle_entity, "_warmup_done", True):
+            actor = entity.spawn_deferred(world, carla.Transform())  # type: ignore[arg-type]
+        assert actor is not None and not entity.pending
+        assert [name for name, _ in world.spawned] == ["vehicle.mini.cooper"]
+
+    def test_one_of_no_named_blueprint_takes_the_servers(self) -> None:
+        bicycle = vehicle_entity.BicycleEntity(
+            vehicle_entity.BicycleEntityConfig(
+                role_name="bike1",
+                spawn_location=SpawnTransform(carla.Transform()),
+            )
+        )
+        world = _CarlaWorld(("vehicle.mini.cooper", "vehicle.bh.crossbike"))
+        with mock.patch.object(
+            vehicle_entity,
+            "bicycle_blueprints",
+            return_value=["vehicle.bh.crossbike"],
+        ):
+            assert bicycle.defer(world) == "vehicle.bh.crossbike"  # type: ignore[arg-type]
+        assert bicycle.pending
+        walker = PedestrianEntity(
+            PedestrianEntityConfig(
+                role_name="ped1",
+                spawn_location=SpawnTransform(carla.Transform()),
+                walker_type=ANY_WALKER,
+            )
+        )
+        walkers = _CarlaWorld(("walker.pedestrian.0001",))
+        with mock.patch.object(
+            pedestrian_entity,
+            "walker_blueprints",
+            return_value=["walker.pedestrian.0001"],
+        ):
+            assert walker.defer(walkers) == "walker.pedestrian.0001"  # type: ignore[arg-type]
+        assert walker.pending
+        with mock.patch.object(vehicle_entity, "_warmup_done", True):
+            assert bicycle.spawn_deferred(world, carla.Transform()) is not None  # type: ignore[arg-type]
+        assert walker.spawn_deferred(walkers, carla.Transform()) is not None  # type: ignore[arg-type]
+        assert [name for name, _ in world.spawned] == ["vehicle.bh.crossbike"]
+        assert [name for name, _ in walkers.spawned] == ["walker.pedestrian.0001"]
 
 
 class TestBlueprintSizes:

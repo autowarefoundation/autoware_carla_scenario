@@ -21,7 +21,13 @@ from ..traffic.base import DrivenEntity
 from ..traffic.driven import BackendDriven
 from ..utils.vehicles import is_emergency_vehicle_type, set_siren_lights
 from ._deferred import Deferrable
-from ._spawn import SpawnLocation, SpawnPointIndex, SpawnTransform, spawn_vehicle_actor
+from ._spawn import (
+    SpawnLocation,
+    SpawnPointIndex,
+    SpawnTransform,
+    check_vehicle_blueprint,
+    spawn_vehicle_actor,
+)
 
 #: Module-level flag set by :class:`~autoware_carla_scenario.scenario_runner.ScenarioRunner`
 #: after warm-up ticks complete.  When ``True``, :meth:`VehicleEntity.spawn`
@@ -248,8 +254,18 @@ class VehicleEntity(BackendDriven, Deferrable):
         return self._config.vehicle_type
 
     def _choose_blueprint(self, world: "carla.World") -> str:
-        self._config.vehicle_type = self._resolve_type(world)
-        return self._config.vehicle_type
+        """The blueprint it will spawn as (:meth:`_resolve_type`), refused
+        now, as :meth:`spawn` would refuse it, if *world* has no vehicle of
+        that id (#4297).
+
+        Raises:
+            ValueError: If the blueprint is not available, or a subclass
+                finds none of its kind (:meth:`_resolve_type`).
+        """
+        vehicle_type = self._resolve_type(world)
+        check_vehicle_blueprint(world.get_blueprint_library(), vehicle_type)
+        self._config.vehicle_type = vehicle_type
+        return vehicle_type
 
     def spawn(self, world: "carla.World") -> "carla.Actor":
         """Spawn the NPC vehicle in the CARLA world.
