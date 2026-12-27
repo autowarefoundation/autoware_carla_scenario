@@ -106,7 +106,10 @@ impl World {
     pub fn advance(&mut self, output: &StepOutput) {
         let first = output.trajectory[0];
         let dt = (first.timestamp_us - self.time_us) as f64 * 1e-6;
-        let speed = first.x.hypot(first.y) / dt;
+        // The step's chord is covered at the mean of its speeds (the plan's
+        // stations integrate its speed exactly): the speed it ends at is
+        // twice the chord's less the one it began at.
+        let speed = (2.0 * first.x.hypot(first.y) / dt - self.speed).max(0.0);
         self.accel = (speed - self.speed) / dt;
         self.speed = speed;
         self.x += first.x;

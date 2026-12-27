@@ -90,7 +90,13 @@ def _straight(length_m: float = 1500.0) -> np.ndarray:
 def test_it_drives_to_a_velocity_limit_above_its_cruise_and_holds_it():
     world = _Requesting(_straight(), speed_limit_mps=8.33, horizon_m=200.0, velocity_limit=19.44)
     rollout = world.run(shared_policy(), 150)
-    held = np.asarray(rollout.speeds_mps[100:])
+    # From rest at the envelope's 1.96 m/s^2, ramped in and out at the jerk
+    # limit (3.92 m/s^3): 19.44 / 1.96 + 1.96 / 3.92 = 10.4 s to reach the
+    # limit. Held from 10 s, the ego was judged before it got there; that
+    # passed only while the plan's stations ran `accel * dt^2 / 2` a step
+    # ahead of its speeds and the ego, on its positions, sped up faster than
+    # the plan.
+    held = np.asarray(rollout.speeds_mps[110:])
     assert held.min() > 0.97 * 19.44
     assert held.max() < 19.44 + 0.5
 
@@ -141,14 +147,22 @@ def test_a_velocity_limit_dropped_below_the_speed_slows_the_ego(limit):
     at_drop = speeds[100]
     assert at_drop > 11.0
     assert speeds[100:].max() < at_drop + 0.1
+    # A plan brakes no harder than the speed reference asks for (stl_driver
+    # `braking_need_mps2`): to a stop request at three fifths of the
+    # envelope's braking (2.35 m/s^2), eased off at half the jerk limit,
+    # which stops from 12 m/s in 5.7 s; to a lower limit at
+    # `pace_decel_mps2` (1.5 m/s^2), which takes 12 m/s to 4 in 5.5 s. Six
+    # seconds on, a step of it the ego's lag behind the plan, it is there.
+    # (Within five seconds, as this asked before, needed braking harder than
+    # either.)
     if limit == 0.0:
-        # Stopped within five seconds, and held there: a stop request
-        # tolerates no speed, and pays for no distance.
-        assert speeds[150:].max() <= 0.05
+        # Stopped, and held there: a stop request tolerates no speed, and
+        # pays for no distance.
+        assert speeds[160:].max() <= 0.05
     else:
         # Loose on purpose: above a low limit the ego settles about 1 m/s over
         # the tolerance, the balance with `makes_progress` tracked in #3631.
-        assert speeds[150:].max() < limit + 2.0
+        assert speeds[160:].max() < limit + 2.0
 
 
 @pytest.mark.slow
@@ -173,7 +187,9 @@ def test_a_stop_request_brakes_without_an_abrupt_stop():
     speeds = np.asarray(world.run(shared_policy(), 200).speeds)
     accel = np.diff(speeds) / 0.1
     jerk = np.diff(accel) / 0.1
-    assert speeds[150:].max() <= 0.05
+    # Stopped in the 5.7 s the speed reference takes, a step behind it (as
+    # in `test_a_velocity_limit_dropped_below_the_speed_slows_the_ego`).
+    assert speeds[160:].max() <= 0.05
     assert np.abs(jerk[95:]).max() < 10.5
 
 

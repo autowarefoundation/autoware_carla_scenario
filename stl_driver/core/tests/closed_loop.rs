@@ -1037,7 +1037,9 @@ fn round_parked_cars(
                 }
             }
             None => {
-                let speed = first.x.hypot(first.y) / dt;
+                // Covered at the mean of the step's speeds, as every plan's
+                // stations are integrated: it ends at twice the chord's.
+                let speed = (2.0 * first.x.hypot(first.y) / dt - world.speed).max(0.0);
                 world.accel = (speed - world.speed) / dt;
                 world.speed = speed;
             }

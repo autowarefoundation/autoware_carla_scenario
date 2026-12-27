@@ -11,8 +11,8 @@ use common::comfort::{accel_params, plan_xy, plan_xy_paced, rollout};
 use common::scenario::{curved_route, straight_into_a_bend, straight_route, Scenario};
 use stl_driver_core::real::Dual;
 use stl_driver_core::rollout::{
-    self, knot_params, knot_step_limit, knot_times_s, speed_reference, ActorRole, Envelope, Params,
-    RolloutInputs, N_PARAMS,
+    self, braking_need_mps2, knot_params, knot_step_limit, knot_times_s, speed_reference,
+    ActorRole, Envelope, Params, RolloutInputs, N_PARAMS,
 };
 use stl_driver_core::rules::build_rules;
 use stl_driver_core::ruleset::RuleSet;
@@ -263,14 +263,24 @@ fn the_vehicle_is_asked_to_speed_up_along_its_path_no_harder_than_the_plan_does(
     let (paced, headings) = plan_xy_paced(&params, &inputs, &config);
     assert_eq!(paced.len(), stepped.len());
     let (paced_speed, paced_accel) = path_speeds(start, &paced, dt);
-    for (i, (v, want)) in paced_speed.iter().zip(&speed).enumerate() {
+    // A chord covers its step at the mean of the speeds at its ends.
+    let step_means: Vec<f64> = std::iter::once(inputs.speed0_mps)
+        .chain(speed.iter().copied())
+        .collect::<Vec<f64>>()
+        .windows(2)
+        .map(|w| 0.5 * (w[0] + w[1]))
+        .collect();
+    for (i, (v, want)) in paced_speed.iter().zip(&step_means).enumerate() {
         assert!(
             (v - want).abs() <= 0.01 * want.max(1.0),
             "row {i}: {v} vs {want}"
         );
     }
     let paced_peak = mean_peak(&paced_accel, dt);
-    assert!(paced_peak <= highest + 0.02, "{paced_peak}");
+    // Within the comfort bound the pacing keeps to (`pace_limits`): the
+    // linear interpolation along each sample interval at the bend leaves
+    // the mean over a second a few hundredths above the plan's own.
+    assert!(paced_peak <= config.limits.max_accel_mps2, "{paced_peak}");
     // The path is the same one, only walked at the plan's pace.
     let mut stepped_path = vec![start];
     stepped_path.extend(&stepped);
@@ -1152,9 +1162,12 @@ fn the_emergency_envelope_brakes_beyond_comfort_within_a_step() {
 
 /// A hard zone seen late -- at 10.7 m/s, 30 m short of a turn capped at
 /// 2.778 m/s, where braking at `pace_decel_mps2` no longer reaches its speed
-/// at its start -- is kept by a plan braking as hard as meeting it there
-/// needs, `(v^2 - v_zone^2) / (2 * distance)`; braking at the comfortable
-/// deceleration alone is not let off (`zone_headroom` reads below zero).
+/// at its start -- is kept by a plan that ramps its braking in at the jerk
+/// limit and holds it at what meeting the zone there then needs
+/// (`braking_need_mps2`). Braking at `(v^2 - v_zone^2) / (2 * distance)`,
+/// what meeting it would need with no ramp, is still over the zone's speed
+/// where it starts, and braking at the comfortable deceleration is further
+/// over: neither is let off (`zone_headroom` reads below zero).
 #[test]
 fn a_zone_seen_late_is_kept_by_braking_as_hard_as_it_needs() {
     let mut cfg = config();
@@ -1168,16 +1181,22 @@ fn a_zone_seen_late_is_kept_by_braking_as_hard_as_it_needs() {
     inputs.speed_zones = vec![zone];
     inputs.speed_reference_mps = speed_reference(&inputs, &cfg);
     let held = zone.limit_m(zone.from_m, tolerance);
-    let needed = (v * v - held * held) / (2.0 * 30.0);
-    assert!(needed > cfg.limits.pace_decel_mps2, "{needed}");
-    let headroom = |accel: f64| {
-        let params = knot_params(
-            [-accel; 4],
-            &Envelope::Comfort.bounds(&cfg),
-            inputs.accel0_mps2,
-        );
-        min(&rollout(&params, &inputs, &cfg).column(col::ZONE_HEADROOM))
+    let unramped = (v * v - held * held) / (2.0 * 30.0);
+    assert!(unramped > cfg.limits.pace_decel_mps2, "{unramped}");
+    let need = braking_need_mps2(&inputs, &cfg);
+    assert!(need > unramped, "{need} {unramped}");
+    assert!(need < cfg.limits.max_decel_mps2 * cfg.limits.plan_bound_inset);
+    // Every knot as far down as the jerk limit takes it (`tanh(-10)`, short
+    // of -1 by 4e-9), the profile held at the braking given.
+    let headroom = |brake: f64| {
+        let mut inputs = inputs.clone();
+        inputs.braking_need_mps2 = Some(brake);
+        min(
+            &rollout(&[-10.0, -10.0, -10.0, -10.0, 0.0, 0.0], &inputs, &cfg)
+                .column(col::ZONE_HEADROOM),
+        )
     };
-    assert!(headroom(needed) > -1e-9, "{}", headroom(needed));
+    assert!(headroom(need) > -1e-6, "{}", headroom(need));
+    assert!(headroom(unramped) < -1e-3, "{}", headroom(unramped));
     assert!(headroom(cfg.limits.pace_decel_mps2) < -0.1);
 }
