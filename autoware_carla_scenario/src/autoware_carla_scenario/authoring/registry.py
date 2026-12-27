@@ -4322,9 +4322,9 @@ register_action_spec(
         ),
         description=(
             "Jump a junction's controller to one of the phases this scenario "
-            "declares.  A phase names every signal the controller drives, so "
-            "the junction goes to a consistent state rather than one light at "
-            "a time."
+            "declares.  The jump sets every signal that phase states at once, "
+            "rather than one light at a time; a signal it leaves out keeps its "
+            "colour, so a phase meant as a jump target is best written whole."
         ),
     )
 )

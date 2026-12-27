@@ -25,9 +25,11 @@ class TrafficSignalControllerAction(BaseAction):
     is given, so a junction has to be assembled a light at a time -- and a
     scenario that forgets one, or that is interrupted between two of them,
     leaves two conflicting approaches green, a state no real road reaches.  A
-    *phase* is the unit that keeps a junction consistent: it names every signal
-    its controller drives, so applying it puts the whole junction into a known
-    state at once.
+    *phase* sets its signals together, at once.  A jump applies only what the
+    target phase states: a signal it leaves out keeps the colour it showed
+    before the jump (#4257).  So a phase meant as a jump target is best written
+    whole, stating every signal its controller drives; it then puts the
+    junction into a known state whatever was showing.
 
     The phases themselves are declared in the document, under
     ``map.traffic_signal_controllers``, not here: this action only says *which*

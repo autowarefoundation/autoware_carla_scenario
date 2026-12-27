@@ -12,8 +12,8 @@ decision.
 This is that cycle, modelled the way OpenSCENARIO models it and the way
 ``scenario_simulator_v2`` implements it:
 
-* a :class:`Phase` names a duration and the state every signal it controls
-  holds for it;
+* a :class:`Phase` names a duration and the state each signal it states
+  holds for it (a signal it leaves out keeps what it showed);
 * a :class:`SignalController` owns an ordered list of phases and walks them in
   a loop, each for its own duration;
 * a phase can also be jumped to by name, which is what
@@ -123,12 +123,17 @@ class PhaseState:
 
 @dataclass(frozen=True)
 class Phase:
-    """One step of a cycle: what every controlled signal shows, and for how long.
+    """One step of a cycle: what the signals it states show, and for how long.
 
-    A phase states every signal it controls, not only the ones that change.
-    That is what makes it a phase rather than a set of edits: applying it puts
-    the junction into a known whole, so no combination of earlier phases can
-    leave a light behind in a state the author never wrote.
+    Applying a phase sets the signals it states and only those: a signal it
+    leaves out keeps the colour it showed -- the one an earlier phase set, or,
+    before any phase has set it, whatever CARLA's own cycle left it at, since
+    a light is frozen only once a phase sets it.  A phase that states every
+    signal its controller drives therefore puts the junction into a known
+    whole whatever came before it, a jump to it included; one that states only
+    what changes shows what the phases before it left.  The document's
+    validator judges the second kind on the colours the cycle carries into it
+    (#4257); a controller built in code is not checked.
 
     Attributes:
         name: What the scenario calls this phase.  Unique within a controller.
@@ -278,7 +283,7 @@ class SignalController:
         """Show phase 0 before the cycle starts: the scenario's init phase.
 
         Registered as an init callback, so the junction is in its first phase
-        -- every signal set and frozen -- before anything else ticks the world:
+        -- every signal it states set and frozen -- before anything else ticks the world:
         the runner's tick after the init phase makes the lights read frozen,
         and a policy's run-up then leaves them as they are rather than freezing
         CARLA's own cycle and thawing it on arrival (docs/driver_interface.md).
@@ -317,8 +322,8 @@ class SignalController:
         phase is passed within the tick, a duration that is not a whole
         number of ticks is not rounded up phase after phase, and controllers
         offset from one another keep their offset.  The lights are set once,
-        for the phase the tick ends in: a phase states every signal it
-        controls, so the ones passed over leave nothing behind.  The tick
+        for the phase the tick ends in: the ones passed over set no light, so
+        nothing they state is carried on.  The tick
         that starts the cycle sets none when :meth:`prime` already showed the
         phase it ends in.
 
@@ -523,6 +528,8 @@ class SignalController:
 
 def _apply(phase: Phase, world: "carla.World", controller_name: str) -> None:
     """Set every signal the phase names, and freeze it there.
+
+    Only those: a signal the phase does not name keeps what it showed.
 
     Frozen because CARLA runs its own cycle otherwise, and a junction the
     simulator is also driving is not one the scenario can assert about.  The

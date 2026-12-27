@@ -1307,10 +1307,14 @@ class SignalStateRef(_Node):
 class SignalPhaseRef(_Node):
     """One step of a junction's cycle.
 
-    A phase states every signal its controller drives, not only the ones that
-    change.  That is what makes it a phase rather than a set of edits: applying
-    it puts the junction into a known whole, so no earlier phase can leave a
-    light behind in a state nobody wrote.
+    Applying a phase sets the signals it states and only those: a group or
+    signal it leaves out keeps the colour it showed, from the last phase that
+    stated it (or, before any has, whatever CARLA left it at).  A phase that
+    states every signal its controller drives puts the junction into a known
+    whole, however it was reached -- the cycle or a jump; one that states only
+    what changes shows what came before it, and the validator refuses one that
+    lets two crossing groups through together on the colours the cycle
+    carries into it (#4257).
 
     Attributes:
         name: What the scenario calls this phase; unique within its controller.
