@@ -394,11 +394,21 @@ in `FOLLOW` mode. A timed path that ends at rest -- a brake check's, 2 s of
 braking that stops a few metres on -- lasts its time in `FOLLOW` mode too: a
 vehicle that reaches its end early stands there on the brake until the last
 vertex's time. Then a vehicle is braked to a stop and a walker stood still
-where the trajectory ended. Pass `until=` to end it on a condition of your own.
+where the trajectory ended. In `POSITION` mode the vehicle stands at the end,
+its velocity zeroed. In `FOLLOW` mode it is braked on its own brakes (full
+brake, no throttle), on every tick until it is at rest, and the run ends once
+it is: braked from the speed it arrived at, it stops a little past the end,
+`v²/2a` on (about 4.5 m from 8 m/s at the 7 m/s² of the unit tests' MKZ), rather
+than stopping dead in one tick.
+Pass `until=` to end it on a condition of your own.
 One that ends the run before the entity reaches the end is OpenSCENARIO's stop
 transition, as an override is: a vehicle is braked where it is and handed back
-to its traffic backend (`resume_traffic`), a walker stood still; one that holds
-only after the end leaves the entity held there.
+to its traffic backend (`resume_traffic`) on that tick, a walker stood still.
+A `POSITION` vehicle is handed back at a standstill (its velocity zeroed); a
+`FOLLOW` one at the speed it has, braking, for the backend and the action
+taking over to slow from there on its own brakes. One that holds only after
+the end -- while a `FOLLOW` vehicle is still braking there included -- leaves
+the entity held there.
 `stop_at_end=False` (an extension) leaves a vehicle moving as it arrived instead
 -- in `POSITION` mode with the last segment's velocity -- for an action that
 hands it straight back to traffic, as the adversarial actions do

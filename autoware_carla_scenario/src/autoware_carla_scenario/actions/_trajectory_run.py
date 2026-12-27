@@ -110,6 +110,9 @@ _RAMP_PLAN_STEP_S = 0.1
 #: Below this speed (m/s) a ``FOLLOW`` vehicle whose speed profile has
 #: stopped is held on the brake where it is.
 _RAMP_HOLD_MPS = 0.3
+#: Below this speed (m/s) a ``FOLLOW`` vehicle braked at the end of its
+#: path (*stop_at_end*) is at rest, and its run ends.
+_END_REST_MPS = 0.1
 #: Within this (m) of where its stopped speed profile stands, a ``FOLLOW``
 #: vehicle is held on the brake.
 _RAMP_STOP_BAND_M = 0.3
@@ -153,7 +156,11 @@ class TrajectoryRun(BaseAction):
     actor (yet) is waited for, the run begun on the first tick that finds
     one, and said once a run.
     When the run ends a vehicle is braked to a stop (unless *stop_at_end* is
-    off) and a walker stood still, where the trajectory ended.
+    off) and a walker stood still, where the trajectory ended: a placed
+    (``POSITION``) vehicle stands at the end, its velocity zeroed; a
+    ``FOLLOW`` vehicle is braked on its own brakes, every tick until it is at
+    rest, so it stops a little past the end (``v² / 2a``) and the run ends
+    once it has.
 
     **Waypoint conditions.**  Each vertex is departed on its condition
     (:attr:`~autoware_carla_scenario.TrajectoryVertex.advance`): a time
@@ -194,7 +201,8 @@ class TrajectoryRun(BaseAction):
     :attr:`~autoware_carla_scenario.action_state.ActionState.RUNNING` until the
     entity reaches the end of the trajectory: the last vertex's time with a
     timing, the end of the path without one (never, for a closed trajectory),
-    within :data:`ARRIVAL_TOLERANCE_M` of it in ``FOLLOW`` mode.  A last vertex
+    within :data:`ARRIVAL_TOLERANCE_M` of it in ``FOLLOW`` mode -- and then,
+    with *stop_at_end*, at rest on the brake.  A last vertex
     with another condition is waited at, and the run ends when it holds.
 
     Args:
@@ -218,9 +226,11 @@ class TrajectoryRun(BaseAction):
             holds (:attr:`~BaseAction.overrides`).
         until: Overrides what ends the run; defaults to reaching the end of
             the trajectory as above.  One that ends a run before the entity
-            reaches the end stops the entity and gives a vehicle back to its
-            traffic backend, as an override does; one that ends it after
-            leaves the entity held at the end.
+            reaches the end stops the entity (``FOLLOW``: puts a vehicle on
+            the brake) and gives a vehicle back to its traffic backend, as an
+            override does; one that ends it after -- a ``FOLLOW`` vehicle
+            still braking at the end included -- leaves the entity held at
+            the end.
         control_config: Gains for ``FOLLOW`` mode; ``None`` uses the
             controller's defaults with the ``time_indexed`` longitudinal
             controller, which keeps the vehicle where the trajectory's clock
@@ -240,7 +250,9 @@ class TrajectoryRun(BaseAction):
             and a time reference.  On a gated trajectory: until the first
             vertex is departed on its time, and after the run ends.
         stop_at_end: Brake a vehicle to a stop where the trajectory ends
-            (default).  ``False`` leaves it moving as it arrived, for an
+            (default; in ``FOLLOW`` mode on its own brakes, past the end, the
+            run ending once it is at rest).  ``False`` leaves it moving as it
+            arrived, for an
             action that hands it back to traffic at once (an adversarial
             manoeuvre, :meth:`~autoware_carla_scenario.traffic.driven.BackendDriven.resume_traffic`);
             a walker is stood still either way.
@@ -316,6 +328,8 @@ class TrajectoryRun(BaseAction):
     _resolved: Optional[ResolvedTrajectory]
     _elapsed: float
     _finished: bool
+    # A FOLLOW vehicle at the end of its path, braked until at rest.
+    _braking_to_end: bool
     _warned_missing: bool
     _warned_no_actor: bool
     _refused: bool
@@ -448,6 +462,7 @@ class TrajectoryRun(BaseAction):
         self._elapsed = 0.0
         # Per run.
         self._finished = False
+        self._braking_to_end = False
         self._warned_missing = False
         self._warned_no_actor = False
         self._refused = False
@@ -477,6 +492,7 @@ class TrajectoryRun(BaseAction):
         self._resolved = None
         self._elapsed = 0.0
         self._finished = False
+        self._braking_to_end = False
         self._warned_missing = False
         self._warned_no_actor = False
         self._refused = False
@@ -555,9 +571,14 @@ class TrajectoryRun(BaseAction):
         its entity back, as an overridden one does (:meth:`_stopped`)."""
         self._elapsed = elapsed
         super().tick(world, elapsed)
-        if self.state is ActionState.END_TRANSITION and not self._finished:
+        if (
+            self.state is ActionState.END_TRANSITION
+            and not self._finished
+            and not self._braking_to_end
+        ):
             # OpenSCENARIO's stop transition, not arrival: an entity that
-            # reached the end is held there instead (stop_at_end).
+            # reached the end -- a vehicle braking to rest there included --
+            # is held there instead (stop_at_end).
             self._stopped(world)
 
     def _control_claims(self) -> list[tuple[str, ControlDomain]]:
@@ -574,6 +595,7 @@ class TrajectoryRun(BaseAction):
             # Not until it has run: a run waiting for its entity or its
             # references must not end on the last run's arrival.
             self._finished = False
+            self._braking_to_end = False
             self._warned_missing = False
             self._warned_no_actor = False
             self._refused = False
@@ -685,12 +707,21 @@ class TrajectoryRun(BaseAction):
     def _stopped(self, world: "carla.World") -> None:
         """Overridden mid-run (:meth:`BaseAction._stopped`), or ended before
         the trajectory's end by ``until``: the entity the run
-        took from its driver is stopped where it is -- a vehicle braked, a
+        took from its driver is stopped -- a vehicle put on the brake, a
         walker stood still -- and a vehicle handed back to its traffic backend
         (:meth:`~autoware_carla_scenario.traffic.driven.BackendDriven.resume_traffic`),
-        so that the action taking over commands it from a standstill rather
-        than leave it on the follower's last pedals and steer, out of reach
-        of the backend's speed commands.
+        rather than left on the follower's last pedals and steer, out of
+        reach of the backend's speed commands.
+
+        A placed (``POSITION``) vehicle has its velocity zeroed too, so the
+        action taking over commands it from a standstill.  A ``FOLLOW``
+        vehicle keeps its speed (#4326): it is handed back on this tick,
+        braking, and the backend -- and the action taking over -- slow it
+        from the speed it has, on its own brakes; a backend that drives it
+        not at all leaves it on the brake, which the simulator keeps.  It is
+        not braked to rest first: the run's control is over (an override has
+        taken it), and holding the vehicle a second longer would keep it
+        from what took it over.
 
         An actor hidden by ``hidden_outside_trajectory`` is left where it is
         parked, below the ground: showing it would need a pose outside the
@@ -706,7 +737,7 @@ class TrajectoryRun(BaseAction):
         if actor is not None:
             moving: "carla.Actor" = actor
             try:
-                _stop(moving, _is_walker(moving))
+                _stop(moving, _is_walker(moving), self._places_its_entity())
             except RuntimeError:
                 pass  # the actor is gone from the world
         vehicle = find_vehicle_entity(name)
@@ -761,7 +792,7 @@ class TrajectoryRun(BaseAction):
             self._drive(world, actor)
         if self._finished:
             if not self._hidden and (self._stop_at_end or walker):
-                _stop(actor, walker)
+                _stop(actor, walker, self._places_its_entity())
             logger.info(
                 "%s: '%s' reached the end of %r",
                 self.label,
@@ -813,6 +844,7 @@ class TrajectoryRun(BaseAction):
         assert self._resolved is not None
         self._begun = True
         self._finished = False
+        self._braking_to_end = False
         self._start_time = self._elapsed
         self._distance = self._initial_distance_offset
         self._clock_shift = 0.0
@@ -1044,6 +1076,9 @@ class TrajectoryRun(BaseAction):
             transform.location.x, transform.location.y, near=self._distance
         )
         self._distance = here
+        if self._braking_to_end:
+            self._brake_to_rest(actor)
+            return
         stop: Optional[float] = None
         if self._timeline is not None:
             velocity = actor.get_velocity()
@@ -1061,6 +1096,10 @@ class TrajectoryRun(BaseAction):
                 )
                 return
             if self._finished:
+                # Its last vertex departed: the end of the path.
+                if self._stop_at_end:
+                    self._finished = False
+                    self._brake_to_rest(actor)
                 return
         if not resolved.closed and here >= resolved.length - ARRIVAL_TOLERANCE_M:
             if self._held_at_end():
@@ -1071,7 +1110,10 @@ class TrajectoryRun(BaseAction):
                     carla.VehicleControl(throttle=0.0, brake=1.0)
                 )
                 return
-            self._finished = True
+            if self._stop_at_end:
+                self._brake_to_rest(actor)
+            else:
+                self._finished = True
             return
         ramp = self._ramp
         # Tracked on every tick, ramp or not: a closed path's laps are
@@ -1137,6 +1179,28 @@ class TrajectoryRun(BaseAction):
             gear=int(gear),
         )
         as_vehicle(actor).apply_control(command.to_carla_control())
+
+    def _brake_to_rest(self, actor: "carla.Actor") -> None:
+        """A ``FOLLOW`` vehicle at the end of its path (*stop_at_end*): on the
+        brake, on every tick, until it is at rest (below
+        :data:`_END_REST_MPS`), when the run ends (:attr:`_finished`).
+
+        Not ended while it still moves, as a timed path that ends at rest is
+        not (:meth:`_held_at_end`): nothing drives the vehicle once its run is
+        over, so the brake is held by the run that applied it.  Braked from
+        the speed it arrived at, it stops past the end, ``v² / 2a`` on: about
+        4.5 m from 8 m/s on the brakes of the unit tests' MKZ (7 m/s²).
+        """
+        assert self._follower is not None
+        self._follower.reset()
+        velocity = actor.get_velocity()
+        if math.hypot(velocity.x, velocity.y) < _END_REST_MPS:
+            # At rest: the run ends, its vehicle left on the brake (_advance).
+            self._braking_to_end = False
+            self._finished = True
+            return
+        self._braking_to_end = True
+        _brake(actor)
 
     def _rig_pose(self, distance: float, sample: TrajectorySample) -> "_Pose":
         """The controller's pose of the vehicle whose origin is *distance* m
@@ -2279,8 +2343,14 @@ def _place(actor: "carla.Actor", sample: TrajectorySample, walker: bool) -> floa
     return put_z
 
 
-def _stop(actor: "carla.Actor", walker: bool) -> None:
-    """Leave *actor* standing where the trajectory ended."""
+def _stop(actor: "carla.Actor", walker: bool, placed: bool) -> None:
+    """Stop *actor*: a walker stood still, a vehicle put on the brake.
+
+    Only a vehicle the run *placed* (``POSITION`` mode, moved kinematically)
+    has its velocity zeroed as well.  A ``FOLLOW`` vehicle's motion is its
+    own: zeroing its physics velocity stopped it in one tick, a deceleration
+    of 16 g from 8 m/s (#4326), so it is braked, and slows on its brakes.
+    """
     import typesafe_carla.carla as carla  # noqa: PLC0415
 
     if walker:
@@ -2288,5 +2358,13 @@ def _stop(actor: "carla.Actor", walker: bool) -> None:
             carla.WalkerControl(direction=carla.Vector3D(1.0, 0.0, 0.0), speed=0.0)
         )
         return
-    actor.set_target_velocity(carla.Vector3D(0.0, 0.0, 0.0))
+    if placed:
+        actor.set_target_velocity(carla.Vector3D(0.0, 0.0, 0.0))
+    _brake(actor)
+
+
+def _brake(actor: "carla.Actor") -> None:
+    """Put the vehicle *actor* on the brake: no throttle, full brake."""
+    import typesafe_carla.carla as carla  # noqa: PLC0415
+
     as_vehicle(actor).apply_control(carla.VehicleControl(throttle=0.0, brake=1.0))
