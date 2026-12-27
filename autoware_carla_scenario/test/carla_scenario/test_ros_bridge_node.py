@@ -1867,3 +1867,117 @@ def test_autoware_s_localization_reaches_the_scenario(
     )
     assert report.pose.rotation.w == pytest.approx(math.cos(0.25))
     assert report.pose.rotation.z == pytest.approx(math.sin(0.25))
+
+
+# ---------------------------------------------------------------------------
+# #4302: a route SET by a request the node gave up on is cleared
+# ---------------------------------------------------------------------------
+
+
+def _clear_calls(node: Any) -> list[tuple[Any, _Future]]:
+    return node.clients[ROUTING_CLEAR_ROUTE_SERVICE].calls
+
+
+def _clear_the_stray_route_and_route_again(node: Any) -> None:
+    """The stray route has landed and the node's own set was rejected: it
+    clears the route (no stop: not AUTONOMOUS), routes again and engages."""
+    before = len(_route_calls(node))
+    _tick_until(node, lambda: _clear_calls(node))
+    assert len(_clear_calls(node)) == 1
+    assert node.clients[_STOP_SERVICE].calls == []
+    assert len(_route_calls(node)) == before  # nothing set over the stray one
+    _clear_calls(node)[-1][1].answer(True)
+    node._on_route_state(_route_state(ROUTE_STATE_UNSET))  # noqa: SLF001
+    assert len(_route_calls(node)) == before + 1
+    _route_calls(node)[-1][1].answer(True)
+    node._on_route_state(_route_state(ROUTE_STATE_SET))  # noqa: SLF001
+    node._on_operation_mode_state(_operation_mode(1, False))  # noqa: SLF001
+    assert len(node.clients[_ENGAGE_SERVICE].calls) == 1
+    _engage_and_report_ready(node)
+    assert len(_clear_calls(node)) == 1  # cleared once, not fought over
+
+
+def test_the_last_sessions_route_landing_after_a_reset_is_cleared(
+    node_module: types.ModuleType, fixed_bridge: GrpcAutowareBridgeServer
+) -> None:
+    """Variant A: session A's set_route_points is in flight when session B
+    starts; the reset sees UNSET, B routes, then A's request lands and B's is
+    rejected as already set. The node clears A's route, routes B and engages,
+    rather than warning until ready_timeout_ticks."""
+    fixed_bridge.configure(_INITIAL, _GOAL)
+    node = _node(node_module, fixed_bridge)
+    node._on_route_state(_route_state(ROUTE_STATE_UNSET))  # noqa: SLF001
+    _tick_until(node, lambda: _route_calls(node))
+    session_a = _route_calls(node)[0][1]
+    port = fixed_bridge.port
+    assert port is not None
+    fixed_bridge.close()
+
+    second = _bridge_on(port)
+    try:
+        second.configure(_INITIAL, BridgePose.from_yaw(150.0, 0.0, 0.0, 0.0))
+        _tick_until(node, lambda: len(_route_calls(node)) == 2)
+        assert session_a.cancelled()
+        assert [_xs(r)[1] for r, _ in _route_calls(node)] == [90.0, 150.0]
+
+        node._on_route_state(_route_state(ROUTE_STATE_SET))  # noqa: SLF001 - A's
+        session_a.answer(True)  # its answer comes late, and is not B's
+        assert not node._route_accepted  # noqa: SLF001
+        node._tick()  # noqa: SLF001
+        assert _clear_calls(node) == []  # B's own request is still in flight
+        _route_calls(node)[1][1].answer(False, "The route is already set.")
+
+        _clear_the_stray_route_and_route_again(node)
+        assert _xs(_route_calls(node)[-1][0])[1] == 150.0
+        assert second.client_connected and second.is_ready()
+    finally:
+        second.close()
+
+
+def test_a_route_set_by_an_expired_request_is_cleared(
+    node_module: types.ModuleType, bridge: GrpcAutowareBridgeServer
+) -> None:
+    """Variant B: the first set_route_points outlives step_timeout_s and is
+    sent again; the first lands, the retry is rejected as already set. The
+    node clears the route, sets it again and engages."""
+    bridge.configure(_INITIAL, _GOAL)
+    node = _node(node_module, bridge)
+    node._on_route_state(_route_state(ROUTE_STATE_UNSET))  # noqa: SLF001
+    _tick_until(node, lambda: _route_calls(node))
+    first = _route_calls(node)[0][1]
+
+    node._step_timeout_s = 0.0  # noqa: SLF001 - the first is given up on ...
+    _tick_until(node, lambda: len(_route_calls(node)) == 2)
+    node._step_timeout_s = 3600.0  # noqa: SLF001 - ... the retry is not
+
+    node._on_route_state(_route_state(ROUTE_STATE_SET))  # noqa: SLF001 - the first
+    first.answer(True)
+    node._tick()  # noqa: SLF001
+    assert _clear_calls(node) == []  # the retry is still in flight
+    _route_calls(node)[1][1].answer(False, "The route is already set.")
+    assert not node._route_accepted  # noqa: SLF001
+
+    _clear_the_stray_route_and_route_again(node)
+    assert len(_route_calls(node)) == 3
+    assert bridge.client_connected and bridge.is_ready()
+
+
+def test_an_accepted_route_is_neither_cleared_nor_set_again(
+    node_module: types.ModuleType, bridge: GrpcAutowareBridgeServer
+) -> None:
+    """The normal path, with the SET state ahead of the set's own answer:
+    one route call, no clear, no stop."""
+    bridge.configure(_INITIAL, _GOAL)
+    node = _node(node_module, bridge)
+    node._on_route_state(_route_state(ROUTE_STATE_UNSET))  # noqa: SLF001
+    _tick_until(node, lambda: _route_calls(node))
+    node._on_route_state(_route_state(ROUTE_STATE_SET))  # noqa: SLF001
+    node._tick()  # noqa: SLF001
+    _route_calls(node)[0][1].answer(True)
+    node._on_operation_mode_state(_operation_mode(1, False))  # noqa: SLF001
+    _engage_and_report_ready(node)
+
+    assert bridge.is_ready()
+    assert len(_route_calls(node)) == 1
+    assert _clear_calls(node) == []
+    assert node.clients[_STOP_SERVICE].calls == []

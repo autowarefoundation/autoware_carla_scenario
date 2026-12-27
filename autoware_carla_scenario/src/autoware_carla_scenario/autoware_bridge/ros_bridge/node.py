@@ -302,10 +302,11 @@ class ScenarioBridgeNode(Node):
         # the startup state, so a gRPC report that was in flight across one
         # does not latch its outcome into the new session.
         self._session_generation = 0
-        # Set by a reset: the last session's drive is still Autoware's -- its
-        # operation mode, its route -- and is got out of the way (a stop, then
-        # a route clear, each latched like the startup's steps) before the new
-        # mission's startup runs.
+        # Set by a reset (and by a stray SET route, _clear_stray_route): the
+        # last session's drive is still Autoware's -- its operation mode, its
+        # route -- and is got out of the way (a stop, then a route clear, each
+        # latched like the startup's steps) before the new mission's startup
+        # runs.
         self._leftover_pending = False
         self._stop_requested = False
         self._leftover_clear_requested = False
@@ -969,10 +970,11 @@ class ScenarioBridgeNode(Node):
     def _ensure_leftover_cleared(self) -> bool:
         """Get the last session's drive out of the new session's way.
 
-        Only after a reset (:meth:`_reset_startup`): Autoware still has the
-        route the last session set, which the AD API takes no new route over
-        (set_route_points wants UNSET), and may still be driving it, which it
-        does not clear a route under.  So a stack still AUTONOMOUS is stopped
+        After a reset (:meth:`_reset_startup`), or once a SET route turns out
+        not to be this node's (:meth:`_clear_stray_route`): Autoware still has
+        the route the last session set (or the stray one), which the AD API
+        takes no new route over (set_route_points wants UNSET), and may still be
+        driving it, which it does not clear a route under.  So a stack still AUTONOMOUS is stopped
         (``change_to_stop``), then a route that is not UNSET cleared
         (``clear_route``); each is latched and retried on rejection as the
         startup's steps are.  UNKNOWN waits: the planner is not up.
@@ -1075,23 +1077,15 @@ class ScenarioBridgeNode(Node):
         the bridge retried into it. Waiting for UNSET is not the same as skipping
         on a SET route: a pre-existing route from an earlier run is not this
         mission's, which is what ``_route_accepted`` keeps the rest of the startup
-        from mistaking it for.
+        from mistaking it for.  Such a route is cleared, as a reset clears the
+        last session's (:meth:`_clear_stray_route`), and the mission routed again.
         """
         if self._route_requested:
             return
         if not self._aggregator.route_acceptable:
             if self._aggregator.route_set:
                 # UNKNOWN resolves itself once the planner publishes; SET does not.
-                # It is a route from an earlier run that this bridge did not set, so
-                # it waits forever -- say which state it is stuck on instead of
-                # hanging the startup silently.
-                self.get_logger().warning(
-                    "A route is already SET, and the AD API only accepts a new one in "
-                    "the UNSET state, so the scenario's route cannot be submitted. "
-                    "Clear the leftover route (/api/routing/clear_route) or restart "
-                    "the planning stack.",
-                    throttle_duration_sec=10.0,
-                )
+                self._clear_stray_route()
             return
         if not self._route_cli.service_is_ready():
             return
@@ -1107,6 +1101,53 @@ class ScenarioBridgeNode(Node):
             self._route_request(self._mission),
             "_route_requested",
             "route set",
+        )
+
+    def _clear_stray_route(self) -> None:
+        """Clear a SET route this node did not set, then route again (under ``_lock``).
+
+        The route is SET, no set_route_points of ours is in flight
+        (``_route_requested`` is clear) and none was accepted: it is not ours.
+        Either it is an earlier run's, or Autoware carried out a request this
+        node had given up on -- the last session's, cancelled by a reset
+        (:meth:`_reset_startup`), or one :meth:`_expire_stalled_steps` expired
+        before its retry, which the AD API then rejected as "already set"
+        (#4302).  Their late answers are ignored (#2323), so the route would
+        never become ours, and the AD API takes no other over it.  So the
+        leftover step runs again (:meth:`_ensure_leftover_cleared`: a stop
+        while AUTONOMOUS, then ``clear_route``), and the mission is routed once
+        the state reads UNSET.
+
+        A route of ours whose answer is still to come is never cleared: its
+        request is in flight, and so is any route change or clear, which this
+        waits for.  Nor is one accepted: ``_route_accepted`` keeps
+        ``_route_requested`` latched.  Whether the stray route is in fact ours
+        (an expired request with the mission's goal) cannot be told from the
+        ``RouteState``, so it is cleared and set again rather than adopted.
+        Nothing is cleared for a mission that would not be routed after it
+        (a re-route's set given up on).
+        """
+        mission = self._mission
+        if mission is None or mission.version == self._abandoned_version:
+            return
+        if self._route_accepted or any(
+            latch in self._inflight
+            for latch in (
+                "_route_requested",
+                "_reroute_requested",
+                "_clear_requested",
+                "_stop_requested",
+                "_leftover_clear_requested",
+            )
+        ):
+            return
+        self._leftover_pending = True
+        self._stop_requested = False
+        self._leftover_clear_requested = False
+        self.get_logger().warning(
+            "A route is already SET that this node did not set (an earlier "
+            "run's, or a request it had given up on); clearing it "
+            "(/api/routing/clear_route) to set the scenario's route"
         )
 
     def _route_request(self, mission: Mission) -> SetRoutePoints.Request:
