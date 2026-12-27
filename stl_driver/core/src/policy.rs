@@ -27,7 +27,9 @@ use crate::perception::{
     read_traffic_light, standing_aside, Actor, LightObservation, TrafficLight,
 };
 use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
-use crate::rollout::{plan_xy_paced, speed_reference, ActorRole, Envelope, Plan, RolloutInputs};
+use crate::rollout::{
+    braking_need_mps2, plan_xy_paced, speed_reference, ActorRole, Envelope, Plan, RolloutInputs,
+};
 use crate::rules::{build_passing_rules, build_rules, build_signalling_rules};
 use crate::ruleset::{validate_rules, Rule, RuleSet};
 use crate::signalling::{
@@ -1284,6 +1286,7 @@ impl StlDriver {
             speed_zones: turn_zone(config, turn).into_iter().collect(),
             turning_m: turn,
             speed_reference_mps: Vec::new(),
+            braking_need_mps2: None,
         };
         if !inputs.speed_zones.is_empty() {
             inputs.progress_target_m =
@@ -1293,6 +1296,7 @@ impl StlDriver {
         }
         // Once a solve: every rollout of it reads the same.
         inputs.speed_reference_mps = speed_reference(&inputs, config);
+        inputs.braking_need_mps2 = Some(braking_need_mps2(&inputs, config));
         inputs
     }
 

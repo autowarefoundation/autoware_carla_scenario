@@ -120,6 +120,11 @@ pub struct RolloutInputs {
     /// ([`speed_reference`]); empty for the limit alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub speed_reference_mps: Vec<f64>,
+    /// The hardest braking the situation asks of a plan, m/s^2 (positive)
+    /// ([`braking_need_mps2`]): what `brake_as_needed` holds a plan's braking
+    /// to. `None` holds it to nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub braking_need_mps2: Option<f64>,
     /// Where the ego turns through a junction, as `(from, to)` stations of
     /// its rear axle: its front in the junction until its rear axle is out
     /// (`turning::turn_span`); `None` for no turn.
@@ -391,23 +396,26 @@ pub fn offset_params(offset_m: f64, bounds: &EnvelopeBounds) -> [f64; 2] {
     [atanh_clamped(offset_m / bounds.lane_half_width_m); 2]
 }
 
-/// Unconstrained parameters to physical acceleration knots and lateral
-/// offsets (`_map_params`): jerk-bounded changes from the measured
-/// acceleration, walked and then clamped just inside the envelope.
+/// Unconstrained parameters to acceleration knots and lateral offsets
+/// (`_map_params`): jerk-bounded changes from the measured acceleration,
+/// walked. The knots are left unclamped: [`kinematics`] clamps the profile
+/// between them just inside the envelope, so that a walk past the envelope
+/// reaches it at the walk's own jerk and holds it there. Clamping the knots
+/// instead made every ramp into the envelope a straight line to the next
+/// knot, a quarter of the horizon away, at a jerk that fell as the measured
+/// acceleration neared the envelope: replanned every step, the braking crept
+/// up to the envelope instead of ramping in at the jerk limit, and a turn
+/// seen late was entered at 3.7 m/s for its 2.
 fn map_params<R: Real>(
     params: &[R; N_PARAMS],
     accel0: f64,
     bounds: &EnvelopeBounds,
 ) -> ([R; N_KNOTS], [R; 2]) {
-    let (lowest, highest) = (bounds.lowest, bounds.highest);
     let mut knots = [R::cst(accel0); N_KNOTS];
     let mut sum = R::cst(accel0);
     for i in 0..4 {
         sum += params[i].tanh() * bounds.steps[i];
         knots[i + 1] = sum;
-    }
-    for k in knots.iter_mut() {
-        *k = k.clamp(lowest, highest);
     }
     let offsets = [
         params[4].tanh() * bounds.lane_half_width_m,
@@ -489,6 +497,12 @@ pub fn kinematics<R: Real>(
     let dt = horizon.step_s;
     let n = horizon.n_steps;
     let (knots, offsets) = map_params(params, inputs.accel0_mps2, bounds);
+    // A comfortable plan brakes no harder than the situation asks for
+    // ([`braking_need_mps2`]); the emergency envelope as hard as it allows.
+    let lowest = match (bounds.envelope, inputs.braking_need_mps2) {
+        (Envelope::Comfort, Some(need)) => bounds.lowest.max(-need),
+        _ => bounds.lowest,
+    };
     let times = bounds.times;
     let reference = offset_settle_m(config);
     let d0 = inputs.offset0_m;
@@ -505,16 +519,24 @@ pub fn kinematics<R: Real>(
     let mut accel_sum = R::cst(0.0);
     let mut speed_sum = R::cst(0.0);
     let mut previous = R::cst(inputs.accel0_mps2);
+    let mut speed_before = R::cst(inputs.speed0_mps.max(0.0));
     for i in 0..n {
         let t = (i + 1) as f64 * dt;
-        let commanded = interpolate_knots(&knots, t, &times);
+        let commanded = interpolate_knots(&knots, t, &times).clamp(lowest, bounds.highest);
         accel_sum += commanded;
         // Floored at zero by a clamp, not a softplus: a softplus reports a
         // stopped car as creeping, and the phantom acceleration that implies
         // puts `comfort` out of reach of any plan pulling away from rest.
         let raw_speed = accel_sum * dt + inputs.speed0_mps;
         let speed = raw_speed.clamp_min(0.0);
-        speed_sum += speed;
+        // The distance a step covers at the mean of its speeds, the exact one
+        // under its constant acceleration: the speed at its end alone puts
+        // every station `accel * dt^2 / 2` further on per step, and a tracker
+        // that reads the plan's speeds off its points (time_indexed) then
+        // chases a speed `accel * dt / 2` above the plan's, accelerating
+        // harder than the plan does.
+        speed_sum += (speed_before + speed) * 0.5;
+        speed_before = speed;
         let station = speed_sum * dt + inputs.station0_m;
         // Lateral offset as a function of distance travelled, so braking
         // does not also swerve: a quadratic Bezier from the measured offset.
@@ -760,7 +782,7 @@ fn headings_along(positions: &[P2], tangents: &[P2], dt: f64) -> Vec<f64> {
 /// plan's jerk limit, and easing off to arrive at the limit rather than
 /// reach it at full braking. It brakes at `pace_decel_mps2`, or, for a stop
 /// request (a target of 0), at three fifths of the envelope's braking --
-/// stopped from 12 m/s within five seconds -- easing off at half the jerk
+/// stopped from 12 m/s in 5.7 s, the ramps in -- easing off at half the jerk
 /// limit, so that the vehicle comes to rest gently and is held there.
 ///
 /// A speed zone is not slowed down to comfortably: its approach curve is
@@ -807,18 +829,69 @@ pub fn speed_reference(inputs: &RolloutInputs, config: &StlDriverConfig) -> Vec<
             }
             let gap = zone.from_m - station;
             needed = needed.max(if gap > 0.0 {
-                (speed * speed - zone_speed * zone_speed) / (2.0 * gap)
+                ramped_braking_mps2(speed, accel, gap, zone_speed, jerk, dt, -lowest)
             } else {
                 f64::INFINITY
             });
         }
         let wanted = -eased.max(needed.min(-lowest));
         accel += (wanted - accel).clamp(-jerk * dt, jerk * dt);
+        let before = speed;
         speed = (speed + accel * dt).max(0.0);
-        station += speed * dt;
+        // At the mean of the step's speeds, as `kinematics` integrates.
+        station += 0.5 * (before + speed) * dt;
         out.push(speed);
     }
     out
+}
+
+/// The least braking, m/s^2 (positive), that -- ramped into from `accel` at
+/// `jerk`, then held -- sheds `speed` to `zone_speed` within `gap`, stepped
+/// as [`speed_reference`] steps; `hardest` where not even that does.
+/// `(v^2 - v_zone^2) / (2 * gap)` alone leaves out the ramp: braking at it
+/// only once ramped in, the vehicle is still over the zone's speed where it
+/// starts.
+fn ramped_braking_mps2(
+    speed: f64,
+    accel: f64,
+    gap: f64,
+    zone_speed: f64,
+    jerk: f64,
+    dt: f64,
+    hardest: f64,
+) -> f64 {
+    let meets = |brake: f64| {
+        let (mut v, mut a, mut s) = (speed, accel, 0.0);
+        // Bounded: once ramped in, the speed falls by `brake * dt` a step.
+        for _ in 0..100_000 {
+            if v <= zone_speed {
+                return true;
+            }
+            if s >= gap {
+                return false;
+            }
+            a += (-brake - a).clamp(-jerk * dt, jerk * dt);
+            let before = v;
+            v = (v + a * dt).max(0.0);
+            s += 0.5 * (before + v) * dt;
+        }
+        false
+    };
+    if !meets(hardest) {
+        return hardest;
+    }
+    // No ramp needs less than what braking at once does.
+    let mut low = ((speed * speed - zone_speed * zone_speed) / (2.0 * gap)).min(hardest) * 0.5;
+    let mut high = hardest;
+    while high - low > 1e-4 {
+        let mid = 0.5 * (low + high);
+        if meets(mid) {
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    high
 }
 
 /// Turn plan parameters into the `[T, D]` signal the rules read (`rollout`),
@@ -990,33 +1063,159 @@ fn headroom<R: Real>(raw: R, scale: f64) -> R {
     }
 }
 
+/// The hardest braking the situation asks of a plan, m/s^2 (positive):
+/// what `brake_as_needed` holds a plan's braking to. Computed once a solve,
+/// from the measured state and the same quantities the rules that ask for
+/// braking read, the greatest of
+///
+/// * `pace_decel_mps2`, the comfortable slow-down to a lower speed ahead;
+/// * the braking of the speeds `speed_limit` holds the plan to, row to row:
+///   the speed reference's ([`speed_reference`]) -- a limit that dropped, a
+///   stop request, a hard zone seen late, the measured braking easing off --
+///   and under a stop request its tolerance shrinking to nothing at rest;
+/// * the braking the `speed_zone` stand-in asks for ([`pace_braking_speeds`]);
+/// * stopping at a stop line with a light, sign or crosswalk to stop for, or
+///   at the end of a route that ends, as `stopping_distance` counts the room
+///   a stop takes: `v^2 / (2 * (distance - v * ramp))`, the ramp the
+///   braking builds up over (`Limits::stopping_terms`);
+/// * slowing to the lead's speed, as it is forecast, at the standstill gap
+///   behind it, the same way.
+///
+/// The envelope's braking or more, where nothing in the envelope is held
+/// back. A collision is not in it: `collision_free` is hard, and ranked
+/// ahead of any rule without a priority.
+pub fn braking_need_mps2(inputs: &RolloutInputs, config: &StlDriverConfig) -> f64 {
+    let limits = &config.limits;
+    let dt = config.horizon.step_s;
+    let tolerance = limits.speed_tolerance_mps;
+    let speed = inputs.speed0_mps.max(0.0);
+    let station0 = inputs.station0_m;
+    let mut need = limits.pace_decel_mps2;
+    // The speeds `speed_limit` holds the plan to: the reference, and under
+    // a stop request its tolerance shrinking with it to nothing at rest, as
+    // the rule reads it (`rollout`).
+    let held = |v: f64| {
+        if inputs.speed_limit_mps <= 0.0 {
+            (v - (tolerance - v.clamp(0.0, tolerance))).max(0.0)
+        } else {
+            v
+        }
+    };
+    let mut before = held(speed);
+    for v in &inputs.speed_reference_mps {
+        need = need.max((before - held(*v)) / dt);
+        before = held(*v);
+    }
+    for zone in inputs.speed_zones.iter().filter(|z| z.hard) {
+        let zone_speed = zone.limit_m(zone.from_m, tolerance);
+        if station0 <= zone.to_m && speed > zone_speed {
+            need = need.max(zone_braking_mps2(inputs, config, zone.from_m, zone_speed));
+        }
+    }
+    let (_, ramp) = limits.stopping_terms();
+    let to_slow = |at_m: f64, to_mps: f64| {
+        if !at_m.is_finite() || speed <= to_mps {
+            return 0.0;
+        }
+        let room = at_m - station0 - speed * ramp;
+        if room <= 0.0 {
+            f64::INFINITY
+        } else {
+            (speed * speed - to_mps * to_mps) / (2.0 * room)
+        }
+    };
+    let gated = [
+        (inputs.light_gate, inputs.stop_station_m),
+        (inputs.sign_gate, inputs.sign_station_m),
+        (inputs.crosswalk_gate, inputs.crosswalk_station_m),
+    ];
+    for (gate, at) in gated {
+        if gate > 0.0 {
+            need = need.max(to_slow(at, 0.0));
+        }
+    }
+    if let Some(end) = inputs.route_end_station_m {
+        need = need.max(to_slow(end, 0.0));
+    }
+    let behind = limits.ego_front_m() + limits.standstill_gap_m;
+    for (lead, lead_speed) in inputs.lead_station_m.iter().zip(&inputs.lead_speed_mps) {
+        need = need.max(to_slow(lead - behind, lead_speed.max(0.0)));
+    }
+    need
+}
+
 /// The speeds of the plan that brakes at `pace_decel_mps2` as soon as its
 /// jerk allows -- or, where that no longer meets a hard zone's speed at its
-/// start (a zone seen late), as hard as meeting it there needs,
-/// `(v^2 - v_zone^2) / (2 * distance)`, up to the envelope's braking: as
-/// the speed reference does ([`speed_reference`]). Braking at the pace
-/// alone, a vehicle over the curve was let into the zone over its speed.
+/// start (a zone seen late), at the least braking that, ramped into at the
+/// jerk limit, still meets it there ([`zone_braking_mps2`]), up to the
+/// envelope's braking: as the speed reference does ([`speed_reference`]).
+/// Braking at the pace alone, a vehicle over the curve was let into the
+/// zone over its speed.
 fn pace_braking_speeds(inputs: &RolloutInputs, config: &StlDriverConfig) -> Vec<f64> {
     let limits = &config.limits;
-    let comfort = Envelope::Comfort.bounds(config);
+    let dt = config.horizon.step_s;
+    let jerk = limits.plan_jerk_limit();
+    let (lowest, highest) = limits.plan_accel_envelope();
     let tolerance = limits.speed_tolerance_mps;
-    let (speed, station) = (inputs.speed0_mps.max(0.0), inputs.station0_m);
     let mut brake = limits.pace_decel_mps2;
     for zone in inputs.speed_zones.iter().filter(|z| z.hard) {
         let zone_speed = zone.limit_m(zone.from_m, tolerance);
-        if station > zone.to_m || speed <= zone_speed {
-            continue;
+        if inputs.station0_m <= zone.to_m && inputs.speed0_mps > zone_speed {
+            brake = brake.max(zone_braking_mps2(inputs, config, zone.from_m, zone_speed));
         }
-        let gap = zone.from_m - station;
-        brake = brake.max(if gap > 0.0 {
-            (speed * speed - zone_speed * zone_speed) / (2.0 * gap)
-        } else {
-            f64::INFINITY
-        });
     }
-    // `knot_params` holds the knots inside the envelope.
-    let params = knot_params([-brake; 4], &comfort, inputs.accel0_mps2);
-    kinematics(&params, inputs, config, &comfort).speed
+    let brake = brake.min(-lowest);
+    let mut speed = inputs.speed0_mps.max(0.0);
+    let mut accel = if inputs.accel0_mps2.is_finite() {
+        inputs.accel0_mps2.clamp(lowest, highest)
+    } else {
+        0.0
+    };
+    (0..config.horizon.n_steps)
+        .map(|_| {
+            accel += (-brake - accel).clamp(-jerk * dt, jerk * dt);
+            speed = (speed + accel * dt).max(0.0);
+            speed
+        })
+        .collect()
+}
+
+/// The least braking, from `pace_decel_mps2` up to the envelope's, that --
+/// ramped into from the measured acceleration at the jerk limit, then held
+/// -- is at no more than `zone_speed` at station `from_m`, m/s^2
+/// (positive); the envelope's where none is ([`ramped_braking_mps2`]).
+/// `(v^2 - v_zone^2) / (2 * distance)` leaves the ramp out: a vehicle
+/// braking at that only once the ramp is done is still over the zone's
+/// speed where it starts, asks for more on every step, and was let into a
+/// turn seen late at 3.7 m/s for its 2.
+fn zone_braking_mps2(
+    inputs: &RolloutInputs,
+    config: &StlDriverConfig,
+    from_m: f64,
+    zone_speed: f64,
+) -> f64 {
+    let limits = &config.limits;
+    let (lowest, highest) = limits.plan_accel_envelope();
+    let hardest = -lowest;
+    let gap = from_m - inputs.station0_m;
+    if gap <= 0.0 {
+        return hardest;
+    }
+    let accel = if inputs.accel0_mps2.is_finite() {
+        inputs.accel0_mps2.clamp(lowest, highest)
+    } else {
+        0.0
+    };
+    let needed = ramped_braking_mps2(
+        inputs.speed0_mps.max(0.0),
+        accel,
+        gap,
+        zone_speed,
+        limits.plan_jerk_limit(),
+        config.horizon.step_s,
+        hardest,
+    );
+    needed.max(limits.pace_decel_mps2.min(hardest))
 }
 
 /// A follower's state along a plan ([`Followers`]).

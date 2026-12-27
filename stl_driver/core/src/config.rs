@@ -797,8 +797,10 @@ impl StlDriverConfig {
         let mut covered = 0.0;
         let mut speed = current_speed_mps.max(0.0);
         for _ in 0..self.horizon.n_steps {
+            let before = speed;
             speed = (speed + l.pace_accel_mps2 * step).min(limit_at(covered).max(0.0));
-            covered += speed * step;
+            // At the mean of the step's speeds, as the rollout integrates.
+            covered += 0.5 * (before + speed) * step;
         }
         unzoned_m.min((covered - l.progress_margin_m).max(0.0))
     }

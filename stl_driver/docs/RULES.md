@@ -163,7 +163,7 @@ make: asked to brake that hard right down to the limit, the vehicle stopped
 abruptly.
 
 A stop request is held to more.  The reference brakes at three fifths of the
-plan's envelope (about 2.4 m/s^2; stopped from 12 m/s within five seconds)
+plan's envelope (about 2.4 m/s^2; stopped from 12 m/s in 5.7 s, the ramps in)
 and eases off at half the jerk limit, so it comes to rest gently.  The
 tolerance shrinks with the reference, to nothing at rest, and
 `makes_progress` asks for the distance the reference covers and pays for
@@ -186,9 +186,12 @@ than the comfortable reference.  The reference does not slow down to a zone
 comfortably; the zone's braking curve is the target.  Where the vehicle is above the curve
 already -- a zone seen late, or a vehicle that lagged -- the reference is
 held to braking as hard as meeting the zone's speed at its start needs,
-`(v^2 - v_zone^2) / (2 * distance)`, up to the envelope's braking (as hard
-as the envelope allows once inside the zone).  Slowing down at the
-comfortable rate there, the plan reached a turn's 2.5 m/s cap at over 5 m/s.
+the braking ramped in at the plan's jerk limit and then held, up to the
+envelope's braking (as hard as the envelope allows once inside the zone).
+Slowing down at the comfortable rate there, the plan reached a turn's
+2.5 m/s cap at over 5 m/s; braking at `(v^2 - v_zone^2) / (2 * distance)`,
+which leaves the ramp out, a turn seen 26 m short at 12 m/s was entered at
+3.7 m/s for its 2.
 
 A hard zone is also a rule of its own, `speed_zone`, with a `priority`: as a
 term of the objective alone other rules could outbid it -- a road user closing
@@ -199,8 +202,8 @@ plan's) less the planned speed; where the ego is over that already, the speed
 of the plan braking at `limits.pace_decel_mps2` as soon as its jerk allows
 stands in for the limit, so slowing at least that fast keeps to it.  Where
 that rate no longer meets a zone's speed at its start (a zone seen late),
-the stand-in brakes as hard as meeting it needs, `(v^2 - v_zone^2) / (2 *
-distance)`, up to the envelope's braking, as the speed reference does:
+the stand-in brakes as hard as meeting it needs, ramped in at the jerk
+limit, up to the envelope's braking, as the speed reference does:
 let off at the comfortable rate, an ego at 10.7 m/s 36 m short of a turn
 capped at 2.778 m/s turned at 2.8 m/s.  A plan
 that settles at the zone's limit is added to the sampled ones while a hard
@@ -642,6 +645,29 @@ the hard rules over the horizon: the search then tries plans braking down to
 `emergency_decel_mps2` (`Envelope::Emergency`), and drives one if it keeps
 the hard rules for longer -- the rule is soft, so it is broken, and reported,
 rather than a hard one.  The emergency fallback exceeds them too.
+
+A comfortable plan also brakes no harder than the situation asks for
+(`rollout::braking_need_mps2`, computed once a step): the greatest of
+`limits.pace_decel_mps2`, the speed reference's own braking, the braking
+the `speed_zone` stand-in asks for, stopping at a stop line, crosswalk or
+route end that is to be stopped at, and slowing to the lead's speed at the
+standstill gap behind it -- the last two as `stopping_distance` counts the
+room a stop takes, `v^2 / (2 * (distance - v * ramp))`.  It is a bound of the
+plan, not a rule: the acceleration profile between the knots is clamped to
+it, as it is to the envelope, so there is no weight to set.  No rule paid
+for braking gently, so the search braked as hard as the envelope let it
+whenever that cost nothing else.  Where the need is the envelope's braking
+or more nothing is held back, and the emergency envelope is not bound by
+it: what `collision_free` and the other hard rules need is searched for
+there.
+
+The knots walk from the measured acceleration at no more than the jerk
+limit, and the profile between them, not the knots themselves, is clamped
+to the envelope: a walk past the envelope reaches it at the walk's own
+jerk.  Clamping the knots made every ramp into the envelope a straight line
+to the next knot, a quarter of the horizon away; replanned every step, the
+braking crept up towards the envelope instead of ramping in at the jerk
+limit.
 
 Lateral acceleration is the curvature the plan follows times the speed
 squared, read in the road's own frame rather than by differencing the planned

@@ -2,7 +2,15 @@
 //!
 //! The fixtures in `tests/fixtures/` are written by `tests/gen_golden.py`
 //! from the Python package (`cd stl_driver && uv run python
-//! core/tests/gen_golden.py`). Tolerances, `|rust - python| <= atol + rtol *
+//! core/tests/gen_golden.py`).
+//!
+//! Except the expectations of the rollout fixtures (`rollout_*.json`) and of
+//! the optimizer's search cases (`optimizer.json`'s `cases`), which the Rust
+//! core writes itself ([`rewrite_the_rollout_and_search_fixtures`]): the
+//! torch package is no longer in the repository, and the rollout's
+//! integration has moved on from it (#4269). Those hold the core to itself,
+//! as a regression check; their inputs, parameters and seeds are still
+//! Python's. Tolerances, `|rust - python| <= atol + rtol *
 //! |python|`:
 //!
 //! * float64 references (STL robustness, rollout signals, plans, per-rule
@@ -679,6 +687,197 @@ fn the_search_is_pythons_given_the_same_seeds() {
             &format!("{what} alternatives"),
         );
     }
+}
+
+// -- fixtures the Rust core writes -------------------------------------------------
+
+/// A number as the fixtures write one: infinities and NaN as strings.
+fn jnum(x: f64) -> Value {
+    if x.is_nan() {
+        Value::from("nan")
+    } else if x == f64::INFINITY {
+        Value::from("inf")
+    } else if x == f64::NEG_INFINITY {
+        Value::from("-inf")
+    } else {
+        Value::from(x)
+    }
+}
+
+fn jvec(xs: &[f64]) -> Value {
+    Value::Array(xs.iter().map(|x| jnum(*x)).collect())
+}
+
+fn jrows(rows: &[Vec<f64>]) -> Value {
+    Value::Array(rows.iter().map(|r| jvec(r)).collect())
+}
+
+fn jrules(per_rule: &[(String, f64)]) -> Value {
+    Value::Object(
+        per_rule
+            .iter()
+            .map(|(rule, value)| (rule.clone(), jnum(*value)))
+            .collect(),
+    )
+}
+
+fn write(name: &str, fixture: &Value) {
+    let path = format!("{}/tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    std::fs::write(&path, serde_json::to_string(fixture).unwrap() + "\n").unwrap();
+}
+
+/// Rewrite the expectations of the rollout fixtures and of the optimizer's
+/// search cases from the Rust core, their inputs, parameters and seeds kept
+/// as `gen_golden.py` wrote them. Run by hand, after a change to the rollout
+/// those fixtures hold the core to:
+///
+/// ```sh
+/// cargo test --release --test golden -- --ignored rewrite
+/// ```
+///
+/// They no longer hold the core to the Python implementation: its torch
+/// package is no longer in the repository, and the rollout's integration
+/// has moved on from it -- a step covered at the mean of its speeds, and the
+/// acceleration profile clamped between the knots rather than at them
+/// (autowarefoundation/autoware_carla_scenario#4269). Every other fixture is
+/// still Python's.
+#[test]
+#[ignore]
+fn rewrite_the_rollout_and_search_fixtures() {
+    let config = StlDriverConfig::default();
+    let rules = driving(&config);
+    for name in [
+        "straight",
+        "curve_actors",
+        "red_light",
+        "lead",
+        "route_end",
+        "excused_padded",
+        "all_excused",
+        "from_rest",
+    ] {
+        let file = format!("rollout_{name}");
+        let mut fixture = load(&file);
+        let inputs: RolloutInputs = de(&fixture["inputs"]);
+        let temperatures = vecf(&fixture["temperatures"]);
+        let gradient_temperatures = vecf(&fixture["gradient_temperatures"]);
+        for result in fixture["results"].as_array_mut().unwrap() {
+            let p = params(&result["params"]);
+            let signal = rollout(&p, &inputs, &config);
+            let (positions, headings) = plan_xy(&p, &inputs, &config);
+            let per_rule = rules.per_rule(&signal, Eval::Exact);
+            let (merit, robustness) = rules.merit_and_robustness(&signal);
+            let r = result.as_object_mut().unwrap();
+            r.insert("signal".into(), jrows(&signal_rows(&signal)));
+            let positions: Vec<Vec<f64>> = positions.iter().map(|p| p.to_vec()).collect();
+            r.insert("positions".into(), jrows(&positions));
+            r.insert("headings".into(), jvec(&headings));
+            r.insert("per_rule".into(), jrules(&per_rule));
+            r.insert(
+                "per_rule_smooth".into(),
+                Value::Array(
+                    temperatures
+                        .iter()
+                        .map(|t| jrules(&rules.per_rule(&signal, Eval::Softmax(*t))))
+                        .collect(),
+                ),
+            );
+            r.insert(
+                "objective_exact".into(),
+                jnum(rules.objective(&signal, Eval::Exact)),
+            );
+            let smooth: Vec<f64> = temperatures
+                .iter()
+                .map(|t| rules.objective(&signal, Eval::Softmax(*t)))
+                .collect();
+            r.insert("objective_smooth".into(), jvec(&smooth));
+            r.insert("merit".into(), jnum(merit));
+            r.insert("robustness".into(), jnum(robustness));
+            r.insert(
+                "spec_robustness".into(),
+                jnum(rules.spec_robustness(&signal)),
+            );
+            r.insert(
+                "hard_window".into(),
+                jnum(rules.hard_window_robustness(&signal, 12).unwrap()),
+            );
+            r.insert(
+                "imminent".into(),
+                rules
+                    .imminent_hard_violation(&signal, 12)
+                    .map_or(Value::Null, Value::from),
+            );
+            r.insert(
+                "worst".into(),
+                RuleSet::worst_violated(&per_rule).map_or(Value::Null, Value::from),
+            );
+            let gradients: Vec<Value> = gradient_temperatures
+                .iter()
+                .map(|t| {
+                    let dual: [Dual<N_PARAMS>; N_PARAMS] =
+                        std::array::from_fn(|i| Dual::var(p[i], i));
+                    let objective =
+                        rules.objective(&rollout(&dual, &inputs, &config), Eval::Softmax(*t));
+                    jvec(&objective.d)
+                })
+                .collect();
+            r.insert("gradients".into(), Value::Array(gradients));
+        }
+        write(&file, &fixture);
+    }
+
+    let mut fixture = load("optimizer");
+    let seeds: Vec<Params> = fixture["seeds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(params)
+        .collect();
+    let optimizer = Optimizer::with_seeds(driving(&config), config.clone(), seeds);
+    for case in fixture["cases"].as_array_mut().unwrap() {
+        let inputs: RolloutInputs = de(&case["inputs"]);
+        let warm = (!case["warm_start"].is_null()).then(|| Plan {
+            params: params(&case["warm_start"]),
+            envelope: Envelope::Comfort,
+        });
+        let solution = optimizer.solve(&inputs, warm.as_ref(), None);
+        let alternatives: Vec<Vec<f64>> = solution
+            .alternatives
+            .iter()
+            .map(|a| a.params.to_vec())
+            .collect();
+        let per_rule: Vec<(String, f64)> = solution
+            .per_rule
+            .iter()
+            .map(|(rule, value)| (rule.clone(), *value))
+            .collect();
+        let s = case["solution"].as_object_mut().unwrap();
+        s.insert("params".into(), jvec(&solution.plan.params));
+        s.insert("signal".into(), jrows(&signal_rows(&solution.signal)));
+        s.insert("robustness".into(), jnum(solution.robustness));
+        s.insert("per_rule".into(), jrules(&per_rule));
+        s.insert("alternatives".into(), jrows(&alternatives));
+        s.insert(
+            "n_refine_steps".into(),
+            Value::from(solution.n_refine_steps as u64),
+        );
+        s.insert(
+            "needs_fallback".into(),
+            Value::from(solution.needs_fallback),
+        );
+        s.insert(
+            "imminent_rule".into(),
+            solution
+                .imminent_rule
+                .clone()
+                .map_or(Value::Null, Value::from),
+        );
+        s.insert(
+            "worst_rule".into(),
+            solution.worst_rule.clone().map_or(Value::Null, Value::from),
+        );
+    }
+    write("optimizer", &fixture);
 }
 
 // -- frenet, signalling, passing, fallback, road ----------------------------------
