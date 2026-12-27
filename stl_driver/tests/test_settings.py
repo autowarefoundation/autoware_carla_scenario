@@ -15,10 +15,12 @@ import re
 import pytest
 
 from stl_driver.config import (
+    ACCEL_TRACKING_ERROR_MPS2,
     Horizon,
     Limits,
     OptimizerConfig,
     STLDriverConfig,
+    accel_tracking_error_mps2,
     config_from_mapping,
     config_to_json,
 )
@@ -266,3 +268,18 @@ def test_the_turn_speed_cap_is_off_unless_set():
     config = config_from_mapping({"turning": {"speed_mps": 2.78}})
     assert config.turning.speed_mps == 2.78
     assert config_from_mapping({"turning": {"speed_mps": None}}, config).turning.speed_mps is None
+
+
+def test_each_vehicle_has_its_own_tracking_error():
+    """How far a vehicle's acceleration strays from the plan's is the vehicle's:
+    the default is the mini.cooper's, and a vehicle measured is looked up by
+    its blueprint; one not measured has none (#4321)."""
+    assert accel_tracking_error_mps2("vehicle.mini.cooper") == Limits().accel_tracking_error_mps2
+    assert accel_tracking_error_mps2("vehicle.fuso.mitsubishi") == 0.060
+    assert accel_tracking_error_mps2("vehicle.tesla.model3") is None
+    with pytest.raises(TypeError):
+        ACCEL_TRACKING_ERROR_MPS2["vehicle.tesla.model3"] = 0.1  # type: ignore[index]
+    for vehicle, value in ACCEL_TRACKING_ERROR_MPS2.items():
+        # A value the settings accept, below every bound a requirement sets here
+        limits = config_from_mapping({"limits": {"accel_tracking_error_mps2": value}}).limits
+        assert limits.accel_tracking_error_mps2 == value, vehicle

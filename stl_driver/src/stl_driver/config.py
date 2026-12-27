@@ -20,11 +20,13 @@ import json
 import math
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
+from types import MappingProxyType
 from typing import Any
 
 from stl_driver import _core
 
 __all__ = [
+    "ACCEL_TRACKING_ERROR_MPS2",
     "Crosswalk",
     "Horizon",
     "Limits",
@@ -34,6 +36,7 @@ __all__ = [
     "Signalling",
     "StopSign",
     "Turning",
+    "accel_tracking_error_mps2",
     "config_from_json",
     "config_from_mapping",
     "config_to_json",
@@ -45,6 +48,39 @@ __all__ = [
 IGNORED_SETTINGS = {"optimizer": ("torch_threads", "compile_search", "device")}
 
 _DEFAULTS: dict[str, Any] = json.loads(_core.config_defaults())
+
+#: `Limits.accel_tracking_error_mps2` measured for each vehicle, by its CARLA
+#: blueprint, on mini-carla / CARLA 1.0 under the ACS ``time_indexed`` tracker.
+#: How far a vehicle's acceleration strays from the plan's is a property of
+#: the vehicle (its mass, powertrain and brakes, as the tracker's inverse model
+#: meets them), so a run driving another vehicle sets that vehicle's value,
+#: not the default. The statistic is the one the default was measured with
+#: (#4293): per run, the most the acceleration CARLA reports, along the
+#: heading flattened to the ground, stayed above the plan's ceiling (below its
+#: floor) for 0.5 s on end -- the rolling minimum (maximum) over the 11 ticks
+#: a 0.5 s persistence spans -- leaving out the windows where a plan in force
+#: was the fallback plan or itself broke ``comfort``; the value is the largest
+#: over the runs that reached the ceiling or the floor.
+#:
+#: * ``vehicle.mini.cooper``: 0.054, 67 of 126 runs pinned at the ceiling
+#:   (the default).
+#: * ``vehicle.fuso.mitsubishi``: 0.060, 90 of 152 runs of 16 ontoweave
+#:   documents reached the ceiling (median 0.012; one run at 0.060, the rest
+#:   at most 0.023); 2 reached the floor, neither past it (#4321).
+ACCEL_TRACKING_ERROR_MPS2: Mapping[str, float] = MappingProxyType(
+    {
+        "vehicle.mini.cooper": 0.054,
+        "vehicle.fuso.mitsubishi": 0.060,
+    }
+)
+
+
+def accel_tracking_error_mps2(vehicle_type: str) -> float | None:
+    """`Limits.accel_tracking_error_mps2` measured for the vehicle whose CARLA
+    blueprint is *vehicle_type* (`ACCEL_TRACKING_ERROR_MPS2`); ``None`` for a
+    vehicle not measured, which then has to be measured before a plan can be
+    held inside a bound by its tracking error."""
+    return ACCEL_TRACKING_ERROR_MPS2.get(vehicle_type)
 
 
 def _default(section: str | None, name: str) -> Any:
@@ -333,7 +369,8 @@ class Limits:
     #: 0.5 s on end -- how long a comfort requirement lets a bound be exceeded
     #: for -- over 126 runs of 11 documents, 67 of them pinned at the ceiling
     #: (autoware_carla_scenario#4293). Another vehicle, server or tracker
-    #: measures its own.
+    #: measures its own: `ACCEL_TRACKING_ERROR_MPS2` holds each vehicle's,
+    #: and `accel_tracking_error_mps2` looks one up by blueprint.
     #: Positive: with nothing between it and the bound, a plan pinned there
     #: reads exactly zero.
     accel_tracking_error_mps2: float = _default("limits", "accel_tracking_error_mps2")
