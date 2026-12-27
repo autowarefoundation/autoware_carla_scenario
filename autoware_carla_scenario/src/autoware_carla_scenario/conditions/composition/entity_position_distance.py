@@ -279,8 +279,9 @@ class EntityPositionDistanceCondition(CompositionCondition):
             return None
         location = entity.get_location()
         # Where the entity stands: the bottom of its box, which for a vehicle
-        # is its origin and for a walker half its height below (#4331).  The
-        # road under a place with no height is read near it, too.
+        # is within a few cm of its origin and for a walker half its height
+        # below (#4331).  The road under a place with no height is read near
+        # it, too.
         feet = actor_vertical_span_at(entity, float(location.z))[0]
         target = self._place(world, feet)
         if target is None:

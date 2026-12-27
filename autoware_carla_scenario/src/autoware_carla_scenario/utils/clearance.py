@@ -98,8 +98,9 @@ def actor_vertical_span(
 def actor_vertical_span_at(actor: "carla.Actor", z: float) -> tuple[float, float]:
     """:func:`actor_vertical_span` for an actor whose origin is at height
     *z*, for a caller that has read only its location.  A vehicle's box
-    stands on its origin, so its bottom is *z*; a walker's is centred on it,
-    so its bottom is half its height below (#4331)."""
+    stands on its origin (its bottom within a few centimetres of *z*); a
+    walker's is centred on it, so its bottom is half its height below
+    (#4331).  A prop's box may sit anywhere about its origin."""
     offset, half = _height_of(actor)
     centre = z + offset
     return centre - half, centre + half
