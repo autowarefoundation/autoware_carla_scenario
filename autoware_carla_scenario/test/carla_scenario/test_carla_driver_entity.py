@@ -2866,6 +2866,10 @@ def test_the_slope_compensation_reads_the_simulators_road_where_the_ego_is():
     assert _graded(90.0, 4.3, 92.0) == pytest.approx(math.radians(4.3))
     # Driving against the lane (a pass in the oncoming lane), its climb is a descent.
     assert _graded(90.0, 4.3, -88.0) == pytest.approx(-math.radians(4.3))
+    # A pitch given past a turn is the same angle (mini-carla: 361.3 for 1.3, #4312).
+    assert _graded(90.0, 361.3, 92.0) == pytest.approx(math.radians(1.3))
+    assert _graded(90.0, 358.7, 92.0) == pytest.approx(-math.radians(1.3))
+    assert _graded(90.0, 361.3, -88.0) == pytest.approx(-math.radians(1.3))
     # Off any road: nothing, and the follower reads its low-passed pitch.
     assert _graded(90.0, 4.3, 90.0, waypoint=False) is None
     assert (
