@@ -4075,7 +4075,10 @@ towards, read on the lane the vertex is placed from
   junction lanelet overlapping the road), the kerb moves out to where the
   line from the route point leaves that lanelet. One running across it -- the
   crossing road abreast of a junction's mouth -- stops it there, on that
-  road, rather than carrying the kerb along it. Faces along the route.
+  road, rather than carrying the kerb along it. Only a lanelet on the level
+  of the last one stepped from (the route's lanelet first: within <strong>1 m</strong> of
+  its height, as <a href="#lanes-beside">Lanes beside</a> asks) moves it; a deck over
+  the kerb, or a road under it, does not. Faces along the route.
   <code>kerb_to</code> says what <code>kerb_distance</code> reaches: the centre of the thing put
   there (<code>centre</code>, the default) or its side facing the road (<code>near_side</code>).
   A spawn puts a <code>near_side</code> place out by its actor's own half extent across
@@ -5876,7 +5879,10 @@ gap between them -- it is the lane found just beyond the outer bound, probed
 as the opposite lane is (below: 1 m past the bound's point nearest the point
 abreast, within <strong>4 m</strong> of the probe): the nearest non-junction road lanelet
 there whose centreline lies at least 1 m out on that side (not the lane's
-own lanelet ahead or behind), if it heads within <strong>30 deg</strong> of the lane and
+own lanelet ahead or behind) nor on another level -- its centreline's height
+at the probe more than <strong>1 m</strong> (<code>STACKED_HEIGHT_TOLERANCE_M</code>) off the lane's
+height abreast of the point, as an elevated road over a street, or the street
+under it, is -- if it heads within <strong>30 deg</strong> of the lane and
 no road border, kerb (<code>curbstone</code>), fence, guard rail or wall parts them (one
 as the bound of either facing the other, or crossing the gap between those
 bounds). One running the other way there is the opposite road, not a lane
@@ -5891,8 +5897,14 @@ relates the lane beside.</p>
 <h3 id="opposite-lanes">Opposite lanes<a class="headerlink" href="#opposite-lanes" title="Permanent link">&para;</a></h3>
 <p>The opposite lane abreast of a point is a road lanelet whose heading differs
 by at least <strong>150 deg</strong>, beside the outermost same-direction lane on either
-side there (<a href="#lanes-beside">Lanes beside</a>): one sharing that lane's outer bound, else one within <strong>4 m</strong>
-beyond it (probed 1 m past the bound's nearest point). Both lanes are followed
+side there (<a href="#lanes-beside">Lanes beside</a>): one sharing that lane's outer bound (one whose own
+left or right bound it is), else one within <strong>4 m</strong> beyond it (probed 1 m past
+the bound's nearest point) -- either way on that lane's level, within <strong>1 m</strong>
+of its height there -- so a road over or under it running the other way is
+not its opposite lane, and a one-way deck over a two-way street has none.
+The six lanelets nearest the probe on that level are weighed (as they are for
+<a href="#lanes-beside">Lanes beside</a>): lanelets on other levels take no place among
+them, so a stack of them nearer the probe does not hide it. Both lanes are followed
 along (forwards and backwards through the routing graph, not across a
 junction) to the lanelet whose centreline is nearest the point, so it is the
 lanelet actually abreast. Both sides are looked at, so a left-hand-traffic map
@@ -6206,7 +6218,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 27, 2026 18:02:10 UTC"><span class="timeago" datetime="2026-12-27T18:02:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 27, 2026 18:02:10 UTC">2026-12-27</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 27, 2026 19:36:40 UTC"><span class="timeago" datetime="2026-12-27T19:36:40+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 27, 2026 19:36:40 UTC">2026-12-27</span>
   </span>
 
     
