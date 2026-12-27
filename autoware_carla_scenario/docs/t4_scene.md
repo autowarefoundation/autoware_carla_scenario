@@ -203,8 +203,9 @@ uv run scenario scenario=cut_in/left ego.entity=carla_driver \
   each image is the time it was taken, on the scene's clock, which may be
   before the row's. The policy's steps usually fall a tick off the scene's
   rows, and so does their data. With `t4scene.sensor_step_s`, "the row before
-  it" is the row with sensor data before it, so nothing taken between two of
-  them is lost; the first looks back one `sensor_step_s`, as the others do.
+  it" is the row with sensor data before it: a sensor row has the newest data
+  taken since the sensor row before it, however far back in that window it
+  falls; the first looks back one `sensor_step_s`, as the others do.
 - **A row nothing was taken for** has no sweep, or no cameras. A camera with no
   image on a row where another has one is there with its calibration alone.
 - **The images are the dataset's**, decoded from JPEG
