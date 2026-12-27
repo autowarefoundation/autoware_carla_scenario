@@ -463,21 +463,20 @@ What differs from Autoware, because CARLA or the plan has no counterpart:
 
 - Slope compensation (`enable_slope_compensation`, on) reads the vehicle's pitch
   off CARLA every tick, for every vehicle the follower drives (Autoware's
-  `raw_pitch` source, low-passed by `lpf_pitch_gain` from the first one read,
-  clamped to `min_pitch_deg`..`max_pitch_deg`, Autoware's -0.1..0.1 rad), and adds
-  `g sin(pitch)` to the acceleration asked of the vehicle interface, with either
-  longitudinal controller: the powertrain model knows a flat road only. A policy
-  that plans from the ego's measured speed wipes the tracking error a grade makes
-  at every new plan, so without it the grade is felt in full. `lpf_pitch_gain` is
-  0.8 rather than Autoware's 0.95 (`ControlConfig.lpf_pitch_gain` says why). The
-  ego of a `carla_driver` entity reads the grade of the simulator's road where it
-  is instead (the pitch of the driving lane's waypoint under it, along the way the
-  ego faces), unfiltered: the low-passed pitch still compensated for a crest's
-  climb a quarter of a second past it, and the ego sped up past its plan by what
-  was left. The road the wheels are on, not the route's Lanelet2: roadgen smooths
-  the Lanelet2's heights when it builds the OpenDRIVE, and the Lanelet2's grade
-  over-compensated a climb by 0.12 m/s^2. A kerb is not in the road. Off any
-  road, the low-passed pitch is read.
+  `raw_pitch` source, clamped to `min_pitch_deg`..`max_pitch_deg`, Autoware's
+  -0.1..0.1 rad), and adds `g sin(pitch)` to the acceleration asked of the
+  vehicle interface, with either longitudinal controller: the powertrain model
+  knows a flat road only. A policy that plans from the ego's measured speed wipes
+  the tracking error a grade makes at every new plan, so without it the grade is
+  felt in full. The `pid` controller low-passes the pitch by `lpf_pitch_gain` from
+  the first one read (0.8 rather than Autoware's 0.95: `ControlConfig.lpf_pitch_gain`
+  says why). `time_indexed` reads it unfiltered: the chassis's pitch is the grade
+  gravity acts along, and a filter only lags it (by up to 0.17 m/s^2 held 0.5 s
+  over a wheelbase of travel on mini-carla, 0.09 by `lpf_pitch_gain`). Not the
+  map's road under the vehicle: LibCarla reads no OpenDRIVE superelevation, so a
+  waypoint's height and pitch are its road's reference line, and on a roadgen
+  map's banked lanes they were 1 to 3 degrees off the grade the car stood on
+  (#4315).
 - The follower has no steering angle feedback: the steering counts as converged, so
   `enable_keep_stopped_until_steer_convergence` holds only the first tick of a
   departure, as Autoware's first check does.

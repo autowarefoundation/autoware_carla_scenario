@@ -421,10 +421,12 @@ class ControlConfig:
     speed: the plan follows the vehicle, so no tracking error builds up to undo it."""
 
     lpf_pitch_gain: float = 0.8
-    """Low-pass gain on the measured pitch, per control step.  Autoware's 0.95 is for
-    a localization's noisy pitch at 33 Hz; CARLA's is exact, and at 20 Hz 0.95 would
-    lag about 1 s: a kerb climbed at a junction's exit would still be compensated
-    for on the downhill past it.  0.8 settles in about 0.2 s."""
+    """Low-pass gain on the measured pitch, per control step, for the "pid"
+    controller.  Autoware's 0.95 is for a localization's noisy pitch at 33 Hz;
+    CARLA's is exact, and at 20 Hz 0.95 would lag about 1 s: a kerb climbed at a
+    junction's exit would still be compensated for on the downhill past it.  0.8
+    settles in about 0.2 s.  "time_indexed" reads the pitch as it is
+    (:meth:`TrajectoryFollower.follow_pitch`)."""
 
     max_pitch_rad: float = 0.1
     """rad: the most uphill pitch compensated (the vehicle's nose up)."""
@@ -1261,9 +1263,6 @@ class TrajectoryFollower:
     _stop_distance: float
     # The low-passed pitch slope compensation reads; None before the first.
     _pitch_rad: Optional[float]
-    # The road's grade under the vehicle, from the map (observe_grade): read in
-    # place of the pitch; None while none is given.
-    _grade_rad: Optional[float]
 
     # The plan the speeds were put on (told apart by its length, its first and last
     # times and its first point), and those speeds.
@@ -1344,7 +1343,17 @@ class TrajectoryFollower:
     def follow_pitch(self, actor: "carla.Actor") -> None:
         """Read the pitch of *actor*, the vehicle this follower drives, for the
         slope compensation (:attr:`ControlConfig.enable_slope_compensation`): a
-        follower asks every tick.  Nothing where the actor reports none."""
+        follower asks every tick.  Nothing where the actor reports none.
+
+        The chassis's pitch is the grade gravity acts along on the vehicle, so
+        it is what the compensation cancels: "time_indexed" reads it unfiltered
+        (any filter lags the gravity it cancels; over one wheelbase of travel,
+        by up to 0.17 m/s^2 held 0.5 s on mini-carla, 0.09 by ``lpf_pitch_gain``).
+        Not the map's road under the vehicle: LibCarla does not read an
+        OpenDRIVE's superelevation, so its waypoints' heights and pitch are
+        the reference line's, not the lane's the vehicle is on (a roadgen map's
+        lanes were 1 to 3 degrees off the car's on mini-carla, which reads it,
+        autoware_carla_scenario#4315)."""
         try:
             pitch = math.radians(float(actor.get_transform().rotation.pitch))
         except Exception:  # noqa: BLE001 - a fake actor has no transform
@@ -1353,33 +1362,19 @@ class TrajectoryFollower:
 
     def observe_pitch(self, pitch_rad: float) -> None:
         """Take *pitch_rad*, the vehicle's measured pitch, positive nose up
-        (uphill), low-passed by ``lpf_pitch_gain`` from the first one taken.  A
-        non-finite one is refused: the last one stands."""
+        (uphill): as it is for the "time_indexed" controller, low-passed by
+        ``lpf_pitch_gain`` from the first one taken for "pid".  A non-finite
+        one is refused: the last one stands."""
         if not math.isfinite(pitch_rad):
             self._refuse_non_finite("pitch")
-        elif self._pitch_rad is None:
+        elif (
+            self._pitch_rad is None
+            or self._config.longitudinal_controller == "time_indexed"
+        ):
             self._pitch_rad = pitch_rad
         else:
             gain = self._config.lpf_pitch_gain
             self._pitch_rad = gain * self._pitch_rad + (1.0 - gain) * pitch_rad
-
-    def observe_grade(self, grade_rad: Optional[float]) -> None:
-        """Take *grade_rad*, the road's grade under the vehicle from the map,
-        positive uphill: the slope compensation reads it as it is, in place of
-        the low-passed pitch, until ``None`` is given (no map there).
-
-        The map's grade does not lag: the pitch's low-pass, there for a kerb's
-        spike, still compensated for a crest's climb 0.25 s past it, and the
-        vehicle sped up past its plan by what was left (about 0.1 m/s^2, past
-        a requirement's 1.0 for a plan at 0.98; autoware_carla_scenario#4269).
-        A kerb is not in the map. A non-finite one is refused: the last one
-        stands."""
-        if grade_rad is None:
-            self._grade_rad = None
-        elif not math.isfinite(grade_rad):
-            self._refuse_non_finite("grade")
-        else:
-            self._grade_rad = float(grade_rad)
 
     def follow_steering(self, actor: "carla.Actor") -> None:
         """Steer *actor*, the vehicle this follower drives, by its own steering
@@ -1469,7 +1464,6 @@ class TrajectoryFollower:
         self._acceleration = 0.0
         self._stop_distance = 0.0
         self._pitch_rad = None
-        self._grade_rad = None
         self._has_profile = False
         self._profile_key = (0, 0, 0, 0.0, 0.0)
         self._velocities = []
@@ -1842,10 +1836,9 @@ class TrajectoryFollower:
 
     def _slope_compensated(self, acceleration: float) -> float:
         """``applySlopeCompensation``: *acceleration* plus what gravity takes off the
-        vehicle at the road's grade from the map (:meth:`observe_grade`) or else
-        its low-passed pitch, clamped, forward."""
+        vehicle at its pitch (:meth:`observe_pitch`), clamped, forward."""
         config = self._config
-        pitch = self._grade_rad if self._grade_rad is not None else self._pitch_rad
+        pitch = self._pitch_rad
         if not config.enable_slope_compensation or pitch is None:
             return acceleration
         pitch = min(max(pitch, config.min_pitch_rad), config.max_pitch_rad)

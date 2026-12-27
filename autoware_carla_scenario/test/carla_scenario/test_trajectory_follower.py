@@ -1554,47 +1554,29 @@ def test_the_slope_compensation_adds_what_gravity_takes_off() -> None:
     ).acceleration_mps2 == pytest.approx(flat)
 
 
-def test_the_maps_grade_is_compensated_in_place_of_the_pitch() -> None:
-    """Given the road's grade from the map, the compensation reads it as it is
-    -- no low-pass, so a crest is not compensated for past it -- and not the
-    pitch, whose kerb spike is not in the map; clamped as the pitch is. Without
-    one again, the pitch is read."""
-    plan = _accelerating(8.0, 0.5)
-    flat = _timed().step(plan, Pose.identity(), 8.0, _DT_S).acceleration_mps2
-    follower = _pitched(_timed(), 0.0)
-    _pitched(follower, 0.4)
-    follower.observe_grade(0.02)
-    graded = follower.step(plan, Pose.identity(), 8.0, _DT_S)
-    assert graded.acceleration_mps2 == pytest.approx(flat + _grade(0.02), abs=0.02)
-    follower.observe_grade(0.3)
-    steep = follower.step(plan, Pose.identity(), 8.0, _DT_S)
-    assert steep.acceleration_mps2 == pytest.approx(flat + _grade(0.1), abs=0.02)
-    follower.observe_grade(math.nan)
-    held = follower.step(plan, Pose.identity(), 8.0, _DT_S)
-    assert held.acceleration_mps2 == pytest.approx(steep.acceleration_mps2, abs=0.02)
-    follower.observe_grade(None)
-    pitched = follower.step(plan, Pose.identity(), 8.0, _DT_S)
-    gain = ControlConfig().lpf_pitch_gain
-    assert pitched.acceleration_mps2 == pytest.approx(
-        flat + _grade((1.0 - gain) * 0.4), abs=0.02
-    )
-
-
-def test_the_compensated_pitch_is_low_passed_and_clamped() -> None:
-    """The pitch is filtered from the first one read, and clamped to
-    [min_pitch_rad, max_pitch_rad]: a kerb's spike is not felt in full."""
+def test_time_indexed_compensates_the_pitch_as_it_is_and_clamped() -> None:
+    """time_indexed reads the chassis's pitch unfiltered -- the grade gravity
+    acts along, which a filter would lag (#4315) -- clamped to
+    [min_pitch_rad, max_pitch_rad]."""
     plan = _accelerating(8.0, 0.0)
     follower = _timed()
     flat = _timed().step(plan, Pose.identity(), 8.0, _DT_S).acceleration_mps2
     first = _pitched(follower, 0.0).step(plan, Pose.identity(), 8.0, _DT_S)
     assert first.acceleration_mps2 == pytest.approx(flat)
-    spike = _pitched(follower, 0.4).step(plan, Pose.identity(), 8.0, _DT_S)
-    gain = ControlConfig().lpf_pitch_gain
-    assert spike.acceleration_mps2 == pytest.approx(
-        flat + _grade((1.0 - gain) * 0.4), abs=0.02
-    )
-    steep = _pitched(_timed(), 0.4).step(plan, Pose.identity(), 8.0, _DT_S)
+    climb = _pitched(follower, 0.04).step(plan, Pose.identity(), 8.0, _DT_S)
+    assert climb.acceleration_mps2 == pytest.approx(flat + _grade(0.04), abs=0.02)
+    steep = _pitched(follower, 0.4).step(plan, Pose.identity(), 8.0, _DT_S)
     assert steep.acceleration_mps2 == pytest.approx(flat + _grade(0.1), abs=0.02)
     # A non-finite pitch is not read: the last one stands.
     held = _pitched(follower, math.nan).step(plan, Pose.identity(), 8.0, _DT_S)
-    assert held.acceleration_mps2 == pytest.approx(spike.acceleration_mps2, abs=0.02)
+    assert held.acceleration_mps2 == pytest.approx(steep.acceleration_mps2, abs=0.02)
+
+
+def test_pid_compensates_a_low_passed_pitch() -> None:
+    """The "pid" controller, Autoware's, low-passes the pitch by lpf_pitch_gain
+    from the first one read."""
+    config = dataclasses.replace(_TIMED, longitudinal_controller="pid")
+    follower = _pitched(TrajectoryFollower(config, mkz_powertrain()), 0.0)
+    _pitched(follower, 0.04)
+    gain = config.lpf_pitch_gain
+    assert follower._pitch_rad == pytest.approx((1.0 - gain) * 0.04)
