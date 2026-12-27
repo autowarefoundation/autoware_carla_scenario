@@ -3997,7 +3997,7 @@ register_action_spec(
                     "along= yaw= | roadside ds= side=left|right|kerb|opposite "
                     "kerb_distance= yaw= anchor=.  "
                     "ds counts from the anchor (start, end, segment:K:start|end, "
-                    "junction:K:entry|exit|centre, cross:K:<approach>:<turn>) or, "
+                    "junction:K:entry|exit|centre|stop, cross:K:<approach>:<turn>) or, "
                     "without one, from the ego.  A crossing's distance counts "
                     "from its junction entry, or with origin=cross from where it "
                     "crosses the route, origin=centre from its point nearest the "
