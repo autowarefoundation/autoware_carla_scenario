@@ -4,6 +4,7 @@ document, which nothing at run time reads."""
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -14,7 +15,7 @@ from autoware_carla_scenario.authoring.persistence import dump_document_yaml, lo
 from autoware_carla_scenario.authoring.starter import new_document
 from autoware_carla_scenario.authoring.validator import validate_document
 
-MJ20 = {
+MJ20: dict[str, Any] = {
     "category": "bus",
     "length_m": 7.237,
     "width_m": 2.427,
@@ -54,7 +55,7 @@ def test_only_length_and_width_are_needed() -> None:
         {"minimum_turning_radius_m": True},
     ],
 )
-def test_a_size_that_is_not_one_is_refused(change: dict) -> None:
+def test_a_size_that_is_not_one_is_refused(change: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         SpecifiedVehicle(**{**MJ20, **change})
 
