@@ -875,8 +875,8 @@ action holds. A `follow` or `position` run that its `until` condition ends
 before the end of its trajectory gives its entity back the same way. A
 `follow` run braking its vehicle to rest past the end of its trajectory
 (`stop_at_end`) yields instead: an action that fires to command the vehicle
-takes it over without `overrides`, and the run ends as an arrived one,
-not handed back ([Trajectories](trajectory.md)). The
+takes it over without `overrides`, and the run ends as an arrived one
+(through `endTransition`, not straight to `completeState`), not handed back ([Trajectories](trajectory.md)). The
 default is `False`: actions fighting over an entity say two things at once, and
 which one CARLA would end up doing is an accident of the tick order.
 

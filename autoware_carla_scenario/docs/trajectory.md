@@ -396,8 +396,10 @@ vehicle that reaches its end early stands there on the brake until the last
 vertex's time. Then a vehicle is braked to a stop and a walker stood still
 where the trajectory ended. In `POSITION` mode the vehicle stands at the end,
 its velocity zeroed. In `FOLLOW` mode it is braked on its own brakes (full
-brake, no throttle, the steer it arrived with kept, so it brakes along a bend
-rather than straight off it), on every tick until it is at rest (below
+brake, no throttle, steered along the path's last heading: pure pursuit of the
+line its last metre runs on, extended, rather than the follower's last steer,
+which a plan that ends at the end of the path makes a correction spike), on
+every tick until it is at rest (below
 0.1 m/s), and the run ends once it is: braked from the speed it arrived at, it
 stops a little past the end, `v²/2a` on (about 4.5 m from 8 m/s at the 7 m/s²
 of the unit tests' MKZ), rather than stopping dead in one tick. A vehicle that
@@ -406,8 +408,10 @@ after `max(2 s, v0 / 3 m/s² + 1 s)` of braking from the speed `v0` it arrived
 at, left on the brake, with a warning. While it brakes there the run still
 holds the vehicle's movement domain, but yields it: an action that fires to
 command the vehicle takes it over without `overrides` (no
-`ControlConflictError`), and the run ends as an arrived one does, the vehicle
-left on the brake for the newcomer and not handed back to traffic. A
+`ControlConflictError`), and the run ends as an arrived one does -- through
+`endTransition`, then `completeState`, or `standbyState` again with
+`once=False` -- the vehicle left on the brake for the newcomer and not handed
+back to traffic. A
 `FollowSpeedAction` finds no run under way to retime then.
 Pass `until=` to end it on a condition of your own.
 One that ends the run before the entity reaches the end is OpenSCENARIO's stop

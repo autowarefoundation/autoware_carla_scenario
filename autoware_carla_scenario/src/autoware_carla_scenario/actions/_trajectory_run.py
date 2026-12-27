@@ -120,6 +120,9 @@ _END_REST_MPS = 0.1
 #: all the same, left on the brake.
 _END_BRAKE_MIN_MPS2 = 3.0
 _END_BRAKE_MIN_S = 2.0
+#: Over how much of its end (m) a path's last heading is taken, which a
+#: vehicle braked past the end is steered along.
+_END_HEADING_M = 1.0
 #: Within this (m) of where its stopped speed profile stands, a ``FOLLOW``
 #: vehicle is held on the brake.
 _RAMP_STOP_BAND_M = 0.3
@@ -335,8 +338,8 @@ class TrajectoryRun(BaseAction):
     _resolved: Optional[ResolvedTrajectory]
     _elapsed: float
     _finished: bool
-    # A FOLLOW vehicle at the end of its path, braked until at rest: since
-    # when, for how long at most, and with what steer.
+    # A FOLLOW vehicle at the end of its path, braked until at rest: until
+    # when at most, and with what steer.
     _braking_to_end: bool
     _brake_until: float
     _end_steer: float
@@ -747,27 +750,18 @@ class TrajectoryRun(BaseAction):
 
         A ``FOLLOW`` vehicle already braking to rest at the end of its path
         (:meth:`_brake_to_rest`) has arrived: taken over then, its run ends
-        as an arrived one does, the vehicle left on the brake and not handed
-        back.
+        as an arrived one does (:meth:`_stop_overridden`), the vehicle left
+        on the brake and not handed back.
 
         An actor hidden by ``hidden_outside_trajectory`` is left where it is
         parked, below the ground: showing it would need a pose outside the
         trajectory's times.
         """
         if self._braking_to_end:
-            # Arrived, and braking to rest at the end: taken over by an
-            # action that fires to command it (_yields_control).  It ends as
-            # an arrived run does, left on the brake for the newcomer to
-            # command on this tick, and not handed back to traffic.
-            self._braking_to_end = False
-            self._finished = True
-            braked = _entity_actor(str(self._entity_name))
-            if braked is not None:
-                vehicle_actor: "carla.Actor" = braked
-                try:
-                    _brake(vehicle_actor, self._end_steer)
-                except RuntimeError:
-                    pass  # the actor is gone from the world
+            # Arrived, and braking to rest at the end, when its entity was
+            # despawned (a takeover goes through _stop_overridden): nothing
+            # to hand back.
+            self._end_braking()
             return
         if not self._released or self._hidden:
             return
@@ -793,6 +787,49 @@ class TrajectoryRun(BaseAction):
         except RuntimeError:
             return  # the actor is gone from the world
         logger.info("%s: '%s' stopped and handed back to traffic", self.label, name)
+
+    def _stop_overridden(
+        self, world: "carla.World", by: str, *, despawned: str = ""
+    ) -> None:
+        """Stop the run, overridden by the action *by*
+        (:meth:`BaseAction._stop_overridden`) -- unless a ``FOLLOW`` vehicle
+        is braking to rest at the end of its path (:meth:`_brake_to_rest`).
+
+        That run has arrived, and yields the vehicle (:attr:`_yields_control`):
+        taken over, it ends as an arrived run does, through
+        ``endTransition`` -- to ``completeState`` on its next tick, or back
+        to ``standbyState`` for a repeating one -- rather than straight to
+        ``completeState``.  The vehicle is left on the brake for the action
+        taking over to command on this tick, and not handed back to traffic.
+        Its domains were released as it was taken over.  An entity despawned
+        stops it as any run is stopped.
+        """
+        if not self._braking_to_end or despawned:
+            super()._stop_overridden(world, by, despawned=despawned)
+            return
+        logger.info(
+            "%s: '%s' taken over by %s as it braked to rest at the end of %r",
+            self.label,
+            str(self._entity_name),
+            by,
+            self._trajectory.name,
+        )
+        self._end_braking()
+        self._lifecycle = ActionState.END_TRANSITION
+
+    def _end_braking(self) -> None:
+        """End a run braking its vehicle to rest at the end of its path, the
+        vehicle left on the brake."""
+        self._braking_to_end = False
+        self._finished = True
+        braked = _entity_actor(str(self._entity_name))
+        if braked is None:
+            return
+        vehicle_actor: "carla.Actor" = braked
+        try:
+            _brake(vehicle_actor, self._end_steer)
+        except RuntimeError:
+            pass  # the actor is gone from the world
 
     def close(self) -> None:
         """Close the conditions and give back the domains, as
@@ -1232,23 +1269,21 @@ class TrajectoryRun(BaseAction):
         not (:meth:`_held_at_end`): nothing drives the vehicle once its run is
         over, so the brake is held by the run that applied it.  Braked from
         the speed it arrived at, it stops past the end, ``v² / 2a`` on: about
-        4.5 m from 8 m/s on the brakes of the unit tests' MKZ (7 m/s²).  The
-        steer it arrived with is kept.  Ended all the same, with a warning,
+        4.5 m from 8 m/s on the brakes of the unit tests' MKZ (7 m/s²),
+        steered along the path's last heading (:meth:`_steer_past_end`).
+        Ended all the same, with a warning,
         after ``max(2 s, v0 / 3 m/s² + 1 s)`` of braking from the speed
         ``v0`` it arrived at (:data:`_END_BRAKE_MIN_MPS2`).  Meanwhile the run
         holds the vehicle's movement but yields it (:attr:`_yields_control`):
         an action that fires to command it takes it over, ``overrides`` or
-        not, and the run ends as one that arrived (:meth:`_stopped`).
+        not, and the run ends as one that arrived (:meth:`_stop_overridden`).
         """
         assert self._follower is not None
         self._follower.reset()
         velocity = actor.get_velocity()
         speed = math.hypot(velocity.x, velocity.y)
         if not self._braking_to_end:
-            # The first tick at the end: the steer it arrived with is kept,
-            # so a vehicle at the end of a bend brakes along it rather than
-            # straight off the lane, and the braking is bounded.
-            self._end_steer = _steer_of(actor)
+            # The first tick at the end: the braking is bounded.
             self._brake_until = self._elapsed + max(
                 _END_BRAKE_MIN_S, speed / _END_BRAKE_MIN_MPS2 + 1.0
             )
@@ -1267,7 +1302,54 @@ class TrajectoryRun(BaseAction):
             self._finished = True
             return
         self._braking_to_end = True
+        self._end_steer = self._steer_past_end(actor, speed)
         _brake(actor, self._end_steer)
+
+    def _steer_past_end(self, actor: "carla.Actor", speed: float) -> float:
+        """The steer that keeps a ``FOLLOW`` vehicle braking past the end of
+        its open path on the path's last heading: pure pursuit, from its rear
+        axle and with the follower's lookahead at *speed*, of a point on the
+        straight line the path's end runs on, extended.
+
+        Not the steer it arrived with: the follower's plan ends at the end of
+        the path, so near it its target collapses onto the end point, and a
+        few decimetres off the path its last steer is a correction several
+        times what the offset needs -- held over the ``v² / 2a`` of braking,
+        it turned the vehicle by 14° off a straight path's end.  Nor the
+        wheel straightened: a vehicle still a few degrees off the path's
+        heading would run on across the lane.
+        """
+        resolved = self._resolved
+        follower = self._follower
+        assert resolved is not None and follower is not None
+        config = follower.config
+        end = resolved.at_distance(resolved.length)
+        # The heading its last metre runs on, from the points themselves: a
+        # vertex's yaw need not be given.
+        before = resolved.at_distance(max(0.0, resolved.length - _END_HEADING_M))
+        run = math.hypot(end.x - before.x, end.y - before.y)
+        if run < 1e-6:
+            return 0.0
+        ux, uy = (end.x - before.x) / run, (end.y - before.y) / run
+        transform = actor.get_transform()
+        heading = math.radians(transform.rotation.yaw)
+        hx, hy = math.cos(heading), math.sin(heading)
+        # The rear axle, _rig_offset (negative) along the vehicle's heading.
+        rx = transform.location.x + self._rig_offset * hx
+        ry = transform.location.y + self._rig_offset * hy
+        lookahead = min(
+            max(config.lookahead_gain_s * speed, config.min_lookahead_m),
+            config.max_lookahead_m,
+        )
+        # A lookahead along the end's line past the rear axle's foot on it.
+        along = (rx - end.x) * ux + (ry - end.y) * uy + lookahead
+        dx, dy = end.x + along * ux - rx, end.y + along * uy - ry
+        # CARLA's frame: an angle towards +y, to the right, is a right turn
+        # and a positive steer.
+        alpha = math.atan2(hx * dy - hy * dx, hx * dx + hy * dy)
+        distance = max(math.hypot(dx, dy), config.min_lookahead_m)
+        curvature = 2.0 * math.sin(alpha) / distance
+        return follower.steer_command(math.atan(config.wheelbase_m * curvature), speed)
 
     def _rig_pose(self, distance: float, sample: TrajectorySample) -> "_Pose":
         """The controller's pose of the vehicle whose origin is *distance* m
@@ -2439,12 +2521,3 @@ def _brake(actor: "carla.Actor", steer: float = 0.0) -> None:
     as_vehicle(actor).apply_control(
         carla.VehicleControl(throttle=0.0, brake=1.0, steer=steer)
     )
-
-
-def _steer_of(actor: "carla.Actor") -> float:
-    """The steer the vehicle *actor* was last given (0 when it reads none)."""
-    control = as_vehicle(actor).get_control()
-    try:
-        return float(control.steer)
-    except AttributeError:
-        return 0.0
