@@ -2372,7 +2372,7 @@ def _wetness_by_night_file(path: Path) -> Path:
 
 
 class TestRoadWaterAtTheRunsTimeOfDay:
-    """The config's time of day is recorded only as the sun it gives: an
+    """The road's water follows the sun, not the config's time of day: an
     action reads the time of day off the sun, as the grip does (#2063)."""
 
     @pytest.fixture(autouse=True)
