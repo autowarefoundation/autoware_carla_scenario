@@ -166,40 +166,42 @@ def route_anchor_s(frame: RouteFrame, anchor: Optional[str]) -> float:
 
 def junction_stop_s(frame: RouteFrame, index: int) -> float:
     """Route s where the route crosses the stop line it stops at going into
-    junction *index*: the line a lane segment ending there reads for
-    ``stop_line`` / ``traffic_light_stop_line``
-    (:meth:`~.search._Search._stop_lines_hold`), a traffic light's, a stop
-    sign's or a road marking's, within
-    :data:`~.stop_index.STOP_LINE_WINDOW_M` of the junction's entry or on a
-    junction lanelet before the way through it meets another approach
-    (:class:`~.stop_index.StopLineIndex`).  Such a line can lie well into
-    the junction (a turn lane the map tags with ``turn_direction`` before
-    the junction proper): the route stops there, not at
-    ``junction:K:entry``.
+    junction *index*: the line of the way in
+    (:meth:`~.stop_index.StopLineIndex.ending_at`), a traffic light's, a
+    stop sign's or a road marking's -- one on a junction lanelet before the
+    way through it meets another approach, or one lying across the lane
+    leading in whose element that lane or the junction's first lanelet
+    holds.  Such a line can lie well into the junction (a turn lane the map
+    tags with ``turn_direction`` before the junction proper): the route
+    stops there, not at ``junction:K:entry``.  Of several, the one nearest
+    the junction.
 
     Raises:
         ValueError: If the route has no such junction, or no stop line there.
     """
-    from .stop_index import STOP_KINDS, STOP_LINE_WINDOW_M  # noqa: PLC0415
+    from .stop_index import STOP_KINDS  # noqa: PLC0415
 
     entry = frame.match.anchor_s(f"junction:{index}:entry")
+    first = frame.match.junction(index).lanelet_ids[0]
+    ids = [int(lanelet.id) for lanelet in frame.lanelets]
+    split = ids.index(first)
     # Along the route's lanelets from the first one's start.
     at = frame.match.start_s + entry
-    start = max(0.0, at - STOP_LINE_WINDOW_M)
-    found = frame.features.stop_lines.next_stop_line(
-        frame.lanelets,
-        start,
+    found = frame.features.stop_lines.ending_at(
+        frame.lanelets[:split],
+        at,
+        0.0,
+        into=frame.lanelets[split:],
         kinds=STOP_KINDS,
-        horizon=at + STOP_LINE_WINDOW_M - start,
-        boundary=True,
     )
-    if found is None:
+    if not found:
         raise ValueError(
             f"anchor 'junction:{index}:stop': the route meets no stop line "
             f"going into junction {index}"
         )
     # Read at the junction's entry; it lies where its record says.
-    return frame.route_s_of(found.record.lanelet_id, found.record.s)
+    _short, record = min(found.values(), key=lambda held: held[0])
+    return frame.route_s_of(record.lanelet_id, record.s)
 
 
 def _paths_from(

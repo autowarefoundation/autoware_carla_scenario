@@ -72,8 +72,6 @@ from .model import (
 )
 from .sight import require_background
 from .stop_index import (
-    STOP_KINDS,
-    STOP_LINE_WINDOW_M,
     TRAFFIC_LIGHT,
     UNSIGNALISED_KINDS,
     light_clearance_m,
@@ -84,11 +82,6 @@ if TYPE_CHECKING:
 
     from lanelet2.core import ConstLanelet, LaneletMap, RegulatoryElement
     from lanelet2.routing import RoutingGraph
-
-#: The lanelets of a lane segment near its end that its stop lines are read
-#: over (:meth:`_Search._stop_window`), how far along them it ends, and how
-#: far either side of that end a line counts.
-_StopWindow = tuple[Sequence["ConstLanelet"], float, float]
 
 # junction_turn is route.geometry's, re-exported where it used to be defined.
 __all__ = ["find_route_matches", "junction_turn", "lane_shape", "search_features"]
@@ -289,12 +282,11 @@ class _Search:
         # is asked once it is known (:meth:`_junction_holds`).
         if fits and openers:
             into = nxt_seg.kind == "junction"
-            window = self._stop_window(lanelets, None)
             openers = [
                 nxt
                 for nxt in openers
                 if self._stop_lines_hold(
-                    seg, window, (nxt,), then_any=into, only_yes=into
+                    seg, lanelets, None, (nxt,), then_any=into, only_yes=into
                 )
             ]
         if fits and openers and self._lane_holds(path, starts, k, seg, None):
@@ -403,50 +395,24 @@ class _Search:
                 return False
         return True
 
-    def _stop_window(
-        self,
-        lanelets: Sequence[ConstLanelet],
-        end_s: Optional[float],
-        within: float = STOP_LINE_WINDOW_M,
-    ) -> _StopWindow:
-        """The lanelets of a lane segment over *lanelets*, ending ``end_s``
-        along the last (its end: ``None``), that its stop lines are read
-        over: those reaching within *within* (m; by default
-        :data:`~.stop_index.STOP_LINE_WINDOW_M`) of its end, and the junction
-        lanelets just before them (where a way through a junction starts
-        counts for a line at its entry); with how far along them it ends and
-        *within*."""
-        f = self.features
-        # How far the window's first lanelet starts before the window does.
-        reach = (f.length(lanelets[-1]) if end_s is None else end_s) - within
-        first = len(lanelets) - 1
-        while first > 0 and reach <= 1e-6:
-            first -= 1
-            reach += f.length(lanelets[first])
-        while first > 0 and f.is_junction(lanelets[first - 1]):
-            first -= 1
-        window = lanelets[first:]
-        end = math.fsum(f.length(ll) for ll in window[:-1])
-        end += f.length(window[-1]) if end_s is None else end_s
-        return window, end, within
-
     def _stop_lines_hold(
         self,
         seg: LaneSegmentSpec,
-        window: _StopWindow,
+        lanelets: Sequence[ConstLanelet],
+        end_s: Optional[float],
         after: Sequence[ConstLanelet] = (),
         *,
         then_any: bool = False,
         only_yes: bool = False,
     ) -> bool:
-        """Whether lane segment *seg*, over the lanelets of *window*
-        (:meth:`_stop_window`) and going on along *after* (then, with
-        *then_any*, any way on), has the stop lines it asks for: one of its
-        kinds within the window's reach (by default
-        :data:`~.stop_index.STOP_LINE_WINDOW_M`) either side of its end (:meth:`~.stop_index.StopLineIndex.next_stop_line`, a line
-        at a junction's entry read at that entry).  ``stop_line`` reads the
-        stop lines no traffic light governs, a stop sign's or a road
-        marking's; ``traffic_light_stop_line`` a traffic light's.  With
+        """Whether lane segment *seg*, over *lanelets* and ending ``end_s``
+        along the last (its end: ``None``), going on along *after* (then,
+        with *then_any*, any way on), has the stop lines it asks for: one of
+        its kinds it ends at (:meth:`~.stop_index.StopLineIndex.ending_at`:
+        the line of the junction's way in it leads into, or another lying
+        no more than :attr:`clearance` short of its end).  ``stop_line``
+        reads the stop lines no traffic light governs, a stop sign's or a
+        road marking's; ``traffic_light_stop_line`` a traffic light's.  With
         *only_yes* only the ``yes`` answers are asked."""
         wanted = [
             (value, kinds)
@@ -458,29 +424,16 @@ class _Search:
         ]
         if not wanted:
             return True
-        near = self._kinds_near(window, after, then_any)
+        f = self.features
+        end = math.fsum(f.length(ll) for ll in lanelets[:-1])
+        end += f.length(lanelets[-1]) if end_s is None else end_s
+        near = frozenset(
+            f.stop_lines.ending_at(
+                lanelets, end, self.clearance, into=after, then_any=then_any
+            )
+        )
         return all(
             tristate_holds(value, not near.isdisjoint(kinds)) for value, kinds in wanted
-        )
-
-    def _kinds_near(
-        self, window: _StopWindow, after: Sequence[ConstLanelet], then_any: bool
-    ) -> frozenset[str]:
-        """The kinds of the stop lines within the reach of *window*
-        (:meth:`_stop_window`) either side of its end, along it and *after*
-        (then, with *then_any*, any way on), a line at a junction's entry
-        read at that entry: every kind in one walk."""
-        lanelets, end, within = window
-        start = max(0.0, end - within)
-        return frozenset(
-            self.features.stop_lines.nearest_by_kind(
-                [*lanelets, *after],
-                start,
-                kinds=STOP_KINDS,
-                horizon=end + within - start,
-                then_any=then_any,
-                boundary=True,
-            )
         )
 
     def _junction_holds(
@@ -518,7 +471,7 @@ class _Search:
             if entry_key not in self._entry_ok:
                 onward = [*way, *([] if exit_ is None else [exit_])]
                 self._entry_ok[entry_key] = self._stop_lines_hold(
-                    before, self._stop_window(lane, None), onward
+                    before, lane, None, onward
                 )
             return self._entry_ok[entry_key]
         return True
@@ -647,15 +600,10 @@ class _Search:
         index = f.stop_lines
         lead = [] if entry is None else [entry]
         at = math.fsum(f.length(ll) for ll in lead)
-        start = max(0.0, at - STOP_LINE_WINDOW_M)
-        found = index.next_stop_line(
-            [*lead, *way],
-            start,
-            kinds=(TRAFFIC_LIGHT,),
-            horizon=at + STOP_LINE_WINDOW_M - start,
-            boundary=True,
-        )
-        lights = [] if found is None else [index.element(found.record.element_id)]
+        found = index.ending_at(
+            lead, at, self.clearance, into=way, kinds=(TRAFFIC_LIGHT,)
+        ).get(TRAFFIC_LIGHT)
+        lights = [] if found is None else [index.element(found[1].element_id)]
         seen = {int(light.id) for light in lights}
         for lanelet in way:
             for element in index.lights_without_line(int(lanelet.id)):
@@ -701,21 +649,20 @@ class _Search:
         f = self.features
         if len(starts) != len(self.spec.segments):
             return
+        last = self.spec.segments[-1]
+        # The stop lines it ends at are read where the segment ends on the
+        # map, before it is ended short of a light: ended so, it still ends
+        # at that light's line.
+        if isinstance(last, LaneSegmentSpec) and not self._stop_lines_hold(
+            last, path[starts[-1] :], end_s, then_any=True
+        ):
+            return
         clear = self._clear_of_lights(path, starts, end_s)
         if clear is None:
             return
         path, end_s = clear
-        last = self.spec.segments[-1]
-        # Ended short of a light, the segment still ends at its line: read
-        # at least as far as it was ended short.
-        within = max(STOP_LINE_WINDOW_M, self.clearance)
-        if isinstance(last, LaneSegmentSpec) and not (
-            self._stop_lines_hold(
-                last,
-                self._stop_window(path[starts[-1] :], end_s, within),
-                then_any=True,
-            )
-            and self._lane_holds(path, starts, len(starts) - 1, last, end_s)
+        if isinstance(last, LaneSegmentSpec) and not self._lane_holds(
+            path, starts, len(starts) - 1, last, end_s
         ):
             return
         start_s = self._start_trim(path, starts)

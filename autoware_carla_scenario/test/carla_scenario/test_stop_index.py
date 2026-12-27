@@ -238,6 +238,35 @@ def test_the_next_stop_line_ahead(road: dict[str, Any]) -> None:
     assert index.next_stop_line([road["J2"]], 6.0, kinds=(STOP_SIGN,)) is None
 
 
+def test_a_lane_ends_at_the_lines_tied_to_its_way_in(road: dict[str, Any]) -> None:
+    """A lane ending at A's end leads into the junction at J1: it ends at
+    the light's entry line (read at the junction's entry) and at the road
+    marking J1 holds, drawn on A 1 m before J1's start, by the map's
+    association and no distance.  Ended short of A's end, a line counts only
+    lying no more than the clearance short of where it ends, none past it;
+    with no way on asked, the junction it leads into is not known."""
+    index = road["features"].stop_lines
+    a = road["A"]
+
+    def kinds(end: float, clearance: float, **way: Any) -> dict[str, float]:
+        return {
+            kind: round(short, 6)
+            for kind, (short, _record) in index.ending_at(
+                [a], end, clearance, **way
+            ).items()
+        }
+
+    assert kinds(30.0, 0.0, then_any=True) == {TRAFFIC_LIGHT: 0.0, ROAD_MARKING: 1.0}
+    assert kinds(30.0, 0.0, into=[road["J1"], road["J2"]]) == {
+        TRAFFIC_LIGHT: 0.0,
+        ROAD_MARKING: 1.0,
+    }
+    assert kinds(30.0, 0.0) == {}
+    assert kinds(29.5, 0.0, then_any=True) == {}
+    assert kinds(29.5, 1.0, then_any=True) == {ROAD_MARKING: 0.5}
+    assert kinds(28.0, 5.0, then_any=True) == {}
+
+
 def _find(road: dict[str, Any], **lane: Any) -> list[tuple[int, ...]]:
     search = parse_route_search(
         {

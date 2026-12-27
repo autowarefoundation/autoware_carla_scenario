@@ -453,9 +453,13 @@ class LaneSegmentSpec:
         shape: ``straight``, ``curved_left`` or ``curved_right`` by its net
             heading change (:data:`STRAIGHT_MAX_TURN_DEG`); ``any``.
         stop_line: Whether the segment ends at a stop line no traffic
-            light governs (a stop sign's or a road marking's): one within
-            :data:`~.stop_index.STOP_LINE_WINDOW_M` either side of its end
-            (:meth:`~.stop_index.StopLineIndex.next_stop_line`).
+            light governs (a stop sign's or a road marking's)
+            (:meth:`~.stop_index.StopLineIndex.ending_at`): the line of the
+            way into the junction it leads into (a junction entry line, or
+            one across its last lanelet whose element that lanelet or the
+            junction's first lanelet holds), or another lying no more than
+            :func:`~.stop_index.light_clearance_m` of the ego's length short
+            of its end, and not past it.
         traffic_light_stop_line: Whether it ends at a traffic light's stop
             line, read the same way.
         private: Whether its lanelets lie in a private area (a car park, a
