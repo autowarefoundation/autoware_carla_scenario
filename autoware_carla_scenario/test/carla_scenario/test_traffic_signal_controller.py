@@ -2143,3 +2143,140 @@ class TestRefusedNumbers:
         controller = SignalController(name="c", phases=(phase,), delay_seconds=3)
         assert type(controller.delay_seconds) is float
         assert controller.delay_seconds == 3.0
+
+
+class _ColourLight:
+    """A light that remembers the colour it was last set to, or ``None``."""
+
+    def __init__(self) -> None:
+        self.state: "carla.TrafficLightState | None" = None
+
+    def set_state(self, state: "carla.TrafficLightState") -> None:
+        self.state = state
+
+    def freeze(self, frozen: bool) -> None:
+        pass
+
+
+#: The groups of the cross-check below: one of two signals, two of one.
+_CROSS_GROUPS = {"a": [1, 2], "b": [3], "c": [4]}
+
+
+def _random_crossing(rng: Any) -> ScenarioDocument:
+    """One controller over three groups, with random conflicts, and phases
+    that each state some of the groups -- often not all of them."""
+    pairs = [("a", "b"), ("a", "c"), ("b", "c")]
+    conflicts: dict[str, list[str]] = {name: [] for name in _CROSS_GROUPS}
+    for first, second in pairs:
+        if rng.random() < 0.6:
+            conflicts[first].append(second)
+    document = new_document()
+    document.map.signal_groups = [
+        SignalGroupRef(
+            name=name,
+            lanelet2_regulatory_element_ids=ids,
+            conflicts_with=conflicts[name],
+        )
+        for name, ids in _CROSS_GROUPS.items()
+    ]
+    phases = []
+    for index in range(rng.randint(1, 4)):
+        named = rng.sample(sorted(_CROSS_GROUPS), rng.randint(0, 3))
+        phases.append(
+            SignalPhaseRef(
+                name=f"p{index}",
+                duration_seconds=rng.choice([0.0, 1.0, 1.0, 2.0]),
+                states=[
+                    SignalStateRef(
+                        group=group, state=rng.choice(["green", "yellow", "red", "off"])
+                    )
+                    for group in named
+                ],
+            )
+        )
+    document.map.traffic_signal_controllers = [
+        SignalControllerRef(name="crossing", phases=phases)
+    ]
+    return document
+
+
+def _shown_conflicts(
+    document: ScenarioDocument,
+) -> tuple[bool, set[str]]:
+    """Run *document*'s controller on fake lights for three cycles.
+
+    Returns whether the junction ever showed two crossing groups green or
+    amber together, and the phases it did so in.
+    """
+    lights = {
+        signal: _ColourLight() for ids in _CROSS_GROUPS.values() for signal in ids
+    }
+    permissive = {_GREEN, _YELLOW}
+    crossing = [
+        (group.name, other)
+        for group in document.map.signal_groups
+        for other in group.conflicts_with
+    ]
+
+    def find(world: object, lanelet2_id: int) -> list[_ColourLight]:
+        return [lights[lanelet2_id]] if lanelet2_id in lights else []
+
+    def through(name: str) -> bool:
+        return any(lights[s].state in permissive for s in _CROSS_GROUPS[name])
+
+    seen: set[str] = set()
+    with patch(
+        "autoware_carla_scenario.signals.controller"
+        ".find_traffic_lights_for_lanelet2_id",
+        find,
+    ):
+        (controller,) = build_controllers(
+            document.map.traffic_signal_controllers, document.map.signal_groups
+        )
+        world = _World()
+
+        def sample(phase: str) -> None:
+            if any(through(first) and through(second) for first, second in crossing):
+                seen.add(phase)
+
+        controller.prime(cast(Any, world))
+        sample(controller.phases[0].name)
+        cycle = sum(phase.duration_seconds for phase in controller.phases)
+        ticks = (
+            int(3 * cycle / 0.5) + 2 if cycle > 0 else 3 * len(controller.phases) + 2
+        )
+        for _ in range(ticks):
+            controller.tick(cast(Any, world))
+            current = controller.current_phase
+            assert current is not None
+            sample(current.name)
+            world.now = round(world.now + 0.5, 6)
+    return bool(seen), seen
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_the_validator_refuses_what_the_junction_shows(seed: int) -> None:
+    """The conflict check against the running controller (#4257).
+
+    Every table whose junction shows two crossing groups through together is
+    refused, and every conflict refused for a colour an earlier phase left
+    behind is one the junction does show, in that phase.
+    """
+    import random
+
+    rng = random.Random(4257 + seed)
+    for _ in range(80):
+        document = _random_crossing(rng)
+        errors = [
+            issue
+            for issue in validate_document(document).errors
+            if "movements as crossing" in issue.message
+        ]
+        shown, phases = _shown_conflicts(document)
+        if shown:
+            assert errors, document.map.model_dump()
+        for issue in errors:
+            if "a phase sets only the signals it states" not in issue.message:
+                continue
+            phase = issue.message.split("'")[1]
+            assert phase in phases, (issue.message, document.map.model_dump())

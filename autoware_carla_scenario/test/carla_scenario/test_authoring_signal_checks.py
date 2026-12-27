@@ -560,6 +560,21 @@ def _triples(issues: list[Issue]) -> list[tuple[str, str, str]]:
     return [(issue.severity, issue.path, issue.message) for issue in issues]
 
 
+#: What only the conflicts a phase shows through a colour an earlier phase set
+#: say (#4257), which the old code did not look for.
+_CARRIED = "a phase sets only the signals it states"
+
+
+def _old_findings(issues: list[Any]) -> list[Any]:
+    """*issues* without the carried-over conflicts the old code never found:
+    the rest are held to the old code, finding for finding."""
+    return [
+        issue
+        for issue in issues
+        if _CARRIED not in (issue[2] if isinstance(issue, tuple) else issue.message)
+    ]
+
+
 def test_permissive_states_are_unchanged() -> None:
     assert PERMISSIVE_SIGNAL_STATES == _OLD_PERMISSIVE_SIGNAL_STATES
 
@@ -581,7 +596,7 @@ def test_check_signal_table_matches_the_old_checks(seed: int) -> None:
 
         checked = _plain(groups, controllers)
 
-        assert checked.issues == _triples(out.issues)
+        assert _old_findings(checked.issues) == _triples(out.issues)
         old_by_name = _USES["by_name"]
         assert list(checked.controller_index) == list(old_by_name)
         for name, index in checked.controller_index.items():
@@ -650,7 +665,7 @@ def test_validator_reports_what_it_reported(
         _old_check_signal_controllers(old, document)
         new = _Collector()
         validator._check_signal_controllers(new, document)
-        assert new.issues == old.issues
+        assert _old_findings(new.issues) == old.issues
         assert list(seen["by_name"]) == list(_USES["by_name"])
         for name, controller in seen["by_name"].items():
             assert controller is _USES["by_name"][name]
@@ -716,7 +731,7 @@ def test_bounds_match_the_old_checks() -> None:
             _old_check_bounds(old, "params", spec, number, "node")
             new = _Collector()
             validator._check_bounds(new, "params", spec, number, "node")
-            assert new.issues == old.issues
+            assert _old_findings(new.issues) == old.issues
             assert within_bounds(number, low, inclusive, high) == (not old.issues)
             if old.issues:
                 assert bounds_text(kind == "int", low, inclusive, high) == (
