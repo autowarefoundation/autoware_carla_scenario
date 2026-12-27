@@ -1696,7 +1696,6 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._follower.follow_wheel_grip(actor)
         self._follower.follow_steering(actor)
         self._follower.follow_pitch(actor)
-        self._follower.observe_grade(self._road_grade_rad(actor))
         command = self._follower.step(
             plan,
             observation.pose,
@@ -1724,44 +1723,6 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                     now_us,
                 )
         actor.apply_control(command.to_carla_control())
-
-    def _road_grade_rad(self, actor: "carla.Actor") -> Optional[float]:
-        """The grade of the simulator's road where *actor* is, along the way it
-        faces, rad, positive uphill: the pitch of the driving lane's waypoint
-        under it, what the slope compensation reads in place of the vehicle's
-        pitch. ``None`` with no map, no road near, or no location.
-
-        The road the wheels are on, not the route's Lanelet2 centre line:
-        roadgen smooths the Lanelet2's heights when it builds the OpenDRIVE the
-        simulator drives on, and a climb the Lanelet2 had at 5.0 degrees the
-        vehicle drove at 4.3, its slope compensation 0.12 m/s^2 over what
-        gravity took off (autoware_carla_scenario#4293). A kerb is not in the
-        road either."""
-        if self._map is None:
-            return None
-        import typesafe_carla.carla as _carla  # noqa: PLC0415
-
-        try:
-            transform = actor.get_transform()
-            waypoint = self._map.get_waypoint(
-                transform.location,
-                project_to_road=True,
-                lane_type=_carla.LaneType.Driving,
-            )
-        except Exception:  # noqa: BLE001 - a fake actor or map has none
-            return None
-        if waypoint is None:
-            return None
-        rotation = waypoint.transform.rotation
-        # An angle in degrees the simulator may give past a turn: mini-carla
-        # gives a lane rising 1.3 degrees as 361.3, which read as it is was
-        # 6.3 rad, held at max_pitch_rad's 0.1 and so compensated 0.98 m/s^2
-        # for a climb that takes 0.22 off (autoware_carla_scenario#4312).
-        pitch = math.remainder(math.radians(float(rotation.pitch)), math.tau)
-        # The lane's waypoint faces the lane's way: a vehicle driving against
-        # it (a pass in the oncoming lane) climbs what the lane descends.
-        facing = math.radians(float(transform.rotation.yaw) - float(rotation.yaw))
-        return pitch if math.cos(facing) >= 0.0 else -pitch
 
     def debug_markers(self) -> DebugMarkers:
         """The policy's current plan, as a line along the road, carrying the
