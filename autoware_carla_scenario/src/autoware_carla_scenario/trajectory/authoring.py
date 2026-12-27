@@ -475,13 +475,13 @@ ROUTE_ROW_FIELDS: dict[str, tuple[type, tuple[str, ...]]] = {
     ),
     "roadside": (
         RouteRoadsidePose,
-        ("ds", "side", "kerb_distance", "yaw", "anchor"),
+        ("ds", "side", "kerb_distance", "yaw", "anchor", "kerb_to"),
     ),
 }
 
 #: Keys holding text, not numbers.
 _TEXT_KEYS = frozenset(
-    {"approach", "turn", "leg", "side", "anchor", "origin", "private"}
+    {"approach", "turn", "leg", "side", "anchor", "origin", "private", "kerb_to"}
 )
 #: Keys holding a whole number.
 _WHOLE_KEYS = frozenset({"d_lane", "lane", "junction", "path", "segment"})

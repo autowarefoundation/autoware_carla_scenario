@@ -396,7 +396,7 @@ their defaults. At least two vertices.
 | `opposite` | `ds` (0), `lane` (1), `offset` (0), `side` (`left`), `yaw` (null), `anchor` (null) | `RouteOppositePose` |
 | `crossing` | `junction` (0), `approach` (`left`), `distance` (0), `turn` (null), `offset` (0), `yaw` (null), `d_lane` (0), `side` (`left`), `path` (null), `origin` (`entry`), `private` (`any`) | `RouteCrossingPose` |
 | `crosswalk` | `junction` (0), `leg` (`entry`), `side` (`right`), `along` (0), `yaw` (null) | `RouteCrosswalkPose` |
-| `roadside` | `ds` (0), `side` (`left`), `kerb_distance` (0.5), `yaw` (null), `anchor` (null) | `RouteRoadsidePose` |
+| `roadside` | `ds` (0), `side` (`left`), `kerb_distance` (0.5), `yaw` (null), `anchor` (null), `kerb_to` (`centre`) | `RouteRoadsidePose` |
 
 All are resolved **when the action starts** (and again at every new run of
 it), against the scenario's route match; an unanchored `ds` counts from the
@@ -464,6 +464,13 @@ towards, read on the lane the vertex is placed from
   line from the route point leaves that lanelet. One running across it -- the
   crossing road abreast of a junction's mouth -- stops it there, on that
   road, rather than carrying the kerb along it. Faces along the route.
+  `kerb_to` says what `kerb_distance` reaches: the centre of the thing put
+  there (`centre`, the default) or its side facing the road (`near_side`).
+  A spawn puts a `near_side` place out by its actor's own half extent across
+  the route, so a `vehicle_type: auto` wider than the size written (the
+  server's vehicle nearest it) still leaves the road that far clear (#4288).
+  Where nothing is put there (a condition's position), it is the point
+  `kerb_distance` beyond the edge, as with `centre`.
 
 **Between two vertices the path follows the lanes.** Where a vertex and the
 next are both placed on lanes (`lane`, `opposite`, `crossing`) and the next
