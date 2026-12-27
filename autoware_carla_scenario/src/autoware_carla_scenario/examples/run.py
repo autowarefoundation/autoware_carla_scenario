@@ -5481,10 +5481,11 @@ def add_environment(cfg: DictConfig, scenario: BaseScenario) -> None:
     scenario._weather_rules_vehicles = [(p, str(f)) for p, f in vehicles]
     if not settings and default is None and not vehicles:
         return
-    # Once, before the run: the action applies numbers. The time of day and
-    # the visibility quantile it takes, and neither applies nor records; the
-    # cloud cover is recorded as the run's, which the ODD measures (rain may
-    # render the sky cloudier, #1930).
+    # Once, before the run: the action applies numbers. It takes the
+    # visibility quantile, which it neither applies nor records, and the time
+    # of day, which it records only so that a later sun relights the
+    # visibility (#4308); the cloud cover is recorded as the run's, which the
+    # ODD measures (rain may render the sky cloudier, #1930).
     # The lights are switches, not weather: the rules read none of them.
     switches: dict[str, Any] = {
         key: settings.pop(key)
