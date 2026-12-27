@@ -28,6 +28,8 @@ if TYPE_CHECKING:
     import lanelet2
     import typesafe_carla.carla as carla
 
+    from ..maps.road_network import OpenDriveNetwork
+
 
 def find_nearest_traffic_light(
     world: "carla.World",
@@ -102,6 +104,14 @@ def _loaded_map() -> "Optional[tuple[lanelet2.core.LaneletMap, tuple[float, floa
     return lanelet_map, (float(offset[0]), float(offset[1]))
 
 
+def _road_network() -> "Optional[OpenDriveNetwork]":
+    """The OpenDRIVE road network the run loaded; ``None`` when none is."""
+    try:
+        return MapManager.get_instance().road_network
+    except (AttributeError, KeyError, RuntimeError, TypeError, ValueError):
+        return None
+
+
 def find_traffic_lights_for_lanelet2_id(
     world: "carla.World", lanelet2_tl_id: int
 ) -> "list[carla.Actor]":
@@ -130,7 +140,9 @@ def find_traffic_lights_for_lanelet2_id(
         if loaded is None:
             return []
         lanelet_map, offset = loaded
-        return lights_of_element(world, lanelet_map, offset, lanelet2_tl_id)
+        return lights_of_element(
+            world, lanelet_map, offset, lanelet2_tl_id, _road_network()
+        )
     controller: int = controller_id
     signal_ids = set(get_signal_ids_for_controller(controller))
     if not signal_ids:
