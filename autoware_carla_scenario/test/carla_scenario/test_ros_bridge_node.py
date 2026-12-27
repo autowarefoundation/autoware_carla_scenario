@@ -1654,16 +1654,26 @@ def test_a_report_refused_for_the_last_session_is_sent_again_to_the_next(
     try:
         second.configure(_INITIAL, _GOAL)
         poll = node._client.get_mission  # noqa: SLF001
-        polls_fail = [True]
+        before = len(reports)
+        dead = str(grpc.StatusCode.UNAVAILABLE)
+
+        def _answered() -> bool:
+            """Whether a report since the restart reached a server: the
+            first can go out on the connection the restart closed, and fail
+            UNAVAILABLE without reaching session B (#4253)."""
+            return any(outcome != dead for _, outcome in reports[before:])
 
         def _get_mission(timeout: Any = None) -> Any:
-            if polls_fail and polls_fail.pop():
+            if not _answered():
                 raise _RpcError()  # the poll fails in the gap
             return poll(timeout=timeout)
 
         monkeypatch.setattr(node._client, "get_mission", _get_mission)  # noqa: SLF001
-        node._tick()  # noqa: SLF001
+        _tick_until(node, _answered)
         refused = (held.session, str(grpc.StatusCode.FAILED_PRECONDITION))
+        assert reports[before:-1] == [(held.session, dead)] * (
+            len(reports) - before - 1
+        )
         assert reports[-1] == refused
         assert not second.client_connected and not second.is_ready()
         assert node._mission is held  # noqa: SLF001 - not taken as reported

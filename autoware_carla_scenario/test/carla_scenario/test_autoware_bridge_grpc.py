@@ -13,7 +13,7 @@ import math
 import time
 import threading
 from contextlib import contextmanager
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator, cast
 
 import grpc
 import pytest
@@ -132,6 +132,36 @@ def _restarted_bridge() -> GrpcAutowareBridgeServer:
     )
 
 
+def _past_the_restart(channel: grpc.Channel, call: Callable[[float], None]) -> None:
+    """Make *call*, the first RPC on *channel* since the server restarted.
+
+    *call* takes the RPC timeout to use: what is left of ``_RPC_TIMEOUT_S``,
+    which bounds the whole of it, retries and waits included.
+
+    The channel may still hold its connection to the server before the restart
+    (gRPC has not yet read that server's GOAWAY), so the RPC can go out on the
+    dead connection and fail ``UNAVAILABLE`` -- "Stream removed (sendmsg: Broken
+    pipe)" (#4253).  Such an RPC never reached the restarted server, so it is
+    made again once the channel has connected to it; any other outcome is the
+    call's.
+    """
+    deadline = time.monotonic() + _RPC_TIMEOUT_S
+    while True:
+        try:
+            call(max(0.0, deadline - time.monotonic()))
+            return
+        except grpc.RpcError as error:
+            if (
+                cast(grpc.Call, error).code() != grpc.StatusCode.UNAVAILABLE
+                or time.monotonic() >= deadline
+            ):
+                raise
+        time.sleep(0.05)  # not to hammer a server that refuses at once
+        grpc.channel_ready_future(channel).result(
+            timeout=max(0.0, deadline - time.monotonic())
+        )
+
+
 def test_a_report_for_the_previous_session_is_refused(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -141,7 +171,8 @@ def test_a_report_for_the_previous_session_is_refused(
     takes B's (or an older client's) report."""
     bridge = _restarted_bridge()
     bridge.start()
-    client = ScenarioBridgeClient(f"localhost:{bridge.port}")
+    channel = grpc.insecure_channel(f"localhost:{bridge.port}")
+    client = ScenarioBridgeClient(channel=channel)
     try:
         bridge.configure(_INITIAL, _GOAL)
         held = client.get_mission(timeout=_RPC_TIMEOUT_S)
@@ -150,12 +181,16 @@ def test_a_report_for_the_previous_session_is_refused(
         bridge.start()  # session B, which the client never polled
         bridge.configure(_INITIAL, _GOAL)
 
+        def stale_report(timeout: float = _RPC_TIMEOUT_S) -> None:
+            client.report_readiness(True, timeout=timeout, session=held.session)
+
         with caplog.at_level(logging.WARNING):
-            for _ in range(3):  # a node retries it every tick
+            for attempt in range(3):  # a node retries it every tick
                 with pytest.raises(grpc.RpcError) as refused:
-                    client.report_readiness(
-                        True, timeout=_RPC_TIMEOUT_S, session=held.session
-                    )
+                    if attempt == 0:
+                        _past_the_restart(channel, stale_report)
+                    else:
+                        stale_report()
                 assert refused.value.code() == grpc.StatusCode.FAILED_PRECONDITION
         details = refused.value.details() or ""
         assert held.session in details and bridge._session_id in details  # noqa: SLF001
@@ -173,6 +208,7 @@ def test_a_report_for_the_previous_session_is_refused(
         assert bridge.is_ready() is True
     finally:
         client.close()
+        channel.close()
         bridge.close()
 
 
