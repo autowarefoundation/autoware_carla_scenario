@@ -11,6 +11,7 @@ import dataclasses
 import numpy as np
 import pytest
 
+from autoware_carla_scenario.carla_release import CARLA_REF_ENV, MINI_CARLA_CLIENT_REF
 from autoware_carla_scenario.utils.powertrain import (
     CREEP_THROTTLE,
     ChaosPowertrain,
@@ -274,3 +275,52 @@ def test_a_trajectory_follower_follows_its_vehicles_grip() -> None:
     assert follower.powertrain is not None
     assert follower.powertrain.wheel_grip_n == pytest.approx(before.wheel_grip_n * 0.75)
     TrajectoryFollower().follow_wheel_grip(actor)  # type: ignore[arg-type]
+
+
+def test_carla_0_10_bodies_are_not_damped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The MKZ's coasting on CARLA 0.10 is engine braking and drag alone."""
+    monkeypatch.setenv(CARLA_REF_ENV, "ue5-dev")
+    powertrain = ChaosPowertrain.from_physics_control(mkz_physics())
+    assert powertrain.linear_damping_per_s == 0.0
+
+
+@pytest.mark.parametrize("ref", ["1.0", MINI_CARLA_CLIENT_REF])
+def test_carla_1_bodies_are_damped_as_ue_damps_a_rigid_body(
+    monkeypatch: pytest.MonkeyPatch, ref: str
+) -> None:
+    """CARLA 1.0 (and mini-carla) damp a vehicle's body by UE's default, 0.01 per second."""
+    monkeypatch.setenv(CARLA_REF_ENV, ref)
+    damped = ChaosPowertrain.from_physics_control(mkz_physics())
+    assert damped.linear_damping_per_s == pytest.approx(0.01)
+    bare = dataclasses.replace(damped, linear_damping_per_s=0.0)
+    # The body slows the car by 0.01 per second of its speed, whatever the pedals.
+    for throttle, brake in ((0.0, 0.0), (CREEP_THROTTLE, 0.4), (0.4, 0.0)):
+        assert damped.acceleration(_KMH30, throttle, brake, 1) == pytest.approx(
+            bare.acceleration(_KMH30, throttle, brake, 1) - 0.01 * _KMH30
+        )
+
+
+@pytest.mark.parametrize("acceleration", [-2.45, -1.0, 0.0, 0.98])
+def test_pedals_settle_at_the_asked_acceleration_on_a_damped_body(
+    acceleration: float,
+) -> None:
+    """A model that leaves the damping out brakes a car harder than asked."""
+    damped = dataclasses.replace(mkz_powertrain(), linear_damping_per_s=0.01)
+    throttle, brake = damped.pedals(acceleration, _KMH30, 1)
+    assert damped.acceleration(_KMH30, throttle, brake, 1) == pytest.approx(
+        acceleration, abs=1e-6
+    )
+    if acceleration < 0.0:
+        _, undamped_brake = mkz_powertrain().pedals(acceleration, _KMH30, 1)
+        assert brake < undamped_brake
+
+
+def test_a_powertrain_keeps_its_damping_when_it_follows_the_wheel_grip() -> None:
+    from autoware_carla_scenario.utils.powertrain import (
+        follow_wheel_grip,
+        note_wheel_friction_change,
+    )
+
+    damped = dataclasses.replace(mkz_powertrain(), linear_damping_per_s=0.01)
+    note_wheel_friction_change()
+    assert follow_wheel_grip(damped, _Follower()).linear_damping_per_s == 0.01  # type: ignore[arg-type]

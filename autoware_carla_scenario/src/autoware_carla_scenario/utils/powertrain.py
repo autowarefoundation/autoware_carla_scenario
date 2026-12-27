@@ -24,6 +24,12 @@ vehicle's :class:`carla.VehiclePhysicsControl` alone, read off that source:
   harder than it is driven only brakes.  Traction control holds a driven wheel's force
   to 0.98 of its grip -- its load times the road's friction times the wheel's
   ``friction_force_multiplier``.  There is no rolling resistance.
+* **Body.**  The rigid body's linear damping, ``c * mass * v``.  It is not in the
+  physics control, so it comes from the server's family
+  (:func:`~..carla_release.body_linear_damping_per_s`).  On CARLA 1.0 and mini-carla,
+  ``c`` is UE's default of 0.01 per second.  At 10 m/s that is 0.1 m/s² of braking the
+  pedals do not have to give, and a model without it brakes a car 0.1 m/s² harder
+  than asked.
 * **Air.**  ``0.5 * 1.225 * drag_area * drag_coefficient * v**2``.
 
 Measured against a Lincoln MKZ on Town10 the model holds the speed a second after a
@@ -43,6 +49,7 @@ from typing import TYPE_CHECKING, Sequence, Tuple
 
 import numpy as np
 
+from ..carla_release import body_linear_damping_per_s
 from .vehicles import as_vehicle
 
 if TYPE_CHECKING:
@@ -145,6 +152,7 @@ class ChaosPowertrain:
         road_friction: The friction of the road's surface material it was read at.
         wheel_friction_changes: How many wheel friction changes there had been
             when it was read (:func:`follow_wheel_grip`).
+        linear_damping_per_s: The body's linear damping, per second.
     """
 
     mass_kg: float
@@ -163,18 +171,23 @@ class ChaosPowertrain:
     wheel_grip_n: float
     road_friction: float
     wheel_friction_changes: int
+    linear_damping_per_s: float = 0.0
 
     @classmethod
     def from_physics_control(
         cls,
         physics: "carla.VehiclePhysicsControl",
         road_friction: float = DEFAULT_ROAD_FRICTION,
+        linear_damping_per_s: float | None = None,
     ) -> "ChaosPowertrain":
         """Read the model off a vehicle's ``carla.VehiclePhysicsControl``.
 
         Args:
             physics: What ``vehicle.get_physics_control()`` returns.
             road_friction: The friction of the road's surface material.
+            linear_damping_per_s: The body's linear damping, per second.  By
+                default, that of the server's family
+                (:func:`~..carla_release.body_linear_damping_per_s`).
 
         Raises:
             ValueError: If the physics control has no wheels, gears or torque
@@ -247,6 +260,11 @@ class ChaosPowertrain:
             wheel_grip_n=grip,
             road_friction=road_friction,
             wheel_friction_changes=_WHEEL_FRICTION_CHANGES[0],
+            linear_damping_per_s=(
+                body_linear_damping_per_s()
+                if linear_damping_per_s is None
+                else float(linear_damping_per_s)
+            ),
         )
 
     # -- the engine and gearbox ----------------------------------------------------
@@ -301,6 +319,14 @@ class ChaosPowertrain:
             per_wheel / self.wheel_radius_m, self.wheel_grip_n
         )
 
+    def _resistance_n(self, speed_mps: float) -> float:
+        """What holds the car back besides the pedals: air drag and the body's
+        linear damping, in N, signed with *speed_mps*."""
+        return (
+            self.drag_n_per_mps2 * abs(speed_mps)
+            + self.linear_damping_per_s * self.mass_kg
+        ) * speed_mps
+
     def _full_brake_force(self) -> float:
         return sum(self.wheel_brake_torques_nm) / self.wheel_radius_m
 
@@ -314,7 +340,7 @@ class ChaosPowertrain:
         Forward travel only; a standing car is taken to stay put under the brakes.
         """
         ratio = self._ratio(gear)
-        drag = self.drag_n_per_mps2 * speed_mps * abs(speed_mps)
+        drag = self._resistance_n(speed_mps)
         if speed_mps <= 0.0:
             return (
                 max(
@@ -355,7 +381,7 @@ class ChaosPowertrain:
         brakes can do, the pedal saturates.
         """
         speed = max(speed_mps, 0.0)
-        force = acceleration * self.mass_kg + self.drag_n_per_mps2 * speed * speed
+        force = acceleration * self.mass_kg + self._resistance_n(speed)
         if force <= 0.0:
             return CREEP_THROTTLE, min(-force / self._full_brake_force(), 1.0)
         ratio = self._ratio(gear)
@@ -423,4 +449,6 @@ def follow_wheel_grip(
         return powertrain
     except AttributeError:  # a carried or fake actor has no physics control
         return powertrain
-    return ChaosPowertrain.from_physics_control(physics, powertrain.road_friction)
+    return ChaosPowertrain.from_physics_control(
+        physics, powertrain.road_friction, powertrain.linear_damping_per_s
+    )
