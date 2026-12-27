@@ -4104,12 +4104,16 @@ thing on every map:</p>
 <td>the route s nearest junction <code>K</code>'s <strong>centre</strong>: the area-weighted centroid of the junction's lanelets (the route's way through it and every other path's junction lanelets, each by its outline) -- the geometric centre of the area its lanes cover, which for a crossroads symmetric about its roads' crossing is that crossing; looked for on junction <code>K</code>'s own stretch, as <code>cross:K:...</code> is</td>
 </tr>
 <tr>
+<td><code>junction:K:stop</code></td>
+<td>where the route crosses the <strong>stop line it stops at going into</strong> junction <code>K</code>: the line (a traffic light's, a stop sign's or a road marking's) a lane segment ending there reads for <code>stop_line</code> / <code>traffic_light_stop_line</code> -- within 5 m (<code>STOP_LINE_WINDOW_M</code>) of <code>junction:K:entry</code>, or on a junction lanelet ahead of the first point where the way through meets another approach, however far in. A map that tags a turn lane before the junction proper with <code>turn_direction</code> starts junction <code>K</code> at that lane, and its line lies tens of metres past <code>junction:K:entry</code>: measure a stop at the line from here. Refused when the route meets no such line</td>
+</tr>
+<tr>
 <td><code>cross:K:&lt;approach&gt;[:&lt;turn&gt;[:&lt;path&gt;]]</code></td>
 <td>where the route's reference line <strong>crosses the centreline of the path</strong> through junction <code>K</code> that a <code>crossing</code> vertex with that <code>approach</code> (<code>same</code>, <code>left</code>, <code>right</code>, <code>opposite</code>, <code>kerb</code>, <code>offside</code>), <code>turn</code> (<code>left</code>, <code>right</code>, <code>straight</code>, <code>kerb</code>, <code>offside</code>, or <code>any</code>/left out) and <code>path</code> (counted within a turn, so only after a turn: <code>cross:0:left:any:1</code> is refused) would pick -- the first such point along junction <code>K</code>'s own stretch of the route (from the start of the lanelet it is entered from to the end of the one it is left onto), so a route passing the same junction twice finds it on that pass</td>
 </tr>
 </tbody>
 </table>
-<p>The last two are placed on the map's geometry, once a run: the validator
+<p><code>junction:K:centre</code>, <code>junction:K:stop</code> and <code>cross:</code> are placed on the map's geometry, once a run: the validator
 checks their junction index; a path that does not cross the route (or a
 junction with no such path) is refused when the anchor is first used. Ask
 for the path with <code>crosses: "yes"</code> in the junction segment's <code>paths</code>
@@ -6148,7 +6152,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 27, 2026 01:44:17 UTC"><span class="timeago" datetime="2026-12-27T01:44:17+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 27, 2026 01:44:17 UTC">2026-12-27</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 27, 2026 09:07:43 UTC"><span class="timeago" datetime="2026-12-27T09:07:43+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 27, 2026 09:07:43 UTC">2026-12-27</span>
   </span>
 
     
