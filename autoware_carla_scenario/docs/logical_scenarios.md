@@ -161,7 +161,7 @@ assertions:
 | `ego_spawn_d_lane` | int | `0` | The ego spawns this many same-direction lanes across from the route at `ego_spawn_s` (`+1` one towards `ego_spawn_side`, `-1` one away), as a `lane` route vertex's `d_lane` counts them: an ego that must **change lanes** to follow the route to its goal ([An ego that changes lanes](#an-ego-that-changes-lanes)). |
 | `ego_spawn_side` | `left` / `right` / `kerb` / `opposite` | `left` | The side a positive `ego_spawn_d_lane` goes towards, read at the spawn as a `lane` route vertex's `side` ([Sides named by the traffic](#sides-named-by-the-traffic)): `kerb` spawns towards the kerb on a left- and on a right-hand map alike. |
 | `ego_goal` | bool | `true` | The ego's goal is the route's end (less `ego_goal_margin`). With `true` the ego must not name a goal of its own (validation error); set `false` to keep the ego's own goal. `true` or `false`, or one of their spellings as [the run's switches](usage.md#the-switches) take (`"false"`, `"off"`, `"no"`, `0` are false); anything else (`ture`, `2`) is refused, naming `ego_goal`. |
-| `ego_goal_margin` | float >= 0 | `0.0` | How far before the route's end the goal is; further back where a traffic light's stop line would be less than 5 m past it, along the route or any way on past its end, so the goal stays short of where the ego stops for a red light ([Stop lines](#stop-lines)). The goal must be ahead of the spawn. |
+| `ego_goal_margin` | float >= 0 | `0.0` | How far before the route's end the goal is; further back where the place the ego stops for a traffic light (its stop line, or where a light with none is stopped for) would be less than 5 m past it, along the route or any way on past its end, so the goal stays short of where the ego stops for a red light ([Stop lines](#stop-lines)). A searched route already ends that far short of one. The goal must be ahead of the spawn. |
 | `match_index` | int >= 0 | `0` | Which match a run that was **not** expanded takes, counted over the matches the expansion makes cases of (those the ego can be placed on, none through an excluded lanelet): match `N` is the expansion's route case `N`. Must be below `max_matches` (validation error). |
 | `max_matches` | int 1..1000 | `64` | How many matches the search returns at most, counting only those a case is made of: a match the ego cannot be placed on, or one through an excluded lanelet, is skipped before the cap, and the search goes on to the next (#4227). |
 | `ego_stops` | list | `[]` | Places along the route where the ego stops on its way to its goal, and for how long ([An ego that stops on the way](#an-ego-that-stops-on-the-way-bus-stops)). |
@@ -1931,9 +1931,20 @@ which a test checks against it ([driver_interface.md](driver_interface.md)):
   junction's own, and none of these reads it.
 * **The window.** A lane segment ends at a stop line, a junction's entry line
   read at the junction's entry, when one lies within 5 m either side of its
-  end: a vehicle stops 4 m short of a line (its rear axle behind its front
-  bumper), so a route ending that near a line ends at it. The same 5 m keeps
-  the ego's goal short of a traffic light's line.
+  end: the STL driver brings the vehicle to rest 4 m short of a line
+  (`stop_line_margin_m`: its rear axle, where its pose is, behind its front
+  bumper), or up to 1 m short of that (`liveness_stop_gap_m`), so a route
+  ending that near a line ends at it.
+* **Clear of a red light.** A route found by the search ends no nearer than
+  those 5 m before where a vehicle stops for a traffic light ahead, along it
+  or any way on: the light's stop line (a junction's entry line at the
+  junction's entry), or, for a light with no stop line, where the lanelet it
+  regulates is entered (the end of a lane's lanelet; the entry of the
+  junction a junction lanelet is in). A lane segment that would end nearer
+  is ended that far short (still at the line, for `traffic_light_stop_line`),
+  so the ego stopping for a red light still reaches the route's `end`; one
+  left shorter than its `length.min` is no match. The ego's goal is kept
+  clear the same way.
 
 ### Junctions
 

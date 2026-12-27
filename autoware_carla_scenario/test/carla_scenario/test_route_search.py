@@ -34,6 +34,7 @@ from autoware_carla_scenario.route.model import (
     parse_route_search,
 )
 from autoware_carla_scenario.route.search import find_route_matches, lane_shape
+from autoware_carla_scenario.route.stop_index import STOP_LINE_WINDOW_M
 from autoware_carla_scenario.authoring.hydra_config import ROUTE_EXCLUDED_KEYS
 from autoware_carla_scenario.sweeper import expand as expand_module
 from autoware_carla_scenario.sweeper.expand import expand_route, expand_sweep
@@ -898,13 +899,17 @@ class TestLanes:
     ) -> None:
         """W_IN2's light has its stop line 48 m along it.  A segment from the
         start of the road, W_IN1, that ends 30 m into W_IN2 is 18 m short of
-        it and has none; one ending 45 m in is 3 m short of it, so near that
-        the ego stops at the line before it reaches the end (#3776); one
-        ending 49 m in has passed it by 1 m (#2807)."""
+        it and has none; one that would end 45 m in, 3 m short of it, is so
+        near that the ego stops for the light before it reaches the end
+        (#3776): it is ended STOP_LINE_WINDOW_M short of the line, 43 m in,
+        and still ends at it; one ending 49 m in has passed it by 1 m
+        (#2807)."""
         road_in = (rm.W_IN1, rm.W_IN2)
         assert _ends(road, 80.0, traffic_light_stop_line="yes") == []
         assert (road_in, 30.0) in _ends(road, 80.0, traffic_light_stop_line="no")
-        assert _ends(road, 95.0, traffic_light_stop_line="yes") == [(road_in, 45.0)]
+        assert _ends(road, 95.0, traffic_light_stop_line="yes") == [
+            (road_in, 48.0 - STOP_LINE_WINDOW_M)
+        ]
         assert (road_in, 45.0) not in _ends(road, 95.0, traffic_light_stop_line="no")
         assert _ends(road, 99.0, traffic_light_stop_line="yes") == [(road_in, 49.0)]
         assert (road_in, 49.0) not in _ends(road, 99.0, traffic_light_stop_line="no")
@@ -959,9 +964,12 @@ class TestLanes:
     ) -> None:
         """A last segment run to its last lanelet's end stops where the
         junction after it starts: at a stop line a junction lanelet owns at
-        its entry.  Cut short part-way, it reads its last lanelet only:
+        its entry.  Its light's, it ends STOP_LINE_WINDOW_M short of that
+        entry, where the ego stopping for the light still reaches it.  Cut
+        short part-way, it reads its last lanelet only:
         :meth:`test_a_last_segment_cut_short_reaches_no_stop_line_past_its_end`."""
-        into_w = ((rm.W_IN1, rm.W_IN2), 50.0)  # W_IN2's end: the lit junction
+        # W_IN2's end, 50 m in, is the lit junction's entry.
+        into_w = ((rm.W_IN1, rm.W_IN2), 50.0 - STOP_LINE_WINDOW_M)
         assert into_w in _ends(junction_stops, 100.0, traffic_light_stop_line="yes")
         assert into_w not in _ends(junction_stops, 100.0, traffic_light_stop_line="no")
         # S_IN runs to the stop sign's line, 0.5 m into the junction.

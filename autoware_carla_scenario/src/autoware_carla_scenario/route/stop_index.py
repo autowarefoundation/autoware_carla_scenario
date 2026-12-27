@@ -99,9 +99,13 @@ STOP_SIGN_TYPES = frozenset({"stop_sign", "stop", "de206"})
 #: does not depend on the driver): a test checks the two agree.
 STOP_MARGIN_M = 4.0
 #: How near (m) a stop line must be to a point for the point to be at it:
-#: the stop margin, and a metre more.  A route's goal nearer a red light's
-#: line than this is short of where the vehicle stops, and a lane segment
-#: ending within it of a stop line ends at that stop line.
+#: the farthest short of a red light's line a vehicle's pose comes to rest.
+#: stl_driver stops it :data:`STOP_MARGIN_M` short of the line, and lets it
+#: settle short of that stop by as much as its default
+#: ``liveness_stop_gap_m``, 1 m (a test checks the two agree).  A route
+#: ending nearer a light than this is short of where the vehicle stops: the
+#: search ends it this far short (:meth:`StopLineIndex.next_light_stop`), and
+#: a lane segment ending within it of a stop line ends at that stop line.
 STOP_LINE_WINDOW_M = STOP_MARGIN_M + 1.0
 #: How far (m) into a junction a line lies at its entry, whatever the way
 #: through it meets.
@@ -468,6 +472,98 @@ class StopLineIndex:
             return None
         distance, _order, record, where = min(found.values(), key=lambda c: c[:2])
         return StopLineAhead(distance, record, self._way_to(way, where))
+
+    def next_light_stop(
+        self,
+        way: Sequence[ConstLanelet],
+        from_s: float = 0.0,
+        *,
+        horizon: float = math.inf,
+    ) -> Optional[float]:
+        """How far (m) past *from_s* (along *way*, as :meth:`next_stop_line`
+        has it) a vehicle stops for a traffic light, along *way* and then any
+        way on, no more than *horizon* beyond it; ``None`` for none.
+
+        A light's stop line is read where it governs (*boundary*: a line at
+        a junction's entry at that entry), and from past that entry where it
+        lies.  A light with no stop line at all
+        (:meth:`lights_without_line`) is stopped for where the lanelet it
+        regulates is entered from the lane leading in: at the end of a lane's
+        lanelet, at the entry of the junction a junction lanelet is in.
+        """
+        best = math.inf
+        # Read at the entry it governs, else -- from past that entry -- where
+        # it lies.
+        for boundary in (True, False):
+            found = self.next_stop_line(
+                way,
+                from_s,
+                kinds=(TRAFFIC_LIGHT,),
+                horizon=horizon,
+                then_any=True,
+                boundary=boundary,
+            )
+            if found is not None:
+                best = min(best, found.distance)
+        limit = from_s + horizon
+        for lanelet, start, junction_from in self._lanelets_on(way, limit):
+            if not self._unlined.get(int(lanelet.id)):
+                continue
+            if is_junction_lanelet(lanelet):
+                at = start if junction_from is None else junction_from
+            else:
+                at = start + self.features.length(lanelet)
+            if from_s - 1e-9 <= at <= limit + 1e-9:
+                best = min(best, at - from_s)
+        return None if math.isinf(best) else best
+
+    def clear_of_lights(self, way: Sequence[ConstLanelet], at: float) -> float:
+        """*at* (m along *way*), or as far back from it as keeps every place a
+        vehicle stops for a traffic light ahead (:meth:`next_light_stop`) at
+        least :data:`STOP_LINE_WINDOW_M` beyond it: as near the end of a
+        route, or its goal, as a vehicle stopping for a red light still
+        reaches.  May be negative: *way* holds no such place."""
+        for _ in range(_MAX_WALK):
+            distance = self.next_light_stop(
+                way, max(at, 0.0), horizon=STOP_LINE_WINDOW_M
+            )
+            if distance is None or distance >= STOP_LINE_WINDOW_M - 1e-9:
+                return at
+            at = max(at, 0.0) + distance - STOP_LINE_WINDOW_M
+            if at < 0.0:
+                return at
+        return at
+
+    def _lanelets_on(
+        self, way: Sequence[ConstLanelet], limit: float
+    ) -> Iterator[tuple[ConstLanelet, float, Optional[float]]]:
+        """Each lanelet of *way*, then of any way on starting no further than
+        *limit* along it (at most :data:`_MAX_WALK` of them), as ``(lanelet,
+        where it starts, where the junction it is in started)``."""
+        f = self.features
+        offset = 0.0
+        junction_from: Optional[float] = None
+        for lanelet in way:
+            junction_from = self._junction_from(lanelet, offset, junction_from)
+            yield lanelet, offset, junction_from
+            offset += f.length(lanelet)
+        if not way:
+            return
+        ids = tuple(int(lanelet.id) for lanelet in way)
+        frontier = [(offset, 0, way[-1], ids, junction_from)]
+        walked = 0
+        while frontier and walked < _MAX_WALK:
+            end, _, current, path, junction = heapq.heappop(frontier)
+            for nxt in f.following(current):
+                key = int(nxt.id)
+                if key in path or not f.is_road(nxt) or end > limit + 1e-9:
+                    continue
+                walked += 1
+                into = self._junction_from(nxt, end, junction)
+                yield nxt, end, into
+                heapq.heappush(
+                    frontier, (end + f.length(nxt), walked, nxt, (*path, key), into)
+                )
 
     def nearest_by_kind(
         self,

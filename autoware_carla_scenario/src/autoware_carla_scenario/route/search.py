@@ -655,13 +655,45 @@ class _Search:
 
     # -- a match ---------------------------------------------------------------
 
+    def _clear_of_lights(
+        self, path: list[ConstLanelet], starts: list[int], end_s: float
+    ) -> Optional[tuple[list[ConstLanelet], float]]:
+        """*path*, ending *end_s* along its last lanelet, or ended as far back
+        as keeps every place a vehicle stops for a traffic light ahead at
+        least :data:`~.stop_index.STOP_LINE_WINDOW_M` beyond its end
+        (:meth:`~.stop_index.StopLineIndex.clear_of_lights`): a vehicle comes
+        to rest as far as that short of a red light, so a route ending nearer
+        one has an end it never reaches -- one ending at a junction whose
+        light has a line at its entry, so.  ``None`` when that end is not on
+        the last segment's lanelets.  The goal is placed the same way
+        (:func:`~.frame.goal_clear_of_stop_lines`)."""
+        f = self.features
+        ends = sum(f.length(ll) for ll in path[:-1]) + end_s
+        clear = f.stop_lines.clear_of_lights(path, ends)
+        if clear >= ends - 1e-9:
+            return path, end_s
+        kept = list(path)
+        begin = ends - end_s
+        while clear <= begin + 1e-9:
+            if len(kept) - 1 <= starts[-1]:
+                return None
+            kept.pop()
+            begin -= f.length(kept[-1])
+        return kept, clear - begin
+
     def _finish(
         self, path: list[ConstLanelet], starts: list[int], end_s: float
     ) -> None:
-        """Record *path* as a match ending *end_s* along its last lanelet."""
+        """Record *path* as a match ending *end_s* along its last lanelet, or
+        further back: clear of the traffic lights ahead
+        (:meth:`_clear_of_lights`)."""
         f = self.features
         if len(starts) != len(self.spec.segments):
             return
+        clear = self._clear_of_lights(path, starts, end_s)
+        if clear is None:
+            return
+        path, end_s = clear
         last = self.spec.segments[-1]
         if isinstance(last, LaneSegmentSpec) and not (
             self._stop_lines_hold(
@@ -671,6 +703,14 @@ class _Search:
         ):
             return
         start_s = self._start_trim(path, starts)
+        if isinstance(last, LaneSegmentSpec):
+            # Ended further back, the last segment may be shorter than asked.
+            begin = sum(f.length(ll) for ll in path[: starts[-1]])
+            if len(starts) == 1:
+                begin += start_s
+            ends = sum(f.length(ll) for ll in path[:-1]) + end_s
+            if ends - begin < (last.length.min or 0.0) - 1e-9:
+                return
         offsets = [0.0]
         for ll in path:
             offsets.append(offsets[-1] + f.length(ll))

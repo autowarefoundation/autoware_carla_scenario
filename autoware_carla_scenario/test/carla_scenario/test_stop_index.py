@@ -33,6 +33,7 @@ from autoware_carla_scenario.route.search import find_route_matches  # noqa: E40
 from autoware_carla_scenario.route.stop_index import (  # noqa: E402
     ROAD_MARKING,
     STOP_LINE_WINDOW_M,
+    STOP_MARGIN_M,
     STOP_SIGN,
     TRAFFIC_LIGHT,
     stop_line_kind,
@@ -274,9 +275,14 @@ def test_the_goal_is_kept_clear_of_a_light_s_line(road: dict[str, Any]) -> None:
     frame = RouteFrame(match, road["map"], features.graph, features=features)
     _spawn, goal = ego_placement(frame, 5.0, True, 0.0)
     assert goal == frame.locate(38.0 - STOP_LINE_WINDOW_M)
-    # Far enough short of it, the goal stays where the margin puts it.
+    # The light governs at the junction's entry, x = 30, where its line is
+    # read from before it: a goal 4 m short of that entry is put
+    # STOP_LINE_WINDOW_M short of it.
     _spawn, goal = ego_placement(frame, 5.0, True, 10.0)
-    assert goal == (road["A"].id, pytest.approx(26.0))
+    assert goal == (road["A"].id, pytest.approx(30.0 - STOP_LINE_WINDOW_M))
+    # Far enough short of it, the goal stays where the margin puts it.
+    _spawn, goal = ego_placement(frame, 5.0, True, 12.0)
+    assert goal == (road["A"].id, pytest.approx(24.0))
 
 
 def test_each_kind_s_nearest_is_read_in_one_walk(road: dict[str, Any]) -> None:
@@ -318,6 +324,92 @@ def test_an_unbound_stop_line_constraint_says_so(road: dict[str, Any]) -> None:
 
     with pytest.raises(RuntimeError, match="bind it to the map first"):
         HasStopLineConstraint().evaluate(road["A"])
+
+
+def _unlined_light() -> Any:
+    """A traffic light with no stop line."""
+    bulb = LineString3d(
+        getId(),
+        [Point3d(getId(), 0, 3, 5), Point3d(getId(), 1, 3, 5)],
+        AttributeMap({"type": "traffic_light"}),
+    )
+    return TrafficLight(
+        getId(),
+        AttributeMap({"type": "regulatory_element", "subtype": "traffic_light"}),
+        [bulb],
+    )
+
+
+@pytest.fixture(scope="module")
+def unlined() -> dict[str, Any]:
+    """Along y = 100: the road P (0..30), the junction lanelet Q (30..50),
+    the road R (50..80) and S (80..110).  Q's light and R's have no stop
+    line: the one is stopped for at Q's junction's entry, x = 30, the other
+    at R's end, x = 80."""
+    lanes = {
+        "P": _lanelet((0, 100), (30, 100)),
+        "Q": _lanelet((30, 100), (50, 100), "straight"),
+        "R": _lanelet((50, 100), (80, 100)),
+        "S": _lanelet((80, 100), (110, 100)),
+    }
+    lanes["Q"].addRegulatoryElement(_unlined_light())
+    lanes["R"].addRegulatoryElement(_unlined_light())
+    lanelet_map = LaneletMap()
+    for each in lanes.values():
+        lanelet_map.add(each)
+    features = MapFeatures(lanelet_map, create_routing_graph(lanelet_map))
+    return {"features": features, "map": lanelet_map, **lanes}
+
+
+def test_a_light_without_a_line_is_stopped_for_where_its_lanelet_is_entered(
+    unlined: dict[str, Any],
+) -> None:
+    index = unlined["features"].stop_lines
+    p, q, r = unlined["P"], unlined["Q"], unlined["R"]
+    assert len(index.lights_without_line(q.id)) == 1
+    # From P, along P only and on: Q's light, at its junction's entry.
+    assert index.next_light_stop([p], 10.0) == pytest.approx(20.0)
+    # From inside the junction, past its entry: R's, at R's end.
+    assert index.next_light_stop([p, q], 40.0) == pytest.approx(40.0)
+    assert index.next_light_stop([p, q, r], 70.0, horizon=5.0) is None
+    # A route ending at Q's entry is ended STOP_LINE_WINDOW_M short of it;
+    # one past R's end is clear.
+    assert index.clear_of_lights([p], 30.0) == pytest.approx(30.0 - STOP_LINE_WINDOW_M)
+    assert index.clear_of_lights([p, q, r], 78.0) == pytest.approx(
+        80.0 - STOP_LINE_WINDOW_M
+    )
+    assert index.clear_of_lights([p, q, r, unlined["S"]], 85.0) == 85.0
+
+
+def test_a_route_ending_at_a_light_is_ended_short_of_it(
+    unlined: dict[str, Any],
+) -> None:
+    """A lone lane segment run to the junction after P ends where the
+    vehicle stopping for Q's light still reaches its end (#3776)."""
+    spec = parse_route_search(
+        {"segments": [{"kind": "lane", "length": {"max": 100.0}}], "max_matches": 50}
+    )
+    graph = unlined["features"].graph
+    matches = find_route_matches(spec, unlined["map"], graph)
+    ends = {(m.lanelet_ids, round(m.end_s, 6)) for m in matches}
+    assert ((unlined["P"].id,), 30.0 - STOP_LINE_WINDOW_M) in ends
+    assert ((unlined["P"].id,), 30.0) not in ends
+    # Run on past R's light to the road's end, it is clear of it.
+    assert ((unlined["R"].id, unlined["S"].id), 30.0) in ends
+
+
+def test_the_window_is_where_the_driver_comes_to_rest() -> None:
+    """STOP_LINE_WINDOW_M is how far short of a red light's line stl_driver
+    lets the vehicle come to rest: its stop margin, and the gap short of
+    that stop it may settle in (``liveness_stop_gap_m``)."""
+    config = pytest.importorskip("stl_driver.config")
+    limits = config.Limits()
+    assert STOP_LINE_WINDOW_M == pytest.approx(
+        limits.stop_line_margin_m + limits.liveness_stop_gap_m
+    )
+    assert STOP_LINE_WINDOW_M - STOP_MARGIN_M == pytest.approx(
+        limits.liveness_stop_gap_m
+    )
 
 
 def test_the_stop_margin_is_the_driver_s() -> None:
