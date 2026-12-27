@@ -94,6 +94,10 @@ t4:
 # true or false here overrides it.
 metrics:
   heavy: null
+  # The metrics every run writes into its trajectory log without being judged
+  # on them, e.g. [collision_any, collision_at_fault, offroad]
+  # (docs/metrics.md, "Recording metrics without judging them").
+  record: []
 
 # Write each run's trajectory log as a T4Scene, the scene exchange format of
 # tier4/T4Scene, as the run ends: {Scenario}.t4scene.pb, and the Lanelet2

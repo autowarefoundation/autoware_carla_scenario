@@ -36,7 +36,7 @@ from __future__ import annotations
 import fnmatch
 import logging
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import TYPE_CHECKING, Any, Collection, Optional, cast
 
 from .metric_frames import (
     ActorFrame,
@@ -250,10 +250,12 @@ def _replay(
     keys: list[str],
     series: dict[str, MetricSeries],
     reference: Optional[ReferenceRoute] = None,
+    best_effort: frozenset[str] = frozenset(),
 ) -> None:
     """Read the world metrics *keys* in every one of *frames*, in order, on
     *world* replaying them on *carla_map*, into *series*; the route metrics
-    against *reference*.
+    against *reference*.  One of *best_effort* that raised in every frame is
+    dropped from *series* with a warning instead of raising.
 
     The ego's motion and the values it publishes (the weight, the
     localization errors, the route readings) are the replay's own, and what the
@@ -325,6 +327,14 @@ def _replay(
         for key in keys
         if evaluated.get(key, 0) and failed.get(key, 0) == evaluated[key]
     ]
+    for key in [key for key in always if key in best_effort]:
+        logger.warning(
+            "Metric %s left out: it failed in every frame evaluated (%s)",
+            key,
+            first_error[key],
+        )
+        del series[key]
+    always = [key for key in always if key not in best_effort]
     if always:
         raise MetricEvaluationError(
             "the metrics "
@@ -342,6 +352,7 @@ def evaluate_metrics(
     carla_map: Any,
     keys: list[str],
     reference: Optional[ReferenceRoute] = None,
+    best_effort: Collection[str] = (),
 ) -> dict[str, MetricSeries]:
     """The metrics *keys* over the recorded *frames*, on the run's
     *carla_map* (the map-based ones on it, whichever map
@@ -351,7 +362,10 @@ def evaluate_metrics(
     *reference*.
 
     A frame a metric raises in reads nothing (``None``), as one with nothing
-    to read does; the first exception of each metric is logged.  The ego's
+    to read does; the first exception of each metric is logged.  Those of
+    *best_effort* (the ones a run records without judging it,
+    ``metrics.record``) raise none of the errors below: one that cannot be
+    computed is left out of the result with a warning.  The ego's
     motion and the weight the replay reads are its own: what the module
     holds of the live run (its progress,
     :func:`~autoware_carla_scenario.metrics.ego_progress`) is left as it is.
@@ -373,12 +387,22 @@ def evaluate_metrics(
     unknown = [key for key in keys if key not in BUILT_IN_METRICS]
     if unknown:
         raise ValueError(f"not metrics: {unknown}")
+    lenient = frozenset(best_effort)
     route_keys = [key for key in keys if key in _metrics.ROUTE_METRICS]
-    if route_keys and reference is None:
-        raise ValueError(f"the route metrics {route_keys} need a reference route")
-    untimed = [key for key in route_keys if key in _metrics.TIMED_ROUTE_METRICS]
-    if untimed and reference is not None and not reference.timed:
-        raise ValueError(f"the route metrics {untimed} need a timed reference route")
+    if reference is None:
+        unplaced = route_keys
+        need = "a reference route"
+    elif not reference.timed:
+        unplaced = [key for key in route_keys if key in _metrics.TIMED_ROUTE_METRICS]
+        need = "a timed reference route"
+    else:
+        unplaced, need = [], ""
+    strict = [key for key in unplaced if key not in lenient]
+    if strict:
+        raise ValueError(f"the route metrics {strict} need {need}")
+    if unplaced:
+        logger.warning("The route metrics %s left out: they need %s", unplaced, need)
+        keys = [key for key in keys if key not in unplaced]
     wanted = list(dict.fromkeys(keys))
     series = {key: MetricSeries(key) for key in wanted}
     world_keys = [key for key in wanted if key not in COMMONROAD_METRICS]
@@ -386,7 +410,7 @@ def evaluate_metrics(
     world = ReplayWorld(carla_map)
 
     if world_keys:
-        _replay(frames, world, carla_map, world_keys, series, reference)
+        _replay(frames, world, carla_map, world_keys, series, reference, lenient)
 
     if commonroad_keys:
         from .commonroad.session import (  # noqa: PLC0415
@@ -396,13 +420,28 @@ def evaluate_metrics(
 
         # The metrics sampled alike are evaluated together: one request a
         # frame for all of them.
+        # The best-effort ones apart: their workers failing fails nothing.
         settings = commonroad_settings()
-        by_period: dict[float, list[str]] = {}
+        by_period: dict[tuple[float, bool], list[str]] = {}
         for key in commonroad_keys:
-            by_period.setdefault(settings.period_for(key), []).append(key)
-        for period, keys_at in sorted(by_period.items()):
+            group = (settings.period_for(key), key in lenient)
+            by_period.setdefault(group, []).append(key)
+        for (period, lax), keys_at in sorted(by_period.items()):
             picked = sampled(frames, period)
-            values = evaluate_commonroad(picked, carla_map, keys_at)
+            try:
+                values = evaluate_commonroad(picked, carla_map, keys_at)
+            except Exception as error:
+                if not lax:
+                    raise
+                logger.warning(
+                    "The metrics %s left out: %s: %s",
+                    keys_at,
+                    type(error).__name__,
+                    error,
+                )
+                for key in keys_at:
+                    del series[key]
+                continue
             for key in keys_at:
                 series[key].times = [frame.t for frame in picked]
                 series[key].values = [_not_nan(v) for v in values[key]]

@@ -1135,6 +1135,41 @@ replay of the recorded frames gathers. `evaluate_metrics(frames, carla_map,
 keys)` computes any of them over recorded frames, on `carla_map`, whichever
 map the run's `MapManager` holds.
 
+### Recording metrics without judging them
+
+A run computes a metric only when a metric condition reads it. To have every
+run write some metrics into its trajectory log whatever its conditions --
+for a sweep's runs to be reviewed afterwards, or as the per-timestep
+screening cues of AlpaSim's `metrics.parquet` that a reviewer of the run
+(NVIDIA's Halos Safety Reasoner, say) starts from -- name them in
+`metrics.record`:
+
+```bash
+uv run scenario scenario=intersection_passing/straight \
+  'metrics.record=[collision_any,collision_at_fault,offroad]'
+```
+
+The run records its frames as it does for a metric condition and, once it is
+over, computes the metrics named and writes them as `metric` records, beside
+those of its metric conditions ([How metrics are computed](#how-metrics-are-computed)).
+They neither fail nor pass the run, and recording them is best effort, as the
+trajectory log is: a metric that cannot be computed -- a heavy one with the
+heavy metrics off, a route metric without a reference route the run's map can
+place, one that raised in every frame, a CommonRoad worker that failed -- is
+left out with a warning, and the run's verdict stands. A metric a metric
+condition also reads is computed once. An invalid run, whose metric conditions
+are not judged, records none either.
+
+`metrics.record` is a list of the keys of `BUILT_IN_METRICS`, each recorded
+once; anything else (`metrics.record=offroad`, a key that is no metric's) is
+refused, naming `metrics.record`, when the case is built. A scenario built in
+Python sets the same with `scenario._recorded_metrics`.
+
+The ego's collisions are in every run's log anyway, heard by its collision
+sensor: `collision` records with `ego: true`
+([Trajectory Log](trajectory_log.md)), each contact with a vehicle or a
+walker when it begins and when it ends.
+
 ### Off the road as a fail condition
 
 `offroad` is a measurement, and a strict one: it reads `1` as soon as any one

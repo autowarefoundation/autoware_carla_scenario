@@ -479,18 +479,18 @@ class TestPrepare:
 
 
 class TestNpcCollisionMonitorPrepare:
-    def test_prepare_attaches_the_npc_sensors(self) -> None:
+    def test_prepare_attaches_the_vehicles_sensors(self) -> None:
         ego, npc = _actors()
         world = _UnitWorld(ego, npc)
         monitor = NpcCollisionMonitor(despawn_fallen_after_s=None)
         try:
             monitor.prepare(world)  # type: ignore[arg-type]
-            # The NPC's, not the ego's.
-            assert len(world.spawned) == 1
-            assert 2 in monitor._sensed
+            # The NPC's and the ego's.
+            assert len(world.spawned) == 2
+            assert ego.id in monitor._sensed and npc.id in monitor._sensed
             # The first tick scans again and attaches nothing more.
             monitor.tick(world, 0.05)  # type: ignore[arg-type]
-            assert len(world.spawned) == 1
+            assert len(world.spawned) == 2
         finally:
             monitor.close()
 
