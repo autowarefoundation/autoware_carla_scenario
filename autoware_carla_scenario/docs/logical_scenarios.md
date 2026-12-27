@@ -2298,11 +2298,14 @@ relates the lane beside.
 
 The opposite lane abreast of a point is a road lanelet whose heading differs
 by at least **150 deg**, beside the outermost same-direction lane on either
-side there ([Lanes beside](#lanes-beside)): one sharing that lane's outer bound, else one within **4 m**
-beyond it (probed 1 m past the bound's nearest point) on that lane's level --
-within **1 m** of its height there, at the probe -- so a road over or under it
-running the other way is not its opposite lane, and a one-way deck over a
-two-way street has none. Both lanes are followed
+side there ([Lanes beside](#lanes-beside)): one sharing that lane's outer bound (one whose own
+left or right bound it is), else one within **4 m** beyond it (probed 1 m past
+the bound's nearest point) -- either way on that lane's level, within **1 m**
+of its height there -- so a road over or under it running the other way is
+not its opposite lane, and a one-way deck over a two-way street has none.
+The six lanelets nearest the probe on that level are weighed (as they are for
+[Lanes beside](#lanes-beside)): lanelets on other levels take no place among
+them, so a stack of them nearer the probe does not hide it. Both lanes are followed
 along (forwards and backwards through the routing graph, not across a
 junction) to the lanelet whose centreline is nearest the point, so it is the
 lanelet actually abreast. Both sides are looked at, so a left-hand-traffic map

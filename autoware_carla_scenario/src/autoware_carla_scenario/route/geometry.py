@@ -75,6 +75,7 @@ if TYPE_CHECKING:
         ConstLanelet,
         ConstLineString3d,
         Lanelet,
+        LaneletLayer,
         LaneletMap,
         RegulatoryElement,
     )
@@ -270,6 +271,29 @@ def _on_level(lanelet: ConstLanelet, x: float, y: float, z: float) -> bool:
     """
     s, _t = _arc(lanelet, x, y)
     return abs(_height_on(lanelet, s) - z) <= STACKED_HEIGHT_TOLERANCE_M
+
+
+def _nearest_on_level(
+    layer: LaneletLayer, x: float, y: float, z: float, count: int, reach: float
+) -> list[tuple[float, ConstLanelet]]:
+    """``(distance, lanelet)`` of the *count* lanelets of *layer* nearest
+    ``(x, y)`` in plan, nearest first, that are within *reach* (m) of it
+    and on the level of height *z* there (:func:`_on_level`).
+
+    Lanelets on another level do not take a place: where roads are stacked
+    they could take every one of the *count* nearest and leave out the one
+    on the level asked about (#4322).  Where none of the *count* nearest is
+    off the level, these are the *count* nearest, as they always were.
+    """
+    query = lanelet2.core.BasicPoint2d(x, y)
+    asked = count
+    while True:
+        found = lanelet2.geometry.findNearest(layer, query, asked)
+        within = [(float(d), near) for d, near in found if float(d) <= reach]
+        kept = [item for item in within if _on_level(item[1], x, y, z)]
+        if len(kept) >= count or len(within) < len(found) or len(found) < asked:
+            return kept[:count]
+        asked *= 2
 
 
 def _is_barrier(line: ConstLineString3d) -> bool:
@@ -904,16 +928,13 @@ class MapFeatures:
         bound = lanelet.leftBound if side == "left" else lanelet.rightBound
         px, py = self._probe_beyond(bound, mx, my)
         best: Optional[tuple[float, int, ConstLanelet, bool]] = None
-        for distance, near in lanelet2.geometry.findNearest(
-            self.map.laneletLayer, lanelet2.core.BasicPoint2d(px, py), 6
+        for gap, near in _nearest_on_level(
+            self.map.laneletLayer, px, py, level, 6, OPPOSITE_SEARCH_M
         ):
             nearby: ConstLanelet = near
-            gap = float(distance)
-            if gap > OPPOSITE_SEARCH_M or int(nearby.id) == int(lanelet.id):
+            if int(nearby.id) == int(lanelet.id):
                 continue
             if not self.is_road(nearby) or self.is_junction(nearby):
-                continue
-            if not _on_level(nearby, px, py, level):
                 continue
             other_points = _centreline(nearby)
             s, _t = _arc(nearby, mx, my)
@@ -1330,43 +1351,49 @@ class MapFeatures:
 
         Looked for abreast of ``(px, py)``: one sharing the bound, else one
         within :data:`OPPOSITE_SEARCH_M` of the point :data:`_PROBE_M` past
-        it that is on *edge*'s level there (:func:`_on_level`) -- not a road
-        over or under it (#4322).
+        it; either way on *edge*'s level there (:func:`_on_level`) -- not a
+        road over or under it (#4322).
+
+        A lanelet sharing the bound is one whose left or right bound *is*
+        it, by id: ``findUsages`` also returns a lanelet that references a
+        regulatory element with the bound's id, anywhere on the map.
         """
         points = _centreline(edge)
         along, _t = _arc(edge, px, py)
         mx, my = _point_at(points, along)
         heading = _heading_at(points, along)
+        level = _height_on(edge, along)
         bound = edge.leftBound if side == "left" else edge.rightBound
         candidates: list[tuple[float, ConstLanelet]] = []
         try:
             sharing = list(self.map.laneletLayer.findUsages(bound))
         except Exception:  # noqa: BLE001 -- a binding without the overload
             sharing = []
+        bx, by = self.nearest_on(bound, mx, my)
         for usage in sharing:
             other: ConstLanelet = usage
             if int(other.id) == int(edge.id) or not self.is_road(other):
+                continue
+            # The id of a linestring, inverted or not, is its own.
+            if int(bound.id) not in (int(other.leftBound.id), int(other.rightBound.id)):
+                continue
+            if not _on_level(other, bx, by, level):
                 continue
             if self._runs_opposite(other, mx, my, heading):
                 candidates.append((0.0, other))
         if not candidates:
             # Not connected through a shared bound: look just beyond it.
             px, py = self._probe_beyond(bound, mx, my)
-            level = _height_on(edge, along)
-            for distance, near in lanelet2.geometry.findNearest(
-                self.map.laneletLayer, lanelet2.core.BasicPoint2d(px, py), 6
+            for distance, near in _nearest_on_level(
+                self.map.laneletLayer, px, py, level, 6, OPPOSITE_SEARCH_M
             ):
                 nearby: ConstLanelet = near
-                if float(distance) > OPPOSITE_SEARCH_M:
-                    continue
                 if int(nearby.id) == int(edge.id) or not self.is_road(nearby):
                     continue
                 if self.is_junction(nearby) != self.is_junction(edge):
                     continue
-                if not _on_level(nearby, px, py, level):
-                    continue
                 if self._runs_opposite(nearby, mx, my, heading):
-                    candidates.append((float(distance), nearby))
+                    candidates.append((distance, nearby))
         if not candidates:
             return None
         return min(candidates, key=lambda item: (item[0], int(item[1].id)))

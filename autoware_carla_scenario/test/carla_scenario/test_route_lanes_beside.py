@@ -521,7 +521,7 @@ class TestAnotherLevel:
         lanelet = features.lanelet(3002099)
         x, y = _point_at(_centreline(lanelet), features.length(lanelet) / 2.0)
         found = features.beside_by_position(lanelet, "left", x, y)
-        assert found is None or int(found.id) != 3002002
+        assert found is not None and int(found.id) == 3002098
         assert features.beside_by_position(lanelet, "right", x, y) is None
         assert features.lanes_beside(lanelet, "right") == 0
 
@@ -547,27 +547,87 @@ class TestAnotherLevel:
         lanelet_map, _graph = nishishinjuku
         features: Any = MapFeatures(*nishishinjuku)
         off_level = []
+        # Every road lanelet, junction lanelets too, at its ends and middle.
         for each in sorted(lanelet_map.laneletLayer, key=lambda ll: int(ll.id)):
-            if not features.is_road(each) or features.is_junction(each):
+            if not features.is_road(each):
                 continue
-            x, y = _point_at(_centreline(each), features.length(each) / 2.0)
-            level = _height(each, x, y)
-            found = [features.opposite_abreast(each, x, y)]
-            found += [
-                (beside, side)
-                for side in ("left", "right")
-                for beside in [features.beside_by_position(each, side, x, y)]
-                if beside is not None
-            ]
-            for hit in found:
-                if hit is None:
-                    continue
-                other = hit[0]
-                # The opposite lane abreast of the point, or the lane beside:
-                # its height where it is nearest the point.
-                if abs(_height(other, x, y) - level) > STACKED_HEIGHT_TOLERANCE_M:
-                    off_level.append((int(each.id), hit[1], int(other.id)))
+            length = features.length(each)
+            for at in (0.0, length / 2.0, length):
+                x, y = _point_at(_centreline(each), at)
+                level = _height(each, x, y)
+                found = [features.opposite_abreast(each, x, y)]
+                found += [
+                    (beside, side)
+                    for side in ("left", "right")
+                    for beside in [features.beside_by_position(each, side, x, y)]
+                    if beside is not None
+                ]
+                for hit in found:
+                    if hit is None:
+                        continue
+                    other = hit[0]
+                    # The opposite lane abreast of the point, or the lane
+                    # beside: its height where it is nearest the point.
+                    dz = _height(other, x, y) - level
+                    if abs(dz) > STACKED_HEIGHT_TOLERANCE_M:
+                        off_level.append((int(each.id), at, hit[1], int(other.id)))
         assert off_level == []
+
+    @pytest.mark.parametrize("lanelet_id", [3002060, 3002061, 3002062])
+    def test_a_lanelet_sharing_a_regulatory_element_s_id_is_no_opposite_lane(
+        self, nishishinjuku: tuple[Any, Any], lanelet_id: int
+    ) -> None:
+        """``findUsages`` of these deck junction lanelets' bounds also returns
+        a lanelet hundreds of metres off (3002013, 3002014, 3002016) that
+        references a regulatory element with the bound's id: it is no lane
+        sharing the bound, so no opposite lane, and the walk from it along
+        its lane no way down to the road ~7 m beneath."""
+        features: Any = MapFeatures(*nishishinjuku)
+        lanelet = features.lanelet(lanelet_id)
+        length = features.length(lanelet)
+        for step in range(11):
+            x, y = _point_at(_centreline(lanelet), length * step / 10.0)
+            found = features.opposite_abreast(lanelet, x, y)
+            if found is not None:
+                dz = _height(found[0], x, y) - _height(lanelet, x, y)
+                assert abs(dz) <= 1.0, (step, int(found[0].id), dz)
+
+    def test_the_opposite_pose_on_a_deck_junction_lanelet_stays_on_it(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        lanelet_map, graph = nishishinjuku
+        lanelet = lanelet_map.laneletLayer[3002062]
+        frame = _along(lanelet_map, graph, (3002062,))
+        middle = lanelet2.geometry.length2d(lanelet) / 2.0
+        with pytest.raises(ValueError, match="no opposite-direction lane abreast"):
+            resolve_route_pose(RouteOppositePose(ds=middle, anchor="start"), frame)
+
+    @pytest.mark.parametrize(
+        ("lanelet_id", "at", "opposite_id"),
+        [
+            (3002097, 0.0, 3012964),
+            (3002101, None, 3012964),
+            (3012964, 0.0, 3002102),
+            (3012964, None, 3002099),
+        ],
+    )
+    def test_roads_beneath_do_not_crowd_out_the_opposite_lane(
+        self,
+        nishishinjuku: tuple[Any, Any],
+        lanelet_id: int,
+        at: float | None,
+        opposite_id: int,
+    ) -> None:
+        """At these lanelets' ends the lanelets nearest the probe are on the
+        road beneath: they take no place among those weighed, so the
+        opposite lane on the deck is still found (``None``: the end)."""
+        features: Any = MapFeatures(*nishishinjuku)
+        lanelet = features.lanelet(lanelet_id)
+        s = features.length(lanelet) if at is None else at
+        x, y = _point_at(_centreline(lanelet), s)
+        found = features.opposite_abreast(lanelet, x, y)
+        assert found is not None
+        assert (int(found[0].id), found[1]) == (opposite_id, "right")
 
 
 def _raise(lanelet: Any, z: float) -> None:

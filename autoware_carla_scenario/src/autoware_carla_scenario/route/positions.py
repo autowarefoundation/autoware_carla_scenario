@@ -16,8 +16,6 @@ from typing import TYPE_CHECKING, Optional, Union
 
 # autoware_lanelet2_extension_python must be imported before lanelet2.
 from autoware_lanelet2_extension_python.projection import MGRSProjector as _MGRS  # noqa: F401
-import lanelet2.core
-import lanelet2.geometry
 
 from ..coordinate.poses import Lanelet2Pose
 from ..kinematics.angle import normalize_angle_rad
@@ -46,7 +44,7 @@ from .geometry import (
     MapFeatures,
     _height_on,
     _joined_centreline,
-    _on_level,
+    _nearest_on_level,
     _segment_intersection,
     lanelet_outline,
     paths_from_left,
@@ -888,18 +886,13 @@ def _road_at(
     frame: RouteFrame, x: float, y: float, z: float, seen: set[int]
 ) -> Optional[ConstLanelet]:
     """A road lanelet not in *seen* that ``(x, y)`` is on at height *z*
-    (:func:`~.geometry._on_level`), or ``None``."""
-    for distance, near in lanelet2.geometry.findNearest(
-        frame.map.laneletLayer, lanelet2.core.BasicPoint2d(x, y), 4
-    ):
+    (:func:`~.geometry._on_level`), or ``None``: of the four nearest on that
+    level (:func:`~.geometry._nearest_on_level`), a deck over the point
+    taking no place among them.
+    """
+    for _distance, near in _nearest_on_level(frame.map.laneletLayer, x, y, z, 4, 0.0):
         lanelet: ConstLanelet = near
-        if float(distance) > 0.0:
-            break
-        if (
-            int(lanelet.id) not in seen
-            and frame.features.is_road(lanelet)
-            and _on_level(lanelet, x, y, z)
-        ):
+        if int(lanelet.id) not in seen and frame.features.is_road(lanelet):
             return lanelet
     return None
 
