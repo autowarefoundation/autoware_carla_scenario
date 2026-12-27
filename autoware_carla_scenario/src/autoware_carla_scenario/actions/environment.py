@@ -207,6 +207,11 @@ _RAINFALL: dict[int, float] = {}
 _FOG_VISIBILITY: dict[int, float] = {}
 _WIND_SPEED: dict[int, float] = {}
 _CLOUD_COVER: dict[int, str] = {}
+#: World (episode) id -> the time of day an action named (``time_of_day``),
+#: kept to the light the sun renders when a later action moves it: a cause
+#: the run's visibility follows into a new light (#4308).  Not what the ODD's
+#: ``time_of_day`` probe reads, which reads the sun.
+_TIME_OF_DAY: dict[int, str] = {}
 
 
 def _record_condition(store: dict[int, float], world_id: int, value: float) -> None:
@@ -267,6 +272,7 @@ def forget_weather_conditions() -> None:
     _FOG_VISIBILITY.clear()
     _WIND_SPEED.clear()
     _CLOUD_COVER.clear()
+    _TIME_OF_DAY.clear()
 
 
 #: World (episode) id -> the grip share last applied in it.
@@ -745,7 +751,9 @@ class EnvironmentAction(BaseAction):
     probes read (:func:`world_rainfall_rate`,
     :func:`world_fog_visibility_range`, :func:`world_wind_speed`,
     :func:`world_cloud_cover`); the time of day is read off CARLA's sun, and
-    the cloud cover off CARLA's clouds when no action named one.
+    the cloud cover off CARLA's clouds when no action named one.  A
+    *time_of_day* named is recorded only as a cause the run's visibility
+    follows when a later action moves the sun.
 
     Which phase it runs in is where it is registered; the Python API has no
     default (the editor's card defaults to ``init``).  Most scenarios set the
@@ -772,8 +780,11 @@ class EnvironmentAction(BaseAction):
     the run's recorded causes leave in the light the sun rendered before,
     and set to that quantile of what they leave in the light it renders now
     (:func:`~autoware_carla_scenario.weather_rules.relit_visibility`,
-    #4114), as a mid-run ``time_of_day`` is (#3195).  A sun moved within the
-    same light, or a run with no cause recorded, leaves it as it is.
+    #4114), as a mid-run ``time_of_day`` is (#3195).  The time of day an
+    earlier action named is such a cause too, so a run whose visibility came
+    from ``time_of_day`` alone sees the new light's (#4308).  A sun moved
+    within the same light, or a run with no cause recorded (a visibility
+    given outright), leaves it as it is.
 
     **The road's grip follows the water on it.**  An action that sets the
     rain (*precipitation*) and not the road's *wetness* or standing water
@@ -833,11 +844,13 @@ class EnvironmentAction(BaseAction):
             draws it per case.  Keyword-only.
         visibility_m: How far drivers see, metres.  Keyword-only.
         time_of_day: The time of day the run is set to, ``day``, ``dusk``,
-            ``night`` or ``dawn``: checked, and neither applied nor
-            recorded -- the sun (*sun_altitude_angle*,
-            *sun_azimuth_angle*) renders it, and the ODD reads it off the
-            sun.  Taken so that what ``resolve_environment`` hands back
-            builds the action.  Keyword-only.
+            ``night`` or ``dawn``: checked, and not applied -- the sun
+            (*sun_altitude_angle*, *sun_azimuth_angle*) renders it, and the
+            ODD reads it off the sun.  Recorded only as a cause of the run's
+            visibility, which a later action that moves the sun carries into
+            the new light (#4308).  Taken so that what
+            ``resolve_environment`` hands back builds the action.
+            Keyword-only.
         visibility_quantile: The quantile, 0-1, of how far drivers see that
             ``resolve_environment`` read *visibility_m* at: checked, and not
             applied (*visibility_m* is the visibility).  Keyword-only.
@@ -1022,10 +1035,10 @@ class EnvironmentAction(BaseAction):
         out when it runs, under the rules the run follows then, at the
         conditions the run is set to -- this action's, else the ones an
         earlier action (the config's ``environment``) recorded, and the time
-        of day the sun renders once the action has set it (the config's
-        ``time_of_day`` is recorded only as the sun it gives; the grip reads
-        it so too, :func:`_weather_labels`) -- as the config's are worked out
-        at its own."""
+        of day the sun renders once the action has set it (the grip reads
+        the config's ``time_of_day`` as the sun it gives,
+        :func:`_weather_labels`) -- as the config's are worked out at its
+        own."""
         applied = dict(self._settings)
         if "precipitation" not in applied:
             return applied
@@ -1113,7 +1126,8 @@ class EnvironmentAction(BaseAction):
         """Whether the action carries the run's visibility in the world
         *world_id* into the light of the sun it moves (:meth:`_relit`): it
         moves the sun and names no *visibility_m*, and the run recorded a
-        visibility and a cause it may follow."""
+        visibility and a cause it may follow: a condition, or the time of day
+        an earlier action named (#4308)."""
         return (
             self._visibility_m is None
             and (
@@ -1126,6 +1140,7 @@ class EnvironmentAction(BaseAction):
                 or world_id in _FOG_VISIBILITY
                 or world_id in _WIND_SPEED
                 or world_id in _CLOUD_COVER
+                or world_id in _TIME_OF_DAY
             )
         )
 
@@ -1155,6 +1170,8 @@ class EnvironmentAction(BaseAction):
         run_labels: dict[str, str] = {}
         if world_id in _CLOUD_COVER:
             run_labels["cloud_cover"] = _CLOUD_COVER[world_id]
+        if world_id in _TIME_OF_DAY:
+            run_labels["time_of_day"] = _TIME_OF_DAY[world_id]
         relit = relit_visibility(
             seen,
             run_conditions,
@@ -1272,6 +1289,22 @@ class EnvironmentAction(BaseAction):
         sky = self._cloud_cover
         if sky is not None:
             _record_label(_CLOUD_COVER, world.id, sky)
+        # The time of day named, else the light a moved sun renders now: the
+        # run's visibility follows the light it came from (#4308).
+        named = self._time_of_day
+        if named is not None:
+            _record_label(_TIME_OF_DAY, world.id, named)
+        elif world.id in _TIME_OF_DAY and (
+            "sun_altitude_angle" in applied or "sun_azimuth_angle" in applied
+        ):
+            _record_label(
+                _TIME_OF_DAY,
+                world.id,
+                time_of_day_level(
+                    float(weather.sun_altitude_angle),
+                    float(weather.sun_azimuth_angle),
+                ),
+            )
         # Before the grip, which may read it.
         if seen is not None:
             set_world_visibility(world.id, seen)
