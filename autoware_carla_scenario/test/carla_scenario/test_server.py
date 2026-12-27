@@ -87,12 +87,188 @@ def test_the_version_check_notes_a_mini_carla(
     class _Mini(_VersionedClient):
         server_version = "1.0.0-mini-carla"
 
+    # The client mini-carla speaks: with the 1.0 one it is refused (#4344).
+    monkeypatch.setenv(CARLA_REF_ENV, carla_release.MINI_CARLA_CLIENT_REF)
     monkeypatch.setattr(carla_release, "_server_version", None)
     monkeypatch.setattr(server_module.carla, "Client", _Mini)
     manager = CarlaServerManager(host="127.0.0.1", port=2000, reuse_if_running=True)
     monkeypatch.setattr(manager, "_ping", lambda: True)
     manager.start()
     assert carla_release.server_is_mini_carla()
+
+
+class _CheckedClient(_VersionedClient):
+    """A fake client that records the mini-carla checks' questions: the
+    snapshot layout's (``get_world``, which it cannot answer, so the check
+    warns and the server is reused) and the served maps'."""
+
+    asked: list[str] = []
+
+    def get_world(self) -> object:
+        self.asked.append("get_world")
+        raise RuntimeError("no world here")
+
+    def get_available_maps(self) -> list[str]:
+        self.asked.append("get_available_maps")
+        return ["/Game/Carla/Maps/Served"]
+
+
+def _reusing_manager(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    backend: str,
+    client_ref: str,
+    server_version: str,
+) -> tuple[CarlaServerManager, list[str]]:
+    """A manager about to reuse a server of *server_version*, with the
+    client *client_ref* selected and one map served, and the list of the
+    questions its client is asked."""
+    from autoware_carla_scenario import carla_release  # noqa: PLC0415
+
+    asked: list[str] = []
+
+    class _Client(_CheckedClient):
+        pass
+
+    _Client.server_version = server_version
+    _Client.asked = asked
+    monkeypatch.setenv(CARLA_REF_ENV, client_ref)
+    monkeypatch.setattr(carla_release, "_server_version", None)
+    monkeypatch.setattr(server_module.carla, "Client", _Client)
+    xodr = tmp_path / "Served.xodr"
+    xodr.write_text("<OpenDRIVE/>\n")
+    manager = CarlaServerManager(host="127.0.0.1", port=2000, backend=backend)
+    manager.serve_map("Served", str(xodr))
+    monkeypatch.setattr(manager, "_ping", lambda: True)
+    return manager, asked
+
+
+@pytest.mark.version_check
+def test_a_mini_carla_reached_on_the_carla_backend_with_the_1_0_client_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Its version is of the 1.0 client's family, but the 1.0 client times
+    out waiting for its world: refused, saying what to run with (#4344)."""
+    manager, asked = _reusing_manager(
+        monkeypatch,
+        tmp_path,
+        backend="carla",
+        client_ref="1.0",
+        server_version="1.0.0-mini-carla",
+    )
+    with pytest.raises(RuntimeError) as raised:
+        manager.start()
+    message = str(raised.value)
+    assert "The server at 127.0.0.1:2000 is mini-carla" in message
+    assert "server.backend=carla" in message
+    assert f"{CARLA_REF_ENV}=1.0" in message
+    assert "server=mini_carla" in message
+    assert "ue58-dev" in message
+    assert "server.port" in message
+    assert not manager.reused
+    assert asked == []
+
+
+@pytest.mark.version_check
+def test_a_mini_carla_reached_on_the_carla_backend_with_its_client_is_checked(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """With the ue58-dev client selected by hand the pairing works: it is
+    reused, and checked as a mini-carla is (snapshot layout, served maps)."""
+    from autoware_carla_scenario import carla_release  # noqa: PLC0415
+
+    manager, asked = _reusing_manager(
+        monkeypatch,
+        tmp_path,
+        backend="carla",
+        client_ref="ue58-dev",
+        server_version="1.0.0-mini-carla",
+    )
+    with caplog.at_level("WARNING"):
+        manager.start()
+    assert manager.reused
+    assert carla_release.server_is_mini_carla()
+    assert asked == ["get_world", "get_available_maps"]
+    assert "could not check that its snapshot layout" in caplog.text
+
+
+@pytest.mark.version_check
+def test_a_mini_carla_reached_on_the_carla_backend_must_offer_the_served_map(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The served-maps check applies to it: one lacking the map is refused."""
+    manager, _ = _reusing_manager(
+        monkeypatch,
+        tmp_path,
+        backend="carla",
+        client_ref="ue58-dev",
+        server_version="1.0.0-mini-carla",
+    )
+    monkeypatch.setattr(_CheckedClient, "get_available_maps", lambda self: [])
+    with pytest.raises(RuntimeError, match="does not offer the map"):
+        manager.start()
+    assert not manager.reused
+
+
+@pytest.mark.version_check
+@pytest.mark.parametrize("client_ref", ["1.0", "ue58-dev"])
+def test_a_carla_server_on_the_carla_backend_is_not_checked_as_mini_carla(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client_ref: str
+) -> None:
+    """A real CARLA is reused as before: no mini-carla check asks it."""
+    from autoware_carla_scenario import carla_release  # noqa: PLC0415
+
+    manager, asked = _reusing_manager(
+        monkeypatch,
+        tmp_path,
+        backend="carla",
+        client_ref=client_ref,
+        server_version="1.0",
+    )
+    manager.start()
+    assert manager.reused
+    assert not carla_release.server_is_mini_carla()
+    assert asked == []
+
+
+@pytest.mark.version_check
+def test_the_mini_carla_backend_still_refuses_the_1_0_client(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """backend=mini_carla keeps its own refusal, before the server is asked."""
+    manager, asked = _reusing_manager(
+        monkeypatch,
+        tmp_path,
+        backend="mini_carla",
+        client_ref="1.0",
+        server_version="1.0.0-mini-carla",
+    )
+    with pytest.raises(
+        RuntimeError, match="server.backend=mini_carla speaks LibCarla ue58-dev"
+    ):
+        manager.start()
+    assert not manager.reused
+    assert asked == []
+
+
+@pytest.mark.version_check
+def test_the_mini_carla_backend_still_checks_a_reused_mini_carla(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """backend=mini_carla with its client: reused and checked, as before."""
+    manager, asked = _reusing_manager(
+        monkeypatch,
+        tmp_path,
+        backend="mini_carla",
+        client_ref="ue58-dev",
+        server_version="1.0.0-mini-carla",
+    )
+    manager.start()
+    assert manager.reused
+    assert asked == ["get_world", "get_available_maps"]
 
 
 @pytest.mark.version_check

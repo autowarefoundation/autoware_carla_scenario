@@ -29,6 +29,7 @@ import typesafe_carla.carla as carla
 from .atomic_file import write_text_atomically
 from .carla_install_paths import installed_executable
 from .carla_release import (
+    CARLA_REF_ENV,
     MINI_CARLA_CLIENT_REF,
     MINI_CARLA_VERSION_TAG,
     backend_client_problem,
@@ -582,6 +583,7 @@ class CarlaServerManager:
     _launched_maps: Dict[str, str]
     _work_dir: Optional[str]
     _in_process: Optional[InProcessSimulator]
+    _reached_mini_carla: bool
 
     def __init__(
         self,
@@ -670,6 +672,9 @@ class CarlaServerManager:
         self._reused = False  # True when we connected to an existing server
         self._launcher = None  # The launcher start() last ran.
         self._in_process = None  # The in-process simulator start() loaded.
+        # Whether the server _check_client_matches last reached reports
+        # itself as mini-carla, whatever the backend (#4344).
+        self._reached_mini_carla = False
 
     # ------------------------------------------------------------------
     # Public API
@@ -1273,6 +1278,12 @@ class CarlaServerManager:
                 ", ".join(self.engine_settings),
             )
 
+    def _checks_mini_carla(self) -> bool:
+        """Whether the server reached is to be checked as a mini-carla: the
+        backend says it is, or, on another backend, its version did when
+        :meth:`_check_client_matches` read it (#4344)."""
+        return self.backend == BACKEND_MINI_CARLA or self._reached_mini_carla
+
     def _maps_dir_names(self) -> List[str]:
         """The short names of the maps :attr:`mini_carla_maps_dir` offers
         (as :meth:`_mini_carla_maps` links them), less those :meth:`serve_map`
@@ -1290,8 +1301,11 @@ class CarlaServerManager:
         run may load another one), so one the reused server lacks is only
         warned about. A server that does not answer the question is reused
         with a warning.
+
+        Checked too on another backend when the server reached reports
+        itself as mini-carla (:meth:`_checks_mini_carla`).
         """
-        if self.backend != BACKEND_MINI_CARLA:
+        if not self._checks_mini_carla():
             return
         needed = list(self._maps)
         offered = self._maps_dir_names()
@@ -1354,8 +1368,11 @@ class CarlaServerManager:
         :attr:`SNAPSHOT_ATTEMPTS` times in all. A server whose world keeps
         changing, that sends no snapshot within :attr:`SNAPSHOT_WAIT_S`, or
         that does not answer cannot tell, and is reused with a warning.
+
+        Checked too on another backend when the server reached reports
+        itself as mini-carla (:meth:`_checks_mini_carla`).
         """
-        if self.backend != BACKEND_MINI_CARLA:
+        if not self._checks_mini_carla():
             return
         where = _host_port(self.host, self.port)
         try:
@@ -1440,11 +1457,18 @@ class CarlaServerManager:
         check is about the branch, not about reaching the server.
 
         With ``backend="mini_carla"`` the client must be the one mini-carla
-        speaks to (:func:`~.carla_release.backend_client_problem`).
+        speaks to (:func:`~.carla_release.backend_client_problem`).  So must
+        it on another backend when the server reached reports itself as
+        mini-carla (:data:`~.carla_release.MINI_CARLA_VERSION_TAG`), whose
+        version is of the 1.0 client's family: a mini-carla left running on
+        the port would otherwise be reused through the 1.0 client, which
+        times out waiting for its world (#4344).  With the client it needs,
+        it is reused and checked as one (:meth:`_checks_mini_carla`).
         """
         backend_problem = backend_client_problem(self.backend)
         if backend_problem is not None:
             raise RuntimeError(backend_problem)
+        self._reached_mini_carla = False
         # Whether it is mini-carla, which steers by its vehicles' own wheels
         # (carla_release.server_is_mini_carla): a check that cannot read the
         # version forgets an earlier server's, unless this one is mini-carla.
@@ -1458,10 +1482,32 @@ class CarlaServerManager:
             if self.backend == BACKEND_MINI_CARLA:
                 note_server_version(MINI_CARLA_VERSION_TAG)
             return
-        note_server_version(str(versions[1]))
+        server_version = str(versions[1])
+        note_server_version(server_version)
+        if (
+            self.backend != BACKEND_MINI_CARLA
+            and MINI_CARLA_VERSION_TAG in server_version
+        ):
+            if backend_client_problem(BACKEND_MINI_CARLA) is not None:
+                raise RuntimeError(self._reached_mini_carla_problem(server_version))
+            self._reached_mini_carla = True
         problem = client_server_mismatch(*versions)
         if problem is not None:
             raise RuntimeError(problem)
+
+    def _reached_mini_carla_problem(self, server_version: str) -> str:
+        """Why the mini-carla reached on another backend cannot be used
+        with the client selected (#4344)."""
+        selected = os.environ.get(CARLA_REF_ENV, "").strip() or "ue5-dev"
+        return (
+            f"The server at {_host_port(self.host, self.port)} is mini-carla "
+            f"(version {server_version}), but server.backend={self.backend} and "
+            f"the client selected is {CARLA_REF_ENV}={selected}: mini-carla "
+            f"speaks LibCarla {MINI_CARLA_CLIENT_REF}'s RPC, so the run would "
+            "time out waiting for its world. Run with server=mini_carla (which "
+            f"selects the {MINI_CARLA_CLIENT_REF} client), or stop that server "
+            "or choose another server.port."
+        )
 
     def _log_hint(self) -> str:
         """Where the launched CARLA's own log is, as an error points to it
