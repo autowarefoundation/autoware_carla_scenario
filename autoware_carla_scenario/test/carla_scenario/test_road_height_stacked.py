@@ -99,15 +99,39 @@ def _no_props_standing() -> Iterator[None]:
 
 class TestRoadHeight:
     def test_a_zero_hint_reads_the_deck_nearest_zero(self) -> None:
-        height = road_height(_StackedMap())  # type: ignore[arg-type]
+        height = road_height(_World())  # type: ignore[arg-type]
         assert height(X, Y, 0.0) == pytest.approx(UPPER_Z)
 
     def test_a_hint_reads_the_road_nearest_it(self) -> None:
-        stacked = _StackedMap()
-        height = road_height(stacked)  # type: ignore[arg-type]
+        world = _World()
+        height = road_height(world)  # type: ignore[arg-type]
         assert height(X, Y, -8.47) == pytest.approx(LOWER_Z)
         assert height(X, Y, -1.51) == pytest.approx(UPPER_Z)
-        assert stacked.queried == pytest.approx([-8.47, -1.51])
+        assert world.map.queried == pytest.approx([-8.47, -1.51])
+
+    def test_the_simulators_surface_is_read_down_from_that_deck(self) -> None:
+        """The height is the simulator's surface under the deck the map picks,
+        not the waypoint's -- the road's reference line, LibCarla reading no
+        superelevation (#4317): a ray cast down from above that deck."""
+        world = _World()
+        rays: list[tuple[float, float]] = []
+
+        def ground_projection(location: Any, distance: float) -> Any:
+            rays.append((float(location.z), distance))
+            return SimpleNamespace(location=SimpleNamespace(z=LOWER_Z + 0.4))
+
+        world.ground_projection = ground_projection  # type: ignore[attr-defined]
+        height = road_height(world)  # type: ignore[arg-type]
+        assert height(X, Y, -8.47) == pytest.approx(LOWER_Z + 0.4)
+        assert rays == [pytest.approx((LOWER_Z + 5.0, 10.0))]
+        # Nothing hit, or a vehicle standing there: the waypoint's height.
+        world.ground_projection = lambda location, distance: None  # type: ignore[attr-defined]
+        assert height(X, Y, -8.47) == pytest.approx(LOWER_Z)
+        world.ground_projection = lambda location, distance: SimpleNamespace(  # type: ignore[attr-defined]
+            location=SimpleNamespace(z=LOWER_Z + 1.5),
+            label=carla.CityObjectLabel.Car,
+        )
+        assert height(X, Y, -8.47) == pytest.approx(LOWER_Z)
 
 
 class TestTrajectory:
@@ -121,7 +145,7 @@ class TestTrajectory:
             "t",
             [TrajectoryVertex(position, None) for position in vertices],
         )
-        ground = road_height(_StackedMap())  # type: ignore[arg-type]
+        ground = road_height(_World())  # type: ignore[arg-type]
         return list(resolve_trajectory(trajectory, ground, resolve=self._resolve).zs)
 
     def test_a_vertex_without_a_height_stays_on_the_road_of_the_last_known(
@@ -160,7 +184,7 @@ class TestProp:
         """The construction zone's path: the ground fetched once for every
         prop, each read near its own place's height."""
         world = _World()
-        ground = road_height(world.map)  # type: ignore[arg-type]
+        ground = road_height(world)  # type: ignore[arg-type]
         library = world.get_blueprint_library()
         for name, z in (("low", -8.47), ("high", -1.51)):
             SpawnAction(name=name, position=CarlaWorldPose(X, Y, z)).apply(
@@ -187,6 +211,7 @@ class TestEntityPositionDistance:
         actor.get_location.return_value = carla.Location(X, Y, -8.0)
         world = MagicMock()
         world.get_actors.return_value = [actor]
+        world.ground_projection.return_value = None
         with (
             patch(
                 "autoware_carla_scenario.trajectory.resolve.resolve_position",

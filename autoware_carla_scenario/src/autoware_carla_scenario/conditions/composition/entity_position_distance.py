@@ -226,7 +226,6 @@ class EntityPositionDistanceCondition(CompositionCondition):
         target = self._target
         if self._unplaced or (target is not None and not self._follows):
             return target
-        from ...coordinate.map_manager import run_carla_map  # noqa: PLC0415
         from ...trajectory.resolve import (  # noqa: PLC0415
             resolve_along_lane,
             resolve_position,
@@ -257,7 +256,7 @@ class EntityPositionDistanceCondition(CompositionCondition):
         if z is not None:
             height = float(z)
         else:
-            surface = road_height(run_carla_map(world))(float(x), float(y), z_hint)
+            surface = road_height(world)(float(x), float(y), z_hint)
             if surface is not None:
                 height = float(surface)
             else:

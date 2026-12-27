@@ -35,12 +35,15 @@ class _Rotation:
 
 
 class _Location:
-    def __init__(self, x: float = 0.0, y: float = 0.0) -> None:
+    def __init__(self, x: float = 0.0, y: float = 0.0, z: float = 0.0) -> None:
         self.x = x
         self.y = y
+        self.z = z
 
     def distance(self, other: "_Location") -> float:
-        return ((self.x - other.x) ** 2 + (self.y - other.y) ** 2) ** 0.5
+        return (
+            (self.x - other.x) ** 2 + (self.y - other.y) ** 2 + (self.z - other.z) ** 2
+        ) ** 0.5
 
 
 class _Transform:
@@ -275,6 +278,14 @@ class TestLaneChangeFinished:
         """
         vehicle = self._mid_manoeuvre(1, 2, offset=0.0, yaw=45.0)
         assert vehicle.lane_change_finished(_World(_Map(None))) is False
+
+    def test_a_banked_lane_is_centred_across_the_ground(self) -> None:
+        """The waypoint's height is its road's reference line's: LibCarla
+        reads no superelevation, so on a banked lane the vehicle stands off it
+        in height, by 0.76 m on a roadgen map (#4317).  Not off the centre."""
+        vehicle = self._mid_manoeuvre(1, 2, offset=0.1, yaw=1.0)
+        vehicle._lane_change_map = _Map(_Waypoint(1, 2, _Location(0.1, 0.0, 0.76), 0.0))
+        assert vehicle.lane_change_finished(_World(_Map(None))) is True
 
     def test_too_far_from_the_lane_centre_is_not_finished(self) -> None:
         vehicle = self._mid_manoeuvre(1, 2, offset=5.0, yaw=0.0)

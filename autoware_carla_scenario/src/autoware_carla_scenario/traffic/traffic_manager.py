@@ -1580,9 +1580,11 @@ class TrafficManagerBackend(TrafficBackend):
             return False
 
         # ``get_waypoint`` projects onto the lane centre, so the distance to it
-        # is the lateral offset.
+        # across the ground is the lateral offset: its height is the road's
+        # reference line's (LibCarla reads no superelevation), off a banked
+        # lane by up to 0.76 m (autoware_carla_scenario#4317).
         if (
-            transform.location.distance(waypoint.transform.location)
+            _ground_distance(transform.location, waypoint.transform.location)
             > LANE_CHANGE_CENTER_TOLERANCE_M
         ):
             return False

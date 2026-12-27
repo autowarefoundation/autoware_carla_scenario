@@ -414,17 +414,44 @@ def heading_without_yaw(
 
 
 def road_height(
-    carla_map: carla.Map,
+    world: carla.World,
 ) -> Callable[[float, float, float], Optional[float]]:
-    """The road surface's height under a point, read from *carla_map*.
+    """The road surface's height under a point, as the simulator has it.
 
-    The callable returned takes ``(x, y, z_hint)``.  CARLA projects a point
-    onto the road nearest it in 3D, so where roads are stacked (an overpass
-    over a lower road) the deck read is the one nearest *z_hint*: give it the
-    height the caller already knows of the point (a resolved pose's, the last
-    known vertex's), or 0 when it knows none.
+    The callable returned takes ``(x, y, z_hint)``.  The run's map picks the
+    road: CARLA projects a point onto the road nearest it in 3D, so where
+    roads are stacked (an overpass over a lower road) the deck read is the
+    one nearest *z_hint* -- give it the height the caller already knows of the
+    point (a resolved pose's, the last known vertex's), or 0 when it knows
+    none.  The height is then the simulator's own surface there, a ray cast
+    down onto it from that deck (``World.ground_projection``, from
+    :class:`~..coordinate.snap.GroundProjectionConfig`'s distances): a
+    waypoint's height is its road's reference line, as LibCarla reads no
+    OpenDRIVE superelevation, and a lane on a banked road is off it by its
+    offset times the bank's tangent (0.76 m on a roadgen map,
+    autoware_carla_scenario#4317).  The waypoint's height where the ray
+    finds nothing, finds an actor standing there (a vehicle's roof is not the
+    road), or the simulator has no ground projection.
     """
     import typesafe_carla.carla as carla  # noqa: PLC0415
+
+    from ..coordinate.map_manager import run_carla_map  # noqa: PLC0415
+    from ..coordinate.snap import GroundProjectionConfig  # noqa: PLC0415
+
+    carla_map = run_carla_map(world)
+    ray = GroundProjectionConfig()
+    label = carla.CityObjectLabel
+    actors = {
+        label.Car,
+        label.Truck,
+        label.Bus,
+        label.Motorcycle,
+        label.Bicycle,
+        label.Rider,
+        label.Pedestrians,
+        label.Train,
+        label.Dynamic,
+    }
 
     def height(x: float, y: float, z_hint: float = 0.0) -> Optional[float]:
         try:
@@ -435,22 +462,29 @@ def road_height(
             return None
         if waypoint is None:
             return None
-        return float(waypoint.transform.location.z)
+        deck = float(waypoint.transform.location.z)
+        try:
+            hit = world.ground_projection(
+                carla.Location(x=x, y=y, z=deck + ray.ray_distance_upper),
+                ray.ray_distance_upper + ray.ray_distance_lower,
+            )
+        except (AttributeError, RuntimeError, TypeError):
+            return deck
+        if hit is None or getattr(hit, "label", None) in actors:
+            return deck
+        return float(hit.location.z)
 
     return height
 
 
 def road_height_near(world: carla.World, x: float, y: float, hint: float) -> float:
-    """The road surface's height under CARLA ``(x, y)``, read near *hint* from
-    the run's map (:func:`road_height`, as a trajectory reads a vertex without
-    a height); *hint* where CARLA has no road there."""
-    from ..coordinate.map_manager import run_carla_map  # noqa: PLC0415
-
+    """The road surface's height under CARLA ``(x, y)``, read near *hint*
+    (:func:`road_height`, as a trajectory reads a vertex without a height);
+    *hint* where CARLA has no road there."""
     try:
-        carla_map = run_carla_map(world)
+        surface = road_height(world)(x, y, hint)
     except (AttributeError, RuntimeError):
         return hint
-    surface = road_height(carla_map)(x, y, hint)
     if surface is None:
         return hint
     return float(surface)
