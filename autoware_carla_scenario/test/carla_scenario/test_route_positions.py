@@ -380,6 +380,39 @@ class TestRouteLanePose:
         with pytest.raises(ValueError, match="no junction 1"):
             resolve_route_pose(RouteLanePose(anchor="junction:1:entry"), frame)
 
+    def test_past_the_end_it_follows_the_one_way_the_lane_goes_on(
+        self, frame: RouteFrame
+    ) -> None:
+        # The route ends at x = 60 on E_OUT1, which E_OUT2 alone follows.
+        pose = resolve_route_pose(RouteLanePose(ds=5.0, anchor="end"), frame)
+        assert isinstance(pose, Lanelet2Pose)
+        assert pose.lanelet_id == rm.E_OUT2 and pose.s == pytest.approx(5.0)
+
+    def test_past_the_end_at_a_junctions_entry_it_is_refused(
+        self, road: tuple[Any, Any]
+    ) -> None:
+        # Ending where W_IN2 meets the junction, whose straight, left and
+        # right lanelets all follow it: which one the lane goes on along is
+        # not known, and the straightest start may be a turn's.
+        match = RouteMatch(
+            (rm.W_IN1, rm.W_IN2),
+            40.0,
+            50.0,
+            (RouteSegmentMatch("lane", 0.0, 60.0, (rm.W_IN1, rm.W_IN2)),),
+        )
+        frame = RouteFrame(match, *road)
+        assert frame.length == pytest.approx(60.0)
+        for pose in (
+            RouteLanePose(ds=5.0, anchor="end"),
+            RouteOppositePose(ds=5.0, anchor="end"),
+            RouteRoadsidePose(ds=5.0, anchor="end"),
+        ):
+            with pytest.raises(ValueError, match="5.00 m past the route's end"):
+                resolve_route_pose(pose, frame)
+        # At the end itself, and before it, the pose is on the route.
+        at_end = resolve_route_pose(RouteLanePose(anchor="end"), frame)
+        assert isinstance(at_end, Lanelet2Pose) and at_end.lanelet_id == rm.W_IN2
+
     def test_the_pose_refuses_a_bad_value(self) -> None:
         with pytest.raises(ValueError, match="whole number"):
             RouteLanePose(d_lane=1.5)  # type: ignore[arg-type]

@@ -125,15 +125,19 @@ class RouteFrame:
 
     # -- route s to the map ----------------------------------------------------
 
-    def locate(self, s: float) -> tuple[int, float]:
+    def locate(self, s: float, *, one_way_ahead: bool = False) -> tuple[int, float]:
         """``(lanelet_id, s)`` of route s *s*.
 
         Before the route's start the lane is followed backwards from it, past
         its end forwards, the straightest way (as a
         :class:`~autoware_carla_scenario.trajectory.RelativeLanePose` is).
+        With *one_way_ahead*, past the end only while one lanelet follows
+        (:func:`~autoware_carla_scenario.trajectory.relative_lane.advance_along_lane`):
+        a route pose there is placed on the way the lane goes on, or refused.
 
         Raises:
-            ValueError: If that runs off the map.
+            ValueError: If that runs off the map, or, with *one_way_ahead*,
+                past the end comes to a lanelet that several follow.
         """
         if s < 0.0:
             return advance_along_lane(
@@ -146,6 +150,7 @@ class RouteFrame:
                 self.match.lanelet_ids[-1],
                 self.match.end_s,
                 s - self.length,
+                one_way_ahead=one_way_ahead,
             )
         index = max(0, bisect.bisect_right(self._offsets, s) - 1)
         lanelet = self.lanelets[index]
