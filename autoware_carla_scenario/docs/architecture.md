@@ -1003,7 +1003,15 @@ way (#2805): it sets the named phase's lights, and the run's first tick starts
 the cycle in that phase, for its full `duration_seconds`, without setting them
 again. The wait is not counted against it, and a controller offset from this one
 measures its delay from the run's first tick. A jump during the run starts the
-phase's duration at the jump.
+phase's duration at the jump, and its phase counts as shown on the tick the jump
+lands, once, a 0 s phase included (#4258). A pre-tick action's jump lands ahead
+of the controller's own tick: the pre-tick actions after it see its phase as
+the current one, and the tick then leaves a 0 s phase at once and counts it as
+passed, for the reads until the next tick, as it counts a 0 s phase the cycle
+passes. A post-tick action's jump is the current phase for every read until
+then. Of two pre-tick jumps in one tick only the last counts past the tick. The
+action's `timing` must match where it is registered, since it tells the
+controller which of the two its jump is.
 
 A `traffic_signal` card on a light a controller's phases drive therefore holds
 only **until that controller's next phase change**, which sets every light the
@@ -1030,7 +1038,11 @@ own cycle, unfrozen). So a phase may name only what changes, as long as what it
 carries over is safe: the validator judges each phase on the colours it
 actually shows, walking the cycle in order and round from its last phase to its
 first. A jump enters its phase with whatever the phase before the jump left, so
-a phase meant as a jump target is best written whole.
+a phase meant as a jump target is best written whole. A 0 s phase the cycle
+passes sets no light, but a jump to one sets its lights at the jump, though the
+cycle leaves it within the tick: a signal it names that the next phase leaves
+out keeps the jumped colour. The validator's walk follows the cycle's order and
+does not see jumps.
 
 A `reference` offsets one controller's start from another's, which is how a
 progressive system — a green wave — is written. The offsets are declared;

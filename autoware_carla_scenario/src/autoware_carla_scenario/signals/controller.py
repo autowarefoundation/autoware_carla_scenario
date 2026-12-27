@@ -45,6 +45,29 @@ remembers the phase, and the first tick starts the cycle in it, for its full
 duration from the run's start.  Anchoring it at the jump instead would count the
 wait for the ego as time spent in it, and start the run phases or cycles later.
 
+A jump during the run is shown on the tick it lands, once
+---------------------------------------------------------
+A run-time jump is anchored at the jump, and :meth:`SignalController.showed`
+counts its phase for the conditions read after it (#4258).  A jump by a
+pre-tick action lands before the controller's own tick in the same tick -- the
+runner runs pre-tick actions before pre-tick callbacks -- so the pre-tick
+actions after the jumping one see its phase as the current one, and a 0 s phase
+it jumps to is then left by that tick at once.  The tick counts it as passed,
+so from there it is read as a phase the schedule passes is: by the post-tick
+actions and the pass conditions of that tick and the pre-tick actions of the
+next, until the next tick.  A jump to a longer phase is counted by being the
+current phase.  A jump by a post-tick action lands after the tick, so its phase
+is the current one for everything read until the next tick, which leaves a 0 s
+one without counting it again.  Of two pre-tick jumps in one tick only the
+last is counted past the tick: the first was left by the second, and only the
+reads between the two saw it.
+
+Unlike a 0 s phase the schedule passes, which sets no light, a 0 s phase a
+jump lands in sets its lights at the jump (:meth:`SignalController.change_phase_to`),
+and the phase the tick ends in sets only what it states: a signal the jumped
+phase names that the next phase leaves out keeps the jumped colour.  The
+document's validator walks the cycle in its own order and does not see it.
+
 Time is the world's
 -------------------
 Durations are simulated seconds, read from the world rather than from a wall
@@ -221,6 +244,10 @@ class SignalController:
     #: Whether :meth:`tick` has run: a jump before it is the init phase's,
     #: one after it the run's.
     _ticked: bool = field(default=False, init=False, repr=False)
+    #: Whether the current phase was entered by a run-time jump made ahead of
+    #: the next :meth:`tick` in the same tick (a pre-tick action), so that tick
+    #: counts it as passed if it leaves it at once -- a 0 s phase (#4258).
+    _jumped: bool = field(default=False, init=False, repr=False)
 
     def __post_init__(self) -> None:
         # A cycle of no phases has nothing to show, and its first tick would
@@ -265,7 +292,8 @@ class SignalController:
         clearance, or any phase after a long gap -- is never
         :attr:`current_phase`, so a condition asking only that would wait
         for it forever.  It did happen, though, on that tick, and this
-        counts it for that tick (#935).
+        counts it for that tick (#935).  So does a 0 s phase a pre-tick
+        action jumped to, which the same tick leaves at once (#4258).
         """
         current = self.current_phase
         if current is not None and current.name == phase_name:
@@ -323,7 +351,10 @@ class SignalController:
         number of ticks is not rounded up phase after phase, and controllers
         offset from one another keep their offset.  The lights are set once,
         for the phase the tick ends in: the ones passed over set no light, so
-        nothing they state is carried on.  The tick
+        nothing they state is carried on -- except a 0 s phase a run-time jump
+        landed in, whose lights :meth:`change_phase_to` set at the jump, so a
+        signal it names that the phase the tick ends in leaves out keeps the
+        jumped colour.  The tick
         that starts the cycle sets none when :meth:`prime` already showed the
         phase it ends in.
 
@@ -331,10 +362,17 @@ class SignalController:
         is the one the cycle starts in, now, as a jump during the run starts
         it at once -- delay or not -- and for its full duration: the wait
         before the run is not counted against it.
+
+        A phase a run-time jump made ahead of this tick put the cycle in (a
+        pre-tick action's, :meth:`change_phase_to`) counts as passed when this
+        tick leaves it at once -- a 0 s phase -- since no condition has read
+        it yet (#4258).
         """
         now = world_seconds(world)
         self._passed = []
         self._ticked = True
+        jumped = self._jumped
+        self._jumped = False
 
         entering = self._current is None
         if entering:
@@ -348,13 +386,15 @@ class SignalController:
                     return
                 self._enter(0, start)
 
-        changed = self._advance(now, entering)
+        changed = self._advance(now, entering, jumped)
         primed = self._primed
         self._primed = False
         if changed or (entering and not primed):
             _apply(self.phases[self._index()], world, self.name)
 
-    def change_phase_to(self, phase_name: str, world: "carla.World") -> bool:
+    def change_phase_to(
+        self, phase_name: str, world: "carla.World", *, pre_tick: bool = True
+    ) -> bool:
         """Jump to the named phase, restarting its duration from now.
 
         This is what an action does.  The cycle carries on from there, so a
@@ -370,6 +410,36 @@ class SignalController:
         it, and controllers offset from this one would measure their delay from
         the init phase rather than from the run.
 
+        During the run the phase is shown on the tick the jump lands, once
+        (#4258).  A pre-tick action's jump lands ahead of this tick's
+        :meth:`tick`, which leaves a 0 s phase at once; that tick counts it as
+        passed, so :meth:`showed` reports it to the conditions read until the
+        next tick, as it does a phase the schedule passed.  A post-tick
+        action's jump lands after the tick, and its phase is the current one
+        for every condition read until the next tick, which then leaves a 0 s
+        one without counting it again.  Of two pre-tick jumps in one tick,
+        only the last is counted by the tick: the earlier one's phase was
+        the current one only for the reads between the two jumps.
+
+        Args:
+            phase_name: The phase to jump to.
+            world: The world whose lights the phase sets, and whose clock the
+                jump is anchored on.
+            pre_tick: Whether the jump is made ahead of this tick's
+                :meth:`tick` -- by a pre-tick action, or anything else that
+                runs before the controller's pre-tick callback.  ``False`` for
+                a post-tick action's.  No difference before the first tick.
+                It must match where the caller runs:
+                :class:`~autoware_carla_scenario.TrafficSignalControllerAction`
+                passes it from its ``timing``, which is right only while the
+                action is registered with the matching
+                ``register_pre_tick`` or ``register_post_tick`` of
+                :class:`~autoware_carla_scenario.scenario_base.BaseScenario`
+                (a scenario document's cards are registered by their
+                ``timing``).  A pre-tick jump said to be post-tick is
+                never counted when its 0 s phase is left; a post-tick one said
+                to be pre-tick is counted a second tick.
+
         Returns:
             ``True`` when the phase was found and applied.
         """
@@ -384,6 +454,7 @@ class SignalController:
                 # decision taken on this tick, and the cycle runs on from it.
                 self._enter(index, world_seconds(world))
                 self._primed = False
+                self._jumped = pre_tick
                 _apply(phase, world, self.name)
                 return True
         logger.warning(
@@ -446,7 +517,7 @@ class SignalController:
             return None
         return reference_started + self.delay_seconds
 
-    def _advance(self, now: float, entering: bool) -> bool:
+    def _advance(self, now: float, entering: bool, jumped: bool = False) -> bool:
         """Move to the phase the schedule says is showing at *now*.
 
         Every boundary is the previous one plus the phase's duration, so the
@@ -458,6 +529,11 @@ class SignalController:
         (the validator rejects negative durations but allows every phase to be
         zero), and walking it until it is due would never end.  It moves one
         phase per tick instead, anchored to that tick.
+
+        *jumped* says the phase the tick began in was entered by a jump made
+        ahead of it in this tick (:meth:`change_phase_to`): no condition has
+        read it yet, so leaving it counts it as passed, as a phase entered
+        within the tick is (#4258).
         """
         current = self._index()
         count = len(self.phases)
@@ -477,6 +553,8 @@ class SignalController:
             if now - self._phase_started_at >= (
                 self.phases[current].duration_seconds - tolerance
             ):
+                if jumped:
+                    self._passed.append(current)
                 self._enter((current + 1) % count, now)
                 return True
             return False
@@ -504,9 +582,10 @@ class SignalController:
                 break
             started += self.phases[current].duration_seconds
             # The phase the tick began in was shown on earlier ticks, unless
-            # the cycle only starts now; every later one is entered and left
-            # within this tick.  After a skip, every phase is passed already.
-            if (changed or entering) and not skipped:
+            # the cycle only starts now or a jump ahead of this tick put it
+            # there (#4258); every later one is entered and left within this
+            # tick.  After a skip, every phase is passed already.
+            if (changed or entering or jumped) and not skipped:
                 self._passed.append(current)
             current = (current + 1) % count
             changed = True

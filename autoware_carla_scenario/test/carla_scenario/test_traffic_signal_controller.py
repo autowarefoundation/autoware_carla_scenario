@@ -16,6 +16,8 @@ import typesafe_carla.carla as carla
 import pytest
 
 from autoware_carla_scenario import (
+    ElapsedTimeCondition,
+    TickTiming,
     TrafficSignalControllerAction,
     TrafficSignalControllerCondition,
 )
@@ -1763,6 +1765,281 @@ class TestAJumpInTheInitPhase:
         assert second.current_phase is not None
         assert second.current_phase.name == "stop"
         assert second.started_at == 2.0
+
+
+def _go_clear_stop(go_seconds: float = 10.0) -> SignalController:
+    """The issue's controller: ``go``, a 0 s ``clear``, then ``stop`` (#4258)."""
+    return SignalController(
+        name="crossing",
+        phases=(
+            Phase("go", go_seconds, (PhaseState(_NORTH, "green"),)),
+            Phase("clear", 0.0, (PhaseState(_NORTH, "yellow"),)),
+            Phase("stop", 10.0, (PhaseState(_NORTH, "red"),)),
+        ),
+    )
+
+
+def _run_loop(
+    controller: SignalController,
+    world: _World,
+    condition: TrafficSignalControllerCondition,
+    until: float,
+    *,
+    pre_tick: tuple[TrafficSignalControllerAction, ...] = (),
+    post_tick: tuple[TrafficSignalControllerAction, ...] = (),
+) -> list[tuple[str, float]]:
+    """Run the runner's tick loop at 0.5 s, and say where *condition* fired.
+
+    In ``ScenarioRunner``'s order: the pre-tick actions, then the pre-tick
+    callbacks (the controller's tick), the world's tick, then the post-tick
+    actions and the pass conditions.  *condition* is read where a condition is
+    read: ahead of the pre-tick actions (``"pre"``, as a pre-tick action's
+    trigger the actions before it see) and after the post-tick actions
+    (``"post"``, as a pass condition).  Returns the reads that fired.
+    """
+    fired: list[tuple[str, float]] = []
+    while world.now <= until + 1e-9:
+        pre_tick_elapsed = world.now
+        if condition.check(cast(Any, world), pre_tick_elapsed) is not None:
+            fired.append(("pre", pre_tick_elapsed))
+        for action in pre_tick:
+            action.tick(cast(Any, world), pre_tick_elapsed)
+        controller.tick(cast(Any, world))
+        world.now = round(world.now + 0.5, 6)
+        elapsed = world.now
+        for action in post_tick:
+            action.tick(cast(Any, world), elapsed)
+        if condition.check(cast(Any, world), elapsed) is not None:
+            fired.append(("post", elapsed))
+    return fired
+
+
+def _jump(phase: str, at: float, timing: TickTiming) -> TrafficSignalControllerAction:
+    return TrafficSignalControllerAction(
+        controller="crossing",
+        phase=phase,
+        condition=ElapsedTimeCondition(at, label="at"),
+        timing=timing,
+        label="jump",
+    )
+
+
+class TestARunTimeJumpIsShownOnce:
+    """A run-time jump's phase counts as shown on the tick it lands, once (#4258).
+
+    A pre-tick action's jump lands ahead of the controller's tick, which
+    leaves a 0 s phase at once; it is counted for the same reads as a 0 s
+    phase the cycle passes -- the pass conditions after that tick and the
+    pre-tick triggers of the next one -- and for no others.
+    """
+
+    def test_a_phase_the_cycle_passes_is_read_once(
+        self, junction: dict[int, MagicMock]
+    ) -> None:
+        """The reference: what #935 gives a 0 s phase the schedule passes."""
+        controller = _go_clear_stop(go_seconds=2.0)
+        register_signal_controller(controller)
+        clear = TrafficSignalControllerCondition(
+            controller="crossing", phase="clear", label="clear"
+        )
+
+        fired = _run_loop(controller, _World(), clear, 5.0)
+
+        # The tick that began at 2.0 passed it.
+        assert fired == [("post", 2.5), ("pre", 2.5)]
+
+    def test_a_pre_tick_jump_to_a_0_s_phase_fires_once(
+        self, junction: dict[int, MagicMock]
+    ) -> None:
+        """The issue's case: it used to fire never."""
+        controller = _go_clear_stop()
+        register_signal_controller(controller)
+        clear = TrafficSignalControllerCondition(
+            controller="crossing", phase="clear", label="clear"
+        )
+        world = _World()
+
+        fired = _run_loop(
+            controller,
+            world,
+            clear,
+            5.0,
+            pre_tick=(_jump("clear", 1.5, TickTiming.PRE_TICK),),
+        )
+
+        # The tick that began at 1.5 jumped and left it: the reads after it,
+        # until the next tick, see it -- as for a phase the cycle passes.
+        assert fired == [("post", 2.0), ("pre", 2.0)]
+        assert controller.current_phase is not None
+        assert controller.current_phase.name == "stop"
+
+    def test_a_post_tick_jump_to_a_0_s_phase_fires_once(
+        self, junction: dict[int, MagicMock]
+    ) -> None:
+        """It is the current phase until the next tick, which does not count
+        it again on leaving it."""
+        controller = _go_clear_stop()
+        register_signal_controller(controller)
+        clear = TrafficSignalControllerCondition(
+            controller="crossing", phase="clear", label="clear"
+        )
+
+        fired = _run_loop(
+            controller,
+            _World(),
+            clear,
+            5.0,
+            post_tick=(_jump("clear", 1.5, TickTiming.POST_TICK),),
+        )
+
+        assert fired == [("post", 1.5), ("pre", 1.5)]
+
+    @pytest.mark.parametrize("timing", [TickTiming.PRE_TICK, TickTiming.POST_TICK])
+    def test_a_jump_to_a_longer_phase_is_shown_by_being_current(
+        self, junction: dict[int, MagicMock], timing: TickTiming
+    ) -> None:
+        """Not counted as passed too, and not when the cycle leaves it later."""
+        controller = _go_clear_stop()
+        register_signal_controller(controller)
+        stop = TrafficSignalControllerCondition(
+            controller="crossing", phase="stop", label="stop"
+        )
+        action = _jump("stop", 1.5, timing)
+        world = _World()
+        pre = (action,) if timing is TickTiming.PRE_TICK else ()
+        post = (action,) if timing is TickTiming.POST_TICK else ()
+
+        _run_loop(controller, world, stop, 2.0, pre_tick=pre, post_tick=post)
+        assert controller.current_phase is not None
+        assert controller.current_phase.name == "stop"
+        assert controller._passed == []
+
+        # 10 s from the jump at 1.5, the cycle moves on to "go": "stop" was
+        # shown all along, so the tick that leaves it does not count it.
+        fired = _run_loop(controller, world, stop, 12.0, pre_tick=pre, post_tick=post)
+        assert fired[-1] == ("pre", 11.5)
+        assert controller.current_phase.name == "go"
+        assert not controller.showed("stop")
+
+    def test_a_jump_is_counted_on_its_own_tick_only(
+        self, junction: dict[int, MagicMock]
+    ) -> None:
+        """The tick after the landing tick does not count it again."""
+        controller = _go_clear_stop()
+        world = _World()
+        controller.tick(world)
+        world.now = 1.0
+        assert controller.change_phase_to("clear", world)
+        controller.tick(world)
+        assert controller.showed("clear")
+
+        world.now = 1.5
+        controller.tick(world)
+        assert not controller.showed("clear")
+
+    def test_of_two_pre_tick_jumps_in_one_tick_only_the_last_counts(
+        self, junction: dict[int, MagicMock]
+    ) -> None:
+        """The first jump's phase was current only between the two jumps."""
+        controller = SignalController(
+            name="crossing",
+            phases=(
+                Phase("go", 10.0, (PhaseState(_NORTH, "green"),)),
+                Phase("clear", 0.0, (PhaseState(_NORTH, "yellow"),)),
+                Phase("flash", 0.0, (PhaseState(_NORTH, "off"),)),
+                Phase("stop", 10.0, (PhaseState(_NORTH, "red"),)),
+            ),
+        )
+        world = _World()
+        controller.tick(world)
+        world.now = 1.0
+        assert controller.change_phase_to("clear", world)
+        assert controller.change_phase_to("flash", world)
+        controller.tick(world)
+
+        assert controller.current_phase is not None
+        assert controller.current_phase.name == "stop"
+        assert controller.showed("flash")
+        assert not controller.showed("clear")
+
+    def test_a_post_tick_jump_is_not_counted_by_the_next_tick(
+        self, junction: dict[int, MagicMock]
+    ) -> None:
+        controller = _go_clear_stop()
+        world = _World()
+        controller.tick(world)
+        world.now = 1.0
+        assert controller.change_phase_to("clear", world, pre_tick=False)
+        assert controller.showed("clear")
+        controller.tick(world)
+        assert controller.current_phase is not None
+        assert controller.current_phase.name == "stop"
+        assert not controller.showed("clear")
+
+    def test_a_jump_in_an_all_zero_cycle_is_counted(
+        self, junction: dict[int, MagicMock]
+    ) -> None:
+        """The cycle that moves one phase a tick leaves the jumped one at once."""
+        controller = SignalController(
+            name="crossing",
+            phases=(
+                Phase("a", 0.0, (PhaseState(_NORTH, "green"),)),
+                Phase("b", 0.0, (PhaseState(_NORTH, "red"),)),
+                Phase("c", 0.0, (PhaseState(_NORTH, "yellow"),)),
+            ),
+        )
+        world = _World()
+        controller.tick(world)
+        world.now = 0.5
+        assert controller.change_phase_to("b", world)
+        controller.tick(world)
+
+        assert controller.current_phase is not None
+        assert controller.current_phase.name == "c"
+        assert controller.showed("b")
+        assert not controller.showed("a")
+
+    def test_the_lights_end_the_tick_in_the_phase_after_it(
+        self, junction: dict[int, MagicMock]
+    ) -> None:
+        """Counted, but passed over like a 0 s phase the cycle passes: the
+        phase the tick ends in sets the lights last."""
+        controller = _go_clear_stop()
+        world = _World()
+        controller.tick(world)
+        north = junction[_NORTH]
+        north.set_state.reset_mock()
+
+        world.now = 1.5
+        controller.change_phase_to("clear", world)
+        controller.tick(world)
+
+        assert north.set_state.call_args_list[-1].args == (_RED,)
+
+    def test_a_signal_the_next_phase_leaves_out_keeps_the_jumped_colour(
+        self, junction: dict[int, MagicMock]
+    ) -> None:
+        """Unlike a 0 s phase the cycle passes, which sets no light."""
+        controller = SignalController(
+            name="crossing",
+            phases=(
+                Phase("go", 10.0, (PhaseState(_NORTH, "green"),)),
+                Phase("clear", 0.0, (PhaseState(_EAST, "yellow"),)),
+                Phase("stop", 10.0, (PhaseState(_NORTH, "red"),)),
+            ),
+        )
+        world = _World()
+        controller.tick(world)
+        east = junction[_EAST]
+        east.set_state.assert_not_called()
+
+        world.now = 1.5
+        controller.change_phase_to("clear", world)
+        controller.tick(world)
+
+        assert controller.current_phase is not None
+        assert controller.current_phase.name == "stop"
+        assert east.set_state.call_args_list[-1].args == (_YELLOW,)
 
 
 class TestCardsOnControlledLights:

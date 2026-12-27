@@ -29,7 +29,10 @@ class TrafficSignalControllerAction(BaseAction):
     target phase states: a signal it leaves out keeps the colour it showed
     before the jump (#4257).  So a phase meant as a jump target is best written
     whole, stating every signal its controller drives; it then puts the
-    junction into a known state whatever was showing.
+    junction into a known state whatever was showing.  That holds for a 0 s
+    target too, which the cycle leaves within the tick: its lights are set at
+    the jump, so a signal it names that the next phase leaves out keeps the
+    jumped colour, where a 0 s phase the cycle passes sets none.
 
     The phases themselves are declared in the document, under
     ``map.traffic_signal_controllers``, not here: this action only says *which*
@@ -45,6 +48,13 @@ class TrafficSignalControllerAction(BaseAction):
     does not therefore stay green: that would be a second decision, and a
     scenario that wants it makes it by naming a phase whose duration is long
     enough, or by declaring a controller with one phase.
+
+    The phase it jumps to counts as shown on the tick the jump lands, once,
+    for :class:`~autoware_carla_scenario.TrafficSignalControllerCondition` --
+    a 0 s phase too, which the cycle leaves within that tick (#4258).  Its
+    ``timing`` must match where it is registered (``register_pre_tick`` or
+    ``register_post_tick``): it tells the controller whether the jump lands
+    ahead of the controller's tick or after it.
 
     Args:
         controller: Name of the controller, as declared in the document under
@@ -88,7 +98,11 @@ class TrafficSignalControllerAction(BaseAction):
                 )
             return
 
-        if controller.change_phase_to(self._phase, world):
+        # A pre-tick action jumps ahead of the controller's own tick, which
+        # then counts a 0 s phase it leaves at once as shown (#4258); a
+        # post-tick one jumps after it, and its phase is the current one.
+        pre_tick = self.timing is not TickTiming.POST_TICK
+        if controller.change_phase_to(self._phase, world, pre_tick=pre_tick):
             logger.info(
                 "TrafficSignalControllerAction [%s]: '%s' now in phase '%s'",
                 self.label,

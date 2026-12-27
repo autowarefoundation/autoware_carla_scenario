@@ -21,7 +21,9 @@ class TrafficSignalControllerCondition(BaseCondition):
 
     A phase the cycle passes straight through within one tick -- a 0 s
     clearance -- counts as shown on that tick, so waiting for it fires once
-    a cycle rather than never.
+    a cycle rather than never.  So does a 0 s phase a
+    :class:`~autoware_carla_scenario.TrafficSignalControllerAction` jumps to,
+    on the tick the jump lands (#4258).
 
     The counterpart of
     :class:`~autoware_carla_scenario.TrafficSignalControllerAction`, and the
@@ -102,7 +104,8 @@ class TrafficSignalControllerCondition(BaseCondition):
             return None
 
         # showed() also counts a phase the latest tick passed straight
-        # through (a 0 s clearance), which is never the current one (#935).
+        # through (a 0 s clearance), which is never the current one (#935),
+        # a 0 s phase a jump put the cycle in included (#4258).
         if not controller.showed(self._phase):
             logger.debug(
                 "TrafficSignalControllerCondition [%s]: '%s' is in phase "
