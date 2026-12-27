@@ -49,6 +49,8 @@ __all__ = [
     "elements_ahead",
     "light_lanes",
     "lights_of_element",
+    "signal_stop_lanes",
+    "signal_stop_lanes_of",
     "signal_stops",
 ]
 
@@ -281,13 +283,13 @@ def _centre(
     return None
 
 
-def signal_stops(
+def signal_stop_lanes(
     network: OpenDriveNetwork,
-) -> dict[str, tuple[tuple[float, float, float], ...]]:
-    """Where each OpenDRIVE signal of *network* stops its lanes: CARLA-frame
-    ``(x, y, z)`` of the centre of the trigger box CARLA builds for it on each
-    lane of each ``<validity>``, of the ``<signal>`` and of every
-    ``<signalReference>`` to it (``UTrafficLightComponent::InitializeSign``):
+) -> dict[str, tuple[tuple[str, int, float], ...]]:
+    """Which lanes each OpenDRIVE signal of *network* stops, and where:
+    ``(road_id, lane_id, s)`` of the centre of the trigger box CARLA builds
+    for it on each lane of each ``<validity>``, of the ``<signal>`` and of
+    every ``<signalReference>`` to it (``UTrafficLightComponent::InitializeSign``):
 
     - at the lane's ``s``, a junction road's lane taken back to the end of the
       lane before it (:func:`_out_of_junction`);
@@ -315,9 +317,9 @@ def signal_stops(
                 references.setdefault(str(element.get("id")), []).append(
                     (str(road.get("id")), float(element.get("s", "0")), validities)
                 )
-    stops: dict[str, tuple[tuple[float, float, float], ...]] = {}
+    stops: dict[str, tuple[tuple[str, int, float], ...]] = {}
     for signal_id, refs in references.items():
-        points: list[tuple[float, float, float]] = []
+        lanes: list[tuple[str, int, float]] = []
         for road_id, s, validities in refs:
             if road_id not in network.roads:
                 continue
@@ -345,14 +347,50 @@ def signal_stops(
                         if _forward(road, at_lane)
                         else STOP_BOX_BEFORE_M
                     )
-                    box_s = min(max(at_s + step, start), end)
-                    centre = _centre(road, box_s, at_lane)
-                    if centre is not None:
-                        # OpenDRIVE's frame into CARLA's: y mirrored.
-                        points.append((centre[0], -centre[1], centre[2]))
+                    lanes.append((at_road, at_lane, min(max(at_s + step, start), end)))
+        if lanes:
+            stops[signal_id] = tuple(lanes)
+    return stops
+
+
+def signal_stops(
+    network: OpenDriveNetwork,
+) -> dict[str, tuple[tuple[float, float, float], ...]]:
+    """Where each OpenDRIVE signal of *network* stops its lanes: CARLA-frame
+    ``(x, y, z)`` of the centre of each of its lanes at the ``s``
+    :func:`signal_stop_lanes` gives -- the centres of the trigger boxes CARLA
+    builds for it.  A signal no ``<validity>`` names lanes for has none here."""
+    stops: dict[str, tuple[tuple[float, float, float], ...]] = {}
+    for signal_id, lanes in signal_stop_lanes(network).items():
+        points: list[tuple[float, float, float]] = []
+        for road_id, lane_id, s in lanes:
+            centre = _centre(network.roads[road_id], s, lane_id)
+            if centre is not None:
+                # OpenDRIVE's frame into CARLA's: y mirrored.
+                points.append((centre[0], -centre[1], centre[2]))
         if points:
             stops[signal_id] = tuple(points)
     return stops
+
+
+#: :func:`signal_stop_lanes` of the run's road network, with the network it
+#: was read from (compared with ``is``, as :data:`_LANES`).
+_STOP_LANES: "Optional[tuple[OpenDriveNetwork, dict[str, tuple[tuple[str, int, float], ...]]]]" = None
+
+
+def signal_stop_lanes_of(
+    network: OpenDriveNetwork,
+) -> dict[str, tuple[tuple[str, int, float], ...]]:
+    """:func:`signal_stop_lanes` of *network*, read once: the driver's stop
+    lines (:class:`~..driver.stop_lines.StopLines`) ask at every run."""
+    global _STOP_LANES
+
+    kept = _STOP_LANES
+    if kept is not None and kept[0] is network:
+        return kept[1]
+    lanes = signal_stop_lanes(network)
+    _STOP_LANES = (network, lanes)
+    return lanes
 
 
 #: :func:`signal_stops` of the run's road network, with the network it was

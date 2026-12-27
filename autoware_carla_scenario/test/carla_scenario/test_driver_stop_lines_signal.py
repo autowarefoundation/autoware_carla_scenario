@@ -1,0 +1,157 @@
+"""The light the driver stops for is found by its OpenDRIVE signal's lanes (#4262).
+
+The scenario's ``TrafficSignalAction`` picks the lights of a Lanelet2 element by
+the lanes their OpenDRIVE signal stops; the driver's lane walk picked them by
+their stop waypoints.  On a roadgen map mini-carla puts a far-side head's stop
+waypoint on the lane nearest the head, past the junction, so the walk saw no
+light until the ego stood in its trigger box and the ego ran the red the action
+had set.  Both now read the signal's lanes.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+from types import SimpleNamespace
+from typing import Any, Dict, List, Optional, Tuple
+from unittest.mock import MagicMock
+
+import pytest
+import typesafe_carla.carla as carla
+from carla_driver_interface.protocol import carla_driver_pb2
+
+from autoware_carla_scenario.driver.base import DriverClientConfig
+from autoware_carla_scenario.driver.geometry import Pose
+from autoware_carla_scenario.driver.renderer import RendererDataBuilder
+from autoware_carla_scenario.driver.stop_lines import StopLines
+
+_JUNCTION_AT = 35.0
+
+
+def _waypoint(x: float, *, road_id: int = 1, lane_id: int = -1) -> MagicMock:
+    """A waypoint on a straight road along +x; a junction from ``_JUNCTION_AT``."""
+    waypoint = MagicMock()
+    waypoint.road_id = road_id
+    waypoint.lane_id = lane_id
+    waypoint.is_junction = x >= _JUNCTION_AT
+    waypoint.transform = SimpleNamespace(
+        location=SimpleNamespace(x=x, y=0.0, z=0.0),
+        rotation=SimpleNamespace(roll=0.0, pitch=0.0, yaw=0.0),
+    )
+    waypoint.next.side_effect = lambda step: [
+        _waypoint(x + step, road_id=road_id, lane_id=lane_id)
+    ]
+    return waypoint
+
+
+def _light(light_id: int, opendrive_id: str, stop: MagicMock) -> MagicMock:
+    light = MagicMock()
+    light.id = light_id
+    light.type_id = "traffic.traffic_light"
+    light.get_state.return_value = int(carla.TrafficLightState.Red)
+    light.get_opendrive_id.return_value = opendrive_id
+    light.get_stop_waypoints.return_value = [stop]
+    location = stop.transform.location
+    light.get_transform.return_value = SimpleNamespace(
+        location=SimpleNamespace(x=location.x, y=location.y, z=location.z),
+        rotation=SimpleNamespace(roll=0.0, pitch=0.0, yaw=0.0),
+    )
+    return light
+
+
+class _Actors(list):
+    def filter(self, pattern: str) -> List[MagicMock]:
+        return [a for a in self if fnmatch.fnmatchcase(a.type_id, pattern)]
+
+
+def _world(lights: List[MagicMock]) -> MagicMock:
+    world = MagicMock()
+    world.get_actors.return_value = _Actors(lights)
+    carla_map = world.get_map.return_value
+    carla_map.name = "Odaiba_generated"
+    carla_map.get_waypoint.return_value = _waypoint(0.0)
+
+    def xodr(road_id: int, lane_id: int, s: float) -> Optional[MagicMock]:
+        # Road 1 runs along +x from the origin.
+        return _waypoint(s, road_id=road_id, lane_id=lane_id) if road_id == 1 else None
+
+    carla_map.get_waypoint_xodr.side_effect = xodr
+    return world
+
+
+def _ego() -> MagicMock:
+    ego = MagicMock()
+    ego.id = 1
+    ego.type_id = "vehicle.mini.cooper"
+    ego.get_location.return_value = SimpleNamespace(x=0.0, y=0.0, z=0.0)
+    ego.is_at_traffic_light.return_value = False
+    ego.get_speed_limit.return_value = 30.0
+    return ego
+
+
+def _signals(
+    monkeypatch: pytest.MonkeyPatch,
+    lanes: Dict[str, Tuple[Tuple[str, int, float], ...]],
+) -> None:
+    monkeypatch.setattr(StopLines, "_signal_lanes", lambda self: lanes)
+
+
+def _message(world: MagicMock) -> Any:
+    builder = RendererDataBuilder(world, _ego(), DriverClientConfig())
+    message = carla_driver_pb2.CarlaRendererData()
+    message.ParseFromString(builder.build(1_000, Pose.identity()))
+    return message
+
+
+# The far-side head: its stop waypoint is past the junction, on the lane
+# nearest it -- another road's -- and its signal stops the ego's lane.
+_FAR_SIDE_STOP = _waypoint(53.0, road_id=9, lane_id=1)
+
+
+def test_a_light_whose_signal_stops_our_lane_governs_us(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _signals(monkeypatch, {"930": (("1", -1, _JUNCTION_AT - 3.0),)})
+    message = _message(_world([_light(7, "930", _FAR_SIDE_STOP)]))
+
+    assert message.ego_traffic_light == carla_driver_pb2.TRAFFIC_LIGHT_STATE_RED
+    # To the junction's mouth, walked on from the signal's stop.
+    assert message.ego_traffic_light_distance_m == pytest.approx(_JUNCTION_AT, abs=0.5)
+
+
+def test_a_light_whose_stop_waypoint_is_on_our_lane_but_signal_is_not_does_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Its stop waypoint is ours (mini-carla put it there); its signal stops
+    # another approach's lane, so it is that approach's light.
+    _signals(monkeypatch, {"931": (("4", 1, 20.0),)})
+    ours = _waypoint(_JUNCTION_AT - 3.0)
+    world = _world([_light(8, "931", ours)])
+    world.get_map.return_value.get_waypoint_xodr.side_effect = lambda road, lane, s: (
+        _waypoint(s, road_id=road, lane_id=lane)
+    )
+    message = _message(world)
+
+    assert message.ego_traffic_light == carla_driver_pb2.TRAFFIC_LIGHT_STATE_NONE
+
+
+def test_without_signal_lanes_a_light_is_found_by_its_stop_waypoints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _signals(monkeypatch, {})
+    stop = _waypoint(_JUNCTION_AT - 5.0)
+    light = _light(9, "77", stop)
+    message = _message(_world([light]))
+
+    assert message.ego_traffic_light == carla_driver_pb2.TRAFFIC_LIGHT_STATE_RED
+
+
+def test_no_road_network_reads_as_no_signal_lanes() -> None:
+    from autoware_carla_scenario.coordinate.map_manager import MapManager
+
+    stop_lines = StopLines(MagicMock(), _ego(), MagicMock(), DriverClientConfig())
+    saved = MapManager.get_instance()._road_network
+    MapManager.get_instance()._road_network = None
+    try:
+        assert stop_lines._signal_lanes() == {}
+    finally:
+        MapManager.get_instance()._road_network = saved
