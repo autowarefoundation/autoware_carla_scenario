@@ -61,8 +61,9 @@ __all__ = [
     "ROAD_MARKING",
     "STOP_KINDS",
     "STOP_LINE_KINDS",
+    "NOMINAL_EGO_LENGTH_M",
+    "STOP_GAP_M",
     "STOP_LINE_WINDOW_M",
-    "STOP_MARGIN_M",
     "STOP_SIGN",
     "STOP_SIGN_TYPES",
     "TRAFFIC_LIGHT",
@@ -70,6 +71,7 @@ __all__ = [
     "StopLineAhead",
     "StopLineIndex",
     "StopLineRecord",
+    "light_clearance_m",
     "stop_line_kind",
 ]
 
@@ -93,20 +95,29 @@ UNSIGNALISED_KINDS = frozenset({STOP_SIGN, ROAD_MARKING})
 #: Lanelet2's German one.  An unknown type is no stop sign.
 STOP_SIGN_TYPES = frozenset({"stop_sign", "stop", "de206"})
 
-#: How far (m) short of a stop line a vehicle stops: its rear axle, where
-#: its pose is, is about this far behind its front bumper.  stl_driver's
-#: default ``stop_line_margin_m``, which the framework cannot import (it
-#: does not depend on the driver): a test checks the two agree.
-STOP_MARGIN_M = 4.0
-#: How near (m) a stop line must be to a point for the point to be at it:
-#: the farthest short of a red light's line a vehicle's pose comes to rest.
-#: stl_driver stops it :data:`STOP_MARGIN_M` short of the line, and lets it
-#: settle short of that stop by as much as its default
-#: ``liveness_stop_gap_m``, 1 m (a test checks the two agree).  A route
-#: ending nearer a light than this is short of where the vehicle stops: the
-#: search ends it this far short (:meth:`StopLineIndex.next_light_stop`), and
-#: a lane segment ending within it of a stop line ends at that stop line.
-STOP_LINE_WINDOW_M = STOP_MARGIN_M + 1.0
+#: How near (m) a stop line must lie to the end of a lane segment, either
+#: side, for the segment to end at it (a segment's ``stop_line`` /
+#: ``traffic_light_stop_line``), and to a junction's entry to be the line of
+#: the way in (``junction:K:stop``, a junction's ``traffic_light``): a
+#: matching tolerance on the map, the same for every ego.  It has no
+#: geometric basis of its own: it was the 4 m stl_driver once stopped short
+#: of a line plus the 1 m it may settle short of that stop, which is where
+#: an ego comes to rest (:func:`light_clearance_m`), not where a map draws a
+#: lane's stop line.  A lane segment ended short of a traffic light
+#: (:meth:`StopLineIndex.clear_of_lights`) reads its lines at least
+#: :func:`light_clearance_m` short of its end, so it still ends at that light.
+STOP_LINE_WINDOW_M = 5.0
+#: How far (m) short of the stop it plans a vehicle may come to rest for a
+#: red light: stl_driver's default ``liveness_stop_gap_m``, which the
+#: framework cannot import (it does not depend on the driver); a test checks
+#: the two agree.  The driver stops the front bumper at the line, so the
+#: front rests between this short of the line and the line.
+STOP_GAP_M = 1.0
+#: The length (m) of the ego when a route search names none
+#: (``route.ego_length_m``): stl_driver's nominal ego (``ego_length_m``), the
+#: car it drives when the session declares no box; a test checks the two
+#: agree.
+NOMINAL_EGO_LENGTH_M = 4.7
 #: How far (m) into a junction a line lies at its entry, whatever the way
 #: through it meets.
 ENTRY_FALLBACK_M = 2.0
@@ -167,6 +178,27 @@ _Where = Union[int, tuple[int, ...]]
 #: A line held as the nearest of its kind: how far ahead, the order it was
 #: read in (the first of two as near wins), its record, where.
 _Candidate = tuple[float, int, StopLineRecord, _Where]
+
+
+def light_clearance_m(ego_length_m: Optional[float] = None) -> float:
+    """How far (m) before where a vehicle stops for a traffic light an ego
+    *ego_length_m* long (:data:`NOMINAL_EGO_LENGTH_M` for ``None``) is still
+    sure to come: how far a route's end, or its goal, is kept short of that
+    place (:meth:`StopLineIndex.clear_of_lights`).
+
+    What a route is checked against is the ego's actor origin
+    (``route_progress`` projects ``actor.get_transform().location`` onto the
+    route; ``entity_position_distance`` measures from ``get_location()``),
+    and a CARLA vehicle's origin is at its box's centre, to within a few
+    centimetres (a vehicle.mini.cooper's box centre is 0.046 m behind it).
+    Stopping for a red light, the driver stops its front at the line and may
+    settle up to :data:`STOP_GAP_M` short of that, so the origin comes to
+    rest no further short of the line than half the ego's length plus that
+    gap: 3.35 m for the nominal 4.7 m car, 5.09 m for a 8.184 m
+    vehicle.fuso.mitsubishi.
+    """
+    length = NOMINAL_EGO_LENGTH_M if ego_length_m is None else ego_length_m
+    return 0.5 * length + STOP_GAP_M
 
 
 def _attribute(item: object, key: str) -> str:
@@ -517,19 +549,19 @@ class StopLineIndex:
                 best = min(best, at - from_s)
         return None if math.isinf(best) else best
 
-    def clear_of_lights(self, way: Sequence[ConstLanelet], at: float) -> float:
+    def clear_of_lights(
+        self, way: Sequence[ConstLanelet], at: float, clearance: float
+    ) -> float:
         """*at* (m along *way*), or as far back from it as keeps every place a
         vehicle stops for a traffic light ahead (:meth:`next_light_stop`) at
-        least :data:`STOP_LINE_WINDOW_M` beyond it: as near the end of a
-        route, or its goal, as a vehicle stopping for a red light still
-        reaches.  May be negative: *way* holds no such place."""
+        least *clearance* beyond it (:func:`light_clearance_m`): as near the
+        end of a route, or its goal, as a vehicle stopping for a red light
+        still reaches.  May be negative: *way* holds no such place."""
         for _ in range(_MAX_WALK):
-            distance = self.next_light_stop(
-                way, max(at, 0.0), horizon=STOP_LINE_WINDOW_M
-            )
-            if distance is None or distance >= STOP_LINE_WINDOW_M - 1e-9:
+            distance = self.next_light_stop(way, max(at, 0.0), horizon=clearance)
+            if distance is None or distance >= clearance - 1e-9:
                 return at
-            at = max(at, 0.0) + distance - STOP_LINE_WINDOW_M
+            at = max(at, 0.0) + distance - clearance
             if at < 0.0:
                 return at
         return at

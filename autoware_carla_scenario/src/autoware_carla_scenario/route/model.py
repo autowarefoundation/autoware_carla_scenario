@@ -1111,6 +1111,14 @@ class RouteSearchSpec:
             spawn and its goal, outside junctions, is narrower than this
             cannot place that road user (:func:`~.frame.road_users_fit`).
             ``None`` checks no width.
+        ego_length_m: The length (m) of the ego the route has to stop: a
+            specified ego's, or the box of the vehicle the ego is driven as,
+            set the same way.  The route's end and the ego's goal are kept
+            half of it, plus the gap the driver may settle short of its stop,
+            short of where the ego stops for a traffic light
+            (:func:`~.stop_index.light_clearance_m`): where its origin, which
+            the route's checks measure, comes to rest with its front at the
+            line.  ``None`` takes the driver's nominal 4.7 m car.
     """
 
     segments: tuple["LaneSegmentSpec | JunctionSegmentSpec", ...]
@@ -1126,6 +1134,7 @@ class RouteSearchSpec:
     timeout: Optional[RouteTimeoutSpec] = None
     ego_width_m: Optional[float] = None
     road_user_width_m: Optional[float] = None
+    ego_length_m: Optional[float] = None
 
     def timeout_seconds(self, match: "RouteMatch") -> Optional[float]:
         """The timeout of a case on *match* (:attr:`timeout`), from the
@@ -1188,6 +1197,7 @@ _SEARCH_KEYS = {
     "timeout",
     "ego_width_m",
     "road_user_width_m",
+    "ego_length_m",
 }
 
 
@@ -1241,6 +1251,7 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
         timeout=_parse_route_timeout(raw.get("timeout")),
         ego_width_m=_ego_width(raw.get("ego_width_m")),
         road_user_width_m=_width("road_user_width_m", raw.get("road_user_width_m")),
+        ego_length_m=_width("ego_length_m", raw.get("ego_length_m")),
     )
 
 
@@ -1258,12 +1269,12 @@ def _width(name: str, value: Any) -> Optional[float]:
     if isinstance(value, bool) or (isinstance(value, str) and not value.strip()):
         raise ValueError(f"{name} must be a number, got {value!r}")
     try:
-        width = float(value)
+        size = float(value)
     except (TypeError, ValueError):
         raise ValueError(f"{name} must be a number, got {value!r}") from None
-    if not math.isfinite(width) or width <= 0.0:
+    if not math.isfinite(size) or size <= 0.0:
         raise ValueError(f"{name} must be finite and above 0, got {value!r}")
-    return width
+    return size
 
 
 def _search_number(name: str, value: Any) -> Optional[int]:

@@ -161,7 +161,7 @@ assertions:
 | `ego_spawn_d_lane` | int | `0` | The ego spawns this many same-direction lanes across from the route at `ego_spawn_s` (`+1` one towards `ego_spawn_side`, `-1` one away), as a `lane` route vertex's `d_lane` counts them: an ego that must **change lanes** to follow the route to its goal ([An ego that changes lanes](#an-ego-that-changes-lanes)). |
 | `ego_spawn_side` | `left` / `right` / `kerb` / `opposite` | `left` | The side a positive `ego_spawn_d_lane` goes towards, read at the spawn as a `lane` route vertex's `side` ([Sides named by the traffic](#sides-named-by-the-traffic)): `kerb` spawns towards the kerb on a left- and on a right-hand map alike. |
 | `ego_goal` | bool | `true` | The ego's goal is the route's end (less `ego_goal_margin`). With `true` the ego must not name a goal of its own (validation error); set `false` to keep the ego's own goal. `true` or `false`, or one of their spellings as [the run's switches](usage.md#the-switches) take (`"false"`, `"off"`, `"no"`, `0` are false); anything else (`ture`, `2`) is refused, naming `ego_goal`. |
-| `ego_goal_margin` | float >= 0 | `0.0` | How far before the route's end the goal is; further back where the place the ego stops for a traffic light (its stop line, or where a light with none is stopped for) would be less than 5 m past it, along the route or any way on past its end, so the goal stays short of where the ego stops for a red light ([Stop lines](#stop-lines)). A searched route already ends that far short of one. The goal must be ahead of the spawn. |
+| `ego_goal_margin` | float >= 0 | `0.0` | How far before the route's end the goal is; further back where the place the ego stops for a traffic light (its stop line, or where a light with none is stopped for) would be less than half the ego's length plus 1 m past it (`ego_length_m`; 3.35 m for the nominal 4.7 m car), along the route or any way on past its end, so the goal stays short of where the ego stops for a red light ([Stop lines](#stop-lines)). A searched route already ends that far short of one. The goal must be ahead of the spawn. |
 | `match_index` | int >= 0 | `0` | Which match a run that was **not** expanded takes, counted over the matches the expansion makes cases of (those the ego can be placed on, none through an excluded lanelet): match `N` is the expansion's route case `N`. Must be below `max_matches` (validation error). |
 | `max_matches` | int 1..1000 | `64` | How many matches the search returns at most, counting only those a case is made of: a match the ego cannot be placed on, or one through an excluded lanelet, is skipped before the cap, and the search goes on to the next (#4227). |
 | `ego_stops` | list | `[]` | Places along the route where the ego stops on its way to its goal, and for how long ([An ego that stops on the way](#an-ego-that-stops-on-the-way-bus-stops)). |
@@ -169,6 +169,7 @@ assertions:
 | `seed` | int or null | `null` | `null` keeps matches sorted (by lanelet ids, then start); an int shuffles the full list with `random.Random(seed)` before the skips and `max_matches` cut it -- a deterministic sample spread over the map. |
 | `ego_width_m` | float > 0 or null | `null` | The width (m) of the ego the route has to hold: a specified ego's -- which the vehicle the ego is driven as (`ego.vehicle_type`) need not match -- or that vehicle's bounding box on the server the cases run on, which whoever expands reads there and sets (`+sweep.route.ego_width_m=...`). A match on which a lane the ego drives in between its spawn and its goal, outside junctions, is narrower than this -- measured at each point of the lane's centreline, to its left bound plus to its right -- cannot place the ego, and is skipped by an expansion and by a run that was not expanded alike, so both count the same list (`match_index`). A run logs how its `ego.vehicle_type`'s width on its server compares, and warns of a vehicle wider than this, which may leave a lane the search kept; it refuses none. `null` checks no width (#4295, #4306). |
 | `road_user_width_m` | number > 0, expression or null | `null` | The width (m) of the widest road user driven along the ego's own lanes, ahead of it or behind -- the most its `size.width` range lets it be, or its width. A match on which a lane between the ego's spawn and its goal, outside junctions, is narrower than this cannot place it, and is skipped as one too narrow for the ego is (#4339). `null` checks no width. |
+| `ego_length_m` | float > 0 or null | `null` | The length (m) of the ego the route has to stop, set as `ego_width_m` is (a specified ego's, or the box of the vehicle the ego is driven as; `+sweep.route.ego_length_m=...`). The route's end and the goal are kept half of it plus 1 m short of where the ego stops for a traffic light: the route's checks (`route_progress`, a distance to the goal) measure the ego's origin, at its box's centre, and stopping for a red light the driver stops its front at the line and may settle up to 1 m short of that (`liveness_stop_gap_m`), so the origin rests no further short of the line than that. `null` takes the driver's nominal 4.7 m car: 3.35 m; a vehicle.fuso.mitsubishi (8.184 m) 5.09 m ([Stop lines](#stop-lines)). |
 
 The distances must be finite numbers (`nan`, `inf`, a boolean and a blank are
 refused; an absent key is the default, as `null` is in a `sweep.route`), and the counts
@@ -1965,17 +1966,23 @@ which a test checks against it ([driver_interface.md](driver_interface.md)):
   junction's own, and none of these reads it.
 * **The window.** A lane segment ends at a stop line, a junction's entry line
   read at the junction's entry, when one lies within 5 m either side of its
-  end: the STL driver brings the vehicle to rest 4 m short of a line
-  (`stop_line_margin_m`: its rear axle, where its pose is, behind its front
-  bumper), or up to 1 m short of that (`liveness_stop_gap_m`), so a route
-  ending that near a line ends at it.
+  end (`STOP_LINE_WINDOW_M`). It is a tolerance on the map, the same for every
+  ego, with no geometric basis of its own: it was where the STL driver once
+  brought a car to rest, 4 m short of a line plus the 1 m it may settle short
+  of that.
 * **Clear of a red light.** A route found by the search ends no nearer than
-  those 5 m before where a vehicle stops for a traffic light ahead, along it
-  or any way on: the light's stop line (a junction's entry line at the
-  junction's entry), or, for a light with no stop line, where the lanelet it
+  half the ego's length plus 1 m (`ego_length_m`; 3.35 m for the nominal
+  4.7 m car) before where a vehicle stops for a traffic light ahead, along it
+  or any way on: the route's checks measure the ego's origin, at its box's
+  centre; the driver stops its front at the line (`stl_driver`'s stop is the
+  line less the rear axle to the front bumper, `ego_front_m`) and may settle
+  up to 1 m short of that (`liveness_stop_gap_m`), so the origin comes to rest
+  no further short of the line than that. The place it stops at is the
+  light's stop line (a junction's entry line at the junction's entry), or, for a light with no stop line, where the lanelet it
   regulates is entered (the end of a lane's lanelet; the entry of the
   junction a junction lanelet is in). A lane segment that would end nearer
-  is ended that far short (still at the line, for `traffic_light_stop_line`),
+  is ended that far short (still at the line, for `traffic_light_stop_line`:
+  its lines are read at least that far short of its end),
   so the ego stopping for a red light still reaches the route's `end`; one
   left shorter than its `length.min` is no match. The ego's goal is kept
   clear the same way.
