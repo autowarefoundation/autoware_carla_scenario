@@ -151,6 +151,11 @@ def check_signal_table(
     out = _Issues()
     resolved = _check_signal_groups(out, groups)
     by_name: dict[str, int] = {}
+    # What build_controllers() resolves a reference to: the last controller
+    # declared under the name, as it builds them into a dict by name.
+    built: dict[str, SignalController] = {}
+    for controller in controllers:
+        built[controller.name] = controller
 
     for index, controller in enumerate(controllers):
         path = f"map.traffic_signal_controllers[{index}]"
@@ -162,7 +167,14 @@ def check_signal_table(
         else:
             by_name[name] = index
 
-        _check_signal_phases(out, path, controller, resolved, state_names)
+        _check_signal_phases(
+            out,
+            path,
+            controller,
+            resolved,
+            state_names,
+            _starts_with_run(controller, built),
+        )
         _check_signal_offset(out, path, controller)
 
     _check_signal_reference_targets(out, controllers, by_name)
@@ -288,8 +300,13 @@ def _check_signal_phases(
     controller: SignalController,
     groups: SignalGroups,
     state_names: list[str],
+    primed: bool,
 ) -> None:
-    """Check one controller's cycle: its phases, their durations and states."""
+    """Check one controller's cycle: its phases, their durations and states.
+
+    *primed* says whether the controller shows phase 0 from the init phase
+    (:func:`_starts_with_run`), which is when a 0 s phase 0 is shown at all.
+    """
     if not controller.phases:
         out.error(
             f"{path}.phases",
@@ -298,6 +315,7 @@ def _check_signal_phases(
         )
         return
 
+    carried = _carried_conflicts(controller, groups, state_names, primed)
     seen: set[str] = set()
     for index, phase in enumerate(controller.phases):
         phase_path = f"{path}.phases[{index}]"
@@ -340,6 +358,8 @@ def _check_signal_phases(
 
         _check_signal_phase_agrees_with_itself(out, phase_path, phase, groups)
         _check_signal_phase_lets_no_conflict_through(out, phase_path, phase, groups)
+        for message in carried[index]:
+            out.error(f"{phase_path}.states", message)
 
 
 def _check_signal_phase_subject(
@@ -456,8 +476,10 @@ def _check_signal_phase_lets_no_conflict_through(
     could check it -- an author listing twelve regulatory elements per phase had
     only their own care to rely on.
 
-    It reads the groups a phase names, not the signals it ends up setting, and
-    that is deliberate: naming a group is how an author invokes the map's
+    It reads the groups a phase names, not the signals it ends up setting;
+    the groups a phase leaves out, which keep the colours earlier phases gave
+    them, are :func:`_carried_conflicts`' (#4257).  Reading groups is
+    deliberate: naming a group is how an author invokes the map's
     statement about that movement, including this rule.  A scenario whose
     subject *is* a junction in an impossible state names the regulatory elements
     directly and is left alone.
@@ -492,6 +514,208 @@ def _check_signal_phase_lets_no_conflict_through(
                 "junctions put an all-red clearance between them. If a junction "
                 "in this state is what the scenario tests, name the regulatory "
                 "elements directly instead of the groups.",
+            )
+
+
+@dataclass(frozen=True)
+class _Shown:
+    """What one signal shows while a phase holds, and where that came from.
+
+    Attributes:
+        state: The colour, as the phase wrote it (lower-cased).
+        group: The signal group the state named, or ``None`` when it named the
+            regulatory element on its own -- the escape hatch the conflict
+            rule leaves alone.
+        phase: The index of the phase that set it.
+    """
+
+    state: str
+    group: Optional[str]
+    phase: int
+
+
+def _starts_with_run(
+    controller: SignalController, built: dict[str, SignalController]
+) -> bool:
+    """Whether the running controller shows phase 0 from the init phase.
+
+    ``SignalController.prime`` does so for a controller with no reference, or
+    references whose delays add up to nothing; *built* resolves a reference as
+    ``build_controllers`` does, which drops one naming no controller.  A loop
+    of references never starts.
+    """
+    delay = 0.0
+    current = controller
+    for _ in range(64):
+        reference = current.reference
+        if reference is None or reference not in built:
+            return delay < 1e-9
+        delay += current.delay_seconds
+        current = built[reference]
+    return False
+
+
+def _apply_phase(
+    shown: dict[int, _Shown],
+    index: int,
+    phase: SignalPhase,
+    groups: SignalGroups,
+    state_names: list[str],
+) -> dict[int, _Shown]:
+    """*shown* once phase *index* is applied: what the running controller sets.
+
+    Applying a phase (``signals.controller._apply``) sets only the signals it
+    states, in the order written, so every other signal keeps what it showed.
+    A state naming both a group and an element drives the group, one naming
+    an undeclared group or an unknown colour sets nothing, as
+    ``build_controllers`` and ``_apply`` have it.
+    """
+    showing = dict(shown)
+    for entry in phase.states:
+        state = entry.state.lower()
+        if state not in state_names:
+            continue
+        group = _stripped(entry.group)
+        if group:
+            if group in groups.members:
+                for signal in groups.members[group]:
+                    showing[signal] = _Shown(state=state, group=group, phase=index)
+            continue
+        element = entry.regulatory_element_id
+        if element is not None:
+            showing[int(element)] = _Shown(state=state, group=None, phase=index)
+    return showing
+
+
+def _carried_conflicts(
+    controller: SignalController,
+    groups: SignalGroups,
+    state_names: list[str],
+    primed: bool,
+) -> list[list[str]]:
+    """The conflicts each phase shows through a colour an earlier phase set.
+
+    A phase sets only the signals it states (#4257), so a group it leaves out
+    shows what the last phase to state it set -- possibly green, beside a
+    group this phase turns green.  This walks the cycle as the controller runs
+    it, in order, twice: the first lap from the start of the run, where a
+    signal no phase has stated yet shows whatever CARLA left it at (its own
+    cycle, unfrozen, which is no colour of the scenario's and so conflicts with
+    nothing); the second wrapping round, where the colours left behind by the
+    end of the cycle carry into its start.  After that the cycle repeats.
+
+    Only the phases the junction actually shows are judged and carry their
+    colours on: a 0 s phase in a cycle that takes time is passed within a tick
+    without setting a light, except a phase 0 shown from the init phase
+    (*primed*).  A jump (``TrafficSignalControllerAction``) can enter a phase
+    from any other and shows what that one left behind; the walk follows the
+    cycle's own order, which is the only order the table itself states.
+
+    The pairs both of whose groups the phase names itself are left to
+    :func:`_check_signal_phase_lets_no_conflict_through`; so are colours set
+    by naming the regulatory element directly.
+
+    Returns:
+        One list of messages per phase, in order.
+    """
+    phases = controller.phases
+    found: list[list[str]] = [[] for _ in phases]
+    reported: list[set[tuple[str, str]]] = [set() for _ in phases]
+    if not any(groups.conflicts[name] for name in groups.conflicts):
+        return found
+    # A cycle that takes no time moves one phase per tick, showing each.
+    cycle_runs = any(phase.duration_seconds > 0 for phase in phases)
+
+    shown: dict[int, _Shown] = {}
+    for lap in range(2):
+        for index, phase in enumerate(phases):
+            showing = _apply_phase(shown, index, phase, groups, state_names)
+            if (
+                cycle_runs
+                and not phase.duration_seconds > 0
+                and not (lap == 0 and index == 0 and primed)
+            ):
+                continue
+            shown = showing
+            _report_carried_conflicts(
+                found[index], reported[index], phases, index, showing, groups
+            )
+    return found
+
+
+def _report_carried_conflicts(
+    found: list[str],
+    reported: set[tuple[str, str]],
+    phases: list[SignalPhase],
+    index: int,
+    showing: dict[int, _Shown],
+    groups: SignalGroups,
+) -> None:
+    """Add to *found* each crossing pair phase *index* shows through a carry."""
+    phase = phases[index]
+    named: dict[str, str] = {}
+    for entry in phase.states:
+        group = _stripped(entry.group)
+        if not group or group not in groups.members:
+            continue
+        # The colour the own-phase rule reads: the first permissive one.
+        state = entry.state.lower()
+        if group not in named or (
+            named[group] not in PERMISSIVE_SIGNAL_STATES
+            and state in PERMISSIVE_SIGNAL_STATES
+        ):
+            named[group] = state
+
+    #: Group -> (colour, the phase it was set in, or -1 for this phase).
+    permissive: dict[str, tuple[str, int]] = {}
+    for group in groups.members:
+        if group in named:
+            if named[group] in PERMISSIVE_SIGNAL_STATES:
+                permissive[group] = (named[group], -1)
+            continue
+        for signal in sorted(groups.members[group]):
+            if signal not in showing:
+                continue
+            light = showing[signal]
+            if light.group is not None and light.state in PERMISSIVE_SIGNAL_STATES:
+                permissive[group] = (light.state, light.phase)
+                break
+
+    for group in sorted(permissive):
+        crossing: set[str] = set()
+        if group in groups.conflicts:
+            crossing = groups.conflicts[group]
+        for other in sorted(crossing):
+            if other not in permissive:
+                continue
+            first = group if group <= other else other
+            second = other if group <= other else group
+            if first in named and second in named:
+                continue
+            if (first, second) in reported:
+                continue
+            reported.add((first, second))
+            carried: list[str] = []
+            for name in (first, second):
+                colour, source = permissive[name]
+                if source >= 0:
+                    carried.append(
+                        f"{name!r} still shows the {colour} phase "
+                        f"{phases[source].name!r} set"
+                    )
+            found.append(
+                f"Phase {phase.name!r} shows {permissive[first][0]} to signal "
+                f"group {first!r} and {permissive[second][0]} to {second!r} at "
+                "the same time, but the map declares their movements as "
+                "crossing: "
+                + " and ".join(carried)
+                + f", since {phase.name!r} does not state "
+                + ("it" if len(carried) == 1 else "either")
+                + " and a phase sets "
+                "only the signals it states. State every group the cycle "
+                "drives in each phase (red for the one that must stop). If a "
+                "junction in this state is what the scenario tests, name the "
+                "regulatory elements directly instead of the groups."
             )
 
 

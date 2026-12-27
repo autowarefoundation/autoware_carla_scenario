@@ -1712,6 +1712,103 @@ class TestSignalGroupValidation:
         report = validate_document(document)
         assert report.ok, [f"{i.path}: {i.message}" for i in report.errors]
 
+    # -- what a phase leaves out keeps its colour (#4257) -------------------
+
+    def test_a_green_carried_into_a_crossing_green_is_an_error(self) -> None:
+        """A phase sets only what it states, so ``ns`` is still green from
+        ``ns_green`` while ``ew_green`` turns ``ew`` green beside it."""
+        document = self._document(
+            self._crossing_groups(),
+            self._phase("ns_green", ns="green", ew="red"),
+            self._phase("ew_green", ew="green"),
+        )
+        errors = validate_document(document).errors
+        carried = [i for i in errors if "movements as crossing" in i.message]
+        assert len(carried) == 1, [i.message for i in errors]
+        assert carried[0].path == "map.traffic_signal_controllers[0].phases[1].states"
+        message = carried[0].message
+        assert "Phase 'ew_green' shows green to signal group 'ew'" in message
+        assert "green to 'ns'" in message
+        assert "'ns' still shows the green phase 'ns_green' set" in message
+
+    def test_the_carry_wraps_round_the_cycle(self) -> None:
+        """The last phase's colours carry into the first on the next lap."""
+        document = self._document(
+            self._crossing_groups(),
+            self._phase("ns_green", ns="green"),
+            self._phase("ns_red", ns="red", ew="red"),
+            self._phase("ew_amber", ns="red", ew="yellow"),
+        )
+        messages = [m for m in self._messages(document) if "crossing" in m]
+        assert len(messages) == 1, messages
+        assert "Phase 'ns_green' shows yellow to signal group 'ew'" in messages[0]
+        assert "'ew' still shows the yellow phase 'ew_amber' set" in messages[0]
+
+    def test_a_carried_red_is_fine(self) -> None:
+        """Writing only what changes is fine while what is carried stops."""
+        document = self._document(
+            self._crossing_groups(),
+            self._phase("ns_green", ns="green", ew="red"),
+            self._phase("ns_amber", ns="yellow"),
+            self._phase("all_red", ns="red"),
+            self._phase("ew_green", ew="green"),
+            self._phase("ew_amber", ew="yellow"),
+            self._phase("all_red_2", ew="red"),
+        )
+        report = validate_document(document)
+        assert report.ok, [f"{i.path}: {i.message}" for i in report.errors]
+
+    def test_a_group_no_phase_has_stated_yet_conflicts_with_nothing(self) -> None:
+        """Before a phase states it, a group shows CARLA's own cycle."""
+        document = self._document(
+            self._crossing_groups(),
+            self._phase("ns_green", ns="green"),
+            self._phase("ns_red", ns="red"),
+        )
+        report = validate_document(document)
+        assert report.ok, [f"{i.path}: {i.message}" for i in report.errors]
+
+    def test_a_skipped_zero_second_phase_carries_nothing(self) -> None:
+        """A 0 s phase in a cycle that takes time is passed within a tick,
+        setting no light, so a green it states is never carried on."""
+        document = self._document(
+            self._crossing_groups(),
+            self._phase("ns_red", ns="red", ew="red"),
+            SignalPhaseRef(
+                name="flash",
+                duration_seconds=0.0,
+                states=[SignalStateRef(group="ew", state="green")],
+            ),
+            self._phase("ew_red", ew="red"),
+            self._phase("ns_green", ns="green"),
+        )
+        report = validate_document(document)
+        assert report.ok, [f"{i.path}: {i.message}" for i in report.errors]
+
+    def test_an_element_named_directly_is_not_carried_as_its_group(self) -> None:
+        """The escape hatch holds across phases too: an element set on its own
+        is the scenario driving that light, not the group's movement."""
+        groups = [
+            SignalGroupRef(
+                name="ns", lanelet2_regulatory_element_ids=[1001], conflicts_with=["ew"]
+            ),
+            SignalGroupRef(name="ew", lanelet2_regulatory_element_ids=[1002]),
+        ]
+        document = self._document(
+            groups,
+            self._phase("ns_green", ns="green", ew="red"),
+            SignalPhaseRef(
+                name="ew_green",
+                duration_seconds=5.0,
+                states=[
+                    SignalStateRef(lanelet2_regulatory_element_id=1001, state="red"),
+                    SignalStateRef(group="ew", state="green"),
+                ],
+            ),
+        )
+        report = validate_document(document)
+        assert report.ok, [f"{i.path}: {i.message}" for i in report.errors]
+
     # -- the groups themselves ---------------------------------------------
 
     def test_a_nameless_group_is_an_error(self) -> None:

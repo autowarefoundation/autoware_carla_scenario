@@ -906,8 +906,9 @@ real road reaches, and an amber has no name at all — it is just a colour one
 light happens to be showing.
 
 `TrafficSignalControllerAction` / `TrafficSignalControllerCondition` work in
-**phases**. A phase names every signal its controller drives and how long it
-holds, so showing one puts the whole junction into a known state at once, and
+**phases**. A phase names signals, their colours and how long it holds;
+showing one sets the signals it names, so a phase that names every signal its
+controller drives puts the whole junction into a known state at once, and
 waiting for one is a statement about the junction rather than about a colour.
 
 The one-light pair and the controllers find a Lanelet2 light's CARLA lights alike,
@@ -1023,6 +1024,14 @@ the phase off the **controller**, not off the lights: the controller is what
 decided them, so a junction that some other actor happened to set to the same
 colours does not read as that phase.
 
+Showing a phase sets **only the signals it names**; a group it leaves out
+keeps the colour the last phase to name it set (before any phase has, CARLA's
+own cycle, unfrozen). So a phase may name only what changes, as long as what it
+carries over is safe: the validator judges each phase on the colours it
+actually shows, walking the cycle in order and round from its last phase to its
+first. A jump enters its phase with whatever the phase before the jump left, so
+a phase meant as a jump target is best written whole.
+
 A `reference` offsets one controller's start from another's, which is how a
 progressive system — a green wave — is written. The offsets are declared;
 nothing has to time them.
@@ -1031,7 +1040,9 @@ nothing has to time them.
 approaches green is the state a junction assembled one light at a time can
 reach and a real road cannot; while a phase was a list of regulatory element
 ids, nothing could tell. Now `conflicts_with` says which movements cross, so the
-validator rejects any phase that shows green *or amber* to both — amber
+validator rejects any phase that shows green *or amber* to both — whether it
+names both or carries one over from an earlier phase in the cycle (#4257), the
+message then naming the phase the carried colour came from — amber
 included, because a junction showing amber to one movement still has vehicles in
 it, which is why a real one puts an all-red clearance between them. A scenario
 whose subject *is* a junction in that state names the regulatory elements

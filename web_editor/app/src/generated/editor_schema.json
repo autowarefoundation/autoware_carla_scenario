@@ -1693,7 +1693,7 @@
       },
       "SignalPhaseRef": {
         "additionalProperties": false,
-        "description": "One step of a junction's cycle.\n\nA phase states every signal its controller drives, not only the ones that\nchange.  That is what makes it a phase rather than a set of edits: applying\nit puts the junction into a known whole, so no earlier phase can leave a\nlight behind in a state nobody wrote.\n\nAttributes:\n    name: What the scenario calls this phase; unique within its controller.\n    duration_seconds: How long it holds before the cycle moves on.\n    states: The signals and their states.",
+        "description": "One step of a junction's cycle.\n\nApplying a phase sets the signals it states and only those: a group or\nsignal it leaves out keeps the colour it showed, from the last phase that\nstated it (or, before any has, whatever CARLA left it at).  A phase that\nstates every signal its controller drives puts the junction into a known\nwhole, however it was reached -- the cycle or a jump; one that states only\nwhat changes shows what came before it, and the validator refuses one that\nlets two crossing groups through together on the colours the cycle\ncarries into it (#4257).\n\nAttributes:\n    name: What the scenario calls this phase; unique within its controller.\n    duration_seconds: How long it holds before the cycle moves on.\n    states: The signals and their states.",
         "properties": {
           "name": {
             "title": "Name",
