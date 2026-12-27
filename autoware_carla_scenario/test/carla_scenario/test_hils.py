@@ -8,6 +8,7 @@ import itertools
 import logging
 import math
 import os
+import re
 import struct
 import threading
 import time
@@ -1831,6 +1832,226 @@ def _carla(world: _World) -> types.SimpleNamespace:
 
 def _drain(channel: Any) -> List[Any]:
     return list(iter(lambda: channel.recv(0.05), None))
+
+
+# -- true north (#4340) ---------------------------------------------------------
+
+_XODR = Path(__file__).resolve().parents[3] / "data" / "nishishinjuku_carla.xodr"
+
+
+def _ecef(latitude: float, longitude: float) -> Tuple[float, float, float]:
+    a, f = 6378137.0, 1.0 / 298.257223563
+    e2 = f * (2.0 - f)
+    lat, lon = math.radians(latitude), math.radians(longitude)
+    n = a / math.sqrt(1.0 - e2 * math.sin(lat) ** 2)
+    return (
+        n * math.cos(lat) * math.cos(lon),
+        n * math.cos(lat) * math.sin(lon),
+        n * (1.0 - e2) * math.sin(lat),
+    )
+
+
+def _true_step(here: Any, there: Any) -> Tuple[float, float]:
+    """``(north, east)`` metres from geolocation *here* to *there*, in the
+    local tangent plane at *here*, by way of ECEF (independent of the
+    bridge's own formula)."""
+    p = _ecef(here.latitude, here.longitude)
+    q = _ecef(there.latitude, there.longitude)
+    d = (q[0] - p[0], q[1] - p[1], q[2] - p[2])
+    lat, lon = math.radians(here.latitude), math.radians(here.longitude)
+    east = -math.sin(lon) * d[0] + math.cos(lon) * d[1]
+    north = (
+        -math.sin(lat) * math.cos(lon) * d[0]
+        - math.sin(lat) * math.sin(lon) * d[1]
+        + math.cos(lat) * d[2]
+    )
+    return north, east
+
+
+def _angle_between(a: float, b: float) -> float:
+    return abs((a - b + 180.0) % 360.0 - 180.0)
+
+
+class _GeoActorSnapshot:
+    def __init__(self, carla: Any, location: Any, yaw: float, velocity: Any) -> None:
+        self._transform = carla.Transform(location, carla.Rotation(yaw=yaw))
+        self._velocity = velocity
+        self._zero = type(velocity)(0.0, 0.0, 0.0)
+
+    def get_transform(self) -> Any:
+        return self._transform
+
+    def get_velocity(self) -> Any:
+        return self._velocity
+
+    def get_acceleration(self) -> Any:
+        return self._zero
+
+    def get_angular_velocity(self) -> Any:
+        return self._zero
+
+
+def _bridge_signals(
+    carla_module: Any,
+    carla_map: Any,
+    location: Any,
+    yaw: float,
+    velocity: Any,
+) -> Dict[str, float]:
+    """The signals the bridge gives for an ego at *location* on *carla_map*."""
+    from autoware_carla_scenario.hils.bridge import HilsBridge
+
+    bridge = HilsBridge(
+        parse_config({"devices": {"d": {"url": _mem()}}}),
+        carla_module=carla_module,
+    )
+    bridge._map = carla_map
+    bridge._ego = _Ego(1)  # type: ignore[assignment]
+    actor = _GeoActorSnapshot(carla_module, location, yaw, velocity)
+    state = bridge._state(_Snapshot(3, 0.15, {1: actor}))  # type: ignore[arg-type]
+    assert state is not None
+    return ego_signals(state)
+
+
+@pytest.fixture(scope="module")
+def fixture_map() -> Tuple[Any, Any]:
+    carla = pytest.importorskip("typesafe_carla.carla")
+    return carla, carla.Map("nishishinjuku", _XODR.read_text())
+
+
+@pytest.mark.parametrize("xy", [(0.0, 0.0), (500.0, -300.0), (-1200.0, 800.0)])
+@pytest.mark.parametrize("yaw", [0.0, -90.0, 37.5, 180.0, 271.0])
+def test_the_heading_is_the_true_bearing_of_the_ego_on_a_projected_map(
+    fixture_map: Tuple[Any, Any], xy: Tuple[float, float], yaw: float
+) -> None:
+    """The fixture's geo-reference is a transverse Mercator about lon 141, at
+    lon 139.69: grid north is about 0.76 degrees from true north, and the
+    heading is the true bearing of the ego's forward axis, as its
+    geolocation has it (#4340)."""
+    carla, carla_map = fixture_map
+    here = carla.Location(xy[0], xy[1], 0.0)
+    forward = math.radians(yaw)
+    there = carla.Location(xy[0] + math.cos(forward), xy[1] + math.sin(forward), 0.0)
+    north, east = _true_step(
+        carla_map.transform_to_geolocation(here),
+        carla_map.transform_to_geolocation(there),
+    )
+    bearing = math.degrees(math.atan2(east, north)) % 360.0
+    s = _bridge_signals(carla, carla_map, here, yaw, carla.Vector3D(0.0, 0.0, 0.0))
+    assert _angle_between(s["heading"], bearing) < 0.01
+    # Grid north is not true north here: the old heading is off.
+    assert _angle_between((yaw + 90.0) % 360.0, bearing) > 0.5
+
+
+def test_the_heading_east_on_the_fixture_map_is_about_89_24(
+    fixture_map: Tuple[Any, Any],
+) -> None:
+    carla, carla_map = fixture_map
+    s = _bridge_signals(
+        carla, carla_map, carla.Location(0.0, 0.0, 0.0), 0.0, carla.Vector3D()
+    )
+    assert s["heading"] == pytest.approx(89.237, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    "velocity", [(10.0, 0.0), (0.0, -10.0), (-3.0, 4.0), (7.0, 7.0), (-0.2, 25.0)]
+)
+def test_ned_velocities_and_course_follow_the_geolocation_track(
+    fixture_map: Tuple[Any, Any], velocity: Tuple[float, float]
+) -> None:
+    carla, carla_map = fixture_map
+    x, y, dt = 300.0, 200.0, 0.1
+    vx, vy = velocity
+    here = carla.Location(x, y, 0.0)
+    north, east = _true_step(
+        carla_map.transform_to_geolocation(here),
+        carla_map.transform_to_geolocation(
+            carla.Location(x + vx * dt, y + vy * dt, 0.0)
+        ),
+    )
+    track_n, track_e = north / dt, east / dt
+    s = _bridge_signals(carla, carla_map, here, 0.0, carla.Vector3D(vx, vy, 0.0))
+    track = math.degrees(math.atan2(track_e, track_n)) % 360.0
+    assert _angle_between(s["course"], track) < 0.01
+    vn, ve = s["velocity_north"], s["velocity_east"]
+    assert _angle_between(math.degrees(math.atan2(ve, vn)), track) < 0.01
+    # The map's metres and the ellipsoid's differ by its scale (~2e-4).
+    assert math.hypot(vn, ve) == pytest.approx(math.hypot(track_n, track_e), rel=1e-3)
+    assert vn == pytest.approx(track_n, abs=0.01 * math.hypot(vx, vy) * 0.2)
+    assert ve == pytest.approx(track_e, abs=0.01 * math.hypot(vx, vy) * 0.2)
+    # The speed is the world's, unturned.
+    assert s["speed"] == pytest.approx(math.hypot(vx, vy))
+
+
+def test_a_map_whose_geolocation_ignores_y_keeps_grid_north(world: _World) -> None:
+    """A map (here the fake) that gives no bearing for grid north keeps the
+    signals as they were: world -y is north."""
+    carla = _carla(world)
+    location = _Vector(5.0, -3.0, 0.0)
+    for yaw, velocity in [
+        (0.0, (10.0, 0.0)),
+        (-91.0, (-1.0, -20.0)),
+        (37.5, (3.0, 4.0)),
+    ]:
+        s = _bridge_signals(carla, _Map(), location, yaw, _Vector(*velocity, 0.0))
+        vx, vy = velocity
+        assert s["heading"] == (yaw + 90.0) % 360.0
+        assert s["velocity_north"] == -vy
+        assert s["velocity_east"] == vx
+        assert s["course"] == math.degrees(math.atan2(vx, -vy)) % 360.0
+
+
+def test_a_map_without_a_geo_reference_has_grid_north_as_true_north(
+    fixture_map: Tuple[Any, Any],
+) -> None:
+    """Without a geoReference CARLA geolocates about (0, 0), where grid north
+    is true north to well within the signals' precision."""
+    carla, _ = fixture_map
+    text = re.sub(
+        r"<geoReference>.*?</geoReference>", "", _XODR.read_text(), flags=re.S
+    )
+    plain = carla.Map("plain", text)
+    s = _bridge_signals(
+        carla,
+        plain,
+        carla.Location(20.0, -10.0, 0.0),
+        0.0,
+        carla.Vector3D(10.0, 0.0, 0.0),
+    )
+    assert s["heading"] == pytest.approx(90.0, abs=1e-6)
+    assert s["velocity_east"] == pytest.approx(10.0, abs=1e-6)
+    assert s["velocity_north"] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_ego_state_turns_grid_bearings_by_grid_north() -> None:
+    s = ego_signals(
+        _state(rotation=(0.0, 0.0, 0.0), velocity=(10.0, 0.0, 0.0), grid_north=-2.0)
+    )
+    assert s["heading"] == pytest.approx(88.0)
+    assert s["course"] == pytest.approx(88.0)
+    assert s["velocity_north"] == pytest.approx(10.0 * math.sin(math.radians(2.0)))
+    assert s["velocity_east"] == pytest.approx(10.0 * math.cos(math.radians(2.0)))
+    assert ego_signals(_state(rotation=(0.0, -90.0, 0.0), grid_north=3.0))[
+        "heading"
+    ] == pytest.approx(3.0)
+    assert ego_signals(_state(rotation=(0.0, -90.0, 0.0), grid_north=-3.0))[
+        "heading"
+    ] == pytest.approx(357.0)
+
+
+def test_grid_north_bearing_of_degenerate_and_wrapped_steps() -> None:
+    from autoware_carla_scenario.hils.signals import grid_north_bearing
+
+    assert grid_north_bearing((35.0, 139.0), (35.0, 139.0)) == 0.0
+    assert grid_north_bearing((35.0, 139.0), (math.nan, 139.0)) == 0.0
+    assert grid_north_bearing((35.0, 139.0), (35.00001, 139.0)) == 0.0
+    # East across the antimeridian, the short way.
+    assert grid_north_bearing((10.0, 179.999995), (10.0, -179.999995)) == (
+        pytest.approx(90.0)
+    )
+    assert grid_north_bearing((10.0, -179.999995), (10.0, 179.999995)) == (
+        pytest.approx(-90.0)
+    )
 
 
 @pytest.fixture

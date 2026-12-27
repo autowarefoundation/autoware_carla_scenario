@@ -362,11 +362,11 @@ the signals:
 | `time`, `frame` | s, - | the world's elapsed seconds and frame |
 | `x`, `y`, `z` | m | world position (CARLA's frame) |
 | `roll`, `pitch`, `yaw` | deg | CARLA rotation |
-| `heading` | deg | clockwise from north, `[0, 360)` |
+| `heading` | deg | clockwise from true north, `[0, 360)` (below) |
 | `latitude`, `longitude`, `altitude` | deg, deg, m | from the map's geo-reference |
 | `latitude_rad`, `longitude_rad` | rad | as SBF's `PVTGeodetic` takes them |
-| `velocity_north`, `velocity_east`, `velocity_up` | m/s | |
-| `course` | deg | course over ground, clockwise from north; 0 while the horizontal velocity is zero, whatever the heading (`$heading` is the heading) |
+| `velocity_north`, `velocity_east`, `velocity_up` | m/s | true north and east (below), up |
+| `course` | deg | course over ground, clockwise from true north; 0 while the horizontal velocity is zero, whatever the heading (`$heading` is the heading) |
 | `speed`, `speed_kmh` | m/s, km/h | magnitude of the velocity |
 | `longitudinal_velocity`, `lateral_velocity`, `vertical_velocity` | m/s | vehicle frame: x forward, y left, z up |
 | `longitudinal_acceleration`, `lateral_acceleration`, `vertical_acceleration` | m/s² | vehicle frame |
@@ -374,6 +374,19 @@ the signals:
 | `yaw_rate_rad` | rad/s | |
 | `throttle`, `brake`, `steer` | - | the control last applied (`steer` positive right, as CARLA) |
 | `hand_brake`, `reverse`, `gear` | - | 0 or 1, 0 or 1, CARLA's gear |
+
+North is true north, as a GNSS/INS reports it, consistent with `latitude`
+and `longitude`. CARLA's world -y is the map's *grid* north, which a
+projected geo-reference turns from true north by the meridian convergence:
+the fixture map's transverse Mercator about longitude 141, at longitude
+139.69, puts grid north about 0.76 degrees west of true north, and a map
+further from its central meridian, or at a higher latitude, several degrees.
+On each tick the bridge geolocates a point a metre along world -y from the
+ego, takes the true bearing of that step (WGS84) as the convergence there,
+and turns `heading`, `course`, `velocity_north` and `velocity_east` by it.
+`yaw`, `x` and `y` stay CARLA's. A map whose geolocation does not move along
+y keeps grid north as north; without a geoReference CARLA geolocates about
+(0, 0), where the two agree.
 
 Any codec hilspy encodes with works. A GNSS receiver over TCP, as a
 Septentrio receiver streams SBF:
