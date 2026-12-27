@@ -1753,7 +1753,11 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         if waypoint is None:
             return None
         rotation = waypoint.transform.rotation
-        pitch = math.radians(float(rotation.pitch))
+        # An angle in degrees the simulator may give past a turn: mini-carla
+        # gives a lane rising 1.3 degrees as 361.3, which read as it is was
+        # 6.3 rad, held at max_pitch_rad's 0.1 and so compensated 0.98 m/s^2
+        # for a climb that takes 0.22 off (autoware_carla_scenario#4312).
+        pitch = math.remainder(math.radians(float(rotation.pitch)), math.tau)
         # The lane's waypoint faces the lane's way: a vehicle driving against
         # it (a pass in the oncoming lane) climbs what the lane descends.
         facing = math.radians(float(transform.rotation.yaw) - float(rotation.yaw))
