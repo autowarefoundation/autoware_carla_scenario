@@ -388,7 +388,11 @@ crosswalk's two ends, where one steps onto it from the kerb, join their
 first points and their last.  At every step it passes the core every
 crosswalk its route crosses, where the ego's front first touches it, in
 order along the route.  The pedestrians are the runtime's actors whose `type_id` starts
-`walker.`, with the positions and velocities the collision rules read.
+`walker.`, and its cyclists -- CARLA's bicycle blueprints
+(`vehicle.bh.crossbike`, `vehicle.diamondback.century`,
+`vehicle.gazelle.omafiets`), whom the Japanese road law puts with
+pedestrians at a crosswalk (Road Traffic Act art. 38) -- with the positions
+and velocities the collision rules read.
 
 The crosswalk is its stretch over the road.  A map often draws the
 crosswalk onto the pavement past the kerb, and a pedestrian standing there,
