@@ -69,6 +69,7 @@ impl World {
                 size_m: [4.5, 2.0],
                 heading_unknown: false,
                 pedestrian: false,
+                two_wheeler: false,
             })
             .into_iter()
             .collect();

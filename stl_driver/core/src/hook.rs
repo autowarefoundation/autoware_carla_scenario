@@ -1,5 +1,5 @@
 //! Yielding to a road user coming up from behind on the side the ego turns
-//! to (`yield_at_crosswalk`'s stop, for a hook): a cyclist or pedestrian
+//! to (`yield_at_crosswalk`'s stop, for a hook): a pedestrian or two-wheeler
 //! going straight on beside the ego, on the side of a turn it is about to
 //! make through a junction, is given way to. A vehicle turning left (right,
 //! on the right) must not cut across one going straight on from behind on
@@ -39,8 +39,8 @@ pub struct HookReading {
 /// turn ahead (`read_hook`), as a crosswalk's stop: the station and gate
 /// `yield_at_crosswalk` reads.
 ///
-/// A road user is yielded to when it is a pedestrian or cyclist
-/// ([`Actor::pedestrian`]) on the turn's side of the route, not yet clear
+/// A road user is yielded to when it is a pedestrian, a cyclist or a
+/// motorcyclist ([`Actor::pedestrian`], [`Actor::two_wheeler`]) on the turn's side of the route, not yet clear
 /// ahead of the ego's front ([`crate::config::Limits::clear_ahead_m`]),
 /// moving on along the route, and its way crosses the ego's: going straight
 /// on as it goes now, it enters the band the ego's body sweeps through the
@@ -102,7 +102,7 @@ pub fn read_hook(
         yielding_to: 0,
         arrives_s: f64::INFINITY,
     };
-    for actor in actors.iter().filter(|a| a.pedestrian) {
+    for actor in actors.iter().filter(|a| a.pedestrian || a.two_wheeler) {
         let c = to_rig.transform_point(actor.pose.position);
         let v = to_rig.rotate(actor.velocity_mps);
         let (c, v) = ([c[0], c[1]], [v[0], v[1]]);
@@ -279,6 +279,7 @@ mod tests {
             size_m: [1.8, 0.6],
             heading_unknown: false,
             pedestrian: true,
+            two_wheeler: false,
         }
     }
 
