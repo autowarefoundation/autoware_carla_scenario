@@ -598,9 +598,9 @@ class TestNpcCollisions:
         world = _MonitoredWorld([ego, a, b])
         monitor = NpcCollisionMonitor()
         monitor.tick(world, 0.0)  # type: ignore[arg-type]
-        assert len(world.sensors) == 2  # not on the ego
+        assert len(world.sensors) == 3  # the ego's too
         # Each side's sensor hears the other.
-        for sensor, other in zip(world.sensors, (b, a)):
+        for sensor, other in zip(world.sensors[1:], (b, a)):
             sensor.listener(
                 SimpleNamespace(
                     frame=7,

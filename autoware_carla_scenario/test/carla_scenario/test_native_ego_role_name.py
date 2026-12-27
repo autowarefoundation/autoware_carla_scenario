@@ -163,11 +163,41 @@ def _event(other: Any) -> Any:
 
 class TestNpcCollisionMonitor:
     @pytest.mark.parametrize("role", _EGO_ROLES)
-    def test_no_sensor_is_attached_to_the_ego(self, monitor: Any, role: str) -> None:
+    def test_a_sensor_is_attached_to_the_ego_too(self, monitor: Any, role: str) -> None:
+        """The ego's own sensor is the one that hears it hit a walker."""
         world = _World([_Vehicle(1, role), _Vehicle(2, "car1")])
         monitor._scan(world)
 
-        assert [sensor.parent for sensor in world.sensors] == [2]
+        assert [sensor.parent for sensor in world.sensors] == [1, 2]
+
+    @pytest.mark.parametrize("role", _EGO_ROLES)
+    def test_the_ego_hitting_a_walker_is_recorded_as_the_ego_s(
+        self, monitor: Any, role: str
+    ) -> None:
+        ego = _Vehicle(1, role)
+        walker = _Vehicle(3, "ped1", type_id="walker.pedestrian.0001")
+        world = _World([ego, walker])
+        monitor._scan(world)
+        (sensor,) = world.sensors
+        assert sensor.parent == ego.id and sensor.callback is not None
+        sensor.callback(_event(walker))
+
+        (record,) = monitor._collisions(1.0)
+        assert record.ego is True
+        assert record.actors == ["Ego", "ped1"]
+        assert record.ids == [1, 3]
+        assert record.phase == "start"
+
+    def test_a_contact_both_sensors_hear_is_recorded_once(self, monitor: Any) -> None:
+        ego, npc = _Vehicle(1, "Ego"), _Vehicle(2, "car1")
+        world = _World([ego, npc])
+        monitor._scan(world)
+        monitor._on_event(ego.id, _event(npc))
+        monitor._on_event(npc.id, _event(ego))
+
+        (record,) = monitor._collisions(1.0)
+        assert record.ego is True
+        assert sorted(record.ids) == [1, 2]
 
     @pytest.mark.parametrize("role", _EGO_ROLES)
     def test_an_npc_hitting_the_ego_is_marked_as_the_ego_s(
@@ -186,9 +216,11 @@ class TestNpcCollisionMonitor:
     def test_an_explicit_native_ego_role_is_read_as_the_ego(self, role: str) -> None:
         made = NpcCollisionMonitor(ego_role=role, despawn_fallen_after_s=None)
         try:
-            world = _World([_Vehicle(1, "Ego"), _Vehicle(2, "car1")])
-            made._scan(world)
-            assert [sensor.parent for sensor in world.sensors] == [2]
+            ego, npc = _Vehicle(1, "Ego"), _Vehicle(2, "car1")
+            made._scan(_World([ego, npc]))
+            made._on_event(npc.id, _event(ego))
+            (record,) = made._collisions(1.0)
+            assert record.ego is True
         finally:
             made.close()
 

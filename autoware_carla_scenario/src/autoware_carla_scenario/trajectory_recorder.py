@@ -104,8 +104,9 @@ One JSON object per line, in CARLA's (left-handed) frame, metres/degrees
   (its time; the moment its condition first held) and when it arrived.
 * ``{"type": "collision", "frame", "t", "actors": [role, role], "ids":
   [id, id], "impulse", "ego", "phase", "duration", "start_frame"}`` -- a
-  vehicle other than the ego began (``phase: "start"``) or ended (``"end"``,
-  with how long it lasted) a contact with a vehicle or a walker
+  vehicle, the ego (``ego: true``) or another, began (``phase: "start"``)
+  or ended (``"end"``, with how long it lasted) a contact with a vehicle or
+  a walker
   (:mod:`~autoware_carla_scenario.npc_collisions`); ``frame`` and ``t`` are
   the tick that took it up or saw it end, ``start_frame`` (optional) the
   frame of its first event.
@@ -844,7 +845,7 @@ class TrajectoryRecorder:
         )
 
     def record_collision(self, collision: Any) -> None:
-        """Write a collision of a vehicle other than the ego
+        """Write a collision of a vehicle, the ego or another
         (:class:`~autoware_carla_scenario.npc_collisions.NpcCollision`):
         its ``frame`` and ``t`` are one tick's, the frame of the contact's
         first event is ``start_frame`` (left out when unknown)."""

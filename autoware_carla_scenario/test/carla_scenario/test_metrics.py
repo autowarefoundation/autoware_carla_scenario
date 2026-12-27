@@ -2666,3 +2666,238 @@ def test_the_worst_of_an_equal_to_rule_is_the_closest_to_its_threshold() -> None
     verdict = condition.judge([0.0, 0.1, 0.2, 0.3], [1.6, 2.4, 2.05, 1.8], 0.4)
     assert verdict is not None
     assert condition.get_details()["worst"] == 2.05
+
+
+# ---------------------------------------------------------------------------
+# Recorded, not judged (metrics.record)
+# ---------------------------------------------------------------------------
+
+
+def _recorded_run(
+    *conditions: Any,
+    record: list[str],
+    result: Any,
+    worlds: list[tuple[float, _World]],
+    trajectory: Any,
+) -> Any:
+    """*result* judged as :func:`_judged_run` judges it, the scenario
+    recording *record* (``metrics.record``) besides; the frames are recorded
+    by the recorder the runner would pick for it."""
+    from autoware_carla_scenario.scenario_runner import (
+        _judge_metrics,
+        _metric_recorder,
+    )
+
+    scenario = _Scenario(
+        EgoConfig(vehicle_type="vehicle.x", spawn_location=SpawnPointIndex(0))
+    )
+    for condition in conditions:
+        scenario.register_fail_condition(condition)
+    scenario._recorded_metrics = list(record)
+    recorder = _metric_recorder(scenario)
+    assert recorder is not None
+    for t, world in worlds:
+        recorder.record(world, t, None)  # type: ignore[arg-type]
+    return _judge_metrics(
+        scenario,
+        recorder,
+        worlds[-1][1],
+        result,
+        "test",
+        trajectory,
+        ended_by_condition=True,
+    )
+
+
+def test_no_condition_and_nothing_recorded_records_no_frame() -> None:
+    from autoware_carla_scenario.scenario_runner import _metric_recorder
+
+    scenario = _Scenario(
+        EgoConfig(vehicle_type="vehicle.x", spawn_location=SpawnPointIndex(0))
+    )
+    assert _metric_recorder(scenario) is None
+    scenario._recorded_metrics = [OFFROAD]
+    assert _metric_recorder(scenario) is not None
+
+
+def test_recorded_metrics_go_into_the_log_without_judging_the_run() -> None:
+    from autoware_carla_scenario.conditions import ScenarioResult
+
+    log = _Log()
+    passed = ScenarioResult(passed=True, message="done", elapsed_seconds=3.0)
+    result = _recorded_run(
+        record=[COLLISION_ANY, COLLISION_AT_FAULT, OFFROAD],
+        result=passed,
+        worlds=_hit_at_two(),
+        trajectory=log,
+    )
+
+    # The ego hit the car at 2 s, and the run still passed: nothing judged it.
+    assert result is passed and result.passed
+    assert [(t, values) for _, t, values in log.metrics] == [
+        (t, {COLLISION_ANY: hit, COLLISION_AT_FAULT: hit, OFFROAD: False})
+        for t, hit in ((0.0, False), (1.0, False), (2.0, True), (3.0, True))
+    ]
+    assert log.conditions == []
+
+
+def test_recorded_metrics_are_written_beside_the_judged_ones() -> None:
+    from autoware_carla_scenario.conditions import ScenarioResult
+
+    log = _Log()
+    passed = ScenarioResult(passed=True, message="done", elapsed_seconds=3.0)
+    result = _recorded_run(
+        MetricCondition(COLLISION_AT_FAULT, label="hit"),
+        # One the condition reads too, which is computed once.
+        record=[OFFROAD, COLLISION_AT_FAULT],
+        result=passed,
+        worlds=_hit_at_two(),
+        trajectory=log,
+    )
+
+    # The verdict is the condition's, as without recording.
+    assert not result.passed
+    assert result.failure.condition == "fail[0](hit)"
+    assert [values for _, _, values in log.metrics] == [
+        {COLLISION_AT_FAULT: hit, OFFROAD: False} for hit in (False, False, True, True)
+    ]
+    # Only the judged condition's NG frames.
+    assert [(t, label, ng) for _, t, _, _, label, ng in log.conditions] == [
+        (0.0, "hit", False),
+        (2.0, "hit", True),
+    ]
+
+
+def test_a_recorded_metric_that_cannot_be_computed_is_left_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A heavy metric with the heavy metrics off, a route metric without a
+    route, one that raises: each is left out, the others recorded, and the
+    run's verdict stands."""
+    import dataclasses
+
+    from autoware_carla_scenario.commonroad import session as cr_session
+    from autoware_carla_scenario.conditions import ScenarioResult
+    from autoware_carla_scenario.metrics import BUILT_IN_METRICS
+
+    settings = cr_session.CommonRoadSettings(heavy_metrics=False)
+    monkeypatch.setattr(cr_session, "commonroad_settings", lambda: settings)
+
+    def raising(world: Any) -> Optional[float]:
+        raise RuntimeError("no lane")
+
+    monkeypatch.setitem(
+        BUILT_IN_METRICS,
+        WRONG_LANE,
+        dataclasses.replace(BUILT_IN_METRICS[WRONG_LANE], read=raising),
+    )
+    log = _Log()
+    passed = ScenarioResult(passed=True, message="done", elapsed_seconds=3.0)
+    result = _recorded_run(
+        record=[metrics.CRIME_TTR_S, metrics.PROGRESS, WRONG_LANE, OFFROAD],
+        result=passed,
+        worlds=_hit_at_two(),
+        trajectory=log,
+    )
+
+    assert result is passed and result.passed
+    assert [values for _, _, values in log.metrics] == [{OFFROAD: False}] * 4
+
+
+def test_nothing_is_recorded_without_a_frame() -> None:
+    from autoware_carla_scenario.conditions import ScenarioResult
+    from autoware_carla_scenario.scenario_runner import _judge_metrics
+
+    scenario = _Scenario(
+        EgoConfig(vehicle_type="vehicle.x", spawn_location=SpawnPointIndex(0))
+    )
+    scenario._recorded_metrics = [OFFROAD]
+    passed = ScenarioResult(passed=True, message="done", elapsed_seconds=0.0)
+    log = _Log()
+    result = _judge_metrics(
+        scenario,
+        FrameRecorder(),
+        _world(),  # type: ignore[arg-type]
+        passed,
+        "test",
+        log,
+        ended_by_condition=False,
+    )
+    assert result.passed
+    assert log.metrics == []
+
+
+@pytest.mark.parametrize("block", [None, {}, {"record": None}, {"record": []}])
+def test_metrics_record_is_empty_by_default(block: Any) -> None:
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.examples.run import metrics_record
+
+    assert metrics_record(OmegaConf.create({})) == []
+    assert metrics_record(OmegaConf.create({"metrics": block})) == []
+
+
+def test_metrics_record_names_the_metrics_each_once() -> None:
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.examples.run import (
+        add_recorded_metrics,
+        metrics_record,
+    )
+
+    cfg = OmegaConf.create(
+        {"metrics": {"record": [OFFROAD, COLLISION_ANY, OFFROAD, COLLISION_AT_FAULT]}}
+    )
+    assert metrics_record(cfg) == [OFFROAD, COLLISION_ANY, COLLISION_AT_FAULT]
+    scenario = _Scenario(
+        EgoConfig(vehicle_type="vehicle.x", spawn_location=SpawnPointIndex(0))
+    )
+    assert scenario._recorded_metrics == []
+    add_recorded_metrics(cfg, scenario)
+    assert scenario._recorded_metrics == [OFFROAD, COLLISION_ANY, COLLISION_AT_FAULT]
+
+
+@pytest.mark.parametrize(
+    ("record", "match"),
+    [
+        (OFFROAD, r"^metrics\.record must be a list, not str 'offroad'"),
+        ({"a": 1}, r"^metrics\.record must be a list"),
+        (["vehicle_ahead_gap_m"], r"^metrics\.record: 'vehicle_ahead_gap_m' is not"),
+        ([True], r"^metrics\.record"),
+    ],
+)
+def test_metrics_record_refuses_what_is_no_list_of_metrics(
+    record: Any, match: str
+) -> None:
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.examples.run import metrics_record
+
+    with pytest.raises(ValueError, match=match):
+        metrics_record(OmegaConf.create({"metrics": {"record": record}}))
+
+
+def test_a_best_effort_commonroad_metric_whose_workers_fail_is_left_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from autoware_carla_scenario.commonroad import session as cr_session
+    from autoware_carla_scenario.metric_batch import evaluate_metrics
+
+    def failing(frames: Any, carla_map: Any, keys: list[str]) -> Any:
+        raise cr_session.CommonRoadWorkerError("worker exited")
+
+    monkeypatch.setattr(cr_session, "evaluate_commonroad", failing)
+    recorder = FrameRecorder()
+    for t, world in _hit_at_two():
+        recorder.record(world, t, None)  # type: ignore[arg-type]
+    road = _hit_at_two()[0][1].get_map()
+
+    series = evaluate_metrics(
+        recorder.frames,
+        road,
+        [OFFROAD, metrics.CRIME_TTC_S],
+        best_effort=[metrics.CRIME_TTC_S],
+    )
+    assert list(series) == [OFFROAD]
+    with pytest.raises(cr_session.CommonRoadWorkerError):
+        evaluate_metrics(recorder.frames, road, [metrics.CRIME_TTC_S])
