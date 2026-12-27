@@ -15,6 +15,7 @@ use crate::crosswalk::{read_crosswalk, CrosswalkMemory, CrosswalkObservation};
 use crate::fallback::{emergency_brake_plan, hold_plan, trajectory, PlanPoint};
 use crate::frenet::{distance_behind_start, shift_route, RouteTable, P2};
 use crate::geometry::Pose;
+use crate::hook::{read_hook, HookReading, HookTurn};
 use crate::jsonf;
 use crate::optimizer::{Clock, Optimizer, PlanSolution};
 use crate::passing::{
@@ -210,6 +211,12 @@ pub struct Memory {
     /// The crosswalk yielded at, and who has left the crosswalks ahead.
     #[serde(default)]
     pub crosswalk: CrosswalkMemory,
+    /// Last step's stop for road users coming up from behind on the side of
+    /// the turn ahead (`hook::read_hook`), and what it found.
+    #[serde(default)]
+    pub hook: Option<TrafficLight>,
+    #[serde(skip)]
+    pub hook_found: HookReading,
     /// Set once the map has failed to say where the road is.
     pub road_unreadable: bool,
     /// The turn indicator last shown.
@@ -687,6 +694,11 @@ impl StlDriver {
                 "crosswalk_waited_s",
                 crate::crosswalk::waited_s(&self.memory.crosswalk, input.time_now_us),
             );
+        }
+        let hook = self.memory.hook_found;
+        if self.memory.hook.is_some() {
+            scalars.set("hook_yielding_to", hook.yielding_to as f64);
+            scalars.set("hook_arrives_s", hook.arrives_s);
         }
         if offset != 0.0 {
             scalars.set("lateral_offset_asked_m", offset);
@@ -1264,6 +1276,44 @@ impl StlDriver {
             &published,
             &mut self.memory.turning,
         );
+        // Road users coming up from behind on the side of the turn ahead
+        // are yielded to as at a crosswalk: the nearer of the two stops.
+        let hook_turn = turn.and(input.junction()).and_then(|j| {
+            let side = j.turn.and_then(JunctionTurn::side).or_else(|| {
+                let swing = crate::signalling::swing_between(
+                    &published,
+                    j.entry_m,
+                    j.exit_m,
+                    config.signalling.sample_m,
+                );
+                (swing.abs() >= config.signalling.on_deg).then(|| swing.signum())
+            })?;
+            Some(HookTurn {
+                entry_m: table.route_start_m + j.entry_m,
+                exit_m: table.route_start_m + j.exit_m,
+                side,
+            })
+        });
+        let (hook, hook_found) = read_hook(
+            &input.actors,
+            anchor,
+            table,
+            *station0,
+            *offset0,
+            hook_turn,
+            config,
+            speed_mps,
+            accel_mps2,
+            target_speed,
+            self.memory.hook.as_ref(),
+        );
+        self.memory.hook = Some(hook).filter(|h| h.active);
+        self.memory.hook_found = hook_found;
+        let (yield_station_m, yield_active) = match (crosswalk.active, hook.active) {
+            (true, true) => (crosswalk.stop_station_m.min(hook.stop_station_m), true),
+            (false, true) => (hook.stop_station_m, true),
+            _ => (crosswalk.stop_station_m, crosswalk.active),
+        };
         let mut inputs = RolloutInputs {
             route_xy: table.xy.clone(),
             route_tangent: table.tangent.clone(),
@@ -1286,8 +1336,8 @@ impl StlDriver {
             light_gate: if light.active { gate } else { -gate },
             sign_station_m: sign.stop_station_m,
             sign_gate: if sign.active { gate } else { -gate },
-            crosswalk_station_m: crosswalk.stop_station_m,
-            crosswalk_gate: if crosswalk.active { gate } else { -gate },
+            crosswalk_station_m: yield_station_m,
+            crosswalk_gate: if yield_active { gate } else { -gate },
             speed_limit_mps: target_speed,
             progress_target_m: match velocity_limit {
                 None => config.progress_target_m(target_speed, speed_mps),

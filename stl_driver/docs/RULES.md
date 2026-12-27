@@ -460,6 +460,41 @@ standing there, and how long the patience has run (`crosswalk_waited_s`).
 | `crosswalk.standstill_mps` | 0.1 | the speed at or under which the ego stands, m/s |
 | `crosswalk.at_stop_m` | 2.0 | how far short of its stop station a standstill still counts as at the crosswalk, m |
 
+**A hook.**  The same stop gives way to a cyclist or pedestrian coming up
+from behind on the side of a turn the ego is about to make through a
+junction (`core/src/hook.rs`): a vehicle turning left (right, on the right)
+must not cut across one going straight on from behind on that side (Japan's
+Road Traffic Act, arts. 34 and 37).  Without it the plan, which keeps clear
+of such a road user only once it is beside the turning ego or ahead of it
+(`collision_free`'s followers), could keep it behind by speeding up through
+the turn, over `turning.speed_mps`.  One is given way to while it is
+
+* one of the actors marked as pedestrians (walkers and cyclists, as above),
+  on the turn's side of the route and not yet clear ahead of the ego's front;
+* moving on along the route, faster than `crosswalk.walking_mps` (slower,
+  it stands); and
+* going to reach the ego's way before the ego could be past: going straight
+  on as it goes now, it enters the band the ego's body sweeps through the
+  junction -- where it drives along the route, out to half the ego's width
+  and half the road user's either side -- or is in it already, sooner than the ego's rear
+  could pass where it leaves the band, speeding up from its speed at
+  `limits.pace_accel_mps2` to the speed the turn's cap is held at (or the
+  target speed).
+
+The turn is the junction ahead's (above, `speed_limit`: by the map's tag or
+the route's swing), with its side.  The ego stops with its front short of
+the junction's entry while it has not reached it, else short of where the
+road user's way enters that band, placed and given way as a crosswalk's
+stop; the nearer of the two when both hold.  Too near to stop short of
+that from its state (`limits.stop_room_m`), it stops as soon as it can: the
+road user is still behind it, and is let by, rather than kept behind by
+speeding on ahead of it.  Once it stops for one, it keeps stopping for it
+-- whenever it would now reach the ego's way -- until it is clear ahead, has
+left that side, or stands: a road user slowing as the ego stops for it is
+let by, not cut off.
+The debug scalars `hook_yielding_to` (how many) and `hook_arrives_s` (when
+the first reaches the ego's way) are set while it stops for one.
+
 ### `stop_at_route_end` — hard, weight 6, margin 0.5
 ```
 □ (route_end_slack > 0)

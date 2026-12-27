@@ -22,6 +22,7 @@ pub mod crosswalk;
 pub mod fallback;
 pub mod frenet;
 pub mod geometry;
+pub mod hook;
 pub mod jsonf;
 pub mod optimizer;
 pub mod passing;
