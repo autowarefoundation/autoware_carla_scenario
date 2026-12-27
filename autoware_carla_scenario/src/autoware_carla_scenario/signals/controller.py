@@ -123,7 +123,7 @@ class PhaseState:
 
 @dataclass(frozen=True)
 class Phase:
-    """One step of a cycle: what every controlled signal shows, and for how long.
+    """One step of a cycle: what the signals it states show, and for how long.
 
     Applying a phase sets the signals it states and only those: a signal it
     leaves out keeps the colour it showed -- the one an earlier phase set, or,
@@ -283,7 +283,7 @@ class SignalController:
         """Show phase 0 before the cycle starts: the scenario's init phase.
 
         Registered as an init callback, so the junction is in its first phase
-        -- every signal set and frozen -- before anything else ticks the world:
+        -- every signal it states set and frozen -- before anything else ticks the world:
         the runner's tick after the init phase makes the lights read frozen,
         and a policy's run-up then leaves them as they are rather than freezing
         CARLA's own cycle and thawing it on arrival (docs/driver_interface.md).
