@@ -838,6 +838,44 @@ fn a_lane_change_waits_for_its_indicator_while_a_pass_is_pending() {
     assert!(plan_end_y(&across) > 0.5, "{}", plan_end_y(&across));
 }
 
+/// A car parked on the left of the route, its rear 20 m ahead of the
+/// ego's bumper, and the route turning left 28 m on: once the passing rules
+/// call for going round it on the right, the way out sets out, unsignalled
+/// -- the left turn's indicator is the one lit within 30 m of it
+/// (`signal_<side>_lane_change`), so the right one would never have been lit
+/// for `lane_change_lead_s`, and the ego stood behind the car for good
+/// (AXF-NEAR-1 on Odaiba: a pedestrian at the road's edge 12 m past a
+/// junction, the road on past the route's end turning left 22 m from the
+/// stopped ego).
+#[test]
+fn a_pass_away_from_a_turn_within_30_m_sets_out_unsignalled() {
+    let drive = |angle_deg: f64| {
+        let mut driver = StlDriver::new(config()).unwrap();
+        let route = with_z(&turn(28.0, angle_deg));
+        let car = stopped_car(ahead_of_bumper(), 0.9, 0.0);
+        let steps = ((config().passing.wait_s + 1.0) / 0.1).round() as i64;
+        let mut output = None;
+        for k in 0..=steps {
+            let mut input = context(&route, 0.0, TIME_NOW_US + k * 100_000);
+            input.actors = vec![car];
+            input.speed_limit_mps = 13.9;
+            output = Some(driver.step(&input));
+        }
+        output.unwrap()
+    };
+    let output = drive(90.0);
+    assert_eq!(scalar(&output, "passing"), 1.0);
+    assert!(scalar(&output, "pass_shift_m") < -config().signalling.lane_change_min_m);
+    assert_eq!(output.turn_indicator, TurnIndicator::NoCommand);
+    assert_eq!(
+        scalar(&output, "turn_indicator"),
+        TurnIndicator::EnableLeft as i32 as f64
+    );
+    assert!(output.scalar("lane_change_held").is_none());
+    assert_eq!(scalar(&output, "lane_change_unsignalled"), 1.0);
+    assert!(plan_end_y(&output) < -0.5, "{}", plan_end_y(&output));
+}
+
 /// An ego on its way back to its lane after going round one car is not
 /// held where it is by the pending pass of the next: the hold is for a
 /// move out of its lane, measured from that lane.

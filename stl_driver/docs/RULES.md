@@ -839,9 +839,9 @@ reporting `lane_change_held` -- until that side's indicator has been lit for
 the turn's indicator is the one shown: the law asks for it from 30 m before
 the turn, and the two cannot both be lit.  A move across away from that turn
 is then not signalled.  It is still held back -- a lane change the route or
-the runtime asks for waits behind the turn -- except for the ego coming back
-into its lane after going round something: it would otherwise stand in the
-oncoming lane for good.  That way back goes unsignalled, and
+the runtime asks for waits behind the turn -- except for the ego going round
+something, out or back: held, it would stand behind what it goes round, or
+in the oncoming lane, for good.  That move goes unsignalled, and
 `lane_change_unsignalled` is 1 in `debug_scalars` while it does.  A pass is
 not put off until its way back could be signalled instead: it needs the
 whole of `offset_settle_m` (32 m or more) past the vehicle to get back, so a

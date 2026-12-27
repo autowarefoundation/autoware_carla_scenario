@@ -558,17 +558,19 @@ impl StlDriver {
             _ => lane_change_m,
         };
         let mut held = ego_offset.filter(|_| self.holds_lane(move_m, input.time_now_us));
-        // The way back into its lane after going round something, within
-        // `turn_lead_m` of a turn the other way, is not held: the turn's
-        // indicator is lit instead of the move's (`signal_<side>_lane_change`),
-        // which would never come on, and the ego would stand in the oncoming
-        // lane for good. It goes back unsignalled; a lane change the route or
-        // the runtime asks for still waits.
+        // Going round something, out or back, within `turn_lead_m` of a turn
+        // the other way, the move is not held: the turn's indicator is lit
+        // instead of the move's (`signal_<side>_lane_change`), which would
+        // never come on. Held, the ego would stand in the oncoming lane for
+        // good on its way back, and behind what it goes round on its way out
+        // (AXF-NEAR-1, Odaiba: a pedestrian at the road's edge 22 m before a
+        // left turn). It moves unsignalled; a lane change the route or the
+        // runtime asks for still waits.
         let returning = !passing && self.memory.pass_back;
         let [left_turn, right_turn] = situation.turn_start_m;
         let turn_away = if move_m > 0.0 { right_turn } else { left_turn };
         if held.is_some()
-            && returning
+            && (returning || passing)
             && turn_away.is_some_and(|m| m < self.config.signalling.turn_lead_m)
         {
             held = None;
