@@ -80,6 +80,18 @@ class TestMeasurement:
         assert condition.check(_world(_actor("Ego", (20, 0, 0))), 0.0) is not None
 
 
+def _boxed(
+    role: str, origin_z: float, centre_z: float, half_height: float
+) -> MagicMock:
+    """An actor at (10, 0, *origin_z*) whose box is centred *centre_z* above
+    its origin."""
+    actor = _actor(role, (10.0, 0.0, origin_z))
+    actor.bounding_box = carla.BoundingBox(
+        carla.Location(0.0, 0.0, centre_z), carla.Vector3D(0.3, 0.3, half_height)
+    )
+    return actor
+
+
 class TestHeight:
     def test_height_is_ignored_by_default(self) -> None:
         """A place on an overpass is not far away from the road beneath it."""
@@ -102,6 +114,85 @@ class TestHeight:
             label="vertical",
         )
         assert condition.check(_world(_actor("Ego", (3, 0, 0))), 0.0) is None
+
+    # With *vertical*, the height is the bottom of the entity's box, where it
+    # stands -- not its origin, which for a CARLA walker is mid-body (#4331).
+    # ``carla.Location`` holds float32, hence the tolerances.
+
+    #: A walker's half height: CARLA's adult pedestrians are some 1.86 m tall.
+    _HALF = 0.93
+
+    @staticmethod
+    def _condition() -> EntityPositionDistanceCondition:
+        return EntityPositionDistanceCondition(
+            entity_name="Ped",
+            position=CarlaWorldPose(x=10.0, y=0.0, z=0.0),
+            value=0.5,
+            rule=ComparisonRule.LESS_THAN,
+            vertical=True,
+            label="reached",
+        )
+
+    def _walker(self, feet_z: float) -> MagicMock:
+        # The framework puts a walker's origin half its height above where
+        # it stands, its box centred on the origin.
+        return _boxed("Ped", feet_z + self._HALF, 0.0, self._HALF)
+
+    def test_a_walker_standing_on_the_place_is_at_it(self) -> None:
+        condition = self._condition()
+        world = _world(self._walker(0.0))
+        distance = condition._measure(world)
+        assert distance is not None and math.isclose(distance, 0.0, abs_tol=1e-9)
+        assert condition.check(world, 0.0) is not None
+
+    def test_a_walker_a_metre_above_the_place_is_a_metre_away(self) -> None:
+        distance = self._condition()._measure(_world(self._walker(1.0)))
+        assert distance is not None and math.isclose(distance, 1.0, abs_tol=1e-6)
+
+    def test_a_vehicle_is_measured_from_its_origin_as_before(self) -> None:
+        """A vehicle's box stands on its origin: its bottom is the origin."""
+        condition = self._condition()
+        on_it = _world(_boxed("Ped", 0.0, 0.75, 0.75))
+        distance = condition._measure(on_it)
+        assert distance is not None and math.isclose(distance, 0.0, abs_tol=1e-9)
+        above = condition._measure(_world(_boxed("Ped", 2.0, 0.75, 0.75)))
+        assert above is not None and math.isclose(above, 2.0, abs_tol=1e-6)
+        below = condition._measure(_world(_boxed("Ped", -3.0, 0.75, 0.75)))
+        assert below is not None and math.isclose(below, 3.0, abs_tol=1e-6)
+
+    def test_the_bottom_is_kept_with_the_place_above_the_entity(self) -> None:
+        """A place within the walker's height is still the height to its feet."""
+        distance = self._condition()._measure(_world(self._walker(-0.8)))
+        assert distance is not None and math.isclose(distance, 0.8, abs_tol=1e-6)
+
+    def test_an_entity_without_a_box_is_measured_from_its_origin(self) -> None:
+        from types import SimpleNamespace
+
+        unreadable = SimpleNamespace(
+            location=SimpleNamespace(z=None), extent=SimpleNamespace(z=None)
+        )
+        not_finite = SimpleNamespace(
+            location=SimpleNamespace(z=0.0), extent=SimpleNamespace(z=math.nan)
+        )
+        for box in (None, unreadable, not_finite):
+            actor = _actor("Ped", (10.0, 0.0, 0.93))
+            actor.bounding_box = box
+            distance = self._condition()._measure(_world(actor))
+            assert distance is not None and math.isclose(distance, 0.93, abs_tol=1e-6)
+        absent = _actor("Ped", (10.0, 0.0, 0.93))
+        del absent.bounding_box
+        distance = self._condition()._measure(_world(absent))
+        assert distance is not None and math.isclose(distance, 0.93, abs_tol=1e-6)
+
+    def test_the_height_is_still_ignored_without_vertical(self) -> None:
+        condition = EntityPositionDistanceCondition(
+            entity_name="Ped",
+            position=CarlaWorldPose(x=10.0, y=0.0, z=0.0),
+            value=0.5,
+            label="flat",
+        )
+        distance = condition._measure(_world(self._walker(1.0)))
+        assert distance is not None and math.isclose(distance, 0.0, abs_tol=1e-9)
 
 
 class TestGuards:
@@ -249,6 +340,35 @@ class TestAPlaceWithoutHeight:
         first, _, reads = self._measure(condition, road=-10.0, at=(5.0, -5.0, -8.0))
         assert first is not None and math.isclose(first, 2.0)
         assert len(reads) == 1
+
+    def test_a_walker_reads_the_road_under_its_feet(self) -> None:
+        """Near where it stands, not its mid-body origin (#4331)."""
+        from unittest.mock import patch
+
+        condition = self._condition()
+        walker = _actor("Ego", (5.0, -5.0, -9.07))
+        walker.bounding_box = carla.BoundingBox(
+            carla.Location(0.0, 0.0, 0.0), carla.Vector3D(0.3, 0.3, 0.93)
+        )
+        reads: list[float] = []
+
+        def ground(_carla_map):
+            def height(x: float, y: float, z_hint: float = 0.0):
+                reads.append(z_hint)
+                return -10.0
+
+            return height
+
+        with (
+            patch(
+                "autoware_carla_scenario.trajectory.resolve.resolve_position",
+                return_value=(5.0, -5.0, None, None),
+            ),
+            patch("autoware_carla_scenario.trajectory.resolve.road_height", ground),
+        ):
+            distance = condition._measure(_world(walker))
+        assert distance is not None and math.isclose(distance, 0.0, abs_tol=1e-5)
+        assert len(reads) == 1 and math.isclose(reads[0], -10.0, abs_tol=1e-5)
 
     def test_an_explicit_height_is_kept(self) -> None:
         from unittest.mock import patch
