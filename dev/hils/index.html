@@ -3178,7 +3178,7 @@ the signals:</p>
 <tr>
 <td><code>heading</code></td>
 <td>deg</td>
-<td>clockwise from north, <code>[0, 360)</code></td>
+<td>clockwise from true north, <code>[0, 360)</code> (below)</td>
 </tr>
 <tr>
 <td><code>latitude</code>, <code>longitude</code>, <code>altitude</code></td>
@@ -3193,12 +3193,12 @@ the signals:</p>
 <tr>
 <td><code>velocity_north</code>, <code>velocity_east</code>, <code>velocity_up</code></td>
 <td>m/s</td>
-<td></td>
+<td>true north and east (below), up</td>
 </tr>
 <tr>
 <td><code>course</code></td>
 <td>deg</td>
-<td>course over ground, clockwise from north; 0 while the horizontal velocity is zero, whatever the heading (<code>$heading</code> is the heading)</td>
+<td>course over ground, clockwise from true north; 0 while the horizontal velocity is zero, whatever the heading (<code>$heading</code> is the heading)</td>
 </tr>
 <tr>
 <td><code>speed</code>, <code>speed_kmh</code></td>
@@ -3237,6 +3237,18 @@ the signals:</p>
 </tr>
 </tbody>
 </table>
+<p>North is true north, as a GNSS/INS reports it, consistent with <code>latitude</code>
+and <code>longitude</code>. CARLA's world -y is the map's <em>grid</em> north, which a
+projected geo-reference turns from true north by the meridian convergence:
+the fixture map's transverse Mercator about longitude 141, at longitude
+139.69, puts grid north about 0.76 degrees west of true north, and a map
+further from its central meridian, or at a higher latitude, several degrees.
+On each tick the bridge geolocates a point a metre along world -y from the
+ego, takes the true bearing of that step (WGS84) as the convergence there,
+and turns <code>heading</code>, <code>course</code>, <code>velocity_north</code> and <code>velocity_east</code> by it.
+<code>yaw</code>, <code>x</code> and <code>y</code> stay CARLA's. A map whose geolocation does not move along
+y keeps grid north as north; without a geoReference CARLA geolocates about
+(0, 0), where the two agree.</p>
 <p>Any codec hilspy encodes with works. A GNSS receiver over TCP, as a
 Septentrio receiver streams SBF:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="nt">gnss</span><span class="p">:</span>
@@ -3805,7 +3817,7 @@ one over the rendering time) and reach the ECUs that much later. So:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 27, 2026 00:32:37 UTC"><span class="timeago" datetime="2026-12-27T00:32:37+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 27, 2026 00:32:37 UTC">2026-12-27</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 27, 2026 23:13:00 UTC"><span class="timeago" datetime="2026-12-27T23:13:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 27, 2026 23:13:00 UTC">2026-12-27</span>
   </span>
 
     
