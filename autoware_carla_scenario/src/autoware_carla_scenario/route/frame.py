@@ -31,13 +31,13 @@ from .geometry import (
     _segment_intersection,
     shared_lead,
 )
-from .model import RouteMatch
+from .model import JunctionSegmentSpec, RouteMatch
 
 if TYPE_CHECKING:
     from lanelet2.core import ConstLanelet, LaneletMap
     from lanelet2.routing import RoutingGraph
 
-__all__ = ["RouteFrame"]
+__all__ = ["RouteFrame", "road_users_fit"]
 
 #: How far (m) either side of the last answer :meth:`RouteFrame.project` looks
 #: when it is given one.
@@ -562,6 +562,131 @@ def _check_lane_width(
             f"narrower than the ego ({ego_width_m:.3f} m): it cannot be driven "
             "inside its lane"
         )
+
+
+def _lane_widths(
+    features: MapFeatures, lanelet: ConstLanelet
+) -> list[tuple[float, float, float]]:
+    """``(x, y, width)`` at each point of *lanelet*'s centreline (the map's
+    own points): the distance to its left bound plus that to its right
+    bound, as :meth:`RouteFrame.narrowest_lane` measures a lane."""
+    out: list[tuple[float, float, float]] = []
+    for x, y in _centreline(lanelet):
+        lx, ly = features.nearest_on(lanelet.leftBound, x, y)
+        rx, ry = features.nearest_on(lanelet.rightBound, x, y)
+        out.append((x, y, math.hypot(lx - x, ly - y) + math.hypot(rx - x, ry - y)))
+    return out
+
+
+def _interior_foot(
+    points: list[tuple[float, float]], x: float, y: float
+) -> Optional[tuple[float, float]]:
+    """``(distance, heading)`` from ``(x, y)`` to the polyline *points*, where
+    its foot falls inside the polyline (not clamped to either end): a point
+    beyond either end is not beside it.  ``None`` when it is beyond."""
+    best: Optional[tuple[float, float]] = None
+    last = len(points) - 2
+    for k, ((x0, y0), (x1, y1)) in enumerate(zip(points, points[1:])):
+        f, _px, _py, gap = _project_on_segment(x0, y0, x1, y1, x, y)
+        # Clamped to the polyline's first or last point: beyond its end.
+        if (k == 0 and f <= 0.0) or (k == last and f >= 1.0):
+            continue
+        if best is None or gap < best[0]:
+            best = (gap, math.atan2(y1 - y0, x1 - x0))
+    return best
+
+
+def road_users_fit(
+    frame: RouteFrame,
+    segments: tuple[object, ...],
+    spawn_s: float,
+    goal_s: float,
+    ego_width_m: Optional[float],
+    road_user_width_m: Optional[float],
+) -> None:
+    """Refuse a match on which a road user the scenario drives does not fit.
+
+    * One along the ego's own lanes (*road_user_width_m*): a lane of the
+      route between route s *spawn_s* and *goal_s*, outside junctions, is
+      narrower than it (:meth:`RouteFrame.narrowest_lane`).
+    * One along a junction path (a :class:`~.model.JunctionPathSpec` of
+      *segments* with a ``width_m``; the path a crossing pose takes,
+      :func:`~.positions.crossing_path`): a lane of the path (the lanelet it
+      enters from, its junction lanelets, the one it leaves onto), outside
+      the junction, is narrower than it; or, with *ego_width_m*, a lanelet
+      of the path is a neighbour of one of the ego's route (they share a
+      bound, either way: the lane beside it, oncoming or alongside) and a
+      point of its centreline beside that lanelet's centreline (its foot
+      not past either end) is nearer it than half the two widths: the two
+      cannot pass side by side there.  Lanes that only cross, fork or merge
+      share no bound, and meet in time, not abreast.
+
+    Raises:
+        ValueError: Naming the road user, the lanelet and the widths.
+    """
+    if road_user_width_m is not None:
+        narrowest = frame.narrowest_lane(spawn_s, goal_s)
+        if narrowest is not None and narrowest[0] < road_user_width_m:
+            width, lanelet_id, s = narrowest
+            raise ValueError(
+                f"lanelet {lanelet_id} is {width:.2f} m wide at route s {s:.1f} m, "
+                f"narrower than the road user on the ego's lanes "
+                f"({road_user_width_m:.3f} m)"
+            )
+    # Imported here: positions imports this module.
+    from .positions import _chosen_member, _ego_lanelets  # noqa: PLC0415
+
+    features = frame.features
+    junction = -1
+    for segment in segments:
+        if not isinstance(segment, JunctionSegmentSpec):
+            continue
+        junction += 1
+        for path in segment.paths:
+            if path.width_m is None:
+                continue
+            chosen = _chosen_member(
+                frame, junction, path.approach, path.turn, path.path, path.private
+            )
+            lanelets, _before = features.path_lanelets(
+                chosen.lanelet, _ego_lanelets(frame, junction)
+            )
+            where = f"the road user on the path from the {path.approach} turning {path.turn}"
+            for lanelet in lanelets:
+                if features.is_junction(lanelet):
+                    continue
+                for _x, _y, width in _lane_widths(features, lanelet):
+                    if width < path.width_m:
+                        raise ValueError(
+                            f"lanelet {int(lanelet.id)} is {width:.2f} m wide, narrower "
+                            f"than {where} ({path.width_m:.3f} m)"
+                        )
+            if ego_width_m is None:
+                continue
+            need = 0.5 * (ego_width_m + path.width_m)
+            ours_all = [(o, _bound_ids(o), _centreline(o)) for o in frame.lanelets]
+            for theirs in lanelets:
+                bounds = _bound_ids(theirs)
+                points = _centreline(theirs)
+                for ours, our_bounds, centre in ours_all:
+                    if int(ours.id) == int(theirs.id) or not bounds & our_bounds:
+                        continue
+                    for x, y in points:
+                        foot = _interior_foot(centre, x, y)
+                        if foot is None or foot[0] >= need:
+                            continue
+                        raise ValueError(
+                            f"{where} ({path.width_m:.3f} m) runs abreast of the ego "
+                            f"({ego_width_m:.3f} m) on lanelets {int(theirs.id)} and "
+                            f"{int(ours.id)} {foot[0]:.2f} m apart, centre to centre: "
+                            f"nearer than half the two widths ({need:.2f} m)"
+                        )
+
+
+def _bound_ids(lanelet: ConstLanelet) -> set[int]:
+    """The ids of *lanelet*'s left and right bounds: a lanelet sharing one
+    is its neighbour, either way."""
+    return {int(lanelet.leftBound.id), int(lanelet.rightBound.id)}
 
 
 def _lane_route(

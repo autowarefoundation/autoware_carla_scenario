@@ -538,6 +538,23 @@ def parameter_values(
     return values
 
 
+def _size_sites(path: str, size: Any) -> list[tuple[str, Any]]:
+    """The places of an entity's *size* at *path* an expression may be
+    written: each dimension, or each bound of a dimension's range."""
+    sites: list[tuple[str, Any]] = []
+    for key in ("length", "width", "height"):
+        value = getattr(size, key)
+        if value is None:
+            continue
+        if hasattr(value, "min"):
+            for bound in ("min", "max"):
+                if getattr(value, bound) is not None:
+                    sites.append((f"{path}.{key}.{bound}", getattr(value, bound)))
+        else:
+            sites.append((f"{path}.{key}", value))
+    return sites
+
+
 def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, Any]]:
     """Every place of *document* an expression may be written, as
     ``(path, value)`` with the validator's paths: the timeout, each entity's
@@ -555,8 +572,7 @@ def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, A
         sites.append((f"entities[{index}].spawn.s.value", entity.spawn.s.value))
         sites.append((f"entities[{index}].enabled", entity.enabled))
         if entity.size is not None:
-            sites.append((f"entities[{index}].size.length", entity.size.length))
-            sites.append((f"entities[{index}].size.width", entity.size.width))
+            sites.extend(_size_sites(f"entities[{index}].size", entity.size))
         if not isinstance(entity.vehicle_type, str):
             sites.append((f"entities[{index}].vehicle_type.by", entity.vehicle_type.by))
         if not isinstance(entity.kind, str):
@@ -564,8 +580,7 @@ def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, A
             for option_index, option in enumerate(entity.kind.choices):
                 if option.size is not None:
                     path = f"entities[{index}].kind.choices[{option_index}].size"
-                    sites.append((f"{path}.length", option.size.length))
-                    sites.append((f"{path}.width", option.size.width))
+                    sites.extend(_size_sites(path, option.size))
 
     def condition(path: str, node: Any) -> None:
         for key, value in node.params.items():
@@ -593,7 +608,7 @@ def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, A
 
 
 #: The keys of a route search an expression may be written in.
-_ROUTE_DISTANCE_KEYS = ("ego_spawn_s", "ego_goal_margin")
+_ROUTE_DISTANCE_KEYS = ("ego_spawn_s", "ego_goal_margin", "road_user_width_m")
 
 
 def _segment_range_items(
@@ -617,6 +632,19 @@ def _segment_range_items(
                     yield f"paths[{index}].{reach}", junction_path, reach
 
 
+def _segment_width_items(
+    segment: Mapping[str, Any],
+) -> Iterator[tuple[str, Any, str]]:
+    """Each road user's width of the route *segment* an expression may be
+    written in -- its paths' ``width_m`` (#4339) -- as
+    :func:`_segment_range_items` gives a range."""
+    paths = segment.get("paths")
+    if isinstance(paths, list):
+        for index, junction_path in enumerate(paths):
+            if isinstance(junction_path, Mapping) and "width_m" in junction_path:
+                yield f"paths[{index}].width_m", junction_path, "width_m"
+
+
 def _segment_ranges(
     segment: Mapping[str, Any], fn: Callable[[str, Mapping[str, Any]], Any]
 ) -> dict[str, Any]:
@@ -633,6 +661,22 @@ def _segment_ranges(
     return out
 
 
+def _segment_widths(
+    segment: Mapping[str, Any], fn: Callable[[Any], Any]
+) -> dict[str, Any]:
+    """A copy of the route *segment* with each of its widths
+    (:func:`_segment_width_items`) replaced by ``fn(width)``."""
+    out = dict(segment)
+    if isinstance(out.get("paths"), list):
+        out["paths"] = [
+            dict(junction_path) if isinstance(junction_path, Mapping) else junction_path
+            for junction_path in out["paths"]
+        ]
+    for _path, holder, key in _segment_width_items(out):
+        holder[key] = fn(holder[key])
+    return out
+
+
 def _route_sites(route: Mapping[str, Any]) -> list[tuple[str, Any]]:
     sites: list[tuple[str, Any]] = []
     for key in _ROUTE_DISTANCE_KEYS:
@@ -646,6 +690,8 @@ def _route_sites(route: Mapping[str, Any]) -> list[tuple[str, Any]]:
                 value = holder[key].get(bound)
                 if value is not None:
                     sites.append((f"route.segments[{index}].{path}.{bound}", value))
+        for path, holder, key in _segment_width_items(segment):
+            sites.append((f"route.segments[{index}].{path}", holder[key]))
     return sites
 
 
@@ -669,7 +715,10 @@ def resolve_route_dict(
             return substitute(dict(bounds), values)
 
         out["segments"] = [
-            _segment_ranges(segment, resolved)
+            _segment_widths(
+                _segment_ranges(segment, resolved),
+                lambda width: substitute(width, values),
+            )
             if isinstance(segment, Mapping)
             else segment
             for segment in route.get("segments") or []
@@ -832,10 +881,17 @@ def resolve_document(
         entity["spawn"]["s"]["value"] = number(entity["spawn"]["s"]["value"])
         entity["enabled"] = flag(entity["enabled"])
         if entity.get("size") is not None:
-            for key in ("length", "width"):
+            for key in ("length", "width", "height"):
                 # Not evaluating: a length the field takes; the validator
                 # reports the expression.
-                entity["size"][key] = number(entity["size"][key], 1.0)
+                held = entity["size"].get(key)
+                if isinstance(held, Mapping):
+                    entity["size"][key] = {
+                        bound: None if value is None else number(value, 1.0)
+                        for bound, value in held.items()
+                    }
+                elif held is not None:
+                    entity["size"][key] = number(held, 1.0)
         model = entity.get("vehicle_type")
         if isinstance(model, Mapping):
             entity["vehicle_type"] = model["choices"][chosen(model)]
@@ -859,7 +915,10 @@ def resolve_document(
         route = data["route"]
         # Not evaluating: the distance's own default, a bound left open.
         for key in _ROUTE_DISTANCE_KEYS:
-            route[key] = number(route.get(key), 0.0)
+            # A width that does not evaluate checks none; the validator
+            # reports the expression.
+            fallback = None if key == "road_user_width_m" else 0.0
+            route[key] = number(route.get(key), fallback)
 
         def bounds_open(_path: str, bounds: Mapping[str, Any]) -> dict[str, Any]:
             return {
@@ -869,7 +928,10 @@ def resolve_document(
             }
 
         route["segments"] = [
-            _segment_ranges(segment, bounds_open)
+            _segment_widths(
+                _segment_ranges(segment, bounds_open),
+                lambda width: number(width, None),
+            )
             for segment in route.get("segments") or []
         ]
     return ScenarioDocument.model_validate(data)
