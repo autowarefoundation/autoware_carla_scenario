@@ -281,7 +281,9 @@ fn the_vehicle_is_asked_to_speed_up_along_its_path_no_harder_than_the_plan_does(
     // linear interpolation along each sample interval at the bend leaves
     // the mean over a second a few hundredths above the plan's own.
     assert!(paced_peak <= config.limits.max_accel_mps2, "{paced_peak}");
-    // The path is the same one, only walked at the plan's pace.
+    // The path is the same one, only walked at the plan's pace: off the
+    // stepped chords by no more than their sagitta at the bend (2 cm, 2.1 at
+    // an envelope of 1.946 m/s²).
     let mut stepped_path = vec![start];
     stepped_path.extend(&stepped);
     for (p, h) in paced.iter().zip(&headings) {
@@ -289,7 +291,7 @@ fn the_vehicle_is_asked_to_speed_up_along_its_path_no_harder_than_the_plan_does(
             .windows(2)
             .map(|w| distance_to_segment(*p, w[0], w[1]))
             .fold(f64::INFINITY, f64::min);
-        assert!(off < 0.02, "{p:?} is {off} m off the path");
+        assert!(off < 0.025, "{p:?} is {off} m off the path");
         assert!(h.is_finite());
     }
 }
@@ -1171,7 +1173,8 @@ fn the_emergency_envelope_brakes_beyond_comfort_within_a_step() {
 #[test]
 fn a_zone_seen_late_is_kept_by_braking_as_hard_as_it_needs() {
     let mut cfg = config();
-    cfg.limits.max_decel_mps2 = 2.0;
+    // A plan may brake at up to 1.96 m/s².
+    cfg.limits.max_decel_mps2 = 1.96 + cfg.limits.accel_tracking_error_mps2;
     cfg.turning.speed_mps = Some(2.778);
     let tolerance = cfg.limits.speed_tolerance_mps;
     let v = 10.7;
@@ -1185,7 +1188,7 @@ fn a_zone_seen_late_is_kept_by_braking_as_hard_as_it_needs() {
     assert!(unramped > cfg.limits.pace_decel_mps2, "{unramped}");
     let need = braking_need_mps2(&inputs, &cfg);
     assert!(need > unramped, "{need} {unramped}");
-    assert!(need < cfg.limits.max_decel_mps2 * cfg.limits.plan_bound_inset);
+    assert!(need < -cfg.limits.plan_accel_envelope().0, "{need}");
     // Every knot as far down as the jerk limit takes it (`tanh(-10)`, short
     // of -1 by 4e-9), the profile held at the braking given.
     let headroom = |brake: f64| {

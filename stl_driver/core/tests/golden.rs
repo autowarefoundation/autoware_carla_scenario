@@ -726,8 +726,9 @@ fn write(name: &str, fixture: &Value) {
     std::fs::write(&path, serde_json::to_string(fixture).unwrap() + "\n").unwrap();
 }
 
-/// Rewrite the expectations of the rollout fixtures and of the optimizer's
-/// search cases from the Rust core, their inputs, parameters and seeds kept
+/// Rewrite the expectations of the rollout fixtures, of the optimizer's
+/// search cases and acceleration parameters, and of the policy's steps from
+/// the Rust core, their inputs, parameters and seeds kept
 /// as `gen_golden.py` wrote them. Run by hand, after a change to the rollout
 /// those fixtures hold the core to:
 ///
@@ -739,8 +740,9 @@ fn write(name: &str, fixture: &Value) {
 /// package is no longer in the repository, and the rollout's integration
 /// has moved on from it -- a step covered at the mean of its speeds, and the
 /// acceleration profile clamped between the knots rather than at them
-/// (autowarefoundation/autoware_carla_scenario#4269). Every other fixture is
-/// still Python's.
+/// (autowarefoundation/autoware_carla_scenario#4269), and a plan's
+/// acceleration envelope from a fraction of the comfort bounds to the vehicle's
+/// tracking error inside them (#4293). Every other fixture is still Python's.
 #[test]
 #[ignore]
 fn rewrite_the_rollout_and_search_fixtures() {
@@ -877,7 +879,41 @@ fn rewrite_the_rollout_and_search_fixtures() {
             solution.worst_rule.clone().map_or(Value::Null, Value::from),
         );
     }
+    for case in fixture["accel_params"].as_array_mut().unwrap() {
+        let got = accel_params(num(&case["accel"]), &config, num(&case["accel0"]));
+        case.as_object_mut()
+            .unwrap()
+            .insert("params".into(), jvec(&got));
+    }
     write("optimizer", &fixture);
+
+    // The policy's steps: what each reports and the inputs it solved for.
+    let mut fixture = load("policy");
+    for sequence in fixture["sequences"].as_array_mut().unwrap() {
+        let rules = fixture_rules(&config);
+        let mut driver = StlDriver::with_rules(config.clone(), Some(rules), None, None).unwrap();
+        for step in sequence["steps"].as_array_mut().unwrap() {
+            let input: StepInput = de(&step["input"]);
+            let trace = driver.step_traced(&input);
+            // Only what has moved past the tolerance: the rest stays Python's.
+            let scalars = step["scalars"].as_object_mut().unwrap();
+            for (key, value) in scalars.iter_mut() {
+                let got = jnum(trace.output.scalar(key).unwrap());
+                if !within(&got, value, F32) {
+                    *value = got;
+                }
+            }
+            if let (Some(inputs), Some(expected)) = (&trace.inputs, step.get_mut("inputs")) {
+                let map = fixture_inputs(inputs, expected);
+                for (key, value) in expected.as_object_mut().unwrap().iter_mut() {
+                    if !within(&map[key], value, F32) {
+                        *value = map[key].clone();
+                    }
+                }
+            }
+        }
+    }
+    write("policy", &fixture);
 }
 
 // -- frenet, signalling, passing, fallback, road ----------------------------------
@@ -1322,6 +1358,35 @@ fn forecasts_are_pythons() {
 
 /// Fields of `RolloutInputs`, as the fixture spells them, for comparison.
 fn compare_inputs(rust: &RolloutInputs, python: &Value, what: &str) {
+    let map = fixture_inputs(rust, python);
+    for (key, expected) in python.as_object().unwrap() {
+        same_value(&map[key], expected, F32, &format!("{what}.{key}"));
+    }
+}
+
+/// Whether JSON values are equal, numbers to within `tol` (as `same_value`
+/// asserts).
+fn within(rust: &Value, python: &Value, tol: Tol) -> bool {
+    match (rust, python) {
+        _ if rust == python => true,
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && b.iter()
+                    .all(|(k, y)| a.get(k).is_some_and(|x| within(x, y, tol)))
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| within(x, y, tol))
+        }
+        (Value::Number(_), Value::Number(_)) => {
+            let (x, y) = (num(rust), num(python));
+            (x - y).abs() <= tol.atol + tol.rtol * y.abs()
+        }
+        _ => rust == python,
+    }
+}
+
+/// *rust* as a policy fixture holds a step's inputs (*python*).
+fn fixture_inputs(rust: &RolloutInputs, python: &Value) -> serde_json::Map<String, Value> {
     let mut rust = serde_json::to_value(rust).unwrap();
     let n = python["n_forecast_discs"].as_u64().unwrap() as usize;
     // The fixture keeps the discs that are real, not the padding.
@@ -1341,9 +1406,7 @@ fn compare_inputs(rust: &RolloutInputs, python: &Value, what: &str) {
         .map(|k| Value::from(f64::from(u8::from(roles.get(k) == Some(&"aside".into())))))
         .collect();
     map.insert("actor_excused".into(), Value::Array(excused));
-    for (key, expected) in python.as_object().unwrap() {
-        same_value(&map[key], expected, F32, &format!("{what}.{key}"));
-    }
+    map.clone()
 }
 
 #[test]

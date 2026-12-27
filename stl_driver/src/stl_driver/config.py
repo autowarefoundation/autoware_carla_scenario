@@ -288,7 +288,7 @@ class Limits:
     # -- comfort -----------------------------------------------------------
     #: What `comfort` asserts. These bounds belong to the *specification*: they
     #: say when a ride stops being comfortable. What a *plan* is allowed to
-    #: command is a little tighter -- see `plan_bound_inset` and the two
+    #: command is tighter -- see `accel_tracking_error_mps2` and the two
     #: accessors below, which is what everything building or anchoring a plan
     #: must ask, rather than reaching for these.
     max_accel_mps2: float = _default("limits", "max_accel_mps2")
@@ -303,7 +303,8 @@ class Limits:
     #: search turns to when no comfortable one keeps the hard rules, and the
     #: fallback plan.
     emergency_decel_mps2: float = _default("limits", "emergency_decel_mps2")
-    #: How far inside the comfort bounds a plan keeps itself.
+    #: How far inside the jerk bound a plan keeps itself, as a fraction of it.
+    #: (The acceleration bounds are kept inside by `accel_tracking_error_mps2`.)
     #:
     #: Landing exactly on a bound leaves the rule reading exactly zero, where
     #: float error alone decides whether it counts as satisfied, and every
@@ -320,6 +321,22 @@ class Limits:
     #: unsatisfiable by every candidate on the steps that followed a hard stop.
     #: The vehicle's only relief was to pull away more gently than it meant to.
     plan_bound_inset: float = _default("limits", "plan_bound_inset")
+    #: How far the vehicle's acceleration strays from the plan's, m/s^2: a
+    #: plan keeps this far inside `max_accel_mps2` and `max_decel_mps2`
+    #: (`plan_accel_envelope`), so that the acceleration the vehicle delivers,
+    #: not only the one planned, keeps to them.
+    #:
+    #: A property of the vehicle and of what tracks the plan, not of the
+    #: specification: measured, not chosen. The default is a mini.cooper's on
+    #: mini-carla under the ACS ``time_indexed`` tracker: the most its
+    #: acceleration, as CARLA reports it, stayed above the plan's ceiling for
+    #: 0.5 s on end -- how long a comfort requirement lets a bound be exceeded
+    #: for -- over 126 runs of 11 documents, 67 of them pinned at the ceiling
+    #: (autoware_carla_scenario#4293). Another vehicle, server or tracker
+    #: measures its own.
+    #: Positive: with nothing between it and the bound, a plan pinned there
+    #: reads exactly zero.
+    accel_tracking_error_mps2: float = _default("limits", "accel_tracking_error_mps2")
 
     # -- liveness ----------------------------------------------------------
     #: `makes_progress` asks for this fraction of what free-flow travel over
@@ -494,8 +511,8 @@ class Limits:
         only it is stating the requirement rather than staying inside it.
         """
         return (
-            -self.max_decel_mps2 * self.plan_bound_inset,
-            self.max_accel_mps2 * self.plan_bound_inset,
+            -(self.max_decel_mps2 - self.accel_tracking_error_mps2),
+            self.max_accel_mps2 - self.accel_tracking_error_mps2,
         )
 
     def ego_front_m(self) -> float:

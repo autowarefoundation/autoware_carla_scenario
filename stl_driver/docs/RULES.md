@@ -641,7 +641,17 @@ saturate as soon as the plan was inside the corridor.
 ```
 □ (-4 < accel < 2 ∧ |jerk| < 4 ∧ |lateral_accel| < 2.5)
 ```
-All in SI units.  A plan keeps inside them unless no plan that does keeps
+All in SI units.  A plan's own envelope is tighter
+(`Limits::plan_accel_envelope`): its acceleration and braking keep
+`limits.accel_tracking_error_mps2` inside the bounds, how far the vehicle's
+acceleration strays from the plan's, and its jerk `limits.plan_bound_inset`
+of the bound.  The vehicle's acceleration, not the plan's, is what a
+requirement measures: a plan pinned at 0.98 of a 1.0 m/s^2 bound was driven
+past it for 0.5 s on end in 46 of 60 runs (#4293).  The default, 0.054 m/s^2,
+is measured: a mini.cooper on mini-carla under the ACS `time_indexed`
+tracker.
+
+A plan keeps inside them unless no plan that does keeps
 the hard rules over the horizon: the search then tries plans braking down to
 `emergency_decel_mps2` (`Envelope::Emergency`), and drives one if it keeps
 the hard rules for longer -- the rule is soft, so it is broken, and reported,

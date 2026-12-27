@@ -470,11 +470,14 @@ What differs from Autoware, because CARLA or the plan has no counterpart:
   that plans from the ego's measured speed wipes the tracking error a grade makes
   at every new plan, so without it the grade is felt in full. `lpf_pitch_gain` is
   0.8 rather than Autoware's 0.95 (`ControlConfig.lpf_pitch_gain` says why). The
-  ego of a `carla_driver` entity with a mission route reads the route's own grade
-  where it is instead (the Lanelet2 centre line, nearest in three dimensions,
-  interpolated between segments), unfiltered: the low-passed pitch still
-  compensated for a crest's climb a quarter of a second past it, and the ego sped
-  up past its plan by what was left. A kerb is not in the map.
+  ego of a `carla_driver` entity reads the grade of the simulator's road where it
+  is instead (the pitch of the driving lane's waypoint under it, along the way the
+  ego faces), unfiltered: the low-passed pitch still compensated for a crest's
+  climb a quarter of a second past it, and the ego sped up past its plan by what
+  was left. The road the wheels are on, not the route's Lanelet2: roadgen smooths
+  the Lanelet2's heights when it builds the OpenDRIVE, and the Lanelet2's grade
+  over-compensated a climb by 0.12 m/s^2. A kerb is not in the road. Off any
+  road, the low-passed pitch is read.
 - The follower has no steering angle feedback: the steering counts as converged, so
   `enable_keep_stopped_until_steer_convergence` holds only the first tick of a
   departure, as Autoware's first check does.

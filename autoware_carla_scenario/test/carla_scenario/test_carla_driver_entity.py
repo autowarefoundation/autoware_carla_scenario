@@ -2839,3 +2839,36 @@ def test_the_route_line_moves_across_a_lane_change_rather_than_jumping_back() ->
     assert 0.0 < ys[len(ys) // 2] < 3.5
     # A lanelet on its own is its centreline.
     assert _across([3], lanelet_map) == [(40.0 + 5.0 * k, 3.5, 0.0) for k in range(9)]
+
+
+def _graded(
+    lane_yaw: float, pitch: float, ego_yaw: float, waypoint: bool = True
+) -> Optional[float]:
+    """What the slope compensation reads for an ego facing *ego_yaw* on a lane
+    whose waypoint faces *lane_yaw*, pitched *pitch* (degrees)."""
+    found = SimpleNamespace(
+        transform=SimpleNamespace(rotation=SimpleNamespace(pitch=pitch, yaw=lane_yaw))
+    )
+    carla_map = MagicMock()
+    carla_map.get_waypoint.return_value = found if waypoint else None
+    actor = MagicMock()
+    actor.get_transform.return_value = SimpleNamespace(
+        location=SimpleNamespace(x=0.0, y=0.0, z=0.0),
+        rotation=SimpleNamespace(pitch=0.0, yaw=ego_yaw),
+    )
+    entity: Any = SimpleNamespace(_map=carla_map)
+    return CarlaDriverEntity._road_grade_rad(entity, actor)
+
+
+def test_the_slope_compensation_reads_the_simulators_road_where_the_ego_is():
+    """The grade is the pitch of the driving lane's waypoint under the ego: the
+    road the wheels are on, not the Lanelet2 roadgen built it from (#4293)."""
+    assert _graded(90.0, 4.3, 92.0) == pytest.approx(math.radians(4.3))
+    # Driving against the lane (a pass in the oncoming lane), its climb is a descent.
+    assert _graded(90.0, 4.3, -88.0) == pytest.approx(-math.radians(4.3))
+    # Off any road: nothing, and the follower reads its low-passed pitch.
+    assert _graded(90.0, 4.3, 90.0, waypoint=False) is None
+    assert (
+        CarlaDriverEntity._road_grade_rad(SimpleNamespace(_map=None), MagicMock())
+        is None
+    )

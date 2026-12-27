@@ -230,11 +230,13 @@ fn no_route_holds() {
 }
 
 /// An empty straight under an 8 m/s limit, from rest: the policy settles
-/// near 6.6 m/s on torch's Sobol points. Which speed it settles at depends on
-/// the exact points: on a sequence of its own (SplitMix64-scrambled) the core
-/// settled at 6.24 m/s here, and at 5.47 m/s against the Python suite's fake
-/// world where torch's points give 6.49 -- every sampled plan losing to the
-/// carried one by the continuity margin (#3569). 6.4 tells the two apart.
+/// near 6.6 m/s on torch's Sobol points (6.38 since a plan's envelope is the
+/// comfort bounds less the vehicle's tracking error, #4293). Which speed it
+/// settles at depends on the exact points: on a sequence of its own
+/// (SplitMix64-scrambled) the core settled at 6.24 m/s here, and at 5.47 m/s
+/// against the Python suite's fake world where torch's points give 6.49 --
+/// every sampled plan losing to the carried one by the continuity margin
+/// (#3569). 6.3 tells the two apart.
 #[test]
 fn cruises_an_empty_road_on_torchs_points() {
     let mut driver = StlDriver::new(StlDriverConfig::default()).unwrap();
@@ -250,7 +252,7 @@ fn cruises_an_empty_road_on_torchs_points() {
         speeds.push(world.speed);
     }
     let settled = speeds[100..].iter().sum::<f64>() / 50.0;
-    assert!(settled > 6.4, "settled at {settled} m/s");
+    assert!(settled > 6.3, "settled at {settled} m/s");
     assert!(speeds.iter().all(|s| *s <= 8.0 + 1e-6), "over the limit");
 }
 
