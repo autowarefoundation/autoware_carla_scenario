@@ -52,7 +52,10 @@ class Deferrable:
             read before the clock starts (:func:`~.fit.blueprint_sizes`).
 
         Raises:
-            ValueError: If the world has no blueprint of its kind.
+            ValueError: If the world has no blueprint of its kind, or not
+                the one it names -- what its ``spawn`` would raise, raised
+                now so that it is refused at setup, as a visible one is,
+                and not when it is brought in mid-run (#4297).
         """
         self.destroy()
         blueprint = self._choose_blueprint(world)
