@@ -1981,3 +1981,71 @@ def test_an_accepted_route_is_neither_cleared_nor_set_again(
     assert len(_route_calls(node)) == 1
     assert _clear_calls(node) == []
     assert node.clients[_STOP_SERVICE].calls == []
+
+
+def _a_stray_route_after_an_expired_request(node: Any) -> None:
+    """Variant B up to the rejected retry: the route reads SET, not ours."""
+    node._on_route_state(_route_state(ROUTE_STATE_UNSET))  # noqa: SLF001
+    _tick_until(node, lambda: _route_calls(node))
+    first = _route_calls(node)[0][1]
+    node._step_timeout_s = 0.0  # noqa: SLF001
+    _tick_until(node, lambda: len(_route_calls(node)) == 2)
+    node._step_timeout_s = 3600.0  # noqa: SLF001
+    node._on_route_state(_route_state(ROUTE_STATE_SET))  # noqa: SLF001
+    first.answer(True)
+    _route_calls(node)[1][1].answer(False, "The route is already set.")
+
+
+def test_a_stale_set_after_the_stray_routes_clear_is_not_cleared_again(
+    node_module: types.ModuleType, bridge: GrpcAutowareBridgeServer
+) -> None:
+    """The clear is accepted but its UNSET has not arrived: the SET still
+    read is the cleared route's, not another stray one. One clear, and the
+    route is set only once the UNSET arrives."""
+    bridge.configure(_INITIAL, _GOAL)
+    node = _node(node_module, bridge)
+    _a_stray_route_after_an_expired_request(node)
+    _tick_until(node, lambda: _clear_calls(node))
+    _clear_calls(node)[-1][1].answer(True)
+    for _ in range(3):
+        node._tick()  # noqa: SLF001 - the stale SET
+    assert len(_clear_calls(node)) == 1
+    assert len(_route_calls(node)) == 2
+
+    node._on_route_state(_route_state(ROUTE_STATE_UNSET))  # noqa: SLF001
+    assert len(_route_calls(node)) == 3
+    _route_calls(node)[-1][1].answer(True)
+    node._on_route_state(_route_state(ROUTE_STATE_SET))  # noqa: SLF001
+    node._on_operation_mode_state(_operation_mode(1, False))  # noqa: SLF001
+    _engage_and_report_ready(node)
+    assert len(_clear_calls(node)) == 1
+    assert bridge.is_ready()
+
+
+def test_a_stray_route_driven_autonomously_is_stopped_then_cleared(
+    node_module: types.ModuleType, bridge: GrpcAutowareBridgeServer
+) -> None:
+    """The stray route is being driven: the node stops the drive first, then
+    clears the route, routes again and engages."""
+    bridge.configure(_INITIAL, _GOAL)
+    node = _node(node_module, bridge)
+    _a_stray_route_after_an_expired_request(node)
+    node._on_operation_mode_state(  # noqa: SLF001
+        _operation_mode(OPERATION_MODE_AUTONOMOUS, True)
+    )
+    stops = node.clients[_STOP_SERVICE].calls
+    _tick_until(node, lambda: stops)
+    assert len(stops) == 1
+    assert _clear_calls(node) == []
+    stops[-1][1].answer(True)
+    node._on_operation_mode_state(_operation_mode(1, False))  # noqa: SLF001 - STOP
+    assert len(_clear_calls(node)) == 1
+    _clear_calls(node)[-1][1].answer(True)
+    node._on_route_state(_route_state(ROUTE_STATE_UNSET))  # noqa: SLF001
+    assert len(_route_calls(node)) == 3
+    _route_calls(node)[-1][1].answer(True)
+    node._on_route_state(_route_state(ROUTE_STATE_SET))  # noqa: SLF001
+    assert len(node.clients[_ENGAGE_SERVICE].calls) == 1
+    _engage_and_report_ready(node)
+    assert len(stops) == 1 and len(_clear_calls(node)) == 1
+    assert bridge.is_ready()

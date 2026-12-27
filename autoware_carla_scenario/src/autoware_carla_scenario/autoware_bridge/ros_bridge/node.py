@@ -310,6 +310,10 @@ class ScenarioBridgeNode(Node):
         self._leftover_pending = False
         self._stop_requested = False
         self._leftover_clear_requested = False
+        # Set when a leftover clear is accepted, until a RouteState that is not
+        # SET arrives: until then a SET read is the cleared route's, which its
+        # UNSET has not replaced yet, not a stray one to clear again.
+        self._awaiting_cleared_state = False
         # Whether the AD API was up at the last check, for logging its changes
         # (under _lock: the tick and the route watch both check it).
         self._ad_api_was_up = False
@@ -934,6 +938,7 @@ class ScenarioBridgeNode(Node):
                 # runs (its route still waits for the state to read UNSET).
                 with self._lock:
                     self._leftover_pending = False
+                    self._awaiting_cleared_state = True
             return
         # Rejected (e.g. service not settled yet / ERROR_PLANNER_UNREADY): clear
         # the latch so the next pass retries.
@@ -989,6 +994,14 @@ class ScenarioBridgeNode(Node):
             self._leftover_pending = False
             return True
         if state == ROUTE_STATE_UNKNOWN or self._leftover_clear_requested:
+            return False
+        # A clear accepted and its UNSET still to come; or a request of ours
+        # that owns, changes or clears the route still in flight: nothing is
+        # stopped or cleared under it.
+        if self._awaiting_cleared_state or any(
+            latch in self._inflight
+            for latch in ("_route_requested", "_reroute_requested", "_clear_requested")
+        ):
             return False
         if self._aggregator.autonomous_mode:
             if not self._stop_requested and self._stop_cli.service_is_ready():
@@ -1125,10 +1138,16 @@ class ScenarioBridgeNode(Node):
         (an expired request with the mission's goal) cannot be told from the
         ``RouteState``, so it is cleared and set again rather than adopted.
         Nothing is cleared for a mission that would not be routed after it
-        (a re-route's set given up on).
+        (a re-route's set given up on), nor while a leftover clear accepted
+        awaits its UNSET (``_awaiting_cleared_state``): the SET read until then
+        is the cleared route's, and clearing it again could land after the
+        mission's new route.
         """
         mission = self._mission
         if mission is None or mission.version == self._abandoned_version:
+            return
+        # The route a leftover clear was accepted for, its UNSET still to come.
+        if self._awaiting_cleared_state:
             return
         if self._route_accepted or any(
             latch in self._inflight
@@ -1361,7 +1380,10 @@ class ScenarioBridgeNode(Node):
         self._advance()
 
     def _on_route_state(self, msg: RouteState) -> None:
-        self._aggregator.update_routing(msg.state)
+        with self._lock:
+            self._aggregator.update_routing(msg.state)
+            if not self._aggregator.route_set:
+                self._awaiting_cleared_state = False
         self._advance()
 
     def _on_operation_mode_state(self, msg: OperationModeState) -> None:
