@@ -47,8 +47,9 @@ def mkz_physics() -> SimpleNamespace:
 
 
 def mkz_powertrain() -> ChaosPowertrain:
-    """The MKZ's powertrain model."""
-    return ChaosPowertrain.from_physics_control(mkz_physics())
+    """The MKZ's powertrain model, on CARLA 0.10 (whose runs the tests measure):
+    its body undamped, whichever family the tests' client is of."""
+    return ChaosPowertrain.from_physics_control(mkz_physics(), linear_damping_per_s=0.0)
 
 
 class Carla010Curves:

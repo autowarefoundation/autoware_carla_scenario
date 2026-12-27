@@ -49,8 +49,9 @@ from autoware_carla_scenario.driver.geometry import Pose, Trajectory
 from autoware_carla_scenario.ego_plan import PlanMarkers
 from autoware_carla_scenario.entity.carla_driver_entity import CarlaDriverEntity
 from autoware_carla_scenario.t4 import withdraw_driver_sensors
+from autoware_carla_scenario.utils.powertrain import ChaosPowertrain
 
-from ._vehicle_physics import mkz_physics, mkz_powertrain
+from ._vehicle_physics import mkz_physics
 
 
 @pytest.fixture(autouse=True)
@@ -1280,8 +1281,9 @@ def test_a_warm_up_carries_the_ego_onto_its_spawn_pose() -> None:
     # The policy planned all the way, but the run-up drove.
     assert len(client.drives) == 10
     # Released onto the throttle that holds 5 m/s in gear, never the follower's;
-    # physics never switched off.
-    hold, _ = mkz_powertrain().pedals(0.0, 5.0, 1)
+    # physics never switched off.  The entity's powertrain is read off the actor,
+    # its body damped as the tests' server family damps it.
+    hold, _ = ChaosPowertrain.from_physics_control(mkz_physics()).pedals(0.0, 5.0, 1)
     controls = [call.args[0] for call in actor.apply_control.call_args_list]
     assert all(control.throttle == pytest.approx(hold) for control in controls)
     assert controls[-1].brake == 0.0 and not controls[-1].hand_brake

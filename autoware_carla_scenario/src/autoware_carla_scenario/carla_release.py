@@ -49,6 +49,7 @@ __all__ = [
     "MINI_CARLA_VERSION_TAG",
     "backend_client_problem",
     "batch_client_ref",
+    "body_linear_damping_per_s",
     "client_ref_for_backend",
     "client_server_mismatch",
     "default_max_steer_angle_deg",
@@ -276,6 +277,14 @@ _STEER_EXPONENT = {"0.10": 2.0, "1": 1.0}
 _MAX_STEER_ANGLE_DEG = {"0.10": 56.0, "1": 53.0}
 _WALKER_SPEED_SCALE = {"0.10": 20.5, "1": 1.0}
 _WALKER_MAX_SPEED_MPS = {"0.10": 2.0, "1": 10.0}
+# The linear damping of a vehicle's body, per second, besides its wheels and the air
+# (utils/powertrain.py).  CARLA 0.10: none.  An MKZ coasting in first slows
+# 8.33 -> 7.83 m/s over a second, which engine braking and drag alone account for.
+# CARLA 1.0: UE's default for a rigid body (FBodyInstance::LinearDamping), 0.01.
+# mini-carla models that term, fitted to CARLA 1.0's step responses of the
+# mini.cooper, niro, ninja and omafiets.  Braked there by a model without it, a
+# mini.cooper slowed 2.55 m/s² for 2.45 asked at 9.8 m/s; with it, 2.449.
+_BODY_LINEAR_DAMPING_PER_S = {"0.10": 0.0, "1": 0.01}
 
 
 def default_steer_exponent() -> float:
@@ -289,6 +298,13 @@ def default_max_steer_angle_deg() -> float:
     """The wheel angle at full steer in the server's steering response
     (``ControlConfig``'s default): 56 degrees on CARLA 0.10, 53 on 1.0."""
     return _MAX_STEER_ANGLE_DEG[server_family()]
+
+
+def body_linear_damping_per_s() -> float:
+    """The linear damping of the server's vehicle bodies, per second: their
+    deceleration per m/s of speed besides wheels and air.  None on CARLA 0.10,
+    UE's default of 0.01 on CARLA 1.0 (and mini-carla)."""
+    return _BODY_LINEAR_DAMPING_PER_S[server_family()]
 
 
 def walker_speed_scale() -> float:
