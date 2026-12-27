@@ -3988,7 +3988,7 @@ their defaults. At least two vertices.</p>
 </tr>
 <tr>
 <td><code>roadside</code></td>
-<td><code>ds</code> (0), <code>side</code> (<code>left</code>), <code>kerb_distance</code> (0.5), <code>yaw</code> (null), <code>anchor</code> (null)</td>
+<td><code>ds</code> (0), <code>side</code> (<code>left</code>), <code>kerb_distance</code> (0.5), <code>yaw</code> (null), <code>anchor</code> (null), <code>kerb_to</code> (<code>centre</code>)</td>
 <td><code>RouteRoadsidePose</code></td>
 </tr>
 </tbody>
@@ -4058,7 +4058,14 @@ towards, read on the lane the vertex is placed from
   junction lanelet overlapping the road), the kerb moves out to where the
   line from the route point leaves that lanelet. One running across it -- the
   crossing road abreast of a junction's mouth -- stops it there, on that
-  road, rather than carrying the kerb along it. Faces along the route.</li>
+  road, rather than carrying the kerb along it. Faces along the route.
+  <code>kerb_to</code> says what <code>kerb_distance</code> reaches: the centre of the thing put
+  there (<code>centre</code>, the default) or its side facing the road (<code>near_side</code>).
+  A spawn puts a <code>near_side</code> place out by its actor's own half extent across
+  the route, so a <code>vehicle_type: auto</code> wider than the size written (the
+  server's vehicle nearest it) still leaves the road that far clear (#4288).
+  Where nothing is put there (a condition's position), it is the point
+  <code>kerb_distance</code> beyond the edge, as with <code>centre</code>.</li>
 </ul>
 <p><strong>Between two vertices the path follows the lanes.</strong> Where a vertex and the
 next are both placed on lanes (<code>lane</code>, <code>opposite</code>, <code>crossing</code>) and the next
@@ -6180,7 +6187,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 27, 2026 11:02:33 UTC"><span class="timeago" datetime="2026-12-27T11:02:33+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 27, 2026 11:02:33 UTC">2026-12-27</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 27, 2026 11:06:52 UTC"><span class="timeago" datetime="2026-12-27T11:06:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 27, 2026 11:06:52 UTC">2026-12-27</span>
   </span>
 
     
