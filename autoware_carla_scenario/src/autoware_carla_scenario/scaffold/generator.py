@@ -454,6 +454,11 @@ def create_scenario_package(
         replaces its target: nothing under it is kept, neither an earlier
         scenario's files (which would still be registered through
         ``register_conf_dir`` but no longer import) nor files added by hand.
+        A directory that is a Git work tree (one holding ``.git``, a
+        directory or, in a linked worktree or a submodule, a file) is refused
+        even with *force*, as ``export_package`` refuses it: replacing it
+        would delete its history with it.  A symlink at *root* is replaced as
+        itself, never what it points at, so it is not looked into.
 
     Returns
     -------
@@ -465,7 +470,8 @@ def create_scenario_package(
     PackageExistsError
         *root* exists and *force* is not set.
     FileExistsError
-        *root* exists and is not a directory (with *force*).
+        *root* exists and is not a directory, or is a Git work tree (with
+        *force*).
     OSError
         The package could not be written.  The package is rendered into a
         temporary sibling of *root* and moved into place only once complete,
@@ -480,6 +486,15 @@ def create_scenario_package(
             raise PackageExistsError(root)
         if not root.is_dir():
             raise FileExistsError(f"{root} exists and is not a directory.")
+        # Force replaces the whole directory: in a Git work tree that would
+        # delete its history, its CI workflows and the author's own files with
+        # it, which export_package refuses too (#4189, #4276).
+        if _is_git_work_tree(root):
+            raise FileExistsError(
+                f"{root} is a Git work tree; replacing it with force would "
+                "delete it, .git included. Remove the directory yourself to "
+                "replace it, or choose another output directory."
+            )
 
     env = code_environment(TEMPLATES_DIR)
     root.parent.mkdir(parents=True, exist_ok=True)
@@ -507,6 +522,16 @@ def create_scenario_package(
         shutil.rmtree(holder, ignore_errors=True)
 
     return ScaffoldResult(root=root, names=names)
+
+
+def _is_git_work_tree(root: Path) -> bool:
+    """Whether *root* is a real directory holding ``.git`` (#4276).
+
+    ``.git`` is a directory, or a file in a linked worktree or a submodule, as
+    ``authoring.package_export.export_package`` checks.  A symlink at *root*
+    is replaced as itself, never what it points at, so it is not looked into.
+    """
+    return not root.is_symlink() and root.is_dir() and _occupied(root / ".git")
 
 
 # ---------------------------------------------------------------------------
@@ -549,7 +574,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "Replace the target directory if it already exists. The whole "
             "directory is replaced: files of an earlier scenario and files "
-            "added by hand are not kept."
+            "added by hand are not kept. A Git work tree (a directory holding "
+            ".git) is refused."
         ),
     )
     return parser
@@ -577,9 +603,16 @@ def _main(argv: list[str] | None) -> int:
             force=args.force,
         )
     except PackageExistsError as exc:
+        # --force refuses a Git work tree, so it is not suggested there (#4276).
+        hint = (
+            "; it is a Git work tree, which --force refuses to replace. "
+            "Remove the directory yourself to replace it, or choose "
+            "another --output-dir."
+            if _is_git_work_tree(exc.root)
+            else " (use --force to replace it)."
+        )
         print(  # noqa: T201
-            f"Error: target directory already exists: {exc.root} "
-            "(use --force to replace it).",
+            f"Error: target directory already exists: {exc.root}{hint}",
             file=sys.stderr,
         )
         return 1

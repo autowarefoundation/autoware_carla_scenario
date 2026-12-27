@@ -921,6 +921,95 @@ class TestCreateScenarioPackage:
         assert (tmp_path / "dup_pkg").read_text(encoding="utf-8") == "not a package"
 
     @staticmethod
+    def _make_git_work_tree(root: Path, git: str) -> Path:
+        """Turn the package *root* into a Git work tree with a file of its own."""
+        if git == "directory":
+            (root / ".git").mkdir()
+            (root / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+        else:  # a linked worktree's or a submodule's .git is a file
+            (root / ".git").write_text("gitdir: /elsewhere\n")
+        handwritten = root / "src" / root.name / "handwritten.py"
+        handwritten.write_text("MINE = 1\n", encoding="utf-8")
+        return handwritten
+
+    @pytest.mark.parametrize("git", ["directory", "file"])
+    def test_force_refuses_a_git_work_tree(self, tmp_path: Path, git: str) -> None:
+        """``force`` would delete ``.git`` and the author's files, which
+        ``export_package`` refuses too (#4276, #4189)."""
+        first = create_scenario_package(
+            "dup_pkg", scenario_name="alpha", output_dir=tmp_path
+        )
+        handwritten = self._make_git_work_tree(first.root, git)
+        before = sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*"))
+
+        with pytest.raises(FileExistsError, match="is a Git work tree") as raised:
+            create_scenario_package(
+                "dup_pkg", scenario_name="beta", output_dir=tmp_path, force=True
+            )
+        assert "Remove the directory yourself" in str(raised.value)
+        assert sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*")) == before
+        assert (first.root / ".git").exists()
+        assert handwritten.read_text(encoding="utf-8") == "MINE = 1\n"
+        assert not (first.root / "src" / "dup_pkg" / "beta.py").exists()
+
+    @pytest.mark.parametrize("force", [False, True])
+    def test_main_suggests_no_force_for_a_git_work_tree(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], force: bool
+    ) -> None:
+        """``scenario-new`` does not steer a Git work tree to ``--force`` (#4276)."""
+        from autoware_carla_scenario.scaffold.generator import main  # noqa: PLC0415
+
+        root = create_scenario_package("dup_pkg", output_dir=tmp_path).root
+        handwritten = self._make_git_work_tree(root, "directory")
+        capsys.readouterr()
+
+        argv = ["dup_pkg", "-s", "beta", "-o", str(tmp_path)]
+        assert main(argv + (["--force"] if force else [])) == 1
+        captured = capsys.readouterr()
+        assert "Git work tree" in captured.err
+        assert "use --force" not in captured.err
+        assert "Remove the directory yourself" in captured.err
+        assert str(root) in captured.err
+        assert "Created scenario package" not in captured.out
+        assert (root / ".git" / "HEAD").is_file()
+        assert handwritten.read_text(encoding="utf-8") == "MINE = 1\n"
+
+    def test_force_replaces_a_symlinked_git_work_tree_as_a_link(
+        self, tmp_path: Path
+    ) -> None:
+        """A symlink is replaced as itself, never what it points at, so the
+        Git work tree it points at is not looked into, and survives."""
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        real = create_scenario_package("dup_pkg", output_dir=elsewhere).root
+        handwritten = self._make_git_work_tree(real, "directory")
+        out = tmp_path / "out"
+        out.mkdir()
+        (out / "dup_pkg").symlink_to(real)
+
+        result = create_scenario_package("dup_pkg", output_dir=out, force=True)
+
+        assert not result.root.is_symlink()
+        assert (result.root / "pyproject.toml").is_file()
+        assert (real / ".git" / "HEAD").is_file()
+        assert handwritten.read_text(encoding="utf-8") == "MINE = 1\n"
+
+    def test_force_still_replaces_a_plain_directory(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Without ``.git``, ``--force`` replaces the directory as before."""
+        from autoware_carla_scenario.scaffold.generator import main  # noqa: PLC0415
+
+        root = create_scenario_package("dup_pkg", output_dir=tmp_path).root
+        (root / "STALE").write_text("old\n", encoding="utf-8")
+        assert main(["dup_pkg", "-o", str(tmp_path)]) == 1
+        assert "(use --force to replace it)." in capsys.readouterr().err
+
+        assert main(["dup_pkg", "-o", str(tmp_path), "--force"]) == 0
+        assert not (root / "STALE").exists()
+        assert (root / "pyproject.toml").is_file()
+
+    @staticmethod
     def _fail_on_write(monkeypatch: pytest.MonkeyPatch, nth: int) -> None:
         """Make the *nth* ``Path.write_text`` call raise ``OSError``."""
         real = Path.write_text
