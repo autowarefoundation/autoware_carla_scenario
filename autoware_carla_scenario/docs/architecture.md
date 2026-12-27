@@ -872,7 +872,11 @@ hands the vehicle back to its traffic backend, an adversity hands its road user
 back, a routed walk is stopped. NADE is stopped only on the road user taken:
 that one is handed back and NADE runs on; it never picks a road user another
 action holds. A `follow` or `position` run that its `until` condition ends
-before the end of its trajectory gives its entity back the same way. The
+before the end of its trajectory gives its entity back the same way. A
+`follow` run braking its vehicle to rest past the end of its trajectory
+(`stop_at_end`) yields instead: an action that fires to command the vehicle
+takes it over without `overrides`, and the run ends as an arrived one
+(through `endTransition`, not straight to `completeState`), not handed back ([Trajectories](trajectory.md)). The
 default is `False`: actions fighting over an entity say two things at once, and
 which one CARLA would end up doing is an accident of the tick order.
 
