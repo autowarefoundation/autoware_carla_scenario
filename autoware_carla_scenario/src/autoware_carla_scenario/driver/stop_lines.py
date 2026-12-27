@@ -118,6 +118,7 @@ class StopLines:
     _stop_line_points: Dict[int, List[npt.NDArray[np.float64]]]
     _stop_line_lanes: Dict[int, List[Tuple[int, int]]]
     _stop_line_yaws: Dict[int, List[float]]
+    _light_stops: Dict[int, List["carla.Waypoint"]]
     _lanes: List[Tuple[int, int]]
     _mouth: Optional["carla.Waypoint"]
 
@@ -136,6 +137,7 @@ class StopLines:
         self._stop_line_points = {}
         self._stop_line_lanes = {}
         self._stop_line_yaws = {}
+        self._light_stops = {}
         self._lanes = []
         self._mouth = None
 
@@ -345,6 +347,57 @@ class StopLines:
                     break
         return found
 
+    def light_stops(self, light: "carla.TrafficLight") -> List["carla.Waypoint"]:
+        """Where *light* stops the traffic: one waypoint on each lane it stops.
+
+        The lanes its OpenDRIVE signal names, as CARLA builds the trigger
+        boxes the traffic stops at and as the scenario's lights are matched to
+        their Lanelet2 elements (:func:`~..utils.light_lanes.signal_stop_lanes`):
+        the action that turns a light red and the ego that stops for it must
+        mean the same light.  The simulator's stop waypoints need not lie on
+        those lanes -- mini-carla puts a far-side head's on the lane nearest
+        the head, past the junction the light governs -- so a light is looked
+        up by its stop waypoints only where its signal names no lane, or no
+        OpenDRIVE road network is loaded.
+
+        The signal's waypoints are cached by the light's actor id: lights do
+        not move.  The stop waypoints are asked for at each call, as before;
+        the two callers cache what they make of them.
+        """
+        key = int(light.id)
+        cached = self._light_stops.get(key)
+        if cached is None:
+            cached = []
+            signals = self._signal_lanes()
+            lanes: Tuple[Tuple[str, int, float], ...] = ()
+            if signals:
+                try:
+                    lanes = signals.get(str(light.get_opendrive_id()), ())
+                except (RuntimeError, AttributeError):
+                    logger.debug("get_opendrive_id() unavailable", exc_info=True)
+            for road_id, lane_id, s in lanes:
+                try:
+                    waypoint = self._map.get_waypoint_xodr(int(road_id), lane_id, s)
+                except (RuntimeError, AttributeError, ValueError):
+                    logger.debug("get_waypoint_xodr() unavailable", exc_info=True)
+                    waypoint = None
+                if waypoint is not None:
+                    cached.append(waypoint)
+            self._light_stops[key] = cached
+        return cached if cached else stop_waypoints(light)
+
+    def _signal_lanes(self) -> Dict[str, Tuple[Tuple[str, int, float], ...]]:
+        """The lanes each OpenDRIVE signal of the run's road network stops;
+        empty when no network is loaded."""
+        from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+        from ..utils.light_lanes import signal_stop_lanes_of  # noqa: PLC0415
+
+        try:
+            network = MapManager.get_instance().road_network
+        except (AttributeError, KeyError, RuntimeError, TypeError, ValueError):
+            return {}
+        return signal_stop_lanes_of(network)
+
     def stop_lines_by_lane(
         self,
     ) -> Dict[Tuple[int, int], List["carla.TrafficLight"]]:
@@ -353,7 +406,7 @@ class StopLines:
             index: Dict[Tuple[int, int], List["carla.TrafficLight"]] = {}
             for actor in self._world.get_actors().filter("traffic.traffic_light*"):
                 light = cast("carla.TrafficLight", actor)
-                for waypoint in stop_waypoints(light):
+                for waypoint in self.light_stops(light):
                     key = (waypoint.road_id, waypoint.lane_id)
                     index.setdefault(key, []).append(light)
             self._stop_lines = index
@@ -424,7 +477,7 @@ class StopLines:
         key = int(light.id)
         cached = self._stop_line_points.get(key)
         if cached is None:
-            waypoints = stop_waypoints(light)
+            waypoints = self.light_stops(light)
             cached = [
                 to_local_pose(junction_mouth(waypoint).transform).position
                 for waypoint in waypoints
