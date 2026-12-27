@@ -249,6 +249,30 @@ def _road(spacing: float) -> tuple[Any, Any]:
     return builder.map, rm.routing_graph(builder.map)
 
 
+def _road_with_a_barrier(gap: float, where: str) -> tuple[Any, Any]:
+    """:func:`_road` with *gap* metres between lane 1 and the opposite lane
+    (9), and a road border in it: across the middle of the gap
+    (``"across"``, a kerbed median island), or as the opposite lane's bound
+    facing the gap (``"bound"``)."""
+    builder = rm._Builder()
+    spacing = 2.0 * rm._HALF + gap
+    for lanelet_id, y in ((1, 0.0), (2, -spacing), (3, -2.0 * spacing)):
+        builder.lanelet(lanelet_id, rm._line((0.0, y), (100.0, y)))
+    opposite = builder.lanelet(9, rm._line((100.0, spacing), (0.0, spacing)))
+    if where == "across":
+        y = rm._HALF + gap / 2.0
+        border = lanelet2.core.LineString3d(
+            90_000,
+            [builder.point(x, y) for x in (0.0, 50.0, 100.0)],
+            lanelet2.core.AttributeMap({"type": "road_border"}),
+        )
+        builder.map.add(border)
+    else:
+        # 9 runs westbound: its left bound faces lane 1, south of it.
+        opposite.leftBound.attributes["type"] = "road_border"
+    return builder.map, rm.routing_graph(builder.map)
+
+
 class TestASyntheticRoad:
     @pytest.mark.parametrize("spacing", [2.0 * rm._HALF, 2.0 * rm._HALF + 0.2])
     def test_lanes_and_the_opposite_lane_are_found_either_way(
@@ -347,6 +371,22 @@ class TestASyntheticRoad:
             # 9 is measured to 1 across the same gap.
             starts = {m.lanelet_ids[0] for m in matches}
             assert starts == ({1, 2, 3, 9} if each in kept else set()), each
+
+    @pytest.mark.parametrize("where", ["across", "bound"])
+    def test_a_gap_a_barrier_crosses_is_no_gap(self, where: str) -> None:
+        """A kerbed median island between the road and the opposite lane is
+        no way into it (the driver does not carry the road across it), so
+        the gap measures nothing and ``opposite_lane_gap`` keeps no road."""
+        road = _road_with_a_barrier(2.0, where)
+        features: Any = MapFeatures(*road)
+        for lanelet_id in (1, 2, 3):
+            lanelet = features.lanelet(lanelet_id)
+            assert features.opposite(lanelet) is not None
+            assert features.opposite_gap(lanelet) is None
+        spec = parse_route_search(
+            {"segments": [{"kind": "lane", "opposite_lane_gap": {"max": 2.5}}]}
+        )
+        assert find_route_matches(spec, *road) == []
 
     def test_opposite_lane_gap_asks_for_an_opposite_lane(self) -> None:
         builder = rm._Builder()

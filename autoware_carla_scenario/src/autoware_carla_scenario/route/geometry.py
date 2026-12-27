@@ -907,6 +907,21 @@ class MapFeatures:
             return None
         return best[2]
 
+    def _barred(
+        self, bound: ConstLineString3d, other: ConstLanelet, at: tuple[float, float]
+    ) -> bool:
+        """Whether a barrier lies across the gap from *bound*'s point *at*
+        to the lanelet *other* beyond it (:meth:`opposite_gap`): *bound* is
+        one, *other*'s bound facing the gap -- the one nearer *at* -- is one,
+        or one crosses the line between the two (:meth:`_parted`)."""
+        near = [
+            (math.hypot(q[0] - at[0], q[1] - at[1]), i, line, q)
+            for i, line in enumerate((other.leftBound, other.rightBound))
+            for q in [self.nearest_on(line, *at)]
+        ]
+        _gap, _i, facing, far = min(near, key=lambda item: item[:2])
+        return _is_barrier(bound) or _is_barrier(facing) or self._parted(at, far)
+
     def _parted(self, a: tuple[float, float], b: tuple[float, float]) -> bool:
         """Whether a linestring of :data:`_BARRIER_TYPES` crosses the
         segment from *a* to *b* (never, when they are one point)."""
@@ -1049,13 +1064,24 @@ class MapFeatures:
 
     def opposite_gap(self, lanelet: ConstLanelet) -> Optional[float]:
         """How wide the unmapped area between it and its :meth:`opposite`
-        lane is (m), abreast of its middle; ``None`` when it has none.
+        lane is (m), abreast of its middle; ``None`` when it has none, or
+        when a barrier parts them there.
 
         From the outer bound of the outermost same-direction lane on the
         opposite road's side -- its point nearest the point abreast on that
         lane's centreline -- to the opposite lanelet: ``0`` where the two
         share that bound (or the opposite lanelet reaches over it), the
         width of a median or of a gap the map leaves unmapped otherwise.
+
+        A gap is open only where no barrier (:data:`_BARRIER_TYPES`: a road
+        border, kerb, fence, guard rail or wall) lies across it: neither
+        bound facing the gap is one, nor does one cross the line from the
+        one bound to the other (:meth:`_parted`, what
+        :meth:`beside_by_position` asks too).  A gap a barrier crosses -- a
+        kerbed median island -- is no way into the opposite lane, so it
+        measures ``None``, as the ego's driver (stl_driver's
+        ``bridge_gaps``) carries the road only across a gap no barrier
+        crosses.
         """
         key = int(lanelet.id)
         if key not in self._opposite_gaps:
@@ -1074,6 +1100,8 @@ class MapFeatures:
                         other, lanelet2.core.BasicPoint2d(bx, by)
                     )
                 )
+                if gap > 0.0 and self._barred(bound, other, (bx, by)):
+                    gap = None
             self._opposite_gaps[key] = gap
         return self._opposite_gaps[key]
 
