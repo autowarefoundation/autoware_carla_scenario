@@ -37,6 +37,7 @@ __all__ = [
     "Obstacle",
     "actor_box_centre",
     "actor_vertical_span",
+    "actor_vertical_span_at",
     "box_centre",
     "claim_spot",
     "first_box_in_way",
@@ -91,19 +92,31 @@ def actor_vertical_span(
     where the actor is: the box's centre (the origin's height plus the box's
     offset) less and plus its half height, pitch and roll ignored.  The
     origin's height alone when the actor has no box."""
+    return actor_vertical_span_at(actor, float(transform.location.z))
+
+
+def actor_vertical_span_at(actor: "carla.Actor", z: float) -> tuple[float, float]:
+    """:func:`actor_vertical_span` for an actor whose origin is at height
+    *z*, for a caller that has read only its location.  A vehicle's box
+    stands on its origin, so its bottom is *z*; a walker's is centred on it,
+    so its bottom is half its height below (#4331)."""
     offset, half = _height_of(actor)
-    centre = float(transform.location.z) + offset
+    centre = z + offset
     return centre - half, centre + half
 
 
 def _height_of(actor: "carla.Actor") -> tuple[float, float]:
     """How far up *actor*'s bounding box is centred from its origin, and its
-    half height (m): ``(0, 0)`` where it has no box to read."""
+    half height (m): ``(0, 0)`` where it has no box to read, or one whose
+    numbers are not finite."""
     try:
         box = actor.bounding_box
-        return float(box.location.z), float(box.extent.z)
-    except AttributeError:
+        offset, half = float(box.location.z), float(box.extent.z)
+    except (AttributeError, TypeError, ValueError):
         return 0.0, 0.0
+    if not (math.isfinite(offset) and math.isfinite(half)):
+        return 0.0, 0.0
+    return offset, half
 
 
 def level_gap(one: tuple[float, float], other: tuple[float, float]) -> float:
