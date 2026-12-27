@@ -48,15 +48,25 @@ wait for the ego as time spent in it, and start the run phases or cycles later.
 A jump during the run is shown on the tick it lands, once
 ---------------------------------------------------------
 A run-time jump is anchored at the jump, and :meth:`SignalController.showed`
-counts its phase for the conditions read after it, as it counts a phase the
-schedule passes (#4258).  A jump by a pre-tick action lands before the
-controller's own tick in the same tick -- the runner runs pre-tick actions
-before pre-tick callbacks -- so a 0 s phase it jumps to is left by that tick at
-once, and the tick counts it as passed, for the conditions read until the next
-tick.  A jump to a longer phase is counted by being the current phase.  A jump
-by a post-tick action lands after the tick, so its phase is the current one for
-everything read until the next tick, which leaves a 0 s one without counting it
-again.
+counts its phase for the conditions read after it (#4258).  A jump by a
+pre-tick action lands before the controller's own tick in the same tick -- the
+runner runs pre-tick actions before pre-tick callbacks -- so the pre-tick
+actions after the jumping one see its phase as the current one, and a 0 s phase
+it jumps to is then left by that tick at once.  The tick counts it as passed,
+so from there it is read as a phase the schedule passes is: by the post-tick
+actions and the pass conditions of that tick and the pre-tick actions of the
+next, until the next tick.  A jump to a longer phase is counted by being the
+current phase.  A jump by a post-tick action lands after the tick, so its phase
+is the current one for everything read until the next tick, which leaves a 0 s
+one without counting it again.  Of two pre-tick jumps in one tick only the
+last is counted past the tick: the first was left by the second, and only the
+reads between the two saw it.
+
+Unlike a 0 s phase the schedule passes, which sets no light, a 0 s phase a
+jump lands in sets its lights at the jump (:meth:`SignalController.change_phase_to`),
+and the phase the tick ends in sets only what it states: a signal the jumped
+phase names that the next phase leaves out keeps the jumped colour.  The
+document's validator walks the cycle in its own order and does not see it.
 
 Time is the world's
 -------------------
@@ -341,7 +351,10 @@ class SignalController:
         number of ticks is not rounded up phase after phase, and controllers
         offset from one another keep their offset.  The lights are set once,
         for the phase the tick ends in: the ones passed over set no light, so
-        nothing they state is carried on.  The tick
+        nothing they state is carried on -- except a 0 s phase a run-time jump
+        landed in, whose lights :meth:`change_phase_to` set at the jump, so a
+        signal it names that the phase the tick ends in leaves out keeps the
+        jumped colour.  The tick
         that starts the cycle sets none when :meth:`prime` already showed the
         phase it ends in.
 
@@ -404,7 +417,9 @@ class SignalController:
         next tick, as it does a phase the schedule passed.  A post-tick
         action's jump lands after the tick, and its phase is the current one
         for every condition read until the next tick, which then leaves a 0 s
-        one without counting it again.
+        one without counting it again.  Of two pre-tick jumps in one tick,
+        only the last is counted by the tick: the earlier one's phase was
+        the current one only for the reads between the two jumps.
 
         Args:
             phase_name: The phase to jump to.
@@ -414,6 +429,16 @@ class SignalController:
                 :meth:`tick` -- by a pre-tick action, or anything else that
                 runs before the controller's pre-tick callback.  ``False`` for
                 a post-tick action's.  No difference before the first tick.
+                It must match where the caller runs:
+                :class:`~autoware_carla_scenario.TrafficSignalControllerAction`
+                passes it from its ``timing``, which is right only while the
+                action is registered with the matching
+                ``register_pre_tick`` or ``register_post_tick`` of
+                :class:`~autoware_carla_scenario.scenario_base.BaseScenario`
+                (a scenario document's cards are registered by their
+                ``timing``).  A pre-tick jump said to be post-tick is
+                never counted when its 0 s phase is left; a post-tick one said
+                to be pre-tick is counted a second tick.
 
         Returns:
             ``True`` when the phase was found and applied.

@@ -1937,6 +1937,31 @@ class TestARunTimeJumpIsShownOnce:
         controller.tick(world)
         assert not controller.showed("clear")
 
+    def test_of_two_pre_tick_jumps_in_one_tick_only_the_last_counts(
+        self, junction: dict[int, MagicMock]
+    ) -> None:
+        """The first jump's phase was current only between the two jumps."""
+        controller = SignalController(
+            name="crossing",
+            phases=(
+                Phase("go", 10.0, (PhaseState(_NORTH, "green"),)),
+                Phase("clear", 0.0, (PhaseState(_NORTH, "yellow"),)),
+                Phase("flash", 0.0, (PhaseState(_NORTH, "off"),)),
+                Phase("stop", 10.0, (PhaseState(_NORTH, "red"),)),
+            ),
+        )
+        world = _World()
+        controller.tick(world)
+        world.now = 1.0
+        assert controller.change_phase_to("clear", world)
+        assert controller.change_phase_to("flash", world)
+        controller.tick(world)
+
+        assert controller.current_phase is not None
+        assert controller.current_phase.name == "stop"
+        assert controller.showed("flash")
+        assert not controller.showed("clear")
+
     def test_a_post_tick_jump_is_not_counted_by_the_next_tick(
         self, junction: dict[int, MagicMock]
     ) -> None:
@@ -1990,6 +2015,31 @@ class TestARunTimeJumpIsShownOnce:
         controller.tick(world)
 
         assert north.set_state.call_args_list[-1].args == (_RED,)
+
+    def test_a_signal_the_next_phase_leaves_out_keeps_the_jumped_colour(
+        self, junction: dict[int, MagicMock]
+    ) -> None:
+        """Unlike a 0 s phase the cycle passes, which sets no light."""
+        controller = SignalController(
+            name="crossing",
+            phases=(
+                Phase("go", 10.0, (PhaseState(_NORTH, "green"),)),
+                Phase("clear", 0.0, (PhaseState(_EAST, "yellow"),)),
+                Phase("stop", 10.0, (PhaseState(_NORTH, "red"),)),
+            ),
+        )
+        world = _World()
+        controller.tick(world)
+        east = junction[_EAST]
+        east.set_state.assert_not_called()
+
+        world.now = 1.5
+        controller.change_phase_to("clear", world)
+        controller.tick(world)
+
+        assert controller.current_phase is not None
+        assert controller.current_phase.name == "stop"
+        assert east.set_state.call_args_list[-1].args == (_YELLOW,)
 
 
 class TestCardsOnControlledLights:
