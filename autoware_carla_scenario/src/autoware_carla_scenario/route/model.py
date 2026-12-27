@@ -1735,17 +1735,38 @@ def anchor_needs_map(anchor: Optional[str]) -> bool:
 
 
 def anchor_problem(
-    anchor: Optional[str], segment_count: int, junction_count: int
+    anchor: Optional[str],
+    segment_count: int,
+    junction_count: int,
+    segment_kinds: Optional[Sequence[str]] = None,
 ) -> Optional[str]:
-    """Why *anchor* names nothing on a pattern of that shape, or ``None``."""
+    """Why *anchor* names nothing on a pattern of that shape, or ``None``.
+
+    Given the pattern's *segment_kinds* (``"lane"`` / ``"junction"``, every
+    segment in order), a ``segment:K:crosswalk`` anchor is also refused when
+    segment ``K`` is no lane segment: only a lane segment has a crosswalk of
+    its own (:meth:`~.frame.RouteFrame.lane_crosswalks`), as a
+    ``crosswalk segment=K`` vertex needs one (#4292).
+    """
     if anchor is None or not str(anchor).strip():
         return None
     try:
-        kind, index, _end = parse_anchor(anchor)
+        kind, index, end = parse_anchor(anchor)
     except ValueError as exc:
         return str(exc)
     if kind == "segment" and index >= segment_count:
         return f"anchor {anchor!r}: the route has {segment_count} segment(s)"
+    if (
+        kind == "segment"
+        and end == "crosswalk"
+        and segment_kinds is not None
+        and index < len(segment_kinds)
+        and segment_kinds[index] != "lane"
+    ):
+        return (
+            f"anchor {anchor!r}: the route search's segment {index} is no "
+            "lane segment"
+        )
     if kind in ("junction", "cross") and index >= junction_count:
         return f"anchor {anchor!r}: the route has {junction_count} junction(s)"
     return None
