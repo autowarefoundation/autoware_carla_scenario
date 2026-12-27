@@ -1077,9 +1077,9 @@ class RouteSearchSpec:
         timeout: How each case's ``scenario.timeout_seconds`` is worked out
             from its match (:class:`RouteTimeoutSpec`); ``None`` leaves the
             document's own.
-        ego_width_m: The width (m) of the vehicle the ego is driven as --
-            its bounding box on the server the run is on, which the caller
-            reads there (#4295).  A match on which a lane the ego drives in
+        ego_width_m: The width (m) of the ego the route has to hold: a
+            specified ego's, or the box of the vehicle the ego is driven as
+            (#4295, #4306).  A match on which a lane the ego drives in
             between its spawn and its goal, outside junctions, is narrower
             than this cannot place the ego (:func:`~.frame.ego_placement`): no
             vehicle that wide is driven inside its lane there.  ``None``

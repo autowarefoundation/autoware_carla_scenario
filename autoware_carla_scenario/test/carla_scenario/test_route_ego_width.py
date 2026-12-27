@@ -13,6 +13,8 @@ server.  The crossroads' lanes are 3.5 m wide.
 
 from __future__ import annotations
 
+import logging
+
 from types import SimpleNamespace
 from typing import Any
 
@@ -137,20 +139,51 @@ class TestTheRunChecksIt:
         return scenario
 
     def test_the_width_of_the_server_s_ego_is_taken(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
         width = 2.0959999561309814
         scenario = self._scenario(monkeypatch, {"vehicle.mini.cooper": (4.552, width)})
-        scenario._check_ego_width(width)
+        with caplog.at_level(
+            logging.INFO, logger="autoware_carla_scenario.declarative"
+        ):
+            scenario._check_ego_width(width)
+        assert [r.levelno for r in caplog.records] == [logging.INFO]
 
-    def test_another_width_is_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        scenario = self._scenario(monkeypatch, {"vehicle.mini.cooper": (4.552, 2.096)})
-        with pytest.raises(ValueError, match="2.096 m wide on this server"):
-            scenario._check_ego_width(2.0)
+    def test_a_specified_ego_s_width_is_taken(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # A specified ego (a 2.4 m bus) driven as the server's nearest
+        # vehicle: the route holds the specified width, nothing is refused
+        # (#4306).
+        scenario = self._scenario(
+            monkeypatch, {"vehicle.mini.cooper": (8.184, 2.0959999561309814)}
+        )
+        with caplog.at_level(
+            logging.INFO, logger="autoware_carla_scenario.declarative"
+        ):
+            scenario._check_ego_width(2.4)
+        assert [r.levelno for r in caplog.records] == [logging.INFO]
 
-    def test_a_server_without_the_ego_s_vehicle_is_refused(
-        self, monkeypatch: pytest.MonkeyPatch
+    def test_a_wider_vehicle_is_warned_of(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        scenario = self._scenario(monkeypatch, {"vehicle.mini.cooper": (8.184, 3.16)})
+        with caplog.at_level(
+            logging.INFO, logger="autoware_carla_scenario.declarative"
+        ):
+            scenario._check_ego_width(2.4)
+        (record,) = caplog.records
+        assert record.levelno == logging.WARNING
+        assert "may leave a lane the route search kept" in record.getMessage()
+
+    def test_a_server_without_the_ego_s_vehicle_is_warned_of(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
         scenario = self._scenario(monkeypatch, {})
-        with pytest.raises(ValueError, match="has no vehicle.mini.cooper"):
+        with caplog.at_level(
+            logging.INFO, logger="autoware_carla_scenario.declarative"
+        ):
             scenario._check_ego_width(2.096)
+        (record,) = caplog.records
+        assert record.levelno == logging.WARNING
+        assert "has no vehicle.mini.cooper" in record.getMessage()
