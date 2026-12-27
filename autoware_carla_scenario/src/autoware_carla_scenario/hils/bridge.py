@@ -109,7 +109,7 @@ from .measurements import (
     spin_lidar_points,
     steady_revolution_start,
 )
-from .signals import EgoState, ego_signals
+from .signals import EgoState, ego_signals, grid_north_bearing
 
 if TYPE_CHECKING:
     import hilspy
@@ -558,6 +558,11 @@ def _require_hilspy() -> ModuleType:
             f"the HILS bridge needs hilspy: {INSTALL_HINT}"
         ) from exc
     return hilspy
+
+
+#: How far along world -y (m) the bridge geolocates a second point to measure
+#: the bearing of grid north at the ego (:func:`.signals.grid_north_bearing`).
+_GRID_NORTH_STEP_M = 1.0
 
 
 def _vector(v: Any) -> Tuple[float, float, float]:
@@ -2179,7 +2184,22 @@ class HilsBridge:
         if found is None:
             return None
         transform = found.get_transform()
-        geo = self._map.transform_to_geolocation(transform.location)
+        location = transform.location
+        geo = self._map.transform_to_geolocation(location)
+        # Grid north (world -y) is not true north on a projected
+        # geo-reference: its true bearing here, from the same geolocation
+        # (#4340).  One more transform a tick, as cheap as the first.
+        ahead = self._map.transform_to_geolocation(
+            self._carla.Location(
+                float(location.x),
+                float(location.y) - _GRID_NORTH_STEP_M,
+                float(location.z),
+            )
+        )
+        grid_north = grid_north_bearing(
+            (float(geo.latitude), float(geo.longitude)),
+            (float(ahead.latitude), float(ahead.longitude)),
+        )
         vehicle = (
             self._ego.as_vehicle() if hasattr(self._ego, "as_vehicle") else self._ego
         )
@@ -2188,7 +2208,7 @@ class HilsBridge:
         return EgoState(
             time=float(snapshot.timestamp.elapsed_seconds),
             frame=int(snapshot.frame),
-            location=_vector(transform.location),
+            location=_vector(location),
             rotation=(float(rotation.pitch), float(rotation.yaw), float(rotation.roll)),
             velocity=_vector(found.get_velocity()),
             acceleration=_vector(found.get_acceleration()),
@@ -2204,6 +2224,7 @@ class HilsBridge:
             hand_brake=bool(control.hand_brake),
             reverse=bool(control.reverse),
             gear=int(control.gear),
+            grid_north=grid_north,
         )
 
     # -- the loop ------------------------------------------------------------
