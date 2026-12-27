@@ -447,8 +447,8 @@ added by hand. Like the export, it refuses a directory that is a Git work tree
 (one holding `.git`, a directory or, in a linked worktree or a submodule, a
 file) even with `--force`, since replacing it would delete its history with
 it: remove the directory yourself to replace it, or choose another
-`--output-dir`. Without `--force`, the error for such a directory does not
-suggest `--force`. A symlink at the target is replaced as itself, never what
+`--output-dir`. Without `--force`, the command's error for such a directory
+does not suggest `--force`. A symlink at the target is replaced as itself, never what
 it points at. The package is written into a temporary directory beside the
 target and moved into place once complete, so a run that fails (a read-only
 directory, an `--output-dir` that is a file) leaves nothing half-written, and

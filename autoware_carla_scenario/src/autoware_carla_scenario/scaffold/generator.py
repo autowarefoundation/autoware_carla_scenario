@@ -605,8 +605,8 @@ def _main(argv: list[str] | None) -> int:
     except PackageExistsError as exc:
         # --force refuses a Git work tree, so it is not suggested there (#4276).
         hint = (
-            "; it is a Git work tree, which --force would delete, .git "
-            "included. Remove the directory yourself to replace it, or choose "
+            "; it is a Git work tree, which --force refuses to replace. "
+            "Remove the directory yourself to replace it, or choose "
             "another --output-dir."
             if _is_git_work_tree(exc.root)
             else " (use --force to replace it)."
