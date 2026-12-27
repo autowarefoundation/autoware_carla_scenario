@@ -90,19 +90,23 @@ _ORIGIN_AGREEMENT_M = 0.5
 _TANGENT_PROJECTORS = ("local_cartesian", "transverse_mercator")
 
 
-def _road_z(carla_map: carla.Map, location: carla.Location) -> float:
+def _road_z(carla_world: carla.World, location: carla.Location) -> float:
     """The height of the road under *location*, or its own where there is none.
 
-    The waypoint CARLA projects *location* onto lies on the road surface its
-    OpenDRIVE describes, whatever height the location itself was put at.
+    The simulator's own surface under the road CARLA projects *location* onto
+    (:func:`~..trajectory.resolve.road_height`), whatever height the location
+    itself was put at: not the waypoint's, a road's reference line where the
+    road is banked (LibCarla reads no OpenDRIVE superelevation, #4317).
     """
+    from ..trajectory.resolve import road_height  # noqa: PLC0415
+
     try:
-        waypoint = carla_map.get_waypoint(location, project_to_road=True)
+        surface = road_height(carla_world)(
+            float(location.x), float(location.y), float(location.z)
+        )
     except (AttributeError, RuntimeError, TypeError):
-        waypoint = None
-    if waypoint is None:
-        return float(location.z)
-    return float(waypoint.transform.location.z)
+        surface = None
+    return float(location.z) if surface is None else float(surface)
 
 
 class MapManager:
@@ -562,7 +566,7 @@ class MapManager:
                     best_d2 = d2
                     ll2_z = pt.z
 
-            offsets.append(ll2_z - _road_z(carla_map, sp.location))
+            offsets.append(ll2_z - _road_z(carla_world, sp.location))
 
         if not offsets:
             return None

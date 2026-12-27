@@ -243,15 +243,17 @@ class TestWithAHeldMap:
             _resolve_in_world,
         )
 
+        world = _world()
         with (
             patch(
                 "autoware_carla_scenario.trajectory.resolve.road_height"
             ) as road_height,
             patch("autoware_carla_scenario.trajectory.resolve.resolve_trajectory"),
         ):
-            _resolve_in_world(MagicMock(), _world(), MagicMock())
+            _resolve_in_world(MagicMock(), world, MagicMock())
 
-        road_height.assert_called_once_with(held_map)
+        # The world, whose held map road_height reads (run_carla_map).
+        road_height.assert_called_once_with(world)
 
     def test_the_z_offset_reads_the_map_built_for_it(
         self, no_map_manager: None
