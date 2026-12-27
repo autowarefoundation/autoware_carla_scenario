@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ruleset::RuleSet;
 use crate::signals::Signal;
+use crate::turning::JunctionTurn;
 use crate::Error;
 
 /// The constants the signalling rules are written with.
@@ -331,7 +332,8 @@ pub(crate) fn swing_between(route_xy: &[[f64; 2]], from_m: f64, to_m: f64, sampl
 
 /// Where a turn made in the junction ahead starts, for `side` (+1 left, -1
 /// right): its entry, `junction.0` ahead (0 inside it), when the route swings
-/// `on_deg` or more that way between there and its exit `junction.1` and the
+/// `on_deg` or more that way between there and its exit `junction.1`, or the
+/// map tags the route's way through it a turn that way (`turn`), and the
 /// entry is within `turn_lead_m`; `None` otherwise.
 ///
 /// [`turn_start_in`] only sees a swing within `lookahead_m` of the ego: across
@@ -343,6 +345,7 @@ fn junction_turn_start(
     route_xy: &[[f64; 2]],
     side: f64,
     junction: Option<(f64, f64)>,
+    turn: Option<JunctionTurn>,
     signalling: &Signalling,
 ) -> Option<f64> {
     let (entry_m, exit_m) = junction.filter(|(entry, exit)| {
@@ -350,6 +353,9 @@ fn junction_turn_start(
     })?;
     if entry_m > signalling.turn_lead_m {
         return None;
+    }
+    if turn.and_then(JunctionTurn::side) == Some(side) {
+        return Some(entry_m);
     }
     let swing = swing_between(route_xy, entry_m, exit_m, signalling.sample_m);
     (side * swing >= signalling.on_deg).then_some(entry_m)
@@ -389,10 +395,32 @@ impl Situation {
         junction: Option<(f64, f64)>,
         signalling: &Signalling,
     ) -> Situation {
+        Situation::read_tagged(
+            route_xy,
+            lane_change_m,
+            junction_entry_m,
+            junction,
+            None,
+            signalling,
+        )
+    }
+
+    /// [`Situation::read_in`] with the turn the map tags the route's way
+    /// through that junction (`turn`, [`JunctionTurn`]), when it says one: a
+    /// left or right turn starts at its entry however little the route
+    /// swings there.
+    pub fn read_tagged(
+        route_xy: &[[f64; 2]],
+        lane_change_m: f64,
+        junction_entry_m: Option<f64>,
+        junction: Option<(f64, f64)>,
+        turn: Option<JunctionTurn>,
+        signalling: &Signalling,
+    ) -> Situation {
         let swing = swing_over(route_xy, signalling.n_turn_samples(), signalling.sample_m);
         let start = |side: f64| {
             turn_start_in(&swing, side, junction_entry_m, signalling)
-                .or_else(|| junction_turn_start(route_xy, side, junction, signalling))
+                .or_else(|| junction_turn_start(route_xy, side, junction, turn, signalling))
         };
         Situation {
             turn_start_m: [start(1.0), start(-1.0)],

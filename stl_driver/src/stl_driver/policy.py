@@ -215,6 +215,8 @@ class _Junctions:
     def __init__(self, osm: Osm) -> None:
         xy, ways = osm.xy, osm.ways
         outlines: list[np.ndarray] = []
+        turns: list[str] = []
+        ends: list[np.ndarray] = []
         for relation in osm.relations:
             tags = relation.tags
             if tags.get("type") != "lanelet" or "turn_direction" not in tags:
@@ -231,7 +233,13 @@ class _Junctions:
             if math.dist(left[-1], right[-1]) > math.dist(left[-1], right[0]):
                 right = right[::-1]
             outlines.append(np.array(left + right[::-1], dtype=np.float64))
+            turns.append(tags["turn_direction"])
+            # The edges a vehicle crosses into it and out of it: the left
+            # bound runs the way traffic does.
+            ends.append(np.array([[left[0], right[0]], [left[-1], right[-1]]], dtype=np.float64))
         self.outlines = outlines
+        self.turns = turns
+        self.ends = ends
         self.boxes = np.array(
             [[*o.min(axis=0), *o.max(axis=0)] for o in outlines], dtype=np.float64
         ).reshape(-1, 4)
@@ -261,7 +269,42 @@ class _Junctions:
         stations = polyline.arc_lengths(route_local)
         # The entry lies between the last point outside and the first inside:
         # the earlier one, as the indicator should be on by then.
-        return _JunctionSpan(float(stations[max(first - 1, 0)]), float(stations[last]))
+        turn = self._turn_through(route_local, first, last) if len(outside) else None
+        return _JunctionSpan(float(stations[max(first - 1, 0)]), float(stations[last]), turn)
+
+    def _turn_through(self, route_local: np.ndarray, first: int, last: int) -> str | None:
+        """The turn the map tags the route's way through the junction it
+        crosses from point ``first`` to ``last``: ``straight`` when every
+        junction lanelet it runs along is tagged straight, else the one other
+        tag they carry; ``None`` when they turn both ways or it runs along
+        none whole.
+
+        A lanelet the route runs along is one it crosses into, over the edge
+        between its bounds' first points (or starts in), and out of, over
+        the edge between their last: a lanelet it only cuts across, or that
+        branches off the same edge another way, is not.
+        """
+        part = route_local[max(first - 1, 0) : last + 1]
+        lo, hi = part.min(axis=0), part.max(axis=0)
+        b = self.boxes
+        near = np.flatnonzero(
+            (b[:, 0] <= hi[0]) & (lo[0] <= b[:, 2]) & (b[:, 1] <= hi[1]) & (lo[1] <= b[:, 3])
+        )
+        along: set[str] = set()
+        for k in near:
+            entry, exit_ = self.ends[k]
+            if not _crosses(part, exit_):
+                continue
+            if _crosses(part, entry) or (
+                first == 0 and _in_polygon(*route_local[0], self.outlines[k])
+            ):
+                along.add(self.turns[k])
+        if not along:
+            return None
+        turns = along - {"straight"}
+        if not turns:
+            return "straight"
+        return turns.pop() if len(turns) == 1 else None
 
 
 class _JunctionSpan(NamedTuple):
@@ -270,6 +313,25 @@ class _JunctionSpan(NamedTuple):
 
     entry_m: float
     exit_m: float
+    #: The turn the map tags the route's way through it (``left``,
+    #: ``right``, ``straight``), when it says one.
+    turn: str | None = None
+
+
+def _crosses(path: np.ndarray, edge: np.ndarray) -> bool:
+    """Whether the polyline ``path`` (``(N, 2)``) meets the segment ``edge``
+    (``(2, 2)``), its ends included."""
+    a, b = path[:-1], path[1:]
+    c, d = edge
+
+    def side(p: np.ndarray, q: np.ndarray, r: np.ndarray) -> np.ndarray:
+        return (q[..., 0] - p[..., 0]) * (r[..., 1] - p[..., 1]) - (q[..., 1] - p[..., 1]) * (
+            r[..., 0] - p[..., 0]
+        )
+
+    d1, d2 = side(c, d, a), side(c, d, b)
+    d3, d4 = side(a, b, c), side(a, b, d)
+    return bool(np.any((d1 * d2 <= 0.0) & (d3 * d4 <= 0.0) & ~((d1 == 0) & (d2 == 0))))
 
 
 def _in_polygon(
@@ -971,6 +1033,8 @@ class EgoPolicy(BaseDriver):
         if junction is not None:
             step_input["junction_ahead_m"] = junction.entry_m
             step_input["junction_exit_m"] = junction.exit_m
+            if junction.turn in ("left", "right", "straight"):
+                step_input["junction_turn"] = junction.turn
         stop_lines = _stop_lines_ahead(ctx, route, anchor)
         if stop_lines:
             step_input["stop_lines"] = stop_lines

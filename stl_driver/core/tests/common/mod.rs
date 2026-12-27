@@ -86,6 +86,7 @@ impl World {
             road_extents: None,
             junction_ahead_m: None,
             junction_exit_m: None,
+            junction_turn: None,
             // The route starts at the rig: the line is as far along it as
             // it is ahead, and the map says nothing of one behind.
             stop_lines: self

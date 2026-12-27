@@ -26,6 +26,7 @@ use stl_driver_core::signalling::{
     turn_start_ahead_m, Signalling, Situation, TurnIndicator, SIGNALLING_COLUMNS,
 };
 use stl_driver_core::stl::gt;
+use stl_driver_core::turning::JunctionTurn;
 use stl_driver_core::{Error, StepInput, StepOutput, StlDriver, StlDriverConfig};
 
 type P2 = [f64; 2];
@@ -61,6 +62,7 @@ fn context(route: &[[f64; 3]], speed_mps: f64, time_now_us: i64) -> StepInput {
         road_extents: None,
         junction_ahead_m: None,
         junction_exit_m: None,
+        junction_turn: None,
         stop_lines: Vec::new(),
         crosswalks: Vec::new(),
     }
@@ -333,6 +335,56 @@ fn a_turn_deep_in_a_long_junction_is_signalled_from_before_its_entry() {
     assert_eq!(driver.step(&input).turn_indicator, TurnIndicator::NoCommand);
     input.junction_ahead_m = Some(28.0);
     input.junction_exit_m = Some(140.0);
+    let mut driver = StlDriver::new(config()).unwrap();
+    assert_eq!(
+        driver.step(&input).turn_indicator,
+        TurnIndicator::EnableRight
+    );
+}
+
+#[test]
+fn a_turn_the_map_tags_is_signalled_however_little_the_route_swings() {
+    // Odaiba: a lane tagged `right` that only bears off to the lane beside,
+    // a few degrees across a junction 70 m long. Autoware signals it from
+    // the tag; the swing alone is no turn.
+    let route = turn_route(200.0, 0.0, 12.0, 5.0);
+    let signalling = config().signalling;
+    let junction = Some((28.0, 100.0));
+    let untagged = Situation::read_in(&route, 0.0, Some(28.0), junction, &signalling);
+    assert_eq!(untagged.turn_start_m, [None, None]);
+    let right = Some(JunctionTurn::Right);
+    let tagged = Situation::read_tagged(&route, 0.0, Some(28.0), junction, right, &signalling);
+    assert_eq!(tagged.turn_start_m, [None, Some(28.0)]);
+    // Inside it, until the exit.
+    let inside = Situation::read_tagged(
+        &route,
+        0.0,
+        Some(0.0),
+        Some((0.0, 40.0)),
+        right,
+        &signalling,
+    );
+    assert_eq!(inside.turn_start_m, [None, Some(0.0)]);
+    // Not from further away than `turn_lead_m`, nor when tagged straight.
+    let far = Situation::read_tagged(
+        &route,
+        0.0,
+        Some(45.0),
+        Some((45.0, 100.0)),
+        right,
+        &signalling,
+    );
+    assert_eq!(far.turn_start_m, [None, None]);
+    let straight = Some(JunctionTurn::Straight);
+    let through = Situation::read_tagged(&route, 0.0, Some(28.0), junction, straight, &signalling);
+    assert_eq!(through.turn_start_m, [None, None]);
+    // The policy reads the tag with the span.
+    let mut input = context(&with_z(&route), 8.0, TIME_NOW_US);
+    input.junction_ahead_m = Some(28.0);
+    input.junction_exit_m = Some(100.0);
+    let mut driver = StlDriver::new(config()).unwrap();
+    assert_eq!(driver.step(&input).turn_indicator, TurnIndicator::NoCommand);
+    input.junction_turn = right;
     let mut driver = StlDriver::new(config()).unwrap();
     assert_eq!(
         driver.step(&input).turn_indicator,

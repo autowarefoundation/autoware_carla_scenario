@@ -38,7 +38,7 @@ use crate::signalling::{
 use crate::signals::Signal;
 use crate::signals::{col, DRIVING_COLUMNS};
 use crate::stop_sign::{read_stop_line, waited_s, StopLineObservation, StopSignMemory};
-use crate::turning::{turn_span_on, turn_zone, JunctionSpan};
+use crate::turning::{turn_span_on, turn_zone, JunctionSpan, JunctionTurn};
 use crate::Error;
 
 /// The longest interval the acceleration anchor is rate-limited over: a
@@ -101,6 +101,11 @@ pub struct StepInput {
     /// say; `None` when unknown.
     #[serde(default, with = "crate::jsonf::opt")]
     pub junction_exit_m: Option<f64>,
+    /// The turn the map tags the route's way through that junction
+    /// (`left`, `right` or `straight`), when it says one; `None` reads the
+    /// turn off how far the route swings alone.
+    #[serde(default)]
+    pub junction_turn: Option<JunctionTurn>,
     /// The stop lines no light governs that the route crosses, in order
     /// along it, when a map can say; empty when unknown or none. Which one
     /// is stopped at is `stop_sign::read_stop_line`'s to choose.
@@ -122,7 +127,11 @@ impl StepInput {
         let exit_m = self
             .junction_exit_m
             .filter(|m| m.is_finite() && *m >= entry_m)?;
-        Some(JunctionSpan { entry_m, exit_m })
+        Some(JunctionSpan {
+            entry_m,
+            exit_m,
+            turn: self.junction_turn,
+        })
     }
 }
 
@@ -533,7 +542,7 @@ impl StlDriver {
             .junction_ahead_m
             .or(input.traffic_light.map(|light| light.distance_m))
             .filter(|m| m.is_finite() && *m >= 0.0);
-        let junction = input.junction().map(|j| (j.entry_m, j.exit_m));
+        let junction = input.junction();
         let (indicator, mut indicator_scalars, situation) = self.indicator(
             route,
             lane_change_m,
@@ -734,16 +743,17 @@ impl StlDriver {
         route: &[[f64; 3]],
         lane_change_m: f64,
         junction_entry_m: Option<f64>,
-        junction: Option<(f64, f64)>,
+        junction: Option<JunctionSpan>,
         time_now_us: i64,
     ) -> (TurnIndicator, Scalars, Situation) {
         let lit = self.memory.indicator;
         let xy: Vec<P2> = route.iter().map(|p| [p[0], p[1]]).collect();
-        let situation = Situation::read_in(
+        let situation = Situation::read_tagged(
             &xy,
             lane_change_m,
             junction_entry_m,
-            junction,
+            junction.map(|j| (j.entry_m, j.exit_m)),
+            junction.and_then(|j| j.turn),
             &self.config.signalling,
         );
         let (wanted, scores) = choose_indicator_in(

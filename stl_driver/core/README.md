@@ -145,7 +145,8 @@ the rig frame, `anchor` rig-to-local, actors in the local frame.
   "lateral_offset_m": 0.0,
   "road_extents": {"left_m": [1.75, 1.75], "right_m": [1.75, 1.75]},
   "junction_ahead_m": 24.0,
-  "junction_exit_m": 52.0
+  "junction_exit_m": 52.0,
+  "junction_turn": "right"
 }
 ```
 
@@ -159,7 +160,10 @@ lateral offset is driven as asked. `junction_ahead_m` is how far along the
 route the next junction starts (0 inside one), as the policy reads it off a
 Lanelet2 map; without it a turn starts at a governing light's stop line, or
 where the route starts to swing. `junction_exit_m` is where it ends, for the
-turn speed cap (`turning.speed_mps`; `docs/RULES.md`).
+turn speed cap (`turning.speed_mps`; `docs/RULES.md`). `junction_turn`
+(`left`, `right` or `straight`) is the turn the map tags the route's way
+through it, when it says one: a left or right turn is signalled and capped
+however little the route swings.
 
 A bare `NaN`/`Infinity` token is not JSON and is refused. The Python policy
 (`stl_driver.policy`) never writes one: it leaves out an actor with a
