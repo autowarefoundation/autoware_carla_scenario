@@ -1432,7 +1432,7 @@ class RouteMatch:
             ValueError: On an anchor that names something the route lacks.
         """
         kind, index, end = parse_anchor(anchor or "start")
-        if kind == "cross" or end == "centre":
+        if kind == "cross" or end in _MAP_ANCHORS:
             raise ValueError(
                 f"anchor {anchor!r} is placed on the map, not by the route's "
                 "segments alone: resolve it on the route's frame "
@@ -1626,19 +1626,20 @@ class RouteMatch:
 # Anchors
 # ---------------------------------------------------------------------------
 
-#: ``start``, ``end``, ``segment:K:start|end``, ``junction:K:entry|exit|centre``
+#: ``start``, ``end``, ``segment:K:start|end``, ``junction:K:entry|exit|centre|stop``
 #: or ``cross:K:<approach>[:<turn>[:<path>]]`` (a path only after a turn
 #: other than ``any``: :func:`parse_anchor` refuses ``any:<path>``).
 ANCHOR_PATTERN = re.compile(
     r"^(?:(start|end)|(segment):(\d+):(start|end)"
-    r"|(junction):(\d+):(entry|exit|centre)"
+    r"|(junction):(\d+):(entry|exit|centre|stop)"
     rf"|(cross):(\d+):((?:{'|'.join(PATH_APPROACHES)})"
     rf"(?::(?:{'|'.join((*PATH_TURNS, 'any'))})(?::[1-9]\d*)?)?))$"
 )
 
 #: The anchors whose route s needs the map, not only the match: where another
-#: path crosses the route, the junction's centre (:func:`anchor_needs_map`).
-_MAP_ANCHORS = ("cross", "centre")
+#: path crosses the route, the junction's centre, the stop line the route
+#: stops at going into it (:func:`anchor_needs_map`).
+_MAP_ANCHORS = ("cross", "centre", "stop")
 
 
 def parse_anchor(anchor: str) -> tuple[str, int, str]:
@@ -1646,7 +1647,8 @@ def parse_anchor(anchor: str) -> tuple[str, int, str]:
 
     ``cross:K:<approach>[:<turn>[:<path>]]`` gives ``("cross", K,
     "<approach>[:<turn>[:<path>]]")`` (:func:`parse_cross`), and
-    ``junction:K:centre`` ``("junction", K, "centre")``.
+    ``junction:K:centre`` ``("junction", K, "centre")`` (and ``junction:K:stop``
+    ``("junction", K, "stop")``).
 
     Raises:
         ValueError: On text that is not an anchor, and on a ``cross`` anchor
@@ -1657,7 +1659,7 @@ def parse_anchor(anchor: str) -> tuple[str, int, str]:
         raise ValueError(
             f"{anchor!r} is not a route anchor: write start, end, "
             "segment:K:start, segment:K:end, junction:K:entry, junction:K:exit, "
-            "junction:K:centre or cross:K:<approach>[:<turn>[:<path>]]"
+            "junction:K:centre, junction:K:stop or cross:K:<approach>[:<turn>[:<path>]]"
         )
     # These groups always matched.
     if match.group(1):
@@ -1709,7 +1711,8 @@ def parse_cross(end: str) -> tuple[str, Optional[str], Optional[int]]:
 
 def anchor_needs_map(anchor: Optional[str]) -> bool:
     """Whether *anchor*'s route s needs the map's geometry
-    (``cross:...``, ``junction:K:centre``), not only the match's segments:
+    (``cross:...``, ``junction:K:centre``, ``junction:K:stop``), not only the
+    match's segments:
     resolved by :func:`~autoware_carla_scenario.route.positions.route_anchor_s`.
     """
     if anchor is None or not str(anchor).strip():

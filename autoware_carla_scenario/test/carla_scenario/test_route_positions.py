@@ -1237,6 +1237,8 @@ class TestMapAnchors:
             # The junction box is symmetric about the origin: route s 70.
             ("junction:0:centre", 70.0),
             ("junction:0:entry", 60.0),
+            # The W approach's light, its line 2 m before the junction.
+            ("junction:0:stop", 58.0),
         ],
     )
     def test_on_the_straight_route(
@@ -1246,6 +1248,46 @@ class TestMapAnchors:
         # Kept once found.
         if anchor_needs_map(anchor):
             assert frame.anchors[anchor] == pytest.approx(s, abs=1e-6)
+
+    @pytest.mark.parametrize(
+        ("stop_x", "s"),
+        [(-12.0, 58.0), (-10.0, 60.0), (-5.0, 65.0), (-1.0, None)],
+    )
+    def test_the_stop_line_going_in_is_where_the_map_paints_it(
+        self, stop_x: float, s: float | None
+    ) -> None:
+        """``junction:K:stop`` is where the route crosses the line a lane
+        segment ending at the junction reads (the W light's, its line at
+        x = *stop_x*; the junction starts at x = -10, route s 60): before
+        the junction's start, or on its lanelet ahead of the first conflict
+        (x = -1.75) however far in -- where the vehicle stops, which
+        ``junction:K:entry`` is not.  Past the conflict it is the junction's
+        own line, and the route stops at none going in."""
+        lanelet_map = rm.crossroads(junction_stop_x=stop_x)
+        road = (lanelet_map, rm.routing_graph(lanelet_map))
+        # Lit or not: past the conflict the light lights no way in.
+        search = {
+            "segments": [
+                {**segment, "traffic_light": "any"}
+                if segment["kind"] == "junction"
+                else segment
+                for segment in _STRAIGHT["segments"]
+            ]
+        }
+        (match,) = [
+            m
+            for m in find_route_matches(parse_route_search(search), *road)
+            if rm.J[("W", "E")] in m.lanelet_ids
+        ]
+        frame = RouteFrame(match, *road)
+        assert route_anchor_s(frame, "junction:0:entry") == pytest.approx(60.0)
+        if s is None:
+            with pytest.raises(ValueError, match="no stop line"):
+                route_anchor_s(frame, "junction:0:stop")
+        else:
+            assert route_anchor_s(frame, "junction:0:stop") == pytest.approx(
+                s, abs=1e-6
+            )
 
     def test_the_centre_of_a_symmetric_crossroads(self, frame: RouteFrame) -> None:
         assert junction_centre(frame, 0) == pytest.approx((0.0, 0.0), abs=1e-6)

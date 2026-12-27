@@ -77,6 +77,7 @@ class RouteProgressCondition(BaseCondition):
     change it.  It is compared with ``anchor_s + value``: *value* metres past
     the *anchor* (``start``, ``end``, ``segment:K:start``, ``segment:K:end``,
     ``junction:K:entry``, ``junction:K:exit``, ``junction:K:centre``,
+    ``junction:K:stop``,
     ``cross:K:<approach>[:<turn>[:<path>]]``; see
     :func:`~autoware_carla_scenario.route.model.parse_anchor`), negative before
     it.  So ``value=-15, anchor="junction:0:entry"`` with

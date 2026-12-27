@@ -103,7 +103,11 @@ def route_anchor_s(frame: RouteFrame, anchor: Optional[str]) -> float:
       that approach, turn and path picks (:func:`crossing_path`), the first
       such point along the route;
     * ``junction:K:centre`` -- the route s nearest junction ``K``'s centre
-      (:func:`junction_centre`).
+      (:func:`junction_centre`);
+    * ``junction:K:stop`` -- where the route crosses the stop line it stops at
+      going into junction ``K`` (:func:`junction_stop_s`): ``junction:K:entry``
+      where the line is at the junction's start, further in where the map
+      paints it on a junction lanelet ahead of every conflict.
 
     Both are looked for on junction ``K``'s own stretch of the route
     (:meth:`~.frame.RouteFrame.junction_stretch`: from the start of the
@@ -138,12 +142,52 @@ def route_anchor_s(frame: RouteFrame, anchor: Optional[str]) -> float:
             )
         crossing: tuple[float, float] = found
         s = crossing[0]
+    elif end == "stop":
+        s = junction_stop_s(frame, index)
     else:
         cx, cy = junction_centre(frame, index)
         from_s, to_s = frame.junction_stretch(index)
         s, _gap = frame.project_within(cx, cy, from_s, to_s)
     frame.anchors[text] = s
     return s
+
+
+def junction_stop_s(frame: RouteFrame, index: int) -> float:
+    """Route s where the route crosses the stop line it stops at going into
+    junction *index*: the line a lane segment ending there reads for
+    ``stop_line`` / ``traffic_light_stop_line``
+    (:meth:`~.search._Search._stop_lines_hold`), a traffic light's, a stop
+    sign's or a road marking's, within
+    :data:`~.stop_index.STOP_LINE_WINDOW_M` of the junction's entry or on a
+    junction lanelet before the way through it meets another approach
+    (:class:`~.stop_index.StopLineIndex`).  Such a line can lie well into
+    the junction (a turn lane the map tags with ``turn_direction`` before
+    the junction proper): the route stops there, not at
+    ``junction:K:entry``.
+
+    Raises:
+        ValueError: If the route has no such junction, or no stop line there.
+    """
+    from .stop_index import STOP_KINDS, STOP_LINE_WINDOW_M  # noqa: PLC0415
+
+    entry = frame.match.anchor_s(f"junction:{index}:entry")
+    # Along the route's lanelets from the first one's start.
+    at = frame.match.start_s + entry
+    start = max(0.0, at - STOP_LINE_WINDOW_M)
+    found = frame.features.stop_lines.next_stop_line(
+        frame.lanelets,
+        start,
+        kinds=STOP_KINDS,
+        horizon=at + STOP_LINE_WINDOW_M - start,
+        boundary=True,
+    )
+    if found is None:
+        raise ValueError(
+            f"anchor 'junction:{index}:stop': the route meets no stop line "
+            f"going into junction {index}"
+        )
+    # Read at the junction's entry; it lies where its record says.
+    return frame.route_s_of(found.record.lanelet_id, found.record.s)
 
 
 def _paths_from(
