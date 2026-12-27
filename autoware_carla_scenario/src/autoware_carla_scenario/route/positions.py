@@ -16,8 +16,6 @@ from typing import TYPE_CHECKING, Optional, Union
 
 # autoware_lanelet2_extension_python must be imported before lanelet2.
 from autoware_lanelet2_extension_python.projection import MGRSProjector as _MGRS  # noqa: F401
-import lanelet2.core
-import lanelet2.geometry
 
 from ..coordinate.poses import Lanelet2Pose
 from ..kinematics.angle import normalize_angle_rad
@@ -44,7 +42,9 @@ from .geometry import (
     Crosswalk,
     JunctionMember,
     MapFeatures,
+    _height_on,
     _joined_centreline,
+    _nearest_on_level,
     _segment_intersection,
     lanelet_outline,
     paths_from_left,
@@ -810,16 +810,20 @@ def _roadside(
     # -- the kerb is where the line out of the route point leaves it, until
     # it is on none.  Only a lanelet running along the road there is stepped
     # past: one running across it (a crossing road at a junction's mouth)
-    # would carry the kerb along that road, far from the route.
+    # would carry the kerb along that road, far from the route.  Nor is one
+    # on another level (a deck over the kerb): only a lanelet at the height
+    # of the last one stepped from -- the route's lanelet first -- is (#4322).
     seen: set[int] = set()
+    level = _height_on(lanelet, along)
     for _hop in range(_MAX_KERB_HOPS):
         px, py = kx + nx * _KERB_PROBE_M, ky + ny * _KERB_PROBE_M
-        on = _road_at(frame, px, py, seen)
+        on = _road_at(frame, px, py, level, seen)
         if on is None:
             break
         road: ConstLanelet = on
         seen.add(int(road.id))
         road_s, _t = _arc(road, px, py)
+        level = _height_on(road, road_s)
         across = abs(math.sin(_heading_at(_centreline(road), road_s) - heading))
         if across > math.sin(math.radians(BESIDE_MAX_TURN_DEG)):
             break
@@ -879,15 +883,15 @@ def _outer_bound(
 
 
 def _road_at(
-    frame: RouteFrame, x: float, y: float, seen: set[int]
+    frame: RouteFrame, x: float, y: float, z: float, seen: set[int]
 ) -> Optional[ConstLanelet]:
-    """A road lanelet not in *seen* that ``(x, y)`` is on, or ``None``."""
-    for distance, near in lanelet2.geometry.findNearest(
-        frame.map.laneletLayer, lanelet2.core.BasicPoint2d(x, y), 4
-    ):
+    """A road lanelet not in *seen* that ``(x, y)`` is on at height *z*
+    (:func:`~.geometry._on_level`), or ``None``: of the four nearest on that
+    level (:func:`~.geometry._nearest_on_level`), a deck over the point
+    taking no place among them.
+    """
+    for _distance, near in _nearest_on_level(frame.map.laneletLayer, x, y, z, 4, 0.0):
         lanelet: ConstLanelet = near
-        if float(distance) > 0.0:
-            break
         if int(lanelet.id) not in seen and frame.features.is_road(lanelet):
             return lanelet
     return None

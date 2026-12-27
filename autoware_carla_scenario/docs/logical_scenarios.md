@@ -478,7 +478,10 @@ towards, read on the lane the vertex is placed from
   junction lanelet overlapping the road), the kerb moves out to where the
   line from the route point leaves that lanelet. One running across it -- the
   crossing road abreast of a junction's mouth -- stops it there, on that
-  road, rather than carrying the kerb along it. Faces along the route.
+  road, rather than carrying the kerb along it. Only a lanelet on the level
+  of the last one stepped from (the route's lanelet first: within **1 m** of
+  its height, as [Lanes beside](#lanes-beside) asks) moves it; a deck over
+  the kerb, or a road under it, does not. Faces along the route.
   `kerb_to` says what `kerb_distance` reaches: the centre of the thing put
   there (`centre`, the default) or its side facing the road (`near_side`).
   A spawn puts a `near_side` place out by its actor's own half extent across
@@ -2275,7 +2278,10 @@ gap between them -- it is the lane found just beyond the outer bound, probed
 as the opposite lane is (below: 1 m past the bound's point nearest the point
 abreast, within **4 m** of the probe): the nearest non-junction road lanelet
 there whose centreline lies at least 1 m out on that side (not the lane's
-own lanelet ahead or behind), if it heads within **30 deg** of the lane and
+own lanelet ahead or behind) nor on another level -- its centreline's height
+at the probe more than **1 m** (`STACKED_HEIGHT_TOLERANCE_M`) off the lane's
+height abreast of the point, as an elevated road over a street, or the street
+under it, is -- if it heads within **30 deg** of the lane and
 no road border, kerb (`curbstone`), fence, guard rail or wall parts them (one
 as the bound of either facing the other, or crossing the gap between those
 bounds). One running the other way there is the opposite road, not a lane
@@ -2292,8 +2298,14 @@ relates the lane beside.
 
 The opposite lane abreast of a point is a road lanelet whose heading differs
 by at least **150 deg**, beside the outermost same-direction lane on either
-side there ([Lanes beside](#lanes-beside)): one sharing that lane's outer bound, else one within **4 m**
-beyond it (probed 1 m past the bound's nearest point). Both lanes are followed
+side there ([Lanes beside](#lanes-beside)): one sharing that lane's outer bound (one whose own
+left or right bound it is), else one within **4 m** beyond it (probed 1 m past
+the bound's nearest point) -- either way on that lane's level, within **1 m**
+of its height there -- so a road over or under it running the other way is
+not its opposite lane, and a one-way deck over a two-way street has none.
+The six lanelets nearest the probe on that level are weighed (as they are for
+[Lanes beside](#lanes-beside)): lanelets on other levels take no place among
+them, so a stack of them nearer the probe does not hide it. Both lanes are followed
 along (forwards and backwards through the routing graph, not across a
 junction) to the lanelet whose centreline is nearest the point, so it is the
 lanelet actually abreast. Both sides are looked at, so a left-hand-traffic map
