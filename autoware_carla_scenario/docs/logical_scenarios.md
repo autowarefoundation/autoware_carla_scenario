@@ -423,9 +423,13 @@ towards, read on the lane the vertex is placed from
 * **`lane`** -- route s `base + ds`, then `d_lane` same-direction lanes across
   (`+1` left, `-1` right, through routing-graph neighbours, lane-changeable or
   not; the lane change is made abreast, not at equal s), `offset` metres from
-  that lane's centreline (positive left). Before the route's start or past its
-  end the lane is followed on (the predecessor that leads in -- no left or
-  right turn first, then the straightest -- / the straightest successor).
+  that lane's centreline (positive left). Before the route's start the lane is
+  followed back (the predecessor that leads in -- no left or right turn first,
+  then the straightest). Past its end it is followed on only while one lanelet
+  follows: a pose past the end beyond a lanelet that several follow (a
+  junction's entry, where the straightest start can be a turn's) is refused,
+  saying how far past the end it is, as are `opposite` and `roadside` poses
+  there (#4318). Make the route long enough to hold the pose.
 * **`opposite`** -- the lane running the other way abreast of route s
   `base + ds`, on whichever side the opposite road is (left- and right-hand
   traffic alike); `lane` counts from the centre line outwards (1 = next to
