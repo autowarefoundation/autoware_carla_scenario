@@ -178,8 +178,8 @@ pub struct Limits {
 
     // -- comfort ----------------------------------------------------------
     /// What `comfort` asserts. These bounds belong to the *specification*;
-    /// what a *plan* may command is a little tighter -- see
-    /// `plan_bound_inset` and [`Limits::plan_accel_envelope`].
+    /// what a *plan* may command is tighter -- see
+    /// `accel_tracking_error_mps2` and [`Limits::plan_accel_envelope`].
     #[serde(with = "crate::jsonf::num")]
     pub max_accel_mps2: f64,
     #[serde(with = "crate::jsonf::num")]
@@ -199,16 +199,32 @@ pub struct Limits {
     /// ([`crate::rollout::Envelope::Emergency`]), and the fallback plan.
     #[serde(with = "crate::jsonf::num")]
     pub emergency_decel_mps2: f64,
-    /// How far inside the comfort bounds a plan keeps itself.
+    /// How far inside the jerk bound a plan keeps itself, as a fraction of it.
     ///
     /// Landing exactly on a bound leaves the rule reading exactly zero, where
     /// float error alone decides whether it counts as satisfied. Derived here
     /// rather than at each use: the opening jerk is the difference between
     /// the measured acceleration and the first knot over one 0.1 s tick, so
     /// two callers insetting differently put ten times their disagreement
-    /// into the jerk.
+    /// into the jerk. The acceleration bounds are kept inside by
+    /// `accel_tracking_error_mps2` instead.
     #[serde(with = "crate::jsonf::num")]
     pub plan_bound_inset: f64,
+    /// How far the vehicle's acceleration strays from the plan's, m/s²: a plan
+    /// keeps this far inside `max_accel_mps2` and `max_decel_mps2`
+    /// ([`Limits::plan_accel_envelope`]), so that the acceleration the vehicle
+    /// delivers, not only the one planned, keeps to them.
+    ///
+    /// A property of the vehicle and of what tracks the plan, not of the
+    /// specification: measured, not chosen. The default is a mini.cooper's on
+    /// mini-carla under the ACS `time_indexed` tracker: the most its
+    /// acceleration, as CARLA reports it, stayed above the plan's ceiling for
+    /// 0.5 s on end -- how long a comfort requirement lets a bound be
+    /// exceeded for -- over 126 runs of 11 documents, 67 of them pinned at
+    /// the ceiling (autoware_carla_scenario#4293). Positive: with nothing
+    /// left between it and the bound, a plan pinned there reads exactly zero.
+    #[serde(with = "crate::jsonf::num")]
+    pub accel_tracking_error_mps2: f64,
 
     // -- liveness ---------------------------------------------------------
     /// `makes_progress` asks for this fraction of what free-flow travel over
@@ -333,6 +349,7 @@ impl Default for Limits {
             max_curvature_per_m: 0.25,
             emergency_decel_mps2: 7.0,
             plan_bound_inset: 0.98,
+            accel_tracking_error_mps2: 0.054,
             progress_fraction: 0.5,
             pace_fraction: 0.98,
             pace_accel_mps2: 1.5,
@@ -361,8 +378,8 @@ impl Limits {
     /// Accelerations a plan may command, as `(lowest, highest)`.
     pub fn plan_accel_envelope(&self) -> (f64, f64) {
         (
-            -self.max_decel_mps2 * self.plan_bound_inset,
-            self.max_accel_mps2 * self.plan_bound_inset,
+            -(self.max_decel_mps2 - self.accel_tracking_error_mps2),
+            self.max_accel_mps2 - self.accel_tracking_error_mps2,
         )
     }
 
@@ -497,6 +514,18 @@ impl Limits {
                     py_float(value)
                 )));
             }
+        }
+        if !(self.accel_tracking_error_mps2.is_finite()
+            && self.accel_tracking_error_mps2 > 0.0
+            && self.accel_tracking_error_mps2 < self.max_accel_mps2.min(self.max_decel_mps2))
+        {
+            return Err(Error::new(format!(
+                "accel_tracking_error_mps2 must be positive and below max_accel_mps2 ({}) \
+                 and max_decel_mps2 ({}), got {}",
+                py_float(self.max_accel_mps2),
+                py_float(self.max_decel_mps2),
+                py_float(self.accel_tracking_error_mps2)
+            )));
         }
         Ok(())
     }
@@ -1400,6 +1429,7 @@ mod tests {
     fn stopping_distance_at_five() {
         let l = Limits::default();
         let d = l.stopping_distance_m(5.0);
-        assert!((d - (25.0 / (2.0 * 3.92) + 5.0 * 3.92 / (2.0 * 3.92))).abs() < 1e-9);
+        // Braking at 4.0 - 0.054 m/s², the jerk limit 4.0 * 0.98.
+        assert!((d - (25.0 / (2.0 * 3.946) + 5.0 * 3.946 / (2.0 * 3.92))).abs() < 1e-9);
     }
 }

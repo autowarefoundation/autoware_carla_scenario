@@ -267,7 +267,10 @@ def test_it_stops_at_the_margin_on_approach():
 def test_it_stops_at_the_margin_from_cruising_speed():
     world = StopLineWorld(light_station_m=70.0, speed_limit_mps=8.0)
     rollout = run_rollout(world, steps=260)
-    assert rollout.speeds.max() > 6.0  # it was at speed when it braked
+    # It was at speed when it braked: about 5.9 m/s under the 8 m/s limit,
+    # since a plan's envelope is the comfort bounds less the tracking error
+    # (#4293), where it cruised a little over 6 before.
+    assert rollout.speeds.max() > 5.5
     _assert_stopped_at_the_margin(rollout, 70.0)
 
 
@@ -291,7 +294,8 @@ def test_a_light_turning_red_inside_the_margin_leaves_a_feasible_stop(monkeypatc
     world = StopLineWorld(light_station_m=80.0, red_with_room_m=2.0, speed_limit_mps=8.0)
     rollout, fallbacks = _fallbacks_while(monkeypatch, world, steps=240)
 
-    assert world.speed_at_change_mps is not None and world.speed_at_change_mps > 6.0
+    # At speed (about 5.9 m/s; see test_it_stops_at_the_margin_from_cruising_speed).
+    assert world.speed_at_change_mps is not None and world.speed_at_change_mps > 5.5
     assert 0.0 <= world.room_at_change_m < shared_policy().config.limits.stop_line_margin_m
     assert sum(fallbacks) == 0.0
     assert max(rollout.stations_m) < 80.0  # the rear axle never reached the line
