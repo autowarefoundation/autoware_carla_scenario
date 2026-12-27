@@ -3989,7 +3989,7 @@ def _check_map_paths(out: _Collector, document: ScenarioDocument) -> None:
     for key, value, group_value in unused_map_paths(document):
         out.error(
             f"map.{key}",
-            f"map.{key} {value!r} would not be used: the map group "
+            f"The path {value!r} would not be used: the map group "
             f"{document.map.group!r} sets its own ({group_value!r}), which a run "
             "loads instead.  To ship these files, set map.directory (or "
             "map.source) to the map they belong to; otherwise pick the map "
