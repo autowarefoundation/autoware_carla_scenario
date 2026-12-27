@@ -2917,6 +2917,18 @@ drives on.</p>
 <p>The map the editor draws is only for picking places. What a run uses is the
 document's <code>map</code> block (<code>group</code>, <code>name</code>, <code>lanelet2_path</code>, <code>xodr_path</code>), edited
 in the Scenario inspector.</p>
+<p>On a built-in <code>group</code> (<code>nishishinjuku</code>, <code>town10hd_opt</code>, or one an installed
+scenario package ships) a run loads the group's files: the <code>map</code> group is
+composed after the scenario, so a <code>lanelet2_path</code> or <code>xodr_path</code> the group
+sets differently would not be used. The framework's validator
+(<code>scenario-document validate</code>) refuses such a path, and so do compiling and
+exporting the document (#4335); the page's own checks do not. To ship your own files, set
+<code>map.directory</code> (or <code>map.source</code>) to the map they belong to, which gives the
+export a map group of its own; otherwise pick the group whose files they are,
+or clear the paths. The group's own files (the starter's
+<code>data/nishishinjuku.osm</code> and <code>data/nishishinjuku_carla.xodr</code>) and empty paths
+are fine, as is a path the group leaves unset, or any path on a group that
+cannot be found here.</p>
 <p>Pins mark what the document names, in each entity's colour: a dot with a
 heading arrow for a spawn, a flag for a goal, a dashed outline for a lanelet a
 condition or an action watches. Hover a lanelet to read its id; scroll to zoom,
@@ -3289,7 +3301,7 @@ ships one of its own, <code>conf/map/&lt;id&gt;_map.yaml</code>, and is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 23:39:38 UTC"><span class="timeago" datetime="2026-12-26T23:39:38+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 23:39:38 UTC">2026-12-26</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 27, 2026 22:32:40 UTC"><span class="timeago" datetime="2026-12-27T22:32:40+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 27, 2026 22:32:40 UTC">2026-12-27</span>
   </span>
 
     
