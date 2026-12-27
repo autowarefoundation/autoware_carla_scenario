@@ -1077,6 +1077,13 @@ class RouteSearchSpec:
         timeout: How each case's ``scenario.timeout_seconds`` is worked out
             from its match (:class:`RouteTimeoutSpec`); ``None`` leaves the
             document's own.
+        ego_width_m: The width (m) of the vehicle the ego is driven as --
+            its bounding box on the server the run is on, which the caller
+            reads there (#4295).  A match on which a lane the ego drives in
+            between its spawn and its goal, outside junctions, is narrower
+            than this cannot place the ego (:func:`~.frame.ego_placement`): no
+            vehicle that wide is driven inside its lane there.  ``None``
+            checks no width.
     """
 
     segments: tuple["LaneSegmentSpec | JunctionSegmentSpec", ...]
@@ -1090,6 +1097,7 @@ class RouteSearchSpec:
     seed: Optional[int] = None
     ego_stops: tuple[EgoStopSpec, ...] = ()
     timeout: Optional[RouteTimeoutSpec] = None
+    ego_width_m: Optional[float] = None
 
     def timeout_seconds(self, match: "RouteMatch") -> Optional[float]:
         """The timeout of a case on *match* (:attr:`timeout`), from the
@@ -1150,6 +1158,7 @@ _SEARCH_KEYS = {
     "seed",
     "ego_stops",
     "timeout",
+    "ego_width_m",
 }
 
 
@@ -1201,7 +1210,24 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
         seed=_search_number("seed", raw.get("seed")),
         ego_stops=_parse_ego_stops(raw.get("ego_stops")),
         timeout=_parse_route_timeout(raw.get("timeout")),
+        ego_width_m=_ego_width(raw.get("ego_width_m")),
     )
+
+
+def _ego_width(value: Any) -> Optional[float]:
+    """The ego's width (m) a route search reads: ``None`` when missing or
+    null; else finite and above 0 (no boolean, no blank)."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or (isinstance(value, str) and not value.strip()):
+        raise ValueError(f"ego_width_m must be a number, got {value!r}")
+    try:
+        width = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"ego_width_m must be a number, got {value!r}") from None
+    if not math.isfinite(width) or width <= 0.0:
+        raise ValueError(f"ego_width_m must be finite and above 0, got {value!r}")
+    return width
 
 
 def _search_number(name: str, value: Any) -> Optional[int]:
