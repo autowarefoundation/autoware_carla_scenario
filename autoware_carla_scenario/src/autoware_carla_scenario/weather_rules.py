@@ -941,8 +941,11 @@ def relit_visibility(
     time of day *new_light* it renders after it (#4114).
 
     The run's causes are *run_conditions* (``rainfall_rate_mm_h``, ...) and
-    *run_labels* (``cloud_cover``), by their ``environment`` key
-    (:data:`CAUSE_SETTINGS`): the conditions an earlier action recorded.
+    *run_labels* (``cloud_cover``, ``time_of_day``), by their ``environment``
+    key (:data:`CAUSE_SETTINGS`): the conditions an earlier action recorded.
+    A ``time_of_day`` among them says the visibility follows the light
+    (#4308): it is a cause even alone, and is read in *light* and
+    *new_light*, not at its own value.
     *visibility_m* is read as the quantile it is of what they leave in
     *light*, and the drivers get that quantile of what they leave in
     *new_light* -- as :func:`merged_visibility` carries a mid-run
@@ -961,7 +964,7 @@ def relit_visibility(
     causes: dict[str, Any] = {}
     for run in (run_conditions, run_labels):
         for key, value in run.items():
-            if key in CAUSE_SETTINGS and key != "time_of_day":
+            if key in CAUSE_SETTINGS:
                 causes[key] = value
     if not causes:
         return visibility_m

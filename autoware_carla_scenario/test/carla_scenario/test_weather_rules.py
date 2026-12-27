@@ -1916,6 +1916,26 @@ class TestRelitVisibility:
             == 80.0
         )
 
+    @pytest.mark.parametrize(
+        ("visibility_m", "light", "new_light", "expected"),
+        [(325.0, "day", "night", 100.0), (100.0, "night", "day", 325.0)],
+    )
+    def test_a_time_of_day_alone_is_a_cause(
+        self, visibility_m: float, light: str, new_light: str, expected: float
+    ) -> None:
+        """A run whose visibility came from its ``time_of_day`` alone: the
+        recorded time of day is read in the old and the new light (#4308)."""
+        relit = relit_visibility(
+            visibility_m, {}, {"time_of_day": light}, light, new_light
+        )
+        assert relit == pytest.approx(expected)
+
+    def test_a_time_of_day_alone_keeps_a_visibility_given_outright(self) -> None:
+        assert (
+            relit_visibility(1000.0, {}, {"time_of_day": "day"}, "day", "night")
+            == 1000.0
+        )
+
 
 @pytest.mark.parametrize(
     ("patterns", "type_id", "role", "expected"),

@@ -996,6 +996,98 @@ class TestVisibility:
         assert self._seen(world) == 320.0
         forget_weather_conditions()
 
+    def _by_light(self, config: dict[str, Any]) -> MagicMock:
+        """A world in its own episode after the config's ``environment``
+        *config* ran, ``time_of_day`` passed through as the runner does."""
+        from autoware_carla_scenario.weather_rules import resolve_environment
+
+        forget_weather_conditions()
+        world = _world()
+        world.id = next(_world_ids)
+        EnvironmentAction(**resolve_environment(config)).execute(world)
+        return world
+
+    @staticmethod
+    def _light(world: MagicMock) -> str:
+        from autoware_carla_scenario.weather_inputs import time_of_day_level
+
+        weather = world.get_weather()
+        return time_of_day_level(
+            float(weather.sun_altitude_angle), float(weather.sun_azimuth_angle)
+        )
+
+    @pytest.mark.parametrize(
+        ("time_of_day", "sun", "light", "before", "after"),
+        [
+            ("day", {"sun_altitude_angle": -30.0}, "night", 325.0, 100.0),
+            ("night", {"sun_altitude_angle": 45.0}, "day", 100.0, 325.0),
+            ("dusk", {"sun_altitude_angle": -30.0}, "night", 212.5, 100.0),
+            ("dusk", {"sun_altitude_angle": 45.0}, "day", 212.5, 325.0),
+            (
+                "day",
+                {"sun_altitude_angle": -3.0, "sun_azimuth_angle": 270.0},
+                "dusk",
+                325.0,
+                212.5,
+            ),
+        ],
+    )
+    def test_a_sun_moved_after_a_time_of_day_alone_relights_it(
+        self,
+        time_of_day: str,
+        sun: dict[str, Any],
+        light: str,
+        before: float,
+        after: float,
+    ) -> None:
+        """The config names only the time of day: a sun moved into another
+        light gives the drivers that light's sight, as the same config with
+        any other cause recorded does (#4308)."""
+        world = self._by_light({"time_of_day": time_of_day})
+        assert self._seen(world) == pytest.approx(before)
+        EnvironmentAction(**sun).execute(world)
+        assert self._light(world) == light
+        assert self._seen(world) == pytest.approx(after)
+        forget_weather_conditions()
+
+    def test_a_sunrise_after_a_time_of_day_alone_gives_the_day_back(self) -> None:
+        """The recorded time of day follows the sun: a night then a day again
+        is seen in each light, at the quantile the config drew."""
+        from autoware_carla_scenario.weather_rules import resolve_environment
+
+        config = {"time_of_day": "day", "visibility_quantile": 0.2}
+        world = self._by_light(config)
+        day = self._seen(world)
+        assert day == pytest.approx(280.0)
+        EnvironmentAction(sun_altitude_angle=-30.0).execute(world)
+        assert self._seen(world) == pytest.approx(
+            resolve_environment({"time_of_day": "night", "visibility_quantile": 0.2})[
+                "visibility_m"
+            ]
+        )
+        EnvironmentAction(sun_altitude_angle=45.0).execute(world)
+        assert self._seen(world) == pytest.approx(day)
+        forget_weather_conditions()
+
+    def test_a_visibility_given_outright_with_a_time_of_day_is_kept(self) -> None:
+        """A visibility outside what the time of day leaves is one given
+        outright: a sun moved into the night keeps it, in the config or
+        from a later action."""
+        world = self._by_light({"time_of_day": "day", "visibility_m": 1000.0})
+        EnvironmentAction(sun_altitude_angle=-30.0).execute(world)
+        assert self._seen(world) == 1000.0
+        world = self._by_light({"time_of_day": "day"})
+        EnvironmentAction(visibility_m=1000.0).execute(world)
+        EnvironmentAction(sun_altitude_angle=-30.0).execute(world)
+        assert self._seen(world) == 1000.0
+        forget_weather_conditions()
+
+    def test_forgetting_the_conditions_forgets_the_time_of_day(self) -> None:
+        world = self._by_light({"time_of_day": "day"})
+        forget_weather_conditions()
+        EnvironmentAction(sun_altitude_angle=-30.0).execute(world)
+        assert self._seen(world) == pytest.approx(325.0)
+
     def test_a_mid_run_rain_at_night_is_seen_in_the_nights_light(self) -> None:
         from autoware_carla_scenario.weather_rules import resolve_environment
 
