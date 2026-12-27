@@ -166,7 +166,11 @@ agree, after renaming the simulator's ids and frames (each server numbers
 from its own start), dropping what names the machine (paths, episode,
 wall-clock timings), comparing a tick's actors as a multiset, and floats
 within a relative 1e-12 (libm's last bits, times counted from another
-start).
+start) -- in the trajectory log, which rounds them to 1e-3, within one step
+of that rounding: libm's last bits, carried by the policy's optimizer into a
+plan a little apart where two of its candidates nearly tie, land a value on
+either side of a rounding boundary (#4327, the starter run after #4316: the throttle
+0.0374 natively, 0.0378 in Pyodide).
 
 ### Upgrading a package in the browser (`app/src/upgrade/`)
 

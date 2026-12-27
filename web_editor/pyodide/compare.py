@@ -22,7 +22,12 @@ except where they differ by construction:
 - what the simulator lists from unordered maps (a tick's actors, the
   per-actor records written once): compared as multisets;
 - floats: a few ulps apart where they come from libm or from times counted
-  from another start (``math.isclose`` with ``FLOAT_REL_TOL``).
+  from another start (``math.isclose`` with ``FLOAT_REL_TOL``); in the
+  trajectory log, which rounds them to ``LOG_QUANTUM``, one step of that
+  rounding apart (``LOG_QUANTUM``): the last bits libm leaves, which the
+  policy's optimizer can carry into a plan a little apart where two of its
+  candidates nearly tie, put a value on one side of a rounding boundary in
+  one run and on the other in the other.
 
 Exits non-zero, listing the differences, when the runs do not agree.
 Standard library only, so it runs under any Python.
@@ -42,6 +47,17 @@ from typing import Any
 #: last-bit differences and an epoch's rounding add (a few ulps each).
 FLOAT_REL_TOL = 1e-12
 FLOAT_ABS_TOL = 1e-12
+
+#: What the trajectory log rounds its floats to (``trajectory_recorder._r``).
+#: Two of its values one step apart are the same to the log: a difference
+#: below it rounds to the same value or to the next one.  The starter
+#: document's run on master (#4327; Web Editor run 52157530394) had the plan
+#: published at 6.05 s 1.5e-5 m apart (libm's last bits through the
+#: optimizer), the throttle next tick 4.0e-4 apart: 0.037 natively, 0.038 in
+#: Pyodide.  The tolerance holds a little over one step, for the decimal
+#: rounding of the step itself.
+LOG_QUANTUM = 1e-3
+LOG_ABS_TOL = LOG_QUANTUM * (1.0 + 1e-9)
 
 #: Result fields that name the machine or the file system.
 RESULT_IGNORED = {"environment", "rerun_recording"}
@@ -262,7 +278,9 @@ def _normalise(
     return _sort_per_actor_runs(out)
 
 
-def _differences(a: Any, b: Any, path: str, out: list[str]) -> None:
+def _differences(
+    a: Any, b: Any, path: str, out: list[str], abs_tol: float = FLOAT_ABS_TOL
+) -> None:
     if isinstance(a, dict) and isinstance(b, dict):
         for key in sorted(a.keys() | b.keys(), key=str):
             if key not in a or key not in b:
@@ -270,20 +288,20 @@ def _differences(a: Any, b: Any, path: str, out: list[str]) -> None:
                     f"{path}.{key}: only in {'native' if key in a else 'pyodide'}"
                 )
                 continue
-            _differences(a[key], b[key], f"{path}.{key}", out)
+            _differences(a[key], b[key], f"{path}.{key}", out, abs_tol)
     elif isinstance(a, list) and isinstance(b, list):
         if len(a) != len(b):
             out.append(f"{path}: {len(a)} items natively, {len(b)} in Pyodide")
             return
         for i, (x, y) in enumerate(zip(a, b)):
-            _differences(x, y, f"{path}[{i}]", out)
+            _differences(x, y, f"{path}[{i}]", out, abs_tol)
     elif (
         isinstance(a, float)
         and isinstance(b, (int, float))
         or isinstance(b, float)
         and isinstance(a, (int, float))
     ):
-        if not math.isclose(a, b, rel_tol=FLOAT_REL_TOL, abs_tol=FLOAT_ABS_TOL):
+        if not math.isclose(a, b, rel_tol=FLOAT_REL_TOL, abs_tol=abs_tol):
             out.append(f"{path}: {a!r} natively, {b!r} in Pyodide")
     elif a != b:
         out.append(f"{path}: {a!r} natively, {b!r} in Pyodide")
@@ -310,7 +328,7 @@ def compare(native: Path, pyodide: Path) -> list[str]:
             f"trajectory: {len(logs[0])} records natively, {len(logs[1])} in Pyodide"
         )
     for i, (a, b) in enumerate(zip(*logs)):
-        _differences(a, b, f"trajectory[{i}]({a.get('type')})", out)
+        _differences(a, b, f"trajectory[{i}]({a.get('type')})", out, LOG_ABS_TOL)
     return out
 
 
