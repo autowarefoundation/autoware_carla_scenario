@@ -2017,3 +2017,42 @@ fn it_keeps_an_offset_on_the_road_through_precomputed_extents() {
     };
     close(offset0, edge, 0.05);
 }
+
+// -- a hook: a cyclist coming up from behind on the side of the turn -----------
+
+fn cyclist_behind(y: f64) -> Actor {
+    Actor {
+        pose: Pose::from_xyz_yaw(-8.0, y, 0.0, 0.0),
+        velocity_mps: [5.0, 0.0, 0.0],
+        size_m: [1.8, 0.6],
+        heading_unknown: false,
+        pedestrian: true,
+    }
+}
+
+/// Turning left at a junction 26 m ahead under a 10 km/h cap, a cyclist
+/// going straight on 8 m behind on the left -- the kerb side, in Japan --
+/// is given way to: the ego stops short of the junction (Road Traffic Act,
+/// arts. 34 and 37), rather than keep ahead of it through the turn. One on
+/// the other side is not.
+#[test]
+fn a_cyclist_coming_up_on_the_side_of_the_turn_is_given_way_to() {
+    let mut config = config();
+    config.turning.speed_mps = Some(2.778);
+    let route = with_z(&turn_route(30.0, 90.0, 12.0, 5.0));
+    let step = |actor: Actor| {
+        let mut input = context(&route, 5.0, TIME_NOW_US);
+        input.junction_ahead_m = Some(26.0);
+        input.junction_exit_m = Some(56.0);
+        input.actors = vec![actor];
+        StlDriver::new(config.clone()).unwrap().step(&input)
+    };
+    let kerb = step(cyclist_behind(1.8));
+    assert_eq!(scalar(&kerb, "hook_yielding_to"), 1.0);
+    assert_eq!(scalar(&kerb, "crosswalk_active"), 1.0);
+    // Short of the junction's entry at the end of the plan.
+    let last = kerb.trajectory.last().unwrap();
+    assert!(last.x + config.limits.ego_front_m() < 26.0, "{} m", last.x);
+    let other = step(cyclist_behind(-1.8));
+    assert!(other.scalar("hook_yielding_to").is_none());
+}
