@@ -218,9 +218,10 @@ from where the ego's front enters the junction until its rear axle leaves it.
 Where the junction starts and ends comes from the Lanelet2 map (its lanelets
 with a `turn_direction`): without a map there is no zone. The junction is a
 turn when the route's heading swings by at least `signalling.on_deg` (the
-swing that lights an indicator) between its entry and its exit, and stays
-one while the ego is in it, though what is left of the swing shrinks; one
-the route goes straight through is not capped. The swing is read off the
+swing that lights an indicator) between its entry and its exit, or when the
+map tags the route's way through it a left or a right turn (below,
+*Signalling*), and stays one while the ego is in it, though what is left of
+the swing shrinks; one the route goes straight through is not capped. The swing is read off the
 route as published, not the plan's route table (which runs only as far as
 the plan reaches, some 80 m): a junction longer than that is still a turn.
 The published route has to reach the junction's exit for the turn to be seen
@@ -812,7 +813,16 @@ gives (`junction_ahead_m`, `junction_exit_m`) and across which the route
 swings `on_deg` or more, between its entry and its exit, is a turn starting
 at its entry whatever its length: one straight for most of its length before
 it bends would otherwise be seen only once the bend came within
-`lookahead_m`, well inside it.  The two swing thresholds are
+`lookahead_m`, well inside it.  So is one whose way through the map tags a
+left or a right turn (`junction_turn`), however little the route swings:
+the `turn_direction` of the junction lanelets the route runs along -- crosses
+into over the edge between their bounds' first points (or starts in) and
+out of over the edge between their last -- `straight` when every one is,
+else the one other tag they carry, as Autoware signals from the tag.  A lane
+tagged `right` that only bears off to the lane beside, a few degrees across
+a junction (Odaiba has such), is a right turn; lanelets tagged both ways, or
+a route that ends in the junction, say nothing, and the swing alone decides.
+The two swing thresholds are
 hysteresis: an indicator goes on for a turn and stays on until the turn is
 all but done (`off_deg`, 12°), rather than going out half-way round the
 corner.

@@ -31,11 +31,41 @@ impl Turning {
 }
 
 /// The junction ahead, from the map: how far along the published route,
-/// from its first point, it starts (0 inside it) and ends, m.
+/// from its first point, it starts (0 inside it) and ends, m, and the turn
+/// the map says the route makes through it, when it says one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct JunctionSpan {
     pub entry_m: f64,
     pub exit_m: f64,
+    pub turn: Option<JunctionTurn>,
+}
+
+/// The turn a route makes through a junction, as the map tags the lanelets
+/// it runs along there (Lanelet2's `turn_direction`): `straight` when every
+/// one is straight, else the one other tag they carry.
+///
+/// Autoware lights an indicator from the tag, not from how far the lane
+/// swings: a lane tagged `right` that only bears off to the lane beside
+/// (Odaiba has such, a few degrees across a junction 70 m long) is a right
+/// turn, and the rules that ask for a right turn's indicator and its speed
+/// cap ask for them there too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JunctionTurn {
+    Left,
+    Right,
+    Straight,
+}
+
+impl JunctionTurn {
+    /// The side it turns to, +1 left and -1 right; `None` for straight.
+    pub fn side(self) -> Option<f64> {
+        match self {
+            JunctionTurn::Left => Some(1.0),
+            JunctionTurn::Right => Some(-1.0),
+            JunctionTurn::Straight => None,
+        }
+    }
 }
 
 /// Where the ego turns through the junction ahead, as `(from, to)` stations
@@ -43,7 +73,8 @@ pub struct JunctionSpan {
 /// the driver's memory).
 ///
 /// A turn is a swing of the route between the junction's entry and its exit
-/// of at least `signalling.on_deg`, the swing that lights an indicator. The
+/// of at least `signalling.on_deg`, the swing that lights an indicator, or a
+/// left or right turn as the map tags it ([`JunctionTurn`]). The
 /// span runs from where the ego's front enters the junction to where its
 /// rear axle leaves it. Inside the junction the entry is the ego, so what is
 /// left of the swing shrinks as the turn is made: once a turn, it stays one
@@ -93,7 +124,8 @@ pub fn turn_span_on(
             .abs()
             .to_degrees()
     };
-    let is_turn = swing_deg >= config.signalling.on_deg;
+    let tagged = junction.turn.and_then(JunctionTurn::side).is_some();
+    let is_turn = tagged || swing_deg >= config.signalling.on_deg;
     *turning = is_turn || (*turning && junction.entry_m == 0.0);
     turning.then_some((entry - config.limits.ego_front_m(), exit))
 }
@@ -147,7 +179,11 @@ mod tests {
         span: Option<(f64, f64)>,
         turning: &mut bool,
     ) -> Option<SpeedZone> {
-        let junction = span.map(|(entry_m, exit_m)| JunctionSpan { entry_m, exit_m });
+        let junction = span.map(|(entry_m, exit_m)| JunctionSpan {
+            entry_m,
+            exit_m,
+            turn: None,
+        });
         turn_zone(config, turn_span(config, junction, table, turning))
     }
 
@@ -167,6 +203,7 @@ mod tests {
         let junction = Some(JunctionSpan {
             entry_m: 28.0,
             exit_m: 145.0,
+            turn: None,
         });
         let mut turning = false;
         assert_eq!(turn_span(&config, junction, &table, &mut turning), None);
@@ -180,6 +217,39 @@ mod tests {
         let mut turning = false;
         assert_eq!(
             turn_span_on(&config, junction, &table, &straight, &mut turning),
+            None
+        );
+    }
+
+    #[test]
+    fn a_turn_the_map_tags_is_capped_however_little_it_swings() {
+        // Odaiba's right turns that only bear off to the lane beside: the
+        // route swings a few degrees, the map says right.
+        let straight: Vec<[f64; 2]> = (0..200).map(|i| [i as f64, 0.0]).collect();
+        let table = RouteTable::build(&straight, 1.0, 80.0, 0.0).unwrap();
+        let config = capped(2.5);
+        let span = |turn| {
+            Some(JunctionSpan {
+                entry_m: 28.0,
+                exit_m: 100.0,
+                turn,
+            })
+        };
+        for turn in [JunctionTurn::Left, JunctionTurn::Right] {
+            let mut turning = false;
+            let zone = turn_zone(
+                &config,
+                turn_span_on(&config, span(Some(turn)), &table, &straight, &mut turning),
+            )
+            .expect("a tagged turn is capped");
+            assert!(turning);
+            assert!((zone.from_m - (28.0 - config.limits.ego_front_m())).abs() < 1e-9);
+            assert!((zone.to_m - 100.0).abs() < 1e-9);
+        }
+        let mut turning = false;
+        let through = span(Some(JunctionTurn::Straight));
+        assert_eq!(
+            turn_span_on(&config, through, &table, &straight, &mut turning),
             None
         );
     }

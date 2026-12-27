@@ -1251,6 +1251,86 @@ def test_a_turn_through_a_junction_is_capped_only_when_asked(tmp_path):
     assert capped.debug_scalars["stl_rule_speed_limit"] < free.debug_scalars["stl_rule_speed_limit"]
 
 
+def _bearing_off_osm(path: Path, turn: str) -> Path:
+    """A junction 60 m long from x = 25 m: a lane straight on to x = 55 m, then
+    one tagged ``turn`` bearing off 3 m to the right over 30 m (a few degrees,
+    as Odaiba's lanes to the lane beside are), and a left turn branching off
+    the same edge."""
+    nodes = {
+        1: (25.0, 2.0),
+        2: (55.0, 2.0),
+        3: (25.0, -2.0),
+        4: (55.0, -2.0),
+        5: (85.0, -1.0),
+        6: (85.0, -5.0),
+        7: (60.0, 30.0),
+        8: (56.0, 30.0),
+    }
+    xml = ['<?xml version="1.0"?>', '<osm version="0.6">']
+    for i, (x, y) in nodes.items():
+        xml.append(
+            f'<node id="{i}" lat="0" lon="0">'
+            f'<tag k="local_x" v="{x}"/><tag k="local_y" v="{y}"/></node>'
+        )
+    ways = {10: (1, 2), 11: (3, 4), 12: (2, 5), 13: (4, 6), 14: (2, 8), 15: (4, 7)}
+    for w, (a, b) in ways.items():
+        xml.append(f'<way id="{w}"><nd ref="{a}"/><nd ref="{b}"/></way>')
+    for rel, (left, right, tag) in {
+        20: (10, 11, "straight"),
+        21: (12, 13, turn),
+        22: (14, 15, "left"),
+    }.items():
+        xml.append(
+            f'<relation id="{rel}"><member type="way" ref="{left}" role="left"/>'
+            f'<member type="way" ref="{right}" role="right"/>'
+            '<tag k="type" v="lanelet"/><tag k="subtype" v="road"/>'
+            f'<tag k="turn_direction" v="{tag}"/></relation>'
+        )
+    xml.append("</osm>")
+    path.write_text("\n".join(xml))
+    return path
+
+
+def _bearing_off_route() -> np.ndarray:
+    """Along the lanes of :func:`_bearing_off_osm`, on to x = 120 m."""
+    points = [[float(x), 0.0, 0.0] for x in range(0, 56, 1)]
+    points += [[55.0 + d, -3.0 * d / 30.0, 0.0] for d in range(1, 31)]
+    points += [[85.0 + d, -3.0, 0.0] for d in range(1, 36)]
+    return np.array(points)
+
+
+def test_the_turn_through_a_junction_is_read_off_the_maps_tags(tmp_path):
+    from stl_driver.policy import _junctions_of
+
+    route = _bearing_off_route()[:, :2]
+    right = _junctions_of(str(_bearing_off_osm(tmp_path / "right.osm", "right")))
+    assert right.span_ahead(route).turn == "right"
+    # From inside, too; the left turn off the same edge is not the route's.
+    assert right.span_ahead(route[40:]).turn == "right"
+    assert right.span_ahead(route[60:]).turn == "right"
+    straight = _junctions_of(str(_bearing_off_osm(tmp_path / "straight.osm", "straight")))
+    assert straight.span_ahead(route).turn == "straight"
+    # A route that ends in the junction does not say how it leaves.
+    assert right.span_ahead(route[:50]).turn is None
+
+
+def test_a_turn_the_map_tags_is_signalled_and_capped_however_little_it_swings(tmp_path):
+    route = _bearing_off_route()[10:]
+    config = config_from_mapping({"turning": {"speed_mps": 2.5}})
+    right = _JunctionMap(_bearing_off_osm(tmp_path / "right.osm", "right"))
+    drive = EgoPolicy(config=config).drive(
+        dataclasses.replace(context(route=route, uuid="right"), map=right)
+    )
+    assert drive.turn_indicator == TurnIndicator.ENABLE_RIGHT
+    assert "zone_speed_limit_mps" in drive.debug_scalars
+    straight = _JunctionMap(_bearing_off_osm(tmp_path / "straight.osm", "straight"))
+    drive = EgoPolicy(config=config).drive(
+        dataclasses.replace(context(route=route, uuid="straight"), map=straight)
+    )
+    assert drive.turn_indicator == TurnIndicator.NO_COMMAND
+    assert "zone_speed_limit_mps" not in drive.debug_scalars
+
+
 def test_an_ego_beside_its_route_signals_before_it_moves_across(policy):
     # The route one lane to the left: signal, and keep to the lane meanwhile.
     beside = straight_route() + np.array([0.0, 3.5, 0.0])
