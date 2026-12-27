@@ -3995,6 +3995,98 @@ def test_a_lane_change_asked_on_a_junction_is_checked_on_the_road_after_it(
         backend.close()
 
 
+@needs_sumo
+def test_a_lane_change_to_a_lane_the_road_ahead_has_is_still_asked_of_sumo(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#4265: SUMO checks a ``changeLane``'s lane index against the edge the
+    vehicle is on at each step of the lane change, so a lane the edge it is
+    on lacks is changed into on the wider road past the junction.  Asked
+    near the end of a two-lane edge for a third lane, the vehicle is still
+    sent there, as before, and settles on it."""
+    import subprocess
+
+    import libsumo
+    import sumolib
+
+    from autoware_carla_scenario.traffic.sumo import network as network_module
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    (tmp_path / "net.nod.xml").write_text(
+        '<nodes><node id="A" x="0.0" y="0.0"/><node id="B" x="100.0" y="0.0"/>'
+        '<node id="C" x="300.0" y="0.0"/></nodes>\n'
+    )
+    (tmp_path / "net.edg.xml").write_text(
+        '<edges><edge id="AB" from="A" to="B" numLanes="2" speed="13.89"/>'
+        '<edge id="BC" from="B" to="C" numLanes="3" speed="13.89"/></edges>\n'
+    )
+    (tmp_path / "net.con.xml").write_text(
+        '<connections><connection from="AB" to="BC" fromLane="0" toLane="0"/>'
+        '<connection from="AB" to="BC" fromLane="1" toLane="1"/></connections>\n'
+    )
+    subprocess.run(
+        [
+            network_module._binary("netconvert"),
+            "--node-files",
+            "net.nod.xml",
+            "--edge-files",
+            "net.edg.xml",
+            "--connection-files",
+            "net.con.xml",
+            "--output-file",
+            "net.net.xml",
+        ],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    (tmp_path / "routes.rou.xml").write_text(
+        '<routes><route id="r" edges="AB BC"/><vehicle id="veh0" route="r" '
+        'depart="0" departLane="1" departPos="70" departSpeed="10"/>'
+        "</routes>\n"
+    )
+    net_file = tmp_path / "net.net.xml"
+    backend = SumoTrafficBackend(SumoBackendConfig(scenario_vehicles="sumo"))
+    actor = SimpleNamespace(id=7, attributes={}, disable_constant_velocity=lambda: None)
+    entity = SimpleNamespace(actor=actor, role_name="npc")
+    libsumo.start(
+        [
+            "sumo",
+            "--net-file",
+            str(net_file),
+            "--route-files",
+            str(tmp_path / "routes.rou.xml"),
+            "--step-length",
+            "0.1",
+            "--no-step-log",
+            "--no-warnings",
+        ]
+    )
+    try:
+        backend._running = True
+        backend._traci = libsumo
+        backend._net = sumolib.net.readNet(str(net_file), withInternal=True)
+        backend._driven["veh0"] = entity
+        vehicle = libsumo.vehicle
+        libsumo.simulationStep()
+        vehicle.setLaneChangeMode("veh0", 256)  # none of its own
+        while vehicle.getLanePosition("veh0") < 81.0:
+            libsumo.simulationStep()
+        assert vehicle.getLaneID("veh0") == "AB_1"
+        with caplog.at_level("WARNING"):
+            backend.change_lane(entity, None, LaneChangeDirection.LEFT)
+        assert not any("no lane" in r.getMessage() for r in caplog.records)
+        assert backend._lane_targets["veh0"] == 2
+        for _ in range(100):
+            libsumo.simulationStep()
+            if backend.lane_change_finished(entity, None):
+                break
+        assert backend.lane_change_finished(entity, None)
+        assert vehicle.getLaneID("veh0") == "BC_2"
+    finally:
+        libsumo.close()
+
+
 def _released_lane_change_backend() -> tuple[Any, _ReleasedLaneChangeTraci, Any]:
     from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
 

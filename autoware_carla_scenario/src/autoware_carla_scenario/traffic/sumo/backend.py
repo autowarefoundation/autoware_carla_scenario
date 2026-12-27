@@ -2186,7 +2186,7 @@ class SumoTrafficBackend(TrafficBackend):
         tc = self._traci
         lane = tc.vehicle.getLaneIndex(sumo_id)
         step = _lane_step(direction, self._lefthand)
-        if not self._lane_exists(sumo_id, lane + step, direction):
+        if not self._lane_exists(sumo_id, lane + step, direction, along_route=True):
             # Not aimed anywhere, as the TrafficManager's is not: an earlier
             # change's target would read as settled.
             self._lane_targets.pop(sumo_id, None)
@@ -2205,24 +2205,36 @@ class SumoTrafficBackend(TrafficBackend):
         self._lane_targets[sumo_id] = lane + step
 
     def _lane_exists(
-        self, sumo_id: str, target_lane: int, direction: LaneChangeDirection
+        self,
+        sumo_id: str,
+        target_lane: int,
+        direction: LaneChangeDirection,
+        along_route: bool = False,
     ) -> bool:
-        """Whether the edge *sumo_id* changes lane on has a lane *target_lane*;
-        warns, as the TrafficManager does, when it has not (#4265).
+        """Whether *sumo_id* has a lane *target_lane* to change into; warns,
+        as the TrafficManager does, when it has not (#4265).
 
         SUMO takes a ``changeLane`` to a lane there is not and ignores it, and
-        its change permissions of a lane there is not are every class's.  On
-        a junction's internal edge, where SUMO changes no lane, a lane change
-        asked for at once is made on the edge the route goes on to.
+        its change permissions of a lane there is not are every class's.  A
+        stretched crossing is steered on the edge the vehicle is on, so that
+        edge is asked.  A lane change asked of SUMO *along_route*
+        (``changeLane``) is not: SUMO checks its lane index against the edge
+        the vehicle is on at each step of the lane change's duration, so a
+        lane the edge here lacks is changed into on an edge ahead that has it
+        (a road that widens past a junction).  That is refused only when no
+        edge left on its route, nor the one it is on, has the lane: the
+        widest of them, however far ahead, never refuses a change SUMO would
+        make.
         """
         tc = self._traci
-        edge = str(tc.vehicle.getRoadID(sumo_id))
-        if edge.startswith(":"):
+        lanes = int(tc.edge.getLaneNumber(str(tc.vehicle.getRoadID(sumo_id))))
+        if along_route and target_lane >= lanes:
             route = tc.vehicle.getRoute(sumo_id)
-            following = int(tc.vehicle.getRouteIndex(sumo_id)) + 1
-            if 0 <= following < len(route):
-                edge = str(route[following])
-        if 0 <= target_lane < int(tc.edge.getLaneNumber(edge)):
+            # On a junction's internal edge, the index of the edge before it.
+            ahead = max(int(tc.vehicle.getRouteIndex(sumo_id)), 0)
+            for edge in route[ahead:]:
+                lanes = max(lanes, int(tc.edge.getLaneNumber(str(edge))))
+        if 0 <= target_lane < lanes:
             return True
         logger.warning("SUMO: %s: no lane %s to change into", sumo_id, direction.value)
         return False
