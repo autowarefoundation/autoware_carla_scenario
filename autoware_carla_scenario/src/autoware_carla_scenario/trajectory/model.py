@@ -32,6 +32,7 @@ imports nothing from CARLA, so it can be tested without a simulator.
 from __future__ import annotations
 
 import bisect
+import dataclasses
 import enum
 import math
 import operator
@@ -584,12 +585,24 @@ class RouteRoadsidePose:
     opposite road's included -- and stand ``kerb_distance`` metres beyond it
     (negative: on the road, that far in).  Facing along the route.
 
+    ``kerb_to`` says what ``kerb_distance`` reaches: the centre of the thing
+    put there (``centre``), or its near side (``near_side``) -- the side
+    facing the road, however wide the thing turns out to be once spawned (a
+    ``vehicle_type: auto`` is the server's vehicle nearest its size, and may
+    be wider than the size written, #4288).  A spawn places a ``near_side``
+    pose that much farther out: its actor's half extent across the route
+    (:func:`near_side_to_centre`).  Where nothing is put at the pose (a
+    condition's position) it is the point ``kerb_distance`` beyond the edge,
+    as with ``centre``.
+
     Args:
         ds: Metres along the route from the base.
         side: ``left`` or ``right`` of the route's direction; ``kerb`` the
             side away from its opposite traffic, ``opposite`` the side towards
             it, as the map has them on the route's lane there.
         kerb_distance: Metres beyond the road's edge.
+        kerb_to: ``centre`` (``kerb_distance`` to the thing's centre) or
+            ``near_side`` (to its side facing the road).
         yaw: Heading relative to the route's direction; ``None`` faces along
             the trajectory.
         anchor: The named point ``ds`` counts from; ``None`` is the ego.
@@ -600,9 +613,15 @@ class RouteRoadsidePose:
     kerb_distance: float = 0.5
     yaw: Optional[float] = None
     anchor: Optional[str] = None
+    kerb_to: str = "centre"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "ds", _finite("RouteRoadsidePose", "ds", self.ds))
+        if self.kerb_to not in KERB_TO:
+            raise ValueError(
+                f"RouteRoadsidePose.kerb_to must be one of {', '.join(KERB_TO)}, "
+                f"not {self.kerb_to!r}"
+            )
         object.__setattr__(
             self,
             "kerb_distance",
@@ -613,6 +632,27 @@ class RouteRoadsidePose:
         )
         _check_side("RouteRoadsidePose", self)
         _check_anchor("RouteRoadsidePose", self.anchor)
+
+
+#: What a :class:`RouteRoadsidePose`'s ``kerb_distance`` reaches: the
+#: thing's centre, or its side facing the road.
+KERB_TO: Tuple[str, ...] = ("centre", "near_side")
+
+
+def near_side_to_centre(
+    pose: "RouteRoadsidePose", half_length_m: float, half_width_m: float
+) -> "RouteRoadsidePose":
+    """*pose* as a ``centre`` pose for a thing *half_length_m* x
+    *half_width_m* (its bounding box's half extents) put there: a
+    ``near_side`` one moved out by the thing's half extent across the route
+    at its ``yaw`` (``None``: along the route); any other as it is."""
+    if pose.kerb_to != "near_side":
+        return pose
+    yaw = 0.0 if pose.yaw is None else float(pose.yaw)
+    across = abs(math.sin(yaw)) * half_length_m + abs(math.cos(yaw)) * half_width_m
+    return dataclasses.replace(
+        pose, kerb_distance=pose.kerb_distance + across, kerb_to="centre"
+    )
 
 
 #: The positions placed against the scenario's route when the action starts.

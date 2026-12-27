@@ -59,6 +59,7 @@ from ..trajectory.model import (
     RouteOppositePose,
     RouteRoadsidePose,
     TrajectoryVertex,
+    near_side_to_centre,
     placed_against_entity,
 )
 from ..route.active import lane_place
@@ -948,8 +949,13 @@ class SpawnAction(BaseAction):
         half_width: float,
     ) -> Optional[tuple[float, float, float, float]]:
         """:meth:`_place` for the place *at*: shifted along *lane_given*
-        where given, else along the lane *at* is on."""
+        where given, else along the lane *at* is on.  A roadside place
+        written to the thing's near side is out by its half extent across
+        the route (*half_length* x *half_width*, as it is spawned, #4288)."""
         position = at.position
+        if isinstance(position, RouteRoadsidePose):
+            roadside: RouteRoadsidePose = position
+            position = near_side_to_centre(roadside, half_length, half_width)
         # An entity parked under the map (spawned hidden, not brought in yet)
         # is not in the scene: nothing is placed against it, as against one
         # not in the world -- unless brought in on this very frame, which the
