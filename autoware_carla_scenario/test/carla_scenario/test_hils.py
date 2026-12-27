@@ -596,6 +596,75 @@ def test_inputs_on_a_raw_device_are_refused(codec: dict[str, Any]) -> None:
         parse_config(document)
 
 
+# hilspy's raw codec encodes no named message: a named send on one stopped
+# the bridge at startup, and its periodic messages failed every scenario
+# start (#4248).
+@pytest.mark.parametrize("codec", _RAW_CODECS)
+@pytest.mark.parametrize("phase", PHASES)
+def test_a_named_send_to_a_raw_device_is_refused(
+    codec: dict[str, Any], phase: str
+) -> None:
+    document = {
+        **_device(**codec),
+        "lifecycle": {
+            phase: [
+                {"send": "d", "data": "01"},
+                {"send": "d", "name": "PowerOn", "fields": {"Ignition": 1}},
+            ]
+        },
+    }
+    with pytest.raises(
+        HilsConfigError,
+        match=rf"^lifecycle\.{phase}\[1\]: device d's codec is raw: its messages "
+        "have no name to send; send data instead$",
+    ):
+        parse_config(document)
+
+
+@pytest.mark.parametrize("codec", _RAW_CODECS)
+def test_messages_on_a_raw_device_are_refused(codec: dict[str, Any]) -> None:
+    document = _device(
+        **codec, messages=[{"name": "Status", "period": 0.1, "fields": {"A": 1}}]
+    )
+    with pytest.raises(
+        HilsConfigError,
+        match=r"^devices\.d\.messages: the device's codec is raw: its messages "
+        "have no name to send periodically$",
+    ):
+        parse_config(document)
+
+
+@pytest.mark.parametrize("codec", _RAW_CODECS)
+@pytest.mark.parametrize("phase", PHASES)
+def test_a_data_send_to_a_raw_device_is_accepted(
+    codec: dict[str, Any], phase: str
+) -> None:
+    document = {
+        **_device(**codec),
+        "lifecycle": {
+            phase: [
+                {"send": "d", "data": "4F 4E 0A"},
+                {"send": "d", "id": 0x7DF, "data": [0x02, 0x11, 0x01]},
+            ]
+        },
+    }
+    steps = parse_config(document).steps(phase)
+    assert [(s.name, s.frame_id, s.data) for s in steps] == [
+        (None, None, b"ON\n"),
+        (None, 0x7DF, b"\x02\x11\x01"),
+    ]
+
+
+def test_a_named_send_and_messages_on_a_named_codec_are_accepted() -> None:
+    document = {
+        **_device(codec="nmea", messages=[{"name": "GGA", "period": 0.1}]),
+        "lifecycle": {"startup": [{"send": "d", "name": "RMC"}]},
+    }
+    config = parse_config(document)
+    assert [m.name for m in config.devices[0].messages] == ["GGA"]
+    assert config.steps("startup")[0].name == "RMC"
+
+
 def test_check_reports_a_wait_on_a_raw_device(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

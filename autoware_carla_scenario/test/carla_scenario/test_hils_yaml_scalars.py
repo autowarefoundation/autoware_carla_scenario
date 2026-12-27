@@ -65,10 +65,12 @@ def test_quoted_data_that_is_not_hex_is_still_refused() -> None:
         _frame('"zz"')
 
 
+# Its codec names messages: a raw one's have no name (#4248).
 _BASE = """
 devices:
   can:
     url: mem://x
+    codec: nmea
     messages:
       - name: Wake
         fields: {Level: 1}
@@ -151,6 +153,7 @@ runner: {listen: null}
 devices:
   "0102":
     url: mem://x
+    codec: nmea
     messages: [{name: "0x10", fields: {"On": 1, Level: "$speed"}}]
 lifecycle:
   startup:
@@ -223,6 +226,7 @@ _YAML11 = """\
 devices:
   can:
     url: mem://x
+    codec: nmea
     options: {strict: yes}
     messages:
       - name: Gear
@@ -239,31 +243,31 @@ lifecycle:
         (
             "{strict: yes}",
             "{strict: true}",
-            r":4:23: devices\.can\.options\.strict",
+            r":5:23: devices\.can\.options\.strict",
             "the boolean True; write true",
         ),
         (
             "Position: Off",
             "Position: P",
-            r":7:28: devices\.can\.messages\[0\]\.fields\.Position",
+            r":8:28: devices\.can\.messages\[0\]\.fields\.Position",
             "the boolean False; write false",
         ),
         (
             "Mode: 1:30",
             "Mode: 90",
-            r":7:37: devices\.can\.messages\[0\]\.fields\.Mode",
+            r":8:37: devices\.can\.messages\[0\]\.fields\.Mode",
             "a sexagesimal",
         ),
         (
             "Code: -012",
             "Code: -10",
-            r":7:47: devices\.can\.messages\[0\]\.fields\.Code",
+            r":8:47: devices\.can\.messages\[0\]\.fields\.Code",
             "the octal number -10; write -10 or -0xa",
         ),
         (
             "data: 00",
             'data: "00"',
-            r":10:36: lifecycle\.startup\[0\]\.data",
+            r":11:36: lifecycle\.startup\[0\]\.data",
             "the octal number 0",
         ),
     ],
@@ -359,6 +363,7 @@ carla: {host: 10.0.0.1, timeout: 1.5}
 devices:
   can:
     url: mem://x
+    codec: nmea
     messages:
       - name: M
         fields: {A: 0x1F, B: 1_000, C: true, D: "Off", E: '0102', F: 0, G: 08}
@@ -405,18 +410,23 @@ def test_the_docs_lifecycle_example_parses() -> None:
             for steps in document["lifecycle"].values()
             for step in steps
         } - {None}
-        waited = {
-            step.get("wait")
+        named = {
+            step.get("send") or step.get("wait")
             for steps in document["lifecycle"].values()
             for step in steps
+            if step.get("name") is not None
         }
-        # A device waited on names its messages: a raw one's have no name
-        # (#3900).
+        # A device a message is named on (sent, waited for, sent
+        # periodically) names its messages: a raw one's have no name (#3900,
+        # #4248). The others are raw, and take the raw frames.
         document["devices"] = {
             name: {
                 "url": "mem://x",
-                "messages": [{"name": "M", "fields": {"F": 1}}],
-                **({"codec": "nmea"} if name in waited else {}),
+                **(
+                    {"codec": "nmea", "messages": [{"name": "M", "fields": {"F": 1}}]}
+                    if name in named
+                    else {}
+                ),
             }
             for name in devices
         }
