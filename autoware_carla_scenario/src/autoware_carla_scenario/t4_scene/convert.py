@@ -58,7 +58,7 @@ from ..run_outputs import (
     T4SCENE_CONTROL_SUFFIX,
 )
 from ..utils.clearance import HIDDEN_BELOW_M
-from ..utils.light_lanes import LightLanes, elements_ahead, light_lanes
+from ..utils.light_lanes import LightLanes, elements_ahead, light_lanes, signal_stops
 from .arrays import numeric_array as _array
 
 # The contract's codes and the reading of a nullable number are
@@ -468,6 +468,10 @@ class _Map(NamedTuple):
     #: empty without an OpenDRIVE file or such controllers.
     signals: Mapping[int, tuple[str, ...]]
     lanes: LightLanes
+    #: Where each OpenDRIVE signal stops its lanes, CARLA's frame
+    #: (:func:`~..utils.light_lanes.signal_stops`); empty without an
+    #: OpenDRIVE file.  A light is matched by these before its stop waypoints.
+    stops: Mapping[str, tuple[tuple[float, float, float], ...]] = {}
     #: The drivable lanelets' graph a live scene's route is walked on
     #: (:meth:`RouteGraph.match`); ``None`` where the map was not read for one.
     route: Optional[RouteGraph] = None
@@ -500,7 +504,8 @@ def map_of(lanelet_map: Any, digest: str, network: Any = None) -> _Map:
     """A loaded Lanelet2 map, ready for scenes: its resource, its lanelets as
     a light's stop waypoint is looked up on, and -- with the OpenDRIVE
     *network* -- the signals each traffic light regulatory element's
-    controller switches.  *digest* names its source."""
+    controller switches and where each signal stops its lanes.  *digest*
+    names its source."""
     lanes = light_lanes(lanelet_map)
     signals: dict[int, tuple[str, ...]] = {}
     if network is not None:
@@ -518,7 +523,8 @@ def map_of(lanelet_map: Any, digest: str, network: Any = None) -> _Map:
                 signals[element_id] = tuple(
                     get_signal_ids_for_controller(network, controller)
                 )
-    return _Map(map_resource(lanelet_map), digest, signals, lanes)
+    stops = signal_stops(network) if network is not None else {}
+    return _Map(map_resource(lanelet_map), digest, signals, lanes, stops)
 
 
 def _local_map(log: _Log, lanelet2_path: Path) -> Optional[_Map]:
@@ -615,9 +621,11 @@ def _element_lights(log: _Log, loaded: _Map, frame: _MapFrame) -> dict[int, int]
 
     One switching an OpenDRIVE signal the element's controller names, as
     ``TrafficSignalAction`` maps them; else the first light, in the log's
-    order, with a stop waypoint on a lanelet the element governs or before
-    it (:func:`~..utils.light_lanes.elements_ahead`) -- where CARLA puts its stop waypoints, at
-    its own junction's start, is not where a Lanelet2 map draws the stop line.
+    order, that stops a lanelet the element governs or one before it
+    (:func:`~..utils.light_lanes.elements_ahead`): on the lanes its OpenDRIVE
+    signal names (:func:`~..utils.light_lanes.signal_stops`), else at its stop
+    waypoints -- where CARLA puts those, at its own junction's start, is not
+    where a Lanelet2 map draws the stop line.
     """
     by_signal: dict[str, int] = {}
     for light in log.lights:
@@ -629,7 +637,8 @@ def _element_lights(log: _Log, loaded: _Map, frame: _MapFrame) -> dict[int, int]
         if switched:
             lights[element] = switched[0]
     for light in log.lights:
-        for stop in light.get("stops") or ():
+        stops = loaded.stops.get(str(light.get("opendrive_id")))
+        for stop in stops if stops is not None else light.get("stops") or ():
             point = frame.positions(np.array(stop[:3], dtype=np.float64))[:2]
             for element in elements_ahead(loaded.lanes, point):
                 lights.setdefault(element, int(light["id"]))

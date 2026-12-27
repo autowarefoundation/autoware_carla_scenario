@@ -1064,8 +1064,8 @@ def map_log(
     tmp_path_factory: pytest.TempPathFactory,
     fixture_map: tuple[Any, tuple[float, float]],
 ) -> tuple[Path, int]:
-    """A run on nishishinjuku with one light, whose stop waypoint is at a
-    governed lanelet's stop line; and that lanelet's id."""
+    """A run on nishishinjuku with one light, no signal of the file, whose
+    stop waypoint is at a governed lanelet's stop line; and that lanelet's id."""
     lanelet_map, (ox, oy) = fixture_map
     line = _stop_lines(lanelet_map)[0]
     stop = line.segments[0].mean(axis=0)
@@ -1079,7 +1079,9 @@ def map_log(
         {
             "type": "traffic_light",
             "id": 9,
-            "opendrive_id": "1",
+            # No signal of the OpenDRIVE file: its lanes there would be matched
+            # before this stop waypoint (light_lanes.signal_stops, #4260).
+            "opendrive_id": "999999",
             "location": [x, y, 0.0],
             "boxes": [],
             "stops": [[x, y, 0.0, yaw]],

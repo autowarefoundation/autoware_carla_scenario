@@ -16,13 +16,21 @@ Both readers of lights match the same way: a run's T4Scene
 controllers (:func:`lights_of_element`, through
 :func:`~..coordinate.traffic_light.find_traffic_lights_for_lanelet2_id`).
 A lit lanelet in a scene is therefore the light a scenario sets.
+
+Where the OpenDRIVE file says which lanes a light stops (its ``<signal>`` and
+``<signalReference>``s: road, ``s`` and ``<validity>``), the light is looked
+up from there (:func:`signal_stops`), as CARLA builds the trigger boxes the
+traffic stops at -- not from the simulator's stop waypoints, which need not
+lie on those lanes: mini-carla puts a far-side head's on the lane nearest the
+head (a roadgen map's ``<positionInertial>``), so a light the traffic obeys
+went unset and stayed red (#4260).
 """
 
 from __future__ import annotations
 
 import heapq
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, NamedTuple, Optional
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 import numpy as np
 import numpy.typing as npt
@@ -31,13 +39,17 @@ if TYPE_CHECKING:
     import lanelet2
     import typesafe_carla.carla as carla
 
+    from ..maps.road_network import OpenDriveLane, OpenDriveNetwork, OpenDriveRoad
+
 __all__ = [
     "JOIN_M",
     "LIGHT_SEARCH_M",
+    "STOP_BOX_BEFORE_M",
     "LightLanes",
     "elements_ahead",
     "light_lanes",
     "lights_of_element",
+    "signal_stops",
 ]
 
 #: How far (m) of lanelets past the one a light's stop waypoint is on its
@@ -49,6 +61,13 @@ __all__ = [
 #: shortest :func:`elements_ahead` follows (#2266).
 LIGHT_SEARCH_M = 50.0
 JOIN_M = 0.3
+
+#: How far (m) before a signal's ``s``, against its lane's travel, CARLA
+#: centres the trigger box a light stops that lane with: the box's length
+#: (1.5 m) and the distance it is kept off the junction (1.5 m) --
+#: ``UTrafficLightComponent::InitializeSign`` (``BoxLength`` +
+#: ``AdditionalDistance``), CARLA 0.9.15.
+STOP_BOX_BEFORE_M = 3.0
 
 
 class LightLanes(NamedTuple):
@@ -193,24 +212,195 @@ def _lanes_of(lanelet_map: lanelet2.core.LaneletMap) -> LightLanes:
     return lanes
 
 
+def _validities(element: Any) -> list[tuple[int, int]]:
+    """``(fromLane, toLane)`` of each ``<validity>`` of a ``<signal>`` or
+    ``<signalReference>``, low to high."""
+    found: list[tuple[int, int]] = []
+    for validity in element.findall("validity"):
+        try:
+            low, high = int(validity.get("fromLane")), int(validity.get("toLane"))
+        except (TypeError, ValueError):
+            continue
+        found.append((min(low, high), max(low, high)))
+    return found
+
+
+def _lane(road: OpenDriveRoad, s: float, lane_id: int) -> Optional[OpenDriveLane]:
+    """Lane *lane_id* of the lane section of *road* in force at *s*."""
+    section = road.lane_section_at(s)
+    if section is None:
+        return None
+    for lane in section.left_lanes if lane_id > 0 else section.right_lanes:
+        if lane.id == lane_id:
+            return lane
+    return None
+
+
+def _forward(road: OpenDriveRoad, lane_id: int) -> bool:
+    """Whether lane *lane_id* of *road* is driven along ``s``: the right
+    (negative) lanes in right-hand traffic, the left in left-hand
+    (:func:`~..coordinate.transform.road_traffic_rule`)."""
+    return lane_id > 0 if road.xml.get("rule", "RHT") == "LHT" else lane_id < 0
+
+
+def _out_of_junction(
+    network: OpenDriveNetwork, road_id: str, lane_id: int, s: float
+) -> tuple[str, int, float]:
+    """Where a junction road's lane comes from: the end of its lane on the
+    road before it, along its travel, when that road is no junction's --
+    as CARLA moves a box it would build inside a junction; else as given."""
+    road = network.roads[road_id]
+    if road.xml.get("junction", "-1") == "-1":
+        return road_id, lane_id, s
+    lane = _lane(road, s, lane_id)
+    which = "predecessor" if _forward(road, lane_id) else "successor"
+    link = next((k for k in road.links if k.direction == which), None)
+    if lane is None or link is None or link.element_type != "road":
+        return road_id, lane_id, s
+    before = network.roads.get(str(link.element_id))
+    lane_link = lane.xml.find(f"link/{which}")
+    if before is None or lane_link is None or before.xml.get("junction", "-1") != "-1":
+        return road_id, lane_id, s
+    at = 0.0 if link.contact_point == "start" else before.length
+    return str(link.element_id), int(lane_link.get("id")), at
+
+
+def _centre(
+    road: OpenDriveRoad, s: float, lane_id: int
+) -> Optional[tuple[float, float, float]]:
+    """``(x, y, z)`` of lane *lane_id*'s centre at *s* (OpenDRIVE frame)."""
+    edges = road.lane_edges(s, lane_id > 0)
+    inner = 0.0
+    for edge_id, outer in edges:
+        if edge_id == lane_id:
+            middle = (inner + outer) / 2
+            t = road.lane_offset_at(s) + (middle if lane_id > 0 else -middle)
+            x, y, z, _heading = road.position(s, t)
+            return x, y, z
+        inner = outer
+    return None
+
+
+def signal_stops(
+    network: OpenDriveNetwork,
+) -> dict[str, tuple[tuple[float, float, float], ...]]:
+    """Where each OpenDRIVE signal of *network* stops its lanes: CARLA-frame
+    ``(x, y, z)`` of the centre of the trigger box CARLA builds for it on each
+    lane of each ``<validity>``, of the ``<signal>`` and of every
+    ``<signalReference>`` to it (``UTrafficLightComponent::InitializeSign``):
+
+    - at the lane's ``s``, a junction road's lane taken back to the end of the
+      lane before it (:func:`_out_of_junction`);
+    - only a ``driving`` lane;
+    - :data:`STOP_BOX_BEFORE_M` before ``s``, against the lane's travel,
+      kept within its lane section.
+
+    CARLA takes a lane to be driven along ``s`` if its id is negative, whatever
+    the road's ``rule``; this takes the rule (:func:`_forward`), as the
+    simulator's traffic stops on a left-hand map.  A signal no ``<validity>``
+    names lanes for has none here."""
+    references: dict[str, list[tuple[str, float, list[tuple[int, int]]]]] = {}
+    for road in network.root.iterchildren("road"):
+        signals = road.find("signals")
+        if signals is None:
+            continue
+        for element in signals:
+            if (
+                element.tag not in ("signal", "signalReference")
+                or element.get("id") is None
+            ):
+                continue
+            validities = _validities(element)
+            if validities:
+                references.setdefault(str(element.get("id")), []).append(
+                    (str(road.get("id")), float(element.get("s", "0")), validities)
+                )
+    stops: dict[str, tuple[tuple[float, float, float], ...]] = {}
+    for signal_id, refs in references.items():
+        points: list[tuple[float, float, float]] = []
+        for road_id, s, validities in refs:
+            if road_id not in network.roads:
+                continue
+            for low, high in validities:
+                for lane_id in range(low, high + 1):
+                    if (
+                        lane_id == 0
+                        or _lane(network.roads[road_id], s, lane_id) is None
+                    ):
+                        continue
+                    at_road, at_lane, at_s = _out_of_junction(
+                        network, road_id, lane_id, s
+                    )
+                    road = network.roads[at_road]
+                    lane = _lane(road, at_s, at_lane)
+                    if lane is None or lane.xml.get("type") != "driving":
+                        continue
+                    section = road.lane_section_at(at_s)
+                    sections = road.lane_sections
+                    start = section.s if section is not None else 0.0
+                    later = [x.s for x in sections if x.s > start]
+                    end = min(later) if later else road.length
+                    step = (
+                        -STOP_BOX_BEFORE_M
+                        if _forward(road, at_lane)
+                        else STOP_BOX_BEFORE_M
+                    )
+                    box_s = min(max(at_s + step, start), end)
+                    centre = _centre(road, box_s, at_lane)
+                    if centre is not None:
+                        # OpenDRIVE's frame into CARLA's: y mirrored.
+                        points.append((centre[0], -centre[1], centre[2]))
+        if points:
+            stops[signal_id] = tuple(points)
+    return stops
+
+
+#: :func:`signal_stops` of the run's road network, with the network it was
+#: read from (compared with ``is``, as :data:`_LANES`).
+_STOPS: "Optional[tuple[OpenDriveNetwork, dict[str, tuple[tuple[float, float, float], ...]]]]" = None
+
+
+def _stops_of(
+    network: OpenDriveNetwork,
+) -> dict[str, tuple[tuple[float, float, float], ...]]:
+    """:func:`signal_stops` of *network*, read once."""
+    global _STOPS
+
+    kept = _STOPS
+    if kept is not None and kept[0] is network:
+        return kept[1]
+    stops = signal_stops(network)
+    _STOPS = (network, stops)
+    return stops
+
+
 def lights_of_element(
     world: carla.World,
     lanelet_map: lanelet2.core.LaneletMap,
     offset: tuple[float, float],
     lanelet2_tl_id: int,
+    network: Optional[OpenDriveNetwork] = None,
 ) -> list[carla.Actor]:
     """The CARLA lights of *world* that show the traffic light regulatory
-    element *lanelet2_tl_id* of *lanelet_map*: those with a stop waypoint on a
-    lanelet it governs, or on one before it (:func:`elements_ahead`).
-    *offset* is the map's from CARLA's frame (the projector's)."""
+    element *lanelet2_tl_id* of *lanelet_map*: those that stop a lanelet it
+    governs, or one before it (:func:`elements_ahead`).  A light stops the
+    lanes its signal names in the OpenDRIVE *network*
+    (:func:`signal_stops`); one *network* names none for, those of its stop
+    waypoints.  *offset* is the map's from CARLA's frame (the projector's)."""
     lanes = _lanes_of(lanelet_map)
+    by_signal = _stops_of(network) if network is not None else {}
     offset_x, offset_y = offset
     found: list[carla.Actor] = []
     for actor in world.get_actors().filter("traffic.traffic_light*"):
-        for waypoint in actor.get_stop_waypoints():
-            location = waypoint.transform.location
+        stops = by_signal.get(str(actor.get_opendrive_id()))
+        if stops is None:
+            stops = tuple(
+                (w.transform.location.x, w.transform.location.y, w.transform.location.z)
+                for w in actor.get_stop_waypoints()
+            )
+        for x, y, _z in stops:
             # CARLA's frame into the map's: the inverse of map_pose_to_carla.
-            point = np.array([location.x + offset_x, offset_y - location.y])
+            point = np.array([x + offset_x, offset_y - y])
             if lanelet2_tl_id in elements_ahead(lanes, point):
                 found.append(actor)
                 break
