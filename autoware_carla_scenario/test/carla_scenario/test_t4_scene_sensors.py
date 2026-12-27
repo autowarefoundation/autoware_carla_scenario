@@ -138,6 +138,70 @@ def test_sensor_step_counts_from_the_current_row(run_log: Path) -> None:
     assert _camera_times(scene) == [None, 50, None, 250, None, 450]
 
 
+def test_a_sensor_row_has_the_newest_data_since_the_sensor_row_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A policy stepping at 0.2 s senses on 101, 105 and 109; sensor rows 0.2 s
+    apart from row 0 (100, 104, 108) take what came since the one before, not
+    only in the last 0.1 s, which nothing is in (#4263)."""
+    driver = _driver(policy_timestep_s=0.2)
+    world = _World()
+    recording = _start(tmp_path, monkeypatch, world, driver)
+    for frame in range(101, 111):
+        world.frame = frame
+        if frame % 4 == 1:  # the 0.2 s policy's sensor ticks
+            world.sense()
+        recording.record(world)  # type: ignore[arg-type]
+    dataset = recording.close()
+    assert dataset is not None
+    log = _log(dataset.parent)
+    every_row = trajectory_log_to_t4_scene(log, lidar=True, cameras=True).scene
+    assert _lidar_times(every_row) == [None, 50, None, 250, None, 450]
+    scene = trajectory_log_to_t4_scene(
+        log, lidar=True, cameras=True, sensor_step_s=0.2
+    ).scene
+    assert _lidar_times(scene) == [None, None, 50, None, 250, None]
+    assert _camera_times(scene) == [None, None, 50, None, 250, None]
+
+
+@pytest.mark.parametrize(
+    ("current_index", "expected"),
+    [
+        (0, [None, None, 50, None, 150, None, 250, None, 350, None, 450]),
+        (1, [None, 50, None, 150, None, 250, None, 350, None, 450, None]),
+    ],
+)
+def test_sensor_rows_have_data_whatever_their_phase(
+    run_log: Path, current_index: int, expected: list[Optional[int]]
+) -> None:
+    """Rows on every tick, data on the odd ones: sensor rows on the even ticks
+    have it as surely as those on the odd ones (#4263)."""
+    scene = trajectory_log_to_t4_scene(
+        run_log,
+        step_s=0.05,
+        current_index=current_index,
+        lidar=True,
+        cameras=True,
+        sensor_step_s=0.1,
+    ).scene
+    assert _lidar_times(scene) == expected
+    assert _camera_times(scene) == expected
+
+
+def test_a_sensor_row_takes_the_newest_since_the_sensor_row_before(
+    run_log: Path,
+) -> None:
+    """Sensor rows on 100, 104 and 108, data on 101, 103, ..., 109: each takes
+    the newest of the two since the one before (103 and 107), none dropped
+    for falling outside the last step."""
+    scene = trajectory_log_to_t4_scene(
+        run_log, step_s=0.05, lidar=True, cameras=True, sensor_step_s=0.2
+    ).scene
+    expected = [None, None, None, None, 150, None, None, None, 350, None, None]
+    assert _lidar_times(scene) == expected
+    assert _camera_times(scene) == expected
+
+
 def test_a_sweep_is_the_datasets_verbatim(run_log: Path) -> None:
     scene = trajectory_log_to_t4_scene(run_log, lidar=True).scene
     points = _numeric(scene.lidar.rows[1].value.lidar_pc)
