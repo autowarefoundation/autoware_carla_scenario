@@ -353,3 +353,140 @@ class TestTheSpawn:
         assert _vehicle_type(Entity(id="car", vehicle_type="vehicle.a.b"), None) == (
             "vehicle.a.b"
         )
+
+
+class TestARange:
+    """A size given as ranges: only a vehicle whose box lies in every range
+    is chosen, nearest their middles, and none is a refusal (#4339)."""
+
+    @staticmethod
+    def _range(low: float | None, high: float | None) -> tuple[Any, Any, Any]:
+        if low is not None and high is not None:
+            return 0.5 * (low + high), low, high
+        return (low if high is None else high), low, high
+
+    def test_a_box_outside_the_range_is_never_chosen(self, world: _World) -> None:
+        # The box truck is nearest 8.0 x 2.4, but 2.91 m wide; the fire
+        # engine is no candidate.
+        assert fit.fitted_vehicle(world, 8.0, 2.4) == "vehicle.box.truck"
+        found = fit.bounded_vehicle(
+            world, self._range(6.0, 12.0), self._range(None, 2.6), (None, None, None)
+        )
+        assert found == "vehicle.city.bus"
+        assert (
+            fit.bounded_vehicle(
+                world, self._range(6.0, 12.0), self._range(None, 2.5), (None,) * 3
+            )
+            is None
+        )
+
+    def test_nearest_the_middle_of_the_ranges(self, world: _World) -> None:
+        sizes = fit.vehicle_sizes(world)
+        ordered = fit.bounded_vehicles(
+            sizes, {}, self._range(4.0, 5.0), self._range(1.7, 2.1), (None, None, None)
+        )
+        # small car: 4.18 x 1.99; saloon: 4.67 x 1.81; middle 4.5 x 1.9.
+        assert ordered == ["vehicle.saloon.car", "vehicle.small.car"]
+
+    def test_a_height_range_reads_the_box_s_height(self, world: _World) -> None:
+        fit.vehicle_sizes(world)
+        heights = fit.vehicle_heights(world)
+        assert set(heights) == set(fit.vehicle_sizes(world))
+        assert all(h == pytest.approx(1.6) for h in heights.values())
+        whole = (None, None, None)
+        assert fit.bounded_vehicle(world, whole, whole, self._range(2.0, 4.0)) is None
+        assert fit.bounded_vehicle(world, whole, whole, self._range(1.0, 2.0))
+
+    def test_an_unknown_height_does_not_lie_in_a_range(self) -> None:
+        sizes = {"vehicle.a.b": (4.5, 1.8)}
+        whole = (None, None, None)
+        assert fit.bounded_vehicles(sizes, {}, whole, whole, (1.5, 1.0, 2.0)) == []
+        assert fit.bounded_vehicles(sizes, {}, whole, whole, whole) == ["vehicle.a.b"]
+
+    def test_none_in_the_range_is_refused_naming_the_entity(self) -> None:
+        from autoware_carla_scenario.declarative import _vehicle_type
+
+        entity = Entity(
+            id="truck",
+            vehicle_type=AUTO_MODEL,
+            size=EntitySize.model_validate(
+                {"length": {"min": 6.0, "max": 12.0}, "width": {"max": 2.5}}
+            ),
+        )
+        with patch.object(fit, "bounded_vehicle", return_value=None):
+            with pytest.raises(
+                ValueError, match="no blueprint fits truck on this server"
+            ):
+                _vehicle_type(entity, object())
+
+    def test_the_chosen_one_is_taken_and_said(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from autoware_carla_scenario.declarative import _vehicle_type
+
+        entity = Entity(
+            id="truck",
+            vehicle_type=AUTO_MODEL,
+            size=EntitySize.model_validate(
+                {"length": {"min": 6.0, "max": 12.0}, "width": {"max": 2.5}}
+            ),
+        )
+        with patch.object(
+            fit, "bounded_vehicle", return_value="vehicle.firetruck.actors"
+        ) as f:
+            with caplog.at_level("INFO", logger="autoware_carla_scenario.declarative"):
+                assert _vehicle_type(entity, object()) == "vehicle.firetruck.actors"
+        assert f.call_args.args[1:] == (
+            (9.0, 6.0, 12.0),
+            (2.5, None, 2.5),
+            (None, None, None),
+        )
+        assert "length 6.00-12.00 m, width <= 2.50 m" in caplog.text
+
+
+class TestARangeInTheDocument:
+    def test_it_is_read(self) -> None:
+        size = EntitySize.model_validate(
+            {"length": {"min": 6.0, "max": 12.0}, "width": {"max": 2.5}, "height": 3.0}
+        )
+        assert size.bounds.ranged
+        assert size.metres == (9.0, 2.5)
+        assert size.widest_m == 2.5
+        assert not EntitySize(length=4.5, width=1.8).bounds.ranged
+        assert EntitySize(length=4.5, width=1.8).widest_m == 1.8
+
+    @pytest.mark.parametrize(
+        "width", [{}, {"min": 3.0, "max": 2.0}, {"max": -1.0}, {"max": True}]
+    )
+    def test_a_range_that_is_none_is_refused(self, width: Any) -> None:
+        with pytest.raises(ValueError):
+            EntitySize.model_validate({"length": 4.5, "width": width})
+
+    def test_a_bound_may_be_an_expression(self) -> None:
+        from autoware_carla_scenario.authoring.parameters import resolve_document
+
+        raw = _document(
+            {
+                "id": "truck",
+                "vehicle_type": AUTO_MODEL,
+                "size": {"length": 8.0, "width": {"max": "${w}"}},
+                "spawn": {"lanelet_id": 1},
+            }
+        ).model_dump(mode="json", by_alias=True, exclude_none=True)
+        raw["parameters"] = [{"name": "w", "default": 2.5}]
+        document = ScenarioDocument.model_validate(raw)
+        resolved = resolve_document(document, values={"w": 2.3})
+        size = resolved.entities[1].size
+        assert size is not None
+        assert size.bounds.width == (2.3, None, 2.3)
+
+    def test_a_bad_bound_is_named_at_its_path(self) -> None:
+        document = _document(
+            {
+                "id": "truck",
+                "vehicle_type": AUTO_MODEL,
+                "size": {"length": 8.0, "width": {"max": 2.5}},
+                "spawn": {"lanelet_id": 1},
+            }
+        )
+        assert not [m for m in _errors(document) if "size" in m]

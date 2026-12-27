@@ -1450,8 +1450,23 @@ def _vehicle_type(entity: Entity, world: "carla.World") -> str:
     if entity.concrete_kind == "bicycle":
         # BicycleEntity picks the server's bicycle when it spawns.
         return ANY_BICYCLE
-    from .entity.fit import fitted_vehicle  # noqa: PLC0415
+    from .entity.fit import bounded_vehicle, fitted_vehicle  # noqa: PLC0415
 
+    if entity.size is not None and entity.size.bounds.ranged:
+        bounds = entity.size.bounds
+        picked = bounded_vehicle(world, *bounds)
+        if picked is None:
+            raise ValueError(
+                f"no blueprint fits {entity.id} on this server: no vehicle's "
+                f"box lies in {_bounds_text(bounds)}"
+            )
+        logger.info(
+            "%s: %s, the vehicle nearest the middle of %s",
+            entity.id,
+            picked,
+            _bounds_text(bounds),
+        )
+        return picked
     if entity.size is not None:
         length, width = entity.size.metres
         chosen = fitted_vehicle(world, length, width)
@@ -1471,6 +1486,22 @@ def _vehicle_type(entity: Entity, world: "carla.World") -> str:
         fallback,
     )
     return fallback
+
+
+def _bounds_text(bounds: Any) -> str:
+    """*bounds* (:class:`~.authoring.models.SizeBounds`) as said in a log:
+    ``length 6.00-12.00 m, width <= 2.50 m``."""
+    parts = []
+    for name, (target, low, high) in zip(("length", "width", "height"), bounds):
+        if low is not None and high is not None:
+            parts.append(f"{name} {low:.2f}-{high:.2f} m")
+        elif low is not None:
+            parts.append(f"{name} >= {low:.2f} m")
+        elif high is not None:
+            parts.append(f"{name} <= {high:.2f} m")
+        elif target is not None:
+            parts.append(f"{name} ~{target:.2f} m")
+    return ", ".join(parts)
 
 
 def _spawn_pose(entity: Entity) -> Lanelet2Pose:

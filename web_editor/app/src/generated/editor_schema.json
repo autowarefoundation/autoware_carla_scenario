@@ -553,31 +553,72 @@
       },
       "EntitySize": {
         "additionalProperties": false,
-        "description": "The size of the box an entity is to fill, in metres.\n\nEither may be an expression over the document's parameters\n(``docs/logical_scenarios.md``, \"A road user's model in each case\"), so\nthe cases of a sweep can give a ``vehicle_type: auto`` vehicle the size\nof a car in one case and of a bus in another.",
+        "description": "The size of the box an entity is to fill, in metres.\n\nEach of length, width and height is a size (the box is to be nearest\nit) or a :class:`SizeRange` (the box must lie in it; it is to be nearest\nthe range's middle, or its one bound).  Height is optional.  With a\nrange, a ``vehicle_type: auto`` vehicle is one of the server's vehicles\nwhose box lies in every range, and a server with none refuses the case\n(#4339).\n\nAny may be an expression over the document's parameters\n(``docs/logical_scenarios.md``, \"A road user's model in each case\"), so\nthe cases of a sweep can give a ``vehicle_type: auto`` vehicle the size\nof a car in one case and of a bus in another.",
         "properties": {
           "length": {
-            "anyOf": [
+            "oneOf": [
               {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0.0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
               },
               {
-                "type": "string"
+                "$ref": "#/$defs/SizeRange"
               }
             ],
             "title": "Length"
           },
           "width": {
-            "anyOf": [
+            "oneOf": [
               {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0.0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
               },
               {
-                "type": "string"
+                "$ref": "#/$defs/SizeRange"
               }
             ],
             "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "exclusiveMinimum": 0.0,
+                        "type": "number"
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "$ref": "#/$defs/SizeRange"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Height"
           }
         },
         "required": [
@@ -871,6 +912,22 @@
             ],
             "title": "Private",
             "type": "string"
+          },
+          "width_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Width M"
           }
         },
         "required": [
@@ -1459,7 +1516,7 @@
       },
       "RouteSearch": {
         "additionalProperties": false,
-        "description": "A logical scenario's route: the ego's drive as a pattern of road.\n\nInstead of lanelet ids, the ego's route is an ordered list of segments --\nlanes and junctions with the properties the drive had -- that a route\nsearch finds on whatever map the scenario runs on\n(:mod:`autoware_carla_scenario.route`).  Each match is one concrete\nscenario: ``scenario-expand`` lists them, and a run that was not expanded\ntakes match :attr:`match_index`.  The ego spawns on the match and is\nrouted along it; route poses and ``route_progress`` conditions are measured\non it.  See ``docs/logical_scenarios.md``.\n\nAttributes:\n    segments: The pattern, in driving order.\n    ego_spawn_s: Where the ego spawns, metres along the route from its\n        start.\n    ego_spawn_d_lane: How many same-direction lanes across from the route\n        the ego spawns (``+1`` one towards *ego_spawn_side*, ``-1`` one\n        away): an ego that must change lanes to follow the route.\n    ego_spawn_side: The side a positive *ego_spawn_d_lane* is towards,\n        as an ego stop's ``side``.\n    ego_goal: Whether the ego's goal is the route's end.\n    ego_goal_margin: How far before the route's end the goal is (m).\n    match_index: Which match a run that was not expanded takes.\n    max_matches: How many matches the search returns at most.\n    seed: Shuffle the matches with this seed before ``max_matches`` cuts\n        the list; ``None`` keeps them sorted by lanelet ids.\n    ego_stops: Where along the route the ego stops on its way to its\n        goal, in order, ahead of its spawn.\n    timeout: How long each case may run, from its match\n        (:class:`RouteTimeout`); ``None`` keeps the document's\n        ``timeout_seconds``.\n    ego_width_m: The width (m) of the ego the route has to hold: a\n        specified ego's (which the vehicle a server has nearest it need\n        not match), or the box of the vehicle the ego is driven as.  A\n        match a lane of which the ego drives in, outside junctions, is\n        narrower than this is skipped, by an expansion and by a run that\n        was not expanded alike (#4295, #4306).  ``None`` checks no\n        width.",
+        "description": "A logical scenario's route: the ego's drive as a pattern of road.\n\nInstead of lanelet ids, the ego's route is an ordered list of segments --\nlanes and junctions with the properties the drive had -- that a route\nsearch finds on whatever map the scenario runs on\n(:mod:`autoware_carla_scenario.route`).  Each match is one concrete\nscenario: ``scenario-expand`` lists them, and a run that was not expanded\ntakes match :attr:`match_index`.  The ego spawns on the match and is\nrouted along it; route poses and ``route_progress`` conditions are measured\non it.  See ``docs/logical_scenarios.md``.\n\nAttributes:\n    segments: The pattern, in driving order.\n    ego_spawn_s: Where the ego spawns, metres along the route from its\n        start.\n    ego_spawn_d_lane: How many same-direction lanes across from the route\n        the ego spawns (``+1`` one towards *ego_spawn_side*, ``-1`` one\n        away): an ego that must change lanes to follow the route.\n    ego_spawn_side: The side a positive *ego_spawn_d_lane* is towards,\n        as an ego stop's ``side``.\n    ego_goal: Whether the ego's goal is the route's end.\n    ego_goal_margin: How far before the route's end the goal is (m).\n    match_index: Which match a run that was not expanded takes.\n    max_matches: How many matches the search returns at most.\n    seed: Shuffle the matches with this seed before ``max_matches`` cuts\n        the list; ``None`` keeps them sorted by lanelet ids.\n    ego_stops: Where along the route the ego stops on its way to its\n        goal, in order, ahead of its spawn.\n    timeout: How long each case may run, from its match\n        (:class:`RouteTimeout`); ``None`` keeps the document's\n        ``timeout_seconds``.\n    ego_width_m: The width (m) of the ego the route has to hold: a\n        specified ego's (which the vehicle a server has nearest it need\n        not match), or the box of the vehicle the ego is driven as.  A\n        match a lane of which the ego drives in, outside junctions, is\n        narrower than this is skipped, by an expansion and by a run that\n        was not expanded alike (#4295, #4306).  ``None`` checks no\n        width.\n    road_user_width_m: The width (m) of the widest road user driven\n        along the ego's own lanes, ahead of it or behind (the most its\n        ``size.width`` range lets it be): a match a lane of which,\n        between the ego's spawn and its goal, outside junctions, is\n        narrower than this is skipped, as one too narrow for the ego is\n        (#4339).  May be an expression over the document's parameters.\n        ``None`` checks no width.",
         "properties": {
           "segments": {
             "items": {
@@ -1584,6 +1641,22 @@
             ],
             "default": null,
             "title": "Ego Width M"
+          },
+          "road_user_width_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Road User Width M"
           }
         },
         "title": "RouteSearch",
@@ -1787,6 +1860,46 @@
           }
         },
         "title": "SignalStateRef",
+        "type": "object"
+      },
+      "SizeRange": {
+        "additionalProperties": false,
+        "description": "An inclusive range of metres a dimension of an entity's box is to lie\nin; an unset bound is open, and one of them is set.\n\nEither bound may be an expression over the document's parameters.  The\nupper bound is what the route search holds a road user to\n(``route.road_user_width_m``, a junction path's ``width_m``).",
+        "properties": {
+          "min": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Min"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max"
+          }
+        },
+        "title": "SizeRange",
         "type": "object"
       },
       "SpawnSpec": {

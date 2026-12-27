@@ -30,7 +30,16 @@ import re
 import typing
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal, Optional, Union, cast, get_args
+from typing import (
+    Annotated,
+    Any,
+    Literal,
+    NamedTuple,
+    Optional,
+    Union,
+    cast,
+    get_args,
+)
 
 from pydantic import (
     AfterValidator,
@@ -38,9 +47,11 @@ from pydantic import (
     BaseModel,
     BeforeValidator,
     ConfigDict,
+    Discriminator,
     Field,
     ModelWrapValidatorHandler,
     Strict,
+    Tag,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -80,6 +91,8 @@ __all__ = [
     "ChoosableKind",
     "Entity",
     "EntitySize",
+    "SizeBounds",
+    "SizeRange",
     "SpecifiedVehicle",
     "KindChoice",
     "KindOption",
@@ -650,34 +663,149 @@ PositiveNumberOrExpression = Annotated[
 ]
 
 
+class SizeRange(_Node):
+    """An inclusive range of metres a dimension of an entity's box is to lie
+    in; an unset bound is open, and one of them is set.
+
+    Either bound may be an expression over the document's parameters.  The
+    upper bound is what the route search holds a road user to
+    (``route.road_user_width_m``, a junction path's ``width_m``).
+    """
+
+    min: Optional[PositiveNumberOrExpression] = None
+    max: Optional[PositiveNumberOrExpression] = None
+
+    _not_bools = field_validator("min", "max", mode="before")(_refuse_bool)
+
+    @model_validator(mode="after")
+    def _one_bound(self) -> "SizeRange":
+        if self.min is None and self.max is None:
+            raise ValueError("a size range sets min, max or both")
+        if (
+            isinstance(self.min, float)
+            and isinstance(self.max, float)
+            and self.min > self.max
+        ):
+            raise ValueError(f"min {self.min:g} m is above max {self.max:g} m")
+        return self
+
+    @property
+    def metres(self) -> tuple[Optional[float], Optional[float]]:
+        """``(min, max)`` of a concrete document's range (``None`` open).
+
+        Raises:
+            ValueError: When either is still an expression.
+        """
+        if isinstance(self.min, str) or isinstance(self.max, str):
+            raise ValueError(
+                f"size range {self.min} to {self.max} holds an expression: "
+                "resolve the document for a case first"
+            )
+        return self.min, self.max
+
+
+#: A dimension of an entity's box: the size it is to be nearest, or the
+#: range it is to lie in.
+SizeDimension = Annotated[
+    Union[
+        Annotated[PositiveNumberOrExpression, Tag("size")],
+        Annotated[SizeRange, Tag("range")],
+    ],
+    Discriminator(
+        lambda value: "range" if isinstance(value, (Mapping, SizeRange)) else "size"
+    ),
+]
+
+
+class SizeBounds(NamedTuple):
+    """A concrete entity size, read for choosing a vehicle: for each of
+    length, width and height, ``(target, low, high)`` -- the metres the box
+    is to be nearest (``None``: none), and the range it must lie in (each
+    ``None`` open)."""
+
+    length: tuple[Optional[float], Optional[float], Optional[float]]
+    width: tuple[Optional[float], Optional[float], Optional[float]]
+    height: tuple[Optional[float], Optional[float], Optional[float]]
+
+    @property
+    def ranged(self) -> bool:
+        """Whether any dimension is a range (a box must lie in it)."""
+        return any(d[1] is not None or d[2] is not None for d in self)
+
+
 class EntitySize(_Node):
     """The size of the box an entity is to fill, in metres.
 
-    Either may be an expression over the document's parameters
+    Each of length, width and height is a size (the box is to be nearest
+    it) or a :class:`SizeRange` (the box must lie in it; it is to be nearest
+    the range's middle, or its one bound).  Height is optional.  With a
+    range, a ``vehicle_type: auto`` vehicle is one of the server's vehicles
+    whose box lies in every range, and a server with none refuses the case
+    (#4339).
+
+    Any may be an expression over the document's parameters
     (``docs/logical_scenarios.md``, "A road user's model in each case"), so
     the cases of a sweep can give a ``vehicle_type: auto`` vehicle the size
     of a car in one case and of a bus in another.
     """
 
-    length: PositiveNumberOrExpression
-    width: PositiveNumberOrExpression
+    length: SizeDimension
+    width: SizeDimension
+    height: Optional[SizeDimension] = None
 
-    _not_bools = field_validator("length", "width", mode="before")(_refuse_bool)
+    _not_bools = field_validator("length", "width", "height", mode="before")(
+        _refuse_bool
+    )
 
     @property
     def metres(self) -> tuple[float, float]:
         """``(length, width)`` of a concrete document's entity (one
-        :func:`~.parameters.resolve_document` has given its numbers).
+        :func:`~.parameters.resolve_document` has given its numbers): a
+        range's middle, or its one bound.
 
         Raises:
             ValueError: When either is still an expression.
         """
-        if isinstance(self.length, str) or isinstance(self.width, str):
-            raise ValueError(
-                f"size {self.length} x {self.width} holds an expression: "
-                "resolve the document for a case first"
-            )
-        return self.length, self.width
+        bounds = self.bounds
+        length, width = bounds.length[0], bounds.width[0]
+        assert length is not None and width is not None
+        return length, width
+
+    @property
+    def bounds(self) -> SizeBounds:
+        """The concrete size as :class:`SizeBounds`.
+
+        Raises:
+            ValueError: When any is still an expression.
+        """
+
+        def read(
+            value: Any,
+        ) -> tuple[Optional[float], Optional[float], Optional[float]]:
+            if value is None:
+                return None, None, None
+            if isinstance(value, SizeRange):
+                low, high = value.metres
+                if low is not None and high is not None:
+                    return 0.5 * (low + high), low, high
+                return (low if high is None else high), low, high
+            if isinstance(value, str):
+                raise ValueError(
+                    f"size {self.length} x {self.width} holds an expression: "
+                    "resolve the document for a case first"
+                )
+            return float(value), None, None
+
+        return SizeBounds(read(self.length), read(self.width), read(self.height))
+
+    @property
+    def widest_m(self) -> Optional[float]:
+        """The most a concrete entity's width may be: its range's ``max``, or
+        its width; ``None`` for a range open above or an expression."""
+        width: Any = self.width
+        if isinstance(width, SizeRange):
+            width = width.max
+        return width if isinstance(width, float) else None
 
 
 class SpecifiedVehicle(_Node):
@@ -1723,11 +1851,14 @@ class JunctionPath(_Node):
     path: Optional[int] = Field(default=None, ge=1)
     crosses: Tristate = "any"
     private: Tristate = "any"
+    #: The widest road user driven along the path (#4339); may be an
+    #: expression over the document's parameters.
+    width_m: Optional[PositiveNumberOrExpression] = None
 
     _yes_no = field_validator("crosses", "private", mode="before")(
         classmethod(lambda cls, v: _tristate_from_yaml(v))
     )
-    _path_not_a_bool = field_validator("path", mode="before")(_refuse_bool)
+    _path_not_a_bool = field_validator("path", "width_m", mode="before")(_refuse_bool)
 
 
 class JunctionSegment(_Node):
@@ -1979,6 +2110,13 @@ class RouteSearch(_Node):
             narrower than this is skipped, by an expansion and by a run that
             was not expanded alike (#4295, #4306).  ``None`` checks no
             width.
+        road_user_width_m: The width (m) of the widest road user driven
+            along the ego's own lanes, ahead of it or behind (the most its
+            ``size.width`` range lets it be): a match a lane of which,
+            between the ego's spawn and its goal, outside junctions, is
+            narrower than this is skipped, as one too narrow for the ego is
+            (#4339).  May be an expression over the document's parameters.
+            ``None`` checks no width.
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)
@@ -1994,6 +2132,7 @@ class RouteSearch(_Node):
     ego_stops: list[EgoStop] = Field(default_factory=list)
     timeout: Optional[RouteTimeout] = None
     ego_width_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
+    road_user_width_m: Optional[PositiveNumberOrExpression] = None
 
     @field_validator(
         "match_index", "max_matches", "seed", "ego_spawn_d_lane", mode="before"
@@ -2009,7 +2148,11 @@ class RouteSearch(_Node):
         return value
 
     _distance_not_a_bool = field_validator(
-        "ego_spawn_s", "ego_goal_margin", "ego_width_m", mode="before"
+        "ego_spawn_s",
+        "ego_goal_margin",
+        "ego_width_m",
+        "road_user_width_m",
+        mode="before",
     )(_refuse_bool)
     _read_side = field_validator("ego_spawn_side", mode="before")(
         _validate_placement_side
