@@ -2373,6 +2373,16 @@ class TrafficManagerBackend(TrafficBackend):
                 if kept.leading_out and driving.done:
                     self._hand_on(kept)
                 continue
+            if kept.held:
+                # Held braking before a dead end (`_keep_off_dead_ends`): the
+                # brake is applied every tick, not once.  Off autopilot, the
+                # vehicle keeps whatever control it was last given, and on the
+                # tick it is taken off that is the TrafficManager's own, sent
+                # after the brake: a lead stopped on its path and handed back
+                # was left in reverse, wheel turned full over, by a
+                # TrafficManager backing it away from the dead end, and drove
+                # backwards in circles into the ego.
+                _hold_braking(kept.actor)
             if not kept.held and len(kept.lane_changes) > 0:
                 self._change_lanes_on_path(kept)
             if actor_id in self._route_locked:
@@ -2593,8 +2603,6 @@ class TrafficManagerBackend(TrafficBackend):
         """Take a vehicle off autopilot, braking, before the TrafficManager's
         plan for it reaches a lane with no successor; on a path it was given,
         only once the path's end is near."""
-        import typesafe_carla.carla as carla  # noqa: PLC0415
-
         lookahead = (
             max(_TM_MIN_HORIZON_M, speed * _TM_HORIZON_S)
             + speed * _CHECK_PERIOD_S
@@ -2639,7 +2647,7 @@ class TrafficManagerBackend(TrafficBackend):
                 approach.length,
             )
             return
-        _vehicle(actor).apply_control(carla.VehicleControl(throttle=0.0, brake=1.0))
+        _hold_braking(actor)
         logger.info(
             "%s: its road ends within %.0f m, where the TrafficManager would "
             "destroy it; taken off autopilot and held braking until it is "
@@ -2808,6 +2816,17 @@ def _actor_of(entity: DrivenEntity) -> Optional["carla.Actor"]:
     The mixin itself declares no ``actor``; the entities it is mixed into do.
     """
     return cast("Optional[carla.Actor]", getattr(entity, "actor", None))
+
+
+def _hold_braking(actor: "carla.Actor") -> None:
+    """Brake *actor* where it is: full brake, no throttle, wheel straight, in
+    forward gear -- a whole control, so none of the last one is left."""
+    import typesafe_carla.carla as carla  # noqa: PLC0415
+
+    try:
+        _vehicle(actor).apply_control(carla.VehicleControl(throttle=0.0, brake=1.0))
+    except RuntimeError:
+        pass  # Destroyed under us: dropped at its next look.
 
 
 def _vehicle(actor: "carla.Actor") -> "carla.Vehicle":

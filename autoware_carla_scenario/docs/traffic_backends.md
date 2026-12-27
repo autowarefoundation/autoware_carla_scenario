@@ -1278,7 +1278,10 @@ spawn point then.
   every branch (the TrafficManager picks one at random) a little past the
   TrafficManager's horizon, on the run's cached map. Where some branch ends,
   the vehicle is taken off autopilot and held braking where it is, logged once,
-  until it is given a new route or an action takes it over. On a path it was
+  until it is given a new route or an action takes it over. It is braked on
+  every tick it is held: off autopilot a vehicle keeps the last control it was
+  given, which on the tick it is taken off can be the TrafficManager's own (in
+  reverse, its wheel turned over, backing away from the dead end). On a path it was
   given the walk waits until the path's end is near: the TrafficManager follows
   the path, which goes on, to there. Then, since the TrafficManager plans past a
   path's end into the dead end beyond it, the vehicle is not held short of its
