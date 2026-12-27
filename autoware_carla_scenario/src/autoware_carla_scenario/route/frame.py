@@ -160,6 +160,36 @@ class RouteFrame:
         x, y = _point_at(points, along)
         return x, y, _heading_at(points, along)
 
+    def narrowest_lane(
+        self, start: float, end: float
+    ) -> Optional[tuple[float, int, float]]:
+        """``(width, lanelet_id, route s)`` of the narrowest point of the
+        route's lanes between route s *start* and *end*, outside junctions;
+        ``None`` where there is none (all junction).
+
+        A lane's width is measured at each point of its centreline (the
+        map's own points, no sampling of ours) in range: the distance to its
+        left bound plus that to its right bound.
+        """
+        best: Optional[tuple[float, int, float]] = None
+        for index, lanelet in enumerate(self.lanelets):
+            if self.features.is_junction(lanelet):
+                continue
+            points = _centreline(lanelet)
+            along = 0.0
+            for i, (x, y) in enumerate(points):
+                if i:
+                    along += math.hypot(x - points[i - 1][0], y - points[i - 1][1])
+                s = self._offsets[index] + along
+                if s < start - 1e-9 or s > end + 1e-9:
+                    continue
+                lx, ly = self.features.nearest_on(lanelet.leftBound, x, y)
+                rx, ry = self.features.nearest_on(lanelet.rightBound, x, y)
+                width = math.hypot(lx - x, ly - y) + math.hypot(rx - x, ry - y)
+                if best is None or width < best[0]:
+                    best = (width, int(lanelet.id), s)
+        return best
+
     def route_s_of(self, lanelet_id: int, s: float) -> float:
         """Route s of the lanelet pose ``(lanelet_id, s)``, clamped to the route.
 
@@ -428,6 +458,7 @@ def ego_placement(
     *,
     d_lane: int = 0,
     side: str = "left",
+    ego_width_m: Optional[float] = None,
 ) -> tuple[tuple[int, float], Optional[tuple[int, float]]]:
     """``((lanelet, s) of the ego's spawn, (lanelet, s) of its goal or None)``.
 
@@ -438,12 +469,15 @@ def ego_placement(
     route's end, or further back, clear of a traffic light's stop line ahead
     (:func:`goal_clear_of_stop_lines`). A spawn across the lanes must still reach the goal: the
     routing graph must have a route (lane changes included) from the one to
-    the other.
+    the other.  With *ego_width_m*, every lane of the route between the
+    spawn and the goal (the route's end without one), outside junctions, must
+    be at least that wide (:meth:`RouteFrame.narrowest_lane`, #4295).
 
     Raises:
         ValueError: If the spawn is not on the route, not before the goal, has
             no lane *d_lane* across, or cannot reach the goal from there; or
-            *side* is named by the traffic where nothing tells it.
+            *side* is named by the traffic where nothing tells it; or a
+            lane of the route is narrower than *ego_width_m*.
     """
     # Every comparison with a NaN is false: without this, a NaN spawn_s
     # passes both checks below and locate() puts it on the last lanelet.
@@ -467,6 +501,7 @@ def ego_placement(
         sign = _towards(frame, side, *spawn)
         spawn = _shift(frame, spawn[0], spawn[1], sign * d_lane)
     if not goal:
+        _check_lane_width(frame, spawn_s, frame.length, ego_width_m)
         no_goal: Optional[tuple[int, float]] = None
         return spawn, no_goal
     goal_s = goal_clear_of_stop_lines(frame, max(0.0, frame.length - goal_margin))
@@ -475,6 +510,7 @@ def ego_placement(
             f"the goal ({goal_s:.1f} m along the route) is not ahead of the "
             f"spawn ({spawn_s:g} m)"
         )
+    _check_lane_width(frame, spawn_s, goal_s, ego_width_m)
     goal_at: Optional[tuple[int, float]] = frame.locate(goal_s)
     if d_lane and goal_at is not None:
         layer = frame.map.laneletLayer
@@ -504,6 +540,23 @@ def ego_placement(
                 f"goal (lanelet {goal_at[0]}) without changing lanes"
             )
     return spawn, goal_at
+
+
+def _check_lane_width(
+    frame: RouteFrame, start: float, end: float, ego_width_m: Optional[float]
+) -> None:
+    """Refuse a route a lane of which, between route s *start* and *end*
+    outside junctions, is narrower than *ego_width_m* (``None``: no check)."""
+    if ego_width_m is None:
+        return
+    narrowest = frame.narrowest_lane(start, end)
+    if narrowest is not None and narrowest[0] < ego_width_m:
+        width, lanelet_id, s = narrowest
+        raise ValueError(
+            f"lanelet {lanelet_id} is {width:.2f} m wide at route s {s:.1f} m, "
+            f"narrower than the ego ({ego_width_m:.3f} m): it cannot be driven "
+            "inside its lane"
+        )
 
 
 def _lane_route(

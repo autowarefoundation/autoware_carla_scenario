@@ -167,6 +167,7 @@ assertions:
 | `ego_stops` | list | `[]` | Places along the route where the ego stops on its way to its goal, and for how long ([An ego that stops on the way](#an-ego-that-stops-on-the-way-bus-stops)). |
 | `timeout` | mapping or null | `null` | How long each case may run, worked out from its match: `scenario.timeout_seconds` written into every case in place of the document's `timeout_seconds` ([A timeout from the route](#a-timeout-from-the-route)). |
 | `seed` | int or null | `null` | `null` keeps matches sorted (by lanelet ids, then start); an int shuffles the full list with `random.Random(seed)` before the skips and `max_matches` cut it -- a deterministic sample spread over the map. |
+| `ego_width_m` | float > 0 or null | `null` | The width (m) of the vehicle the ego is driven as: its bounding box on the server the cases run on (`ego.vehicle_type`), which whoever expands reads there and sets (`+sweep.route.ego_width_m=...`). A match on which a lane the ego drives in between its spawn and its goal, outside junctions, is narrower than this -- measured at each point of the lane's centreline, to its left bound plus to its right -- cannot place the ego, and is skipped by an expansion and by a run that was not expanded alike, so both count the same list (`match_index`). A run refuses a width other than its `ego.vehicle_type`'s on its server. `null` checks no width (#4295). |
 
 The distances must be finite numbers (`nan`, `inf`, a boolean and a blank are
 refused; an absent key is the default, as `null` is in a `sweep.route`), and the counts

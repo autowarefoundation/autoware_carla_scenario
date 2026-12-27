@@ -16,6 +16,7 @@ never imports it; only a live scenario run does.
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,6 +68,10 @@ if TYPE_CHECKING:
     from .route.model import EgoStopSpec, RouteMatch
 
 logger = logging.getLogger(__name__)
+
+#: CARLA's float's relative precision (single precision, 2^-23): a bounding
+#: box read twice from one server agrees to it (``_check_ego_width``).
+_SINGLE_PRECISION = 2.0**-23
 
 __all__ = [
     "DeclarativeScenario",
@@ -585,6 +590,8 @@ class DeclarativeScenario(BaseScenario):
         manager = MapManager.get_instance()
         lanelet_map, routing_graph = manager.lanelet_map, manager.routing_graph
         spec = parse_route_search(search.to_sweep_dict())
+        if spec.ego_width_m is not None:
+            self._check_ego_width(spec.ego_width_m)
         match = RouteMatch.from_config(self._config.route or {})
         # How many cases the expansion found on this map: what a gate's case
         # coverage is counted against (docs/gate.md).  A whole number, 0 or
@@ -687,6 +694,39 @@ class DeclarativeScenario(BaseScenario):
         )
         self._plan_ego_stops(spec.ego_stops, match, placed_at)
         self._send_ego_along(match, placed_at)
+
+    def _check_ego_width(self, declared: float) -> None:
+        """Refuse a route search's ``ego_width_m`` other than the width of
+        the vehicle the ego is driven as on this server (``ego.vehicle_type``,
+        its box read as :func:`~.entity.fit.blueprint_sizes` reads it): the
+        matches it skips are those of that width, and an expansion made with
+        another would have counted a different list (#4295).
+
+        The box is CARLA's, in single precision, and whoever expanded read the
+        same one: equal to that precision.
+
+        Raises:
+            ValueError: If this server has no such vehicle, or its width is
+                not *declared*.
+        """
+        from .entity.fit import blueprint_sizes  # noqa: PLC0415
+
+        blueprint = str(self.ego_config.vehicle_type)
+        sizes = blueprint_sizes(self.world, [blueprint])
+        if blueprint not in sizes:
+            raise ValueError(
+                f"DeclarativeScenario '{self._document.id}': route.ego_width_m "
+                f"is {declared:g} m, but this server has no {blueprint} "
+                "(ego.vehicle_type) to read the ego's width from"
+            )
+        width = sizes[blueprint][1]
+        if not math.isclose(width, declared, rel_tol=_SINGLE_PRECISION):
+            raise ValueError(
+                f"DeclarativeScenario '{self._document.id}': route.ego_width_m "
+                f"is {declared:g} m, but the ego ({blueprint}, ego.vehicle_type) "
+                f"is {width:g} m wide on this server: read it from the server "
+                "the cases run on"
+            )
 
     def _restore_configured_route(self) -> None:
         """Start laying the route from the ego's spawn, goal and waypoints as

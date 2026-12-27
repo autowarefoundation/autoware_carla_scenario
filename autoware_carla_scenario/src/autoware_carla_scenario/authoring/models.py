@@ -1923,6 +1923,12 @@ class RouteSearch(_Node):
         timeout: How long each case may run, from its match
             (:class:`RouteTimeout`); ``None`` keeps the document's
             ``timeout_seconds``.
+        ego_width_m: The width (m) of the vehicle the ego is driven as, its
+            bounding box on the server the cases run on: a match a lane of
+            which the ego drives in, outside junctions, is narrower than this
+            is skipped, by an expansion and by a run that was not expanded
+            alike (#4295).  Whoever expands reads it from the server (a
+            ``sweep.route.ego_width_m`` override); ``None`` checks no width.
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)
@@ -1937,6 +1943,7 @@ class RouteSearch(_Node):
     seed: Optional[int] = None
     ego_stops: list[EgoStop] = Field(default_factory=list)
     timeout: Optional[RouteTimeout] = None
+    ego_width_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
 
     @field_validator(
         "match_index", "max_matches", "seed", "ego_spawn_d_lane", mode="before"
@@ -1952,7 +1959,7 @@ class RouteSearch(_Node):
         return value
 
     _distance_not_a_bool = field_validator(
-        "ego_spawn_s", "ego_goal_margin", mode="before"
+        "ego_spawn_s", "ego_goal_margin", "ego_width_m", mode="before"
     )(_refuse_bool)
     _read_side = field_validator("ego_spawn_side", mode="before")(
         _validate_placement_side
