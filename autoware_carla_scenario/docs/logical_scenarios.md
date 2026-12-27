@@ -176,6 +176,16 @@ or a boolean. A range's `min` and `max` are numbers too: `null` leaves a bound
 open, and a boolean or a blank is refused, naming the bound. This holds for a hand-written `sweep.route` and a Hydra override
 (`sweep.route.ego_spawn_s=...`) as for the editor's document.
 
+A specification may give the ego's real vehicle, which the vehicle the run drives (`ego.vehicle_type`) need not match. The ego entity keeps it as `specified_vehicle` (#4311): `length_m` and `width_m`, and optionally `category`, `height_m`, `wheelbase_m`, `wheel_tread_m` (the front track) and `minimum_turning_radius_m` (the outer front wheel's circle at full lock). Each number is finite and above 0. Only the ego may have one. Nothing at run time reads it. It is there so that whoever runs the document can pick the nearest vehicle, hold `route.ego_width_m` to its width, give the driver its turning limit, and say how far the run's vehicle is from it.
+
+```yaml
+entities:
+- id: ego
+  kind: ego
+  specified_vehicle: {category: bus, length_m: 7.2, width_m: 2.4, height_m: 3.0,
+                      wheelbase_m: 4.7, wheel_tread_m: 1.7, minimum_turning_radius_m: 8.0}
+```
+
 **Lane segment** (`kind: lane`) -- a stretch of road between junctions (no
 lanelet with a `turn_direction` tag):
 
