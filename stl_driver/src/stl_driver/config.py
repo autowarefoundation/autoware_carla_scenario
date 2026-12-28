@@ -67,17 +67,18 @@ _DEFAULTS: dict[str, Any] = json.loads(_core.config_defaults())
 #: * ``vehicle.fuso.mitsubishi``: 0.060, 90 of 152 runs of 16 ontoweave
 #:   documents reached the ceiling (median 0.012; one run at 0.060, the rest
 #:   at most 0.023); 2 reached the floor, neither past it (#4321).
-#: * ``vehicle.byd.j6gen2``: 0.016, driven with no value of its own (the plan
-#:   at the requirement's own ceiling, 1.0 m/s^2, and floor, 2.5 m/s^2) over
-#:   120 runs of the 7 ontoweave documents (odaiba-bus-l4) that bound the
-#:   acceleration: 28 reached the ceiling (median 0.001; the largest, 0.016,
-#:   on the straight at 6.8 m/s; turning while accelerating, at about 4 deg/s,
-#:   at most 0.002); none reached the floor.
+#: * ``vehicle.byd.j6gen2``: 0.071, driven with no value of its own (the
+#:   plan's ceiling 0.946, the requirement's 1.0 m/s^2 less the default's
+#:   0.054) over 120 runs of the 7 ontoweave documents (odaiba-bus-l4) that
+#:   bound the acceleration: all 120 reached the ceiling (median 0.042; the
+#:   largest 0.0703, rounded up, on the straight at 6.8 m/s over a crest;
+#:   turning while accelerating at most 0.056, on a 3.4 deg grade 0.063);
+#:   the floor passed by at most 0.002.
 ACCEL_TRACKING_ERROR_MPS2: Mapping[str, float] = MappingProxyType(
     {
         "vehicle.mini.cooper": 0.054,
         "vehicle.fuso.mitsubishi": 0.060,
-        "vehicle.byd.j6gen2": 0.016,
+        "vehicle.byd.j6gen2": 0.071,
     }
 )
 
