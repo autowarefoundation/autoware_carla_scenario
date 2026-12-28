@@ -101,6 +101,22 @@ def _abreast_of(
     return _arc(layer[beside_id], x, y)[0]
 
 
+def _forward(nishishinjuku: tuple[Any, Any], origin: Any, pose: Any) -> float:
+    """How far *pose* is ahead of *origin*, along *origin*'s heading (m)."""
+    from autoware_carla_scenario.trajectory.relative_lane import (
+        _centreline,
+        _heading_at,
+        _point_at,
+    )
+
+    layer = nishishinjuku[0].laneletLayer
+    centreline = _centreline(layer[origin.lanelet_id])
+    heading = _heading_at(centreline, origin.s)
+    x0, y0 = _point_at(centreline, origin.s)
+    x, y = _point_at(_centreline(layer[pose.lanelet_id]), pose.s)
+    return (x - x0) * math.cos(heading) + (y - y0) * math.sin(heading)
+
+
 _SE = "scenery_elements.scenery_elements.scenery_element"
 SPEED_LIMIT = f"{_SE}.road_infrastructure.speed_limit"
 # tier4/taxonomy's junction type: intersection inside a junction, nothing outside.
@@ -1700,6 +1716,95 @@ class TestRoutePoses:
         ]
         assert all(b >= a - 1e-6 for a, b in zip(along, along[1:]))
         assert min(along) >= along[0] - 1e-6
+
+    @pytest.mark.parametrize(
+        ("start", "goal", "lanelets", "join"),
+        [
+            (Lanelet2Pose(142, 85.0), Lanelet2Pose(148, 20.0), [142, 143, 148], 8.3),
+            (Lanelet2Pose(112, 6.6), Lanelet2Pose(116, 10.0), [112, 113, 116], 5.1),
+        ],
+        ids=["142-143-148", "112-113-116"],
+    )
+    def test_a_lane_change_past_the_end_of_the_lane_beside_joins_on(
+        self,
+        nishishinjuku: tuple[Any, Any],
+        start: Lanelet2Pose,
+        goal: Lanelet2Pose,
+        lanelets: list[int],
+        join: float,
+    ) -> None:
+        """The start is past where the lane beside ends: the poses join the
+        lanelet after it abreast of the start, not at its beginning, behind
+        (#4407)."""
+        from autoware_carla_scenario.odd.route_plan import route_lanelets, route_poses
+
+        route = PlannedRoute(start=start, goal=goal)
+        assert [int(ll.id) for ll in route_lanelets(route, *nishishinjuku)] == lanelets
+        poses = route_poses(route, *nishishinjuku, 5.0)
+        assert poses[0] == start and poses[-1] == goal
+        # The lane changed to lies wholly behind: no pose on it.
+        assert lanelets[1] not in {p.lanelet_id for p in poses}
+        assert poses[1].lanelet_id == lanelets[2]
+        assert poses[1].s == pytest.approx(join, abs=0.1)
+        ahead = [_forward(nishishinjuku, start, p) for p in poses]
+        assert all(b >= a - 0.5 for a, b in zip(ahead, ahead[1:]))
+        assert min(ahead) >= -0.5
+
+    def test_a_lane_change_past_the_end_of_the_lane_beside_metres(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        """Only the 148 driven from abreast of the start is counted (#4407)."""
+        route = PlannedRoute(
+            start=Lanelet2Pose(142, 85.0), goal=Lanelet2Pose(148, 20.0)
+        )
+        planned = plan_route(route, *nishishinjuku)
+        assert [i for i, _ in planned] == [142, 143, 148]
+        assert planned[0][1] == pytest.approx(0.0)
+        assert planned[1][1] == pytest.approx(0.0)
+        join = _abreast_of(nishishinjuku, 142, 85.0, 148)
+        assert planned[2][1] == pytest.approx(20.0 - join)
+        assert planned[2][1] == pytest.approx(11.7, abs=0.1)
+
+    def test_lane_changes_near_a_lanelets_end_never_run_back(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        """Every lane change from near a lanelet's end to a lanelet after the
+        lane beside: each pose is ahead of the one before (#4407).  Goals
+        abreast of or behind the start are left out: a leg changing lanes
+        and then following on to such a goal is not refused (``_runs_back``
+        looks only at lane changes onto the goal's lanelet)."""
+        from autoware_carla_scenario.odd.route_plan import route_poses
+
+        lanelet_map, graph = nishishinjuku
+        checked = 0
+        failures = []
+        for lanelet in lanelet_map.laneletLayer:
+            if lanelet.inverted():
+                continue
+            length = _length(nishishinjuku, int(lanelet.id))
+            for beside in (graph.left(lanelet), graph.right(lanelet)):
+                if beside is None:
+                    continue
+                for after in graph.following(beside):
+                    for fraction in (0.8, 0.9, 0.97):
+                        start = Lanelet2Pose(int(lanelet.id), fraction * length)
+                        for s in (10.0, 20.0):
+                            if s >= _length(nishishinjuku, int(after.id)):
+                                continue
+                            goal = Lanelet2Pose(int(after.id), s)
+                            if _forward(nishishinjuku, start, goal) < 1.0:
+                                continue
+                            route = PlannedRoute(start=start, goal=goal)
+                            poses = route_poses(route, lanelet_map, graph, 5.0)
+                            checked += 1
+                            back = min(
+                                _forward(nishishinjuku, a, b)
+                                for a, b in zip(poses, poses[1:])
+                            )
+                            if back < -0.5:
+                                failures.append((start, goal, back))
+        assert checked > 500
+        assert failures == []
 
     def test_the_lanelets_are_plan_routes(self, nishishinjuku: tuple[Any, Any]) -> None:
         from autoware_carla_scenario.odd.route_plan import route_lanelets

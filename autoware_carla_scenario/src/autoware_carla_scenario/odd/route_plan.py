@@ -183,10 +183,11 @@ def route_poses(
     middle of the two lanelets side by side -- unless the leg begins past it,
     when it crosses where the leg begins, or ends before it, when it crosses
     abreast of where the leg ends: the poses leave the first lanelet there and
-    join the second abreast of it, so they never run back.  With *straight_legs*
-    a leg *routing_graph* has no path for is its end pose alone, for whatever
-    follows the poses to go straight there; without, it is a
-    :class:`RouteError`.
+    join the second abreast of it -- or, where the second ends before that
+    point, the lanelet after it that lies abreast (#4407) -- so they never run
+    back.  With *straight_legs* a leg *routing_graph* has no path for is its
+    end pose alone, for whatever follows the poses to go straight there;
+    without, it is a :class:`RouteError`.
 
     Raises:
         RouteError: as :func:`route_lanelets`.
@@ -490,7 +491,10 @@ def _driven(
     entered (the leg's begin, or where a lane change joined it), when that
     is past the middle, or abreast of where the leg ends, when that is
     before it -- and the lanelet changed to is joined abreast of that point,
-    no further on than the leg ends on it.
+    no further on than the leg ends on it.  Where the lane changed to ends
+    before that point, it is joined on the lanelet of the leg after it that
+    lies abreast (:func:`_join`), and the lanelets wholly behind the point
+    are not driven: an empty span at their end (#4407).
     """
     spans = _spans(leg, lengths)
     changes = _lane_changes(leg.lanelets, routing_graph)
@@ -510,11 +514,17 @@ def _driven(
             )
             limits[i] = min(limits[i], back)
     driven: list[tuple[float, float]] = []
+    # The lanelet a lane change joins (-1: none yet), and where along it.
+    target = -1
     joined = 0.0
     for i, lanelet in enumerate(leg.lanelets):
         begin, end = spans[i]
-        before, after = changes[i]
-        if before:
+        _before, after = changes[i]
+        if i < target:
+            # Wholly behind where the lane change joins the lanelets after it.
+            driven.append((end, end))
+            continue
+        if i == target:
             begin = min(max(begin, joined), end)
         if after:
             # At the middle, though not behind where the lanelet is entered
@@ -522,12 +532,45 @@ def _driven(
             # when it is the middle: half of a lanelet of another length is
             # not beside it, and joining there would run back or skip ahead.
             end = max(begin, min(limits[i], lengths[i] / 2.0))
-            joined = _abreast(
-                lanelet, lengths[i], end, leg.lanelets[i + 1], lengths[i + 1]
-            )
-            joined = min(joined, limits[i + 1])
+            target, joined = _join(leg.lanelets, lengths, i, end, routing_graph)
+            joined = min(joined, limits[target])
         driven.append((begin, end))
     return driven
+
+
+def _join(
+    lanelets: Sequence[ConstLanelet],
+    lengths: Sequence[float],
+    i: int,
+    u: float,
+    routing_graph: RoutingGraph,
+) -> tuple[int, float]:
+    """``(j, metres along lanelets[j])`` where a lane change from *u* metres
+    along ``lanelets[i]`` joins the lanelets after it: abreast of that point
+    on ``lanelets[i + 1]`` -- or, where that lane ends more than
+    :data:`~autoware_carla_scenario.trajectory.relative_lane.ABREAST_MARGIN_M`
+    before the point and the next lanelet follows it, on along the lane to
+    the first lanelet the point is not past the end of (#4407), as
+    :func:`~autoware_carla_scenario.trajectory.relative_lane.walk_abreast`
+    walks, though only along the leg's lanelets."""
+    # Imported here, as _lengths imports.
+    from ..trajectory.relative_lane import (  # noqa: PLC0415
+        ABREAST_MARGIN_M,
+        _overrun,
+    )
+
+    x, y = _point(lanelets[i], lengths[i], u)
+    j = i + 1
+    joined = _onto(lanelets[j], lengths[j], x, y)
+    while (
+        j + 1 < len(lanelets)
+        and joined >= lengths[j] - ABREAST_MARGIN_M
+        and _overrun(_mapped(lanelets[j]), x, y) > ABREAST_MARGIN_M
+        and lanelets[j + 1].id in {ll.id for ll in routing_graph.following(lanelets[j])}
+    ):
+        j += 1
+        joined = _onto(lanelets[j], lengths[j], x, y)
+    return j, joined
 
 
 def _abreast(
@@ -539,19 +582,31 @@ def _abreast(
 ) -> float:
     """Metres along *beside*, the way it is travelled, abreast of *u* metres
     along *lanelet*: where that centreline point projects onto its centreline."""
-    # Imported here, as _lengths imports.
-    from ..trajectory.relative_lane import (  # noqa: PLC0415
-        _arc,
-        _centreline,
-        _point_at,
-    )
+    x, y = _point(lanelet, length, u)
+    return _onto(beside, beside_length, x, y)
 
-    # Measured on the lanelets as mapped, not inverted: ``s`` is.
-    mapped = lanelet.invert() if lanelet.inverted() else lanelet
-    x, y = _point_at(_centreline(mapped), _along(lanelet, length, u))
-    mapped_beside = beside.invert() if beside.inverted() else beside
-    s, _t = _arc(mapped_beside, x, y)
-    return _along(beside, beside_length, min(s, beside_length))
+
+def _mapped(lanelet: ConstLanelet) -> ConstLanelet:
+    """*lanelet* as mapped, not inverted: ``s`` is measured on it."""
+    return lanelet.invert() if lanelet.inverted() else lanelet
+
+
+def _point(lanelet: ConstLanelet, length: float, u: float) -> tuple[float, float]:
+    """The centreline point *u* metres along *lanelet*, the way it is travelled."""
+    # Imported here, as _lengths imports.
+    from ..trajectory.relative_lane import _centreline, _point_at  # noqa: PLC0415
+
+    return _point_at(_centreline(_mapped(lanelet)), _along(lanelet, length, u))
+
+
+def _onto(lanelet: ConstLanelet, length: float, x: float, y: float) -> float:
+    """Metres along *lanelet*, the way it is travelled, where ``(x, y)``
+    projects onto its centreline, clamped to its ends."""
+    # Imported here, as _lengths imports.
+    from ..trajectory.relative_lane import _arc  # noqa: PLC0415
+
+    s, _t = _arc(_mapped(lanelet), x, y)
+    return _along(lanelet, length, min(s, length))
 
 
 def _lane_changes(
