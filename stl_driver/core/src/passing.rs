@@ -751,25 +751,17 @@ pub enum SetOut {
 /// user at rest beside an ego moving straight on, for the kind that needs
 /// the most of those with lateral bounds given.
 fn rss_abreast_m(config: &StlDriverConfig) -> f64 {
-    use crate::road_users::{lateral_travel_m, rss_lateral_m, RoadUserKind};
+    use crate::road_users::{lateral_stop_s, lateral_travel_m, rss_lateral_m, RoadUserKind};
     let limits = &config.limits;
     let rho = limits.rss_response_s;
-    let ego = lateral_travel_m(
-        0.0,
-        limits.max_lat_accel_mps2,
-        limits.max_lat_accel_mps2,
-        rho,
-    );
-    [
-        RoadUserKind::Vehicle,
-        RoadUserKind::Bicycle,
-        RoadUserKind::Motorcycle,
-        RoadUserKind::Pedestrian,
-    ]
-    .into_iter()
-    .filter_map(|kind| config.road_users.lateral(kind))
-    .map(|[accel, brake]| rss_lateral_m(ego, lateral_travel_m(0.0, accel, brake, rho)))
-    .fold(0.0, f64::max)
+    let bound = limits.max_lat_accel_mps2;
+    let ego = lateral_travel_m(0.0, bound, bound, rho);
+    let beyond = lateral_stop_s(0.0, bound, bound, rho);
+    RoadUserKind::ALL
+        .into_iter()
+        .filter_map(|kind| config.road_users.of(kind).lateral())
+        .map(|other| rss_lateral_m(ego, other.travel_m(0.0, rho, beyond)))
+        .fold(0.0, f64::max)
 }
 
 /// How far sideways to go round `obstacle`, positive left, unclipped

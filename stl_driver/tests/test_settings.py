@@ -17,14 +17,17 @@ import pytest
 from stl_driver.config import (
     ACCEL_TRACKING_ERROR_MPS2,
     EGO_TRACKING_ERROR_M,
+    RSS_RESPONSE_S,
     Horizon,
     Limits,
     OptimizerConfig,
+    RoadUsers,
     STLDriverConfig,
     accel_tracking_error_mps2,
     config_from_mapping,
     config_to_json,
     ego_tracking_error_m,
+    rss_response_s,
 )
 from stl_driver.policy import EgoPolicy
 
@@ -282,6 +285,42 @@ def test_each_vehicle_has_its_own_box_tracking_error():
         EGO_TRACKING_ERROR_M["vehicle.tesla.model3"] = 0.1  # type: ignore[index]
     for vehicle, value in EGO_TRACKING_ERROR_M.items():
         assert 0.0 < value < 2.0, vehicle
+
+
+def test_each_vehicle_has_its_own_response_time():
+    """The ego's RSS response time is the vehicle's, measured from its runs
+    (`tools/measure_errors.py latency`); the default is the most measured."""
+    assert rss_response_s("vehicle.fuso.mitsubishi") == 0.15
+    assert Limits().rss_response_s == max(RSS_RESPONSE_S.values())
+    with pytest.raises(KeyError, match=r"vehicle\.tesla\.model3 is not measured.*latency"):
+        rss_response_s("vehicle.tesla.model3")
+
+
+@pytest.mark.road_users_checked
+def test_road_users_have_no_bounds_but_the_scenarios():
+    """Every bound of another road user is the scenario's: none by default,
+    and a kind with no lateral bound or no braking bound is refused."""
+    users = RoadUsers()
+    assert all(v is None for v in vars(users).values())
+    with pytest.raises(ValueError, match="vehicle_lateral_speed_max_mps"):
+        users.check("vehicle")
+    users = RoadUsers(vehicle_lateral_speed_max_mps=1.8)
+    with pytest.raises(ValueError, match="vehicle_decel_max_mps2"):
+        users.check("vehicle")
+    users = RoadUsers(vehicle_lateral_speed_max_mps=1.8, vehicle_decel_max_mps2=6.0)
+    users.check("vehicle")
+    with pytest.raises(ValueError, match="pedestrian_lateral"):
+        users.check("pedestrian")
+    RoadUsers(pedestrian_lateral_accel_max_mps2=1.0, pedestrian_decel_max_mps2=2.0).check(
+        "pedestrian"
+    )
+    with pytest.raises(ValueError, match="bicycle_lateral_decel_mps2 must be finite and positive"):
+        RoadUsers(bicycle_lateral_decel_mps2=0.0)
+    config = config_from_mapping({"road_users": {"vehicle_lateral_speed_max_mps": 1.8}})
+    assert config.road_users.vehicle_lateral_speed_max_mps == 1.8
+    # The ego's committed braking is the plans' own bound, not a setting.
+    with pytest.raises(ValueError, match="rss_brake_mps2 is no setting"):
+        config_from_mapping({"limits": {"rss_brake_mps2": 4.0}})
 
 
 def test_each_vehicle_has_its_own_tracking_error():

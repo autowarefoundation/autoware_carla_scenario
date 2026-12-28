@@ -25,6 +25,10 @@ fn config() -> StlDriverConfig {
     StlDriverConfig::default()
 }
 
+/// The hardest a lead vehicle may brake in these scenes, m/s²
+/// (`Scenario::lead_brake_mps2`).
+const LEAD_BRAKE_MPS2: f64 = 8.0;
+
 fn rules(config: &StlDriverConfig) -> RuleSet {
     RuleSet::new(build_rules(config).unwrap(), &DRIVING_COLUMNS).unwrap()
 }
@@ -517,8 +521,8 @@ fn rss_distance(speed: f64, lead_speed: f64, config: &StlDriverConfig) -> f64 {
     let rho = l.rss_response_s;
     let required = speed * rho
         + 0.5 * l.rss_response_accel_mps2 * rho * rho
-        + (speed + rho * l.rss_response_accel_mps2).powi(2) / (2.0 * l.rss_brake_mps2)
-        - lead_speed.powi(2) / (2.0 * l.rss_lead_brake_mps2);
+        + (speed + rho * l.rss_response_accel_mps2).powi(2) / (2.0 * l.max_decel_mps2)
+        - lead_speed.powi(2) / (2.0 * LEAD_BRAKE_MPS2);
     required.max(l.standstill_gap_m)
 }
 
@@ -605,7 +609,7 @@ fn a_lead_at_our_own_speed_needs_far_less_room_than_a_stopped_one() {
 fn a_stopped_lead_still_demands_the_full_stopping_distance() {
     let config = config();
     assert!((rss_distance(2.0, 12.0, &config) - config.limits.standstill_gap_m).abs() < 1e-12);
-    assert!(rss_distance(10.0, 0.0, &config) > 100.0 / (2.0 * config.limits.rss_brake_mps2));
+    assert!(rss_distance(10.0, 0.0, &config) > 100.0 / (2.0 * config.limits.max_decel_mps2));
 }
 
 #[test]
@@ -1215,7 +1219,8 @@ fn a_zone_seen_late_is_kept_by_braking_as_hard_as_it_needs() {
 /// ego's side: `collision_free` keeps the clearance from it, and, its kind
 /// given lateral bounds, the RSS lateral safe distance on top -- each side
 /// accelerating towards the other at its bound for `rss_response_s`, then
-/// braking out: `a rho^2` for each at rest. Ahead of the ego, out of the
+/// braking out: `a rho^2` for each at rest; or, bounded by a lateral speed
+/// alone, coming on at it. Ahead of the ego, out of the
 /// boxes' overlap along its heading, the safe distance is not asked for.
 #[test]
 fn a_road_user_beside_is_kept_the_rss_lateral_distance_from() {
@@ -1223,7 +1228,8 @@ fn a_road_user_beside_is_kept_the_rss_lateral_distance_from() {
     let mut config = config();
     let scenario = Scenario::at(0.0);
     let half_width = config.limits.ego_width_m / 2.0;
-    let beside = |x: f64, config: &StlDriverConfig, bounds: Option<[f64; 2]>| {
+    use stl_driver_core::road_users::Lateral;
+    let beside = |x: f64, config: &StlDriverConfig, bounds: Option<Lateral>| {
         let mut inputs = Scenario {
             actors: vec![(x, half_width + 1.2 + 0.5, 0.5)],
             ..scenario.clone()
@@ -1245,20 +1251,38 @@ fn a_road_user_beside_is_kept_the_rss_lateral_distance_from() {
         (plain - (1.2 - config.limits.clearance_m())).abs() < 1e-5,
         "{plain}"
     );
-    config.road_users.vehicle_lateral_accel_mps2 = Some(1.0);
-    config.road_users.vehicle_lateral_brake_mps2 = Some(1.0);
+    config.road_users.vehicle_lateral_accel_max_mps2 = Some(1.0);
+    config.road_users.vehicle_lateral_decel_mps2 = Some(1.0);
+    let by_accel = Lateral {
+        accel_max_mps2: Some(1.0),
+        decel_mps2: Some(1.0),
+        ..Lateral::default()
+    };
     let rho = config.limits.rss_response_s;
     let ego = config.limits.max_lat_accel_mps2 * rho * rho;
     let actor = 1.0 * rho * rho;
-    let kept = beside(x, &config, Some([1.0, 1.0]));
+    let kept = beside(x, &config, Some(by_accel));
     assert!(
         (kept - (plain - ego - actor)).abs() < 1e-4,
         "{kept} vs {plain}"
     );
     // Well ahead, no longer beside: the clearance alone.
-    let ahead = beside(x + 30.0, &config, Some([1.0, 1.0]));
+    let ahead = beside(x + 30.0, &config, Some(by_accel));
     let ahead_plain = beside(x + 30.0, &config, None);
     assert!((ahead - ahead_plain).abs() < 1e-12);
+    // A vehicle bounded by its lateral speed alone (R157's 1.8 m/s), with no
+    // lateral braking given: it comes on at that speed through the response
+    // and on for as long as the ego then takes to brake out the sideways
+    // speed it may have reached by then -- `a rho / a`, `rho` again.
+    let by_speed = Lateral {
+        speed_max_mps: Some(1.8),
+        ..Lateral::default()
+    };
+    let kept = beside(x, &config, Some(by_speed));
+    assert!(
+        (kept - (plain - ego - 1.8 * 2.0 * rho)).abs() < 1e-4,
+        "{kept} vs {plain}"
+    );
 }
 
 /// With the ego's heading given (`offset_slope0`), a plan's path sets out

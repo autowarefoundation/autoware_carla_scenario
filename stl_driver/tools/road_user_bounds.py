@@ -3,27 +3,28 @@ as stl_driver's ``road_users`` settings, or refuse.
 
 The driver keeps a fallback safe from every planned state against the worst
 other road users may do within the scenario's ranges (RSS; ``docs/RULES.md``,
-``collision_free``): the lateral safe distance needs, for each kind of road
-user in the scenario, the most it may accelerate sideways during the
-response time and the least it then brakes its sideways motion by. Those
-are the scenario's ranges, not the driver's, and none is invented here: a
-document is refused unless, for every kind of road user it places, it gives
-a range for both, as the parameters
+``collision_free`` and ``safe_headway``). Those are the scenario's -- its
+specification's ODD, overridden where the document gives a value -- not the
+driver's, and none is invented here: a document is refused unless, for every
+kind of road user it places, it gives a lateral bound and a braking bound.
+The parameters are named as the settings are:
 
-    <kind>_lateral_accel_mps2   (its max is the bound)
-    <kind>_lateral_brake_mps2   (its min is the bound)
+    <kind>_lateral_speed_max_mps    (its max is the bound)  } one of these
+    <kind>_lateral_accel_max_mps2   (its max is the bound)  }
+    <kind>_lateral_decel_mps2       (its min is the bound; may be left out)
+    <kind>_accel_max_mps2           (its max is the bound; may be left out)
+    <kind>_decel_max_mps2           (its max is the bound)
 
 with ``<kind>`` one of ``vehicle``, ``bicycle``, ``motorcycle``,
 ``pedestrian`` (the kinds the driver tells apart). Beside that, the
-longitudinal bounds a document does give are listed -- an action's
-``max_deceleration_mps2`` and a parameter ending ``_acceleration_ms2`` -- for
-what the RSS following distance (``limits.rss_lead_brake_mps2``) could be
-read from.
+longitudinal values a document gives for one actor -- an action's
+``max_deceleration_mps2`` and a parameter ending ``_acceleration_ms2`` -- are
+listed: what overrides the ODD's for that actor.
 
     python tools/road_user_bounds.py DOC.scenario.yaml ...
 
 prints, per document, the ``road_users`` settings or what is missing, and
-exits 1 if any document lacks a range; ``--json`` writes the whole table.
+exits 1 if any document lacks a bound; ``--json`` writes the whole table.
 """
 
 from __future__ import annotations
@@ -41,6 +42,16 @@ import yaml
 KINDS = ("vehicle", "bicycle", "motorcycle", "pedestrian")
 #: Document entity kinds that are not road users the bounds are asked for.
 NOT_ROAD_USERS = {"ego", "prop", "static", "misc", "obstacle"}
+#: Each setting of a kind, and the end of a parameter's range that bounds it.
+BOUNDS = (
+    ("lateral_speed_max_mps", "max"),
+    ("lateral_accel_max_mps2", "max"),
+    ("lateral_decel_mps2", "min"),
+    ("accel_max_mps2", "max"),
+    ("decel_max_mps2", "max"),
+)
+#: The settings one of which bounds a kind's sideways motion.
+LATERAL = ("lateral_speed_max_mps", "lateral_accel_max_mps2")
 
 
 def _entity_kinds(entity: dict[str, Any]) -> set[str]:
@@ -77,13 +88,13 @@ def bounds_of(path: str) -> dict[str, Any]:
     settings: dict[str, float] = {}
     missing: list[str] = []
     for kind in sorted(kinds):
-        accel = parameters.get(f"{kind}_lateral_accel_mps2")
-        brake = parameters.get(f"{kind}_lateral_brake_mps2")
-        if accel is None or "max" not in accel or brake is None or "min" not in brake:
+        for field, end in BOUNDS:
+            p = parameters.get(f"{kind}_{field}")
+            if p is not None and end in p:
+                settings[f"{kind}_{field}"] = float(p[end])
+        lateral = any(f"{kind}_{f}" in settings for f in LATERAL)
+        if not lateral or f"{kind}_decel_max_mps2" not in settings:
             missing.append(kind)
-            continue
-        settings[f"{kind}_lateral_accel_mps2"] = float(accel["max"])
-        settings[f"{kind}_lateral_brake_mps2"] = float(brake["min"])
     longitudinal = []
     for action in doc.get("actions", []) or []:
         decel = (action.get("params") or {}).get("max_deceleration_mps2")
@@ -123,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     for r in rows:
         name = os.path.basename(r["document"])
         if r["missing"]:
-            print(f"{name}: refused, no lateral range for {', '.join(r['missing'])}")
+            print(f"{name}: refused, no lateral or braking bound for {', '.join(r['missing'])}")
         else:
             print(f"{name}: road_users {json.dumps(r['road_users'])}")
     by_kind: dict[str, int] = {}

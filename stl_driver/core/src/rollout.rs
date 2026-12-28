@@ -88,6 +88,12 @@ pub struct RolloutInputs {
     pub lead_station_m: Vec<f64>,
     /// `(T,)` that vehicle's speed along the route; 0 when there is none.
     pub lead_speed_mps: Vec<f64>,
+    /// The hardest that vehicle may brake, m/s² (its kind's
+    /// `decel_max_mps2`, [`crate::road_users`]). `None`, not given: it may
+    /// stop at once, and the RSS following distance credits it no braking
+    /// distance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_brake_mps2: Option<f64>,
     /// Station of the stop line when a light governs us; `+inf` when none.
     #[serde(with = "jsonf::num")]
     pub stop_station_m: f64,
@@ -1529,8 +1535,8 @@ fn rss_lateral_extra_m(
     lateral: &EgoLateral,
     limits: &Limits,
 ) -> f64 {
-    use crate::road_users::{lateral_travel_m, rss_lateral_m};
-    let Some([accel, brake]) = inputs.actor_slices.get(a).and_then(|s| s.lateral_bounds) else {
+    use crate::road_users::{lateral_stop_s, lateral_travel_m, rss_lateral_m};
+    let Some(bounds) = inputs.actor_slices.get(a).and_then(|s| s.lateral_bounds) else {
         return 0.0;
     };
     let ActorShape::Box {
@@ -1566,9 +1572,13 @@ fn rss_lateral_extra_m(
     };
     let rho = limits.rss_response_s;
     let ego_bound = limits.max_lat_accel_mps2;
+    let ego_toward = side * lateral.velocity_mps;
+    // A road user with no lateral braking given goes on towards the ego for
+    // as long as the ego takes to have braked out its own sideways motion.
+    let beyond = lateral_stop_s(ego_toward, ego_bound, ego_bound, rho);
     rss_lateral_m(
-        lateral_travel_m(side * lateral.velocity_mps, ego_bound, ego_bound, rho),
-        lateral_travel_m(-side * actor_mps, accel, brake, rho),
+        lateral_travel_m(ego_toward, ego_bound, ego_bound, rho),
+        bounds.travel_m(-side * actor_mps, rho, beyond),
     )
 }
 
@@ -1839,8 +1849,8 @@ fn headway_slack<R: Real>(
     let lead_speed = inputs.lead_speed_mps[t].max(0.0);
     let rho = limits.rss_response_s;
     let accel = limits.rss_response_accel_mps2;
-    let brake = limits.rss_brake_mps2;
-    let lead_brake = limits.rss_lead_brake_mps2;
+    let brake = limits.max_decel_mps2;
+    let lead_brake = inputs.lead_brake_mps2.unwrap_or(f64::INFINITY);
     let reaction = speed * rho + 0.5 * accel * rho * rho;
     let ours = (speed + rho * accel).square() / (2.0 * brake);
     let required = (reaction + ours - lead_speed * lead_speed / (2.0 * lead_brake))

@@ -10,12 +10,23 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from stl_driver.config import STLDriverConfig
+from stl_driver.config import RoadUsers, STLDriverConfig
 
 
 @pytest.fixture(scope="session")
 def config() -> STLDriverConfig:
     return STLDriverConfig()
+
+
+@pytest.fixture(autouse=True)
+def _road_users_unbounded(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drive the actors of a test as the core plans against a road user whose
+    kind has no bounds given (no lateral safe distance; a lead that may stop
+    at once), rather than refuse them: a session refuses them
+    (`RoadUsers.check`), and these tests, older than the bounds, are of
+    other things. A test marked ``road_users_checked`` keeps the refusal."""
+    if request.node.get_closest_marker("road_users_checked") is None:
+        monkeypatch.setattr(RoadUsers, "check", lambda self, kind: None)
 
 
 def straight_route(length_m: float = 300.0, spacing_m: float = 2.0) -> np.ndarray:

@@ -28,6 +28,7 @@ from stl_driver import _core
 __all__ = [
     "ACCEL_TRACKING_ERROR_MPS2",
     "EGO_TRACKING_ERROR_M",
+    "RSS_RESPONSE_S",
     "Crosswalk",
     "Horizon",
     "Limits",
@@ -41,6 +42,7 @@ __all__ = [
     "MEASURE_ERRORS",
     "accel_tracking_error_mps2",
     "ego_tracking_error_m",
+    "rss_response_s",
     "config_from_json",
     "config_from_mapping",
     "config_to_json",
@@ -145,6 +147,39 @@ def ego_tracking_error_m(vehicle_type: str) -> float:
         return EGO_TRACKING_ERROR_M[vehicle_type]
     except KeyError:
         raise KeyError(_unmeasured(vehicle_type, "position", EGO_TRACKING_ERROR_M)) from None
+
+
+#: The ego's response time, s (`Limits.rss_response_s`): how long after a
+#: hazard appears the ego, by its CARLA blueprint, can be braking for it --
+#: the period plans are made at (a hazard seen just after a plan waits for
+#: the next) and the lag of the vehicle's acceleration behind the plan's
+#: command, on mini-carla / CARLA 1.0 under the ACS ``time_indexed`` tracker
+#: (``tools/measure_errors.py latency``): the lag that best fits the
+#: acceleration along the heading, while under way, to the acceleration the
+#: plan in force commands at the time into it, plus the tick (0.05 s) the
+#: lag is known to.
+#:
+#: * ``vehicle.fuso.mitsubishi``: 0.15 -- 0.1 s, -0.013 s, 137 runs of c64
+#:   (55 610 ticks; its logs have no acceleration, which is the centred
+#:   difference of the velocity).
+RSS_RESPONSE_S: Mapping[str, float] = MappingProxyType(
+    {
+        "vehicle.fuso.mitsubishi": 0.15,
+    }
+)
+
+
+def rss_response_s(vehicle_type: str) -> float:
+    """`Limits.rss_response_s` measured for the vehicle whose CARLA blueprint
+    is *vehicle_type* (`RSS_RESPONSE_S`).
+
+    Raises:
+        KeyError: For a vehicle not measured (``MEASURE_ERRORS latency``).
+    """
+    try:
+        return RSS_RESPONSE_S[vehicle_type]
+    except KeyError:
+        raise KeyError(_unmeasured(vehicle_type, "latency", RSS_RESPONSE_S)) from None
 
 
 def _unmeasured(vehicle_type: str, what: str, table: Mapping[str, Any]) -> str:
@@ -375,14 +410,18 @@ class Limits:
     #: required gap kept while following, and `safe_headway` reported violated
     #: with the lead 29 m away.
     #:
-    #: Response delay before our braking takes effect.
+    #: `b_min`, the braking the ego commits to, is the plans' own bound
+    #: (`max_decel_mps2`, a requirement's where a campaign sets it); `b_max`,
+    #: the hardest the lead may brake, its kind's ``decel_max_mps2``
+    #: (`RoadUsers`), the scenario's -- not given, the lead may stop at once.
+    #:
+    #: `rho`, the ego's response time, s: the period plans are made at and the
+    #: lag of the vehicle's acceleration behind a plan's command, measured
+    #: per vehicle (`RSS_RESPONSE_S`, `rss_response_s`); the default is the
+    #: most measured.
     rss_response_s: float = _default("limits", "rss_response_s")
     #: What we might still be doing during that delay.
     rss_response_accel_mps2: float = _default("limits", "rss_response_accel_mps2")
-    #: The braking we guarantee to apply afterwards.
-    rss_brake_mps2: float = _default("limits", "rss_brake_mps2")
-    #: The hardest the vehicle ahead might brake. Larger is more conservative.
-    rss_lead_brake_mps2: float = _default("limits", "rss_lead_brake_mps2")
     #: Never ride closer than this, whatever the arithmetic says.
     standstill_gap_m: float = _default("limits", "standstill_gap_m")
     #: Half-width of the corridor `lane_keeping` allows.
@@ -980,37 +1019,98 @@ class Crosswalk:
 
 @dataclass(frozen=True)
 class RoadUsers:
-    """What other road users may do sideways, by kind: the bounds of the RSS
-    lateral safe distance (``core/src/road_users.rs``; ``docs/RULES.md``,
-    ``collision_free``).
+    """What other road users may do, by kind: the bounds RSS reckons from
+    (``core/src/road_users.rs``; ``docs/RULES.md``, ``collision_free`` and
+    ``safe_headway``). The scenario's -- its specification's ODD, overridden
+    where its document gives a value -- never the driver's: every one is
+    ``None``, not given, by default.
 
-    For each kind, the most it may accelerate sideways towards the ego during
-    the response time (`Limits.rss_response_s`), and the least it then
-    brakes its sideways motion by, m/s². The scenario's bounds, not the
-    driver's: ``None`` is not given, and a road user of a kind with none is
-    kept the clearance alone. ``tools/road_user_bounds.py`` reads them from a
-    scenario's ranges, and refuses one with a kind it has no range for.
+    For each kind (``vehicle``, ``bicycle``, ``motorcycle``, ``pedestrian``):
+
+    * ``<kind>_lateral_speed_max_mps`` -- the fastest it may move sideways
+      towards the ego, m/s;
+    * ``<kind>_lateral_accel_max_mps2`` -- the hardest it may accelerate
+      sideways towards the ego, m/s² (one of the two is needed; given both,
+      the speed caps what the acceleration reaches);
+    * ``<kind>_lateral_decel_mps2`` -- the least it brakes its sideways
+      motion by once it responds, m/s²; not given, it goes on at the speed
+      it has reached for as long as the ego takes to brake out its own;
+    * ``<kind>_accel_max_mps2`` -- the hardest it may accelerate along its
+      way, m/s²;
+    * ``<kind>_decel_max_mps2`` -- the hardest it may brake along its way,
+      m/s², positive: the lead's ``b_max`` in the RSS following distance.
+
+    A session refuses a road user of a kind with no lateral bound or no
+    ``decel_max_mps2`` (`check`, ``EgoPolicy.drive``).
     """
 
-    vehicle_lateral_accel_mps2: float | None = _default("road_users", "vehicle_lateral_accel_mps2")
-    vehicle_lateral_brake_mps2: float | None = _default("road_users", "vehicle_lateral_brake_mps2")
-    bicycle_lateral_accel_mps2: float | None = _default("road_users", "bicycle_lateral_accel_mps2")
-    bicycle_lateral_brake_mps2: float | None = _default("road_users", "bicycle_lateral_brake_mps2")
-    motorcycle_lateral_accel_mps2: float | None = _default(
-        "road_users", "motorcycle_lateral_accel_mps2"
+    vehicle_lateral_speed_max_mps: float | None = _default(
+        "road_users", "vehicle_lateral_speed_max_mps"
     )
-    motorcycle_lateral_brake_mps2: float | None = _default(
-        "road_users", "motorcycle_lateral_brake_mps2"
+    vehicle_lateral_accel_max_mps2: float | None = _default(
+        "road_users", "vehicle_lateral_accel_max_mps2"
     )
-    pedestrian_lateral_accel_mps2: float | None = _default(
-        "road_users", "pedestrian_lateral_accel_mps2"
+    vehicle_lateral_decel_mps2: float | None = _default("road_users", "vehicle_lateral_decel_mps2")
+    vehicle_accel_max_mps2: float | None = _default("road_users", "vehicle_accel_max_mps2")
+    vehicle_decel_max_mps2: float | None = _default("road_users", "vehicle_decel_max_mps2")
+    bicycle_lateral_speed_max_mps: float | None = _default(
+        "road_users", "bicycle_lateral_speed_max_mps"
     )
-    pedestrian_lateral_brake_mps2: float | None = _default(
-        "road_users", "pedestrian_lateral_brake_mps2"
+    bicycle_lateral_accel_max_mps2: float | None = _default(
+        "road_users", "bicycle_lateral_accel_max_mps2"
     )
+    bicycle_lateral_decel_mps2: float | None = _default("road_users", "bicycle_lateral_decel_mps2")
+    bicycle_accel_max_mps2: float | None = _default("road_users", "bicycle_accel_max_mps2")
+    bicycle_decel_max_mps2: float | None = _default("road_users", "bicycle_decel_max_mps2")
+    motorcycle_lateral_speed_max_mps: float | None = _default(
+        "road_users", "motorcycle_lateral_speed_max_mps"
+    )
+    motorcycle_lateral_accel_max_mps2: float | None = _default(
+        "road_users", "motorcycle_lateral_accel_max_mps2"
+    )
+    motorcycle_lateral_decel_mps2: float | None = _default(
+        "road_users", "motorcycle_lateral_decel_mps2"
+    )
+    motorcycle_accel_max_mps2: float | None = _default("road_users", "motorcycle_accel_max_mps2")
+    motorcycle_decel_max_mps2: float | None = _default("road_users", "motorcycle_decel_max_mps2")
+    pedestrian_lateral_speed_max_mps: float | None = _default(
+        "road_users", "pedestrian_lateral_speed_max_mps"
+    )
+    pedestrian_lateral_accel_max_mps2: float | None = _default(
+        "road_users", "pedestrian_lateral_accel_max_mps2"
+    )
+    pedestrian_lateral_decel_mps2: float | None = _default(
+        "road_users", "pedestrian_lateral_decel_mps2"
+    )
+    pedestrian_accel_max_mps2: float | None = _default("road_users", "pedestrian_accel_max_mps2")
+    pedestrian_decel_max_mps2: float | None = _default("road_users", "pedestrian_decel_max_mps2")
 
     def __post_init__(self) -> None:
         _validate(self)
+
+    def check(self, kind: str) -> None:
+        """Refuse a road user of *kind* (``vehicle``, ``bicycle``,
+        ``motorcycle``, ``pedestrian``) whose bounds RSS needs and these do
+        not give.
+
+        Raises:
+            ValueError: Naming the setting not given.
+        """
+        lateral = (
+            getattr(self, f"{kind}_lateral_speed_max_mps"),
+            getattr(self, f"{kind}_lateral_accel_max_mps2"),
+        )
+        if lateral == (None, None):
+            raise ValueError(
+                f"a {kind} is in view and road_users gives neither "
+                f"{kind}_lateral_speed_max_mps nor {kind}_lateral_accel_max_mps2: how it "
+                "may move sideways is the scenario's to bound (its ODD, or the document)"
+            )
+        if getattr(self, f"{kind}_decel_max_mps2") is None:
+            raise ValueError(
+                f"a {kind} is in view and road_users gives no {kind}_decel_max_mps2: how "
+                "hard it may brake is the scenario's to bound (its ODD, or the document)"
+            )
 
 
 @dataclass(frozen=True)

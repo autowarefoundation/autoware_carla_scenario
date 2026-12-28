@@ -611,28 +611,39 @@ on their nominal prediction, and the worst they may do within the
 scenario's ranges is answered by RSS -- along the route the following
 distance (`headway`), across it the lateral safe distance below.
 
-**RSS lateral.**  From a road user whose kind has lateral bounds given
-(`road_users`: `<kind>_lateral_accel_mps2` and `<kind>_lateral_brake_mps2`
-for vehicle, bicycle, motorcycle, pedestrian) and that is beside the ego on
-a row -- the two boxes overlapping along the ego's heading, where no
+**RSS lateral.**  From a road user whose kind has a lateral bound given
+(`road_users`, for vehicle, bicycle, motorcycle, pedestrian:
+`<kind>_lateral_speed_max_mps` or `<kind>_lateral_accel_max_mps2`, and
+optionally `<kind>_lateral_decel_mps2`) and that is beside the ego on a
+row -- the two boxes overlapping along the ego's heading, where no
 longitudinal distance keeps them apart -- the rule keeps the clearance and
 the RSS lateral safe distance (Shalev-Shwartz, Shammah & Shashua 2017,
 Definition 4) on top:
 
-    d_lat = [ T(u_ego, a_ego, b_ego) + T(u_other, a_other, b_other) ]_+
-    T(u, a, b) = u rho + a rho^2 / 2 + w |w| / 2 b,   w = u + rho a
+    d_lat = [ T_ego + T_other ]_+
+    T_ego   = u rho + a rho^2 / 2 + w |w| / 2 a,   w = u + rho a,  a = max_lat_accel_mps2
+    T_other = the way it comes towards the ego in rho, then braking out
 
 `u` each side's sideways speed towards the other in the road's frame (the
 ego's as the plan moves it, the other's as its prediction moves it between
-rows), `rho` `rss_response_s`; the ego's `a` and `b` both
-`max_lat_accel_mps2`, the other's its kind's.  The clearance stands for the
-paper's fluctuation margin `mu`.  A pass's shift keeps the distance from a
-road user at rest beside an ego moving straight on
-(`PassGeometry::rss_abreast_m`, the largest of the kinds given).  A kind
-with no bounds given is kept the clearance alone: the bounds are the
-scenario's, and `tools/road_user_bounds.py`, which reads them from a
-document's ranges into these settings, refuses a document with a kind it
-has no range for rather than the driver inventing one.
+rows), `rho` `rss_response_s`.  Through the response the other speeds up
+towards the ego at its `lateral_accel_max_mps2` -- with only a speed bound,
+it is at `lateral_speed_max_mps` at once -- never past
+`lateral_speed_max_mps`; then it brakes that out at `lateral_decel_mps2`
+or, with none given, goes on at the speed it has reached for as long as the
+ego takes to brake out its own sideways speed (`w / a`), the span of the
+check.  For a vehicle at R157's 1.8 m/s beside an ego at rest across:
+`1.8 * 2 rho`.  The clearance stands for the paper's fluctuation margin
+`mu`.  A pass's shift keeps the distance from a road user at rest beside an
+ego moving straight on (`PassGeometry::rss_abreast_m`, the largest of the
+kinds given).
+
+The bounds are the scenario's -- its specification's ODD, overridden where
+the document gives a value -- never the driver's: there are none by default,
+and a session refuses a road user of a kind with no lateral bound or no
+`decel_max_mps2` (`RoadUsers.check`, `EgoPolicy.drive`;
+`tools/road_user_bounds.py` refuses such a document beforehand).  The core,
+asked to plan against one all the same, keeps it the clearance alone.
 
 Perception still lays each actor out as discs along its body -- as many as a
 stated bound on how much wider they would make it (0.15 m) asks for, shared
@@ -702,10 +713,17 @@ right now, we could still stop behind it after a response delay,
 d = v·ρ + a·ρ²/2 + (v + ρ·a)² / 2·b_min − v_lead² / 2·b_max ,   d ≥ standstill_gap_m
 ```
 
-with `ρ = rss_response_s` (0.5 s), `a = rss_response_accel_mps2` (2 m/s²),
-`b_min = rss_brake_mps2` (4 m/s²), `b_max = rss_lead_brake_mps2` (8 m/s²) and
-`standstill_gap_m` 2.5 m.  The last term credits the lead for its own braking,
-so at 8 m/s a lead at the same speed asks for 10.4 m and a stopped one 14.4 m.
+with `ρ = rss_response_s` -- the ego's response time, measured per vehicle
+(`stl_driver.config.RSS_RESPONSE_S`, 0.15 s: plans every 0.1 s and a lag
+within the 0.05 s tick; `tools/measure_errors.py latency`) --
+`a = rss_response_accel_mps2` (2 m/s²), `b_min` the braking the ego commits
+to, the plans' own bound `max_decel_mps2` (a requirement's, where a
+campaign sets it), `b_max` the hardest the lead may brake, its kind's
+`road_users.<kind>_decel_max_mps2` -- the scenario's; not given, the lead
+may stop at once and the last term is 0 -- and `standstill_gap_m` 2.5 m.
+The last term credits the lead for its own braking: at 8 m/s, with
+`ρ = 0.5 s`, `b_min = 4` and `b_max = 8 m/s²`, a lead at the same speed asks
+for 10.4 m and a stopped one 14.4 m.
 `headway_slack` is the bumper-to-bumper gap less `d`: from the ego's front
 bumper (`ego_rear_axle_to_centre_m + ego_length_m / 2`, 3.75 m ahead of the
 rear axle the rig frame is anchored at) to the lead's rear edge.

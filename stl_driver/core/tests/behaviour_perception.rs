@@ -15,8 +15,14 @@ use stl_driver_core::rollout::N_PARAMS;
 use stl_driver_core::signals::col;
 use stl_driver_core::StlDriverConfig;
 
+/// The hardest a lead vehicle may brake in these scenes, m/s²
+/// (`road_users.vehicle_decel_max_mps2`).
+const LEAD_BRAKE_MPS2: f64 = 8.0;
+
 fn config() -> StlDriverConfig {
-    StlDriverConfig::default()
+    let mut config = StlDriverConfig::default();
+    config.road_users.vehicle_decel_max_mps2 = Some(LEAD_BRAKE_MPS2);
+    config
 }
 
 fn close(a: f64, b: f64, tol: f64) {
@@ -267,8 +273,8 @@ fn the_following_distance_is_kept_from_the_front_bumper() {
     let rho = l.rss_response_s;
     let required = speed * rho
         + 0.5 * l.rss_response_accel_mps2 * rho * rho
-        + (speed + rho * l.rss_response_accel_mps2).powi(2) / (2.0 * l.rss_brake_mps2)
-        - speed * speed / (2.0 * l.rss_lead_brake_mps2);
+        + (speed + rho * l.rss_response_accel_mps2).powi(2) / (2.0 * l.max_decel_mps2)
+        - speed * speed / (2.0 * LEAD_BRAKE_MPS2);
     let f = forecast(&[actor(
         ego_front_m() + required + 2.25,
         0.0,

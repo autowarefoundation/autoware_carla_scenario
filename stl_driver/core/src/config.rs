@@ -94,6 +94,11 @@ impl Horizon {
 /// own; a vehicle not measured is refused there.
 pub const EGO_TRACKING_ERROR_DEFAULT_M: f64 = 0.942;
 
+/// The default [`Limits::rss_response_s`], s: the most measured of any
+/// vehicle (`stl_driver.config.RSS_RESPONSE_S`: 0.1 s between plans and a
+/// lag within the 0.05 s tick, for fuso).
+pub const RSS_RESPONSE_DEFAULT_S: f64 = 0.15;
+
 /// The physical and legal envelope the rules assert.
 ///
 /// These are the numbers that give the specification its meaning; a reader
@@ -162,19 +167,22 @@ pub struct Limits {
     /// `d = v_r*rho + a*rho^2/2 + (v_r + rho*a)^2 / 2*b_min - v_f^2 / 2*b_max`
     ///
     /// The last term credits the lead for the distance its own braking takes,
-    /// which a fixed time headway leaves out. Response delay before our
-    /// braking takes effect.
+    /// which a fixed time headway leaves out. `b_min` is the braking the
+    /// ego commits to, the plans' own bound (`max_decel_mps2`, which a
+    /// campaign sets to its requirement's); `b_max` the lead's kind's
+    /// `decel_max_mps2` (`road_users`), the scenario's -- not given, the lead
+    /// may stop at once and is credited none.
+    ///
+    /// `rho`, this: the ego's response time, s -- the period plans are made
+    /// at and the lag of the vehicle's acceleration behind a plan's command.
+    /// A property of the vehicle and of what tracks the plan: measured, not
+    /// chosen (`tools/measure_errors.py latency`; per vehicle,
+    /// `stl_driver.config.RSS_RESPONSE_S`). The default is the most measured.
     #[serde(with = "crate::jsonf::num")]
     pub rss_response_s: f64,
     /// What we might still be doing during that delay.
     #[serde(with = "crate::jsonf::num")]
     pub rss_response_accel_mps2: f64,
-    /// The braking we guarantee to apply afterwards.
-    #[serde(with = "crate::jsonf::num")]
-    pub rss_brake_mps2: f64,
-    /// The hardest the vehicle ahead might brake. Larger is more conservative.
-    #[serde(with = "crate::jsonf::num")]
-    pub rss_lead_brake_mps2: f64,
     /// Never ride closer than this, whatever the arithmetic says.
     #[serde(with = "crate::jsonf::num")]
     pub standstill_gap_m: f64,
@@ -354,10 +362,8 @@ impl Default for Limits {
             route_ends_within_m: 60.0,
             collision_margin_m: 0.0,
             ego_tracking_error_m: EGO_TRACKING_ERROR_DEFAULT_M,
-            rss_response_s: 0.5,
+            rss_response_s: RSS_RESPONSE_DEFAULT_S,
             rss_response_accel_mps2: 2.0,
-            rss_brake_mps2: 4.0,
-            rss_lead_brake_mps2: 8.0,
             standstill_gap_m: 2.5,
             lane_half_width_m: 1.2,
             road_edge_margin_m: 0.15,

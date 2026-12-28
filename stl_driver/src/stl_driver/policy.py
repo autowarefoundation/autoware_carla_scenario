@@ -1093,6 +1093,11 @@ class EgoPolicy(BaseDriver):
 
         notes: list[str] = []
         step_input = _step_input(ctx, route, anchor, speed_mps, accel_mps2, notes)
+        # RSS keeps the ego safe from what each road user may do within the
+        # scenario's bounds, which the driver has none of its own of: a road
+        # user of a kind the settings give none for refuses the step.
+        for kind in sorted({road_user_kind(actor) for actor in step_input.get("actors", ())}):
+            self.config.road_users.check(kind)
         if notes:
             self._actor_readings.record(notes)
         junction = _junction_ahead(ctx, route, anchor)
@@ -1329,6 +1334,16 @@ def _actor(actor: Any, notes: list[str] | None = None) -> dict[str, Any] | None:
     if type_id in CARLA_BICYCLE_BLUEPRINTS or type_id in CARLA_MOTORCYCLE_BLUEPRINTS:
         read["two_wheeler"] = True
     return read
+
+
+def road_user_kind(actor: Mapping[str, Any]) -> str:
+    """The kind of road user an actor of the step input is, as `RoadUsers`
+    bounds it (``perception::Actor::kind`` in the core): a cyclist is a
+    pedestrian and a two-wheeler, a motorcyclist a two-wheeler alone."""
+    pedestrian, two_wheeler = bool(actor.get("pedestrian")), bool(actor.get("two_wheeler"))
+    if two_wheeler:
+        return "bicycle" if pedestrian else "motorcycle"
+    return "pedestrian" if pedestrian else "vehicle"
 
 
 def _trajectory(points: list[dict[str, Any]]) -> Trajectory:

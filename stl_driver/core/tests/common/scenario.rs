@@ -134,6 +134,8 @@ impl Scenario {
             ego_disc_radius: ego_radius,
             lead_station_m: vec![self.lead_station_m; n_steps],
             lead_speed_mps: vec![self.lead_speed_mps; n_steps],
+            // The hardest the lead may brake: 8 m/s² in every scene here.
+            lead_brake_mps2: Some(8.0),
             stop_station_m: self.stop_station_m,
             light_gate: if self.light_active { gate } else { -gate },
             sign_station_m: self.sign_station_m,

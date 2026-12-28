@@ -792,6 +792,38 @@ def test_actors_reach_the_policy(policy):
     assert result.debug_scalars["min_clearance_m"] < 50.0
 
 
+@pytest.mark.road_users_checked
+def test_a_road_user_of_a_kind_with_no_bounds_refuses_the_step():
+    """RSS keeps the ego safe from what another road user may do within the
+    scenario's bounds, which the driver has none of its own of: a car in
+    view with none given for vehicles refuses the step, naming the setting;
+    given them, it is driven."""
+    data = CarlaRendererData(
+        ego_traffic_light=TrafficLightState.TRAFFIC_LIGHT_STATE_NONE,
+        ego_traffic_light_distance_m=-1.0,
+        speed_limit_mps=13.9,
+        actors=[
+            CarlaActorState(
+                track_id="a",
+                type_id="vehicle.tesla.model3",
+                pose_local_to_aabb=PoseProto(
+                    vec=Vec3(x=25.0, y=0.0, z=0.0),
+                    quat=QuatProto(w=1.0, x=0.0, y=0.0, z=0.0),
+                ),
+                aabb=AABB(size_x=4.5, size_y=2.0, size_z=1.6),
+                dynamic_state=DynamicState(linear_velocity=Vec3(x=0.0, y=0.0, z=0.0)),
+            )
+        ],
+    )
+    with pytest.raises(ValueError, match="vehicle_lateral_speed_max_mps"):
+        EgoPolicy().drive(context(route=straight_route(), renderer_data=data))
+    bounded = EgoPolicy(
+        config={"road_users": {"vehicle_lateral_speed_max_mps": 1.8, "vehicle_decel_max_mps2": 6.0}}
+    )
+    result = bounded.drive(context(route=straight_route(), renderer_data=data))
+    assert result.debug_scalars["n_actor_discs"] >= 2.0
+
+
 def test_a_failed_warm_up_is_logged_not_swallowed(caplog):
     """It must not stop a session starting, but it used to vanish without a
     trace -- and whatever broke it breaks the first step too."""

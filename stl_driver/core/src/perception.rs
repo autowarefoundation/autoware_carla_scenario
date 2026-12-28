@@ -66,12 +66,12 @@ pub struct ActorSlice {
     pub ahead_m: f64,
     pub half_length_m: f64,
     pub half_width_m: f64,
-    /// `[accel, brake]` sideways of the road user the slice is of, m/s²
-    /// ([`crate::road_users::RoadUsers::lateral`]): what the RSS lateral
-    /// safe distance from it is reckoned from; `None` where its kind has
-    /// none given, and it is then not reckoned.
+    /// How the road user the slice is of may move sideways
+    /// ([`crate::road_users::Bounds::lateral`]): what the RSS lateral safe
+    /// distance from it is reckoned from; `None` where its kind has none
+    /// given, and it is then not reckoned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lateral_bounds: Option<[f64; 2]>,
+    pub lateral_bounds: Option<crate::road_users::Lateral>,
 }
 
 /// The slices of a `length_m` by `width_m` box that its `n` discs
@@ -376,6 +376,9 @@ pub struct ActorForecast {
     pub lead_station_m: Vec<f64>,
     /// `(T,)` that vehicle's speed along the route; 0 where none.
     pub lead_speed_mps: Vec<f64>,
+    /// The hardest that vehicle may brake, m/s²: its kind's
+    /// `decel_max_mps2` ([`crate::road_users`]); `None` where not given.
+    pub lead_brake_mps2: Option<f64>,
     /// How many actors the forecast came from.
     pub n_actors: usize,
 }
@@ -449,6 +452,7 @@ pub fn forecast_actors(
             slices: Vec::new(),
             lead_station_m: vec![f64::INFINITY; n_steps],
             lead_speed_mps: vec![0.0; n_steps],
+            lead_brake_mps2: None,
             n_actors: 0,
         };
     }
@@ -461,7 +465,7 @@ pub fn forecast_actors(
     let n_per_actor = boxes.disc_offsets.first().map_or(0, Vec::len);
     for (k, slice) in shapes.1.iter_mut().enumerate() {
         if let Some(actor) = actors.get(k / n_per_actor.max(1)) {
-            slice.lateral_bounds = config.road_users.lateral(actor.kind());
+            slice.lateral_bounds = config.road_users.of(actor.kind()).lateral();
         }
     }
     boxes.heading_unknown = actors.iter().map(|a| a.heading_unknown).collect();
@@ -481,8 +485,11 @@ pub fn forecast_actors(
                 .collect()
         })
         .collect();
-    let (lead_station, lead_speed) =
+    let (lead_station, lead_speed, followed) =
         lead_station(&boxes, &in_lane, &along, table, station0_m, config);
+    let lead_brake_mps2 = followed
+        .and_then(|f| actors.get(f))
+        .and_then(|a| config.road_users.of(a.kind()).decel_max_mps2);
     drop_traffic_out_of_lane(&mut discs, &mut radii, &mut shapes, &offsets, config);
     drop_traffic_behind(&mut discs, &config.limits);
     drop_traffic_out_of_reach(
@@ -499,6 +506,7 @@ pub fn forecast_actors(
         slices,
         lead_station_m: lead_station,
         lead_speed_mps: lead_speed,
+        lead_brake_mps2,
         n_actors: actors.len(),
     }
 }
@@ -744,11 +752,11 @@ fn lead_station(
     table: &RouteTable,
     station0_m: f64,
     config: &StlDriverConfig,
-) -> (Vec<f64>, Vec<f64>) {
+) -> (Vec<f64>, Vec<f64>, Option<usize>) {
     let limits = &config.limits;
     let n_steps = in_lane.len();
     let n_actors = boxes.lengths.len();
-    let none = (vec![f64::INFINITY; n_steps], vec![0.0; n_steps]);
+    let none = (vec![f64::INFINITY; n_steps], vec![0.0; n_steps], None);
     if n_actors == 0 {
         return none;
     }
@@ -795,7 +803,7 @@ fn lead_station(
             speed.push(0.0);
         }
     }
-    (lead, speed)
+    (lead, speed, Some(f))
 }
 
 /// Keep only the discs (columns) `keep` marks.

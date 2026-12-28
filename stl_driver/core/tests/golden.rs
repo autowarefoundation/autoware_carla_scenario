@@ -72,8 +72,28 @@ fn recorded() -> StlDriverConfig {
     let mut config = StlDriverConfig::default();
     config.limits.collision_margin_m = 0.6;
     config.limits.ego_tracking_error_m = 0.0;
+    config.limits.rss_response_s = 0.5;
     config.passing.side_margin_m = 0.6;
+    // Every lead braked at most at 8 m/s² then (`rss_lead_brake_mps2`).
+    let u = &mut config.road_users;
+    u.vehicle_decel_max_mps2 = Some(RECORDED_LEAD_BRAKE_MPS2);
+    u.bicycle_decel_max_mps2 = Some(RECORDED_LEAD_BRAKE_MPS2);
+    u.motorcycle_decel_max_mps2 = Some(RECORDED_LEAD_BRAKE_MPS2);
+    u.pedestrian_decel_max_mps2 = Some(RECORDED_LEAD_BRAKE_MPS2);
     config
+}
+
+/// The hardest a lead could brake when the fixtures were recorded, m/s².
+const RECORDED_LEAD_BRAKE_MPS2: f64 = 8.0;
+
+/// A fixture's rollout inputs, recorded before a lead's braking bound was
+/// an input of its own: the bound every lead had then.
+fn recorded_inputs(v: &Value) -> RolloutInputs {
+    let mut inputs: RolloutInputs = de(v);
+    inputs
+        .lead_brake_mps2
+        .get_or_insert(RECORDED_LEAD_BRAKE_MPS2);
+    inputs
 }
 
 fn load(name: &str) -> Value {
@@ -433,7 +453,7 @@ fn check_rollout_case(name: &str) {
     let fixture = load(&format!("rollout_{name}"));
     let config = recorded();
     let rules = driving(&config);
-    let inputs: RolloutInputs = de(&fixture["inputs"]);
+    let inputs = recorded_inputs(&fixture["inputs"]);
     let temperatures = vecf(&fixture["temperatures"]);
     let gradient_temperatures = vecf(&fixture["gradient_temperatures"]);
     for (k, result) in fixture["results"].as_array().unwrap().iter().enumerate() {
@@ -638,7 +658,7 @@ fn the_search_is_pythons_given_the_same_seeds() {
     let optimizer = Optimizer::with_seeds(driving(&config), config.clone(), seeds);
     for case in fixture["cases"].as_array().unwrap() {
         let what = format!("{} warm={}", case["case"], !case["warm_start"].is_null());
-        let inputs: RolloutInputs = de(&case["inputs"]);
+        let inputs = recorded_inputs(&case["inputs"]);
         let warm = (!case["warm_start"].is_null()).then(|| Plan {
             params: params(&case["warm_start"]),
             envelope: Envelope::Comfort,
@@ -782,7 +802,7 @@ fn rewrite_the_rollout_and_search_fixtures() {
     ] {
         let file = format!("rollout_{name}");
         let mut fixture = load(&file);
-        let inputs: RolloutInputs = de(&fixture["inputs"]);
+        let inputs = recorded_inputs(&fixture["inputs"]);
         let temperatures = vecf(&fixture["temperatures"]);
         let gradient_temperatures = vecf(&fixture["gradient_temperatures"]);
         for result in fixture["results"].as_array_mut().unwrap() {
@@ -859,7 +879,7 @@ fn rewrite_the_rollout_and_search_fixtures() {
         .collect();
     let optimizer = Optimizer::with_seeds(driving(&config), config.clone(), seeds);
     for case in fixture["cases"].as_array_mut().unwrap() {
-        let inputs: RolloutInputs = de(&case["inputs"]);
+        let inputs = recorded_inputs(&case["inputs"]);
         let warm = (!case["warm_start"].is_null()).then(|| Plan {
             params: params(&case["warm_start"]),
             envelope: Envelope::Comfort,
