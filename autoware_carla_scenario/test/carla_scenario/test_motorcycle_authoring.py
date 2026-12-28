@@ -12,7 +12,6 @@ from __future__ import annotations
 from typing import Any
 from unittest import mock
 
-import pytest
 
 from autoware_carla_scenario import declarative
 from autoware_carla_scenario.authoring.compiler import compile_document
@@ -75,11 +74,19 @@ class TestTheDocument:
         document = _document(vehicle_type="walker.pedestrian.0015")
         assert _errors_on(document, "vehicle_type")
 
-    @pytest.mark.parametrize("vehicle_type", [AUTO_MODEL, "vehicle.yamaha.yzf"])
-    def test_a_size_is_refused(self, vehicle_type: str) -> None:
-        """A motorcycle is never chosen by its size, so nothing would read one."""
+    def test_a_size_chooses_an_auto_one(self) -> None:
+        """``auto`` with a size is the server's motorcycle nearest it."""
         document = _document(
-            vehicle_type=vehicle_type, size={"length": 2.0, "width": 0.8}
+            vehicle_type=AUTO_MODEL,
+            size={"length": {"min": 1.65, "max": 2.615}, "width": {"max": 0.96}},
+        )
+        assert _errors_on(document, "size") == []
+
+    def test_a_size_on_a_named_one_is_refused(self) -> None:
+        """A named blueprint is never chosen by its size: nothing would read
+        one."""
+        document = _document(
+            vehicle_type="vehicle.yamaha.yzf", size={"length": 2.0, "width": 0.8}
         )
         assert _errors_on(document, "size")
 

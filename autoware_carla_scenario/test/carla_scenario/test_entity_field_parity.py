@@ -145,7 +145,9 @@ def built_entities(document: ScenarioDocument) -> dict[str, Any]:
         mock.patch.object(
             fit,
             "fitted_vehicle",
-            side_effect=lambda world, length, width: f"vehicle.fit_{length}x{width}",
+            side_effect=lambda world, length, width, **_: (
+                f"vehicle.fit_{length}x{width}"
+            ),
         ),
     ):
         for entity in scenario._compiled.npcs:
@@ -262,11 +264,14 @@ def _cases() -> Iterator[tuple[str, str, str, Mutation, Mutation]]:
             _nothing,
             _set(vehicle_type="walker.pedestrian.0002" if walker else model[kind]),
         )
+        # Beside a named blueprint (a motorcycle's and a bicycle's are auto
+        # by default, which a size chooses by).
+        two_wheeler = kind in ("motorcycle", "bicycle")
         yield (
             kind,
             "size",
             "refused",
-            _nothing,
+            _set(vehicle_type=model[kind]) if two_wheeler else _nothing,
             _set(size=EntitySize(length=4.5, width=1.8)),
         )
         yield (
@@ -335,15 +340,17 @@ def _cases() -> Iterator[tuple[str, str, str, Mutation, Mutation]]:
             _both(_searched(), _derived_offset(10.0)),
             _derived_offset(15.0),
         )
-    # A size is read to choose an ``auto`` vehicle, and for nothing else.
+    # A size is read to choose an ``auto`` vehicle, motorcycle or bicycle,
+    # and for nothing else.
     auto = _set(vehicle_type=AUTO_MODEL, size=EntitySize(length=4.5, width=1.8))
-    yield (
-        "vehicle",
-        "size",
-        "carried",
-        auto,
-        _set(size=EntitySize(length=12.0, width=2.5)),
-    )
+    for kind in ("vehicle", "motorcycle", "bicycle"):
+        yield (
+            kind,
+            "size",
+            "carried",
+            auto,
+            _set(size=EntitySize(length=12.0, width=2.5)),
+        )
 
 
 CASES = list(_cases())
