@@ -11,9 +11,9 @@ from typing import Any, Callable, Dict, List, Optional
 
 import pytest
 
-from autoware_carla_scenario import npc_collisions
+from autoware_carla_scenario import collision_events
 from autoware_carla_scenario.metric_frames import FrameRecorder
-from autoware_carla_scenario.npc_collisions import NpcCollisionMonitor
+from autoware_carla_scenario.collision_events import CollisionEventMonitor
 from autoware_carla_scenario.scenario_runner import _destroy_all_dynamic_actors
 
 _CONF = (
@@ -152,7 +152,7 @@ class TestFrameRecorder:
 
 @pytest.fixture
 def monitor() -> Any:
-    made = NpcCollisionMonitor(despawn_fallen_after_s=None)
+    made = CollisionEventMonitor(despawn_fallen_after_s=None)
     yield made
     made.close()
 
@@ -161,7 +161,7 @@ def _event(other: Any) -> Any:
     return SimpleNamespace(frame=7, other_actor=other, normal_impulse=_vector(300.0))
 
 
-class TestNpcCollisionMonitor:
+class TestCollisionEventMonitor:
     @pytest.mark.parametrize("role", _EGO_ROLES)
     def test_a_sensor_is_attached_to_the_ego_too(self, monitor: Any, role: str) -> None:
         """The ego's own sensor is the one that hears it hit a walker."""
@@ -214,7 +214,7 @@ class TestNpcCollisionMonitor:
 
     @pytest.mark.parametrize("role", ["ego", "hero"])
     def test_an_explicit_native_ego_role_is_read_as_the_ego(self, role: str) -> None:
-        made = NpcCollisionMonitor(ego_role=role, despawn_fallen_after_s=None)
+        made = CollisionEventMonitor(ego_role=role, despawn_fallen_after_s=None)
         try:
             ego, npc = _Vehicle(1, "Ego"), _Vehicle(2, "car1")
             made._scan(_World([ego, npc]))
@@ -236,7 +236,7 @@ class TestNpcCollisionMonitor:
 
     @pytest.mark.parametrize("role", ["ego", "hero"])
     def test_name_of_reads_the_native_ego_as_ego(self, role: str) -> None:
-        assert npc_collisions._name_of(_Vehicle(1, role)) == "Ego"  # type: ignore[arg-type]
+        assert collision_events._name_of(_Vehicle(1, role)) == "Ego"  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------------------

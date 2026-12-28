@@ -940,7 +940,7 @@ A vehicle driven by the framework's own controller (`follow` mode, a final
 approach), which the TrafficManager does not drive, brakes for a walker in its
 way within its stopping distance (`utils.clearance`), but not for one on another
 level of road, such as a footbridge overhead. A walker that falls over all the same is taken out of the
-world once it has lain there 5 s (`npc_collisions.FALLEN_DESPAWN_S`, the
+world once it has lain there 5 s (`collision_events.FALLEN_DESPAWN_S`, the
 monitor's `despawn_fallen_after_s`; never the ego), with a `despawn` record
 of reason `fallen`. That is any walker, an entity's or not: one no entity
 stands for (a SUMO pedestrian's mirror, whose person leaves SUMO with it, or a

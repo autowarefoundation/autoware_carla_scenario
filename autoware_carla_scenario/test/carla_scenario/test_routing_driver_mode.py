@@ -42,7 +42,10 @@ from autoware_carla_scenario.authoring.models import (
 from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.conditions import AlwaysTrueCondition
 from autoware_carla_scenario.conditions.base import BaseCondition, ScenarioResult
-from autoware_carla_scenario.npc_collisions import SCAN_EVERY_TICKS, NpcCollisionMonitor
+from autoware_carla_scenario.collision_events import (
+    SCAN_EVERY_TICKS,
+    CollisionEventMonitor,
+)
 from autoware_carla_scenario.trajectory_recorder import SCHEMA_PATH, TrajectoryRecorder
 from autoware_carla_scenario.waypoint_arrival import WaypointArrival
 
@@ -588,7 +591,7 @@ class _MonitoredWorld:
         return SimpleNamespace(find=find, frame=self.frame)
 
 
-class TestNpcCollisions:
+class TestCollisionEvents:
     def test_a_collision_is_logged_once_per_pair_and_contact(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
@@ -596,7 +599,7 @@ class TestNpcCollisions:
         a = _actor(2, "vehicle.mini", "npc1")
         b = _actor(3, "vehicle.mini", "npc2")
         world = _MonitoredWorld([ego, a, b])
-        monitor = NpcCollisionMonitor()
+        monitor = CollisionEventMonitor()
         monitor.tick(world, 0.0)  # type: ignore[arg-type]
         assert len(world.sensors) == 3  # the ego's too
         # Each side's sensor hears the other.
@@ -633,7 +636,7 @@ class TestNpcCollisions:
             return spawn(blueprint, transform, attach_to)
 
         world.spawn_actor = gone_once  # type: ignore[method-assign]
-        monitor = NpcCollisionMonitor()
+        monitor = CollisionEventMonitor()
         monitor.tick(world, 0.0)  # type: ignore[arg-type]
         assert len(world.sensors) == 1
         world.actors.append(_actor(4, "vehicle.mini", "npc3"))
@@ -645,7 +648,7 @@ class TestNpcCollisions:
     def test_a_walker_that_falls_is_logged_once(self) -> None:
         walker = _actor(5, "walker.pedestrian.0001", "w1")
         world = _MonitoredWorld([walker])
-        monitor = NpcCollisionMonitor()
+        monitor = CollisionEventMonitor()
         falls: list[Any] = []
         for tick in range(80):
             world.poses[5] = (0.1 * tick, 0.0, 1.0, 80.0 if tick >= 60 else 0.0)
@@ -657,7 +660,7 @@ class TestNpcCollisions:
         goes down below where it stood has fallen."""
         walker = _actor(5, "walker.pedestrian.0001", "w1")
         world = _MonitoredWorld([walker])
-        monitor = NpcCollisionMonitor()
+        monitor = CollisionEventMonitor()
         falls: list[Any] = []
         for tick in range(200):
             z = 0.94
@@ -683,7 +686,7 @@ class TestNpcCollisions:
             get_actor=lambda actor_id: walker,
             get_actors=lambda: SimpleNamespace(filter=lambda pattern: []),
         )
-        monitor = NpcCollisionMonitor()
+        monitor = CollisionEventMonitor()
         with caplog.at_level(logging.INFO, logger="autoware_carla_scenario"):
             removed = monitor._remove_walker(world, 5, "w1")  # type: ignore[arg-type]
         assert removed
@@ -696,7 +699,7 @@ class TestNpcCollisions:
     def test_a_walker_that_appears_is_not_fallen(self) -> None:
         walker = _actor(5, "walker.pedestrian.0001", "w1")
         world = _MonitoredWorld([walker])
-        monitor = NpcCollisionMonitor()
+        monitor = CollisionEventMonitor()
         falls: list[Any] = []
         for tick in range(80):
             z = -500.0 if tick < 20 else (2.0 if tick < 25 else 1.0)
@@ -828,7 +831,7 @@ def test_a_contact_is_logged_when_it_starts_and_when_it_ends() -> None:
     a = _actor(2, "vehicle.mini", "npc1")
     b = _actor(3, "vehicle.mini", "npc2")
     world = _MonitoredWorld([a, b])
-    monitor = NpcCollisionMonitor()
+    monitor = CollisionEventMonitor()
     monitor.tick(world, 0.0)  # type: ignore[arg-type]
     records: list[Any] = []
     t = 0.05
@@ -855,7 +858,7 @@ def test_a_contacts_records_each_name_one_tick() -> None:
     a = _actor(2, "vehicle.mini", "npc1")
     b = _actor(3, "vehicle.mini", "npc2")
     world = _MonitoredWorld([a, b])
-    monitor = NpcCollisionMonitor()
+    monitor = CollisionEventMonitor()
     monitor.tick(world, 0.0)  # type: ignore[arg-type]
     records: list[Any] = []
     times: dict[int, float] = {}  # each tick's frame: its time
@@ -889,7 +892,7 @@ def test_a_contact_still_going_when_the_run_ends_is_ended_with_it() -> None:
     a = _actor(2, "vehicle.mini", "npc1")
     b = _actor(3, "vehicle.mini", "npc2")
     world = _MonitoredWorld([a, b])
-    monitor = NpcCollisionMonitor()
+    monitor = CollisionEventMonitor()
     monitor.tick(world, 0.0)  # type: ignore[arg-type]
     records: list[Any] = []
     t = 0.05
@@ -925,7 +928,7 @@ def test_finish_takes_up_the_events_heard_since_the_last_tick() -> None:
     a = _actor(2, "vehicle.mini", "npc1")
     b = _actor(3, "vehicle.mini", "npc2")
     world = _MonitoredWorld([a, b])
-    monitor = NpcCollisionMonitor()
+    monitor = CollisionEventMonitor()
     monitor.tick(world, 0.0)  # type: ignore[arg-type]
     world.sensors[0].listener(
         SimpleNamespace(
@@ -945,7 +948,7 @@ def test_finish_on_a_tick_the_monitor_did_not_see_takes_that_ticks_frame() -> No
     a = _actor(2, "vehicle.mini", "npc1")
     b = _actor(3, "vehicle.mini", "npc2")
     world = _MonitoredWorld([a, b])
-    monitor = NpcCollisionMonitor()
+    monitor = CollisionEventMonitor()
     world.frame = 10
     monitor.tick(world, 0.0)  # type: ignore[arg-type]
     world.sensors[0].listener(
@@ -966,7 +969,7 @@ def test_finish_on_a_tick_the_monitor_did_not_see_takes_that_ticks_frame() -> No
 
 def test_finish_with_no_contact_records_nothing() -> None:
     world = _MonitoredWorld([_actor(2, "vehicle.mini", "npc1")])
-    monitor = NpcCollisionMonitor()
+    monitor = CollisionEventMonitor()
     monitor.tick(world, 0.0)  # type: ignore[arg-type]
     monitor.close()
     assert monitor.finish(0.05) == []
@@ -995,7 +998,7 @@ def test_a_fallen_walker_is_despawned_after_it_has_lain_there(
     _register_walker(monkeypatch, "w1", 5)
     walker = _actor(5, "walker.pedestrian.0001", "w1")
     world = _MonitoredWorld([walker])
-    monitor = NpcCollisionMonitor(despawn_fallen_after_s=5.0)
+    monitor = CollisionEventMonitor(despawn_fallen_after_s=5.0)
     despawned: list[Any] = []
     fell_at = None
     for tick in range(300):
@@ -1023,7 +1026,7 @@ def test_a_fallen_walker_is_despawned_on_its_tick_on_a_summed_clock(
     _register_walker(monkeypatch, "w1", 5)
     walker = _actor(5, "walker.pedestrian.0001", "w1")
     world = _MonitoredWorld([walker])
-    monitor = NpcCollisionMonitor(despawn_fallen_after_s=5.0)
+    monitor = CollisionEventMonitor(despawn_fallen_after_s=5.0)
     fell: Optional[int] = None
     despawned: Optional[int] = None
     t = fell_at = 0.0
@@ -1091,7 +1094,7 @@ class _WalkerOwner:
 
 
 def _fall(
-    world: _MonitoredWorld, monitor: NpcCollisionMonitor, walker_id: int
+    world: _MonitoredWorld, monitor: CollisionEventMonitor, walker_id: int
 ) -> tuple[Optional[float], list[tuple[str, int, float]]]:
     """Tick *walker_id* down at 3 s and on for 15 s: when it fell, and what
     was despawned when."""
@@ -1137,7 +1140,7 @@ def test_a_fallen_walker_no_entity_stands_for_is_destroyed_by_its_actor(
         parent=SimpleNamespace(id=99),
     )
     world.add(other)
-    monitor = NpcCollisionMonitor(despawn_fallen_after_s=5.0)
+    monitor = CollisionEventMonitor(despawn_fallen_after_s=5.0)
     fell_at, out = _fall(world, monitor, 5)
     assert fell_at is not None
     assert called == []
@@ -1157,7 +1160,7 @@ def test_a_fallen_sumo_mirror_is_taken_back_from_its_backend(
     walker = _actor(5, "walker.pedestrian.0001", "sumo:p7")
     world = _RemovableWorld([walker])
     backend = _WalkerOwner(5)
-    monitor = NpcCollisionMonitor(
+    monitor = CollisionEventMonitor(
         despawn_fallen_after_s=5.0,
         traffic_backend=backend,  # type: ignore[arg-type]
     )
@@ -1176,10 +1179,12 @@ def test_a_fallen_walker_that_left_the_world_is_forgotten(
     nor warned of as "not in the world"."""
     walker = _actor(5, "walker.pedestrian.0001", "sumo:p7")
     world = _RemovableWorld([walker])
-    monitor = NpcCollisionMonitor(despawn_fallen_after_s=5.0)
+    monitor = CollisionEventMonitor(despawn_fallen_after_s=5.0)
     fell_at: Optional[float] = None
     gone: list[tuple[str, int]] = []
-    with caplog.at_level(logging.INFO, logger="autoware_carla_scenario.npc_collisions"):
+    with caplog.at_level(
+        logging.INFO, logger="autoware_carla_scenario.collision_events"
+    ):
         for tick in range(300):
             t = tick * 0.05
             if tick < 100:
@@ -1204,9 +1209,9 @@ def test_a_fall_is_warned_as_left_where_it_is_only_without_a_despawn(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     walker = _actor(5, "walker.pedestrian.0001", "sumo:p7")
-    monitor = NpcCollisionMonitor(despawn_fallen_after_s=None)
+    monitor = CollisionEventMonitor(despawn_fallen_after_s=None)
     with caplog.at_level(
-        logging.WARNING, logger="autoware_carla_scenario.npc_collisions"
+        logging.WARNING, logger="autoware_carla_scenario.collision_events"
     ):
         fell_at, out = _fall(_RemovableWorld([walker]), monitor, 5)
     assert fell_at is not None and out == []
@@ -1230,7 +1235,7 @@ def test_a_fallen_registered_walker_still_goes_through_despawn_entity(
     walker = _actor(5, "walker.pedestrian.0001", "w1")
     world = _RemovableWorld([walker])
     backend = _WalkerOwner(5)
-    monitor = NpcCollisionMonitor(
+    monitor = CollisionEventMonitor(
         despawn_fallen_after_s=5.0,
         traffic_backend=backend,  # type: ignore[arg-type]
     )
@@ -1266,7 +1271,7 @@ def test_a_fallen_registered_walker_ends_the_run_holding_it(
         assert control_holder("w1", ControlDomain.LONGITUDINAL, 0.05) is not None
         walker = _actor(5, "walker.pedestrian.0001", "w1")
         world = _RemovableWorld([walker])
-        monitor = NpcCollisionMonitor(despawn_fallen_after_s=5.0)
+        monitor = CollisionEventMonitor(despawn_fallen_after_s=5.0)
         _, out = _fall(world, monitor, 5)
         assert [(name, actor_id) for name, actor_id, _ in out] == [("w1", 5)]
         assert walk.state is ActionState.COMPLETE
@@ -1291,7 +1296,7 @@ def test_a_walker_under_a_registered_role_but_another_actor_is_removed_itself(
     _register_walker(monkeypatch, "w1", 77)
     walker = _actor(5, "walker.pedestrian.0001", "w1")
     world = _RemovableWorld([walker])
-    monitor = NpcCollisionMonitor(despawn_fallen_after_s=5.0)
+    monitor = CollisionEventMonitor(despawn_fallen_after_s=5.0)
     _, out = _fall(world, monitor, 5)
     assert called == []
     assert [(name, actor_id) for name, actor_id, _ in out] == [("w1", 5)]
@@ -1301,7 +1306,7 @@ def test_a_walker_under_a_registered_role_but_another_actor_is_removed_itself(
 def test_release_forgets_a_walker_lying_down() -> None:
     """An actor released (despawned elsewhere) is not despawned as a fall
     later: the role may answer to another actor by then."""
-    monitor = NpcCollisionMonitor(despawn_fallen_after_s=5.0)
+    monitor = CollisionEventMonitor(despawn_fallen_after_s=5.0)
     monitor._down[42] = 0.0  # noqa: SLF001
     monitor._fallen.add(42)  # noqa: SLF001
     monitor.release(42)

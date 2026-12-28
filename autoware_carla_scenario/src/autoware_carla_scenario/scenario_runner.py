@@ -116,7 +116,7 @@ from .trajectory_recorder import TrajectoryRecorder
 
 if TYPE_CHECKING:
     from .driver.control_output import ControlOutput
-    from .npc_collisions import NpcCollisionMonitor
+    from .collision_events import CollisionEventMonitor
     from .prepare import BackendPreparer
 
 logger = logging.getLogger(__name__)
@@ -481,13 +481,13 @@ def _condition_statuses(
     return statuses
 
 
-def _npc_collision_monitor(backend: TrafficBackend) -> "NpcCollisionMonitor":
-    """The run's :class:`~autoware_carla_scenario.npc_collisions.NpcCollisionMonitor`:
+def _collision_event_monitor(backend: TrafficBackend) -> "CollisionEventMonitor":
+    """The run's :class:`~autoware_carla_scenario.collision_events.CollisionEventMonitor`:
     the road users' own collisions and falls, logged, not judged; a fallen
     walker *backend* put in the world is taken back from it."""
-    from .npc_collisions import NpcCollisionMonitor  # noqa: PLC0415
+    from .collision_events import CollisionEventMonitor  # noqa: PLC0415
 
-    return NpcCollisionMonitor(traffic_backend=backend)
+    return CollisionEventMonitor(traffic_backend=backend)
 
 
 def _prepare_conditions(
@@ -2324,7 +2324,7 @@ class ScenarioRunner:
         ended_by_condition = False
         coverage: Optional[CoverageCollector] = None
         t4_recording: Optional[T4Recording] = None
-        npc_events: Optional["NpcCollisionMonitor"] = None
+        event_monitor: Optional["CollisionEventMonitor"] = None
         # The scenario time and world frame of the last tick, which the
         # contacts still under way when the run ends are ended at (-1: no
         # tick yet).
@@ -2525,8 +2525,8 @@ class ScenarioRunner:
                 # (#3122).
                 _prepare_conditions(scenario, world, scenario_name)
                 # The road users' own collisions and falls, logged (not judged).
-                npc_events = _npc_collision_monitor(backend)
-                npc_events.prepare(world)
+                event_monitor = _collision_event_monitor(backend)
+                event_monitor.prepare(world)
                 self._release_vehicles(world)
                 # ... and are let come off: a vehicle's inputs follow its control
                 # at Chaos's rates (a full brake falls at 10/s, the handbrake at
@@ -2750,8 +2750,10 @@ class ScenarioRunner:
                                 trajectory.record_despawn(
                                     action.label, entity, actor_id
                                 )
-                    if npc_events is not None:
-                        collisions, falls, fallen_gone = npc_events.tick(world, elapsed)
+                    if event_monitor is not None:
+                        collisions, falls, fallen_gone = event_monitor.tick(
+                            world, elapsed
+                        )
                         for collision in collisions:
                             trajectory.record_collision(collision)
                         for fall in falls:
@@ -3039,11 +3041,11 @@ class ScenarioRunner:
                     scenario_name,
                     exc_info=True,
                 )
-            if npc_events is not None:
+            if event_monitor is not None:
                 # The contacts still under way end with the run, however it
                 # ended, while the trajectory log is still open to take them.
                 try:
-                    for collision in npc_events.finish(last_elapsed, last_frame):
+                    for collision in event_monitor.finish(last_elapsed, last_frame):
                         trajectory.record_collision(collision)
                 except Exception:
                     logger.warning(
@@ -3052,7 +3054,7 @@ class ScenarioRunner:
                         exc_info=True,
                     )
                 # Its sensors, through their own handles, as the conditions'.
-                npc_events.close()
+                event_monitor.close()
             # And the props a SpawnAction placed: the leftovers' sweep takes
             # vehicles, walkers and sensors, not static props.
             clear_props()

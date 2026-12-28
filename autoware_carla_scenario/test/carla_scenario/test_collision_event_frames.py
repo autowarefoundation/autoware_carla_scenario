@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from autoware_carla_scenario.npc_collisions import REPEAT_S, NpcCollisionMonitor
+from autoware_carla_scenario.collision_events import REPEAT_S, CollisionEventMonitor
 
 
 def _event(frame: int, other_id: int, role: str) -> NS:
@@ -15,8 +15,8 @@ def _event(frame: int, other_id: int, role: str) -> NS:
     return NS(frame=frame, other_actor=other, normal_impulse=NS(x=3.0, y=0.0, z=0.0))
 
 
-def _monitor() -> NpcCollisionMonitor:
-    monitor = NpcCollisionMonitor()
+def _monitor() -> CollisionEventMonitor:
+    monitor = CollisionEventMonitor()
     monitor._frame = 12
     monitor._names = {1: "a", 2: "b"}
     return monitor

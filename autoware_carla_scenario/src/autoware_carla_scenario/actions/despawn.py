@@ -235,6 +235,6 @@ def _forget(actor: Optional["carla.Actor"]) -> None:
 
 def _release_collision_sensor(actor_id: int) -> None:
     """Stop the run's collision log listening to *actor_id*."""
-    from ..npc_collisions import release_actor  # noqa: PLC0415
+    from ..collision_events import release_actor  # noqa: PLC0415
 
     release_actor(actor_id)
