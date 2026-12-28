@@ -205,12 +205,16 @@ Changelog = "https://github.com/autowarefoundation/autoware_carla_scenario/relea
 # CARLA world runs into the network netconvert builds -- with bicycles on the
 # sidewalks both ways, changing between sidewalk and road and with every
 # bicycle link traced to its light (`cycle_on_sidewalks`, 0.41.1).
+# rtree is the spatial index sumolib finds the edges and lanes near a point
+# with; sumolib declares it only in its own `all` extra, and without it
+# measures the distance to every one of them.
 sumo = [
     "eclipse-sumo>=1.23",
     "libsumo>=1.23",
     "sumolib>=1.23",
     "traci>=1.23",
     "roadgen>=0.48.0",
+    "rtree>=1.0",
 ]
 # Kept for `autoware-carla-scenario[map]`, which installations and docs
 # written before roadgen became a core dependency (above) request: it repeats

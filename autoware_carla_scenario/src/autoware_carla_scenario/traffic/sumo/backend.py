@@ -387,6 +387,9 @@ _BACKGROUND_LENGTH_M = 4.6
 _BACKGROUND_ROUTE_EDGES = 40
 #: How far from a pedestrian an edge to add its person on is looked for, m.
 _PERSON_EDGE_RADIUS_M = 50.0
+#: How far a pedestrian none was found near walks before one is looked for
+#: again, m.
+_PERSON_EDGE_RETRY_M = 1.0
 #: The label of SUMO's TraCI connection: traci's own default, the one its
 #: module-level functions use.
 _TRACI_LABEL = "default"
@@ -618,8 +621,9 @@ class SumoTrafficBackend(TrafficBackend):
         self._external: dict[str, Any] = {}
         #: CARLA actor id -> the SUMO person standing for a CARLA pedestrian.
         self._walkers: dict[int, str] = {}
-        #: CARLA pedestrians no edge was found near, so not yet in SUMO.
-        self._walkers_off_network: set[int] = set()
+        #: CARLA pedestrians no edge was found near, so not yet in SUMO ->
+        #: where (SUMO's frame) one was last looked for.
+        self._walkers_off_network: dict[int, tuple[float, float]] = {}
         #: The scenario's pedestrians, adopted with adopt_pedestrian().
         self._pedestrian_entities: list[Any] = []
         #: ``id()`` of the scenario's pedestrians an action moves itself
@@ -1959,7 +1963,7 @@ class SumoTrafficBackend(TrafficBackend):
         self._unstuck = {}
         self._external = {}
         self._walkers = {}
-        self._walkers_off_network = set()
+        self._walkers_off_network = {}
         self._pedestrian_entities = []
         self._released_pedestrians = set()
         self._walked = {}
@@ -4139,7 +4143,17 @@ class SumoTrafficBackend(TrafficBackend):
         )
 
     def _add_person(self, actor: Any, pose: Pose2D) -> Optional[str]:
-        """Publish *actor* as a person on the nearest edge; ``None`` if none is near."""
+        """Publish *actor* as a person on the nearest edge; ``None`` if none is near.
+
+        Asked every step for an actor not in SUMO yet, so one no edge was near
+        is looked up again only once it has moved: the edges do not.
+        """
+        looked = self._walkers_off_network.get(actor.id)
+        if (
+            looked is not None
+            and math.dist(looked, (pose.x, pose.y)) < _PERSON_EDGE_RETRY_M
+        ):
+            return None
         person = self._new_person(actor, pose)
         if person is not None:
             self._traci.person.setColor(person, _PUBLISHED_COLOR)
@@ -4161,15 +4175,15 @@ class SumoTrafficBackend(TrafficBackend):
         ]
         if not edges:
             if actor.id not in self._walkers_off_network:
-                self._walkers_off_network.add(actor.id)
                 logger.warning(
                     "SUMO: no footway within %.0f m of pedestrian %d; SUMO traffic "
                     "will not see it",
                     _PERSON_EDGE_RADIUS_M,
                     actor.id,
                 )
+            self._walkers_off_network[actor.id] = (pose.x, pose.y)
             return None
-        self._walkers_off_network.discard(actor.id)
+        self._walkers_off_network.pop(actor.id, None)
         person = f"carla_walker{actor.id}"
         tc = self._traci
         tc.person.add(person, min(edges, key=lambda e: e[0])[1].getID(), 0.0)
