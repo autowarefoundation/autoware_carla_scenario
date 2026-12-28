@@ -733,8 +733,11 @@ requirement measures: a plan pinned at 0.98 of a 1.0 m/s^2 bound was driven
 past it for 0.5 s on end in 46 of 60 runs (#4293).  The default, 0.054 m/s^2,
 is measured: a mini.cooper on mini-carla under the ACS `time_indexed`
 tracker.  The value is the vehicle's: `stl_driver.config.ACCEL_TRACKING_ERROR_MPS2`
-holds each vehicle measured, by blueprint (`vehicle.fuso.mitsubishi`: 0.060),
-and a run driving another vehicle sets its value in `limits` (#4321).
+holds each public vehicle measured, by blueprint (`vehicle.fuso.mitsubishi`: 0.060),
+and a run driving another vehicle sets the value measured on that vehicle in
+`limits.accel_tracking_error_mps2` (#4321): the excess of its acceleration over
+the plan's own ceiling (not over the requirement's bound), largest over runs
+that reach that ceiling.
 
 A plan keeps inside them unless no plan that does keeps
 the hard rules over the horizon: the search then tries plans braking down to
