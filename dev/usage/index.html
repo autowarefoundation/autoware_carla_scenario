@@ -4789,8 +4789,9 @@ whose run wrote its result and then died while it wound down (converting its
 Rerun recordings, stopping Autoware, the backends or the server): when a
 case exits 1, times out or crashes, the sweeper first reads the result its
 attempt wrote (none older than the attempt counts), and if there is one,
-that verdict stands -- PASS or FAIL, logged as a late crash, not retried and
-its outputs kept. The sweeper owns
+that verdict stands -- PASS, FAIL or INVALID (an invalid one counted apart,
+not as a failure), logged as a late crash, not retried and its outputs kept.
+The sweeper owns
 these retries: the case's own queue does not retry it as well, so a case runs
 at most <code>1 + server.cooldown_max_retries</code> times, as in a batch.
 A retry runs in the case's job directory, and before it starts the sweeper
@@ -8057,7 +8058,7 @@ its first case's config, so a later case's would be ignored (#3572, #3573,</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 10:21:44 UTC"><span class="timeago" datetime="2026-12-28T10:21:44+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 10:21:44 UTC">2026-12-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 15:09:12 UTC"><span class="timeago" datetime="2026-12-28T15:09:12+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 15:09:12 UTC">2026-12-28</span>
   </span>
 
     
