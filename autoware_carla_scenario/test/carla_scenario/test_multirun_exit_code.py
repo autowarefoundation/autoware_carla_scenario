@@ -52,6 +52,9 @@ import pytest
 #: ``+record_then_kill=N`` it first writes its gate record and a passing
 #: result.  ``+sweep.groups=[a,a,b]`` gives the cases ``+grp=a``, ...  A case that hangs
 #: (``+hang=true``) first writes ``hanging<case>`` in the working directory.
+#: With ``+invalid_cases=[N,M]`` cases N and M write the result of a run an
+#: invalid condition ended (``"verdict": "invalid"``), as does every case of
+#: a ``+late_crash`` with ``+late_invalid=true`` (#4223).
 #: With ``+hang_case=N`` case N takes the first free stem, writes a passing
 #: result under it, then writes ``hanging<N>`` and sleeps past any job timeout.
 _SWEEPER_APP = """
@@ -103,6 +106,13 @@ def expand_sweep(sweep, lanelet_map, arguments, **_):
 
 
 lcs.expand_sweep = expand_sweep
+
+#: What ScenarioResult.to_dict writes of a run an invalid condition ended.
+INVALID = {
+    "passed": False,
+    "verdict": "invalid",
+    "invalid": {"condition": "invalid[0]", "at": 1.0, "message": "seen"},
+}
 
 
 @hydra.main(version_base=None, config_path=None, config_name=None)
@@ -167,6 +177,8 @@ def task(cfg: DictConfig) -> None:
         output_dir = Path(HydraConfig.get().runtime.output_dir)
         passed = not cfg.get("fail", False)
         result = {"passed": passed, "message": "App", "elapsed_seconds": 1.0}
+        if cfg.get("late_invalid", False):
+            result.update(INVALID)
         (output_dir / "App_result.json").write_text(json.dumps(result))
         if late_crash == "raise":
             raise RuntimeError("the Rerun conversion raised after the result")
@@ -226,10 +238,16 @@ def task(cfg: DictConfig) -> None:
     if cfg.get("refuse", False):
         # What examples/run.py:_hydra_main does for a refused scenario.
         raise SystemExit(2)
+    if cfg.get("exit4", False):
+        # A scenario exiting 4 of its own accord, with no result (#4223).
+        raise SystemExit(4)
     passed = not cfg.get("fail", False)
     # Where ScenarioRunner writes it: the sweeper reads the verdict there.
     output_dir = Path(HydraConfig.get().runtime.output_dir)
-    (output_dir / "App_result.json").write_text(json.dumps({"passed": passed}))
+    result = {"passed": passed}
+    if cfg.case in cfg.get("invalid_cases", []):
+        result.update(INVALID)
+    (output_dir / "App_result.json").write_text(json.dumps(result))
 
 
 if __name__ == "__main__":
@@ -272,6 +290,9 @@ def fake_run_scenario(cfg, **_):
         os.kill(os.getpid(), signal.SIGKILL)
     passed = str(cfg.verdict) == "pass"
     print(f"case verdict={cfg.verdict}", flush=True)
+    if str(cfg.verdict) == "invalid":
+        # A run an invalid condition ended (ScenarioResult.verdict).
+        return SimpleNamespace(passed=False, verdict="invalid")
     return SimpleNamespace(passed=passed)
 
 
@@ -362,6 +383,115 @@ def test_lanelet_sweeper_does_not_retry_a_case_that_ran_and_failed(
     assert "0/2 succeeded, 2 failed" in output, output
 
 
+@pytest.mark.parametrize(
+    ("args", "returncode", "summary", "message"),
+    [
+        (
+            ("+invalid_cases=[1]",),
+            0,
+            "1/2 succeeded, 0 failed (0 timed out), 1 invalid.",
+            None,
+        ),
+        (
+            ("+invalid_cases=[1,2]",),
+            1,
+            "0/2 succeeded, 0 failed (0 timed out), 2 invalid.",
+            "Sweep failed: all 2 case(s) were invalid: none tested its scenario.",
+        ),
+        (
+            ("+invalid_cases=[1]", "+fail=true"),
+            1,
+            "0/2 succeeded, 1 failed (0 timed out), 1 invalid.",
+            "Sweep failed: 1 of 2 case(s) failed (0 timed out), 1 invalid.",
+        ),
+    ],
+)
+def test_lanelet_sweeper_leaves_invalid_cases_out(
+    tmp_path: Path,
+    args: tuple[str, ...],
+    returncode: int,
+    summary: str,
+    message: str | None,
+) -> None:
+    """#4223: a case an invalid condition ended did not test its scenario: it
+    is not retried, leaves no marker, and is left out of what the sweep
+    counts, as a glob batch leaves it out (``batch_passed``).  Invalid and
+    passed cases pass; invalid ones alone tested nothing and fail; a failed
+    case still fails the sweep."""
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+server.cooldown_max_retries=2",
+        *args,
+    )
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == returncode, output
+    # Not retried: each case ran once.
+    assert output.count("case 1") == 1, output
+    assert output.count("case 2") == 1, output
+    assert "Scenario INVALID (attempt 1/3)" in output, output
+    assert summary in output, output
+    if message is None:
+        assert "Sweep failed" not in output, output
+    else:
+        assert message in output, output
+    # Judged, as a failed verdict is: no marker refuses the sweep's gate.
+    assert _markers(tmp_path / "multirun") == {}
+
+
+def test_lanelet_sweeper_retries_an_exit_4_without_an_invalid_result(
+    tmp_path: Path,
+) -> None:
+    """#4223: exit status 4 is an invalid verdict only when the case's result
+    says so.  A case that exits 4 of its own accord and wrote no result is no
+    verdict: it is retried, and counted as failed, with its marker."""
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+server.cooldown_max_retries=1",
+        "+exit4=true",
+    )
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 1, output
+    assert output.count("case 1") == 2, output
+    assert output.count("case 2") == 2, output
+    assert "Scenario INVALID" not in output, output
+    assert "0/2 succeeded, 2 failed (0 timed out)." in output, output
+    assert "Sweep failed: 2 of 2 case(s) failed" in output, output
+    markers = _markers(tmp_path / "multirun")
+    assert sorted(markers) == ["0", "1"], output
+    assert {m["reason"] for m in markers.values()} == {"exit code 4"}, markers
+
+
+def test_lanelet_sweeper_keeps_an_invalid_verdict_of_a_job_that_ended_late(
+    tmp_path: Path,
+) -> None:
+    """#4223: a case that wrote an invalid result and then raised winding
+    down keeps its verdict, as one that passed or failed does (#2416): not
+    retried, no marker, left out of the count."""
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+sweep.one=true",
+        "+server.cooldown_max_retries=2",
+        "+late_crash=raise",
+        "+late_invalid=true",
+    )
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 1, output
+    assert output.count("case 1") == 1, output
+    assert "Scenario INVALID, but its job ended late" in output, output
+    assert "0/1 succeeded, 0 failed (0 timed out), 1 invalid." in output, output
+    assert "Sweep failed: all 1 case(s) were invalid" in output, output
+    assert _markers(tmp_path / "multirun") == {}
+
+
 def test_lanelet_sweeper_retries_a_case_that_raised(tmp_path: Path) -> None:
     proc = _run(
         _SWEEPER_APP,
@@ -421,7 +551,7 @@ def test_a_retried_case_keeps_none_of_the_failed_attempts_outputs(
         "App_result.json",
         "app.log",  # Hydra's job log, not a CARLA recorder log
     ]
-    assert _read_verdict(job) is False
+    assert _read_verdict(job) == "failed"
     assert sorted(p.name for p in (session / "1").glob("*_result.json")) == [
         "App_result.json",
     ]
@@ -432,8 +562,11 @@ def test_a_retried_case_keeps_none_of_the_failed_attempts_outputs(
 @pytest.mark.parametrize(
     ("content", "verdict"),
     [
-        ('{"passed": true}', True),
-        ('{"passed": false}', False),
+        ('{"passed": true}', "passed"),
+        ('{"passed": false}', "failed"),
+        ('{"passed": false, "verdict": "invalid"}', "invalid"),
+        ('{"passed": false, "invalid": {"condition": "c"}}', "invalid"),
+        ('{"passed": false, "verdict": "failed", "invalid": null}', "failed"),
         ("{}", None),
         ('{"passed": "false"}', None),
         ('{"passed": 1}', None),
@@ -444,9 +577,10 @@ def test_a_retried_case_keeps_none_of_the_failed_attempts_outputs(
     ],
 )
 def test_read_verdict_takes_only_a_boolean_passed(
-    tmp_path: Path, content: str, verdict: bool | None
+    tmp_path: Path, content: str, verdict: str | None
 ) -> None:
     """A result without a boolean ``passed`` is no verdict, so the case fails.
+    One an invalid condition ended reads as ``invalid`` (#4223).
 
     ``"passed": "false"`` is truthy and a missing key used to read as a pass
     (#1711); the gate reads both as not passed.
@@ -456,7 +590,7 @@ def test_read_verdict_takes_only_a_boolean_passed(
     )
 
     (tmp_path / "App_result.json").write_text(content, encoding="utf-8")
-    assert _read_verdict(tmp_path) is verdict
+    assert _read_verdict(tmp_path) == verdict
 
 
 def test_the_stems_a_retry_removes_are_those_of_run_outputs(tmp_path: Path) -> None:
@@ -564,6 +698,37 @@ def test_logging_what_a_case_raised_never_changes_its_exit_code(
     )
     ret.return_value = return_value
     assert lcs._job_exit_code([ret]) == 1
+
+
+@pytest.mark.parametrize(
+    ("result", "exit_code"),
+    [
+        ({"passed": True, "verdict": "passed"}, 0),
+        ({"passed": False, "verdict": "failed"}, 3),
+        ({"passed": False, "verdict": "invalid", "invalid": {"at": 1.0}}, 4),
+    ],
+)
+def test_job_exit_code_tells_an_invalid_case_from_a_failed_one(
+    tmp_path: Path, result: dict[str, Any], exit_code: int
+) -> None:
+    """#4223: a case an invalid condition ended exits with its own status,
+    not the failed verdict's, so the sweep neither retries nor counts it."""
+    import json
+
+    from hydra.core.utils import JobReturn, JobStatus
+    from omegaconf import OmegaConf
+
+    import autoware_carla_scenario.sweeper.lanelet_constraint_sweeper as lcs
+
+    (tmp_path / "App_result.json").write_text(json.dumps(result))
+    ret = JobReturn(
+        overrides=["+case=1"],
+        hydra_cfg=OmegaConf.create(
+            {"hydra": {"runtime": {"output_dir": str(tmp_path)}}}
+        ),
+        status=JobStatus.COMPLETED,
+    )
+    assert lcs._job_exit_code([ret]) == exit_code
 
 
 @pytest.mark.parametrize(
@@ -757,6 +922,41 @@ def test_basic_sweeper_exit_code(
     assert proc.returncode == returncode, output
     if returncode:
         assert "1 of 3 case(s) failed" in output, output
+
+
+@pytest.mark.parametrize(
+    ("verdicts", "returncode", "summary"),
+    [
+        ("invalid,pass", 0, None),
+        ("invalid,invalid", 1, "Sweep failed: all 2 case(s) were invalid"),
+        ("invalid,fail,pass", 1, "Sweep failed: 1 of 3 case(s) failed (1 invalid):"),
+    ],
+)
+def test_basic_sweeper_leaves_invalid_cases_out(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    verdicts: str,
+    returncode: int,
+    summary: str | None,
+) -> None:
+    """#4223: a case an invalid condition ended did not test its scenario, and
+    is left out of what the sweep counts, as a glob batch leaves it out
+    (``batch_passed``): invalid and passed cases pass, invalid ones alone
+    tested nothing and fail, and a failed case still fails the sweep."""
+    monkeypatch.setenv("AUTOWARE_CARLA_SCENARIO_TYPECHECK", "off")
+    proc = _run(_BASIC_APP, tmp_path, f"+verdict={verdicts}")
+    output = proc.stdout + proc.stderr
+    assert output.count("case verdict=") == len(verdicts.split(",")), output
+    assert proc.returncode == returncode, output
+    if summary is None:
+        assert "Sweep failed" not in output, output
+    else:
+        assert summary in proc.stderr, output
+        if "case(s) failed" in summary:
+            listed = proc.stderr.split(summary, 1)[1]
+            assert "+verdict=fail" in listed, output
+            assert "+verdict=invalid" not in listed, output
+    assert _markers(tmp_path / "multirun") == {}
 
 
 def test_basic_sweeper_runs_past_a_case_that_raised_and_names_it(
@@ -1593,9 +1793,9 @@ def test_read_verdict_reads_no_result_older_than_the_attempt(tmp_path: Path) -> 
     result = tmp_path / "App_result.json"
     result.write_text('{"passed": true}')
     os.utime(result, (100.0, 100.0))
-    assert _read_verdict(tmp_path) is True
-    assert _read_verdict(tmp_path, 100.0) is True
-    assert _read_verdict(tmp_path, 99.0) is True
+    assert _read_verdict(tmp_path) == "passed"
+    assert _read_verdict(tmp_path, 100.0) == "passed"
+    assert _read_verdict(tmp_path, 99.0) == "passed"
     assert _read_verdict(tmp_path, 100.5) is None
 
 
@@ -1617,8 +1817,8 @@ def test_read_verdict_reads_the_newest_run_of_a_shared_directory(
     for name in ("AlphaScenario_result.json", "AlphaScenario.trajectory.jsonl"):
         (tmp_path / name).write_text('{"passed": true}')
         os.utime(tmp_path / name, (200.0, 200.0))
-    assert _read_verdict(tmp_path) is True
-    assert _read_verdict(tmp_path, 150.0) is True
+    assert _read_verdict(tmp_path) == "passed"
+    assert _read_verdict(tmp_path, 150.0) == "passed"
 
 
 def test_lanelet_sweeper_marks_no_job_that_failed_or_a_retry_passed(
@@ -1940,7 +2140,7 @@ def test_a_job_resumed_into_its_directory_replaces_the_earlier_runs_outputs(
     assert "2 of 2 run(s) passed" in out, out
     assert len(list(session.glob("*/*_coverage.json"))) == 2  # one per job
     assert last_result_path(job) == job / "App_result.json"
-    assert _read_verdict(job) is True
+    assert _read_verdict(job) == "passed"
 
 
 @pytest.mark.parametrize("resume_from", [None, 2])

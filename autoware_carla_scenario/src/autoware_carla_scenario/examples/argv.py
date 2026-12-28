@@ -327,10 +327,12 @@ def _errored_case(case: str, type_name: str, message: str) -> str:
     return f"{case} (errored: {reason})"
 
 
-def _sweep_failed_lines(failed: list[str], ran: int) -> list[str]:
+def _sweep_failed_lines(failed: list[str], ran: int, invalid: int = 0) -> list[str]:
     """The lines a ``--multirun`` that ran *ran* cases, of which *failed*
-    failed, ends with: a summary, then each failed case."""
-    lines = [f"Sweep failed: {len(failed)} of {ran} case(s) failed:"]
+    failed and *invalid* were invalid (left out, #4223), ends with: a
+    summary, then each failed case."""
+    note = f" ({invalid} invalid)" if invalid else ""
+    lines = [f"Sweep failed: {len(failed)} of {ran} case(s) failed{note}:"]
     for case in failed:
         lines.append(f"  {case}")
     return lines

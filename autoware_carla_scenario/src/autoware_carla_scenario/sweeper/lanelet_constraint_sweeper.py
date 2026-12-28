@@ -12,6 +12,10 @@ sweeper:
 
 Once every case has run, a sweep with a failed (or timed-out) case raises
 :class:`SweepFailedError`, which Hydra reports and turns into exit status 1.
+A case an invalid condition ended did not test its scenario: it is left out
+of what the sweep counts, as a glob batch leaves it out, so a sweep of
+invalid and passed cases succeeds, and one of invalid cases alone, which
+tested nothing, raises :class:`SweepFailedError` (#4223).
 A refused case (one exiting 2, as ``examples/run.py`` does for a scenario that
 does not type-check or an extra that is not installed) ends the sweep at once
 with exit status 2: every case after it would be refused for the same reason.
@@ -25,16 +29,17 @@ A sweep with no case to run (nothing expanded, or ``--resume-from`` past the
 last case) raises :class:`SweepFailedError` too, before anything runs.
 
 Each case runs in a forked child of its own process group.  A case whose
-scenario ran and failed exits :data:`_FAILED_VERDICT_EXIT_CODE` and is final;
+scenario ran and failed exits :data:`_FAILED_VERDICT_EXIT_CODE` and is final,
+as one an invalid condition ended (:data:`_INVALID_VERDICT_EXIT_CODE`) is;
 only a case that raised, timed out or crashed is retried
 (``server.cooldown_max_retries``).  A case given up for any reason but a
-failed verdict leaves ``case_errored.json`` in its job directory
+failed or invalid verdict leaves ``case_errored.json`` in its job directory
 (:mod:`..gate.errored`), which ``scenario-gate`` refuses a set of runs for: it
 wrote no gate record.  The marker is written before each attempt too, saying
 the case did not finish, and removed once the case ends with a verdict, so a
 case whose sweep was killed with it (a segfault, the OOM killer, ``SIGKILL``)
-leaves it as well; none is left for a case that passed, a retry included, or
-failed.  Before a case's first attempt, the run outputs an earlier sweep
+leaves it as well; none is left for a case that passed, a retry included,
+failed or was invalid.  Before a case's first attempt, the run outputs an earlier sweep
 left in its job directory (one ``hydra.sweep.dir`` names again, a
 ``--resume-from`` rerun) are removed: the case replaces that run (#1956);
 a directory several cases of the sweep share is left as it is.  There, the
@@ -89,6 +94,7 @@ from ..gate.sweep_plan import mark_job_started, write_sweep_plan
 from ..rerun import RerunUnavailableError
 from ..run_outputs import run_output_stems as _run_output_stems
 from ..run_results.case_paths import last_result_path
+from ..run_results.comparison import is_invalid
 from ..value_text import shown
 from .expand import (
     EMPTY_SWEEP_MESSAGE,
@@ -116,10 +122,14 @@ from .isolation import (  # noqa: F401  (SWEEPER_OWNS_RETRIES_ENV: re-exported)
 from .job_status import (
     DEFAULT_JOB_TIMEOUT,
     FAILED_VERDICT_EXIT_CODE,
+    INVALID_VERDICT_EXIT_CODE,
     MAX_JOB_TIMEOUT,
     REFUSED_EXIT_CODE,
     RESUME_FROM_ENV,
     RESUME_FROM_EXPECTED,
+    VERDICT_FAILED,
+    VERDICT_INVALID,
+    VERDICT_PASSED,
     GivenUp,
     carried_given_up,
     case_overrides,
@@ -154,10 +164,12 @@ _DEFAULT_JOB_TIMEOUT = DEFAULT_JOB_TIMEOUT
 _MAX_JOB_TIMEOUT = MAX_JOB_TIMEOUT
 _REFUSED_EXIT_CODE = REFUSED_EXIT_CODE
 _FAILED_VERDICT_EXIT_CODE = FAILED_VERDICT_EXIT_CODE
+_INVALID_VERDICT_EXIT_CODE = INVALID_VERDICT_EXIT_CODE
 
 
 class SweepFailedError(CompactHydraException):
-    """One or more cases of a sweep failed, crashed or timed out.
+    """One or more cases of a sweep failed, crashed or timed out, or every
+    case was invalid (an invalid condition ended it: it tested nothing).
 
     Raised by :meth:`LaneletConstraintSweeper.sweep` once every case has run
     and the summary is logged, or before any runs when the sweep has no case
@@ -246,7 +258,7 @@ def _resume_from(config_value: Any, env_value: str | None) -> int:
     return resume_from_env(env_value, from_config)
 
 
-def _read_verdict(output_dir: Path, since: float | None = None) -> bool | None:
+def _read_verdict(output_dir: Path, since: float | None = None) -> str | None:
     """The verdict of the scenario result JSON the case just launched wrote in
     its job's output directory: the last run's
     (:func:`..run_results.case_paths.last_result_path`), and, given *since* (when the
@@ -263,12 +275,15 @@ def _read_verdict(output_dir: Path, since: float | None = None) -> bool | None:
     verdict is the one that counts.
 
     Returns:
-        ``True`` if the scenario passed, ``False`` if it ran and failed, or
-        ``None`` if there is no verdict: no result JSON (the run raised
-        before :class:`ScenarioRunner` could write it), one that cannot be
-        read, or one whose ``passed`` is missing or not a JSON boolean
-        (``"false"`` and ``1`` are no verdict, not a pass, as the viewer and
-        the gate read them).
+        ``"passed"`` if the scenario passed, ``"failed"`` if it ran and
+        failed, ``"invalid"`` if an invalid condition ended it
+        (``"verdict": "invalid"``, or an ``invalid`` that is not null, as
+        :func:`..run_results.comparison.is_invalid` reads it: it did not test
+        its scenario, #4223), or ``None`` if there is no verdict: no result
+        JSON (the run raised before :class:`ScenarioRunner` could write it),
+        one that cannot be read, or one whose ``passed`` is missing or not a
+        JSON boolean (``"false"`` and ``1`` are no verdict, not a pass, as
+        the viewer and the gate read them).
     """
     result_file = last_result_path(output_dir)
     if result_file is None:
@@ -281,8 +296,12 @@ def _read_verdict(output_dir: Path, since: float | None = None) -> bool | None:
         return None
     if not isinstance(data, dict):
         return None
+    if is_invalid(data):
+        return VERDICT_INVALID
     passed = data.get("passed")
-    return passed if isinstance(passed, bool) else None
+    if not isinstance(passed, bool):
+        return None
+    return VERDICT_PASSED if passed else VERDICT_FAILED
 
 
 def _get_job_output_dir(ret: JobReturn) -> str | None:
@@ -374,6 +393,8 @@ def _job_exit_code(job_returns: Any) -> int:
       :func:`_log_job_exception`), or completed without a readable result
       JSON;
     * :data:`_FAILED_VERDICT_EXIT_CODE` -- the scenario ran and failed;
+    * :data:`_INVALID_VERDICT_EXIT_CODE` -- an invalid condition ended it:
+      it did not test its scenario;
     * 0 -- it passed (or there is no output directory to read a verdict from).
     """
     if not job_returns:
@@ -408,6 +429,7 @@ def _launch_job_isolated(
     Returns:
         ``(succeeded, exit_code)`` where *exit_code* is 0 on success,
         :data:`_FAILED_VERDICT_EXIT_CODE` when the scenario ran and failed,
+        :data:`_INVALID_VERDICT_EXIT_CODE` when an invalid condition ended it,
         another positive int when the run raised (1) or was refused (2), a
         negative int (``-signal_number``) on signal death, or ``None`` on
         timeout.
@@ -975,6 +997,7 @@ class LaneletConstraintSweeper(Sweeper):
         all_returns: list[Any] = []
         failed_count = 0
         timed_out_count = 0
+        invalid_count = 0
         first_job = True
         # The job directories one job of the whole sweep owns: only there is
         # what an earlier sweep left replaced before the job's first attempt
@@ -1029,6 +1052,9 @@ class LaneletConstraintSweeper(Sweeper):
 
             succeeded = False
             exit_code: int | None = None
+            # An invalid condition ended the case's run: it did not test its
+            # scenario, and is left out of what the sweep counts (#4223).
+            invalid = False
             # The job's directory, where a job given up leaves its marker
             # (#1830).
             job_dir = job_dirs[local_idx]
@@ -1141,6 +1167,28 @@ class LaneletConstraintSweeper(Sweeper):
                         batch,
                     )
                     break
+                if (
+                    exit_code == _INVALID_VERDICT_EXIT_CODE
+                    and job_dir is not None
+                    and _read_verdict(job_dir[0], since) == VERDICT_INVALID
+                ):
+                    # An invalid condition ended the run: final, as a failed
+                    # verdict is, and left out of the count, as in a batch.
+                    # Only when its result says so: a case that exited 4 of
+                    # its own accord (a scenario's sys.exit(4)) is no verdict,
+                    # and is retried as any other exit is.
+                    logger.warning(
+                        "[%d/%d] Scenario INVALID (attempt %d/%d) for "
+                        "overrides %s -- it did not test its scenario; not "
+                        "retried, and left out of the count.",
+                        idx + 1,
+                        idx_offset + len(batches),
+                        attempt + 1,
+                        max_attempts,
+                        batch,
+                    )
+                    invalid = True
+                    break
                 if exit_code == _REFUSED_EXIT_CODE:
                     # The case printed why; the rest would be refused too.
                     logger.error(
@@ -1174,14 +1222,17 @@ class LaneletConstraintSweeper(Sweeper):
                         "stands, not retried.",
                         idx + 1,
                         idx_offset + len(batches),
-                        "PASSED" if late else "FAILED",
+                        late.upper(),
                         marker_reason(exit_code, job_timeout),
                         attempt + 1,
                         max_attempts,
                         batch,
                     )
-                    if late:
+                    if late == VERDICT_PASSED:
                         succeeded = True
+                    elif late == VERDICT_INVALID:
+                        exit_code = _INVALID_VERDICT_EXIT_CODE
+                        invalid = True
                     else:
                         exit_code = _FAILED_VERDICT_EXIT_CODE
                     break
@@ -1225,18 +1276,20 @@ class LaneletConstraintSweeper(Sweeper):
             # Result JSON is written to disk by the child; parent only
             # tracks success/failure.
             all_returns.append(None)
-            if (succeeded or exit_code == _FAILED_VERDICT_EXIT_CODE) and (
+            if (succeeded or invalid or exit_code == _FAILED_VERDICT_EXIT_CODE) and (
                 job_dir is not None
             ):
-                # Ended with a verdict, passed or failed: its run wrote its
-                # result (and gate record), and is judged.
+                # Ended with a verdict, passed, failed or invalid: its run
+                # wrote its result (and gate record), and is judged.
                 if shared_dir is not None:
                     # The marker of the earlier job given up there stays,
                     # dated after what this job wrote (#4079).
                     leave_given_up(shared_dir, given_up[shared_dir])
                 else:
                     _remove_marker(job_dir[0])
-            if not succeeded:
+            if invalid:
+                invalid_count += 1
+            elif not succeeded:
                 # Distinguish timeouts from other failures for the summary.
                 if exit_code is None:
                     timed_out_count += 1
@@ -1275,17 +1328,27 @@ class LaneletConstraintSweeper(Sweeper):
                 )
 
         executed = len(batches)
+        # As a glob batch counts (batch_report.batch_passed): an invalid case
+        # did not test its scenario, and is left out -- but a sweep of
+        # invalid cases alone tested nothing, and fails (#4223).
+        invalid_note = f", {invalid_count} invalid" if invalid_count else ""
         logger.info(
-            "Sweep complete: %d/%d succeeded, %d failed (%d timed out).",
-            executed - failed_count,
+            "Sweep complete: %d/%d succeeded, %d failed (%d timed out)%s.",
+            executed - failed_count - invalid_count,
             executed,
             failed_count,
             timed_out_count,
+            invalid_note,
         )
         if failed_count:
             raise SweepFailedError(
                 f"Sweep failed: {failed_count} of {executed} case(s) failed "
-                f"({timed_out_count} timed out)."
+                f"({timed_out_count} timed out){invalid_note}."
+            )
+        if executed and invalid_count == executed:
+            raise SweepFailedError(
+                f"Sweep failed: all {executed} case(s) were invalid: none "
+                "tested its scenario."
             )
         return all_returns
 

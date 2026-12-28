@@ -750,6 +750,13 @@ sweep has a directory of its own, unless `hydra.sweep.dir=` names one.
 A failed, crashed or timed-out case does not stop the sweep: every case runs,
 the sweeper logs `Sweep complete: P/N succeeded, F failed (T timed out).`, and
 the process then exits 1 when any case failed (see [Exit Codes](#exit-codes)).
+A case an invalid condition ended
+([Why a run was invalid](#why-a-run-was-invalid)) did not test its scenario:
+it is not retried (the lanelet sweeper logs `Scenario INVALID`), and is
+left out of what the sweep counts, as a batch leaves it out (`P/N succeeded, F failed (T timed
+out), I invalid.`). A sweep whose cases were all invalid tested nothing, and
+exits 1 (`Sweep failed: all N case(s) were invalid: none tested its
+scenario.`).
 
 The sweeper runs each case in a forked process of its own. With
 `server.cooldown_max_retries` it runs a case again only when it could not run:
@@ -2622,6 +2629,10 @@ verdict is `invalid`, and its result has an `invalid` record instead of a
 - **A batch:** tags the case `INVALID` and prints `N/M scenarios passed, K
   invalid`. Its entry in `batch_results.json` has `"verdict": "invalid"` (a
   case that raised has `"error": true`, as before).
+- **A sweep** (`--multirun`, the lanelet sweeper's or Hydra's own): leaves
+  an invalid case out of what it counts, as a batch does. The case is not
+  retried, and the sweep passes when every case that was not invalid passed;
+  one of invalid cases alone fails ([Exit Codes](#exit-codes)).
 - **`scenario-gate`:** leaves invalid runs out of every criterion
   ([Gates](gate.md#what-a-run-records)).
 
@@ -2637,7 +2648,7 @@ driver ending the run is `driver`, and a case that raised on every attempt is
 
 | Code | Meaning |
 |------|---------|
-| 0 | All scenarios passed: every case of a batch that was not invalid passed, and at least one did ([Why a run was invalid](#why-a-run-was-invalid)). A single run that is invalid exits 1 |
+| 0 | All scenarios passed: every case of a batch or a sweep that was not invalid passed, and at least one did ([Why a run was invalid](#why-a-run-was-invalid)); a batch or a sweep whose cases were all invalid exits 1. A single run that is invalid exits 1 |
 | 1 | One or more scenarios failed or errored, or configuration/runtime error (a batch refusing a config value a case would refuse prints `Error: <case>: <key> ...` before anything is built; so does a batch whose cases name two `canvas.config` files, and a single run whose scenario's config sets `launcher.type`, which only a glob batch reads) |
 | 2 | Refused before anything ran: the scenario does not type-check, an extra it asks for (`rerun`, `t4`, the Rerun SDK `rerun.lidar` and `rerun.cameras` record with) is not installed, carla_canvas is not installed or the `canvas.config` file is not there (or it is another file than the one the process already applied: a later job of Hydra's own sweeper), a `scenario=` glob that matches no config or is not a valid pattern, `scenario=` given more than once with different values, a `--no-wait` without `launcher=slurm`, a `--resume-from` that is not a whole number of at least 1 or that nothing would read (a single run, Hydra's own sweeper), a `--resume-into` directory the batch cannot resume into, `launcher=slurm` without `scenario=`, a batch's command line that does not compose (an override of a key the config does not have: `Error: <scenario>: could not override ...`), a batch's `hydra.run.dir=` (`hydra.sweep.dir=`) that is not empty or is given with `--resume-into`, or (in a lanelet sweep) a Hydra sweep override on its command line (`seed=1,2`) or a config value its runs would refuse, such as a `t4scene.step_s` that is not a multiple of the tick or a `sweep.resume_from` that is not a whole number |
 | 130, 143 | Stopped by Ctrl-C (130) or `SIGTERM` (143), after the run stopped what it started (its CARLA server, its Autoware stack); a sweep first stops the case it is running. Ctrl-C prints `scenario: interrupted` rather than a traceback, and the process still dies by `SIGINT`, as Python's own does, so a parent sees the signal (a shell's 130) |
@@ -2647,7 +2658,12 @@ The same codes hold however the cases run: a single run, a glob batch, a
 `hydra/sweeper=lanelet_constraint`, or Hydra's own sweeper over
 comma-separated values) and `launcher=slurm`, which waits for the array and
 collects it. A sweep runs every case before it exits, so 1 means at least
-one case failed; the summary names how many. A refusal ends a sweep at once
+one case failed, or every case was invalid; the summary names how many. A
+sweep, either sweeper, counts cases as a batch does: one an invalid
+condition ended (its result says `"verdict": "invalid"`) is left out, so a
+sweep of invalid and passed cases exits 0, and one of invalid cases alone
+exits 1 with `Sweep failed: all N case(s) were invalid: none tested its
+scenario.` A refusal ends a sweep at once
 with 2, since every case after it would be refused too. A run with no case
 to run (nothing expanded, or `--resume-from` past the last case) exits 1:
 exit 0 always means something ran and passed. In a lanelet sweep, a case
@@ -2657,7 +2673,8 @@ whose result JSON is unreadable or has no boolean `passed` (a missing key,
 - Under Hydra's own sweeper (`scenario --multirun key=a,b`, no
   `hydra/sweeper=`), a case that raises an exception does not end the sweep
   either: its traceback is logged, it counts as errored, and the sweep goes
-  on. Once every case has run, `Sweep failed: N of M case(s) failed:` names
+  on. Once every case has run, `Sweep failed: N of M case(s) failed:` (with
+  `(K invalid)` before the colon when K cases were invalid) names
   each failed case, an errored one with `(errored: <exception>)`, and the
   process exits 1. A case is named by its overrides as given, the text its
   `.hydra/overrides.yaml` records (a `\${` escape kept, so it reruns the

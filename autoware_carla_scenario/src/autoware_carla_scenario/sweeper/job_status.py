@@ -43,10 +43,14 @@ __all__ = [
     "DEFAULT_JOB_TIMEOUT",
     "FAILED_VERDICT_EXIT_CODE",
     "GivenUp",
+    "INVALID_VERDICT_EXIT_CODE",
     "MAX_JOB_TIMEOUT",
     "REFUSED_EXIT_CODE",
     "RESUME_FROM_ENV",
     "RESUME_FROM_EXPECTED",
+    "VERDICT_FAILED",
+    "VERDICT_INVALID",
+    "VERDICT_PASSED",
     "carried_given_up",
     "case_overrides",
     "given_up_member",
@@ -87,6 +91,19 @@ REFUSED_EXIT_CODE = 2
 #: (#2416).
 FAILED_VERDICT_EXIT_CODE = 3
 
+#: The exit status of a forked case whose run an invalid condition ended (its
+#: result JSON says ``"verdict": "invalid"``): it did not test its scenario.
+#: Final, as a failed verdict is (#4223): not retried, and left out of what
+#: the sweep counts, as a glob batch leaves it out (``batch_passed``).
+INVALID_VERDICT_EXIT_CODE = 4
+
+#: The verdicts of a run as its result JSON writes them
+#: (``conditions.base.VERDICT_*``, not imported: that package imports every
+#: condition).
+VERDICT_PASSED = "passed"
+VERDICT_FAILED = "failed"
+VERDICT_INVALID = "invalid"
+
 #: The environment variable ``scenario --resume-from N`` passes the sweeper
 #: *N* in (``examples.run.RESUME_FROM_ENV``): Hydra's parser would reject the
 #: flag.
@@ -120,14 +137,19 @@ def whole_job_seconds(seconds: float) -> Optional[int]:
     return int(seconds)
 
 
-def verdict_exit_code(verdict: Optional[bool]) -> int:
+def verdict_exit_code(verdict: Optional[str]) -> int:
     """The exit status of a case that completed, by the verdict of the result
-    JSON it wrote: 0 when it passed, :data:`FAILED_VERDICT_EXIT_CODE` when it
-    failed, and 1 when it wrote no readable result (``None``), which is
-    retried as a run that raised is."""
+    JSON it wrote (``passed``, ``failed`` or ``invalid``, as the sweeper's
+    ``_read_verdict`` reads it): 0 when it passed,
+    :data:`FAILED_VERDICT_EXIT_CODE` when it failed,
+    :data:`INVALID_VERDICT_EXIT_CODE` when an invalid condition ended it, and
+    1 when it wrote no readable result (``None``), which is retried as a run
+    that raised is."""
     if verdict is None:
         return 1
-    return 0 if verdict else FAILED_VERDICT_EXIT_CODE
+    if verdict == VERDICT_INVALID:
+        return INVALID_VERDICT_EXIT_CODE
+    return 0 if verdict == VERDICT_PASSED else FAILED_VERDICT_EXIT_CODE
 
 
 def marker_reason(exit_code: Optional[int], timeout: Optional[int] = None) -> str:
