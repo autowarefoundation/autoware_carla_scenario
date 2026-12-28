@@ -8,6 +8,7 @@ the light was never set, and the traffic waited at it.
 
 from __future__ import annotations
 
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
@@ -25,6 +26,10 @@ from autoware_carla_scenario.utils.light_lanes import (
     LightLanes,
     lights_of_element,
     signal_stops,
+)
+from autoware_carla_scenario.utils.traffic_light import (
+    owned_by_another_element,
+    signal_elements,
 )
 
 if TYPE_CHECKING:
@@ -63,7 +68,12 @@ def _road(
 
 
 def _network(
-    tmp_path: Path, rule: str, road1: str = "", road2: str = "", length1: float = 50.0
+    tmp_path: Path,
+    rule: str,
+    road1: str = "",
+    road2: str = "",
+    length1: float = 50.0,
+    controllers: str = "",
 ) -> OpenDriveNetwork:
     xodr = (
         '<?xml version="1.0"?><OpenDRIVE><header revMajor="1" revMinor="6"/>'
@@ -76,6 +86,7 @@ def _network(
             road2,
             '<predecessor elementType="road" elementId="1" contactPoint="end"/>',
         )
+        + controllers
         + "</OpenDRIVE>"
     )
     path = tmp_path / "map.xodr"
@@ -214,3 +225,208 @@ def test_carla_maps_signals_stop_the_lanes_of_the_element_their_controller_is_na
         matched += bool(found & elements)
     assert len(named) == 270
     assert matched == 257
+
+
+# -- Another element's controller keeps its lights (#4346) -------------------
+
+
+def _controller(name: str, *signal_ids: str) -> str:
+    controls = "".join(f'<control signalId="{i}" type="0"/>' for i in signal_ids)
+    # An id of its own, the same in every process (pytest-xdist collects
+    # the parameters in each worker).
+    number = zlib.crc32(name.encode()) % 10_000
+    return f'<controller id="{number}" name="{name}">{controls}</controller>'
+
+
+def _lane_light(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, controllers: str
+) -> tuple[Any, OpenDriveNetwork, Any]:
+    """Signal 7, whose lane leads to lanelet 1 (element 99), in a network with
+    *controllers*; the world with its one light."""
+    network = _network(
+        tmp_path, "LHT", _signal("7", 40.0, 1, 1), controllers=controllers
+    )
+    outline = (_square(37.0, 1.75),)
+    boxes = np.array([[*o.min(0), *o.max(0)] for o in outline], dtype=np.float64)
+    lanes = LightLanes((1,), outline, boxes, {1: 2.0}, {1: (99,)}, {1: ()})
+    monkeypatch.setattr(light_lanes, "_lanes_of", lambda _map: lanes)
+    light = SimpleNamespace(get_opendrive_id=lambda: "7", get_stop_waypoints=lambda: [])
+    return cast("carla.World", _World([light])), network, light
+
+
+@pytest.mark.parametrize(
+    ("controllers", "found"),
+    [
+        # A map without controllers: as before.
+        ("", True),
+        # A controller not named after an element is nobody's.
+        (_controller("Controller_7", "7"), True),
+        # The element's own controller: still its light.
+        (_controller("Controller_TL_99", "7"), True),
+        (
+            _controller("Controller_TL_99", "7") + _controller("Controller_TL_55", "7"),
+            True,
+        ),
+        # Another element's: that element's light, not 99's.
+        (_controller("Controller_TL_55", "7"), False),
+        # Another element's controller naming other signals leaves 7 alone.
+        (_controller("Controller_TL_55", "8"), True),
+    ],
+    ids=["none", "unnamed", "own", "own-and-other", "other", "other-signal"],
+)
+def test_the_lane_match_leaves_out_another_element_s_lights(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    controllers: str,
+    found: bool,
+) -> None:
+    world, network, light = _lane_light(tmp_path, monkeypatch, controllers)
+    lanelet_map = cast("lanelet2.core.LaneletMap", None)
+    expected = [light] if found else []
+    assert lights_of_element(world, lanelet_map, (0.0, 0.0), 99, network) == expected
+
+
+def test_signal_elements_reads_the_controllers_named_after_elements(
+    tmp_path: Path,
+) -> None:
+    network = _network(
+        tmp_path,
+        "LHT",
+        controllers=_controller("Controller_TL_1", "7", "8")
+        + _controller("Controller_TL_2", "8")
+        + _controller("Controller_9", "9"),
+    )
+    elements = signal_elements(network)
+    assert elements == {"7": frozenset({"1"}), "8": frozenset({"1", "2"})}
+    assert owned_by_another_element(elements, "7", 2)
+    assert not owned_by_another_element(elements, "7", 1)
+    assert not owned_by_another_element(elements, "8", 2)
+    assert not owned_by_another_element(elements, 9, 2)
+    assert signal_elements(_network(tmp_path, "LHT")) == {}
+
+
+def _fixture() -> tuple[Any, tuple[float, float], OpenDriveNetwork]:
+    """nishishinjuku as a run reads it: the Lanelet2 map, its offset from
+    CARLA's frame and the OpenDRIVE network."""
+    import lanelet2
+
+    from autoware_carla_scenario.coordinate.projection import load_lanelet2, map_origin
+
+    data = Path(__file__).resolve().parents[3] / "data"
+    osm, xodr = data / "nishishinjuku.osm", data / "nishishinjuku_carla.xodr"
+    (lat, lon, alt), _ = map_origin(osm, xodr)
+    lanelet_map, projector, _ = load_lanelet2(osm, lanelet2.io.Origin(lat, lon, alt))
+    origin = projector.forward(lanelet2.core.GPSPoint(lat, lon, alt))
+    return lanelet_map, (origin.x, origin.y), open_road_network(xodr)
+
+
+@pytest.fixture(scope="module")
+def nishishinjuku() -> tuple[Any, tuple[float, float], OpenDriveNetwork]:
+    return _fixture()
+
+
+def _signal_lights(network: OpenDriveNetwork) -> list[Any]:
+    """One CARLA light per ``<signal>`` of *network*, with no stop waypoint."""
+    return [
+        SimpleNamespace(
+            id=1000 + k,
+            get_opendrive_id=lambda signal_id=signal.get("id"): signal_id,
+            get_stop_waypoints=lambda: [],
+        )
+        for k, signal in enumerate(network.root.iter("signal"))
+    ]
+
+
+def test_an_element_without_a_controller_takes_no_light_of_another_s(
+    nishishinjuku: tuple[Any, tuple[float, float], OpenDriveNetwork],
+) -> None:
+    """3002234 and 3002235 have no ``Controller_TL_*``.  The lanes of
+    signals 234-236 (``Controller_TL_3002261``) and 237
+    (``Controller_TL_3002262``) are clamped to the start of junction roads
+    736-739, inside lanelet 3013032, whose lanes lead on to theirs: matched
+    by those lanes, they took 3002261's and 3002262's lights (#4346)."""
+    from unittest.mock import patch
+
+    from autoware_carla_scenario.coordinate import traffic_light
+
+    lanelet_map, offset, network = nishishinjuku
+    world = cast("carla.World", _World(_signal_lights(network)))
+    manager = SimpleNamespace(
+        road_network=network, lanelet_map=lanelet_map, mgrs_offset=offset
+    )
+
+    def signals(element: int) -> list[int]:
+        found = traffic_light.find_traffic_lights_for_lanelet2_id(world, element)
+        return sorted(int(light.get_opendrive_id()) for light in found)
+
+    with patch.object(traffic_light.MapManager, "get_instance", return_value=manager):
+        assert signals(3002234) == []
+        assert signals(3002235) == []
+        # Their controllers' elements keep them.
+        assert signals(3002261) == [234, 235, 236]
+        assert signals(3002262) == [237]
+        # No element without a controller of its own takes a controlled light.
+        elements = signal_elements(network)
+        named = {c.get("name") for c in network.root.iter("controller")}
+        for ids in light_lanes.light_lanes(lanelet_map).elements.values():
+            for element in ids:
+                if f"Controller_TL_{element}" not in named:
+                    taken = [s for s in signals(element) if str(s) in elements]
+                    assert taken == [], element
+
+
+def test_a_t4_scene_lights_no_element_with_another_s_light(
+    nishishinjuku: tuple[Any, tuple[float, float], OpenDriveNetwork],
+) -> None:
+    """A run's T4Scene: 3002234 and 3002235 show no light (#4346), and
+    3002261 and 3002262 still show their controllers'."""
+    from autoware_carla_scenario.t4_scene import convert
+
+    lanelet_map, (ox, oy), network = nishishinjuku
+    actors = _signal_lights(network)
+    loaded = convert.map_of(lanelet_map, "fixture", network)
+    log = SimpleNamespace(
+        lights=[
+            {"id": a.id, "opendrive_id": a.get_opendrive_id(), "stops": []}
+            for a in actors
+        ]
+    )
+    frame = convert._MapFrame(np.array([ox, oy, 0.0]))
+    lights = convert._element_lights(cast(Any, log), loaded, frame)
+    signal_of = {a.id: a.get_opendrive_id() for a in actors}
+    assert 3002234 not in lights
+    assert 3002235 not in lights
+    assert signal_of[lights[3002261]] == "234"
+    assert signal_of[lights[3002262]] == "237"
+
+
+def test_a_t4_scene_on_a_map_without_controllers_is_unchanged(
+    tmp_path: Path,
+) -> None:
+    """The lane match of a T4Scene, on a synthetic map whose signal 7 stops
+    lanelet 1 (element 99): no controller, the light is 99's; another
+    element's controller, it is not."""
+    from autoware_carla_scenario.t4_scene import convert
+
+    outline = (_square(37.0, 1.75),)
+    boxes = np.array([[*o.min(0), *o.max(0)] for o in outline], dtype=np.float64)
+    lanes = LightLanes((1,), outline, boxes, {1: 2.0}, {1: (99,)}, {1: ()})
+    log = SimpleNamespace(lights=[{"id": 5, "opendrive_id": "7", "stops": []}])
+    frame = convert._MapFrame(np.zeros(3))
+    for controllers, expected in (
+        ("", {99: 5}),
+        (_controller("Controller_TL_99", "7"), {99: 5}),
+        (_controller("Controller_TL_55", "7"), {}),
+    ):
+        network = _network(
+            tmp_path, "LHT", _signal("7", 40.0, 1, 1), controllers=controllers
+        )
+        loaded = convert._Map(
+            cast(Any, None),
+            "",
+            {},
+            lanes,
+            signal_stops(network),
+            owners=signal_elements(network),
+        )
+        assert convert._element_lights(cast(Any, log), loaded, frame) == expected

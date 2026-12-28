@@ -35,6 +35,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 import numpy as np
 import numpy.typing as npt
 
+from .traffic_light import owned_by_another_element, signal_elements
+
 if TYPE_CHECKING:
     import lanelet2
     import typesafe_carla.carla as carla
@@ -412,6 +414,23 @@ def _stops_of(
     return stops
 
 
+#: :func:`~.traffic_light.signal_elements` of the run's road network, with
+#: the network it was read from (compared with ``is``, as :data:`_LANES`).
+_ELEMENTS: "Optional[tuple[OpenDriveNetwork, dict[str, frozenset[str]]]]" = None
+
+
+def _elements_of(network: OpenDriveNetwork) -> dict[str, frozenset[str]]:
+    """:func:`~.traffic_light.signal_elements` of *network*, read once."""
+    global _ELEMENTS
+
+    kept = _ELEMENTS
+    if kept is not None and kept[0] is network:
+        return kept[1]
+    elements = signal_elements(network)
+    _ELEMENTS = (network, elements)
+    return elements
+
+
 def lights_of_element(
     world: carla.World,
     lanelet_map: lanelet2.core.LaneletMap,
@@ -424,13 +443,21 @@ def lights_of_element(
     governs, or one before it (:func:`elements_ahead`).  A light stops the
     lanes its signal names in the OpenDRIVE *network*
     (:func:`signal_stops`); one *network* names none for, those of its stop
-    waypoints.  *offset* is the map's from CARLA's frame (the projector's)."""
+    waypoints.  A light whose signal another element's controller controls
+    (``Controller_TL_{id}``, not *lanelet2_tl_id*'s) is left out
+    (:func:`~.traffic_light.owned_by_another_element`, #4346): it is that
+    element's, even where its lanes lead to this one.  *offset* is the map's
+    from CARLA's frame (the projector's)."""
     lanes = _lanes_of(lanelet_map)
     by_signal = _stops_of(network) if network is not None else {}
+    owners = _elements_of(network) if network is not None else {}
     offset_x, offset_y = offset
     found: list[carla.Actor] = []
     for actor in world.get_actors().filter("traffic.traffic_light*"):
-        stops = by_signal.get(str(actor.get_opendrive_id()))
+        signal_id = actor.get_opendrive_id()
+        if owned_by_another_element(owners, signal_id, lanelet2_tl_id):
+            continue
+        stops = by_signal.get(str(signal_id))
         if stops is None:
             stops = tuple(
                 (w.transform.location.x, w.transform.location.y, w.transform.location.z)

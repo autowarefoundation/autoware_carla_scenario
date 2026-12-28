@@ -18,6 +18,8 @@ from ..enum_settings import enum_setting
 from ..value_text import shown
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     import typesafe_carla.carla as carla
     from ..maps.road_network import OpenDriveNetwork
 
@@ -131,3 +133,51 @@ def get_signal_ids_for_controller(
                     signal_ids.append(signal_id)
             return signal_ids
     return []
+
+
+#: The name an OpenDRIVE controller named after a Lanelet2 traffic light
+#: regulatory element starts with, the element's id following it
+#: (:func:`lanelet2_traffic_light_id_to_opendrive_controller_id`).
+ELEMENT_CONTROLLER_PREFIX = "Controller_TL_"
+
+
+def signal_elements(road_network: "OpenDriveNetwork") -> dict[str, frozenset[str]]:
+    """The elements whose controllers control each signal of *road_network*.
+
+    Each signal a ``<control signalId>`` of a ``Controller_TL_{id}``
+    controller names, with the ``{id}`` of every such controller that names
+    it, as the name writes it. A signal that no such controller names is left
+    out, and so is every signal of a map that has none (a roadgen map).
+    """
+    elements: dict[str, set[str]] = {}
+    for ctrl_elem in road_network.root.iter("controller"):
+        name = ctrl_elem.get("name") or ""
+        if not name.startswith(ELEMENT_CONTROLLER_PREFIX):
+            continue
+        element = name[len(ELEMENT_CONTROLLER_PREFIX) :]
+        for c in ctrl_elem.iter("control"):
+            signal_id = c.get("signalId")
+            if signal_id is not None:
+                elements.setdefault(signal_id, set()).add(element)
+    return {signal_id: frozenset(ids) for signal_id, ids in elements.items()}
+
+
+def owned_by_another_element(
+    elements: "Mapping[str, frozenset[str]]",
+    signal_id: object,
+    lanelet2_tl_id: int,
+) -> bool:
+    """Whether the signal *signal_id* belongs to another element than
+    *lanelet2_tl_id*: some controller named after an element controls it
+    (*elements*, :func:`signal_elements`), and the one named after
+    *lanelet2_tl_id* does not.
+
+    The lane match leaves such a light out. It looks for an element's lights
+    by the lanes they stop, and on a map with controllers it is the fallback
+    for an element with no controller of its own. Without this rule, an
+    element on a lane before another element's junction would take that
+    junction's lights (#4346). A signal that no controller names, or one
+    that the element's own controller names, stays eligible.
+    """
+    named = elements.get(str(signal_id), frozenset())
+    return bool(named) and str(lanelet2_tl_id) not in named
