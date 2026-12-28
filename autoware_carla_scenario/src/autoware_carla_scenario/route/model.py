@@ -1110,6 +1110,10 @@ class KerbPassSpec:
             spawn when it is before it.
         to_anchor: Where it ends; ``None``: the ego's goal (the route's
             end without one).  Held to the goal when it is past it.
+        from_ds: Metres along the route from *from_anchor* the stretch
+            starts at (negative: back from it), as an ego stop's ``ds``
+            counts from its anchor; needs *from_anchor*.
+        to_ds: Likewise from *to_anchor*.
     """
 
     width_m: float
@@ -1118,6 +1122,8 @@ class KerbPassSpec:
     from_anchor: Optional[str] = None
     to_anchor: Optional[str] = None
     ego_offset_m: float = 0.0
+    from_ds: float = 0.0
+    to_ds: float = 0.0
 
     @property
     def need_m(self) -> float:
@@ -1145,7 +1151,15 @@ class KerbPassSpec:
         return max(least, 0.5 * (inner + room_m))
 
 
-_KERB_PASS_KEYS = {"width_m", "clearance_m", "ego_offset_m", "from_anchor", "to_anchor"}
+_KERB_PASS_KEYS = {
+    "width_m",
+    "clearance_m",
+    "ego_offset_m",
+    "from_anchor",
+    "from_ds",
+    "to_anchor",
+    "to_ds",
+}
 
 
 def _parse_kerb_pass(raw: Any, ego_width_m: Optional[float]) -> Optional[KerbPassSpec]:
@@ -1172,7 +1186,9 @@ def _parse_kerb_pass(raw: Any, ego_width_m: Optional[float]) -> Optional[KerbPas
     clearance = _distance("kerb_pass.clearance_m", raw.get("clearance_m"))
     ego_offset = _distance("kerb_pass.ego_offset_m", raw.get("ego_offset_m"))
     anchors: list[Optional[str]] = []
-    for key in ("from_anchor", "to_anchor"):
+    offsets: list[float] = []
+    for end in ("from", "to"):
+        key = f"{end}_anchor"
         anchor = raw.get(key)
         if anchor is not None:
             anchor = str(anchor).strip() or None
@@ -1181,7 +1197,13 @@ def _parse_kerb_pass(raw: Any, ego_width_m: Optional[float]) -> Optional[KerbPas
                 parse_anchor(anchor)
             except ValueError as exc:
                 raise ValueError(f"kerb_pass.{key}: {exc}") from None
+        ds = _finite(f"kerb_pass.{end}_ds", raw.get(f"{end}_ds"), 0.0)
+        if ds and anchor is None:
+            # Without an anchor the end is the spawn (the goal), not a point
+            # a distance counts from.
+            raise ValueError(f"kerb_pass.{end}_ds needs kerb_pass.{key}")
         anchors.append(anchor)
+        offsets.append(ds)
     if ego_width_m is None:
         raise ValueError(
             "kerb_pass needs ego_width_m: the room on the kerb side is the "
@@ -1194,6 +1216,8 @@ def _parse_kerb_pass(raw: Any, ego_width_m: Optional[float]) -> Optional[KerbPas
         from_anchor=anchors[0],
         to_anchor=anchors[1],
         ego_offset_m=ego_offset,
+        from_ds=offsets[0],
+        to_ds=offsets[1],
     )
 
 

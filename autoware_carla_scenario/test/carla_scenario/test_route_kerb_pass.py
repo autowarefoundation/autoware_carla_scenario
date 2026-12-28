@@ -304,6 +304,31 @@ class TestTheMatches:
         with pytest.raises(ValueError, match="stretch is empty"):
             kerb_pass_fits(frame, spec.kerb_pass, 0.0, frame.length)
 
+    def test_a_ds_moves_an_end_off_its_anchor(self) -> None:
+        # The shoulder runs to x = 50: a stretch 10 to 45 m along has room,
+        # one 10 to 60 m along has not.
+        road = _road("road_shoulder", shoulder_to=50.0)
+        around = _kerb(from_anchor="start", from_ds=10, to_anchor="start", to_ds=45)
+        frame, spec = _frame(road, _search(**around))
+        assert (spec.kerb_pass.from_ds, spec.kerb_pass.to_ds) == (10.0, 45.0)
+        kerb_pass_fits(frame, spec.kerb_pass, 0.0, frame.length)
+        past = _kerb(from_anchor="start", from_ds=10, to_anchor="end", to_ds=-40)
+        frame, spec = _frame(road, _search(**past))
+        with pytest.raises(ValueError, match="lanelet 2 has 1.75 m"):
+            kerb_pass_fits(frame, spec.kerb_pass, 0.0, frame.length)
+
+    @pytest.mark.parametrize("end", ["from", "to"])
+    def test_a_ds_without_its_anchor_is_refused(self, end: str) -> None:
+        with pytest.raises(ValueError, match=f"kerb_pass.{end}_ds needs"):
+            parse_route_search(_search(**_kerb(**{f"{end}_ds": 5})))
+
+    def test_a_ds_may_be_an_expression(self) -> None:
+        raw = _search(**_kerb(from_anchor="start", from_ds="${stop_ds - 10}"))
+        RouteSearch.model_validate(raw)
+        spec = parse_route_search(resolve_route_dict(raw, {"stop_ds": 60}))
+        assert spec.kerb_pass is not None
+        assert spec.kerb_pass.from_ds == pytest.approx(50.0)
+
 
 # ---------------------------------------------------------------------------
 # The pose

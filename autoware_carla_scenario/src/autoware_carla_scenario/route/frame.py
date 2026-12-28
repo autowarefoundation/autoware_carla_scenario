@@ -698,9 +698,10 @@ def kerb_pass_fits(
     """Refuse a match on which a road user passing the ego on its kerb side
     does not have the room *kerb_pass* asks for.
 
-    The stretch is the ego's route from *kerb_pass*'s ``from_anchor`` (the
-    spawn, route s *spawn_s*, without one) to its ``to_anchor`` (the goal,
-    route s *goal_s*), held to the spawn and the goal.  At each point of
+    The stretch is the ego's route from *kerb_pass*'s ``from_anchor`` plus
+    ``from_ds`` (the spawn, route s *spawn_s*, without one) to its
+    ``to_anchor`` plus ``to_ds`` (the goal, route s *goal_s*), held to the
+    spawn and the goal.  At each point of
     the centreline of a lanelet of the route there (the map's own points,
     as :meth:`RouteFrame.narrowest_lane` measures), outside junctions, the
     room on the kerb side (:func:`~.positions.kerb_room`) must be at least
@@ -715,9 +716,11 @@ def kerb_pass_fits(
 
     start, end = spawn_s, goal_s
     if kerb_pass.from_anchor is not None:
-        start = max(start, route_anchor_s(frame, kerb_pass.from_anchor))
+        start = max(
+            start, route_anchor_s(frame, kerb_pass.from_anchor) + kerb_pass.from_ds
+        )
     if kerb_pass.to_anchor is not None:
-        end = min(end, route_anchor_s(frame, kerb_pass.to_anchor))
+        end = min(end, route_anchor_s(frame, kerb_pass.to_anchor) + kerb_pass.to_ds)
     if end < start:
         raise ValueError(
             f"the kerb pass's stretch is empty on this match: it would end at "

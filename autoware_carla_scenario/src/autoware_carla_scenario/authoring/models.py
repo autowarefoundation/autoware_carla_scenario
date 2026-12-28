@@ -658,6 +658,11 @@ NonNegativeNumberOrExpression = Annotated[
     Union[Annotated[float, Field(ge=0.0, allow_inf_nan=False)], ExpressionText],
     Field(union_mode="left_to_right"),
 ]
+#: A signed distance (a ``ds``) that may be an expression.
+FiniteNumberOrExpression = Annotated[
+    Union[Annotated[float, Field(allow_inf_nan=False)], ExpressionText],
+    Field(union_mode="left_to_right"),
+]
 PositiveNumberOrExpression = Annotated[
     Union[Annotated[float, Field(gt=0.0, allow_inf_nan=False)], ExpressionText],
     Field(union_mode="left_to_right"),
@@ -2072,6 +2077,10 @@ class KerbPass(_Node):
         from_anchor: Where along the route the pass may start; ``None`` the
             ego's spawn.
         to_anchor: Where it ends; ``None`` the ego's goal.
+        from_ds: Metres along the route from *from_anchor* the stretch
+            starts at, as an ego stop's ``ds`` counts from its anchor; needs
+            *from_anchor*.  May be an expression.
+        to_ds: Likewise from *to_anchor*.
     """
 
     width_m: PositiveNumberOrExpression
@@ -2079,9 +2088,11 @@ class KerbPass(_Node):
     ego_offset_m: NonNegativeNumberOrExpression = 0.0
     from_anchor: Optional[str] = None
     to_anchor: Optional[str] = None
+    from_ds: FiniteNumberOrExpression = 0.0
+    to_ds: FiniteNumberOrExpression = 0.0
 
     _numbers_not_bools = field_validator(
-        "width_m", "clearance_m", "ego_offset_m", mode="before"
+        "width_m", "clearance_m", "ego_offset_m", "from_ds", "to_ds", mode="before"
     )(_refuse_bool)
 
     @field_validator("from_anchor", "to_anchor")
