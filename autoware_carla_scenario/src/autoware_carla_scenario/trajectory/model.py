@@ -187,10 +187,11 @@ def _offset(owner: str, pose: Any) -> None:
 
     if isinstance(pose.offset, str) and pose.offset.strip() == KERB_PASS:
         object.__setattr__(pose, "offset", KERB_PASS)
-        if pose.side != "kerb":
+        if pose.side not in ("kerb", "opposite"):
             raise ValueError(
-                f"{owner}.offset=kerb_pass rides on the kerb side: write "
-                f"side=kerb, not {pose.side!r}"
+                f"{owner}.offset=kerb_pass rides on the side the route's "
+                f"kerb_pass names: write side=kerb or side=opposite, not "
+                f"{pose.side!r}"
             )
         if pose.d_lane:
             raise ValueError(

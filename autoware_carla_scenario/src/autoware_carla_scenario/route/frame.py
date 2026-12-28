@@ -739,11 +739,12 @@ def kerb_pass_fits(
             s = frame._offsets[index] + along
             if s < start - 1e-9 or s > end + 1e-9:
                 continue
-            room = kerb_room(features, lanelet, along)
+            room = kerb_room(features, lanelet, along, kerb_pass.side)
             if room is not None and room < need:
                 raise ValueError(
                     f"lanelet {int(lanelet.id)} has {room:.2f} m of room on its "
-                    f"kerb side at route s {s:.1f} m, less than the kerb pass "
+                    f"{kerb_pass.side} side at route s {s:.1f} m, less than the "
+                    "kerb pass "
                     f"needs ({need:.3f} m: the ego's offset "
                     f"{kerb_pass.ego_offset_m:.3f} m, its half width "
                     f"{0.5 * kerb_pass.ego_width_m:.3f} m, the clearance "

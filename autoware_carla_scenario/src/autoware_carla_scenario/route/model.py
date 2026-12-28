@@ -50,6 +50,7 @@ __all__ = [
     "JunctionSegmentSpec",
     "KERB_PASS",
     "KERB_SIDE",
+    "PASS_SIDES",
     "KerbPassSpec",
     "LaneSegmentSpec",
     "MAX_MATCHES_LIMIT",
@@ -1102,9 +1103,9 @@ class KerbPassSpec:
         ego_width_m: The ego's width (m): the route search's
             ``ego_width_m``.
         ego_offset_m: How far (m) the ego is from its lane's centreline
-            towards the kerb while it is passed: a bus pulled in at its
-            stop (``ego_stops``' ``offset`` with ``side: kerb``).  0 by
-            default: on the centreline.
+            towards *side* while it is passed: a bus pulled in at its
+            stop (``ego_stops``' ``offset`` with ``side: kerb``), passed on
+            the kerb side.  0 by default: on the centreline.
         from_anchor: Where along the route the pass may start (an anchor,
             :func:`parse_anchor`); ``None``: the ego's spawn.  Held to the
             spawn when it is before it.
@@ -1114,6 +1115,10 @@ class KerbPassSpec:
             starts at (negative: back from it), as an ego stop's ``ds``
             counts from its anchor; needs *from_anchor*.
         to_ds: Likewise from *to_anchor*.
+        side: The side of the ego it passes on: ``kerb`` (default), or
+            ``opposite`` -- one overtaking a bus that pulls out of its stop
+            -- as the map names them by its traffic
+            (:data:`PASS_SIDES`).  *ego_offset_m* is towards this side.
     """
 
     width_m: float
@@ -1124,6 +1129,7 @@ class KerbPassSpec:
     ego_offset_m: float = 0.0
     from_ds: float = 0.0
     to_ds: float = 0.0
+    side: str = "kerb"
 
     @property
     def need_m(self) -> float:
@@ -1159,7 +1165,12 @@ _KERB_PASS_KEYS = {
     "from_ds",
     "to_anchor",
     "to_ds",
+    "side",
 }
+
+#: The sides a kerb pass is on (:attr:`KerbPassSpec.side`), named by the
+#: traffic.
+PASS_SIDES: tuple[str, ...] = ("kerb", "opposite")
 
 
 def _parse_kerb_pass(raw: Any, ego_width_m: Optional[float]) -> Optional[KerbPassSpec]:
@@ -1204,6 +1215,11 @@ def _parse_kerb_pass(raw: Any, ego_width_m: Optional[float]) -> Optional[KerbPas
             raise ValueError(f"kerb_pass.{end}_ds needs kerb_pass.{key}")
         anchors.append(anchor)
         offsets.append(ds)
+    side = _placement_side("kerb_pass.side", raw.get("side") or "kerb")
+    if side not in PASS_SIDES:
+        raise ValueError(
+            f"kerb_pass.side must be one of {list(PASS_SIDES)}, got {raw.get('side')!r}"
+        )
     if ego_width_m is None:
         raise ValueError(
             "kerb_pass needs ego_width_m: the room on the kerb side is the "
@@ -1218,6 +1234,7 @@ def _parse_kerb_pass(raw: Any, ego_width_m: Optional[float]) -> Optional[KerbPas
         ego_offset_m=ego_offset,
         from_ds=offsets[0],
         to_ds=offsets[1],
+        side=side,
     )
 
 

@@ -4016,8 +4016,9 @@ register_action_spec(
                     "box along the route is gap metres: ahead for gap >= 0 "
                     "(front to rear), behind for gap < 0 (rear to front), "
                     "from the boxes as spawned.  A lane or crossing "
-                    "vertex's offset=kerb_pass side=kerb rides in the middle of "
-                    "the room route.kerb_pass leaves on the kerb side.  "
+                    "vertex's offset=kerb_pass side=kerb (or side=opposite, as "
+                    "route.kerb_pass.side) rides in the middle of the room "
+                    "route.kerb_pass leaves on that side.  "
                     "Placed when the action starts."
                 ),
             ),

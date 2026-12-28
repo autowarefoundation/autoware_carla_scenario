@@ -46,6 +46,7 @@ from . import _route_maps as rm
 EAST1, EAST2 = 1, 2
 WEST2, WEST1 = 11, 12
 SHOULDER = 21
+KERB1, KERB2 = 31, 32
 LANE_HALF = 1.75
 SHOULDER_W = 1.5
 #: The specified bus, R23's clearance, and a crossbike at the most its
@@ -58,12 +59,18 @@ def _road(
     shoulder: Optional[str] = None,
     kerb_type: Optional[str] = None,
     shoulder_to: float = 100.0,
+    kerb_lane: bool = False,
 ) -> tuple[Any, Any]:
     """The module docstring's road; *shoulder* the subtype of the lanelet
     beside the eastbound lane (none: no lanelet), from x = 0 to
     *shoulder_to*; *kerb_type* the type of the eastbound lane's right bound
-    (``road_border``: a kerb between it and the shoulder)."""
+    (``road_border``: a kerb between it and the shoulder).  *kerb_lane* adds
+    a second eastbound lane, ``KERB1 KERB2`` along y = -5.25, on the kerb
+    side of the first."""
     b = rm._Builder()
+    if kerb_lane:
+        for lid, xa, xb in ((KERB1, 0.0, 50.0), (KERB2, 50.0, 100.0)):
+            b.lanelet(lid, rm._line((xa, -3 * LANE_HALF), (xb, -3 * LANE_HALF)))
     for lid, xa, xb in ((EAST1, 0.0, 50.0), (EAST2, 50.0, 100.0)):
         b.lanelet(lid, rm._line((xa, -LANE_HALF), (xb, -LANE_HALF)))
     for lid, xa, xb in ((WEST2, 100.0, 50.0), (WEST1, 50.0, 0.0)):
@@ -109,9 +116,11 @@ def _kerb(**more: Any) -> dict[str, Any]:
     }
 
 
-def _frame(road: tuple[Any, Any], raw: dict[str, Any]) -> tuple[RouteFrame, Any]:
+def _frame(
+    road: tuple[Any, Any], raw: dict[str, Any], on: int = EAST1
+) -> tuple[RouteFrame, Any]:
     spec = parse_route_search(raw)
-    matches = [m for m in find_route_matches(spec, *road) if EAST1 in m.lanelet_ids]
+    matches = [m for m in find_route_matches(spec, *road) if on in m.lanelet_ids]
     assert matches
     return RouteFrame(matches[0], *road, kerb_pass=spec.kerb_pass), spec
 
@@ -502,3 +511,76 @@ class TestTheValidator:
     def test_its_anchors_must_be_in_the_pattern(self) -> None:
         issues = _issues(_kerb(to_anchor="junction:3:entry"))
         assert any(i.startswith("route.kerb_pass.to_anchor") for i in issues), issues
+
+
+# ---------------------------------------------------------------------------
+# The opposite side
+# ---------------------------------------------------------------------------
+
+
+class TestTheOppositeSide:
+    def test_it_is_read(self) -> None:
+        spec = parse_route_search(_search(**_kerb(side="offside")))
+        assert spec.kerb_pass is not None
+        assert spec.kerb_pass.side == "opposite"
+        plain = parse_route_search(_search(**_kerb())).kerb_pass
+        assert plain is not None
+        assert plain.side == "kerb"
+        with pytest.raises(ValueError, match="kerb_pass.side"):
+            parse_route_search(_search(**_kerb(side="left")))
+        model = RouteSearch.model_validate(_search(**_kerb(side="offside")))
+        assert model.kerb_pass is not None
+        assert model.kerb_pass.side == "opposite"
+
+    def test_a_lane_of_the_ego_s_way_beside_it_counts(self) -> None:
+        lanelet_map, graph = _road(kerb_lane=True)
+        frame, _spec = _frame((lanelet_map, graph), _search(**_kerb()), on=KERB1)
+        lane = lanelet_map.laneletLayer[KERB1]
+        assert kerb_room(frame.features, lane, 20.0, "opposite") == pytest.approx(
+            3 * LANE_HALF
+        )
+        # Its kerb side has nothing beyond its own half.
+        assert kerb_room(frame.features, lane, 20.0) == pytest.approx(LANE_HALF)
+
+    def test_an_oncoming_lane_does_not(self) -> None:
+        lanelet_map, graph = _road(kerb_lane=True)
+        frame, _spec = _frame((lanelet_map, graph), _search(**_kerb()))
+        lane = lanelet_map.laneletLayer[EAST1]
+        assert kerb_room(frame.features, lane, 20.0, "opposite") == pytest.approx(
+            LANE_HALF
+        )
+
+    def test_a_shoulder_on_that_side_does_not(self) -> None:
+        # The lanelet on the kerb lane's offside drawn as a shoulder.
+        lanelet_map, graph = _road(kerb_lane=True)
+        frame, _spec = _frame((lanelet_map, graph), _search(**_kerb()), on=KERB1)
+        lanelet_map.laneletLayer[EAST1].attributes["subtype"] = "road_shoulder"
+        lane = lanelet_map.laneletLayer[KERB1]
+        assert kerb_room(frame.features, lane, 20.0, "opposite") == pytest.approx(
+            LANE_HALF
+        )
+
+    def test_the_check_and_the_pose_use_it(self) -> None:
+        road = _road(kerb_lane=True)
+        raw = _search(**_kerb(side="opposite"))
+        frame, spec = _frame(road, raw, on=KERB1)
+        kerb_pass_fits(frame, spec.kerb_pass, 0.0, frame.length)
+        pose = RouteLanePose(
+            ds=20.0, offset="kerb_pass", side="opposite", anchor="start"
+        )
+        placed = resolve_route_pose(pose, frame)
+        assert isinstance(placed, Lanelet2Pose)
+        # The opposite side is the left: positive t.
+        assert placed.t == pytest.approx((INNER + 3 * LANE_HALF) / 2)
+        with pytest.raises(ValueError, match="passes on the opposite side"):
+            resolve_route_pose(
+                RouteLanePose(ds=20.0, offset="kerb_pass", side="kerb", anchor="start"),
+                frame,
+            )
+        frame, spec = _frame(road, raw)
+        with pytest.raises(ValueError, match="room on its opposite side"):
+            kerb_pass_fits(frame, spec.kerb_pass, 0.0, frame.length)
+
+    def test_the_validator_wants_the_pose_on_the_pass_s_side(self) -> None:
+        issues = _issues(_kerb(to_anchor="junction:0:entry", side="opposite"))
+        assert any("passes on the opposite side" in i for i in issues), issues

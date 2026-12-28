@@ -4451,6 +4451,12 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                         "offset=kerb_pass is measured from the ego's side, and "
                         "the route search has no ego_width_m"
                     )
+                elif row.get("side") != route.kerb_pass.side:
+                    problem = (
+                        f"offset=kerb_pass side={row.get('side')}: the route "
+                        f"search's kerb_pass passes on the {route.kerb_pass.side} "
+                        "side"
+                    )
             if problem is None:
                 problem = _gap_problem(row, gap_for, entity_kinds, built)
             if problem is not None:

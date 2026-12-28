@@ -2081,6 +2081,8 @@ class KerbPass(_Node):
             starts at, as an ego stop's ``ds`` counts from its anchor; needs
             *from_anchor*.  May be an expression.
         to_ds: Likewise from *to_anchor*.
+        side: The side of the ego it passes on: ``kerb`` (default) or
+            ``opposite`` (``offside``), named by the traffic.
     """
 
     width_m: PositiveNumberOrExpression
@@ -2090,6 +2092,7 @@ class KerbPass(_Node):
     to_anchor: Optional[str] = None
     from_ds: FiniteNumberOrExpression = 0.0
     to_ds: FiniteNumberOrExpression = 0.0
+    side: Literal["kerb", "opposite"] = "kerb"
 
     _numbers_not_bools = field_validator(
         "width_m", "clearance_m", "ego_offset_m", "from_ds", "to_ds", mode="before"
@@ -2104,6 +2107,14 @@ class KerbPass(_Node):
             return None
         parse_anchor(value)
         return value.strip()
+
+    @field_validator("side", mode="before")
+    @classmethod
+    def _read_side(cls, value: Any) -> Any:
+        """``offside`` is ``opposite``, as a placement's side reads it."""
+        if isinstance(value, str) and value.strip() == "offside":
+            return "opposite"
+        return value
 
 
 class RouteTimeout(_Node):
