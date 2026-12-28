@@ -705,7 +705,7 @@ class TrajectoryRun(BaseAction):
             self._finished = True
             return
         if self._resolved is None:
-            self._resolved = self._resolve(world)
+            self._resolved = self._resolve(world, actor)
             if self._resolved is None:
                 return
         if not self._begun:
@@ -883,15 +883,25 @@ class TrajectoryRun(BaseAction):
     # Run
     # ------------------------------------------------------------------
 
-    def _resolve(self, world: "carla.World") -> Optional[ResolvedTrajectory]:
+    def _resolve(
+        self, world: "carla.World", actor: Optional["carla.Actor"] = None
+    ) -> Optional[ResolvedTrajectory]:
         """The trajectory in CARLA world coordinates, or ``None`` to retry.
 
         A :class:`~autoware_carla_scenario.trajectory.RelativeLanePose` is
         placed against where its reference entity is now; one not (yet) in the
-        world puts the start off to a later tick.
+        world puts the start off to a later tick.  A route vertex written by
+        its ``gap`` to another's box is settled for *actor*'s own box, the
+        entity that follows it (:func:`_gaps_settled`), so a path that starts
+        where a Spawn card with the same pose put it starts there.
         """
         try:
-            return _resolve_in_world(self._trajectory, world, self._reference_pose)
+            trajectory = self._trajectory
+            if actor is not None:
+                trajectory = _gaps_settled(
+                    trajectory, actor, world, self._reference_pose
+                )
+            return _resolve_in_world(trajectory, world, self._reference_pose)
         except _ReferenceMissing as missing:
             # Once a run: the action waits for it every tick, indefinitely.
             if not self._warned_missing:
@@ -2430,6 +2440,41 @@ def _entity_actor(name: str) -> Optional["carla.Actor"]:
     if hasattr(walker, "actor"):
         return walker.actor
     return None
+
+
+def _gaps_settled(
+    trajectory: Trajectory,
+    actor: "carla.Actor",
+    world: "carla.World",
+    reference: Callable[[Optional[Union[EntityRole, str]]], CarlaWorldPose],
+) -> Trajectory:
+    """*trajectory* with each route vertex written by its ``gap`` settled
+    for *actor*'s box (:func:`~..trajectory.gap.settle_gap_in_run`); as it
+    is when it has none.
+
+    Raises:
+        ValueError: When a gap's reference has no box, or is not in the
+            scene (:class:`_ReferenceMissing` for the latter).
+    """
+    import dataclasses  # noqa: PLC0415
+
+    from ..conditions.entity_existence import ReferenceAbsentError  # noqa: PLC0415
+    from ..trajectory.gap import actor_box, has_gap, settle_gap_in_run  # noqa: PLC0415
+
+    if not any(has_gap(vertex.position) for vertex in trajectory.vertices):
+        return trajectory
+    box = actor_box(actor)
+    vertices = []
+    for vertex in trajectory.vertices:
+        if not has_gap(vertex.position):
+            vertices.append(vertex)
+            continue
+        try:
+            position = settle_gap_in_run(vertex.position, reference, box, world)
+        except ReferenceAbsentError as exc:
+            raise _ReferenceMissing(str(exc)) from exc
+        vertices.append(dataclasses.replace(vertex, position=position))
+    return Trajectory(trajectory.name, vertices, trajectory.closed)
 
 
 def _resolve_in_world(

@@ -2284,7 +2284,9 @@ def test_a_bicycle_spawn_checks_the_place_of_its_recorded_size(
 
     sizes: list[tuple[float, float]] = []
 
-    def place(self: Any, world: Any, actor_id: int, hl: float, hw: float) -> Any:
+    def place(
+        self: Any, world: Any, actor_id: int, hl: float, hw: float, box: Any = None
+    ) -> Any:
         sizes.append((hl, hw))
         return (0.0, 0.0, 0.0, 0.0)
 

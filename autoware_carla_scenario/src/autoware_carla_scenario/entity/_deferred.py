@@ -26,6 +26,10 @@ class Deferrable:
     #: Its box's ``(length, width)`` (m) while pending, read before the clock
     #: started (:func:`~.fit.blueprint_sizes`); ``None`` unknown.
     deferred_size: Optional[tuple[float, float]] = None
+    #: Where its box's centre is off its origin, ``(x, y)`` (m, its own
+    #: frame: ``bounding_box.location``), read with :attr:`deferred_size`
+    #: (:func:`~.fit.blueprint_centres`); ``None`` unknown.
+    deferred_centre: Optional[tuple[float, float]] = None
 
     @property
     def pending(self) -> bool:

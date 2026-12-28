@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 __all__ = [
     "FIT_BASE_TYPES",
     "FIT_EXCLUDED",
+    "blueprint_centres",
     "blueprint_sizes",
     "bounded_vehicle",
     "bounded_vehicles",
@@ -54,6 +55,9 @@ _SIZES: dict[int, dict[str, tuple[float, float]]] = {}
 #: Every box read (:func:`vehicle_sizes`, :func:`blueprint_sizes`), by the
 #: world's id, any blueprint.
 _BOXES: dict[int, dict[str, tuple[float, float]]] = {}
+#: Where the centre of every box read is off its actor's origin, ``(x, y)``
+#: (m, the actor's own frame: ``bounding_box.location``), as :data:`_BOXES`.
+_CENTRES: dict[int, dict[str, tuple[float, float]]] = {}
 #: The height (m) of every box read, as :data:`_BOXES`.
 _HEIGHTS: dict[int, dict[str, float]] = {}
 
@@ -142,6 +146,16 @@ def blueprint_sizes(
     return {name: known[name] for name in blueprint_ids if name in known}
 
 
+def blueprint_centres(
+    world: carla.World, blueprint_ids: list[str]
+) -> dict[str, tuple[float, float]]:
+    """``{blueprint: (x, y)}`` (m) of each of *blueprint_ids* whose box has
+    been read (:func:`blueprint_sizes`, :func:`vehicle_sizes`): where its
+    box's centre is off its origin.  Reads nothing itself."""
+    known = _CENTRES.get(int(world.id), {})
+    return {name: known[name] for name in blueprint_ids if name in known}
+
+
 def _probe_boxes(
     world: carla.World,
     blueprints: list[carla.ActorBlueprint],
@@ -163,6 +177,7 @@ def _probe_boxes(
     from ..placement import _destroy_probes  # noqa: PLC0415
 
     sizes: dict[str, tuple[float, float]] = {}
+    centres: dict[str, tuple[float, float]] = {}
     heights: dict[str, float] = {}
     probes: list[carla.Actor] = []
     x, y, z = _OUT_OF_SIGHT
@@ -181,6 +196,8 @@ def _probe_boxes(
             probes.append(probe)
             extent = probe.bounding_box.extent
             sizes[blueprint.id] = (2.0 * float(extent.x), 2.0 * float(extent.y))
+            centre = probe.bounding_box.location
+            centres[blueprint.id] = (float(centre.x), float(centre.y))
             heights[blueprint.id] = 2.0 * float(extent.z)
     except Exception:
         # The error being raised is the one to report; the probes spawned so
@@ -193,6 +210,7 @@ def _probe_boxes(
     # Kept before the probes go: a probe left behind fails this setup, and
     # the next one does not spawn them all again.
     _BOXES.setdefault(int(world.id), {}).update(sizes)
+    _CENTRES.setdefault(int(world.id), {}).update(centres)
     _HEIGHTS.setdefault(int(world.id), {}).update(heights)
     keep(sizes)
     _destroy_probes(world, probes, what)

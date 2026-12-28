@@ -210,6 +210,7 @@ class _CarlaWorld:
         self.spawned.append((blueprint.id, transform))
         actor = mock.Mock(id=len(self.spawned))
         actor.bounding_box.extent = carla.Vector3D(2.25, 0.9, 0.75)
+        actor.bounding_box.location = carla.Location(0.0, 0.0, 0.75)
         actor.destroy.return_value = True
         return actor
 

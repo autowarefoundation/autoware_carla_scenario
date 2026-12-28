@@ -62,6 +62,7 @@ from ..trajectory.model import (
     placed_against_entity,
 )
 from ..route.active import lane_place
+from ..trajectory.gap import Box, actor_box, has_gap, settle_gap_in_run
 from ..trajectory.resolve import (
     heading_without_yaw,
     resolve_along_lane,
@@ -621,6 +622,8 @@ class SpawnAction(BaseAction):
             2.0 * float(extent.y),
             walker=_is_walker(found),
             found=found,
+            # Read only for a place written by its gap to another's box.
+            box=actor_box(found) if self._placed_by_gap() else None,
         )
         if place is None:
             if self._declared_given:
@@ -701,9 +704,17 @@ class SpawnAction(BaseAction):
         walker = isinstance(entity, PedestrianEntity)
         length, width = _PENDING_SIZE_M["walker" if walker else "vehicle"]
         size = entity.deferred_size
+        box: Optional[Box] = None
         if size is not None:
             length, width = size
-        place = self._entry_place(world, -1, length, width, walker=walker)
+            if self._placed_by_gap():
+                # The box of the blueprint it spawns as, read before the clock
+                # started: what a gap is measured to (trajectory.gap).
+                cx, cy = (0.0, 0.0)
+                if entity.deferred_centre is not None:
+                    cx, cy = entity.deferred_centre
+                box = Box(length / 2.0, width / 2.0, cx, cy)
+        place = self._entry_place(world, -1, length, width, walker=walker, box=box)
         if place is None:
             if not self._declared_given:
                 logger.warning(
@@ -742,6 +753,7 @@ class SpawnAction(BaseAction):
         *,
         walker: bool,
         found: Optional["carla.Actor"] = None,
+        box: Optional[Box] = None,
     ) -> Optional[tuple[float, float, float, float]]:
         """Where to put a road user *length* x *width* (the action's own
         ``length`` / ``width`` where given) entering at the speed given,
@@ -752,7 +764,10 @@ class SpawnAction(BaseAction):
         actor's (``-1``: none yet); *found* its actor where it has one: once
         this action brought it in this run, it goes back where it was
         declared only while it is parked under the map again -- a repeating
-        spawn's later fire leaves it where it stands in the scene (#3491)."""
+        spawn's later fire leaves it where it stands in the scene (#3491).
+        *box* is its bounding box as spawned (``None``: not known), which a
+        place written by its ``gap`` to another's box is settled for
+        (:mod:`~..trajectory.gap`)."""
         # At the speed given, each time it is brought in: an earlier fire of a
         # repeating spawn may have slowed it behind a road user (#2597).
         self._speed = self._given_speed
@@ -763,7 +778,7 @@ class SpawnAction(BaseAction):
             self._ahead += _ENTRY_GAP_M
         half_length = (self._length if self._length > 0.0 else length) / 2.0
         half_width = (self._width if self._width > 0.0 else width) / 2.0
-        place = self._place(world, actor_id, half_length, half_width)
+        place = self._place(world, actor_id, half_length, half_width, box)
         if place is not None or not self._declared_given:
             return place
         if found is not None:
@@ -789,7 +804,7 @@ class SpawnAction(BaseAction):
             return None
         at: TrajectoryVertex = declared
         return self._place_vertex(
-            world, at, self._declared_lane, actor_id, half_length, half_width
+            world, at, self._declared_lane, actor_id, half_length, half_width, box
         )
 
     def _enter(
@@ -820,6 +835,15 @@ class SpawnAction(BaseAction):
             y,
             self._speed,
         )
+
+    def _placed_by_gap(self) -> bool:
+        """Whether its place of its own is written by its ``gap`` to
+        another's box (:mod:`~..trajectory.gap`)."""
+        vertex = self._at
+        if vertex is None:
+            return False
+        at: TrajectoryVertex = vertex
+        return has_gap(at.position)
 
     def _has_own_place(self) -> bool:
         """Whether it was given a place of its own: not none, nor a Lanelet2
@@ -915,7 +939,12 @@ class SpawnAction(BaseAction):
     # -- the place -----------------------------------------------------------
 
     def _place(
-        self, world: "carla.World", actor_id: int, half_length: float, half_width: float
+        self,
+        world: "carla.World",
+        actor_id: int,
+        half_length: float,
+        half_width: float,
+        box: Optional[Box] = None,
     ) -> Optional[tuple[float, float, float, float]]:
         """CARLA ``(x, y, z, yaw)`` to put the thing at: its place, or the
         nearest clear one on along its lane within *shift_max* if that is
@@ -936,7 +965,9 @@ class SpawnAction(BaseAction):
             given: Lanelet2Pose = position
             if int(given.lanelet_id) <= 0:
                 return None  # an entity's declared spawn
-        return self._place_vertex(world, at, None, actor_id, half_length, half_width)
+        return self._place_vertex(
+            world, at, None, actor_id, half_length, half_width, box
+        )
 
     def _place_vertex(
         self,
@@ -946,11 +977,17 @@ class SpawnAction(BaseAction):
         actor_id: int,
         half_length: float,
         half_width: float,
+        box: Optional[Box] = None,
     ) -> Optional[tuple[float, float, float, float]]:
         """:meth:`_place` for the place *at*: shifted along *lane_given*
         where given, else along the lane *at* is on.  A roadside place
         written to the thing's near side is out by its half extent across
-        the route (*half_length* x *half_width*, as it is spawned, #4288)."""
+        the route (*half_length* x *half_width*, as it is spawned, #4288).
+        A place written by its ``gap`` to another's box is settled for
+        *box*, the thing's own bounding box as spawned, and the other's as
+        it is (:func:`~..trajectory.gap.settle_gap_in_run`); with no *box*
+        (a prop, whose box is known only once it is put) it is refused,
+        said."""
         position = at.position
         if isinstance(position, RouteRoadsidePose):
             roadside: RouteRoadsidePose = position
@@ -960,6 +997,20 @@ class SpawnAction(BaseAction):
         # not in the world -- unless brought in on this very frame, which the
         # world does not show yet: then where it was put.
         reference = _BroughtInReferences(world)
+        if has_gap(position):
+            if box is None:
+                logger.warning(
+                    "%s: no place to spawn at: a gap is measured to the box of "
+                    "what is spawned, and its box is not known before it is put",
+                    self.label,
+                )
+                return None
+            own: Box = box
+            try:
+                position = settle_gap_in_run(position, reference.pose, own, world)
+            except ValueError as exc:
+                logger.warning("%s: no place to spawn at: %s", self.label, exc)
+                return None
         try:
             if placed_against_entity(position):
                 # Without a heading of its own, along the lane it is placed
