@@ -1196,7 +1196,8 @@ const PACE_TOLERANCE_M: f64 = 1e-9;
 /// equals the route length the rollout covers by then, so the speed along
 /// the path is the plan's, which the plan envelope bounds. The rules judge
 /// [`plan_xy`]. Pacing only a path that would be driven outside the plan
-/// envelope ([`pace_limits`]) keeps every other plan's output as it was:
+/// envelope ([`pace_limits`]), from the speed the vehicle sets out at on
+/// ([`outpaces`]), keeps every other plan's output as it was:
 /// always on, it changes closed-loop driving for any offset or curved plan,
 /// and a gate on the envelope's inset flipped chaotically. Flipping the
 /// gate moves the points along the path by no more than its extra length.
@@ -1226,7 +1227,7 @@ pub fn plan_xy_paced(
     let path_m = cumulative_length(&path);
 
     let dt = config.horizon.step_s;
-    let pace = outpaces(&path_m, dt, pace_limits(bounds));
+    let pace = outpaces(&path_m, &route_m, dt, pace_limits(bounds));
     let mut positions = Vec::with_capacity(n);
     let mut tangents = Vec::with_capacity(n);
     let mut k = 0;
@@ -1276,16 +1277,34 @@ fn pace_limits(bounds: &EnvelopeBounds) -> (f64, f64) {
     (bounds.lowest, bounds.highest)
 }
 
-/// Whether a vehicle keeping in time to points `lengths` along a path,
-/// one every `dt`, would speed up or slow down outside `(lowest, highest)`
-/// over some [`PACE_WINDOW_S`].
-fn outpaces(lengths: &[f64], dt: f64, (lowest, highest): (f64, f64)) -> bool {
-    let speeds: Vec<f64> = lengths.windows(2).map(|w| (w[1] - w[0]) / dt).collect();
+/// Whether a vehicle keeping in time to points `path_m` along a path, one
+/// every `dt`, would speed up or slow down outside `(lowest, highest)` over
+/// some [`PACE_WINDOW_S`]: between two of the path's own steps, or from the
+/// speed it has to the path's a window on.
+///
+/// The vehicle sets out at the route's pace, not the path's: the rollout
+/// starts the station at the vehicle's speed, so a path longer than the
+/// route (unwinding an offset, outside a bend) starts faster than the
+/// vehicle by that much more, `route_m` the route's length at the same
+/// samples. A tracker keeping to the plan in time closes that step as well
+/// as the path's own change of speed, on every plan, since each sets out
+/// from the vehicle's speed again: a bus unwinding a pass at the envelope,
+/// its path starting a little above its speed and its own change of speed
+/// within the envelope, was driven past the comfort limit for as long as
+/// the unwinding lasted.
+fn outpaces(path_m: &[f64], route_m: &[f64], dt: f64, (lowest, highest): (f64, f64)) -> bool {
+    let speeds: Vec<f64> = path_m.windows(2).map(|w| (w[1] - w[0]) / dt).collect();
     let span = ((PACE_WINDOW_S / dt).round() as usize).max(1);
-    speeds.windows(span + 1).any(|w| {
-        let accel = (w[span] - w[0]) / (span as f64 * dt);
+    let outside = |from: f64, to: f64| {
+        let accel = (to - from) / (span as f64 * dt);
         accel > highest || accel < lowest
-    })
+    };
+    // The route's first step, against the path's a window on.
+    let set_out = route_m.get(1).map(|m| (m - route_m[0]) / dt);
+    set_out
+        .zip(speeds.get(span))
+        .is_some_and(|(from, to)| outside(from, *to))
+        || speeds.windows(span + 1).any(|w| outside(w[0], w[span]))
 }
 
 /// The route's centre at station `s`, the point `d` to the left of it, and

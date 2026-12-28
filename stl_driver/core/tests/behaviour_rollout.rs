@@ -340,6 +340,56 @@ fn a_path_walked_past_the_envelope_but_within_comfort_is_paced() {
     );
 }
 
+#[test]
+fn a_path_setting_out_faster_than_the_vehicle_is_paced_from_the_vehicles_speed() {
+    // Held 2 m outside a bend of 30 m radius, the path is longer than the
+    // route throughout by the same fraction: its own change of speed is the
+    // plan's, scaled by that fraction, within the envelope, but it sets out
+    // faster than the vehicle, which has the route's pace. A vehicle keeping
+    // to it in time closes that step on top: over the controller's second,
+    // from the speed it has, it is asked for more than the envelope. Paced,
+    // the path sets out at the vehicle's pace and is asked for the plan's.
+    let config = config();
+    let dt = config.horizon.step_s;
+    let bounds = Envelope::Comfort.bounds(&config);
+    let highest = bounds.highest;
+    let accel = 0.8 * highest;
+    let inputs = Scenario {
+        route: curved_route(30.0, 1.2),
+        offset0_m: Some(-2.0),
+        accel0_mps2: accel,
+        ..Scenario::at(8.0)
+    }
+    .inputs(&config);
+    let mut params = constant_accel(accel, accel);
+    params[4..].copy_from_slice(&rollout::offset_params(-2.0, &bounds));
+    let start = [0.0, -2.0];
+    let span = (1.0 / dt).round() as usize;
+    // What a vehicle at the plan's start speed is asked over a second.
+    let asked = |positions: &[[f64; 2]]| {
+        let (speeds, accels) = path_speeds(start, positions, dt);
+        let first = inputs.speed0_mps + 0.5 * accel * dt;
+        (
+            (speeds[span] - first) / (span as f64 * dt),
+            mean_peak(&accels, dt),
+        )
+    };
+
+    let (stepped, _) = plan_xy(&params, &inputs, &config);
+    let (stepped_asked, stepped_own) = asked(&stepped);
+    assert!(stepped_own <= highest, "{stepped_own}");
+    assert!(stepped_asked > highest + 0.1, "{stepped_asked}");
+
+    let (paced, _) = plan_xy_paced(&params, &inputs, &config);
+    assert_ne!(paced, stepped);
+    let (paced_asked, paced_own) = asked(&paced);
+    assert!(paced_own <= highest, "{paced_own}");
+    assert!(
+        (paced_asked - accel).abs() < 0.02,
+        "{paced_asked} against {accel}"
+    );
+}
+
 fn distance_to_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let squared = (dx * dx + dy * dy).max(1e-12);
