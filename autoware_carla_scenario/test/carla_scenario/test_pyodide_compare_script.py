@@ -259,3 +259,22 @@ def test_the_result_is_compared_to_the_last_bits(
     (native / "x_result.json").write_text(json.dumps({"passed": True, "v": 1.0}))
     (pyodide / "x_result.json").write_text(json.dumps({"passed": True, "v": 1.0005}))
     assert compare.compare(native, pyodide)
+
+
+def test_an_egos_acceleration_is_keyed_by_its_role(
+    compare: ModuleType, tmp_path: Path
+) -> None:
+    """A tick's ``acceleration`` (#4351), keyed by the ego's simulator id as
+    ``angular_velocity`` is, is compared by the ego's role: another server's
+    numbering is no difference, another value is."""
+
+    def run(ego: int, other: int, accel: list[float]) -> list[dict[str, Any]]:
+        tick = _tick(1, [_row(ego, 0.0), _row(other, 5.0)])
+        tick["acceleration"] = {str(ego): accel}
+        return [_actor(ego, "ego"), _actor(other, "lead"), tick]
+
+    native = _run(tmp_path / "native", run(324, 325, [0.5, 0.0, 0.0]))
+    renumbered = _run(tmp_path / "renumbered", run(629, 630, [0.5, 0.0, 0.0]))
+    assert compare.compare(native, renumbered) == []
+    changed = _run(tmp_path / "changed", run(629, 630, [0.7, 0.0, 0.0]))
+    assert any(".acceleration.ego" in d for d in compare.compare(native, changed))
