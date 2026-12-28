@@ -185,8 +185,8 @@ A specification may give the ego's real vehicle, which the vehicle the run drive
 entities:
 - id: ego
   kind: ego
-  specified_vehicle: {category: bus, length_m: 7.237, width_m: 2.427, height_m: 3.08,
-                      wheelbase_m: 4.76, wheel_tread_m: 1.754, minimum_turning_radius_m: 7.9}
+  specified_vehicle: {category: bus, length_m: 7.2, width_m: 2.4, height_m: 3.0,
+                      wheelbase_m: 4.7, wheel_tread_m: 1.7, minimum_turning_radius_m: 8.0}
 ```
 
 **Lane segment** (`kind: lane`) -- a stretch of road between junctions (no
@@ -413,7 +413,7 @@ route:
     - {kind: lane, length: {min: 60, max: 150}, lanes_kerb: {max: 0}}
     - {kind: junction, turn: kerb, paths: [{approach: same, turn: straight}]}
     - {kind: lane, length: {max: 40}}
-  ego_width_m: 2.427
+  ego_width_m: 2.4
   kerb_pass: {width_m: 0.866, clearance_m: 1.0, to_anchor: "junction:0:entry"}
 actions:
   - id: bike_passes
