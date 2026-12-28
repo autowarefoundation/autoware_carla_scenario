@@ -91,7 +91,11 @@ class EntityPositionDistanceCondition(CompositionCondition):
             the straight line (the default), or along or across the
             place's lane -- the way the lane runs there, as
             :func:`~autoware_carla_scenario.trajectory.resolve.resolve_along_lane`
-            places a pose that states no heading.  Across reads how far the
+            places a pose that states no heading, or else (a crossing
+            place) as a spawn there faces it
+            (:func:`~autoware_carla_scenario.trajectory.resolve.heading_without_yaw`,
+            #4403); a place with no heading either way is not measured.
+            Across reads how far the
             entity is from the lane's centreline at the place, whatever the
             place's ``s``: a route pose put on the lane beside the route at
             the entity's route ``s`` is abreast of it only where the two
@@ -232,6 +236,7 @@ class EntityPositionDistanceCondition(CompositionCondition):
         if self._unplaced or (target is not None and not self._follows):
             return target
         from ...trajectory.resolve import (  # noqa: PLC0415
+            heading_without_yaw,
             resolve_along_lane,
             resolve_position,
             road_height,
@@ -242,6 +247,12 @@ class EntityPositionDistanceCondition(CompositionCondition):
         try:
             resolve = resolve_along_lane if self._directional else resolve_position
             x, y, z, yaw = resolve(self._at.position, reference.pose)
+            if yaw is None and self._directional:
+                # No heading of its own that resolve_along_lane fills in (a
+                # crossing place): along the lane it is on, as a spawn there
+                # and PlaceClearCondition face it (heading_without_yaw,
+                # #4403).
+                yaw = heading_without_yaw(self._at.position, reference.pose)
         except ReferenceAbsentError:
             # Waited for, quietly: the place is nowhere until it is there.
             self._target = None

@@ -149,7 +149,7 @@ child condition tree internally:
 - `EntityLanePositionCondition`
 - `EntityLaneOfCondition` -- the entity is on the lane of a position, beside it, or on its road
 - `EntityDistanceCondition`, `RelativeDistanceType`, `DistanceCoordinateSystem`
-- `EntityPositionDistanceCondition` -- the distance from an entity to a place on the map; with `vertical=True` the height is measured from the bottom of the entity's bounding box, where it stands (a walker's origin is mid-body), or from its origin when it has no box
+- `EntityPositionDistanceCondition` -- the distance from an entity to a place on the map; with `vertical=True` the height is measured from the bottom of the entity's bounding box, where it stands (a walker's origin is mid-body), or from its origin when it has no box; with `distance_type` `LONGITUDINAL` or `LATERAL`, along or across the place's lane, a place without a `yaw` facing the way a `SpawnAction` there does (a `RouteCrossingPose` along the lane it is on, #4403)
 - `EntityAreaDistanceCondition` -- the distance from an entity's body to an area of the map, and the closest it came
 - `TimeToCollisionCondition`, `TimeHeadwayCondition`
 - `RelativeSpeedCondition`
