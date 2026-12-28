@@ -35,7 +35,7 @@ from autoware_carla_scenario.batch_report import (
     write_batch_result_json,
 )
 from autoware_carla_scenario.failure import InvalidRun
-from autoware_carla_scenario.gate.evaluate import compare, judge
+from autoware_carla_scenario.gate.evaluate import EXIT_FAILED, compare, judge, main
 from autoware_carla_scenario.gate.record import (
     GateRecord,
     read_gate_record,
@@ -44,7 +44,7 @@ from autoware_carla_scenario.gate.record import (
 from autoware_carla_scenario.metrics import STEERING_REVERSALS
 
 from .test_collision_prepare import _run
-from .test_gate import _record
+from .test_gate import _record, _write
 
 
 def _invalid_result(message: str = "seen") -> ScenarioResult:
@@ -325,6 +325,61 @@ class TestTheGate:
         assert not verdict.passed
         rate = next(c for c in verdict.criteria if c.name == "min_success_rate")
         assert rate.value is None
+
+    def test_an_all_invalid_gate_fails_its_case_coverage_with_no_value(
+        self,
+    ) -> None:
+        # No valid run left no case to divide by (#4396).
+        gate = {"min_runs": 1, "min_case_coverage": 0.5}
+        verdict = judge([_invalid_record(gate=gate), _invalid_record(gate=gate)])
+        assert not verdict.passed
+        coverage = next(c for c in verdict.criteria if c.name == "min_case_coverage")
+        assert (coverage.passed, coverage.value) == (False, None)
+        assert coverage.detail == "no valid run"
+        assert verdict.to_dict()["criteria"][1]["value"] is None
+        assert "| min_case_coverage | -" in verdict.to_markdown()
+
+    def test_a_comparison_with_an_all_invalid_candidate_fails_its_coverage(
+        self,
+    ) -> None:
+        gate = {"min_runs": 1, "min_case_coverage": 0.25}
+        comparison = compare([_record(gate=gate)], [_invalid_record(gate=gate)])
+        assert not comparison.passed
+        change = next(c for c in comparison.criteria if c.name == "min_case_coverage")
+        assert change.baseline is not None and change.baseline.passed
+        assert change.candidate is not None and change.candidate.value is None
+        assert (change.change, change.delta) == ("regressed", None)
+        assert comparison.to_dict()["criteria"][1]["candidate"]["value"] is None
+        assert "n/a (fail)" in comparison.to_markdown()
+
+    def test_a_comparison_with_an_all_invalid_baseline_judges_it_none(
+        self,
+    ) -> None:
+        gate = {"min_runs": 1, "min_case_coverage": 0.25}
+        comparison = compare([_invalid_record(gate=gate)], [_record(gate=gate)])
+        assert comparison.passed
+        change = next(c for c in comparison.criteria if c.name == "min_case_coverage")
+        assert change.baseline is not None and change.baseline.value is None
+        assert change.change == "improved"
+
+    def test_the_cli_writes_the_json_of_an_all_invalid_gate(
+        self, tmp_path: Path, capsys: Any
+    ) -> None:
+        gate = {"min_runs": 1, "min_case_coverage": 0.5}
+        runs = tmp_path / "runs"
+        runs.mkdir()
+        for name in ("a", "b", "c"):
+            _write(runs, name, _invalid_record(gate=gate))
+        out = tmp_path / "v.json"
+        assert main([str(runs), "--json", str(out)]) == EXIT_FAILED
+        assert "Traceback" not in capsys.readouterr().err
+        (verdict,) = json.loads(out.read_text())["verdicts"]
+        assert verdict["passed"] is False
+        assert verdict["invalid_runs"] == 3
+        coverage = next(
+            c for c in verdict["criteria"] if c["name"] == "min_case_coverage"
+        )
+        assert coverage["value"] is None
 
     def test_a_comparison_does_not_count_an_invalid_run_as_a_failure(self) -> None:
         comparison = compare([_record()], [_record(), _invalid_record()])
