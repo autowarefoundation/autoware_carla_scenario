@@ -139,7 +139,7 @@ class TestSettle:
     def test_behind_rear_to_front(self) -> None:
         pose = settle_gap(RouteLanePose(ds=0.0, gap=-15.0, d_lane=1), BUS, CAR)
         assert pose.ds == pytest.approx(-(2.4 + 15.0 + 5.275))
-        assert pose.d_lane == 1
+        assert isinstance(pose, RouteLanePose) and pose.d_lane == 1
 
     def test_the_gap_between_the_boxes_is_the_gap(self) -> None:
         """Whatever the boxes and their centres, the placed box is gap
@@ -218,7 +218,8 @@ class TestInRun:
         monkeypatch.setattr(
             route_progress, "route_s_of_carla_point", lambda x, y, near=None: (x, 0.0)
         )
-        poses = {
+        # Stand-ins for CarlaWorldPose: only x and y are read.
+        poses: dict[str, Any] = {
             "Ego": SimpleNamespace(x=10.0, y=0.0),
             "npc1": SimpleNamespace(x=40.0, y=0.0),
         }

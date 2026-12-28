@@ -10,6 +10,8 @@
   goal, via lanelets, timing, a lanelet path);
 * :mod:`.vertex_text` -- the editor's text of vertices, and what is read
   off typed rows.
+* :mod:`.gap` -- settling a route pose placed by the gap between two
+  bounding boxes (``gap=``, ``ref=``) to the origin's ``ds``.
 
 Reading a recorded scene (a T4 dataset) into trajectories is left to tools
 outside the framework, such as ``scene_to_scenario_transpiler``.
