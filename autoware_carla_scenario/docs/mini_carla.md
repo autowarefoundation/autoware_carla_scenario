@@ -88,6 +88,22 @@ TYPESAFE_CARLA_CARLA_REF=ue58-dev uv run pytest ...
 
 and the server manager refuses another client with that advice.
 
+A run on the default backend (`server.backend=carla`) that finds a mini-carla
+running at `server.host`:`server.port` -- told by its default version string,
+`1.0.0-mini-carla` (`--server-version` overrides it, and one that does not
+say mini-carla is taken for a CARLA) -- checks it as a mini-carla too, with
+the client selected: its version is the same whatever its `--carla-ref`, so
+its snapshot tells. A matched pairing (the default CARLA 1.0 client and a
+mini-carla started with `--carla-ref 1.0` or `TYPESAFE_CARLA_CARLA_REF=1.0`,
+or `TYPESAFE_CARLA_CARLA_REF=ue58-dev` and one of the default ref) is reused
+and checked for its served maps too. One whose world the client cannot read
+(the 1.0 client times out on a ue58-dev snapshot, the ue58-dev client sees no
+spectator in a 1.0 one, or no snapshot comes within a few seconds) is refused
+with a `RuntimeError` saying that the server there is mini-carla and its
+snapshot layout does not match the client -- run with `server=mini_carla`
+(which selects the ue58-dev client), start mini-carla with the client's
+`--carla-ref`, or stop that server or choose another `server.port`.
+
 A task of a [SLURM](slurm.md) or [Flyte](flyte.md) batch selects the client
 itself, as `scenario` does, before anything imports typesafe_carla: the one
 its cases' `server.backend` needs, when they agree, whatever the node's or the
