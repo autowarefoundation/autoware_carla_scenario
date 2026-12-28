@@ -463,7 +463,7 @@ names `__init__.py` defines (`register`, `register_scenario`,
 (including when they come from the package name, as in `configs_package`).
 
 Nor can a scenario take the name of a module the generated package imports:
-`math` and `dataclasses` (`configs.py`), `logging` and `typesafe_carla`
+`math`, `dataclasses` and `typing` (`configs.py`), `logging` and `typesafe_carla`
 (`scenario.py`), `pathlib` (`__init__.py`) and `autoware_carla_scenario`. A
 scenario module `math.py` beside the `configs.py` that imports the standard
 library's `math` is a trap for a reader and for any tool that resolves an
