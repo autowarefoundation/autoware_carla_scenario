@@ -119,6 +119,7 @@ impl Scenario {
             published_length_m: self.published_length_m.unwrap_or(table.published_length_m),
             station0_m: station0,
             offset0_m: offset0,
+            offset_slope0: None,
             speed0_mps: self.speed0_mps,
             accel0_mps2: self.accel0_mps2,
             actor_centres: (0..n_steps)

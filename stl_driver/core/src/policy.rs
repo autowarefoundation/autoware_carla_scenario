@@ -1386,6 +1386,7 @@ impl StlDriver {
             published_length_m: table.published_length_m,
             station0_m: *station0,
             offset0_m: *offset0,
+            offset_slope0: offset_slope0(table, *station0, *offset0),
             speed0_mps: speed_mps,
             accel0_mps2: accel_mps2,
             actor_centres: centres,
@@ -1526,6 +1527,19 @@ impl StlDriver {
 /// The route table, long enough for the fastest plan under
 /// `velocity_limit`, reaching back over the ego, and the ego's `(station,
 /// offset)` on it (`_locate_ego`).
+/// `d'` of the ego's own heading at `station`, `offset` on `table`: the rig
+/// frame's x, the way the ego points, against the route's tangent there --
+/// `tan` of the angle between them, by `1 - k d` -- where a plan's path sets
+/// out from ([`RolloutInputs::offset_slope0`]). `None` for an ego pointing
+/// across the route or back along it (within 60 deg of square to it), where
+/// a path along the route does not set out from its heading.
+pub fn offset_slope0(table: &RouteTable, station: f64, offset: f64) -> Option<f64> {
+    let (_, tangent, curvature) = table.lookup(station);
+    // The rig's x, [1, 0], on the route's tangent and normal.
+    let (along, across) = (tangent[0], -tangent[1]);
+    (along > 0.5).then(|| across / along * (1.0 - curvature * offset))
+}
+
 pub fn locate_ego(
     config: &StlDriverConfig,
     route: &[[f64; 3]],

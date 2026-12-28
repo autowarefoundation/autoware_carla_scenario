@@ -931,11 +931,15 @@ fn a_pass_away_from_a_turn_within_30_m_sets_out_unsignalled() {
     );
     assert!(output.scalar("lane_change_held").is_none());
     assert_eq!(scalar(&output, "lane_change_unsignalled"), 1.0);
-    // The plan heads out to the right: a fifth of the shift on by its end
-    // (the shift is 1.65 m, sized on the boxes).
+    // The plan heads out to the right: more than a seventh of the shift on
+    // by its end (the shift is 1.65 m, sized on the boxes). From rest the
+    // path sets out along the ego's heading and bends from there, which
+    // puts 0.32 m on by the end; the path free to set out askew put 0.42 m
+    // on, its first point 1.5 mm ahead already turned 0.49 deg -- a
+    // curvature of 5.5 /m, far past any full lock.
     let shift = scalar(&output, "pass_shift_m");
     assert!(
-        plan_end_y(&output) < 0.2 * shift,
+        plan_end_y(&output) < 0.15 * shift,
         "{} {shift}",
         plan_end_y(&output)
     );

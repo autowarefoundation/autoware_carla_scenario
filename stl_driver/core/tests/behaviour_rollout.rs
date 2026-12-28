@@ -1260,3 +1260,51 @@ fn a_road_user_beside_is_kept_the_rss_lateral_distance_from() {
     let ahead_plain = beside(x + 30.0, &config, None);
     assert!((ahead - ahead_plain).abs() < 1e-12);
 }
+
+/// With the ego's heading given (`offset_slope0`), a plan's path sets out
+/// along it whatever offsets the plan asks for -- from rest as under way --
+/// and the plan's heading does not step where it sets out: its first
+/// row's heading is the ego's to within the turn its first metres of
+/// path make. Without it the path sets out at whatever slope its first
+/// control point gives.
+#[test]
+fn a_path_sets_out_along_the_egos_heading() {
+    let config = config();
+    for (speed, tolerance) in [(0.0, 1e-12), (0.5, 1e-3), (6.0, 5e-3)] {
+        let mut inputs = Scenario::at(speed).inputs(&config);
+        let slope0 = 0.05;
+        inputs.offset_slope0 = Some(slope0);
+        for lateral in [[1.0, -1.0], [-1.5, 0.5], [0.0, 0.0]] {
+            let mut params = constant_accel(if speed == 0.0 { 0.0 } else { 0.5 }, 0.0);
+            params[4] = lateral[0];
+            params[5] = lateral[1];
+            let (positions, _) = plan_xy(&params, &inputs, &config);
+            let state = rollout::kinematics(
+                &params,
+                &inputs,
+                &config,
+                &Envelope::Comfort.bounds(&config),
+            );
+            // The slope where the path sets out, from its first two rows.
+            let ds = state.station[0] - inputs.station0_m;
+            let near = state.offset_s[0] - (state.offset_ss[0] * ds);
+            assert!(
+                (near - slope0).abs() <= tolerance,
+                "{speed} {lateral:?}: {near}"
+            );
+            assert!(positions[0][0] >= 0.0);
+        }
+    }
+    // Free, the path sets out askew of the ego.
+    let inputs = Scenario::at(0.5).inputs(&config);
+    let mut params = constant_accel(0.5, 0.0);
+    params[4] = 1.0;
+    params[5] = -1.0;
+    let state = rollout::kinematics(
+        &params,
+        &inputs,
+        &config,
+        &Envelope::Comfort.bounds(&config),
+    );
+    assert!(state.offset_s[0].abs() > 0.05, "{}", state.offset_s[0]);
+}

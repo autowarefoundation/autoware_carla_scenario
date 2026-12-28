@@ -53,6 +53,12 @@ pub struct RolloutInputs {
     // -- ego ----------------------------------------------------------------
     pub station0_m: f64,
     pub offset0_m: f64,
+    /// `d'` the ego has now, the rate its offset changes with station along
+    /// its own heading (`tan` of its angle to the route, by `1 - k d`):
+    /// where a plan's path sets out from ([`kinematics`]). `None` (an older
+    /// fixture) leaves the path's first slope free.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset_slope0: Option<f64>,
     pub speed0_mps: f64,
     pub accel0_mps2: f64,
     // -- environment --------------------------------------------------------
@@ -520,6 +526,24 @@ pub fn kinematics<R: Real>(
     let reference = offset_settle_m(config);
     let d0 = inputs.offset0_m;
     let bend = (offsets[1] - offsets[0] * 2.0 + d0) * 2.0 / (reference * reference);
+    // With the ego's heading known, the path is a quartic Bezier that sets
+    // out along it and settles along the route: its first control point on
+    // the ego's own heading, its last two at the offset it settles at, so
+    // the heading the path asks for never steps -- not where it sets out,
+    // not where it has settled. (A path free to set out at any angle asked
+    // a vehicle at rest to turn 13 deg in the plan's first 0.1 s, which no
+    // vehicle can: its heading turns only as it moves.)
+    // It settles over as far as the ego covers in the horizon at the speed
+    // it has (8 m at least, `offset_settle_m` at most): from rest a path
+    // that sets out along the ego's heading has to bend within the few
+    // metres a pass's taper gives it, where the free path set out askew.
+    let quartic = inputs.offset_slope0.map(|slope0| {
+        let span = 8.0f64
+            .max(inputs.speed0_mps.max(0.0) * horizon.duration_s())
+            .min(reference);
+        let p1 = R::cst(d0 + slope0 * span / 4.0);
+        (span, [R::cst(d0), p1, offsets[0], offsets[1], offsets[1]])
+    });
     let mut k = Kinematics {
         raw_speed: Vec::with_capacity(n),
         speed: Vec::with_capacity(n),
@@ -554,11 +578,42 @@ pub fn kinematics<R: Real>(
         let station = speed_sum * dt + inputs.station0_m;
         // Lateral offset as a function of distance travelled, so braking
         // does not also swerve: a quadratic Bezier from the measured offset.
-        let raw_progress = (station - inputs.station0_m) / reference;
+        let span = quartic.as_ref().map_or(reference, |(span, _)| *span);
+        let raw_progress = (station - inputs.station0_m) / span;
         let p = raw_progress.clamp(0.0, 1.0);
         let q = -p + 1.0;
-        let offset = q * q * d0 + p * q * offsets[0] * 2.0 + p * p * offsets[1];
-        let inside = raw_progress.v() > 0.0 && raw_progress.v() < 1.0;
+        let (offset, slope, curve, inside) = match &quartic {
+            None => {
+                let offset = q * q * d0 + p * q * offsets[0] * 2.0 + p * p * offsets[1];
+                // The Bezier's slope along the route: `dd/dp / reference`.
+                let slope =
+                    (q * (offsets[0] - d0) + p * (offsets[1] - offsets[0])) * 2.0 / reference;
+                let inside = raw_progress.v() > 0.0 && raw_progress.v() < 1.0;
+                (offset, slope, bend, inside)
+            }
+            Some((span, c)) => {
+                let (span, (q2, p2)) = (*span, (q * q, p * p));
+                let offset = q2 * q2 * c[0]
+                    + q2 * q * p * c[1] * 4.0
+                    + q2 * p2 * c[2] * 6.0
+                    + q * p2 * p * c[3] * 4.0
+                    + p2 * p2 * c[4];
+                let slope = (q2 * q * (c[1] - c[0])
+                    + q2 * p * (c[2] - c[1]) * 3.0
+                    + q * p2 * (c[3] - c[2]) * 3.0
+                    + p2 * p * (c[4] - c[3]))
+                    * 4.0
+                    / span;
+                let curve = (q2 * (c[2] - c[1] * 2.0 + c[0])
+                    + q * p * (c[3] - c[2] * 2.0 + c[1]) * 2.0
+                    + p2 * (c[4] - c[3] * 2.0 + c[2]))
+                    * 12.0
+                    / (span * span);
+                // At rest, where it sets out, the path already points the
+                // way the ego does.
+                (offset, slope, curve, raw_progress.v() < 1.0)
+            }
+        };
         k.raw_speed.push(raw_speed);
         k.speed.push(speed);
         k.station.push(station);
@@ -567,10 +622,8 @@ pub fn kinematics<R: Real>(
         k.accel.push(commanded);
         k.jerk.push((commanded - previous) / dt);
         k.offset.push(offset);
-        // The Bezier's slope along the route: `dd/dp / reference`.
-        let slope = (q * (offsets[0] - d0) + p * (offsets[1] - offsets[0])) * 2.0 / reference;
         k.offset_s.push(if inside { slope } else { R::cst(0.0) });
-        k.offset_ss.push(if inside { bend } else { R::cst(0.0) });
+        k.offset_ss.push(if inside { curve } else { R::cst(0.0) });
         previous = commanded;
     }
     k
