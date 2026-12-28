@@ -2405,6 +2405,7 @@ def test_scene_clock_through_run_up_and_active_ticks(
             ),
             get_velocity=lambda: SimpleNamespace(x=10.0, y=0.0, z=0.0),
             get_angular_velocity=lambda: SimpleNamespace(x=0.0, y=0.0, z=0.0),
+            get_acceleration=lambda: SimpleNamespace(x=0.0, y=0.0, z=0.0),
         )
         taken.__iter__.side_effect = lambda: iter([state])
         return taken

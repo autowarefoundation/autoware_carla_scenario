@@ -34,7 +34,8 @@ The format has a version, `schema_version` in the `world` line: **2**. Version
 The records marked (2) in the table below that are not in that list
 (`rear_axle`, `turn_indicators`, `plan`, `route`, `adversity`, `waypoint_arrival`, `collision`, `walker_fallen`, `metric`,
 `spawn`, `despawn`, `run`, `sensors`, `prop`, `prop_gone`) came later within version 2: a reader of version 2 that does not
-know one skips it. So did the `tick`'s optional `angular_velocity` field,
+know one skips it. So did the `tick`'s optional `angular_velocity` and
+`acceleration` fields,
 the `collision`'s optional `start_frame` field and the `adversity`'s optional
 `run_weight` field: a file written before one has none.
 Every change keeps the records there are: a new version adds records (and
@@ -84,7 +85,7 @@ lines, and last a `condition` line for each condition that changed. A run judged
 | `world` | once, first | `schema_version` (the format's version, `2`; absent in version 1), `map` (CARLA map name), `episode` (`world.id`), `fixed_delta_seconds` (the simulation tick, omitted for the default 0.05 s) |
 | `traffic_light` | once per light, when recording starts | `id`, `opendrive_id`, `location` `[x,y,z]`, `boxes` `[[x,y,z,ex,ey,ez,yaw]]` (one per light head), `stops` `[[x,y,z,yaw]]` (stop-line waypoints) |
 | `actor` | before the first tick a vehicle/walker appears in | `id`, `type_id` (blueprint), `role` (`role_name`), `extent` (bounding box half size), `center` (box centre offset from the actor origin, actor frame) |
-| `tick` | after each `world.tick()` | `frame` (CARLA frame), `t` (scenario seconds), `actors` `[[id,x,y,z,roll,pitch,yaw,vx,vy,vz]]`, `control` `{id: [throttle,steer,brake,gear]}` (egos only), `angular_velocity` `{id: [wx,wy,wz]}` (egos only, deg/s in CARLA's world axes; (2), absent before it was recorded), `lights` `{id: state}` (changes only) |
+| `tick` | after each `world.tick()` | `frame` (CARLA frame), `t` (scenario seconds), `actors` `[[id,x,y,z,roll,pitch,yaw,vx,vy,vz]]`, `control` `{id: [throttle,steer,brake,gear]}` (egos only), `angular_velocity` `{id: [wx,wy,wz]}` (egos only, deg/s in CARLA's world axes; (2), absent before it was recorded), `acceleration` `{id: [ax,ay,az]}` (egos only, m/s² in CARLA's world axes as `get_acceleration()` reports it, what the `acceleration` condition reads, for measuring a driver's tracking error; (2), absent before it was recorded), `lights` `{id: state}` (changes only) |
 | `driver_scene` | per new live Scene with T4Scene export enabled | `frame`, `timestamp_ns`, `scene_id`, ordered `lanelet_ids` (empty clears the route), optional map digest, driver map set path (`local_map`), goal, wheel base, steering and acceleration in T4Scene coordinates, and base64 `planning_output` on a new plan |
 | `control` | once per new control target | `frame`, `t`, `actor`, `timestamp_ns` on the live Scene clock, `steering_tire_angle_rad`, `velocity_mps`, and any specified `acceleration_mps2`, `steering_tire_rotation_rate_radps`, `jerk_mps3` |
 | `map` (2) | once, after `world` | `name` (short map name), `source` (`map.directory`, else `carla-pack:OWNER/REPO/PACK@VERSION` for a map read from a content pack (`map.pack`, named with the version it resolved to), else `map.source` -- followed by ` (commit <hash>)`, the commit its ref resolved to, unless the source names that commit (a branch is resolved again by every task of a batch, [maps.md](maps.md#pinning-and-why-it-matters)) -- else null: the one the map was read from, in the order the run resolves them, a directory before a pack before a source), `lanelet2` / `opendrive` (`{path, sha256, bytes}` of the file read, or null), `projector_info` (`map_projector_info.yaml` as read, or null), `projector_type` (the config's override, or null), `mgrs_offset` `[ox,oy]` and `z_offset` (the loaded Lanelet2 map's, or null) |
@@ -222,7 +223,7 @@ SHA-256, so a reader can load the very map the run was on.
   refuses a cut-off last line: that log's conversion fails.
 - **A number can be null.** JSON has no NaN or infinity, so a value of an
   actor state (`actors`), a control input's throttle, steer or brake
-  (`control`), a vector (`angular_velocity`, a light's `location`, an
+  (`control`), a vector (`angular_velocity`, `acceleration`, a light's `location`, an
   actor's `extent` or `center`, a polyline's points), a traffic light's
   `boxes` and `stops`, a `collision`'s `impulse`, a `walker_fallen`'s `drop`
   and `tilt`, or a `plan`'s `inference_seconds` and `debug_scalars` that was
@@ -234,7 +235,7 @@ SHA-256, so a reader can load the very map the run was on.
   a null only in `ActorState` (`actors`) and `VehicleControl` (`control`),
   as NaN, and in the numbers it does not draw (a `plan`'s
   `inference_seconds` and `debug_scalars`, a `metric`'s `values`); anywhere
-  else -- a `Vector3` (`angular_velocity`, an actor's `extent` or `center`,
+  else -- a `Vector3` (`angular_velocity`, `acceleration`, an actor's `extent` or `center`,
   a traffic light's `location`), a `LightBox` or `StopWaypoint` (a traffic
   light's `boxes` and `stops`), a `collision`'s `impulse`, a
   `walker_fallen`'s `drop` and `tilt`, a `markers` polyline's points -- it

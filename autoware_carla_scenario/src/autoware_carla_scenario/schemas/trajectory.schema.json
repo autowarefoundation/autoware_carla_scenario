@@ -658,6 +658,16 @@
             "$ref": "#/$defs/Vector3"
           }
         },
+        "acceleration": {
+          "description": "Each ego's acceleration [ax, ay, az] in CARLA's world axes, m/s^2, as CARLA reports it (Actor.get_acceleration(), what the acceleration condition reads), keyed by its actor id as a decimal string (version 2, added after the records listed in `schema_version`). A reader measures from it how far the acceleration the ego reached strays from the plan's (a driver's tracking error). Absent when there is no ego, and in a file written before it was recorded.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/ActorIdKey"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Vector3"
+          }
+        },
         "lights": {
           "description": "The traffic lights whose state changed since the last written tick, keyed by actor id as a decimal string; every light in the first tick. Absent when none changed, so a reader carries each light's state forward.",
           "type": "object",
