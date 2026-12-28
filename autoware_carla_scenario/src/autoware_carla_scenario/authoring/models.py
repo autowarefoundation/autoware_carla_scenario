@@ -2056,7 +2056,7 @@ class KerbPass(_Node):
 
     A match whose drivable room on the kerb side of the ego's lane (the
     lane, and the road shoulder or bicycle lane beside it) is less than
-    ``ego_width_m / 2 + clearance_m + width_m``, on the ego's lanes from
+    ``ego_offset_m + ego_width_m / 2 + clearance_m + width_m``, on the ego's lanes from
     *from_anchor* to *to_anchor* outside junctions, is skipped.  A ``lane``
     or ``crossing`` route vertex with ``offset=kerb_pass side=kerb`` rides
     the road user in the middle of the room that leaves it.
@@ -2066,6 +2066,9 @@ class KerbPass(_Node):
             range lets it be.  May be an expression.
         clearance_m: The gap (m) it keeps from the ego, box to box.  May be
             an expression.
+        ego_offset_m: How far (m) the ego is from its lane's centreline
+            towards the kerb while it is passed (a bus pulled in at its
+            stop); 0, on the centreline, by default.  May be an expression.
         from_anchor: Where along the route the pass may start; ``None`` the
             ego's spawn.
         to_anchor: Where it ends; ``None`` the ego's goal.
@@ -2073,12 +2076,13 @@ class KerbPass(_Node):
 
     width_m: PositiveNumberOrExpression
     clearance_m: NonNegativeNumberOrExpression
+    ego_offset_m: NonNegativeNumberOrExpression = 0.0
     from_anchor: Optional[str] = None
     to_anchor: Optional[str] = None
 
-    _numbers_not_bools = field_validator("width_m", "clearance_m", mode="before")(
-        _refuse_bool
-    )
+    _numbers_not_bools = field_validator(
+        "width_m", "clearance_m", "ego_offset_m", mode="before"
+    )(_refuse_bool)
 
     @field_validator("from_anchor", "to_anchor")
     @classmethod

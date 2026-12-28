@@ -174,6 +174,19 @@ class TestTheField:
         assert spec.kerb_pass is not None
         assert spec.kerb_pass.width_m == pytest.approx(0.7)
         assert spec.kerb_pass.clearance_m == pytest.approx(1.5)
+        assert spec.kerb_pass.ego_offset_m == 0.0
+        raw["kerb_pass"]["ego_offset_m"] = "${pull_in}"
+        RouteSearch.model_validate(raw)
+        resolved = resolve_route_dict(raw, {"bike_w": 0.7, "gap": 0.0, "pull_in": 1.0})
+        spec = parse_route_search(resolved)
+        assert spec.kerb_pass is not None
+        assert spec.kerb_pass.ego_offset_m == pytest.approx(1.0)
+        assert spec.kerb_pass.need_m == pytest.approx(1.0 + EGO_W / 2 + 0.7)
+
+    def test_a_negative_ego_offset_is_refused(self) -> None:
+        raw = _search(**_kerb(ego_offset_m=-0.5))
+        with pytest.raises(ValueError, match="kerb_pass.ego_offset_m"):
+            parse_route_search(raw)
 
     def test_the_offset_is_the_middle_of_the_free_room(self) -> None:
         spec = KerbPassSpec(width_m=BIKE_W, clearance_m=CLEARANCE, ego_width_m=EGO_W)
@@ -184,6 +197,14 @@ class TestTheField:
         # No nearer the ego than that: less room, or none the map bounds.
         assert spec.offset_m(2.0) == pytest.approx(least)
         assert spec.offset_m(None) == pytest.approx(least)
+
+    def test_the_ego_s_offset_moves_the_room_out(self) -> None:
+        spec = KerbPassSpec(
+            width_m=BIKE_W, clearance_m=CLEARANCE, ego_width_m=EGO_W, ego_offset_m=1.0
+        )
+        assert spec.need_m == pytest.approx(1.0 + INNER + BIKE_W)
+        assert spec.offset_m(None) == pytest.approx(1.0 + INNER + BIKE_W / 2)
+        assert spec.offset_m(5.0) == pytest.approx((1.0 + INNER + 5.0) / 2)
 
 
 # ---------------------------------------------------------------------------
@@ -328,6 +349,23 @@ class TestThePose:
         # The kerb is on the right: negative t.
         room = LANE_HALF + SHOULDER_W
         assert placed.t == pytest.approx(-(INNER + room) / 2)
+
+    def test_an_ego_pulled_in_needs_more_room(self) -> None:
+        # 3.25 m of room: the bus's 3.0795 m fits on the centreline, not
+        # pulled in 0.5 m; the road user rides the middle past it.
+        road = _road("road_shoulder")
+        frame, spec = _frame(road, _search(**_kerb()))
+        kerb_pass_fits(frame, spec.kerb_pass, 0.0, frame.length)
+        frame, spec = _frame(road, _search(**_kerb(ego_offset_m=0.5)))
+        with pytest.raises(ValueError, match="the ego's offset 0.500 m"):
+            kerb_pass_fits(frame, spec.kerb_pass, 0.0, frame.length)
+        pose = RouteLanePose(ds=20.0, offset="kerb_pass", side="kerb", anchor="start")
+        placed = resolve_route_pose(pose, frame)
+        assert isinstance(placed, Lanelet2Pose)
+        least = 0.5 + INNER + BIKE_W / 2
+        assert placed.t == pytest.approx(
+            -max(least, (0.5 + INNER + LANE_HALF + SHOULDER_W) / 2)
+        )
 
     def test_at_the_least_room_it_rides_its_half_width_out(self) -> None:
         road = _road()

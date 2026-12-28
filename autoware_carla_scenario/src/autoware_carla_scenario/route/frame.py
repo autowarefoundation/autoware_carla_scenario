@@ -741,7 +741,8 @@ def kerb_pass_fits(
                 raise ValueError(
                     f"lanelet {int(lanelet.id)} has {room:.2f} m of room on its "
                     f"kerb side at route s {s:.1f} m, less than the kerb pass "
-                    f"needs ({need:.3f} m: the ego's half width "
+                    f"needs ({need:.3f} m: the ego's offset "
+                    f"{kerb_pass.ego_offset_m:.3f} m, its half width "
                     f"{0.5 * kerb_pass.ego_width_m:.3f} m, the clearance "
                     f"{kerb_pass.clearance_m:.3f} m and the road user's width "
                     f"{kerb_pass.width_m:.3f} m)"

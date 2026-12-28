@@ -1152,7 +1152,7 @@
       },
       "KerbPass": {
         "additionalProperties": false,
-        "description": "A road user that passes the ego on its kerb side, and the room a\nroute match must have for it (``route.model.KerbPassSpec``): a cyclist\novertaking the ego from behind, keeping *clearance_m* from it, box to\nbox.\n\nA match whose drivable room on the kerb side of the ego's lane (the\nlane, and the road shoulder or bicycle lane beside it) is less than\n``ego_width_m / 2 + clearance_m + width_m``, on the ego's lanes from\n*from_anchor* to *to_anchor* outside junctions, is skipped.  A ``lane``\nor ``crossing`` route vertex with ``offset=kerb_pass side=kerb`` rides\nthe road user in the middle of the room that leaves it.\n\nAttributes:\n    width_m: The road user's width (m): the most its ``size.width``\n        range lets it be.  May be an expression.\n    clearance_m: The gap (m) it keeps from the ego, box to box.  May be\n        an expression.\n    from_anchor: Where along the route the pass may start; ``None`` the\n        ego's spawn.\n    to_anchor: Where it ends; ``None`` the ego's goal.",
+        "description": "A road user that passes the ego on its kerb side, and the room a\nroute match must have for it (``route.model.KerbPassSpec``): a cyclist\novertaking the ego from behind, keeping *clearance_m* from it, box to\nbox.\n\nA match whose drivable room on the kerb side of the ego's lane (the\nlane, and the road shoulder or bicycle lane beside it) is less than\n``ego_offset_m + ego_width_m / 2 + clearance_m + width_m``, on the ego's lanes from\n*from_anchor* to *to_anchor* outside junctions, is skipped.  A ``lane``\nor ``crossing`` route vertex with ``offset=kerb_pass side=kerb`` rides\nthe road user in the middle of the room that leaves it.\n\nAttributes:\n    width_m: The road user's width (m): the most its ``size.width``\n        range lets it be.  May be an expression.\n    clearance_m: The gap (m) it keeps from the ego, box to box.  May be\n        an expression.\n    ego_offset_m: How far (m) the ego is from its lane's centreline\n        towards the kerb while it is passed (a bus pulled in at its\n        stop); 0, on the centreline, by default.  May be an expression.\n    from_anchor: Where along the route the pass may start; ``None`` the\n        ego's spawn.\n    to_anchor: Where it ends; ``None`` the ego's goal.",
         "properties": {
           "width_m": {
             "anyOf": [
@@ -1177,6 +1177,19 @@
               }
             ],
             "title": "Clearance M"
+          },
+          "ego_offset_m": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": 0.0,
+            "title": "Ego Offset M"
           },
           "from_anchor": {
             "anyOf": [

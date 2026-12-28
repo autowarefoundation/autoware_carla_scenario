@@ -1085,9 +1085,10 @@ class KerbPassSpec:
 
     A cyclist overtaking the ego from behind on the kerb side (the left
     hook at a junction, a bus at its stop) keeps *clearance_m* from the
-    ego, box to box.  With the ego on its lane's centreline, the room the
-    pair need on the kerb side of the centreline is ``ego_width_m / 2 +
-    clearance_m + width_m`` (:attr:`need_m`): a match whose drivable room
+    ego, box to box.  With the ego *ego_offset_m* from its lane's
+    centreline towards the kerb, the room the pair need on the kerb side of
+    the centreline is ``ego_offset_m + ego_width_m / 2 + clearance_m +
+    width_m`` (:attr:`need_m`): a match whose drivable room
     there (:func:`~.frame.kerb_room`) is less, on the ego's lanes from
     *from_anchor* to *to_anchor* outside junctions, is skipped
     (:func:`~.frame.kerb_pass_fits`).  A ``lane`` or ``crossing`` route
@@ -1100,6 +1101,10 @@ class KerbPassSpec:
         clearance_m: The gap (m) it keeps from the ego, box to box.
         ego_width_m: The ego's width (m): the route search's
             ``ego_width_m``.
+        ego_offset_m: How far (m) the ego is from its lane's centreline
+            towards the kerb while it is passed: a bus pulled in at its
+            stop (``ego_stops``' ``offset`` with ``side: kerb``).  0 by
+            default: on the centreline.
         from_anchor: Where along the route the pass may start (an anchor,
             :func:`parse_anchor`); ``None``: the ego's spawn.  Held to the
             spawn when it is before it.
@@ -1112,28 +1117,35 @@ class KerbPassSpec:
     ego_width_m: float
     from_anchor: Optional[str] = None
     to_anchor: Optional[str] = None
+    ego_offset_m: float = 0.0
 
     @property
     def need_m(self) -> float:
         """The room (m) the ego and the road user need on the kerb side of
         the lane's centreline."""
-        return 0.5 * self.ego_width_m + self.clearance_m + self.width_m
+        return self._inner_m + self.width_m
+
+    @property
+    def _inner_m(self) -> float:
+        """How far (m) from the lane's centreline the road user's room
+        starts: the ego's kerb-side side, plus the clearance."""
+        return self.ego_offset_m + 0.5 * self.ego_width_m + self.clearance_m
 
     def offset_m(self, room_m: Optional[float]) -> float:
         """The road user's offset (m) from the lane's centreline, kerb-wards:
         the middle of the free room, from the ego's side plus the clearance
-        (``ego_width_m / 2 + clearance_m``) out to *room_m*.  Never nearer
-        the ego than ``ego_width_m / 2 + clearance_m + width_m / 2``, the
+        (``ego_offset_m + ego_width_m / 2 + clearance_m``) out to *room_m*.
+        Never nearer the ego than that plus ``width_m / 2``, the
         middle at the least room (:attr:`need_m`), which is also what a room
         the map does not bound (``None``: in a junction) takes."""
-        inner = 0.5 * self.ego_width_m + self.clearance_m
+        inner = self._inner_m
         least = inner + 0.5 * self.width_m
         if room_m is None:
             return least
         return max(least, 0.5 * (inner + room_m))
 
 
-_KERB_PASS_KEYS = {"width_m", "clearance_m", "from_anchor", "to_anchor"}
+_KERB_PASS_KEYS = {"width_m", "clearance_m", "ego_offset_m", "from_anchor", "to_anchor"}
 
 
 def _parse_kerb_pass(raw: Any, ego_width_m: Optional[float]) -> Optional[KerbPassSpec]:
@@ -1158,6 +1170,7 @@ def _parse_kerb_pass(raw: Any, ego_width_m: Optional[float]) -> Optional[KerbPas
     if raw.get("clearance_m") is None:
         raise ValueError("kerb_pass.clearance_m is required")
     clearance = _distance("kerb_pass.clearance_m", raw.get("clearance_m"))
+    ego_offset = _distance("kerb_pass.ego_offset_m", raw.get("ego_offset_m"))
     anchors: list[Optional[str]] = []
     for key in ("from_anchor", "to_anchor"):
         anchor = raw.get(key)
@@ -1180,6 +1193,7 @@ def _parse_kerb_pass(raw: Any, ego_width_m: Optional[float]) -> Optional[KerbPas
         ego_width_m=ego_width_m,
         from_anchor=anchors[0],
         to_anchor=anchors[1],
+        ego_offset_m=ego_offset,
     )
 
 

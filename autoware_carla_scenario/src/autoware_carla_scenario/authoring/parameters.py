@@ -612,7 +612,7 @@ _ROUTE_DISTANCE_KEYS = ("ego_spawn_s", "ego_goal_margin", "road_user_width_m")
 
 
 #: The keys of a route search's ``kerb_pass`` an expression may be written in.
-_KERB_PASS_KEYS = ("width_m", "clearance_m")
+_KERB_PASS_KEYS = ("width_m", "clearance_m", "ego_offset_m")
 
 
 def _kerb_pass_resolved(route: dict[str, Any], fn: Callable[[Any], Any]) -> None:

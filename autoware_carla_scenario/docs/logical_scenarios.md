@@ -170,7 +170,7 @@ assertions:
 | `ego_width_m` | float > 0 or null | `null` | The width (m) of the ego the route has to hold: a specified ego's -- which the vehicle the ego is driven as (`ego.vehicle_type`) need not match -- or that vehicle's bounding box on the server the cases run on, which whoever expands reads there and sets (`+sweep.route.ego_width_m=...`). A match on which a lane the ego drives in between its spawn and its goal, outside junctions, is narrower than this -- measured at each point of the lane's centreline, to its left bound plus to its right -- cannot place the ego, and is skipped by an expansion and by a run that was not expanded alike, so both count the same list (`match_index`). A run logs how its `ego.vehicle_type`'s width on its server compares, and warns of a vehicle wider than this, which may leave a lane the search kept; it refuses none. `null` checks no width (#4295, #4306). |
 | `road_user_width_m` | number > 0, expression or null | `null` | The width (m) of the widest road user driven along the ego's own lanes, ahead of it or behind -- the most its `size.width` range lets it be, or its width. A match on which a lane between the ego's spawn and its goal, outside junctions, is narrower than this cannot place it, and is skipped as one too narrow for the ego is (#4339). `null` checks no width. |
 | `ego_length_m` | float > 0 or null | `null` | The length (m) of the ego the route has to stop, set as `ego_width_m` is (a specified ego's, or the box of the vehicle the ego is driven as; `+sweep.route.ego_length_m=...`). The route's end and the goal are kept half of it plus 1 m short of where the ego stops for a traffic light: the route's checks (`route_progress`, a distance to the goal) measure the ego's origin, at its box's centre, and stopping for a red light the driver stops its front at the line and may settle up to 1 m short of that (`liveness_stop_gap_m`), so the origin rests no further short of the line than that. `null` takes the driver's nominal 4.7 m car: 3.35 m; a vehicle.fuso.mitsubishi (8.184 m) 5.09 m ([Stop lines](#stop-lines)). |
-| `kerb_pass` | mapping or null | `null` | A road user that passes the ego on its kerb side, and the room a match must have for it: `{width_m, clearance_m, from_anchor, to_anchor}` ([A road user passing on the kerb side](#a-road-user-passing-on-the-kerb-side)). Needs `ego_width_m`. `null` checks no room. |
+| `kerb_pass` | mapping or null | `null` | A road user that passes the ego on its kerb side, and the room a match must have for it: `{width_m, clearance_m, ego_offset_m, from_anchor, to_anchor}` ([A road user passing on the kerb side](#a-road-user-passing-on-the-kerb-side)). Needs `ego_width_m`. `null` checks no room. |
 
 The distances must be finite numbers (`nan`, `inf`, a boolean and a blank are
 refused; an absent key is the default, as `null` is in a `sweep.route`), and the counts
@@ -430,6 +430,7 @@ actions:
 |-----|------|---------|---------|
 | `width_m` | number > 0 or expression | -- (required) | The road user's width (m): the most its `size.width` range lets it be. |
 | `clearance_m` | number >= 0 or expression | -- (required) | The gap (m) it keeps from the ego, box to box. |
+| `ego_offset_m` | number >= 0 or expression | `0` | How far (m) the ego is from its lane's centreline towards the kerb while it is passed: a bus pulled in at its stop (an ego stop's `offset` with `side: kerb`). It holds over the whole stretch. |
 | `from_anchor` | anchor or null | `null` (the ego's spawn) | Where along the route the pass may start ([Anchors](#anchors)); held to the spawn when before it. |
 | `to_anchor` | anchor or null | `null` (the ego's goal) | Where it ends; held to the goal (the route's end without one) when past it. |
 
@@ -445,8 +446,9 @@ actions:
   nor does a walkway or a parking lanelet. Neither a shoulder nor a bicycle
   lane is a road a vehicle route uses; Autoware plans on both, and a cyclist
   may ride either (in Japan the road shoulder on the left, 道路交通法 17条の2).
-* **The check.** With the ego on its lane's centreline, the pair need
-  `ego_width_m / 2 + clearance_m + width_m` of room on the kerb side. A match
+* **The check.** With the ego `ego_offset_m` from its lane's centreline
+  towards the kerb (on it by default), the pair need `ego_offset_m +
+  ego_width_m / 2 + clearance_m + width_m` of room on the kerb side. A match
   on which, at a point of the centreline of one of the ego's lanes (the
   map's own points) between `from_anchor` and `to_anchor`, outside junctions,
   the room is less, is skipped -- by an expansion and by a run that was not
@@ -457,18 +459,19 @@ actions:
   junction there are no bounds to hold it to.
 * **The pose.** `offset=kerb_pass` (with `side=kerb`, and `d_lane` 0) rides
   in the middle of the free room: from the ego's side plus the clearance
-  (`ego_width_m / 2 + clearance_m` from the centreline) out to the room's
-  edge, `(ego_width_m / 2 + clearance_m + room) / 2` from the lane's
+  (`inner = ego_offset_m + ego_width_m / 2 + clearance_m` from the
+  centreline) out to the room's edge, `(inner + room) / 2` from the lane's
   centreline towards the kerb, measured at the pose's own point on its own
   lane (a `crossing` vertex's path lane). At the least room that is
-  `ego_width_m / 2 + clearance_m + width_m / 2`; it is never nearer the ego
+  `inner + width_m / 2`; it is never nearer the ego
   than that -- also in a junction, where the room is not bounded, and past
   the stretch, where it was not checked. A document whose route has no
   `kerb_pass`, or no `ego_width_m`, is refused by the validator; a run that
   places such a pose anyway raises, naming it.
 
 The numbers are the specification's: `ego_width_m` the specified vehicle's
-width, `clearance_m` the requirement's, `width_m` the road user's size range;
+width, `clearance_m` the requirement's, `width_m` the road user's size range,
+`ego_offset_m` the ego stop's offset;
 no margin is added to any of them.
 
 ### Route vertices (`path_source: route`)
@@ -1833,7 +1836,7 @@ case or lets slow cases start where no test track would. So a route search's
 distances, lengths and sight distances (the bounds of `length`, `sight_*` and
 a path's `before` / `after`) may be expressions too, as may the road users'
 widths (`road_user_width_m`, a path's `width_m`) and `kerb_pass`'s
-`width_m` and `clearance_m`:
+`width_m`, `clearance_m` and `ego_offset_m`:
 
 ```text
 route:
