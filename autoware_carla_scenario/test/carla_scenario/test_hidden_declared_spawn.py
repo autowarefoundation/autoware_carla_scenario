@@ -466,6 +466,7 @@ class _Pending:
         self.record = record
         self.pending = True
         self.deferred_size: Optional[tuple[float, float]] = (4.0, 2.0)
+        self.deferred_centre: Optional[tuple[float, float]] = None
 
     def spawn_deferred(self, world: Any, transform: Any) -> Optional[Any]:
         if self.record["refuse"]:

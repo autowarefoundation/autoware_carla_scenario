@@ -714,7 +714,15 @@ class SpawnAction(BaseAction):
                 if entity.deferred_centre is not None:
                     cx, cy = entity.deferred_centre
                 box = Box(length / 2.0, width / 2.0, cx, cy)
-        place = self._entry_place(world, -1, length, width, walker=walker, box=box)
+        # Where its box sits off its origin (a car's about 1.3 m ahead, #4367):
+        # the rectangle its place is cleared and claimed for, as an actor's
+        # in the world is (#884).  A walker's is taken at its origin.
+        offset: Optional[tuple[float, float]] = None
+        if not walker:
+            offset = entity.deferred_centre
+        place = self._entry_place(
+            world, -1, length, width, walker=walker, box=box, offset=offset
+        )
         if place is None:
             if not self._declared_given:
                 logger.warning(
@@ -754,6 +762,7 @@ class SpawnAction(BaseAction):
         walker: bool,
         found: Optional["carla.Actor"] = None,
         box: Optional[Box] = None,
+        offset: Optional[tuple[float, float]] = None,
     ) -> Optional[tuple[float, float, float, float]]:
         """Where to put a road user *length* x *width* (the action's own
         ``length`` / ``width`` where given) entering at the speed given,
@@ -767,7 +776,11 @@ class SpawnAction(BaseAction):
         spawn's later fire leaves it where it stands in the scene (#3491).
         *box* is its bounding box as spawned (``None``: not known), which a
         place written by its ``gap`` to another's box is settled for
-        (:mod:`~..trajectory.gap`)."""
+        (:mod:`~..trajectory.gap`).  *offset* is where its box's centre is
+        off its origin, forward and to the right (m), for one with no actor
+        yet (``None``: at its origin; an actor's is read from it): the
+        rectangle cleared, the room to stop ahead of it and the place
+        claimed are its box's (#4367)."""
         # At the speed given, each time it is brought in: an earlier fire of a
         # repeating spawn may have slowed it behind a road user (#2597).
         self._speed = self._given_speed
@@ -778,7 +791,9 @@ class SpawnAction(BaseAction):
             self._ahead += _ENTRY_GAP_M
         half_length = (self._length if self._length > 0.0 else length) / 2.0
         half_width = (self._width if self._width > 0.0 else width) / 2.0
-        place = self._place(world, actor_id, half_length, half_width, box)
+        place = self._place(
+            world, actor_id, half_length, half_width, box, offset=offset
+        )
         if place is not None or not self._declared_given:
             return place
         if found is not None:
@@ -804,7 +819,14 @@ class SpawnAction(BaseAction):
             return None
         at: TrajectoryVertex = declared
         return self._place_vertex(
-            world, at, self._declared_lane, actor_id, half_length, half_width, box
+            world,
+            at,
+            self._declared_lane,
+            actor_id,
+            half_length,
+            half_width,
+            box,
+            offset=offset,
         )
 
     def _enter(
@@ -945,6 +967,8 @@ class SpawnAction(BaseAction):
         half_length: float,
         half_width: float,
         box: Optional[Box] = None,
+        *,
+        offset: Optional[tuple[float, float]] = None,
     ) -> Optional[tuple[float, float, float, float]]:
         """CARLA ``(x, y, z, yaw)`` to put the thing at: its place, or the
         nearest clear one on along its lane within *shift_max* if that is
@@ -955,7 +979,8 @@ class SpawnAction(BaseAction):
         and not brought in on this frame: :class:`_BroughtInReferences`).
         A place written against an entity
         (:func:`~..trajectory.model.placed_against_entity`) with no ``yaw``
-        faces along the lane it is placed on."""
+        faces along the lane it is placed on.  *offset*: the thing's box
+        centre off its origin, with no actor yet (:meth:`_entry_place`)."""
         vertex = self._at
         if vertex is None:
             return None
@@ -966,7 +991,7 @@ class SpawnAction(BaseAction):
             if int(given.lanelet_id) <= 0:
                 return None  # an entity's declared spawn
         return self._place_vertex(
-            world, at, None, actor_id, half_length, half_width, box
+            world, at, None, actor_id, half_length, half_width, box, offset=offset
         )
 
     def _place_vertex(
@@ -978,6 +1003,8 @@ class SpawnAction(BaseAction):
         half_length: float,
         half_width: float,
         box: Optional[Box] = None,
+        *,
+        offset: Optional[tuple[float, float]] = None,
     ) -> Optional[tuple[float, float, float, float]]:
         """:meth:`_place` for the place *at*: shifted along *lane_given*
         where given, else along the lane *at* is on.  A roadside place
@@ -987,7 +1014,8 @@ class SpawnAction(BaseAction):
         *box*, the thing's own bounding box as spawned, and the other's as
         it is (:func:`~..trajectory.gap.settle_gap_in_run`); with no *box*
         (a prop, whose box is known only once it is put) it is refused,
-        said."""
+        said.  Every rectangle cleared and claimed is centred *offset* off
+        the origin where given (:meth:`_entry_place`)."""
         position = at.position
         if isinstance(position, RouteRoadsidePose):
             roadside: RouteRoadsidePose = position
@@ -1043,21 +1071,33 @@ class SpawnAction(BaseAction):
             return due  # a prop not asked to look for a clear place
         x, y, z, yaw = due
         blocker = _taken(
-            world, actor_id, x, y, yaw, half_length, half_width, self._ahead, z=z
+            world,
+            actor_id,
+            x,
+            y,
+            yaw,
+            half_length,
+            half_width,
+            self._ahead,
+            z=z,
+            offset=offset,
         )
         if blocker >= 0 and self._ahead > 0.0:
-            if _taken(world, actor_id, x, y, yaw, half_length, half_width, z=z) < 0:
+            beside = _taken(
+                world, actor_id, x, y, yaw, half_length, half_width, z=z, offset=offset
+            )
+            if beside < 0:
                 # Only the room to stop in is taken, by one ahead: shifted on
                 # it would be put past that one (vehicle_135 past vehicle_117,
                 # bicycle_89 past bicycle_87).  It keeps its place, entering
                 # no faster than it can stop short of the one ahead as that
                 # goes on.
                 self._enter_behind(
-                    world, actor_id, blocker, due, half_length, half_width
+                    world, actor_id, blocker, due, half_length, half_width, offset
                 )
                 blocker = -1
         if blocker < 0:
-            self._claim(world, actor_id, due, half_length, half_width)
+            self._claim(world, actor_id, due, half_length, half_width, offset)
             return due
         on_lane = lane_place(position)
         if lane_given is not None:
@@ -1089,6 +1129,7 @@ class SpawnAction(BaseAction):
                     half_width,
                     self._ahead,
                     z=there[2],
+                    offset=offset,
                 )
                 if other < 0:
                     logger.warning(
@@ -1098,7 +1139,7 @@ class SpawnAction(BaseAction):
                         shift,
                         blocker,
                     )
-                    self._claim(world, actor_id, there, half_length, half_width)
+                    self._claim(world, actor_id, there, half_length, half_width, offset)
                     return there
                 shift += SHIFT_STEP_M
         logger.warning(
@@ -1108,7 +1149,7 @@ class SpawnAction(BaseAction):
             blocker,
             self._shift_max,
         )
-        self._claim(world, actor_id, due, half_length, half_width)
+        self._claim(world, actor_id, due, half_length, half_width, offset)
         return due
 
     def _enter_behind(
@@ -1119,10 +1160,12 @@ class SpawnAction(BaseAction):
         due: tuple[float, float, float, float],
         half_length: float,
         half_width: float,
+        offset: Optional[tuple[float, float]] = None,
     ) -> None:
         """Slow the entry speed until the room it needs behind *blocker* --
         to brake to *blocker*'s speed and the gap kept -- is clear (said),
-        down to standing."""
+        down to standing; measured from its box, *offset* off its origin
+        where given (:meth:`_entry_place`)."""
         x, y, z, yaw = due
         braking = self._speed * self._speed / (2.0 * _ENTRY_BRAKING_MPS2)
         gap = max(self._ahead - braking, 0.0)
@@ -1133,7 +1176,16 @@ class SpawnAction(BaseAction):
             room = max(trying * trying - ahead_speed * ahead_speed, 0.0)
             room = room / (2.0 * _ENTRY_BRAKING_MPS2) + gap
             taken = _taken(
-                world, actor_id, x, y, yaw, half_length, half_width, room, z=z
+                world,
+                actor_id,
+                x,
+                y,
+                yaw,
+                half_length,
+                half_width,
+                room,
+                z=z,
+                offset=offset,
             )
             if taken < 0:
                 slower = trying
@@ -1156,6 +1208,7 @@ class SpawnAction(BaseAction):
         place: tuple[float, float, float, float],
         half_length: float,
         half_width: float,
+        offset: Optional[tuple[float, float]] = None,
     ) -> None:
         _hold(
             world,
@@ -1166,6 +1219,7 @@ class SpawnAction(BaseAction):
             half_length,
             half_width,
             z=place[2],
+            offset=offset,
         )
 
 
@@ -1343,17 +1397,21 @@ def _taken(
     ahead: float = 0.0,
     *,
     z: float,
+    offset: Optional[tuple[float, float]] = None,
 ) -> int:
     """The id of a road user whose outline overlaps the rectangle of
     *actor_id* put with its origin at CARLA ``(x, y)`` facing *yaw* -- centred
     on its bounding box, a car's ahead of its origin -- stretched *ahead* m
     further forward (the room to stop in), with a 0.3 m margin; or ``-1``.
-    Only one on the level of road at height *z* there (#1588)."""
-    from ..utils.clearance import box_centre, overlaps  # noqa: PLC0415
+    Only one on the level of road at height *z* there (#1588).  The box's
+    offset from the origin is read from *actor_id*'s actor, or is *offset*
+    (forward, right; m) for one with no actor yet (``-1``), its blueprint's
+    read before the clock started (#4367)."""
+    from ..utils.clearance import overlaps  # noqa: PLC0415
 
     heading = math.radians(yaw)
     try:
-        bx, by = box_centre(world, actor_id, x, y, yaw)
+        bx, by = _box_at(world, actor_id, x, y, yaw, offset)
     except (AttributeError, RuntimeError):
         bx, by = x, y
     cx = bx + math.cos(heading) * ahead / 2.0
@@ -1408,14 +1466,45 @@ def _hold(
     half_width: float,
     *,
     z: float,
+    offset: Optional[tuple[float, float]] = None,
 ) -> None:
     """Hold the place -- *actor_id*'s box, its origin put at ``(x, y)`` on
-    the road at height *z* -- for this frame (two put on one place on one
+    the road at height *z*, centred *offset* off it for one with no actor
+    yet (:func:`_taken`) -- for this frame (two put on one place on one
     tick do not both land there)."""
-    from ..utils.clearance import box_centre, claim_spot  # noqa: PLC0415
+    from ..utils.clearance import claim_spot  # noqa: PLC0415
 
     try:
-        cx, cy = box_centre(world, actor_id, x, y, yaw)
+        cx, cy = _box_at(world, actor_id, x, y, yaw, offset)
         claim_spot(world, actor_id, cx, cy, yaw, half_length, half_width, z=z)
     except (AttributeError, RuntimeError):
         pass
+
+
+def _box_at(
+    world: "carla.World",
+    actor_id: int,
+    x: float,
+    y: float,
+    yaw: float,
+    offset: Optional[tuple[float, float]],
+) -> tuple[float, float]:
+    """Where *actor_id*'s box is centred with its origin put at ``(x, y)``
+    facing *yaw*: *offset* (forward, right; m) off it for one with no actor
+    yet (``-1``) whose box offset is known, else as
+    :func:`~..utils.clearance.box_centre` reads it (the origin for one with
+    no actor and no *offset*: a prop, a walker)."""
+    from ..utils.clearance import box_centre  # noqa: PLC0415
+
+    if actor_id < 0 and offset is not None:
+        given: tuple[float, float] = offset
+        forward, right = given
+        if forward == 0.0 and right == 0.0:
+            return x, y
+        heading = math.radians(yaw)
+        cos_h, sin_h = math.cos(heading), math.sin(heading)
+        return (
+            x + forward * cos_h - right * sin_h,
+            y + forward * sin_h + right * cos_h,
+        )
+    return box_centre(world, actor_id, x, y, yaw)

@@ -954,7 +954,12 @@ trigger -- with a give-up, e.g.
 `all(<progress>, any(place_clear, persistent(sticky(<progress>), 20)))`; with
 `shift_max` it then takes the nearest clear place that far on along its lane
 if its own is still taken (a route pose shifts when it is on a lane --
-`lane`, `opposite`, `crossing` -- and counted from an anchor).  An entity a Spawn card brings in that is not
+`lane`, `opposite`, `crossing` -- and counted from an anchor).  The place
+is checked, claimed and given its room to stop for the vehicle's box where
+it will stand -- its blueprint's box, read at setup, off its origin as the
+box is (a car's about 1.3 m ahead of it), as for a vehicle in the scene --
+not for a box centred on the origin (#4367); a walker's is centred on its
+origin.  An entity a Spawn card brings in that is not
 spawned hidden draws a warning (it would stand at its spawn until then).
 To bring one in when the ego comes near its place, whatever its progress,
 trigger the Spawn card on a `distance` condition (*Distance to a place*)
