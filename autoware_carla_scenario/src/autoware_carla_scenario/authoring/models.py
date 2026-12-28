@@ -3222,7 +3222,8 @@ class ScenarioDocument(_Node):
         before routes existed; a route search leaves its unset bounds out.
         Likewise a document with no gate, and a gate its unset thresholds,
         and a document with no parameters or no sweep or no invalid
-        conditions, an entity with no colour, and an entity or an action that is ``enabled`` (the default):
+        conditions, an entity with no colour or no specified vehicle, and an
+        entity or an action that is ``enabled`` (the default):
         a document written before
         they existed dumps (and digests) as it did.
         """
@@ -3234,6 +3235,8 @@ class ScenarioDocument(_Node):
                 entity.pop("enabled")
             if entity.get("color") is None:
                 entity.pop("color", None)
+            if entity.get("specified_vehicle") is None:
+                entity.pop("specified_vehicle", None)
             if isinstance(model.kind, KindChoice):
                 # The model is each choice's: what the entity holds is no
                 # one's, and a choice says only what it sets.

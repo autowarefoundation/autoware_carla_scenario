@@ -7,6 +7,7 @@ import math
 from typing import Any
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from autoware_carla_scenario.authoring.models import Entity, SpecifiedVehicle
@@ -14,6 +15,7 @@ from autoware_carla_scenario.authoring.models import ScenarioDocument
 from autoware_carla_scenario.authoring.persistence import dump_document_yaml, load_yaml
 from autoware_carla_scenario.authoring.starter import new_document
 from autoware_carla_scenario.authoring.validator import validate_document
+from autoware_carla_scenario.declarative import document_digest
 
 BUS: dict[str, Any] = {
     "category": "bus",
@@ -38,6 +40,61 @@ def test_it_round_trips_on_the_ego() -> None:
     assert not [
         i for i in validate_document(again).issues if "specified_vehicle" in i.path
     ]
+
+
+def test_a_set_one_is_written() -> None:
+    document = new_document()
+    assert document.ego is not None
+    document.ego.specified_vehicle = SpecifiedVehicle(**BUS)
+    dumped = document.to_yaml_dict()
+    (ego,) = [e for e in dumped["entities"] if e["kind"] == "ego"]
+    assert ego["specified_vehicle"] == BUS
+
+
+# -- an unset one is not written (#4393) --------------------------------------
+
+#: The SHA-256 ``document_digest`` gave :data:`PLAIN` before #4313 added
+#: ``specified_vehicle`` (computed with 17be166a2^'s source).  A document that
+#: does not use the field digests as it did, so a gate baseline from before
+#: #4313 still names the same document.
+PLAIN_DIGEST = "34d748e67fb01789a966a170eaa740192f3260d4ddf14fb68262531140f5d637"
+PLAIN: dict[str, Any] = {
+    "id": "pinned",
+    "entities": [{"id": "ego", "kind": "ego"}, {"id": "car", "kind": "vehicle"}],
+}
+
+
+def test_an_unset_one_is_not_written() -> None:
+    dumped = new_document().to_yaml_dict()
+    assert dumped["entities"]
+    assert all("specified_vehicle" not in e for e in dumped["entities"])
+    assert "specified_vehicle" not in dump_document_yaml(new_document())
+
+
+def test_a_document_without_one_digests_as_it_did() -> None:
+    assert document_digest(ScenarioDocument.model_validate(PLAIN)) == PLAIN_DIGEST
+
+
+def test_a_document_without_one_dumps_as_it_was_written() -> None:
+    written = new_document().to_yaml_dict()
+    for entity in written["entities"]:
+        # What a version before #4313 wrote: no key at all.
+        entity.pop("specified_vehicle", None)
+    assert ScenarioDocument.model_validate(written).to_yaml_dict() == written
+
+
+def test_an_explicit_null_loads_and_is_not_written() -> None:
+    # 37.0.x wrote ``specified_vehicle: null`` on every entity.
+    raw = {
+        **PLAIN,
+        "entities": [{**e, "specified_vehicle": None} for e in PLAIN["entities"]],
+    }
+    document = ScenarioDocument.model_validate(load_yaml(yaml.safe_dump(raw)))
+    assert all(e.specified_vehicle is None for e in document.entities)
+    assert all(
+        "specified_vehicle" not in e for e in document.to_yaml_dict()["entities"]
+    )
+    assert document_digest(document) == PLAIN_DIGEST
 
 
 def test_only_length_and_width_are_needed() -> None:

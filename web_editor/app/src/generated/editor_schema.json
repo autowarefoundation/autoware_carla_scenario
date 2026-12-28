@@ -13821,7 +13821,6 @@
           "title": "Ego",
           "vehicle_type": "vehicle.mini.cooper",
           "size": null,
-          "specified_vehicle": null,
           "initial_speed_kmh": 10.0,
           "spawn": {
             "mode": "fixed",
@@ -13852,7 +13851,6 @@
           "title": "NPC1",
           "vehicle_type": "vehicle.mini.cooper",
           "size": null,
-          "specified_vehicle": null,
           "initial_speed_kmh": 30.0,
           "spawn": {
             "mode": "fixed",
@@ -14021,7 +14019,6 @@
           "title": "Ego",
           "vehicle_type": "vehicle.mini.cooper",
           "size": null,
-          "specified_vehicle": null,
           "initial_speed_kmh": 0.0,
           "spawn": {
             "mode": "fixed",
