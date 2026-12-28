@@ -148,6 +148,24 @@ runs them on this PC through
 Debian or Ubuntu host and sudo (its password is asked for once, when needed),
 and are idempotent: run `--setup` again after editing the devices.
 
+The playbooks keep the PC's whole set of vcan interfaces and v4l2loopback
+devices: each run makes it the set it is given, deleting the vcan interfaces
+it does not name and reloading v4l2loopback with only its cameras. With
+several bridges on one PC (one per ego, see [Limitations](#limitations)), run
+`--setup` (and `--setup-vars`) once with every bridge's configuration, which
+sets up the devices of all of them; `--setup` with one bridge's configuration
+would remove the others' devices.
+
+```bash
+uvx --from 'autoware-carla-scenario[hils-setup]' scenario-hils a.yaml b.yaml --setup
+```
+
+The interfaces are those of every configuration (one that two configurations
+name is set up once, FD if one of them makes it so), and the cameras those of
+every configuration: a `/dev/videoN` that two configurations' cameras use, or
+one file named twice, is refused with status 2 before anything runs. A run of
+the bridge itself takes one configuration; several are refused (status 2).
+
 ```bash
 # What --setup would run, as JSON: each playbook and its variables.
 uvx --from 'autoware-carla-scenario[hils-setup]' scenario-hils hils.yaml --setup-vars
@@ -161,8 +179,8 @@ uvx --from 'autoware-carla-scenario[hils-setup]' scenario-hils hils.yaml --setup
 
 | Device `url` | Playbook | Variables |
 | --- | --- | --- |
-| `can://vcanN` (`?fd`: CAN FD) | `vcan.yml` | `vcan_interfaces: [{name: vcanN, fd: ...}]`: the `vcan` module, the interface with the CAN FD MTU (72) or the classic one (16), kept by the systemd unit `hilspy-vcan.service`; an interface that two devices share is FD if one of them is; one no longer named is deleted |
-| `v4l2:///dev/videoN` | `v4l2loopback.yml` | `v4l2loopback_numbers: [N, ...]`, `v4l2loopback_labels: [<device name>, ...]` (cut to 31 bytes, `"` and `,` made `_`): v4l2loopback (DKMS) and its devices with `exclusive_caps`, and the user who ran it (`SUDO_USER`) in the `video` group |
+| `can://vcanN` (`?fd`: CAN FD) | `vcan.yml` | `vcan_interfaces: [{name: vcanN, fd: ...}]`: the `vcan` module, the interface with the CAN FD MTU (72) or the classic one (16), kept by the systemd unit `hilspy-vcan.service`; an interface that two devices share is FD if one of them is; one no longer named is deleted, while another vcan interface is named (with none named, `vcan.yml` does not run and the interfaces stay) |
+| `v4l2:///dev/videoN` | `v4l2loopback.yml` | `v4l2loopback_numbers: [N, ...]`, `v4l2loopback_labels: [<device name>, ...]` (cut to 31 bytes, `"` and `,` made `_`): v4l2loopback (DKMS) and its devices with `exclusive_caps`, and the user who ran it (`SUDO_USER`) in the `video` group; a device no longer named is removed, while another camera is named (with none named, `v4l2loopback.yml` does not run and the devices stay) |
 | anything else | -- | left alone, and listed as such: a CAN adapter (`can://can0`: its bitrate is the adapter's), the network of `udp://` and `tcp://` devices, a serial port |
 
 For the example configuration:
@@ -182,9 +200,10 @@ $ scenario-hils hils.yaml --setup-vars
 }
 ```
 
-A `v4l2://` path that is not `/dev/videoN`, two cameras on one device, or a
-`vcan` name Linux does not take (at most 15 letters, digits, `_`, `.` or `-`)
-stops `--setup` with status 1 before anything runs. The cameras need nothing
+A `v4l2://` path that is not `/dev/videoN` or a `vcan` name Linux does not
+take (at most 15 letters, digits, `_`, `.` or `-`) stops `--setup` with
+status 1 before anything runs. Two cameras on one device in one configuration
+are refused when the file loads, with status 2, as every command refuses them. The cameras need nothing
 more: hilspy's published Linux wheels have `v4l2://` (from 0.19.5, the
 version this package requires). With ansible of your own (another inventory, a fleet of HILS
 PCs), run the playbooks with the variables `--setup-vars` prints.
@@ -889,7 +908,10 @@ one over the rendering time) and reach the ECUs that much later. So:
 - One run at a time: a second run that connects while one is served waits for
   it (and fails its own `hils.connect_timeout_s` meanwhile).
 - One ego. Run one `scenario-hils` per ego role (and `runner.listen` port) for
-  more.
+  more, and set the PC up for all of them with one `--setup` naming every
+  configuration ([Setting up the HILS PC](#setting-up-the-hils-pc)): hilspy's
+  playbooks replace the PC's whole set of vcan interfaces and v4l2loopback
+  devices, so `--setup` for one bridge alone removes the others' devices.
 - Sensors are the ray-cast LiDAR and the cameras; GNSS and IMU are signals of
   the ego's state, without CARLA's sensor noise.
 - A sensor's data reaches the devices on the tick after the one it was

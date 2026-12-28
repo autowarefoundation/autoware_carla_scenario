@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Tuple
 
 import pytest
 
-from autoware_carla_scenario.hils import parse_config
+from autoware_carla_scenario.hils import load_config, parse_config
 from autoware_carla_scenario.hils import host_setup as host_setup_module
 from autoware_carla_scenario.hils.cli import example_config, main
 from autoware_carla_scenario.hils.host_setup import (
@@ -320,3 +320,156 @@ def test_setup_reports_a_device_it_cannot_create(
     path = _write(tmp_path, "devices:\n  cam: {url: 'v4l2:///dev/camera'}\n")
     assert main([str(path), "--setup-vars"]) == 1
     assert "/dev/videoN" in capsys.readouterr().err
+
+
+# -- several bridges on one PC (#4249) ------------------------------------------
+#
+# hilspy's playbooks replace the PC's whole set of vcan interfaces and
+# v4l2loopback devices, so --setup takes every bridge's configuration at once.
+
+
+def _write_named(tmp_path: Path, name: str, text: str) -> Path:
+    path = tmp_path / name
+    path.write_text(text)
+    return path
+
+
+def _two_bridges(tmp_path: Path) -> Tuple[Path, Path]:
+    a = _write_named(
+        tmp_path,
+        "a.yaml",
+        "devices:\n"
+        "  bus: {url: 'can://vcan0'}\n"
+        "  front: {url: 'v4l2:///dev/video11'}\n"
+        "  gnss: {url: 'tcp://0.0.0.0:1'}\n",
+    )
+    b = _write_named(
+        tmp_path,
+        "b.yaml",
+        "devices:\n"
+        "  bus: {url: 'can://vcan0?fd'}\n"
+        "  body: {url: 'can://vcan1'}\n"
+        "  rear: {url: 'v4l2:///dev/video10'}\n",
+    )
+    return a, b
+
+
+def test_setup_vars_merges_several_configurations(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SUDO_USER", "hils")
+    a, b = _two_bridges(tmp_path)
+    assert main([str(a), str(b), "--setup-vars"]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    # vcan0, named by both, once (FD: one of them makes it so), then vcan1.
+    assert printed == {
+        "vcan.yml": {
+            "vcan_interfaces": [
+                {"name": "vcan0", "fd": True},
+                {"name": "vcan1", "fd": False},
+            ]
+        },
+        "v4l2loopback.yml": {
+            "v4l2loopback_numbers": [10, 11],
+            "v4l2loopback_labels": ["rear", "front"],
+            "v4l2loopback_exclusive_caps": True,
+            "hilspy_user": "hils",
+        },
+    }
+    # The configurations may stand on either side of the flag.
+    assert main([str(b), "--setup-vars", str(a)]) == 0
+    assert json.loads(capsys.readouterr().out) == printed
+
+
+def test_setup_runs_the_merged_devices(
+    tmp_path: Path, playbooks: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorder = _Recorder()
+    out = io.StringIO()
+    real = host_setup_module.run_host_setup
+
+    def run(config: Any, check: bool) -> int:
+        return real(config, check=check, runner=recorder, out=out)
+
+    monkeypatch.setattr(host_setup_module, "run_host_setup", run)
+    a, b = _two_bridges(tmp_path)
+    assert main([str(a), str(b), "--setup"]) == 0
+    variables = dict((p, v) for _, p, v in recorder.runs)
+    assert [i["name"] for i in variables["vcan.yml"]["vcan_interfaces"]] == [
+        "vcan0",
+        "vcan1",
+    ]
+    assert variables["v4l2loopback.yml"]["v4l2loopback_numbers"] == [10, 11]
+    assert f"left alone: {a}: gnss" in out.getvalue()
+
+
+def test_setup_refuses_one_camera_device_in_two_configurations(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    a = _write_named(
+        tmp_path, "a.yaml", "devices:\n  front: {url: 'v4l2:///dev/video10'}\n"
+    )
+    b = _write_named(
+        tmp_path, "b.yaml", "devices:\n  rear: {url: 'v4l2:///dev/video010'}\n"
+    )
+    for flag in ("--setup-vars", "--setup"):
+        assert main([str(a), str(b), flag]) == 2
+        err = capsys.readouterr().err
+        assert f"{b}: /dev/video10 ('rear') is already {a}'s 'front'" in err
+
+
+def test_setup_names_the_configuration_of_a_device_it_cannot_create(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    a = _write_named(tmp_path, "a.yaml", "devices:\n  bus: {url: 'can://vcan0'}\n")
+    b = _write_named(
+        tmp_path, "b.yaml", "devices:\n  cam: {url: 'v4l2:///dev/camera'}\n"
+    )
+    assert main([str(a), str(b), "--setup-vars"]) == 1
+    assert f"{b}: devices.cam.url: v4l2loopback creates" in capsys.readouterr().err
+
+
+def test_setup_refuses_one_file_named_twice(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    a = _write_named(
+        tmp_path, "a.yaml", "devices:\n  front: {url: 'v4l2:///dev/video10'}\n"
+    )
+    assert main([str(a), str(tmp_path / "." / "a.yaml"), "--setup-vars"]) == 2
+    assert "name each configuration once" in capsys.readouterr().err
+
+
+def test_a_run_takes_one_configuration(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    a, b = _two_bridges(tmp_path)
+    for extra in ([], ["--check"]):
+        assert main([str(a), str(b), *extra]) == 2
+        err = capsys.readouterr().err
+        assert "2 configurations given; a bridge runs one" in err
+
+
+def test_one_configuration_sets_up_as_before(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SUDO_USER", "hils")
+    path = _write(
+        tmp_path,
+        "devices:\n  bus: {url: 'can://vcan0?fd'}\n  cam: {url: 'v4l2:///dev/video10'}\n",
+    )
+    expected = json.dumps(dict(host_setup(load_config(path)).playbooks()), indent=2)
+    # Before the configuration and after it (the legacy form, --setup first).
+    for argv in ([str(path), "--setup-vars"], ["--setup-vars", str(path)]):
+        assert main(argv) == 0
+        assert capsys.readouterr().out == expected + "\n"
+    seen: List[Any] = []
+
+    def run(config: Any, check: bool) -> int:
+        seen.append(config)
+        return 0
+
+    monkeypatch.setattr(host_setup_module, "run_host_setup", run)
+    assert main(["--setup", str(path)]) == 0
+    # The configuration itself, as before, not a merged setup.
+    (config,) = seen
+    assert config == load_config(path)
