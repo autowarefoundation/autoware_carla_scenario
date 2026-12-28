@@ -70,6 +70,9 @@ class _ActorSnapshot:
     def get_angular_velocity(self) -> SimpleNamespace:
         return _vec(0.0, 0.0, self._wz)
 
+    def get_acceleration(self) -> SimpleNamespace:
+        return _vec(0.0)
+
 
 class _World:
     """A world with the ego, no traffic light and no map files."""
