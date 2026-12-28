@@ -2468,21 +2468,31 @@ def metrics_record(cfg: DictConfig) -> list[str]:
     judged on, each once, in the order given; none when unset or null
     (docs/metrics.md, "Recording metrics without judging them").
 
+    Checked before anything runs (:func:`check_batch_configs`, #4401), and
+    read again when the case is built (:func:`add_recorded_metrics`): a
+    config error either way, not a crash.
+
     Raises:
-        ValueError: naming ``metrics`` for a block that is not a mapping, or
-            ``metrics.record`` for a value that is not a list of metric keys.
+        RunConfigError: naming ``metrics`` for a block that is not a mapping,
+            or ``metrics.record`` for a value that is not a list of metric
+            keys.
     """
     from autoware_carla_scenario.metrics import BUILT_IN_METRICS  # noqa: PLC0415
     from autoware_carla_scenario.utils.config import (  # noqa: PLC0415
         checked_str_list,
     )
 
-    value = _block(cfg, "metrics").get("record")
-    keys = list(dict.fromkeys(checked_str_list("metrics.record", value)))
+    try:
+        value = _block(cfg, "metrics").get("record")
+        keys = list(dict.fromkeys(checked_str_list("metrics.record", value)))
+    except ValueError as exc:
+        raise RunConfigError(str(exc)) from exc
     for key in keys:
         if key not in BUILT_IN_METRICS:
             known = ", ".join(sorted(BUILT_IN_METRICS))
-            raise ValueError(f"metrics.record: {key!r} is not a metric; known: {known}")
+            raise RunConfigError(
+                f"metrics.record: {key!r} is not a metric; known: {known}"
+            )
     return keys
 
 
@@ -3879,8 +3889,9 @@ def check_batch_configs(
     (:func:`_check_hils_settings`), ``ego.native_autoware_interface``
     (:func:`_native_autoware_interface`), ``odd_case``, the ODD ``odd``
     names (:func:`_check_odd_spec`, once for each distinct one),
-    ``canvas.config`` (:func:`canvas_config`) and ``metrics.heavy``
-    (:func:`metrics_heavy`); and the server, traffic and Autoware launcher and bridge settings
+    ``canvas.config`` (:func:`canvas_config`), ``metrics.heavy``
+    (:func:`metrics_heavy`) and ``metrics.record`` (:func:`metrics_record`);
+    and the server, traffic and Autoware launcher and bridge settings
     its queue and its ego are built from (:func:`_batch_queue`,
     :func:`run_scenario`, :func:`build_ego_entity`), once for each distinct
     set of them.  A batch is refused for these before any
@@ -3968,6 +3979,8 @@ def check_batch_configs(
             canvas_config(cfg)
             # Every case's, though apply_metrics reads only the first set.
             metrics_heavy(cfg)
+            # Each case's: refused only once the case was built (#4401).
+            metrics_record(cfg)
             spec = _odd_spec(cfg)
             if spec not in odd_specs:
                 odd_specs.add(spec)
