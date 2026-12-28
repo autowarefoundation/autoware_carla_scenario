@@ -304,6 +304,8 @@ The package's runtime dependencies (declared in `pyproject.toml`):
 - `orjson>=3.13.0` — serialises the trajectory log
 - `sentry-sdk>=2.20,<4` (2.x and 3.x) — builds the [crash reports](crash_reports.md), written
   to files; nothing is sent unless `SCENARIO_CRASH_REPORT_DSN` is set
+- `detect-secrets` — searches the outline of a crash report for tokens and keys
+  before it is [sent](crash_reports.md#what-is-sent)
 - `hilspy>=0.19,<0.20` (not on Pyodide) — the [HILS bridge](hils.md)'s
   channels (`scenario-hils`). A dependency rather than only an extra, as
   `mini-carla` is, so an installation that requests no extras (rosdep's
