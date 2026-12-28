@@ -38,6 +38,7 @@ __all__ = [
     "Signalling",
     "StopSign",
     "Turning",
+    "MEASURE_ERRORS",
     "accel_tracking_error_mps2",
     "ego_tracking_error_m",
     "config_from_json",
@@ -78,12 +79,24 @@ ACCEL_TRACKING_ERROR_MPS2: Mapping[str, float] = MappingProxyType(
 )
 
 
-def accel_tracking_error_mps2(vehicle_type: str) -> float | None:
+#: The script a vehicle's errors are measured with, named where one is
+#: missing.
+MEASURE_ERRORS = "stl_driver/tools/measure_errors.py"
+
+
+def accel_tracking_error_mps2(vehicle_type: str) -> float:
     """`Limits.accel_tracking_error_mps2` measured for the vehicle whose CARLA
-    blueprint is *vehicle_type* (`ACCEL_TRACKING_ERROR_MPS2`); ``None`` for a
-    vehicle not measured, which then has to be measured before a plan can be
-    held inside a bound by its tracking error."""
-    return ACCEL_TRACKING_ERROR_MPS2.get(vehicle_type)
+    blueprint is *vehicle_type* (`ACCEL_TRACKING_ERROR_MPS2`).
+
+    Raises:
+        KeyError: For a vehicle not measured: a plan is held inside a bound
+            by the vehicle's own tracking error, which has to be measured
+            from its runs (``MEASURE_ERRORS accel``) before it is driven.
+    """
+    try:
+        return ACCEL_TRACKING_ERROR_MPS2[vehicle_type]
+    except KeyError:
+        raise KeyError(_unmeasured(vehicle_type, "accel", ACCEL_TRACKING_ERROR_MPS2)) from None
 
 
 #: How far the box of each vehicle, by its CARLA blueprint, strays outside the
@@ -118,11 +131,28 @@ EGO_TRACKING_ERROR_M: Mapping[str, float] = MappingProxyType(
 )
 
 
-def ego_tracking_error_m(vehicle_type: str) -> float | None:
+def ego_tracking_error_m(vehicle_type: str) -> float:
     """`Limits.ego_tracking_error_m` measured for the vehicle whose CARLA
-    blueprint is *vehicle_type* (`EGO_TRACKING_ERROR_M`); ``None`` for a
-    vehicle not measured."""
-    return EGO_TRACKING_ERROR_M.get(vehicle_type)
+    blueprint is *vehicle_type* (`EGO_TRACKING_ERROR_M`).
+
+    Raises:
+        KeyError: For a vehicle not measured: the clearance kept from every
+            actor is how far the vehicle strays from its plan, which has to
+            be measured from its runs (``MEASURE_ERRORS position``) before
+            it is driven.
+    """
+    try:
+        return EGO_TRACKING_ERROR_M[vehicle_type]
+    except KeyError:
+        raise KeyError(_unmeasured(vehicle_type, "position", EGO_TRACKING_ERROR_M)) from None
+
+
+def _unmeasured(vehicle_type: str, what: str, table: Mapping[str, Any]) -> str:
+    return (
+        f"{vehicle_type} is not measured ({what}; measured: {', '.join(sorted(table))}): "
+        f"measure it from its trajectory logs with `{MEASURE_ERRORS} {what}` and add "
+        "the entry it prints"
+    )
 
 
 def _default(section: str | None, name: str) -> Any:

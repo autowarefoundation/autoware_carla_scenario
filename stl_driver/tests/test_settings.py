@@ -276,7 +276,8 @@ def test_each_vehicle_has_its_own_box_tracking_error():
     """How far a vehicle's box strays outside its plan's is the vehicle's,
     measured at the box's corners (`tools/measure_errors.py position`)."""
     assert ego_tracking_error_m("vehicle.fuso.mitsubishi") == 0.942
-    assert ego_tracking_error_m("vehicle.tesla.model3") is None
+    with pytest.raises(KeyError, match=r"vehicle\.tesla\.model3 is not measured.*position"):
+        ego_tracking_error_m("vehicle.tesla.model3")
     with pytest.raises(TypeError):
         EGO_TRACKING_ERROR_M["vehicle.tesla.model3"] = 0.1  # type: ignore[index]
     for vehicle, value in EGO_TRACKING_ERROR_M.items():
@@ -289,7 +290,8 @@ def test_each_vehicle_has_its_own_tracking_error():
     its blueprint; one not measured has none (#4321)."""
     assert accel_tracking_error_mps2("vehicle.mini.cooper") == Limits().accel_tracking_error_mps2
     assert accel_tracking_error_mps2("vehicle.fuso.mitsubishi") == 0.060
-    assert accel_tracking_error_mps2("vehicle.tesla.model3") is None
+    with pytest.raises(KeyError, match=r"vehicle\.tesla\.model3 is not measured.*accel"):
+        accel_tracking_error_mps2("vehicle.tesla.model3")
     with pytest.raises(TypeError):
         ACCEL_TRACKING_ERROR_MPS2["vehicle.tesla.model3"] = 0.1  # type: ignore[index]
     for vehicle, value in ACCEL_TRACKING_ERROR_MPS2.items():
