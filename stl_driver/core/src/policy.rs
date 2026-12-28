@@ -17,6 +17,7 @@ use crate::frenet::{distance_behind_start, shift_route, RouteTable, P2};
 use crate::geometry::Pose;
 use crate::hook::{read_hook, HookReading, HookTurn};
 use crate::jsonf;
+use crate::oncoming::{read_oncoming, OncomingReading};
 use crate::optimizer::{Clock, Optimizer, PlanSolution};
 use crate::passing::{
     choose_pass, find_stopped_obstacle, is_parked, on_any_box, pass_back_m, pass_offsets,
@@ -117,6 +118,14 @@ pub struct StepInput {
     /// `crosswalk::read_crosswalk`'s to choose.
     #[serde(default)]
     pub crosswalks: Vec<CrosswalkObservation>,
+    /// Each of `actors`' ways along the map's lanes, in their order: from
+    /// where it is, along the lanelet it is on and those that follow, every
+    /// branch, through the first junction it goes through (the policy's
+    /// `lane_paths`), polylines in the local frame. Empty when the map cannot
+    /// say; an actor on no lane has none. What `oncoming::read_oncoming`
+    /// reads a road user's way along.
+    #[serde(default)]
+    pub actor_lanes: Vec<Vec<Vec<P2>>>,
 }
 
 impl StepInput {
@@ -217,6 +226,12 @@ pub struct Memory {
     pub hook: Option<TrafficLight>,
     #[serde(skip)]
     pub hook_found: HookReading,
+    /// The stop for oncoming vehicles going straight on across the turn
+    /// ahead (`oncoming::read_oncoming`), and what it found.
+    #[serde(default)]
+    pub oncoming: Option<TrafficLight>,
+    #[serde(skip)]
+    pub oncoming_found: OncomingReading,
     /// Set once the map has failed to say where the road is.
     pub road_unreadable: bool,
     /// The turn indicator last shown.
@@ -699,6 +714,11 @@ impl StlDriver {
         if self.memory.hook.is_some() {
             scalars.set("hook_yielding_to", hook.yielding_to as f64);
             scalars.set("hook_arrives_s", hook.arrives_s);
+        }
+        let oncoming = self.memory.oncoming_found;
+        if self.memory.oncoming.is_some() {
+            scalars.set("oncoming_yielding_to", oncoming.yielding_to as f64);
+            scalars.set("oncoming_arrives_s", oncoming.arrives_s);
         }
         if offset != 0.0 {
             scalars.set("lateral_offset_asked_m", offset);
@@ -1309,11 +1329,30 @@ impl StlDriver {
         );
         self.memory.hook = Some(hook).filter(|h| h.active);
         self.memory.hook_found = hook_found;
-        let (yield_station_m, yield_active) = match (crosswalk.active, hook.active) {
-            (true, true) => (crosswalk.stop_station_m.min(hook.stop_station_m), true),
-            (false, true) => (hook.stop_station_m, true),
-            _ => (crosswalk.stop_station_m, crosswalk.active),
-        };
+        // Oncoming road users whose lanes cross the turn ahead, too.
+        let (oncoming, oncoming_found) = read_oncoming(
+            &input.actors,
+            &input.actor_lanes,
+            anchor,
+            table,
+            *station0,
+            *offset0,
+            hook_turn,
+            config,
+            speed_mps,
+            accel_mps2,
+            target_speed,
+            self.memory.oncoming.as_ref(),
+        );
+        self.memory.oncoming = Some(oncoming).filter(|h| h.active);
+        self.memory.oncoming_found = oncoming_found;
+        let (yield_station_m, yield_active) = [&crosswalk, &hook, &oncoming]
+            .into_iter()
+            .filter(|stop| stop.active)
+            .map(|stop| stop.stop_station_m)
+            .fold((crosswalk.stop_station_m, false), |(m, any), at| {
+                (if any { m.min(at) } else { at }, true)
+            });
         let mut inputs = RolloutInputs {
             route_xy: table.xy.clone(),
             route_tangent: table.tangent.clone(),
