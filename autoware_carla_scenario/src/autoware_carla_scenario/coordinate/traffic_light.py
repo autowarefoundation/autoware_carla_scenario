@@ -119,9 +119,11 @@ def find_traffic_lights_for_lanelet2_id(
 
     The Lanelet2 id resolves to an OpenDRIVE controller and thence to the
     signal ids the controller drives.  A light no controller is named after
-    (a roadgen map, #659 and #901; a carla-ue5-maps map) is found by its
-    lanes instead (:func:`~..utils.light_lanes.lights_of_element`), as a
-    run's T4Scene finds it.  This is the one resolution
+    (a roadgen map, #659 and #901; a carla-ue5-maps map; a few elements of a
+    map with controllers) is found by its lanes instead
+    (:func:`~..utils.light_lanes.lights_of_element`), as a run's T4Scene
+    finds it -- never a light whose signal another element's controller
+    controls (#4346).  This is the one resolution
     :class:`~autoware_carla_scenario.actions.TrafficSignalAction`,
     :class:`~autoware_carla_scenario.conditions.TrafficSignalCondition` and
     the signal controllers all make, so that a light one of them sets is the
