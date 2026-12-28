@@ -682,7 +682,13 @@ class DeclarativeScenario(BaseScenario):
             )
             if goal is not None and self.goal_pose is None:
                 self.goal_pose = Lanelet2Pose(lanelet_id=goal[0], s=goal[1])
-        set_scenario_route(match, lanelet_map, routing_graph, frame=placed_on)
+        set_scenario_route(
+            match,
+            lanelet_map,
+            routing_graph,
+            frame=placed_on,
+            kerb_pass=spec.kerb_pass,
+        )
         self._route_match = match
         logger.info(
             "DeclarativeScenario '%s': route match %d through lanelets %s "

@@ -36,13 +36,14 @@ from ..trajectory.relative_lane import (
     walk_abreast,
 )
 from .frame import RouteFrame
-from .model import SIDES, side_sign, tristate_holds
+from .model import KERB_PASS, KERB_SIDE, SIDES, side_sign, tristate_holds
 from .geometry import (
     BESIDE_MAX_TURN_DEG,
     Crosswalk,
     JunctionMember,
     MapFeatures,
     _height_on,
+    _is_barrier,
     _joined_centreline,
     _nearest_on_level,
     _segment_intersection,
@@ -59,6 +60,7 @@ __all__ = [
     "forks_off_route",
     "junction_centre",
     "junction_traffic_lights",
+    "kerb_room",
     "paths_from_left",
     "resolve_route_pose",
     "route_anchor_s",
@@ -467,7 +469,16 @@ def _across(
 ) -> Lanelet2Pose:
     """*pose* ``d_lane`` lanes across from ``(lanelet_id, along)`` and
     ``offset`` metres from that lane's centreline, both towards its
-    ``side``."""
+    ``side``.  An ``offset`` of ``kerb_pass`` is the middle of the room the
+    ego leaves on the lane's kerb side (:func:`_kerb_pass_offset`)."""
+    if pose.offset == KERB_PASS:
+        return Lanelet2Pose(
+            lanelet_id=lanelet_id,
+            s=along,
+            t=_towards(frame, KERB_SIDE, lanelet_id, along)
+            * _kerb_pass_offset(frame, lanelet_id, along),
+            heading=_yaw(pose.yaw),
+        )
     sign = _towards(frame, pose.side, lanelet_id, along)
     if pose.d_lane:
         lanelet_id, along = _shift(frame, lanelet_id, along, sign * pose.d_lane)
@@ -477,6 +488,108 @@ def _across(
         t=sign * float(pose.offset),
         heading=_yaw(pose.yaw),
     )
+
+
+def _kerb_pass_offset(frame: RouteFrame, lanelet_id: int, along: float) -> float:
+    """How far (m) towards the kerb from lanelet *lanelet_id*'s centreline,
+    *along* metres along it, a road user passing the ego there rides: the
+    middle of the room the ego and the clearance leave it
+    (:meth:`~.model.KerbPassSpec.offset_m` of the route search's
+    ``kerb_pass``, at the room :func:`kerb_room` measures there).
+
+    Raises:
+        ValueError: If the route search has no ``kerb_pass``.
+    """
+    kerb_pass = frame.kerb_pass
+    if kerb_pass is None:
+        raise ValueError(
+            "offset=kerb_pass rides in the room the route search's kerb_pass "
+            "asks for, and this scenario's route search has none"
+        )
+    lanelet = frame.map.laneletLayer[lanelet_id]
+    return kerb_pass.offset_m(kerb_room(frame.features, lanelet, along))
+
+
+#: Lanelet subtypes beside a lane that a road user passing the ego on its
+#: kerb side rides as well as the lane: a road shoulder and a bicycle lane.
+#: Neither is a road a vehicle route uses (:meth:`~.geometry.MapFeatures.is_road`);
+#: Autoware plans on both (``ACCEPTABLE_LANE_SUBTYPES``), and a cyclist may
+#: ride either (a road shoulder on the left in Japan, 道路交通法 17条の2).
+KERB_PASS_SUBTYPES = frozenset({"road_shoulder", "bicycle_lane"})
+
+
+def kerb_room(
+    features: MapFeatures, lanelet: ConstLanelet, along: float
+) -> Optional[float]:
+    """The drivable room (m) on the kerb side of *lanelet*'s centreline,
+    *along* metres along it; ``None`` for a junction lanelet, which the
+    junction's open area, not its bounds, holds.
+
+    From the centreline point out to the lane's kerb-side bound (the side
+    :meth:`~.geometry.MapFeatures.placement_side` reads as ``kerb``), at its
+    point nearest; then on along that line, across each lanelet of
+    :data:`KERB_PASS_SUBTYPES` just past the edge reached (at the level of
+    the last one, running along the road within ``BESIDE_MAX_TURN_DEG``
+    either way), to where the line leaves it.  A bound of a barrier's type
+    (a road border, a kerb, a fence, a guard rail, a wall) ends it.
+
+    Raises:
+        ValueError: If nothing tells which side the kerb is on
+            (:meth:`~.geometry.MapFeatures.placement_side`).
+    """
+    if features.is_junction(lanelet):
+        return None
+    points = _centreline(lanelet)
+    x, y = _point_at(points, along)
+    heading = _heading_at(points, along)
+    side = features.placement_side(KERB_SIDE, lanelet, along)
+    facing = lanelet.leftBound if side == "left" else lanelet.rightBound
+    kx, ky = features.nearest_on(facing, x, y)
+    room = math.hypot(kx - x, ky - y)
+    if room < 1e-9:
+        return 0.0
+    nx, ny = (kx - x) / room, (ky - y) / room
+    seen = {int(lanelet.id)}
+    level = _height_on(lanelet, along)
+    for _hop in range(_MAX_KERB_HOPS):
+        if _is_barrier(facing):
+            break
+        px, py = kx + nx * _KERB_PROBE_M, ky + ny * _KERB_PROBE_M
+        found: Optional[tuple[ConstLanelet, float]] = None
+        for _gap, near in _nearest_on_level(
+            features.map.laneletLayer, px, py, level, 4, 0.0
+        ):
+            beside: ConstLanelet = near
+            if int(beside.id) in seen or _subtype(beside) not in KERB_PASS_SUBTYPES:
+                continue
+            beside_s, _t = _arc(beside, px, py)
+            turn = _heading_at(_centreline(beside), beside_s) - heading
+            if abs(math.sin(turn)) > math.sin(math.radians(BESIDE_MAX_TURN_DEG)):
+                continue
+            found = (beside, beside_s)
+            break
+        if found is None:
+            break
+        shoulder, shoulder_s = found
+        seen.add(int(shoulder.id))
+        level = _height_on(shoulder, shoulder_s)
+        out = _exit_along(shoulder, kx, ky, nx, ny)
+        kx, ky = kx + nx * out, ky + ny * out
+        room += out
+        # The bound the line left it by: the one nearer where it left.
+        gaps = []
+        for bound in (shoulder.leftBound, shoulder.rightBound):
+            bx, by = features.nearest_on(bound, kx, ky)
+            gaps.append((math.hypot(bx - kx, by - ky), bound))
+        facing = min(gaps, key=lambda item: item[0])[1]
+    return room
+
+
+def _subtype(lanelet: ConstLanelet) -> Optional[str]:
+    """*lanelet*'s ``subtype``, or ``None`` without one."""
+    if "subtype" not in lanelet.attributes:
+        return None
+    return str(lanelet.attributes["subtype"])
 
 
 def _past_end_one_way(frame: RouteFrame, s: float) -> tuple[int, float]:

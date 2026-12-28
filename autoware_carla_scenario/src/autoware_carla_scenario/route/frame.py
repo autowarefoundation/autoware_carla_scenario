@@ -31,14 +31,14 @@ from .geometry import (
     _segment_intersection,
     shared_lead,
 )
-from .model import JunctionSegmentSpec, RouteMatch
+from .model import JunctionSegmentSpec, KerbPassSpec, RouteMatch
 from .stop_index import light_clearance_m
 
 if TYPE_CHECKING:
     from lanelet2.core import ConstLanelet, LaneletMap
     from lanelet2.routing import RoutingGraph
 
-__all__ = ["RouteFrame", "road_users_fit"]
+__all__ = ["RouteFrame", "kerb_pass_fits", "road_users_fit"]
 
 #: How far (m) either side of the last answer :meth:`RouteFrame.project` looks
 #: when it is given one.
@@ -66,6 +66,9 @@ class RouteFrame:
     _arc: list[float]
     #: Route s of the anchors placed on the map (route.positions), by text.
     anchors: dict[str, float]
+    #: The route search's road user passing the ego on its kerb side
+    #: (``route.kerb_pass``): what a pose's ``offset=kerb_pass`` reads.
+    kerb_pass: Optional[KerbPassSpec]
 
     def __init__(
         self,
@@ -74,8 +77,10 @@ class RouteFrame:
         routing_graph: RoutingGraph,
         *,
         features: Optional[MapFeatures] = None,
+        kerb_pass: Optional[KerbPassSpec] = None,
     ) -> None:
         self.match = match
+        self.kerb_pass = kerb_pass
         self.map = lanelet_map
         self.graph = routing_graph
         # The map's own, where it has them (MapManager.features), so the
@@ -685,6 +690,62 @@ def road_users_fit(
                             f"{int(ours.id)} {foot[0]:.2f} m apart, centre to centre: "
                             f"nearer than half the two widths ({need:.2f} m)"
                         )
+
+
+def kerb_pass_fits(
+    frame: RouteFrame, kerb_pass: KerbPassSpec, spawn_s: float, goal_s: float
+) -> None:
+    """Refuse a match on which a road user passing the ego on its kerb side
+    does not have the room *kerb_pass* asks for.
+
+    The stretch is the ego's route from *kerb_pass*'s ``from_anchor`` (the
+    spawn, route s *spawn_s*, without one) to its ``to_anchor`` (the goal,
+    route s *goal_s*), held to the spawn and the goal.  At each point of
+    the centreline of a lanelet of the route there (the map's own points,
+    as :meth:`RouteFrame.narrowest_lane` measures), outside junctions, the
+    room on the kerb side (:func:`~.positions.kerb_room`) must be at least
+    :attr:`~.model.KerbPassSpec.need_m`.
+
+    Raises:
+        ValueError: Naming the lanelet, the route s and the two rooms, or
+            saying the stretch is empty on this match.
+    """
+    # Imported here: positions imports this module.
+    from .positions import kerb_room, route_anchor_s  # noqa: PLC0415
+
+    start, end = spawn_s, goal_s
+    if kerb_pass.from_anchor is not None:
+        start = max(start, route_anchor_s(frame, kerb_pass.from_anchor))
+    if kerb_pass.to_anchor is not None:
+        end = min(end, route_anchor_s(frame, kerb_pass.to_anchor))
+    if end < start:
+        raise ValueError(
+            f"the kerb pass's stretch is empty on this match: it would end at "
+            f"route s {end:.1f} m, before it starts ({start:.1f} m)"
+        )
+    need = kerb_pass.need_m
+    features = frame.features
+    for index, lanelet in enumerate(frame.lanelets):
+        if features.is_junction(lanelet):
+            continue
+        points = _centreline(lanelet)
+        along = 0.0
+        for i, (x, y) in enumerate(points):
+            if i:
+                along += math.hypot(x - points[i - 1][0], y - points[i - 1][1])
+            s = frame._offsets[index] + along
+            if s < start - 1e-9 or s > end + 1e-9:
+                continue
+            room = kerb_room(features, lanelet, along)
+            if room is not None and room < need:
+                raise ValueError(
+                    f"lanelet {int(lanelet.id)} has {room:.2f} m of room on its "
+                    f"kerb side at route s {s:.1f} m, less than the kerb pass "
+                    f"needs ({need:.3f} m: the ego's half width "
+                    f"{0.5 * kerb_pass.ego_width_m:.3f} m, the clearance "
+                    f"{kerb_pass.clearance_m:.3f} m and the road user's width "
+                    f"{kerb_pass.width_m:.3f} m)"
+                )
 
 
 def _bound_ids(lanelet: ConstLanelet) -> set[int]:
