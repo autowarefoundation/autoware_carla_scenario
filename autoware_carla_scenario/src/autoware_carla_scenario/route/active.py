@@ -55,6 +55,9 @@ _FRAME: Optional["RouteFrame"] = None
 #: The route search's road user passing the ego on its kerb side
 #: (``route.kerb_pass``), which every frame of the route is laid with.
 _KERB_PASS: Optional["KerbPassSpec"] = None
+#: The route search's ``ego_length_m``, which every frame of the route is
+#: laid with (:attr:`~.frame.RouteFrame.ego_length_m`).
+_EGO_LENGTH: Optional[float] = None
 #: Where the ego stops on its way (``route.ego_stops``), as lane poses.
 _EGO_STOPS: tuple["Lanelet2Pose", ...] = ()
 
@@ -69,6 +72,7 @@ def set_scenario_route(
     *,
     frame: Optional["RouteFrame"] = None,
     kerb_pass: Optional["KerbPassSpec"] = None,
+    ego_length_m: Optional[float] = None,
 ) -> None:
     """Make *match* the scenario's route.
 
@@ -78,19 +82,24 @@ def set_scenario_route(
     :class:`~.frame.RouteFrame` of it), is taken as the route's frame instead
     of building it again (#2266).  *kerb_pass*, the route search's
     ``kerb_pass``, is the route's frame's: what a pose's
-    ``offset=kerb_pass`` reads.
+    ``offset=kerb_pass`` reads.  *ego_length_m*, the route search's
+    ``ego_length_m``, is too: the clearance its ``junction:K:stop`` is read
+    with, as the search reads it
+    (:func:`~.positions.junction_stop_s`).
 
     Raises:
         ValueError: If *frame* is of another match than *match*.
     """
-    global _ROUTE, _FRAME, _KERB_PASS
+    global _ROUTE, _FRAME, _KERB_PASS, _EGO_LENGTH
     if frame is not None and frame.match is not match:
         raise ValueError("set_scenario_route: the frame is of another route match")
     _ROUTE = match
     _FRAME = None
     _KERB_PASS = kerb_pass
+    _EGO_LENGTH = ego_length_m
     if frame is not None:
         frame.kerb_pass = kerb_pass
+        frame.ego_length_m = ego_length_m
         _FRAME = frame
     elif lanelet_map is not None:
         from .frame import RouteFrame  # noqa: PLC0415
@@ -99,16 +108,23 @@ def set_scenario_route(
             from ..coordinate.map_manager import create_routing_graph  # noqa: PLC0415
 
             routing_graph = create_routing_graph(lanelet_map)
-        _FRAME = RouteFrame(match, lanelet_map, routing_graph, kerb_pass=kerb_pass)
+        _FRAME = RouteFrame(
+            match,
+            lanelet_map,
+            routing_graph,
+            kerb_pass=kerb_pass,
+            ego_length_m=ego_length_m,
+        )
 
 
 def clear_scenario_route() -> None:
     """Forget the scenario's route."""
-    global _ROUTE, _FRAME, _EGO_STOPS, _KERB_PASS
+    global _ROUTE, _FRAME, _EGO_STOPS, _KERB_PASS, _EGO_LENGTH
     _ROUTE = None
     _FRAME = None
     _EGO_STOPS = ()
     _KERB_PASS = None
+    _EGO_LENGTH = None
 
 
 def set_ego_stops(stops: "Sequence[Lanelet2Pose]") -> None:
@@ -159,6 +175,7 @@ def scenario_route_frame() -> "RouteFrame":
             features.graph,
             features=features,
             kerb_pass=_KERB_PASS,
+            ego_length_m=_EGO_LENGTH,
         )
     return _FRAME
 

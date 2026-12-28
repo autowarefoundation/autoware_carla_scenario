@@ -2429,6 +2429,7 @@ def _route_placer(
         kerb_pass_fits,
         road_users_fit,
     )
+    from ..route.positions import route_anchor_s  # noqa: PLC0415
 
     excluded = _excluded_overrides({"exclude": exclude})
 
@@ -2439,6 +2440,7 @@ def _route_placer(
             routing_graph,
             features=features,
             kerb_pass=spec.kerb_pass,
+            ego_length_m=spec.ego_length_m,
         )
         try:
             spawn, goal = ego_placement(
@@ -2481,6 +2483,20 @@ def _route_placer(
             logger.log(
                 logging.DEBUG if quiet else logging.INFO,
                 "Route match %s has no room for its road users (%s); skipping it.",
+                list(match.lanelet_ids),
+                exc,
+            )
+            return None
+        try:
+            # Every anchor the scenario reads on the map resolves on this
+            # match, as the run will resolve it: else no case of it runs.
+            for anchor in spec.anchors:
+                route_anchor_s(frame, anchor)
+        except ValueError as exc:
+            logger.log(
+                logging.DEBUG if quiet else logging.INFO,
+                "Route match %s cannot place an anchor the scenario reads (%s); "
+                "skipping it.",
                 list(match.lanelet_ids),
                 exc,
             )

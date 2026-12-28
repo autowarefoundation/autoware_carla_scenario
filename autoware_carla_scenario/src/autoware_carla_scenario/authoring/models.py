@@ -2934,6 +2934,82 @@ class ScenarioDocument(_Node):
             )
         return None
 
+    # -- route search ---------------------------------------------------
+
+    def route_anchors(self) -> list[str]:
+        """The anchors whose route s needs the map
+        (:func:`~autoware_carla_scenario.route.model.anchor_needs_map`) that
+        this scenario reads on its route, each once, in order: its ego stops'
+        and kerb pass's, its route vertices' and route poses' (a routing
+        card's along the route, an arrive-together card's, a spawn or zone
+        card's, a condition's place), and its route conditions' (route
+        progress, route arrival time).  A card left out (``enabled``
+        false) is not read.  A value that does not parse is left out: the
+        validator reports it.
+        """
+        from ..route.model import anchor_needs_map  # noqa: PLC0415
+        from ..trajectory.authoring import parse_route_vertices  # noqa: PLC0415
+
+        found: list[str] = []
+
+        def take(anchor: Any) -> None:
+            if not isinstance(anchor, str):
+                return
+            text = anchor.strip()
+            try:
+                needs = anchor_needs_map(text)
+            except ValueError:
+                return
+            if needs and text not in found:
+                found.append(text)
+
+        def take_rows(value: Any) -> None:
+            if not value:
+                return
+            try:
+                rows = parse_route_vertices(value)
+            except ValueError:
+                return
+            for row in rows:
+                take(row.get("anchor"))
+
+        route = self.route
+        if route is None:
+            return found
+        for stop in route.ego_stops:
+            take(stop.anchor)
+        if route.kerb_pass is not None:
+            take(route.kerb_pass.from_anchor)
+            take(route.kerb_pass.to_anchor)
+        for action in self.actions:
+            if action.enabled is False:
+                continue
+            params = action.params
+            if action.type == "routing":
+                take_rows(params.get("route_vertices"))
+            for key in ("position", "partner_position", "route_pose"):
+                take_rows(params.get(key))
+        for root in self.condition_roots():
+            for node in root.walk():
+                take_rows(node.params.get("route_pose"))
+                if node.type in ("route_progress", "route_arrival_time"):
+                    take(node.params.get("anchor"))
+        return found
+
+    def route_search_dict(self) -> Optional[dict[str, Any]]:
+        """The ``sweep.route`` mapping of this scenario's route search
+        (:meth:`RouteSearch.to_sweep_dict`) with the map anchors the
+        scenario reads on it (:meth:`route_anchors`) as its ``anchors``:
+        a match on which one does not resolve is skipped, by an expansion
+        and by a run alike.  ``None`` without a route search."""
+        if self.route is None:
+            return None
+        out = self.route.to_sweep_dict()
+        anchors = self.route_anchors()
+        if anchors:
+            out["anchors"] = anchors
+        return out
+
     def searched_lanelet_slots(self) -> "list[LaneletSlot]":
         """Return the slots whose lanelet is left to the constraint sweeper."""
         return [slot for slot in self.lanelet_slots() if slot.searching]

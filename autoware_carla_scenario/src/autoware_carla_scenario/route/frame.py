@@ -69,6 +69,11 @@ class RouteFrame:
     #: The route search's road user passing the ego on its kerb side
     #: (``route.kerb_pass``): what a pose's ``offset=kerb_pass`` reads.
     kerb_pass: Optional[KerbPassSpec]
+    #: The length (m) of the ego the route stops (the route search's
+    #: ``ego_length_m``; ``None`` the nominal car): how far short of a lane
+    #: segment's end a stop line it ends at may lie
+    #: (:func:`~.stop_index.light_clearance_m`), read as the search reads it.
+    ego_length_m: Optional[float]
 
     def __init__(
         self,
@@ -78,9 +83,11 @@ class RouteFrame:
         *,
         features: Optional[MapFeatures] = None,
         kerb_pass: Optional[KerbPassSpec] = None,
+        ego_length_m: Optional[float] = None,
     ) -> None:
         self.match = match
         self.kerb_pass = kerb_pass
+        self.ego_length_m = ego_length_m
         self.map = lanelet_map
         self.graph = routing_graph
         # The map's own, where it has them (MapManager.features), so the

@@ -171,6 +171,7 @@ assertions:
 | `road_user_width_m` | number > 0, expression or null | `null` | The width (m) of the widest road user driven along the ego's own lanes, ahead of it or behind -- the most its `size.width` range lets it be, or its width. A match on which a lane between the ego's spawn and its goal, outside junctions, is narrower than this cannot place it, and is skipped as one too narrow for the ego is (#4339). `null` checks no width. |
 | `ego_length_m` | float > 0 or null | `null` | The length (m) of the ego the route has to stop, set as `ego_width_m` is (a specified ego's, or the box of the vehicle the ego is driven as; `+sweep.route.ego_length_m=...`). The route's end and the goal are kept half of it plus 1 m short of where the ego stops for a traffic light: the route's checks (`route_progress`, a distance to the goal) measure the ego's origin, at its box's centre, and stopping for a red light the driver stops its front at the line and may settle up to 1 m short of that (`liveness_stop_gap_m`), so the origin rests no further short of the line than that. `null` takes the driver's nominal 4.7 m car: 3.35 m; a vehicle.fuso.mitsubishi (8.184 m) 5.09 m ([Stop lines](#stop-lines)). |
 | `kerb_pass` | mapping or null | `null` | A road user that passes the ego on its kerb side (or its opposite side), and the room a match must have for it: `{width_m, clearance_m, ego_offset_m, from_anchor, from_ds, to_anchor, to_ds, side}` ([A road user passing on the kerb side](#a-road-user-passing-on-the-kerb-side)). Needs `ego_width_m`. `null` checks no room. |
+| `anchors` | list or null | `null` | The anchors placed on the map's geometry (`junction:K:centre`, `junction:K:stop`, `segment:K:crosswalk`, `cross:...`) that the scenario reads on its route: written by the document, from its ego stops, kerb pass, route vertices and route poses and its `route_progress` / `route_arrival_time` conditions (a card with `enabled: false` aside). A match on which one of them does not resolve is skipped, as one the ego cannot be placed on is, by an expansion and by a run that searches the map itself alike: no case is made that cannot run. |
 
 The distances must be finite numbers (`nan`, `inf`, a boolean and a blank are
 refused; an absent key is the default, as `null` is in a `sweep.route`), and the counts
@@ -779,7 +780,12 @@ thing on every map:
 checks their junction index (and that `segment:K:crosswalk`'s segment `K` is
 a lane segment, as for a `crosswalk segment=K` vertex); a path that does not
 cross the route (or a junction with no such path) is refused when the anchor
-is first used. Ask
+is first used; a match on which one the scenario reads does not resolve is
+skipped by the search (`anchors`, above). `junction:K:stop` is read as the
+search reads a lane segment's `stop_line` / `traffic_light_stop_line`: at the
+end of the route's lanelets before the junction, summed from the map, with
+the ego's clearance (`ego_length_m`) -- not at a case's `junction:K:entry`,
+whose segment ends are rounded. Ask
 for the path with `crosses: "yes"` in the junction segment's `paths`
 (`{approach: right, turn: straight, crosses: "yes"}`) and the search leaves
 such matches out; the validator warns where a `cross:` anchor or an

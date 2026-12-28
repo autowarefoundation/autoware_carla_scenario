@@ -1293,6 +1293,14 @@ class RouteSearchSpec:
         kerb_pass: A road user passing the ego on its kerb side, and the
             room a match must have for it (:class:`KerbPassSpec`); ``None``
             checks no room.  Needs *ego_width_m*.
+        anchors: The anchors whose route s needs the map
+            (:func:`anchor_needs_map`) that the scenario's actions,
+            conditions and assertions read
+            (:meth:`~autoware_carla_scenario.authoring.models.ScenarioDocument.route_search_dict`).
+            A match on which one of them does not resolve
+            (:func:`~.positions.route_anchor_s`) cannot run the scenario, and
+            is skipped as one the ego cannot be placed on is
+            (:func:`~autoware_carla_scenario.sweeper.expand.find_placed_route_matches`).
     """
 
     segments: tuple["LaneSegmentSpec | JunctionSegmentSpec", ...]
@@ -1310,6 +1318,7 @@ class RouteSearchSpec:
     road_user_width_m: Optional[float] = None
     ego_length_m: Optional[float] = None
     kerb_pass: Optional[KerbPassSpec] = None
+    anchors: tuple[str, ...] = ()
 
     def timeout_seconds(self, match: "RouteMatch") -> Optional[float]:
         """The timeout of a case on *match* (:attr:`timeout`), from the
@@ -1374,6 +1383,7 @@ _SEARCH_KEYS = {
     "road_user_width_m",
     "ego_length_m",
     "kerb_pass",
+    "anchors",
 }
 
 
@@ -1430,7 +1440,26 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
         road_user_width_m=_width("road_user_width_m", raw.get("road_user_width_m")),
         ego_length_m=_width("ego_length_m", raw.get("ego_length_m")),
         kerb_pass=_parse_kerb_pass(raw.get("kerb_pass"), ego_width),
+        anchors=_parse_search_anchors(raw.get("anchors")),
     )
+
+
+def _parse_search_anchors(raw: Any) -> tuple[str, ...]:
+    """The ``anchors`` of a route search: a list of anchors
+    (:func:`parse_anchor`), each kept once, in order; null is none."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, Sequence) or isinstance(raw, str):
+        raise ValueError(f"anchors must be a list, got {raw!r}")
+    anchors: list[str] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"anchors[{index}] must be an anchor, got {item!r}")
+        anchor = item.strip()
+        parse_anchor(anchor)
+        if anchor not in anchors:
+            anchors.append(anchor)
+    return tuple(anchors)
 
 
 def _ego_width(value: Any) -> Optional[float]:
