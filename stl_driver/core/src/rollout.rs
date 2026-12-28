@@ -1370,13 +1370,36 @@ fn clearance<R: Real>(
     // left out)
     let mut clear = (f64::INFINITY, 0usize, BoxFeature::Overlap(0), false);
     let mut obstruct = (f64::INFINITY, 0usize, BoxFeature::Overlap(0), false);
+    let mut measured: Option<(ActorShape, f64, BoxFeature)> = None;
     for a in 0..inputs.actor_radii.len() {
         let role = roles.get(a).copied().unwrap_or_default();
         let (g, feature) = if role == ActorRole::Follower {
             (cap, BoxFeature::Overlap(0))
         } else {
-            let (d, feature) = box_distance(&ego, &actor_shape(inputs, t, a));
-            (d - limits.collision_margin_m, feature)
+            let shape = actor_shape(inputs, t, a);
+            // The padding discs are one shape over and over: it is measured
+            // once.
+            if let Some((g, feature)) = measured.filter(|m| m.0 == shape).map(|m| (m.1, m.2)) {
+                (g, feature)
+            } else {
+                // Circles round the two apart are no nearer than the shapes
+                // in them: a shape whose circle is no nearer than the nearest
+                // yet cannot be the nearest, and its exact distance is not
+                // needed.
+                let circles = circle_gap(&ego, &shape);
+                let apart = circles - limits.collision_margin_m;
+                let obstacle = role == ActorRole::Obstacle;
+                if circles > 0.0 && apart >= clear.0 && (!obstacle || apart >= obstruct.0) {
+                    if !obstacle && cap < obstruct.0 {
+                        obstruct = (cap, a, BoxFeature::Overlap(0), true);
+                    }
+                    continue;
+                }
+                let (d, feature) = box_distance(&ego, &shape);
+                let g = d - limits.collision_margin_m;
+                measured = Some((shape, g, feature));
+                (g, feature)
+            }
         };
         if g < clear.0 {
             clear = (g, a, feature, role == ActorRole::Follower);
@@ -1537,6 +1560,18 @@ fn overlap_axis<R: Real>(k: usize, ego: [R; 2], actor: [R; 2]) -> [R; 2] {
     } else {
         [-h[1], h[0]]
     }
+}
+
+/// The gap between the circles round the ego's box and an actor's shape:
+/// where it is positive the shapes are apart, by no less than it.
+fn circle_gap(ego: &EgoBox<f64>, shape: &ActorShape) -> f64 {
+    let (centre, radius) = match *shape {
+        ActorShape::Box { centre, half, .. } => (centre, half[0].hypot(half[1])),
+        ActorShape::Circle { centre, radius } => (centre, radius),
+    };
+    (centre[0] - ego.centre[0]).hypot(centre[1] - ego.centre[1])
+        - ego.half[0].hypot(ego.half[1])
+        - radius
 }
 
 /// [`feature_distance`] at its minimum: the exact signed distance between
