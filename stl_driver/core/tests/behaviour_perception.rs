@@ -487,7 +487,7 @@ fn a_stopping_light_yields_a_stop_station() {
         assert!(l.active);
         close(
             l.stop_station_m,
-            5.0 + 22.0 - config().limits.stop_line_margin_m,
+            5.0 + 22.0 - config().limits.ego_front_m(),
             1e-9,
         );
     }
@@ -530,7 +530,7 @@ fn a_stop_line_inside_the_margin_is_still_satisfiable() {
 fn a_stop_line_beyond_the_margin_keeps_its_margin() {
     close(
         read(Some(light(LightState::Red, 30.0)), 5.0, 0.0).stop_station_m,
-        5.0 + 30.0 - config().limits.stop_line_margin_m,
+        5.0 + 30.0 - config().limits.ego_front_m(),
         1e-9,
     );
 }

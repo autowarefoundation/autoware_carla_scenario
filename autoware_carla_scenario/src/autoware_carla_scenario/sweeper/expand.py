@@ -2438,6 +2438,7 @@ def _route_placer(
                 d_lane=spec.ego_spawn_d_lane,
                 side=spec.ego_spawn_side,
                 ego_width_m=spec.ego_width_m,
+                ego_length_m=spec.ego_length_m,
             )
         except ValueError as exc:
             if quiet:

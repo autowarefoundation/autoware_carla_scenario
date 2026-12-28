@@ -439,12 +439,12 @@ def route_ahead_of_the_ego() -> np.ndarray:
 
 def test_the_red_light_stop_is_measured_from_the_ego_not_the_route_start(policy):
     """The light is 10 m ahead of the rig: the rule must hold the rear axle
-    ``stop_line_margin_m`` short of it, not 1.4 m further on. From rest, the
+    ``ego_front_m`` short of it (its front at the line), not 1.4 m further on. From rest, the
     plan goes no further than that."""
     result = policy.drive(
         context(route=route_ahead_of_the_ego(), speed_mps=0.0, renderer_data=red_light(10.0))
     )
-    stop = 10.0 - CONFIG.limits.stop_line_margin_m
+    stop = 10.0 - CONFIG.limits.ego_front_m()
     assert result.trajectory_in_rig.positions[:, 0].max() <= stop + 0.05
     assert result.debug_scalars["stl_rule_stop_on_red"] >= 0.0
 
@@ -525,7 +525,7 @@ def test_a_cruise_speed_that_is_not_finite_and_positive_is_refused(speed):
 
 @pytest.mark.parametrize("magnitude", [float("nan"), float("inf")])
 def test_a_gate_magnitude_that_is_not_finite_is_refused(magnitude):
-    """NaN compares false against `stop_line_margin_m` and would slip through."""
+    """NaN compares false against `ego_front_m` and would slip through."""
     with pytest.raises(ValueError, match="gate_magnitude_m must be finite"):
         Limits(gate_magnitude_m=magnitude)
 
@@ -1905,3 +1905,30 @@ def test_a_session_drives_the_vehicle_it_declares():
 def test_a_session_declaring_no_box_is_refused():
     with pytest.raises(ValueError, match="ego_length_m"):
         EgoPolicy().on_session_start(_declared("flat", 0.0, 1.97, 1.58))
+
+
+def test_a_bus_stops_for_a_crosswalk_with_its_front_short_of_it(tmp_path):
+    """The PTFTR-VRU-1 run on Odaiba: a vehicle.fuso.mitsubishi (8.18 m by
+    3.16 m, its centre 1.71 m ahead of the rear axle, so its front 5.80 m
+    ahead of it) yielding to a cyclist at a crosswalk stopped its rear axle
+    a fixed 4 m short of the near edge, and stood 1.8 m over it. The stop is
+    the ego's own front short of the near edge."""
+    road = _lanelet_map(tmp_path, [_crosswalk(10.0)])
+    declared = _declared("bus", 8.184, 3.16, 1.711)
+    policy = EgoPolicy()
+    policy.on_session_start(declared)
+    front = policy.session_config(declared).limits.ego_front_m()
+    assert front == pytest.approx(5.803)
+    ctx = context(
+        route=straight_route(),
+        uuid="bus",
+        speed_mps=0.0,
+        renderer_data=_with_actors(_walker(12.0, -9.0, type_id="vehicle.bh.crossbike")),
+    )
+    ctx.session.bounding_box = declared.bounding_box
+    ctx.session.rig_to_bounding_box = declared.rig_to_bounding_box
+    result = policy.drive(dataclasses.replace(ctx, map=road))
+    assert result.debug_scalars["crosswalk_active"] == 1.0
+    assert result.debug_scalars["stl_rule_yield_at_crosswalk"] >= 0.0
+    reach = float(result.trajectory_in_rig.positions[:, 0].max())
+    assert reach + front <= 10.0 + 1e-6

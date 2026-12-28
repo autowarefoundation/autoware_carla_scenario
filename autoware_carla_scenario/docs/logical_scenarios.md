@@ -43,7 +43,7 @@ route:
       lanes_right: {}             # {} = any
       opposite_lane: "yes"        # any | yes | no (bare YAML yes/no accepted)
       shape: straight             # any | straight | curved_left | curved_right
-      stop_line: any              # within 5 m of the segment's end (a stop sign's or a road marking's)
+      stop_line: any              # ends at one: the junction's way in, or within the ego's clearance short of its end (a stop sign's or a road marking's)
       traffic_light_stop_line: any
     - kind: junction
       turn: left                  # any | left | right | straight
@@ -161,7 +161,7 @@ assertions:
 | `ego_spawn_d_lane` | int | `0` | The ego spawns this many same-direction lanes across from the route at `ego_spawn_s` (`+1` one towards `ego_spawn_side`, `-1` one away), as a `lane` route vertex's `d_lane` counts them: an ego that must **change lanes** to follow the route to its goal ([An ego that changes lanes](#an-ego-that-changes-lanes)). |
 | `ego_spawn_side` | `left` / `right` / `kerb` / `opposite` | `left` | The side a positive `ego_spawn_d_lane` goes towards, read at the spawn as a `lane` route vertex's `side` ([Sides named by the traffic](#sides-named-by-the-traffic)): `kerb` spawns towards the kerb on a left- and on a right-hand map alike. |
 | `ego_goal` | bool | `true` | The ego's goal is the route's end (less `ego_goal_margin`). With `true` the ego must not name a goal of its own (validation error); set `false` to keep the ego's own goal. `true` or `false`, or one of their spellings as [the run's switches](usage.md#the-switches) take (`"false"`, `"off"`, `"no"`, `0` are false); anything else (`ture`, `2`) is refused, naming `ego_goal`. |
-| `ego_goal_margin` | float >= 0 | `0.0` | How far before the route's end the goal is; further back where the place the ego stops for a traffic light (its stop line, or where a light with none is stopped for) would be less than 5 m past it, along the route or any way on past its end, so the goal stays short of where the ego stops for a red light ([Stop lines](#stop-lines)). A searched route already ends that far short of one. The goal must be ahead of the spawn. |
+| `ego_goal_margin` | float >= 0 | `0.0` | How far before the route's end the goal is; further back where the place the ego stops for a traffic light (its stop line, or where a light with none is stopped for) would be less than half the ego's length plus 1 m past it (`ego_length_m`; 3.35 m for the nominal 4.7 m car), along the route or any way on past its end, so the goal stays short of where the ego stops for a red light ([Stop lines](#stop-lines)). A searched route already ends that far short of one. The goal must be ahead of the spawn. |
 | `match_index` | int >= 0 | `0` | Which match a run that was **not** expanded takes, counted over the matches the expansion makes cases of (those the ego can be placed on, none through an excluded lanelet): match `N` is the expansion's route case `N`. Must be below `max_matches` (validation error). |
 | `max_matches` | int 1..1000 | `64` | How many matches the search returns at most, counting only those a case is made of: a match the ego cannot be placed on, or one through an excluded lanelet, is skipped before the cap, and the search goes on to the next (#4227). |
 | `ego_stops` | list | `[]` | Places along the route where the ego stops on its way to its goal, and for how long ([An ego that stops on the way](#an-ego-that-stops-on-the-way-bus-stops)). |
@@ -169,6 +169,7 @@ assertions:
 | `seed` | int or null | `null` | `null` keeps matches sorted (by lanelet ids, then start); an int shuffles the full list with `random.Random(seed)` before the skips and `max_matches` cut it -- a deterministic sample spread over the map. |
 | `ego_width_m` | float > 0 or null | `null` | The width (m) of the ego the route has to hold: a specified ego's -- which the vehicle the ego is driven as (`ego.vehicle_type`) need not match -- or that vehicle's bounding box on the server the cases run on, which whoever expands reads there and sets (`+sweep.route.ego_width_m=...`). A match on which a lane the ego drives in between its spawn and its goal, outside junctions, is narrower than this -- measured at each point of the lane's centreline, to its left bound plus to its right -- cannot place the ego, and is skipped by an expansion and by a run that was not expanded alike, so both count the same list (`match_index`). A run logs how its `ego.vehicle_type`'s width on its server compares, and warns of a vehicle wider than this, which may leave a lane the search kept; it refuses none. `null` checks no width (#4295, #4306). |
 | `road_user_width_m` | number > 0, expression or null | `null` | The width (m) of the widest road user driven along the ego's own lanes, ahead of it or behind -- the most its `size.width` range lets it be, or its width. A match on which a lane between the ego's spawn and its goal, outside junctions, is narrower than this cannot place it, and is skipped as one too narrow for the ego is (#4339). `null` checks no width. |
+| `ego_length_m` | float > 0 or null | `null` | The length (m) of the ego the route has to stop, set as `ego_width_m` is (a specified ego's, or the box of the vehicle the ego is driven as; `+sweep.route.ego_length_m=...`). The route's end and the goal are kept half of it plus 1 m short of where the ego stops for a traffic light: the route's checks (`route_progress`, a distance to the goal) measure the ego's origin, at its box's centre, and stopping for a red light the driver stops its front at the line and may settle up to 1 m short of that (`liveness_stop_gap_m`), so the origin rests no further short of the line than that. `null` takes the driver's nominal 4.7 m car: 3.35 m; a vehicle.fuso.mitsubishi (8.184 m) 5.09 m ([Stop lines](#stop-lines)). |
 
 The distances must be finite numbers (`nan`, `inf`, a boolean and a blank are
 refused; an absent key is the default, as `null` is in a `sweep.route`), and the counts
@@ -198,7 +199,7 @@ lanelet with a `turn_direction` tag):
 | `opposite_lane` | `any` / `yes` / `no` | Whether an opposite-direction lane runs beside the road, on every lanelet of the segment (`yes`) or on none (`no`). |
 | `opposite_lane_gap` | `{min, max}` metres | How wide the unmapped area between the road and its opposite lane is, on **every** lanelet of the segment, abreast of its middle ([Opposite lanes](#opposite-lanes)): 0 where they share a bound, a median's width where the map leaves one between them. A gap a barrier lies across (a road border, kerb, fence, guard rail or wall: a kerbed median island) is no way into the opposite lane and holds no range either. A lanelet with no opposite lane holds no range, so the key asks for one; `opposite_lane: "no"` with it is refused. `{max: 2.5}` reads "an opposite lane a driver crossing at most 2.5 m of unmapped ground can pull into". |
 | `shape` | `any` / `straight` / `curved_left` / `curved_right` | By the **net heading change** from the segment's start point to its end point: within +-15 deg is `straight`, above +15 deg (anticlockwise) `curved_left`, below -15 deg `curved_right`. An S-bend with no net change reads straight. The turn is added up along the segment, so a loop ramp turning 270 deg left is `curved_left` (#3216). |
-| `stop_line` | `any` / `yes` / `no` | Whether the segment ends at a stop line no traffic light governs: a stop sign's or a road marking's ([Stop lines](#stop-lines)) within **5 m** either side of where the segment ends. A detection area's line is not one. |
+| `stop_line` | `any` / `yes` / `no` | Whether the segment ends at a stop line no traffic light governs: a stop sign's or a road marking's ([Stop lines](#stop-lines)): the line of the way into the junction it leads into, wherever it lies along the lane, or another lying no more than half the ego's length plus 1 m short of where the segment ends, and not past it. A detection area's line is not one. |
 | `traffic_light_stop_line` | `any` / `yes` / `no` | Whether the segment ends at a traffic light's stop line, read the same way. |
 | `private` | `any` / `yes` / `no` | Whether its lanelets are tagged `location=private` -- a car park, a filling station, a private drive: every lanelet of the segment (`yes`) or none (`no`). A route leaving a car park for the road is `private: yes` lane, `private: yes` junction, `private: no` lane. |
 | `crosswalk` | `any` / `yes` / `no` | Whether a crosswalk crosses the segment between its start and its end **away from the junctions it meets** -- a mid-block crosswalk ([Crosswalks](#crosswalks)): not within 10 m of a junction, where it crosses the junction's leg (`crosswalk_entry` / `crosswalk_exit`). `crosswalk segment=K` places on it and `segment:K:crosswalk` measures from it. |
@@ -523,7 +524,7 @@ thing on every map:
 | `junction:K:entry`, `junction:K:exit` | where junction segment `K` (from 0, junction segments only) starts / ends |
 | `junction:K:centre` | the route s nearest junction `K`'s **centre**: the area-weighted centroid of the junction's lanelets (the route's way through it and every other path's junction lanelets, each by its outline) -- the geometric centre of the area its lanes cover, which for a crossroads symmetric about its roads' crossing is that crossing; looked for on junction `K`'s own stretch, as `cross:K:...` is |
 | `segment:K:crosswalk` | where the route crosses the first crosswalk across lane segment `K` away from its junctions (a lane segment's `crosswalk`, [Crosswalks](#crosswalks)); refused when there is none, and by the validator when segment `K` is a junction segment |
-| `junction:K:stop` | where the route crosses the **stop line it stops at going into** junction `K`: the line (a traffic light's, a stop sign's or a road marking's) a lane segment ending there reads for `stop_line` / `traffic_light_stop_line` -- within 5 m (`STOP_LINE_WINDOW_M`) of `junction:K:entry`, or on a junction lanelet ahead of the first point where the way through meets another approach, however far in. A map that tags a turn lane before the junction proper with `turn_direction` starts junction `K` at that lane, and its line lies tens of metres past `junction:K:entry`: measure a stop at the line from here. Refused when the route meets no such line |
+| `junction:K:stop` | where the route crosses the **stop line it stops at going into** junction `K`: the line (a traffic light's, a stop sign's or a road marking's) a lane segment ending there reads for `stop_line` / `traffic_light_stop_line` as the line of the way in: one across the lane leading in whose element that lane or the junction's first lanelet holds, or one on a junction lanelet ahead of the first point where the way through meets another approach, however far in (of several, the one nearest the junction). A map that tags a turn lane before the junction proper with `turn_direction` starts junction `K` at that lane, and its line lies tens of metres past `junction:K:entry`: measure a stop at the line from here. Refused when the route meets no such line |
 | `cross:K:<approach>[:<turn>[:<path>]]` | where the route's reference line **crosses the centreline of the path** through junction `K` that a `crossing` vertex with that `approach` (`same`, `left`, `right`, `opposite`, `kerb`, `offside`), `turn` (`left`, `right`, `straight`, `kerb`, `offside`, or `any`/left out) and `path` (counted within a turn, so only after a turn: `cross:0:left:any:1` is refused) would pick -- the first such point along junction `K`'s own stretch of the route (from the start of the lanelet it is entered from to the end of the one it is left onto), so a route passing the same junction twice finds it on that pass |
 
 `junction:K:centre`, `junction:K:stop`, `segment:K:crosswalk` and `cross:` are placed on the map's geometry, once a run: the validator
@@ -1963,19 +1964,29 @@ which a test checks against it ([driver_interface.md](driver_interface.md)):
   junction's start). The way is read over its junction lanelets, so a line
   at the entry of a second, short one counts too. A line further in is the
   junction's own, and none of these reads it.
-* **The window.** A lane segment ends at a stop line, a junction's entry line
-  read at the junction's entry, when one lies within 5 m either side of its
-  end: the STL driver brings the vehicle to rest 4 m short of a line
-  (`stop_line_margin_m`: its rear axle, where its pose is, behind its front
-  bumper), or up to 1 m short of that (`liveness_stop_gap_m`), so a route
-  ending that near a line ends at it.
+* **Ending at a line.** A lane segment ends at a stop line by the map's
+  association, not by a distance. Where it ends at the end of a lanelet
+  leading into a junction, the line of that way in counts wherever along the
+  lane it lies: a junction's entry line (read at the junction's entry, the
+  segment's end), or a line across the segment's last lanelet whose element
+  that lanelet or the junction's first lanelet holds (the lane's own stop
+  line, or the junction's drawn before its start). Any other line counts
+  lying no more than half the ego's length plus 1 m (`ego_length_m`, below)
+  short of the segment's end, and not past it: where the ego stopping at it
+  comes to rest.
 * **Clear of a red light.** A route found by the search ends no nearer than
-  those 5 m before where a vehicle stops for a traffic light ahead, along it
-  or any way on: the light's stop line (a junction's entry line at the
-  junction's entry), or, for a light with no stop line, where the lanelet it
+  half the ego's length plus 1 m (`ego_length_m`; 3.35 m for the nominal
+  4.7 m car) before where a vehicle stops for a traffic light ahead, along it
+  or any way on: the route's checks measure the ego's origin, at its box's
+  centre; the driver stops its front at the line (`stl_driver`'s stop is the
+  line less the rear axle to the front bumper, `ego_front_m`) and may settle
+  up to 1 m short of that (`liveness_stop_gap_m`), so the origin comes to rest
+  no further short of the line than that. The place it stops at is the
+  light's stop line (a junction's entry line at the junction's entry), or, for a light with no stop line, where the lanelet it
   regulates is entered (the end of a lane's lanelet; the entry of the
   junction a junction lanelet is in). A lane segment that would end nearer
-  is ended that far short (still at the line, for `traffic_light_stop_line`),
+  is ended that far short (still at the line, for `traffic_light_stop_line`:
+  its lines are read where it ended before),
   so the ego stopping for a red light still reaches the route's `end`; one
   left shorter than its `length.min` is no match. The ego's goal is kept
   clear the same way.

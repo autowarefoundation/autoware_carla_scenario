@@ -32,6 +32,7 @@ from .geometry import (
     shared_lead,
 )
 from .model import JunctionSegmentSpec, RouteMatch
+from .stop_index import light_clearance_m
 
 if TYPE_CHECKING:
     from lanelet2.core import ConstLanelet, LaneletMap
@@ -464,6 +465,7 @@ def ego_placement(
     d_lane: int = 0,
     side: str = "left",
     ego_width_m: Optional[float] = None,
+    ego_length_m: Optional[float] = None,
 ) -> tuple[tuple[int, float], Optional[tuple[int, float]]]:
     """``((lanelet, s) of the ego's spawn, (lanelet, s) of its goal or None)``.
 
@@ -472,7 +474,7 @@ def ego_placement(
     :data:`~.model.PLACEMENT_SIDES`, read at the spawn), as a ``lane`` route
     vertex's ``d_lane`` and ``side`` are; the goal *goal_margin* before the
     route's end, or further back, clear of a traffic light's stop line ahead
-    (:func:`goal_clear_of_stop_lines`). A spawn across the lanes must still reach the goal: the
+    for an ego *ego_length_m* long (:func:`goal_clear_of_stop_lines`). A spawn across the lanes must still reach the goal: the
     routing graph must have a route (lane changes included) from the one to
     the other.  With *ego_width_m*, every lane of the route between the
     spawn and the goal (the route's end without one), outside junctions, must
@@ -509,7 +511,9 @@ def ego_placement(
         _check_lane_width(frame, spawn_s, frame.length, ego_width_m)
         no_goal: Optional[tuple[int, float]] = None
         return spawn, no_goal
-    goal_s = goal_clear_of_stop_lines(frame, max(0.0, frame.length - goal_margin))
+    goal_s = goal_clear_of_stop_lines(
+        frame, max(0.0, frame.length - goal_margin), ego_length_m
+    )
     if goal_s <= spawn_s:
         raise ValueError(
             f"the goal ({goal_s:.1f} m along the route) is not ahead of the "
@@ -796,11 +800,14 @@ def _off_the_route(
     return None
 
 
-def goal_clear_of_stop_lines(frame: RouteFrame, goal_s: float) -> float:
+def goal_clear_of_stop_lines(
+    frame: RouteFrame, goal_s: float, ego_length_m: Optional[float] = None
+) -> float:
     """*goal_s* (route s), or as far back from it as keeps where a vehicle
-    stops for a traffic light at least :data:`~.stop_index.STOP_LINE_WINDOW_M`
-    ahead of the goal: a vehicle comes to rest as far as that short of a red
-    light, so with the light nearer it would never reach its goal (#3776).
+    stops for a traffic light at least
+    :func:`~.stop_index.light_clearance_m` of *ego_length_m* ahead of the
+    goal: the ego comes to rest as far as that short of a red light, so with
+    the light nearer it would never reach its goal (#3776).
 
     The light is looked for along the route and, past its end, along any way
     on (:meth:`~.stop_index.StopLineIndex.clear_of_lights`): its stop line
@@ -809,6 +816,8 @@ def goal_clear_of_stop_lines(frame: RouteFrame, goal_s: float) -> float:
     """
     start = frame.match.start_s
     return (
-        frame.features.stop_lines.clear_of_lights(frame.lanelets, start + goal_s)
+        frame.features.stop_lines.clear_of_lights(
+            frame.lanelets, start + goal_s, light_clearance_m(ego_length_m)
+        )
         - start
     )

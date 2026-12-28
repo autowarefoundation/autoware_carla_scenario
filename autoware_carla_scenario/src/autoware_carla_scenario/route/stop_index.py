@@ -33,6 +33,14 @@ What a record is:
   itself (:attr:`StopLineRecord.inside_junction`), and no consumer here
   reads it.
 
+Where a lane segment ends at a stop line (:meth:`StopLineIndex.ending_at`)
+is read from the map's association, not by a distance: a line tied to the
+way into the junction the segment leads into (a junction entry line, or a
+line on the lane leading in whose element that lane or the junction's first
+lanelet holds) wherever it lies along that lane; any other line only between
+the place an ego stopping at it rests (:func:`light_clearance_m`) short of
+the segment's end and that end.
+
 The index also holds each lanelet's traffic lights that have no stop line at
 all (:meth:`StopLineIndex.lights_without_line`): a vehicle stops for one at
 the end of the lanelet it regulates.
@@ -61,8 +69,8 @@ __all__ = [
     "ROAD_MARKING",
     "STOP_KINDS",
     "STOP_LINE_KINDS",
-    "STOP_LINE_WINDOW_M",
-    "STOP_MARGIN_M",
+    "NOMINAL_EGO_LENGTH_M",
+    "STOP_GAP_M",
     "STOP_SIGN",
     "STOP_SIGN_TYPES",
     "TRAFFIC_LIGHT",
@@ -70,6 +78,7 @@ __all__ = [
     "StopLineAhead",
     "StopLineIndex",
     "StopLineRecord",
+    "light_clearance_m",
     "stop_line_kind",
 ]
 
@@ -93,20 +102,17 @@ UNSIGNALISED_KINDS = frozenset({STOP_SIGN, ROAD_MARKING})
 #: Lanelet2's German one.  An unknown type is no stop sign.
 STOP_SIGN_TYPES = frozenset({"stop_sign", "stop", "de206"})
 
-#: How far (m) short of a stop line a vehicle stops: its rear axle, where
-#: its pose is, is about this far behind its front bumper.  stl_driver's
-#: default ``stop_line_margin_m``, which the framework cannot import (it
-#: does not depend on the driver): a test checks the two agree.
-STOP_MARGIN_M = 4.0
-#: How near (m) a stop line must be to a point for the point to be at it:
-#: the farthest short of a red light's line a vehicle's pose comes to rest.
-#: stl_driver stops it :data:`STOP_MARGIN_M` short of the line, and lets it
-#: settle short of that stop by as much as its default
-#: ``liveness_stop_gap_m``, 1 m (a test checks the two agree).  A route
-#: ending nearer a light than this is short of where the vehicle stops: the
-#: search ends it this far short (:meth:`StopLineIndex.next_light_stop`), and
-#: a lane segment ending within it of a stop line ends at that stop line.
-STOP_LINE_WINDOW_M = STOP_MARGIN_M + 1.0
+#: How far (m) short of the stop it plans a vehicle may come to rest for a
+#: red light: stl_driver's default ``liveness_stop_gap_m``, which the
+#: framework cannot import (it does not depend on the driver); a test checks
+#: the two agree.  The driver stops the front bumper at the line, so the
+#: front rests between this short of the line and the line.
+STOP_GAP_M = 1.0
+#: The length (m) of the ego when a route search names none
+#: (``route.ego_length_m``): stl_driver's nominal ego (``ego_length_m``), the
+#: car it drives when the session declares no box; a test checks the two
+#: agree.
+NOMINAL_EGO_LENGTH_M = 4.7
 #: How far (m) into a junction a line lies at its entry, whatever the way
 #: through it meets.
 ENTRY_FALLBACK_M = 2.0
@@ -169,6 +175,27 @@ _Where = Union[int, tuple[int, ...]]
 _Candidate = tuple[float, int, StopLineRecord, _Where]
 
 
+def light_clearance_m(ego_length_m: Optional[float] = None) -> float:
+    """How far (m) before where a vehicle stops for a traffic light an ego
+    *ego_length_m* long (:data:`NOMINAL_EGO_LENGTH_M` for ``None``) is still
+    sure to come: how far a route's end, or its goal, is kept short of that
+    place (:meth:`StopLineIndex.clear_of_lights`).
+
+    What a route is checked against is the ego's actor origin
+    (``route_progress`` projects ``actor.get_transform().location`` onto the
+    route; ``entity_position_distance`` measures from ``get_location()``),
+    and a CARLA vehicle's origin is at its box's centre, to within a few
+    centimetres (a vehicle.mini.cooper's box centre is 0.046 m behind it).
+    Stopping for a red light, the driver stops its front at the line and may
+    settle up to :data:`STOP_GAP_M` short of that, so the origin comes to
+    rest no further short of the line than half the ego's length plus that
+    gap: 3.35 m for the nominal 4.7 m car, 5.09 m for a 8.184 m
+    vehicle.fuso.mitsubishi.
+    """
+    length = NOMINAL_EGO_LENGTH_M if ego_length_m is None else ego_length_m
+    return 0.5 * length + STOP_GAP_M
+
+
 def _attribute(item: object, key: str) -> str:
     return attr_get(getattr(item, "attributes", None), key) or ""
 
@@ -218,6 +245,7 @@ class StopLineIndex:
     _conflict_s: dict[int, Optional[float]]
     _entry_start: dict[int, Optional[float]]
     _elements: dict[int, RegulatoryElement]
+    _held: dict[int, frozenset[int]]
 
     def __init__(self, features: MapFeatures) -> None:
         self.features = features
@@ -226,6 +254,7 @@ class StopLineIndex:
         self._on = {}
         self._unlined = {}
         self._elements = {}
+        self._held = {}
         self._build()
 
     # -- building ------------------------------------------------------------
@@ -473,6 +502,88 @@ class StopLineIndex:
         distance, _order, record, where = min(found.values(), key=lambda c: c[:2])
         return StopLineAhead(distance, record, self._way_to(way, where))
 
+    def ending_at(
+        self,
+        lane: Sequence[ConstLanelet],
+        end: float,
+        clearance: float,
+        *,
+        into: Sequence[ConstLanelet] = (),
+        then_any: bool = False,
+        kinds: Iterable[str] = STOP_KINDS,
+    ) -> dict[str, tuple[float, StopLineRecord]]:
+        """The stop lines of *kinds* a lane segment over *lane*, ending *end*
+        (m along it, from its first lanelet's start), ends at, going on along
+        *into* (then, with *then_any*, any way on): by kind, the line nearest
+        its end, with how far short of the end it is read (m, ``>= 0``).
+
+        A segment ends at a line in two ways, neither a distance on the map:
+
+        * **The line of the way in.**  Where the segment ends at the end of
+          its last lanelet and that lanelet leads into a junction (the first
+          lanelet of *into* is a junction lanelet; with no *into* and
+          *then_any*, any junction lanelet following it): a junction entry
+          line (:attr:`StopLineRecord.entry_m`, read at the junction's
+          entry, the segment's end), and a line lying across the last
+          lanelet whose element that lanelet or that junction lanelet holds
+          -- the lane's own stop line, or the junction's drawn before its
+          start (:meth:`_build` places a line before the start of the
+          lanelet holding it on the lane leading in).  Such a line counts
+          wherever along the last lanelet it lies.  A line an earlier
+          lanelet's element spills onto it (drawn past that lanelet's end)
+          is not tied to this way in.
+        * **Any other line** counts lying no more than *clearance* short of
+          the end (:func:`light_clearance_m`: how far short of a line the
+          ego stopping at it comes to rest) and not past it.
+        """
+        wanted = frozenset(kinds)
+        f = self.features
+        start = max(0.0, end - clearance)
+        best = {
+            kind: (max(end - start - ahead.distance, 0.0), ahead.record)
+            for kind, ahead in self.nearest_by_kind(
+                [*lane, *into],
+                start,
+                kinds=wanted,
+                horizon=end - start,
+                then_any=then_any,
+                boundary=True,
+                reach=end - start,
+            ).items()
+        }
+        if not lane:
+            return best
+        last = lane[-1]
+        offset = math.fsum(f.length(ll) for ll in lane[:-1])
+        if end < offset + f.length(last) - 1e-9:
+            return best
+        if into:
+            junction = [into[0]] if is_junction_lanelet(into[0]) else []
+        elif then_any:
+            junction = [ll for ll in f.following(last) if is_junction_lanelet(ll)]
+        else:
+            junction = []
+        if not junction:
+            return best
+        holders = self._held_by(last).union(*(self._held_by(j) for j in junction))
+        for record in self.on(int(last.id), wanted):
+            if record.element_id not in holders:
+                continue
+            short = end - (offset + record.s)
+            held = best.get(record.kind)
+            if held is None or short < held[0]:
+                best[record.kind] = (max(short, 0.0), record)
+        return best
+
+    def _held_by(self, lanelet: ConstLanelet) -> frozenset[int]:
+        """The ids of the regulatory elements *lanelet* holds."""
+        key = int(lanelet.id)
+        if key not in self._held:
+            self._held[key] = frozenset(
+                int(element.id) for element in lanelet.regulatoryElements
+            )
+        return self._held[key]
+
     def next_light_stop(
         self,
         way: Sequence[ConstLanelet],
@@ -517,19 +628,19 @@ class StopLineIndex:
                 best = min(best, at - from_s)
         return None if math.isinf(best) else best
 
-    def clear_of_lights(self, way: Sequence[ConstLanelet], at: float) -> float:
+    def clear_of_lights(
+        self, way: Sequence[ConstLanelet], at: float, clearance: float
+    ) -> float:
         """*at* (m along *way*), or as far back from it as keeps every place a
         vehicle stops for a traffic light ahead (:meth:`next_light_stop`) at
-        least :data:`STOP_LINE_WINDOW_M` beyond it: as near the end of a
-        route, or its goal, as a vehicle stopping for a red light still
-        reaches.  May be negative: *way* holds no such place."""
+        least *clearance* beyond it (:func:`light_clearance_m`): as near the
+        end of a route, or its goal, as a vehicle stopping for a red light
+        still reaches.  May be negative: *way* holds no such place."""
         for _ in range(_MAX_WALK):
-            distance = self.next_light_stop(
-                way, max(at, 0.0), horizon=STOP_LINE_WINDOW_M
-            )
-            if distance is None or distance >= STOP_LINE_WINDOW_M - 1e-9:
+            distance = self.next_light_stop(way, max(at, 0.0), horizon=clearance)
+            if distance is None or distance >= clearance - 1e-9:
                 return at
-            at = max(at, 0.0) + distance - STOP_LINE_WINDOW_M
+            at = max(at, 0.0) + distance - clearance
             if at < 0.0:
                 return at
         return at

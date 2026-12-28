@@ -238,14 +238,15 @@ def _fallbacks_while(monkeypatch, world: FakeWorld, steps: int) -> tuple[Rollout
 
 
 def _assert_stopped_at_the_margin(rollout: Rollout, light_station_m: float) -> None:
-    """At rest, the rear axle within reach of ``line - stop_line_margin_m``.
+    """At rest, the rear axle within reach of ``line - ego_front_m``: the front
+    at the line.
 
     Never past it by more than a quarter metre, and short of it by no more
     than `liveness_stop_gap_m` -- the room `makes_progress` lets a vehicle at
     rest leave -- plus the same quarter metre.
     """
     limits = shared_policy().config.limits
-    target = light_station_m - limits.stop_line_margin_m
+    target = light_station_m - limits.ego_front_m()
     final = rollout.stations_m[-1]
     assert rollout.speeds[-10:].mean() < 0.1
     assert max(rollout.stations_m) <= target + 0.25, (max(rollout.stations_m), target)
@@ -275,7 +276,8 @@ def test_it_stops_at_the_margin_from_cruising_speed():
 
 
 def test_it_stays_at_the_margin_from_rest():
-    """At rest eight metres out, there is four metres to cover and no more."""
+    """At rest eight metres out, there is 8 - ego_front_m (4.25 m) to cover and
+    no more."""
     world = StopLineWorld(light_station_m=8.0)
     rollout = run_rollout(world, steps=120)
     _assert_stopped_at_the_margin(rollout, 8.0)
@@ -296,7 +298,7 @@ def test_a_light_turning_red_inside_the_margin_leaves_a_feasible_stop(monkeypatc
 
     # At speed (about 5.9 m/s; see test_it_stops_at_the_margin_from_cruising_speed).
     assert world.speed_at_change_mps is not None and world.speed_at_change_mps > 5.5
-    assert 0.0 <= world.room_at_change_m < shared_policy().config.limits.stop_line_margin_m
+    assert 0.0 <= world.room_at_change_m < shared_policy().config.limits.ego_front_m()
     assert sum(fallbacks) == 0.0
     assert max(rollout.stations_m) < 80.0  # the rear axle never reached the line
     assert rollout.speeds[-10:].mean() < 0.1
