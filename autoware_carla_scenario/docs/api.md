@@ -401,6 +401,7 @@ See [Logical Scenarios from Routes](logical_scenarios.md).
 | `sweeper.expand.find_placed_route_matches` | The matches a case is made of: up to `max_matches` the ego can be placed on, none through an excluded lanelet, skipped ones not counted (#4227). |
 | `route.frame.RouteFrame`, `ego_placement` | A match on its map: `locate(s)`, `point(s)`, `project(x, y)`; where the ego spawns and its goal is. |
 | `route.positions.resolve_route_pose` | Place a route pose against a frame and the ego's route s. |
+| `trajectory.gap.Box`, `settle_gap`, `settle_gap_in_run` | A route pose written by its `gap` to another's box: turned into a `ds` for two bounding boxes, or for the actors' own in a run ([Gaps between boxes](logical_scenarios.md#gaps-between-boxes-gap-and-ref)). |
 | `set_scenario_route`, `scenario_route`, `scenario_route_frame`, `clear_scenario_route` | The route the running scenario is about. |
 | `route.geometry.MapFeatures` | The per-lanelet questions a search asks (lanes beside, opposite lane, junction members and approaches, crosswalks), cached. |
 

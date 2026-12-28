@@ -416,9 +416,20 @@ def resolve_route_pose(
 
     *pose* is a :data:`RoutePose`, its union spelled out.
 
+    A pose with a ``gap`` is placed once the gap is settled against the
+    boxes of what it places (:func:`~..trajectory.gap.settle_gap`): here it
+    is refused.
+
     Raises:
-        ValueError: When the map lacks what the pose names, saying what.
+        ValueError: When the map lacks what the pose names, saying what, or
+            for a pose whose ``gap`` is not settled.
     """
+    if isinstance(pose, (RouteLanePose, RouteOppositePose, RouteRoadsidePose)):
+        if pose.gap is not None:
+            raise ValueError(
+                "a route pose with a gap is placed against the boxes of the "
+                "actors it is measured between, and none were given here"
+            )
     if isinstance(pose, RouteLanePose):
         return _lane(pose, frame, ego_s)
     if isinstance(pose, RouteOppositePose):

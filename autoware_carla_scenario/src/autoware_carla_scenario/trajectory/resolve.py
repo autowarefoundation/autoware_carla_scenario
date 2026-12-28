@@ -213,8 +213,14 @@ def _resolve_route_position(
     """``(x, y, z, yaw_deg)`` of a route pose, on the scenario's route.
 
     The ego's route s is looked up (:func:`_ego_route_s`) only for a pose
-    without an anchor; a crossing or a crosswalk has none.
+    without an anchor; a crossing or a crosswalk has none.  A pose with a
+    ``gap`` not settled yet is settled for a point placed there
+    (:func:`~.gap.settle_gap_in_run`): what puts a thing there settles it
+    for the thing's box first.
     """
+    from .gap import settle_gap_in_run  # noqa: PLC0415
+
+    position = settle_gap_in_run(position, reference)
     if isinstance(position, RouteLanePose):
         on_lane: RouteLanePose = position
         return _place_on_route(
@@ -584,8 +590,11 @@ def _lane_placement(
     from ..route.active import scenario_route_frame  # noqa: PLC0415
     from ..route.positions import resolve_route_pose  # noqa: PLC0415
 
+    from .gap import settle_gap_in_run  # noqa: PLC0415
+
     none: Optional[Lanelet2Pose] = None
     try:
+        position = settle_gap_in_run(position, reference)
         placed: Union[Lanelet2Pose, MapPose, None] = None
         if isinstance(position, RouteLanePose):
             on_lane: RouteLanePose = position
