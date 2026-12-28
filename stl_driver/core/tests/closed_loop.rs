@@ -1359,10 +1359,11 @@ fn goes_round_a_truck_seen_too_late_from_a_standstill() {
     assert!(run.final_x > 40.0, "never got by: {run:?}");
     assert!(run.nearest >= margin, "passed too close: {run:?}");
     // Stopped with its rig 6.44 m behind the truck, where the campaign's
-    // car came to rest: no move a car can steer keeps `collision_free`
-    // from there, so it keeps behind rather than squeeze by -- in its lane,
-    // its box no nearer the truck's rear than `collision_free` keeps it
-    // (it may close up to that, measured on the boxes).
+    // car came to rest: it does not squeeze by. Its box, turned the way it
+    // moves, may pull its nose out towards the next lane -- turning away
+    // from the truck swings the front corner clear of it -- but it keeps
+    // its front short of the truck's rear by what `collision_free` keeps,
+    // and its box the side margin from the truck's.
     let front_m = config.limits.ego_front_m() + config.limits.collision_margin_m;
     let run = round_parked_cars(
         config,
@@ -1373,8 +1374,7 @@ fn goes_round_a_truck_seen_too_late_from_a_standstill() {
         200,
         |_, _| true,
     );
-    assert!(run.moved_out_s.is_none(), "squeezed out: {run:?}");
-    assert!(run.final_x + front_m <= 6.44, "squeezed up: {run:?}");
+    assert!(run.final_x + front_m <= 6.44, "squeezed by: {run:?}");
     assert!(run.nearest >= margin, "came too close: {run:?}");
 }
 

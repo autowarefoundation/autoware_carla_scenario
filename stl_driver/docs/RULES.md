@@ -584,7 +584,10 @@ did before.
 Keep clearance from every predicted actor at all times.  The clearance is
 measured between **boxes**: the ego's own (`ego_length_m` x `ego_width_m`,
 its centre `ego_rear_axle_to_centre_m` ahead of the *rear axle*, where the
-rig frame is anchored, along the route's tangent) and each actor's, as the
+rig frame is anchored, pointing the way the plan moves it -- the path's own
+heading, `t (1 - k d) + n d'` for the offset `d` it rides at and the rate
+`d'` it moves across at, so a long ego's corners swing out as it moves
+across, as they do on the road) and each actor's, as the
 runtime reports its size -- the exact signed distance between the two
 rectangles, less `collision_margin_m`: apart, the least distance from a
 corner of either to the other; overlapping, minus the least overlap along

@@ -463,6 +463,10 @@ pub struct Kinematics<R> {
     pub accel: Vec<R>,
     pub jerk: Vec<R>,
     pub offset: Vec<R>,
+    /// `d'`, the offset's rate along the route, while the plan's offset is
+    /// still settling (0 before it sets out and once it has settled), as
+    /// `offset_ss` is `d''`.
+    pub offset_s: Vec<R>,
     pub offset_ss: Vec<R>,
 }
 
@@ -523,6 +527,7 @@ pub fn kinematics<R: Real>(
         accel: Vec::with_capacity(n),
         jerk: Vec::with_capacity(n),
         offset: Vec::with_capacity(n),
+        offset_s: Vec::with_capacity(n),
         offset_ss: Vec::with_capacity(n),
     };
     let mut accel_sum = R::cst(0.0);
@@ -562,6 +567,9 @@ pub fn kinematics<R: Real>(
         k.accel.push(commanded);
         k.jerk.push((commanded - previous) / dt);
         k.offset.push(offset);
+        // The Bezier's slope along the route: `dd/dp / reference`.
+        let slope = (q * (offsets[0] - d0) + p * (offsets[1] - offsets[0])) * 2.0 / reference;
+        k.offset_s.push(if inside { slope } else { R::cst(0.0) });
         k.offset_ss.push(if inside { bend } else { R::cst(0.0) });
         previous = commanded;
     }
@@ -969,6 +977,9 @@ pub fn rollout<R: Real>(
         // and steering across the road adds the offset profile's own `d''`.
         let denominator = (-(curvature * offset) + 1.0).clamp_min(0.1);
         let lateral_accel = speed * speed * (curvature / denominator + state.offset_ss[t]);
+        // Which way the ego points, as the plan moves it (`ego_heading`):
+        // what `collision_free` turns its box by.
+        let heading = ego_heading(tangent, denominator, state.offset_s[t]);
 
         let roles = match followers.as_mut() {
             Some(f) => {
@@ -977,7 +988,7 @@ pub fn rollout<R: Real>(
             }
             None => &inputs.actor_role,
         };
-        let (clearance, obstruction) = clearance(position, tangent, t, inputs, roles, limits);
+        let (clearance, obstruction) = clearance(position, heading, t, inputs, roles, limits);
         let headway = headway_slack(station, speed, t, inputs, limits);
         // How far short of a stop station the vehicle can still stop.
         let slack_to = |stop_station_m: f64| {
@@ -1317,11 +1328,26 @@ impl Followers {
     }
 }
 
+/// The unit heading of the ego riding `d` to the left of a route whose unit
+/// tangent is `tangent`, its offset changing at `d'` per metre along it:
+/// the direction of the path `c(s) + d(s) n(s)`, `t (1 - k d) + n d'`
+/// (`one_less_kd` is `1 - k d`, floored as the lateral acceleration floors
+/// it). Generic, so `collision_free`'s gradient reaches the plan's yaw.
+pub(crate) fn ego_heading<R: Real>(tangent: [R; 2], one_less_kd: R, offset_s: R) -> [R; 2] {
+    let normal = [-tangent[1], tangent[0]];
+    let x = tangent[0] * one_less_kd + normal[0] * offset_s;
+    let y = tangent[1] * one_less_kd + normal[1] * offset_s;
+    let length = hypot_r(x, y);
+    [x / length, y / length]
+}
+
 /// Distance from the ego's box to the nearest predicted actor, and to the
 /// nearest that can obstruct us (`_clearance`), less `collision_margin_m`:
 /// the exact signed distance between the ego's box -- `ego_length_m` by
 /// `ego_width_m`, its centre `ego_rear_axle_to_centre_m` ahead of the rig
-/// origin, along the route's tangent -- and the slice of an actor's box each
+/// origin, pointing along `heading`, the plan's own ([`ego_heading`]: its
+/// corners swing out as it moves across, which the route's tangent would
+/// leave out) -- and the slice of an actor's box each
 /// of its discs stands for ([`ActorSlice`]; the disc's circle where the
 /// inputs carry no slices), whose gradient reaches only the slice and the
 /// feature attaining it ([`BoxFeature`]). The slices are compared by value,
@@ -1329,7 +1355,7 @@ impl Followers {
 /// for each as its role on the row says ([`ActorRole`]).
 fn clearance<R: Real>(
     position: [R; 2],
-    tangent: [R; 2],
+    heading: [R; 2],
     t: usize,
     inputs: &RolloutInputs,
     roles: &[ActorRole],
@@ -1339,7 +1365,7 @@ fn clearance<R: Real>(
     if inputs.actor_radii.is_empty() {
         return (R::cst(cap), R::cst(cap));
     }
-    let ego = EgoBox::at(position.map(|x| x.v()), tangent.map(|x| x.v()), limits);
+    let ego = EgoBox::at(position.map(|x| x.v()), heading.map(|x| x.v()), limits);
     // (value, actor disc, feature, whether the cap stands in for a disc
     // left out)
     let mut clear = (f64::INFINITY, 0usize, BoxFeature::Overlap(0), false);
@@ -1366,7 +1392,7 @@ fn clearance<R: Real>(
             return R::cst(cap);
         }
         feature_distance(
-            &EgoBox::at(position, tangent, limits),
+            &EgoBox::at(position, heading, limits),
             &actor_shape(inputs, t, a),
             feature,
         ) - limits.collision_margin_m
@@ -1730,6 +1756,71 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A long ego (7.0 m x 2.5 m, turning no tighter than 8.0 m) moving
+    /// across by a pass's shift at full lock, abreast of a box 0.5 m off its
+    /// side: its box along the route's tangent keeps clear of it, but the
+    /// ego points the way it moves, and its front corner swings out into
+    /// the box. `collision_free` measures the box turned by the plan's yaw.
+    #[test]
+    fn the_ego_box_turns_with_the_plan() {
+        let mut config = StlDriverConfig::default();
+        config.limits.ego_length_m = 7.0;
+        config.limits.ego_width_m = 2.5;
+        config.limits.max_curvature_per_m = 1.0 / 8.0;
+        let limits = &config.limits;
+        let geometry = crate::passing::PassGeometry::new(&config);
+        // The shift round a pedestrian at the kerb, taken on over the
+        // tightest taper: its steepest slope is `shift pi / 2 L`, midway.
+        let shift = 1.356;
+        let taper = geometry.tightest_taper_m(shift);
+        let slope = shift * std::f64::consts::PI / (2.0 * taper);
+        let rig = [0.0, shift / 2.0];
+        let half_width = limits.ego_width_m / 2.0;
+        // Beside the ego's front half, 0.5 m off its left side.
+        let front = limits.ego_front_m();
+        let beside = rect(
+            [front - 1.0, rig[1] + half_width + 0.5 + 0.5],
+            0.0,
+            [1.0, 0.5],
+        );
+        let along_route = EgoBox::at(rig, [1.0, 0.0], limits);
+        let (apart, _) = box_distance(&along_route, &beside);
+        assert!((apart - 0.5).abs() < 1e-12, "{apart}");
+        let heading = ego_heading([1.0, 0.0], 1.0, slope);
+        assert!((heading[1].atan2(heading[0]) - slope.atan()).abs() < 1e-12);
+        let turned = EgoBox::at(rig, heading, limits);
+        let (overlap, feature) = box_distance(&turned, &beside);
+        assert!(overlap < 0.0, "{overlap}");
+        assert!(matches!(feature, BoxFeature::Overlap(_)), "{feature:?}");
+        // The gradient reaches the offset's slope, and so the plan's yaw.
+        let at = |slope: f64| {
+            box_distance(
+                &EgoBox::at(rig, ego_heading([1.0, 0.0], 1.0, slope), limits),
+                &beside,
+            )
+            .0
+        };
+        let x = Dual::<6>::var(slope, 0);
+        let one = Dual::<6>::cst(1.0);
+        let zero = Dual::<6>::cst(0.0);
+        let dual_heading = ego_heading([one, zero], one, x);
+        let dual_rig = [Dual::<6>::cst(rig[0]), Dual::<6>::cst(rig[1])];
+        let dual = feature_distance(
+            &EgoBox::at(dual_rig, dual_heading, limits),
+            &beside,
+            feature,
+        );
+        assert!((dual.v() - overlap).abs() < 1e-12);
+        let h = 1e-6;
+        let numeric = (at(slope + h) - at(slope - h)) / (2.0 * h);
+        assert!(
+            (dual.d[0] - numeric).abs() < 1e-5,
+            "{} vs {numeric}",
+            dual.d[0]
+        );
+        assert!(dual.d[0] < 0.0);
     }
 
     /// The gradient of the feature attaining the distance is the distance's
