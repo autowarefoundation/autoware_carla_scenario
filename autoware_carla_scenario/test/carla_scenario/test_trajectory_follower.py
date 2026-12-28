@@ -1788,3 +1788,53 @@ def test_the_vehicle_steering_is_what_the_driver_plans_by() -> None:
         "input_rate_fall_per_s": 5.0,
     }
     assert VehicleSteering(math.radians(70.0), curve).for_driver() is None
+
+
+@pytest.mark.parametrize("speed", [2.5, 4.0, 6.0])
+def test_time_indexed_brakes_as_hard_as_a_plan_stopping_within_the_preview(
+    speed: float,
+) -> None:
+    """A plan braking at 5 m/s² to a stop sooner than ``speed_preview_s`` is read up
+    to where it stops, not spread over the whole preview: read over the preview, a
+    plan stopping in 0.8 s from 4 m/s asked for 4 m/s² of braking, and ever less as
+    the speed fell."""
+    config = ControlConfig(longitudinal_controller="time_indexed")
+    follower = _follower(config)
+    decel, dt = 5.0, 0.1
+    stop_s = speed / decel
+    plan = Trajectory.empty()
+    for k in range(30):
+        t = min(k * dt, stop_s)
+        x = speed * t - 0.5 * decel * t * t
+        plan.append(int(round(k * dt * 1e6)), Pose.from_xyz_yaw(x, 0.0, 0.0, 0.0))
+    command = follower.step(plan, Pose.identity(), speed, 0.05, now_us=0, gear=1)
+    # The chords' mean speeds put the stop up to a step late.
+    assert command.acceleration_mps2 <= -decel * stop_s / (stop_s + dt) + 1e-6
+    assert command.acceleration_mps2 >= -decel - 1e-6
+
+
+def test_time_indexed_stops_a_moving_vehicle_within_a_short_plan() -> None:
+    """A plan reaching less than ``stop_distance_m`` ahead of a vehicle still moving
+    asks it to stop within that reach, not to brake on ``stop_brake`` alone: the stop
+    brake held a standing vehicle and let a moving one run on past where the plan
+    stopped."""
+    config = ControlConfig(longitudinal_controller="time_indexed")
+    follower = _follower(config)
+    speed, reach = 2.0, 0.3
+    plan = Trajectory.empty()
+    for k in range(10):
+        plan.append(
+            int(k * 100_000), Pose.from_xyz_yaw(min(k * 0.1, reach), 0.0, 0.0, 0.0)
+        )
+    command = follower.step(plan, Pose.identity(), speed, 0.05, now_us=0, gear=1)
+    asked = -(speed**2) / (2.0 * reach)
+    assert command.acceleration_mps2 == pytest.approx(asked)
+    assert command.throttle == 0.0
+    assert command.brake >= config.stop_brake
+    assert command.brake == pytest.approx(
+        max(config.stop_brake, follower.powertrain.pedals(asked, speed, 1)[1])
+    )
+
+    standing = follower.step(plan, Pose.identity(), 0.0, 0.05, now_us=0, gear=1)
+    assert standing.brake == config.stop_brake
+    assert standing.acceleration_mps2 == 0.0

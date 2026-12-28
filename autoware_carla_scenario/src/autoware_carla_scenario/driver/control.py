@@ -80,6 +80,10 @@ logger = logging.getLogger(__name__)
 #: Denominator guard for divisions by elapsed time or lookahead distance.
 _EPSILON: float = 1e-6
 
+#: A plan's segment covered slower than this, m/s, stands still (:func:`_reference`):
+#: a millimetre a second, rounding in its points' positions.
+_STOPPED_MPS: float = 1e-3
+
 #: The longitudinal controllers :attr:`ControlConfig.longitudinal_controller` names.
 LONGITUDINAL_CONTROLLERS: Tuple[str, str] = ("pid", "time_indexed")
 
@@ -470,7 +474,8 @@ class ControlConfig:
 
     stop_distance_m: float = 0.5
     """``time_indexed``: a plan none of whose points is this far from the vehicle is a
-    request to stand still, and the vehicle is held on :attr:`stop_brake`."""
+    request to stand still: a standing vehicle is held on :attr:`stop_brake`, a moving
+    one brakes to stop within the plan's reach, no less."""
 
     # -- Vehicle interface ----------------------------------------------------------
     throttle_deadband: float = 0.3
@@ -1781,6 +1786,32 @@ class TrajectoryFollower:
         self.reset()
         return VehicleCommand(throttle=0.0, steer=0.0, brake=self._config.stop_brake)
 
+    def _stop_within(
+        self, reach_m: float, current_speed_mps: float, gear: int
+    ) -> VehicleCommand:
+        """Hold still (:meth:`_hold_still`), or, for a vehicle still moving
+        (:attr:`ControlConfig.standstill_speed_mps` or faster), stop within the
+        *reach_m* its plan has left: ``v² / (2 · reach)`` of braking, never less
+        than :attr:`ControlConfig.stop_brake`, the steering held where it was.
+
+        The stop brake alone holds a standing vehicle, not a moving one to its
+        plan: a plan stopping 0.33 m ahead of a vehicle at 2.1 m/s asks for 6.8 m/s²,
+        and the stop brake gave a truck 3.7.
+        """
+        if current_speed_mps < self._config.standstill_speed_mps:
+            return self._hold_still()
+        steer = self._previous_steer
+        asked = -(current_speed_mps**2) / (2.0 * max(reach_m, _EPSILON))
+        _, brake = self._pedals(asked, current_speed_mps, gear)
+        self.reset()
+        self._previous_steer = steer
+        return VehicleCommand(
+            throttle=0.0,
+            steer=steer,
+            brake=max(brake, self._config.stop_brake),
+            acceleration_mps2=asked,
+        )
+
     def _fallback(self) -> VehicleCommand:
         """The command for a step that could not be computed: no throttle, the stop
         brake, and the steering held where it was (not snapped to straight at
@@ -2667,13 +2698,14 @@ class TrajectoryFollower:
         plan_in_rig = plan_in_local.transform(pose_local_to_rig.inverse())
         points = plan_in_rig.positions
 
-        if _reach_m(points) < self._config.stop_distance_m:
-            return self._hold_still()
+        reach_m = _reach_m(points)
+        if reach_m < self._config.stop_distance_m:
+            return self._stop_within(reach_m, current_speed_mps, gear)
         target = self._lookahead_point(
             self._pursued(points), self._lookahead_m(current_speed_mps)
         )
         if target is None:
-            return self._hold_still()
+            return self._stop_within(reach_m, current_speed_mps, gear)
 
         lookahead_m = self._lookahead_m(current_speed_mps)
         feedforward = self._feedforward(
@@ -2763,8 +2795,14 @@ def _reference(
     """Where the plan has the vehicle at *now_us*: ``(speed, acceleration, gap)``.
 
     The speed is the plan's at that instant, the acceleration its mean over the
-    next *preview_s*, and the gap how far along the plan that point is ahead of
-    the rig origin (negative behind), in metres.
+    next *preview_s* -- or, where the plan comes to a stop sooner, up to where it
+    stops -- and the gap how far along the plan that point is ahead of the rig
+    origin (negative behind), in metres.
+
+    Read over the whole preview, a plan braking to a stop within it asks for only
+    the speed it has to lose spread over the preview: a vehicle braking at 7 m/s²
+    from 4 m/s, a stop 0.6 s off, was asked for 4 m/s², and as its speed fell, for
+    less still, and it ran on into what the plan stopped short of.
     """
     times_s = (
         np.asarray(plan_in_rig.timestamps_us, dtype=np.float64)
@@ -2784,10 +2822,19 @@ def _reference(
     now_s = float(np.clip(now_s, 0.0, times_s[-1]))
     ahead_s = min(now_s + preview_s, float(times_s[-1]))
     speed = float(np.interp(now_s, middles, speeds))
+    ahead_speed = float(np.interp(ahead_s, middles, speeds))
+    # The first segment from now on that stands still: the plan has stopped by
+    # its start, the end of the last one it moves on.
+    starts_s = times_s[:-1][moving]
+    stops = np.nonzero((starts_s >= now_s) & (speeds <= _STOPPED_MPS))[0]
+    if speed > _STOPPED_MPS and stops.size and starts_s[stops[0]] < ahead_s:
+        stop_s = float(starts_s[stops[0]])
+        # Stopping right now: read up to the middle of the standing segment.
+        if stop_s - now_s <= _EPSILON:
+            stop_s = float(middles[stops[0]])
+        ahead_s, ahead_speed = stop_s, 0.0
     acceleration = (
-        (float(np.interp(ahead_s, middles, speeds)) - speed) / (ahead_s - now_s)
-        if ahead_s - now_s > _EPSILON
-        else 0.0
+        (ahead_speed - speed) / (ahead_s - now_s) if ahead_s - now_s > _EPSILON else 0.0
     )
 
     # The rig origin's projection onto the plan, as a distance along it.
