@@ -632,17 +632,24 @@ def _turns_back(
             # crosses, and turns back no more -- a threat it walks into
             # whenever it steps off, or that never goes, would hold it for
             # ever.
-            logger.info(
-                "walker %d: crosses after %.0f s turning back from the kerb",
-                int(walker.id),
-                driven.back_s,
-            )
+            if driven.kerb_said != "crosses":
+                logger.info(
+                    "walker %d: crosses after %.0f s turning back from the kerb",
+                    int(walker.id),
+                    driven.back_s,
+                )
             driven.turning_back = False
             driven.waiting_back = False
-            driven.kerb_here = -1.0
             driven.kerb_waited = 0.0
             driven.kerb_light_read = False
-            driven.kerb_said = ""
+            driven.kerb_said = "crosses"
+            if here >= driven.kerb_here:
+                _give_up_kerb(driven)
+                driven.kerb_said = ""
+            # Else still behind the kerb: its kerb and the place behind it
+            # kept, it stays stepped (_stepped) until it is off the kerb
+            # again -- handed back to its controller there, it would wait at
+            # the kerb and turn back all over again (#2003).
             return False
     if driven.waiting_back:
         if _kerb_wait(walker, driven, path, here, location):
@@ -684,7 +691,7 @@ def _turns_back(
                 int(walker.id),
                 here,
             )
-            driven.kerb_here = -1.0
+            _give_up_kerb(driven)
             return False
         # More road ahead: a median, a refuge, a strip between carriageways.
         # It sets off again from here, the first place off the road, a kerb
@@ -697,7 +704,7 @@ def _turns_back(
         driven.back_s = 0.0
     out_m = here - driven.kerb_here
     if out_m > within_m:
-        driven.kerb_here = -1.0  # too far out to turn back: it carries on
+        _give_up_kerb(driven)  # too far out to turn back: it carries on
         return False
     threat = _threat(walker, location, turn_back, standing=False)
     if not threat:
@@ -728,6 +735,20 @@ def _turns_back(
     # Its first step back this tick (not _turns_back again: this tick is
     # already counted in back_s).
     return _walk_back(walker, driven, location, speed)
+
+
+def _give_up_kerb(driven: _Driven) -> None:
+    """*driven* turns back from the kerb it stepped off no more: its kerb
+    and its turn-back cleared, so that it is handed back to its controller
+    once off the road and waits, or turns back, at the next road's kerb as on
+    a walk with no turn-back.  A place behind the kerb left set kept it
+    stepped behind the next road stretch (:func:`_stepped`), where it skipped
+    the kerb wait, and the kerb given up, did not turn back (#4409)."""
+    driven.kerb_here = -1.0
+    driven.turning_back = False
+    driven.back_to = None
+    driven.waiting_back = False
+    driven.back_s = 0.0
 
 
 def back_progress(
