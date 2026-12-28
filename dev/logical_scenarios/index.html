@@ -3616,6 +3616,12 @@ A full example, using every feature this page describes:</p>
 <td><code>null</code></td>
 <td>The width (m) of the ego the route has to hold: a specified ego's -- which the vehicle the ego is driven as (<code>ego.vehicle_type</code>) need not match -- or that vehicle's bounding box on the server the cases run on, which whoever expands reads there and sets (<code>+sweep.route.ego_width_m=...</code>). A match on which a lane the ego drives in between its spawn and its goal, outside junctions, is narrower than this -- measured at each point of the lane's centreline, to its left bound plus to its right -- cannot place the ego, and is skipped by an expansion and by a run that was not expanded alike, so both count the same list (<code>match_index</code>). A run logs how its <code>ego.vehicle_type</code>'s width on its server compares, and warns of a vehicle wider than this, which may leave a lane the search kept; it refuses none. <code>null</code> checks no width (#4295, #4306).</td>
 </tr>
+<tr>
+<td><code>road_user_width_m</code></td>
+<td>number &gt; 0, expression or null</td>
+<td><code>null</code></td>
+<td>The width (m) of the widest road user driven along the ego's own lanes, ahead of it or behind -- the most its <code>size.width</code> range lets it be, or its width. A match on which a lane between the ego's spawn and its goal, outside junctions, is narrower than this cannot place it, and is skipped as one too narrow for the ego is (#4339). <code>null</code> checks no width.</td>
+</tr>
 </tbody>
 </table>
 <p>The distances must be finite numbers (<code>nan</code>, <code>inf</code>, a boolean and a blank are
@@ -3772,8 +3778,8 @@ one to four consecutive lanelets carrying <code>turn_direction</code>:</p>
 </tr>
 <tr>
 <td><code>paths</code></td>
-<td>list of <code>{approach, turn, before, after, path, crosses, private}</code> (default none)</td>
-<td>Other paths through the junction it must have: a member entering from <code>approach</code> (<code>same</code>, <code>left</code>, <code>right</code>, <code>opposite</code>, or <code>kerb</code> / <code>offside</code>) whose path turns <code>turn</code> (<code>left</code>, <code>right</code>, <code>straight</code>, or <code>kerb</code> / <code>offside</code>). It need not conflict with the ego's way. <code>before</code> / <code>after</code> (ranges, m, open by default) bound the road the path runs on before the junction and after it (see <em>Junctions</em> below). What a <code>crossing</code> pose with that approach and turn needs. With <code>path</code> (from 1) the junction has at least that many such paths, and <code>before</code> / <code>after</code> bound the <code>path</code>-th from the left: what a crossing pose naming that <code>path</code> needs. <code>crosses</code> (<code>any</code> / <code>yes</code> / <code>no</code>) asks whether that path's centreline crosses the ego's way: what a crossing pose with <code>origin=cross</code> or a <code>cross:</code> anchor on it needs (see <em>Junctions</em> below). <code>private</code> (<code>any</code> / <code>yes</code> / <code>no</code>) asks whether that path's first junction lanelet is tagged <code>location=private</code>: a car leaving a car park across the ego's way is <code>private: yes</code> there; what a crossing pose with <code>private=yes</code> needs.</td>
+<td>list of <code>{approach, turn, before, after, path, crosses, private, width_m}</code> (default none)</td>
+<td>Other paths through the junction it must have: a member entering from <code>approach</code> (<code>same</code>, <code>left</code>, <code>right</code>, <code>opposite</code>, or <code>kerb</code> / <code>offside</code>) whose path turns <code>turn</code> (<code>left</code>, <code>right</code>, <code>straight</code>, or <code>kerb</code> / <code>offside</code>). It need not conflict with the ego's way. <code>before</code> / <code>after</code> (ranges, m, open by default) bound the road the path runs on before the junction and after it (see <em>Junctions</em> below). What a <code>crossing</code> pose with that approach and turn needs. With <code>path</code> (from 1) the junction has at least that many such paths, and <code>before</code> / <code>after</code> bound the <code>path</code>-th from the left: what a crossing pose naming that <code>path</code> needs. <code>crosses</code> (<code>any</code> / <code>yes</code> / <code>no</code>) asks whether that path's centreline crosses the ego's way: what a crossing pose with <code>origin=cross</code> or a <code>cross:</code> anchor on it needs (see <em>Junctions</em> below). <code>private</code> (<code>any</code> / <code>yes</code> / <code>no</code>) asks whether that path's first junction lanelet is tagged <code>location=private</code>: a car leaving a car park across the ego's way is <code>private: yes</code> there; what a crossing pose with <code>private=yes</code> needs. <code>width_m</code> (m, or an expression; default none) is the width of the widest road user driven along that path (the one a crossing pose takes): a lane of the path outside the junction narrower than it, or a lanelet of the path that neighbours one of the ego's way (they share a bound, either way) with their centrelines nearer than half of it and <code>ego_width_m</code>, skips the match: that road user does not fit, or cannot pass the ego side by side (#4339).</td>
 </tr>
 </tbody>
 </table>
@@ -4923,7 +4929,13 @@ straight ahead of it).</p>
   once out of sight to read its box, so the choice follows the server's
   version and assets rather than a table written for one (<code>entity.fit</code>).
   With none fitting, or a size that is not finite and positive, it is the
-  kind's default. <code>auto</code> without a size is a validation error, and so is a
+  kind's default.  Each of <code>length</code>, <code>width</code> and an optional <code>height</code> may
+  instead be a range, <code>{min, max}</code> (either bound open, either an expression):
+  then only a vehicle whose box lies in every range is chosen -- the one
+  nearest the ranges' middles (or their one bound) -- and a server with none
+  refuses the case, <code>no blueprint fits &lt;entity&gt; on this server</code> (#4339).  The
+  route search reads the most the width may be from <code>route.road_user_width_m</code>
+  and a path's <code>width_m</code>, which whoever writes the document sets to it. <code>auto</code> without a size is a validation error, and so is a
   size on an entity that names its blueprint: nothing would read it.</li>
 <li>A <strong>pedestrian</strong> names its walker blueprint, or is chosen by its age on the
   running CARLA: <code>vehicle_type: auto:child</code> is the first <code>walker.pedestrian.*</code>
@@ -6218,7 +6230,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 27, 2026 19:36:40 UTC"><span class="timeago" datetime="2026-12-27T19:36:40+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 27, 2026 19:36:40 UTC">2026-12-27</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 27, 2026 23:58:51 UTC"><span class="timeago" datetime="2026-12-27T23:58:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 27, 2026 23:58:51 UTC">2026-12-27</span>
   </span>
 
     
