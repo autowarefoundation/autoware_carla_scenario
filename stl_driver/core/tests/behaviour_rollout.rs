@@ -300,6 +300,46 @@ fn the_vehicle_is_asked_to_speed_up_along_its_path_no_harder_than_the_plan_does(
     }
 }
 
+#[test]
+fn a_path_walked_past_the_envelope_but_within_comfort_is_paced() {
+    // The scene above, on a vehicle whose acceleration strays 1 m/s² more
+    // from what it is asked (a made-up error) and whose comfort limit is
+    // 1 m/s² higher: the same envelope. The stepped path asks for more
+    // than the envelope and less than the comfort limit; the vehicle,
+    // straying by its error, would be driven past that limit, so the path
+    // is paced to the envelope.
+    let mut config = config();
+    config.limits.max_accel_mps2 += 1.0;
+    config.limits.accel_tracking_error_mps2 += 1.0;
+    let dt = config.horizon.step_s;
+    let bounds = Envelope::Comfort.bounds(&config);
+    let highest = bounds.highest;
+    let inputs = Scenario {
+        route: straight_into_a_bend(),
+        offset0_m: Some(-2.0),
+        accel0_mps2: highest,
+        ..Scenario::at(3.0)
+    }
+    .inputs(&config);
+    let mut params = constant_accel(highest, highest);
+    params[4..].copy_from_slice(&rollout::offset_params(-2.0, &bounds));
+    let start = [0.0, -2.0];
+    let (stepped, _) = plan_xy(&params, &inputs, &config);
+    let stepped_peak = mean_peak(&path_speeds(start, &stepped, dt).1, dt);
+    assert!(
+        stepped_peak > highest + 0.2 && stepped_peak < config.limits.max_accel_mps2,
+        "{stepped_peak}"
+    );
+    let (paced, _) = plan_xy_paced(&params, &inputs, &config);
+    let paced_peak = mean_peak(&path_speeds(start, &paced, dt).1, dt);
+    // The few hundredths the interpolation leaves (the test above), well
+    // within the error the vehicle may add.
+    assert!(
+        paced_peak < highest + 0.05,
+        "{paced_peak} against {highest}"
+    );
+}
+
 fn distance_to_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let squared = (dx * dx + dy * dy).max(1e-12);

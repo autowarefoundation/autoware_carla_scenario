@@ -888,9 +888,9 @@ const PACE_TOLERANCE_M: f64 = 1e-9;
 
 /// [`plan_xy`]'s path, paced: each point placed where the path's own length
 /// equals the route length the rollout covers by then, so the speed along
-/// the path is the plan's, which `comfort` bounds. The rules judge
-/// [`plan_xy`]. Pacing only a path that would be driven outside the comfort
-/// limits ([`pace_limits`]) keeps every other plan's output as it was:
+/// the path is the plan's, which the plan envelope bounds. The rules judge
+/// [`plan_xy`]. Pacing only a path that would be driven outside the plan
+/// envelope ([`pace_limits`]) keeps every other plan's output as it was:
 /// always on, it changes closed-loop driving for any offset or curved plan,
 /// and a gate on the envelope's inset flipped chaotically. Flipping the
 /// gate moves the points along the path by no more than its extra length.
@@ -920,7 +920,7 @@ pub fn plan_xy_paced(
     let path_m = cumulative_length(&path);
 
     let dt = config.horizon.step_s;
-    let pace = outpaces(&path_m, dt, pace_limits(config, bounds));
+    let pace = outpaces(&path_m, dt, pace_limits(bounds));
     let mut positions = Vec::with_capacity(n);
     let mut tangents = Vec::with_capacity(n);
     let mut k = 0;
@@ -960,16 +960,14 @@ pub fn plan_xy_paced(
 const PACE_WINDOW_S: f64 = 1.0;
 
 /// The accelerations a path may be driven at before it is paced: the
-/// comfort limits `comfort` holds the plan to, or the envelope where it
-/// reaches past them (an emergency's braking). The envelope's inset is
-/// the plan's margin, not the vehicle's: a path inside the limits keeps
-/// [`plan_xy`]'s points.
-fn pace_limits(config: &StlDriverConfig, bounds: &EnvelopeBounds) -> (f64, f64) {
-    let limits = &config.limits;
-    (
-        bounds.lowest.min(-limits.max_decel_mps2),
-        bounds.highest.max(limits.max_accel_mps2),
-    )
+/// plan envelope's, which [`crate::config::Limits::plan_accel_envelope`]
+/// insets from the comfort limits by the vehicle's measured
+/// `accel_tracking_error_mps2`, or an emergency's braking where that
+/// reaches further. The vehicle follows the path's own speed, and its
+/// acceleration strays from it by up to that error: a path walked faster
+/// than the envelope but within the comfort limits is driven past them.
+fn pace_limits(bounds: &EnvelopeBounds) -> (f64, f64) {
+    (bounds.lowest, bounds.highest)
 }
 
 /// Whether a vehicle keeping in time to points `lengths` along a path,

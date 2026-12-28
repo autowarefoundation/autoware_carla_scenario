@@ -418,7 +418,13 @@ fn slows_down_for_a_turn_at_the_comfortable_deceleration_when_the_pace_is_low() 
             "braked too hard: {what}"
         );
         if v0 == 8.5 {
-            assert!(run.hardest_braking <= decel, "braked too hard: {what}");
+            // At the pace exactly, to rounding: walked along its own path
+            // (`plan_xy_paced`), the plan's points sit where their lengths
+            // sum, which leaves the last bits.
+            assert!(
+                run.hardest_braking <= decel + 1e-9,
+                "braked too hard: {what}"
+            );
         }
     }
 }
