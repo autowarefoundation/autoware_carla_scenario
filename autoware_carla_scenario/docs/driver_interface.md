@@ -36,6 +36,25 @@ mount. A policy on carla-driver-interface 2.12 or later reads them as
 footprint from them. A `vehicle.mini.cooper`'s centre, for instance, is 1.58 m ahead
 of its rear axle.
 
+The session does not declare how the ego steers: alpasim's `VehicleDefinition`, and
+so the egodriver contract, carries no steering. stl_driver needs it (it plans no
+path that bends tighter or faster than the ego's wheels turn, and refuses a session
+without it), so a run that serves the policy itself (`driver.policy` set, over any
+`driver.transport`) lends it as the session starts, read off the ego's physics
+control: the front wheels' `max_steer_angle`, the wheelbase, the blueprint's
+`steering_curve`, and the rate the vehicle follows its steer at
+(`STEERING_INPUT_RATE_PER_S`, Chaos's). It goes to the policy's
+`lend_vehicle_steering(session_uuid, steering)` (`VehicleSteering.for_driver`), in
+the run's process.
+
+**Known limit.** A policy served in a process of its own (`driver.policy` unset) is
+lent nothing, and stl_driver served that way refuses every session ("the ego's
+steering is not given"). Lending it across processes needs the steering in the
+contract: an addition to carla-driver-interface's session (a field of its own, as
+`bounding_box` was added in 2.12), which has to stay a superset of alpasim's
+`VehicleDefinition` so that an alpasim driver and runtime still speak it unchanged.
+Until then, run stl_driver in the run's own process.
+
 A 2.x policy is handed the optical frame either way, also by autoware_carla_scenario 4.x,
 whose cameras its server translates. A revision the framework does not know fails
 `start_session` with `ContractError`, before the scenario starts.

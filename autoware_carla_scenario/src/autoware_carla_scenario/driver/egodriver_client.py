@@ -635,7 +635,12 @@ def _lend_steering(
     serves the policy (``driver.policy``) and it takes one
     (``lend_vehicle_steering``, stl_driver's): the egodriver contract carries
     no steering.  A policy served elsewhere, or one that takes none, gets
-    none; a policy that needs it refuses the session."""
+    none; a policy that needs it refuses the session.
+
+    A known limit: lending it to a policy in another process needs the
+    steering in the contract, a carla-driver-interface session addition
+    that stays a superset of alpasim's ``VehicleDefinition``
+    (``docs/driver_interface.md``, "Known limit")."""
     if steering is None or config.policy is None:
         if steering is not None:
             logger.debug(

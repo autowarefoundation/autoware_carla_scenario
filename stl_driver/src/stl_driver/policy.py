@@ -982,6 +982,12 @@ class EgoPolicy(BaseDriver):
         (`session_config`), and without it is refused
         (`STLDriverConfig.check_ego`).
 
+        A known limit: served in a process of its own (``carla-driver-interface
+        serve``), this policy is lent nothing and refuses every session. That
+        needs the steering in the contract, a carla-driver-interface session
+        addition that stays a superset of alpasim's ``VehicleDefinition``
+        (``autoware_carla_scenario/docs/driver_interface.md``, "Known limit").
+
         Raises:
             ValueError: If *steering* is not one (`Steering`'s checks).
             TypeError: If it names a setting `Steering` has not.
