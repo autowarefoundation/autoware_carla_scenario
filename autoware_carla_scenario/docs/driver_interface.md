@@ -810,7 +810,7 @@ point, as a serialized `carla_driver.v0.CarlaRendererData`:
 | `actors[]` | Other vehicles, pedestrians and props (`vehicle.*`, `walker.*`, `static.prop.*`, told apart by `type_id`): pose, bounding box, and velocity, all in the local frame |
 | `weather`, `map_name`, `frame_id` | Scene context |
 | `lidar[]` | One sweep per `driver.lidars` entry, packed `[N, 4]` float32 (x, y, z, intensity) in the rig frame |
-| `map_id`, `traffic_lights[]` | Unless `driver.map_dir` is `false`: which map file set describes the world, and every light with its state and stop points |
+| `map_id`, `traffic_lights[]` | Unless `driver.map_dir` is `false`: which map file set describes the world, and every light with its state and stop points (on the lanes of its OpenDRIVE signal's validity, as the ego's own light) |
 
 On a step where collecting the ground truth failed, the payload still carries the
 sweeps, the T4Scene and the scenario's requests, but no ground truth (no actors,
@@ -1052,7 +1052,9 @@ dependency on Pyodide, where the Scenario Editor's preview runs -- an unset
 `driver.send_renderer_data=false` sends neither, whatever `driver.map_dir` is.
 
 Each step then carries only what changes: every light's state, named by its OpenDRIVE
-signal id, with its stop points on OpenDRIVE lanes. A policy that sets `map_dir` (its
+signal id, with its stop points on OpenDRIVE lanes: the lanes its signal's `<validity>`
+names, which the driver's own walk stops for too, or CARLA's stop waypoints where the
+signal names none or no road network is loaded. A policy that sets `map_dir` (its
 own copy of the directory) gets the set opened as `ctx.map`, and `ctx.stop_lines()`
 resolves the lights through roadgen's traces into its format's own elements -- for
 Lanelet2, the approach lanelet, the traffic-light regulatory element and the light's

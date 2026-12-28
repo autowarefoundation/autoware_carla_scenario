@@ -5,7 +5,8 @@ the lanes their OpenDRIVE signal stops; the driver's lane walk picked them by
 their stop waypoints.  On a roadgen map mini-carla puts a far-side head's stop
 waypoint on the lane nearest the head, past the junction, so the walk saw no
 light until the ego stood in its trigger box and the ego ran the red the action
-had set.  Both now read the signal's lanes.
+had set.  Both now read the signal's lanes, and so do the stop points of the map's
+dynamic layer, ``traffic_lights[]`` (#4382).
 """
 
 from __future__ import annotations
@@ -95,8 +96,8 @@ def _signals(
     monkeypatch.setattr(StopLines, "_signal_lanes", lambda self: lanes)
 
 
-def _message(world: MagicMock) -> Any:
-    builder = RendererDataBuilder(world, _ego(), DriverClientConfig())
+def _message(world: MagicMock, map_id: str = "") -> Any:
+    builder = RendererDataBuilder(world, _ego(), DriverClientConfig(), map_id=map_id)
     message = carla_driver_pb2.CarlaRendererData()
     message.ParseFromString(builder.build(1_000, Pose.identity()))
     return message
@@ -155,3 +156,64 @@ def test_no_road_network_reads_as_no_signal_lanes() -> None:
         assert stop_lines._signal_lanes() == {}
     finally:
         MapManager.get_instance()._road_network = saved
+
+
+# ---------------------------------------------------------------------------
+# The map's dynamic layer stops on the same lanes (#4382)
+# ---------------------------------------------------------------------------
+
+
+def _stop_points(message: Any) -> Dict[str, List[Tuple[int, int, float]]]:
+    return {
+        light.opendrive_id: [
+            (stop.road_id, stop.lane_id, stop.position_local.x)
+            for stop in light.stop_points
+        ]
+        for light in message.traffic_lights
+    }
+
+
+def test_the_map_layer_s_stop_points_are_on_the_signal_s_lanes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stop_s = _JUNCTION_AT - 3.0
+    _signals(monkeypatch, {"930": (("1", -1, stop_s),)})
+    light = _light(7, "930", _FAR_SIDE_STOP)
+    message = _message(_world([light]), map_id="Odaiba_generated")
+
+    assert message.map_id == "Odaiba_generated"
+    # Not the far-side stop waypoint on (9, 1): the lane the ego stops on.
+    points = _stop_points(message)
+    assert list(points) == ["930"]
+    [(road_id, lane_id, x)] = points["930"]
+    assert (road_id, lane_id) == (1, -1)
+    assert x == pytest.approx(stop_s)
+    # The same lanes the driver's own walk stops for the light.
+    assert message.ego_traffic_light == carla_driver_pb2.TRAFFIC_LIGHT_STATE_RED
+    stops = StopLines(MagicMock(), _ego(), _world([]).get_map(), DriverClientConfig())
+    assert [(w.road_id, w.lane_id) for w in stops.light_stops(light)] == [(1, -1)]
+
+
+def test_without_signal_lanes_the_map_layer_keeps_the_stop_waypoints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The signal names no lane: CARLA's stop waypoint, as before.
+    _signals(monkeypatch, {"931": ()})
+    message = _message(
+        _world([_light(7, "931", _FAR_SIDE_STOP)]), map_id="Odaiba_generated"
+    )
+
+    [(road_id, lane_id, x)] = _stop_points(message)["931"]
+    assert (road_id, lane_id) == (9, 1)
+    assert x == pytest.approx(53.0)
+
+
+def test_without_a_road_network_the_map_layer_keeps_the_stop_waypoints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _signals(monkeypatch, {})
+    message = _message(
+        _world([_light(7, "930", _FAR_SIDE_STOP)]), map_id="Odaiba_generated"
+    )
+
+    assert [(r, lane) for r, lane, _ in _stop_points(message)["930"]] == [(9, 1)]
