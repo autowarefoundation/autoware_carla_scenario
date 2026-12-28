@@ -217,7 +217,7 @@ class SideLane:
 
     Attributes:
         lanelet: The lanelet of the neighbouring lane abreast of the agent:
-            the routing-graph neighbour, or its predecessor or successor
+            the routing-graph neighbour, or a lanelet before or after it on its lane
             where the two lanes are cut into lanelets at different places
             (#4354, as ``shift_lanes`` walks since #3430).
         s: The agent's position projected onto it (m along it).
