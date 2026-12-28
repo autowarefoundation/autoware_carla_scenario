@@ -1351,6 +1351,7 @@ class TrajectoryFollower:
     _last_given: Optional[List[float]]
     _last_given_accelerations: Optional[List[float]]
     _started: bool
+    _engine_rpm: Optional[float]
     # How many non-finite plans, measurements and commands were refused (the log's
     # rate limit); not cleared by reset().
     _non_finite: int
@@ -1562,6 +1563,7 @@ class TrajectoryFollower:
         self._last_given = None
         self._last_given_accelerations = None
         self._started = False
+        self._engine_rpm = None
 
     # ------------------------------------------------------------------
     # Control
@@ -1666,6 +1668,13 @@ class TrajectoryFollower:
         if yaw_rate_rps is not None and not math.isfinite(yaw_rate_rps):
             self._refuse_non_finite("yaw rate")
             yaw_rate_rps = None
+        # Where the engine is, lagging the wheels as Chaos has it, for the pedals
+        # (ChaosPowertrain.engine_rpm_after; a stand-in powertrain may not say).
+        engine_rpm_after = getattr(self.powertrain, "engine_rpm_after", None)
+        if engine_rpm_after is not None:
+            self._engine_rpm = engine_rpm_after(
+                self._engine_rpm, max(current_speed_mps, 0.0), gear, dt_s
+            )
         if time_indexed:
             self._last_plan = plan_in_local
             command = self._step_time_indexed(
@@ -2045,7 +2054,9 @@ class TrajectoryFollower:
             raise RuntimeError(
                 "TrajectoryFollower has no powertrain to turn accelerations into pedals"
             )
-        throttle, brake = self.powertrain.pedals(acceleration, current_speed_mps, gear)
+        throttle, brake = self.powertrain.pedals(
+            acceleration, current_speed_mps, gear, self._engine_rpm
+        )
         if current_speed_mps < self._config.standstill_speed_mps and acceleration > 0.0:
             throttle = max(throttle, self._config.throttle_deadband)
         return throttle, brake
