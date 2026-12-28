@@ -748,18 +748,9 @@ def test_a_route_lanelet_that_does_not_follow_is_refused_as_unplaceable() -> Non
     with pytest.raises(
         ValueError,
         match=r"^lanelet 243 does not start where lanelet 242 ends "
-        r"\(30\.2 m away, 29\.4 m behind its end\)$",
+        r"\(30\.2 m away, more than 8 m\)$",
     ):
         MapRoute(lanelet_ids=(242, 243), speed_kmh=36.0).resolve()
-
-
-@pytest.mark.usefixtures("fixture_map")
-def test_a_route_lanelet_the_other_way_is_refused_as_unplaceable() -> None:
-    """564 starts where 563 ends, but heads back the way it came."""
-    with pytest.raises(
-        ValueError, match=r"^lanelet 564 turns back from lanelet 563 \(180 degrees"
-    ):
-        MapRoute(lanelet_ids=(563, 564), speed_kmh=36.0).resolve()
 
 
 @pytest.mark.parametrize(
@@ -775,19 +766,30 @@ def test_a_route_lanelet_the_other_way_is_refused_as_unplaceable() -> None:
         # 456 starts 2.6 m beside where 256 ends: a step to the side, as a
         # lane change, is no jump.
         (256, 456),
+        # A walker round a corner, crosswalk to crosswalk: 598 starts 2.15 m
+        # from 597's end, turned 98 degrees; 599 3.8 m from 600's, 91.
+        (597, 598),
+        (600, 599),
     ],
-    ids=["crosswalk", "connector-0.56m", "connector-1m", "sideways-2.6m"],
+    ids=[
+        "crosswalk",
+        "connector-0.56m",
+        "connector-1m",
+        "sideways-2.6m",
+        "corner-2.15m",
+        "corner-3.8m",
+    ],
 )
 @pytest.mark.usefixtures("fixture_map")
 def test_a_route_of_lanelets_that_start_where_the_last_ends_is_placed(
     lanelets: tuple[int, int],
 ) -> None:
     """#4363's check is geometric: lanelets a few metres short of touching
-    still join, as master placed them, without a jump."""
+    still join, as master placed them, with no step of the 8 m a jump is."""
     placed = MapRoute(lanelet_ids=lanelets, speed_kmh=5.0).resolve()
 
     steps = np.hypot(*np.diff(np.asarray(placed.points), axis=0).T)
-    assert steps.max() < 3.5
+    assert steps.max() < 8.0
 
 
 @pytest.mark.usefixtures("fixture_map")

@@ -519,8 +519,8 @@ whose route is not equal to the one registered before it
 A route can be given in Autoware's `map` frame instead, as a `MapRoute`, which
 the runner places on the run's map once the run is over, while the map is
 still loaded -- a route that cannot be placed (a lanelet the map does not
-have, or one that does not start where the lanelet before it ends) fails the
-run with `MetricEvaluationError` (a run that had passed so far; one that had
+have, or one that does not start within 8 m of where the lanelet before it
+ends) fails the run with `MetricEvaluationError` (a run that had passed so far; one that had
 already failed stays failed, its metric conditions not judged -- [How metrics
 are computed](#how-metrics-are-computed)):
 
@@ -528,10 +528,9 @@ are computed](#how-metrics-are-computed)):
   in), at least two and not all one point. Not timed.
 - `MapRoute(lanelet_ids=..., speed_kmh=..., start_s=..., lateral_offset_m=...)`:
   along the centrelines of a route of lanelets, in the order they are driven,
-  each starting where the one before it ends: within 3 m of its end and at
-  most 0.5 m behind it, not turned more than 90 degrees from its heading there
-  (a lane beside that starts back where the previous one started, or one the
-  other way, is not; such a route is refused as one that cannot be placed),
+  each starting within 8 m of where the one before it ends (a lane beside
+  that starts back where the previous one started does not; such a route is
+  refused as one that cannot be placed),
   `lateral_offset_m` to their left; timed when `speed_kmh` is above `0`, the
   ego expected at the first lanelet's start `start_s` seconds into the run and
   driving on at that speed.

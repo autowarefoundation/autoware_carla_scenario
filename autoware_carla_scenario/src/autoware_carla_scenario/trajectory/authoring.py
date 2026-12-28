@@ -734,7 +734,7 @@ def authored_trajectory(
             ``speed_kmh`` that is no number, negative or not finite, a
             waypoint condition on a vertex the trajectory does not have, or a
             lanelet path through a lanelet the map does not have or one that
-            does not start where the one before it ends.
+            does not start within 8 m of where the one before it ends.
     """
     gates = dict(advance or {})
     if path_source == "vertices":

@@ -311,57 +311,33 @@ def lanelet_length(lanelet_id: int) -> float:
 
 
 #: How far (m) the next lanelet of a route of lanelets may start from where
-#: the one before it ends (:func:`check_lanelet_follows`): enough for a
-#: crosswalk in two pieces (1.8 m apart on the fixture map) or a sub-metre
-#: connector skipped (2.7 m), not for a lane back (#4363).
-LANELET_JOIN_MAX_GAP_M = 3.0
-
-#: How far (m) behind the end of the one before it, along its heading there,
-#: the next lanelet may start: lanelets that overlap a little (0.4 m on the
-#: fixture map) still join.
-LANELET_JOIN_MAX_BEHIND_M = 0.5
-
-#: How far (degrees) the next lanelet's heading where it starts may turn from
-#: the previous one's where it ends: a junction's lanelets turn up to 40, a
-#: lanelet of the other way 180.
-LANELET_JOIN_MAX_TURN_DEG = 90.0
-
-
-def _end_direction(
-    points: list[tuple[float, float]],
-) -> Optional[tuple[float, float]]:
-    """The unit direction of the last segment of *points* that has a length;
-    ``None`` for a line all at one point."""
-    for (x0, y0), (x1, y1) in zip(reversed(points[:-1]), reversed(points[1:])):
-        length = math.hypot(x1 - x0, y1 - y0)
-        if length > 1e-6:
-            return (x1 - x0) / length, (y1 - y0) / length
-    return None
+#: the one before it ends (:func:`check_lanelet_follows`): enough for a walker
+#: turning a corner from one crosswalk to the next (3.8 m on the fixture map),
+#: not for the lane beside, which starts back where the previous one started
+#: (#4363: 30 m back).
+LANELET_JOIN_MAX_GAP_M = 8.0
 
 
 def check_lanelet_follows(previous_id: int, lanelet_id: int) -> None:
     """Refuse lanelet *lanelet_id* as the next one after *previous_id* on a
-    route of lanelets, unless it starts where that one ends (#4363).
+    route of lanelets where the path would jump: unless it starts within
+    :data:`LANELET_JOIN_MAX_GAP_M` of where that one ends (#4363).
 
     A path along their centrelines runs straight on from the previous one's
-    end to the next one's start, so the next one must start there: sharing
-    the points where one ends and the other begins
-    (:func:`lanelet2.geometry.follows`), or its centreline starting within
-    :data:`LANELET_JOIN_MAX_GAP_M` of the previous one's end and no more than
-    :data:`LANELET_JOIN_MAX_BEHIND_M` behind it along the previous one's
-    heading there, and heading no more than :data:`LANELET_JOIN_MAX_TURN_DEG`
-    away from it.  It is geometry, not a routing graph: it does not depend on
-    who goes along the path -- a walker's crosswalk in two pieces, which no
-    graph links, joins -- and a lanelet skipped that is shorter than the gap
-    (a connector of a metre) does not part the path.  A step to the side
-    within the gap is no jump and is not refused: it may be a lane change
-    onto a lanelet that starts beside where the previous one ends.  A lane
-    beside that starts back where the previous one started, a lanelet far
-    off, and a lanelet the other way are refused.
+    end to the next one's start.  Lanelets that share the points where one
+    ends and the other begins (:func:`lanelet2.geometry.follows`) join at
+    once; otherwise the next one's centreline must start within the gap of
+    the previous one's end.  It is geometry, not a routing graph: it does
+    not depend on who goes along the path -- a walker's crosswalks, which no
+    graph links, join round a corner -- and a step to the side, a short
+    lanelet left out or a turn onto the lane the other way is a continuous
+    path, not refused.  The lane beside that starts back where the previous
+    one started is a jump, and refused.
 
     Raises:
         ValueError: A lanelet the loaded map does not have, or one that does
-            not start where *previous_id* ends, naming the pair and why.
+            not start within the gap of where *previous_id* ends (or whose
+            distance from it is no finite number), naming the pair.
     """
     layer = MapManager.get_instance().lanelet_map.laneletLayer
     for checked in (previous_id, lanelet_id):
@@ -371,34 +347,15 @@ def check_lanelet_follows(previous_id: int, lanelet_id: int) -> None:
     lanelet = layer[lanelet_id]
     if lanelet2.geometry.follows(previous, lanelet):
         return
-    before = [(float(p.x), float(p.y)) for p in previous.centerline]
-    after = [(float(p.x), float(p.y)) for p in lanelet.centerline]
-    end_x, end_y = before[-1]
-    dx, dy = after[0][0] - end_x, after[0][1] - end_y
-    gap = math.hypot(dx, dy)
-    heading = _end_direction(before)
-    ahead = gap if heading is None else dx * heading[0] + dy * heading[1]
-    problem = ""
-    if ahead < -LANELET_JOIN_MAX_BEHIND_M:
-        problem = f"{-ahead:.1f} m behind its end"
-    elif gap > LANELET_JOIN_MAX_GAP_M:
-        problem = f"more than {LANELET_JOIN_MAX_GAP_M:g} m from its end"
-    if problem:
+    end = previous.centerline[len(previous.centerline) - 1]
+    start = lanelet.centerline[0]
+    gap = math.hypot(float(start.x) - float(end.x), float(start.y) - float(end.y))
+    # Not "gap > max": a NaN gap compares false, and is refused too.
+    if not gap <= LANELET_JOIN_MAX_GAP_M:
         raise ValueError(
             f"lanelet {lanelet_id} does not start where lanelet {previous_id} "
-            f"ends ({gap:.1f} m away, {problem})"
+            f"ends ({gap:.1f} m away, more than {LANELET_JOIN_MAX_GAP_M:g} m)"
         )
-    onward = _end_direction(list(reversed(after)))
-    if heading is not None and onward is not None:
-        # The next lanelet's first segment, the other way round: its start
-        # direction is the negation of that line's end direction.
-        cos = -(onward[0] * heading[0] + onward[1] * heading[1])
-        turn = math.degrees(math.acos(max(-1.0, min(1.0, cos))))
-        if turn > LANELET_JOIN_MAX_TURN_DEG:
-            raise ValueError(
-                f"lanelet {lanelet_id} turns back from lanelet {previous_id} "
-                f"({turn:.0f} degrees from its heading where it ends)"
-            )
 
 
 def route_road_ids(lanelet_ids: list[int]) -> list[str]:
