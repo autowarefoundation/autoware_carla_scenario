@@ -992,3 +992,29 @@ def test_the_egos_blueprint_is_lent_to_a_policy_this_run_serves(
     served["policy"] = object()
     lend(DriverClientConfig(policy="x:Y"), "s4", "vehicle.made.up")
     assert lent == [("s1", "vehicle.made.up")]
+
+
+def test_the_sessions_timing_is_lent_to_a_policy_this_run_serves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The session's timing is lent as the ego's blueprint is: to a policy
+    the run serves itself that takes it, by session; to no other."""
+    from autoware_carla_scenario.driver import egodriver_client  # noqa: PLC0415
+
+    lent: list = []
+
+    class Taking:
+        def lend_session_timing(self, uuid: str, period: float, tick: float) -> None:  # noqa: D102
+            lent.append((uuid, period, tick))
+
+    served = {"policy": Taking()}
+    monkeypatch.setattr(
+        egodriver_client, "_policy", lambda spec, settings=None: served["policy"]
+    )
+    lend = egodriver_client._lend_session_timing
+    lend(DriverClientConfig(policy="x:Y"), "s1", 0.1, 0.05)
+    assert lent == [("s1", 0.1, 0.05)]
+    lend(DriverClientConfig(), "s2", 0.1, 0.05)
+    served["policy"] = object()
+    lend(DriverClientConfig(policy="x:Y"), "s3", 0.1, 0.05)
+    assert lent == [("s1", 0.1, 0.05)]

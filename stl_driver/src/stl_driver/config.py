@@ -28,7 +28,7 @@ from stl_driver import _core
 __all__ = [
     "ACCEL_TRACKING_ERROR_MPS2",
     "EGO_TRACKING_ERROR_M",
-    "RSS_RESPONSE_S",
+    "ACTUATION_LAG_S",
     "Crosswalk",
     "Horizon",
     "Limits",
@@ -44,7 +44,7 @@ __all__ = [
     "MEASURE_ERRORS",
     "accel_tracking_error_mps2",
     "ego_tracking_error_m",
-    "rss_response_s",
+    "actuation_lag_s",
     "config_from_json",
     "config_from_mapping",
     "config_to_json",
@@ -165,44 +165,47 @@ def ego_tracking_error_m(vehicle_type: str) -> float:
         raise KeyError(_unmeasured(vehicle_type, "position", EGO_TRACKING_ERROR_M)) from None
 
 
-#: The ego's response time, s (`Limits.rss_response_s`): how long after a
-#: hazard appears the ego, by its CARLA blueprint, can be braking for it, on
-#: mini-carla / CARLA 1.0 under the ACS ``time_indexed`` tracker
-#: (``tools/measure_errors.py latency``): the observation delay -- a hazard
-#: that appears between ticks is first seen at the next, 0.05 s on -- plus
-#: the longest interval between two plans in any run (seen just after a
-#: plan, it waits for the next; every plan counted, a fallback one too) plus
-#: the lag of the vehicle's acceleration behind the plan's command, not less
-#: than 0 (the lag that best fits the acceleration along the heading, while
-#: under way, to the acceleration the plan in force commands at the time
-#: into it).
+#: How far each vehicle's acceleration, by its CARLA blueprint, lags behind
+#: the plan's command, s (`Limits.actuation_lag_s`), on mini-carla / CARLA
+#: 1.0 under the ACS ``time_indexed`` tracker (``tools/measure_errors.py
+#: latency``, its ``lag_s``): the lag that best fits the acceleration along
+#: the heading, while under way, to the acceleration the plan in force
+#: commands at the time into it. A fit: it may come out below 0, and counts
+#: as 0 in the response time (`Limits.rss_response`).
 #:
-#: * ``vehicle.fuso.mitsubishi``: 0.15 -- 0.05 + 0.1 (every one of 50 543)
-#:   + 0 (-0.013 s), 137 runs of c64
-#:   (55 610 ticks; its logs have no acceleration, which is the centred
-#:   difference of the velocity).
+#: The ego's response time RSS reckons with is reckoned from it at run time
+#: (`Limits.rss_response`): the longest a plan waits for the next and the
+#: tick a hazard waits to be seen, the session's (`EgoPolicy.lend_session_timing`),
+#: and this lag.
 #:
-#: A vehicle not here is driven only with its value given per run
-#: (``limits.rss_response_s``, measured with ``MEASURE_ERRORS latency``);
-#: `rss_response_s` refuses it.
-RSS_RESPONSE_S: Mapping[str, float] = MappingProxyType(
+#: * ``vehicle.fuso.mitsubishi``: -0.013, 137 runs of c64 (55 610 ticks; its
+#:   logs have no acceleration, which is the centred difference of the
+#:   velocity).
+#:
+#: No vehicle's is another's, so the setting has no default: a session fills
+#: it from here by the ego's blueprint (`EgoPolicy.lend_vehicle_type`); a
+#: vehicle not here is driven only with its value given per run
+#: (``limits.actuation_lag_s``, measured with ``MEASURE_ERRORS latency``),
+#: or with ``limits.rss_response_s`` given, and is refused otherwise
+#: (`STLDriverConfig.check_ego`); `actuation_lag_s` refuses it.
+ACTUATION_LAG_S: Mapping[str, float] = MappingProxyType(
     {
-        "vehicle.fuso.mitsubishi": 0.15,
+        "vehicle.fuso.mitsubishi": -0.013,
     }
 )
 
 
-def rss_response_s(vehicle_type: str) -> float:
-    """`Limits.rss_response_s` measured for the vehicle whose CARLA blueprint
-    is *vehicle_type* (`RSS_RESPONSE_S`).
+def actuation_lag_s(vehicle_type: str) -> float:
+    """`Limits.actuation_lag_s` measured for the vehicle whose CARLA blueprint
+    is *vehicle_type* (`ACTUATION_LAG_S`).
 
     Raises:
         KeyError: For a vehicle not measured (``MEASURE_ERRORS latency``).
     """
     try:
-        return RSS_RESPONSE_S[vehicle_type]
+        return ACTUATION_LAG_S[vehicle_type]
     except KeyError:
-        raise KeyError(_unmeasured(vehicle_type, "latency", RSS_RESPONSE_S)) from None
+        raise KeyError(_unmeasured(vehicle_type, "latency", ACTUATION_LAG_S)) from None
 
 
 def _unmeasured(vehicle_type: str, what: str, table: Mapping[str, Any]) -> str:
@@ -441,11 +444,24 @@ class Limits:
     #: the hardest the lead may brake, its kind's ``decel_max_mps2``
     #: (`RoadUsers`), the scenario's -- not given, the lead may stop at once.
     #:
-    #: `rho`, the ego's response time, s: the period plans are made at and the
-    #: lag of the vehicle's acceleration behind a plan's command, measured
-    #: per vehicle (`RSS_RESPONSE_S`, `rss_response_s`); the default is the
-    #: most measured.
-    rss_response_s: float = _default("limits", "rss_response_s")
+    #: `rho`, the ego's response time, s (`rss_response`). Given, it is taken
+    #: as it is; ``None``, the default, it is reckoned at run time: the
+    #: longest a plan waits for the next (`replan_period_s`), the tick a
+    #: hazard waits to be seen (`tick_s`) -- the session's -- and the lag of
+    #: the vehicle's acceleration behind a plan's command (`actuation_lag_s`,
+    #: not less than 0).
+    rss_response_s: float | None = _default("limits", "rss_response_s")
+    #: How long a plan waits for the next, s: the period the runtime asks for
+    #: plans at, the session's (`EgoPolicy.lend_session_timing`). No default.
+    replan_period_s: float | None = _default("limits", "replan_period_s")
+    #: The simulation's tick, s: a hazard that appears between ticks is first
+    #: seen at the next. The session's, lent as it starts. No default.
+    tick_s: float | None = _default("limits", "tick_s")
+    #: How far the vehicle's acceleration lags behind the plan's command, s:
+    #: the vehicle's, measured (`ACTUATION_LAG_S`, ``tools/measure_errors.py
+    #: latency``); below 0 counts as 0. No default: one vehicle's is no
+    #: other's; a session fills it by the ego's blueprint.
+    actuation_lag_s: float | None = _default("limits", "actuation_lag_s")
     #: What we might still be doing during that delay.
     rss_response_accel_mps2: float = _default("limits", "rss_response_accel_mps2")
     #: Never ride closer than this, whatever the arithmetic says.
@@ -697,6 +713,19 @@ class Limits:
         predicted actor's, m: the ego's tracking error, or a requirement's
         gap (`collision_margin_m`) where that is the larger."""
         return max(self.collision_margin_m, self.tracking_error_m())
+
+    def rss_response(self) -> float:
+        """The ego's response time RSS reckons with, s: `rss_response_s` where
+        given; else ``replan_period_s + max(actuation_lag_s, 0) + tick_s``.
+        A part not given counts as 0, which only a config
+        `STLDriverConfig.check_ego` has not passed has."""
+        if self.rss_response_s is not None:
+            return self.rss_response_s
+        return (
+            (self.replan_period_s or 0.0)
+            + max(self.actuation_lag_s or 0.0, 0.0)
+            + (self.tick_s or 0.0)
+        )
 
     def tracking_error_m(self) -> float:
         """`ego_tracking_error_m`, m; 0 where it is not given, which only a
@@ -1309,6 +1338,23 @@ class STLDriverConfig:
                     "(stl_driver.config's table, by blueprint); for one not measured, measure "
                     f"it from its runs (stl_driver/tools/measure_errors.py {mode}) and set "
                     f"limits.{name}"
+                )
+        limits = self.limits
+        if limits.rss_response_s is None:
+            for name in ("replan_period_s", "tick_s"):
+                if getattr(limits, name) is None:
+                    raise ValueError(
+                        f"limits.{name} is not given: it is the session's timing, which the "
+                        "runtime lends as the session starts (EgoPolicy.lend_session_timing); "
+                        "the ego's response time (limits.rss_response_s) is reckoned from it"
+                    )
+            if limits.actuation_lag_s is None:
+                raise ValueError(
+                    "limits.actuation_lag_s is not given: it is how far the vehicle's "
+                    "acceleration lags behind the plan's command, measured for each vehicle "
+                    "(stl_driver.config's table, by blueprint); for one not measured, measure "
+                    "it from its runs (stl_driver/tools/measure_errors.py latency, its lag_s) "
+                    "and set limits.actuation_lag_s"
                 )
 
     def target_speed_mps(

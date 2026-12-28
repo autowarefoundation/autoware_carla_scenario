@@ -556,14 +556,23 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: What the run's T4Scenes are named: the session's.
         self._scene_id = session_uuid
         self._driver_samples = ()
-        # The ego's steering, read off its physics control, and its
-        # blueprint: the egodriver contract carries neither, so a policy this
-        # run serves is lent them.
+        # The ego's steering, read off its physics control, its blueprint
+        # and the session's timing: the egodriver contract carries none, so a
+        # policy this run serves is lent them.
         steering = VehicleSteering.from_actor(actor)
         try:
             lend_type = getattr(self._client, "lend_vehicle_type", None)
             if callable(lend_type):
                 lend_type(session_uuid, str(actor.type_id))
+            # The session's timing: the period the policy is asked for plans
+            # at, and the tick a hazard waits to be seen.
+            lend_timing = getattr(self._client, "lend_session_timing", None)
+            if callable(lend_timing):
+                lend_timing(
+                    session_uuid,
+                    (self._planning_step_us or self._control_step_us) / _US_PER_S,
+                    self._config.simulation_timestep_s,
+                )
             self._client.start_session(
                 session_uuid,
                 str(self._map.name),

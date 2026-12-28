@@ -251,6 +251,13 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         (:func:`_lend_vehicle_type`), before :meth:`start_session` opens it."""
         _lend_vehicle_type(self._config, session_uuid, vehicle_type)
 
+    def lend_session_timing(
+        self, session_uuid: str, replan_period_s: float, tick_s: float
+    ) -> None:
+        """Lend the policy session *session_uuid*'s timing
+        (:func:`_lend_session_timing`), before :meth:`start_session` opens it."""
+        _lend_session_timing(self._config, session_uuid, replan_period_s, tick_s)
+
     def _open_session(
         self,
         stub: egodriver_pb2_grpc.EgodriverServiceStub,
@@ -678,6 +685,25 @@ def _lend_vehicle_type(
     )
     if callable(lend):
         lend(session_uuid, vehicle_type)
+
+
+def _lend_session_timing(
+    config: DriverClientConfig,
+    session_uuid: str,
+    replan_period_s: float,
+    tick_s: float,
+) -> None:
+    """Lend the policy session *session_uuid*'s timing, as
+    :func:`_lend_vehicle_type` lends the ego's blueprint: when this run
+    serves the policy and it takes it (``lend_session_timing``, stl_driver's,
+    which reckons the ego's response time from it and the vehicle's lag)."""
+    if config.policy is None:
+        return
+    lend = getattr(
+        _policy(config.policy, config.policy_settings), "lend_session_timing", None
+    )
+    if callable(lend):
+        lend(session_uuid, replan_period_s, tick_s)
 
 
 #: The policies whose ``map_dir`` this run set, and to what (:func:`_lend_map_dir`).

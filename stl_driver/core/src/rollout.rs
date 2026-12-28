@@ -488,6 +488,12 @@ pub struct Kinematics<R> {
     /// `offset_ss` is `d''`.
     pub offset_s: Vec<R>,
     pub offset_ss: Vec<R>,
+    /// Whether the plan's path turns no tighter than the ego may, nor its
+    /// curvature changes faster than its wheels turn, wherever it moves
+    /// ([`bounded_span_m`]): the plan a search may drive. A plan whose
+    /// offsets no span keeps within them does not set out across: it holds
+    /// the offset the ego is at, and is turnable only if that is.
+    pub turnable: bool,
 }
 
 /// Distance over which a plan's lateral offset settles from the ego's to
@@ -549,6 +555,7 @@ pub fn kinematics<R: Real>(
         offset: Vec::with_capacity(n),
         offset_s: Vec::with_capacity(n),
         offset_ss: Vec::with_capacity(n),
+        turnable: true,
     };
     let mut accel_sum = R::cst(0.0);
     let mut speed_sum = R::cst(0.0);
@@ -608,21 +615,23 @@ pub fn kinematics<R: Real>(
         // before the plan after this one ([`Plant::reachable`]): at rest as
         // under way, the wheels turn at their rate whether or not the ego
         // moves.
-        let wanted = {
-            let c1 = d0 + slope0 * base / 4.0;
-            12.0 * (offsets[0].v() - 2.0 * c1 + d0) / (base * base)
-        };
         let curve0 = inputs.offset_curve0;
-        let shape = SetOut {
-            d0,
-            slope0,
-            curve0: match &plant {
-                Some(p) => {
-                    let (lo, hi) = p.reachable(curve0, inputs.speed0_mps, dt);
-                    wanted.clamp(lo, hi)
-                }
-                None => wanted,
-            },
+        let shape_for = |first: f64| {
+            let wanted = {
+                let c1 = d0 + slope0 * base / 4.0;
+                12.0 * (first - 2.0 * c1 + d0) / (base * base)
+            };
+            SetOut {
+                d0,
+                slope0,
+                curve0: match &plant {
+                    Some(p) => {
+                        let (lo, hi) = p.reachable(curve0, inputs.speed0_mps, dt);
+                        wanted.clamp(lo, hi)
+                    }
+                    None => wanted,
+                },
+            }
         };
         let profile: Vec<(f64, f64)> = std::iter::once((inputs.station0_m, inputs.speed0_mps))
             .chain(k.station.iter().zip(&k.speed).map(|(s, v)| (s.v(), v.v())))
@@ -640,34 +649,54 @@ pub fn kinematics<R: Real>(
                 })
         };
         let limit = |speed: f64| config.max_curvature_at(speed);
-        let span = bounded_span_m(
-            base,
-            &shape,
-            [offsets[0].v(), offsets[1].v()],
-            &profile,
-            plant.as_ref(),
-            &route_bend,
-            &limit,
-        );
+        let fit = |pair: [f64; 2]| {
+            let shape = shape_for(pair[0]);
+            let span = bounded_span_m(
+                base,
+                &shape,
+                pair,
+                &profile,
+                plant.as_ref(),
+                &route_bend,
+                &limit,
+            );
+            (shape, span)
+        };
+        // No span keeps the offsets asked for within what the ego may turn:
+        // the plan does not set out across, but holds the offset the ego is
+        // at -- and is no plan to drive unless that keeps within it (a plan
+        // slower, or stopping short, may: the search's filter).
+        let (shape, span, settles_at, turnable) = match fit([offsets[0].v(), offsets[1].v()]) {
+            (shape, Some(span)) => (shape, span, offsets, true),
+            _ => {
+                let held = [R::cst(d0), R::cst(d0)];
+                match fit([d0, d0]) {
+                    (shape, Some(span)) => (shape, span, held, true),
+                    (shape, None) => (shape, base, held, false),
+                }
+            }
+        };
         let [c0, c1, c2] = shape.controls(span);
         (
             span,
+            turnable,
             [
                 R::cst(c0),
                 R::cst(c1),
                 R::cst(c2),
-                offsets[0],
-                offsets[1],
-                offsets[1],
-                offsets[1],
+                settles_at[0],
+                settles_at[1],
+                settles_at[1],
+                settles_at[1],
             ],
         )
     });
+    k.turnable = sextic.as_ref().is_none_or(|(_, turnable, _)| *turnable);
     for i in 0..n {
         let station = k.station[i];
         // Lateral offset as a function of distance travelled, so braking
         // does not also swerve: a Bezier from the measured offset.
-        let span = sextic.as_ref().map_or(reference, |(span, _)| *span);
+        let span = sextic.as_ref().map_or(reference, |(span, _, _)| *span);
         let raw_progress = (station - inputs.station0_m) / span;
         let p = raw_progress.clamp(0.0, 1.0);
         let q = -p + 1.0;
@@ -680,7 +709,7 @@ pub fn kinematics<R: Real>(
                 let inside = raw_progress.v() > 0.0 && raw_progress.v() < 1.0;
                 (offset, slope, bend, inside)
             }
-            Some((span, c)) => {
+            Some((span, _, c)) => {
                 let (offset, slope, curve) = sextic_at(c, p, q, *span);
                 // At rest, where it sets out, the path already points the
                 // way the ego does.
@@ -783,6 +812,8 @@ pub fn rate_bounded_span_m(
         &|_, _| (0.0, 0.0),
         &|_| f64::INFINITY,
     )
+    // A long enough span bends as slowly as any rate asks.
+    .unwrap_or(f64::INFINITY)
 }
 
 /// [`rate_bounded_span_m`], the wheels' rate bound only with `plant` given,
@@ -802,8 +833,8 @@ pub fn rate_bounded_span_m(
 /// The shortest span that keeps both, found by doubling from `base`, then
 /// bisecting to a part in 10^12. A span that settles later leaves the offset
 /// larger where a bend comes, so a longer span need not keep what a shorter
-/// one breaks: where none of the doublings keeps both, the one that comes
-/// nearest is taken.
+/// one breaks: where none of the doublings keeps both, none -- no span of
+/// these offsets is one the ego can drive.
 pub fn bounded_span_m(
     base: f64,
     shape: &SetOut,
@@ -812,7 +843,7 @@ pub fn bounded_span_m(
     plant: Option<&Plant>,
     route_bend: &dyn Fn(f64, f64) -> (f64, f64),
     limit: &dyn Fn(f64) -> f64,
-) -> f64 {
+) -> Option<f64> {
     let station0 = profile.first().map_or(0.0, |r| r.0);
     let steering_now = {
         let (lo, hi) = route_bend(station0, station0);
@@ -840,6 +871,10 @@ pub fn bounded_span_m(
             let at = |s: f64| ((s - station0) / span).clamp(0.0, 1.0);
             let (lo, hi) = (at(w[0].0), at(w[1].0));
             let speed = w[0].1.max(w[1].1).max(0.0);
+            // A piece the plan stands still over is no path to turn on.
+            if w[1].0 <= w[0].0 {
+                return worst;
+            }
             // Past the span the offset is held: still riding the route.
             let (d, d1, d2, d3) = if lo >= 1.0 {
                 ([e; 7], [0.0; 6], [0.0; 5], [0.0; 4])
@@ -897,27 +932,22 @@ pub fn bounded_span_m(
     };
     let keeps = |span: f64| worst(span) <= 1.0;
     if keeps(base) {
-        return base;
+        return Some(base);
     }
     let (mut lo, mut hi) = (base, base * 2.0);
-    let mut nearest = (worst(base), base);
     // A span 2^40 times the base is past any plan: its pieces are the
     // offset where it sets out.
     let mut found = false;
     for _ in 0..40 {
-        let ratio = worst(hi);
-        if ratio <= 1.0 {
+        if keeps(hi) {
             found = true;
             break;
-        }
-        if ratio < nearest.0 {
-            nearest = (ratio, hi);
         }
         lo = hi;
         hi *= 2.0;
     }
     if !found {
-        return nearest.1;
+        return None;
     }
     while hi - lo > hi * 1e-12 {
         let mid = 0.5 * (lo + hi);
@@ -927,7 +957,7 @@ pub fn bounded_span_m(
             lo = mid;
         }
     }
-    hi
+    Some(hi)
 }
 
 /// The most a path at offset `d` off a route can curve, 1/m, on a piece
@@ -1312,9 +1342,21 @@ pub fn rollout<R: Real>(
     config: &StlDriverConfig,
     bounds: &EnvelopeBounds,
 ) -> Signal<R> {
+    turnable_rollout(params, inputs, config, bounds).0
+}
+
+/// [`rollout`], with whether the plan is one the ego can drive
+/// ([`Kinematics::turnable`]): what the search's filter reads.
+pub fn turnable_rollout<R: Real>(
+    params: &[R; N_PARAMS],
+    inputs: &RolloutInputs,
+    config: &StlDriverConfig,
+    bounds: &EnvelopeBounds,
+) -> (Signal<R>, bool) {
     let limits = &config.limits;
     let cap = limits.saturation_m;
     let state = kinematics(params, inputs, config, bounds);
+    let turnable = state.turnable;
     let n = state.station.len();
 
     let stopping = limits.stopping_distance(inputs.speed0_mps);
@@ -1467,7 +1509,7 @@ pub fn rollout<R: Real>(
         ];
         data.extend_from_slice(&row);
     }
-    Signal::new(col::N_COLUMNS, data)
+    (Signal::new(col::N_COLUMNS, data), turnable)
 }
 
 /// A limit less a speed, capped above only: further under the limit than
@@ -1855,7 +1897,7 @@ struct EgoLateral {
 /// the ego's heading). Each side's sideways speed towards the other, in the
 /// road's frame -- the ego's as the plan moves it, the road user's as its
 /// prediction moves it between rows -- is carried for the response time
-/// (`rss_response_s`) at the most it may accelerate towards the other and
+/// ([`crate::config::Limits::rss_response`]) at the most it may accelerate towards the other and
 /// then braked out at the least it brakes by: the ego's both
 /// `max_lat_accel_mps2`, the road user's its kind's.
 fn rss_lateral_extra_m(
@@ -1902,7 +1944,7 @@ fn rss_lateral_extra_m(
         }
         _ => 0.0,
     };
-    let rho = limits.rss_response_s;
+    let rho = limits.rss_response();
     let ego_bound = limits.max_lat_accel_mps2;
     let ego_toward = side * lateral.velocity_mps;
     // A road user with no lateral braking given goes on towards the ego for
@@ -2179,7 +2221,7 @@ fn headway_slack<R: Real>(
         return R::cst(cap);
     }
     let lead_speed = inputs.lead_speed_mps[t].max(0.0);
-    let rho = limits.rss_response_s;
+    let rho = limits.rss_response();
     let accel = limits.rss_response_accel_mps2;
     let brake = limits.max_decel_mps2;
     let lead_brake = inputs.lead_brake_mps2.unwrap_or(f64::INFINITY);

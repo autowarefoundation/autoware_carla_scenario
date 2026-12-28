@@ -44,6 +44,7 @@ from carla_driver_interface.protocol import CarlaRendererData, TrafficLightState
 from stl_driver import _core
 from stl_driver.config import (
     ACCEL_TRACKING_ERROR_MPS2,
+    ACTUATION_LAG_S,
     EGO_TRACKING_ERROR_M,
     Steering,
     STLDriverConfig,
@@ -974,6 +975,9 @@ class EgoPolicy(BaseDriver):
         # The ego's CARLA blueprint by session uuid, lent the same way
         # (`lend_vehicle_type`); guarded by `_rollouts_lock`.
         self._lent_vehicle_type: dict[str, str] = {}
+        # The session's timing by session uuid, ``(replan_period_s, tick_s)``
+        # (`lend_session_timing`); guarded by `_rollouts_lock`.
+        self._lent_timing: dict[str, tuple[float, float]] = {}
 
     def _new_driver(self, config: STLDriverConfig | None = None) -> _core.Driver:
         """A core driver for one session, with this policy's rules and its
@@ -1010,23 +1014,42 @@ class EgoPolicy(BaseDriver):
         """Take the ego's CARLA blueprint for session *session_uuid*, which
         the runtime is about to start (``autoware_carla_scenario``'s
         ``EgodriverClient.start_session``), as `lend_vehicle_steering` takes
-        its steering. The session's tracking errors not given in this
+        its steering. The session's tracking errors and lag not given in this
         policy's limits (`Limits.ego_tracking_error_m`,
-        `Limits.accel_tracking_error_mps2`) are the vehicle's measured ones
-        (`EGO_TRACKING_ERROR_M`, `ACCEL_TRACKING_ERROR_MPS2`,
-        `session_config`); a vehicle measured for neither, with neither
-        given, is refused (`STLDriverConfig.check_ego`).
+        `Limits.accel_tracking_error_mps2`, `Limits.actuation_lag_s`) are the
+        vehicle's measured ones (`EGO_TRACKING_ERROR_M`,
+        `ACCEL_TRACKING_ERROR_MPS2`, `ACTUATION_LAG_S`, `session_config`); a
+        vehicle not measured, with the value not given, is refused
+        (`STLDriverConfig.check_ego`).
         """
         with self._rollouts_lock:
             self._lent_vehicle_type[session_uuid] = str(vehicle_type)
 
+    def lend_session_timing(self, session_uuid: str, replan_period_s: float, tick_s: float) -> None:
+        """Take session *session_uuid*'s timing, which the runtime is about
+        to start, as `lend_vehicle_type` takes its vehicle: the period it asks
+        for plans at and its simulation tick, s. The ego's response time RSS
+        reckons with is reckoned from them and the vehicle's lag
+        (`Limits.rss_response`); this policy's limits, where they give them,
+        keep theirs.
+
+        Raises:
+            ValueError: If either is not finite and positive.
+        """
+        timing = (float(replan_period_s), float(tick_s))
+        if not all(math.isfinite(x) and x > 0.0 for x in timing):
+            raise ValueError(f"the session's timing must be positive, got {timing!r}")
+        with self._rollouts_lock:
+            self._lent_timing[session_uuid] = timing
+
     def session_config(self, session: SessionState) -> STLDriverConfig:
         """This policy's config, with the ego's body as the session declares it,
         and its steering as the runtime lent it (`lend_vehicle_steering`).
-        Its tracking errors, where this policy's limits do not give them,
-        are its vehicle's as measured (`EGO_TRACKING_ERROR_M`,
-        `ACCEL_TRACKING_ERROR_MPS2`), by the blueprint the runtime lent
-        (`lend_vehicle_type`); a vehicle not measured keeps none, and is
+        Its tracking errors and lag, where this policy's limits do not give
+        them, are its vehicle's as measured (`EGO_TRACKING_ERROR_M`,
+        `ACCEL_TRACKING_ERROR_MPS2`, `ACTUATION_LAG_S`), by the blueprint the
+        runtime lent (`lend_vehicle_type`), and its timing the session's
+        (`lend_session_timing`); a vehicle not measured keeps none, and is
         refused (`STLDriverConfig.check_ego`).
 
         The runtime declares the vehicle's box (alpasim's
@@ -1045,6 +1068,7 @@ class EgoPolicy(BaseDriver):
         with self._rollouts_lock:
             steering = self._lent_steering.get(session.uuid)
             vehicle_type = self._lent_vehicle_type.get(session.uuid)
+            timing = self._lent_timing.get(session.uuid)
         config = self.config if steering is None else replace(self.config, steering=steering)
         changes: dict[str, float] = {}
         if session.bounding_box is not None:
@@ -1059,9 +1083,14 @@ class EgoPolicy(BaseDriver):
             for name, table in (
                 ("ego_tracking_error_m", EGO_TRACKING_ERROR_M),
                 ("accel_tracking_error_mps2", ACCEL_TRACKING_ERROR_MPS2),
+                ("actuation_lag_s", ACTUATION_LAG_S),
             ):
                 if getattr(limits, name) is None and vehicle_type in table:
                     changes[name] = table[vehicle_type]
+        if timing is not None:
+            for name, value in zip(("replan_period_s", "tick_s"), timing, strict=True):
+                if getattr(limits, name) is None:
+                    changes[name] = value
         if not changes:
             return config
         return replace(config, limits=replace(limits, **changes))
@@ -1102,6 +1131,7 @@ class EgoPolicy(BaseDriver):
             self._rollouts.pop(session.uuid, None)
             self._lent_steering.pop(session.uuid, None)
             self._lent_vehicle_type.pop(session.uuid, None)
+            self._lent_timing.pop(session.uuid, None)
 
     def _memory(self, uuid: str, session: SessionState | None = None) -> _core.Driver:
         """The core driver -- the step-to-step memory -- of session ``uuid``,

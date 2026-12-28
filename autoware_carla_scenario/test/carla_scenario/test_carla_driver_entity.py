@@ -93,6 +93,8 @@ class _FakeDriverClient(BaseEgoDriverClient):
         self.boxes: List[object] = []
         #: The ego blueprint lent for each session (``lend_vehicle_type``).
         self.vehicle_types: List[Tuple[str, str]] = []
+        #: The session timing lent (``lend_session_timing``).
+        self.timings: List[Tuple[str, float, float]] = []
         #: The ego steering each start_session was given.
         self.steerings: List[object] = []
         self._terminate_after = terminate_after
@@ -102,6 +104,11 @@ class _FakeDriverClient(BaseEgoDriverClient):
 
     def lend_vehicle_type(self, session_uuid: str, vehicle_type: str) -> None:
         self.vehicle_types.append((session_uuid, vehicle_type))
+
+    def lend_session_timing(
+        self, session_uuid: str, replan_period_s: float, tick_s: float
+    ) -> None:
+        self.timings.append((session_uuid, replan_period_s, tick_s))
 
     def start_session(
         self,
@@ -295,6 +302,15 @@ def test_start_opens_a_session_and_sends_a_route() -> None:
     # The ego's blueprint is lent for the session before it opens.
     assert [uuid for uuid, _ in client.vehicle_types] == [session_uuid]
     assert all(isinstance(kind, str) for _, kind in client.vehicle_types)
+    # And its timing: the policy's period and the simulation's tick.
+    config = entity._config
+    assert client.timings == [
+        (
+            session_uuid,
+            pytest.approx(config.planning_timestep_s or config.policy_timestep_s),
+            pytest.approx(config.simulation_timestep_s),
+        )
+    ]
 
     assert len(client.routes) == 1
     route = client.routes[0]

@@ -1297,6 +1297,16 @@ class BaseEgoDriverClient(ABC):
         it need not override this.
         """
 
+    def lend_session_timing(  # noqa: B027
+        self, session_uuid: str, replan_period_s: float, tick_s: float
+    ) -> None:
+        """Tell the policy session *session_uuid*'s timing -- the period it
+        is asked for plans at and the simulation tick, s -- before
+        :meth:`start_session` opens it, as :meth:`lend_vehicle_type` lends
+        the ego's blueprint (``lend_session_timing``, stl_driver's, which
+        reckons the ego's response time from it). This one lends nothing.
+        """
+
     @abstractmethod
     def submit_route(
         self,

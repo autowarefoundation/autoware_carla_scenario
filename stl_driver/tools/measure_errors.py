@@ -9,6 +9,10 @@ The driver's margins are measured, not chosen (`stl_driver.config`):
   ``Limits.ego_tracking_error_m``, the clearance ``collision_free`` keeps),
   over every tick of every run; with the rear axle's error across and along
   the plan's heading beside it;
+* ``latency``: how far a vehicle's acceleration lags behind its plans'
+  commands (``ACTUATION_LAG_S``, ``Limits.actuation_lag_s``), from which
+  with the session's timing the RSS response time is reckoned
+  (``Limits.rss_response``);
 * ``prediction``: how far an actor's box strays outside the box the driver's
   nominal prediction put it in, by actor category and by how far ahead the
   prediction is. A record of the nominal model's error, which the driver does
@@ -28,6 +32,7 @@ with the stl_driver package importable (``prediction`` calls its core)::
     python tools/measure_errors.py position  RUN_DIR/runs/*/*.trajectory.jsonl
     python tools/measure_errors.py prediction RUN_DIR/runs/*/*.trajectory.jsonl
     python tools/measure_errors.py accel --campaign RUN_DIR
+    python tools/measure_errors.py latency RUN_DIR/runs
 
 A file is named on the command line or found under a directory given
 (recursively). The logs of every run of a campaign are what a table entry is
@@ -981,8 +986,11 @@ def summarise_latency(rows: list[dict[str, Any]]) -> dict[str, Any]:
     case), and the response time RSS reckons with. A hazard that appears
     between ticks is first seen at the next tick; seen just after a plan
     was made, it waits the interval for the plan that answers it, which the
-    vehicle then responds to after the lag: ``rss_response_s`` = the
-    tick + the longest interval + the lag, not less than 0.
+    vehicle then responds to after the lag: the response time
+    (`Limits.rss_response`) = the tick + the longest interval + the lag, not
+    less than 0. The lag alone is the vehicle's (``ACTUATION_LAG_S``,
+    ``Limits.actuation_lag_s``); a session reckons the rest from its own
+    timing.
 
     A plan sets out from the acceleration the ego has (its jerk bound), so
     its command agrees with the response as it sets out whatever the lag:
@@ -1075,12 +1083,14 @@ def main(argv: list[str] | None = None) -> int:
     elif args.what == "latency":
         rows = [r for r in _map(latency_errors, log_files(args.logs), args.jobs) if r]
         summary = summarise_latency(rows)
-        print("RSS_RESPONSE_S entries (tick + longest plan interval + lag of the response):")
+        print(
+            "ACTUATION_LAG_S entries (the lag of the response; the session's timing is not in it):"
+        )
         for vehicle, s in summary.items():
             print(
-                f'    "{vehicle}": {s["entry"]},  # tick + interval '
-                f'{s["plan_interval_max_s"]} s + lag {s["lag_s"]} s; '
-                f'{s["runs"]} runs, {s["ticks"]} ticks'
+                f'    "{vehicle}": {s["lag_s"]},  # {s["runs"]} runs, {s["ticks"]} ticks; '
+                f'the response with these runs\' timing: tick + interval '
+                f'{s["plan_interval_max_s"]} s + lag = {s["entry"]} s'
             )
     else:
         limits: dict[str, tuple[float, float, float | None]] = {}

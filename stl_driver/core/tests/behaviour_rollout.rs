@@ -562,7 +562,7 @@ fn headway_saturates_with_no_lead_vehicle() {
 
 fn rss_distance(speed: f64, lead_speed: f64, config: &StlDriverConfig) -> f64 {
     let l = &config.limits;
-    let rho = l.rss_response_s;
+    let rho = l.rss_response();
     let required = speed * rho
         + 0.5 * l.rss_response_accel_mps2 * rho * rho
         + (speed + rho * l.rss_response_accel_mps2).powi(2) / (2.0 * l.max_decel_mps2)
@@ -1302,7 +1302,7 @@ fn a_road_user_beside_is_kept_the_rss_lateral_distance_from() {
         decel_mps2: Some(1.0),
         ..Lateral::default()
     };
-    let rho = config.limits.rss_response_s;
+    let rho = config.limits.rss_response();
     let ego = config.limits.max_lat_accel_mps2 * rho * rho;
     let actor = 1.0 * rho * rho;
     let kept = beside(x, &config, Some(by_accel));

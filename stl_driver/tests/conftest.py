@@ -52,6 +52,9 @@ MADE_UP_MAX_CURVATURE_PER_M = 0.25
 #: written against. Neither has a default: each is the vehicle's, measured.
 MADE_UP_TRACKING_ERROR_M = 0.942
 MADE_UP_ACCEL_TRACKING_ERROR_MPS2 = 0.054
+#: A made-up session's timing and the made-up ego's lag, s
+#: (`Limits.replan_period_s`, `tick_s`, `actuation_lag_s`): a 0.15 s response.
+MADE_UP_TIMING = {"replan_period_s": 0.1, "tick_s": 0.05, "actuation_lag_s": 0.0}
 
 
 def made_up_ego(config: STLDriverConfig) -> STLDriverConfig:
@@ -74,6 +77,9 @@ def made_up_ego(config: STLDriverConfig) -> STLDriverConfig:
                 config.limits, accel_tracking_error_mps2=MADE_UP_ACCEL_TRACKING_ERROR_MPS2
             ),
         )
+    missing = {k: v for k, v in MADE_UP_TIMING.items() if getattr(config.limits, k) is None}
+    if missing:
+        config = replace(config, limits=replace(config.limits, **missing))
     return config
 
 

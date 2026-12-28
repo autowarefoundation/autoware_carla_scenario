@@ -22,8 +22,8 @@
 use crate::config::StlDriverConfig;
 use crate::real::Dual;
 use crate::rollout::{
-    atanh_clamped, knot_params, offset_params, rollout, Envelope, EnvelopeBounds, Params, Plan,
-    RolloutInputs, N_PARAMS,
+    atanh_clamped, knot_params, offset_params, turnable_rollout, Envelope, EnvelopeBounds, Params,
+    Plan, RolloutInputs, N_PARAMS,
 };
 use crate::ruleset::{RuleSet, Scores};
 use crate::signals::Signal;
@@ -69,6 +69,10 @@ pub struct PlanSolution {
     pub worst_rule: Option<String>,
 }
 
+/// What [`PlanSolution::imminent_rule`] names when the ego stops because no
+/// plan is one it can drive ([`Rank`]'s filter): no rule, a physical limit.
+pub const UNTURNABLE: &str = "unturnable";
+
 /// Searches plan space for the highest-robustness trajectory
 /// (`RobustnessOptimizer`).
 #[derive(Clone, Debug)]
@@ -84,6 +88,9 @@ pub struct Optimizer {
 struct Scored {
     signal: Signal<f64>,
     scores: Scores,
+    /// Whether its path is one the ego can drive
+    /// ([`crate::rollout::Kinematics::turnable`]).
+    turnable: bool,
 }
 
 /// Where a plan ranks before its objective is compared (`_tier`), lowest
@@ -101,8 +108,16 @@ struct Scored {
 /// that arrives at the conflict slowest. It comes before the priorities
 /// because a hard rule outranks any soft one, a soft one with a priority
 /// included.
+///
+/// Before all of it, the search's filter: a plan whose path turns tighter
+/// than the ego may at its speed (`StlDriverConfig::max_curvature_at`), or
+/// bends faster than its wheels turn, is one it cannot drive
+/// ([`crate::rollout::Kinematics::turnable`]), and ranks below every plan
+/// it can -- a physical limit, not a rule: it is in no rule's robustness.
+/// With none it can drive, a moving ego stops ([`PlanSolution::needs_fallback`]).
 #[derive(Clone, Debug, PartialEq, PartialOrd)]
 struct Rank {
+    turnable: bool,
     satisfies: bool,
     hard_rows: usize,
     priorities: Vec<f64>,
@@ -213,21 +228,26 @@ impl Optimizer {
     }
 
     fn score(&self, params: &Params, inputs: &RolloutInputs, bounds: &EnvelopeBounds) -> Scored {
-        self.scored(rollout(params, inputs, &self.config, bounds))
+        let (signal, turnable) = turnable_rollout(params, inputs, &self.config, bounds);
+        self.scored(signal, turnable)
     }
 
-    fn scored(&self, signal: Signal<f64>) -> Scored {
+    fn scored(&self, signal: Signal<f64>, turnable: bool) -> Scored {
         Scored {
             scores: self.rules.scores(&signal),
             signal,
+            turnable,
         }
     }
 
     /// Each of `scored`'s [`Rank`].
     fn ranks(&self, scored: &[Scored]) -> Vec<Rank> {
-        let hard_rows = if scored.iter().any(|s| s.scores.robustness >= 0.0) {
-            // Some plan satisfies the specification: this cannot change the
-            // pick.
+        let hard_rows = if scored
+            .iter()
+            .any(|s| s.turnable && s.scores.robustness >= 0.0)
+        {
+            // Some plan the ego can drive satisfies the specification: this
+            // cannot change the pick.
             None
         } else {
             Some(
@@ -247,7 +267,10 @@ impl Optimizer {
 
     /// How many opening rows a plan of `rank` keeps the hard rules over.
     fn kept_rows(&self, rank: &Rank) -> usize {
-        if rank.satisfies {
+        if !rank.turnable {
+            // No plan it can drive: none it can keep any rule by.
+            0
+        } else if rank.satisfies {
             self.config.horizon.n_steps
         } else {
             rank.hard_rows
@@ -352,9 +375,15 @@ impl Optimizer {
         // no room for that search).
         let braking_helps =
             self.moving(inputs) && stop.as_ref().is_none_or(|s| self.kept_rows(s) >= kept);
-        let imminent = (kept < rows && braking_helps)
-            .then(|| self.rules.imminent_hard_violation(&best.signal, rows))
-            .flatten();
+        let imminent = if !best.rank.turnable && self.moving(inputs) {
+            // Not even the stop is a path it can drive: stop as hard as it
+            // can, the way it is pointing.
+            Some(UNTURNABLE.to_string())
+        } else {
+            (kept < rows && braking_helps)
+                .then(|| self.rules.imminent_hard_violation(&best.signal, rows))
+                .flatten()
+        };
         let solve_seconds = match (started, clock) {
             (Some(s), Some(c)) => c.now_s() - s,
             _ => 0.0,
@@ -530,12 +559,12 @@ impl Optimizer {
             let mut iterates = Vec::with_capacity(params.len());
             for p in &params {
                 let dual: [Dual<N_PARAMS>; N_PARAMS] = std::array::from_fn(|i| Dual::var(p[i], i));
-                let signal = rollout(&dual, inputs, &self.config, bounds);
+                let (signal, turnable) = turnable_rollout(&dual, inputs, &self.config, bounds);
                 let objective = self.rules.objective(&signal, eval);
                 // The loss is `-objective`.
                 gradients.push(objective.d.map(|g| -g));
                 if step > 0 {
-                    iterates.push(self.scored(signal.values()));
+                    iterates.push(self.scored(signal.values(), turnable));
                 }
             }
             // Score the iterates just rolled out, before stepping away from
@@ -634,6 +663,7 @@ fn ranks(scored: &[Scored], hard_rows: Option<&[usize]>) -> Vec<Rank> {
         .iter()
         .enumerate()
         .map(|(i, s)| Rank {
+            turnable: s.turnable,
             satisfies: s.scores.robustness >= 0.0,
             priorities: s.scores.priorities.clone(),
             hard_rows: hard_rows.map_or(0, |k| k[i]),
@@ -695,12 +725,24 @@ mod tests {
                     robustness: *r,
                     priorities: Vec::new(),
                 },
+                turnable: true,
             })
             .collect()
     }
 
     fn pick(scored: &[Scored], hard_rows: Option<&[usize]>) -> usize {
         lexicographic_pick(scored, &ranks(scored, hard_rows))
+    }
+
+    /// A plan whose path the ego cannot drive is filtered out before any
+    /// rule: the best-scoring, satisfying plan loses to one breaking a hard
+    /// rule early, if that one the ego can drive.
+    #[test]
+    fn a_plan_the_ego_cannot_turn_loses_to_any_it_can() {
+        let mut s = scored(&[10.0, 1.0], &[0.5, -0.5]);
+        s[0].turnable = false;
+        assert_eq!(pick(&s, Some(&[40, 2][..])), 1);
+        assert_eq!(pick(&s, None), 1);
     }
 
     // test_optimizer.py, "Which plan gets driven".

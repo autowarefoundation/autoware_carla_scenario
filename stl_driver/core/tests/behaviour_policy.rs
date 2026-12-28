@@ -707,6 +707,40 @@ fn no_driver_drives_an_ego_whose_turning_is_not_given() {
             "{refused}"
         );
     }
+    // Nor one whose response time cannot be reckoned: the session's timing
+    // and the vehicle's lag, unless the response time is given.
+    for (name, what) in [
+        ("replan_period_s", "lend_session_timing"),
+        ("tick_s", "lend_session_timing"),
+        ("actuation_lag_s", "measure_errors.py latency"),
+    ] {
+        let mut config = common::ego_config();
+        match name {
+            "replan_period_s" => config.limits.replan_period_s = None,
+            "tick_s" => config.limits.tick_s = None,
+            _ => config.limits.actuation_lag_s = None,
+        }
+        let refused = refusal(config.clone());
+        assert!(
+            refused.contains(&format!("limits.{name} is not given")) && refused.contains(what),
+            "{refused}"
+        );
+        config.limits.rss_response_s = Some(0.2);
+        assert!(StlDriver::new(config).is_ok(), "{name}");
+    }
+    let limits = &common::ego_config().limits;
+    assert!((limits.rss_response() - 0.15).abs() < 1e-12);
+    let lagging = stl_driver_core::config::Limits {
+        actuation_lag_s: Some(0.07),
+        ..limits.clone()
+    };
+    assert!((lagging.rss_response() - 0.22).abs() < 1e-12);
+    let leading = stl_driver_core::config::Limits {
+        actuation_lag_s: Some(-0.013),
+        ..limits.clone()
+    };
+    assert!((leading.rss_response() - 0.15).abs() < 1e-12);
+    assert_eq!(StlDriverConfig::default().limits.rss_response_s, None);
     assert_eq!(StlDriverConfig::default().limits.ego_tracking_error_m, None);
     assert_eq!(
         StlDriverConfig::default().limits.accel_tracking_error_mps2,
@@ -2300,52 +2334,77 @@ fn a_cyclist_coming_up_close_beside_holds_the_ego_to_the_rules_speed() {
     assert!(kept[n / 2..].iter().all(|v| *v > 4.5), "{kept:?}");
 }
 
-/// STFTR-NEAR-1 #2, on the made-up ego (turning no tighter than 4 m): a lane
-/// change held 6.3 m inside a turn of 6 m radius, 20 m ahead, at 2.2 m/s.
-/// Held where the ego is, the shifted route folded over itself (6.3 m
-/// inside a 6 m bend): the plan had no finite point. Held no further inside
-/// than keeps the shifted route turnable (2 m here), and settled onto it
-/// over a span that keeps the path within the ego's turn, every step of the
-/// plan goes forward and turns no tighter than the ego may. (With the bend
-/// 8 m ahead no settling the plans can take keeps it: they turn at up to
-/// 0.35 /m, the nearest.)
+/// A lane change held 6.3 m inside a turn of 6 m radius, `ahead_m` on, at
+/// 2.2 m/s, on the made-up ego (turning no tighter than 4 m): the plan the
+/// policy drives, with whether it is the emergency stop.
+fn held_inside_a_tight_turn(ahead_m: f64, side: f64) -> (Vec<PlanPoint>, StepOutput) {
+    // The route turns right (left) and the ego is 6.3 m to its right
+    // (left): inside the turn.
+    let route: Vec<P2> = turn_route(ahead_m, -90.0 * side, 6.0, 5.0)
+        .iter()
+        .map(|p| [p[0], p[1] + 6.3 * side])
+        .collect();
+    let mut driver = StlDriver::new(config()).unwrap();
+    let output = driver.step(&context(&with_z(&route), 2.2, TIME_NOW_US));
+    assert_eq!(scalar(&output, "lane_change_held"), 1.0);
+    (output.trajectory.clone(), output)
+}
+
+/// Every step of `plan` goes forward and turns no tighter than the ego may
+/// (between two points, the heading's change over the chord: within a part
+/// in 10^3 of the arc's).
+fn assert_turnable(plan: &[PlanPoint], what: &str) {
+    let bound = config().max_curvature_at(0.0);
+    for w in plan.windows(2) {
+        let step = [w[1].x - w[0].x, w[1].y - w[0].y];
+        let length = step[0].hypot(step[1]);
+        assert!(
+            w[1].x.is_finite() && step[0] * w[0].yaw.cos() + step[1] * w[0].yaw.sin() >= -1e-6,
+            "{what}: a step backwards at {:?}",
+            w[0]
+        );
+        if length < 0.05 {
+            continue;
+        }
+        let turn = (w[1].yaw - w[0].yaw + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+            - std::f64::consts::PI;
+        assert!(
+            turn.abs() / length <= bound * 1.001,
+            "{what}: {} /m at {:?}",
+            turn.abs() / length,
+            w[0]
+        );
+    }
+}
+
+/// STFTR-NEAR-1 #2, the turn 20 m ahead. Held where the ego is, the shifted
+/// route folded over itself (6.3 m inside a 6 m bend): the plan had no
+/// finite point. Held no further inside than keeps the shifted route
+/// turnable (2 m here), and settled onto it over a span that keeps the path
+/// within the ego's turn, every step of the plan goes forward and turns no
+/// tighter than the ego may.
 #[test]
 fn a_lane_change_held_inside_a_tight_turn_keeps_its_plan_turnable() {
-    let config = config();
     for side in [1.0, -1.0] {
-        // The route turns right (left) and the ego is 6.3 m to its right
-        // (left): inside the turn.
-        let route: Vec<P2> = turn_route(20.0, -90.0 * side, 6.0, 5.0)
-            .iter()
-            .map(|p| [p[0], p[1] + 6.3 * side])
-            .collect();
-        let mut driver = StlDriver::new(config.clone()).unwrap();
-        let output = driver.step(&context(&with_z(&route), 2.2, TIME_NOW_US));
-        assert_eq!(scalar(&output, "lane_change_held"), 1.0);
-        let plan = &output.trajectory;
-        for w in plan.windows(2) {
-            let step = [w[1].x - w[0].x, w[1].y - w[0].y];
-            let length = step[0].hypot(step[1]);
-            assert!(
-                w[1].x.is_finite() && step[0] * w[0].yaw.cos() + step[1] * w[0].yaw.sin() >= -1e-6,
-                "{side}: a step backwards at {:?}",
-                w[0]
-            );
-            if length < 0.05 {
-                continue;
-            }
-            let turn = (w[1].yaw - w[0].yaw + std::f64::consts::PI)
-                .rem_euclid(std::f64::consts::TAU)
-                - std::f64::consts::PI;
-            // Between two plan points, the heading's change over the chord:
-            // within a part in 10^3 of the arc's.
-            let bound = config.max_curvature_at(0.0);
-            assert!(
-                turn.abs() / length <= bound * 1.001,
-                "{side}: {} /m at {:?}",
-                turn.abs() / length,
-                w[0]
-            );
-        }
+        let (plan, _) = held_inside_a_tight_turn(20.0, side);
+        assert_turnable(&plan, &format!("20 m, side {side}"));
+    }
+}
+
+/// The same, the turn 8 m ahead: at the speed the ego has, no span the plans
+/// can settle over keeps the path within its turn (the nearest turned at
+/// 0.35 /m, the ego at most 0.25), and holding its offset folds in the bend.
+/// The plan it drives is one slow enough that a span is turnable, and
+/// stops short of the bend: every step forward, none tighter than the ego
+/// may -- not the emergency stop, and not the nearest of the unturnable ones.
+#[test]
+fn a_lane_change_held_with_no_turnable_span_slows_until_one_is() {
+    for side in [1.0, -1.0] {
+        let what = format!("8 m, side {side}");
+        let (plan, output) = held_inside_a_tight_turn(8.0, side);
+        assert_turnable(&plan, &what);
+        let last = plan.last().unwrap();
+        assert!(last.x < 8.0, "{what}: ends at {last:?}");
+        assert_eq!(scalar(&output, "stl_fallback"), 0.0, "{what}");
     }
 }

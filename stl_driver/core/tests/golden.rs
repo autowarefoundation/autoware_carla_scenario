@@ -76,7 +76,7 @@ fn recorded() -> StlDriverConfig {
     config.limits.ego_tracking_error_m = Some(0.15);
     // The plans kept 0.054 m/s² inside the comfort bounds then.
     config.limits.accel_tracking_error_mps2 = Some(0.054);
-    config.limits.rss_response_s = 0.5;
+    config.limits.rss_response_s = Some(0.5);
     config.passing.side_margin_m = 0.6;
     // The ego turned no tighter than 0.25 /m then; a driver now drives only
     // with its steering given, and the made-up ego's is the one taken.

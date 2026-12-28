@@ -271,7 +271,7 @@ fn a_stopped_car_half_a_metre_off_the_bumper_violates_safe_headway() {
 fn the_following_distance_is_kept_from_the_front_bumper() {
     let l = config().limits;
     let speed = 8.0;
-    let rho = l.rss_response_s;
+    let rho = l.rss_response();
     let required = speed * rho
         + 0.5 * l.rss_response_accel_mps2 * rho * rho
         + (speed + rho * l.rss_response_accel_mps2).powi(2) / (2.0 * l.max_decel_mps2)

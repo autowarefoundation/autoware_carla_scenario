@@ -984,7 +984,7 @@ pub enum SetOut {
 fn rss_abreast_m(config: &StlDriverConfig, kind: RoadUserKind) -> f64 {
     use crate::road_users::{lateral_stop_s, lateral_travel_m, rss_lateral_m};
     let limits = &config.limits;
-    let rho = limits.rss_response_s;
+    let rho = limits.rss_response();
     let bound = limits.max_lat_accel_mps2;
     let ego = lateral_travel_m(0.0, bound, bound, rho);
     let beyond = lateral_stop_s(0.0, bound, bound, rho);
@@ -1503,6 +1503,7 @@ mod tests {
         config.limits.max_decel_mps2 = 2.5;
         // Made up, as the bus is.
         config.limits.accel_tracking_error_mps2 = Some(0.054);
+        config.limits.rss_response_s = Some(0.15);
         config.limits.pace_accel_mps2 = 1.0 - 0.054;
         config.limits.collision_margin_m = 1.0;
         config.passing.side_margin_m = 1.0;
@@ -1558,7 +1559,9 @@ mod tests {
         let mut config = StlDriverConfig::default();
         config.road_users.vehicle_lateral_speed_max_mps = Some(1.8);
         config.road_users.pedestrian_lateral_speed_max_mps = Some(1.944);
-        let rho = config.limits.rss_response_s;
+        // A made-up response time, given as such.
+        config.limits.rss_response_s = Some(0.15);
+        let rho = config.limits.rss_response();
         let a = config.limits.max_lat_accel_mps2;
         // The ego's own: a rho^2 / 2 in the response and as much again
         // braking it out at the same bound, which takes rho.

@@ -90,12 +90,6 @@ impl Horizon {
     }
 }
 
-/// The default [`Limits::rss_response_s`], s: the most measured of any
-/// vehicle (`stl_driver.config.RSS_RESPONSE_S`: the 0.05 s tick a hazard
-/// waits to be seen, the 0.1 s longest interval between plans and no lag,
-/// for fuso).
-pub const RSS_RESPONSE_DEFAULT_S: f64 = 0.15;
-
 /// The physical and legal envelope the rules assert.
 ///
 /// These are the numbers that give the specification its meaning; a reader
@@ -175,14 +169,30 @@ pub struct Limits {
     /// `decel_max_mps2` (`road_users`), the scenario's -- not given, the lead
     /// may stop at once and is credited none.
     ///
-    /// `rho`, this: the ego's response time, s -- the period plans are made
-    /// at and the lag of the vehicle's acceleration behind a plan's command,
-    /// with the tick a hazard waits to be seen.
-    /// A property of the vehicle and of what tracks the plan: measured, not
-    /// chosen (`tools/measure_errors.py latency`; per vehicle,
-    /// `stl_driver.config.RSS_RESPONSE_S`). The default is the most measured.
-    #[serde(with = "crate::jsonf::num")]
-    pub rss_response_s: f64,
+    /// `rho`: the ego's response time, s ([`Limits::rss_response`]). Given,
+    /// it is taken as it is; `None`, the default, it is reckoned at run time
+    /// from the session's timing and the vehicle's lag: the longest a plan
+    /// waits for the next (`replan_period_s`), the tick a hazard waits to be
+    /// seen (`tick_s`), and the lag of the vehicle's acceleration behind a
+    /// plan's command (`actuation_lag_s`, not less than 0).
+    #[serde(with = "crate::jsonf::opt")]
+    pub rss_response_s: Option<f64>,
+    /// How long a plan waits for the next, s: the period the runtime asks the
+    /// policy for plans at -- the session's, lent as it starts
+    /// (`EgoPolicy.lend_session_timing`). No default.
+    #[serde(with = "crate::jsonf::opt")]
+    pub replan_period_s: Option<f64>,
+    /// The simulation's tick, s: a hazard that appears between ticks is first
+    /// seen at the next -- the session's, lent as it starts. No default.
+    #[serde(with = "crate::jsonf::opt")]
+    pub tick_s: Option<f64>,
+    /// How far the vehicle's acceleration lags behind the plan's command, s:
+    /// the vehicle's, measured (`tools/measure_errors.py latency`, its
+    /// `lag_s`; per vehicle, `stl_driver.config.ACTUATION_LAG_S`); may be
+    /// negative, as a fit, and counts as 0 then. No default: one vehicle's
+    /// is no other's.
+    #[serde(with = "crate::jsonf::opt")]
+    pub actuation_lag_s: Option<f64>,
     /// What we might still be doing during that delay.
     #[serde(with = "crate::jsonf::num")]
     pub rss_response_accel_mps2: f64,
@@ -368,7 +378,10 @@ impl Default for Limits {
             route_ends_within_m: 60.0,
             collision_margin_m: 0.0,
             ego_tracking_error_m: None,
-            rss_response_s: RSS_RESPONSE_DEFAULT_S,
+            rss_response_s: None,
+            replan_period_s: None,
+            tick_s: None,
+            actuation_lag_s: None,
             rss_response_accel_mps2: 2.0,
             standstill_gap_m: 2.5,
             lane_half_width_m: 1.2,
@@ -411,6 +424,20 @@ impl Limits {
     pub fn plan_accel_envelope(&self) -> (f64, f64) {
         let error = self.accel_tracking_error_mps2.unwrap_or(0.0);
         (-(self.max_decel_mps2 - error), self.max_accel_mps2 - error)
+    }
+
+    /// The ego's response time RSS reckons with, s: `rss_response_s` where
+    /// given; else the longest a plan waits for the next, the lag of the
+    /// vehicle's response (not less than 0) and the tick a hazard waits to
+    /// be seen: `replan_period_s + max(actuation_lag_s, 0) + tick_s`. A part
+    /// not given counts as 0, which only a config
+    /// [`StlDriverConfig::check_ego`] has not passed has.
+    pub fn rss_response(&self) -> f64 {
+        self.rss_response_s.unwrap_or_else(|| {
+            self.replan_period_s.unwrap_or(0.0)
+                + self.actuation_lag_s.unwrap_or(0.0).max(0.0)
+                + self.tick_s.unwrap_or(0.0)
+        })
     }
 
     /// [`Limits::ego_tracking_error_m`], m; 0 where it is not given, which
@@ -546,6 +573,28 @@ impl Limits {
                 return Err(Error::new(format!(
                     "{name} must not be negative, got {}",
                     py_float(value)
+                )));
+            }
+        }
+        for (name, value) in [
+            ("rss_response_s", self.rss_response_s),
+            ("replan_period_s", self.replan_period_s),
+            ("tick_s", self.tick_s),
+        ] {
+            if let Some(value) = value {
+                if !(value.is_finite() && value > 0.0) {
+                    return Err(Error::new(format!(
+                        "{name} must be positive, got {}",
+                        py_float(value)
+                    )));
+                }
+            }
+        }
+        if let Some(lag) = self.actuation_lag_s {
+            if !lag.is_finite() {
+                return Err(Error::new(format!(
+                    "actuation_lag_s must be finite, got {}",
+                    py_float(lag)
                 )));
             }
         }
@@ -850,6 +899,32 @@ impl StlDriverConfig {
                      from its runs (stl_driver/tools/measure_errors.py {mode}) and set \
                      limits.{name}"
                 )));
+            }
+        }
+        // The response time RSS reckons with, unless given: the session's
+        // timing and the vehicle's lag.
+        let limits = &self.limits;
+        if limits.rss_response_s.is_none() {
+            for (name, absent) in [
+                ("replan_period_s", limits.replan_period_s.is_none()),
+                ("tick_s", limits.tick_s.is_none()),
+            ] {
+                if absent {
+                    return Err(Error::new(format!(
+                        "limits.{name} is not given: it is the session's timing, which the \
+                         runtime lends as the session starts (EgoPolicy.lend_session_timing); \
+                         the ego's response time (limits.rss_response_s) is reckoned from it"
+                    )));
+                }
+            }
+            if limits.actuation_lag_s.is_none() {
+                return Err(Error::new(
+                    "limits.actuation_lag_s is not given: it is how far the vehicle's \
+                     acceleration lags behind the plan's command, measured for each vehicle \
+                     (stl_driver.config's table, by blueprint); for one not measured, measure \
+                     it from its runs (stl_driver/tools/measure_errors.py latency, its lag_s) \
+                     and set limits.actuation_lag_s",
+                ));
             }
         }
         Ok(())

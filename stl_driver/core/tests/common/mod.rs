@@ -227,13 +227,23 @@ pub fn ego_config() -> stl_driver_core::config::StlDriverConfig {
     config
 }
 
-/// The made-up ego's tracking errors, measured for each vehicle (neither
-/// has a default): made up, at what the tests were written against.
+/// The made-up ego's tracking errors and lag, measured for each vehicle,
+/// and a session's timing (none has a default): made up, at what the tests were written against.
 #[allow(dead_code)]
 pub fn measured_errors(limits: &mut stl_driver_core::config::Limits) {
     limits.ego_tracking_error_m = Some(MADE_UP_TRACKING_ERROR_M);
     limits.accel_tracking_error_mps2 = Some(MADE_UP_ACCEL_TRACKING_ERROR_MPS2);
+    // A session's timing and a made-up lag: a 0.15 s response.
+    limits.replan_period_s = Some(MADE_UP_REPLAN_PERIOD_S);
+    limits.tick_s = Some(MADE_UP_TICK_S);
+    limits.actuation_lag_s = Some(MADE_UP_ACTUATION_LAG_S);
 }
+
+/// A made-up session's replan period and tick, s ([`measured_errors`]).
+pub const MADE_UP_REPLAN_PERIOD_S: f64 = 0.1;
+pub const MADE_UP_TICK_S: f64 = 0.05;
+/// The made-up ego's actuation lag, s ([`measured_errors`]).
+pub const MADE_UP_ACTUATION_LAG_S: f64 = 0.0;
 
 /// The made-up ego's tracking error, m ([`ego_config`]).
 pub const MADE_UP_TRACKING_ERROR_M: f64 = 0.942;

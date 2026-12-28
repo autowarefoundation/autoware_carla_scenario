@@ -49,6 +49,18 @@ breach of a `hard` rule.  `speed_zone`
 (below, `speed_limit`) is the one.  Everywhere else the best plan found is
 driven, violations and all.
 
+Before any rule, a filter: a plan whose path turns tighter than the ego may
+at its speed (`StlDriverConfig::max_curvature_at`: the specification's
+`limits.max_curvature_per_m` and the wheels' at the speed), or bends faster
+than its wheels turn, is one it cannot drive, and ranks below every plan it
+can.  It is a physical limit, as the acceleration envelope is, not a rule:
+no rule's robustness carries it.  A plan's lateral path settles over the
+shortest span that keeps both (`rollout::bounded_span_m`); where no span of
+the offsets it asks for does, it does not set out across but holds the
+offset the ego is at, and is drivable only if that is -- a plan slower, or
+stopping short of a bend, may be.  With none it can drive, a moving ego
+stops (`stl_fallback_rule_unturnable`).
+
 Every rule is an STL formula over a signal of nineteen columns, sampled at
 0.1 s over a 4 s horizon.  Each column is a **slack**: a quantity that should
 stay positive.  Speed limits, stop-line positions and route lengths change
@@ -649,7 +661,7 @@ Definition 4) on top:
 
 `u` each side's sideways speed towards the other in the road's frame (the
 ego's as the plan moves it, the other's as its prediction moves it between
-rows), `rho` `rss_response_s`.  Through the response the other speeds up
+rows), `rho` the response time (`Limits::rss_response`, below).  Through the response the other speeds up
 towards the ego at its `lateral_accel_max_mps2` -- with only a speed bound,
 it is at `lateral_speed_max_mps` at once -- never past
 `lateral_speed_max_mps`; then it brakes that out at `lateral_decel_mps2`
@@ -740,10 +752,15 @@ right now, we could still stop behind it after a response delay,
 d = v·ρ + a·ρ²/2 + (v + ρ·a)² / 2·b_min − v_lead² / 2·b_max ,   d ≥ standstill_gap_m
 ```
 
-with `ρ = rss_response_s` -- the ego's response time, measured per vehicle
-(`stl_driver.config.RSS_RESPONSE_S`, 0.15 s: the 0.05 s tick a hazard
-waits to be seen, the longest interval between plans, 0.1 s, and no lag
-of the response; `tools/measure_errors.py latency`) --
+with `ρ` the ego's response time (`Limits::rss_response`): `rss_response_s`
+where a run gives it, else reckoned at run time as the longest a plan waits
+for the next (`replan_period_s`) plus the lag of the vehicle's response
+(`actuation_lag_s`, not less than 0) plus the tick a hazard waits to be seen
+(`tick_s`).  The period and the tick are the session's, which the runtime
+lends as it starts (`EgoPolicy.lend_session_timing`); the lag is the
+vehicle's, measured (`tools/measure_errors.py latency`, its `lag_s`; per
+vehicle, `stl_driver.config.ACTUATION_LAG_S`), and has no default: a
+vehicle neither the table nor the run gives is refused --
 `a = rss_response_accel_mps2` (2 m/s²), `b_min` the braking the ego commits
 to, the plans' own bound `max_decel_mps2` (a requirement's, where a
 campaign sets it), `b_max` the hardest the lead may brake, its kind's
