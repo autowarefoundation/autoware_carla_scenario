@@ -936,3 +936,31 @@ def test_debug_info_that_is_not_utf8_is_left_alone_by_pure_python_protobuf() -> 
         timeout=120,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_the_egos_steering_is_lent_to_a_policy_this_run_serves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The egodriver contract carries no steering: a policy the run serves
+    itself that takes one is lent it, by session; one served elsewhere, or
+    one that takes none, is lent nothing."""
+    from autoware_carla_scenario.driver import egodriver_client  # noqa: PLC0415
+
+    lent: list = []
+
+    class Taking:
+        def lend_vehicle_steering(self, uuid: str, steering: dict) -> None:  # noqa: D102
+            lent.append((uuid, steering))
+
+    served = {"policy": Taking()}
+    monkeypatch.setattr(
+        egodriver_client, "_policy", lambda spec, settings=None: served["policy"]
+    )
+    steering = {"lock_rad": 1.0}
+    egodriver_client._lend_steering(DriverClientConfig(policy="x:Y"), "s1", steering)
+    assert lent == [("s1", steering)]
+    egodriver_client._lend_steering(DriverClientConfig(), "s2", steering)
+    egodriver_client._lend_steering(DriverClientConfig(policy="x:Y"), "s3", None)
+    served["policy"] = object()
+    egodriver_client._lend_steering(DriverClientConfig(policy="x:Y"), "s4", steering)
+    assert lent == [("s1", steering)]

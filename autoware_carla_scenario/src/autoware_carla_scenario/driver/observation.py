@@ -18,7 +18,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import math
-from typing import TYPE_CHECKING, List, Optional, Tuple, cast
+from typing import TYPE_CHECKING, Any, List, Optional, Tuple, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -395,13 +395,15 @@ def _half_width(actor: "carla.Actor") -> float:
         return math.nan
 
 
-def wheelbase(actor: "carla.Actor") -> Optional[float]:
+def wheelbase(actor: "carla.Actor", physics: Any = None) -> Optional[float]:
     """The distance (m) between a four-wheeled vehicle's front and rear axles,
     from its wheels' positions (read as :func:`rear_axle_offset` reads them),
     or ``None`` where they say nothing (CARLA 0.10's zero locations, no wheel
-    physics, an implausible result)."""
+    physics, an implausible result). *physics*, given, is *actor*'s physics
+    control already read."""
     try:
-        physics = actor.get_physics_control()
+        if physics is None:
+            physics = actor.get_physics_control()
         wheels = list(physics.wheels)
     except AttributeError:
         return None

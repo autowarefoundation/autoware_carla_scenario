@@ -51,6 +51,7 @@ from ..carla_release import (
 )
 from ..utils.powertrain import GRAVITY_MPS2, ChaosPowertrain, follow_wheel_grip
 from .geometry import POSITION_LIMIT_M, Pose, Trajectory, position_within_limit
+from .observation import wheelbase
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -67,6 +68,8 @@ __all__ = [
     "TrajectoryFollower",
     "VehicleCommand",
     "VehicleSteering",
+    "STEERING_INPUT_RATE_PER_S",
+    "rate_limited_steer",
     "plan_velocities",
     "steer_angle",
     "steer_command",
@@ -174,8 +177,12 @@ class ControlConfig:
     linear map.
     """
 
-    max_steer_rate: float = 4.0
-    """Maximum change in normalised steering per second; positive."""
+    max_steer_rate: Optional[float] = None
+    """Maximum change in normalised steering per second, either way; positive.
+
+    ``None`` (the default) steers no faster than the vehicle follows the
+    steer: :data:`STEERING_INPUT_RATE_PER_S`, faster back towards 0 than
+    away from it (:func:`rate_limited_steer`)."""
 
     yaw_rate_ki: float = 3.0
     """Integral feedback on the yaw rate.
@@ -575,7 +582,7 @@ class ControlConfig:
                     raise ValueError(f"{key} must be true or false, got {shown(value)}")
             elif isinstance(field_default, int):
                 values[name] = check_whole_number(key, value)
-            elif isinstance(field_default, float):
+            elif isinstance(field_default, float) or name == "max_steer_rate":
                 values[name] = _config_number(key, value)
         config = cls(**values)
         if config.longitudinal_controller not in LONGITUDINAL_CONTROLLERS:
@@ -610,7 +617,7 @@ class ControlConfig:
             value = getattr(config, name)
             if not 0.0 <= value <= 1.0:
                 raise ValueError(f"{keys[name]} must be in [0, 1], got {value!r}")
-        if config.max_steer_rate <= 0.0:
+        if config.max_steer_rate is not None and config.max_steer_rate <= 0.0:
             raise ValueError(
                 f"max_steer_rate must be positive, got {config.max_steer_rate!r}"
             )
@@ -679,6 +686,40 @@ def steer_command(angle_rad: float, config: ControlConfig) -> float:
     return math.copysign(ratio ** (1.0 / config.steer_exponent), angle_rad)
 
 
+#: How fast a vehicle follows its ``[-1, 1]`` steer, /s: while its magnitude
+#: grows, or from 0, and while it falls back towards 0.  Chaos's steering
+#: input rate, which CARLA's vehicles keep and mini-carla follows
+#: (``STEERING_RATE``, typesafe_carla ``1.7.0-20261221``
+#: ``simulator/src/world.rs:128``; ``interp_input``, ``world.rs:143-148``):
+#: the wheels then turn to the followed input at once.  The tracker steers no
+#: faster (:func:`rate_limited_steer`), and the driver plans the path to bend
+#: no faster (:meth:`VehicleSteering.for_driver`).
+STEERING_INPUT_RATE_PER_S: Tuple[float, float] = (2.5, 5.0)
+
+
+def rate_limited_steer(
+    previous: float, target: float, dt_s: float, max_rate: Optional[float] = None
+) -> float:
+    """*target*, from *previous*, moved no further than a step of *dt_s* allows:
+    *max_rate* per second either way, or with ``None``
+    :data:`STEERING_INPUT_RATE_PER_S` -- the rising rate while the magnitude
+    grows or leaves 0, the falling one while it shrinks -- as the vehicle
+    follows its steer (``interp_input``)."""
+    dt = max(dt_s, 0.0)
+    if dt == 0.0:
+        return target
+    delta = target - previous
+    if max_rate is None:
+        rise, fall = STEERING_INPUT_RATE_PER_S
+        rising = ((delta > 0.0) == (previous > 0.0)) or (
+            delta != 0.0 and previous == 0.0
+        )
+        step = dt * (rise if rising else fall)
+    else:
+        step = dt * max_rate
+    return previous + float(np.clip(delta, -step, step))
+
+
 def steer_angle(command: float, config: ControlConfig) -> float:
     """Inverse of :func:`steer_command`: the wheel angle a steer gives."""
     ratio = min(1.0, abs(command)) ** config.steer_exponent
@@ -694,7 +735,8 @@ class VehicleSteering:
     mini-carla turns its wheels this way (0.15.1: 70 degrees, the curve
     ``(0, 1), (20, 0.9), (60, 0.8), (120, 0.7)`` in km/h), not as CARLA 1.0's
     MKZ, which :class:`ControlConfig`'s default map is measured on
-    (:meth:`TrajectoryFollower.follow_steering`).
+    (:meth:`TrajectoryFollower.follow_steering`), following the steer at
+    :data:`STEERING_INPUT_RATE_PER_S`.
     """
 
     max_steer_angle_rad: float
@@ -704,6 +746,26 @@ class VehicleSteering:
     curve: Tuple[Tuple[float, float], ...] = ()
     """``steering_curve``: ``(speed km/h, factor)`` pairs in increasing speed,
     linearly interpolated and held beyond the ends; empty is a factor of 1."""
+
+    wheelbase_m: Optional[float] = None
+    """Front axle to rear, from the wheels' positions
+    (:func:`~.observation.wheelbase`); ``None`` where they say nothing."""
+
+    def for_driver(self) -> Optional[dict[str, Any]]:
+        """This steering as a driver plans by it -- stl_driver's ``Steering``,
+        by field: the lock, the wheelbase, the curve and the rates the
+        vehicle follows the steer at (:data:`STEERING_INPUT_RATE_PER_S`) --
+        or ``None`` without a wheelbase."""
+        if self.wheelbase_m is None:
+            return None
+        rise, fall = STEERING_INPUT_RATE_PER_S
+        return {
+            "lock_rad": self.max_steer_angle_rad,
+            "wheelbase_m": self.wheelbase_m,
+            "curve": [list(point) for point in self.curve],
+            "input_rate_rise_per_s": rise,
+            "input_rate_fall_per_s": fall,
+        }
 
     @classmethod
     def from_actor(cls, actor: "carla.Actor") -> Optional["VehicleSteering"]:
@@ -723,7 +785,11 @@ class VehicleSteering:
         curve = tuple(
             sorted(point for point in curve if all(map(math.isfinite, point)))
         )
-        return cls(math.radians(max_steer_deg), curve)
+        try:
+            base = wheelbase(actor, physics)
+        except Exception:  # noqa: BLE001 - a fake actor's transform may be missing
+            base = None
+        return cls(math.radians(max_steer_deg), curve, base)
 
     def full_lock_rad(self, speed_mps: float) -> float:
         """The wheel angle full steer gives at *speed_mps*, rad."""
@@ -1862,13 +1928,9 @@ class TrajectoryFollower:
         # Rig frame is right-handed (positive angle = left); CARLA steers positive right.
         command = -self.steer_command(angle, speed_mps)
 
-        max_delta = self._config.max_steer_rate * max(dt_s, 0.0)
-        if max_delta > 0.0:
-            lower, upper = (
-                self._previous_steer - max_delta,
-                self._previous_steer + max_delta,
-            )
-            command = float(np.clip(command, lower, upper))
+        command = rate_limited_steer(
+            self._previous_steer, command, dt_s, self._config.max_steer_rate
+        )
         self._previous_steer = command
         return command
 

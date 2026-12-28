@@ -1263,6 +1263,7 @@ class BaseEgoDriverClient(ABC):
         *,
         rear_axle_offset_m: float = 0.0,
         box: Optional["EgoBox"] = None,
+        steering: Optional[Mapping[str, Any]] = None,
     ) -> None:
         """Open a rollout session with the policy.
 
@@ -1277,6 +1278,11 @@ class BaseEgoDriverClient(ABC):
                 (:func:`~autoware_carla_scenario.driver.observation.ego_box`),
                 declared as the vehicle's ``bounding_box`` and
                 ``rig_to_bounding_box``; ``None`` declares none.
+            steering: The ego's steering as a driver plans by it
+                (:meth:`~autoware_carla_scenario.driver.control.VehicleSteering.for_driver`).
+                The egodriver contract carries none, so it is lent to a policy
+                this run serves itself that takes it
+                (``lend_vehicle_steering``); ``None`` lends none.
         """
         ...
 

@@ -54,7 +54,7 @@ from ..driver.base import (
     EgoObservation,
     PolicyStep,
 )
-from ..driver.control import ControlConfig, TrajectoryFollower
+from ..driver.control import ControlConfig, TrajectoryFollower, VehicleSteering
 from ..driver.control_output import ackermann_control, snapshot_control_output
 from ..driver.geometry import Pose, Trajectory
 from ..driver.observation import (
@@ -556,12 +556,16 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: What the run's T4Scenes are named: the session's.
         self._scene_id = session_uuid
         self._driver_samples = ()
+        # The ego's steering, read off its physics control: the egodriver
+        # contract carries none, so a policy this run serves is lent it.
+        steering = VehicleSteering.from_actor(actor)
         try:
             self._client.start_session(
                 session_uuid,
                 str(self._map.name),
                 rear_axle_offset_m=self._rear_axle_offset_m,
                 box=ego_box(actor, self._rear_axle_offset_m),
+                steering=None if steering is None else steering.for_driver(),
             )
         except BaseException:
             # No session, so nothing feeds a dataset: do not leave the offer

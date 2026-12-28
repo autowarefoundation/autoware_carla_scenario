@@ -267,8 +267,11 @@ version the server manager reads as it starts or reuses the server
 What the controller divides by -- `wheelbase_m`,
 `max_steer_angle_deg` (or `_rad`), `steer_exponent`, `min_lookahead_m` and
 `velocity_lookahead_time` -- must be positive, and `max_lookahead_m` at least
-`min_lookahead_m`. So must `max_steer_rate` (a steering rate limit of 0 would
-not steer at all; a large one barely limits). The pedal values `stop_brake` and
+`min_lookahead_m`. So must `max_steer_rate`, if set (a steering rate limit of 0
+would not steer at all; a large one barely limits); unset (`null`, the
+default), the steer changes no faster than the vehicle follows it -- Chaos's
+steering input rate, which mini-carla follows: 2.5 /s while its magnitude
+grows or leaves 0, 5.0 /s while it falls back (`STEERING_INPUT_RATE_PER_S`). The pedal values `stop_brake` and
 `throttle_deadband` (0: no floor) and the low-pass gains `lpf_vel_error_gain`,
 `lpf_acc_error_gain`, `accel_lowpass_gain` and `lpf_pitch_gain` are in [0, 1],
 `min_pitch_deg` (or `_rad`) is at most `max_pitch_deg`, and

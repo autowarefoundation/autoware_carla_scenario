@@ -627,7 +627,7 @@ class DriverControlSpec:
     max_steer_angle_deg: Optional[float] = None
     max_steer_angle_rad: Optional[float] = None
     steer_exponent: Optional[float] = None
-    max_steer_rate: float = 4.0
+    max_steer_rate: Optional[float] = None
     yaw_rate_ki: float = 3.0
     yaw_rate_trim_limit_deg: Optional[float] = None
     yaw_rate_trim_limit_rad: Optional[float] = None

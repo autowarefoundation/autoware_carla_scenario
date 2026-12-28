@@ -1647,3 +1647,45 @@ def test_time_indexed_feedforward_keeps_the_steering_rate_limit() -> None:
         _arc(8.0, 6.0), Pose.identity(), 6.0, _DT_S, now_us=0
     )
     assert command.steer == pytest.approx(-config.max_steer_rate * _DT_S, abs=1e-9)
+
+
+def test_by_default_the_steer_changes_no_faster_than_the_vehicle_follows_it() -> None:
+    """Unset, ``max_steer_rate`` is the vehicle's: Chaos's steering input
+    rate, which mini-carla follows -- 2.5 /s while the steer's magnitude
+    grows or leaves 0, 5.0 /s while it falls back, and on through 0 at
+    that; set, the rate either way."""
+    from autoware_carla_scenario.driver.control import (  # noqa: PLC0415
+        STEERING_INPUT_RATE_PER_S,
+        rate_limited_steer,
+    )
+
+    assert STEERING_INPUT_RATE_PER_S == (2.5, 5.0)
+    assert ControlConfig().max_steer_rate is None
+    assert rate_limited_steer(0.0, 1.0, 0.05) == pytest.approx(0.125)
+    assert rate_limited_steer(0.0, -1.0, 0.05) == pytest.approx(-0.125)
+    assert rate_limited_steer(0.5, 1.0, 0.05) == pytest.approx(0.625)
+    assert rate_limited_steer(0.5, 0.0, 0.05) == pytest.approx(0.25)
+    assert rate_limited_steer(-0.5, 0.0, 0.05) == pytest.approx(-0.25)
+    assert rate_limited_steer(0.1, -1.0, 0.05) == pytest.approx(-0.15)
+    assert rate_limited_steer(0.5, 0.52, 0.05) == pytest.approx(0.52)
+    assert rate_limited_steer(0.5, 0.0, 0.05, 1.0) == pytest.approx(0.45)
+    follower = _follower(ControlConfig())
+    plan = _plan([(step * 1.0, -step * 3.0) for step in range(21)])
+    command = follower.step(plan, Pose.identity(), 8.0, _DT_S)
+    assert command.steer == pytest.approx(2.5 * _DT_S, abs=1e-9)
+
+
+def test_the_vehicle_steering_is_what_the_driver_plans_by() -> None:
+    """The steering a driver is lent is the vehicle's: its lock, wheelbase
+    and curve, and the rates it follows the steer at; none without a
+    wheelbase."""
+    curve = ((0.0, 1.0), (20.0, 0.9))
+    steering = VehicleSteering(math.radians(70.0), curve, 2.8)
+    assert steering.for_driver() == {
+        "lock_rad": math.radians(70.0),
+        "wheelbase_m": 2.8,
+        "curve": [[0.0, 1.0], [20.0, 0.9]],
+        "input_rate_rise_per_s": 2.5,
+        "input_rate_fall_per_s": 5.0,
+    }
+    assert VehicleSteering(math.radians(70.0), curve).for_driver() is None

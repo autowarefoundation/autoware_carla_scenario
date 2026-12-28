@@ -21,7 +21,7 @@ import math
 import os
 import shutil
 import tempfile
-from typing import Any, Optional, Sequence, cast
+from typing import Any, Mapping, Optional, Sequence, cast
 
 import numpy as np
 import yaml
@@ -203,6 +203,7 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         *,
         rear_axle_offset_m: float = 0.0,
         box: Optional[EgoBox] = None,
+        steering: Optional[Mapping[str, Any]] = None,
     ) -> None:
         """Open a rollout session with the policy.
 
@@ -221,6 +222,8 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
             box: The ego's bounding box, declared as the vehicle's
                 ``bounding_box`` and ``rig_to_bounding_box``; ``None`` declares
                 none.
+            steering: The ego's steering, lent to the policy before the
+                session opens (:func:`_lend_steering`); ``None`` lends none.
 
         Raises:
             grpc.RpcError: If the policy cannot be reached.
@@ -229,6 +232,7 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         """
         stub = self._connect()
         try:
+            _lend_steering(self._config, session_uuid, steering)
             self._open_session(stub, session_uuid, scene_id, rear_axle_offset_m, box)
         except BaseException:
             # Do not leave what _connect opened behind: nothing will call
@@ -620,6 +624,30 @@ def policy_settings(path: Optional[str]) -> dict[str, Any]:
             f"keyword arguments, got {type(settings).__name__}"
         )
     return settings
+
+
+def _lend_steering(
+    config: DriverClientConfig,
+    session_uuid: str,
+    steering: Optional[Mapping[str, Any]],
+) -> None:
+    """Lend the policy session *session_uuid*'s ego *steering*, when this run
+    serves the policy (``driver.policy``) and it takes one
+    (``lend_vehicle_steering``, stl_driver's): the egodriver contract carries
+    no steering.  A policy served elsewhere, or one that takes none, gets
+    none; a policy that needs it refuses the session."""
+    if steering is None or config.policy is None:
+        if steering is not None:
+            logger.debug(
+                "the ego's steering is not lent: the policy at %s is served elsewhere",
+                config.address,
+            )
+        return
+    lend = getattr(
+        _policy(config.policy, config.policy_settings), "lend_vehicle_steering", None
+    )
+    if callable(lend):
+        lend(session_uuid, steering)
 
 
 #: The policies whose ``map_dir`` this run set, and to what (:func:`_lend_map_dir`).
