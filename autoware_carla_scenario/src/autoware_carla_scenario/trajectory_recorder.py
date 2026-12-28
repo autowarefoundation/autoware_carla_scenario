@@ -65,8 +65,12 @@ One JSON object per line, in CARLA's (left-handed) frame, metres/degrees
   walking on CARLA's walker controller reports 0), every other actor's is
   what CARLA reports.  An ego's tick
   also carries ``"angular_velocity": {id: [wx, wy, wz]}`` (deg/s, CARLA's
-  axes), which a reader moving the ego's velocity to its ``base_link`` needs;
-  a file written before it was recorded has none.  Ticks without any
+  axes), which a reader moving the ego's velocity to its ``base_link`` needs,
+  and ``"acceleration": {id: [ax, ay, az]}`` (m/s^2, CARLA's world axes, as
+  ``Actor.get_acceleration()`` reports it -- what the ``acceleration``
+  condition reads), from which the acceleration the ego reached is measured
+  against the plan's (a driver's tracking error); a file written before
+  either was recorded has none.  Ticks without any
   vehicle/walker are not written.
 * ``{"type": "turn_indicators", "frame", "t", "states": {id:
   "off"|"left"|"right"|"hazard"}}`` -- right after a tick on which a recorded
@@ -1115,6 +1119,7 @@ class TrajectoryRecorder:
 
         rows = []
         angular: dict[str, list[float]] = {}
+        accelerations: dict[str, list[float]] = {}
         kept = self._state_value
         # The simulated time, to measure the walkers' velocities by.
         simulated = float(snapshot.timestamp.elapsed_seconds)
@@ -1133,6 +1138,8 @@ class TrajectoryRecorder:
                 # The snapshot carries it: no request to the server.
                 w = s.get_angular_velocity()
                 angular[str(s.id)] = [kept(w.x), kept(w.y), kept(w.z)]
+                acc = s.get_acceleration()
+                accelerations[str(s.id)] = [kept(acc.x), kept(acc.y), kept(acc.z)]
             rows.append(
                 [
                     s.id,
@@ -1187,6 +1194,8 @@ class TrajectoryRecorder:
         }
         if angular:
             record["angular_velocity"] = angular
+        if accelerations:
+            record["acceleration"] = accelerations
         if changed:
             record["lights"] = changed
         self._emit(record)

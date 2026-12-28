@@ -75,6 +75,10 @@ class _ActorSnapshot:
     def get_angular_velocity(self) -> SimpleNamespace:
         return _vec(0.0, 0.0, self._wz)
 
+    def get_acceleration(self) -> SimpleNamespace:
+        # Its velocity reached from rest in one 20 Hz tick.
+        return _vec(self._vx / 0.05)
+
 
 class _Light:
     def __init__(self, light_id: int) -> None:
@@ -360,11 +364,15 @@ def test_it_writes_the_world_actors_and_each_tick(tmp_path: Path) -> None:
     assert first["actors"] == [[1, 0.0, 1.0, 0.0, 0.0, 0.0, 90.0, 0.0, 0.0, 0.0]]
     assert first["control"] == {"1": [0.5, 0.0, 0.0, 1]}
     assert first["angular_velocity"] == {"1": [0.0, 0.0, 0.0]}
+    assert first["acceleration"] == {"1": [0.0, 0.0, 0.0]}
     assert first["lights"] == {"9": "Red"}
     assert second["t"] == 0.05 and second["frame"] == 101
     assert second["actors"][0][7] == 10.0
     # The ego's angular velocity as CARLA gives it (deg/s), to the thousandth.
     assert second["angular_velocity"] == {"1": [0.0, 0.0, -12.346]}
+    # The ego's acceleration as CARLA gives it (m/s^2, what the acceleration
+    # condition reads), to the thousandth.
+    assert second["acceleration"] == {"1": [200.0, 0.0, 0.0]}
     # Only the light states that changed since the last written tick.
     assert second["lights"] == {"9": "Green"}
     # orjson writes what the stdlib wrote before it, byte for byte.
@@ -489,6 +497,7 @@ def test_records_without_an_ego_or_a_light_change_follow_the_schema(
     first, second = (r for r in records if r["type"] == "tick")
     assert first["control"] == {} and first["lights"] == {"9": "Red"}
     assert "angular_velocity" not in first  # an ego's only
+    assert "acceleration" not in first
     assert "lights" not in second  # the light did not change
 
 
