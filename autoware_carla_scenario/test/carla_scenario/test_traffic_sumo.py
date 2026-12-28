@@ -2997,6 +2997,131 @@ def test_a_run_wide_override_given_while_released_is_drawn_at_resume(
         backend.close()
 
 
+class _StraightLane:
+    """A sumolib lane along SUMO's x axis, from *x0*, *length* metres long."""
+
+    def __init__(self, lane_id: str, x0: float, length: float) -> None:
+        self.id = lane_id
+        self.x0 = x0
+        self.length = length
+        self.outgoing: list[Any] = []
+        function = "internal" if lane_id.startswith(":") else ""
+        self.edge = SimpleNamespace(
+            getID=lambda: lane_id.rsplit("_", 1)[0], getFunction=lambda: function
+        )
+
+    def getID(self) -> str:
+        return self.id
+
+    def getLength(self) -> float:
+        return self.length
+
+    def getShape(self) -> list[tuple[float, float]]:
+        return [(self.x0, 0.0), (self.x0 + self.length, 0.0)]
+
+    def getEdge(self) -> Any:
+        return self.edge
+
+    def getOutgoing(self) -> list[Any]:
+        return self.outgoing
+
+
+class _StraightRoad:
+    """sumolib's view of road ``a``, junction ``j1``, road ``b``, junction
+    ``j2``, road ``c`` in a line, and SUMO's vehicle ``v0`` routed along it.
+
+    Like SUMO, the route index stays on the edge before a junction while the
+    vehicle is on one of its internal lanes (``:...``) (#4372).
+    """
+
+    route = ["a", "b", "c"]
+
+    def __init__(self) -> None:
+        lanes = [
+            _StraightLane("a_0", 0.0, 10.0),
+            _StraightLane(":j1_0_0", 10.0, 2.0),
+            _StraightLane("b_0", 12.0, 10.0),
+            _StraightLane(":j2_0_0", 22.0, 2.0),
+            _StraightLane("c_0", 24.0, 10.0),
+        ]
+        self.lanes = {lane.id: lane for lane in lanes}
+        for road, via, to in zip(lanes[0::2], lanes[1::2], lanes[2::2]):
+            road.outgoing = [
+                SimpleNamespace(
+                    getTo=lambda to=to: to.getEdge(),
+                    getToLane=lambda to=to: to,
+                    getViaLaneID=lambda via=via: via.id,
+                )
+            ]
+            via.outgoing = [SimpleNamespace(getToLane=lambda to=to: to)]
+        self.lane = "a_0"
+        self.position = 0.0
+
+    def getLane(self, lane_id: str) -> _StraightLane:
+        return self.lanes[lane_id]
+
+    # The traci vehicle domain.
+    def getLaneID(self, sumo_id: str) -> str:
+        return self.lane
+
+    def getLanePosition(self, sumo_id: str) -> float:
+        return self.position
+
+    def getLateralLanePosition(self, sumo_id: str) -> float:
+        return 0.0
+
+    def getRoute(self, sumo_id: str) -> list[str]:
+        return list(self.route)
+
+    def getRouteIndex(self, sumo_id: str) -> int:
+        # On a junction's internal lane, still the edge before it.
+        edge = self.lane.lstrip(":").split("_")[0]
+        return {"a": 0, "j1": 0, "b": 1, "j2": 1, "c": 2}[edge]
+
+
+def _on_straight_road(lane: str, position: float) -> Any:
+    from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+
+    backend = SumoTrafficBackend(SumoBackendConfig(scenario_vehicles="sumo"))
+    road = _StraightRoad()
+    road.lane, road.position = lane, position
+    backend._net = road
+    backend._traci = SimpleNamespace(vehicle=road)
+    return backend
+
+
+@pytest.mark.skipif(
+    importlib.util.find_spec("sumolib") is None, reason="sumolib is not installed"
+)
+@pytest.mark.parametrize(
+    ("lane", "position", "distance", "x"),
+    [
+        # From inside the first junction, on past road b to road c (#4372):
+        # SUMO's route index there is still road a's.
+        (":j1_0_0", 1.0, 15.0, 26.0),
+        (":j1_0_0", 0.0, 20.0, 30.0),
+        # From inside the last junction, along the last road, to its end.
+        (":j2_0_0", 1.0, 5.0, 28.0),
+        (":j2_0_0", 1.0, 50.0, 33.5),
+        # From the roads, as before.
+        ("a_0", 2.0, 5.0, 7.0),
+        ("a_0", 2.0, 19.0, 21.0),
+        ("b_0", 3.0, 13.0, 28.0),
+        ("c_0", 1.0, 5.0, 30.0),
+    ],
+)
+def test_the_lookahead_goes_on_along_the_route_from_inside_a_junction(
+    lane: str, position: float, distance: float, x: float
+) -> None:
+    """#4372: inside a junction SUMO's route index is still the edge before
+    it, and the look-ahead (the point steered at, the guard's path) stopped
+    at the end of the edge after the junction."""
+    backend = _on_straight_road(lane, position)
+    point = backend._lookahead(lane, distance)
+    assert point is not None
+    assert point == pytest.approx((x, 0.0))
+
+
 class _JunctionVehicles:
     """The traci vehicle domain of one vehicle standing in a junction behind
     a published foe standing across its way."""

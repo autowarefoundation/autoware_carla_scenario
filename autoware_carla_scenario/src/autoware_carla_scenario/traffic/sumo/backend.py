@@ -4229,7 +4229,12 @@ class SumoTrafficBackend(TrafficBackend):
             lateral = -lateral
         position = float(tc.vehicle.getLanePosition(sumo_id))
         route = list(tc.vehicle.getRoute(sumo_id))
-        index = tc.vehicle.getRouteIndex(sumo_id)
+        index = int(tc.vehicle.getRouteIndex(sumo_id))
+        # In a junction SUMO's route index is still the edge before it; the
+        # internal lane leads onto the route's next edge (as in
+        # _reachable_lanes), from which the walk goes on (#4372).
+        if start.getEdge().getFunction() == "internal" and 0 <= index < len(route) - 1:
+            index += 1
         return [
             self._along_lanes(start, position + d, lateral, route, index)
             for d in distances
