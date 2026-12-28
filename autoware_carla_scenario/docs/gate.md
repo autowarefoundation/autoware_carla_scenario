@@ -269,7 +269,9 @@ logged):
   left out" in the report). A record written before there were invalid
   conditions has no `invalid` and counts as before; one whose `invalid` is
   not a JSON boolean is refused, as a malformed `passed` is. A gate whose
-  runs were all invalid judged none: its `min_runs` fails.
+  runs were all invalid judged none: its `min_runs` fails, and every other
+  criterion it sets fails with no value (`-` in the report, `null` in the
+  JSON), the case coverage as "no valid run".
 - The record is compact JSON: a row a tick adds up over a long run.
 
 ## Judging: `scenario-gate`

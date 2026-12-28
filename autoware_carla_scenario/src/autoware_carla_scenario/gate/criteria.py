@@ -262,9 +262,11 @@ def _case_coverage(
     of *records* when it is ``None``): a comparison passes those of both its
     sides, which an old baseline pairs with a new candidate by (#2890).
 
-    Unknown (``None``, which fails the criterion) when any record has no case
-    count (``case_count`` of 0 or less: its run told nothing), whatever the
-    other records on its map state (#2231).  Of the counts the records on a
+    Unknown (``None``, which fails the criterion) when there is no record --
+    no valid run, as :func:`~.evaluate.judge` leaves invalid ones out
+    (#4396) -- or when any record has no case count (``case_count`` of 0 or
+    less: its run told nothing), whatever the other records on its map state
+    (#2231).  Of the counts the records on a
     map state, the largest is taken: the share is then the smallest the
     counts allow.  :func:`_case_count_warnings` says when they differ.
 
@@ -276,6 +278,8 @@ def _case_coverage(
     times matches), a record that counted matches is left out of the cases
     run: its route is in another unit, and counting it could only raise the
     share past what ran."""
+    if not records:
+        return None, "no valid run"
     counts: dict[str, int] = {}
     unknown_maps: set[str] = set()
     run: dict[str, set[tuple[str, tuple[int, ...], tuple[int, ...]]]] = {}
