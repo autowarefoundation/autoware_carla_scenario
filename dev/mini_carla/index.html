@@ -2677,6 +2677,21 @@ before anything imports typesafe_carla:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nv">TYPESAFE_CARLA_CARLA_REF</span><span class="o">=</span>ue58-dev<span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>...
 </code></pre></div>
 <p>and the server manager refuses another client with that advice.</p>
+<p>A run on the default backend (<code>server.backend=carla</code>) that finds a mini-carla
+running at <code>server.host</code>:<code>server.port</code> -- told by its default version string,
+<code>1.0.0-mini-carla</code> (<code>--server-version</code> overrides it, and one that does not
+say mini-carla is taken for a CARLA) -- checks it as a mini-carla too, with
+the client selected: its version is the same whatever its <code>--carla-ref</code>, so
+its snapshot tells. A matched pairing (the default CARLA 1.0 client and a
+mini-carla started with <code>--carla-ref 1.0</code> or <code>TYPESAFE_CARLA_CARLA_REF=1.0</code>,
+or <code>TYPESAFE_CARLA_CARLA_REF=ue58-dev</code> and one of the default ref) is reused
+and checked for its served maps too. One whose world the client cannot read
+(the 1.0 client times out on a ue58-dev snapshot, the ue58-dev client sees no
+spectator in a 1.0 one, or no snapshot comes within a few seconds) is refused
+with a <code>RuntimeError</code> saying that the server there is mini-carla and its
+snapshot layout does not match the client -- run with <code>server=mini_carla</code>
+(which selects the ue58-dev client), start mini-carla with the client's
+<code>--carla-ref</code>, or stop that server or choose another <code>server.port</code>.</p>
 <p>A task of a <a href="../slurm/">SLURM</a> or <a href="../flyte/">Flyte</a> batch selects the client
 itself, as <code>scenario</code> does, before anything imports typesafe_carla: the one
 its cases' <code>server.backend</code> needs, when they agree, whatever the node's or the
@@ -2846,7 +2861,7 @@ what <code>scenario-difftest</code> compares two versions of a scenario package 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 25, 2026 23:05:31 UTC"><span class="timeago" datetime="2026-12-25T23:05:31+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 25, 2026 23:05:31 UTC">2026-12-25</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 00:27:06 UTC"><span class="timeago" datetime="2026-12-28T00:27:06+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 00:27:06 UTC">2026-12-28</span>
   </span>
 
     
