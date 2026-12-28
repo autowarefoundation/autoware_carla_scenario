@@ -352,8 +352,11 @@ def box_centre(
     :func:`overlaps` and :func:`claim_spot` take for one about to be put
     there.  ``(x, y)`` itself for an actor not in the world, or one that is
     neither a vehicle nor a walker, and for no actor (a negative id): a prop
-    not spawned yet, whose blueprint carries no bounding box to read (CARLA
-    knows an actor's box only once it stands in the world)."""
+    or a road user not spawned yet, whose blueprint carries no bounding box
+    to read (CARLA knows an actor's box only once it stands in the world).
+    A caller that knows such a one's offset turns it itself: a hidden
+    entity's, read at setup (``deferred_centre``), is the Spawn card's to
+    add (:mod:`~autoware_carla_scenario.actions.spawn`, #4367)."""
     if actor_id < 0:
         return x, y
     _states(world)

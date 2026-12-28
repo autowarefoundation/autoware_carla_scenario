@@ -804,7 +804,12 @@ class TestActionsStartEveryRunAsBuilt:
         placed_at: list[float] = []
 
         def place(
-            world: Any, actor_id: int, length: float, width: float, box: Any = None
+            world: Any,
+            actor_id: int,
+            length: float,
+            width: float,
+            box: Any = None,
+            offset: Any = None,
         ) -> None:
             placed_at.append(action._speed)
             action._speed = 3.0  # what _enter_behind does behind a slower one
