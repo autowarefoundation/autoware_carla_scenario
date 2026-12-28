@@ -1484,6 +1484,20 @@ class TrajectoryFollower:
         (:meth:`follow_steering`), or ``None``: the config's map."""
         return self._steering
 
+    @property
+    def wheelbase_m(self) -> float:
+        """The wheelbase the pure pursuit law and the yaw rate trim turn a
+        curvature into a wheel angle by: the vehicle's own, where
+        :meth:`follow_steering` read one with it, else the config's
+        (``wheelbase_m``).  With the config's 2.8 m a vehicle with a longer
+        wheelbase was steered short of every curvature asked, by their
+        ratio: a bus in a junction's turn ran wide of its route and stopped
+        across it."""
+        steering = self._steering
+        if steering is not None and steering.wheelbase_m is not None:
+            return steering.wheelbase_m
+        return self._config.wheelbase_m
+
     def steer_command(self, angle_rad: float, speed_mps: float) -> float:
         """The ``[-1, 1]`` steer that turns this follower's vehicle's wheels by
         *angle_rad* at *speed_mps*: the vehicle's own response where
@@ -1950,7 +1964,7 @@ class TrajectoryFollower:
         if feedforward is not None:
             path_curvature, on_plan = feedforward
             curvature = path_curvature + (curvature - on_plan)
-        angle = math.atan(self._config.wheelbase_m * curvature)
+        angle = math.atan(self.wheelbase_m * curvature)
         if yaw_rate_rps is not None:
             angle += self._yaw_rate_feedback(speed_mps, yaw_rate_rps, curvature, dt_s)
         if not math.isfinite(angle):
@@ -1981,7 +1995,7 @@ class TrajectoryFollower:
             return self._yaw_rate_trim
         # The yaw-rate error as a steering angle: what the bicycle model says it would
         # take to turn by the missing yaw rate.
-        error = config.wheelbase_m * (asked - yaw_rate_rps / speed_mps)
+        error = self.wheelbase_m * (asked - yaw_rate_rps / speed_mps)
         limit = config.yaw_rate_trim_limit_rad
         self._yaw_rate_trim = _finite_or(
             float(

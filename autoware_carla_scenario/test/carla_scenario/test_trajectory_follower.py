@@ -1602,6 +1602,31 @@ def test_time_indexed_steers_at_the_plans_curvature_where_the_plan_has_it() -> N
     assert command.steer == pytest.approx(expected, abs=1e-3)
 
 
+@pytest.mark.parametrize("wheelbase_m", [5.0, None])
+def test_the_follower_steers_by_the_vehicles_own_wheelbase(
+    monkeypatch: pytest.MonkeyPatch, wheelbase_m: float | None
+) -> None:
+    """Read with the vehicle's response, the vehicle's wheelbase is the one a
+    curvature is turned into a wheel angle by (``atan(L k)``), not the
+    config's 2.8 m: by that a vehicle with a longer wheelbase was steered
+    short of every curvature asked, by their ratio, and a bus ran wide of a
+    junction's turn. Without one, the config's still is."""
+    _on_mini_carla(monkeypatch, "1.0.0-mini-carla")
+    steering = VehicleSteering(math.radians(50.0), (), wheelbase_m)
+    monkeypatch.setattr(
+        VehicleSteering, "from_actor", classmethod(lambda cls, actor: steering)
+    )
+    config = ControlConfig(longitudinal_controller="time_indexed", max_steer_rate=100.0)
+    radius = 20.0
+    follower = TrajectoryFollower(config, mkz_powertrain())
+    follower.follow_steering(object())  # type: ignore[arg-type]
+    base = config.wheelbase_m if wheelbase_m is None else wheelbase_m
+    assert follower.wheelbase_m == base
+    command = follower.step(_arc(radius, 6.0), Pose.identity(), 6.0, _DT_S, now_us=0)
+    expected = -follower.steer_command(math.atan(base / radius), 6.0)
+    assert command.steer == pytest.approx(expected, abs=1e-3)
+
+
 def _polyline_arc(
     radius_m: float, chord_m: float, spacing_m: float, phase_m: float
 ) -> list[tuple[float, float]]:
