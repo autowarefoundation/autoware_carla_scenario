@@ -27,6 +27,7 @@ from stl_driver import _core
 
 __all__ = [
     "ACCEL_TRACKING_ERROR_MPS2",
+    "EGO_TRACKING_ERROR_M",
     "Crosswalk",
     "Horizon",
     "Limits",
@@ -37,6 +38,7 @@ __all__ = [
     "StopSign",
     "Turning",
     "accel_tracking_error_mps2",
+    "ego_tracking_error_m",
     "config_from_json",
     "config_from_mapping",
     "config_to_json",
@@ -81,6 +83,45 @@ def accel_tracking_error_mps2(vehicle_type: str) -> float | None:
     vehicle not measured, which then has to be measured before a plan can be
     held inside a bound by its tracking error."""
     return ACCEL_TRACKING_ERROR_MPS2.get(vehicle_type)
+
+
+#: How far the box of each vehicle, by its CARLA blueprint, strays outside the
+#: box its plan put it in, m (`Limits.ego_tracking_error_m`): on mini-carla /
+#: CARLA 1.0 under the ACS ``time_indexed`` tracker, for every tick but those
+#: of a run's first 0.5 s, the box as driven -- the rear axle (the actor's
+#: origin moved along its heading by the log's ``rear_axle`` offset), its
+#: heading and the vehicle's extent -- against the plan's box at the plan's
+#: pose and heading interpolated at the tick's time (0 or 0.05 s after the
+#: plan was made: one is made every 0.1 s): the most a corner stood outside.
+#: The value is the largest over every run, rounded up to the millimetre
+#: (``tools/measure_errors.py position``).
+#:
+#: One number, not one across and one along: ``collision_free`` keeps a
+#: signed distance between two boxes, and the box as driven lies inside the
+#: plan's box grown by this much (both are convex), so no gap to any other
+#: box is ever less than the planned gap less it -- whichever way the box
+#: strayed. The heading's share is in it: the rear axle alone strayed at most
+#: 0.099 m across and 0.051 m along (fuso).
+#:
+#: * ``vehicle.fuso.mitsubishi``: 0.942, the 140 runs of the c64 campaign and
+#:   two of NBS-OBST-3 (103 156 ticks); the worst at 6.95 m/s, the heading
+#:   8.7 deg off (one of the latter, at 53.8 s); c64 alone 0.652; p99 0.16 m,
+#:   p99.9 0.38 m.
+#:
+#: ``vehicle.mini.cooper`` has no runs measured, and no campaign drives it
+#: (ontoweave's specs both name an ego, chosen by its size).
+EGO_TRACKING_ERROR_M: Mapping[str, float] = MappingProxyType(
+    {
+        "vehicle.fuso.mitsubishi": 0.942,
+    }
+)
+
+
+def ego_tracking_error_m(vehicle_type: str) -> float | None:
+    """`Limits.ego_tracking_error_m` measured for the vehicle whose CARLA
+    blueprint is *vehicle_type* (`EGO_TRACKING_ERROR_M`); ``None`` for a
+    vehicle not measured."""
+    return EGO_TRACKING_ERROR_M.get(vehicle_type)
 
 
 def _default(section: str | None, name: str) -> Any:

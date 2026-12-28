@@ -16,6 +16,7 @@ import pytest
 
 from stl_driver.config import (
     ACCEL_TRACKING_ERROR_MPS2,
+    EGO_TRACKING_ERROR_M,
     Horizon,
     Limits,
     OptimizerConfig,
@@ -23,6 +24,7 @@ from stl_driver.config import (
     accel_tracking_error_mps2,
     config_from_mapping,
     config_to_json,
+    ego_tracking_error_m,
 )
 from stl_driver.policy import EgoPolicy
 
@@ -268,6 +270,17 @@ def test_the_turn_speed_cap_is_off_unless_set():
     config = config_from_mapping({"turning": {"speed_mps": 2.78}})
     assert config.turning.speed_mps == 2.78
     assert config_from_mapping({"turning": {"speed_mps": None}}, config).turning.speed_mps is None
+
+
+def test_each_vehicle_has_its_own_box_tracking_error():
+    """How far a vehicle's box strays outside its plan's is the vehicle's,
+    measured at the box's corners (`tools/measure_errors.py position`)."""
+    assert ego_tracking_error_m("vehicle.fuso.mitsubishi") == 0.942
+    assert ego_tracking_error_m("vehicle.tesla.model3") is None
+    with pytest.raises(TypeError):
+        EGO_TRACKING_ERROR_M["vehicle.tesla.model3"] = 0.1  # type: ignore[index]
+    for vehicle, value in EGO_TRACKING_ERROR_M.items():
+        assert 0.0 < value < 2.0, vehicle
 
 
 def test_each_vehicle_has_its_own_tracking_error():

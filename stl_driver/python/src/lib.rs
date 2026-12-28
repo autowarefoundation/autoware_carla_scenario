@@ -92,6 +92,28 @@ fn validate_config(config: &str) -> PyResult<()> {
     config_of(Some(config)).map(|_| ())
 }
 
+// -- prediction ----------------------------------------------------------------
+
+/// Where the driver predicts each actor's box over the horizon, as JSON
+/// `{"centres": (T, A, 2), "headings": (T, A, 2)}` in the rig frame: the
+/// actors (`Actor`s, JSON) as a step reads them, the route (rig frame) and
+/// the anchor (`Pose`) as a step's input carries them, under `config`. For
+/// measuring the prediction against where the actors went
+/// (`tools/measure_errors.py prediction`); a step predicts the same way.
+#[pyfunction]
+#[pyo3(signature = (config, route, anchor, actors))]
+fn predict_actor_boxes(config: &str, route: &str, anchor: &str, actors: &str) -> PyResult<String> {
+    let config = config_of(Some(config))?;
+    let route: Vec<[f64; 3]> = parse(route, "route")?;
+    let anchor: stl_driver_core::geometry::Pose = parse(anchor, "anchor")?;
+    let actors: Vec<stl_driver_core::perception::Actor> = parse(actors, "actors")?;
+    let (table, _, _) =
+        stl_driver_core::policy::locate_ego(&config, &route, None).map_err(value_error)?;
+    let (centres, headings) =
+        stl_driver_core::perception::predict_actor_boxes(&actors, &anchor, &table, &config);
+    to_json(&serde_json::json!({"centres": centres, "headings": headings}))
+}
+
 // -- rules ---------------------------------------------------------------------
 
 /// The built-in driving rules for `config` (JSON in, JSON out).
@@ -408,6 +430,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(config_defaults, m)?)?;
     m.add_function(wrap_pyfunction!(config_from_mapping, m)?)?;
     m.add_function(wrap_pyfunction!(validate_config, m)?)?;
+    m.add_function(wrap_pyfunction!(predict_actor_boxes, m)?)?;
     m.add_function(wrap_pyfunction!(py_build_rules, m)?)?;
     m.add_function(wrap_pyfunction!(py_build_signalling_rules, m)?)?;
     m.add_function(wrap_pyfunction!(py_build_passing_rules, m)?)?;

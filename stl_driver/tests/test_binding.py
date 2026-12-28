@@ -468,3 +468,36 @@ def test_a_road_callback_that_cannot_say_is_remembered():
 
     with pytest.raises(KeyError, match="boom"):
         _core.Driver().step(json.dumps(step), broken)
+
+
+def test_the_prediction_alone_is_the_drivers():
+    """`_core.predict_actor_boxes` predicts as a step does
+    (`tools/measure_errors.py prediction` measures it): a car driving along a
+    straight route keeps its speed along it, and one standing stays put."""
+    route = [[x, 0.0, 0.0] for x in range(0, 82, 2)]
+    identity = {"position": [0.0, 0.0, 0.0], "quat_xyzw": [0.0, 0.0, 0.0, 1.0]}
+    actors = [
+        {
+            "pose": {"position": [10.0, 0.5, 0.0], "quat_xyzw": [0.0, 0.0, 0.0, 1.0]},
+            "velocity_mps": [5.0, 0.0, 0.0],
+            "size_m": [4.0, 2.0],
+        },
+        {
+            "pose": {"position": [20.0, -3.0, 0.0], "quat_xyzw": [0.0, 0.0, 0.0, 1.0]},
+            "velocity_mps": [0.0, 0.0, 0.0],
+            "size_m": [4.0, 2.0],
+        },
+    ]
+    out = json.loads(
+        _core.predict_actor_boxes(
+            config_to_json(STLDriverConfig()),
+            json.dumps(route),
+            json.dumps(identity),
+            json.dumps(actors),
+        )
+    )
+    assert len(out["centres"]) == STLDriverConfig().horizon.n_steps
+    moving, standing = out["centres"][-1]
+    assert moving == pytest.approx([30.0, 0.5], abs=1e-9)
+    assert standing == pytest.approx([20.0, -3.0], abs=1e-9)
+    assert out["headings"][-1][0] == pytest.approx([1.0, 0.0])

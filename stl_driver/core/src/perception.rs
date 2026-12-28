@@ -430,18 +430,7 @@ pub fn forecast_actors(
             n_actors: 0,
         };
     }
-    let to_rig = anchor.inverse();
-    let mut centres = Vec::with_capacity(actors.len());
-    let mut velocities = Vec::with_capacity(actors.len());
-    let mut yaws = Vec::with_capacity(actors.len());
-    for a in actors {
-        let c = to_rig.transform_point(a.pose.position);
-        centres.push([c[0], c[1]]);
-        // A free vector: rotated, not translated.
-        let v = to_rig.rotate(a.velocity_mps);
-        velocities.push([v[0], v[1]]);
-        yaws.push(yaw_in_rig(&to_rig, a.pose.quat_xyzw));
-    }
+    let (centres, velocities, yaws) = observed_in_rig(actors, anchor);
     let sizes: Vec<[f64; 2]> = actors.iter().map(|a| a.size_m).collect();
 
     let (mut discs, mut radii, mut boxes) =
@@ -484,6 +473,42 @@ pub fn forecast_actors(
         lead_speed_mps: lead_speed,
         n_actors: actors.len(),
     }
+}
+
+/// Each actor's box centre, velocity and heading as observed, in the rig
+/// frame: what [`forecast_actors`] predicts from.
+fn observed_in_rig(actors: &[Actor], anchor: &Pose) -> (Vec<P2>, Vec<P2>, Vec<f64>) {
+    let to_rig = anchor.inverse();
+    let mut centres = Vec::with_capacity(actors.len());
+    let mut velocities = Vec::with_capacity(actors.len());
+    let mut yaws = Vec::with_capacity(actors.len());
+    for a in actors {
+        let c = to_rig.transform_point(a.pose.position);
+        centres.push([c[0], c[1]]);
+        // A free vector: rotated, not translated.
+        let v = to_rig.rotate(a.velocity_mps);
+        velocities.push([v[0], v[1]]);
+        yaws.push(yaw_in_rig(&to_rig, a.pose.quat_xyzw));
+    }
+    (centres, velocities, yaws)
+}
+
+/// Where [`forecast_actors`] expects each actor's box centre to be, and which
+/// way it expects the box to point, at each row of the horizon (`(T, A)`
+/// each, in the rig frame): the prediction alone, before any disc is laid
+/// or dropped. What `tools/measure_errors.py prediction` measures against
+/// where the actors went.
+pub fn predict_actor_boxes(
+    actors: &[Actor],
+    anchor: &Pose,
+    table: &RouteTable,
+    config: &StlDriverConfig,
+) -> (Vec<Vec<P2>>, Vec<Vec<P2>>) {
+    let (centres, velocities, yaws) = observed_in_rig(actors, anchor);
+    let times: Vec<f64> = (1..=config.horizon.n_steps)
+        .map(|i| i as f64 * config.horizon.step_s)
+        .collect();
+    predict_centres(&centres, &velocities, &yaws, table, &times, config)
 }
 
 /// Cover each actor with discs and predict them (`_disc_forecast`). All
