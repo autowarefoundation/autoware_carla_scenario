@@ -1178,14 +1178,22 @@ pub fn plan_xy(
 ) -> (Vec<P2>, Vec<f64>) {
     let state = kinematics(params, inputs, config, bounds);
     let mut positions = Vec::with_capacity(state.station.len());
-    let mut tangents = Vec::with_capacity(state.station.len());
-    for (s, d) in state.station.iter().zip(&state.offset) {
-        let (_, p, t) = place(*s, *d, inputs);
+    let mut directions = Vec::with_capacity(state.station.len());
+    for ((s, d), slope) in state.station.iter().zip(&state.offset).zip(&state.offset_s) {
+        let (_, p, _) = place(*s, *d, inputs);
         positions.push(p);
-        tangents.push(t);
+        directions.push(path_direction(*s, *d, *slope, inputs));
     }
-    let headings = headings_along(&positions, config.horizon.step_s);
+    let headings = headings_along(&positions, &directions, config.horizon.step_s);
     (positions, headings)
+}
+
+/// Which way the path `c(s) + d n(s)` runs at station `s`, `d` to the left
+/// of the route, its offset changing at `slope` per metre: [`ego_heading`],
+/// what `collision_free` turns the ego's box by.
+fn path_direction(s: f64, d: f64, slope: f64, inputs: &RolloutInputs) -> P2 {
+    let (_, tangent, curvature) = lookup_centreline(s, inputs);
+    ego_heading(tangent, (1.0 - curvature * d).max(MIN_ONE_LESS_KD), slope)
 }
 
 /// How far the path [`plan_xy_paced`] re-times may run ahead of or behind
@@ -1216,6 +1224,9 @@ pub fn plan_xy_paced(
     let offsets: Vec<f64> = std::iter::once(inputs.offset0_m)
         .chain(state.offset.iter().copied())
         .collect();
+    let slopes: Vec<f64> = std::iter::once(inputs.offset_slope0.unwrap_or(0.0))
+        .chain(state.offset_s.iter().copied())
+        .collect();
     let placed: Vec<(P2, P2, P2)> = stations
         .iter()
         .zip(&offsets)
@@ -1229,7 +1240,7 @@ pub fn plan_xy_paced(
     let dt = config.horizon.step_s;
     let pace = outpaces(&path_m, &route_m, dt, pace_limits(bounds));
     let mut positions = Vec::with_capacity(n);
-    let mut tangents = Vec::with_capacity(n);
+    let mut directions = Vec::with_capacity(n);
     let mut k = 0;
     for i in 1..=n {
         let wanted = route_m[i];
@@ -1237,7 +1248,7 @@ pub fn plan_xy_paced(
         // (the lengths are cumulative: up to the first point that differs).
         if !pace || (path_m[i] - wanted).abs() <= PACE_TOLERANCE_M {
             positions.push(placed[i].1);
-            tangents.push(placed[i].2);
+            directions.push(path_direction(stations[i], offsets[i], slopes[i], inputs));
             continue;
         }
         // The sample interval the wanted length falls in; past the last
@@ -1253,11 +1264,12 @@ pub fn plan_xy_paced(
         };
         let s = stations[k] + f * (stations[k + 1] - stations[k]);
         let d = offsets[k] + f.min(1.0) * (offsets[k + 1] - offsets[k]);
-        let (_, p, t) = place(s, d, inputs);
+        let slope = slopes[k] + f.min(1.0) * (slopes[k + 1] - slopes[k]);
+        let (_, p, _) = place(s, d, inputs);
         positions.push(p);
-        tangents.push(t);
+        directions.push(path_direction(s, d, slope, inputs));
     }
-    let headings = headings_along(&positions, dt);
+    let headings = headings_along(&positions, &directions, dt);
     (positions, headings)
 }
 
@@ -1330,13 +1342,22 @@ fn cumulative_length(points: &[P2]) -> Vec<f64> {
     lengths
 }
 
-/// Headings along a path sampled every `dt`, in the rig frame: central
-/// differences, one-sided at the ends. At rest, the heading of the last
-/// step that moved; before any has, the ego's own -- the rig's, 0. (The
-/// route's tangent there stood in for it: a bus stopped across a junction
-/// was planned to stand turned 39 deg from where it stood, a heading it
-/// can take only by driving.)
-fn headings_along(positions: &[P2], dt: f64) -> Vec<f64> {
+/// Headings along a path sampled every `dt`, in the rig frame: where it
+/// moves, the way the path itself runs there (`directions`,
+/// [`path_direction`]); at rest, the heading of the last step that moved;
+/// before any has, the ego's own -- the rig's, 0. (The route's tangent there
+/// stood in for it: a bus stopped across a junction was planned to stand
+/// turned 39 deg from where it stood, a heading it can take only by
+/// driving.)
+///
+/// Not the chords between the points: the route table joins its samples,
+/// 1 m apart, with straight lines, and a route shifted round a vehicle
+/// bends at each of its waypoints, 2 m apart, by as much as the shift turns
+/// over them. Read off chords a few centimetres long, a plan at walking pace
+/// turned by each such corner at once -- 9 deg within 6 cm, on a pass shifted
+/// over the three waypoints left of a route ending at a stop -- a turn no
+/// vehicle makes, and its box was put that far round from the vehicle's.
+fn headings_along(positions: &[P2], directions: &[P2], dt: f64) -> Vec<f64> {
     let n = positions.len();
     let mut headings = Vec::with_capacity(n);
     let mut carried: Option<f64> = None;
@@ -1355,7 +1376,7 @@ fn headings_along(positions: &[P2], dt: f64) -> Vec<f64> {
             (positions[b][1] - positions[a][1]) * scale / dt,
         ];
         let heading = if (v[0] * v[0] + v[1] * v[1]).sqrt() > REST_SPEED_MPS {
-            let h = v[1].atan2(v[0]);
+            let h = directions[i][1].atan2(directions[i][0]);
             carried = Some(h);
             h
         } else {

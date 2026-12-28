@@ -1730,3 +1730,43 @@ fn lane_keeping_reads_a_pass_against_the_room_it_was_granted() {
         assert!((narrow - outside).abs() < 1e-9, "a narrow room: {narrow}");
     }
 }
+
+#[test]
+fn a_plan_at_walking_pace_turns_where_its_route_bends_not_at_once() {
+    // A route bent by 9 deg at one waypoint, as one shifted round a vehicle
+    // is at each of its waypoints. The route table joins its samples with
+    // straight lines, so the path has the corner; read off chords a few
+    // centimetres long, the plan's heading turned by half the corner within
+    // one of them (4.5 deg in 6 cm, at walking pace). It turns as the path
+    // does: as the table's tangent, which spreads the bend over the samples
+    // about the corner.
+    let config = config();
+    let bend = 9f64.to_radians();
+    let mut route: Vec<[f64; 2]> = (0..=2).map(|i| [-3.0 + 2.0 * i as f64, 0.0]).collect();
+    route.extend((1..=20).map(|i| {
+        [
+            1.0 + 2.0 * i as f64 * bend.cos(),
+            2.0 * i as f64 * bend.sin(),
+        ]
+    }));
+    let inputs = Scenario {
+        route,
+        ..Scenario::at(0.6)
+    }
+    .inputs(&config);
+    let (positions, headings) = plan_xy_paced(&constant_accel(0.0, 0.0), &inputs, &config);
+    assert!(
+        positions.iter().any(|p| p[0] > 2.0),
+        "the plan passes the corner"
+    );
+    let steepest = headings
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs().to_degrees())
+        .fold(0.0, f64::max);
+    assert!(steepest < 1.0, "{steepest} deg in one step");
+    // And it still points the way the path runs.
+    let n = positions.len();
+    let last = (positions[n - 1][1] - positions[n - 11][1])
+        .atan2(positions[n - 1][0] - positions[n - 11][0]);
+    assert!((headings[n - 1] - last).abs() < 0.5f64.to_radians());
+}
