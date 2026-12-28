@@ -865,12 +865,18 @@ impl Vehicle {
         [at(1.0, 1.0), at(1.0, -1.0), at(-1.0, -1.0), at(-1.0, 1.0)]
     }
 
-    /// The gap between two boxes along the axis that separates them most;
-    /// negative when they overlap.
+    /// The gap between two boxes, as `collision_free` measures it: apart,
+    /// the least distance between them (from a corner of one to a side of
+    /// the other -- two convex polygons apart come nearest at a vertex of
+    /// one); overlapping, minus the least overlap along the four sides'
+    /// normals. (The separation along the axis that separates them most,
+    /// taken before, is no distance where they come nearest corner to
+    /// corner: there it reads short of it. A truck's rear corner and a
+    /// car's front one, 0.716 m apart, read 0.592 m.)
     fn gap(&self, other: &Vehicle) -> f64 {
         let (a, b) = (self.corners(), other.corners());
         let half_pi = std::f64::consts::FRAC_PI_2;
-        [self.yaw, self.yaw + half_pi, other.yaw, other.yaw + half_pi]
+        let separation = [self.yaw, self.yaw + half_pi, other.yaw, other.yaw + half_pi]
             .iter()
             .map(|yaw| {
                 let axis = [yaw.cos(), yaw.sin()];
@@ -884,7 +890,27 @@ impl Vehicle {
                 let ((a_lo, a_hi), (b_lo, b_hi)) = (span(&a), span(&b));
                 (b_lo - a_hi).max(a_lo - b_hi)
             })
-            .fold(f64::NEG_INFINITY, f64::max)
+            .fold(f64::NEG_INFINITY, f64::max);
+        if separation <= 0.0 {
+            return separation;
+        }
+        // From corner `p` to the side `q`-`r`.
+        let to_side = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| {
+            let (dx, dy) = (r[0] - q[0], r[1] - q[1]);
+            let t =
+                (((p[0] - q[0]) * dx + (p[1] - q[1]) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            (p[0] - q[0] - t * dx).hypot(p[1] - q[1] - t * dy)
+        };
+        let mut nearest = f64::INFINITY;
+        for i in 0..4 {
+            for j in 0..4 {
+                let k = (j + 1) % 4;
+                nearest = nearest
+                    .min(to_side(a[i], b[j], b[k]))
+                    .min(to_side(b[i], a[j], a[k]));
+            }
+        }
+        nearest
     }
 }
 
@@ -1283,7 +1309,7 @@ fn goes_round_a_parked_car_across_an_unmapped_painted_area() {
 /// whole taper its speed needs; seen too late for that -- the car coming
 /// up at 9.6 m/s or 5 m/s with less room than the taper takes -- the car
 /// stops behind it first and goes round from rest. Either way the gap
-/// beside it, box to box at the car's heading, is never under the margin.
+/// beside it, the least distance box to box, is never under the margin.
 /// (Committed a few metres before the truck at 2.2 m/s, the shift was taken
 /// on over 6 m, the car arrived yawed and crept by at 0.98 m, #4193.)
 #[test]
@@ -1340,11 +1366,6 @@ fn goes_round_a_truck_seen_too_late_from_a_standstill() {
     };
     config.limits.ego_width_m = 2.096;
     config.limits.ego_length_m = 4.552;
-    // Its wheels made up quick: 70 deg of lock, as CARLA's public
-    // blueprints give most of their vehicles. On the made-up 35 deg the
-    // pass from 6.85 m behind came 0.592 m from the truck, short of the
-    // 0.6 m below (not yet looked into).
-    config.steering.lock_rad = Some(70f64.to_radians());
     // The campaign's car kept 0.6 m from every actor and beside a pass (a
     // requirement's gap; its own tracking error is not measured). At the
     // default clearance, the largest measured of any vehicle (a bus's,
