@@ -752,8 +752,8 @@ the sweeper logs `Sweep complete: P/N succeeded, F failed (T timed out).`, and
 the process then exits 1 when any case failed (see [Exit Codes](#exit-codes)).
 A case an invalid condition ended
 ([Why a run was invalid](#why-a-run-was-invalid)) did not test its scenario:
-it is logged `Scenario INVALID`, is not retried, and is left out of what the
-sweep counts, as a batch leaves it out (`P/N succeeded, F failed (T timed
+it is not retried (the lanelet sweeper logs `Scenario INVALID`), and is
+left out of what the sweep counts, as a batch leaves it out (`P/N succeeded, F failed (T timed
 out), I invalid.`). A sweep whose cases were all invalid tested nothing, and
 exits 1 (`Sweep failed: all N case(s) were invalid: none tested its
 scenario.`).

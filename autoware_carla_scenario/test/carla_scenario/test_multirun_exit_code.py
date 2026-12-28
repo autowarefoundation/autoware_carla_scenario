@@ -238,6 +238,9 @@ def task(cfg: DictConfig) -> None:
     if cfg.get("refuse", False):
         # What examples/run.py:_hydra_main does for a refused scenario.
         raise SystemExit(2)
+    if cfg.get("exit4", False):
+        # A scenario exiting 4 of its own accord, with no result (#4223).
+        raise SystemExit(4)
     passed = not cfg.get("fail", False)
     # Where ScenarioRunner writes it: the sweeper reads the verdict there.
     output_dir = Path(HydraConfig.get().runtime.output_dir)
@@ -436,6 +439,32 @@ def test_lanelet_sweeper_leaves_invalid_cases_out(
         assert message in output, output
     # Judged, as a failed verdict is: no marker refuses the sweep's gate.
     assert _markers(tmp_path / "multirun") == {}
+
+
+def test_lanelet_sweeper_retries_an_exit_4_without_an_invalid_result(
+    tmp_path: Path,
+) -> None:
+    """#4223: exit status 4 is an invalid verdict only when the case's result
+    says so.  A case that exits 4 of its own accord and wrote no result is no
+    verdict: it is retried, and counted as failed, with its marker."""
+    proc = _run(
+        _SWEEPER_APP,
+        tmp_path,
+        "hydra/sweeper=lanelet_constraint",
+        "+sweep.constraints={}",
+        "+server.cooldown_max_retries=1",
+        "+exit4=true",
+    )
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 1, output
+    assert output.count("case 1") == 2, output
+    assert output.count("case 2") == 2, output
+    assert "Scenario INVALID" not in output, output
+    assert "0/2 succeeded, 2 failed (0 timed out)." in output, output
+    assert "Sweep failed: 2 of 2 case(s) failed" in output, output
+    markers = _markers(tmp_path / "multirun")
+    assert sorted(markers) == ["0", "1"], output
+    assert {m["reason"] for m in markers.values()} == {"exit code 4"}, markers
 
 
 def test_lanelet_sweeper_keeps_an_invalid_verdict_of_a_job_that_ended_late(

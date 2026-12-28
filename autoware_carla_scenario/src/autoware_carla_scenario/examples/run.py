@@ -6423,9 +6423,7 @@ def _exit_if_multirun_failed() -> None:
     """
     ran = len(_multirun_ran)
     if _multirun_failed:
-        lines = _sweep_failed_lines(_multirun_failed, ran)
-        if _multirun_invalid:
-            lines[0] = lines[0][:-1] + f" ({len(_multirun_invalid)} invalid):"
+        lines = _sweep_failed_lines(_multirun_failed, ran, len(_multirun_invalid))
     elif ran and len(_multirun_invalid) == ran:
         lines = [
             f"Sweep failed: all {ran} case(s) were invalid: none tested its "

@@ -1167,9 +1167,16 @@ class LaneletConstraintSweeper(Sweeper):
                         batch,
                     )
                     break
-                if exit_code == _INVALID_VERDICT_EXIT_CODE:
+                if (
+                    exit_code == _INVALID_VERDICT_EXIT_CODE
+                    and job_dir is not None
+                    and _read_verdict(job_dir[0], since) == VERDICT_INVALID
+                ):
                     # An invalid condition ended the run: final, as a failed
                     # verdict is, and left out of the count, as in a batch.
+                    # Only when its result says so: a case that exited 4 of
+                    # its own accord (a scenario's sys.exit(4)) is no verdict,
+                    # and is retried as any other exit is.
                     logger.warning(
                         "[%d/%d] Scenario INVALID (attempt %d/%d) for "
                         "overrides %s -- it did not test its scenario; not "
