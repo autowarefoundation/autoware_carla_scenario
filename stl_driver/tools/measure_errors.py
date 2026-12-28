@@ -145,6 +145,8 @@ class Run:
         self.centers: dict[int, tuple[float, float]] = {}
         #: (t, points) of each plan of the ego's, in time order.
         self.plans: list[tuple[float, list[list[float]]]] = []
+        #: Whether each of `plans` was the fallback plan.
+        self.plan_fallback: list[bool] = []
         #: id -> {t: (x, y, z, yaw_deg, vx, vy)}, CARLA's frame.
         self.tracks: dict[int, dict[float, tuple[float, ...]]] = defaultdict(dict)
         #: The tick times, in order.
@@ -179,6 +181,8 @@ class Run:
                 plan = r
                 if r.get("points"):
                     self.plans.append((float(r["t"]), r["points"]))
+                    fallback = (r.get("debug_scalars") or {}).get("stl_fallback")
+                    self.plan_fallback.append(bool(fallback))
             elif kind == "route" and r.get("actor") == self.ego:
                 self.routes.append((float(r["t"]), r.get("points") or []))
             elif kind == "prop":
@@ -842,6 +846,152 @@ def summarise_accel(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return table
 
 
+# -- latency: from a plan's command to the ego's response -----------------------
+
+#: The lags tried, s: every tick (0.05 s) from 0.2 s early to 1.5 s late
+#: (early: should a log's plan times run late of its ticks, it shows).
+LAGS_S = [k * 0.05 for k in range(-4, 31)]
+
+
+def _commanded_accels(points: list[list[float]]) -> list[tuple[float, float]]:
+    """The acceleration a plan commands along its first second, ``(time
+    after the plan, m/s²)``: the change of speed between consecutive
+    segments of its rows (a segment's speed is its length over its time,
+    at its middle), at the time between their middles."""
+    rows = [p for p in points if p[0] <= 1.0 + 1e-9]
+    speeds = [
+        (math.hypot(b[1] - a[1], b[2] - a[2]) / (b[0] - a[0]), 0.5 * (a[0] + b[0]))
+        for a, b in zip(rows, rows[1:], strict=False)
+        if b[0] > a[0]
+    ]
+    return [
+        (0.5 * (ta + tb), (vb - va) / (tb - ta))
+        for (va, ta), (vb, tb) in zip(speeds, speeds[1:], strict=False)
+        if tb > ta
+    ]
+
+
+def _command_at(samples: list[tuple[float, float]], after_s: float) -> float:
+    """`_commanded_accels` at ``after_s`` after its plan, linear between
+    samples, held beyond them."""
+    if after_s <= samples[0][0]:
+        return samples[0][1]
+    for (ta, a), (tb, b) in zip(samples, samples[1:], strict=False):
+        if after_s <= tb:
+            return a + (b - a) * (after_s - ta) / (tb - ta)
+    return samples[-1][1]
+
+
+def _ego_accels(run: Run) -> list[tuple[float, float, float]]:
+    """``(t, acceleration along the heading, speed)`` at each of the ego's
+    ticks after the warm-up: the acceleration CARLA reports where the log
+    has it, otherwise the centred difference of the velocity along the
+    heading over the ticks either side (a centred difference is late by
+    nothing)."""
+    if run.accels:
+        out = []
+        for t, (ax, ay, _az), _plan, yaw_deg, v in run.accels:
+            yaw = math.radians(yaw_deg)
+            out.append((t, ax * math.cos(yaw) + ay * math.sin(yaw), v))
+        return out
+    track = run.tracks.get(run.ego, {})
+    times = sorted(track)
+    out = []
+    for a, b, c in zip(times, times[1:], times[2:], strict=False):
+        yaw = math.radians(track[b][3])
+        h = (math.cos(yaw), math.sin(yaw))
+        va = track[a][4] * h[0] + track[a][5] * h[1]
+        vc = track[c][4] * h[0] + track[c][5] * h[1]
+        out.append((b, (vc - va) / (c - a), math.hypot(track[b][4], track[b][5])))
+    return out
+
+
+def latency_errors(path: str) -> dict[str, Any] | None:
+    """Per run, how well the acceleration CARLA reports along the ego's
+    heading follows the acceleration its plans command
+    (`_commanded_accels`, from the plan in force, at the time into it) at each lag in
+    `LAGS_S`: the sum of the squared difference over the ticks the ego is
+    under way (above 1 m/s, where a commanded change of speed is one the
+    vehicle can make -- at rest a plan's braking does nothing) and no plan
+    in force was the fallback; and the period plans were made at."""
+    run = Run(path)
+    if run.ego is None or len(run.plans) < 2:
+        return None
+    commands = []
+    for (t, points), fallback in zip(run.plans, run.plan_fallback, strict=True):
+        samples = _commanded_accels(points)
+        if samples:
+            commands.append((t, samples, fallback))
+    if len(commands) < 2:
+        return None
+    times = [c[0] for c in commands]
+    sums = [0.0 for _ in LAGS_S]
+    n = 0
+    for t, along, v in _ego_accels(run):
+        if v <= 1.0:
+            continue
+        row = []
+        for lag in LAGS_S:
+            i = bisect.bisect_right(times, t - lag + 1e-9) - 1
+            if i < 0 or commands[i][2]:
+                break
+            row.append((along - _command_at(commands[i][1], t - lag - commands[i][0])) ** 2)
+        if len(row) < len(LAGS_S):
+            continue
+        for k, e in enumerate(row):
+            sums[k] += e
+        n += 1
+    gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
+    return {
+        "run": path,
+        "vehicle": run.ego_type,
+        "ticks": n,
+        "squared_error": sums,
+        "plan_period_s": sorted(gaps)[len(gaps) // 2] if gaps else None,
+    }
+
+
+def summarise_latency(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """By vehicle, the lag that best fits its response to its plans' commands
+    (`latency_errors`), refined between ticks on the parabola through the
+    best and its neighbours, the median period its plans were made at, and
+    the response time RSS reckons with: a hazard seen just after a plan was
+    made waits a period for the plan that answers it, which the vehicle then
+    responds to after the lag, known to the tick it is sampled at
+    (``rss_response_s`` = period + lag, not less than 0, + a tick).
+
+    A plan sets out from the acceleration the ego has (its jerk bound), so
+    its command agrees with the response as it sets out whatever the lag:
+    the fit is carried by how the commands change from plan to plan."""
+    by_vehicle: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in rows:
+        if r["ticks"]:
+            by_vehicle[r["vehicle"]].append(r)
+    table = {}
+    for vehicle, runs in sorted(by_vehicle.items()):
+        n = sum(r["ticks"] for r in runs)
+        rms = [math.sqrt(sum(r["squared_error"][k] for r in runs) / n) for k in range(len(LAGS_S))]
+        k = min(range(len(rms)), key=rms.__getitem__)
+        lag = LAGS_S[k]
+        if 0 < k < len(rms) - 1:
+            a, b, c = rms[k - 1], rms[k], rms[k + 1]
+            curve = a - 2 * b + c
+            if curve > 0:
+                lag += 0.5 * (a - c) / curve * (LAGS_S[1] - LAGS_S[0])
+        tick = LAGS_S[1] - LAGS_S[0]
+        periods = sorted(r["plan_period_s"] for r in runs if r["plan_period_s"])
+        period = periods[len(periods) // 2]
+        table[vehicle] = {
+            "lag_s": round(lag, 3),
+            "plan_period_s": round(period, 3),
+            "entry": math.ceil((max(lag, 0.0) + period + tick) * 1000.0 - 1e-6) / 1000.0,
+            "runs": len(runs),
+            "ticks": n,
+            "rms_by_lag_mps2": [round(e, 4) for e in rms],
+        }
+    return table
+
+
 # -- the command line ----------------------------------------------------------
 
 
@@ -855,7 +1005,7 @@ def _map(function: Any, items: list[Any], jobs: int) -> list[Any]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="what", required=True)
-    for name in ("position", "prediction", "accel"):
+    for name in ("position", "prediction", "accel", "latency"):
         p = sub.add_parser(name)
         p.add_argument("logs", nargs="*", help="trajectory logs, or directories of them")
         p.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
@@ -899,6 +1049,15 @@ def main(argv: list[str] | None = None) -> int:
         for c, values in summary["entry"].items():
             print(f'    "{c}": {values},  # {summary["samples"][c]} samples')
         print("unmeasured:", summary["unmeasured"], "skipped:", summary["skipped"])
+    elif args.what == "latency":
+        rows = [r for r in _map(latency_errors, log_files(args.logs), args.jobs) if r]
+        summary = summarise_latency(rows)
+        print("RSS_RESPONSE_S entries (plan period + lag of the response):")
+        for vehicle, s in summary.items():
+            print(
+                f'    "{vehicle}": {s["entry"]},  # period {s["plan_period_s"]} s + lag '
+                f'{s["lag_s"]} s; {s["runs"]} runs, {s["ticks"]} ticks'
+            )
     else:
         limits: dict[str, tuple[float, float, float]] = {}
         for campaign in args.campaign:
