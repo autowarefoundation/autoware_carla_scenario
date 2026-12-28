@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::StlDriverConfig;
 use crate::frenet::{dist, RouteTable, P2};
 use crate::perception::{disc_layout, discs_in_lane, shared_disc_count};
+use crate::road_users::RoadUserKind;
 use crate::rollout::abreast_gap_m;
 use crate::ruleset::RuleSet;
 use crate::signals::Signal;
@@ -159,6 +160,9 @@ pub struct VehicleBox {
     pub width_m: f64,
     /// `heading` is a stand-in for one the runtime could not report.
     pub heading_unknown: bool,
+    /// The kind of road user it is: what the RSS lateral safe distance
+    /// from it is reckoned from ([`PassGeometry::rss_abreast_m`]).
+    pub kind: RoadUserKind,
 }
 
 /// A box: its centre, unit heading along its length, length and width.
@@ -212,6 +216,10 @@ pub struct Obstacle {
     /// Cosine of the angle between it and the route, either way along; 0
     /// (across the lane) when its heading is unknown.
     pub alignment: f64,
+    /// How much further than the clearance `collision_free` keeps from it
+    /// abreast, m: the RSS lateral safe distance from a road user of its
+    /// kind ([`PassGeometry::rss_abreast_m`]), the largest of those joined.
+    pub rss_abreast_m: f64,
 }
 
 /// An [`Obstacle`] as the golden fixtures write it: its first box flat,
@@ -230,6 +238,12 @@ struct ObstacleFields {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     joined_boxes: Vec<BoxXY>,
     alignment: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    rss_abreast_m: f64,
+}
+
+fn is_zero(x: &f64) -> bool {
+    *x == 0.0
 }
 
 impl From<ObstacleFields> for Obstacle {
@@ -242,6 +256,7 @@ impl From<ObstacleFields> for Obstacle {
             half_width_m: f.half_width_m,
             boxes: std::iter::once(first).chain(f.joined_boxes).collect(),
             alignment: f.alignment,
+            rss_abreast_m: f.rss_abreast_m,
         }
     }
 }
@@ -263,6 +278,7 @@ impl From<Obstacle> for ObstacleFields {
             width_m,
             joined_boxes: boxes.collect(),
             alignment: o.alignment,
+            rss_abreast_m: o.rss_abreast_m,
         }
     }
 }
@@ -290,6 +306,7 @@ impl Obstacle {
         }
         self.rear_m = self.rear_m.min(next.rear_m);
         self.front_m = self.front_m.max(next.front_m);
+        self.rss_abreast_m = self.rss_abreast_m.max(next.rss_abreast_m);
         self.boxes.extend(next.boxes);
         self
     }
@@ -407,9 +424,10 @@ fn blocking(
         .iter()
         .map(|p| (p.1 - centre_offset).abs())
         .fold(f64::NEG_INFINITY, f64::max);
+    let rss_abreast_m = geometry.rss_abreast_m(a.kind);
     let blocks = straddles
         || near_edge < geometry.ego_half_width_m
-        || centre_offset.abs() < geometry.abreast_gap_m(half_width)
+        || centre_offset.abs() < geometry.abreast_gap_m(half_width, rss_abreast_m)
         || discs_in_lane(
             a.centre,
             a.heading,
@@ -438,6 +456,7 @@ fn blocking(
         } else {
             (ahead_s - centre_s).abs().min(1.0)
         },
+        rss_abreast_m,
     })
 }
 
@@ -551,9 +570,9 @@ pub struct PassGeometry {
     pub collision_margin_m: f64,
     /// How much further `collision_free` keeps from a road user standing
     /// beside the ego, the ego moving straight on, for the RSS lateral safe
-    /// distance: the largest of any kind with lateral bounds given
-    /// ([`crate::road_users::RoadUsers`]); 0 with none, m.
-    pub rss_abreast_m: f64,
+    /// distance, by kind ([`RoadUserKind::ALL`]'s order): 0 for a kind with
+    /// no lateral bounds given ([`crate::road_users::RoadUsers`]), m.
+    pub rss_abreast_by_kind_m: [f64; 4],
     pub footprint_max_inflation_m: f64,
     pub lead_capture_half_width_m: f64,
     /// The limits a move across is laid out within ([`taper_m`]): the
@@ -587,7 +606,7 @@ impl PassGeometry {
             ego_ahead_m: limits.ego_front_m() + limits.clearance_m(),
             ego_behind_m: limits.ego_rear_m() + limits.clearance_m(),
             collision_margin_m: limits.clearance_m(),
-            rss_abreast_m: rss_abreast_m(config),
+            rss_abreast_by_kind_m: RoadUserKind::ALL.map(|kind| rss_abreast_m(config, kind)),
             footprint_max_inflation_m: limits.footprint_max_inflation_m,
             lead_capture_half_width_m: limits.lead_capture_half_width_m,
             max_curvature_per_m: limits.max_curvature_per_m,
@@ -710,12 +729,22 @@ impl PassGeometry {
     /// an actor whose box reaches `half_width_m` across must be, abreast,
     /// for `collision_free` to hold: the two boxes' half widths and
     /// `collision_margin_m` between their sides (`rollout::abreast_gap_m`).
-    pub fn abreast_gap_m(&self, half_width_m: f64) -> f64 {
+    pub fn abreast_gap_m(&self, half_width_m: f64, rss_abreast_m: f64) -> f64 {
         abreast_gap_m(
             self.ego_half_width_m,
             half_width_m,
-            self.collision_margin_m + self.rss_abreast_m,
+            self.collision_margin_m + rss_abreast_m,
         )
+    }
+
+    /// How much further than the clearance `collision_free` keeps from a
+    /// road user of `kind` standing beside the ego, m.
+    pub fn rss_abreast_m(&self, kind: RoadUserKind) -> f64 {
+        let i = RoadUserKind::ALL
+            .iter()
+            .position(|k| *k == kind)
+            .expect("every kind is in ALL");
+        self.rss_abreast_by_kind_m[i]
     }
 
     /// How far before an obstacle's rear a pass of `shift_m` setting out
@@ -790,20 +819,18 @@ pub enum SetOut {
 }
 
 /// [`PassGeometry::rss_abreast_m`]: the RSS lateral safe distance from a road
-/// user at rest beside an ego moving straight on, for the kind that needs
-/// the most of those with lateral bounds given.
-fn rss_abreast_m(config: &StlDriverConfig) -> f64 {
-    use crate::road_users::{lateral_stop_s, lateral_travel_m, rss_lateral_m, RoadUserKind};
+/// user of `kind` at rest beside an ego moving straight on; 0 for a kind
+/// with no lateral bounds given.
+fn rss_abreast_m(config: &StlDriverConfig, kind: RoadUserKind) -> f64 {
+    use crate::road_users::{lateral_stop_s, lateral_travel_m, rss_lateral_m};
     let limits = &config.limits;
     let rho = limits.rss_response_s;
     let bound = limits.max_lat_accel_mps2;
     let ego = lateral_travel_m(0.0, bound, bound, rho);
     let beyond = lateral_stop_s(0.0, bound, bound, rho);
-    RoadUserKind::ALL
-        .into_iter()
-        .filter_map(|kind| config.road_users.of(kind).lateral())
-        .map(|other| rss_lateral_m(ego, other.travel_m(0.0, rho, beyond)))
-        .fold(0.0, f64::max)
+    config.road_users.of(kind).lateral().map_or(0.0, |other| {
+        rss_lateral_m(ego, other.travel_m(0.0, rho, beyond))
+    })
 }
 
 /// How far sideways to go round `obstacle`, positive left, unclipped
@@ -821,7 +848,8 @@ pub fn pass_shift(
     passing: &Passing,
 ) -> f64 {
     let boxes = geometry.ego_half_width_m + obstacle.half_width_m + passing.side_margin_m;
-    let collision = geometry.abreast_gap_m(obstacle.half_width_m) + CLEARANCE_EPSILON_M;
+    let collision =
+        geometry.abreast_gap_m(obstacle.half_width_m, obstacle.rss_abreast_m) + CLEARANCE_EPSILON_M;
     let gap = boxes.max(collision) + widen_m;
     if obstacle.offset_m >= 0.0 {
         // Parked on the left: go round it on the right.
@@ -1280,6 +1308,7 @@ mod tests {
             half_width_m: size / 2.0,
             boxes: vec![(centre, [1.0, 0.0], size, size)],
             alignment: 1.0,
+            rss_abreast_m: 0.0,
         };
         let shape = ActorShape::Box {
             centre,
@@ -1294,6 +1323,60 @@ mod tests {
     fn collision_free_at(config: &StlDriverConfig, x: f64, shift: f64, shape: &ActorShape) -> f64 {
         let ego = EgoBox::at([x, shift], [1.0, 0.0], &config.limits);
         box_distance(&ego, shape).0 - config.limits.clearance_m()
+    }
+
+    /// The RSS lateral distance a pass keeps is the one from the obstacle's
+    /// own kind: a parked car is not given a pedestrian's 1.944 m/s
+    /// sideways, and a kind with no bounds none. With a lateral acceleration
+    /// bound as well as the speed bound, a car at rest reaches only what the
+    /// ramp at it gives within the response, not the speed at once.
+    #[test]
+    fn the_rss_distance_abreast_is_the_obstacles_kinds() {
+        let mut config = StlDriverConfig::default();
+        config.road_users.vehicle_lateral_speed_max_mps = Some(1.8);
+        config.road_users.pedestrian_lateral_speed_max_mps = Some(1.944);
+        let rho = config.limits.rss_response_s;
+        let a = config.limits.max_lat_accel_mps2;
+        // The ego's own: a rho^2 / 2 in the response and as much again
+        // braking it out at the same bound, which takes rho.
+        let ego = a * rho * rho;
+        let geometry = PassGeometry::new(&config);
+        let close = |x: f64, y: f64| assert!((x - y).abs() < 1e-12, "{x} vs {y}");
+        close(
+            geometry.rss_abreast_m(RoadUserKind::Vehicle),
+            ego + 1.8 * 2.0 * rho,
+        );
+        close(
+            geometry.rss_abreast_m(RoadUserKind::Pedestrian),
+            ego + 1.944 * 2.0 * rho,
+        );
+        close(geometry.rss_abreast_m(RoadUserKind::Motorcycle), 0.0);
+        let car = VehicleBox {
+            centre: [20.0, 1.0],
+            heading: [1.0, 0.0],
+            speed_mps: 0.0,
+            length_m: 4.5,
+            width_m: 1.8,
+            heading_unknown: false,
+            kind: RoadUserKind::Vehicle,
+        };
+        let route: Vec<P2> = (0..=50).map(|i| [2.0 * i as f64, 0.0]).collect();
+        let table = RouteTable::build(&route, 1.0, 100.0, 0.0).unwrap();
+        let n_discs =
+            crate::perception::shared_disc_count([[4.5, 1.8]], geometry.footprint_max_inflation_m);
+        let obstacle = blocking(&car, &table, &geometry, n_discs).expect("in the way");
+        close(
+            obstacle.rss_abreast_m,
+            geometry.rss_abreast_m(RoadUserKind::Vehicle),
+        );
+        // A made-up 1 m/s^2 sideways: rho at it, then on at a rho for the
+        // rho the ego takes to brake out its own.
+        config.road_users.vehicle_lateral_accel_max_mps2 = Some(1.0);
+        let geometry = PassGeometry::new(&config);
+        close(
+            geometry.rss_abreast_m(RoadUserKind::Vehicle),
+            ego + 0.5 * rho * rho + rho * rho,
+        );
     }
 
     /// A: the shift is sized on the boxes `collision_free` measures, and
@@ -1334,7 +1417,7 @@ mod tests {
     /// Beside it, `blocking` reads the obstacle as in the way exactly where
     /// `collision_free` would not hold abreast of it.
     fn blocking_gap_holds(geometry: &PassGeometry, obstacle: &Obstacle) -> bool {
-        (geometry.abreast_gap_m(obstacle.half_width_m)
+        (geometry.abreast_gap_m(obstacle.half_width_m, obstacle.rss_abreast_m)
             - (geometry.ego_half_width_m + obstacle.half_width_m + geometry.collision_margin_m))
             .abs()
             < 1e-12
@@ -1371,6 +1454,7 @@ mod tests {
             half_width_m: 1.456,
             boxes: vec![([rear_m + 4.002, 0.65], [1.0, 0.0], 8.004, 2.912)],
             alignment: 1.0,
+            rss_abreast_m: 0.0,
         };
         let shift = pass_shift(&truck(6.44), &geometry, 0.0, passing);
         assert!((shift + 2.504).abs() < 1e-9, "{shift}");
@@ -1509,6 +1593,7 @@ mod tests {
                                 length_m: 4.6,
                                 width_m: 2.0,
                                 heading_unknown: false,
+                                kind: RoadUserKind::Vehicle,
                             };
                             let holds = band.holds(&actor, v, &table);
                             held += usize::from(holds);

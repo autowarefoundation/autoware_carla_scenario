@@ -352,6 +352,7 @@ pub fn actors_in_rig(actors: &[Actor], anchor: &Pose) -> Vec<crate::passing::Veh
                 length_m: a.size_m[0],
                 width_m: a.size_m[1],
                 heading_unknown: a.heading_unknown,
+                kind: a.kind(),
             }
         })
         .collect()
@@ -1035,7 +1036,8 @@ pub fn coming_from_behind(
                 (_, Some(&(t0, first)), Some(&(t1, last))) => {
                     let start = table.project(first).0;
                     let end = table.project(last).0;
-                    let gaining = t1 > t0 && (end - start) / ((t1 - t0) as f64 * dt) > ego_speed_mps;
+                    let gaining =
+                        t1 > t0 && (end - start) / ((t1 - t0) as f64 * dt) > ego_speed_mps;
                     start - radii[k] < clear_ahead && end - start > 0.5 && gaining
                 }
                 _ => false,

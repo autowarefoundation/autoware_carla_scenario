@@ -1173,6 +1173,7 @@ fn passing_case_obstacle(
                 length_m: num(&a["length_m"]),
                 width_m: num(&a["width_m"]),
                 heading_unknown: false,
+                kind: stl_driver_core::road_users::RoadUserKind::Vehicle,
             }
         })
         .collect();

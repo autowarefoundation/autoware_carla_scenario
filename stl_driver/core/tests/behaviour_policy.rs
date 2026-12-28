@@ -1287,6 +1287,7 @@ fn obstacle(
         half_width_m,
         boxes: vec![([0.0, 0.0], [1.0, 0.0], 0.0, 0.0)],
         alignment,
+        rss_abreast_m: 0.0,
     }
 }
 
@@ -1345,6 +1346,7 @@ fn vehicle(centre: P2, speed_mps: f64) -> VehicleBox {
         length_m: 3.9,
         width_m: 1.8,
         heading_unknown: false,
+        kind: stl_driver_core::road_users::RoadUserKind::Vehicle,
     }
 }
 
