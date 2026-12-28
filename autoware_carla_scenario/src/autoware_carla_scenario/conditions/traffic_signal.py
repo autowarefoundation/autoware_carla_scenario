@@ -124,9 +124,8 @@ class TrafficSignalCondition(BaseCondition):
                 logger.warning(
                     "TrafficSignalCondition [%s]: no traffic light actor found "
                     "for Lanelet2 regulatory element ID %d (neither by OpenDRIVE "
-                    "controller nor by the lanes ahead of a light's stop "
-                    "waypoint), so this condition cannot "
-                    "fire until one is.",
+                    "controller nor by the lanes its signal stops), so this "
+                    "condition cannot fire until one is.",
                     self.label,
                     self._lanelet2_id,
                 )
