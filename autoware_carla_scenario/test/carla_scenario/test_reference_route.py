@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Iterator
 
 import numpy as np
 import pytest
@@ -709,9 +709,9 @@ def test_a_whole_lanelet_id_given_as_a_float_is_read() -> None:
     assert MapRoute(lanelet_ids=(242.0,)).lanelet_ids == (242,)  # type: ignore[arg-type]
 
 
-def test_a_route_lanelet_the_map_lacks_is_refused_as_unplaceable() -> None:
-    """Not lanelet2's own RuntimeError, which the runner did not turn into
-    its MetricEvaluationError (#3186)."""
+@pytest.fixture
+def fixture_map() -> Iterator[None]:
+    """The fixture map (nishishinjuku) loaded through ``MapManager``."""
     from pathlib import Path
 
     from autoware_carla_scenario.coordinate.map_manager import MapManager
@@ -721,8 +721,7 @@ def test_a_route_lanelet_the_map_lacks_is_refused_as_unplaceable() -> None:
     mm = MapManager.get_instance()
     mm.initialize(data / "nishishinjuku_carla.xodr", data / "nishishinjuku.osm")
     try:
-        with pytest.raises(ValueError, match="lanelet 999999 is not on the map"):
-            MapRoute(lanelet_ids=(242, 999999), speed_kmh=30.0).resolve()
+        yield
     finally:
         # Release lanelet2 objects while the C++ runtime is still valid.
         mm._routing_graph = None
@@ -731,3 +730,75 @@ def test_a_route_lanelet_the_map_lacks_is_refused_as_unplaceable() -> None:
         mm._geo_origin = None
         mm._mgrs_offset = None
         MapManager.reset()
+
+
+@pytest.mark.usefixtures("fixture_map")
+def test_a_route_lanelet_the_map_lacks_is_refused_as_unplaceable() -> None:
+    """Not lanelet2's own RuntimeError, which the runner did not turn into
+    its MetricEvaluationError (#3186)."""
+    with pytest.raises(ValueError, match="lanelet 999999 is not on the map"):
+        MapRoute(lanelet_ids=(242, 999999), speed_kmh=30.0).resolve()
+
+
+@pytest.mark.usefixtures("fixture_map")
+def test_a_route_lanelet_that_does_not_follow_is_refused_as_unplaceable() -> None:
+    """#4363: 243 is the lane beside 242, not after it.  Chained, the route
+    jumped from 242's end back to 243's start, 28 m, and ran up the lane
+    beside; the runner turns the ValueError into its MetricEvaluationError."""
+    with pytest.raises(
+        ValueError,
+        match=r"^lanelet 243 does not start where lanelet 242 ends "
+        r"\(30\.2 m away, more than 8 m\)$",
+    ):
+        MapRoute(lanelet_ids=(242, 243), speed_kmh=36.0).resolve()
+
+
+@pytest.mark.parametrize(
+    "lanelets",
+    [
+        # A crosswalk in two pieces: 607 starts 1.4 m on from 124154's end,
+        # 0.6 m aside, and no routing graph links them.
+        (124154, 607),
+        # 581 follows the 0.56 m connector 543 after 306, left out.
+        (306, 581),
+        # 60 follows the 1 m connector 542 after 318, left out.
+        (318, 60),
+        # 456 starts 2.6 m beside where 256 ends: a step to the side, as a
+        # lane change, is no jump.
+        (256, 456),
+        # A walker round a corner, crosswalk to crosswalk: 598 starts 2.15 m
+        # from 597's end, turned 98 degrees; 599 3.8 m from 600's, 91.
+        (597, 598),
+        (600, 599),
+    ],
+    ids=[
+        "crosswalk",
+        "connector-0.56m",
+        "connector-1m",
+        "sideways-2.6m",
+        "corner-2.15m",
+        "corner-3.8m",
+    ],
+)
+@pytest.mark.usefixtures("fixture_map")
+def test_a_route_of_lanelets_that_start_where_the_last_ends_is_placed(
+    lanelets: tuple[int, int],
+) -> None:
+    """#4363's check is geometric: lanelets a few metres short of touching
+    still join, as master placed them, with no step of the 8 m a jump is."""
+    placed = MapRoute(lanelet_ids=lanelets, speed_kmh=5.0).resolve()
+
+    steps = np.hypot(*np.diff(np.asarray(placed.points), axis=0).T)
+    assert steps.max() < 8.0
+
+
+@pytest.mark.usefixtures("fixture_map")
+def test_a_route_of_consecutive_lanelets_runs_on_without_a_jump() -> None:
+    """242 and on through the junction along 460, which follows it (the
+    docs' example): no step between the route's points is a jump."""
+    placed = MapRoute(lanelet_ids=(242, 460), speed_kmh=36.0).resolve()
+
+    steps = np.hypot(*np.diff(np.asarray(placed.points), axis=0).T)
+    assert steps.max() < 2.5
+    assert placed.times_s is not None
+    assert placed.times_s[-1] == pytest.approx(steps.sum() / 10.0, rel=0.05)

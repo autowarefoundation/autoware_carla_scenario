@@ -16,6 +16,15 @@ before the action stood by is not measured across that wait).  A clock that
 has gone back -- a new run -- starts over too, and so does a walker teleported
 (put where its walk starts, brought in from under the map): that is no walk to
 measure.
+
+A reader made ``consecutive`` -- every condition that reads a walker's
+velocity -- also starts a walker over where it was last read more than a
+tick ago (:data:`GAP_TICKS` of the reader's tick, the shortest time it has
+seen between two reads): a condition does not read its walker on the ticks
+it is absent, hidden under the map or its guards do not hold, and the move
+across those ticks is an average over the gap, not a speed (#4359).  Such
+a walker is not known yet until it is read again on the next tick, as the
+adversity scene measures a walker afresh after ticks with no scene (#4128).
 """
 
 from __future__ import annotations
@@ -29,6 +38,7 @@ if TYPE_CHECKING:
     import typesafe_carla.carla as carla
 
 __all__ = [
+    "GAP_TICKS",
     "HIDDEN_BELOW_M",
     "TELEPORT_MPS",
     "WalkerVelocities",
@@ -62,6 +72,11 @@ def simulated_seconds(world: "carla.World") -> Optional[float]:
 TELEPORT_MPS: float = 15.0
 #: Slower than this (m/s) a walker reports standing (see :meth:`velocity`).
 _STILL_MPS: float = 1e-6
+#: A ``consecutive`` reader's walker last read longer ago than this many of
+#: the reader's ticks was skipped since: it starts over (#4359).  Half a tick
+#: of slack for a clock's rounding, as the adversity scene allows its frames
+#: (#4128).
+GAP_TICKS: float = 1.5
 
 
 class WalkerVelocities:
@@ -73,19 +88,64 @@ class WalkerVelocities:
     than :data:`TELEPORT_MPS`, or out of the world below
     :data:`HIDDEN_BELOW_M`), there is nothing to measure from: it reads what
     CARLA reports.  Asked again at the same time, the same as before.
+
+    Args:
+        consecutive: Measure a walker only across consecutive ticks: one last
+            read more than :data:`GAP_TICKS` of this reader's tick ago (the
+            shortest time between two of its reads, learnt from the second
+            read on) has nothing to measure from either (:meth:`spans_gap`).
+            For a reader that skips ticks -- a condition is not read while
+            its entity is absent or hidden (#4359).  A reader that reads on
+            a cadence of its own (a recorder, the renderer) leaves it off and
+            measures across however long it waited.
     """
 
     #: Each walker's last place and the velocity read there, by actor id:
     #: ``(elapsed, x, y, z, vx, vy, vz, measured)``, *measured* whether the
     #: velocity was measured rather than reported.
     _placed: dict[int, tuple[float, float, float, float, float, float, float, bool]]
+    #: Whether a walker is measured only across consecutive ticks.
+    _consecutive: bool
+    #: The time of this reader's last read (any walker's), and its tick: the
+    #: shortest time it has seen between two reads (``None`` until then).
+    _last_read: Optional[float]
+    _tick: Optional[float]
 
-    def __init__(self) -> None:
+    def __init__(self, *, consecutive: bool = False) -> None:
         self._placed = {}
+        self._consecutive = bool(consecutive)
+        self._last_read = None
+        self._tick = None
 
     def clear(self) -> None:
-        """Forget every walker (a run ended)."""
+        """Forget every walker, and the reader's tick (a run ended)."""
         self._placed.clear()
+        self._last_read = None
+        self._tick = None
+
+    def spans_gap(self, span: float) -> bool:
+        """Whether *span* (s) since a walker's last read is longer than this
+        ``consecutive`` reader's tick allows (:data:`GAP_TICKS`): the reader
+        skipped the walker meanwhile, and what it read then is no tick
+        before.  Always ``False`` for a reader that is not ``consecutive``,
+        and before its tick is known."""
+        if not self._consecutive or self._tick is None:
+            return False
+        tick: float = self._tick
+        return span > GAP_TICKS * tick
+
+    def _clock(self, now: float) -> None:
+        """Learn this reader's tick from a read at *now*."""
+        if self._last_read is not None:
+            last: float = self._last_read
+            if now < last:
+                # The clock went back (a new run): its tick is learnt afresh.
+                self._tick = None
+            elif now > last:
+                step = now - last
+                if self._tick is None or step < self._tick:
+                    self._tick = step
+        self._last_read = now
 
     def forget(self, actor_id: int) -> None:
         """Forget walker *actor_id* (it is gone)."""
@@ -102,6 +162,8 @@ class WalkerVelocities:
         if elapsed is None:
             return reported, False
         now: float = elapsed
+        if self._consecutive:
+            self._clock(now)
         if location is None:
             location = walker.get_location()
         key = int(walker.id)
@@ -115,6 +177,7 @@ class WalkerVelocities:
                 return Vector3(vx, vy, vz), was
             if (
                 span > 0.0
+                and not self.spans_gap(span)
                 and z >= HIDDEN_BELOW_M
                 and float(location.z) >= HIDDEN_BELOW_M
             ):

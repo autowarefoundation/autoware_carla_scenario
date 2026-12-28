@@ -223,6 +223,11 @@ class TestFactories:
             "autoware_carla_scenario.coordinate.transform.lanelet_length",
             lambda lanelet_id: {1: 10.0, 2: 4.0}[lanelet_id],
         )
+        followed: list[tuple[int, int]] = []
+        monkeypatch.setattr(
+            "autoware_carla_scenario.coordinate.transform.check_lanelet_follows",
+            lambda previous, lanelet: followed.append((previous, lanelet)),
+        )
         trajectory = authored_trajectory(
             "lanelets", lanelet_ids=[1, 2], speed_kmh=36.0, lateral_offset_m=0.5
         )
@@ -233,6 +238,8 @@ class TestFactories:
         assert Lanelet2Pose(2, 0.0, 0.5) not in positions
         # 14 m at 10 m/s.
         assert trajectory.vertices[-1].time == pytest.approx(1.4)
+        # Lanelet 2 is checked to follow lanelet 1 (#4363).
+        assert followed == [(1, 2)]
 
     def test_a_lanelet_path_without_a_speed_is_untimed(
         self, monkeypatch: pytest.MonkeyPatch

@@ -310,6 +310,54 @@ def lanelet_length(lanelet_id: int) -> float:
     return float(lanelet2.geometry.length(lanelet2.geometry.to2D(lanelet.centerline)))
 
 
+#: How far (m) the next lanelet of a route of lanelets may start from where
+#: the one before it ends (:func:`check_lanelet_follows`): enough for a walker
+#: turning a corner from one crosswalk to the next (3.8 m on the fixture map),
+#: not for the lane beside, which starts back where the previous one started
+#: (#4363: 30 m back).
+LANELET_JOIN_MAX_GAP_M = 8.0
+
+
+def check_lanelet_follows(previous_id: int, lanelet_id: int) -> None:
+    """Refuse lanelet *lanelet_id* as the next one after *previous_id* on a
+    route of lanelets where the path would jump: unless it starts within
+    :data:`LANELET_JOIN_MAX_GAP_M` of where that one ends (#4363).
+
+    A path along their centrelines runs straight on from the previous one's
+    end to the next one's start.  Lanelets that share the points where one
+    ends and the other begins (:func:`lanelet2.geometry.follows`) join at
+    once; otherwise the next one's centreline must start within the gap of
+    the previous one's end.  It is geometry, not a routing graph: it does
+    not depend on who goes along the path -- a walker's crosswalks, which no
+    graph links, join round a corner -- and a step to the side, a short
+    lanelet left out or a turn onto the lane the other way is a continuous
+    path, not refused.  The lane beside that starts back where the previous
+    one started is a jump, and refused.
+
+    Raises:
+        ValueError: A lanelet the loaded map does not have, or one that does
+            not start within the gap of where *previous_id* ends (or whose
+            distance from it is no finite number), naming the pair.
+    """
+    layer = MapManager.get_instance().lanelet_map.laneletLayer
+    for checked in (previous_id, lanelet_id):
+        if not layer.exists(checked):
+            raise ValueError(f"lanelet {checked} is not on the map")
+    previous = layer[previous_id]
+    lanelet = layer[lanelet_id]
+    if lanelet2.geometry.follows(previous, lanelet):
+        return
+    end = previous.centerline[len(previous.centerline) - 1]
+    start = lanelet.centerline[0]
+    gap = math.hypot(float(start.x) - float(end.x), float(start.y) - float(end.y))
+    # Not "gap > max": a NaN gap compares false, and is refused too.
+    if not gap <= LANELET_JOIN_MAX_GAP_M:
+        raise ValueError(
+            f"lanelet {lanelet_id} does not start where lanelet {previous_id} "
+            f"ends ({gap:.1f} m away, more than {LANELET_JOIN_MAX_GAP_M:g} m)"
+        )
+
+
 def route_road_ids(lanelet_ids: list[int]) -> list[str]:
     """The OpenDRIVE roads a route of lanelets runs on, each once, in order.
 
