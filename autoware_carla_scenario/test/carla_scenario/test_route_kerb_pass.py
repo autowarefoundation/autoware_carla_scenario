@@ -36,6 +36,7 @@ from autoware_carla_scenario.trajectory.authoring import (
     parse_route_vertices,
     route_pose,
 )
+from autoware_carla_scenario.trajectory.gap import Box, settle_gap
 from autoware_carla_scenario.trajectory.model import (
     RouteCrossingPose,
     RouteLanePose,
@@ -445,6 +446,36 @@ class TestThePose:
         assert placed.lanelet_id == rm.W_IN2
         assert placed.t == pytest.approx(-(INNER + BIKE_W / 2))
 
+    def test_it_takes_a_gap_too(self) -> None:
+        # A cyclist 3 m behind the bus's box, riding the kerb-side room:
+        # the gap settles the ds, the offset stays kerb_pass.
+        text = "lane ds=20 offset=kerb_pass side=kerb anchor=start gap=-3"
+        (row,) = parse_route_vertices(text)
+        assert format_route_vertices([row]) == text
+        pose = route_pose(row)
+        assert pose == RouteLanePose(
+            ds=20.0, offset="kerb_pass", side="kerb", anchor="start", gap=-3.0
+        )
+        bus, bike = Box(5.275, EGO_W / 2), Box(0.9, BIKE_W / 2)
+        assert isinstance(pose, RouteLanePose)
+        settled = settle_gap(pose, bike, bus)
+        assert isinstance(settled, RouteLanePose)
+        assert settled.gap is None
+        assert settled.offset == "kerb_pass" and settled.side == "kerb"
+        assert settled.ds == pytest.approx(20.0 - 3.0 - 5.275 - 0.9)
+        road = _road("road_shoulder")
+        frame, _spec = _frame(road, _search(**_kerb()))
+        with pytest.raises(ValueError, match="gap"):
+            resolve_route_pose(pose, frame)
+        placed = resolve_route_pose(settled, frame)
+        assert isinstance(placed, Lanelet2Pose)
+        assert placed.t == pytest.approx(-(INNER + LANE_HALF + SHOULDER_W) / 2)
+        unset = resolve_route_pose(RouteLanePose(ds=settled.ds, anchor="start"), frame)
+        assert isinstance(unset, Lanelet2Pose)
+        assert (placed.lanelet_id, placed.s) == pytest.approx(
+            (unset.lanelet_id, unset.s)
+        )
+
     def test_without_the_route_s_kerb_pass_it_is_refused(self) -> None:
         road = _road("road_shoulder")
         frame, _spec = _frame(road, _search(ego_width_m=EGO_W))
@@ -507,6 +538,18 @@ class TestTheValidator:
     def test_a_kerb_pass_without_the_ego_s_width_is_an_error(self) -> None:
         issues = _issues({"kerb_pass": {"width_m": BIKE_W, "clearance_m": CLEARANCE}})
         assert any("kerb_pass needs ego_width_m" in i for i in issues), issues
+
+    def test_a_lane_pose_with_a_gap_takes_it(self) -> None:
+        raw = yaml.safe_load(_DOCUMENT)
+        raw["route"].update(_kerb(to_anchor="junction:0:entry"))
+        (action,) = raw["actions"]
+        action["params"]["route_vertices"] = (
+            "lane anchor=junction:0:entry ds=-30 gap=-3 offset=kerb_pass side=kerb\n"
+            + action["params"]["route_vertices"]
+        )
+        report = validate_document(ScenarioDocument.model_validate(raw))
+        issues = [f"{i.path}: {i.message}" for i in report.errors]
+        assert not [i for i in issues if "route_vertices" in i], issues
 
     def test_its_anchors_must_be_in_the_pattern(self) -> None:
         issues = _issues(_kerb(to_anchor="junction:3:entry"))

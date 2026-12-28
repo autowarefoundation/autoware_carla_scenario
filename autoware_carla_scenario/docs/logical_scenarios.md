@@ -497,6 +497,11 @@ cyclist's vertices `lane ... offset=kerb_pass side=opposite`.
   `kerb_pass`, no `ego_width_m`, or a `kerb_pass` on the other side, is
   refused by the validator; a run that
   places such a pose anyway raises, naming it.
+* **With a gap.** A `lane` vertex may carry `gap=` (and `ref=`) as well
+  ([Gaps between boxes](#gaps-between-boxes-gap-and-ref)): the gap settles
+  where along the route it is (`lane anchor=junction:0:entry ds=-30 gap=-3
+  offset=kerb_pass side=kerb`: its front 3 m behind the ego's rear), and
+  `offset=kerb_pass` where across, at that point.
 
 The numbers are the specification's: `ego_width_m` the specified vehicle's
 width, `clearance_m` the requirement's, `width_m` the road user's size range,
