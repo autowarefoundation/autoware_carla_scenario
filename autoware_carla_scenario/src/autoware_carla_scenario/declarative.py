@@ -590,7 +590,9 @@ class DeclarativeScenario(BaseScenario):
 
         manager = MapManager.get_instance()
         lanelet_map, routing_graph = manager.lanelet_map, manager.routing_graph
-        spec = parse_route_search(search.to_sweep_dict())
+        # With the anchors the document reads on its route, as the
+        # expansion's sweep.route has them: the matches skipped agree.
+        spec = parse_route_search(self._document.route_search_dict() or {})
         if spec.ego_width_m is not None:
             self._check_ego_width(spec.ego_width_m)
         match = RouteMatch.from_config(self._config.route or {})
@@ -688,6 +690,7 @@ class DeclarativeScenario(BaseScenario):
             routing_graph,
             frame=placed_on,
             kerb_pass=spec.kerb_pass,
+            ego_length_m=spec.ego_length_m,
         )
         self._route_match = match
         logger.info(

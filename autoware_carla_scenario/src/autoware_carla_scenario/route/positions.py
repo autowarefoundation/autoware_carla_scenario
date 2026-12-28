@@ -178,21 +178,32 @@ def junction_stop_s(frame: RouteFrame, index: int) -> float:
     stops there, not at ``junction:K:entry``.  Of several, the one nearest
     the junction.
 
+    The lines are read as the route search reads a lane segment's
+    ``stop_line`` / ``traffic_light_stop_line``
+    (:meth:`~.search._Search._stop_lines_hold`): at the end of the route's
+    lanelets before the junction's first, summed from the map, and with the
+    clearance of the frame's ego (:func:`~.stop_index.light_clearance_m`).
+    Not at the match's ``junction:K:entry``, whose segment ends a case
+    carries rounded (:meth:`~.model.RouteMatch.to_config`): a rounded end
+    past a line at the junction lanelet's start would miss it, on a route
+    the search matched for it.
+
     Raises:
         ValueError: If the route has no such junction, or no stop line there.
     """
-    from .stop_index import STOP_KINDS  # noqa: PLC0415
+    from .stop_index import STOP_KINDS, light_clearance_m  # noqa: PLC0415
 
-    entry = frame.match.anchor_s(f"junction:{index}:entry")
     first = frame.match.junction(index).lanelet_ids[0]
     ids = [int(lanelet.id) for lanelet in frame.lanelets]
     split = ids.index(first)
-    # Along the route's lanelets from the first one's start.
-    at = frame.match.start_s + entry
+    lane = frame.lanelets[:split]
+    # Along the route's lanelets from the first one's start, as the search
+    # sums a lane segment's end.
+    at = math.fsum(frame.features.length(lanelet) for lanelet in lane)
     found = frame.features.stop_lines.ending_at(
-        frame.lanelets[:split],
+        lane,
         at,
-        0.0,
+        light_clearance_m(frame.ego_length_m),
         into=frame.lanelets[split:],
         kinds=STOP_KINDS,
     )

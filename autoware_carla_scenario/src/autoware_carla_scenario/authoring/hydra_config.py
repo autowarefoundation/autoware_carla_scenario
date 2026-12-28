@@ -1071,7 +1071,9 @@ def build_scenario_config(
         scenario["route_exclude"] = MAP_EXCLUSION_REF
         config["sweep"] = _merge_sweeps(
             {
-                "route": _escaped(document.route.to_sweep_dict()),
+                # With the anchors the scenario reads on it: a match on
+                # which one does not resolve makes no case.
+                "route": _escaped(document.route_search_dict()),
                 "exclude": {key: MAP_EXCLUSION_REF for key in ROUTE_EXCLUDED_KEYS},
             },
             document_sweep_dict(document),
