@@ -1246,10 +1246,13 @@ fn goes_round_two_cars_parked_one_after_the_other() {
 
 /// [`goes_round_two_cars_parked_one_after_the_other`] on a road reaching
 /// little beyond the next lane, the second car nearer the lane's centre
-/// than the first: kept on the road, the pass goes by the second close.
-/// (Only the first was excused as what was gone round: the second, close
-/// beside the ego, held it up as if it were in the way, and the ego came
-/// to a stand beside the two for ever.)
+/// than the first: with room for the shift beside both, the pass goes by
+/// the second too. (Only the first was excused as what was gone round: the
+/// second, close beside the ego, held it up as if it were in the way, and
+/// the ego came to a stand beside the two for ever.) On a road leaving
+/// less than the clearance beside them, the ego does not go round: what is
+/// gone round is excused from `collision_free`, and the pass cut back to
+/// the road went by 0.55 m from a car the clearance asked 0.94 m of.
 #[test]
 fn goes_round_two_cars_parked_one_after_the_other_on_a_narrow_road() {
     let mut config = common::ego_config();
@@ -1259,18 +1262,20 @@ fn goes_round_two_cars_parked_one_after_the_other_on_a_narrow_road() {
             Vehicle::at(first[0], first[1], 0.0, 0.0),
             Vehicle::at(second[0], second[1], 0.0, 0.0),
         ];
-        let run = round_parked_cars(
-            config.clone(),
-            6.5,
-            &parked,
-            Ground::Extents([2.8, 3.0]),
-            Vec::new(),
-            400,
-            |_, _| true,
-        );
-        let case = format!("{first:?} and {second:?}: {run:?}");
-        assert!(run.nearest > 0.3, "{case}");
-        assert!(run.final_x > second[0] + 10.0, "never got by: {case}");
+        for (left, gets_by) in [(3.7, true), (2.8, false)] {
+            let run = round_parked_cars(
+                config.clone(),
+                6.5,
+                &parked,
+                Ground::Extents([left, 3.0]),
+                Vec::new(),
+                400,
+                |_, _| true,
+            );
+            let case = format!("{first:?} and {second:?}, {left} m left: {run:?}");
+            assert!(run.nearest > 0.3, "{case}");
+            assert_eq!(run.final_x > second[0] + 10.0, gets_by, "{case}");
+        }
     }
 }
 

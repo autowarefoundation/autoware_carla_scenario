@@ -61,9 +61,6 @@ pub struct Passing {
     /// [`PassClearance::centre_gap_m`]). 0, the default, is no requirement.
     #[serde(with = "crate::jsonf::num")]
     pub side_margin_m: f64,
-    /// Largest shift asked for, m: about a lane.
-    #[serde(with = "crate::jsonf::num")]
-    pub max_shift_m: f64,
     /// Magnitude of the gate columns.
     #[serde(with = "crate::jsonf::num")]
     pub gate: f64,
@@ -79,7 +76,6 @@ impl Default for Passing {
             aside_m: 0.3,
             aligned_deg: 30.0,
             side_margin_m: 0.0,
-            max_shift_m: 3.5,
             gate: 10.0,
         }
     }
@@ -103,7 +99,6 @@ impl Passing {
             ("stopped_speed_mps", self.stopped_speed_mps),
             ("reach_m", self.reach_m),
             ("aligned_deg", self.aligned_deg),
-            ("max_shift_m", self.max_shift_m),
             ("gate", self.gate),
         ] {
             if !value.is_finite() || value <= 0.0 {
@@ -197,6 +192,41 @@ pub fn share_a_box(a: &[BoxXY], b: &[BoxXY]) -> bool {
         .any(|&(p, ..)| b.iter().any(|&(q, ..)| dist(p, q) < SAME_BOX_M))
 }
 
+/// How far the road lets the ego's centreline go either side of the route,
+/// along it: at each route waypoint's station, its drivable extent there
+/// less the ego's half width and `road_edge_margin_m` (as
+/// [`crate::road::offsets_on_road`] keeps offsets on the road). With no map
+/// (`Default`) there is no bound.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ShiftRoom {
+    pub stations_m: Vec<f64>,
+    pub left_m: Vec<f64>,
+    pub right_m: Vec<f64>,
+}
+
+impl ShiftRoom {
+    /// The least room to the left (`left`) or the right over stations
+    /// `from_m` to `to_m`, and at the waypoints either side of that span,
+    /// m: infinite where the map gives none.
+    pub fn over(&self, from_m: f64, to_m: f64, left: bool) -> f64 {
+        let side = if left { &self.left_m } else { &self.right_m };
+        let n = self.stations_m.len();
+        let first = self
+            .stations_m
+            .iter()
+            .rposition(|s| *s <= from_m)
+            .unwrap_or(0);
+        let last = self
+            .stations_m
+            .iter()
+            .position(|s| *s >= to_m)
+            .unwrap_or(n.saturating_sub(1));
+        (first..=last.max(first))
+            .filter_map(|i| side.get(i).copied())
+            .fold(f64::INFINITY, f64::min)
+    }
+}
+
 /// A stopped vehicle in our corridor, in the route's Frenet frame.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(from = "ObstacleFields", into = "ObstacleFields")]
@@ -220,6 +250,9 @@ pub struct Obstacle {
     /// abreast, m: the RSS lateral safe distance from a road user of its
     /// kind ([`PassGeometry::rss_abreast_m`]), the largest of those joined.
     pub rss_abreast_m: f64,
+    /// The largest shift the road leaves the ego on the side it goes round
+    /// it, beside it ([`ShiftRoom::over`]): infinite where no map says, m.
+    pub max_shift_m: f64,
 }
 
 /// An [`Obstacle`] as the golden fixtures write it: its first box flat,
@@ -240,6 +273,8 @@ struct ObstacleFields {
     alignment: f64,
     #[serde(default, skip_serializing_if = "is_zero")]
     rss_abreast_m: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_shift_m: Option<f64>,
 }
 
 fn is_zero(x: &f64) -> bool {
@@ -257,6 +292,7 @@ impl From<ObstacleFields> for Obstacle {
             boxes: std::iter::once(first).chain(f.joined_boxes).collect(),
             alignment: f.alignment,
             rss_abreast_m: f.rss_abreast_m,
+            max_shift_m: f.max_shift_m.unwrap_or(f64::INFINITY),
         }
     }
 }
@@ -279,6 +315,7 @@ impl From<Obstacle> for ObstacleFields {
             joined_boxes: boxes.collect(),
             alignment: o.alignment,
             rss_abreast_m: o.rss_abreast_m,
+            max_shift_m: o.max_shift_m.is_finite().then_some(o.max_shift_m),
         }
     }
 }
@@ -307,6 +344,7 @@ impl Obstacle {
         self.rear_m = self.rear_m.min(next.rear_m);
         self.front_m = self.front_m.max(next.front_m);
         self.rss_abreast_m = self.rss_abreast_m.max(next.rss_abreast_m);
+        self.max_shift_m = self.max_shift_m.min(next.max_shift_m);
         self.boxes.extend(next.boxes);
         self
     }
@@ -351,6 +389,31 @@ pub fn find_stopped_obstacle(
     geometry: &PassGeometry,
     passing: &Passing,
 ) -> Option<Obstacle> {
+    find_stopped_obstacle_in(
+        actors,
+        table,
+        station0_m,
+        speed_mps,
+        under_way,
+        geometry,
+        passing,
+        &ShiftRoom::default(),
+    )
+}
+
+/// [`find_stopped_obstacle`] on a road that leaves the ego `room` to go
+/// round in.
+#[allow(clippy::too_many_arguments)]
+pub fn find_stopped_obstacle_in(
+    actors: &[VehicleBox],
+    table: &RouteTable,
+    station0_m: f64,
+    speed_mps: f64,
+    under_way: bool,
+    geometry: &PassGeometry,
+    passing: &Passing,
+    room: &ShiftRoom,
+) -> Option<Obstacle> {
     // Laid out as perception lays out every actor in view.
     let n_discs = shared_disc_count(
         actors.iter().map(|a| [a.length_m, a.width_m]),
@@ -359,13 +422,12 @@ pub fn find_stopped_obstacle(
     let mut found: Vec<Obstacle> = actors
         .iter()
         .filter(|a| a.speed_mps <= passing.stopped_speed_mps)
-        .filter_map(|a| blocking(a, table, geometry, n_discs))
+        .filter_map(|a| blocking(a, table, geometry, n_discs, room))
         .collect();
     // `sort_by` is stable: of equal rears, the first actor leads.
     found.sort_by(|a, b| a.rear_m.total_cmp(&b.rear_m));
-    let shift = |o: &Obstacle| {
-        pass_shift(o, geometry, 0.0, passing).clamp(-passing.max_shift_m, passing.max_shift_m)
-    };
+    let shift =
+        |o: &Obstacle| pass_shift(o, geometry, 0.0, passing).clamp(-o.max_shift_m, o.max_shift_m);
     let merge_gap_m = |first: &Obstacle, next: &Obstacle| {
         geometry.merge_gap_m(shift(first), shift(next), speed_mps)
     };
@@ -401,6 +463,7 @@ fn blocking(
     table: &RouteTable,
     geometry: &PassGeometry,
     n_discs: usize,
+    room: &ShiftRoom,
 ) -> Option<Obstacle> {
     let projected = corners(a.centre, a.heading, a.length_m, a.width_m).map(|c| table.project(c));
     let rear = projected.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
@@ -457,6 +520,13 @@ fn blocking(
             (ahead_s - centre_s).abs().min(1.0)
         },
         rss_abreast_m,
+        // Gone round on the side away from its centre: the right of one
+        // on the left.
+        max_shift_m: room.over(
+            rear - geometry.ego_ahead_m,
+            front + geometry.ego_behind_m,
+            centre_offset < 0.0,
+        ),
     })
 }
 
@@ -677,13 +747,25 @@ impl PassGeometry {
         v * v / (2.0 * self.stop_brake_mps2) + v * self.stop_ramp_s
     }
 
+    /// How much further across than its half width the ego's box reaches
+    /// from the rig turned to any heading: a corner, at most
+    /// `hypot(max(front, rear), half width)` from the rig, m. The most a
+    /// bend beside an obstacle can ask a pass to widen by
+    /// ([`least_clearing_widen`]).
+    pub fn turned_reach_m(&self) -> f64 {
+        self.ego_front_m
+            .max(self.ego_rear_m)
+            .hypot(self.ego_half_width_m)
+            - self.ego_half_width_m
+    }
+
     /// How far behind `obstacle`'s rear the ego's rig waits while a pass
     /// round it is pending: where a pass setting out from rest still takes
     /// its whole shift on before the ego's box comes within
     /// `collision_margin_m` of it, m ([`PassGeometry::lead_in_m`] at rest).
     pub fn hold_back_m(&self, obstacle: &Obstacle, passing: &Passing) -> f64 {
         let shift = pass_shift(obstacle, self, 0.0, passing)
-            .clamp(-passing.max_shift_m, passing.max_shift_m);
+            .clamp(-obstacle.max_shift_m, obstacle.max_shift_m);
         self.lead_in_m(shift, 0.0)
     }
 
@@ -936,11 +1018,21 @@ pub fn pass_shift(
 }
 
 /// Whether `obstacle` is parked: off the centre of the lane, along it, and
-/// passable within the largest shift (`is_parked`).
+/// passable within the room the road leaves beside it (`is_parked`).
+/// Passable is the ego's box abreast of it, the shift cut back to that room,
+/// keeping `collision_margin_m` from its box -- the floor `collision_free`
+/// holds every plan to. What a shift asks for beyond that (the side margin,
+/// the RSS distance abreast) the road may cut back, as
+/// [`crate::road::offsets_on_road`] cuts a pass back, and `collision_free`
+/// judges the plans that drive it.
 pub fn is_parked(obstacle: &Obstacle, geometry: &PassGeometry, passing: &Passing) -> bool {
+    let shift = pass_shift(obstacle, geometry, 0.0, passing)
+        .clamp(-obstacle.max_shift_m, obstacle.max_shift_m);
+    let abreast =
+        (obstacle.offset_m - shift).abs() - geometry.ego_half_width_m - obstacle.half_width_m;
     obstacle.aside() >= passing.aside_m
         && obstacle.alignment.abs() >= passing.aligned_deg.to_radians().cos()
-        && pass_shift(obstacle, geometry, 0.0, passing).abs() <= passing.max_shift_m
+        && abreast >= geometry.collision_margin_m - BOX_ROUNDING_M
 }
 
 /// How often over its horizon [`way_round_is_clear`] looks, s.
@@ -1245,7 +1337,7 @@ impl PassProfile {
         passing: &Passing,
     ) -> PassProfile {
         let shift = pass_shift(obstacle, geometry, widen_m, passing)
-            .clamp(-passing.max_shift_m, passing.max_shift_m);
+            .clamp(-obstacle.max_shift_m, obstacle.max_shift_m);
         let full_from = obstacle.rear_m - geometry.ego_ahead_m;
         let ramp_on_from = ramp_from_m.max(obstacle.rear_m - geometry.lead_in_m(shift, speed_mps));
         let off_taper = geometry.taper_m(shift, speed_mps);
@@ -1437,6 +1529,7 @@ mod tests {
             boxes: vec![(centre, [1.0, 0.0], size, size)],
             alignment: 1.0,
             rss_abreast_m: 0.0,
+            max_shift_m: f64::INFINITY,
         };
         let shape = ActorShape::Box {
             centre,
@@ -1492,7 +1585,8 @@ mod tests {
         let table = RouteTable::build(&route, 1.0, 100.0, 0.0).unwrap();
         let n_discs =
             crate::perception::shared_disc_count([[4.5, 1.8]], geometry.footprint_max_inflation_m);
-        let obstacle = blocking(&car, &table, &geometry, n_discs).expect("in the way");
+        let obstacle =
+            blocking(&car, &table, &geometry, n_discs, &ShiftRoom::default()).expect("in the way");
         close(
             obstacle.rss_abreast_m,
             geometry.rss_abreast_m(RoadUserKind::Vehicle),
@@ -1549,6 +1643,60 @@ mod tests {
             < 1e-12
     }
 
+    /// The room a pass round an obstacle has is the road's beside it, on
+    /// the side it goes round: the least over the stations its box is
+    /// abreast of, the waypoints either side included; none with no map.
+    #[test]
+    fn the_room_to_go_round_is_the_roads_beside_the_obstacle() {
+        let room = ShiftRoom {
+            stations_m: (0..10).map(|i| i as f64 * 2.0).collect(),
+            left_m: vec![3.0, 3.0, 3.0, 2.0, 2.5, 2.5, 1.0, 3.0, 3.0, 3.0],
+            right_m: vec![0.5; 10],
+        };
+        // Stations 7 to 11: the waypoints at 6 to 12.
+        assert_eq!(room.over(7.0, 11.0, true), 1.0);
+        assert_eq!(room.over(7.0, 10.0, true), 2.0);
+        assert_eq!(room.over(0.5, 3.0, true), 3.0);
+        assert_eq!(room.over(7.0, 11.0, false), 0.5);
+        assert_eq!(ShiftRoom::default().over(0.0, 10.0, true), f64::INFINITY);
+        // A car on the right is gone round on the left, within that room.
+        let config = StlDriverConfig::default();
+        let geometry = PassGeometry::new(&config);
+        let route: Vec<P2> = (0..60).map(|i| [i as f64, 0.0]).collect();
+        let table = RouteTable::build(&route, 1.0, 50.0, 0.0).unwrap();
+        let car = VehicleBox {
+            centre: [20.0, -0.9],
+            heading: [1.0, 0.0],
+            speed_mps: 0.0,
+            length_m: 4.0,
+            width_m: 1.8,
+            heading_unknown: false,
+            kind: RoadUserKind::Vehicle,
+        };
+        let stations: Vec<f64> = (0..60).map(f64::from).collect();
+        let left: Vec<f64> = stations
+            .iter()
+            .map(|s| if *s > 30.0 { 0.5 } else { 1.7 })
+            .collect();
+        let room = ShiftRoom {
+            stations_m: stations,
+            left_m: left,
+            right_m: vec![0.0; 60],
+        };
+        let o = find_stopped_obstacle_in(
+            &[car],
+            &table,
+            0.0,
+            0.0,
+            false,
+            &geometry,
+            &config.passing,
+            &room,
+        )
+        .unwrap();
+        assert_eq!(o.max_shift_m, 1.7);
+    }
+
     /// The shape a pass is laid out in is the path the plans drive set out
     /// from the lane and settled at the shift: the rollout's sextic with its
     /// first three control points 0 and its last four 1, slope and all, its
@@ -1602,6 +1750,7 @@ mod tests {
             boxes: vec![([rear_m + 4.002, 0.65], [1.0, 0.0], 8.004, 2.912)],
             alignment: 1.0,
             rss_abreast_m: 0.0,
+            max_shift_m: f64::INFINITY,
         };
         let shift = pass_shift(&truck(6.44), &geometry, 0.0, passing);
         assert!((shift + 2.454).abs() < 1e-9, "{shift}");

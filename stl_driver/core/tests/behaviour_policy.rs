@@ -1279,6 +1279,7 @@ fn obstacle(
         boxes: vec![([0.0, 0.0], [1.0, 0.0], 0.0, 0.0)],
         alignment,
         rss_abreast_m: 0.0,
+        max_shift_m: f64::INFINITY,
     }
 }
 
@@ -1312,7 +1313,13 @@ fn parked_means_off_centre_along_the_lane_and_passable() {
     assert!(parked(0.9, 0.9, -1.0)); // facing us, still along the lane
     assert!(!parked(0.1, 0.9, 1.0)); // queued in the middle
     assert!(!parked(0.9, 0.9, 60f64.to_radians().cos())); // across the lane
-    assert!(!parked(0.5, 2.5, 1.0)); // too wide to go round
+                                                          // Too wide to go round on a road leaving a shift of 2.5 m.
+    let narrow = Obstacle {
+        max_shift_m: 2.5,
+        ..obstacle(10.0, 14.0, 0.5, 2.5, 1.0)
+    };
+    assert!(!is_parked(&narrow, &box_geometry(), &passing));
+    assert!(parked(0.5, 2.5, 1.0)); // with no map saying, it is not
 }
 
 fn find(actor: VehicleBox) -> Option<Obstacle> {
@@ -1598,10 +1605,6 @@ fn inconsistent_passing_constants_are_refused() {
         },
         Passing {
             aside_m: -0.1,
-            ..base.clone()
-        },
-        Passing {
-            max_shift_m: f64::NAN,
             ..base.clone()
         },
         Passing {

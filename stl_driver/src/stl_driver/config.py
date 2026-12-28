@@ -960,8 +960,6 @@ class Passing:
     #: passes, m: the shift keeps more where ``collision_free`` needs more
     #: (`Limits.clearance_m`). 0, the default, is no requirement.
     side_margin_m: float = _default("passing", "side_margin_m")
-    #: Largest shift asked for, m: about a lane.
-    max_shift_m: float = _default("passing", "max_shift_m")
     #: Magnitude of the gate columns.
     gate: float = _default("passing", "gate")
 

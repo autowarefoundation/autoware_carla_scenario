@@ -20,9 +20,10 @@ use crate::jsonf;
 use crate::oncoming::{read_oncoming, OncomingReading};
 use crate::optimizer::{Clock, Optimizer, PlanSolution};
 use crate::passing::{
-    choose_pass, find_stopped_obstacle, is_parked, least_clearing_widen, on_any_box, pass_back_m,
-    pass_offsets, pass_shift, share_a_box, way_across_is_clear, way_round_is_clear, BoxXY,
-    Obstacle, PassGeometry, PassSweep, PassingHistory, SetOut, STALL_WAIT_S, STALL_WIDEN_MPS,
+    choose_pass, find_stopped_obstacle, find_stopped_obstacle_in, is_parked, least_clearing_widen,
+    on_any_box, pass_back_m, pass_offsets, pass_shift, share_a_box, way_across_is_clear,
+    way_round_is_clear, BoxXY, Obstacle, PassGeometry, PassSweep, PassingHistory, SetOut,
+    ShiftRoom, STALL_WAIT_S, STALL_WIDEN_MPS,
 };
 use crate::perception::{
     actors_in_rig, coming_from_behind, forecast_actors, light_requires_stop, pad_actor_discs,
@@ -260,6 +261,10 @@ pub struct Memory {
     /// ([`StlDriver::track_pass_stall`]), m.
     #[serde(default)]
     pub pass_widen_m: f64,
+    /// How far the road beside the pass's obstacle lets its shift widen,
+    /// m: infinite with no map. Set every step a pass is looked for.
+    #[serde(skip, default = "unbounded")]
+    pub pass_widen_room_m: f64,
     /// How fast the ego went as the pass under way set out from its lane,
     /// m/s: what its tapers are laid out for ([`pass_offsets`]).
     #[serde(default)]
@@ -322,6 +327,10 @@ impl Scalars {
 
 /// Where the ego is: the route table and its `(station, offset)` on it.
 type Frame = (RouteTable, f64, f64);
+
+fn unbounded() -> f64 {
+    f64::INFINITY
+}
 
 /// The STL driver (`EgoPolicy`), for one session.
 pub struct StlDriver {
@@ -543,7 +552,14 @@ impl StlDriver {
             offset_here = offsets[0];
             shifted = Some(shift_route(route, &offsets));
         } else if let Some(frame) = published.clone() {
-            let (pass, scalars) = self.pass_offsets(route, &anchor, input, &frame, target_speed);
+            let (pass, scalars) = self.pass_offsets(
+                route,
+                &anchor,
+                input,
+                &frame,
+                target_speed,
+                road.as_mut().map(|r| &mut **r as &mut dyn RoadMap),
+            );
             pass_scalars = scalars;
             match pass {
                 Pass::Going { offsets, target } => {
@@ -936,14 +952,33 @@ impl StlDriver {
         input: &StepInput,
         frame: &Frame,
         target_speed: f64,
+        road: Option<&mut dyn RoadMap>,
     ) -> (Pass, Scalars) {
-        let passing = &self.config.passing;
-        let geometry = &self.pass_geometry;
         let (table, station0, here) = frame;
         let actors = actors_in_rig(&input.actors, anchor);
+        let was_passing = self.memory.pass_start_xy.is_some();
+        // The map is read only with a vehicle to go round.
+        let room = match road {
+            Some(road)
+                if find_stopped_obstacle(
+                    &actors,
+                    table,
+                    *station0,
+                    input.speed_mps,
+                    was_passing,
+                    &self.pass_geometry,
+                    &self.config.passing,
+                )
+                .is_some() =>
+            {
+                self.shift_room(route, anchor, table, road)
+            }
+            _ => ShiftRoom::default(),
+        };
+        let passing = &self.config.passing;
+        let geometry = &self.pass_geometry;
         let memory = &mut self.memory;
-        let was_passing = memory.pass_start_xy.is_some();
-        let obstacle = find_stopped_obstacle(
+        let obstacle = find_stopped_obstacle_in(
             &actors,
             table,
             *station0,
@@ -951,7 +986,13 @@ impl StlDriver {
             was_passing,
             geometry,
             passing,
+            &room,
         );
+        // How far the stall may widen the pass: what the road leaves
+        // beside the obstacle.
+        memory.pass_widen_room_m = obstacle.as_ref().map_or(f64::INFINITY, |o| {
+            (o.max_shift_m - pass_shift(o, geometry, 0.0, passing).abs()).max(0.0)
+        });
         let red = light_requires_stop(input.traffic_light.as_ref());
         // Judged without the widening: a stall must not turn the obstacle
         // into one too far out to go round.
@@ -971,8 +1012,7 @@ impl StlDriver {
         );
         // Where going round takes the ego, off the route.
         let shift = |o: &Obstacle, widen: f64| {
-            let max = passing.max_shift_m;
-            pass_shift(o, geometry, widen, passing).clamp(-max, max)
+            pass_shift(o, geometry, widen, passing).clamp(-o.max_shift_m, o.max_shift_m)
         };
         // Until the ego has left its lane, the pass sets out only once the
         // way round is clear of traffic, and from where the ego is: held
@@ -1023,9 +1063,12 @@ impl StlDriver {
         // Where the pass, sized abreast of a straight, keeps short of the
         // margin -- on a bend, where the turned box reaches further --
         // it is widened to the least shift that clears all the way round
-        // ([`least_clearing_widen`]), within the largest shift.
+        // ([`least_clearing_widen`]): no wider than the road leaves, nor
+        // than the turned box can reach past the ego's half width.
         let room = |o: &Obstacle| -> Option<f64> {
-            let max_widen = (passing.max_shift_m - pass_shift(o, geometry, 0.0, passing).abs())
+            let max_widen = memory
+                .pass_widen_room_m
+                .min(geometry.turned_reach_m())
                 .max(memory.pass_widen_m);
             let widen = least_clearing_widen(
                 table,
@@ -1169,7 +1212,7 @@ impl StlDriver {
     /// `max(8 m, cruise x horizon)` (`rollout::kinematics`), and a pass
     /// decided only a few metres short of the obstacle can leave the ego
     /// behind it with every plan forward breaking the rule. The shift then grows at
-    /// `STALL_WIDEN_MPS`, as far as `max_shift_m` and the road allow, until
+    /// `STALL_WIDEN_MPS`, as far as the road allows beside the obstacle, until
     /// a plan gets by, and keeps that width until the pass (or its
     /// obstacle) changes.
     fn track_pass_stall(
@@ -1207,7 +1250,33 @@ impl StlDriver {
         };
         if now_s - since > STALL_WAIT_S {
             memory.pass_widen_m =
-                (memory.pass_widen_m + STALL_WIDEN_MPS * dt).min(passing.max_shift_m);
+                (memory.pass_widen_m + STALL_WIDEN_MPS * dt).min(memory.pass_widen_room_m);
+        }
+    }
+
+    /// How far the road lets the ego's centreline go either side of the
+    /// route at each waypoint ([`ShiftRoom`]): the offsets
+    /// [`Self::offsets_on_road`] leaves of one asked for without bound
+    /// either way, so a pass is sized on the road it will be kept to --
+    /// the drivable extent the map gives, an adjacent or opposite lane
+    /// included, less the ego's half width and `road_edge_margin_m`.
+    fn shift_room(
+        &mut self,
+        route: &[[f64; 3]],
+        anchor: &Pose,
+        table: &RouteTable,
+        road: &mut dyn RoadMap,
+    ) -> ShiftRoom {
+        let n = route.len();
+        let left = self.offsets_on_road(route, anchor, &vec![f64::INFINITY; n], Some(&mut *road));
+        let right = self.offsets_on_road(route, anchor, &vec![f64::NEG_INFINITY; n], Some(road));
+        ShiftRoom {
+            stations_m: route
+                .iter()
+                .map(|p| table.project([p[0], p[1]]).0)
+                .collect(),
+            left_m: left,
+            right_m: right.iter().map(|r| -r).collect(),
         }
     }
 

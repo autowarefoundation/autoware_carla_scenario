@@ -1167,7 +1167,16 @@ oncoming vehicle that had stopped mid-turn put the ego into it.  A vehicle
 whose heading the runtime could not report (a non-finite quaternion, read as
 the identity with a square footprint) never counts as along the lane, so
 never as parked: the stand-in heading would otherwise decide by how the map
-happens to lie.  And going round it takes no more than `max_shift_m` (3.5 m).
+happens to lie.  And going round it leaves the ego's box, the shift cut back
+to the room the road leaves beside it, at least the clearance from it: the
+road is the drivable extent the map gives (an adjacent or opposite lane
+included) less the ego's half width and `road_edge_margin_m` (`ShiftRoom`);
+with no map there is no bound.  Beyond that floor the road may cut a pass
+back -- the side margin, the RSS distance abreast -- and `collision_free`
+judges the plans that drive it; but what is gone round is excused from
+`collision_free`, so a pass the road leaves less than the clearance beside
+is not set out on at all: on a road 2.8 m to the left, a pass cut back to it
+went by 0.55 m from a car the clearance asked 0.94 m of.
 
 "Blocks" is anything that would hold the ego up on its route: its box
 reaches across the ego's side, or -- though the boxes clear -- beside it
@@ -1209,7 +1218,8 @@ at its angle to the route; `rss_abreast_m` the RSS lateral distance from a
 road user of the obstacle's own kind).  Where the route bends beside the
 obstacle the ego's turned box reaches further than abreast of a straight:
 the pass is then widened to the least shift that clears all the way round
-(`least_clearing_widen`), as far as `max_shift_m`.  So `side_margin_m` (0 by default: no
+(`least_clearing_widen`), as far as the road beside it allows and the
+turned box can reach past the ego's half width.  So `side_margin_m` (0 by default: no
 requirement) is a requirement's least edge-to-edge gap of a pass -- set it
 to 1.0 for a metre -- and the shifted route never leaves the
 ego beside the obstacle with every plan forward breaking `collision_free`
@@ -1223,8 +1233,8 @@ ego already close behind its obstacle may still find no plan that gets by.
 When a pass stalls -- the ego and its plan standing still for longer than
 1 s, with no light holding it and no traffic (`ActorRole::Obstacle`) in
 view -- the shift widens at 0.5 m/s (`pass_widen_m`), as far as
-`max_shift_m` and the road (`road_edge_margin_m` inside its drivable extent,
-an opposite lane included) allow, until a plan gets by; it keeps that width
+the road beside the obstacle (`road_edge_margin_m` inside its drivable
+extent, an opposite lane included) allows, until a plan gets by; it keeps that width
 until the pass ends, and starts again from none when the obstacle changes.
 Vehicles gone round as one stay the same obstacle while any of them is
 still in the group: the first dropping out -- pulling away, or unseen for a
