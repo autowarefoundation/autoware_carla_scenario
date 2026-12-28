@@ -1127,7 +1127,10 @@ Position). Its route comes from one of five sources:
   times are waypoint conditions (below). This is what a recording
   transcribes to, so a replayed road user's card can be edited like any other.
 - **Along lanelets** -- the lanelets picked on the map, followed along their
-  centrelines at a lateral offset and timed at a constant speed.
+  centrelines at a lateral offset and timed at a constant speed. Each one
+  must follow the one before it, beginning where it ends: a lane beside it is
+  refused when the card is built (`lanelet 243 does not follow lanelet 242`),
+  as a lanelet the map does not have is.
 - **Along the scenario's route** -- route vertices, see
   [Logical Scenarios from Routes](logical_scenarios.md).
 - **Relative to an entity's lane** -- [lane-relative vertices](#lane-relative-vertices),

@@ -61,7 +61,15 @@ def _lanelet_path(
     speed_kmh: Optional[float],
     lateral_offset_m: float,
 ) -> Trajectory:
-    """A path along the centrelines of *lanelet_ids*, timed at *speed_kmh*."""
+    """A path along the centrelines of *lanelet_ids*, timed at *speed_kmh*.
+
+    Each lanelet must follow the one before it (#4363): the path runs on from
+    where one ends, so a lane beside it would make it jump back.
+
+    Raises:
+        ValueError: No lanelets, a lanelet the loaded map does not have, or
+            one that does not follow the one before it.
+    """
     if not lanelet_ids:
         raise ValueError(f"{name}: a lanelet path needs at least one lanelet")
     from ..conditions.base import BaseCondition  # noqa: PLC0415
@@ -69,13 +77,18 @@ def _lanelet_path(
         TrajectoryTimeCondition,
     )
     from ..coordinate.poses import Lanelet2Pose  # noqa: PLC0415
-    from ..coordinate.transform import lanelet_length  # noqa: PLC0415
+    from ..coordinate.transform import (  # noqa: PLC0415
+        check_lanelet_follows,
+        lanelet_length,
+    )
 
     speed_ms = (speed_kmh or 0.0) / 3.6
     vertices: list[TrajectoryVertex] = []
     travelled = 0.0
     for position, lanelet_id in enumerate(lanelet_ids):
         length = lanelet_length(int(lanelet_id))
+        if position > 0:
+            check_lanelet_follows(int(lanelet_ids[position - 1]), int(lanelet_id))
         steps = max(1, math.ceil(length / LANELET_PATH_STEP_M))
         # A lanelet's start is the previous one's end: taken once.
         first = 0 if position == 0 else 1

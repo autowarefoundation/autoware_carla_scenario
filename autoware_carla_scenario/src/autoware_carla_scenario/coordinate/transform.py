@@ -310,6 +310,36 @@ def lanelet_length(lanelet_id: int) -> float:
     return float(lanelet2.geometry.length(lanelet2.geometry.to2D(lanelet.centerline)))
 
 
+def check_lanelet_follows(previous_id: int, lanelet_id: int) -> None:
+    """Refuse lanelet *lanelet_id* as the next one after *previous_id* on a
+    route of lanelets, unless it follows it: begins where it ends.
+
+    Either way of following will do.  The lanelets share the points where one
+    ends and the other begins (:func:`lanelet2.geometry.follows`), which does
+    not depend on who drives them: a walker's path on crosswalks and walkways,
+    which the vehicle routing graph leaves out and the pedestrian one does not
+    link, is checked the same way.  Otherwise the vehicle routing graph
+    (:attr:`MapManager.routing_graph`), built only then, has it among the
+    previous one's followers.  A lane beside it is neither (#4363).
+
+    Raises:
+        ValueError: A lanelet the loaded map does not have, or one that does
+            not follow *previous_id*, naming the pair.
+    """
+    mm = MapManager.get_instance()
+    layer = mm.lanelet_map.laneletLayer
+    for checked in (previous_id, lanelet_id):
+        if not layer.exists(checked):
+            raise ValueError(f"lanelet {checked} is not on the map")
+    previous = layer[previous_id]
+    lanelet = layer[lanelet_id]
+    if lanelet2.geometry.follows(previous, lanelet):
+        return
+    if any(int(ll.id) == lanelet_id for ll in mm.routing_graph.following(previous)):
+        return
+    raise ValueError(f"lanelet {lanelet_id} does not follow lanelet {previous_id}")
+
+
 def route_road_ids(lanelet_ids: list[int]) -> list[str]:
     """The OpenDRIVE roads a route of lanelets runs on, each once, in order.
 

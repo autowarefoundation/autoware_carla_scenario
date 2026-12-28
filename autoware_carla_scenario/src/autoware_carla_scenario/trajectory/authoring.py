@@ -731,8 +731,10 @@ def authored_trajectory(
 
     Raises:
         ValueError: On an unknown source, a source without what it needs, a
-            ``speed_kmh`` that is no number, negative or not finite, or a
-            waypoint condition on a vertex the trajectory does not have.
+            ``speed_kmh`` that is no number, negative or not finite, a
+            waypoint condition on a vertex the trajectory does not have, or a
+            lanelet path through a lanelet the map does not have or one that
+            does not follow the one before it.
     """
     gates = dict(advance or {})
     if path_source == "vertices":
