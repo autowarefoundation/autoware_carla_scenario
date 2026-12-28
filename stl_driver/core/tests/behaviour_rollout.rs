@@ -1632,3 +1632,51 @@ fn a_plan_from_rest_heading_off_its_way_can_turn_back() {
         }
     }
 }
+
+/// While a pass is under way ([`RolloutInputs::lane_room_m`]), `lane_keeping`
+/// reads the offset against the road the pass was granted: past the lane's
+/// half width but within that room it holds, with nothing to spare; past
+/// the room it fails by the metres past it, as it fails past the half width
+/// outside a pass. NBD-NEAR-1 #6 (Odaiba): a bus standing at the edge of
+/// the band round its pass's shifted route, heading out of it, on road the
+/// pass was given -- every plan that moved overshot the band, and
+/// `lane_keeping` failing for it kept the bus standing behind the
+/// pedestrian.
+#[test]
+fn lane_keeping_reads_a_pass_against_the_room_it_was_granted() {
+    let config = config();
+    let half = config.limits.lane_half_width_m;
+    let rules = rules(&config);
+    let lane = |inputs: &RolloutInputs| {
+        rules
+            .per_rule(&rollout(&HOLD, inputs, &config), Eval::Exact)
+            .into_iter()
+            .find(|(name, _)| name == "lane_keeping")
+            .unwrap()
+            .1
+    };
+    for side in [1.0, -1.0] {
+        // At rest 0.5 m past the band's edge, on the one side or the other.
+        let scenario = Scenario {
+            offset0_m: Some(side * (half + 0.5)),
+            ..Scenario::at(0.0)
+        };
+        let mut inputs = scenario.inputs(&config);
+        let rows = inputs.route_xy.len();
+        let outside = lane(&inputs);
+        assert!((outside + 0.5).abs() < 1e-9, "no pass: {outside}");
+        // The room on that side 1.0 m past the band's edge, the other's at it.
+        let room = |far: f64| if side > 0.0 { [far, half] } else { [half, far] };
+        inputs.lane_room_m = vec![room(half + 1.0); rows];
+        let within = lane(&inputs);
+        assert!(within.abs() < 1e-9, "within the room: {within}");
+        // The room 0.2 m past the band's edge: 0.3 m past it.
+        inputs.lane_room_m = vec![room(half + 0.2); rows];
+        let past = lane(&inputs);
+        assert!((past + 0.3).abs() < 1e-9, "past the room: {past}");
+        // No narrower than the band where the room is.
+        inputs.lane_room_m = vec![room(0.0); rows];
+        let narrow = lane(&inputs);
+        assert!((narrow - outside).abs() < 1e-9, "a narrow room: {narrow}");
+    }
+}

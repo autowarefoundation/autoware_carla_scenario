@@ -96,7 +96,10 @@ pub mod col {
     pub const ACCEL: usize = 1;
     /// Longitudinal jerk, m/s^3.
     pub const JERK: usize = 2;
-    /// Signed offset from the route centreline, positive left, m.
+    /// Signed offset from the route centreline, positive left, m; while a
+    /// pass is under way, past the lane's half width, as `lane_keeping`
+    /// reads it against the road the pass was granted
+    /// ([`crate::rollout::lane_offset`]).
     pub const LATERAL_OFFSET: usize = 3;
     /// Lateral acceleration implied by the planned path, m/s^2.
     pub const LATERAL_ACCEL: usize = 4;

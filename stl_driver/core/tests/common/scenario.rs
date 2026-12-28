@@ -159,6 +159,7 @@ impl Scenario {
             speed_reference_mps: Vec::new(),
             braking_need_mps2: None,
             turning_m: None,
+            lane_room_m: Vec::new(),
         }
     }
 }

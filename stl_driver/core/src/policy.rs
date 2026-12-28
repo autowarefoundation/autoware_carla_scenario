@@ -203,9 +203,14 @@ enum Pass {
     /// A parked vehicle the passing rules have not yet called for going
     /// round, `shift` m off the route (positive left).
     Pending { shift: f64 },
-    /// Going round: the offset at each route waypoint, and the waypoint
-    /// where the ego is headed.
-    Going { offsets: Vec<f64>, target: usize },
+    /// Going round: the offset at each route waypoint, the waypoint where
+    /// the ego is headed, and the room the road leaves either side of the
+    /// route there (`None` with no map to say).
+    Going {
+        offsets: Vec<f64>,
+        target: usize,
+        room: Option<ShiftRoom>,
+    },
 }
 
 /// What one rollout carries from one step to the next (`_RolloutMemory`).
@@ -540,6 +545,9 @@ impl StlDriver {
         let mut shifted: Option<Vec<[f64; 3]>> = None;
         let mut unshifted: Option<Frame> = None;
         let mut passing = false;
+        // While a pass is under way, the room either side of its shifted
+        // route at each waypoint ([`RolloutInputs::lane_room_m`]).
+        let mut lane_room: Option<Vec<[f64; 2]>> = None;
         // Where a pass round a stopped vehicle takes the ego, off the route.
         let mut pass_target: Option<f64> = None;
         // Set again below while a pass is pending.
@@ -574,7 +582,11 @@ impl StlDriver {
             );
             pass_scalars = scalars;
             match pass {
-                Pass::Going { offsets, target } => {
+                Pass::Going {
+                    offsets,
+                    target,
+                    room,
+                } => {
                     passing = true;
                     let asked = offsets;
                     let offsets = self.offsets_on_road(
@@ -588,6 +600,18 @@ impl StlDriver {
                         pass_scalars.set("pass_shift_on_road_m", widest_shift(&offsets));
                     }
                     pass_target = Some(offsets[target]);
+                    // How far either side of the shifted route the room
+                    // reaches, at each waypoint.
+                    lane_room = room.map(|room| {
+                        offsets
+                            .iter()
+                            .enumerate()
+                            .map(|(i, o)| {
+                                let side = |m: &[f64]| m.get(i).copied().unwrap_or(f64::INFINITY);
+                                [side(&room.left_m) - o, side(&room.right_m) + o]
+                            })
+                            .collect::<Vec<[f64; 2]>>()
+                    });
                     shifted = Some(shift_route(route, &offsets));
                 }
                 Pass::Pending { shift } => {
@@ -722,6 +746,7 @@ impl StlDriver {
             };
             shifted = Some(shift_route(route, &vec![lane; route.len()]));
             unshifted = None;
+            lane_room = None;
             indicator_scalars.set("lane_change_held", 1.0);
         }
         // The ego's own lane: where it last kept to one, held while it moves
@@ -758,6 +783,9 @@ impl StlDriver {
         let mut inputs =
             self.build_inputs(&anchor, input, speed_mps, accel, velocity_limit, &frame);
         inputs.offset_curve0 = offset_curve0.unwrap_or(0.0);
+        if let Some(room) = lane_room {
+            inputs.lane_room_m = lane_room_rows(&frame.0, &route, &room);
+        }
 
         let warm_start = self.memory.warm_start;
         let clock = self.clock.as_deref_mut().map(|c| c as &mut dyn Clock);
@@ -1028,6 +1056,9 @@ impl StlDriver {
                 stations_m: stations,
             }
         };
+        // The road a pass goes round on, as `lane_keeping` is to read it
+        // while the pass is under way: only where the map gave one.
+        let lane_room = (!map_room.stations_m.is_empty()).then(|| room.clone());
         let passing = &self.config.passing;
         let geometry = &self.pass_geometry;
         let memory = &mut self.memory;
@@ -1231,7 +1262,14 @@ impl StlDriver {
             .iter()
             .position(|s| *s >= target_m)
             .unwrap_or(stations.len() - 1);
-        (Pass::Going { offsets, target }, scalars)
+        (
+            Pass::Going {
+                offsets,
+                target,
+                room: lane_room,
+            },
+            scalars,
+        )
     }
 
     /// Where the plan stops before (`RolloutInputs::route_end_station_m`):
@@ -1647,6 +1685,7 @@ impl StlDriver {
                 .chain(self.keep_lateral_zone(anchor, input, frame, speed_mps))
                 .collect(),
             turning_m: turn,
+            lane_room_m: Vec::new(),
             speed_reference_mps: Vec::new(),
             braking_need_mps2: None,
         };
@@ -1818,4 +1857,33 @@ fn widest_shift(offsets: &[f64]) -> f64 {
     } else {
         0.0
     }
+}
+
+/// [`RolloutInputs::lane_room_m`] per row of `table`: the room at each
+/// waypoint of `route`, by its station, linear between them and held past
+/// the ends.
+fn lane_room_rows(table: &RouteTable, route: &[[f64; 3]], room: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let stations: Vec<f64> = route
+        .iter()
+        .map(|p| table.project([p[0], p[1]]).0)
+        .collect();
+    (0..table.xy.len())
+        .map(|j| {
+            let s = j as f64 * table.ds;
+            let k = stations.partition_point(|x| *x <= s);
+            if k == 0 {
+                room[0]
+            } else if k >= stations.len() {
+                room[stations.len() - 1]
+            } else {
+                let (s0, s1) = (stations[k - 1], stations[k]);
+                let w = if s1 > s0 {
+                    ((s - s0) / (s1 - s0)).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                [0, 1].map(|i| room[k - 1][i] + w * (room[k][i] - room[k - 1][i]))
+            }
+        })
+        .collect()
 }

@@ -59,7 +59,9 @@ class Col(IntEnum):
     ACCEL = 1
     #: Longitudinal jerk, m/s^3.
     JERK = 2
-    #: Signed offset from the route centreline, positive left, m.
+    #: Signed offset from the route centreline, positive left, m; while a pass
+    #: is under way, past the lane's half width, as ``lane_keeping`` reads it
+    #: against the road the pass was granted (the core's ``rollout::lane_offset``).
     LATERAL_OFFSET = 3
     #: Lateral acceleration implied by the planned path, m/s^2.
     LATERAL_ACCEL = 4

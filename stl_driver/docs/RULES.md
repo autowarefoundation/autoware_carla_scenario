@@ -833,6 +833,22 @@ asked for too. With the map, that shift is first kept on the road
 than this 1.2 m does. The offset itself is a request, not a rule: there is no
 road-edge term for the search to trade against the others.
 
+While a pass round a stopped road user is under way, the corridor reaches as
+far as the road the pass was sized on: the room the map leaves either side
+of the shifted route (`passing::ShiftRoom`, an adjacent or oncoming lane
+included, less the ego's half width and its tracking error), never less than
+the 1.2 m. Within 1.2 m the offset reads as itself. Past it but within the
+room, it reads as 1.2 m, so the rule holds with nothing to spare. Past the
+room it reads as 1.2 m plus the metres past it
+(`rollout::lane_offset`, through `RolloutInputs::lane_room_m`). The
+quartic a plan sets out on overshoots its end offset when it starts out
+heading away from it. Read against the 1.2 m alone, a bus standing at the
+edge of that band beside a pass, heading out of it, failed the rule with
+every plan that moved. The rule then outweighed `makes_progress`, which is
+saturated at rest, and the bus stood behind the pedestrian it was going
+round, on road the pass had been given (NBD-NEAR-1 #6, Odaiba). Outside a
+pass, waiting for one, or while a lane change is held, nothing changes.
+
 Two details are deliberate.  The window starts half a second in, not at zero:
 the plan begins at the *measured* lateral offset, so over the full horizon the
 worst value is whatever the vehicle inherited and no choice of parameters can

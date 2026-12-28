@@ -159,6 +159,16 @@ pub struct RolloutInputs {
     /// (`turning::turn_span`); `None` for no turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turning_m: Option<(f64, f64)>,
+    /// `(M,)` per table row, while a pass is under way, how far left and
+    /// right of the centreline the road the pass was sized on lets the ego's
+    /// centreline go, m: the room the pass was granted
+    /// (`passing::ShiftRoom`, an adjacent or oncoming lane included),
+    /// measured from the shifted route, and never less than
+    /// `lane_half_width_m`. What `lane_keeping` reads the offset against
+    /// ([`lane_offset`]). Empty outside a pass: the lane's half width either
+    /// side.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lane_room_m: Vec<[f64; 2]>,
 }
 
 impl RolloutInputs {
@@ -1113,6 +1123,39 @@ pub(crate) fn lookup_centreline<R: Real>(
     (point, [tx / length, ty / length], curvature)
 }
 
+/// The offset `lane_keeping` reads at `station` (`col::LATERAL_OFFSET`): the
+/// offset `offset_m` itself within the lane's half width `half_width_m` of
+/// the centreline. While a pass is under way ([`RolloutInputs::lane_room_m`])
+/// the corridor reaches as far as the room the pass was granted: beyond the
+/// half width the offset reads as the half width, plus only how far it lies
+/// past that room. Within the room the rule holds, with nothing to spare;
+/// past it, it fails by the metres past it, as it fails past the half width
+/// outside a pass.
+pub fn lane_offset<R: Real>(
+    offset_m: R,
+    station: R,
+    inputs: &RolloutInputs,
+    half_width_m: f64,
+) -> R {
+    if inputs.lane_room_m.len() < 2 || offset_m.v().abs() <= half_width_m {
+        return offset_m;
+    }
+    let size = inputs.lane_room_m.len();
+    let index = (station.v() / inputs.route_ds).max(0.0);
+    let lower = (index.floor() as usize).min(size - 2);
+    let w = (index - lower as f64).clamp(0.0, 1.0);
+    let (a, b) = (inputs.lane_room_m[lower], inputs.lane_room_m[lower + 1]);
+    let side = if offset_m.v() > 0.0 { 0 } else { 1 };
+    let room = (a[side] + w * (b[side] - a[side])).max(half_width_m);
+    let sign = if side == 0 { 1.0 } else { -1.0 };
+    let past = offset_m * sign - room;
+    if past.v() <= 0.0 {
+        R::cst(sign * half_width_m)
+    } else {
+        (past + half_width_m) * sign
+    }
+}
+
 /// `sqrt(dx^2 + dy^2)`, with no derivative at exactly zero (torch's norm).
 #[inline]
 fn hypot_r<R: Real>(dx: R, dy: R) -> R {
@@ -1581,7 +1624,7 @@ pub fn turnable_rollout<R: Real>(
             speed,
             state.accel[t],
             state.jerk[t],
-            offset,
+            lane_offset(offset, station, inputs, limits.lane_half_width_m),
             lateral_accel,
             clearance,
             headway,
