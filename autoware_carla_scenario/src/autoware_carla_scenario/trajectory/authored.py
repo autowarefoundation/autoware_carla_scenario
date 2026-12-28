@@ -63,12 +63,14 @@ def _lanelet_path(
 ) -> Trajectory:
     """A path along the centrelines of *lanelet_ids*, timed at *speed_kmh*.
 
-    Each lanelet must follow the one before it (#4363): the path runs on from
-    where one ends, so a lane beside it would make it jump back.
+    Each lanelet must start where the one before it ends, within a few
+    metres (:func:`~..coordinate.transform.check_lanelet_follows`, #4363):
+    the path runs on from where one ends, so a lane beside it would make it
+    jump back.
 
     Raises:
         ValueError: No lanelets, a lanelet the loaded map does not have, or
-            one that does not follow the one before it.
+            one that does not start where the one before it ends.
     """
     if not lanelet_ids:
         raise ValueError(f"{name}: a lanelet path needs at least one lanelet")

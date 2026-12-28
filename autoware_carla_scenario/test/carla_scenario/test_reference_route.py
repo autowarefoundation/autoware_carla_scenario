@@ -745,8 +745,46 @@ def test_a_route_lanelet_that_does_not_follow_is_refused_as_unplaceable() -> Non
     """#4363: 243 is the lane beside 242, not after it.  Chained, the route
     jumped from 242's end back to 243's start, 28 m, and ran up the lane
     beside; the runner turns the ValueError into its MetricEvaluationError."""
-    with pytest.raises(ValueError, match="^lanelet 243 does not follow lanelet 242$"):
+    with pytest.raises(
+        ValueError,
+        match=r"^lanelet 243 does not start where lanelet 242 ends "
+        r"\(30\.2 m away, 29\.4 m behind its end\)$",
+    ):
         MapRoute(lanelet_ids=(242, 243), speed_kmh=36.0).resolve()
+
+
+@pytest.mark.usefixtures("fixture_map")
+def test_a_route_lanelet_the_other_way_is_refused_as_unplaceable() -> None:
+    """564 starts where 563 ends, but heads back the way it came."""
+    with pytest.raises(
+        ValueError, match=r"^lanelet 564 turns back from lanelet 563 \(180 degrees"
+    ):
+        MapRoute(lanelet_ids=(563, 564), speed_kmh=36.0).resolve()
+
+
+@pytest.mark.parametrize(
+    "lanelets",
+    [
+        # A crosswalk in two pieces: 607 starts 1.4 m on from 124154's end,
+        # 0.6 m aside, and no routing graph links them.
+        (124154, 607),
+        # 581 follows the 0.56 m connector 543 after 306, left out.
+        (306, 581),
+        # 60 follows the 1 m connector 542 after 318, left out.
+        (318, 60),
+    ],
+    ids=["crosswalk", "connector-0.56m", "connector-1m"],
+)
+@pytest.mark.usefixtures("fixture_map")
+def test_a_route_of_lanelets_that_start_where_the_last_ends_is_placed(
+    lanelets: tuple[int, int],
+) -> None:
+    """#4363's check is geometric: lanelets a few metres short of touching
+    still join, as master placed them, without a jump."""
+    placed = MapRoute(lanelet_ids=lanelets, speed_kmh=5.0).resolve()
+
+    steps = np.hypot(*np.diff(np.asarray(placed.points), axis=0).T)
+    assert steps.max() < 3.5
 
 
 @pytest.mark.usefixtures("fixture_map")

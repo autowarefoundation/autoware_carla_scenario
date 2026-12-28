@@ -3936,7 +3936,7 @@ register_action_spec(
                 required=False,
                 help=(
                     "The route, in the order it is driven: each lanelet "
-                    "follows the one before it."
+                    "starts where the one before it ends."
                 ),
             ),
             FieldSpec(
@@ -6259,7 +6259,7 @@ register_condition_spec(
                 required=False,
                 help=(
                     "For Lanelets: the route, in the order it is driven: "
-                    "each lanelet follows the one before it."
+                    "each lanelet starts where the one before it ends."
                 ),
             ),
             FieldSpec(
