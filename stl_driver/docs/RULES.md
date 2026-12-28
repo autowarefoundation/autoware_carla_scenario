@@ -581,15 +581,27 @@ did before.
 ```
 □ (clearance > 0)
 ```
-Keep clearance from every predicted actor at all times.  Every vehicle,
-including the ego, is covered by discs whose count comes from a stated bound
-on how much wider they make it -- 0.15 m -- rather than being fixed at two.
-Two discs turn a 2.0 m car into a 3.0 m one, which leaves almost nothing
-between us and a vehicle one lane over, so an ordinary lane offset reads as an
-imminent collision.
+Keep clearance from every predicted actor at all times.  The clearance is
+measured between **boxes**: the ego's own (`ego_length_m` x `ego_width_m`,
+its centre `ego_rear_axle_to_centre_m` ahead of the *rear axle*, where the
+rig frame is anchored, along the route's tangent) and each actor's, as the
+runtime reports its size -- the exact signed distance between the two
+rectangles, less `collision_margin_m`: apart, the least distance from a
+corner of either to the other; overlapping, minus the least overlap along
+their sides' normals.  Nothing is added round either box, so a pass sized
+to `side_margin_m` between the boxes (below) is one this rule accepts at
+exactly that gap.
 
-The ego's discs are placed relative to the *rear axle*, since that is where
-the rig frame is anchored, not the vehicle centre.
+Perception still lays each actor out as discs along its body -- as many as a
+stated bound on how much wider they would make it (0.15 m) asks for, shared
+by every actor in view -- and drops, forecasts and assigns roles disc by
+disc; each disc carries the slice of its actor's box it stands for, the
+slices tiling the box end to end (`perception::slice_layout`), and the rule
+measures the ego's box to those slices.  Measured to the discs themselves,
+which reach past the box's sides, the ego's discs past its own, a bus
+passing a pedestrian kept 0.31 m more than the gap asked
+for, and the wider shift's taper no longer fitted the room it had
+(NBS-NEAR-1).
 
 Other vehicles are predicted **along the road**, not in a straight line:
 their velocity is resolved into the route's own frame and advanced there, so a
@@ -629,7 +641,7 @@ in the next lane leaves, against 2.0 per metre of progress, so backing off
 outscored getting on whenever traffic came past: on a 400-step drive, 44 steps
 braked below -1 m/s² with every rule satisfied by simply holding speed.
 
-The clearance is an exact minimum over disc pairs, not a soft one.  A soft
+The clearance is an exact minimum over the actors' slices, not a soft one.  A soft
 minimum would spread gradient more widely, but its error scales with
 `log(N)/β` where `N` is the traffic density: unnormalised it manufactures
 phantom collisions in traffic, normalised it silently spends 0.46 m of the
@@ -658,11 +670,11 @@ rear axle the rig frame is anchored at) to the lead's rear edge.
 
 The rear edge is the lead's *box*, from its own length and width: the nearest
 station any of its corners projects to, so a vehicle at an angle reaches back
-by its corner.  The discs that cover it are `collision_free`'s and are not
-used for this.  Their radius is mostly half the vehicle's width and their
-count is shared with the largest vehicle in the scene, so the rear disc's
-centre less its radius put a car's rear 0.6–0.8 m behind its bumper, and the
-ego queued that much further back than `standstill_gap_m` (#1151).
+by its corner.  The discs perception lays it out with are not used for
+this.  Their radius is mostly half the vehicle's width and their count is
+shared with the largest vehicle in the scene, so the rear disc's centre less
+its radius put a car's rear 0.6–0.8 m behind its bumper, and the ego queued
+that much further back than `standstill_gap_m` (#1151).
 
 The lead is chosen in route coordinates rather than by heading, so a vehicle on
 a parallel road does not become our lead just because it points the same way;
@@ -1018,9 +1030,9 @@ out of its lane stops for it there rather than get back.  How far the ego
 can have got by a time is reckoned as fast as a plan may go (the envelope's
 highest acceleration, to `speed_tolerance_mps` over the target).  With the
 default settings, from rest just behind a parked car, the time is about
-12.5 s and the band reaches about 52 m ahead, so an oncoming car holds the
-pass while its centre is within about `55 m + 12.5 s x its speed`: 155 m at
-8 m/s, 230 m at 13.9 m/s (`the_way_round_is_looked_over_until_the_ego_is_back_in_its_lane`
+12.5 s and the band reaches about 51 m ahead, so an oncoming car holds the
+pass while its centre is within about `54 m + 12.5 s x its speed`: 154 m at
+8 m/s, 228 m at 13.9 m/s (`the_way_round_is_looked_over_until_the_ego_is_back_in_its_lane`
 asserts these).  A blocked pass reports the time as `pass_horizon_s` and
 how far ahead the ego is back in its lane as `pass_back_m`.
 
@@ -1092,17 +1104,17 @@ signalled for going round the next only once it was nearly back, was held
 for the indicator's lead once it might go, and by then stood too close
 behind the vehicle to get round it.
 
-The shift is sized by the clearance `collision_free` judges a plan by, not
-by the boxes alone: the ego's centreline keeps the larger of
-`ego_disc_radius + obstacle_disc_reach + collision_margin_m + 0.05 m`
-(the obstacle's discs as perception lays them out -- at the disc count it
-shares across every actor in view -- and at its angle to the route) and `ego_half_width + obstacle_half_width +
-side_margin_m` from the obstacle's centre.  So `side_margin_m` (0.6 m) is
-the least edge-to-edge gap of a pass -- set it to 1.0 for a metre -- and the
-shifted route never leaves the ego beside the obstacle with every plan
-forward breaking `collision_free` (sized by the boxes alone, a pedestrian
+The shift is sized on the same boxes `collision_free` judges a plan by: the
+ego's centreline keeps `ego_half_width + obstacle_half_width +
+max(side_margin_m, collision_margin_m + 0.05 m)` from the obstacle's centre
+(its half width across the route from its box's corners, at its angle to
+the route).  So `side_margin_m` (0.6 m) is the least edge-to-edge gap of a
+pass -- set it to 1.0 for a metre -- and the shifted route never leaves the
+ego beside the obstacle with every plan forward breaking `collision_free`
+(sized on the side margin alone, short of the rule's margin, a pedestrian
 at the lane's edge was passed 0.2 m short of the rule, and the ego stopped
-behind it for good).
+behind it for good).  It is no wider than that either: sized on the discs
+round the boxes, it took 0.3–0.4 m more than either margin asks for.
 
 A plan's lateral offset settles over `max(8 m, cruise × horizon)`, so an
 ego already close behind its obstacle may still find no plan that gets by.
@@ -1127,13 +1139,17 @@ along it, within `limits.max_lat_accel_mps2` at the speed reached by its
 end -- `L >= pi sqrt(shift / 2 k)` and
 `shift pi^2 (v^2 + 2 pace L) <= 2 a_lat L^2`, the shorter that meets both.
 A car's shift of 1.9 m takes 11 m from rest and 22 m set out on at 8 m/s.
-The taper ends a little before the obstacle's rear, where the ego's discs
-reach it (`ego_ahead`), and starts no sooner than where the ego is.  The
+The taper ends a little before the obstacle's rear, where the ego's box
+comes within `collision_margin_m` of it (`ego_ahead`: the ego's front
+bumper and that margin), and starts no sooner than where the ego is.  The
 pass is held until the ego's rear is past the obstacle's front, and the
 shift is given back over the same taper at the speed the pass set out at.
 
 From its lane a pass sets out only with room for that taper at the speed
-the ego has; with less it waits.  While a pass is pending (the wait, or a
+the ego has (`PassGeometry::set_out`, `AtSpeed`); with less it waits, and
+stops first -- where a comfortable stop still leaves the shift room to be
+taken on from rest at full lock (`StopFirst`), or, if no such stop fits
+(`Neither`), as soon as it comfortably can.  While a pass is pending (the wait, or a
 way round not yet clear), the route ends where the ego is to wait: the
 whole taper from rest, plus `ego_ahead`, behind the obstacle's rear
 (`stop_at_route_end`, braking at the comfortable rate), so a pass set out

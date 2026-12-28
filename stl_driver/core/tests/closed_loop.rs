@@ -1360,7 +1360,10 @@ fn goes_round_a_truck_seen_too_late_from_a_standstill() {
     assert!(run.nearest >= margin, "passed too close: {run:?}");
     // Stopped with its rig 6.44 m behind the truck, where the campaign's
     // car came to rest: no move a car can steer keeps `collision_free`
-    // from there, so it keeps behind rather than squeeze by.
+    // from there, so it keeps behind rather than squeeze by -- in its lane,
+    // its box no nearer the truck's rear than `collision_free` keeps it
+    // (it may close up to that, measured on the boxes).
+    let front_m = config.limits.ego_front_m() + config.limits.collision_margin_m;
     let run = round_parked_cars(
         config,
         0.0,
@@ -1370,6 +1373,80 @@ fn goes_round_a_truck_seen_too_late_from_a_standstill() {
         200,
         |_, _| true,
     );
-    assert!(run.final_x < 0.5, "squeezed out: {run:?}");
+    assert!(run.moved_out_s.is_none(), "squeezed out: {run:?}");
+    assert!(run.final_x + front_m <= 6.44, "squeezed up: {run:?}");
     assert!(run.nearest >= margin, "came too close: {run:?}");
+}
+
+/// A pedestrian (0.37 m square) standing still at the kerb, its centre
+/// `offset_m` off the lane's centre and its rear `ahead_m` ahead of the
+/// ego's front bumper.
+fn kerbside_pedestrian(config: &StlDriverConfig, ahead_m: f64, offset_m: f64) -> Vehicle {
+    Vehicle {
+        size: [0.37, 0.37],
+        ..Vehicle::at(
+            config.limits.ego_front_m() + ahead_m + 0.185,
+            offset_m,
+            0.0,
+            0.0,
+        )
+    }
+}
+
+/// A made-up bus, as NBS-NEAR-1 #5's came up (7.0 m x 2.5 m,
+/// turning no tighter than 8.0 m; the campaign's 1.0 m lateral gap as both
+/// `side_margin_m` and `collision_margin_m`) coming up at 8.96 m/s on a
+/// pedestrian at the kerb, 1.1 m right of its lane's centre, 16.7 m ahead
+/// of its front: it gets by, the required gap kept between the boxes --
+/// the shift sized on the boxes `collision_free` measures (1.36 m, a lane
+/// offset, unsignalled), no longer on the discs round them (1.67 m).
+#[test]
+fn a_bus_goes_round_a_pedestrian_at_the_kerb() {
+    let mut config = StlDriverConfig {
+        cruise_speed_mps: 11.111,
+        ..StlDriverConfig::default()
+    };
+    let limits = &mut config.limits;
+    limits.ego_length_m = 7.0;
+    limits.ego_width_m = 2.5;
+    limits.max_curvature_per_m = 1.0 / 8.0;
+    limits.max_accel_mps2 = 1.0;
+    limits.max_decel_mps2 = 2.5;
+    limits.pace_accel_mps2 = 1.0 - limits.accel_tracking_error_mps2;
+    limits.collision_margin_m = 1.0;
+    config.passing.side_margin_m = 1.0;
+    let ped = kerbside_pedestrian(&config, 16.7, -1.1);
+    let run = round_parked_cars(
+        config.clone(),
+        8.96,
+        &[ped],
+        Ground::Unbounded,
+        Vec::new(),
+        120,
+        |_, _| true,
+    );
+    assert!(run.final_x > ped.xy[0] + 10.0, "never got by: {run:?}");
+    assert!(run.nearest >= 1.0 - 1e-6, "passed too close: {run:?}");
+}
+
+/// A car (the defaults, the same 1.0 m gap asked for) coming up at 8 m/s
+/// on a pedestrian at the kerb 0.9 m right of its lane's centre, 15 m ahead
+/// of its front: it gets by, the required gap kept between the boxes.
+#[test]
+fn a_car_goes_round_a_pedestrian_at_the_kerb() {
+    let mut config = StlDriverConfig::default();
+    config.limits.collision_margin_m = 1.0;
+    config.passing.side_margin_m = 1.0;
+    let ped = kerbside_pedestrian(&config, 15.0, -0.9);
+    let run = round_parked_cars(
+        config.clone(),
+        8.0,
+        &[ped],
+        Ground::Unbounded,
+        Vec::new(),
+        120,
+        |_, _| true,
+    );
+    assert!(run.final_x > ped.xy[0] + 10.0, "never got by: {run:?}");
+    assert!(run.nearest >= 1.0 - 1e-6, "passed too close: {run:?}");
 }

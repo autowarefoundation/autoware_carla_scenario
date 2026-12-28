@@ -22,11 +22,11 @@ use crate::optimizer::{Clock, Optimizer, PlanSolution};
 use crate::passing::{
     choose_pass, find_stopped_obstacle, is_parked, on_any_box, pass_back_m, pass_offsets,
     pass_shift, share_a_box, way_across_is_clear, way_round_is_clear, BoxXY, Obstacle,
-    PassGeometry, PassSweep, PassingHistory, STALL_WAIT_S, STALL_WIDEN_MPS,
+    PassGeometry, PassSweep, PassingHistory, SetOut, STALL_WAIT_S, STALL_WIDEN_MPS,
 };
 use crate::perception::{
     actors_in_rig, coming_from_behind, forecast_actors, light_requires_stop, pad_actor_discs,
-    read_traffic_light, standing_aside, Actor, LightObservation, TrafficLight,
+    pad_actor_shapes, read_traffic_light, standing_aside, Actor, LightObservation, TrafficLight,
 };
 use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
 use crate::rollout::{
@@ -965,13 +965,18 @@ impl StlDriver {
         };
         // From its lane, a pass sets out at speed only with room left
         // before the vehicle to take its shift on at that speed
-        // ([`PassGeometry::taper_m`]); with less, the ego stops first, and
-        // sets out from rest over what room there is, as slowly as
-        // `comfort` then asks.
+        // ([`PassGeometry::set_out`]); with less, the ego stops first --
+        // where it can stop comfortably and still have room for the shift
+        // from rest, or, if it cannot, as soon as it can -- and sets out
+        // from rest over what room there is, as slowly as `comfort` then
+        // asks.
         let room = |o: &Obstacle| {
             input.speed_mps <= passing.stopped_speed_mps
-                || o.rear_m - geometry.ego_ahead_m - *station0
-                    >= geometry.taper_m(shift(o, memory.pass_widen_m), input.speed_mps)
+                || geometry.set_out(
+                    o.rear_m - geometry.ego_ahead_m - *station0,
+                    shift(o, memory.pass_widen_m),
+                    input.speed_mps,
+                ) == SetOut::AtSpeed
         };
         let set_out = memory.pass_start_xy.is_some();
         let going = obstacle.as_ref().filter(|o| {
@@ -1266,6 +1271,12 @@ impl StlDriver {
             &forecast.radii,
             config.limits.max_actor_discs,
         );
+        let (headings, slices) = pad_actor_shapes(
+            &forecast.centres,
+            &forecast.headings,
+            &forecast.slices,
+            config.limits.max_actor_discs,
+        );
         let mut excused = standing_aside(&centres, &radii, table, *station0, &config.limits);
         // What is gone round -- every vehicle gone round as one -- is passed
         // close by on purpose.
@@ -1365,6 +1376,8 @@ impl StlDriver {
             accel0_mps2: accel_mps2,
             actor_centres: centres,
             actor_radii: radii,
+            actor_headings: headings,
+            actor_slices: slices,
             n_actors: forecast.n_actors,
             n_forecast_discs: forecast.n_discs(),
             ego_disc_offsets: ego_offsets,

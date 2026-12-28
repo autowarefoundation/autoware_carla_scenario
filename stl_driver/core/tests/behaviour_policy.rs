@@ -15,9 +15,7 @@ use stl_driver_core::passing::{
     way_round_is_clear, Obstacle, PassGeometry, PassSweep, Passing, VehicleBox,
     CLEARANCE_EPSILON_M,
 };
-use stl_driver_core::perception::{
-    disc_layout, footprint_discs, standing_aside, Actor, LightObservation, LightState,
-};
+use stl_driver_core::perception::{standing_aside, Actor, LightObservation, LightState};
 use stl_driver_core::road::{offsets_on_road, PrecomputedExtents, RoadMap};
 use stl_driver_core::rules::build_signalling_rules;
 use stl_driver_core::ruleset::{Rule, RuleSet};
@@ -747,12 +745,9 @@ fn a_parked_car_is_passed_after_the_wait_on_its_free_side() {
     assert!(shift < 0.0); // to the right
     assert!(scalar(&after, "stl_pass_go") > scalar(&after, "stl_pass_stay"));
     // Far enough that, beside the car, `collision_free` holds: between the
-    // worst pair of discs, abreast of each other, with room to spare.
-    let car = Obstacle {
-        disc_reach_m: footprint_discs(3.9, 1.8, 0.15).1,
-        ..obstacle(10.0, 13.9, 0.9, 0.9, 1.0)
-    };
-    let clear = disc_clearance(&car, shift);
+    // two boxes, abreast of each other, with room to spare.
+    let car = obstacle(10.0, 13.9, 0.9, 0.9, 1.0);
+    let clear = box_clearance(&car, shift);
     assert!(clear >= CLEARANCE_EPSILON_M - 1e-6, "{clear}");
 }
 
@@ -927,7 +922,14 @@ fn a_pass_away_from_a_turn_within_30_m_sets_out_unsignalled() {
     );
     assert!(output.scalar("lane_change_held").is_none());
     assert_eq!(scalar(&output, "lane_change_unsignalled"), 1.0);
-    assert!(plan_end_y(&output) < -0.5, "{}", plan_end_y(&output));
+    // The plan heads out to the right: a fifth of the shift on by its end
+    // (the shift is 1.65 m, sized on the boxes).
+    let shift = scalar(&output, "pass_shift_m");
+    assert!(
+        plan_end_y(&output) < 0.2 * shift,
+        "{} {shift}",
+        plan_end_y(&output)
+    );
 }
 
 /// An ego on its way back to its lane after going round one car is not
@@ -1050,14 +1052,15 @@ fn the_way_round_is_looked_over_until_the_ego_is_back_in_its_lane() {
     assert!(sweep.reach_m(2.0) > 0.0 && sweep.reach_m(2.0) < 4.0 + 1e-9);
     close(sweep.reach_m(sweep.horizon_s), back, 1e-12);
     // The numbers `docs/RULES.md` quotes, with the default settings: about
-    // 12.5 s looked over, and a 4.6 m car's centre held within about 55 m
-    // ahead (the band's 52 m, half the car and `collision_margin_m`).
+    // 12.5 s looked over, and a 4.6 m car's centre held within about 54 m
+    // ahead (the band's 51.3 m -- to the ego's front bumper and
+    // `collision_margin_m` -- half the car and `collision_margin_m`).
     close(sweep.horizon_s, 12.5, 0.05);
-    close(back + geometry.ego_ahead_m, 52.0, 0.1);
+    close(back + geometry.ego_ahead_m, 51.3, 0.1);
     close(
         back + geometry.ego_ahead_m + 2.3 + config.limits.collision_margin_m,
-        55.0,
-        0.2,
+        54.2,
+        0.1,
     );
 }
 
@@ -1079,20 +1082,18 @@ fn traffic_further_off_than_a_plan_horizon_can_still_block_the_way_round() {
 fn pedestrian(offset_m: f64) -> Obstacle {
     Obstacle {
         boxes: vec![([0.0, 0.0], [1.0, 0.0], 0.33, 0.33)],
-        // One disc, its box floored at 0.5 m.
-        disc_reach_m: disc_layout(0.33, 0.33, 1).1,
         ..obstacle(20.0, 20.33, offset_m, 0.165, 1.0)
     }
 }
 
-/// The disc clearance `collision_free` measures between an ego driving
-/// `shift` off the route and `obstacle`, abreast of it.
-fn disc_clearance(obstacle: &Obstacle, shift: f64) -> f64 {
+/// The clearance `collision_free` measures between an ego driving `shift`
+/// off the route and `obstacle`, abreast of it: between the sides of their
+/// boxes, less the collision margin.
+fn box_clearance(obstacle: &Obstacle, shift: f64) -> f64 {
     let config = config();
-    let (_, ego_radius) = config.ego_footprint();
     (obstacle.offset_m - shift).abs()
-        - ego_radius
-        - obstacle.disc_reach_m
+        - config.limits.ego_width_m / 2.0
+        - obstacle.half_width_m
         - config.limits.collision_margin_m
 }
 
@@ -1102,16 +1103,24 @@ fn the_shift_round_a_pedestrian_keeps_collision_free_clear() {
     let geometry = PassGeometry::new(&config);
     let ped = pedestrian(1.1);
     let shift = pass_shift(&ped, &geometry, 0.0, &config.passing);
-    // Golden: the ego's discs (radius 1.105 m), the pedestrian's (0.354 m,
-    // its box floored at 0.5 m), the 0.6 m margin and 0.05 m to spare.
-    close(shift, 1.1 - 2.108_497, 1e-6);
-    close(disc_clearance(&ped, shift), CLEARANCE_EPSILON_M, 1e-9);
-    // The edge-to-edge gap is more than the side margin asks for.
+    // Golden: the ego's half width (1.0 m), the pedestrian's (0.165 m, its
+    // own box, not floored), the 0.6 m margin and 0.05 m to spare -- the
+    // boxes `collision_free` measures, and nothing round them.
+    close(shift, 1.1 - 1.815, 1e-12);
+    close(box_clearance(&ped, shift), CLEARANCE_EPSILON_M, 1e-12);
+    // The edge-to-edge gap is the collision margin and the epsilon: more
+    // than the side margin asks for.
     let gap = (1.1 - shift) - 1.0 - 0.165;
+    close(
+        gap,
+        config.limits.collision_margin_m + CLEARANCE_EPSILON_M,
+        1e-12,
+    );
     assert!(gap > config.passing.side_margin_m, "{gap}");
-    // Sized by the boxes alone, the shift left `collision_free` broken.
+    // Sized by the side margin alone, the shift left `collision_free` no
+    // robustness to make progress with.
     let boxes = 1.1 - (1.0 + 0.165 + config.passing.side_margin_m);
-    assert!(disc_clearance(&ped, boxes) < 0.0);
+    assert!(box_clearance(&ped, boxes) < CLEARANCE_EPSILON_M);
     assert!(is_parked(&ped, &geometry, &config.passing));
 }
 
@@ -1123,7 +1132,11 @@ fn the_side_margin_is_the_edge_to_edge_gap_of_a_pass() {
     let ped = pedestrian(1.1);
     let shift = pass_shift(&ped, &geometry, 0.0, &config.passing);
     close((1.1 - shift) - 1.0 - 0.165, 1.0, 1e-12);
-    assert!(disc_clearance(&ped, shift) > CLEARANCE_EPSILON_M);
+    close(
+        box_clearance(&ped, shift),
+        1.0 - config.limits.collision_margin_m,
+        1e-12,
+    );
 }
 
 #[test]
@@ -1230,15 +1243,13 @@ fn obstacle(
         front_m,
         offset_m,
         half_width_m,
-        disc_reach_m: 0.0,
         boxes: vec![([0.0, 0.0], [1.0, 0.0], 0.0, 0.0)],
         alignment,
     }
 }
 
 /// Passing geometry of boxes alone: an ego 2 m wide, 3.75 m ahead of and
-/// 1 m behind its origin, whose discs reach no further than its sides, and
-/// no collision margin.
+/// 1 m behind its origin, and no collision margin.
 fn box_geometry() -> PassGeometry {
     PassGeometry {
         ego_half_width_m: 1.0,
@@ -1246,7 +1257,6 @@ fn box_geometry() -> PassGeometry {
         ego_rear_m: 1.0,
         ego_ahead_m: 3.75,
         ego_behind_m: 1.0,
-        ego_disc_radius_m: 0.0,
         collision_margin_m: 0.0,
         footprint_max_inflation_m: 0.15,
         lead_capture_half_width_m: 0.0,
@@ -1504,10 +1514,7 @@ fn a_stopped_vehicle_is_seen_in_time_to_wait_for_its_pass() {
     let config = config();
     let passing = &config.passing;
     let geometry = PassGeometry::new(&config);
-    let parked = Obstacle {
-        disc_reach_m: footprint_discs(3.9, 1.8, 0.15).1,
-        ..obstacle(30.0, 33.9, 0.9, 0.9, 1.0)
-    };
+    let parked = obstacle(30.0, 33.9, 0.9, 0.9, 1.0);
     let hold = geometry.hold_back_m(&parked, passing);
     let shift = pass_shift(&parked, &geometry, 0.0, passing);
     close(

@@ -4,9 +4,10 @@
 //! from the Python package (`cd stl_driver && uv run python
 //! core/tests/gen_golden.py`).
 //!
-//! Except the expectations of the rollout fixtures (`rollout_*.json`) and of
-//! the optimizer's search cases (`optimizer.json`'s `cases`), which the Rust
-//! core writes itself ([`rewrite_the_rollout_and_search_fixtures`]): the
+//! Except the expectations of the rollout fixtures (`rollout_*.json`), of
+//! the optimizer's search cases (`optimizer.json`'s `cases`), of the
+//! policy's steps and of the passing obstacles, which the Rust core writes
+//! itself ([`rewrite_the_rollout_and_search_fixtures`]): the
 //! torch package is no longer in the repository, and the rollout's
 //! integration has moved on from it (#4269). Those hold the core to itself,
 //! as a regression check; their inputs, parameters and seeds are still
@@ -727,8 +728,8 @@ fn write(name: &str, fixture: &Value) {
 }
 
 /// Rewrite the expectations of the rollout fixtures, of the optimizer's
-/// search cases and acceleration parameters, of the policy's steps and of
-/// the traffic lights' stops from
+/// search cases and acceleration parameters, of the policy's steps, of
+/// the traffic lights' stops and of the passing obstacles from
 /// the Rust core, their inputs, parameters and seeds kept
 /// as `gen_golden.py` wrote them. Run by hand, after a change to the rollout
 /// those fixtures hold the core to:
@@ -745,7 +746,10 @@ fn write(name: &str, fixture: &Value) {
 /// acceleration envelope from a fraction of the comfort bounds to the vehicle's
 /// tracking error inside them (#4293). The traffic lights' stops of the
 /// perception fixture too: a stop is the ego's front short of its line, no
-/// longer a fixed 4 m margin. Every other fixture is still Python's.
+/// longer a fixed 4 m margin. And the passing fixture's obstacles, shifts
+/// and offsets: `collision_free` measures the ego's box to the actors'
+/// boxes, no longer the discs round them, and the shift is sized on the
+/// same boxes. Every other fixture is still Python's.
 #[test]
 #[ignore]
 fn rewrite_the_rollout_and_search_fixtures() {
@@ -898,6 +902,12 @@ fn rewrite_the_rollout_and_search_fixtures() {
         for step in sequence["steps"].as_array_mut().unwrap() {
             let input: StepInput = de(&step["input"]);
             let trace = driver.step_traced(&input);
+            // The indicator a step commands: a pass whose shift is no lane
+            // change (`lane_change_min_m`) commands none.
+            step.as_object_mut().unwrap().insert(
+                "turn_indicator".into(),
+                serde_json::to_value(trace.output.turn_indicator).unwrap(),
+            );
             // Only what has moved past the tolerance: the rest stays Python's.
             let scalars = step["scalars"].as_object_mut().unwrap();
             for (key, value) in scalars.iter_mut() {
@@ -947,6 +957,32 @@ fn rewrite_the_rollout_and_search_fixtures() {
         previous = Some(light);
     }
     write("perception", &fixture);
+
+    // The obstacles' shifts and offsets: sized on the boxes
+    // `collision_free` measures, no longer on the discs round them.
+    let mut fixture = load("passing");
+    let passing = &config.passing;
+    let geometry = PassGeometry::new(&config);
+    for case in fixture["obstacles"].as_array_mut().unwrap() {
+        let Some(obstacle) = passing_case_obstacle(case, &geometry, passing) else {
+            continue;
+        };
+        let shift = pass_shift(&obstacle, &geometry, 0.0, passing);
+        let offsets = pass_offsets(
+            &vecf(&case["waypoint_stations"]),
+            -2.0,
+            0.0,
+            &obstacle,
+            &geometry,
+            0.0,
+            passing,
+        );
+        let c = case.as_object_mut().unwrap();
+        c.insert("obstacle".into(), serde_json::to_value(&obstacle).unwrap());
+        c.insert("shift".into(), jnum(shift));
+        c.insert("offsets".into(), jvec(&offsets));
+    }
+    write("passing", &fixture);
 }
 
 // -- frenet, signalling, passing, fallback, road ----------------------------------
@@ -1075,6 +1111,36 @@ fn indicators_are_pythons() {
     }
 }
 
+/// The obstacle [`find_stopped_obstacle`] finds in one of the passing
+/// fixture's cases.
+fn passing_case_obstacle(
+    case: &Value,
+    geometry: &PassGeometry,
+    passing: &stl_driver_core::passing::Passing,
+) -> Option<Obstacle> {
+    let route: Vec<[f64; 2]> = p3s(&case["route"]).iter().map(|p| [p[0], p[1]]).collect();
+    let table = RouteTable::build(&route, 1.0, 60.0, 0.0).unwrap();
+    let actors: Vec<VehicleBox> = case["actors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            let c = vecf(&a["centre"]);
+            let h = vecf(&a["heading"]);
+            VehicleBox {
+                centre: [c[0], c[1]],
+                heading: [h[0], h[1]],
+                speed_mps: num(&a["speed_mps"]),
+                length_m: num(&a["length_m"]),
+                width_m: num(&a["width_m"]),
+                heading_unknown: false,
+            }
+        })
+        .collect();
+    let station0 = num(&case["station0_m"]);
+    find_stopped_obstacle(&actors, &table, station0, 0.0, false, geometry, passing)
+}
+
 #[test]
 fn passing_is_pythons() {
     let fixture = load("passing");
@@ -1083,28 +1149,7 @@ fn passing_is_pythons() {
     let geometry = PassGeometry::new(&config);
     for case in fixture["obstacles"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
-        let route: Vec<[f64; 2]> = p3s(&case["route"]).iter().map(|p| [p[0], p[1]]).collect();
-        let table = RouteTable::build(&route, 1.0, 60.0, 0.0).unwrap();
-        let actors: Vec<VehicleBox> = case["actors"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|a| {
-                let c = vecf(&a["centre"]);
-                let h = vecf(&a["heading"]);
-                VehicleBox {
-                    centre: [c[0], c[1]],
-                    heading: [h[0], h[1]],
-                    speed_mps: num(&a["speed_mps"]),
-                    length_m: num(&a["length_m"]),
-                    width_m: num(&a["width_m"]),
-                    heading_unknown: false,
-                }
-            })
-            .collect();
-        let station0 = num(&case["station0_m"]);
-        let obstacle =
-            find_stopped_obstacle(&actors, &table, station0, 0.0, false, &geometry, passing);
+        let obstacle = passing_case_obstacle(case, &geometry, passing);
         if case["obstacle"].is_null() {
             assert!(obstacle.is_none(), "{name}: {obstacle:?}");
             continue;

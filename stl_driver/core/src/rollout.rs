@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Horizon, Limits, StlDriverConfig};
 use crate::frenet::P2;
 use crate::jsonf;
-use crate::perception::PADDING_DISTANCE_M;
+use crate::perception::{ActorSlice, PADDING_DISTANCE_M};
 use crate::real::Real;
 use crate::signals::{col, saturate, Signal};
 
@@ -60,6 +60,15 @@ pub struct RolloutInputs {
     pub actor_centres: Vec<Vec<P2>>,
     /// `(A,)` disc radii.
     pub actor_radii: Vec<f64>,
+    /// `(T, A, 2)` the unit heading of the actor each disc stands for, rig
+    /// frame, and `(A,)` the slice of that actor's box the disc stands for
+    /// ([`ActorSlice`]): what `collision_free` measures the ego's box to
+    /// ([`clearance`]). Without them (an older fixture) a disc is the
+    /// circle `actor_radii` gives it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actor_headings: Vec<Vec<P2>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actor_slices: Vec<ActorSlice>,
     /// How many vehicles those discs came from, for reporting.
     pub n_actors: usize,
     /// How many of the discs are real rather than padding, for reporting.
@@ -1308,11 +1317,16 @@ impl Followers {
     }
 }
 
-/// Distance from the ego footprint to the nearest predicted actor, and to
-/// the nearest that can obstruct us (`_clearance`): the exact minimum over
-/// every pair of discs, whose gradient reaches only the pair attaining it.
-/// The pairs are compared by value, and only that pair is carried at `R`.
-/// A disc counts for each as its role on the row says ([`ActorRole`]).
+/// Distance from the ego's box to the nearest predicted actor, and to the
+/// nearest that can obstruct us (`_clearance`), less `collision_margin_m`:
+/// the exact signed distance between the ego's box -- `ego_length_m` by
+/// `ego_width_m`, its centre `ego_rear_axle_to_centre_m` ahead of the rig
+/// origin, along the route's tangent -- and the slice of an actor's box each
+/// of its discs stands for ([`ActorSlice`]; the disc's circle where the
+/// inputs carry no slices), whose gradient reaches only the slice and the
+/// feature attaining it ([`BoxFeature`]). The slices are compared by value,
+/// and only the one attaining the minimum is carried at `R`. A disc counts
+/// for each as its role on the row says ([`ActorRole`]).
 fn clearance<R: Real>(
     position: [R; 2],
     tangent: [R; 2],
@@ -1325,43 +1339,37 @@ fn clearance<R: Real>(
     if inputs.actor_radii.is_empty() {
         return (R::cst(cap), R::cst(cap));
     }
-    let centres = &inputs.actor_centres[t];
-    let p = [position[0].v(), position[1].v()];
-    let tg = [tangent[0].v(), tangent[1].v()];
-    let fixed = inputs.ego_disc_radius + limits.collision_margin_m;
-    // (value, ego disc, actor disc, whether the cap stands in for a disc
+    let ego = EgoBox::at(position.map(|x| x.v()), tangent.map(|x| x.v()), limits);
+    // (value, actor disc, feature, whether the cap stands in for a disc
     // left out)
-    let mut clear = (f64::INFINITY, 0usize, 0usize, false);
-    let mut obstruct = (f64::INFINITY, 0usize, 0usize, false);
-    for (e, o) in inputs.ego_disc_offsets.iter().enumerate() {
-        let ego = [p[0] + o * tg[0], p[1] + o * tg[1]];
-        for (a, c) in centres.iter().enumerate() {
-            let role = roles.get(a).copied().unwrap_or_default();
-            let g = if role == ActorRole::Follower {
-                cap
-            } else {
-                let (dx, dy) = (ego[0] - c[0], ego[1] - c[1]);
-                (dx * dx + dy * dy).sqrt() - fixed - inputs.actor_radii[a]
-            };
-            if g < clear.0 {
-                clear = (g, e, a, role == ActorRole::Follower);
-            }
-            let obstacle = role == ActorRole::Obstacle;
-            let value = if obstacle { g } else { cap };
-            if value < obstruct.0 {
-                obstruct = (value, e, a, !obstacle);
-            }
+    let mut clear = (f64::INFINITY, 0usize, BoxFeature::Overlap(0), false);
+    let mut obstruct = (f64::INFINITY, 0usize, BoxFeature::Overlap(0), false);
+    for a in 0..inputs.actor_radii.len() {
+        let role = roles.get(a).copied().unwrap_or_default();
+        let (g, feature) = if role == ActorRole::Follower {
+            (cap, BoxFeature::Overlap(0))
+        } else {
+            let (d, feature) = box_distance(&ego, &actor_shape(inputs, t, a));
+            (d - limits.collision_margin_m, feature)
+        };
+        if g < clear.0 {
+            clear = (g, a, feature, role == ActorRole::Follower);
+        }
+        let obstacle = role == ActorRole::Obstacle;
+        let value = if obstacle { g } else { cap };
+        if value < obstruct.0 {
+            obstruct = (value, a, feature, !obstacle);
         }
     }
-    let pair = |(_, e, a, left_out): (f64, usize, usize, bool)| -> R {
+    let pair = |(_, a, feature, left_out): (f64, usize, BoxFeature, bool)| -> R {
         if left_out {
             return R::cst(cap);
         }
-        let o = inputs.ego_disc_offsets[e];
-        let c = inputs.actor_centres[t][a];
-        let dx = position[0] + tangent[0] * o - c[0];
-        let dy = position[1] + tangent[1] * o - c[1];
-        hypot_r(dx, dy) - inputs.ego_disc_radius - inputs.actor_radii[a] - limits.collision_margin_m
+        feature_distance(
+            &EgoBox::at(position, tangent, limits),
+            &actor_shape(inputs, t, a),
+            feature,
+        ) - limits.collision_margin_m
     };
     let clearance = saturate(pair(clear), cap);
     if roles.iter().all(|r| *r == ActorRole::Obstacle) {
@@ -1371,17 +1379,242 @@ fn clearance<R: Real>(
     (clearance, obstruction)
 }
 
+/// The ego's box on a row: its centre, unit heading, and half its length
+/// and width.
+pub(crate) struct EgoBox<R> {
+    pub centre: [R; 2],
+    pub heading: [R; 2],
+    pub half: [f64; 2],
+}
+
+impl<R: Real> EgoBox<R> {
+    /// The ego's box with its rig origin at `position`, pointing along the
+    /// unit `tangent`.
+    pub(crate) fn at(position: [R; 2], tangent: [R; 2], limits: &Limits) -> EgoBox<R> {
+        let ahead = limits.ego_rear_axle_to_centre_m;
+        EgoBox {
+            centre: [
+                position[0] + tangent[0] * ahead,
+                position[1] + tangent[1] * ahead,
+            ],
+            heading: tangent,
+            half: [limits.ego_length_m / 2.0, limits.ego_width_m / 2.0],
+        }
+    }
+}
+
+/// What `collision_free` measures the ego's box to for one disc of the
+/// forecast: the slice of its actor's box ([`ActorSlice`]), or, without
+/// one, the disc itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ActorShape {
+    Box {
+        centre: P2,
+        heading: P2,
+        half: [f64; 2],
+    },
+    Circle {
+        centre: P2,
+        radius: f64,
+    },
+}
+
+/// Disc `a` of row `t` as [`clearance`] measures it.
+fn actor_shape(inputs: &RolloutInputs, t: usize, a: usize) -> ActorShape {
+    let centre = inputs.actor_centres[t][a];
+    match (inputs.actor_slices.get(a), inputs.actor_headings.get(t)) {
+        (Some(slice), Some(row)) => {
+            let heading = row[a];
+            ActorShape::Box {
+                centre: [
+                    centre[0] + heading[0] * slice.ahead_m,
+                    centre[1] + heading[1] * slice.ahead_m,
+                ],
+                heading,
+                half: [slice.half_length_m, slice.half_width_m],
+            }
+        }
+        _ => ActorShape::Circle {
+            centre,
+            radius: inputs.actor_radii[a],
+        },
+    }
+}
+
+/// Where the signed distance between the ego's box and an actor's shape is
+/// attained ([`box_distance`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum BoxFeature {
+    /// Apart: corner `i` of the ego's box, to the actor's shape.
+    EgoCorner(usize),
+    /// Apart: corner `i` of the actor's box (its centre, for a circle), to
+    /// the ego's box.
+    ActorCorner(usize),
+    /// Overlapping, by as little as along axis `k`: the ego's heading and
+    /// its normal, then the actor's.
+    Overlap(usize),
+}
+
+/// The four corners of a box centred at `centre`, pointing along `heading`,
+/// `half` its length and width.
+fn box_corners<R: Real>(centre: [R; 2], heading: [R; 2], half: [f64; 2]) -> [[R; 2]; 4] {
+    let along = [heading[0] * half[0], heading[1] * half[0]];
+    let across = [-heading[1] * half[1], heading[0] * half[1]];
+    let at = |a: f64, c: f64| {
+        [
+            centre[0] + along[0] * a + across[0] * c,
+            centre[1] + along[1] * a + across[1] * c,
+        ]
+    };
+    [at(1.0, 1.0), at(1.0, -1.0), at(-1.0, 1.0), at(-1.0, -1.0)]
+}
+
+/// Signed distance from `p` to the box centred at `centre`, pointing along
+/// `heading`, `half` its length and width: how far outside it, or, inside,
+/// minus how far in from its nearest side.
+fn point_to_box<R: Real>(p: [R; 2], centre: [R; 2], heading: [R; 2], half: [f64; 2]) -> R {
+    let (dx, dy) = (p[0] - centre[0], p[1] - centre[1]);
+    let qx = (dx * heading[0] + dy * heading[1]).abs() - half[0];
+    let qy = (dy * heading[0] - dx * heading[1]).abs() - half[1];
+    if qx.v() > 0.0 && qy.v() > 0.0 {
+        hypot_r(qx, qy)
+    } else if qx.v() >= qy.v() {
+        qx
+    } else {
+        qy
+    }
+}
+
+/// How far two boxes overlap along the unit axis `w`: the sum of their
+/// half extents along it less how far apart their centres are along it;
+/// negative when `w` separates them.
+fn axis_overlap<R: Real>(
+    w: [R; 2],
+    a: ([R; 2], [R; 2], [f64; 2]),
+    b: ([R; 2], [R; 2], [f64; 2]),
+) -> R {
+    let extent = |(_, h, half): ([R; 2], [R; 2], [f64; 2])| {
+        let along = w[0] * h[0] + w[1] * h[1];
+        let across = w[1] * h[0] - w[0] * h[1];
+        along.abs() * half[0] + across.abs() * half[1]
+    };
+    let apart = (w[0] * (b.0[0] - a.0[0]) + w[1] * (b.0[1] - a.0[1])).abs();
+    extent(a) + extent(b) - apart
+}
+
+/// The axis `k` of [`BoxFeature::Overlap`]: the ego's heading and its
+/// normal, then the actor's.
+fn overlap_axis<R: Real>(k: usize, ego: [R; 2], actor: [R; 2]) -> [R; 2] {
+    let h = if k < 2 { ego } else { actor };
+    if k.is_multiple_of(2) {
+        h
+    } else {
+        [-h[1], h[0]]
+    }
+}
+
+/// [`feature_distance`] at its minimum: the exact signed distance between
+/// the ego's box and `shape`, and the feature attaining it. Apart, it is
+/// the least distance from a corner of either box to the other (two
+/// convex polygons apart come nearest at a vertex of one); overlapping,
+/// minus the least overlap along the four sides' normals (the separating
+/// axis theorem's penetration depth). It is zero where they touch, either
+/// way. A circle is its centre's signed distance to the ego's box, less its
+/// radius.
+pub(crate) fn box_distance(ego: &EgoBox<f64>, shape: &ActorShape) -> (f64, BoxFeature) {
+    match *shape {
+        ActorShape::Circle { .. } => {
+            let f = BoxFeature::ActorCorner(0);
+            (feature_distance(ego, shape, f), f)
+        }
+        ActorShape::Box { .. } => {
+            let overlaps: [f64; 4] =
+                std::array::from_fn(|k| feature_distance(ego, shape, BoxFeature::Overlap(k)));
+            if overlaps.iter().all(|o| *o < 0.0) {
+                let k = (0..4)
+                    .max_by(|i, j| overlaps[*i].total_cmp(&overlaps[*j]))
+                    .unwrap_or(0);
+                return (overlaps[k], BoxFeature::Overlap(k));
+            }
+            (0..4)
+                .map(BoxFeature::EgoCorner)
+                .chain((0..4).map(BoxFeature::ActorCorner))
+                .map(|f| (feature_distance(ego, shape, f), f))
+                .fold((f64::INFINITY, BoxFeature::Overlap(0)), |m, x| {
+                    if x.0 < m.0 {
+                        x
+                    } else {
+                        m
+                    }
+                })
+        }
+    }
+}
+
+/// The signed distance between the ego's box and `shape` as `feature`
+/// reckons it ([`box_distance`]), at `R`: the actor's shape is fixed, the
+/// ego's box moves with the plan.
+pub(crate) fn feature_distance<R: Real>(
+    ego: &EgoBox<R>,
+    shape: &ActorShape,
+    feature: BoxFeature,
+) -> R {
+    let lift = |p: P2| [R::cst(p[0]), R::cst(p[1])];
+    match (*shape, feature) {
+        (ActorShape::Circle { centre, radius }, _) => {
+            point_to_box(lift(centre), ego.centre, ego.heading, ego.half) - radius
+        }
+        (
+            ActorShape::Box {
+                centre,
+                heading,
+                half,
+            },
+            BoxFeature::EgoCorner(i),
+        ) => point_to_box(
+            box_corners(ego.centre, ego.heading, ego.half)[i],
+            lift(centre),
+            lift(heading),
+            half,
+        ),
+        (
+            ActorShape::Box {
+                centre,
+                heading,
+                half,
+            },
+            BoxFeature::ActorCorner(i),
+        ) => point_to_box(
+            box_corners(lift(centre), lift(heading), half)[i],
+            ego.centre,
+            ego.heading,
+            ego.half,
+        ),
+        (
+            ActorShape::Box {
+                centre,
+                heading,
+                half,
+            },
+            BoxFeature::Overlap(k),
+        ) => -axis_overlap(
+            overlap_axis(k, ego.heading, lift(heading)),
+            (ego.centre, ego.heading, ego.half),
+            (lift(centre), lift(heading), half),
+        ),
+    }
+}
+
 /// How far apart across the route the ego's centreline and the centre of
-/// an actor whose discs reach `actor_reach_m` across from it (their offset
-/// across plus radius) must be for [`clearance`] to hold beside each other:
-/// its `distance - ego radius - actor radius - collision_margin_m` with the
-/// nearest pair abreast.
+/// an actor reaching `actor_half_width_m` across from it must be, abreast
+/// and along the route, for [`clearance`] to hold: the two boxes' half
+/// widths and `collision_margin_m` between their sides.
 pub(crate) fn abreast_gap_m(
-    ego_disc_radius: f64,
-    actor_reach_m: f64,
+    ego_half_width_m: f64,
+    actor_half_width_m: f64,
     collision_margin_m: f64,
 ) -> f64 {
-    ego_disc_radius + actor_reach_m + collision_margin_m
+    ego_half_width_m + actor_half_width_m + collision_margin_m
 }
 
 /// Gap to the lead vehicle beyond the RSS safe longitudinal distance,
@@ -1414,6 +1647,131 @@ fn headway_slack<R: Real>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::real::Dual;
+
+    fn ego(centre: P2, yaw: f64, half: [f64; 2]) -> EgoBox<f64> {
+        EgoBox {
+            centre,
+            heading: [yaw.cos(), yaw.sin()],
+            half,
+        }
+    }
+
+    fn rect(centre: P2, yaw: f64, half: [f64; 2]) -> ActorShape {
+        ActorShape::Box {
+            centre,
+            heading: [yaw.cos(), yaw.sin()],
+            half,
+        }
+    }
+
+    /// Points round the boundary of a box, `n` to a side.
+    fn boundary(centre: P2, yaw: f64, half: [f64; 2], n: usize) -> Vec<P2> {
+        let (c, s) = (yaw.cos(), yaw.sin());
+        let mut out = Vec::new();
+        for i in 0..=n {
+            let u = 2.0 * i as f64 / n as f64 - 1.0;
+            for (a, b) in [(u, 1.0), (u, -1.0), (1.0, u), (-1.0, u)] {
+                let (x, y) = (a * half[0], b * half[1]);
+                out.push([centre[0] + c * x - s * y, centre[1] + s * x + c * y]);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_distance_between_boxes_is_exact() {
+        let half = [3.5, 1.25];
+        let e = ego([0.0, 0.0], 0.0, half);
+        // Side by side, abreast: the gap between their sides.
+        let (d, _) = box_distance(&e, &rect([0.0, 3.0], 0.0, [0.185, 0.185]));
+        assert!((d - (3.0 - 1.25 - 0.185)).abs() < 1e-12, "{d}");
+        // Nose to tail.
+        let (d, _) = box_distance(&e, &rect([10.0, 0.0], 0.0, [2.0, 1.0]));
+        assert!((d - (10.0 - 3.5 - 2.0)).abs() < 1e-12, "{d}");
+        // Corner to corner, diagonally apart.
+        let (d, _) = box_distance(&e, &rect([3.5 + 4.0, 1.25 + 3.0], 0.0, [0.0, 0.0]));
+        assert!((d - 5.0).abs() < 1e-12, "{d}");
+        // Overlapping by 0.3 m across: minus the overlap.
+        let (d, f) = box_distance(&e, &rect([0.0, 1.25 + 1.0 - 0.3], 0.0, [2.0, 1.0]));
+        assert!((d + 0.3).abs() < 1e-12, "{d}");
+        assert!(matches!(f, BoxFeature::Overlap(_)));
+        // A circle: its centre's distance to the box, less its radius.
+        let circle = ActorShape::Circle {
+            centre: [0.0, 3.0],
+            radius: 0.5,
+        };
+        let (d, _) = box_distance(&e, &circle);
+        assert!((d - (3.0 - 1.25 - 0.5)).abs() < 1e-12, "{d}");
+        // Apart at any angle, the least distance between the boundaries.
+        let mut state = 7u64;
+        let mut uniform = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for _ in 0..200 {
+            let yaw_e = uniform() * 6.3;
+            let e = ego([uniform() * 4.0, uniform() * 4.0], yaw_e, half);
+            let centre = [uniform() * 20.0 - 10.0, uniform() * 20.0 - 10.0];
+            let (yaw_a, half_a) = (uniform() * 6.3, [uniform() * 2.0, uniform()]);
+            let (d, _) = box_distance(&e, &rect(centre, yaw_a, half_a));
+            let a = boundary(centre, yaw_a, half_a, 400);
+            let b = boundary(e.centre, yaw_e, half, 400);
+            let sampled = a
+                .iter()
+                .flat_map(|p| b.iter().map(move |q| (p[0] - q[0]).hypot(p[1] - q[1])))
+                .fold(f64::INFINITY, f64::min);
+            if d > 0.0 {
+                assert!(
+                    d <= sampled + 1e-9 && sampled - d < 0.02,
+                    "{d} vs {sampled}"
+                );
+            }
+        }
+    }
+
+    /// The gradient of the feature attaining the distance is the distance's
+    /// own, against finite differences, for an ego moving and turning.
+    #[test]
+    fn the_box_distance_carries_its_gradient() {
+        let half = [2.35, 1.0];
+        let shape = rect([6.0, 2.5], 0.4, [2.0, 0.9]);
+        for (x0, y0, yaw0) in [(0.0, 0.0, 0.1), (1.0, 0.8, 0.3), (2.5, 1.5, -0.2)] {
+            let at = |x: f64, y: f64, yaw: f64| box_distance(&ego([x, y], yaw, half), &shape);
+            let (d, feature) = at(x0, y0, yaw0);
+            let x = Dual::<6>::var(x0, 0);
+            let y = Dual::<6>::var(y0, 1);
+            let yaw = Dual::<6>::var(yaw0, 2);
+            let e = EgoBox {
+                centre: [x, y],
+                // The heading to first order about `yaw0`: exact there, and
+                // with its derivative.
+                heading: [
+                    Dual::cst(yaw0.cos()) - (yaw - yaw0) * yaw0.sin(),
+                    Dual::cst(yaw0.sin()) + (yaw - yaw0) * yaw0.cos(),
+                ],
+                half,
+            };
+            let dual = feature_distance(&e, &shape, feature);
+            assert!((dual.v() - d).abs() < 1e-12);
+            let h = 1e-6;
+            for (k, (dx, dy, dyaw)) in [(h, 0.0, 0.0), (0.0, h, 0.0), (0.0, 0.0, h)]
+                .iter()
+                .enumerate()
+            {
+                let numeric = (at(x0 + dx, y0 + dy, yaw0 + dyaw).0
+                    - at(x0 - dx, y0 - dy, yaw0 - dyaw).0)
+                    / (2.0 * h);
+                assert!(
+                    (dual.d[k] - numeric).abs() < 1e-5,
+                    "{k}: {} vs {numeric}",
+                    dual.d[k]
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_ramp_time_is_the_inverse_of_the_ramp_distance() {

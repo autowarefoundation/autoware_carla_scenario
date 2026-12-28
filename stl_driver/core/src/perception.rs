@@ -54,6 +54,39 @@ pub fn disc_layout(length_m: f64, width_m: f64, n: usize) -> (Vec<f64>, f64) {
     (offsets, radius)
 }
 
+/// The slice of an actor's box one of its discs stands for, in the actor's
+/// frame: how far ahead of the disc's centre along its heading the slice's
+/// centre is, and half the slice's length and width, m. The `n` slices of
+/// an actor ([`slice_layout`]) tile its box exactly, end to end along it:
+/// what `collision_free` measures the ego's box to
+/// (`rollout::clearance`), with no more room round it than the box has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ActorSlice {
+    pub ahead_m: f64,
+    pub half_length_m: f64,
+    pub half_width_m: f64,
+}
+
+/// The slices of a `length_m` by `width_m` box that its `n` discs
+/// ([`disc_layout`]) stand for, in the discs' order: `n` equal lengths of
+/// the box itself, unfloored -- the box [`crate::passing`] sizes a pass
+/// by -- each centred where the disc is, but for a box shorter than the
+/// discs' 0.5 m floor.
+pub fn slice_layout(length_m: f64, width_m: f64, n: usize) -> Vec<ActorSlice> {
+    let (offsets, _) = disc_layout(length_m, width_m, n);
+    let length = length_m.max(0.0);
+    let spacing = length / n as f64;
+    offsets
+        .iter()
+        .enumerate()
+        .map(|(i, o)| ActorSlice {
+            ahead_m: (i as f64 + 0.5) * spacing - length / 2.0 - o,
+            half_length_m: spacing / 2.0,
+            half_width_m: width_m.max(0.0) / 2.0,
+        })
+        .collect()
+}
+
 /// How many discs every actor in view is laid out with (`disc_forecast`):
 /// as many as the one that needs most ([`footprint_discs`]).
 pub(crate) fn shared_disc_count(
@@ -310,6 +343,12 @@ pub struct ActorForecast {
     pub centres: Vec<Vec<P2>>,
     /// `(A,)` disc radii.
     pub radii: Vec<f64>,
+    /// `(T, A, 2)` the heading of the actor each disc stands for, and `(A,)`
+    /// the slice of its box the disc stands for ([`ActorSlice`]).
+    #[serde(default)]
+    pub headings: Vec<Vec<P2>>,
+    #[serde(default)]
+    pub slices: Vec<ActorSlice>,
     /// `(T,)` station of the vehicle we follow; `+inf` where none.
     #[serde(with = "jsonf::vec")]
     pub lead_station_m: Vec<f64>,
@@ -384,6 +423,8 @@ pub fn forecast_actors(
         return ActorForecast {
             centres: vec![Vec::new(); n_steps],
             radii: Vec::new(),
+            headings: vec![Vec::new(); n_steps],
+            slices: Vec::new(),
             lead_station_m: vec![f64::INFINITY; n_steps],
             lead_speed_mps: vec![0.0; n_steps],
             n_actors: 0,
@@ -405,6 +446,7 @@ pub fn forecast_actors(
 
     let (mut discs, mut radii, mut boxes) =
         disc_forecast(&centres, &velocities, &yaws, &sizes, table, config);
+    let mut shapes = disc_shapes(&boxes, &sizes);
     boxes.heading_unknown = actors.iter().map(|a| a.heading_unknown).collect();
     let offsets: Vec<Vec<f64>> = discs
         .iter()
@@ -424,16 +466,20 @@ pub fn forecast_actors(
         .collect();
     let (lead_station, lead_speed) =
         lead_station(&boxes, &in_lane, &along, table, station0_m, config);
-    drop_traffic_out_of_lane(&mut discs, &mut radii, &offsets, config);
+    drop_traffic_out_of_lane(&mut discs, &mut radii, &mut shapes, &offsets, config);
     drop_traffic_behind(&mut discs, &config.limits);
     drop_traffic_out_of_reach(
         &mut discs,
         &mut radii,
+        &mut shapes,
         config.actor_reach_m(velocity_limit_mps),
     );
+    let (headings, slices) = shapes;
     ActorForecast {
         centres: discs,
         radii,
+        headings,
+        slices,
         lead_station_m: lead_station,
         lead_speed_mps: lead_speed,
         n_actors: actors.len(),
@@ -496,6 +542,29 @@ fn disc_forecast(
         heading_unknown: vec![false; centres.len()],
     };
     (discs, radii, boxes)
+}
+
+/// Each disc's actor heading per row, and the slice of its actor's box it
+/// stands for ([`slice_layout`]), laid out as [`disc_forecast`] lays the
+/// discs out.
+type Shapes = (Vec<Vec<P2>>, Vec<ActorSlice>);
+
+fn disc_shapes(boxes: &Boxes, sizes: &[[f64; 2]]) -> Shapes {
+    let n_discs = boxes.disc_offsets.first().map_or(0, Vec::len);
+    let headings = boxes
+        .headings
+        .iter()
+        .map(|row| {
+            row.iter()
+                .flat_map(|h| std::iter::repeat_n(*h, n_discs))
+                .collect()
+        })
+        .collect();
+    let slices = sizes
+        .iter()
+        .flat_map(|s| slice_layout(s[0], s[1], n_discs))
+        .collect();
+    (headings, slices)
 }
 
 /// Where each actor's centre will be, and which way it will point
@@ -677,22 +746,30 @@ fn lead_station(
 }
 
 /// Keep only the discs (columns) `keep` marks.
-fn retain_discs(discs: &mut [Vec<P2>], radii: &mut Vec<f64>, keep: &[bool]) {
+fn retain_discs(
+    discs: &mut [Vec<P2>],
+    radii: &mut Vec<f64>,
+    (headings, slices): &mut Shapes,
+    keep: &[bool],
+) {
     if keep.iter().all(|k| *k) {
         return;
     }
-    for row in discs.iter_mut() {
+    fn retain<T>(v: &mut Vec<T>, keep: &[bool]) {
         let mut i = 0;
-        row.retain(|_| {
+        v.retain(|_| {
             i += 1;
             keep[i - 1]
         });
     }
-    let mut i = 0;
-    radii.retain(|_| {
-        i += 1;
-        keep[i - 1]
-    });
+    for row in discs.iter_mut() {
+        retain(row, keep);
+    }
+    for row in headings.iter_mut() {
+        retain(row, keep);
+    }
+    retain(radii, keep);
+    retain(slices, keep);
 }
 
 /// Drop discs no plan could ever touch, because they stay beside the road
@@ -700,6 +777,7 @@ fn retain_discs(discs: &mut [Vec<P2>], radii: &mut Vec<f64>, keep: &[bool]) {
 fn drop_traffic_out_of_lane(
     discs: &mut [Vec<P2>],
     radii: &mut Vec<f64>,
+    shapes: &mut Shapes,
     offsets: &[Vec<f64>],
     config: &StlDriverConfig,
 ) {
@@ -720,12 +798,17 @@ fn drop_traffic_out_of_lane(
             nearest <= reach
         })
         .collect();
-    retain_discs(discs, radii, &keep);
+    retain_discs(discs, radii, shapes, &keep);
 }
 
 /// Keep only the discs whose closest approach to the rig origin over the
 /// horizon is within `reach_m` (`_drop_traffic_out_of_reach`).
-fn drop_traffic_out_of_reach(discs: &mut [Vec<P2>], radii: &mut Vec<f64>, reach_m: f64) {
+fn drop_traffic_out_of_reach(
+    discs: &mut [Vec<P2>],
+    radii: &mut Vec<f64>,
+    shapes: &mut Shapes,
+    reach_m: f64,
+) {
     if radii.is_empty() {
         return;
     }
@@ -738,7 +821,7 @@ fn drop_traffic_out_of_reach(discs: &mut [Vec<P2>], radii: &mut Vec<f64>, reach_
                 <= reach_m
         })
         .collect();
-    retain_discs(discs, radii, &keep);
+    retain_discs(discs, radii, shapes, &keep);
 }
 
 /// Push discs behind the rear bumper (along the rig's `+x`) out of the
@@ -765,46 +848,58 @@ pub fn pad_actor_discs(
     radii: &[f64],
     capacity: usize,
 ) -> (Vec<Vec<P2>>, Vec<f64>) {
-    let n = radii.len();
-    if n == capacity {
-        return (centres.to_vec(), radii.to_vec());
+    let order = pad_order(centres, radii.len(), capacity);
+    (
+        pad_rows(centres, &order, [PADDING_DISTANCE_M; 2]),
+        pad_row(radii, &order, 0.0),
+    )
+}
+
+/// The headings and slices of the discs [`pad_actor_discs`] keeps, in its
+/// order: a padding disc's slice is a point, pointing along the rig's `+x`.
+pub fn pad_actor_shapes(
+    centres: &[Vec<P2>],
+    headings: &[Vec<P2>],
+    slices: &[ActorSlice],
+    capacity: usize,
+) -> (Vec<Vec<P2>>, Vec<ActorSlice>) {
+    let order = pad_order(centres, slices.len(), capacity);
+    (
+        pad_rows(headings, &order, [1.0, 0.0]),
+        pad_row(slices, &order, ActorSlice::default()),
+    )
+}
+
+/// Which of `n` discs fill each of `capacity` places, `None` for padding.
+fn pad_order(centres: &[Vec<P2>], n: usize, capacity: usize) -> Vec<Option<usize>> {
+    if n <= capacity {
+        return (0..capacity).map(|k| (k < n).then_some(k)).collect();
     }
-    if n > capacity {
-        let nearest: Vec<f64> = (0..n)
-            .map(|k| {
-                centres
-                    .iter()
-                    .map(|row| row[k][0].hypot(row[k][1]))
-                    .fold(f64::INFINITY, f64::min)
-            })
-            .collect();
-        let mut order: Vec<usize> = (0..n).collect();
-        order.sort_by(|a, b| nearest[*a].total_cmp(&nearest[*b]));
-        order.truncate(capacity);
-        return (
+    let nearest: Vec<f64> = (0..n)
+        .map(|k| {
             centres
                 .iter()
-                .map(|row| order.iter().map(|k| row[*k]).collect())
-                .collect(),
-            order.iter().map(|k| radii[*k]).collect(),
-        );
-    }
-    let missing = capacity - n;
-    (
-        centres
-            .iter()
-            .map(|row| {
-                let mut out = row.clone();
-                out.extend(std::iter::repeat_n([PADDING_DISTANCE_M; 2], missing));
-                out
-            })
-            .collect(),
-        radii
-            .iter()
-            .copied()
-            .chain(std::iter::repeat_n(0.0, missing))
-            .collect(),
-    )
+                .map(|row| row[k][0].hypot(row[k][1]))
+                .fold(f64::INFINITY, f64::min)
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|a, b| nearest[*a].total_cmp(&nearest[*b]));
+    order.truncate(capacity);
+    order.into_iter().map(Some).collect()
+}
+
+fn pad_row<T: Copy>(row: &[T], order: &[Option<usize>], padding: T) -> Vec<T> {
+    order
+        .iter()
+        .map(|k| k.map_or(padding, |k| row[k]))
+        .collect()
+}
+
+fn pad_rows<T: Copy>(rows: &[Vec<T>], order: &[Option<usize>], padding: T) -> Vec<Vec<T>> {
+    rows.iter()
+        .map(|row| pad_row(row, order, padding))
+        .collect()
 }
 
 /// A disc forecast to move less than this over the horizon is standing

@@ -125,6 +125,8 @@ impl Scenario {
                 .map(|_| self.actors.iter().map(|(x, y, _)| [*x, *y]).collect())
                 .collect(),
             actor_radii: self.actors.iter().map(|(_, _, r)| *r).collect(),
+            actor_headings: Vec::new(),
+            actor_slices: Vec::new(),
             n_actors: self.actors.len() / 2,
             n_forecast_discs: self.actors.len(),
             ego_disc_offsets: ego_offsets,

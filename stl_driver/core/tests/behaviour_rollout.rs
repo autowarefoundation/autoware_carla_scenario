@@ -441,9 +441,8 @@ fn clearance_accounts_for_the_rear_axle_origin() {
         ..Scenario::at(0.0)
     };
     let signal = run(&constant_accel(0.0, 0.0), &scenario);
-    let (offsets, radius) = config.ego_footprint();
-    let front = offsets.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let expected = 10.0 - front - radius - 1.0 - config.limits.collision_margin_m;
+    // From the ego's front bumper, `ego_front_m` ahead of the rear axle.
+    let expected = 10.0 - config.limits.ego_front_m() - 1.0 - config.limits.collision_margin_m;
     let got = signal.get(0, col::CLEARANCE);
     assert!(
         (got - expected).abs() <= 1e-3 * expected.abs(),
@@ -473,19 +472,27 @@ fn clearance_is_exact_in_dense_traffic() {
     .inputs(&config);
     let signal = rollout(&HOLD, &inputs, &config);
     let (positions, heading) = plan_xy(&HOLD, &inputs, &config);
-    let (offsets, radius) = config.ego_footprint();
+    let limits = &config.limits;
+    let (half_length, half_width) = (limits.ego_length_m / 2.0, limits.ego_width_m / 2.0);
     for (t, p) in positions.iter().enumerate() {
+        // Each disc's centre to the ego's box, its centre
+        // `ego_rear_axle_to_centre_m` ahead of the rear axle.
+        let (c, s) = (heading[t].cos(), heading[t].sin());
+        let centre = [
+            p[0] + limits.ego_rear_axle_to_centre_m * c,
+            p[1] + limits.ego_rear_axle_to_centre_m * s,
+        ];
         let mut exact = f64::INFINITY;
-        for o in &offsets {
-            let e = [p[0] + o * heading[t].cos(), p[1] + o * heading[t].sin()];
-            for (x, y, r) in &actors {
-                exact = exact.min(
-                    ((e[0] - x).powi(2) + (e[1] - y).powi(2)).sqrt()
-                        - radius
-                        - r
-                        - config.limits.collision_margin_m,
-                );
-            }
+        for (x, y, r) in &actors {
+            let (dx, dy) = (x - centre[0], y - centre[1]);
+            let qx = (dx * c + dy * s).abs() - half_length;
+            let qy = (dy * c - dx * s).abs() - half_width;
+            let to_box = if qx > 0.0 && qy > 0.0 {
+                qx.hypot(qy)
+            } else {
+                qx.max(qy)
+            };
+            exact = exact.min(to_box - r - limits.collision_margin_m);
         }
         let got = signal.get(t, col::CLEARANCE);
         assert!(
