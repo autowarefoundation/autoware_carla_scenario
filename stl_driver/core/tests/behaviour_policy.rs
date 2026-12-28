@@ -2040,6 +2040,71 @@ fn an_offset_goes_on_across_an_unmapped_strip_to_the_road_beyond() {
     );
 }
 
+/// [`PARTED`] from `parts_at_m` along the route on, one wide stretch
+/// before it: where a median starts to open between the ego's lane and the
+/// oncoming one.
+struct Parting {
+    parts_at_m: f64,
+    road: Strips,
+}
+
+impl RoadMap for Parting {
+    fn drivable_extent(
+        &mut self,
+        points: &[[f64; 2]],
+        headings: &[f64],
+        reach_m: f64,
+    ) -> Result<(Vec<f64>, Vec<f64>), Error> {
+        let (mut left, mut right) = self.road.drivable_extent(points, headings, reach_m)?;
+        for (k, p) in points.iter().enumerate() {
+            if p[0] < self.parts_at_m {
+                let mut whole = Strips::new(&[(PARTED[0].0, PARTED[1].1)]);
+                let (l, r) = whole.drivable_extent(&[*p], &[headings[k]], reach_m)?;
+                (left[k], right[k]) = (l[0], r[0]);
+            }
+        }
+        Ok((left, right))
+    }
+
+    fn can_bridge(&self) -> bool {
+        true
+    }
+
+    fn barriers_across(&mut self, from: &[[f64; 2]], to: &[[f64; 2]]) -> Result<Vec<bool>, Error> {
+        self.road.barriers_across(from, to)
+    }
+}
+
+#[test]
+fn the_first_waypoint_where_the_road_parts_is_carried_across_unprobed() {
+    // Waypoints every 2 m; the road parts between the first two. The first
+    // waypoint is on the whole road, which ends short of the offset asked:
+    // probed, it has no road beyond to bridge to. The second, on the parted
+    // road, is the one left out of the probing; the third is probed and
+    // bridged. The second is carried across as far as the nearer of the
+    // two, not held to its own lane.
+    let mut road = Parting {
+        parts_at_m: 1.0,
+        road: Strips::new(&PARTED),
+    };
+    let kept = offsets_on_road(
+        &straight_rig(10),
+        &Pose::identity(),
+        &[-7.0; 10],
+        &mut road,
+        1.0,
+        0.15,
+        20.0,
+        2.5,
+    )
+    .unwrap();
+    close(kept[0], -(6.4 - 1.15), 1e-9);
+    for (i, o) in kept.iter().enumerate().skip(1) {
+        close(*o, -(6.4 - 1.15), 1e-9);
+        assert!(*o < -1.0, "waypoint {i}: {kept:?}");
+    }
+}
+
 #[test]
 fn a_strip_wider_than_road_bridge_m_ends_the_road() {
     for (spans, bridge_m) in [

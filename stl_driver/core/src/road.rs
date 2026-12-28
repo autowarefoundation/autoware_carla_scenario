@@ -162,7 +162,8 @@ pub const BRIDGE_PROBE_STEP_M: f64 = 1.0;
 
 /// Of the waypoints where the road cuts an offset back, one in this many is
 /// probed across ([`bridge_gaps`]); one between two probed neighbours on
-/// the same side takes the nearer of their bridged edges.
+/// the same side, at least one of them bridged, takes the nearer of their
+/// edges.
 pub const BRIDGE_PROBE_EVERY: usize = 2;
 
 /// How far past each end of a bridged gap a barrier is looked for, m: a
@@ -269,6 +270,36 @@ pub fn bridge_gaps(
             bridged[k] = Some(bridged[k].map_or(edge, |e: f64| e.max(edge)));
         }
     }
+    // One left out between two probed neighbours on the same side, next to
+    // it on the route, at least one of them bridged, takes the nearer of
+    // their edges: a bridged one's, and the other's as the map gives it.
+    // Where the road parts -- the waypoint before still on one wide
+    // stretch, which needs no bridge -- the first waypoint on the parted
+    // road may be the one left out; holding it to its own lane cut a pass
+    // round a vehicle parked there back to nothing, or not, by where the
+    // route's waypoints happened to fall.
+    let probed_edge = |k: usize, bridged: Option<f64>| {
+        let (i, side) = short[probed[k]];
+        bridged.unwrap_or_else(|| edge_of(left, right, i, side))
+    };
+    let mut fills = Vec::new();
+    for (k, w) in probed.windows(2).zip(bridged.windows(2)).enumerate() {
+        let ([a, b], [ba, bb]) = w else {
+            continue;
+        };
+        if ba.is_none() && bb.is_none() {
+            continue;
+        }
+        let (ea, eb) = (probed_edge(k, *ba), probed_edge(k + 1, *bb));
+        if b - a == 2 {
+            let (ia, sa) = short[*a];
+            let (im, sm) = short[a + 1];
+            let (ib, sb) = short[*b];
+            if sa == sm && sm == sb && im == ia + 1 && ib == im + 1 {
+                fills.push((im, sm, ea.min(eb)));
+            }
+        }
+    }
     let mut set = |i: usize, side: f64, edge: f64| {
         let slot = if side > 0.0 {
             &mut left[i]
@@ -277,20 +308,8 @@ pub fn bridge_gaps(
         };
         *slot = slot.max(edge);
     };
-    // One left out between two bridged neighbours on the same side, next to
-    // it on the route, takes the nearer of their edges.
-    for w in probed.windows(2).zip(bridged.windows(2)) {
-        let ([a, b], [Some(ea), Some(eb)]) = w else {
-            continue;
-        };
-        if b - a == 2 {
-            let (ia, sa) = short[*a];
-            let (im, sm) = short[a + 1];
-            let (ib, sb) = short[*b];
-            if sa == sm && sm == sb && im == ia + 1 && ib == im + 1 {
-                set(im, sm, ea.min(*eb));
-            }
-        }
+    for (i, side, edge) in fills {
+        set(i, side, edge);
     }
     for (p, edge) in probed.iter().zip(&bridged) {
         if let Some(edge) = edge {
