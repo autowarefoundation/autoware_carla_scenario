@@ -1357,6 +1357,46 @@ fn goes_round_a_parked_truck_with_its_whole_taper_or_from_rest() {
     }
 }
 
+/// SIF-NEAR-1 #1 on cmm, its scene on a made-up bus (7.0 m x 2.5 m,
+/// turning no tighter than 8.0 m): a child standing 1.1 m left of the
+/// route, the bus at rest with its rig 12.9 m short of the child's rear,
+/// 1.0 m kept from it. On mini-carla the bus set out on a pass laid as a
+/// half cosine, whose curvature its wheels could not step to, the pass
+/// laid out afresh from where it was at every step while it was in its
+/// lane, and it braked to a stop 0.3 m short of the child. Laid out as the
+/// plans drive it, from where it set out, the pass gets by with the gap.
+/// (This loop turns the ego as the plan asks at once, so it does not by
+/// itself bring back the old failure; `goes_round_a_parked_truck_with_its_whole_taper_or_from_rest`'s
+/// truck at 35 m does, laid out afresh.)
+#[test]
+fn a_pass_set_out_from_rest_is_laid_out_from_where_it_set_out() {
+    let mut config = StlDriverConfig {
+        cruise_speed_mps: 11.111,
+        ..common::ego_config()
+    };
+    config.limits.ego_length_m = 7.0;
+    config.limits.ego_width_m = 2.5;
+    config.limits.max_curvature_per_m = Some(1.0 / 8.0);
+    config.limits.collision_margin_m = 1.0;
+    config.limits.ego_tracking_error_m = 0.0;
+    config.passing.side_margin_m = 1.0;
+    let child = [Vehicle {
+        size: [0.37, 0.37],
+        ..Vehicle::at(12.9 + 0.185, 1.1, 0.0, 0.0)
+    }];
+    let run = round_parked_cars(
+        config,
+        0.0,
+        &child,
+        Ground::Unbounded,
+        Vec::new(),
+        400,
+        |_, _| true,
+    );
+    assert!(run.final_x > 30.0, "never got by: {run:?}");
+    assert!(run.nearest >= 1.0 - 1e-6, "passed too close: {run:?}");
+}
+
 /// A truck (8.0 m x 2.9 m) parked 0.65 m off the lane's centre, its rear
 /// 11.65 m ahead of a car coming up at 6.85 m/s (NIF-CWSTOP-1 #5, the
 /// campaign's settings: a 4.55 m x 2.10 m car, cruising at 11.1 m/s): too

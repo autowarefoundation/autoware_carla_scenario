@@ -13,7 +13,6 @@ use stl_driver_core::geometry::Pose;
 use stl_driver_core::passing::{
     find_stopped_obstacle, is_parked, pass_back_m, pass_offsets, pass_shift, taper_m,
     way_round_is_clear, Obstacle, PassGeometry, PassSweep, Passing, VehicleBox,
-    CLEARANCE_EPSILON_M,
 };
 use stl_driver_core::perception::{standing_aside, Actor, LightObservation, LightState};
 use stl_driver_core::road::{offsets_on_road, PrecomputedExtents, RoadMap};
@@ -783,10 +782,10 @@ fn a_parked_car_is_passed_after_the_wait_on_its_free_side() {
     assert!(shift < 0.0); // to the right
     assert!(scalar(&after, "stl_pass_go") > scalar(&after, "stl_pass_stay"));
     // Far enough that, beside the car, `collision_free` holds: between the
-    // two boxes, abreast of each other, with room to spare.
+    // two boxes, abreast of each other.
     let car = obstacle(10.0, 13.9, 0.9, 0.9, 1.0);
     let clear = box_clearance(&car, shift);
-    assert!(clear >= CLEARANCE_EPSILON_M - 1e-6, "{clear}");
+    assert!(clear >= -1e-6, "{clear}");
 }
 
 /// A parked car to go round on the right, `ahead_of_bumper()` ahead, and a
@@ -1146,23 +1145,15 @@ fn the_shift_round_a_pedestrian_keeps_collision_free_clear() {
     let ped = pedestrian(1.1);
     let shift = pass_shift(&ped, &geometry, 0.0, &config.passing);
     // Golden: the ego's half width (1.0 m), the pedestrian's (0.165 m, its
-    // own box, not floored), the 0.6 m margin and 0.05 m to spare -- the
-    // boxes `collision_free` measures, and nothing round them.
-    close(shift, 1.1 - 1.815, 1e-12);
-    close(box_clearance(&ped, shift), CLEARANCE_EPSILON_M, 1e-12);
-    // The edge-to-edge gap is the collision margin and the epsilon: more
-    // than the side margin asks for.
+    // own box, not floored) and the 0.6 m margin -- the boxes
+    // `collision_free` measures, and nothing round them.
+    close(shift, 1.1 - 1.765, 1e-12);
+    close(box_clearance(&ped, shift), 0.0, 1e-12);
+    // The edge-to-edge gap is the collision margin: more than the side
+    // margin asks for.
     let gap = (1.1 - shift) - 1.0 - 0.165;
-    close(
-        gap,
-        config.limits.clearance_m() + CLEARANCE_EPSILON_M,
-        1e-12,
-    );
+    close(gap, config.limits.clearance_m(), 1e-12);
     assert!(gap > config.passing.side_margin_m, "{gap}");
-    // Sized by the side margin alone, the shift left `collision_free` no
-    // robustness to make progress with.
-    let boxes = 1.1 - (1.0 + 0.165 + config.passing.side_margin_m);
-    assert!(box_clearance(&ped, boxes) < CLEARANCE_EPSILON_M);
     assert!(is_parked(&ped, &geometry, &config.passing));
 }
 
@@ -1401,7 +1392,7 @@ fn cars_parked_one_after_the_other_on_one_side_are_one_obstacle() {
     let merge_gap = geometry.merge_gap_m(shift, shift, 0.0);
     // Each taper laid out from rest at `pace_accel_mps2`, within
     // `max_lat_accel_mps2`, and the ego's discs clear at either end.
-    assert!((25.0..35.0).contains(&merge_gap), "{merge_gap}");
+    assert!((30.0..45.0).contains(&merge_gap), "{merge_gap}");
     // 3.9 m long: room for one car between them, for a few, and for the
     // ego to get back in between.
     for (second, joined) in [(22.0, true), (37.0, true), (62.0, false)] {
@@ -1499,19 +1490,18 @@ fn a_pass_gives_its_shift_back_where_the_next_takes_it_on_at_the_merge_gap() {
 }
 
 /// A taper of `across` m, set out on at `v0` m/s and sped up along at
-/// `pace` m/s^2: its peak curvature and its peak lateral acceleration.
+/// `pace` m/s^2: its peak curvature, and the lateral acceleration of that
+/// curvature at the speed reached by its end -- as `taper_m` reckons it,
+/// the sextic's curvature `A 60 u (1 - u)^2 (2 - 5 u) / L^2` peaking short
+/// of where the ego is fastest.
 fn taper_peaks(across: f64, v0: f64, length: f64, pace: f64) -> (f64, f64) {
-    let pi = std::f64::consts::PI;
-    (0..=1000)
+    let peak = (0..=100_000)
         .map(|k| {
-            let s = length * f64::from(k) / 1000.0;
-            let curvature = across * pi * pi / (2.0 * length * length) * (pi * s / length).cos();
-            (
-                curvature.abs(),
-                (v0 * v0 + 2.0 * pace * s) * curvature.abs(),
-            )
+            let u = f64::from(k) / 100_000.0;
+            (across * 60.0 * u * (1.0 - u) * (1.0 - u) * (2.0 - 5.0 * u) / (length * length)).abs()
         })
-        .fold((0.0, 0.0), |(k, a), (k1, a1)| (k.max(k1), a.max(a1)))
+        .fold(0.0, f64::max);
+    (peak, (v0 * v0 + 2.0 * pace * length) * peak)
 }
 
 /// The taper a pass takes its shift on over is as short as the limits

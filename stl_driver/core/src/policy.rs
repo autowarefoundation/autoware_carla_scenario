@@ -20,7 +20,7 @@ use crate::jsonf;
 use crate::oncoming::{read_oncoming, OncomingReading};
 use crate::optimizer::{Clock, Optimizer, PlanSolution};
 use crate::passing::{
-    choose_pass, find_stopped_obstacle, is_parked, on_any_box, pass_back_m, pass_clears,
+    choose_pass, find_stopped_obstacle, is_parked, least_clearing_widen, on_any_box, pass_back_m,
     pass_offsets, pass_shift, share_a_box, way_across_is_clear, way_round_is_clear, BoxXY,
     Obstacle, PassGeometry, PassSweep, PassingHistory, SetOut, STALL_WAIT_S, STALL_WIDEN_MPS,
 };
@@ -1020,32 +1020,44 @@ impl StlDriver {
         // ([`pass_clears`]): from too close behind, a long ego's corner
         // swings into it, and the ego, out of its lane with no plan that
         // gets by, would stand there for good.
-        let room = |o: &Obstacle| {
-            let fits = input.speed_mps <= passing.stopped_speed_mps
-                || geometry.set_out(
-                    o.rear_m - geometry.ego_ahead_m - *station0,
-                    shift(o, memory.pass_widen_m),
-                    input.speed_mps,
-                ) == SetOut::AtSpeed;
-            fits && pass_clears(
+        // Where the pass, sized abreast of a straight, keeps short of the
+        // margin -- on a bend, where the turned box reaches further --
+        // it is widened to the least shift that clears all the way round
+        // ([`least_clearing_widen`]), within the largest shift.
+        let room = |o: &Obstacle| -> Option<f64> {
+            let max_widen = (passing.max_shift_m - pass_shift(o, geometry, 0.0, passing).abs())
+                .max(memory.pass_widen_m);
+            let widen = least_clearing_widen(
                 table,
                 *station0,
                 input.speed_mps,
                 o,
                 geometry,
                 memory.pass_widen_m,
+                max_widen,
                 passing,
-            )
+            )?;
+            let fits = input.speed_mps <= passing.stopped_speed_mps
+                || geometry.set_out(
+                    o.rear_m - geometry.ego_ahead_m - *station0,
+                    shift(o, widen),
+                    input.speed_mps,
+                ) == SetOut::AtSpeed;
+            fits.then_some(widen)
         };
         let set_out = memory.pass_start_xy.is_some();
+        let mut room_widen = None;
         let going = obstacle.as_ref().filter(|o| {
             go && (!in_lane
-                || ((set_out || room(o)) && sweep.is_some_and(|sweep| clear(o, &sweep))))
+                || ((set_out || {
+                    room_widen = room(o);
+                    room_widen.is_some()
+                }) && sweep.is_some_and(|sweep| clear(o, &sweep))))
         });
         let blocked = go && obstacle.is_some() && going.is_none();
         match going {
             None => memory.pass_start_xy = None,
-            Some(_) if memory.pass_start_xy.is_none() || in_lane => {
+            Some(_) if memory.pass_start_xy.is_none() => {
                 let p = anchor.transform_point([0.0; 3]);
                 memory.pass_start_xy = Some([p[0], p[1]]);
                 memory.pass_speed_mps = input.speed_mps.max(0.0);
@@ -1060,6 +1072,9 @@ impl StlDriver {
         if !share_a_box(&memory.passed_boxes, &passed_boxes) {
             memory.pass_widen_m = 0.0;
             memory.pass_stalled_since = None;
+        }
+        if let (Some(_), Some(widen)) = (going, room_widen) {
+            memory.pass_widen_m = memory.pass_widen_m.max(widen);
         }
         memory.passed_boxes = passed_boxes;
         let mut scalars = Scalars::default();

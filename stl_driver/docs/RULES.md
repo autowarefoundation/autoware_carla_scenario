@@ -1203,9 +1203,13 @@ behind the vehicle to get round it.
 
 The shift is sized on the same boxes `collision_free` judges a plan by: the
 ego's centreline keeps `ego_half_width + obstacle_half_width +
-max(side_margin_m, clearance + rss_abreast_m + 0.05 m)` from the
+max(side_margin_m, clearance + rss_abreast_m)` from the
 obstacle's centre (its half width across the route from its box's corners,
-at its angle to the route).  So `side_margin_m` (0 by default: no
+at its angle to the route; `rss_abreast_m` the RSS lateral distance from a
+road user of the obstacle's own kind).  Where the route bends beside the
+obstacle the ego's turned box reaches further than abreast of a straight:
+the pass is then widened to the least shift that clears all the way round
+(`least_clearing_widen`), as far as `max_shift_m`.  So `side_margin_m` (0 by default: no
 requirement) is a requirement's least edge-to-edge gap of a pass -- set it
 to 1.0 for a metre -- and the shifted route never leaves the
 ego beside the obstacle with every plan forward breaking `collision_free`
@@ -1228,18 +1232,25 @@ step -- does not start the widening again beside the next.
 This is a last resort, for a shift the plans cannot follow in the room
 left.
 
-The shift is taken on, and given back, along half a cosine wave,
-`shift x (1 - cos(pi s / L)) / 2`, over a taper `L` that follows from the
-ego's limits and the speed the pass is set out on, not from a fixed
-length: no tighter than the ego may turn at the speed reached by its end --
-the less of the specification's `limits.max_curvature_per_m` (its smallest
-turning radius; none by default, and a session without it is refused) and
-the wheels' `tan(lock · curve(v)) / wheelbase` -- and, speeding up at
-`pace_accel_mps2` along it, within `limits.max_lat_accel_mps2` at that
-speed -- `L >= pi sqrt(shift / 2 k)` and
-`shift pi^2 (v^2 + 2 pace L) <= 2 a_lat L^2`, the shorter that meets both.
-At 0.25 /m, a car's shift of 1.9 m takes 11 m from rest and 22 m set out
-on at 8 m/s.
+The shift is taken on, and given back, along the path the plans drive
+(`rollout::kinematics`) set out from the lane and settled at the shift: the
+sextic `shift x S(s / L)`, `S(u) = sum_{i=3}^{6} C(6,i) u^i (1-u)^(6-i)`,
+whose curvature is 0 where it starts and ends and peaks at `K shift / L^2`,
+`K = 8.13` (`passing::taper_share`). (Laid as half a cosine wave, its
+curvature stepped to its peak where it began, which no wheels turning at a
+finite rate follow: on mini-carla a bus set out from rest 12.9 m short of a
+child, its plans could not take the shift on in time, and it stopped 0.3 m
+short of the child.) The taper `L` follows from the ego's limits and the
+speed the pass is set out on, not from a fixed length: no tighter than the
+ego may turn at the speed reached by its end -- the less of the
+specification's `limits.max_curvature_per_m` (its smallest turning radius;
+none by default, and a session without it is refused) and the wheels'
+`tan(lock · curve(v)) / wheelbase` -- speeding up at `pace_accel_mps2`
+along it, within `limits.max_lat_accel_mps2` at that speed --
+`L >= sqrt(shift K / k)` and `shift K (v^2 + 2 pace L) <= a_lat L^2` --
+and, the wheels given, its curvature changing no faster than they turn at
+the speed reached at each point of it (`v shift |S'''| / L^3`), the
+shortest that meets all three.
 The taper ends a little before the obstacle's rear, where the ego's box
 comes within the clearance of it (`ego_ahead`: the ego's front
 bumper and that margin), and starts no sooner than where the ego is.  The

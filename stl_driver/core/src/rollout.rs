@@ -699,7 +699,7 @@ impl SetOut {
 
 /// The offset, its slope and its second derivative along the route of the
 /// sextic Bezier `c` over `span`, at `p` of the way (`q = 1 - p`).
-fn sextic_at<R: Real>(c: &[R; 7], p: R, q: R, span: f64) -> (R, R, R) {
+pub(crate) fn sextic_at<R: Real>(c: &[R; 7], p: R, q: R, span: f64) -> (R, R, R) {
     let bernstein = |coefficients: &[R], degree: usize| -> R {
         let mut sum = R::cst(0.0);
         let mut choose = 1.0;
