@@ -224,6 +224,7 @@ _DEPENDENCY_DISTRIBUTION_NAMES: frozenset[str] = frozenset(
         "autoware-carla-scenario-rerun",
         "autoware-carla-scenario-t4",
         "carla-driver-interface",
+        "detect-secrets",
         "grpcio",
         "hilspy",
         "hydra-core",

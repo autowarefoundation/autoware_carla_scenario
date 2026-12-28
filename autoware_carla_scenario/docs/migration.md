@@ -1,5 +1,26 @@
 # Migrating
 
+## To 37.0.0: a crash report is sent as an outline
+
+With `SCENARIO_CRASH_REPORT_DSN` set, a crash report used to be sent whole,
+with whatever looked like a secret filtered out of its text. That filter could
+not find every secret, and is gone: the server now gets only the exceptions'
+types, where each frame is, versions and the keys of the overrides
+([What is sent](crash_reports.md#what-is-sent)). Without a DSN nothing was
+sent, and nothing is.
+
+- **On the server**: the log, the exception's message, local variables, the
+  config, `repro.sh` and the other files are no longer there. Read them in the
+  report on the machine that ran the case, whose directory's name ends with
+  the first eight characters of the event's id.
+- **`SCENARIO_CRASH_REPORT_SEND_ITEMS`** now only says whether the installed
+  packages are sent (`none`: they are not). Any other item named in it is
+  warned about, and not sent.
+- **On disk**: `event.json` and `config.yaml` used to be filtered too, and now
+  hold every value as it was, as `log.txt`, `context.json` and `repro.sh`
+  already did. The credentials of URLs are still redacted. Read a report
+  before you hand it to someone.
+
 ## To 34.0.0: the driver policy gets the map by default
 
 `driver.map_dir` unset (`null`, the default) used to write no map, so a

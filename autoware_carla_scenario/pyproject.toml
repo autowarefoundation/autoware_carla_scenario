@@ -173,6 +173,12 @@ dependencies = [
     # `level` that of Sentry Logs (#2429). The ceiling is the newest major
     # tested (CI runs test_crash_report.py on the floor and on 3.x).
     "sentry-sdk>=2.20,<4",
+    # Searches what crash_report_send.py is about to send to a DSN for tokens
+    # and keys of a known format (a GitHub token, an AWS key, ...); a report
+    # holding one is not sent. Its detectors are called one by one, never its
+    # scan, which can ask a secret's service whether it is valid. Not on
+    # Pyodide (#3570): the editor's preview sends no report.
+    "detect-secrets>=1.5; sys_platform != 'emscripten'",
     # The HILS bridge's channels (`scenario-hils`, docs/hils.md): hilspy, a
     # Rust core in one abi3 wheel with no dependencies of its own, from 0.19
     # for a Septentrio receiver's PosCovGeodetic and the SBF codec's `epoch`,
