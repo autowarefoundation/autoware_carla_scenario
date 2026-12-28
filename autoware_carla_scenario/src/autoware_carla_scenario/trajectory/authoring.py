@@ -39,6 +39,7 @@ import operator
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Optional, Sequence
 
 from ..number_settings import finite_number_setting, number_setting
+from ..route.model import KERB_PASS
 from ..value_text import shown
 from .authored import (
     LANELET_PATH_STEP_M,
@@ -448,10 +449,13 @@ def relative_trajectory_summary(value: Any) -> str:
 
 #: Each route vertex kind, its pose class, and its keys in order.
 ROUTE_ROW_FIELDS: dict[str, tuple[type, tuple[str, ...]]] = {
-    "lane": (RouteLanePose, ("ds", "offset", "d_lane", "side", "yaw", "anchor")),
+    "lane": (
+        RouteLanePose,
+        ("ds", "offset", "d_lane", "side", "yaw", "anchor", "gap", "ref"),
+    ),
     "opposite": (
         RouteOppositePose,
-        ("ds", "lane", "offset", "side", "yaw", "anchor"),
+        ("ds", "lane", "offset", "side", "yaw", "anchor", "gap", "ref"),
     ),
     "crossing": (
         RouteCrossingPose,
@@ -475,18 +479,50 @@ ROUTE_ROW_FIELDS: dict[str, tuple[type, tuple[str, ...]]] = {
     ),
     "roadside": (
         RouteRoadsidePose,
-        ("ds", "side", "kerb_distance", "yaw", "anchor", "kerb_to"),
+        (
+            "ds",
+            "side",
+            "kerb_distance",
+            "yaw",
+            "anchor",
+            "kerb_to",
+            "gap",
+            "ref",
+        ),
+    ),
+}
+
+#: Why a kind does not take a ``gap`` (:mod:`~.gap`): it is not placed at a
+#: route s, so there is no place along the route to put a gap on.
+_NO_GAP: dict[str, str] = {
+    "crossing": (
+        "a crossing vertex is placed along its own path through the junction, "
+        "not along the route: give its distance"
+    ),
+    "crosswalk": (
+        "a crosswalk vertex is placed across the route on the crosswalk, not "
+        "along it: give its along"
     ),
 }
 
 #: Keys holding text, not numbers.
 _TEXT_KEYS = frozenset(
-    {"approach", "turn", "leg", "side", "anchor", "origin", "private", "kerb_to"}
+    {
+        "approach",
+        "turn",
+        "leg",
+        "side",
+        "anchor",
+        "origin",
+        "private",
+        "kerb_to",
+        "ref",
+    }
 )
 #: Keys holding a whole number.
 _WHOLE_KEYS = frozenset({"d_lane", "lane", "junction", "path", "segment"})
 #: Keys that may be left unstated (``None``).
-_OPTIONAL_KEYS = frozenset({"yaw", "turn", "anchor", "path", "segment"})
+_OPTIONAL_KEYS = frozenset({"yaw", "turn", "anchor", "path", "segment", "gap", "ref"})
 #: Keys the editor's text always writes out, default or not, by kind: they
 #: say *which* (a lane vertex's ``side`` only signs its offset).
 _ALWAYS_WRITTEN: dict[str, frozenset[str]] = {
@@ -506,6 +542,9 @@ def _route_value(index: int, kind: str, key: str, raw: Any) -> Any:
         raise ValueError(f"vertex {index}: {kind} {key} needs a value")
     if key in _TEXT_KEYS:
         return str(raw).strip()
+    if key == "offset" and isinstance(raw, str) and raw.strip() == KERB_PASS:
+        # In the middle of the room the route search's kerb_pass leaves.
+        return KERB_PASS
     number = _number(index, raw, key, True)
     assert number is not None
     if key in _WHOLE_KEYS:
@@ -531,6 +570,11 @@ def _route_row(index: int, row: Any) -> dict[str, Any]:
         )
     cls, keys = ROUTE_ROW_FIELDS[kind]
     unknown = sorted(set(row) - {"kind", *keys})
+    if kind in _NO_GAP and {"gap", "ref"} & set(unknown):
+        raise ValueError(
+            f"vertex {index}: a {kind} vertex takes no gap (a gap is measured "
+            f"along the route, and {_NO_GAP[kind]})"
+        )
     if unknown:
         raise ValueError(f"vertex {index}: a {kind} vertex does not take {unknown}")
     defaults = cls()
@@ -691,8 +735,10 @@ def authored_trajectory(
 
     Raises:
         ValueError: On an unknown source, a source without what it needs, a
-            ``speed_kmh`` that is no number, negative or not finite, or a
-            waypoint condition on a vertex the trajectory does not have.
+            ``speed_kmh`` that is no number, negative or not finite, a
+            waypoint condition on a vertex the trajectory does not have, or a
+            lanelet path through a lanelet the map does not have or one that
+            does not start within 8 m of where the one before it ends.
     """
     gates = dict(advance or {})
     if path_source == "vertices":

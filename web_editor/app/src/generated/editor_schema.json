@@ -420,7 +420,7 @@
       },
       "Entity": {
         "additionalProperties": false,
-        "description": "A vehicle taking part in the scenario.\n\nExactly one entity must have ``kind=\"ego\"``; its\n:attr:`role_name` is fixed to the framework's ego role by the compiler.\nOther entities map onto ``npc<N>`` roles in registration order.\n\n:attr:`goal` and :attr:`driven_by` are the ego's alone; nothing reads\neither on any other entity, so one stored there is a validation error\nrather than something quietly dropped at export.\n\nA ``pedestrian`` is not a vehicle with a different model.  It spawns from\nthe ``walker`` blueprint family, no traffic model drives it, and the only\nthing it can be asked to do is walk -- so :attr:`vehicle_type` follows the\nkind's default (see :data:`DEFAULT_MODELS`) and the actions it may perform\nare the ones whose spec names its kind.\n\nA pedestrian's :attr:`vehicle_type` may be ``auto``, ``auto:child`` or\n``auto:adult`` (:data:`PEDESTRIAN_AUTO_MODELS`): a walker of the running\nCARLA of that age, chosen when it is spawned.\n\nA ``motorcycle`` is an NPC vehicle on a motorcycle's blueprint\n(:class:`~autoware_carla_scenario.entity.MotorcycleEntity`): it does\nwhatever a ``vehicle`` may, and its :attr:`vehicle_type` is by default\n``auto``, whichever motorcycle the running CARLA has.  A ``bicycle`` is\nthe same on a bicycle's blueprint\n(:class:`~autoware_carla_scenario.entity.BicycleEntity`).\n\nA vehicle other than the ego may have ``vehicle_type: auto`` and a\n:attr:`size`: it is then the vehicle of the running CARLA whose bounding\nbox is nearest that size, chosen when it is spawned -- whatever the\nserver's version and assets -- and the kind's default where there is none.\n\nA ``prop`` is a static obstacle -- one ``static.prop.*`` blueprint, its\n:attr:`vehicle_type` -- that a condition names by its id as it names a\nroad user (a collision's ``target``, an ``entity_distance``).  It is put\nin the scene as a Spawn card's prop is\n(:class:`~autoware_carla_scenario.actions.spawn.SpawnAction`), under the\nentity's role: at its spawn when the run starts, or, spawned hidden, by\nits Spawn card; a Despawn card takes it away.  Nothing drives it.\n\n:attr:`kind` may be chosen for each case by a parameter\n(:class:`KindChoice`); the model then goes in each choice, not on the\nentity.",
+        "description": "A vehicle taking part in the scenario.\n\nExactly one entity must have ``kind=\"ego\"``; its\n:attr:`role_name` is fixed to the framework's ego role by the compiler.\nOther entities map onto ``npc<N>`` roles in registration order.\n\n:attr:`goal` and :attr:`driven_by` are the ego's alone; nothing reads\neither on any other entity, so one stored there is a validation error\nrather than something quietly dropped at export.\n\nA ``pedestrian`` is not a vehicle with a different model.  It spawns from\nthe ``walker`` blueprint family, no traffic model drives it, and the only\nthing it can be asked to do is walk -- so :attr:`vehicle_type` follows the\nkind's default (see :data:`DEFAULT_MODELS`) and the actions it may perform\nare the ones whose spec names its kind.\n\nA pedestrian's :attr:`vehicle_type` may be ``auto``, ``auto:child`` or\n``auto:adult`` (:data:`PEDESTRIAN_AUTO_MODELS`): a walker of the running\nCARLA of that age, chosen when it is spawned.\n\nA ``motorcycle`` is an NPC vehicle on a motorcycle's blueprint\n(:class:`~autoware_carla_scenario.entity.MotorcycleEntity`): it does\nwhatever a ``vehicle`` may, and its :attr:`vehicle_type` is by default\n``auto``, whichever motorcycle the running CARLA has -- or, with a\n:attr:`size`, its motorcycle nearest that size (a range: one whose box\nlies in it), chosen as a vehicle's is among the server's motorcycles.  A\n``bicycle`` is the same on a bicycle's blueprint\n(:class:`~autoware_carla_scenario.entity.BicycleEntity`).\n\nA vehicle other than the ego may have ``vehicle_type: auto`` and a\n:attr:`size`: it is then the vehicle of the running CARLA whose bounding\nbox is nearest that size, chosen when it is spawned -- whatever the\nserver's version and assets -- and the kind's default where there is none.\n\nA ``prop`` is a static obstacle -- one ``static.prop.*`` blueprint, its\n:attr:`vehicle_type` -- that a condition names by its id as it names a\nroad user (a collision's ``target``, an ``entity_distance``).  It is put\nin the scene as a Spawn card's prop is\n(:class:`~autoware_carla_scenario.actions.spawn.SpawnAction`), under the\nentity's role: at its spawn when the run starts, or, spawned hidden, by\nits Spawn card; a Despawn card takes it away.  Nothing drives it.\n\n:attr:`kind` may be chosen for each case by a parameter\n(:class:`KindChoice`); the model then goes in each choice, not on the\nentity.",
         "properties": {
           "id": {
             "title": "Id",
@@ -1150,6 +1150,112 @@
         "title": "JunctionSegment",
         "type": "object"
       },
+      "KerbPass": {
+        "additionalProperties": false,
+        "description": "A road user that passes the ego on its kerb side, and the room a\nroute match must have for it (``route.model.KerbPassSpec``): a cyclist\novertaking the ego from behind, keeping *clearance_m* from it, box to\nbox.\n\nA match whose drivable room on the kerb side of the ego's lane (the\nlane, and the road shoulder or bicycle lane beside it) is less than\n``ego_offset_m + ego_width_m / 2 + clearance_m + width_m``, on the ego's lanes from\n*from_anchor* to *to_anchor* outside junctions, is skipped.  A ``lane``\nor ``crossing`` route vertex with ``offset=kerb_pass side=kerb`` rides\nthe road user in the middle of the room that leaves it.\n\nAttributes:\n    width_m: The road user's width (m): the most its ``size.width``\n        range lets it be.  May be an expression.\n    clearance_m: The gap (m) it keeps from the ego, box to box.  May be\n        an expression.\n    ego_offset_m: How far (m) the ego is from its lane's centreline\n        towards the kerb while it is passed (a bus pulled in at its\n        stop); 0, on the centreline, by default.  May be an expression.\n    from_anchor: Where along the route the pass may start; ``None`` the\n        ego's spawn.\n    to_anchor: Where it ends; ``None`` the ego's goal.\n    from_ds: Metres along the route from *from_anchor* the stretch\n        starts at, as an ego stop's ``ds`` counts from its anchor; needs\n        *from_anchor*.  May be an expression.\n    to_ds: Likewise from *to_anchor*.\n    side: The side of the ego it passes on: ``kerb`` (default) or\n        ``opposite`` (``offside``), named by the traffic.",
+        "properties": {
+          "width_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Width M"
+          },
+          "clearance_m": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Clearance M"
+          },
+          "ego_offset_m": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": 0.0,
+            "title": "Ego Offset M"
+          },
+          "from_anchor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "From Anchor"
+          },
+          "to_anchor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "To Anchor"
+          },
+          "from_ds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": 0.0,
+            "title": "From Ds"
+          },
+          "to_ds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": 0.0,
+            "title": "To Ds"
+          },
+          "side": {
+            "default": "kerb",
+            "enum": [
+              "kerb",
+              "opposite"
+            ],
+            "title": "Side",
+            "type": "string"
+          }
+        },
+        "required": [
+          "width_m",
+          "clearance_m"
+        ],
+        "title": "KerbPass",
+        "type": "object"
+      },
       "KindChoice": {
         "additionalProperties": false,
         "description": "An entity's ``kind`` chosen for each case: ``choices[by]``.\n\nAs a :class:`ModelChoice` chooses a ``vehicle_type``: :attr:`by` is an\nexpression over the document's parameters whose value, in every case, is\na whole number from 0 to ``len(choices) - 1``, and the\n:class:`KindOption` at that index -- its kind and its model -- is the\nentity's in that case.  It is resolved with the other expressions when\nthe document is compiled (:func:`~.parameters.resolve_document`), so a\nrun sees a plain ``kind`` and ``vehicle_type``.  The ego's kind is never\nchosen: no choice may be ``ego``.",
@@ -1516,7 +1622,7 @@
       },
       "RouteSearch": {
         "additionalProperties": false,
-        "description": "A logical scenario's route: the ego's drive as a pattern of road.\n\nInstead of lanelet ids, the ego's route is an ordered list of segments --\nlanes and junctions with the properties the drive had -- that a route\nsearch finds on whatever map the scenario runs on\n(:mod:`autoware_carla_scenario.route`).  Each match is one concrete\nscenario: ``scenario-expand`` lists them, and a run that was not expanded\ntakes match :attr:`match_index`.  The ego spawns on the match and is\nrouted along it; route poses and ``route_progress`` conditions are measured\non it.  See ``docs/logical_scenarios.md``.\n\nAttributes:\n    segments: The pattern, in driving order.\n    ego_spawn_s: Where the ego spawns, metres along the route from its\n        start.\n    ego_spawn_d_lane: How many same-direction lanes across from the route\n        the ego spawns (``+1`` one towards *ego_spawn_side*, ``-1`` one\n        away): an ego that must change lanes to follow the route.\n    ego_spawn_side: The side a positive *ego_spawn_d_lane* is towards,\n        as an ego stop's ``side``.\n    ego_goal: Whether the ego's goal is the route's end.\n    ego_goal_margin: How far before the route's end the goal is (m).\n    match_index: Which match a run that was not expanded takes.\n    max_matches: How many matches the search returns at most.\n    seed: Shuffle the matches with this seed before ``max_matches`` cuts\n        the list; ``None`` keeps them sorted by lanelet ids.\n    ego_stops: Where along the route the ego stops on its way to its\n        goal, in order, ahead of its spawn.\n    timeout: How long each case may run, from its match\n        (:class:`RouteTimeout`); ``None`` keeps the document's\n        ``timeout_seconds``.\n    ego_width_m: The width (m) of the ego the route has to hold: a\n        specified ego's (which the vehicle a server has nearest it need\n        not match), or the box of the vehicle the ego is driven as.  A\n        match a lane of which the ego drives in, outside junctions, is\n        narrower than this is skipped, by an expansion and by a run that\n        was not expanded alike (#4295, #4306).  ``None`` checks no\n        width.\n    road_user_width_m: The width (m) of the widest road user driven\n        along the ego's own lanes, ahead of it or behind (the most its\n        ``size.width`` range lets it be): a match a lane of which,\n        between the ego's spawn and its goal, outside junctions, is\n        narrower than this is skipped, as one too narrow for the ego is\n        (#4339).  May be an expression over the document's parameters.\n        ``None`` checks no width.\n    ego_length_m: The length (m) of the ego the route has to stop, set\n        the same way: the route's end and the goal are kept half of it,\n        plus the gap the driver may settle short of its stop, short of\n        where the ego stops for a traffic light, so the ego (its origin,\n        which the route's checks measure) still reaches them stopped for\n        a red light.  ``None`` takes the driver's nominal 4.7 m car.",
+        "description": "A logical scenario's route: the ego's drive as a pattern of road.\n\nInstead of lanelet ids, the ego's route is an ordered list of segments --\nlanes and junctions with the properties the drive had -- that a route\nsearch finds on whatever map the scenario runs on\n(:mod:`autoware_carla_scenario.route`).  Each match is one concrete\nscenario: ``scenario-expand`` lists them, and a run that was not expanded\ntakes match :attr:`match_index`.  The ego spawns on the match and is\nrouted along it; route poses and ``route_progress`` conditions are measured\non it.  See ``docs/logical_scenarios.md``.\n\nAttributes:\n    segments: The pattern, in driving order.\n    ego_spawn_s: Where the ego spawns, metres along the route from its\n        start.\n    ego_spawn_d_lane: How many same-direction lanes across from the route\n        the ego spawns (``+1`` one towards *ego_spawn_side*, ``-1`` one\n        away): an ego that must change lanes to follow the route.\n    ego_spawn_side: The side a positive *ego_spawn_d_lane* is towards,\n        as an ego stop's ``side``.\n    ego_goal: Whether the ego's goal is the route's end.\n    ego_goal_margin: How far before the route's end the goal is (m).\n    match_index: Which match a run that was not expanded takes.\n    max_matches: How many matches the search returns at most.\n    seed: Shuffle the matches with this seed before ``max_matches`` cuts\n        the list; ``None`` keeps them sorted by lanelet ids.\n    ego_stops: Where along the route the ego stops on its way to its\n        goal, in order, ahead of its spawn.\n    timeout: How long each case may run, from its match\n        (:class:`RouteTimeout`); ``None`` keeps the document's\n        ``timeout_seconds``.\n    ego_width_m: The width (m) of the ego the route has to hold: a\n        specified ego's (which the vehicle a server has nearest it need\n        not match), or the box of the vehicle the ego is driven as.  A\n        match a lane of which the ego drives in, outside junctions, is\n        narrower than this is skipped, by an expansion and by a run that\n        was not expanded alike (#4295, #4306).  ``None`` checks no\n        width.\n    road_user_width_m: The width (m) of the widest road user driven\n        along the ego's own lanes, ahead of it or behind (the most its\n        ``size.width`` range lets it be): a match a lane of which,\n        between the ego's spawn and its goal, outside junctions, is\n        narrower than this is skipped, as one too narrow for the ego is\n        (#4339).  May be an expression over the document's parameters.\n        ``None`` checks no width.\n    ego_length_m: The length (m) of the ego the route has to stop, set\n        the same way: the route's end and the goal are kept half of it,\n        plus the gap the driver may settle short of its stop, short of\n        where the ego stops for a traffic light, so the ego (its origin,\n        which the route's checks measure) still reaches them stopped for\n        a red light.  ``None`` takes the driver's nominal 4.7 m car.\n    kerb_pass: A road user passing the ego on its kerb side, and the\n        room a match must have for it (:class:`KerbPass`); needs\n        *ego_width_m*.  ``None`` checks no room.",
         "properties": {
           "segments": {
             "items": {
@@ -1670,6 +1776,17 @@
             ],
             "default": null,
             "title": "Ego Length M"
+          },
+          "kerb_pass": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/KerbPass"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "title": "RouteSearch",
@@ -7063,7 +7180,7 @@
           "default": null,
           "options": [],
           "unit": "",
-          "help": "The route, in the order it is driven.",
+          "help": "The route, in the order it is driven: each lanelet starts within 8 m of where the one before it ends.",
           "required": false,
           "place": "watched",
           "item_fields": [],
@@ -7138,7 +7255,7 @@
           "default": null,
           "options": [],
           "unit": "",
-          "help": "One vertex per line, 'kind key=value ...': lane ds= offset= d_lane= side= yaw= anchor= | opposite ds= lane= offset= side= yaw= anchor= | crossing junction= approach=same|left|right|opposite|kerb|offside distance= turn= offset= yaw= d_lane= side= path= origin=entry|cross|centre | crosswalk junction= leg=entry|exit segment= side=left|right|kerb|opposite along= yaw= | roadside ds= side=left|right|kerb|opposite kerb_distance= kerb_to=centre|near_side yaw= anchor=.  ds counts from the anchor (start, end, segment:K:start|end|crosswalk, junction:K:entry|exit|centre|stop, cross:K:<approach>:<turn>) or, without one, from the ego.  A crossing's distance counts from its junction entry, or with origin=cross from where it crosses the route, origin=centre from its point nearest the junction's centre.  A lane, opposite or crossing vertex's side (left|right|kerb|opposite, default left) is the side a positive offset and d_lane go towards.  Placed when the action starts.",
+          "help": "One vertex per line, 'kind key=value ...': lane ds= offset= d_lane= side= yaw= anchor= gap= ref= | opposite ds= lane= offset= side= yaw= anchor= gap= ref= | crossing junction= approach=same|left|right|opposite|kerb|offside distance= turn= offset= yaw= d_lane= side= path= origin=entry|cross|centre | crosswalk junction= leg=entry|exit segment= side=left|right|kerb|opposite along= yaw= | roadside ds= side=left|right|kerb|opposite kerb_distance= kerb_to=centre|near_side yaw= anchor= gap= ref=.  ds counts from the anchor (start, end, segment:K:start|end|crosswalk, junction:K:entry|exit|centre|stop, cross:K:<approach>:<turn>) or, without one, from the ego.  A crossing's distance counts from its junction entry, or with origin=cross from where it crosses the route, origin=centre from its point nearest the junction's centre.  A lane, opposite or crossing vertex's side (left|right|kerb|opposite, default left) is the side a positive offset and d_lane go towards.  With gap= (a lane, opposite or roadside vertex), ds is where the reference's origin is (ref=, an entity; default the ego, and without an anchor where it is now) and the vertex is put so that the gap between its box and the reference's box along the route is gap metres: ahead for gap >= 0 (front to rear), behind for gap < 0 (rear to front), from the boxes as spawned.  A lane or crossing vertex's offset=kerb_pass side=kerb (or side=opposite, as route.kerb_pass.side) rides in the middle of the room route.kerb_pass leaves on that side.  Placed when the action starts.",
           "required": false,
           "place": "watched",
           "item_fields": [],
@@ -7536,7 +7653,7 @@
           "default": null,
           "options": [],
           "unit": "",
-          "help": "Its place as one route vertex ('kind key=value ...', as Route vertices take them), placed on the scenario's route; it takes the place of lanelet, s, t and heading.",
+          "help": "Its place as one route vertex ('kind key=value ...', as Route vertices take them), placed on the scenario's route; it takes the place of lanelet, s, t and heading.  With gap= the gap between its box as spawned and the reference's (ref=, default the ego) along the route: 'lane anchor=start ds=<ego s> gap=10' puts its rear 10 m ahead of the ego's front, gap=-10 its front 10 m behind the ego's rear.",
           "required": false,
           "place": "watched",
           "item_fields": [],
@@ -12679,7 +12796,7 @@
           "default": null,
           "options": [],
           "unit": "",
-          "help": "For Lanelets: the route, in the order it is driven.",
+          "help": "For Lanelets: the route, in the order it is driven: each lanelet starts within 8 m of where the one before it ends.",
           "required": false,
           "place": "watched",
           "item_fields": [],

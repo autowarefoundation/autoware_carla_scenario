@@ -65,7 +65,9 @@ class _Probe:
         self._world = world
         self.id = actor_id
         extent = SimpleNamespace(x=length / 2.0, y=width / 2.0, z=0.8)
-        self.bounding_box = SimpleNamespace(extent=extent)
+        self.bounding_box = SimpleNamespace(
+            extent=extent, location=SimpleNamespace(x=0.0, y=0.0, z=0.8)
+        )
 
     def destroy(self) -> bool:
         if self.id not in self._world.known or self.id in self._world.stuck:

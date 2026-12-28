@@ -507,3 +507,150 @@ def test_a_turn_back_threat_is_read_at_the_walkers_steps(
     assert asked[1][0] == pytest.approx(0.0)
     assert asked[1][1] == pytest.approx(_WALKING_MS)
     assert math.isclose(math.hypot(*asked[1]), _WALKING_MS)
+
+
+# ---------------------------------------------------------------------------
+# A walker the conditions did not read for a while (#4359)
+# ---------------------------------------------------------------------------
+
+
+class _Facing(_Actor):
+    """An actor facing +x, whose transform gives its forward vector."""
+
+    def get_transform(self) -> Any:
+        return SimpleNamespace(
+            location=self.at,
+            rotation=SimpleNamespace(yaw=0.0),
+            get_forward_vector=lambda: SimpleNamespace(x=1.0, y=0.0, z=0.0),
+        )
+
+
+def _hide_and_return(condition: Any) -> list[Any]:
+    """*condition* checked every tick (dt 0.05 s, from t = 0) on a walker
+    that walks along +x at 1.4 m/s for 1 s, is hidden at z = -500 for 5 s
+    -- absent, so the condition does not read it -- then comes back 20 m on
+    at t = 6.05 and stands.  What the checks from t = 6.05 on returned."""
+    walker = _Facing(9301, "walker.pedestrian.0001", (0.0, 0.0), role="ped")
+    world: Any = _World([walker])
+    for i in range(21):  # t = 0 .. 1.0, walking
+        if i:
+            _step(world, walker, dx=_STEP_M, dy=0.0)
+        condition.check(world, i * _TICK_S)
+    walker.at.z = -500.0
+    for i in range(21, 121):  # t = 1.05 .. 6.0, hidden
+        world.tick()
+        condition.check(world, i * _TICK_S)
+    walker.at.z = 0.0
+    walker.at.x += 20.0
+    back: list[Any] = []
+    for i in range(121, 141):  # t = 6.05 .. 7.0, standing
+        world.tick()
+        back.append(condition.check(world, i * _TICK_S))
+    return back
+
+
+def test_a_walker_back_from_under_the_map_is_not_a_sprint() -> None:
+    """Measured across the 5 s it was hidden, it would read 3.96 m/s."""
+    fast = speed_module.SpeedCondition(
+        "ped", 3.0, ComparisonRule.GREATER_THAN, label="fast"
+    )
+    assert _hide_and_return(fast) == [None] * 20
+
+
+def test_a_walker_back_from_under_the_map_does_not_brake_hard() -> None:
+    """Differentiated from a speed averaged over the gap, it would read
+    -79 m/s^2 on its second tick back."""
+    from autoware_carla_scenario.conditions.composition.acceleration import (
+        AccelerationCondition,
+        AccelerationDirection,
+    )
+
+    braking = AccelerationCondition(
+        "ped",
+        -10.0,
+        ComparisonRule.LESS_THAN,
+        direction=AccelerationDirection.LONGITUDINAL,
+        label="brake",
+    )
+    assert _hide_and_return(braking) == [None] * 20
+
+
+def test_a_walker_back_from_under_the_map_reads_its_speed_again() -> None:
+    """Not known on its first tick back, it stands from the second."""
+    stands = speed_module.SpeedCondition(
+        "ped", 0.1, ComparisonRule.LESS_THAN, label="stands"
+    )
+    back = _hide_and_return(stands)
+    assert back[0] is None
+    assert back[1] is not None and back[1].passed
+
+
+def test_time_to_collision_does_not_average_over_a_hidden_target() -> None:
+    """The walker walks towards the car for 3 s and stands; the car is
+    hidden from 1 s to 6 s, so the condition reads neither meanwhile.
+    Measured across that gap, the walker would close at 0.57 m/s: TTC 19 s."""
+    car = _Actor(3, "vehicle.parked", (15.0, 0.0), role="car")
+    walker = _Actor(2, "walker.pedestrian.0001", (0.0, 0.0), role="ped")
+    world: Any = _World([car, walker])
+    condition = TimeToCollisionCondition(
+        "ped", "car", value=30.0, rule=ComparisonRule.LESS_THAN, label="ttc"
+    )
+    fired: dict[int, Any] = {}
+    for i in range(141):  # t = 0 .. 7.0
+        if i:
+            _step(world, walker, dx=_STEP_M if i <= 60 else 0.0, dy=0.0)
+        car.at.z = -500.0 if 20 <= i < 120 else 0.0
+        fired[i] = condition.check(world, i * _TICK_S)
+    assert fired[5] is not None  # walking towards it: 14 m away at 1.4 m/s
+    assert fired[120] is None  # t = 6.00, the car back: the walker not known
+    assert all(fired[i] is None for i in range(120, 141))  # it stands
+
+
+def test_a_consecutive_reader_measures_consecutive_ticks_as_before() -> None:
+    """On consecutive ticks a consecutive reader reads what any reader does,
+    teleports and walkers under the map included."""
+    from autoware_carla_scenario.kinematics.walker_motion import WalkerVelocities
+
+    where = SimpleNamespace(x=0.0, y=0.0, z=0.0)
+    walker: Any = _walker(9302, where)
+    plain, consecutive = WalkerVelocities(), WalkerVelocities(consecutive=True)
+    moves = [_STEP_M] * 5 + [30.0] + [_STEP_M] * 3 + [0.0] * 3
+    t = 1.0
+    for i, dx in enumerate(moves):
+        where.x += dx
+        where.z = -500.0 if i == 10 else 0.0
+        for reader_velocity in (
+            (plain.velocity(walker, t), consecutive.velocity(walker, t)),
+            (plain.walker(walker, t), consecutive.walker(walker, t)),
+        ):
+            a, b = reader_velocity
+            assert (a is None) == (b is None)
+            if a is not None and b is not None:
+                assert (a.x, a.y, a.z) == (b.x, b.y, b.z)
+        t += _TICK_S
+
+
+def test_a_consecutive_reader_starts_over_after_a_gap() -> None:
+    """Read more than a tick and a half after the last read, a walker has
+    nothing to measure from; a plain reader averages over the gap."""
+    from autoware_carla_scenario.kinematics.walker_motion import WalkerVelocities
+
+    where = SimpleNamespace(x=0.0, y=0.0, z=0.0)
+    walker: Any = _walker(9303, where)
+    plain, consecutive = WalkerVelocities(), WalkerVelocities(consecutive=True)
+    for t in (1.0, 1.05):
+        plain.walker(walker, t)
+        consecutive.walker(walker, t)
+        where.x += _STEP_M
+    assert consecutive.spans_gap(_TICK_S) is False
+    assert consecutive.spans_gap(2 * _TICK_S) is True
+    assert plain.spans_gap(2 * _TICK_S) is False
+    where.x += 2.0
+    assert plain.walker(walker, 3.0).x > 0.0  # its average over the gap
+    assert consecutive.velocity(walker, 3.0) is None  # not known yet
+    where.x += _STEP_M
+    later = consecutive.velocity(walker, 3.05)
+    assert later is not None and later.x == pytest.approx(_WALKING_MS)
+    # Its tick is forgotten with its walkers.
+    consecutive.clear()
+    assert consecutive.spans_gap(10.0) is False

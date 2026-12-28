@@ -311,6 +311,13 @@ across, stands there for a second (`stop_sign.dwell_s`), and goes on
 Autoware stops there only for an obstacle in the area. Without a map it stops
 at none.
 
+It reads where the road users around it go along the map's lanes, too
+(`stl_driver.lane_paths`): the lanelet each is on and the lanelets that
+follow, through the first junction they go through. At a turn across
+oncoming traffic, it gives way to a road user whose way along its lanes
+meets the turn before the ego could be through (`yield_at_crosswalk`,
+`docs/RULES.md`). Without a map it reads no one's.
+
 autoware_carla_scenario loads the policy into its own process
 (`driver.transport=direct`, [docs/driver_interface.md](../autoware_carla_scenario/docs/driver_interface.md)),
 and the workspace's environment has it, so name it as the driver policy. From

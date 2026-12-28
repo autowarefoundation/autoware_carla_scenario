@@ -90,7 +90,7 @@ SIZED_KINDS: frozenset[str] = frozenset(BLUEPRINT_FAMILIES) - PROP_KINDS
 #: vehicle of the running CARLA nearest the entity's ``Entity.size``,
 #: chosen when it is spawned (:mod:`autoware_carla_scenario.entity.fit`); for a
 #: motorcycle or a bicycle, whichever motorcycle or bicycle the running CARLA
-#: has.
+#: has, or with a size the one of its kind nearest it.
 AUTO_MODEL = "auto"
 #: A pedestrian's ``vehicle_type`` naming no blueprint: a walker of the
 #: running CARLA chosen by its blueprint's ``age`` when it is spawned -- any

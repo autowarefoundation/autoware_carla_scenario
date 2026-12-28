@@ -36,13 +36,14 @@ from ..trajectory.relative_lane import (
     walk_abreast,
 )
 from .frame import RouteFrame
-from .model import SIDES, side_sign, tristate_holds
+from .model import KERB_PASS, KERB_SIDE, SIDES, side_sign, tristate_holds
 from .geometry import (
     BESIDE_MAX_TURN_DEG,
     Crosswalk,
     JunctionMember,
     MapFeatures,
     _height_on,
+    _is_barrier,
     _joined_centreline,
     _nearest_on_level,
     _segment_intersection,
@@ -59,6 +60,7 @@ __all__ = [
     "forks_off_route",
     "junction_centre",
     "junction_traffic_lights",
+    "kerb_room",
     "paths_from_left",
     "resolve_route_pose",
     "route_anchor_s",
@@ -416,9 +418,20 @@ def resolve_route_pose(
 
     *pose* is a :data:`RoutePose`, its union spelled out.
 
+    A pose with a ``gap`` is placed once the gap is settled against the
+    boxes of what it places (:func:`~..trajectory.gap.settle_gap`): here it
+    is refused.
+
     Raises:
-        ValueError: When the map lacks what the pose names, saying what.
+        ValueError: When the map lacks what the pose names, saying what, or
+            for a pose whose ``gap`` is not settled.
     """
+    if isinstance(pose, (RouteLanePose, RouteOppositePose, RouteRoadsidePose)):
+        if pose.gap is not None:
+            raise ValueError(
+                "a route pose with a gap is placed against the boxes of the "
+                "actors it is measured between, and none were given here"
+            )
     if isinstance(pose, RouteLanePose):
         return _lane(pose, frame, ego_s)
     if isinstance(pose, RouteOppositePose):
@@ -456,7 +469,17 @@ def _across(
 ) -> Lanelet2Pose:
     """*pose* ``d_lane`` lanes across from ``(lanelet_id, along)`` and
     ``offset`` metres from that lane's centreline, both towards its
-    ``side``."""
+    ``side``.  An ``offset`` of ``kerb_pass`` is the middle of the room the
+    ego leaves on the lane's side the route search's ``kerb_pass`` names
+    (:func:`_kerb_pass_offset`)."""
+    if pose.offset == KERB_PASS:
+        offset, side = _kerb_pass_offset(frame, lanelet_id, along, pose.side)
+        return Lanelet2Pose(
+            lanelet_id=lanelet_id,
+            s=along,
+            t=_towards(frame, side, lanelet_id, along) * offset,
+            heading=_yaw(pose.yaw),
+        )
     sign = _towards(frame, pose.side, lanelet_id, along)
     if pose.d_lane:
         lanelet_id, along = _shift(frame, lanelet_id, along, sign * pose.d_lane)
@@ -466,6 +489,143 @@ def _across(
         t=sign * float(pose.offset),
         heading=_yaw(pose.yaw),
     )
+
+
+def _kerb_pass_offset(
+    frame: RouteFrame, lanelet_id: int, along: float, side: str
+) -> tuple[float, str]:
+    """``(offset, side)``: how far (m) from lanelet *lanelet_id*'s
+    centreline, *along* metres along it, towards the route search's
+    ``kerb_pass`` side (``kerb`` or ``opposite``) a road user passing the
+    ego there rides: the middle of the room the ego and the clearance leave
+    it (:meth:`~.model.KerbPassSpec.offset_m`, at the room :func:`kerb_room`
+    measures there).  *side* is the pose's, which must be that side.
+
+    Raises:
+        ValueError: If the route search has no ``kerb_pass``, or it passes on
+            the other side.
+    """
+    kerb_pass = frame.kerb_pass
+    if kerb_pass is None:
+        raise ValueError(
+            "offset=kerb_pass rides in the room the route search's kerb_pass "
+            "asks for, and this scenario's route search has none"
+        )
+    if side != kerb_pass.side:
+        raise ValueError(
+            f"offset=kerb_pass side={side}: the route search's kerb_pass passes "
+            f"on the {kerb_pass.side} side"
+        )
+    lanelet = frame.map.laneletLayer[lanelet_id]
+    room = kerb_room(frame.features, lanelet, along, kerb_pass.side)
+    return kerb_pass.offset_m(room), kerb_pass.side
+
+
+#: Lanelet subtypes beside a lane that a road user passing the ego on its
+#: kerb side rides as well as the lane: a road shoulder and a bicycle lane.
+#: On the opposite side it rides the same-direction lanes beside instead
+#: (:func:`kerb_room`).
+#: Neither is a road a vehicle route uses (:meth:`~.geometry.MapFeatures.is_road`);
+#: Autoware plans on both (``ACCEPTABLE_LANE_SUBTYPES``), and a cyclist may
+#: ride either (a road shoulder on the left in Japan, 道路交通法 17条の2).
+KERB_PASS_SUBTYPES = frozenset({"road_shoulder", "bicycle_lane"})
+
+
+def kerb_room(
+    features: MapFeatures,
+    lanelet: ConstLanelet,
+    along: float,
+    pass_side: str = KERB_SIDE,
+) -> Optional[float]:
+    """The room (m) a road user passing the ego may ride on *pass_side*
+    (``kerb``, or ``opposite``) of *lanelet*'s centreline, *along* metres
+    along it; ``None`` for a junction lanelet, which the junction's open
+    area, not its bounds, holds.
+
+    From the centreline point out to the lane's bound on that side (as
+    :meth:`~.geometry.MapFeatures.placement_side` reads it), at its point
+    nearest; then on along that line, across each lanelet just past the
+    edge reached (at the level of the last one) that the road user may ride
+    there, to where the line leaves it:
+
+    * on the kerb side, a lanelet of :data:`KERB_PASS_SUBTYPES` running
+      along the road within ``BESIDE_MAX_TURN_DEG`` either way (a road
+      shoulder may be drawn either way);
+    * on the opposite side, a road lanelet (not a junction's) running the
+      ego's way within ``BESIDE_MAX_TURN_DEG``: a lane beside the ego's of
+      its own direction, which one overtaking the ego on that side rides.
+      A lane of oncoming traffic is not, nor a shoulder there: it would
+      ride against the traffic, or keep to the wrong side of the road.
+
+    A bound of a barrier's type (a road border, a kerb, a fence, a guard
+    rail, a wall) ends it.
+
+    Raises:
+        ValueError: If nothing tells which side the kerb is on
+            (:meth:`~.geometry.MapFeatures.placement_side`).
+    """
+    if features.is_junction(lanelet):
+        return None
+    points = _centreline(lanelet)
+    x, y = _point_at(points, along)
+    heading = _heading_at(points, along)
+    kerb = pass_side == KERB_SIDE
+    side = features.placement_side(pass_side, lanelet, along)
+    facing = lanelet.leftBound if side == "left" else lanelet.rightBound
+    kx, ky = features.nearest_on(facing, x, y)
+    room = math.hypot(kx - x, ky - y)
+    if room < 1e-9:
+        return 0.0
+    nx, ny = (kx - x) / room, (ky - y) / room
+    seen = {int(lanelet.id)}
+    level = _height_on(lanelet, along)
+    for _hop in range(_MAX_KERB_HOPS):
+        if _is_barrier(facing):
+            break
+        px, py = kx + nx * _KERB_PROBE_M, ky + ny * _KERB_PROBE_M
+        found: Optional[tuple[ConstLanelet, float]] = None
+        for _gap, near in _nearest_on_level(
+            features.map.laneletLayer, px, py, level, 4, 0.0
+        ):
+            beside: ConstLanelet = near
+            if int(beside.id) in seen:
+                continue
+            if kerb and _subtype(beside) not in KERB_PASS_SUBTYPES:
+                continue
+            if not kerb and (
+                not features.is_road(beside) or features.is_junction(beside)
+            ):
+                continue
+            beside_s, _t = _arc(beside, px, py)
+            turn = _heading_at(_centreline(beside), beside_s) - heading
+            if abs(math.sin(turn)) > math.sin(math.radians(BESIDE_MAX_TURN_DEG)):
+                continue
+            if not kerb and math.cos(turn) < 0.0:
+                continue  # oncoming
+            found = (beside, beside_s)
+            break
+        if found is None:
+            break
+        shoulder, shoulder_s = found
+        seen.add(int(shoulder.id))
+        level = _height_on(shoulder, shoulder_s)
+        out = _exit_along(shoulder, kx, ky, nx, ny)
+        kx, ky = kx + nx * out, ky + ny * out
+        room += out
+        # The bound the line left it by: the one nearer where it left.
+        gaps = []
+        for bound in (shoulder.leftBound, shoulder.rightBound):
+            bx, by = features.nearest_on(bound, kx, ky)
+            gaps.append((math.hypot(bx - kx, by - ky), bound))
+        facing = min(gaps, key=lambda item: item[0])[1]
+    return room
+
+
+def _subtype(lanelet: ConstLanelet) -> Optional[str]:
+    """*lanelet*'s ``subtype``, or ``None`` without one."""
+    if "subtype" not in lanelet.attributes:
+        return None
+    return str(lanelet.attributes["subtype"])
 
 
 def _past_end_one_way(frame: RouteFrame, s: float) -> tuple[int, float]:

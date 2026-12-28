@@ -195,10 +195,16 @@ class TestTheDocument:
         document = _document(vehicle_type="walker.pedestrian.0015")
         assert _errors_on(document, "vehicle_type")
 
-    @pytest.mark.parametrize("vehicle_type", [AUTO_MODEL, "vehicle.bh.crossbike"])
-    def test_a_size_is_refused(self, vehicle_type: str) -> None:
+    def test_a_size_chooses_an_auto_one(self) -> None:
         document = _document(
-            vehicle_type=vehicle_type, size={"length": 1.8, "width": 0.6}
+            vehicle_type=AUTO_MODEL,
+            size={"length": {"min": 1.045, "max": 1.9}, "width": {"max": 0.6}},
+        )
+        assert _errors_on(document, "size") == []
+
+    def test_a_size_on_a_named_one_is_refused(self) -> None:
+        document = _document(
+            vehicle_type="vehicle.bh.crossbike", size={"length": 1.8, "width": 0.6}
         )
         assert _errors_on(document, "size")
 

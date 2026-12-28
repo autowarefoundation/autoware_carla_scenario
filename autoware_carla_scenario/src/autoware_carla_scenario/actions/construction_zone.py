@@ -226,7 +226,11 @@ class ConstructionZoneAction(_BackendAction):
                     f"{label}: route_pose must be a lane route pose "
                     f"('lane ds=... anchor=...'), not {type(route_pose).__name__}"
                 )
-            if route_pose.offset != 0.0 or route_pose.yaw is not None:
+            if (
+                route_pose.offset != 0.0
+                or route_pose.yaw is not None
+                or route_pose.gap is not None
+            ):
                 raise ValueError(
                     f"{label}: route_pose takes ds, d_lane and anchor; the "
                     "zone's side and work_zone_offset place it across the lane"

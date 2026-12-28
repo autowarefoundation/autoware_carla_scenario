@@ -189,8 +189,11 @@ class MapRoute:
         points: The route's points, ``map``-frame ``(x, y)`` in metres (the
             frame :class:`~autoware_carla_scenario.trajectory.model.MapPose`
             is in): at least two.  The route is not timed.
-        lanelet_ids: A route of lanelets, in the order the ego drives them:
-            the route runs along their centrelines (moved by
+        lanelet_ids: A route of lanelets, in the order the ego drives them,
+            each starting within 8 m of where the one before it ends
+            (:func:`~.coordinate.transform.check_lanelet_follows`; the lane
+            beside, starting back where it started, does not): the route
+            runs along their centrelines (moved by
             :attr:`lateral_offset_m`), from the first one's start to the
             last one's end.
         speed_kmh: For :attr:`lanelet_ids`: the speed the route is timed
@@ -266,7 +269,9 @@ class MapRoute:
         """The route in CARLA's world frame, on the loaded map.
 
         Raises:
-            ValueError: A point or a lanelet cannot be placed on the map.
+            ValueError: A point or a lanelet cannot be placed on the map, or
+                a lanelet does not start within 8 m of where the one before
+                it ends (#4363).
         """
         # Imported here: placing needs the loaded map, which the editor
         # process -- building a MapRoute without a simulator -- never loads.

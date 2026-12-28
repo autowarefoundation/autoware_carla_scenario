@@ -168,7 +168,7 @@ class TestTheRunChecksIt:
     def test_a_specified_ego_s_width_is_taken(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
-        # A specified ego (a 2.427 m bus) driven as the server's nearest
+        # A specified ego (a 2.4 m bus) driven as the server's nearest
         # vehicle: the route holds the specified width, nothing is refused
         # (#4306).
         scenario = self._scenario(
@@ -177,7 +177,7 @@ class TestTheRunChecksIt:
         with caplog.at_level(
             logging.INFO, logger="autoware_carla_scenario.declarative"
         ):
-            scenario._check_ego_width(2.427)
+            scenario._check_ego_width(2.4)
         assert [r.levelno for r in caplog.records] == [logging.INFO]
 
     def test_a_wider_vehicle_is_warned_of(
@@ -187,7 +187,7 @@ class TestTheRunChecksIt:
         with caplog.at_level(
             logging.INFO, logger="autoware_carla_scenario.declarative"
         ):
-            scenario._check_ego_width(2.427)
+            scenario._check_ego_width(2.4)
         (record,) = caplog.records
         assert record.levelno == logging.WARNING
         assert "may leave a lane the route search kept" in record.getMessage()

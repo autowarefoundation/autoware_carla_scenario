@@ -65,6 +65,7 @@ fn context(route: &[[f64; 3]], speed_mps: f64, time_now_us: i64) -> StepInput {
         junction_turn: None,
         stop_lines: Vec::new(),
         crosswalks: Vec::new(),
+        actor_lanes: Vec::new(),
     }
 }
 
@@ -2091,4 +2092,60 @@ fn a_motorcycle_coming_up_on_the_side_of_the_turn_is_given_way_to() {
         ..motorcycle
     };
     assert!(step(car).scalar("hook_yielding_to").is_none());
+}
+
+// -- a turn across oncoming traffic going straight on ------------------------
+
+/// A car at (x, y) driving along -x at `speed_mps` (along +x if negative).
+fn oncoming_car(x: f64, y: f64, speed_mps: f64) -> Actor {
+    let yaw = if speed_mps >= 0.0 {
+        std::f64::consts::PI
+    } else {
+        0.0
+    };
+    Actor {
+        pose: Pose::from_xyz_yaw(x, y, 0.0, yaw),
+        velocity_mps: [-speed_mps, 0.0, 0.0],
+        size_m: [4.5, 1.9],
+        heading_unknown: false,
+        pedestrian: false,
+        two_wheeler: false,
+    }
+}
+
+/// Its lane: straight on along the way it drives, 200 m.
+fn lane_of(actor: &Actor) -> Vec<Vec<[f64; 2]>> {
+    let [x, y, _] = actor.pose.position;
+    let dx = actor.velocity_mps[0].signum() * 200.0;
+    vec![vec![[x, y], [x + dx, y]]]
+}
+
+/// Turning right at a junction 26 m ahead under a 10 km/h cap, a car coming
+/// the other way going straight on, in the oncoming lane 3.5 m to the right,
+/// is given way to: the ego stops short of where its turn meets the car's
+/// way (Road Traffic Act, art. 37), rather than speed up through the turn to
+/// keep ahead of it. One going the ego's way is not.
+#[test]
+fn an_oncoming_car_going_straight_on_is_given_way_to_at_a_turn_across_it() {
+    let mut config = config();
+    config.turning.speed_mps = Some(2.778);
+    let route = with_z(&turn_route(30.0, -90.0, 12.0, 5.0));
+    let step = |actor: Actor| {
+        let mut input = context(&route, 5.0, TIME_NOW_US);
+        input.junction_ahead_m = Some(26.0);
+        input.junction_exit_m = Some(56.0);
+        input.actor_lanes = vec![lane_of(&actor)];
+        input.actors = vec![actor];
+        StlDriver::new(config.clone()).unwrap().step(&input)
+    };
+    let oncoming = step(oncoming_car(70.0, -3.5, 8.0));
+    assert_eq!(scalar(&oncoming, "oncoming_yielding_to"), 1.0);
+    assert_eq!(scalar(&oncoming, "crosswalk_active"), 1.0);
+    // Short of the car's way, y = -3.5 less half the two widths, at the end
+    // of the plan.
+    let last = oncoming.trajectory.last().unwrap();
+    let way_y = -3.5 + 0.5 * (config.limits.ego_width_m + 1.9);
+    assert!(last.y > way_y, "stopped at y = {} m", last.y);
+    let ahead = step(oncoming_car(70.0, -3.5, -8.0));
+    assert!(ahead.scalar("oncoming_yielding_to").is_none());
 }

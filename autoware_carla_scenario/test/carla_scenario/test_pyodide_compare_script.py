@@ -147,6 +147,27 @@ def test_unique_roles_keep_their_names(compare: ModuleType, tmp_path: Path) -> N
     ]
 
 
+@pytest.mark.parametrize("key", ["angular_velocity", "acceleration"])
+def test_id_keyed_vectors_are_named_by_actor(
+    compare: ModuleType, tmp_path: Path, key: str
+) -> None:
+    """A per-tick vector keyed by actor id (the ego's measured acceleration,
+    #4351) is compared by the actor's name, not by the server's id."""
+
+    def records(ego: int, lead: int, vector: list[float]) -> list[dict[str, Any]]:
+        tick = _tick(1, [_row(ego, 0.0), _row(lead, 5.0)])
+        tick[key] = {str(ego): vector}
+        return [_actor(ego, "ego"), _actor(lead, "lead"), tick]
+
+    native = _run(tmp_path / "native", records(4, 9, [1.0, 0.0, 0.0]))
+    same = _run(tmp_path / "same", records(9, 4, [1.0, 0.0, 0.0]))
+    other = _run(tmp_path / "other", records(9, 4, [-1.0, 0.0, 0.0]))
+    assert compare.compare(native, same) == []
+    assert compare.compare(native, other) == [
+        f"trajectory[2](tick).{key}.ego[0]: 1.0 natively, -1.0 in Pyodide",
+    ]
+
+
 def test_actors_that_cannot_be_told_apart_stop_the_comparison(
     compare: ModuleType, tmp_path: Path
 ) -> None:
@@ -259,3 +280,22 @@ def test_the_result_is_compared_to_the_last_bits(
     (native / "x_result.json").write_text(json.dumps({"passed": True, "v": 1.0}))
     (pyodide / "x_result.json").write_text(json.dumps({"passed": True, "v": 1.0005}))
     assert compare.compare(native, pyodide)
+
+
+def test_an_egos_acceleration_is_keyed_by_its_role(
+    compare: ModuleType, tmp_path: Path
+) -> None:
+    """A tick's ``acceleration`` (#4351), keyed by the ego's simulator id as
+    ``angular_velocity`` is, is compared by the ego's role: another server's
+    numbering is no difference, another value is."""
+
+    def run(ego: int, other: int, accel: list[float]) -> list[dict[str, Any]]:
+        tick = _tick(1, [_row(ego, 0.0), _row(other, 5.0)])
+        tick["acceleration"] = {str(ego): accel}
+        return [_actor(ego, "ego"), _actor(other, "lead"), tick]
+
+    native = _run(tmp_path / "native", run(324, 325, [0.5, 0.0, 0.0]))
+    renumbered = _run(tmp_path / "renumbered", run(629, 630, [0.5, 0.0, 0.0]))
+    assert compare.compare(native, renumbered) == []
+    changed = _run(tmp_path / "changed", run(629, 630, [0.7, 0.0, 0.0]))
+    assert any(".acceleration.ego" in d for d in compare.compare(native, changed))

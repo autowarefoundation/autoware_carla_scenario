@@ -163,7 +163,12 @@ where the route starts to swing. `junction_exit_m` is where it ends, for the
 turn speed cap (`turning.speed_mps`; `docs/RULES.md`). `junction_turn`
 (`left`, `right` or `straight`) is the turn the map tags the route's way
 through it, when it says one: a left or right turn is signalled and capped
-however little the route swings.
+however little the route swings. `actor_lanes` holds, for each of `actors`
+in their order, its ways along the map's lanes (polylines in the local
+frame, from where it is, along the lanelet it is on and every lanelet that
+follows, through the first junction they go through: `stl_driver.lane_paths`);
+the oncoming-traffic rule reads a road user's way along them
+(`docs/RULES.md`, `yield_at_crosswalk`). Without it, that rule reads none.
 
 A bare `NaN`/`Infinity` token is not JSON and is refused. The Python policy
 (`stl_driver.policy`) never writes one: it leaves out an actor with a

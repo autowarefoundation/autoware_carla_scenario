@@ -682,7 +682,13 @@ class DeclarativeScenario(BaseScenario):
             )
             if goal is not None and self.goal_pose is None:
                 self.goal_pose = Lanelet2Pose(lanelet_id=goal[0], s=goal[1])
-        set_scenario_route(match, lanelet_map, routing_graph, frame=placed_on)
+        set_scenario_route(
+            match,
+            lanelet_map,
+            routing_graph,
+            frame=placed_on,
+            kerb_pass=spec.kerb_pass,
+        )
         self._route_match = match
         logger.info(
             "DeclarativeScenario '%s': route match %d through lanelets %s "
@@ -1316,11 +1322,14 @@ class DeclarativeScenario(BaseScenario):
                 entity.spawn.s.value,
             )
         if len(deferred) > 0:
-            from .entity.fit import blueprint_sizes  # noqa: PLC0415
+            from .entity.fit import blueprint_centres, blueprint_sizes  # noqa: PLC0415
 
-            sizes = blueprint_sizes(world, [blueprint for _, blueprint in deferred])
+            ids = [blueprint for _, blueprint in deferred]
+            sizes = blueprint_sizes(world, ids)
+            centres = blueprint_centres(world, ids)
             for declared, blueprint in deferred:
                 declared.deferred_size = sizes.get(blueprint)
+                declared.deferred_centre = centres.get(blueprint)
 
     def _place_prop(
         self, entity: Entity, world: "carla.World"
@@ -1436,29 +1445,38 @@ def entity_color(entity: Entity) -> Optional[str]:
     return color_attribute(entity.color)
 
 
+#: The blueprint a motorcycle or a bicycle of ``vehicle_type: auto`` with no
+#: size is spawned as -- whichever of its kind the server has, which its
+#: entity picks when it spawns -- by kind; a size chooses among its kind's
+#: blueprints (``base_type``) instead.
+_ANY_TWO_WHEELER = {"motorcycle": ANY_MOTORCYCLE, "bicycle": ANY_BICYCLE}
+
+
 def _vehicle_type(entity: Entity, world: "carla.World") -> str:
     """*entity*'s blueprint: the one it names, or with ``vehicle_type: auto``
     the vehicle of *world* nearest its size (the kind's default where there
-    is none)."""
+    is none).  A motorcycle or a bicycle is chosen so among its kind's
+    blueprints (their ``base_type``), and with no size is whichever of its
+    kind the server has."""
     from .authoring.models import AUTO_MODEL, DEFAULT_MODELS  # noqa: PLC0415
 
     if entity.blueprint != AUTO_MODEL:
         return entity.blueprint
-    if entity.concrete_kind == "motorcycle":
-        # MotorcycleEntity picks the server's motorcycle when it spawns.
-        return ANY_MOTORCYCLE
-    if entity.concrete_kind == "bicycle":
-        # BicycleEntity picks the server's bicycle when it spawns.
-        return ANY_BICYCLE
+    kind = entity.concrete_kind
+    two_wheeler = _ANY_TWO_WHEELER.get(kind)
+    if two_wheeler is not None and entity.size is None:
+        # Its entity picks the server's motorcycle or bicycle when it spawns.
+        return two_wheeler
+    base_type = None if two_wheeler is None else kind
     from .entity.fit import bounded_vehicle, fitted_vehicle  # noqa: PLC0415
 
     if entity.size is not None and entity.size.bounds.ranged:
         bounds = entity.size.bounds
-        picked = bounded_vehicle(world, *bounds)
+        picked = bounded_vehicle(world, *bounds, base_type=base_type)
         if picked is None:
             raise ValueError(
-                f"no blueprint fits {entity.id} on this server: no vehicle's "
-                f"box lies in {_bounds_text(bounds)}"
+                f"no blueprint fits {entity.id} on this server: no "
+                f"{base_type or 'vehicle'}'s box lies in {_bounds_text(bounds)}"
             )
         logger.info(
             "%s: %s, the vehicle nearest the middle of %s",
@@ -1469,7 +1487,7 @@ def _vehicle_type(entity: Entity, world: "carla.World") -> str:
         return picked
     if entity.size is not None:
         length, width = entity.size.metres
-        chosen = fitted_vehicle(world, length, width)
+        chosen = fitted_vehicle(world, length, width, base_type=base_type)
         if chosen is not None:
             logger.info(
                 "%s: %s, the vehicle nearest %.2f x %.2f m",
@@ -1479,6 +1497,13 @@ def _vehicle_type(entity: Entity, world: "carla.World") -> str:
                 width,
             )
             return chosen
+    if two_wheeler is not None:
+        logger.warning(
+            "%s: this server has no %s to fit its size; spawned as whichever " "it has",
+            entity.id,
+            kind,
+        )
+        return two_wheeler
     fallback = DEFAULT_MODELS[entity.concrete_kind]
     logger.warning(
         "%s: no vehicle of this server fits its size; spawned as %s",

@@ -12,6 +12,9 @@ Candidates are the blueprints whose ``base_type`` is a car, a van, a truck
 or a bus (no bicycles or motorcycles), less the emergency vehicles
 (:func:`~autoware_carla_scenario.utils.vehicles.is_emergency_vehicle_type`:
 their ``special_type``, or their id on CARLA 0.10, which gives them none).
+A motorcycle or a bicycle is chosen among the blueprints of its own
+``base_type`` instead (*base_type* of :func:`fitted_vehicle` and
+:func:`bounded_vehicle`; :func:`base_type_sizes`).
 """
 
 from __future__ import annotations
@@ -28,6 +31,8 @@ if TYPE_CHECKING:
 __all__ = [
     "FIT_BASE_TYPES",
     "FIT_EXCLUDED",
+    "base_type_sizes",
+    "blueprint_centres",
     "blueprint_sizes",
     "bounded_vehicle",
     "bounded_vehicles",
@@ -51,9 +56,15 @@ _OUT_OF_SIGHT = (0.0, 0.0, -2000.0)
 
 #: The candidates' boxes, by the world's id: ``{blueprint: (length, width)}``.
 _SIZES: dict[int, dict[str, tuple[float, float]]] = {}
+#: The boxes of the blueprints of one ``base_type`` (:func:`base_type_sizes`),
+#: by the world's id and the base type.
+_BASE_TYPE_SIZES: dict[tuple[int, str], dict[str, tuple[float, float]]] = {}
 #: Every box read (:func:`vehicle_sizes`, :func:`blueprint_sizes`), by the
 #: world's id, any blueprint.
 _BOXES: dict[int, dict[str, tuple[float, float]]] = {}
+#: Where the centre of every box read is off its actor's origin, ``(x, y)``
+#: (m, the actor's own frame: ``bounding_box.location``), as :data:`_BOXES`.
+_CENTRES: dict[int, dict[str, tuple[float, float]]] = {}
 #: The height (m) of every box read, as :data:`_BOXES`.
 _HEIGHTS: dict[int, dict[str, float]] = {}
 
@@ -108,6 +119,50 @@ def vehicle_sizes(world: carla.World) -> dict[str, tuple[float, float]]:
     return _probe_boxes(world, candidates, 0.0, "vehicle_sizes()", keep)
 
 
+def base_type_sizes(
+    world: carla.World, base_type: str
+) -> dict[str, tuple[float, float]]:
+    """``{blueprint: (length, width)}`` (m) of every vehicle blueprint of
+    *world* whose ``base_type`` is *base_type* (``motorcycle``,
+    ``bicycle``; any case), read once per world as :func:`vehicle_sizes`
+    reads its candidates' (each spawned out of sight, the world ticked once,
+    each destroyed).  Emergency vehicles are none of them.
+
+    Raises:
+        RuntimeError: When a probe cannot be destroyed even after the tick.
+    """
+    key = (int(world.id), base_type.lower())
+    known = _BASE_TYPE_SIZES.get(key)
+    if known is not None:
+        return known
+    blueprints = [
+        blueprint
+        for blueprint in world.get_blueprint_library().filter("vehicle.*")
+        if blueprint.has_attribute("base_type")
+        and blueprint.get_attribute("base_type").as_str().lower() == key[1]
+    ]
+
+    def keep(sizes: dict[str, tuple[float, float]]) -> None:
+        _BASE_TYPE_SIZES[key] = sizes
+        logger.info("%s sizes: read the boxes of %d", key[1], len(sizes))
+
+    # A row clear of vehicle_sizes()'s and blueprint_sizes()'s.
+    return _probe_boxes(world, blueprints, 100.0, "base_type_sizes()", keep)
+
+
+def _sizes_and_heights(
+    world: carla.World, base_type: Optional[str]
+) -> tuple[dict[str, tuple[float, float]], dict[str, float]]:
+    """The boxes (and their heights) a size is chosen among: the candidate
+    vehicles' (:func:`vehicle_sizes`), or with *base_type* the blueprints of
+    that base type (:func:`base_type_sizes`)."""
+    if base_type is None:
+        return vehicle_sizes(world), vehicle_heights(world)
+    sizes = base_type_sizes(world, base_type)
+    known = _HEIGHTS.get(int(world.id), {})
+    return sizes, {name: known[name] for name in sizes if name in known}
+
+
 def blueprint_sizes(
     world: carla.World, blueprint_ids: list[str]
 ) -> dict[str, tuple[float, float]]:
@@ -142,6 +197,16 @@ def blueprint_sizes(
     return {name: known[name] for name in blueprint_ids if name in known}
 
 
+def blueprint_centres(
+    world: carla.World, blueprint_ids: list[str]
+) -> dict[str, tuple[float, float]]:
+    """``{blueprint: (x, y)}`` (m) of each of *blueprint_ids* whose box has
+    been read (:func:`blueprint_sizes`, :func:`vehicle_sizes`): where its
+    box's centre is off its origin.  Reads nothing itself."""
+    known = _CENTRES.get(int(world.id), {})
+    return {name: known[name] for name in blueprint_ids if name in known}
+
+
 def _probe_boxes(
     world: carla.World,
     blueprints: list[carla.ActorBlueprint],
@@ -163,6 +228,7 @@ def _probe_boxes(
     from ..placement import _destroy_probes  # noqa: PLC0415
 
     sizes: dict[str, tuple[float, float]] = {}
+    centres: dict[str, tuple[float, float]] = {}
     heights: dict[str, float] = {}
     probes: list[carla.Actor] = []
     x, y, z = _OUT_OF_SIGHT
@@ -181,6 +247,8 @@ def _probe_boxes(
             probes.append(probe)
             extent = probe.bounding_box.extent
             sizes[blueprint.id] = (2.0 * float(extent.x), 2.0 * float(extent.y))
+            centre = probe.bounding_box.location
+            centres[blueprint.id] = (float(centre.x), float(centre.y))
             heights[blueprint.id] = 2.0 * float(extent.z)
     except Exception:
         # The error being raised is the one to report; the probes spawned so
@@ -193,23 +261,32 @@ def _probe_boxes(
     # Kept before the probes go: a probe left behind fails this setup, and
     # the next one does not spawn them all again.
     _BOXES.setdefault(int(world.id), {}).update(sizes)
+    _CENTRES.setdefault(int(world.id), {}).update(centres)
     _HEIGHTS.setdefault(int(world.id), {}).update(heights)
     keep(sizes)
     _destroy_probes(world, probes, what)
     return sizes
 
 
-def fitted_vehicle(world: carla.World, length: float, width: float) -> Optional[str]:
+def fitted_vehicle(
+    world: carla.World,
+    length: float,
+    width: float,
+    *,
+    base_type: Optional[str] = None,
+) -> Optional[str]:
     """The candidate vehicle of *world* whose box is nearest *length* x
     *width* (m): the least sum of the squared relative differences of the
     two.  ``None`` when *world* has none, or the size is not one: a length
     and a width each finite and above 0 (a NaN would make every gap NaN, and
-    ``min`` pick the first vehicle, #2761)."""
+    ``min`` pick the first vehicle, #2761).  With *base_type*, among that
+    base type's blueprints (:func:`base_type_sizes`): a motorcycle's or a
+    bicycle's."""
     if not (math.isfinite(length) and length > 0.0):
         return None
     if not (math.isfinite(width) and width > 0.0):
         return None
-    sizes = vehicle_sizes(world)
+    sizes, _heights = _sizes_and_heights(world, base_type)
     if len(sizes) == 0:
         return None
 
@@ -267,12 +344,17 @@ def bounded_vehicles(
 
 
 def bounded_vehicle(
-    world: carla.World, length: Dimension, width: Dimension, height: Dimension
+    world: carla.World,
+    length: Dimension,
+    width: Dimension,
+    height: Dimension,
+    *,
+    base_type: Optional[str] = None,
 ) -> Optional[str]:
     """The candidate vehicle of *world* whose box lies in every range of
     *length*, *width* and *height* and is nearest their targets
-    (:func:`bounded_vehicles`); ``None`` when none does."""
-    found = bounded_vehicles(
-        vehicle_sizes(world), vehicle_heights(world), length, width, height
-    )
+    (:func:`bounded_vehicles`); ``None`` when none does.  With *base_type*,
+    among that base type's blueprints, as :func:`fitted_vehicle`."""
+    sizes, heights = _sizes_and_heights(world, base_type)
+    found = bounded_vehicles(sizes, heights, length, width, height)
     return found[0] if found else None

@@ -162,7 +162,8 @@ class RouteArrivalTimeCondition(BaseCondition):
         self._last = None
         self._partner_last = None
         self._time = None
-        self._velocities = WalkerVelocities()
+        # Not measured across ticks a walker was not read on (#4359).
+        self._velocities = WalkerVelocities(consecutive=True)
 
     def reset(self) -> None:
         """Forget the progress and the walkers measured: the run's entity

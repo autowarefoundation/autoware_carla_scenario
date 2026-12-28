@@ -101,6 +101,7 @@ impl World {
                 .into_iter()
                 .collect(),
             crosswalks: Vec::new(),
+            actor_lanes: Vec::new(),
         }
     }
 

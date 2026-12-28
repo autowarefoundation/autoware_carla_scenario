@@ -177,6 +177,31 @@ def _finite(owner: str, name: str, value: float) -> float:
     return number
 
 
+def _offset(owner: str, pose: Any) -> None:
+    """Check *pose*'s ``offset``: a finite number, or ``kerb_pass``
+    (:data:`~autoware_carla_scenario.route.model.KERB_PASS`) -- the middle of
+    the room the route search's ``kerb_pass`` leaves on the kerb side
+    (``side`` must say ``kerb``) of the pose's own lane (``d_lane`` must be
+    0)."""
+    from ..route.model import KERB_PASS  # noqa: PLC0415 -- pure, no map
+
+    if isinstance(pose.offset, str) and pose.offset.strip() == KERB_PASS:
+        object.__setattr__(pose, "offset", KERB_PASS)
+        if pose.side not in ("kerb", "opposite"):
+            raise ValueError(
+                f"{owner}.offset=kerb_pass rides on the side the route's "
+                f"kerb_pass names: write side=kerb or side=opposite, not "
+                f"{pose.side!r}"
+            )
+        if pose.d_lane:
+            raise ValueError(
+                f"{owner}.offset=kerb_pass rides beside the ego in its own lane: "
+                f"d_lane must be 0, got {pose.d_lane}"
+            )
+        return
+    object.__setattr__(pose, "offset", _finite(owner, "offset", pose.offset))
+
+
 def _finite_or_none(owner: str, name: str, value: Optional[float]) -> Optional[float]:
     """:func:`_finite` for a field that ``None`` leaves unset."""
     if value is None:
@@ -307,6 +332,23 @@ def _check_side(owner: str, pose: Any) -> None:
     object.__setattr__(pose, "side", parse_placement_side(f"{owner}.side", pose.side))
 
 
+def _check_gap(owner: str, pose: Any) -> None:
+    """Check *pose*'s ``gap`` (finite or ``None``) and ``ref`` (an entity's
+    role or ``None``, and only with a ``gap``): see :mod:`.gap`."""
+    object.__setattr__(pose, "gap", _finite_or_none(owner, "gap", pose.gap))
+    ref = pose.ref
+    if ref is None:
+        return
+    name = str(ref).strip()
+    if not name:
+        raise ValueError(f"{owner}.ref names no entity")
+    if pose.gap is None:
+        raise ValueError(
+            f"{owner}.ref names whose box a gap is measured from; it takes a gap"
+        )
+    object.__setattr__(pose, "ref", name)
+
+
 def _check_anchor(owner: str, anchor: Optional[str]) -> None:
     if anchor is None:
         return
@@ -339,7 +381,10 @@ class RouteLanePose:
     Args:
         ds: Metres along the route from the base; negative goes back.
         offset: Metres from the target lane's centreline, positive towards
-            *side*.
+            *side*; or ``kerb_pass``: the middle of the room the route
+            search's ``kerb_pass`` leaves on the kerb side, *side* ``kerb``
+            and *d_lane* 0
+            (:meth:`~autoware_carla_scenario.route.model.KerbPassSpec.offset_m`).
         d_lane: Lanes across: ``+1`` one towards *side*, ``-1`` one away.
         yaw: Heading in radians relative to the lane's direction; ``None``
             faces along the trajectory.
@@ -350,27 +395,39 @@ class RouteLanePose:
             (``offside``) named by the traffic, read on the lane at route s
             ``base + ds``
             (:meth:`~autoware_carla_scenario.route.geometry.MapFeatures.placement_side`).
+        gap: Where given, *ds* is not where the pose is but where the
+            reference's origin is (from the base, as without it), and the pose
+            is put so that the gap between the reference's bounding box and
+            the box of the thing placed there, along the route, is *gap*
+            metres: ahead of the reference for ``gap >= 0`` (the reference's
+            front to the thing's rear), behind it for ``gap < 0`` (the
+            reference's rear to the thing's front).  Settled from the boxes
+            of the actors as they are spawned (:mod:`.gap`).
+        ref: Whose box *gap* is measured from: an entity's role; ``None`` is
+            the ego.  Without an *anchor*, *ds* counts from where it is on
+            the route.  Only with a *gap*.
     """
 
     ds: float = 0.0
-    offset: float = 0.0
+    offset: Union[float, str] = 0.0
     d_lane: int = 0
     yaw: Optional[float] = None
     anchor: Optional[str] = None
     side: str = "left"
+    gap: Optional[float] = None
+    ref: Optional[str] = None
 
     def __post_init__(self) -> None:
         _check_side("RouteLanePose", self)
+        _check_gap("RouteLanePose", self)
         object.__setattr__(self, "ds", _finite("RouteLanePose", "ds", self.ds))
-        object.__setattr__(
-            self, "offset", _finite("RouteLanePose", "offset", self.offset)
-        )
         object.__setattr__(
             self, "yaw", _finite_or_none("RouteLanePose", "yaw", self.yaw)
         )
         object.__setattr__(
             self, "d_lane", check_whole_number("RouteLanePose.d_lane", self.d_lane)
         )
+        _offset("RouteLanePose", self)
         _check_anchor("RouteLanePose", self.anchor)
 
 
@@ -394,6 +451,18 @@ class RouteOppositePose:
         side: The side of that lane a positive *offset* is towards, as a
             :class:`RouteLanePose`'s: ``left`` (default), ``right``,
             ``kerb`` or ``opposite``.
+        gap: Where given, *ds* is not where the pose is but where the
+            reference's origin is (from the base, as without it), and the pose
+            is put so that the gap between the reference's bounding box and
+            the box of the thing placed there (facing the other way: its front
+            towards the reference), along the route, is *gap*
+            metres: ahead of the reference for ``gap >= 0`` (the reference's
+            front to the thing's rear), behind it for ``gap < 0`` (the
+            reference's rear to the thing's front).  Settled from the boxes
+            of the actors as they are spawned (:mod:`.gap`).
+        ref: Whose box *gap* is measured from: an entity's role; ``None`` is
+            the ego.  Without an *anchor*, *ds* counts from where it is on
+            the route.  Only with a *gap*.
     """
 
     ds: float = 0.0
@@ -402,9 +471,12 @@ class RouteOppositePose:
     yaw: Optional[float] = None
     anchor: Optional[str] = None
     side: str = "left"
+    gap: Optional[float] = None
+    ref: Optional[str] = None
 
     def __post_init__(self) -> None:
         _check_side("RouteOppositePose", self)
+        _check_gap("RouteOppositePose", self)
         object.__setattr__(self, "ds", _finite("RouteOppositePose", "ds", self.ds))
         object.__setattr__(
             self, "offset", _finite("RouteOppositePose", "offset", self.offset)
@@ -446,7 +518,9 @@ class RouteCrossingPose:
         distance: Metres along the crossing path from its junction entry.
         turn: ``left``, ``right``, ``straight``, ``kerb``, ``offside`` or
             ``None`` (any).
-        offset: Metres from that path's centreline, positive towards *side*.
+        offset: Metres from that path's centreline, positive towards *side*;
+            or ``kerb_pass``, as a :class:`RouteLanePose`'s, on the path's
+            lane.
         yaw: Heading relative to that path's direction; ``None`` faces along
             the trajectory.
         d_lane: Lanes across from the path's own lane where the pose is,
@@ -469,7 +543,7 @@ class RouteCrossingPose:
     approach: str = "left"
     distance: float = 0.0
     turn: Optional[str] = None
-    offset: float = 0.0
+    offset: Union[float, str] = 0.0
     yaw: Optional[float] = None
     d_lane: int = 0
     path: Optional[int] = None
@@ -492,9 +566,6 @@ class RouteCrossingPose:
             self, "distance", _finite("RouteCrossingPose", "distance", self.distance)
         )
         object.__setattr__(
-            self, "offset", _finite("RouteCrossingPose", "offset", self.offset)
-        )
-        object.__setattr__(
             self, "yaw", _finite_or_none("RouteCrossingPose", "yaw", self.yaw)
         )
         junction = check_whole_number("RouteCrossingPose.junction", self.junction)
@@ -505,6 +576,7 @@ class RouteCrossingPose:
         object.__setattr__(
             self, "d_lane", check_whole_number("RouteCrossingPose.d_lane", self.d_lane)
         )
+        _offset("RouteCrossingPose", self)
         if self.path is not None:
             path = check_whole_number("RouteCrossingPose.path", self.path)
             if path < 1:
@@ -606,6 +678,17 @@ class RouteRoadsidePose:
         yaw: Heading relative to the route's direction; ``None`` faces along
             the trajectory.
         anchor: The named point ``ds`` counts from; ``None`` is the ego.
+        gap: Where given, *ds* is not where the pose is but where the
+            reference's origin is (from the base, as without it), and the pose
+            is put so that the gap between the reference's bounding box and
+            the box of the thing placed there, along the route, is *gap*
+            metres: ahead of the reference for ``gap >= 0`` (the reference's
+            front to the thing's rear), behind it for ``gap < 0`` (the
+            reference's rear to the thing's front).  Settled from the boxes
+            of the actors as they are spawned (:mod:`.gap`).
+        ref: Whose box *gap* is measured from: an entity's role; ``None`` is
+            the ego.  Without an *anchor*, *ds* counts from where it is on
+            the route.  Only with a *gap*.
     """
 
     ds: float = 0.0
@@ -614,8 +697,11 @@ class RouteRoadsidePose:
     yaw: Optional[float] = None
     anchor: Optional[str] = None
     kerb_to: str = "centre"
+    gap: Optional[float] = None
+    ref: Optional[str] = None
 
     def __post_init__(self) -> None:
+        _check_gap("RouteRoadsidePose", self)
         object.__setattr__(self, "ds", _finite("RouteRoadsidePose", "ds", self.ds))
         if self.kerb_to not in KERB_TO:
             raise ValueError(

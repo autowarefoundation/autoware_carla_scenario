@@ -519,14 +519,19 @@ whose route is not equal to the one registered before it
 A route can be given in Autoware's `map` frame instead, as a `MapRoute`, which
 the runner places on the run's map once the run is over, while the map is
 still loaded -- a route that cannot be placed (a lanelet the map does not
-have) fails the run with `MetricEvaluationError` (a run that had passed so
-far; one that had already failed stays failed, its metric conditions not
-judged -- [How metrics are computed](#how-metrics-are-computed)):
+have, or one that does not start within 8 m of where the lanelet before it
+ends) fails the run with `MetricEvaluationError` (a run that had passed so far; one that had
+already failed stays failed, its metric conditions not judged -- [How metrics
+are computed](#how-metrics-are-computed)):
 
 - `MapRoute(points=...)`: `map`-frame `(x, y)` points (the frame `MapPose` is
   in), at least two and not all one point. Not timed.
 - `MapRoute(lanelet_ids=..., speed_kmh=..., start_s=..., lateral_offset_m=...)`:
   along the centrelines of a route of lanelets, in the order they are driven,
+  each starting within 8 m of where the one before it ends (a lane beside
+  more than 8 m long that starts back where the previous one started does
+  not; such a route is
+  refused as one that cannot be placed),
   `lateral_offset_m` to their left; timed when `speed_kmh` is above `0`, the
   ego expected at the first lanelet's start `start_s` seconds into the run and
   driving on at that speed.
@@ -591,8 +596,9 @@ route = ReferenceRoute(
     [(0.0, 0.0), (50.0, 0.0), (80.0, 30.0)],
     times_s=[0.0, 5.0, 9.0],
 )
-# Or along lanelets 242 and 243 at 30 km/h, placed on the map after the run:
-# route = MapRoute(lanelet_ids=(242, 243), speed_kmh=30.0)
+# Or along lanelet 242 and on through the junction along 460, which starts
+# where it ends, at 30 km/h, placed on the map after the run:
+# route = MapRoute(lanelet_ids=(242, 460), speed_kmh=30.0)
 self.register_fail_condition(
     MetricCondition(
         DIST_TO_GT_TRAJECTORY,

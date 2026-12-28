@@ -267,7 +267,7 @@ def _spawn_config():
     from autoware_carla_scenario.scenario_base import EgoConfig
 
     return EgoConfig(
-        vehicle_type="vehicle.byd.j6gen2", spawn_location=SpawnPointIndex(0)
+        vehicle_type="vehicle.fuso.mitsubishi", spawn_location=SpawnPointIndex(0)
     )
 
 

@@ -15,14 +15,14 @@ from autoware_carla_scenario.authoring.persistence import dump_document_yaml, lo
 from autoware_carla_scenario.authoring.starter import new_document
 from autoware_carla_scenario.authoring.validator import validate_document
 
-MJ20: dict[str, Any] = {
+BUS: dict[str, Any] = {
     "category": "bus",
-    "length_m": 7.237,
-    "width_m": 2.427,
-    "height_m": 3.08,
-    "wheelbase_m": 4.76,
-    "wheel_tread_m": 1.754,
-    "minimum_turning_radius_m": 7.9,
+    "length_m": 7.2,
+    "width_m": 2.4,
+    "height_m": 3.0,
+    "wheelbase_m": 4.7,
+    "wheel_tread_m": 1.7,
+    "minimum_turning_radius_m": 8.0,
 }
 
 
@@ -30,7 +30,7 @@ def test_it_round_trips_on_the_ego() -> None:
     document = new_document()
     ego = document.ego
     assert ego is not None
-    ego.specified_vehicle = SpecifiedVehicle(**MJ20)
+    ego.specified_vehicle = SpecifiedVehicle(**BUS)
     again = ScenarioDocument.model_validate(load_yaml(dump_document_yaml(document)))
     assert (
         again.ego is not None and again.ego.specified_vehicle == ego.specified_vehicle
@@ -57,13 +57,13 @@ def test_only_length_and_width_are_needed() -> None:
 )
 def test_a_size_that_is_not_one_is_refused(change: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
-        SpecifiedVehicle(**{**MJ20, **change})
+        SpecifiedVehicle(**{**BUS, **change})
 
 
 def test_another_entity_may_not_have_one() -> None:
     document = new_document()
     document.entities.append(
-        Entity(id="car", kind="vehicle", specified_vehicle=SpecifiedVehicle(**MJ20))
+        Entity(id="car", kind="vehicle", specified_vehicle=SpecifiedVehicle(**BUS))
     )
     issues = [
         i

@@ -2064,7 +2064,11 @@ register_action_spec(
                 help=(
                     "Its place as one route vertex ('kind key=value ...', as Route "
                     "vertices take them), placed on the scenario's route; it "
-                    "takes the place of lanelet, s, t and heading."
+                    "takes the place of lanelet, s, t and heading.  With gap= "
+                    "the gap between its box as spawned and the reference's "
+                    "(ref=, default the ego) along the route: 'lane anchor=start "
+                    "ds=<ego s> gap=10' puts its rear 10 m ahead of the ego's "
+                    "front, gap=-10 its front 10 m behind the ego's rear."
                 ),
             ),
             FieldSpec(
@@ -3930,7 +3934,10 @@ register_action_spec(
                 kind="lanelet_list",
                 default=None,
                 required=False,
-                help="The route, in the order it is driven.",
+                help=(
+                    "The route, in the order it is driven: each lanelet "
+                    "starts within 8 m of where the one before it ends."
+                ),
             ),
             FieldSpec(
                 name="speed_kmh",
@@ -3987,15 +3994,16 @@ register_action_spec(
                 required=False,
                 help=(
                     "One vertex per line, 'kind key=value ...': "
-                    "lane ds= offset= d_lane= side= yaw= anchor= | "
-                    "opposite ds= lane= offset= side= yaw= anchor= | "
+                    "lane ds= offset= d_lane= side= yaw= anchor= gap= ref= | "
+                    "opposite ds= lane= offset= side= yaw= anchor= gap= ref= | "
                     "crossing junction= "
                     "approach=same|left|right|opposite|kerb|offside distance= "
                     "turn= offset= yaw= d_lane= side= path= "
                     "origin=entry|cross|centre | "
                     "crosswalk junction= leg=entry|exit segment= side=left|right|kerb|opposite "
                     "along= yaw= | roadside ds= side=left|right|kerb|opposite "
-                    "kerb_distance= kerb_to=centre|near_side yaw= anchor=.  "
+                    "kerb_distance= kerb_to=centre|near_side yaw= anchor= gap= "
+                    "ref=.  "
                     "ds counts from the anchor (start, end, segment:K:start|end|crosswalk, "
                     "junction:K:entry|exit|centre|stop, cross:K:<approach>:<turn>) or, "
                     "without one, from the ego.  A crossing's distance counts "
@@ -4003,7 +4011,17 @@ register_action_spec(
                     "crosses the route, origin=centre from its point nearest the "
                     "junction's centre.  A lane, opposite or crossing vertex's "
                     "side (left|right|kerb|opposite, default left) is the side "
-                    "a positive offset and d_lane go towards.  "
+                    "a positive offset and d_lane go towards.  With gap= (a "
+                    "lane, opposite or roadside vertex), ds is where the "
+                    "reference's origin is (ref=, an entity; default the ego, "
+                    "and without an anchor where it is now) and the vertex is "
+                    "put so that the gap between its box and the reference's "
+                    "box along the route is gap metres: ahead for gap >= 0 "
+                    "(front to rear), behind for gap < 0 (rear to front), "
+                    "from the boxes as spawned.  A lane or crossing "
+                    "vertex's offset=kerb_pass side=kerb (or side=opposite, as "
+                    "route.kerb_pass.side) rides in the middle of the room "
+                    "route.kerb_pass leaves on that side.  "
                     "Placed when the action starts."
                 ),
             ),
@@ -6242,7 +6260,11 @@ register_condition_spec(
                 kind="lanelet_list",
                 default=None,
                 required=False,
-                help="For Lanelets: the route, in the order it is driven.",
+                help=(
+                    "For Lanelets: the route, in the order it is driven: "
+                    "each lanelet starts within 8 m of where the one before "
+                    "it ends."
+                ),
             ),
             FieldSpec(
                 name="route_speed_kmh",

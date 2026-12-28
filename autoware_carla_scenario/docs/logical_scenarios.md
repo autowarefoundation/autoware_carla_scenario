@@ -170,6 +170,7 @@ assertions:
 | `ego_width_m` | float > 0 or null | `null` | The width (m) of the ego the route has to hold: a specified ego's -- which the vehicle the ego is driven as (`ego.vehicle_type`) need not match -- or that vehicle's bounding box on the server the cases run on, which whoever expands reads there and sets (`+sweep.route.ego_width_m=...`). A match on which a lane the ego drives in between its spawn and its goal, outside junctions, is narrower than this -- measured at each point of the lane's centreline, to its left bound plus to its right -- cannot place the ego, and is skipped by an expansion and by a run that was not expanded alike, so both count the same list (`match_index`). A run logs how its `ego.vehicle_type`'s width on its server compares, and warns of a vehicle wider than this, which may leave a lane the search kept; it refuses none. `null` checks no width (#4295, #4306). |
 | `road_user_width_m` | number > 0, expression or null | `null` | The width (m) of the widest road user driven along the ego's own lanes, ahead of it or behind -- the most its `size.width` range lets it be, or its width. A match on which a lane between the ego's spawn and its goal, outside junctions, is narrower than this cannot place it, and is skipped as one too narrow for the ego is (#4339). `null` checks no width. |
 | `ego_length_m` | float > 0 or null | `null` | The length (m) of the ego the route has to stop, set as `ego_width_m` is (a specified ego's, or the box of the vehicle the ego is driven as; `+sweep.route.ego_length_m=...`). The route's end and the goal are kept half of it plus 1 m short of where the ego stops for a traffic light: the route's checks (`route_progress`, a distance to the goal) measure the ego's origin, at its box's centre, and stopping for a red light the driver stops its front at the line and may settle up to 1 m short of that (`liveness_stop_gap_m`), so the origin rests no further short of the line than that. `null` takes the driver's nominal 4.7 m car: 3.35 m; a vehicle.fuso.mitsubishi (8.184 m) 5.09 m ([Stop lines](#stop-lines)). |
+| `kerb_pass` | mapping or null | `null` | A road user that passes the ego on its kerb side (or its opposite side), and the room a match must have for it: `{width_m, clearance_m, ego_offset_m, from_anchor, from_ds, to_anchor, to_ds, side}` ([A road user passing on the kerb side](#a-road-user-passing-on-the-kerb-side)). Needs `ego_width_m`. `null` checks no room. |
 
 The distances must be finite numbers (`nan`, `inf`, a boolean and a blank are
 refused; an absent key is the default, as `null` is in a `sweep.route`), and the counts
@@ -184,8 +185,8 @@ A specification may give the ego's real vehicle, which the vehicle the run drive
 entities:
 - id: ego
   kind: ego
-  specified_vehicle: {category: bus, length_m: 7.237, width_m: 2.427, height_m: 3.08,
-                      wheelbase_m: 4.76, wheel_tread_m: 1.754, minimum_turning_radius_m: 7.9}
+  specified_vehicle: {category: bus, length_m: 7.2, width_m: 2.4, height_m: 3.0,
+                      wheelbase_m: 4.7, wheel_tread_m: 1.7, minimum_turning_radius_m: 8.0}
 ```
 
 **Lane segment** (`kind: lane`) -- a stretch of road between junctions (no
@@ -395,6 +396,118 @@ warned about.
   lane segment long enough to hold it, with the kerb on the side `offset`
   points to (`lanes_kerb: {max: 0}` with `side: kerb`).
 
+### A road user passing on the kerb side
+
+A cyclist overtaking the ego from behind on its kerb side -- past a bus at
+its stop, or alongside a car turning towards the kerb at a junction (the
+left hook in left-hand traffic) -- must keep a clearance from it, box to box:
+1.0 m, say, as the NPA's guidance for 道路交通法 18条3項 asks
+(https://www.npa.go.jp/bureau/traffic/bicycle/202603.pdf). `kerb_pass`
+holds the route search to matches where the map has room for that, and a
+`lane` or `crossing` route vertex with `offset=kerb_pass` rides the road user
+in that room:
+
+```yaml
+route:
+  segments:
+    - {kind: lane, length: {min: 60, max: 150}, lanes_kerb: {max: 0}}
+    - {kind: junction, turn: kerb, paths: [{approach: same, turn: straight}]}
+    - {kind: lane, length: {max: 40}}
+  ego_width_m: 2.4
+  kerb_pass: {width_m: 0.866, clearance_m: 1.0, to_anchor: "junction:0:entry"}
+actions:
+  - id: bike_passes
+    type: routing
+    actor: bike
+    params:
+      path_source: route
+      route_vertices: |
+        crossing junction=0 approach=same turn=straight distance=-40 offset=kerb_pass side=kerb
+        crossing junction=0 approach=same turn=straight distance=20 offset=kerb_pass side=kerb
+```
+
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `width_m` | number > 0 or expression | -- (required) | The road user's width (m): the most its `size.width` range lets it be. |
+| `clearance_m` | number >= 0 or expression | -- (required) | The gap (m) it keeps from the ego, box to box. |
+| `ego_offset_m` | number >= 0 or expression | `0` | How far (m) the ego is from its lane's centreline towards `side` while it is passed: a bus pulled in at its stop (an ego stop's `offset` with `side: kerb`), passed on the kerb side. It holds over the whole stretch (bound it with `from_ds` / `to_ds`). |
+| `from_anchor` | anchor or null | `null` (the ego's spawn) | Where along the route the pass may start ([Anchors](#anchors)); held to the spawn when before it. |
+| `to_anchor` | anchor or null | `null` (the ego's goal) | Where it ends; held to the goal (the route's end without one) when past it. |
+| `side` | `kerb` / `opposite` (`offside`) | `kerb` | The side of the ego it passes on, named by the traffic ([Sides named by the traffic](#sides-named-by-the-traffic)): `opposite` for a cyclist overtaking a bus that pulls out of its stop. The room is measured on it, and a pose's `offset=kerb_pass` must name it (`side=opposite`). One side per route search. |
+| `from_ds`, `to_ds` | number or expression | `0` | Metres along the route from `from_anchor` (`to_anchor`) the stretch starts (ends) at, negative back from it, as an ego stop's `ds` counts from its anchor: a stretch around a point no anchor names. Each needs its anchor (a `ds` from the spawn or the goal is refused). |
+
+* **The room.** At a point of a lane's centreline, the drivable room on its
+  kerb side runs from the centreline out to the lane's kerb-side bound (the
+  side `kerb` names there: [Sides named by the
+  traffic](#sides-named-by-the-traffic)), at its point nearest, then on along
+  that line across each lanelet of subtype `road_shoulder` or `bicycle_lane`
+  just past the edge reached -- on the same level (within 1 m of its
+  height), running along the road (within 30 deg either way) -- to where the
+  line leaves it. A bound of a barrier's type (`road_border`, `curbstone`,
+  `fence`, `guard_rail`, `wall`) ends it. Another road lane does not count,
+  nor does a walkway or a parking lanelet. Neither a shoulder nor a bicycle
+  lane is a road a vehicle route uses; Autoware plans on both, and a cyclist
+  may ride either (in Japan the road shoulder on the left, 道路交通法 17条の2).
+* **The room on the opposite side** (`side: opposite`) runs from the
+  centreline out to the lane's bound on that side, then on across each
+  road lanelet just past the edge reached that runs the ego's own way
+  (within 30 deg; not a junction's): a same-direction lane beside the
+  ego's, which one overtaking the ego on that side rides (overtaking on the
+  right, 道路交通法 28条). A lane of oncoming traffic does not count -- one
+  passing there rides against the traffic, across the centre line -- nor
+  does a shoulder or a bicycle lane on that side, which a cyclist keeping
+  to the left does not ride. So an ego in the offside-most lane of its
+  road leaves only its own lane's half width; one with a lane of its own
+  direction beside it, that lane too. Barriers end it as on the kerb side.
+
+A bus pulled in at its stop (`ego_stops: [{anchor: start, ds: 60, offset:
+1.0, side: kerb}]`) is passed there, not along the whole lane: hold the
+pulled-in ego to the stretch around the stop,
+
+```yaml
+  kerb_pass: {width_m: 0.6, clearance_m: 0.0, ego_offset_m: 1.0,
+              from_anchor: start, from_ds: 50, to_anchor: start, to_ds: 65}
+```
+
+and a bus pulling out of it, overtaken on its offside, with
+`kerb_pass: {width_m: 0.6, clearance_m: 0.0, side: opposite, ...}` and the
+cyclist's vertices `lane ... offset=kerb_pass side=opposite`.
+
+* **The check.** With the ego `ego_offset_m` from its lane's centreline
+  towards `side` (on it by default), the pair need `ego_offset_m +
+  ego_width_m / 2 + clearance_m + width_m` of room on that side. A match
+  on which, at a point of the centreline of one of the ego's lanes (the
+  map's own points) between `from_anchor` and `to_anchor`, outside junctions,
+  the room is less, is skipped -- by an expansion and by a run that was not
+  expanded alike, so both count the same list (`match_index`) -- as is one
+  whose stretch is empty (`to_anchor` before `from_anchor`, or the spawn past
+  it). The ego's lanes past the stretch are not measured: a hook's bicycle
+  rides on straight at the junction, while the ego turns off. Inside a
+  junction there are no bounds to hold it to.
+* **The pose.** `offset=kerb_pass` (with `side=kerb`, or `side=opposite`
+  as the route's `kerb_pass.side`, and `d_lane` 0) rides
+  in the middle of the free room: from the ego's side plus the clearance
+  (`inner = ego_offset_m + ego_width_m / 2 + clearance_m` from the
+  centreline) out to the room's edge, `(inner + room) / 2` from the lane's
+  centreline towards that side, measured at the pose's own point on its own
+  lane (a `crossing` vertex's path lane). At the least room that is
+  `inner + width_m / 2`; it is never nearer the ego
+  than that -- also in a junction, where the room is not bounded, and past
+  the stretch, where it was not checked. A document whose route has no
+  `kerb_pass`, no `ego_width_m`, or a `kerb_pass` on the other side, is
+  refused by the validator; a run that
+  places such a pose anyway raises, naming it.
+* **With a gap.** A `lane` vertex may carry `gap=` (and `ref=`) as well
+  ([Gaps between boxes](#gaps-between-boxes-gap-and-ref)): the gap settles
+  where along the route it is (`lane anchor=junction:0:entry ds=-30 gap=-3
+  offset=kerb_pass side=kerb`: its front 3 m behind the ego's rear), and
+  `offset=kerb_pass` where across, at that point.
+
+The numbers are the specification's: `ego_width_m` the specified vehicle's
+width, `clearance_m` the requirement's, `width_m` the road user's size range,
+`ego_offset_m` the ego stop's offset;
+no margin is added to any of them.
+
 ### Route vertices (`path_source: route`)
 
 A *Set Goal* card with `path_source: route` lists its vertices in
@@ -405,11 +518,11 @@ their defaults. At least two vertices.
 
 | `kind` | Keys (default) | Python class |
 |--------|----------------|--------------|
-| `lane` | `ds` (0), `offset` (0), `d_lane` (0), `side` (`left`), `yaw` (null), `anchor` (null) | `RouteLanePose` |
-| `opposite` | `ds` (0), `lane` (1), `offset` (0), `side` (`left`), `yaw` (null), `anchor` (null) | `RouteOppositePose` |
-| `crossing` | `junction` (0), `approach` (`left`), `distance` (0), `turn` (null), `offset` (0), `yaw` (null), `d_lane` (0), `side` (`left`), `path` (null), `origin` (`entry`), `private` (`any`) | `RouteCrossingPose` |
+| `lane` | `ds` (0), `offset` (0, or `kerb_pass`), `d_lane` (0), `side` (`left`), `yaw` (null), `anchor` (null), `gap` (null), `ref` (null) | `RouteLanePose` |
+| `opposite` | `ds` (0), `lane` (1), `offset` (0), `side` (`left`), `yaw` (null), `anchor` (null), `gap` (null), `ref` (null) | `RouteOppositePose` |
+| `crossing` | `junction` (0), `approach` (`left`), `distance` (0), `turn` (null), `offset` (0, or `kerb_pass`), `yaw` (null), `d_lane` (0), `side` (`left`), `path` (null), `origin` (`entry`), `private` (`any`) | `RouteCrossingPose` |
 | `crosswalk` | `junction` (0), `leg` (`entry`), `side` (`right`), `along` (0), `yaw` (null) | `RouteCrosswalkPose` |
-| `roadside` | `ds` (0), `side` (`left`), `kerb_distance` (0.5), `yaw` (null), `anchor` (null), `kerb_to` (`centre`) | `RouteRoadsidePose` |
+| `roadside` | `ds` (0), `side` (`left`), `kerb_distance` (0.5), `yaw` (null), `anchor` (null), `kerb_to` (`centre`), `gap` (null), `ref` (null) | `RouteRoadsidePose` |
 
 All are resolved **when the action starts** (and again at every new run of
 it), against the scenario's route match; an unanchored `ds` counts from the
@@ -420,7 +533,10 @@ from 0. A `lane`, `opposite` or `crossing` vertex's `side` (`left`, `right`,
 `kerb` or `opposite`) is the side a positive `offset` and `d_lane` go
 towards, read on the lane the vertex is placed from
 ([Sides named by the traffic](#sides-named-by-the-traffic)); the default
-`left` keeps the meanings below.
+`left` keeps the meanings below. A `lane` or `crossing` vertex's `offset=kerb_pass` (with
+`side=kerb`, or `side=opposite` as the route's `kerb_pass.side`) rides in the
+middle of the room the route's `kerb_pass` leaves on that side ([A road user passing on the kerb
+side](#a-road-user-passing-on-the-kerb-side)).
 
 * **`lane`** -- route s `base + ds`, then `d_lane` same-direction lanes across
   (`+1` left, `-1` right, through routing-graph neighbours, lane-changeable or
@@ -510,6 +626,138 @@ leg, no lanelet from that approach, a `ds` running off the map -- raises when
 the action starts, naming the vertex and what is missing. The validator checks
 what it can without the map: the rows' shape, at least two vertices, and that
 every `anchor` and `junction` index exists in the pattern.
+
+### Gaps between boxes: `gap` and `ref`
+
+`ds` places an actor's **origin** (its transform; for a car, the centre of its
+box, give or take the blueprint's `bounding_box.location`): `lane ds=13.9`
+with no anchor is 13.9 m from the ego's origin to the other's, centre to
+centre, and how much road is left between them depends on how long the two
+are: a 10.55 m bus at `ds=10.35` ahead of a 4.9 m car leaves
+10.35 - 5.275 - 2.45 = 2.6 m between them, a 4.5 m car at the same `ds`
+5.65 m.
+A distance in a scenario's specification between the ego and another road user
+is usually the **gap** between their boxes: from the ego's front to the
+other's rear when it is ahead, from the ego's rear to the other's front when
+it is behind. A `lane`, `opposite` or `roadside` vertex says that with
+`gap`:
+
+* with `gap`, `base + ds` is not where the vertex is but where the
+  **reference's origin** is -- the reference is `ref` (an entity's id), the
+  ego when it is left out; with no `anchor`, `base` is where the reference
+  is on the route now (its origin projected onto the route), so `ds` is
+  usually 0;
+* the vertex is put so that the gap between the reference's box and the box
+  of what is put there, along the route, is `gap` metres: **ahead** for
+  `gap >= 0` (the reference's front to the other's rear), **behind** for
+  `gap < 0` (the reference's rear to the other's front);
+* a box reaches from its actor's origin by its half extent along its
+  heading plus where its centre is off the origin (`bounding_box.extent`
+  and `bounding_box.location`): the placed thing's at its vertex's heading
+  (`yaw` relative to the route, half round on an `opposite` lane), the
+  reference's along the route. So a pedestrian's box counts as a car's
+  does, and a walker standing across the road (`yaw=1.5708`) reaches along
+  the route by its half width.
+
+The boxes are the actors' own, read **when the vertex is placed** -- the
+blueprint actually spawned, a `vehicle_type: auto` included, not the `size`
+written or a range's max. What is placed there:
+
+| Where the vertex is | Whose box is placed |
+|---------------------|---------------------|
+| a Spawn card's `route_pose` | the entity it brings in: its actor's box, or, for one declared hidden and not spawned yet, the box of the blueprint it will spawn as, read before the clock started |
+| a Set Goal card's `route_vertices` | the entity that follows them, read when the path is placed (the action starting) |
+| a `place_clear` condition's `route_pose` | its rectangle (`length` x `width`, centred on the place): the gap is to the rectangle's near end, so the same pose as the Spawn card's checks the same place for a box of that size |
+| any other condition's `route_pose` (`distance`, `place_sight`) | a point: the place is `gap` metres from the reference's front (behind: its rear) |
+
+A Spawn card that brings in a **prop** (its box is known only once it is
+put), a construction zone's `route_pose` and an `arrive_together` card's
+positions take no gap (the validator refuses it), nor do `crossing` and
+`crosswalk` vertices, which are placed along their own path or across the
+route rather than at a route s (the parser refuses them, saying so). `ref`
+must name an entity of the scenario other than the one placed, and takes a
+`gap`. Without an anchor, a reference not in the scene (spawned hidden and
+not brought in yet) has no place to count from: the vertex is not placed, as
+one written against an entity not in the scene is not (said); a reference
+brought in on the same tick counts from where it was put. With an anchor only
+its box is read, which a declared entity has from the start.
+
+Nothing before the run places a vertex: the validator and the route search
+read only its shape, its anchor and its `ref`, so no size is needed before
+spawn. A `ds` without `gap` is what it always was.
+
+```yaml
+actions:
+  # A car 10 m ahead of the ego (the ego's front to its rear), as the ego
+  # spawns at route s 20 (route.ego_spawn_s: 20): anchored, so the place
+  # does not move with the ego; the ego's origin is at start + 20.
+  - id: lead_enters
+    type: spawn
+    actor: lead
+    trigger: {type: route_progress, params: {value: 0.0, anchor: start}}
+    params: {speed_ms: 0.0, route_pose: "lane anchor=start ds=20 gap=10"}
+  # The same without an anchor: 10 m ahead of wherever the ego is.
+  #   route_pose: "lane gap=10"
+  # A bus 15 m behind the ego (its front to the ego's rear), a lane to the left.
+  - id: bus_enters
+    type: spawn
+    actor: bus
+    trigger: {type: route_progress, params: {value: 0.0, anchor: start}}
+    params: {speed_ms: 8.0, route_pose: "lane anchor=start ds=20 gap=-15 d_lane=1"}
+  # A truck 8 m ahead of the lead (the lead's front to its rear), counted
+  # from where the lead is (no anchor): the lead's own place was settled for
+  # its box, so a chain is written one link at a time. (With an anchor, ds
+  # would be where the lead's origin is, which the document does not know.)
+  - id: truck_enters
+    type: spawn
+    actor: truck
+    trigger:
+      type: action_state
+      params: {action: lead_enters, state: completeState}
+    params: {speed_ms: 0.0, route_pose: "lane gap=8 ref=lead"}
+  # A pedestrian standing on the kerb 3 m ahead of the ego's front, facing
+  # across the road (its box along the route is then its half width).
+  - id: walker_enters
+    type: spawn
+    actor: walker
+    trigger: {type: route_progress, params: {value: 0.0, anchor: start}}
+    params:
+      route_pose: "roadside anchor=start ds=20 gap=3 side=kerb kerb_distance=0.5 yaw=1.5708"
+  # A cut-in: spawned 5 m behind the ego's rear in the lane to its right,
+  # then driven along that lane and into the ego's. Its first vertex is the
+  # Spawn card's pose, settled for the same box: the path starts where it
+  # was put (with an anchor; one without moves with the ego, as any
+  # unanchored vertex does).
+  - id: cutter_enters
+    type: spawn
+    actor: cutter
+    trigger: {type: route_progress, params: {value: 0.0, anchor: start}}
+    params:
+      speed_ms: 12.0
+      route_pose: "lane anchor=start ds=20 gap=-5 d_lane=-1"
+  - id: cutter_drive
+    type: routing
+    actor: cutter
+    trigger:
+      type: action_state
+      params: {action: cutter_enters, state: completeState}
+    params:
+      path_source: route
+      mode: follow
+      time_domain: none
+      speed_ms: 12.0
+      route_vertices: |
+        lane anchor=start ds=20 gap=-5 d_lane=-1
+        lane anchor=start ds=60 d_lane=-1
+        lane anchor=start ds=80
+        lane anchor=end ds=-1
+```
+
+The Python poses take the same two fields: `RouteLanePose(anchor="start",
+ds=20.0, gap=10.0)`, `RouteLanePose(gap=8.0, ref="npc1")` (`ref` a role
+there, as a compiled document's is). A pose with a `gap` is settled by
+`trajectory.gap.settle_gap` for two boxes (`trajectory.gap.Box`);
+`route.positions.resolve_route_pose` refuses one not settled.
 
 ### Anchors
 
@@ -822,7 +1070,12 @@ trigger -- with a give-up, e.g.
 `all(<progress>, any(place_clear, persistent(sticky(<progress>), 20)))`; with
 `shift_max` it then takes the nearest clear place that far on along its lane
 if its own is still taken (a route pose shifts when it is on a lane --
-`lane`, `opposite`, `crossing` -- and counted from an anchor).  An entity a Spawn card brings in that is not
+`lane`, `opposite`, `crossing` -- and counted from an anchor).  The place
+is checked, claimed and given its room to stop for the vehicle's box where
+it will stand -- its blueprint's box, read at setup, off its origin as the
+box is (a car's about 1.3 m ahead of it), as for a vehicle in the scene --
+not for a box centred on the origin (#4367); a walker's is centred on its
+origin.  An entity a Spawn card brings in that is not
 spawned hidden draws a warning (it would stand at its spawn until then).
 To bring one in when the ego comes near its place, whatever its progress,
 trigger the Spawn card on a `distance` condition (*Distance to a place*)
@@ -927,6 +1180,7 @@ actions:
     params:
       speed_ms: 13.9
       route_pose: "lane ds=13.9"     # no anchor: from the ego, centre to centre
+      # (box to box, the ego's front to the lead's rear: "lane gap=13.9")
   # Driven along the ego's lane at 13.9 m/s by the controller.
   - id: lead_drive
     type: routing
@@ -1376,7 +1630,10 @@ straight ahead of it).
   refuses the case, `no blueprint fits <entity> on this server` (#4339).  The
   route search reads the most the width may be from `route.road_user_width_m`
   and a path's `width_m`, which whoever writes the document sets to it. `auto` without a size is a validation error, and so is a
-  size on an entity that names its blueprint: nothing would read it.
+  size on an entity that names its blueprint: nothing would read it. A
+  motorcycle or a bicycle with `vehicle_type: auto` and a `size` is chosen
+  the same way among the server's motorcycles or bicycles (their
+  `base_type`); without a size it is whichever one the server has.
 * A **pedestrian** names its walker blueprint, or is chosen by its age on the
   running CARLA: `vehicle_type: auto:child` is the first `walker.pedestrian.*`
   blueprint, by id, whose `age` attribute is `child` (0049 on CARLA 1.0, of
@@ -1402,11 +1659,21 @@ straight ahead of it).
 * A `motorcycle` (`kind: motorcycle`) is an NPC vehicle on a motorcycle's
   blueprint (`MotorcycleEntity`) and may do whatever a `vehicle` may. Its
   `vehicle_type` is `auto` by default: whichever motorcycle the running CARLA
-  has. It takes no size; a blueprint it names must be a motorcycle's, which
-  the run checks when it spawns it.
+  has. With a `size` it is chosen as a vehicle's `auto` is, but among the
+  server's motorcycles (`base_type` `motorcycle`): the one nearest the size,
+  or with ranges only one whose box lies in every range, nearest their
+  middles -- none is a refusal naming the entity. On mini-carla's
+  motorcycles (`yamaha.yzf` 2.19 x 0.866 m, `harley-davidson.low_rider`
+  2.35 x 0.766, `kawasaki.ninja` 2.044 x 0.796, `vespa.zx125` 1.818 x 0.866)
+  a range of length 1.65-2.615 m and width 0.615-0.96 m holds all four. A
+  blueprint it names must be a motorcycle's, which the run checks when it
+  spawns it.
 * A `bicycle` (`kind: bicycle`) is the same on a bicycle's blueprint
   (`BicycleEntity`, `base_type` `bicycle`): whichever bicycle the running
-  CARLA has by default, every action a `vehicle` may (a route follow along
+  CARLA has by default -- with a `size`, the one of its bicycles nearest it,
+  as a motorcycle's (of mini-carla's `diamondback.century` 1.656 x 0.582 m,
+  `gazelle.omafiets` 1.844 x 0.66 and `bh.crossbike` 1.51 x 0.866, a width
+  range of 0.43-0.6 m holds only the Diamondback) -- every action a `vehicle` may (a route follow along
   route poses, Spawn/Despawn, Set Speed, ...), and a `collision` condition's
   `target_type: BICYCLE` is a collision with one.
 
@@ -1619,7 +1886,9 @@ A protocol run at 10 to 130 km/h needs a straight of some 40 m at the low end
 and over 200 m at the high one: a fixed `length.min` either drops every fast
 case or lets slow cases start where no test track would. So a route search's
 distances, lengths and sight distances (the bounds of `length`, `sight_*` and
-a path's `before` / `after`) may be expressions too:
+a path's `before` / `after`) may be expressions too, as may the road users'
+widths (`road_user_width_m`, a path's `width_m`) and `kerb_pass`'s
+`width_m`, `clearance_m`, `ego_offset_m`, `from_ds` and `to_ds`:
 
 ```text
 route:
