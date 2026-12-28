@@ -65,8 +65,8 @@ def _lanelet_path(
 
     Each lanelet must start where the one before it ends, within a few
     metres (:func:`~..coordinate.transform.check_lanelet_follows`, #4363):
-    the path runs on from where one ends, so a lane beside it would make it
-    jump back.
+    the path runs on from where one ends, so the lane beside it, starting
+    back where it started, would make it jump back.
 
     Raises:
         ValueError: No lanelets, a lanelet the loaded map does not have, or

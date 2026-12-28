@@ -1128,10 +1128,11 @@ Position). Its route comes from one of five sources:
   transcribes to, so a replayed road user's card can be edited like any other.
 - **Along lanelets** -- the lanelets picked on the map, followed along their
   centrelines at a lateral offset and timed at a constant speed. Each one
-  must start where the one before it ends: within 3 m of its end, at most
-  0.5 m behind it and 1 m to the side, heading no more than 90 degrees away
-  (a crosswalk in two pieces, or a connector of a metre left out, joins). A
-  lane beside or one the other way is refused when the card is built
+  must start where the one before it ends: within 3 m of its end and at most
+  0.5 m behind it, heading no more than 90 degrees away (a crosswalk in two
+  pieces, a connector of a metre left out, or a step to the side onto a lane
+  beside, joins). A lane beside that starts back where the previous one
+  started, or one the other way, is refused when the card is built
   (`lanelet 243 does not start where lanelet 242 ends (30.2 m away, 29.4 m
   behind its end)`), as a lanelet the map does not have is.
 - **Along the scenario's route** -- route vertices, see

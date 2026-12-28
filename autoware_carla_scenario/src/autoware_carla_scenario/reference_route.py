@@ -191,10 +191,11 @@ class MapRoute:
             is in): at least two.  The route is not timed.
         lanelet_ids: A route of lanelets, in the order the ego drives them,
             each starting where the one before it ends (within a few metres,
-            :func:`~.coordinate.transform.check_lanelet_follows`; a lane
-            beside it does not): the route runs along their centrelines
-            (moved by :attr:`lateral_offset_m`), from the first one's start
-            to the last one's end.
+            :func:`~.coordinate.transform.check_lanelet_follows`; the lane
+            beside, starting back where it started, does not): the route
+            runs along their centrelines (moved by
+            :attr:`lateral_offset_m`), from the first one's start to the
+            last one's end.
         speed_kmh: For :attr:`lanelet_ids`: the speed the route is timed
             at, the ego expected at the first lanelet's start at
             :attr:`start_s`; ``0`` leaves it untimed.

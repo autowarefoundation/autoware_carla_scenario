@@ -321,10 +321,6 @@ LANELET_JOIN_MAX_GAP_M = 3.0
 #: fixture map) still join.
 LANELET_JOIN_MAX_BEHIND_M = 0.5
 
-#: How far (m) to the side of that heading the next lanelet may start: a
-#: crosswalk's next piece is 0.6 m aside, the lane beside some 2.6 m.
-LANELET_JOIN_MAX_SIDE_M = 1.0
-
 #: How far (degrees) the next lanelet's heading where it starts may turn from
 #: the previous one's where it ends: a junction's lanelets turn up to 40, a
 #: lanelet of the other way 180.
@@ -351,16 +347,17 @@ def check_lanelet_follows(previous_id: int, lanelet_id: int) -> None:
     end to the next one's start, so the next one must start there: sharing
     the points where one ends and the other begins
     (:func:`lanelet2.geometry.follows`), or its centreline starting within
-    :data:`LANELET_JOIN_MAX_GAP_M` of the previous one's end, no more than
-    :data:`LANELET_JOIN_MAX_BEHIND_M` behind it and
-    :data:`LANELET_JOIN_MAX_SIDE_M` to the side along the previous one's
+    :data:`LANELET_JOIN_MAX_GAP_M` of the previous one's end and no more than
+    :data:`LANELET_JOIN_MAX_BEHIND_M` behind it along the previous one's
     heading there, and heading no more than :data:`LANELET_JOIN_MAX_TURN_DEG`
     away from it.  It is geometry, not a routing graph: it does not depend on
     who goes along the path -- a walker's crosswalk in two pieces, which no
     graph links, joins -- and a lanelet skipped that is shorter than the gap
-    (a connector of a metre) does not part the path.  A lane beside, which
-    starts back where the previous one started or a lane's width aside, and a
-    lanelet the other way are refused.
+    (a connector of a metre) does not part the path.  A step to the side
+    within the gap is no jump and is not refused: it may be a lane change
+    onto a lanelet that starts beside where the previous one ends.  A lane
+    beside that starts back where the previous one started, a lanelet far
+    off, and a lanelet the other way are refused.
 
     Raises:
         ValueError: A lanelet the loaded map does not have, or one that does
@@ -380,18 +377,12 @@ def check_lanelet_follows(previous_id: int, lanelet_id: int) -> None:
     dx, dy = after[0][0] - end_x, after[0][1] - end_y
     gap = math.hypot(dx, dy)
     heading = _end_direction(before)
-    if heading is None:
-        ahead, side = gap, 0.0
-    else:
-        ahead = dx * heading[0] + dy * heading[1]
-        side = abs(dy * heading[0] - dx * heading[1])
+    ahead = gap if heading is None else dx * heading[0] + dy * heading[1]
     problem = ""
     if ahead < -LANELET_JOIN_MAX_BEHIND_M:
         problem = f"{-ahead:.1f} m behind its end"
     elif gap > LANELET_JOIN_MAX_GAP_M:
-        problem = f"{ahead:.1f} m beyond its end"
-    elif side > LANELET_JOIN_MAX_SIDE_M:
-        problem = f"{side:.1f} m to the side of its end"
+        problem = f"more than {LANELET_JOIN_MAX_GAP_M:g} m from its end"
     if problem:
         raise ValueError(
             f"lanelet {lanelet_id} does not start where lanelet {previous_id} "

@@ -772,8 +772,11 @@ def test_a_route_lanelet_the_other_way_is_refused_as_unplaceable() -> None:
         (306, 581),
         # 60 follows the 1 m connector 542 after 318, left out.
         (318, 60),
+        # 456 starts 2.6 m beside where 256 ends: a step to the side, as a
+        # lane change, is no jump.
+        (256, 456),
     ],
-    ids=["crosswalk", "connector-0.56m", "connector-1m"],
+    ids=["crosswalk", "connector-0.56m", "connector-1m", "sideways-2.6m"],
 )
 @pytest.mark.usefixtures("fixture_map")
 def test_a_route_of_lanelets_that_start_where_the_last_ends_is_placed(

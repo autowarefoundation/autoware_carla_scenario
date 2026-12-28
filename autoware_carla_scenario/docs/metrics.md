@@ -528,10 +528,10 @@ are computed](#how-metrics-are-computed)):
   in), at least two and not all one point. Not timed.
 - `MapRoute(lanelet_ids=..., speed_kmh=..., start_s=..., lateral_offset_m=...)`:
   along the centrelines of a route of lanelets, in the order they are driven,
-  each starting where the one before it ends: within 3 m of its end, at most
-  0.5 m behind it and 1 m to the side, not turned more than 90 degrees from its
-  heading there (a lane beside or the other way is not; such a route is
-  refused as one that cannot be placed),
+  each starting where the one before it ends: within 3 m of its end and at
+  most 0.5 m behind it, not turned more than 90 degrees from its heading there
+  (a lane beside that starts back where the previous one started, or one the
+  other way, is not; such a route is refused as one that cannot be placed),
   `lateral_offset_m` to their left; timed when `speed_kmh` is above `0`, the
   ego expected at the first lanelet's start `start_s` seconds into the run and
   driving on at that speed.
