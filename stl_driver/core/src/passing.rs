@@ -554,6 +554,10 @@ pub struct PassGeometry {
     /// `v^2 / 2 brake + v ramp`, m.
     pub stop_brake_mps2: f64,
     pub stop_ramp_s: f64,
+    /// How far apart along the route [`pass_clears`] looks at the ego's
+    /// box: where `collision_free` judges a plan creeping round, one row of
+    /// the horizon at `creep_speed_mps` apart, m.
+    pub crawl_step_m: f64,
 }
 
 impl PassGeometry {
@@ -573,6 +577,7 @@ impl PassGeometry {
             pace_accel_mps2: limits.pace_accel_mps2,
             stop_brake_mps2: limits.stopping_terms().0,
             stop_ramp_s: limits.stopping_terms().1,
+            crawl_step_m: limits.creep_speed_mps * config.horizon.step_s,
         }
     }
 
@@ -1033,29 +1038,126 @@ pub fn pass_offsets(
     widen_m: f64,
     passing: &Passing,
 ) -> Vec<f64> {
-    let shift = pass_shift(obstacle, geometry, widen_m, passing)
-        .clamp(-passing.max_shift_m, passing.max_shift_m);
-    let full_from = obstacle.rear_m - geometry.ego_ahead_m;
-    let ramp_on_from = ramp_from_m.max(obstacle.rear_m - geometry.lead_in_m(shift, speed_mps));
-    let ramp_length = (full_from - ramp_on_from).max(geometry.tightest_taper_m(shift));
-    let off_taper = geometry.taper_m(shift, speed_mps);
-    let off_to = obstacle.front_m + geometry.ego_behind_m + off_taper;
+    let profile = PassProfile::new(ramp_from_m, speed_mps, obstacle, geometry, widen_m, passing);
     waypoint_stations_m
         .iter()
-        .map(|s| {
-            let on = if ramp_length > 0.0 {
-                (s - ramp_on_from) / ramp_length
-            } else {
-                1.0
-            };
-            let off = if off_taper > 0.0 {
-                (off_to - s) / off_taper
-            } else {
-                1.0
-            };
-            shift * taper_share(on.min(off))
-        })
+        .map(|s| profile.at(*s).0)
         .collect()
+}
+
+/// The shape [`pass_offsets`] lays a pass out in, along the route.
+struct PassProfile {
+    shift: f64,
+    ramp_on_from: f64,
+    ramp_length: f64,
+    off_to: f64,
+    off_taper: f64,
+}
+
+impl PassProfile {
+    fn new(
+        ramp_from_m: f64,
+        speed_mps: f64,
+        obstacle: &Obstacle,
+        geometry: &PassGeometry,
+        widen_m: f64,
+        passing: &Passing,
+    ) -> PassProfile {
+        let shift = pass_shift(obstacle, geometry, widen_m, passing)
+            .clamp(-passing.max_shift_m, passing.max_shift_m);
+        let full_from = obstacle.rear_m - geometry.ego_ahead_m;
+        let ramp_on_from = ramp_from_m.max(obstacle.rear_m - geometry.lead_in_m(shift, speed_mps));
+        let off_taper = geometry.taper_m(shift, speed_mps);
+        PassProfile {
+            shift,
+            ramp_on_from,
+            ramp_length: (full_from - ramp_on_from).max(geometry.tightest_taper_m(shift)),
+            off_to: obstacle.front_m + geometry.ego_behind_m + off_taper,
+            off_taper,
+        }
+    }
+
+    /// The offset at station `s`, and its rate along the route.
+    fn at(&self, s: f64) -> (f64, f64) {
+        let (on, on_rate) = if self.ramp_length > 0.0 {
+            (
+                (s - self.ramp_on_from) / self.ramp_length,
+                1.0 / self.ramp_length,
+            )
+        } else {
+            (1.0, 0.0)
+        };
+        let (off, off_rate) = if self.off_taper > 0.0 {
+            ((self.off_to - s) / self.off_taper, -1.0 / self.off_taper)
+        } else {
+            (1.0, 0.0)
+        };
+        let (u, rate) = if on <= off {
+            (on, on_rate)
+        } else {
+            (off, off_rate)
+        };
+        let slope = if u > 0.0 && u < 1.0 {
+            self.shift * 0.5 * std::f64::consts::PI * (std::f64::consts::PI * u).sin() * rate
+        } else {
+            0.0
+        };
+        (self.shift * taper_share(u), slope)
+    }
+}
+
+/// Whether a pass round `obstacle`, set out on now from `ramp_from_m` at
+/// `speed_mps` and laid out as [`pass_offsets`] lays it, keeps the ego's
+/// box `collision_margin_m` clear of every box the obstacle stands for, all
+/// the way round and back -- the ego's box turned the way the pass moves it
+/// ([`crate::rollout::ego_heading`]), as `collision_free` turns it. Taken on
+/// over the tightest taper from too close behind, a long ego's corner
+/// swings into the obstacle's: then no plan following the pass keeps
+/// `collision_free`, and it is not set out on. Looked at every
+/// [`PassGeometry::crawl_step_m`] along the route.
+#[allow(clippy::too_many_arguments)]
+pub fn pass_clears(
+    table: &RouteTable,
+    ramp_from_m: f64,
+    speed_mps: f64,
+    obstacle: &Obstacle,
+    geometry: &PassGeometry,
+    widen_m: f64,
+    passing: &Passing,
+) -> bool {
+    use crate::rollout::{box_distance, ego_heading, ActorShape, EgoBox, MIN_ONE_LESS_KD};
+    let profile = PassProfile::new(ramp_from_m, speed_mps, obstacle, geometry, widen_m, passing);
+    let shapes: Vec<ActorShape> = obstacle
+        .boxes
+        .iter()
+        .map(|&(centre, heading, length, width)| ActorShape::Box {
+            centre,
+            heading,
+            half: [length / 2.0, width / 2.0],
+        })
+        .collect();
+    let ahead = (geometry.ego_front_m - geometry.ego_rear_m) / 2.0;
+    let half = [
+        (geometry.ego_front_m + geometry.ego_rear_m) / 2.0,
+        geometry.ego_half_width_m,
+    ];
+    let step = geometry.crawl_step_m;
+    let n = ((profile.off_to - ramp_from_m) / step).ceil().max(0.0) as usize;
+    (0..=n).all(|i| {
+        let s = (ramp_from_m + i as f64 * step).min(profile.off_to);
+        let (d, slope) = profile.at(s);
+        let (p, t, k) = table.lookup(s);
+        let rig = [p[0] - d * t[1], p[1] + d * t[0]];
+        let heading = ego_heading(t, (1.0 - k * d).max(MIN_ONE_LESS_KD), slope);
+        let ego = EgoBox {
+            centre: [rig[0] + heading[0] * ahead, rig[1] + heading[1] * ahead],
+            heading,
+            half,
+        };
+        shapes
+            .iter()
+            .all(|shape| box_distance(&ego, shape).0 >= geometry.collision_margin_m)
+    })
 }
 
 #[cfg(test)]
@@ -1160,6 +1262,67 @@ mod tests {
             - (geometry.ego_half_width_m + obstacle.half_width_m + geometry.collision_margin_m))
             .abs()
             < 1e-12
+    }
+
+    /// The truck of NIF-CWSTOP-1 #5 (8.004 m x 2.912 m, its centre 0.65 m
+    /// left of the route) and the campaign's car (4.552 m x 2.096 m): gone
+    /// round from rest over the tightest taper (7.03 m for its 2.50 m
+    /// shift), the car's box, turned the way the pass moves it, swings its
+    /// front-left corner to within 0.577 m of the truck's from 6.44 m
+    /// behind, short of `collision_margin_m` (0.6 m); from 7.58 m behind it
+    /// keeps the margin.
+    #[test]
+    fn a_pass_from_rest_clears_only_where_its_turned_box_does() {
+        let mut config = StlDriverConfig::default();
+        config.limits.ego_width_m = 2.096;
+        config.limits.ego_length_m = 4.552;
+        let geometry = PassGeometry::new(&config);
+        let passing = &config.passing;
+        let route: Vec<P2> = (0..120).map(|i| [i as f64, 0.0]).collect();
+        let table = RouteTable::build(&route, 1.0, 100.0, 0.0).unwrap();
+        let truck = |rear_m: f64| Obstacle {
+            rear_m,
+            front_m: rear_m + 8.004,
+            offset_m: 0.65,
+            half_width_m: 1.456,
+            boxes: vec![([rear_m + 4.002, 0.65], [1.0, 0.0], 8.004, 2.912)],
+            alignment: 1.0,
+        };
+        let shift = pass_shift(&truck(6.44), &geometry, 0.0, passing);
+        assert!((shift + 2.504).abs() < 1e-9, "{shift}");
+        assert!((geometry.tightest_taper_m(shift) - 7.03).abs() < 0.01);
+        assert!(!pass_clears(
+            &table,
+            0.0,
+            0.0,
+            &truck(6.44),
+            &geometry,
+            0.0,
+            passing
+        ));
+        assert!(pass_clears(
+            &table,
+            0.0,
+            0.0,
+            &truck(7.583),
+            &geometry,
+            0.0,
+            passing
+        ));
+        // Laid out, the pass is the same either way: it is the turned box
+        // that tells them apart.
+        let profile = PassProfile::new(0.0, 0.0, &truck(6.44), &geometry, 0.0, passing);
+        let stations: Vec<f64> = (0..40).map(|i| i as f64 * 0.5).collect();
+        let offsets = pass_offsets(&stations, 0.0, 0.0, &truck(6.44), &geometry, 0.0, passing);
+        for (s, d) in stations.iter().zip(&offsets) {
+            assert_eq!(profile.at(*s).0, *d);
+        }
+        // The slope the box is turned by is the offset's own.
+        for s in [1.0, 3.5, 6.0] {
+            let h = 1e-6;
+            let numeric = (profile.at(s + h).0 - profile.at(s - h).0) / (2.0 * h);
+            assert!((profile.at(s).1 - numeric).abs() < 1e-6);
+        }
     }
 
     /// B: a pass sets out at speed when its taper fits; else the ego stops

@@ -975,7 +975,7 @@ pub fn rollout<R: Real>(
         // Lateral acceleration in the road's own frame: riding at offset `d`
         // on a bend of curvature `k` tightens the radius to `k / (1 - k d)`,
         // and steering across the road adds the offset profile's own `d''`.
-        let denominator = (-(curvature * offset) + 1.0).clamp_min(0.1);
+        let denominator = (-(curvature * offset) + 1.0).clamp_min(MIN_ONE_LESS_KD);
         let lateral_accel = speed * speed * (curvature / denominator + state.offset_ss[t]);
         // Which way the ego points, as the plan moves it (`ego_heading`):
         // what `collision_free` turns its box by.
@@ -1327,6 +1327,10 @@ impl Followers {
         &self.row
     }
 }
+
+/// The floor on `1 - k d`, riding at offset `d` on a bend of curvature `k`,
+/// that the lateral acceleration and [`ego_heading`] take.
+pub(crate) const MIN_ONE_LESS_KD: f64 = 0.1;
 
 /// The unit heading of the ego riding `d` to the left of a route whose unit
 /// tangent is `tangent`, its offset changing at `d'` per metre along it:

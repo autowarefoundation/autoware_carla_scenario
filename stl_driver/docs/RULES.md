@@ -1152,7 +1152,13 @@ From its lane a pass sets out only with room for that taper at the speed
 the ego has (`PassGeometry::set_out`, `AtSpeed`); with less it waits, and
 stops first -- where a comfortable stop still leaves the shift room to be
 taken on from rest at full lock (`StopFirst`), or, if no such stop fits
-(`Neither`), as soon as it comfortably can.  While a pass is pending (the wait, or a
+(`Neither`), as soon as it comfortably can.  Either way -- at speed or from
+rest -- it sets out only if the ego's box, turned the way the pass moves it,
+keeps `collision_margin_m` clear of the vehicle's box all the way round and
+back (`pass_clears`, looked at every `creep_speed_mps x step_s` along the
+route): a car 6.44 m behind a parked truck, going round from rest over the
+tightest taper, swings its front corner to within 0.577 m of the truck's,
+and, set out on, stood half out in the next lane for good.  While a pass is pending (the wait, or a
 way round not yet clear), the route ends where the ego is to wait: the
 whole taper from rest, plus `ego_ahead`, behind the obstacle's rear
 (`stop_at_route_end`, braking at the comfortable rate), so a pass set out

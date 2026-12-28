@@ -20,9 +20,9 @@ use crate::jsonf;
 use crate::oncoming::{read_oncoming, OncomingReading};
 use crate::optimizer::{Clock, Optimizer, PlanSolution};
 use crate::passing::{
-    choose_pass, find_stopped_obstacle, is_parked, on_any_box, pass_back_m, pass_offsets,
-    pass_shift, share_a_box, way_across_is_clear, way_round_is_clear, BoxXY, Obstacle,
-    PassGeometry, PassSweep, PassingHistory, SetOut, STALL_WAIT_S, STALL_WIDEN_MPS,
+    choose_pass, find_stopped_obstacle, is_parked, on_any_box, pass_back_m, pass_clears,
+    pass_offsets, pass_shift, share_a_box, way_across_is_clear, way_round_is_clear, BoxXY,
+    Obstacle, PassGeometry, PassSweep, PassingHistory, SetOut, STALL_WAIT_S, STALL_WIDEN_MPS,
 };
 use crate::perception::{
     actors_in_rig, coming_from_behind, forecast_actors, light_requires_stop, pad_actor_discs,
@@ -970,13 +970,27 @@ impl StlDriver {
         // from rest, or, if it cannot, as soon as it can -- and sets out
         // from rest over what room there is, as slowly as `comfort` then
         // asks.
+        // Either way, only a pass whose box, turned the way the pass moves
+        // it, keeps clear of the vehicle all the way round
+        // ([`pass_clears`]): from too close behind, a long ego's corner
+        // swings into it, and the ego, out of its lane with no plan that
+        // gets by, would stand there for good.
         let room = |o: &Obstacle| {
-            input.speed_mps <= passing.stopped_speed_mps
+            let fits = input.speed_mps <= passing.stopped_speed_mps
                 || geometry.set_out(
                     o.rear_m - geometry.ego_ahead_m - *station0,
                     shift(o, memory.pass_widen_m),
                     input.speed_mps,
-                ) == SetOut::AtSpeed
+                ) == SetOut::AtSpeed;
+            fits && pass_clears(
+                table,
+                *station0,
+                input.speed_mps,
+                o,
+                geometry,
+                memory.pass_widen_m,
+                passing,
+            )
         };
         let set_out = memory.pass_start_xy.is_some();
         let going = obstacle.as_ref().filter(|o| {
