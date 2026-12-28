@@ -33,6 +33,7 @@ def _waypoint(x: float, *, road_id: int = 1, lane_id: int = -1) -> MagicMock:
     waypoint = MagicMock()
     waypoint.road_id = road_id
     waypoint.lane_id = lane_id
+    waypoint.section_id = 0
     waypoint.is_junction = x >= _JUNCTION_AT
     waypoint.transform = SimpleNamespace(
         location=SimpleNamespace(x=x, y=0.0, z=0.0),
@@ -217,3 +218,58 @@ def test_without_a_road_network_the_map_layer_keeps_the_stop_waypoints(
     )
 
     assert [(r, lane) for r, lane, _ in _stop_points(message)["930"]] == [(9, 1)]
+
+
+def test_a_lane_named_twice_by_the_signal_is_sent_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A <signal> and its <signalReference> name the same approach lane.
+    stop_s = _JUNCTION_AT - 3.0
+    _signals(monkeypatch, {"930": (("1", -1, stop_s), ("1", -1, stop_s))})
+    message = _message(
+        _world([_light(7, "930", _FAR_SIDE_STOP)]), map_id="Odaiba_generated"
+    )
+
+    [(road_id, lane_id, x)] = _stop_points(message)["930"]
+    assert (road_id, lane_id) == (1, -1)
+    assert x == pytest.approx(stop_s)
+
+
+def test_light_stops_names_each_lane_once_keeping_the_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _signals(
+        monkeypatch,
+        {"930": (("1", -1, 30.0), ("1", -2, 31.0), ("1", -1, 32.0), ("1", -2, 33.0))},
+    )
+    stops = StopLines(MagicMock(), _ego(), _world([]).get_map(), DriverClientConfig())
+    light = _light(7, "930", _FAR_SIDE_STOP)
+
+    found = stops.light_stops(light)
+    assert [(w.road_id, w.lane_id, w.transform.location.x) for w in found] == [
+        (1, -1, 30.0),
+        (1, -2, 31.0),
+    ]
+    assert stops.light_stops(light) is found
+
+
+def test_a_lane_in_two_sections_is_named_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Same road and lane id, another lane section: another lane.
+    _signals(monkeypatch, {"930": (("1", -1, 10.0), ("1", -1, 30.0))})
+    carla_map = _world([]).get_map()
+
+    def xodr(road_id: int, lane_id: int, s: float) -> MagicMock:
+        waypoint = _waypoint(s, road_id=road_id, lane_id=lane_id)
+        waypoint.section_id = 0 if s < 20.0 else 1
+        return waypoint
+
+    carla_map.get_waypoint_xodr.side_effect = xodr
+    stops = StopLines(MagicMock(), _ego(), carla_map, DriverClientConfig())
+
+    found = stops.light_stops(_light(7, "930", _FAR_SIDE_STOP))
+    assert [(w.section_id, w.transform.location.x) for w in found] == [
+        (0, 10.0),
+        (1, 30.0),
+    ]
