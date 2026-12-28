@@ -60,6 +60,7 @@ from ..route.model import (
     parse_route_search,
     same_name,
 )
+from ..trajectory.vertex_text import route_tokens
 from ..trajectory.authoring import (
     parse_relative_vertices,
     parse_route_vertices,
@@ -3926,17 +3927,41 @@ def _enabled_text(value: "bool | str") -> str:
 
 def _route_vertex_refs(value: Any) -> list[str]:
     """The entities route vertices *value* name by ``ref=``, in order, each
-    once; none for a value that is not route vertices (reported against its
-    field)."""
-    try:
-        rows = parse_route_vertices(value)
-    except ValueError:
+    once.
+
+    Only each row's ``ref`` is read, not the whole row, so an expression in
+    another cell (``gap=${g}``, which a logical scenario sweeps) hides no
+    ref: the document is checked as written, before the expressions are
+    resolved (#4411).  A ``ref`` that is itself an expression names no one
+    entity and is skipped, as are a row or a value that is no route vertex
+    (reported against its field)."""
+    if isinstance(value, str):
+        rows: list[Any] = []
+        for number, line in enumerate(value.splitlines(), start=1):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            try:
+                _, pairs = route_tokens(number, line)
+            except ValueError:
+                continue
+            rows.append(dict(pairs))
+    elif isinstance(value, (list, tuple)):
+        rows = list(value)
+    else:
         return []
     found: list[str] = []
     for row in rows:
+        if not isinstance(row, Mapping):
+            continue
         ref = row.get("ref")
-        if ref and str(ref) not in found:
-            found.append(str(ref))
+        if ref is None or isinstance(ref, (bool, Mapping, list, tuple)):
+            continue
+        text = str(ref).strip()
+        if text.lower() in ("", "none", "null") or has_expression(text):
+            continue
+        if text not in found:
+            found.append(text)
     return found
 
 
@@ -3995,7 +4020,16 @@ def _reference_sites(
     for verdict, nodes in document.assertions.by_verdict():
         for index, node in enumerate(nodes):
             walk(f"assertions.{verdict}[{index}]", None, node)
-    return found
+    # A condition naming an entity in a field and in its place's ref= is one
+    # site, warned of once.
+    seen: set[tuple[str, str, str]] = set()
+    unique: list[tuple[str, Optional[ActionNode], str, str]] = []
+    for site in found:
+        key = (site[0], site[2], site[3])
+        if key not in seen:
+            seen.add(key)
+            unique.append(site)
+    return unique
 
 
 def _switches(

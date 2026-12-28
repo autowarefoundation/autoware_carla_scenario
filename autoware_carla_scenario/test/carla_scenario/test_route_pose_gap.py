@@ -405,12 +405,19 @@ class TestDisabledRef:
 
     @staticmethod
     def _issues(
-        enabled: Any, *, spawn: Any = None, routing: Any = None, place: Any = None
+        enabled: Any,
+        *,
+        spawn: Any = None,
+        routing: Any = None,
+        place: Any = None,
+        place_entity: str = "ego",
     ) -> tuple[list[str], list[tuple[str, str]]]:
         """The errors and the ``(path, message)`` warnings of the left-turn
         document with ``walker`` switched by *enabled* and the oncoming car's
         Spawn card (*spawn*), its Set Goal card (*routing*) or a pass
-        condition's place (*place*) given those route vertices."""
+        condition's place (*place*, measured to *place_entity*) given those
+        route vertices.  The parameters ``g`` and ``x`` are there for them
+        to sweep."""
         import copy
 
         import yaml
@@ -421,7 +428,11 @@ class TestDisabledRef:
         from .test_route_authoring import LOGICAL
 
         raw = copy.deepcopy(yaml.safe_load(LOGICAL))
-        raw["parameters"] = [{"name": "crossing", "default": 1, "min": 0, "max": 1}]
+        raw["parameters"] = [
+            {"name": "crossing", "default": 1, "min": 0, "max": 1},
+            {"name": "g", "default": 8, "min": 4, "max": 12},
+            {"name": "x", "default": 40, "min": 30, "max": 50},
+        ]
         raw["sweep"] = {
             "constraints": {"crossing": [{"type": "values", "values": [0, 1]}]}
         }
@@ -436,7 +447,7 @@ class TestDisabledRef:
                 {
                     "type": "distance",
                     "params": {
-                        "entity": "ego",
+                        "entity": place_entity,
                         "route_pose": place,
                         "rule": "less_than",
                         "distance": 30.0,
@@ -485,7 +496,55 @@ class TestDisabledRef:
         assert errors == []
         assert self._disabled_warnings(warnings) == []
 
-    def test_a_malformed_value_is_skipped(self) -> None:
-        errors, warnings = self._issues(False, spawn="lane gap=x ref=walker")
-        assert any("'x' is not a number" in e for e in errors), errors
-        assert self._disabled_warnings(warnings) == []
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "lane gap=x ref=walker",
+            "lane gap",
+            5,
+            {"kind": "lane"},
+            [1, "lane"],
+            [{"kind": "lane", "ref": ["walker"]}],
+        ],
+    )
+    def test_a_malformed_value_is_skipped(self, value: Any) -> None:
+        errors, warnings = self._issues(False, spawn=value)
+        assert errors, "a malformed route pose is refused against its field"
+        # The ref of a row that still reads as key=value pairs is warned of.
+        expected = ["actions[3].route_pose"] if value == "lane gap=x ref=walker" else []
+        assert self._disabled_warnings(warnings) == expected
+
+    @pytest.mark.parametrize(
+        "spawn",
+        [
+            "lane gap=${g} ref=walker",
+            [{"kind": "lane", "gap": "${g}", "ref": "walker"}],
+        ],
+    )
+    def test_an_expression_in_the_row_hides_no_ref(self, spawn: Any) -> None:
+        errors, warnings = self._issues(False, spawn=spawn)
+        assert errors == []
+        assert self._disabled_warnings(warnings) == ["actions[3].route_pose"]
+
+    def test_an_expression_in_another_row_hides_no_ref(self) -> None:
+        errors, warnings = self._issues(
+            False, routing="lane gap=8 ref=walker\nlane ds=${x}"
+        )
+        assert errors == []
+        assert self._disabled_warnings(warnings) == ["actions[0].route_vertices"]
+
+    def test_a_ref_that_is_an_expression_is_skipped(self) -> None:
+        from autoware_carla_scenario.authoring.validator import _route_vertex_refs
+
+        assert _route_vertex_refs("lane gap=8 ref=${who}") == []
+        assert _route_vertex_refs([{"kind": "lane", "ref": "${who}"}]) == []
+        assert _route_vertex_refs("lane gap=8 ref=walker\nlane ref=walker") == [
+            "walker"
+        ]
+
+    def test_a_condition_naming_it_twice_is_warned_of_once(self) -> None:
+        errors, warnings = self._issues(
+            False, place="lane gap=8 ref=walker", place_entity="walker"
+        )
+        assert errors == []
+        assert self._disabled_warnings(warnings) == ["assertions.pass[1]"]
