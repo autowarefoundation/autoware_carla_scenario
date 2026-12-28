@@ -1188,7 +1188,8 @@ never as parked: the stand-in heading would otherwise decide by how the map
 happens to lie.  And going round it leaves the ego's box, the shift cut back
 to the room the road leaves beside it, at least the clearance from it: the
 road is the drivable extent the map gives (an adjacent or opposite lane
-included) less the ego's half width and `road_edge_margin_m` (`ShiftRoom`);
+included) less the ego's half width and its tracking error
+(`ego_tracking_error_m`, `ShiftRoom`);
 with no map there is no bound.  Beyond that floor the road may cut a pass
 back -- the side margin, the RSS distance abreast -- and `collision_free`
 judges the plans that drive it; but what is gone round is excused from
@@ -1251,7 +1252,7 @@ ego already close behind its obstacle may still find no plan that gets by.
 When a pass stalls -- the ego and its plan standing still for longer than
 1 s, with no light holding it and no traffic (`ActorRole::Obstacle`) in
 view -- the shift widens at 0.5 m/s (`pass_widen_m`), as far as
-the road beside the obstacle (`road_edge_margin_m` inside its drivable
+the road beside the obstacle (the tracking error inside its drivable
 extent, an opposite lane included) allows, until a plan gets by; it keeps that width
 until the pass ends, and starts again from none when the obstacle changes.
 Vehicles gone round as one stay the same obstacle while any of them is

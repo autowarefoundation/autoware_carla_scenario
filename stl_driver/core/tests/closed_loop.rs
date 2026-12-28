@@ -1262,7 +1262,7 @@ fn goes_round_two_cars_parked_one_after_the_other_on_a_narrow_road() {
             Vehicle::at(first[0], first[1], 0.0, 0.0),
             Vehicle::at(second[0], second[1], 0.0, 0.0),
         ];
-        for (left, gets_by) in [(3.7, true), (2.8, false)] {
+        for (left, gets_by) in [(4.5, true), (2.8, false)] {
             let run = round_parked_cars(
                 config.clone(),
                 6.5,

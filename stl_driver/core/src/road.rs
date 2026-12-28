@@ -2,7 +2,9 @@
 //!
 //! The runtime may ask the ego to drive off its route by a lateral offset.
 //! With the map, at each route waypoint the offset is cut back to what keeps
-//! the vehicle's side `road_edge_margin_m` inside the road there. The map
+//! the vehicle's side inside the road there by how far its box strays
+//! outside the box its plan put it in (`limits.ego_tracking_error_m`,
+//! measured per vehicle): the box as driven stays on the road. The map
 //! itself is the caller's: [`RoadMap`] is what is asked of it.
 
 use crate::geometry::Pose;

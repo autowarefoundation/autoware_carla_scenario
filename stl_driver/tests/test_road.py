@@ -84,13 +84,23 @@ def policy():
     return shared_policy()
 
 
+def _inside(policy) -> float:
+    """How far from the road's edge the ego's centre keeps: half its width
+    and its tracking error (`Limits.ego_tracking_error_m`)."""
+    limits = policy.config.limits
+    return limits.ego_width_m / 2.0 + limits.ego_tracking_error_m
+
+
 def test_an_offset_towards_the_edge_stops_short_of_it(policy):
-    # The lane's centre 1.75 m from the right edge: the side keeps 0.15 m in.
-    assert _kept(policy, -3.5, _Road(left=5.25, right=1.75)) == pytest.approx(-0.6)
+    # The right edge 3.5 m from the route: the side keeps the tracking error in.
+    kept = _kept(policy, -3.5, _Road(left=5.25, right=3.5))
+    assert kept == pytest.approx(-(3.5 - _inside(policy)))
 
 
 def test_an_offset_with_room_is_driven_as_asked(policy):
-    assert _kept(policy, 3.5, _Road(left=5.25, right=1.75)) == pytest.approx(3.5)
+    assert _kept(policy, 3.5, _Road(left=3.5 + _inside(policy) + 0.5, right=1.75)) == (
+        pytest.approx(3.5)
+    )
 
 
 def test_no_offset_asks_nothing_of_the_map(policy):
@@ -140,8 +150,7 @@ class _Broken:
 def test_an_unreadable_map_is_forgotten_with_its_session(policy, caplog):
     # One policy serves every session of a run: a map that could not say where
     # the road is must not switch clamping off for the sessions after it.
-    limits = policy.config.limits
-    edge = 1.75 - limits.ego_width_m / 2.0 - limits.road_edge_margin_m
+    edge = 3.0 - _inside(policy)
     unreadable = _Unreadable()
     session = SessionState(uuid="unreadable", seed=0, scene_id="t", cameras={})
     try:
@@ -159,7 +168,7 @@ def test_an_unreadable_map_is_forgotten_with_its_session(policy, caplog):
     finally:
         policy.on_session_close(session)
     # The next session's map can say: the offset is clamped again.
-    assert _kept(policy, 3.5, _Road(left=1.75, right=1.75), uuid="readable") == pytest.approx(edge)
+    assert _kept(policy, 3.5, _Road(left=3.0, right=3.0), uuid="readable") == pytest.approx(edge)
 
 
 def test_a_map_that_fails_otherwise_fails_the_step(policy):
@@ -284,17 +293,21 @@ def test_it_drifts_to_the_road_edge_and_no_further(tmp_path: Path):
     policy = shared_policy()
     policy.map_dir = str(tmp_path)
     try:
-        # To the right, towards the bicycle lane: the side stops 0.15 m inside
-        # the road, 1.75 - 1.0 - 0.15 = 0.6 m off the route.
+        # To the right, towards the bicycle lane: the side stops the tracking
+        # error inside the road, 1.75 m less that and half the width off the
+        # route (none, the lane's edge already nearer than the tracking error).
         right = _Drifting(route, speed_limit_mps=8.33, horizon_m=200.0, offset=-3.5).run(
             policy, 120
         )
-        # To the left, onto the oncoming lane: the road is there.
+        # To the left, onto the oncoming lane: the road is there, to 5.25 m.
         left = _Drifting(route, speed_limit_mps=8.33, horizon_m=200.0, offset=3.5).run(policy, 120)
     finally:
         policy.map_dir = None
-    assert np.asarray(right.route_errors_m[-20:]) == pytest.approx(0.6, abs=0.1)
-    assert np.asarray(left.route_errors_m[-20:]) == pytest.approx(3.5, abs=0.1)
+    kept = max(1.75 - _inside(policy), 0.0)
+    assert np.asarray(right.route_errors_m[-20:]) == pytest.approx(kept, abs=0.1)
+    assert np.asarray(left.route_errors_m[-20:]) == pytest.approx(
+        min(3.5, 5.25 - _inside(policy)), abs=0.1
+    )
 
 
 def test_a_road_border_is_across_a_segment_only_where_it_crosses_it(tmp_path: Path):
@@ -312,10 +325,10 @@ def test_a_road_border_is_across_a_segment_only_where_it_crosses_it(tmp_path: Pa
 @pytest.mark.slow
 @pytest.mark.parametrize(
     ("strip_m", "road_border_at_m", "kept_m"),
-    [(1.5, None, 3.5), (3.0, None, 0.6), (1.5, 2.5, 0.6)],
+    [(1.5, None, 3.5), (3.0, None, None), (1.5, 2.5, None)],
 )
 def test_it_drifts_across_an_unmapped_painted_area_only_if_narrow_and_unbarred(
-    tmp_path: Path, strip_m: float, road_border_at_m: float | None, kept_m: float
+    tmp_path: Path, strip_m: float, road_border_at_m: float | None, kept_m: float | None
 ):
     # The oncoming lane `strip_m` past the edge of the ego's, nothing mapped
     # between: across 1.5 m (under `road_bridge_m`) the road goes on to it,
@@ -324,6 +337,9 @@ def test_it_drifts_across_an_unmapped_painted_area_only_if_narrow_and_unbarred(
     xs = np.arange(0.0, 1500.0, 2.0)
     route = np.stack([xs, np.zeros_like(xs), np.zeros_like(xs)], axis=1)
     policy = shared_policy()
+    if kept_m is None:
+        # Kept to the ego's lane, its side the tracking error inside its edge.
+        kept_m = max(1.75 - _inside(policy), 0.0)
     policy.map_dir = str(tmp_path)
     try:
         left = _Drifting(route, speed_limit_mps=8.33, horizon_m=200.0, offset=3.5).run(policy, 120)

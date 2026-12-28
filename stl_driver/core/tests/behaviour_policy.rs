@@ -2049,7 +2049,7 @@ fn it_keeps_an_offset_on_the_road_through_precomputed_extents() {
     let trace = driver.step_traced(&input);
     let inputs = trace.inputs.expect("a solved step");
     // The route the plan follows is shifted right, but only to the edge.
-    let edge = 1.75 - config.limits.ego_width_m / 2.0 - config.limits.road_edge_margin_m;
+    let edge = 1.75 - config.limits.ego_width_m / 2.0 - config.limits.ego_tracking_error_m;
     let (_, offset0) = {
         let table = RouteTable {
             ds: inputs.route_ds,

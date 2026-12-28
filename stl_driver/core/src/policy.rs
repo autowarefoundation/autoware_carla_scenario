@@ -1260,7 +1260,8 @@ impl StlDriver {
     /// [`Self::offsets_on_road`] leaves of one asked for without bound
     /// either way, so a pass is sized on the road it will be kept to --
     /// the drivable extent the map gives, an adjacent or opposite lane
-    /// included, less the ego's half width and `road_edge_margin_m`.
+    /// included, less the ego's half width and how far its box strays from
+    /// the plan's (`ego_tracking_error_m`).
     fn shift_room(
         &mut self,
         route: &[[f64; 3]],
@@ -1304,7 +1305,7 @@ impl StlDriver {
             asked,
             road,
             limits.ego_width_m / 2.0,
-            limits.road_edge_margin_m,
+            limits.ego_tracking_error_m,
             20.0,
             limits.road_bridge_m,
         ) {

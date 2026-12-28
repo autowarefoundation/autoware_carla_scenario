@@ -332,10 +332,11 @@ def test_steps_through_the_binding_match_the_golden_fixtures():
     fixture = json.loads((FIXTURES / "policy.json").read_text())
     # The config the fixtures were recorded under (golden.rs's `recorded`):
     # 0.6 m kept from every actor and beside a pass, as a requirement's gap,
-    # over a vehicle that tracks its plan exactly.
+    # and an offset kept 0.15 m inside the road's edge: the tracking error now,
+    # under the 0.6 m floor.
     recorded = config_from_mapping(
         {
-            "limits": {"collision_margin_m": 0.6, "ego_tracking_error_m": 0.0},
+            "limits": {"collision_margin_m": 0.6, "ego_tracking_error_m": 0.15},
             "passing": {"side_margin_m": 0.6},
         }
     )

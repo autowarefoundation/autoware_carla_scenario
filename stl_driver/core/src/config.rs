@@ -193,11 +193,6 @@ pub struct Limits {
     /// Half-width of the corridor `lane_keeping` allows.
     #[serde(with = "crate::jsonf::num")]
     pub lane_half_width_m: f64,
-    /// How far inside the road's edge the vehicle's side keeps when the
-    /// runtime asks for a lateral offset and the map says where the edge is
-    /// (`road`). The Euro NCAP road-edge limit is 0.1 m *past* it.
-    #[serde(with = "crate::jsonf::num")]
-    pub road_edge_margin_m: f64,
     /// How wide an unmapped painted area between lanelets, between the road
     /// the ego is on and road beyond it, the road is taken to go on across
     /// when no barrier lies across it (`road`), m: a map leaves such an area
@@ -374,7 +369,6 @@ impl Default for Limits {
             rss_response_accel_mps2: 2.0,
             standstill_gap_m: 2.5,
             lane_half_width_m: 1.2,
-            road_edge_margin_m: 0.15,
             road_bridge_m: 2.5,
             max_accel_mps2: 2.0,
             max_decel_mps2: 4.0,

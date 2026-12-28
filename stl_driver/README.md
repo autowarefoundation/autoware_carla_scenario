@@ -281,8 +281,10 @@ The shift stays on the road when the policy has the map, as Autoware's side
 shift stays in its drivable area. The run writes the map by default (into the
 user's cache, or the directory `driver.map_dir` names): the run's own
 Lanelet2 map, or another one `driver.lanelet2_path` names. The policy then cuts the offset back,
-waypoint by waypoint, to what keeps its side `road_edge_margin_m` (0.15 m)
-inside the road. The road here is every lanelet a vehicle drives on, whichever
+waypoint by waypoint, to what keeps its side inside the road by the
+vehicle's measured tracking error (`limits.ego_tracking_error_m`: how far
+its box strays outside the box its plan put it in), so the box as driven
+stays on the road. The road here is every lanelet a vehicle drives on, whichever
 way it runs (`MapFiles.drivable_extent`, carla_driver_interface 2.8). A drift
 onto the oncoming lane is driven as asked. A drift towards a road edge, a
 bicycle lane or a walkway stops short of it. Lanes side by side with an

@@ -194,7 +194,7 @@ pub fn share_a_box(a: &[BoxXY], b: &[BoxXY]) -> bool {
 
 /// How far the road lets the ego's centreline go either side of the route,
 /// along it: at each route waypoint's station, its drivable extent there
-/// less the ego's half width and `road_edge_margin_m` (as
+/// less the ego's half width and its tracking error (`ego_tracking_error_m`, as
 /// [`crate::road::offsets_on_road`] keeps offsets on the road). With no map
 /// (`Default`) there is no bound.
 #[derive(Clone, Debug, Default, PartialEq)]

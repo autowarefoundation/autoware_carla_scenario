@@ -66,12 +66,14 @@ use stl_driver_core::{StlDriver, StlDriverConfig};
 /// actor and a pass 0.6 m (`side_margin_m`) beside what it passed. The
 /// clearance is now the vehicle's measured tracking error
 /// (`ego_tracking_error_m`), which a requirement's gap floors; 0.6 m as that
-/// floor and no tracking error is the clearance the fixtures were recorded
-/// with, so they still say what the core computes from it.
+/// floor is the clearance the fixtures were recorded with, so they still say
+/// what the core computes from it. An offset was kept 0.15 m inside the
+/// road's edge then (`road_edge_margin_m`); that is the tracking error now,
+/// and 0.15 m of it leaves the clearance the 0.6 m floor.
 fn recorded() -> StlDriverConfig {
     let mut config = StlDriverConfig::default();
     config.limits.collision_margin_m = 0.6;
-    config.limits.ego_tracking_error_m = 0.0;
+    config.limits.ego_tracking_error_m = 0.15;
     config.limits.rss_response_s = 0.5;
     config.passing.side_margin_m = 0.6;
     // The ego turned no tighter than 0.25 /m then; a driver now drives only
