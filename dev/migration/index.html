@@ -2375,6 +2375,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#to-3700-a-crash-report-is-sent-as-an-outline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        To 37.0.0: a crash report is sent as an outline
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#to-3400-the-driver-policy-gets-the-map-by-default" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2795,6 +2806,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#to-3700-a-crash-report-is-sent-as-an-outline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        To 37.0.0: a crash report is sent as an outline
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#to-3400-the-driver-policy-gets-the-map-by-default" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3201,6 +3223,26 @@
 
 
 <h1 id="migrating">Migrating<a class="headerlink" href="#migrating" title="Permanent link">&para;</a></h1>
+<h2 id="to-3700-a-crash-report-is-sent-as-an-outline">To 37.0.0: a crash report is sent as an outline<a class="headerlink" href="#to-3700-a-crash-report-is-sent-as-an-outline" title="Permanent link">&para;</a></h2>
+<p>With <code>SCENARIO_CRASH_REPORT_DSN</code> set, a crash report used to be sent whole,
+with whatever looked like a secret filtered out of its text. That filter could
+not find every secret, and is gone: the server now gets only the exceptions'
+types, where each frame is, versions and the keys of the overrides
+(<a href="../crash_reports/#what-is-sent">What is sent</a>). Without a DSN nothing was
+sent, and nothing is.</p>
+<ul>
+<li><strong>On the server</strong>: the log, the exception's message, local variables, the
+  config, <code>repro.sh</code> and the other files are no longer there. Read them in the
+  report on the machine that ran the case, whose directory's name ends with
+  the first eight characters of the event's id.</li>
+<li><strong><code>SCENARIO_CRASH_REPORT_SEND_ITEMS</code></strong> now only says whether the installed
+  packages are sent (<code>none</code>: they are not). Any other item named in it is
+  warned about, and not sent.</li>
+<li><strong>On disk</strong>: <code>event.json</code> and <code>config.yaml</code> used to be filtered too, and now
+  hold every value as it was, as <code>log.txt</code>, <code>context.json</code> and <code>repro.sh</code>
+  already did. The credentials of URLs are still redacted. Read a report
+  before you hand it to someone.</li>
+</ul>
 <h2 id="to-3400-the-driver-policy-gets-the-map-by-default">To 34.0.0: the driver policy gets the map by default<a class="headerlink" href="#to-3400-the-driver-policy-gets-the-map-by-default" title="Permanent link">&para;</a></h2>
 <p><code>driver.map_dir</code> unset (<code>null</code>, the default) used to write no map, so a
 driver policy (<code>ego.entity=carla_driver</code>) got no <code>map_id</code> and no traffic
@@ -3822,7 +3864,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 22:56:10 UTC"><span class="timeago" datetime="2026-12-26T22:56:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 22:56:10 UTC">2026-12-26</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 09:42:15 UTC"><span class="timeago" datetime="2026-12-28T09:42:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 09:42:15 UTC">2026-12-28</span>
   </span>
 
     
