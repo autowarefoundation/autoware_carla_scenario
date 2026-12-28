@@ -39,6 +39,7 @@ import operator
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Optional, Sequence
 
 from ..number_settings import finite_number_setting, number_setting
+from ..route.model import KERB_PASS
 from ..value_text import shown
 from .authored import (
     LANELET_PATH_STEP_M,
@@ -541,6 +542,9 @@ def _route_value(index: int, kind: str, key: str, raw: Any) -> Any:
         raise ValueError(f"vertex {index}: {kind} {key} needs a value")
     if key in _TEXT_KEYS:
         return str(raw).strip()
+    if key == "offset" and isinstance(raw, str) and raw.strip() == KERB_PASS:
+        # In the middle of the room the route search's kerb_pass leaves.
+        return KERB_PASS
     number = _number(index, raw, key, True)
     assert number is not None
     if key in _WHOLE_KEYS:

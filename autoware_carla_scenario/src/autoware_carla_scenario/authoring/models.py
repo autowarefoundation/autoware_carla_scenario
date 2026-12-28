@@ -105,6 +105,7 @@ __all__ = [
     "actor_kind",
     "GoalSpec",
     "JunctionPath",
+    "KerbPass",
     "JunctionSegment",
     "LaneSegment",
     "LaneletChoice",
@@ -655,6 +656,11 @@ ExpressionText = Annotated[str, Strict(), AfterValidator(_require_expression)]
 #: once it is evaluated, at each point of the document's grid (the validator).
 NonNegativeNumberOrExpression = Annotated[
     Union[Annotated[float, Field(ge=0.0, allow_inf_nan=False)], ExpressionText],
+    Field(union_mode="left_to_right"),
+]
+#: A signed distance (a ``ds``) that may be an expression.
+FiniteNumberOrExpression = Annotated[
+    Union[Annotated[float, Field(allow_inf_nan=False)], ExpressionText],
     Field(union_mode="left_to_right"),
 ]
 PositiveNumberOrExpression = Annotated[
@@ -2049,6 +2055,70 @@ class EgoStop(_Node):
         return value.strip()
 
 
+class KerbPass(_Node):
+    """A road user that passes the ego on its kerb side, and the room a
+    route match must have for it (``route.model.KerbPassSpec``): a cyclist
+    overtaking the ego from behind, keeping *clearance_m* from it, box to
+    box.
+
+    A match whose drivable room on the kerb side of the ego's lane (the
+    lane, and the road shoulder or bicycle lane beside it) is less than
+    ``ego_offset_m + ego_width_m / 2 + clearance_m + width_m``, on the ego's lanes from
+    *from_anchor* to *to_anchor* outside junctions, is skipped.  A ``lane``
+    or ``crossing`` route vertex with ``offset=kerb_pass side=kerb`` rides
+    the road user in the middle of the room that leaves it.
+
+    Attributes:
+        width_m: The road user's width (m): the most its ``size.width``
+            range lets it be.  May be an expression.
+        clearance_m: The gap (m) it keeps from the ego, box to box.  May be
+            an expression.
+        ego_offset_m: How far (m) the ego is from its lane's centreline
+            towards the kerb while it is passed (a bus pulled in at its
+            stop); 0, on the centreline, by default.  May be an expression.
+        from_anchor: Where along the route the pass may start; ``None`` the
+            ego's spawn.
+        to_anchor: Where it ends; ``None`` the ego's goal.
+        from_ds: Metres along the route from *from_anchor* the stretch
+            starts at, as an ego stop's ``ds`` counts from its anchor; needs
+            *from_anchor*.  May be an expression.
+        to_ds: Likewise from *to_anchor*.
+        side: The side of the ego it passes on: ``kerb`` (default) or
+            ``opposite`` (``offside``), named by the traffic.
+    """
+
+    width_m: PositiveNumberOrExpression
+    clearance_m: NonNegativeNumberOrExpression
+    ego_offset_m: NonNegativeNumberOrExpression = 0.0
+    from_anchor: Optional[str] = None
+    to_anchor: Optional[str] = None
+    from_ds: FiniteNumberOrExpression = 0.0
+    to_ds: FiniteNumberOrExpression = 0.0
+    side: Literal["kerb", "opposite"] = "kerb"
+
+    _numbers_not_bools = field_validator(
+        "width_m", "clearance_m", "ego_offset_m", "from_ds", "to_ds", mode="before"
+    )(_refuse_bool)
+
+    @field_validator("from_anchor", "to_anchor")
+    @classmethod
+    def _check_anchor(cls, value: Optional[str]) -> Optional[str]:
+        from ..route.model import parse_anchor  # noqa: PLC0415
+
+        if value is None or not value.strip():
+            return None
+        parse_anchor(value)
+        return value.strip()
+
+    @field_validator("side", mode="before")
+    @classmethod
+    def _read_side(cls, value: Any) -> Any:
+        """``offside`` is ``opposite``, as a placement's side reads it."""
+        if isinstance(value, str) and value.strip() == "offside":
+            return "opposite"
+        return value
+
+
 class RouteTimeout(_Node):
     """How long each case of a route search may run, worked out from its
     match (``route.model.RouteTimeoutSpec``): *margin_s*, plus the match
@@ -2125,6 +2195,9 @@ class RouteSearch(_Node):
             where the ego stops for a traffic light, so the ego (its origin,
             which the route's checks measure) still reaches them stopped for
             a red light.  ``None`` takes the driver's nominal 4.7 m car.
+        kerb_pass: A road user passing the ego on its kerb side, and the
+            room a match must have for it (:class:`KerbPass`); needs
+            *ego_width_m*.  ``None`` checks no room.
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)
@@ -2142,6 +2215,7 @@ class RouteSearch(_Node):
     ego_width_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
     road_user_width_m: Optional[PositiveNumberOrExpression] = None
     ego_length_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
+    kerb_pass: Optional[KerbPass] = None
 
     @field_validator(
         "match_index", "max_matches", "seed", "ego_spawn_d_lane", mode="before"

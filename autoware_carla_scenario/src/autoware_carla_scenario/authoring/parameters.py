@@ -611,6 +611,23 @@ def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, A
 _ROUTE_DISTANCE_KEYS = ("ego_spawn_s", "ego_goal_margin", "road_user_width_m")
 
 
+#: The keys of a route search's ``kerb_pass`` an expression may be written in.
+_KERB_PASS_KEYS = ("width_m", "clearance_m", "ego_offset_m", "from_ds", "to_ds")
+
+
+def _kerb_pass_resolved(route: dict[str, Any], fn: Callable[[Any], Any]) -> None:
+    """Replace each of *route*'s ``kerb_pass`` numbers (:data:`_KERB_PASS_KEYS`)
+    by ``fn(number)``, in a copy of the ``kerb_pass``."""
+    kerb_pass = route.get("kerb_pass")
+    if not isinstance(kerb_pass, Mapping):
+        return
+    out = dict(kerb_pass)
+    for key in _KERB_PASS_KEYS:
+        if key in out:
+            out[key] = fn(out[key])
+    route["kerb_pass"] = out
+
+
 def _segment_range_items(
     segment: Mapping[str, Any],
 ) -> Iterator[tuple[str, Any, str]]:
@@ -682,6 +699,11 @@ def _route_sites(route: Mapping[str, Any]) -> list[tuple[str, Any]]:
     for key in _ROUTE_DISTANCE_KEYS:
         if key in route:
             sites.append((f"route.{key}", route[key]))
+    kerb_pass = route.get("kerb_pass")
+    if isinstance(kerb_pass, Mapping):
+        for key in _KERB_PASS_KEYS:
+            if key in kerb_pass:
+                sites.append((f"route.kerb_pass.{key}", kerb_pass[key]))
     for index, segment in enumerate(route.get("segments") or []):
         if not isinstance(segment, Mapping):
             continue
@@ -709,6 +731,7 @@ def resolve_route_dict(
     for key in _ROUTE_DISTANCE_KEYS:
         if key in out:
             out[key] = substitute(out[key], values)
+    _kerb_pass_resolved(out, lambda number: substitute(number, values))
     if "segments" in route:
 
         def resolved(_path: str, bounds: Mapping[str, Any]) -> Any:
@@ -919,6 +942,9 @@ def resolve_document(
             # reports the expression.
             fallback = None if key == "road_user_width_m" else 0.0
             route[key] = number(route.get(key), fallback)
+        # A kerb pass whose numbers do not evaluate: the validator reports
+        # the expression; a number its field takes stands in.
+        _kerb_pass_resolved(route, lambda value: number(value, 1.0))
 
         def bounds_open(_path: str, bounds: Mapping[str, Any]) -> dict[str, Any]:
             return {

@@ -52,6 +52,7 @@ from .models import (
     condition_refs,
 )
 from ..route.model import (
+    KERB_PASS,
     anchor_problem,
     ego_stop_depart_id,
     parse_anchor,
@@ -4377,6 +4378,20 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
             unasked = _anchor_crossing_unasked(route, stop.anchor)
             if unasked is not None:
                 out.warn(where, f"Ego stop: {unasked}.")
+        # The kerb pass's stretch is measured on the route as an ego stop is.
+        if route.kerb_pass is not None:
+            for key in ("from_anchor", "to_anchor"):
+                anchor = getattr(route.kerb_pass, key)
+                if anchor is None:
+                    continue
+                where = f"route.kerb_pass.{key}"
+                problem = anchor_problem(anchor, segments, junctions, kinds)
+                if problem is not None:
+                    out.error(where, f"Kerb pass: {problem}.")
+                    continue
+                unasked = _anchor_crossing_unasked(route, anchor)
+                if unasked is not None:
+                    out.warn(where, f"Kerb pass: {unasked}.")
 
     entity_kinds = {entity.id: entity.kind for entity in document.entities}
 
@@ -4420,6 +4435,24 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                     f"junction {row['junction']}: the route search has "
                     f"{junctions} junction segment(s)"
                 )
+            if problem is None and row.get("offset") == KERB_PASS:
+                if route.kerb_pass is None:
+                    problem = (
+                        "offset=kerb_pass rides in the room the route search's "
+                        "kerb_pass asks for, and the route search has no "
+                        "kerb_pass (route.kerb_pass: {width_m, clearance_m})"
+                    )
+                elif route.ego_width_m is None:
+                    problem = (
+                        "offset=kerb_pass is measured from the ego's side, and "
+                        "the route search has no ego_width_m"
+                    )
+                elif row.get("side") != route.kerb_pass.side:
+                    problem = (
+                        f"offset=kerb_pass side={row.get('side')}: the route "
+                        f"search's kerb_pass passes on the {route.kerb_pass.side} "
+                        "side"
+                    )
             if problem is None:
                 problem = _gap_problem(row, gap_for, entity_kinds, built)
             if problem is not None:

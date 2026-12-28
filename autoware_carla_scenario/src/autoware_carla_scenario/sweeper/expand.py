@@ -2426,13 +2426,20 @@ def _route_placer(
     from ..route.frame import (  # noqa: PLC0415
         RouteFrame,
         ego_placement,
+        kerb_pass_fits,
         road_users_fit,
     )
 
     excluded = _excluded_overrides({"exclude": exclude})
 
     def place(match: "RouteMatch") -> Optional[PlacedRoute]:
-        frame = RouteFrame(match, lanelet_map, routing_graph, features=features)
+        frame = RouteFrame(
+            match,
+            lanelet_map,
+            routing_graph,
+            features=features,
+            kerb_pass=spec.kerb_pass,
+        )
         try:
             spawn, goal = ego_placement(
                 frame,
@@ -2459,14 +2466,17 @@ def _route_placer(
                 )
             return None
         try:
+            goal_s = frame.length if goal is None else frame.route_s_of(*goal)
             road_users_fit(
                 frame,
                 spec.segments,
                 spec.ego_spawn_s,
-                frame.length if goal is None else frame.route_s_of(*goal),
+                goal_s,
                 spec.ego_width_m,
                 spec.road_user_width_m,
             )
+            if spec.kerb_pass is not None:
+                kerb_pass_fits(frame, spec.kerb_pass, spec.ego_spawn_s, goal_s)
         except ValueError as exc:
             logger.log(
                 logging.DEBUG if quiet else logging.INFO,
