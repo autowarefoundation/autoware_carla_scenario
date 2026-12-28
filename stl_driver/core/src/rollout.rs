@@ -1582,6 +1582,13 @@ pub fn turnable_rollout<R: Real>(
         let (clearance, obstruction) =
             clearance(position, heading, t, inputs, roles, &lateral, config);
         let headway = headway_slack(station, speed, t, inputs, limits);
+        let lead_room = headway_slack(
+            station,
+            R::cst(inputs.lead_speed_mps[t].max(0.0)),
+            t,
+            inputs,
+            limits,
+        );
         // How far short of a stop station the vehicle can still stop.
         let slack_to = |stop_station_m: f64| {
             saturate(
@@ -1659,6 +1666,7 @@ pub fn turnable_rollout<R: Real>(
             R::cst(inputs.sign_gate),
             crosswalk_slack,
             R::cst(inputs.crosswalk_gate),
+            lead_room,
         ];
         data.extend_from_slice(&row);
     }

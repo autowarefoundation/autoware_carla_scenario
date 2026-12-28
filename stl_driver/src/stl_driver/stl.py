@@ -96,6 +96,9 @@ class Col(IntEnum):
     #: ``+gate_magnitude_m`` while a pedestrian is at that crosswalk,
     #: ``-gate`` else.
     CROSSWALK_GATE = 18
+    #: Bumper-to-bumper gap to the lead less the RSS safe distance at the
+    #: lead's own speed, m: what ``makes_progress`` is gated on.
+    LEAD_ROOM = 19
 
 
 class SCol(IntEnum):

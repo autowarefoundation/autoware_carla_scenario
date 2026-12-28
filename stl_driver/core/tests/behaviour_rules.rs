@@ -355,6 +355,31 @@ fn a_genuinely_clear_road_still_demands_progress() {
     assert!(robustness("makes_progress", &s) < 0.0);
 }
 
+#[test]
+fn the_progress_gate_reads_the_lead_at_its_own_speed_not_the_plans() {
+    let gap = config().limits.standstill_gap_m;
+    // A plan heading at a stopped vehicle fast enough to eat its RSS
+    // distance: its headway slack falls under the standstill gap at the end,
+    // but the lead, standing, is still further off than following it takes.
+    let mut headway = constant(20.0);
+    for h in &mut headway[t() - 5..] {
+        *h = 0.5 * gap;
+    }
+    let s = signal_from_columns(&[
+        ("progress_slack", constant(-4.0)),
+        ("headway_slack", headway),
+        ("lead_room", constant(15.0)),
+    ]);
+    approx(robustness("makes_progress", &s), -4.0);
+    // A plan that closes up on it does queue behind it.
+    let mut room = constant(15.0);
+    for r in &mut room[t() - 5..] {
+        *r = 0.5 * gap;
+    }
+    let s = signal_from_columns(&[("progress_slack", constant(-4.0)), ("lead_room", room)]);
+    assert!(robustness("makes_progress", &s) > 0.0);
+}
+
 // -- the specification as a whole ---------------------------------------------------
 
 #[test]

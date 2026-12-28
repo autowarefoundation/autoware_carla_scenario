@@ -117,6 +117,7 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
     lateral_accel = column("lateral_accel", Col.LATERAL_ACCEL)
     clearance = column("clearance", Col.CLEARANCE)
     headway = column("headway_slack", Col.HEADWAY_SLACK)
+    lead_room = column("lead_room", Col.LEAD_ROOM)
     stop_slack = column("stop_slack", Col.STOP_SLACK)
     light = column("light_gate", Col.LIGHT_GATE)
     route = column("route_slack", Col.ROUTE_SLACK)
@@ -150,8 +151,12 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
     # Clearance to what can obstruct us, not to everything: a stopped vehicle
     # the policy is going round (`stl_driver.passing`) is passed close by on
     # purpose, and counted here it would excuse standing behind it for ever.
+    # The lead obstructs a plan nearer it than following it takes at the
+    # lead's speed, not the plan's (`lead_room`): read at the plan's own
+    # speed, a plan could make itself obstructed by heading at a stopped
+    # vehicle fast, and be asked for no progress at all.
     unobstructed_now = And(
-        headway > limits.standstill_gap_m,
+        lead_room > limits.standstill_gap_m,
         obstruction > limits.liveness_clearance_m,
     )
 

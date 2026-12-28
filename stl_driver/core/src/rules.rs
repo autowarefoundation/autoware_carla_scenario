@@ -58,8 +58,13 @@ pub fn build_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
     // waiting for a legitimate reason is not reported as a failure to make
     // progress. Clearance to what can obstruct us, not to everything: a
     // stopped vehicle being gone round is passed close by on purpose.
+    // The lead obstructs a plan nearer it than following it takes, at the
+    // lead's speed, not the plan's (`LEAD_ROOM`): read at the plan's own
+    // speed, a plan from rest that waited 1.2 s and then sped at a parked
+    // truck 22 m ahead was obstructed by its own speed, kept the rule without
+    // moving, and the next replan waited again -- for good.
     let unobstructed_now = and(vec![
-        gt(col::HEADWAY_SLACK, limits.standstill_gap_m),
+        gt(col::LEAD_ROOM, limits.standstill_gap_m),
         gt(col::OBSTRUCTION, limits.liveness_clearance_m),
     ]);
 
