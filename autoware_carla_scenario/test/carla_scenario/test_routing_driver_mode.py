@@ -1815,7 +1815,7 @@ def test_a_spawn_whose_place_is_taken_takes_one_further_on_if_allowed(
     monkeypatch.setattr(
         spawn_module,
         "_taken",
-        lambda world, actor_id, x, y, yaw, hl, hw, ahead=0.0, z=0.0: (
+        lambda world, actor_id, x, y, yaw, hl, hw, ahead=0.0, z=0.0, offset=None: (
             5 if x < taken_until["m"] else -1
         ),
     )
@@ -1823,7 +1823,7 @@ def test_a_spawn_whose_place_is_taken_takes_one_further_on_if_allowed(
     monkeypatch.setattr(
         spawn_module,
         "_hold",
-        lambda world, actor_id, x, y, yaw, hl, hw, z: held.append(x),
+        lambda world, actor_id, x, y, yaw, hl, hw, z, offset=None: held.append(x),
     )
 
     def place(shift: float) -> Any:
@@ -2067,7 +2067,7 @@ def test_a_spawn_on_a_route_pose_shifts_along_the_lane_it_is_placed_on(
     monkeypatch.setattr(
         spawn_module,
         "_taken",
-        lambda world, actor_id, x, y, yaw, hl, hw, ahead=0.0, z=0.0: 5
+        lambda world, actor_id, x, y, yaw, hl, hw, ahead=0.0, z=0.0, offset=None: 5
         if x < 14.0
         else -1,
     )
@@ -2078,7 +2078,7 @@ def test_a_spawn_on_a_route_pose_shifts_along_the_lane_it_is_placed_on(
     monkeypatch.setattr(
         spawn_module,
         "_taken",
-        lambda world, actor_id, x, y, yaw, hl, hw, ahead=0.0, z=0.0: -1,
+        lambda world, actor_id, x, y, yaw, hl, hw, ahead=0.0, z=0.0, offset=None: -1,
     )
     assert action._place(None, 1, 2.0, 1.0) == (10.0, 0.0, 0.0, 90.0)  # type: ignore[arg-type]
 
@@ -2285,7 +2285,13 @@ def test_a_bicycle_spawn_checks_the_place_of_its_recorded_size(
     sizes: list[tuple[float, float]] = []
 
     def place(
-        self: Any, world: Any, actor_id: int, hl: float, hw: float, box: Any = None
+        self: Any,
+        world: Any,
+        actor_id: int,
+        hl: float,
+        hw: float,
+        box: Any = None,
+        offset: Any = None,
     ) -> Any:
         sizes.append((hl, hw))
         return (0.0, 0.0, 0.0, 0.0)
@@ -2815,7 +2821,7 @@ def test_a_spawn_at_speed_keeps_its_place_behind_one_driving_away(
     monkeypatch.setattr(
         spawn_module,
         "_taken",
-        lambda world, actor_id, x, y, yaw, hl, hw, ahead=0.0, z=0.0: (
+        lambda world, actor_id, x, y, yaw, hl, hw, ahead=0.0, z=0.0, offset=None: (
             5 if x <= ahead_x <= x + hl + ahead + 2.3 else -1
         ),
     )
