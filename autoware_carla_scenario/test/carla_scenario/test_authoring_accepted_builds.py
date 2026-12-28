@@ -17,7 +17,7 @@ from typing import Any, Iterator, Optional
 
 import pytest
 
-from autoware_carla_scenario.actions import SpawnAction
+from autoware_carla_scenario.actions import RoutingAction, SpawnAction
 from autoware_carla_scenario.authoring import compiler, registry
 from autoware_carla_scenario.authoring.builders import (
     instantiate_action,
@@ -1844,3 +1844,52 @@ def test_a_routing_card_refuses_a_lanelet_path_through_no_lanelet() -> None:
         _card("routing", "car", path_source="lanelets", lanelet_ids=[_LANELET])
     )
     assert "actions[0].lanelet_ids" not in [i.path for i in report.errors]
+
+
+@pytest.mark.parametrize("actor", ["car", "ped"])
+def test_a_routing_card_refuses_a_lanelet_path_through_a_lane_beside(
+    actor: str,
+) -> None:
+    """#4363: 243 is the lane beside 242, not after it, so the path jumped
+    from 242's end back to 243's start.  Built, it is refused naming the
+    pair, as a lanelet the map lacks is; a walker's card is checked alike."""
+    with pytest.raises(
+        ValueError, match="^lanelet 243 does not start where lanelet 242 ends "
+    ):
+        _build(_card("routing", actor, path_source="lanelets", lanelet_ids=[242, 243]))
+    with pytest.raises(ValueError, match="^lanelet 999999 is not on the map$"):
+        _build(
+            _card("routing", actor, path_source="lanelets", lanelet_ids=[242, 999999])
+        )
+
+
+def test_a_routing_card_builds_a_lanelet_path_through_consecutive_lanelets() -> None:
+    """242 and on through the junction along 460, which follows it."""
+    built = _build(
+        _card("routing", "car", path_source="lanelets", lanelet_ids=[242, 460])
+    )
+    assert isinstance(built, RoutingAction)
+    lanelets = [
+        v.position.lanelet_id
+        for v in built._trajectory.vertices
+        if isinstance(v.position, Lanelet2Pose)
+    ]
+    assert lanelets[0] == 242
+    assert lanelets[-1] == 460
+
+
+def test_a_walkers_routing_card_builds_a_lanelet_path_across_a_split_crosswalk() -> (
+    None
+):
+    """A crosswalk in two pieces, 124154 then 607, which share no points and
+    no routing graph links: the second starts 1.4 m on, so the path joins."""
+    built = _build(
+        _card("routing", "ped", path_source="lanelets", lanelet_ids=[124154, 607])
+    )
+    assert isinstance(built, RoutingAction)
+    lanelets = {
+        v.position.lanelet_id
+        for v in built._trajectory.vertices
+        if isinstance(v.position, Lanelet2Pose)
+    }
+    assert lanelets == {124154, 607}

@@ -85,7 +85,7 @@ FRAME_FIELDS = {"frame", "start_frame", "end_frame"}
 #: Fields holding a simulator id (an actor's or a traffic light's).
 ID_FIELDS = {"id", "actor", "ids"}
 #: Per-tick mappings keyed by a simulator id.
-ID_KEYED = {"control", "angular_velocity", "lights", "states"}
+ID_KEYED = {"control", "angular_velocity", "acceleration", "lights", "states"}
 
 
 def _one(directory: Path, pattern: str) -> Path:

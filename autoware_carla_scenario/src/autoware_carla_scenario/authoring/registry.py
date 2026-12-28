@@ -3934,7 +3934,10 @@ register_action_spec(
                 kind="lanelet_list",
                 default=None,
                 required=False,
-                help="The route, in the order it is driven.",
+                help=(
+                    "The route, in the order it is driven: each lanelet "
+                    "starts within 8 m of where the one before it ends."
+                ),
             ),
             FieldSpec(
                 name="speed_kmh",
@@ -6254,7 +6257,11 @@ register_condition_spec(
                 kind="lanelet_list",
                 default=None,
                 required=False,
-                help="For Lanelets: the route, in the order it is driven.",
+                help=(
+                    "For Lanelets: the route, in the order it is driven: "
+                    "each lanelet starts within 8 m of where the one before "
+                    "it ends."
+                ),
             ),
             FieldSpec(
                 name="route_speed_kmh",
