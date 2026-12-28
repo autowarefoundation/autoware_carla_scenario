@@ -943,8 +943,10 @@ class Entity(_Node):
     A ``motorcycle`` is an NPC vehicle on a motorcycle's blueprint
     (:class:`~autoware_carla_scenario.entity.MotorcycleEntity`): it does
     whatever a ``vehicle`` may, and its :attr:`vehicle_type` is by default
-    ``auto``, whichever motorcycle the running CARLA has.  A ``bicycle`` is
-    the same on a bicycle's blueprint
+    ``auto``, whichever motorcycle the running CARLA has -- or, with a
+    :attr:`size`, its motorcycle nearest that size (a range: one whose box
+    lies in it), chosen as a vehicle's is among the server's motorcycles.  A
+    ``bicycle`` is the same on a bicycle's blueprint
     (:class:`~autoware_carla_scenario.entity.BicycleEntity`).
 
     A vehicle other than the ego may have ``vehicle_type: auto`` and a

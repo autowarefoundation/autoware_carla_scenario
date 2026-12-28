@@ -1514,7 +1514,10 @@ straight ahead of it).
   refuses the case, `no blueprint fits <entity> on this server` (#4339).  The
   route search reads the most the width may be from `route.road_user_width_m`
   and a path's `width_m`, which whoever writes the document sets to it. `auto` without a size is a validation error, and so is a
-  size on an entity that names its blueprint: nothing would read it.
+  size on an entity that names its blueprint: nothing would read it. A
+  motorcycle or a bicycle with `vehicle_type: auto` and a `size` is chosen
+  the same way among the server's motorcycles or bicycles (their
+  `base_type`); without a size it is whichever one the server has.
 * A **pedestrian** names its walker blueprint, or is chosen by its age on the
   running CARLA: `vehicle_type: auto:child` is the first `walker.pedestrian.*`
   blueprint, by id, whose `age` attribute is `child` (0049 on CARLA 1.0, of
@@ -1540,11 +1543,21 @@ straight ahead of it).
 * A `motorcycle` (`kind: motorcycle`) is an NPC vehicle on a motorcycle's
   blueprint (`MotorcycleEntity`) and may do whatever a `vehicle` may. Its
   `vehicle_type` is `auto` by default: whichever motorcycle the running CARLA
-  has. It takes no size; a blueprint it names must be a motorcycle's, which
-  the run checks when it spawns it.
+  has. With a `size` it is chosen as a vehicle's `auto` is, but among the
+  server's motorcycles (`base_type` `motorcycle`): the one nearest the size,
+  or with ranges only one whose box lies in every range, nearest their
+  middles -- none is a refusal naming the entity. On mini-carla's
+  motorcycles (`yamaha.yzf` 2.19 x 0.866 m, `harley-davidson.low_rider`
+  2.35 x 0.766, `kawasaki.ninja` 2.044 x 0.796, `vespa.zx125` 1.818 x 0.866)
+  a range of length 1.65-2.615 m and width 0.615-0.96 m holds all four. A
+  blueprint it names must be a motorcycle's, which the run checks when it
+  spawns it.
 * A `bicycle` (`kind: bicycle`) is the same on a bicycle's blueprint
   (`BicycleEntity`, `base_type` `bicycle`): whichever bicycle the running
-  CARLA has by default, every action a `vehicle` may (a route follow along
+  CARLA has by default -- with a `size`, the one of its bicycles nearest it,
+  as a motorcycle's (of mini-carla's `diamondback.century` 1.656 x 0.582 m,
+  `gazelle.omafiets` 1.844 x 0.66 and `bh.crossbike` 1.51 x 0.866, a width
+  range of 0.43-0.6 m holds only the Diamondback) -- every action a `vehicle` may (a route follow along
   route poses, Spawn/Despawn, Set Speed, ...), and a `collision` condition's
   `target_type: BICYCLE` is a collision with one.
 

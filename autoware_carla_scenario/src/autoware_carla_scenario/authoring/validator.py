@@ -2401,10 +2401,11 @@ def _check_model(out: _Collector, path: str, entity: Entity) -> None:
     the answer arrives while the scenario is being written rather than as a
     failed spawn against a live server.
 
-    A motorcycle's ``auto`` is whichever motorcycle the running CARLA has, so
-    it needs no size and takes none.  Whether a named blueprint is a
-    motorcycle's only the server can say; it is refused when it is spawned.
-    A bicycle's alike.
+    A motorcycle's ``auto`` is whichever motorcycle the running CARLA has, or
+    with a size the motorcycle nearest it (a range: one whose box lies in
+    it), as a vehicle's is chosen; it needs no size.  Whether a named
+    blueprint is a motorcycle's only the server can say; it is refused when
+    it is spawned.  A bicycle's alike.
 
     A prop (:data:`PROP_KINDS`) is one ``static.prop.*`` blueprint, as a
     Spawn card's prop is held to (``SpawnAction``, #3298); a kind outside
@@ -2426,14 +2427,9 @@ def _check_model(out: _Collector, path: str, entity: Entity) -> None:
     wanted = BLUEPRINT_FAMILIES[kind]
     if entity.blueprint == AUTO_MODEL:
         if kind in ("motorcycle", "bicycle"):
-            if entity.size is not None:
-                out.error(
-                    f"{path}.size",
-                    f"A {kind} of vehicle_type: {AUTO_MODEL} is whichever "
-                    f"{kind} the server has, so the size would be ignored. "
-                    "Remove it.",
-                    entity.id,
-                )
+            # With a size, the server's one of its kind nearest it; with
+            # none, whichever it has.
+            pass
         elif kind != "vehicle":
             out.error(
                 f"{path}.vehicle_type",
