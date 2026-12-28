@@ -74,6 +74,10 @@ _DEFAULTS: dict[str, Any] = json.loads(_core.config_defaults())
 #: * ``vehicle.fuso.mitsubishi``: 0.060, 90 of 152 runs of 16 ontoweave
 #:   documents reached the ceiling (median 0.012; one run at 0.060, the rest
 #:   at most 0.023); 2 reached the floor, neither past it (#4321).
+#:
+#: A vehicle not here is driven only with its value given per run
+#: (``limits.accel_tracking_error_mps2``, measured with ``MEASURE_ERRORS
+#: accel``); `accel_tracking_error_mps2` refuses it.
 ACCEL_TRACKING_ERROR_MPS2: Mapping[str, float] = MappingProxyType(
     {
         "vehicle.mini.cooper": 0.054,
@@ -126,7 +130,10 @@ def accel_tracking_error_mps2(vehicle_type: str) -> float:
 #:   p99.9 0.38 m.
 #:
 #: ``vehicle.mini.cooper`` has no runs measured, and no campaign drives it
-#: (ontoweave's specs both name an ego, chosen by its size).
+#: (ontoweave's specs both name an ego, chosen by its size). A vehicle not
+#: here is driven only with its value given per run
+#: (``limits.ego_tracking_error_m``, measured with ``MEASURE_ERRORS
+#: position``); `ego_tracking_error_m` refuses it.
 EGO_TRACKING_ERROR_M: Mapping[str, float] = MappingProxyType(
     {
         "vehicle.fuso.mitsubishi": 0.942,
@@ -166,6 +173,10 @@ def ego_tracking_error_m(vehicle_type: str) -> float:
 #:   + 0 (-0.013 s), 137 runs of c64
 #:   (55 610 ticks; its logs have no acceleration, which is the centred
 #:   difference of the velocity).
+#:
+#: A vehicle not here is driven only with its value given per run
+#: (``limits.rss_response_s``, measured with ``MEASURE_ERRORS latency``);
+#: `rss_response_s` refuses it.
 RSS_RESPONSE_S: Mapping[str, float] = MappingProxyType(
     {
         "vehicle.fuso.mitsubishi": 0.15,
