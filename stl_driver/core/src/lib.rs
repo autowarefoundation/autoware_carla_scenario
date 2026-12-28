@@ -38,6 +38,7 @@ pub mod ruleset;
 pub mod signalling;
 pub mod signals;
 pub mod sobol;
+pub mod steering;
 pub mod stl;
 pub mod stop_sign;
 pub mod turning;

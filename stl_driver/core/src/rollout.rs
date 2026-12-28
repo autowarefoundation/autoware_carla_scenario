@@ -19,6 +19,7 @@ use crate::jsonf;
 use crate::perception::{ActorSlice, PADDING_DISTANCE_M};
 use crate::real::Real;
 use crate::signals::{col, saturate, Signal};
+use crate::steering::Plant;
 
 /// Four longitudinal acceleration knots plus two lateral control offsets.
 /// Small on purpose: the optimizer explores this space by quasi-random
@@ -590,39 +591,42 @@ pub fn kinematics<R: Real>(
     // far as the ego covers in the horizon at the speed it has (8 m at
     // least -- the floor of `offset_settle_m` -- and `offset_settle_m` at
     // most), or further, as far as keeps the curvature changing no faster
-    // than the tracker can steer ([`rate_bounded_span_m`]).
+    // than the ego's wheels can turn ([`rate_bounded_span_m`]; with no
+    // steering given, `base`).
+    let plant = config.steering.plant();
     let sextic = inputs.offset_slope0.map(|slope0| {
         let base = 8.0f64
             .max(inputs.speed0_mps.max(0.0) * horizon.duration_s())
             .min(reference);
-        let rate = config.limits.max_curvature_rate_per_m_per_s;
         // Where the path sets out bending: as the free path through the
         // plan's offsets would (the quartic with the ego's heading over
         // `base`), but no further from the curvature the ego is steering
-        // than the tracker can steer in the one plan interval (a row) it
-        // has before the plan after this one: at rest as under way, the
-        // wheels turn at their rate whether or not the ego moves.
+        // than its wheels turn in the one plan interval (a row) it has
+        // before the plan after this one ([`Plant::reachable`]): at rest as
+        // under way, the wheels turn at their rate whether or not the ego
+        // moves.
         let wanted = {
             let c1 = d0 + slope0 * base / 4.0;
             12.0 * (offsets[0].v() - 2.0 * c1 + d0) / (base * base)
         };
-        let step = rate * dt;
         let curve0 = inputs.offset_curve0;
         let shape = SetOut {
             d0,
             slope0,
-            curve0: wanted.clamp(curve0 - step, curve0 + step),
+            curve0: match &plant {
+                Some(p) => {
+                    let (lo, hi) = p.reachable(curve0, inputs.speed0_mps, dt);
+                    wanted.clamp(lo, hi)
+                }
+                None => wanted,
+            },
         };
         let profile: Vec<(f64, f64)> = std::iter::once((inputs.station0_m, inputs.speed0_mps))
             .chain(k.station.iter().zip(&k.speed).map(|(s, v)| (s.v(), v.v())))
             .collect();
-        let span = rate_bounded_span_m(
-            base,
-            &shape,
-            [offsets[0].v(), offsets[1].v()],
-            &profile,
-            rate,
-        );
+        let span = plant.as_ref().map_or(base, |p| {
+            rate_bounded_span_m(base, &shape, [offsets[0].v(), offsets[1].v()], &profile, p)
+        });
         let [c0, c1, c2] = shape.controls(span);
         (
             span,
@@ -723,34 +727,41 @@ fn sextic_at<R: Real>(c: &[R; 7], p: R, q: R, span: f64) -> (R, R, R) {
 
 /// The shortest span, from `base` on, over which the sextic that sets out
 /// as `shape` and passes `offsets` (its free control point, then the offset
-/// it settles at) changes its curvature no faster than `rate`, 1/(m s),
-/// along the plan's speed profile (`profile`: `(station, speed)` where it
-/// starts and at every row). `dk/dt = v d3`, with `d3` the third derivative
-/// of the offset along the route: a cubic Bernstein polynomial in the
-/// progress `p` along the span, `120 / span^3` times the control points'
-/// third differences. Between two rows its magnitude is no larger than the
-/// largest of the cubic's control points on that piece of the span (its
-/// blossom at the piece's ends), the speed no larger than the faster row's
-/// -- so the bound holds everywhere along the plan, by construction, not
-/// only at the rows. Past the span the path runs along the route, `d3`
-/// 0. Found by doubling, then bisecting to a part in 10^12. The route's
-/// own curvature is not in it: a route that turns faster than this is the
-/// route's.
+/// it settles at) changes its curvature no faster than the ego's wheels
+/// let it (`plant`, [`Plant::curvature_rate`]) along the plan's speed
+/// profile (`profile`: `(station, speed)` where it starts and at every
+/// row). `dk/dt = v d3`, with `d3` the third derivative of the offset along
+/// the route: a cubic Bernstein polynomial in the progress `p` along the
+/// span, `120 / span^3` times the control points' third differences; the
+/// curvature `d2`, a quartic, `30 / span^2` times their second ones.
+/// Between two rows `|d3|` is no larger than the largest of the cubic's
+/// control points on that piece of the span (its blossom at the piece's
+/// ends), the speed no larger than the faster row's, and the share of the
+/// lock the wheels have no smaller than the least between the two rows'
+/// speeds -- so the bound holds everywhere along the plan, by construction,
+/// not only at the rows. The rate is the falling one only on a piece where
+/// the curvature is sure to be shrinking: the quartic's control points on
+/// it all of one sign and the cubic's none of that sign; else the rising
+/// one. Past the span the path runs along the route, `d3` 0. Found by
+/// doubling, then bisecting to a part in 10^12. The route's own curvature
+/// is not in it: a route that turns faster than this is the route's.
 pub fn rate_bounded_span_m(
     base: f64,
     shape: &SetOut,
     offsets: [f64; 2],
     profile: &[(f64, f64)],
-    rate: f64,
+    plant: &Plant,
 ) -> f64 {
     let station0 = profile.first().map_or(0.0, |r| r.0);
     let keeps = |span: f64| -> bool {
         let [c0, c1, c2] = shape.controls(span);
         let (f, e) = (offsets[0], offsets[1]);
         let c = [c0, c1, c2, f, e, e, e];
-        let scale = 120.0 / (span * span * span);
+        let scale3 = 120.0 / (span * span * span);
         let b: [f64; 4] =
-            std::array::from_fn(|i| scale * (c[i + 3] - 3.0 * c[i + 2] + 3.0 * c[i + 1] - c[i]));
+            std::array::from_fn(|i| scale3 * (c[i + 3] - 3.0 * c[i + 2] + 3.0 * c[i + 1] - c[i]));
+        let scale2 = 30.0 / (span * span);
+        let k: [f64; 5] = std::array::from_fn(|i| scale2 * (c[i + 2] - 2.0 * c[i + 1] + c[i]));
         profile.windows(2).all(|w| {
             let at = |s: f64| ((s - station0) / span).clamp(0.0, 1.0);
             let (lo, hi) = (at(w[0].0), at(w[1].0));
@@ -758,15 +769,19 @@ pub fn rate_bounded_span_m(
                 return true;
             }
             let speed = w[0].1.max(w[1].1).max(0.0);
-            let largest = [
-                blossom(&b, [lo, lo, lo]),
-                blossom(&b, [lo, lo, hi]),
-                blossom(&b, [lo, hi, hi]),
-                blossom(&b, [hi, hi, hi]),
-            ]
-            .iter()
-            .fold(0.0f64, |m, x| m.max(x.abs()));
-            largest * speed <= rate
+            let d3 = piece(&b, lo, hi);
+            let d2 = piece(&k, lo, hi);
+            let largest = d3.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+            let sign = if d2.iter().all(|x| *x > 0.0) {
+                1.0
+            } else if d2.iter().all(|x| *x < 0.0) {
+                -1.0
+            } else {
+                0.0
+            };
+            let shrinking = sign != 0.0 && d3.iter().all(|x| sign * x <= 0.0);
+            let authority = plant.least_authority(w[0].1, w[1].1);
+            largest * speed <= plant.curvature_rate(authority, !shrinking)
         })
     };
     if keeps(base) {
@@ -788,18 +803,25 @@ pub fn rate_bounded_span_m(
     hi
 }
 
-/// The blossom (polar form) of the cubic Bernstein polynomial `b` at
-/// `t`: de Casteljau's steps, one parameter each. At `[a, a, b]` and the
-/// like, the control points of the cubic on `[a, b]`.
-fn blossom(b: &[f64; 4], t: [f64; 3]) -> f64 {
-    let mut level = b.to_vec();
-    for u in t {
-        level = level
-            .windows(2)
-            .map(|w| w[0] * (1.0 - u) + w[1] * u)
-            .collect();
+/// The blossom (polar form) of the Bernstein polynomial `b` at `lo` taken
+/// `N - 1 - his` times and `hi` `his` times: de Casteljau's steps, one
+/// parameter each. At `[a, a, b]` and the like, the control points of the
+/// polynomial on `[a, b]`.
+fn blossom<const N: usize>(b: &[f64; N], lo: f64, hi: f64, his: usize) -> f64 {
+    let mut level = *b;
+    for step in 0..N - 1 {
+        let u = if step < N - 1 - his { lo } else { hi };
+        for i in 0..N - 1 - step {
+            level[i] = level[i] * (1.0 - u) + level[i + 1] * u;
+        }
     }
     level[0]
+}
+
+/// The control points of the Bernstein polynomial `b` on `[lo, hi]`: its
+/// blossom at `lo` repeated, then `hi` taking over one at a time.
+fn piece<const N: usize>(b: &[f64; N], lo: f64, hi: f64) -> [f64; N] {
+    std::array::from_fn(|j| blossom(b, lo, hi, j))
 }
 
 /// Centreline point, unit tangent and curvature at a station
@@ -2124,7 +2146,7 @@ mod tests {
         let mut config = StlDriverConfig::default();
         config.limits.ego_length_m = 7.0;
         config.limits.ego_width_m = 2.5;
-        config.limits.max_curvature_per_m = 1.0 / 8.0;
+        config.limits.max_curvature_per_m = Some(1.0 / 8.0);
         let limits = &config.limits;
         let geometry = crate::passing::PassGeometry::new(&config);
         // The shift round a pedestrian at the kerb, taken on over the

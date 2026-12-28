@@ -23,6 +23,7 @@ use crate::perception::{disc_layout, discs_in_lane, shared_disc_count};
 use crate::rollout::abreast_gap_m;
 use crate::ruleset::RuleSet;
 use crate::signals::Signal;
+use crate::steering::Plant;
 use crate::Error;
 
 /// The constants the passing rules and the shift are written with.
@@ -534,7 +535,7 @@ pub(crate) const STALL_WIDEN_MPS: f64 = 0.5;
 
 /// The ego as passing sees it, from the config alone: its box, which
 /// `collision_free` judges it by (`rollout::clearance`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PassGeometry {
     /// Half the ego's width, m.
     pub ego_half_width_m: f64,
@@ -556,10 +557,14 @@ pub struct PassGeometry {
     pub footprint_max_inflation_m: f64,
     pub lead_capture_half_width_m: f64,
     /// The limits a move across is laid out within ([`taper_m`]): the
-    /// tightest the ego turns, 1/m, the lateral acceleration `comfort`
-    /// allows, m/s^2, and the acceleration `makes_progress` paces the ego
-    /// at, m/s^2.
-    pub max_curvature_per_m: f64,
+    /// tightest the specification lets the ego turn, 1/m (`None`: no
+    /// bound), and its wheels' steering (`None`: not given) -- the ego
+    /// turns no tighter than either at the speed
+    /// ([`PassGeometry::max_curvature_at`]) -- the lateral acceleration
+    /// `comfort` allows, m/s^2, and the acceleration `makes_progress` paces
+    /// the ego at, m/s^2.
+    pub max_curvature_per_m: Option<f64>,
+    pub steering: Option<Plant>,
     pub max_lat_accel_mps2: f64,
     pub pace_accel_mps2: f64,
     /// `Limits::stopping_terms`: a comfortable stop from `v` takes
@@ -586,6 +591,7 @@ impl PassGeometry {
             footprint_max_inflation_m: limits.footprint_max_inflation_m,
             lead_capture_half_width_m: limits.lead_capture_half_width_m,
             max_curvature_per_m: limits.max_curvature_per_m,
+            steering: config.steering.plant(),
             max_lat_accel_mps2: limits.max_lat_accel_mps2,
             pace_accel_mps2: limits.pace_accel_mps2,
             stop_brake_mps2: limits.stopping_terms().0,
@@ -594,23 +600,58 @@ impl PassGeometry {
         }
     }
 
+    /// The tightest the ego may turn at `speed_mps`, 1/m: the less of the
+    /// specification's bound and its wheels' at the speed
+    /// (`StlDriverConfig::max_curvature_at`); infinite with neither.
+    pub fn max_curvature_at(&self, speed_mps: f64) -> f64 {
+        let spec = self.max_curvature_per_m.unwrap_or(f64::INFINITY);
+        let wheels = self
+            .steering
+            .as_ref()
+            .map_or(f64::INFINITY, |p| p.max_curvature_at(speed_mps));
+        spec.min(wheels)
+    }
+
     /// How far the ego travels moving `across_m` sideways, setting out at
-    /// `speed_mps` (`taper_m`): see [`taper_m`].
+    /// `speed_mps` ([`taper_m`]), turning no tighter than it may at the
+    /// speed it has reached by the taper's end -- the fastest along it, and
+    /// where its wheels have the least lock: the length and that speed
+    /// found together, the length growing (and the bound tightening) step
+    /// by step until neither moves, m.
     pub fn taper_m(&self, across_m: f64, speed_mps: f64) -> f64 {
-        taper_m(
-            across_m,
-            speed_mps,
-            self.max_curvature_per_m,
-            self.max_lat_accel_mps2,
-            self.pace_accel_mps2,
-        )
+        let v = speed_mps.max(0.0);
+        let length_at = |k: f64| {
+            taper_m(
+                across_m,
+                speed_mps,
+                k,
+                self.max_lat_accel_mps2,
+                self.pace_accel_mps2,
+            )
+        };
+        let mut k = self.max_curvature_at(v);
+        let mut length = length_at(k);
+        for _ in 0..64 {
+            let end_speed = (v * v + 2.0 * self.pace_accel_mps2 * length).sqrt();
+            let tighter = self.max_curvature_at(end_speed);
+            if tighter >= k {
+                break;
+            }
+            k = tighter;
+            let longer = length_at(k);
+            if longer - length <= longer * 1e-12 {
+                return longer;
+            }
+            length = longer;
+        }
+        length
     }
 
     /// The shortest a move `across_m` sideways can be at all: at a crawl,
-    /// turning as tightly as the ego can ([`taper_m`] at rest, its
+    /// turning as tightly as the ego can at rest ([`taper_m`] at rest, its
     /// curvature bound alone), m.
     pub fn tightest_taper_m(&self, across_m: f64) -> f64 {
-        std::f64::consts::PI * (across_m.abs() / (2.0 * self.max_curvature_per_m)).sqrt()
+        std::f64::consts::PI * (across_m.abs() / (2.0 * self.max_curvature_at(0.0))).sqrt()
     }
 
     /// Room a comfortable stop from `speed_mps` takes, m
@@ -705,7 +746,8 @@ impl PassGeometry {
 /// pass lays its shift out in (`taper_m`), setting out at `speed_mps` and
 /// speeding up at `pace_accel_mps2` all the way, m: half a cosine wave, the
 /// offset `A (1 - cos(pi s / L)) / 2`, whose curvature peaks at
-/// `A pi^2 / 2 L^2`. It turns no tighter than `max_curvature_per_m`, and at
+/// `A pi^2 / 2 L^2`. It turns no tighter than `max_curvature_per_m` (no
+/// bound if infinite), and at
 /// the speed it has reached by its end its lateral acceleration is within
 /// `max_lat_accel_mps2`: `L >= pi sqrt(A / 2 k)` and
 /// `A pi^2 (v^2 + 2 a L) <= 2 a_lat L^2`.
@@ -1200,15 +1242,15 @@ mod tests {
     use crate::perception::{footprint_discs, slice_layout};
     use crate::rollout::{box_distance, ActorShape, EgoBox};
 
-    /// A made-up bus (7.0 m x 2.5 m,
-    /// turning no tighter than 8.0 m) on the campaign's settings: the
+    /// A made-up bus (7.0 m x 2.5 m, turning no tighter than 8.0 m) on
+    /// NBS-NEAR-1's campaign settings: the
     /// required lateral gap (1.0 m) as both `side_margin_m` and
     /// `collision_margin_m`, its acceleration and deceleration bounds.
     fn bus() -> StlDriverConfig {
         let mut config = StlDriverConfig::default();
         config.limits.ego_length_m = 7.0;
         config.limits.ego_width_m = 2.5;
-        config.limits.max_curvature_per_m = 1.0 / 8.0;
+        config.limits.max_curvature_per_m = Some(1.0 / 8.0);
         config.limits.max_accel_mps2 = 1.0;
         config.limits.max_decel_mps2 = 2.5;
         config.limits.pace_accel_mps2 = 1.0 - config.limits.accel_tracking_error_mps2;
@@ -1316,6 +1358,8 @@ mod tests {
         config.passing.side_margin_m = 0.6;
         config.limits.ego_width_m = 2.096;
         config.limits.ego_length_m = 4.552;
+        // A made-up specification: a 4 m turning radius.
+        config.limits.max_curvature_per_m = Some(0.25);
         let geometry = PassGeometry::new(&config);
         let passing = &config.passing;
         let route: Vec<P2> = (0..120).map(|i| [i as f64, 0.0]).collect();

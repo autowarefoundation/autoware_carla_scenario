@@ -37,7 +37,7 @@ const TIME_NOW_US: i64 = 1_700_000_000_000_000;
 /// a vehicle that tracks its plan exactly. The geometry they check is the
 /// same at any clearance; the numbers they quote are at that one.
 fn config() -> StlDriverConfig {
-    let mut config = StlDriverConfig::default();
+    let mut config = common::ego_config();
     config.limits.collision_margin_m = 0.6;
     config.limits.ego_tracking_error_m = 0.0;
     config.passing.side_margin_m = 0.6;
@@ -1491,7 +1491,7 @@ fn taper_peaks(across: f64, v0: f64, length: f64, pace: f64) -> (f64, f64) {
 fn a_taper_is_as_short_as_the_turning_and_lateral_limits_allow() {
     let limits = config().limits;
     let (kappa, a_lat, pace) = (
-        limits.max_curvature_per_m,
+        limits.max_curvature_per_m.unwrap(),
         limits.max_lat_accel_mps2,
         limits.pace_accel_mps2,
     );

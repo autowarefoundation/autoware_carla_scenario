@@ -14,6 +14,7 @@ use crate::crosswalk::Crosswalk;
 use crate::passing::Passing;
 use crate::road_users::RoadUsers;
 use crate::signalling::Signalling;
+use crate::steering::Steering;
 use crate::stop_sign::StopSign;
 use crate::turning::Turning;
 use crate::Error;
@@ -99,11 +100,6 @@ pub const EGO_TRACKING_ERROR_DEFAULT_M: f64 = 0.942;
 /// waits to be seen, the 0.1 s longest interval between plans and no lag,
 /// for fuso).
 pub const RSS_RESPONSE_DEFAULT_S: f64 = 0.15;
-
-/// The default [`Limits::max_curvature_rate_per_m_per_s`], 1/(m s): the
-/// least derived of any vehicle (`vehicle.fuso.mitsubishi`, 1.08;
-/// `stl_driver.config.CURVATURE_RATE_MAX_PER_M_PER_S`).
-pub const CURVATURE_RATE_DEFAULT_PER_M_PER_S: f64 = 1.08;
 
 /// The physical and legal envelope the rules assert.
 ///
@@ -223,21 +219,15 @@ pub struct Limits {
     pub max_jerk_mps3: f64,
     #[serde(with = "crate::jsonf::num")]
     pub max_lat_accel_mps2: f64,
-    /// The tightest the ego can turn, 1/m: the reciprocal of its smallest
-    /// turning radius (its wheelbase over the tangent of its full steering
-    /// lock). A move across, round a parked vehicle, is laid out no tighter
-    /// than this, at any speed (`passing::taper_m`).
-    #[serde(with = "crate::jsonf::num")]
-    pub max_curvature_per_m: f64,
-    /// The fastest the path's curvature may change as the ego drives it,
-    /// 1/(m s): `dk/dt = dk/ds * v`, what the tracker can steer through at
-    /// its steering-rate limit. A property of the vehicle and of what tracks
-    /// the plan, derived, not chosen (per vehicle,
-    /// `stl_driver.config.CURVATURE_RATE_MAX_PER_M_PER_S`); the default is
-    /// the least derived. A plan's lateral path keeps within it by
-    /// construction ([`crate::rollout::kinematics`]).
-    #[serde(with = "crate::jsonf::num")]
-    pub max_curvature_rate_per_m_per_s: f64,
+    /// The tightest the specification lets the ego turn, 1/m: the
+    /// reciprocal of the smallest turning radius it gives the ego's vehicle.
+    /// The scenario's, never the driver's: `None` by default, and a session
+    /// refuses an ego without it (`stl_driver.config.STLDriverConfig.check_ego`).
+    /// The ego turns no tighter than this nor than its own wheels let it
+    /// at the speed ([`StlDriverConfig::max_curvature_at`]); a move across,
+    /// round a parked vehicle, is laid out within both (`passing::taper_m`).
+    #[serde(with = "crate::jsonf::opt")]
+    pub max_curvature_per_m: Option<f64>,
     /// The hardest a plan may brake, beyond `max_decel_mps2`: only a plan
     /// the search turns to when no comfortable one keeps the hard rules
     /// ([`crate::rollout::Envelope::Emergency`]), and the fallback plan.
@@ -389,8 +379,7 @@ impl Default for Limits {
             max_jerk_mps3: 4.0,
             max_lat_accel_mps2: 2.5,
             // A 2.8 m wheelbase at 35 degrees of lock.
-            max_curvature_per_m: 0.25,
-            max_curvature_rate_per_m_per_s: CURVATURE_RATE_DEFAULT_PER_M_PER_S,
+            max_curvature_per_m: None,
             emergency_decel_mps2: 7.0,
             plan_bound_inset: 0.98,
             accel_tracking_error_mps2: 0.054,
@@ -567,11 +556,6 @@ impl Limits {
             ("max_decel_mps2", self.max_decel_mps2),
             ("max_jerk_mps3", self.max_jerk_mps3),
             ("max_lat_accel_mps2", self.max_lat_accel_mps2),
-            ("max_curvature_per_m", self.max_curvature_per_m),
-            (
-                "max_curvature_rate_per_m_per_s",
-                self.max_curvature_rate_per_m_per_s,
-            ),
             ("emergency_decel_mps2", self.emergency_decel_mps2),
             // Magnitudes, as `max_decel_mps2` is: at zero or below the speed
             // reference never slows (or never speeds up), and NaN poisons
@@ -583,6 +567,14 @@ impl Limits {
                 return Err(Error::new(format!(
                     "{name} must be positive, got {}",
                     py_float(value)
+                )));
+            }
+        }
+        if let Some(k) = self.max_curvature_per_m {
+            if !k.is_finite() || k <= 0.0 {
+                return Err(Error::new(format!(
+                    "max_curvature_per_m must be positive, got {}",
+                    py_float(k)
                 )));
             }
         }
@@ -766,6 +758,9 @@ pub struct StlDriverConfig {
     /// What other road users may do sideways, by kind: the bounds of the
     /// RSS lateral safe distance (`road_users`). None by default.
     pub road_users: RoadUsers,
+    /// The ego's steering, as its physics control gives it
+    /// ([`crate::steering`]). None by default.
+    pub steering: Steering,
     /// Spacing of the resampled route table. Uniform on purpose: it turns
     /// the station lookup into index arithmetic.
     #[serde(with = "crate::jsonf::num")]
@@ -789,6 +784,7 @@ impl Default for StlDriverConfig {
             stop_sign: StopSign::default(),
             crosswalk: Crosswalk::default(),
             road_users: RoadUsers::default(),
+            steering: Steering::default(),
             route_table_ds_m: 1.0,
             route_table_margin_m: 20.0,
         }
@@ -796,6 +792,19 @@ impl Default for StlDriverConfig {
 }
 
 impl StlDriverConfig {
+    /// The tightest the ego may turn at `speed_mps`, 1/m: the less of the
+    /// specification's bound (`limits.max_curvature_per_m`) and its wheels'
+    /// at the speed (`steering`, [`crate::steering::Plant::max_curvature_at`]);
+    /// infinite with neither given.
+    pub fn max_curvature_at(&self, speed_mps: f64) -> f64 {
+        let spec = self.limits.max_curvature_per_m.unwrap_or(f64::INFINITY);
+        let wheels = self
+            .steering
+            .plant()
+            .map_or(f64::INFINITY, |p| p.max_curvature_at(speed_mps));
+        spec.min(wheels)
+    }
+
     /// The ego's collision discs, as offsets from the rig origin (shifted
     /// forward from the body centre by `ego_rear_axle_to_centre_m`), and
     /// their shared radius.
@@ -919,7 +928,7 @@ impl StlDriverConfig {
     }
 
     /// Each section's own checks, by the name of the section.
-    fn section_checks(&self) -> [(&'static str, Result<(), Error>); 9] {
+    fn section_checks(&self) -> [(&'static str, Result<(), Error>); 10] {
         [
             ("horizon", self.horizon.validate()),
             ("limits", self.limits.validate()),
@@ -930,6 +939,7 @@ impl StlDriverConfig {
             ("stop_sign", self.stop_sign.validate()),
             ("crosswalk", self.crosswalk.validate()),
             ("road_users", self.road_users.validate()),
+            ("steering", self.steering.validate()),
         ]
     }
 
@@ -1187,7 +1197,11 @@ fn whole_setting(number: Numeric, value: &Value, place: &str) -> Result<Value, E
 }
 
 /// The settings that take `None` as well as a number.
-const OPTIONAL: [&str; 2] = [".optimizer.time_budget_s", ".turning.speed_mps"];
+const OPTIONAL: [&str; 3] = [
+    ".optimizer.time_budget_s",
+    ".turning.speed_mps",
+    ".limits.max_curvature_per_m",
+];
 
 fn setting(current: &Value, value: &Value, place: &str) -> Result<Value, Error> {
     if current.is_object() {
@@ -1197,6 +1211,17 @@ fn setting(current: &Value, value: &Value, place: &str) -> Result<Value, Error> 
     // typed by that, not by what they hold now.
     if value.is_null() && (current.is_null() || OPTIONAL.iter().any(|o| place.ends_with(o))) {
         return Ok(Value::Null);
+    }
+    // The steering curve, a list of `[km/h, share]` pairs or `None`: its
+    // pairs are checked as it is read (`Steering::validate`).
+    if place.ends_with(".steering.curve") {
+        if value.is_null() || value.is_array() {
+            return Ok(value.clone());
+        }
+        return Err(Error::new(format!(
+            "{place} must be a list of [km/h, share] pairs, got {}",
+            py_repr(value)
+        )));
     }
     let expected = if current.is_null() {
         "float"

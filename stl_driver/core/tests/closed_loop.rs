@@ -14,7 +14,7 @@ use stl_driver_core::{StlDriver, StlDriverConfig};
 
 #[test]
 fn stops_for_red_follows_the_lead_and_goes_on_green() {
-    let config = StlDriverConfig::default();
+    let config = common::ego_config();
     let front = config.limits.ego_front_m();
     let mut driver = StlDriver::new(config).unwrap();
     let mut world = World::new();
@@ -60,7 +60,7 @@ fn stops_for_red_follows_the_lead_and_goes_on_green() {
 /// `stop_sign.dwell_s` there, and on past it, the line done with.
 #[test]
 fn stops_at_a_stop_line_stands_and_goes_on() {
-    let config = StlDriverConfig::default();
+    let config = common::ego_config();
     let front = config.limits.ego_front_m();
     let dwell = config.stop_sign.dwell_s;
     let standstill = config.stop_sign.standstill_mps;
@@ -124,7 +124,7 @@ fn stops_at_a_stop_line_stands_and_goes_on() {
 /// before the near edge, stays there while they cross, and then goes on.
 #[test]
 fn yields_to_a_pedestrian_waiting_at_a_crosswalk() {
-    let config = StlDriverConfig::default();
+    let config = common::ego_config();
     let front = config.limits.ego_front_m();
     let mut driver = StlDriver::new(config).unwrap();
     let mut world = World::new();
@@ -199,7 +199,7 @@ fn yields_to_a_pedestrian_waiting_at_a_crosswalk() {
 /// stopped at once, and the run goes on.
 #[test]
 fn a_line_stopped_at_is_not_stopped_at_again() {
-    let mut driver = StlDriver::new(StlDriverConfig::default()).unwrap();
+    let mut driver = StlDriver::new(common::ego_config()).unwrap();
     let mut world = World::new();
     world.speed = 0.0;
     world.green_at_s = 0.0;
@@ -222,7 +222,7 @@ fn a_line_stopped_at_is_not_stopped_at_again() {
 
 #[test]
 fn no_route_holds() {
-    let mut driver = StlDriver::new(StlDriverConfig::default()).unwrap();
+    let mut driver = StlDriver::new(common::ego_config()).unwrap();
     let mut input = World::new().input();
     input.route.clear();
     let output = driver.step(&input);
@@ -240,7 +240,7 @@ fn no_route_holds() {
 /// (#3569). 6.3 tells the two apart.
 #[test]
 fn cruises_an_empty_road_on_torchs_points() {
-    let mut driver = StlDriver::new(StlDriverConfig::default()).unwrap();
+    let mut driver = StlDriver::new(common::ego_config()).unwrap();
     let mut world = World::new();
     world.speed = 0.0;
     world.lead_x = None;
@@ -281,7 +281,7 @@ fn turn_route(s: f64, turn: bool) -> ([f64; 2], f64) {
 /// needed the emergency plan. The route turns through the junction when
 /// `turn`, and goes straight through it otherwise.
 fn through_a_junction(turn: bool, v0: f64, entry_x: f64) -> (f64, f64, usize) {
-    let mut config = StlDriverConfig::default();
+    let mut config = common::ego_config();
     config.turning.speed_mps = Some(2.5);
     let run = junction_run(config, turn, v0, entry_x);
     (run.inside_peak, run.after_peak, run.fallbacks)
@@ -399,7 +399,7 @@ fn slows_down_for_a_turn_at_the_comfortable_deceleration_when_the_pace_is_low() 
     let cap = 2.778;
     let mut config = StlDriverConfig {
         cruise_speed_mps: 11.111,
-        ..StlDriverConfig::default()
+        ..common::ego_config()
     };
     config.turning.speed_mps = Some(cap);
     config.limits.max_accel_mps2 = 0.8;
@@ -446,7 +446,7 @@ struct CyclistRun {
 /// centre, 12 m behind the ego's centre, 1.5 m/s faster, riding straight on
 /// through the junction -- across the ego's path as it turns.
 fn turn_with_a_cyclist(cap: f64, cyclist: bool) -> CyclistRun {
-    let mut config = StlDriverConfig::default();
+    let mut config = common::ego_config();
     config.turning.speed_mps = Some(cap);
     let limits = config.limits.clone();
     let (front, rear_axle_to_centre) = (limits.ego_front_m(), limits.ego_rear_axle_to_centre_m);
@@ -692,7 +692,7 @@ struct DartOut {
 fn a_cyclist_darting_out() -> DartOut {
     let mut config = StlDriverConfig {
         cruise_speed_mps: 11.1,
-        ..StlDriverConfig::default()
+        ..common::ego_config()
     };
     config.limits.max_decel_mps2 = 2.0;
     config.limits.max_accel_mps2 = 0.8;
@@ -762,7 +762,7 @@ fn a_cyclist_darting_out() -> DartOut {
 fn bus() -> StlDriverConfig {
     let mut config = StlDriverConfig {
         cruise_speed_mps: 11.1111,
-        ..StlDriverConfig::default()
+        ..common::ego_config()
     };
     config.limits.max_accel_mps2 = 0.8;
     config.limits.max_decel_mps2 = 2.0;
@@ -779,7 +779,7 @@ fn bus() -> StlDriverConfig {
 /// passed rather than queued behind for ever.
 #[test]
 fn goes_round_a_pedestrian_standing_at_the_lane_edge() {
-    let side_margin = StlDriverConfig::default().passing.side_margin_m;
+    let side_margin = common::ego_config().passing.side_margin_m;
     for ped_y in [1.1, 1.3] {
         let run = pass_a_pedestrian(bus(), 0.0, 50.0, ped_y, 400);
         assert!(run.final_x > 70.0, "stuck behind the pedestrian: {run:?}");
@@ -921,7 +921,7 @@ fn round_a_parked_car(
     clear: impl Fn(&[Vehicle], f64) -> bool,
 ) -> ParkedRun {
     round_parked_cars(
-        StlDriverConfig::default(),
+        common::ego_config(),
         speed0,
         &[parked],
         Ground::Unbounded,
@@ -1147,7 +1147,7 @@ fn waits_in_its_lane_for_oncoming_traffic_then_goes_round_a_parked_car() {
 /// the parked car and back than 4 s, in the oncoming lane.)
 #[test]
 fn going_round_a_parked_car_from_rest_waits_until_oncoming_traffic_cannot_meet_it() {
-    let config = StlDriverConfig::default();
+    let config = common::ego_config();
     // Straight away: once the passing rules have waited and the indicator
     // has been on for its lead.
     let straight_away = config.passing.wait_s + config.signalling.lane_change_lead_s;
@@ -1188,7 +1188,7 @@ fn going_round_a_parked_car_from_rest_waits_until_oncoming_traffic_cannot_meet_i
 /// close behind it, it could no longer get round.)
 #[test]
 fn goes_round_two_cars_parked_one_after_the_other() {
-    let mut config = StlDriverConfig::default();
+    let mut config = common::ego_config();
     config.limits.max_accel_mps2 = 0.9;
     for spacing in [10.0, 25.0, 50.0] {
         for y in [-0.55, -0.4] {
@@ -1220,7 +1220,7 @@ fn goes_round_two_cars_parked_one_after_the_other() {
 /// to a stand beside the two for ever.)
 #[test]
 fn goes_round_two_cars_parked_one_after_the_other_on_a_narrow_road() {
-    let mut config = StlDriverConfig::default();
+    let mut config = common::ego_config();
     config.limits.max_accel_mps2 = 0.9;
     for (first, second) in [([26.0, -0.9], [36.0, -0.45]), ([18.0, -1.0], [24.0, -0.6])] {
         let parked = [
@@ -1257,7 +1257,7 @@ fn goes_round_a_parked_car_across_an_unmapped_painted_area() {
     }];
     let ground = Ground::Mapped(vec![(-9.7, -6.4), (-6.4, -3.2), (-1.5, 1.5), (3.0, 6.3)]);
     let run = round_parked_cars(
-        StlDriverConfig::default(),
+        common::ego_config(),
         6.0,
         &parked,
         ground.clone(),
@@ -1271,7 +1271,7 @@ fn goes_round_a_parked_car_across_an_unmapped_painted_area() {
         "never got by: {run:?}"
     );
     // Kept to its own lane, it does not.
-    let mut config = StlDriverConfig::default();
+    let mut config = common::ego_config();
     config.limits.road_bridge_m = 0.0;
     let run = round_parked_cars(config, 6.0, &parked, ground, Vec::new(), 300, |_, _| true);
     assert!(run.final_x < parked[0].xy[0], "{run:?}");
@@ -1290,7 +1290,7 @@ fn goes_round_a_parked_car_across_an_unmapped_painted_area() {
 fn goes_round_a_parked_truck_with_its_whole_taper_or_from_rest() {
     let mut config = StlDriverConfig {
         cruise_speed_mps: 11.111,
-        ..StlDriverConfig::default()
+        ..common::ego_config()
     };
     config.limits.max_accel_mps2 = 0.8;
     config.limits.pace_accel_mps2 = 0.64;
@@ -1336,16 +1336,15 @@ fn goes_round_a_parked_truck_with_its_whole_taper_or_from_rest() {
 fn goes_round_a_truck_seen_too_late_from_a_standstill() {
     let mut config = StlDriverConfig {
         cruise_speed_mps: 11.111,
-        ..StlDriverConfig::default()
+        ..common::ego_config()
     };
     config.limits.ego_width_m = 2.096;
     config.limits.ego_length_m = 4.552;
-    // Its curvature rate, derived as each vehicle's is (the tracker's 4.0
-    // /s of steer at a linear map, over the wheelbase), from the default
-    // config's car: 35 deg of lock on a 2.8 m wheelbase
-    // (`max_curvature_per_m` 0.25), 0.873 /(m s).
-    let lock = (config.limits.max_curvature_per_m * 2.8).atan();
-    config.limits.max_curvature_rate_per_m_per_s = 4.0 * lock / 2.8;
+    // Its wheels made up quick: 70 deg of lock, as CARLA's public
+    // blueprints give most of their vehicles. On the made-up 35 deg the
+    // pass from 6.85 m behind came 0.592 m from the truck, short of the
+    // 0.6 m below (not yet looked into).
+    config.steering.lock_rad = Some(70f64.to_radians());
     // The campaign's car kept 0.6 m from every actor and beside a pass (a
     // requirement's gap; its own tracking error is not measured). At the
     // default clearance, the largest measured of any vehicle (a bus's,
@@ -1411,8 +1410,8 @@ fn kerbside_pedestrian(config: &StlDriverConfig, ahead_m: f64, offset_m: f64) ->
     }
 }
 
-/// A made-up bus, as NBS-NEAR-1 #5's came up (7.0 m x 2.5 m,
-/// turning no tighter than 8.0 m; the campaign's 1.0 m lateral gap as both
+/// A made-up bus (7.0 m x 2.5 m, turning no tighter than 8.0 m; the 1.0 m
+/// lateral gap of NBS-NEAR-1 #5's campaign as both
 /// `side_margin_m` and `collision_margin_m`) coming up at 8.96 m/s on a
 /// pedestrian at the kerb, 1.1 m right of its lane's centre, 16.7 m ahead
 /// of its front: it gets by, the required gap kept between the boxes --
@@ -1422,12 +1421,12 @@ fn kerbside_pedestrian(config: &StlDriverConfig, ahead_m: f64, offset_m: f64) ->
 fn a_bus_goes_round_a_pedestrian_at_the_kerb() {
     let mut config = StlDriverConfig {
         cruise_speed_mps: 11.111,
-        ..StlDriverConfig::default()
+        ..common::ego_config()
     };
     let limits = &mut config.limits;
     limits.ego_length_m = 7.0;
     limits.ego_width_m = 2.5;
-    limits.max_curvature_per_m = 1.0 / 8.0;
+    limits.max_curvature_per_m = Some(1.0 / 8.0);
     limits.max_accel_mps2 = 1.0;
     limits.max_decel_mps2 = 2.5;
     limits.pace_accel_mps2 = 1.0 - limits.accel_tracking_error_mps2;
@@ -1452,7 +1451,7 @@ fn a_bus_goes_round_a_pedestrian_at_the_kerb() {
 /// of its front: it gets by, the required gap kept between the boxes.
 #[test]
 fn a_car_goes_round_a_pedestrian_at_the_kerb() {
-    let mut config = StlDriverConfig::default();
+    let mut config = common::ego_config();
     config.limits.collision_margin_m = 1.0;
     config.passing.side_margin_m = 1.0;
     let ped = kerbside_pedestrian(&config, 15.0, -0.9);

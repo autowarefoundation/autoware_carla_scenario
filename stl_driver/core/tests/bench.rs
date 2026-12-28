@@ -6,12 +6,12 @@ mod common;
 use std::time::Instant;
 
 use common::World;
-use stl_driver_core::{StlDriver, StlDriverConfig};
+use stl_driver_core::StlDriver;
 
 #[test]
 #[ignore]
 fn bench_step() {
-    let mut driver = StlDriver::new(StlDriverConfig::default()).unwrap();
+    let mut driver = StlDriver::new(common::ego_config()).unwrap();
     let mut world = World::new();
     let mut times = Vec::new();
     for _ in 0..200 {

@@ -16,18 +16,17 @@ import pytest
 
 from stl_driver.config import (
     ACCEL_TRACKING_ERROR_MPS2,
-    CURVATURE_RATE_MAX_PER_M_PER_S,
     EGO_TRACKING_ERROR_M,
     RSS_RESPONSE_S,
     Horizon,
     Limits,
     OptimizerConfig,
     RoadUsers,
+    Steering,
     STLDriverConfig,
     accel_tracking_error_mps2,
     config_from_mapping,
     config_to_json,
-    curvature_rate_max_per_m_per_s,
     ego_tracking_error_m,
     rss_response_s,
 )
@@ -298,15 +297,55 @@ def test_each_vehicle_has_its_own_response_time():
         rss_response_s("vehicle.tesla.model3")
 
 
-def test_each_vehicle_has_its_own_curvature_rate():
-    """How fast a plan's path may bend is the vehicle's: the tracker's
-    steering rate times its lock over its wheelbase; the default is the
-    least derived."""
-    assert curvature_rate_max_per_m_per_s("vehicle.fuso.mitsubishi") == 1.08
-    assert round(4.0 * math.radians(70.0) / 4.5340005980152025, 2) == 1.08
-    assert Limits().max_curvature_rate_per_m_per_s == min(CURVATURE_RATE_MAX_PER_M_PER_S.values())
-    with pytest.raises(KeyError, match=r"vehicle\.tesla\.model3 is not measured.*steering"):
-        curvature_rate_max_per_m_per_s("vehicle.tesla.model3")
+#: A made-up vehicle's steering: none of it any real vehicle's.
+MADE_UP_STEERING = {
+    "lock_rad": math.radians(40.0),
+    "wheelbase_m": 3.0,
+    "curve": ((0.0, 1.0), (50.0, 0.5)),
+    "input_rate_rise_per_s": 2.0,
+    "input_rate_fall_per_s": 4.0,
+}
+
+
+@pytest.mark.ego_turning_checked
+def test_the_egos_turning_is_the_vehicles_and_the_specifications():
+    """How tight and how fast the ego's path may bend has no default: its
+    steering is its vehicle's, lent as the session starts, and the tightest
+    turn its specification's; a session without either is refused, and
+    steering is given all or not at all."""
+    assert Steering().missing() == tuple(MADE_UP_STEERING)
+    assert Limits().max_curvature_per_m is None
+    with pytest.raises(ValueError, match=r"steering.*curve not given"):
+        Steering(**{**MADE_UP_STEERING, "curve": None})
+    with pytest.raises(ValueError, match=r"increasing speed"):
+        Steering(**{**MADE_UP_STEERING, "curve": ((20.0, 1.0), (10.0, 0.5))})
+    with pytest.raises(ValueError, match=r"lock_rad must be finite and positive"):
+        Steering(**{**MADE_UP_STEERING, "lock_rad": 0.0})
+    with pytest.raises(ValueError, match=r"the ego's steering is not given"):
+        STLDriverConfig().check_ego()
+    steered = STLDriverConfig(steering=Steering(**MADE_UP_STEERING))
+    with pytest.raises(ValueError, match=r"limits\.max_curvature_per_m is not given"):
+        steered.check_ego()
+    from dataclasses import replace
+
+    ready = replace(steered, limits=replace(steered.limits, max_curvature_per_m=0.2))
+    ready.check_ego()
+    # Through the core and back, as a settings file gives it.
+    assert config_from_mapping({"steering": dict(MADE_UP_STEERING)}).steering == Steering(
+        **MADE_UP_STEERING
+    )
+
+    from carla_driver_interface.driver import SessionState
+
+    policy = EgoPolicy(config={"limits": {"max_curvature_per_m": 0.2}})
+    session = SessionState(uuid="lent", seed=0, scene_id="t", cameras={})
+    with pytest.raises(ValueError, match=r"the ego's steering is not given"):
+        policy.on_session_start(session)
+    policy.lend_vehicle_steering("lent", MADE_UP_STEERING)
+    assert policy.session_config(session).steering == Steering(**MADE_UP_STEERING)
+    policy.on_session_start(session)
+    policy.on_session_close(session)
+    assert policy.session_config(session).steering == Steering()
 
 
 @pytest.mark.road_users_checked

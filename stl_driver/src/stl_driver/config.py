@@ -29,7 +29,6 @@ __all__ = [
     "ACCEL_TRACKING_ERROR_MPS2",
     "EGO_TRACKING_ERROR_M",
     "RSS_RESPONSE_S",
-    "CURVATURE_RATE_MAX_PER_M_PER_S",
     "Crosswalk",
     "Horizon",
     "Limits",
@@ -37,6 +36,7 @@ __all__ = [
     "Passing",
     "RoadUsers",
     "STLDriverConfig",
+    "Steering",
     "Signalling",
     "StopSign",
     "Turning",
@@ -44,7 +44,6 @@ __all__ = [
     "accel_tracking_error_mps2",
     "ego_tracking_error_m",
     "rss_response_s",
-    "curvature_rate_max_per_m_per_s",
     "config_from_json",
     "config_from_mapping",
     "config_to_json",
@@ -187,52 +186,6 @@ def rss_response_s(vehicle_type: str) -> float:
         raise KeyError(_unmeasured(vehicle_type, "latency", RSS_RESPONSE_S)) from None
 
 
-#: The fastest a plan's path may change its curvature as each vehicle, by its
-#: CARLA blueprint, drives it, 1/(m s) (`Limits.max_curvature_rate_per_m_per_s`):
-#: what the ACS ``time_indexed`` tracker can steer through. Derived, not
-#: chosen. The tracker changes its ``[-1, 1]`` steer by at most
-#: ``max_steer_rate``, 4.0 /s (``ControlConfig.max_steer_rate``). mini-carla
-#: turns the wheels linearly in it (``VehicleSteering``: the front wheel's
-#: ``max_steer_angle`` at full steer), so the wheel angle `delta` changes by
-#: at most ``4.0 * max_steer_angle`` rad/s. On the bicycle model the
-#: curvature is ``tan(delta) / L``, and ``dk/dt = delta' / (L cos^2 delta)``:
-#: at least ``delta' / L``, which it is going straight, where a path sets out
-#: bending. So the bound is ``4.0 * max_steer_angle / L``. The wheelbase `L`
-#: and the lock are the blueprint's physics, as the campaigns' recorded
-#: ``blueprints.json`` gives them. The logs' yaw rate answers
-#: ``v tan(delta) / L`` for the commanded steer with no lag: the wheels are
-#: where they are steered (``tools/measure_errors.py steering``, which prints
-#: the entries: 140 runs of c64).
-#:
-#: * ``vehicle.fuso.mitsubishi``: ``4.0 * 70.0 deg / 4.534 m`` = 1.078, so 1.08.
-#:
-#: The lock taken is the one at a standstill. mini-carla scales it down with
-#: speed by the vehicle's ``steering_curve``, which the recorded blueprints
-#: do not carry. (The default curve is 0.9 at 20 km/h and 0.8 at 60 km/h.)
-#: Under way, the bound is that much looser than the vehicle.
-CURVATURE_RATE_MAX_PER_M_PER_S: Mapping[str, float] = MappingProxyType(
-    {
-        "vehicle.fuso.mitsubishi": 1.08,
-    }
-)
-
-
-def curvature_rate_max_per_m_per_s(vehicle_type: str) -> float:
-    """`Limits.max_curvature_rate_per_m_per_s` derived for the vehicle whose
-    CARLA blueprint is *vehicle_type* (`CURVATURE_RATE_MAX_PER_M_PER_S`).
-
-    Raises:
-        KeyError: For a vehicle not derived: its wheelbase and lock are read
-            from its blueprint's physics.
-    """
-    try:
-        return CURVATURE_RATE_MAX_PER_M_PER_S[vehicle_type]
-    except KeyError:
-        raise KeyError(
-            _unmeasured(vehicle_type, "steering", CURVATURE_RATE_MAX_PER_M_PER_S)
-        ) from None
-
-
 def _unmeasured(vehicle_type: str, what: str, table: Mapping[str, Any]) -> str:
     return (
         f"{vehicle_type} is not measured ({what}; measured: {', '.join(sorted(table))}): "
@@ -257,6 +210,7 @@ _SECTIONS: dict[str, str | None] = {
     "StopSign": "stop_sign",
     "Crosswalk": "crosswalk",
     "RoadUsers": "road_users",
+    "Steering": "steering",
     "STLDriverConfig": None,
 }
 
@@ -501,17 +455,13 @@ class Limits:
     max_decel_mps2: float = _default("limits", "max_decel_mps2")
     max_jerk_mps3: float = _default("limits", "max_jerk_mps3")
     max_lat_accel_mps2: float = _default("limits", "max_lat_accel_mps2")
-    #: The tightest the ego can turn, 1/m: its wheelbase over the tangent of
-    #: its full steering lock, inverted. A pass's move across is laid out no
-    #: tighter than this.
-    max_curvature_per_m: float = _default("limits", "max_curvature_per_m")
-    #: The fastest a plan's path may change its curvature as the ego drives
-    #: it, 1/(m s): what the tracker steers through at its steering-rate
-    #: limit, per vehicle (`CURVATURE_RATE_MAX_PER_M_PER_S`,
-    #: `curvature_rate_max_per_m_per_s`); the default is the least derived.
-    #: The path keeps within it by construction (``core/src/rollout.rs``,
-    #: ``rate_bounded_span_m``).
-    max_curvature_rate_per_m_per_s: float = _default("limits", "max_curvature_rate_per_m_per_s")
+    #: The tightest the specification lets the ego turn, 1/m: the reciprocal
+    #: of the smallest turning radius it gives the ego's vehicle. The
+    #: scenario's, never the driver's: ``None`` by default, and a session
+    #: refuses an ego without it (`STLDriverConfig.check_ego`). The ego turns
+    #: no tighter than this nor than its own wheels let it at the speed
+    #: (`Steering`); a pass's move across is laid out within both.
+    max_curvature_per_m: float | None = _default("limits", "max_curvature_per_m")
     #: The hardest a plan may brake, beyond `max_decel_mps2`: only a plan the
     #: search turns to when no comfortable one keeps the hard rules, and the
     #: fallback plan.
@@ -1172,6 +1122,46 @@ class RoadUsers:
 
 
 @dataclass(frozen=True)
+class Steering:
+    """The ego's steering, as its vehicle's physics control gives it
+    (``core/src/steering.rs``): never the driver's, every one ``None`` by
+    default; given, all of it is. A session refuses an ego without it
+    (`STLDriverConfig.check_ego`); the runtime lends it as it starts the
+    session (`stl_driver.policy.EgoPolicy.lend_vehicle_steering`, from
+    ``autoware_carla_scenario.driver.control.VehicleSteering``).
+
+    The model is mini-carla's, as Chaos steers: the ``[-1, 1]`` steer is
+    followed at ``input_rate_rise_per_s`` while its magnitude grows (or from
+    0) and at ``input_rate_fall_per_s`` while it falls back; the wheels are
+    at that input times ``lock_rad`` times the ``curve`` at the speed; the
+    vehicle turns on them as a bicycle of ``wheelbase_m``. So the ego turns
+    no tighter than ``tan(lock * curve(v)) / wheelbase`` and its path's
+    curvature changes no faster than ``rate * lock * curve(v) / wheelbase``.
+    """
+
+    #: The front wheels' ``max_steer_angle``, rad.
+    lock_rad: float | None = _default("steering", "lock_rad")
+    #: Front axle to rear, m.
+    wheelbase_m: float | None = _default("steering", "wheelbase_m")
+    #: The ``steering_curve``: ``(km/h, share of the lock)`` pairs in
+    #: increasing speed.
+    curve: tuple[tuple[float, float], ...] | None = _default("steering", "curve")
+    #: How fast the steer input may grow, or leave 0, /s.
+    input_rate_rise_per_s: float | None = _default("steering", "input_rate_rise_per_s")
+    #: How fast it may fall back towards 0, /s.
+    input_rate_fall_per_s: float | None = _default("steering", "input_rate_fall_per_s")
+
+    def __post_init__(self) -> None:
+        if self.curve is not None:
+            object.__setattr__(self, "curve", tuple((float(x), float(y)) for x, y in self.curve))
+        _validate(self)
+
+    def missing(self) -> tuple[str, ...]:
+        """The settings not given, by name."""
+        return tuple(f.name for f in fields(self) if getattr(self, f.name) is None)
+
+
+@dataclass(frozen=True)
 class STLDriverConfig:
     """Everything :class:`~stl_driver.policy.EgoPolicy` needs."""
 
@@ -1193,6 +1183,8 @@ class STLDriverConfig:
     crosswalk: Crosswalk = field(default_factory=Crosswalk)
     #: What other road users may do sideways (RSS lateral; none by default).
     road_users: RoadUsers = field(default_factory=RoadUsers)
+    #: The ego's steering, as its physics control gives it (none by default).
+    steering: Steering = field(default_factory=Steering)
 
     #: Spacing of the resampled route table. Uniform on purpose: it turns the
     #: differentiable station lookup into index arithmetic.
@@ -1203,6 +1195,28 @@ class STLDriverConfig:
 
     def __post_init__(self) -> None:
         _validate(self)
+
+    def check_ego(self) -> None:
+        """Refuse to drive an ego whose turning is not given: its steering
+        (`Steering`, the vehicle's physics) and the tightest its
+        specification lets it turn (`Limits.max_curvature_per_m`). Neither
+        has a default.
+
+        Raises:
+            ValueError: Naming what is not given.
+        """
+        missing = self.steering.missing()
+        if missing:
+            raise ValueError(
+                f"the ego's steering is not given ({', '.join(missing)}): it is the "
+                "vehicle's, read off its physics control as the session starts "
+                "(EgoPolicy.lend_vehicle_steering)"
+            )
+        if self.limits.max_curvature_per_m is None:
+            raise ValueError(
+                "limits.max_curvature_per_m is not given: the tightest the ego may turn "
+                "is its specification's (the smallest turning radius it gives the ego)"
+            )
 
     def target_speed_mps(
         self, speed_limit_mps: float, velocity_limit_mps: float | None = None

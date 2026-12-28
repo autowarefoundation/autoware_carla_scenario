@@ -198,3 +198,30 @@ impl RoadMap for Strips {
             .collect())
     }
 }
+
+/// A made-up ego's steering: 35 deg of lock on a 2.8 m wheelbase, CARLA's
+/// default steering curve (`(0, 1), (20, 0.9), (60, 0.8), (120, 0.7)` in
+/// km/h, as mini-carla's public blueprints give the default one) and
+/// mini-carla's steering input rates (`STEERING_RATE`, typesafe_carla
+/// `1.7.0-20261221` `simulator/src/world.rs:128`).
+pub fn made_up_steering() -> stl_driver_core::steering::Steering {
+    stl_driver_core::steering::Steering {
+        lock_rad: Some(35f64.to_radians()),
+        wheelbase_m: Some(2.8),
+        curve: Some(vec![[0.0, 1.0], [20.0, 0.9], [60.0, 0.8], [120.0, 0.7]]),
+        input_rate_rise_per_s: Some(2.5),
+        input_rate_fall_per_s: Some(5.0),
+    }
+}
+
+/// The default config driving the made-up ego ([`made_up_steering`]) to a
+/// made-up specification that lets it turn no tighter than a 4 m radius --
+/// what its wheels allow at rest.
+pub fn ego_config() -> stl_driver_core::config::StlDriverConfig {
+    let mut config = stl_driver_core::config::StlDriverConfig {
+        steering: made_up_steering(),
+        ..Default::default()
+    };
+    config.limits.max_curvature_per_m = Some(0.25);
+    config
+}

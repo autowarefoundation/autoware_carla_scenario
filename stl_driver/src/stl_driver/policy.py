@@ -42,7 +42,7 @@ from carla_driver_interface.geometry import Pose, Trajectory
 from carla_driver_interface.protocol import CarlaRendererData, TrafficLightState
 
 from stl_driver import _core
-from stl_driver.config import STLDriverConfig, config_from_mapping, config_to_json
+from stl_driver.config import Steering, STLDriverConfig, config_from_mapping, config_to_json
 from stl_driver.lane_paths import LanePaths
 from stl_driver.lanelet2_osm import Osm, read_osm
 from stl_driver.rules import build_passing_rules, build_rules, build_signalling_rules
@@ -958,6 +958,10 @@ class EgoPolicy(BaseDriver):
         self._rollouts: OrderedDict[str, _core.Driver] = OrderedDict()
         self._rollouts_lock = threading.Lock()
         self._actor_readings = _ActorReadingLog()
+        # The ego's steering by session uuid, lent by the runtime before it
+        # starts the session (`lend_vehicle_steering`); guarded by
+        # `_rollouts_lock`.
+        self._lent_steering: dict[str, Steering] = {}
 
     def _new_driver(self, config: STLDriverConfig | None = None) -> _core.Driver:
         """A core driver for one session, with this policy's rules and its
@@ -966,8 +970,27 @@ class EgoPolicy(BaseDriver):
             return _core.Driver(*self._driver_args)
         return _core.Driver(config_to_json(config), *self._driver_args[1:])
 
+    def lend_vehicle_steering(self, session_uuid: str, steering: Mapping[str, Any]) -> None:
+        """Take the ego's steering for session *session_uuid*, which the
+        runtime is about to start: its vehicle's, read off its physics
+        control (`Steering`'s fields, by name). The egodriver contract
+        carries no steering, so a runtime serving this policy in its own
+        process lends it here first (``autoware_carla_scenario``'s
+        ``EgodriverClient.start_session``); the session drives by it
+        (`session_config`), and without it is refused
+        (`STLDriverConfig.check_ego`).
+
+        Raises:
+            ValueError: If *steering* is not one (`Steering`'s checks).
+            TypeError: If it names a setting `Steering` has not.
+        """
+        lent = Steering(**dict(steering))
+        with self._rollouts_lock:
+            self._lent_steering[session_uuid] = lent
+
     def session_config(self, session: SessionState) -> STLDriverConfig:
-        """This policy's config, with the ego's body as the session declares it.
+        """This policy's config, with the ego's body as the session declares it,
+        and its steering as the runtime lent it (`lend_vehicle_steering`).
 
         The runtime declares the vehicle's box (alpasim's
         ``VehicleDefinition.bounding_box``) and where its centre sits in the
@@ -982,6 +1005,9 @@ class EgoPolicy(BaseDriver):
                 positive, or a centre not finite.
         """
         limits = self.config.limits
+        with self._rollouts_lock:
+            steering = self._lent_steering.get(session.uuid)
+        config = self.config if steering is None else replace(self.config, steering=steering)
         changes: dict[str, float] = {}
         if session.bounding_box is not None:
             changes["ego_length_m"] = float(session.bounding_box.size_x)
@@ -992,8 +1018,8 @@ class EgoPolicy(BaseDriver):
             if not math.isfinite(value) or (name != "ego_rear_axle_to_centre_m" and value <= 0.0):
                 raise ValueError(f"the session declares the ego's {name} as {value!r}")
         if not changes:
-            return self.config
-        return replace(self.config, limits=replace(limits, **changes))
+            return config
+        return replace(config, limits=replace(limits, **changes))
 
     # -- session hooks -----------------------------------------------------
 
@@ -1002,9 +1028,13 @@ class EgoPolicy(BaseDriver):
         service is driving keep theirs.
 
         The rollout drives the vehicle the session declares
-        (`session_config`); a declared box that is not one refuses the session.
+        (`session_config`); a declared box that is not one refuses the session,
+        and so does an ego whose turning is not given
+        (`STLDriverConfig.check_ego`).
         """
-        driver = self._new_driver(self.session_config(session))
+        config = self.session_config(session)
+        config.check_ego()
+        driver = self._new_driver(config)
         with self._rollouts_lock:
             self._rollouts.pop(session.uuid, None)
             self._remember(session.uuid, driver)
@@ -1013,6 +1043,7 @@ class EgoPolicy(BaseDriver):
         """Forget this rollout's state, and only this one's."""
         with self._rollouts_lock:
             self._rollouts.pop(session.uuid, None)
+            self._lent_steering.pop(session.uuid, None)
 
     def _memory(self, uuid: str, session: SessionState | None = None) -> _core.Driver:
         """The core driver -- the step-to-step memory -- of session ``uuid``,
@@ -1027,7 +1058,10 @@ class EgoPolicy(BaseDriver):
             if driver is not None:
                 self._rollouts.move_to_end(uuid)
                 return driver
-        fresh = self._new_driver(None if session is None else self.session_config(session))
+        config = None if session is None else self.session_config(session)
+        if config is not None:
+            config.check_ego()
+        fresh = self._new_driver(config)
         with self._rollouts_lock:
             # Another thread may have made one meanwhile; the first one wins.
             driver = self._rollouts.get(uuid)

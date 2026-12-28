@@ -856,11 +856,16 @@ across the road adds the offset profile's own curvature `d″(s)`.  Cross terms
 in `d′` are dropped -- the offset moves about a metre over thirty, so `d′²` is
 under a percent.
 
-The offset profile's own curvature changes no faster than the tracker can
-steer, by construction rather than by a rule.  `limits.max_curvature_rate_per_m_per_s`
-is per vehicle (`stl_driver.config.CURVATURE_RATE_MAX_PER_M_PER_S`):
-`max_steer_rate · lock / wheelbase`, which is 1.08 for fuso,
-in 1/(m s).
+The offset profile's own curvature changes no faster than the ego's wheels
+can turn, by construction rather than by a rule.  The steering is the
+vehicle's, read off its physics control as the session starts (`steering`:
+its lock, wheelbase and steering curve, and the rates the simulator follows
+the steer input at -- mini-carla's, as Chaos's, 2.5 /s while the input
+grows or leaves 0 and 5.0 /s while it falls back); a session without it is
+refused.  The wheels are at the input times the lock times the curve at the
+speed, so the curvature changes no faster than
+`rate · lock · curve(v) / wheelbase`: the rising rate while `|κ|` grows,
+the falling one while it shrinks.
 
 With the ego's heading given, the offset is a sextic Bezier in station:
 
@@ -870,14 +875,17 @@ With the ego's heading given, the offset is a sextic Bezier in station:
 - its last three sit at the offset it settles at, so it settles with no
   heading and no curvature left.
 
-`d″(0)` is the free path's, held to within `rate · step_s` of the curvature
-the previous plan had where this one starts.  That is what the wheels can
-turn in one plan interval, at rest as under way.
+`d″(0)` is the free path's, held to what the wheels can reach in one plan
+interval from the curvature the previous plan had where this one starts --
+away from 0 at the rising rate, back towards it at the falling one -- at
+rest as under way.
 
 The span it settles over is the shortest from the usual one on over which
 `v · |d‴|` stays within the rate along the plan's speed profile.  On each
-row interval, `|d‴|` is bounded by the cubic's control points on that piece
-and `v` by the faster row, so the bound holds between the rows too.  The
+row interval, `|d‴|` is bounded by the cubic's control points on that piece,
+`v` by the faster row and the curve by its least between the two rows'
+speeds, so the bound holds between the rows too; the falling rate is taken
+only where the quartic `d″` is sure to be shrinking on the piece.  The
 route's own curvature is not in it.
 
 ## Liveness
@@ -1219,12 +1227,15 @@ left.
 The shift is taken on, and given back, along half a cosine wave,
 `shift x (1 - cos(pi s / L)) / 2`, over a taper `L` that follows from the
 ego's limits and the speed the pass is set out on, not from a fixed
-length: no tighter than `limits.max_curvature_per_m` (0.25 /m, a 2.8 m
-wheelbase at 35 degrees of lock), and, speeding up at `pace_accel_mps2`
-along it, within `limits.max_lat_accel_mps2` at the speed reached by its
-end -- `L >= pi sqrt(shift / 2 k)` and
+length: no tighter than the ego may turn at the speed reached by its end --
+the less of the specification's `limits.max_curvature_per_m` (its smallest
+turning radius; none by default, and a session without it is refused) and
+the wheels' `tan(lock · curve(v)) / wheelbase` -- and, speeding up at
+`pace_accel_mps2` along it, within `limits.max_lat_accel_mps2` at that
+speed -- `L >= pi sqrt(shift / 2 k)` and
 `shift pi^2 (v^2 + 2 pace L) <= 2 a_lat L^2`, the shorter that meets both.
-A car's shift of 1.9 m takes 11 m from rest and 22 m set out on at 8 m/s.
+At 0.25 /m, a car's shift of 1.9 m takes 11 m from rest and 22 m set out
+on at 8 m/s.
 The taper ends a little before the obstacle's rear, where the ego's box
 comes within the clearance of it (`ego_ahead`: the ego's front
 bumper and that margin), and starts no sooner than where the ego is.  The

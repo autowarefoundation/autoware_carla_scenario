@@ -7,6 +7,8 @@ state its scenario in one line and assert on behaviour.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import numpy as np
 import pytest
 
@@ -27,6 +29,39 @@ def _road_users_unbounded(request: pytest.FixtureRequest, monkeypatch: pytest.Mo
     other things. A test marked ``road_users_checked`` keeps the refusal."""
     if request.node.get_closest_marker("road_users_checked") is None:
         monkeypatch.setattr(RoadUsers, "check", lambda self, kind: None)
+
+
+#: Whether the running test keeps `STLDriverConfig.check_ego` (`_ego_turning_unchecked`).
+_EGO_TURNING_CHECKED = {"now": False}
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _ego_turning_unchecked_everywhere() -> Iterator[None]:
+    """Drive a session whose ego has no steering or turning bound given, as
+    the core plans for one (no bound on how tight or how fast its path
+    bends), rather than refuse it: a session refuses it
+    (`STLDriverConfig.check_ego`), and these tests, older than the bounds,
+    are of other things. A test marked ``ego_turning_checked`` keeps the
+    refusal (`_ego_turning_unchecked`). Session-wide, so that a policy a
+    module's fixture starts a session on before any test is let through
+    too."""
+    check = STLDriverConfig.check_ego
+
+    def maybe(self: STLDriverConfig) -> None:
+        if _EGO_TURNING_CHECKED["now"]:
+            check(self)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(STLDriverConfig, "check_ego", maybe)
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _ego_turning_unchecked(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Keep the refusal for a test marked ``ego_turning_checked``."""
+    _EGO_TURNING_CHECKED["now"] = request.node.get_closest_marker("ego_turning_checked") is not None
+    yield
+    _EGO_TURNING_CHECKED["now"] = False
 
 
 def straight_route(length_m: float = 300.0, spacing_m: float = 2.0) -> np.ndarray:
