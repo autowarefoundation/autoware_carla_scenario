@@ -52,7 +52,7 @@ LANE_HALF = 1.75
 SHOULDER_W = 1.5
 #: The specified bus, R23's clearance, and a crossbike at the most its
 #: size range lets it be.
-EGO_W, CLEARANCE, BIKE_W = 2.427, 1.0, 0.866
+EGO_W, CLEARANCE, BIKE_W = 2.4, 1.0, 0.866
 INNER = EGO_W / 2 + CLEARANCE
 
 
