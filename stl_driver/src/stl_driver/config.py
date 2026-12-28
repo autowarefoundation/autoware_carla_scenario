@@ -150,16 +150,19 @@ def ego_tracking_error_m(vehicle_type: str) -> float:
 
 
 #: The ego's response time, s (`Limits.rss_response_s`): how long after a
-#: hazard appears the ego, by its CARLA blueprint, can be braking for it --
-#: the period plans are made at (a hazard seen just after a plan waits for
-#: the next) and the lag of the vehicle's acceleration behind the plan's
-#: command, on mini-carla / CARLA 1.0 under the ACS ``time_indexed`` tracker
-#: (``tools/measure_errors.py latency``): the lag that best fits the
-#: acceleration along the heading, while under way, to the acceleration the
-#: plan in force commands at the time into it, plus the tick (0.05 s) the
-#: lag is known to.
+#: hazard appears the ego, by its CARLA blueprint, can be braking for it, on
+#: mini-carla / CARLA 1.0 under the ACS ``time_indexed`` tracker
+#: (``tools/measure_errors.py latency``): the observation delay -- a hazard
+#: that appears between ticks is first seen at the next, 0.05 s on -- plus
+#: the longest interval between two plans in any run (seen just after a
+#: plan, it waits for the next; every plan counted, a fallback one too) plus
+#: the lag of the vehicle's acceleration behind the plan's command, not less
+#: than 0 (the lag that best fits the acceleration along the heading, while
+#: under way, to the acceleration the plan in force commands at the time
+#: into it).
 #:
-#: * ``vehicle.fuso.mitsubishi``: 0.15 -- 0.1 s, -0.013 s, 137 runs of c64
+#: * ``vehicle.fuso.mitsubishi``: 0.15 -- 0.05 + 0.1 (every one of 50 543)
+#:   + 0 (-0.013 s), 137 runs of c64
 #:   (55 610 ticks; its logs have no acceleration, which is the centred
 #:   difference of the velocity).
 RSS_RESPONSE_S: Mapping[str, float] = MappingProxyType(

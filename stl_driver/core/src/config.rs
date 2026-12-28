@@ -95,8 +95,9 @@ impl Horizon {
 pub const EGO_TRACKING_ERROR_DEFAULT_M: f64 = 0.942;
 
 /// The default [`Limits::rss_response_s`], s: the most measured of any
-/// vehicle (`stl_driver.config.RSS_RESPONSE_S`: 0.1 s between plans and a
-/// lag within the 0.05 s tick, for fuso).
+/// vehicle (`stl_driver.config.RSS_RESPONSE_S`: the 0.05 s tick a hazard
+/// waits to be seen, the 0.1 s longest interval between plans and no lag,
+/// for fuso).
 pub const RSS_RESPONSE_DEFAULT_S: f64 = 0.15;
 
 /// The physical and legal envelope the rules assert.
@@ -174,7 +175,8 @@ pub struct Limits {
     /// may stop at once and is credited none.
     ///
     /// `rho`, this: the ego's response time, s -- the period plans are made
-    /// at and the lag of the vehicle's acceleration behind a plan's command.
+    /// at and the lag of the vehicle's acceleration behind a plan's command,
+    /// with the tick a hazard waits to be seen.
     /// A property of the vehicle and of what tracks the plan: measured, not
     /// chosen (`tools/measure_errors.py latency`; per vehicle,
     /// `stl_driver.config.RSS_RESPONSE_S`). The default is the most measured.

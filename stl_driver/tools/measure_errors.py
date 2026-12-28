@@ -941,24 +941,29 @@ def latency_errors(path: str) -> dict[str, Any] | None:
         for k, e in enumerate(row):
             sums[k] += e
         n += 1
-    gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
+    # Every plan of the ego's counts, a fallback one too: it is a plan the
+    # ego answers, and the interval to the next is one a hazard can wait.
+    planned = [t for t, _ in run.plans]
+    gaps = [b - a for a, b in zip(planned, planned[1:], strict=False)]
     return {
         "run": path,
         "vehicle": run.ego_type,
         "ticks": n,
         "squared_error": sums,
-        "plan_period_s": sorted(gaps)[len(gaps) // 2] if gaps else None,
+        "plan_interval_max_s": max(gaps) if gaps else None,
     }
 
 
 def summarise_latency(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """By vehicle, the lag that best fits its response to its plans' commands
     (`latency_errors`), refined between ticks on the parabola through the
-    best and its neighbours, the median period its plans were made at, and
-    the response time RSS reckons with: a hazard seen just after a plan was
-    made waits a period for the plan that answers it, which the vehicle then
-    responds to after the lag, known to the tick it is sampled at
-    (``rss_response_s`` = period + lag, not less than 0, + a tick).
+    best and its neighbours, the longest interval between two of its plans in
+    any run (every plan counted, a fallback one too: RSS needs the worst
+    case), and the response time RSS reckons with. A hazard that appears
+    between ticks is first seen at the next tick; seen just after a plan
+    was made, it waits the interval for the plan that answers it, which the
+    vehicle then responds to after the lag: ``rss_response_s`` = the
+    tick + the longest interval + the lag, not less than 0.
 
     A plan sets out from the acceleration the ego has (its jerk bound), so
     its command agrees with the response as it sets out whatever the lag:
@@ -979,11 +984,10 @@ def summarise_latency(rows: list[dict[str, Any]]) -> dict[str, Any]:
             if curve > 0:
                 lag += 0.5 * (a - c) / curve * (LAGS_S[1] - LAGS_S[0])
         tick = LAGS_S[1] - LAGS_S[0]
-        periods = sorted(r["plan_period_s"] for r in runs if r["plan_period_s"])
-        period = periods[len(periods) // 2]
+        period = max(r["plan_interval_max_s"] for r in runs if r["plan_interval_max_s"])
         table[vehicle] = {
             "lag_s": round(lag, 3),
-            "plan_period_s": round(period, 3),
+            "plan_interval_max_s": round(period, 3),
             "entry": math.ceil((max(lag, 0.0) + period + tick) * 1000.0 - 1e-6) / 1000.0,
             "runs": len(runs),
             "ticks": n,
@@ -1052,11 +1056,12 @@ def main(argv: list[str] | None = None) -> int:
     elif args.what == "latency":
         rows = [r for r in _map(latency_errors, log_files(args.logs), args.jobs) if r]
         summary = summarise_latency(rows)
-        print("RSS_RESPONSE_S entries (plan period + lag of the response):")
+        print("RSS_RESPONSE_S entries (tick + longest plan interval + lag of the response):")
         for vehicle, s in summary.items():
             print(
-                f'    "{vehicle}": {s["entry"]},  # period {s["plan_period_s"]} s + lag '
-                f'{s["lag_s"]} s; {s["runs"]} runs, {s["ticks"]} ticks'
+                f'    "{vehicle}": {s["entry"]},  # tick + interval '
+                f'{s["plan_interval_max_s"]} s + lag {s["lag_s"]} s; '
+                f'{s["runs"]} runs, {s["ticks"]} ticks'
             )
     else:
         limits: dict[str, tuple[float, float, float]] = {}

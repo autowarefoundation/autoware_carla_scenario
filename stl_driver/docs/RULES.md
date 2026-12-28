@@ -714,8 +714,9 @@ d = v·ρ + a·ρ²/2 + (v + ρ·a)² / 2·b_min − v_lead² / 2·b_max ,   d �
 ```
 
 with `ρ = rss_response_s` -- the ego's response time, measured per vehicle
-(`stl_driver.config.RSS_RESPONSE_S`, 0.15 s: plans every 0.1 s and a lag
-within the 0.05 s tick; `tools/measure_errors.py latency`) --
+(`stl_driver.config.RSS_RESPONSE_S`, 0.15 s: the 0.05 s tick a hazard
+waits to be seen, the longest interval between plans, 0.1 s, and no lag
+of the response; `tools/measure_errors.py latency`) --
 `a = rss_response_accel_mps2` (2 m/s²), `b_min` the braking the ego commits
 to, the plans' own bound `max_decel_mps2` (a requirement's, where a
 campaign sets it), `b_max` the hardest the lead may brake, its kind's
