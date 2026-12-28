@@ -352,7 +352,8 @@ impl StlDriver {
 
     /// A driver whose specification, signalling or passing rules may be
     /// replaced; a replacement is validated against this config's horizons
-    /// as the Python policy does.
+    /// as the Python policy does. An ego whose turning is not given is
+    /// refused ([`StlDriverConfig::check_ego`]).
     pub fn with_rules(
         config: StlDriverConfig,
         rules: Option<Vec<Rule>>,
@@ -360,6 +361,30 @@ impl StlDriver {
         passing_rules: Option<Vec<Rule>>,
     ) -> Result<StlDriver, Error> {
         config.validate()?;
+        config.check_ego()?;
+        StlDriver::assembled(config, rules, signalling_rules, passing_rules)
+    }
+
+    /// Refuse what [`StlDriver::with_rules`] refuses but the ego: a config
+    /// that is not one, or rules that do not fit its horizons. For a policy
+    /// that holds a config with no vehicle in it, before any session lends
+    /// it one (the Python `EgoPolicy`).
+    pub fn check_rules(
+        config: StlDriverConfig,
+        rules: Option<Vec<Rule>>,
+        signalling_rules: Option<Vec<Rule>>,
+        passing_rules: Option<Vec<Rule>>,
+    ) -> Result<(), Error> {
+        config.validate()?;
+        StlDriver::assembled(config, rules, signalling_rules, passing_rules).map(|_| ())
+    }
+
+    fn assembled(
+        config: StlDriverConfig,
+        rules: Option<Vec<Rule>>,
+        signalling_rules: Option<Vec<Rule>>,
+        passing_rules: Option<Vec<Rule>>,
+    ) -> Result<StlDriver, Error> {
         let rules = match rules {
             Some(r) => {
                 validate_rules(&r, config.horizon.n_steps)?;

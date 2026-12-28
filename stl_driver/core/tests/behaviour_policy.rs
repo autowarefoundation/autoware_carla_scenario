@@ -665,6 +665,35 @@ fn a_way_back_from_a_pass_away_from_a_turn_within_30_m_is_not_held_back() {
 }
 
 #[test]
+fn no_driver_drives_an_ego_whose_turning_is_not_given() {
+    let refusal = |config: StlDriverConfig| match StlDriver::new(config) {
+        Err(error) => error.to_string(),
+        Ok(_) => panic!("a driver was made"),
+    };
+    let no_steering = refusal(StlDriverConfig {
+        steering: Default::default(),
+        ..common::ego_config()
+    });
+    assert!(
+        no_steering.contains("steering is not given"),
+        "{no_steering}"
+    );
+    assert!(no_steering.contains("lock_rad"), "{no_steering}");
+    let mut half = common::ego_config();
+    half.steering.curve = None;
+    let no_curve = refusal(half);
+    assert!(
+        no_curve.contains("curve not given") && !no_curve.contains("lock_rad"),
+        "{no_curve}"
+    );
+    let mut no_turn = common::ego_config();
+    no_turn.limits.max_curvature_per_m = None;
+    let no_turn = refusal(no_turn);
+    assert!(no_turn.contains("limits.max_curvature_per_m"), "{no_turn}");
+    assert!(StlDriver::new(common::ego_config()).is_ok());
+}
+
+#[test]
 fn inconsistent_signalling_constants_are_refused() {
     let base = Signalling::default();
     for bad in [

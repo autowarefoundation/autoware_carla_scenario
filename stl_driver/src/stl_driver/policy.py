@@ -947,9 +947,11 @@ class EgoPolicy(BaseDriver):
             self.signalling_rules.to_json(),
             self.passing_rules.to_json(),
         )
-        # Built once here so that a rule that does not fit the horizon is
-        # refused at construction, not at the first session.
-        self._new_driver()
+        # Checked once here so that a rule that does not fit the horizon is
+        # refused at construction, not at the first session. No driver is
+        # made: the config has no vehicle yet, and a driver drives one (a
+        # session lends it, `lend_vehicle_steering`).
+        _core.Driver.check(*self._driver_args)
 
         # Step-to-step memory by session uuid: one core driver each, least
         # recently driven first. The lock guards the map only; a driver
@@ -1088,7 +1090,16 @@ class EgoPolicy(BaseDriver):
         (:func:`warmed_up_policy`, the CLI), and because a step that fails
         here is logged with its traceback before the first real one fails the
         same way.
+
+        It needs a vehicle to plan for: with none in this policy's config (its
+        steering and tightest turn, `STLDriverConfig.check_ego`) there is
+        nothing to warm up until a session lends one, and it is skipped.
         """
+        try:
+            self.config.check_ego()
+        except ValueError as no_vehicle:
+            logger.info("no warm-up: %s", no_vehicle)
+            return
         straight = [[x, 0.0, 0.0] for x in np.arange(0.0, 260.0, 2.0).tolist()]
         try:
             self._new_driver().step(

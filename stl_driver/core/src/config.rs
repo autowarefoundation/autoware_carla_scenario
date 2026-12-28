@@ -222,7 +222,8 @@ pub struct Limits {
     /// The tightest the specification lets the ego turn, 1/m: the
     /// reciprocal of the smallest turning radius it gives the ego's vehicle.
     /// The scenario's, never the driver's: `None` by default, and a session
-    /// refuses an ego without it (`stl_driver.config.STLDriverConfig.check_ego`).
+    /// refuses an ego without it, and so does a driver
+    /// ([`StlDriverConfig::check_ego`]).
     /// The ego turns no tighter than this nor than its own wheels let it
     /// at the speed ([`StlDriverConfig::max_curvature_at`]); a move across,
     /// round a parked vehicle, is laid out within both (`passing::taper_m`).
@@ -792,6 +793,31 @@ impl Default for StlDriverConfig {
 }
 
 impl StlDriverConfig {
+    /// Refuse to drive an ego whose turning is not given: its steering
+    /// (`steering`, the vehicle's physics) and the tightest its
+    /// specification lets it turn (`limits.max_curvature_per_m`). Neither
+    /// has a default. A config without them is a config (each section
+    /// checks what it is given), but no driver drives by one
+    /// ([`crate::StlDriver::new`]); worded as
+    /// `stl_driver.config.STLDriverConfig.check_ego`.
+    pub fn check_ego(&self) -> Result<(), Error> {
+        let missing = self.steering.missing();
+        if !missing.is_empty() {
+            return Err(Error::new(format!(
+                "the ego's steering is not given ({}): it is the vehicle's, read off its \
+                 physics control as the session starts (EgoPolicy.lend_vehicle_steering)",
+                missing.join(", ")
+            )));
+        }
+        if self.limits.max_curvature_per_m.is_none() {
+            return Err(Error::new(
+                "limits.max_curvature_per_m is not given: the tightest the ego may turn is its \
+                 specification's (the smallest turning radius it gives the ego)",
+            ));
+        }
+        Ok(())
+    }
+
     /// The tightest the ego may turn at `speed_mps`, 1/m: the less of the
     /// specification's bound (`limits.max_curvature_per_m`) and its wheels'
     /// at the speed (`steering`, [`crate::steering::Plant::max_curvature_at`]);

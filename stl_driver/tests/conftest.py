@@ -7,12 +7,15 @@ state its scenario in one line and assert on behaviour.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
-from stl_driver.config import RoadUsers, STLDriverConfig
+from stl_driver.config import RoadUsers, Steering, STLDriverConfig
+from stl_driver.policy import EgoPolicy, SessionState
 
 
 @pytest.fixture(scope="session")
@@ -31,34 +34,60 @@ def _road_users_unbounded(request: pytest.FixtureRequest, monkeypatch: pytest.Mo
         monkeypatch.setattr(RoadUsers, "check", lambda self, kind: None)
 
 
-#: Whether the running test keeps `STLDriverConfig.check_ego` (`_ego_turning_unchecked`).
+#: A made-up ego's steering, not any vehicle's: a 35 deg lock on a 2.8 m
+#: wheelbase, losing authority with speed. The input rates are the Chaos
+#: defaults mini-carla steers by (`autoware_carla_scenario.driver.control.
+#: STEERING_INPUT_RATE_PER_S`).
+MADE_UP_STEERING = Steering(
+    lock_rad=math.radians(35.0),
+    wheelbase_m=2.8,
+    curve=((0.0, 1.0), (20.0, 0.9), (60.0, 0.8), (120.0, 0.7)),
+    input_rate_rise_per_s=2.5,
+    input_rate_fall_per_s=5.0,
+)
+#: A made-up specification's tightest turn for that ego, /m (a 4 m radius).
+MADE_UP_MAX_CURVATURE_PER_M = 0.25
+
+
+def made_up_ego(config: STLDriverConfig) -> STLDriverConfig:
+    """``config`` with the made-up ego's turning where it gives none."""
+    if config.steering.missing():
+        config = replace(config, steering=MADE_UP_STEERING)
+    if config.limits.max_curvature_per_m is None:
+        config = replace(
+            config, limits=replace(config.limits, max_curvature_per_m=MADE_UP_MAX_CURVATURE_PER_M)
+        )
+    return config
+
+
+#: Whether the running test keeps the ego's turning as given (`_made_up_ego`).
 _EGO_TURNING_CHECKED = {"now": False}
 
 
 @pytest.fixture(scope="session", autouse=True)
-def _ego_turning_unchecked_everywhere() -> Iterator[None]:
-    """Drive a session whose ego has no steering or turning bound given, as
-    the core plans for one (no bound on how tight or how fast its path
-    bends), rather than refuse it: a session refuses it
-    (`STLDriverConfig.check_ego`), and these tests, older than the bounds,
-    are of other things. A test marked ``ego_turning_checked`` keeps the
-    refusal (`_ego_turning_unchecked`). Session-wide, so that a policy a
-    module's fixture starts a session on before any test is let through
-    too."""
-    check = STLDriverConfig.check_ego
+def _made_up_ego_everywhere() -> Iterator[None]:
+    """Drive each session's ego as the made-up one where neither the runtime
+    nor the specification gives its turning (`made_up_ego`), as a runtime
+    lends a vehicle's steering and a specification gives its tightest turn:
+    without them a session is refused (`STLDriverConfig.check_ego`, and the
+    core's), and these tests, older than the bounds, are of other things. A
+    test marked ``ego_turning_checked`` drives the session as given
+    (`_made_up_ego`). Session-wide, so that a policy a module's fixture
+    starts a session on before any test is given one too."""
+    given = EgoPolicy.session_config
 
-    def maybe(self: STLDriverConfig) -> None:
-        if _EGO_TURNING_CHECKED["now"]:
-            check(self)
+    def made_up(self: EgoPolicy, session: SessionState) -> STLDriverConfig:
+        config = given(self, session)
+        return config if _EGO_TURNING_CHECKED["now"] else made_up_ego(config)
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(STLDriverConfig, "check_ego", maybe)
+        patch.setattr(EgoPolicy, "session_config", made_up)
         yield
 
 
 @pytest.fixture(autouse=True)
-def _ego_turning_unchecked(request: pytest.FixtureRequest) -> Iterator[None]:
-    """Keep the refusal for a test marked ``ego_turning_checked``."""
+def _made_up_ego(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Drive the session as given for a test marked ``ego_turning_checked``."""
     _EGO_TURNING_CHECKED["now"] = request.node.get_closest_marker("ego_turning_checked") is not None
     yield
     _EGO_TURNING_CHECKED["now"] = False

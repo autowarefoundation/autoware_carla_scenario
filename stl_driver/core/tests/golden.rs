@@ -74,8 +74,10 @@ fn recorded() -> StlDriverConfig {
     config.limits.ego_tracking_error_m = 0.0;
     config.limits.rss_response_s = 0.5;
     config.passing.side_margin_m = 0.6;
-    // The ego turned no tighter than 0.25 /m then, its steering not given.
+    // The ego turned no tighter than 0.25 /m then; a driver now drives only
+    // with its steering given, and the made-up ego's is the one taken.
     config.limits.max_curvature_per_m = Some(0.25);
+    config.steering = common::made_up_steering();
     // Every lead braked at most at 8 m/s² then (`rss_lead_brake_mps2`).
     let u = &mut config.road_users;
     u.vehicle_decel_max_mps2 = Some(RECORDED_LEAD_BRAKE_MPS2);

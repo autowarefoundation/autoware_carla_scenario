@@ -338,6 +338,26 @@ impl Driver {
         })
     }
 
+    /// Raise `ValueError` for what `Driver(...)` refuses but the ego (a
+    /// config with no steering or turning bound is let through): a config
+    /// that is not one, or rules that do not fit its horizons.
+    #[staticmethod]
+    #[pyo3(signature = (config = None, rules = None, signalling_rules = None, passing_rules = None))]
+    fn check(
+        config: Option<&str>,
+        rules: Option<&str>,
+        signalling_rules: Option<&str>,
+        passing_rules: Option<&str>,
+    ) -> PyResult<()> {
+        StlDriver::check_rules(
+            config_of(config)?,
+            rules_of(rules, "rules")?,
+            rules_of(signalling_rules, "signalling_rules")?,
+            rules_of(passing_rules, "passing_rules")?,
+        )
+        .map_err(value_error)
+    }
+
     /// One policy step: a `StepInput` in, a `StepOutput` out (JSON). With
     /// `road`, a lateral offset is kept on the road it describes; without,
     /// the input's `road_extents` (or nothing) does. The road goes on across

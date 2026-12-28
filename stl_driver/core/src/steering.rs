@@ -2,10 +2,12 @@
 //! a path it drives may bend (`StlDriverConfig::steering`).
 //!
 //! The steering is the vehicle's, read off its physics control as it runs
-//! -- never the driver's: there are no defaults. A session refuses an ego
-//! whose steering is not given (`stl_driver.config.STLDriverConfig.check_ego`,
-//! `EgoPolicy.on_session_start`). The core, asked to plan without it all
-//! the same, bounds neither how tight a path bends nor how fast.
+//! -- never the driver's: there are no defaults. No driver drives an ego
+//! whose steering is not given ([`crate::StlDriverConfig::check_ego`], at
+//! [`crate::StlDriver::new`]; a session refuses it the same way,
+//! `stl_driver.config.STLDriverConfig.check_ego`). A config may hold none
+//! -- a policy's does until a session lends it one -- and is checked but
+//! not driven by ([`crate::StlDriver::check_rules`]).
 //!
 //! The model is mini-carla's (typesafe_carla `1.7.0-20261221`), which steers
 //! a vehicle as Chaos does:
