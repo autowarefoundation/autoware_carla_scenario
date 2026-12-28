@@ -43,6 +43,7 @@ from carla_driver_interface.protocol import CarlaRendererData, TrafficLightState
 
 from stl_driver import _core
 from stl_driver.config import STLDriverConfig, config_from_mapping, config_to_json
+from stl_driver.lane_paths import LanePaths
 from stl_driver.lanelet2_osm import Osm, read_osm
 from stl_driver.rules import build_passing_rules, build_rules, build_signalling_rules
 from stl_driver.stl import RuleSet
@@ -832,6 +833,57 @@ def _crosswalks_ahead(
     return crosswalks.crossings(_route_local(route, anchor), half_width_m)
 
 
+@lru_cache(maxsize=4)
+def _lane_paths_of(path: str) -> LanePaths:
+    """The lanes of the Lanelet2 map at ``path``, read once."""
+    return LanePaths(read_osm(path))
+
+
+def _actor_lanes(
+    ctx: DriveContext, route: np.ndarray, anchor: Pose | None, actors: list[dict[str, Any]]
+) -> list[list[list[list[float]]]]:
+    """Each of ``actors``' ways along the map's lanes (:meth:`LanePaths.ways`),
+    in their order, as the core's ``actor_lanes`` reads them, when ``ctx.map``
+    is a Lanelet2 map that can say; empty otherwise. A pedestrian (one that is
+    not also a two-wheeler) or one whose heading is unknown has none.
+
+    A way is read out to as far as the route reaches from the road user: its
+    distance from the ego and the route's length. Beyond that it cannot meet
+    the ego's way.
+
+    A map that cannot be read is logged once and then left alone.
+    """
+    road = ctx.map
+    path = getattr(road, "path", None)
+    if road is None or anchor is None or path is None or route.size == 0 or not actors:
+        return []
+    if getattr(road, "format", "lanelet2") != "lanelet2":
+        return []
+    try:
+        lanes = _lane_paths_of(str(path))
+    except (OSError, ET.ParseError, ValueError):
+        key = f"{path} lanes"
+        if key not in _UNREADABLE_MAPS:
+            _UNREADABLE_MAPS.add(key)
+            logger.warning("cannot read the lanes of %s", path, exc_info=True)
+        return []
+    route_xy = route.reshape(-1, 3)[:, :2]
+    route_m = float(np.hypot(*np.diff(route_xy, axis=0).T).sum()) if len(route_xy) > 1 else 0.0
+    ego = anchor.position[:2]
+    found: list[list[list[list[float]]]] = []
+    for actor in actors:
+        walker = actor.get("pedestrian", False) and not actor.get("two_wheeler", False)
+        if walker or actor.get("heading_unknown", False):
+            found.append([])
+            continue
+        x, y = actor["pose"]["position"][:2]
+        qx, qy, qz, qw = actor["pose"]["quat_xyzw"]
+        heading = math.atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
+        reach = math.hypot(x - ego[0], y - ego[1]) + route_m
+        found.append(lanes.ways((x, y), heading, reach))
+    return found if any(found) else []
+
+
 class EgoPolicy(BaseDriver):
     """Drive by maximising the robustness of an STL specification.
 
@@ -1061,6 +1113,9 @@ class EgoPolicy(BaseDriver):
         crosswalks = _crosswalks_ahead(ctx, route, anchor, half_width_m)
         if crosswalks:
             step_input["crosswalks"] = crosswalks
+        actor_lanes = _actor_lanes(ctx, route, anchor, step_input.get("actors", []))
+        if actor_lanes:
+            step_input["actor_lanes"] = actor_lanes
         road = None if ctx.map is None else _RoadQuery(ctx.map)
         unreadable_before = road is not None and driver.road_unreadable
         # `allow_nan=False`: a non-finite number would be written as a bare

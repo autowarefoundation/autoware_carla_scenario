@@ -181,7 +181,7 @@ pub fn read_hook(
 /// station it leaves it at; `None` when it does not. Read station by
 /// station, where its way meets the route's normal; from `from_m` when it is
 /// in the band there already.
-fn crossing(
+pub(crate) fn crossing(
     table: &RouteTable,
     c: P2,
     v: P2,
@@ -225,7 +225,7 @@ fn crossing(
 /// How long the ego takes to cover `distance_m` from `speed_mps`, speeding
 /// up at `accel_mps2` to `top_mps` -- or at `top_mps` from the start when it
 /// is going faster: the soonest it could be there, s.
-fn time_to_cover(distance_m: f64, speed_mps: f64, top_mps: f64, accel_mps2: f64) -> f64 {
+pub(crate) fn time_to_cover(distance_m: f64, speed_mps: f64, top_mps: f64, accel_mps2: f64) -> f64 {
     if distance_m <= 0.0 {
         return 0.0;
     }
