@@ -155,8 +155,9 @@ class TimeToCollisionCondition(CompositionCondition):
         if position is not None:
             location = to_carla_location(position)
             self._place = Vector3(location.x, location.y, 0.0)
-        # A walker's velocity, measured from where it stood when last checked.
-        self._velocities = WalkerVelocities()
+        # A walker's velocity, measured from where it stood when last checked
+        # -- on the tick before: not across ticks the guards skipped (#4359).
+        self._velocities = WalkerVelocities(consecutive=True)
 
     def close(self) -> None:
         """Forget the walkers measured (the run is over), then close the
