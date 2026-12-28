@@ -379,3 +379,18 @@ class TestValidator:
     def test_a_construction_zone_takes_none(self) -> None:
         errors = _validated("lane anchor=start ds=10 gap=3", card="zone")
         assert any("this card does not" in e for e in errors), errors
+
+
+def test_a_card_this_case_leaves_out_is_not_refused_for_its_kind() -> None:
+    """An entity whose kind each case chooses: the default case's kind (a
+    prop) refuses a gap only on a card that case builds; a card left out
+    (``enabled`` false) is written for the cases of another kind."""
+    from autoware_carla_scenario.authoring.validator import _gap_problem
+
+    row = {"gap": 5.0}
+    kinds = {"obstacle": "prop", "Ego": "ego"}
+    assert "prop 'obstacle'" in str(_gap_problem(row, "obstacle", kinds))
+    assert _gap_problem(row, "obstacle", kinds, built=False) is None
+    # Its ref is still checked.
+    bad = {"gap": 5.0, "ref": "nobody"}
+    assert "names no entity" in str(_gap_problem(bad, "obstacle", kinds, built=False))
