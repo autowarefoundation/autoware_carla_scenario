@@ -432,3 +432,114 @@ class TestComponent:
         result = condition.check(_world(_actor("Ego", (10.3, 49.25, 0.0))), 0.0)
         assert result is not None
         assert f"{math.hypot(0.3, 0.75):.2f} m from the position," in result.message
+
+
+class TestACrossingPlace:
+    """A crossing place without a yaw is measured along and across the lane
+    it is on, as a spawn there faces it (heading_without_yaw), not never
+    (#4403).  The faked route puts it on a lane at (10, 0) running along +y
+    (CARLA yaw 90 degrees); the ego is 5 m along that lane from it."""
+
+    _EGO = (10.0, 5.0, 0.0)
+
+    @staticmethod
+    def _crossing():
+        from autoware_carla_scenario.trajectory.model import RouteCrossingPose
+
+        return RouteCrossingPose(junction=0, approach="left", distance=-5.0)
+
+    @staticmethod
+    def _lane():
+        from autoware_carla_scenario.trajectory.model import RouteLanePose
+
+        return RouteLanePose(anchor="junction:0:entry", ds=-10.0)
+
+    def _measure(
+        self, position, distance_type: RelativeDistanceType
+    ) -> tuple[list, list]:
+        from unittest.mock import patch
+
+        from autoware_carla_scenario.coordinate.poses import Lanelet2Pose
+        from autoware_carla_scenario.trajectory.model import (
+            RouteCrossingPose,
+            RouteLanePose,
+        )
+
+        # Where the route places the crossing place: on a lane.
+        on_the_lane = Lanelet2Pose(lanelet_id=1, s=5.0)
+        lookups: list = []
+
+        def resolve(pose, reference=None):
+            if pose is on_the_lane:
+                return (10.0, 0.0, 0.0, 90.0)
+            # A route pose without a yaw resolves to none.
+            return (10.0, 0.0, 0.0, None)
+
+        def along(pose, reference=None):
+            # resolve_along_lane fills in a lane pose's heading, not a
+            # crossing pose's (#4403).
+            if isinstance(pose, RouteLanePose):
+                return (10.0, 0.0, 0.0, 90.0)
+            return resolve(pose, reference)
+
+        def lane_place(pose):
+            lookups.append(pose)
+            return on_the_lane if isinstance(pose, RouteCrossingPose) else None
+
+        condition = EntityPositionDistanceCondition(
+            entity_name="Ego",
+            position=position,
+            value=1000.0,
+            distance_type=distance_type,
+            label="from_the_place",
+        )
+        with (
+            patch(
+                "autoware_carla_scenario.trajectory.resolve.resolve_position",
+                side_effect=resolve,
+            ),
+            patch(
+                "autoware_carla_scenario.trajectory.resolve.resolve_along_lane",
+                side_effect=along,
+            ),
+            patch("autoware_carla_scenario.route.active.lane_place", lane_place),
+        ):
+            readings = [
+                condition._measure(_world(_actor("Ego", self._EGO))) for _ in range(3)
+            ]
+        return readings, lookups
+
+    def test_along_reads_the_distance_along_the_lane(self) -> None:
+        readings, lookups = self._measure(
+            self._crossing(), RelativeDistanceType.LONGITUDINAL
+        )
+        assert readings == [pytest.approx(5.0)] * 3
+        # The heading is looked up once, with the place: not on every tick.
+        assert len(lookups) == 1
+
+    def test_across_reads_the_distance_across_the_lane(self) -> None:
+        readings, _ = self._measure(self._crossing(), RelativeDistanceType.LATERAL)
+        assert readings == [pytest.approx(0.0, abs=1e-9)] * 3
+
+    def test_the_straight_line_is_unchanged(self) -> None:
+        readings, lookups = self._measure(
+            self._crossing(), RelativeDistanceType.EUCLIDEAN
+        )
+        assert readings == [pytest.approx(5.0)] * 3
+        assert lookups == []
+
+    @pytest.mark.parametrize(
+        ("distance_type", "expected"),
+        [
+            (RelativeDistanceType.EUCLIDEAN, 5.0),
+            (RelativeDistanceType.LONGITUDINAL, 5.0),
+            (RelativeDistanceType.LATERAL, 0.0),
+        ],
+    )
+    def test_a_lane_pose_is_unchanged(
+        self, distance_type: RelativeDistanceType, expected: float
+    ) -> None:
+        readings, lookups = self._measure(self._lane(), distance_type)
+        assert readings == [pytest.approx(expected, abs=1e-9)] * 3
+        # resolve_along_lane gave it a heading: none is looked up.
+        assert lookups == []
