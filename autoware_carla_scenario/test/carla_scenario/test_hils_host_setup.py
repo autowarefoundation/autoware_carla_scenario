@@ -376,8 +376,8 @@ def test_setup_vars_merges_several_configurations(
             "hilspy_user": "hils",
         },
     }
-    # The configurations may stand on either side of the flag.
-    assert main([str(b), "--setup-vars", str(a)]) == 0
+    # The flag before the configurations works as well.
+    assert main(["--setup-vars", str(a), str(b)]) == 0
     assert json.loads(capsys.readouterr().out) == printed
 
 
@@ -473,3 +473,39 @@ def test_one_configuration_sets_up_as_before(
     # The configuration itself, as before, not a merged setup.
     (config,) = seen
     assert config == load_config(path)
+
+
+def test_a_configuration_named_like_a_flag_after_dashes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `--` ends the flags: argparse's intermixed parsing lost what followed
+    # it before Python 3.13 ("unrecognized arguments: -a.yaml").
+    _write_named(tmp_path, "-a.yaml", "devices:\n  bus: {url: 'can://vcan0'}\n")
+    _write_named(tmp_path, "-b.yaml", "devices:\n  body: {url: 'can://vcan1'}\n")
+    monkeypatch.chdir(tmp_path)
+    assert main(["--check", "--", "-a.yaml"]) == 0
+    assert "bus: can://vcan0" in capsys.readouterr().out
+    assert main(["--setup-vars", "--", "-a.yaml", "-b.yaml"]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert [i["name"] for i in printed["vcan.yml"]["vcan_interfaces"]] == [
+        "vcan0",
+        "vcan1",
+    ]
+
+
+def test_a_load_error_names_its_file_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    good = _write_named(
+        tmp_path, "good.yaml", "devices:\n  bus: {url: 'can://vcan0'}\n"
+    )
+    bad = _write_named(tmp_path, "bad.yaml", "devices: [\n")
+    missing = tmp_path / "missing.yaml"
+    for path in (bad, missing):
+        assert main([str(good), str(path), "--setup-vars"]) == 2
+        err = capsys.readouterr().err
+        assert err.count(str(path)) == 1, err
+    # A message that does not name the file gets it.
+    wrong = _write_named(tmp_path, "wrong.yaml", "devices: 3\n")
+    assert main([str(good), str(wrong), "--setup-vars"]) == 2
+    assert capsys.readouterr().err.startswith(f"scenario-hils: {wrong}: ")

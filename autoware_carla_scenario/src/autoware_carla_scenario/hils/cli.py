@@ -181,9 +181,7 @@ def _setup(
 
 def main(argv: Optional[List[str]] = None) -> int:
     """The ``scenario-hils`` command; its exit status."""
-    # Intermixed: the configurations may stand on either side of the flags
-    # (scenario-hils a.yaml --setup b.yaml).
-    args = _parser().parse_intermixed_args(argv)
+    args = _parser().parse_args(argv)
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -214,7 +212,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         try:
             configs.append((name, load_config(name)))
         except HilsConfigError as exc:
-            where = f"{name}: " if len(args.config) > 1 else ""
+            # Several files: name the one at fault, unless the message does.
+            where = f"{name}: " if len(args.config) > 1 and name not in str(exc) else ""
             print(f"scenario-hils: {where}{exc}", file=sys.stderr)
             return 2
     if len(configs) > 1:

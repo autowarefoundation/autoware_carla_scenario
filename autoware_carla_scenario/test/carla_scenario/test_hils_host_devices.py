@@ -27,6 +27,10 @@ import pytest
 
 from autoware_carla_scenario.hils import host_setup as host_setup_module
 from autoware_carla_scenario.hils import parse_config
+from autoware_carla_scenario.hils.host_devices import (
+    HostSetupConflictError,
+    merge_host_setups,
+)
 from autoware_carla_scenario.hils.host_setup import (
     HostSetup,
     HostSetupError,
@@ -459,3 +463,54 @@ def test_a_video_device_number_too_long_to_read_is_refused() -> None:
     config = _config([("camera", "v4l2:///dev/video" + "1" * 5000)])
     with pytest.raises(HostSetupError, match="no device number is that long"):
         host_setup_module.host_setup(config)
+
+
+# -- several configurations' devices merged (#4249) -------------------------------
+
+
+def test_merged_setups_are_the_union_of_their_devices() -> None:
+    a = HostSetup(
+        vcan=(VcanInterface("vcan0"), VcanInterface("vcan2")),
+        cameras=(LoopbackCamera(11, "front"),),
+        untouched=(("gnss", "tcp:// needs no virtual device"),),
+    )
+    b = HostSetup(
+        vcan=(VcanInterface("vcan1"), VcanInterface("vcan0", fd=True)),
+        cameras=(LoopbackCamera(3, "rear"), LoopbackCamera(12, "front")),
+    )
+    merged = merge_host_setups([("a.yaml", a), ("b.yaml", b)])
+    # In first-named order; FD wins on the interface both name.
+    assert merged.vcan == (
+        VcanInterface("vcan0", fd=True),
+        VcanInterface("vcan2"),
+        VcanInterface("vcan1"),
+    )
+    # By number; one label on two devices is fine.
+    assert merged.cameras == (
+        LoopbackCamera(3, "rear"),
+        LoopbackCamera(11, "front"),
+        LoopbackCamera(12, "front"),
+    )
+    assert merged.untouched == (("a.yaml: gnss", "tcp:// needs no virtual device"),)
+    # FD wins in the other order too.
+    assert merge_host_setups([("b.yaml", b), ("a.yaml", a)]).vcan == (
+        VcanInterface("vcan1"),
+        VcanInterface("vcan0", fd=True),
+        VcanInterface("vcan2"),
+    )
+
+
+def test_one_setup_merges_to_itself() -> None:
+    setup = HostSetup(vcan=(VcanInterface("vcan0"),), untouched=(("x", "why"),))
+    assert merge_host_setups([("a.yaml", setup)]) is setup
+
+
+def test_one_camera_device_in_two_setups_is_refused() -> None:
+    a = HostSetup(cameras=(LoopbackCamera(10, "front"),))
+    b = HostSetup(cameras=(LoopbackCamera(10, "rear"),))
+    with pytest.raises(
+        HostSetupConflictError,
+        match=r"b\.yaml: /dev/video10 \('rear'\) is already a\.yaml's 'front'",
+    ) as caught:
+        merge_host_setups([("a.yaml", a), ("b.yaml", b)])
+    assert isinstance(caught.value, HostSetupError)
