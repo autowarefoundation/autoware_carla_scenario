@@ -3425,7 +3425,7 @@ A full example, using every feature this page describes:</p>
 <a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="w">      </span><span class="nt">lanes_right</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{}</span><span class="w">             </span><span class="c1"># {} = any</span>
 <a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="w">      </span><span class="nt">opposite_lane</span><span class="p">:</span><span class="w"> </span><span class="s">"yes"</span><span class="w">        </span><span class="c1"># any | yes | no (bare YAML yes/no accepted)</span>
 <a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="w">      </span><span class="nt">shape</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">straight</span><span class="w">             </span><span class="c1"># any | straight | curved_left | curved_right</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="w">      </span><span class="nt">stop_line</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">any</span><span class="w">              </span><span class="c1"># within 5 m of the segment's end (a stop sign's or a road marking's)</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="w">      </span><span class="nt">stop_line</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">any</span><span class="w">              </span><span class="c1"># ends at one: the junction's way in, or within the ego's clearance short of its end (a stop sign's or a road marking's)</span>
 <a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="w">      </span><span class="nt">traffic_light_stop_line</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">any</span>
 <a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">junction</span>
 <a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="w">      </span><span class="nt">turn</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">left</span><span class="w">                  </span><span class="c1"># any | left | right | straight</span>
@@ -3578,7 +3578,7 @@ A full example, using every feature this page describes:</p>
 <td><code>ego_goal_margin</code></td>
 <td>float &gt;= 0</td>
 <td><code>0.0</code></td>
-<td>How far before the route's end the goal is; further back where the place the ego stops for a traffic light (its stop line, or where a light with none is stopped for) would be less than 5 m past it, along the route or any way on past its end, so the goal stays short of where the ego stops for a red light (<a href="#stop-lines">Stop lines</a>). A searched route already ends that far short of one. The goal must be ahead of the spawn.</td>
+<td>How far before the route's end the goal is; further back where the place the ego stops for a traffic light (its stop line, or where a light with none is stopped for) would be less than half the ego's length plus 1 m past it (<code>ego_length_m</code>; 3.35 m for the nominal 4.7 m car), along the route or any way on past its end, so the goal stays short of where the ego stops for a red light (<a href="#stop-lines">Stop lines</a>). A searched route already ends that far short of one. The goal must be ahead of the spawn.</td>
 </tr>
 <tr>
 <td><code>match_index</code></td>
@@ -3621,6 +3621,12 @@ A full example, using every feature this page describes:</p>
 <td>number &gt; 0, expression or null</td>
 <td><code>null</code></td>
 <td>The width (m) of the widest road user driven along the ego's own lanes, ahead of it or behind -- the most its <code>size.width</code> range lets it be, or its width. A match on which a lane between the ego's spawn and its goal, outside junctions, is narrower than this cannot place it, and is skipped as one too narrow for the ego is (#4339). <code>null</code> checks no width.</td>
+</tr>
+<tr>
+<td><code>ego_length_m</code></td>
+<td>float &gt; 0 or null</td>
+<td><code>null</code></td>
+<td>The length (m) of the ego the route has to stop, set as <code>ego_width_m</code> is (a specified ego's, or the box of the vehicle the ego is driven as; <code>+sweep.route.ego_length_m=...</code>). The route's end and the goal are kept half of it plus 1 m short of where the ego stops for a traffic light: the route's checks (<code>route_progress</code>, a distance to the goal) measure the ego's origin, at its box's centre, and stopping for a red light the driver stops its front at the line and may settle up to 1 m short of that (<code>liveness_stop_gap_m</code>), so the origin rests no further short of the line than that. <code>null</code> takes the driver's nominal 4.7 m car: 3.35 m; a vehicle.fuso.mitsubishi (8.184 m) 5.09 m (<a href="#stop-lines">Stop lines</a>).</td>
 </tr>
 </tbody>
 </table>
@@ -3681,7 +3687,7 @@ lanelet with a <code>turn_direction</code> tag):</p>
 <tr>
 <td><code>stop_line</code></td>
 <td><code>any</code> / <code>yes</code> / <code>no</code></td>
-<td>Whether the segment ends at a stop line no traffic light governs: a stop sign's or a road marking's (<a href="#stop-lines">Stop lines</a>) within <strong>5 m</strong> either side of where the segment ends. A detection area's line is not one.</td>
+<td>Whether the segment ends at a stop line no traffic light governs: a stop sign's or a road marking's (<a href="#stop-lines">Stop lines</a>): the line of the way into the junction it leads into, wherever it lies along the lane, or another lying no more than half the ego's length plus 1 m short of where the segment ends, and not past it. A detection area's line is not one.</td>
 </tr>
 <tr>
 <td><code>traffic_light_stop_line</code></td>
@@ -4147,7 +4153,7 @@ thing on every map:</p>
 </tr>
 <tr>
 <td><code>junction:K:stop</code></td>
-<td>where the route crosses the <strong>stop line it stops at going into</strong> junction <code>K</code>: the line (a traffic light's, a stop sign's or a road marking's) a lane segment ending there reads for <code>stop_line</code> / <code>traffic_light_stop_line</code> -- within 5 m (<code>STOP_LINE_WINDOW_M</code>) of <code>junction:K:entry</code>, or on a junction lanelet ahead of the first point where the way through meets another approach, however far in. A map that tags a turn lane before the junction proper with <code>turn_direction</code> starts junction <code>K</code> at that lane, and its line lies tens of metres past <code>junction:K:entry</code>: measure a stop at the line from here. Refused when the route meets no such line</td>
+<td>where the route crosses the <strong>stop line it stops at going into</strong> junction <code>K</code>: the line (a traffic light's, a stop sign's or a road marking's) a lane segment ending there reads for <code>stop_line</code> / <code>traffic_light_stop_line</code> as the line of the way in: one across the lane leading in whose element that lane or the junction's first lanelet holds, or one on a junction lanelet ahead of the first point where the way through meets another approach, however far in (of several, the one nearest the junction). A map that tags a turn lane before the junction proper with <code>turn_direction</code> starts junction <code>K</code> at that lane, and its line lies tens of metres past <code>junction:K:entry</code>: measure a stop at the line from here. Refused when the route meets no such line</td>
 </tr>
 <tr>
 <td><code>cross:K:&lt;approach&gt;[:&lt;turn&gt;[:&lt;path&gt;]]</code></td>
@@ -5541,19 +5547,29 @@ which a test checks against it (<a href="../driver_interface/">driver_interface.
   junction's start). The way is read over its junction lanelets, so a line
   at the entry of a second, short one counts too. A line further in is the
   junction's own, and none of these reads it.</li>
-<li><strong>The window.</strong> A lane segment ends at a stop line, a junction's entry line
-  read at the junction's entry, when one lies within 5 m either side of its
-  end: the STL driver brings the vehicle to rest 4 m short of a line
-  (<code>stop_line_margin_m</code>: its rear axle, where its pose is, behind its front
-  bumper), or up to 1 m short of that (<code>liveness_stop_gap_m</code>), so a route
-  ending that near a line ends at it.</li>
+<li><strong>Ending at a line.</strong> A lane segment ends at a stop line by the map's
+  association, not by a distance. Where it ends at the end of a lanelet
+  leading into a junction, the line of that way in counts wherever along the
+  lane it lies: a junction's entry line (read at the junction's entry, the
+  segment's end), or a line across the segment's last lanelet whose element
+  that lanelet or the junction's first lanelet holds (the lane's own stop
+  line, or the junction's drawn before its start). Any other line counts
+  lying no more than half the ego's length plus 1 m (<code>ego_length_m</code>, below)
+  short of the segment's end, and not past it: where the ego stopping at it
+  comes to rest.</li>
 <li><strong>Clear of a red light.</strong> A route found by the search ends no nearer than
-  those 5 m before where a vehicle stops for a traffic light ahead, along it
-  or any way on: the light's stop line (a junction's entry line at the
-  junction's entry), or, for a light with no stop line, where the lanelet it
+  half the ego's length plus 1 m (<code>ego_length_m</code>; 3.35 m for the nominal
+  4.7 m car) before where a vehicle stops for a traffic light ahead, along it
+  or any way on: the route's checks measure the ego's origin, at its box's
+  centre; the driver stops its front at the line (<code>stl_driver</code>'s stop is the
+  line less the rear axle to the front bumper, <code>ego_front_m</code>) and may settle
+  up to 1 m short of that (<code>liveness_stop_gap_m</code>), so the origin comes to rest
+  no further short of the line than that. The place it stops at is the
+  light's stop line (a junction's entry line at the junction's entry), or, for a light with no stop line, where the lanelet it
   regulates is entered (the end of a lane's lanelet; the entry of the
   junction a junction lanelet is in). A lane segment that would end nearer
-  is ended that far short (still at the line, for <code>traffic_light_stop_line</code>),
+  is ended that far short (still at the line, for <code>traffic_light_stop_line</code>:
+  its lines are read where it ended before),
   so the ego stopping for a red light still reaches the route's <code>end</code>; one
   left shorter than its <code>length.min</code> is no match. The ego's goal is kept
   clear the same way.</li>
@@ -6230,7 +6246,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 27, 2026 23:58:51 UTC"><span class="timeago" datetime="2026-12-27T23:58:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 27, 2026 23:58:51 UTC">2026-12-27</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 01:16:07 UTC"><span class="timeago" datetime="2026-12-28T01:16:07+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 01:16:07 UTC">2026-12-28</span>
   </span>
 
     
