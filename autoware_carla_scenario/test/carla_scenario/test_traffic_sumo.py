@@ -5957,6 +5957,76 @@ def test_a_pedestrian_with_no_footway_near_is_left_out(
 
 
 @needs_sumo
+def test_a_pedestrian_with_no_footway_near_is_looked_up_again_once_it_moves(
+    crossroads: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A lookup goes through the network's edges, so not on every step (#4355).
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path)
+    walker = _FakeActor(
+        _carla_transform(-50.0, 1.75, 90.0), type_id="walker.pedestrian.0001"
+    )
+    world.actors.append(walker)
+    looked: list[float] = []
+    look_up = backend._net.getNeighboringEdges
+
+    def counted(x: float, y: float, r: float) -> Any:
+        looked.append(x)
+        return look_up(x, y, r)
+
+    monkeypatch.setattr(backend._net, "getNeighboringEdges", counted)
+    try:
+        with caplog.at_level("WARNING"):
+            for i in range(5):
+                backend.tick(world, i * 0.05)
+            assert len(looked) == 1
+            # Steps too short to count add up to one that does.
+            for i in range(1, 5):
+                walker.transform = _carla_transform(-50.0 + 0.3 * i, 1.75, 90.0)
+                backend.tick(world, 0.25 + i * 0.05)
+        assert len(looked) == 2
+        assert looked[1] - looked[0] == pytest.approx(1.2)
+        assert caplog.text.count("no footway") == 1
+    finally:
+        backend.close()
+
+
+@needs_sumo
+def test_a_pedestrian_that_comes_near_a_footway_is_put_into_sumo(
+    crossroads_with_sidewalks: Path, tmp_path: Path
+) -> None:
+    backend, world, _npc, _ego = _prepared(crossroads_with_sidewalks, tmp_path)
+    walker = _FakeActor(
+        _carla_transform(-50.0, 500.0, 90.0), type_id="walker.pedestrian.0001"
+    )
+    world.actors.append(walker)
+    try:
+        for i in range(2):
+            backend.tick(world, i * 0.05)
+        assert backend._traci.person.getIDList() == ()
+        walker.transform = _carla_transform(-50.0, 8.25, 90.0)
+        backend.tick(world, 0.1)
+        assert backend._traci.person.getIDList() == (f"carla_walker{walker.id}",)
+    finally:
+        backend.close()
+
+
+@needs_sumo
+def test_sumolib_has_its_spatial_index(crossroads: Path, tmp_path: Path) -> None:
+    # sumolib does not declare rtree, and quietly does without it (#4355).
+    import sumolib
+
+    from autoware_carla_scenario.traffic.sumo.network import build_network
+
+    net = sumolib.net.readNet(
+        str(build_network(crossroads.read_text(), tmp_path).net_file)
+    )
+    assert net.getNeighboringEdges(0.0, 0.0, 50.0, allowFallback=False)
+
+
+@needs_sumo
 def test_turns_across_the_junction_are_held_to_their_curve_speed(
     crossroads: Path, tmp_path: Path
 ) -> None:

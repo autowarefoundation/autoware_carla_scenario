@@ -36,6 +36,7 @@ dev = [
     "eclipse-sumo>=1.23",
     "libsumo>=1.23",
     "sumolib>=1.23",
+    "rtree>=1.0",
     "traci>=1.23",
     # ...and the `ros2` extra (the DDS ego) and its tests, where it has wheels.
     "cyclonedds>=11.0.1; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version < '3.14'",
