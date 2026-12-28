@@ -1561,3 +1561,74 @@ fn replans_the_ego_lags_do_not_ratchet_past_the_bound() {
         }
     }
 }
+
+/// The bound on a path's curvature is signed: where the offset curves
+/// against the route's bend the two take from each other, and the bound
+/// holds every curvature in its box. (Summed in size, a bus on a pass's
+/// taper, heading off it and curving back, was read as turning half as
+/// tight again as it may, at any span, and stood behind a pedestrian for
+/// good.)
+#[test]
+fn the_path_curvature_bound_is_signed_and_holds_its_box() {
+    use stl_driver_core::rollout::{path_curvature, path_curvature_reach};
+    // A left bend, the offset curving right: they nearly cancel.
+    let against = path_curvature_reach([0.1, 0.1], [1.0, 1.0], [-0.15, -0.15], [0.0, 0.0]);
+    assert!((against - 0.05).abs() < 1e-12, "{against}");
+    let with = path_curvature_reach([0.1, 0.1], [1.0, 1.0], [0.15, 0.15], [0.0, 0.0]);
+    assert!((with - 0.25).abs() < 1e-12, "{with}");
+    // Every point of a box is within the bound for it.
+    let (k, q, d2, s) = ([-0.05, 0.08], [0.85, 1.1], [-0.3, 0.2], [0.0, 0.16]);
+    let most = path_curvature_reach(k, q, d2, s);
+    let n = 12;
+    for i in 0..=n {
+        for j in 0..=n {
+            for l in 0..=n {
+                for m in 0..=n {
+                    let at = |r: [f64; 2], t: usize| r[0] + (r[1] - r[0]) * t as f64 / n as f64;
+                    let kappa = path_curvature(at(k, i), at(q, j), at(d2, l), at(s, m).sqrt());
+                    assert!(kappa.abs() <= most + 1e-12, "{kappa} past {most}");
+                }
+            }
+        }
+    }
+}
+
+/// From rest, heading off its way and steering back as tight as it may, a
+/// plan sets out no tighter than its span needs: the longer the span, the
+/// gentler the start. (Set out as over the shortest span
+/// whatever span it settled in, the start was at the edge of what the ego
+/// may turn and every span broke it at once: the ego stood for good.)
+#[test]
+fn a_plan_from_rest_heading_off_its_way_can_turn_back() {
+    let config = config();
+    let bounds = Envelope::Comfort.bounds(&config);
+    // A route that wavers a little, as a shifted one does: its curvature
+    // about +-0.03 /m.
+    let wavering: Vec<[f64; 2]> = (0..400)
+        .map(|i| {
+            let x = i as f64 * 0.5 - 20.0;
+            [x, 0.076 * (std::f64::consts::TAU * x / 10.0).sin()]
+        })
+        .collect();
+    for (offset0, slope) in [(1.0, 0.33f64), (-1.0, -0.33), (0.5, 0.4)] {
+        let mut inputs = Scenario {
+            route: wavering.clone(),
+            offset0_m: Some(offset0),
+            ..Scenario::at(0.0)
+        }
+        .inputs(&config);
+        inputs.offset_slope0 = Some(slope);
+        // Steering back as tight as it may, as the last plan set out.
+        inputs.offset_curve0 = -slope.signum() * config.max_curvature_at(0.0);
+        let mut params = constant_accel(0.5, 0.0);
+        params[4..].copy_from_slice(&rollout::offset_params(0.0, &bounds));
+        let state = rollout::kinematics(&params, &inputs, &config, &bounds);
+        assert!(state.turnable, "{offset0} m off, slope {slope}");
+        // The offset's own curvature: within what the ego may turn and the
+        // route's wavering it rides.
+        for (i, kappa) in state.offset_ss.iter().enumerate() {
+            let allowed = config.max_curvature_at(state.speed[i]) + 0.035;
+            assert!(kappa.abs() <= allowed, "row {i}: {kappa} past {allowed}");
+        }
+    }
+}

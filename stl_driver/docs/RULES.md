@@ -63,6 +63,10 @@ stops (`stl_fallback_rule_unturnable`).  A path may set out as tight as the
 ego is already steering (the last plan's curvature, carried), but no
 tighter than that and the limit: let set out a turn of the wheels tighter
 each step, the plans of an ego that lagged them ratcheted past the limit.
+The path's curvature is bounded signed (`rollout::path_curvature_reach`):
+where the offset curves against the route's bend the two take from each
+other.  And a path sets out as its span needs, not as the shortest span
+would: from rest, heading off its way, a longer span starts gentler.
 The emergency stop is laid out as the search lays out its own
 (`Optimizer::emergency_stop_params`), setting out along the ego's heading.
 

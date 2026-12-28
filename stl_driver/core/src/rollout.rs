@@ -610,7 +610,7 @@ pub fn kinematics<R: Real>(
             .min(reference);
         // Where the path sets out bending: as the free path through the
         // plan's offsets would (the quartic with the ego's heading over
-        // `base`), but no further from the curvature the ego is steering
+        // the span), but no further from the curvature the ego is steering
         // than its wheels turn in the one plan interval (a row) it has
         // before the plan after this one ([`Plant::reachable`]): at rest as
         // under way, the wheels turn at their rate whether or not the ego
@@ -630,7 +630,7 @@ pub fn kinematics<R: Real>(
         };
         // The most the offset may curve where the path sets out and still
         // keep the path within what the ego may turn at its speed
-        // (`max_curvature_at`, [`path_curvature_bound`] solved for the
+        // (`max_curvature_at`, [`path_curvature`] solved for the
         // offset's curvature) -- or within what it is steering, if that is
         // more. Past both, each plan set out at the last one's curvature and
         // a row's turn of the wheels more: the plans of a bus going round a
@@ -642,17 +642,28 @@ pub fn kinematics<R: Real>(
             let bend = if lo.abs() > hi.abs() { lo } else { hi };
             let q = 1.0 - bend * d0;
             let allowed = config.max_curvature_at(inputs.speed0_mps.max(0.0));
-            let room = if q > 0.0 && allowed.is_finite() {
-                ((allowed * q - bend.abs()) * q - bend.abs() * slope0 * slope0 / q).max(0.0)
+            let (lo, hi) = if q > 0.0 && allowed.is_finite() {
+                // [`path_curvature`] is `k c / q + c^3 x / q^2`, `x` the
+                // offset's curvature and `k s^2 / q`: within `+-allowed`.
+                let slope_sq = slope0 * slope0;
+                let c = 1.0 / (1.0 + slope_sq / (q * q)).sqrt();
+                let x = |kappa: f64| (kappa - bend * c / q) * q * q / (c * c * c);
+                let shift = bend * slope_sq / q;
+                (x(-allowed) - shift, x(allowed) - shift)
             } else {
-                f64::INFINITY
+                (f64::NEG_INFINITY, f64::INFINITY)
             };
-            room.max(curve0.abs())
+            (lo.min(curve0), hi.max(curve0))
         };
-        let shape_for = |first: f64| {
+        // Over the span it settles in, not `base` alone: set out as the
+        // quartic over `base` would, the curvature had no span to ease
+        // into, and a plan that had to set out at the edge of what the ego
+        // may turn (heading off its way, from rest) broke it at once at
+        // every span, and the ego stood for good.
+        let shape_for = |first: f64, span: f64| {
             let wanted = {
-                let c1 = d0 + slope0 * base / 4.0;
-                12.0 * (first - 2.0 * c1 + d0) / (base * base)
+                let c1 = d0 + slope0 * span / 4.0;
+                12.0 * (first - 2.0 * c1 + d0) / (span * span)
             };
             SetOut {
                 d0,
@@ -660,11 +671,11 @@ pub fn kinematics<R: Real>(
                 curve0: match &plant {
                     Some(p) => {
                         let (lo, hi) = p.reachable(curve0, inputs.speed0_mps, dt);
-                        // (The room is at least the curvature steered, so
-                        // the two ranges meet.)
-                        wanted.clamp(lo.max(-set_out_room), hi.min(set_out_room))
+                        // (The room takes in the curvature steered, so the
+                        // two ranges meet.)
+                        wanted.clamp(lo.max(set_out_room.0), hi.min(set_out_room.1))
                     }
-                    None => wanted.clamp(-set_out_room, set_out_room),
+                    None => wanted.clamp(set_out_room.0, set_out_room.1),
                 },
             }
         };
@@ -673,17 +684,16 @@ pub fn kinematics<R: Real>(
             .collect();
         let limit = |speed: f64| config.max_curvature_at(speed);
         let fit = |pair: [f64; 2]| {
-            let shape = shape_for(pair[0]);
             let span = bounded_span_m(
                 base,
-                &shape,
+                &|span| shape_for(pair[0], span),
                 pair,
                 &profile,
                 plant.as_ref(),
                 &route_bend,
                 &limit,
             );
-            (shape, span)
+            (shape_for(pair[0], span.unwrap_or(base)), span)
         };
         // No span keeps the offsets asked for within what the ego may turn:
         // the plan does not set out across, but holds the offset the ego is
@@ -828,7 +838,7 @@ pub fn rate_bounded_span_m(
 ) -> f64 {
     bounded_span_m(
         base,
-        shape,
+        &|_| *shape,
         offsets,
         profile,
         Some(plant),
@@ -849,7 +859,7 @@ pub fn rate_bounded_span_m(
 /// is steering where it sets out, if that is more: what it steers now it
 /// can. Riding `d` off a bend of curvature `k` tightens it to
 /// `k / (1 - k d)`, and the offset's own bending adds to that
-/// ([`path_curvature_bound`]). Where the route alone turns tighter than the
+/// ([`path_curvature_reach`]). Where the route alone turns tighter than the
 /// ego may, the piece is the route's, as the rate bound leaves the route's
 /// own curvature to the route.
 ///
@@ -860,7 +870,7 @@ pub fn rate_bounded_span_m(
 /// these offsets is one the ego can drive.
 pub fn bounded_span_m(
     base: f64,
-    shape: &SetOut,
+    shape_at: &dyn Fn(f64) -> SetOut,
     offsets: [f64; 2],
     profile: &[(f64, f64)],
     plant: Option<&Plant>,
@@ -868,17 +878,18 @@ pub fn bounded_span_m(
     limit: &dyn Fn(f64) -> f64,
 ) -> Option<f64> {
     let station0 = profile.first().map_or(0.0, |r| r.0);
-    let steering_now = {
-        let (lo, hi) = route_bend(station0, station0);
-        let k = if lo.abs() > hi.abs() { lo } else { hi };
-        let q = 1.0 - k * shape.d0;
-        if q > 0.0 {
-            path_curvature_bound(k.abs(), q, shape.curve0.abs(), shape.slope0.abs())
-        } else {
-            0.0
-        }
-    };
     let worst = |span: f64| -> f64 {
+        let shape = shape_at(span);
+        let steering_now = {
+            let (lo, hi) = route_bend(station0, station0);
+            let k = if lo.abs() > hi.abs() { lo } else { hi };
+            let q = 1.0 - k * shape.d0;
+            if q > 0.0 {
+                path_curvature(k, q, shape.curve0, shape.slope0).abs()
+            } else {
+                0.0
+            }
+        };
         let [c0, c1, c2] = shape.controls(span);
         let (f, e) = (offsets[0], offsets[1]);
         let c = [c0, c1, c2, f, e, e, e];
@@ -919,14 +930,32 @@ pub fn bounded_span_m(
                     .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
                         (a.min(*x), b.max(*x))
                     });
-                let kd = [k_lo * d_lo, k_lo * d_hi, k_hi * d_lo, k_hi * d_hi]
-                    .into_iter()
-                    .fold(f64::NEG_INFINITY, f64::max);
-                let q = 1.0 - kd;
-                ratio = if q <= 0.0 {
+                let kd = [k_lo * d_lo, k_lo * d_hi, k_hi * d_lo, k_hi * d_hi];
+                let fold = |f: fn(f64, f64) -> f64, from: f64, xs: &[f64]| {
+                    xs.iter().fold(from, |m, x| f(m, *x))
+                };
+                let q_lo = 1.0 - fold(f64::max, f64::NEG_INFINITY, &kd);
+                let q_hi = 1.0 - fold(f64::min, f64::INFINITY, &kd);
+                ratio = if q_lo <= 0.0 {
                     f64::INFINITY
                 } else {
-                    let tightest = path_curvature_bound(bend, q, largest_of(&d2), largest_of(&d1));
+                    let d1_lo = fold(f64::min, f64::INFINITY, &d1);
+                    let d1_hi = fold(f64::max, f64::NEG_INFINITY, &d1);
+                    let slope_sq = if d1_lo <= 0.0 && d1_hi >= 0.0 {
+                        [0.0, (d1_lo * d1_lo).max(d1_hi * d1_hi)]
+                    } else {
+                        let (a, b) = (d1_lo * d1_lo, d1_hi * d1_hi);
+                        [a.min(b), a.max(b)]
+                    };
+                    let tightest = path_curvature_reach(
+                        [k_lo, k_hi],
+                        [q_lo, q_hi],
+                        [
+                            fold(f64::min, f64::INFINITY, &d2),
+                            fold(f64::max, f64::NEG_INFINITY, &d2),
+                        ],
+                        slope_sq,
+                    );
                     (tightest - CURVATURE_ROUNDING) / allowed.max(steering_now)
                 };
             }
@@ -983,15 +1012,54 @@ pub fn bounded_span_m(
     Some(hi)
 }
 
-/// The most a path at offset `d` off a route can curve, 1/m, on a piece
-/// where the route's curvature is at most `bend` in size, `1 - k d` at least
-/// `q` (positive), and the offset's curvature and slope along the route at
-/// most `offset_curve` and `offset_slope`: the Frenet curvature
-/// `(k + cos^2(t) (d'' + k d' tan(t)) / q) cos(t) / q`, `tan(t) = d' / q`,
-/// with the cosines at most 1 and the route's curvature taken as held over
-/// the piece.
-pub fn path_curvature_bound(bend: f64, q: f64, offset_curve: f64, offset_slope: f64) -> f64 {
-    (bend + (offset_curve + bend * offset_slope * offset_slope / q) / q) / q
+/// The curvature of a path at offset `d` off a route, 1/m, signed as the
+/// route's: the Frenet curvature
+/// `(k + cos^2(t) (d'' + k d' tan(t)) / q) cos(t) / q`, `q = 1 - k d`,
+/// `tan(t) = d' / q`, for a route curving `k`, the offset curving `d''` and
+/// sloping `d'` along it.
+pub fn path_curvature(k: f64, q: f64, offset_curve: f64, offset_slope: f64) -> f64 {
+    let slope_sq = offset_slope * offset_slope;
+    let c = 1.0 / (1.0 + slope_sq / (q * q)).sqrt();
+    (k * c + c * c * c * (offset_curve + k * slope_sq / q) / q) / q
+}
+
+/// The most a path can curve, either way, 1/m, on a piece where the route
+/// curves `k` in `[k_lo, k_hi]`, `q = 1 - k d` lies in `[q_lo, q_hi]`
+/// (positive) and the offset's curvature and the square of its slope along
+/// the route in `d2` and `d1_sq` ([`path_curvature`]): at the corners of
+/// that box, and where the curvature turns over as the cosine of the
+/// heading off the route goes from its least to 1. Signed: where the
+/// offset curves against the route the two take from each other. (Summed
+/// in size, a bus on a pass's taper, heading off it and curving back, was
+/// read as turning half as tight again as it may, at any span, and stood
+/// behind a pedestrian for good.)
+pub fn path_curvature_reach(
+    [k_lo, k_hi]: [f64; 2],
+    [q_lo, q_hi]: [f64; 2],
+    [d2_lo, d2_hi]: [f64; 2],
+    [s_lo, s_hi]: [f64; 2],
+) -> f64 {
+    let mut most = 0.0f64;
+    let c_lo = 1.0 / (1.0 + s_hi / (q_lo * q_lo)).sqrt();
+    for k in [k_lo, k_hi] {
+        for q in [q_lo, q_hi] {
+            for d2 in [d2_lo, d2_hi] {
+                for slope_sq in [s_lo, s_hi] {
+                    // `k c / q + c^3 x / q^2`, over the cosine `c`.
+                    let x = d2 + k * slope_sq / q;
+                    let at = |c: f64| (k * c / q + c * c * c * x / (q * q)).abs();
+                    most = most.max(at(c_lo)).max(at(1.0));
+                    if x != 0.0 {
+                        let turn_sq = -k * q / (3.0 * x);
+                        if turn_sq > c_lo * c_lo && turn_sq < 1.0 {
+                            most = most.max(at(turn_sq.sqrt()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    most
 }
 
 /// How far past its room [`bounded_span_m`] lets an offset's curvature be,
