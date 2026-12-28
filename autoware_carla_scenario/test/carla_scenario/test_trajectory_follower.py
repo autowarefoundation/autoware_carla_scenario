@@ -1589,7 +1589,7 @@ def test_pid_compensates_a_low_passed_pitch() -> None:
 
 def test_time_indexed_steers_at_the_plans_curvature_where_the_plan_has_it() -> None:
     """On the plan, where it has the vehicle now, the time_indexed follower
-    steers at the plan's curvature at the lookahead point (``atan(L k)``):
+    steers at the plan's curvature on to the lookahead point (``atan(L k)``):
     pure pursuit adds nothing there. Pure pursuit alone steers at the chord's,
     which on an arc is the arc's too."""
     config = ControlConfig(longitudinal_controller="time_indexed", max_steer_rate=100.0)
@@ -1695,6 +1695,37 @@ def test_time_indexed_feeds_the_bend_ahead_forward() -> None:
         mkz_powertrain(),
     ).step(plan, Pose.identity(), 6.0, _DT_S)
     assert fed.steer < chord.steer < 0.0
+
+
+def test_time_indexed_steers_into_a_shift_that_bends_back_within_the_lookahead() -> (
+    None
+):
+    """A plan that shifts 2.5 m left over 6 m from where the vehicle is -- out
+    round a stopped road user, laid out anew from the vehicle each step, at a
+    walk -- bends back beyond its middle, inside the least lookahead (4 m).
+    The follower steers left into it, as pure pursuit does, not at the bend
+    back: fed forward from the circle round the lookahead point, it steered
+    right, against the shift, every step, and a bus going round a pedestrian
+    got by well inside the gap its plans kept (sxftr_near_1, Odaiba)."""
+    shift, length, speed = 2.5, 6.0, 2.0
+
+    def across(x: float) -> float:
+        u = min(1.0, x / length)
+        return shift * (10.0 * u**3 - 15.0 * u**4 + 6.0 * u**5)
+
+    plan = _plan(
+        [(step * 0.2, across(step * 0.2)) for step in range(60)], speed_mps=speed
+    )
+    fed = TrajectoryFollower(
+        ControlConfig(longitudinal_controller="time_indexed", max_steer_rate=100.0),
+        mkz_powertrain(),
+    ).step(plan, Pose.identity(), speed, _DT_S, now_us=0)
+    chord = TrajectoryFollower(
+        ControlConfig(longitudinal_controller="pid", max_steer_rate=100.0),
+        mkz_powertrain(),
+    ).step(plan, Pose.identity(), speed, _DT_S)
+    assert chord.steer < 0.0
+    assert fed.steer < 0.5 * chord.steer
 
 
 def test_time_indexed_corrects_off_the_plan_by_pure_pursuit() -> None:

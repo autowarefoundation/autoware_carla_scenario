@@ -1877,55 +1877,50 @@ class TrajectoryFollower:
         now_us: Optional[int],
         lookahead_m: float,
     ) -> Optional[Tuple[float, float]]:
-        """``(the plan's curvature at the lookahead point, pure pursuit's curvature
-        from where the plan has the vehicle now)``, rig frame; ``None`` where the
-        plan's points there are too close together to bend (a plan at rest), or the
-        target is not one of them.
+        """``(the plan's curvature between where it has the vehicle now and the
+        lookahead point, pure pursuit's curvature from where the plan has the
+        vehicle now)``, rig frame; ``None`` where the plan's points there are too
+        close together to bend (a plan at rest), or the target is not one of them,
+        or is not ahead of where the plan has the vehicle.
 
-        The curvature is the circle's through the plan's points *lookahead_m*
-        either side of the target along the plan (or its ends, if nearer), and the
-        target: the path's bend over the distance pure pursuit looks ahead, centred
-        on where it looks. Not the circle through the target's neighbours: a plan
-        is laid on a polyline (the route the runtime publishes, its table), whose
-        bend is all at its vertices, and its points are as close as the vehicle is
-        slow -- a few centimetres at a walk -- so three neighbours either straddle
-        a vertex or not, and read its turn over their spacing or nothing. On a
-        20 m radius taken in 0.25 m chords, at 1 to 2 m/s, they read 0 to 0.48 /m,
-        steering the vehicle inside a right turn by 11 m (#4371's oncoming right
-        turn, ``axftr_onc``), where the circle over the lookahead reads 0.03 to
+        The curvature is the circle's through where the plan has the vehicle now,
+        the plan's point halfway along from there to the target, and the target:
+        the path's bend over the stretch pure pursuit looks across. Not the
+        circle through the target's neighbours: a plan is laid on a polyline (the
+        route the runtime publishes, its table), whose bend is all at its
+        vertices, and its points are as close as the vehicle is slow -- a few
+        centimetres at a walk -- so three neighbours either straddle a vertex or
+        not, and read its turn over their spacing or nothing. On a 20 m radius
+        taken in 0.25 m chords, at 1 to 2 m/s, they read 0 to 0.48 /m, steering
+        the vehicle inside a right turn by 11 m (#4371's oncoming right turn,
+        ``axftr_onc``), where the circle over the lookahead reads 0.03 to
         0.07 /m.
+
+        Nor the circle centred on the target, over the lookahead either side of
+        it: that is the bend the plan makes a lookahead on, which at the least
+        lookahead (4 m) and a walk is the bend 2 s on. A plan that shifts across
+        within it -- out round a stopped road user, as a driver lays it out
+        anew from the vehicle each step -- bends back beyond its middle, and
+        the circle there reads the bend back. On the plan, pure pursuit adds
+        nothing to it, so the vehicle was steered against the shift every step,
+        and a bus going round a pedestrian got by well inside the gap its plans
+        kept (sxftr_near_1, Odaiba). A plan laid out for the vehicle's
+        steering (``VehicleSteering.for_driver``) bends no faster than the
+        steering follows, so the bend from where the vehicle is on is one it
+        can steer now.
 
         The first is what the vehicle is steered at (``atan(L k)``); pure pursuit
         then adds only what it asks beyond what it would ask were the vehicle where
         the plan has it now -- the feedback, 0 on the plan. Pure pursuit alone
-        steers at the chord to the lookahead point, which bends only as far as the
-        path has bent by the time it gets there: a path that starts to bend is
-        steered into late, behind the plan's heading.
+        steers at the chord to the lookahead point, tangent to the vehicle's
+        heading, which bends only as far as the path has bent by the time it gets
+        there: a path that starts to bend is steered into late, behind the plan's
+        heading.
         """
         matches = np.flatnonzero(np.all(pursued == target, axis=1))
         if pursued.shape[0] < 3 or not matches.size:
             return None
         i = int(matches[0])
-        along = np.concatenate(
-            [[0.0], np.cumsum(np.linalg.norm(np.diff(pursued[:, :2], axis=0), axis=1))]
-        )
-        before = int(np.searchsorted(along, along[i] - lookahead_m, side="right")) - 1
-        after = int(np.searchsorted(along, along[i] + lookahead_m, side="left"))
-        before = max(0, min(before, i - 1))
-        after = min(pursued.shape[0] - 1, max(after, i + 1))
-        if before == i or after == i:
-            return None
-        a, b, c = pursued[before, :2], pursued[i, :2], pursued[after, :2]
-        ab, bc, ca = (
-            float(np.linalg.norm(b - a)),
-            float(np.linalg.norm(c - b)),
-            float(np.linalg.norm(a - c)),
-        )
-        if min(ab, bc, ca) < _EPSILON:
-            return None
-        # The circle through three points: 2 sin(angle at b) / |ca|, signed left.
-        cross = float((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]))
-        path_curvature = 2.0 * cross / (ab * bc * ca)
         pose = plan_in_rig.interpolate(
             plan_in_rig.timestamps_us[0] if now_us is None else now_us
         )
@@ -1936,9 +1931,32 @@ class TrajectoryFollower:
         if norm < _EPSILON:
             return None
         heading = heading / norm
-        # Where pure pursuit steers from, on the plan's vehicle, in the frame
-        # `_pursued` puts the points in.
+        along = np.concatenate(
+            [[0.0], np.cumsum(np.linalg.norm(np.diff(pursued[:, :2], axis=0), axis=1))]
+        )
+        stamps = np.asarray(plan_in_rig.timestamps_us, dtype=np.float64)
+        now = float(stamps[0] if now_us is None else now_us)
+        along_now = float(np.interp(now, stamps, along))
+        # Where the plan has the vehicle now, in the frame `_pursued` puts the
+        # points in, and the point halfway along from there to the target.
         origin = self._pursuit_origin_m
+        a = pose.position[:2] - np.array([origin, 0.0])
+        half = 0.5 * (along_now + along[i])
+        middle = int(np.argmin(np.abs(along - half)))
+        if not along_now < along[middle] < along[i]:
+            return None
+        b, c = pursued[middle, :2], pursued[i, :2]
+        ab, bc, ca = (
+            float(np.linalg.norm(b - a)),
+            float(np.linalg.norm(c - b)),
+            float(np.linalg.norm(a - c)),
+        )
+        if min(ab, bc, ca) < _EPSILON:
+            return None
+        # The circle through three points: 2 sin(angle at b) / |ca|, signed left.
+        cross = float((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]))
+        path_curvature = 2.0 * cross / (ab * bc * ca)
+        # Where pure pursuit steers from, on the plan's vehicle, in that frame.
         source = pose.position[:2] + origin * heading - np.array([origin, 0.0])
         rel = target[:2] - source
         seen = np.array(
