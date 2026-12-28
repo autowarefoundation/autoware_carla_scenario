@@ -1316,11 +1316,14 @@ class DeclarativeScenario(BaseScenario):
                 entity.spawn.s.value,
             )
         if len(deferred) > 0:
-            from .entity.fit import blueprint_sizes  # noqa: PLC0415
+            from .entity.fit import blueprint_centres, blueprint_sizes  # noqa: PLC0415
 
-            sizes = blueprint_sizes(world, [blueprint for _, blueprint in deferred])
+            ids = [blueprint for _, blueprint in deferred]
+            sizes = blueprint_sizes(world, ids)
+            centres = blueprint_centres(world, ids)
             for declared, blueprint in deferred:
                 declared.deferred_size = sizes.get(blueprint)
+                declared.deferred_centre = centres.get(blueprint)
 
     def _place_prop(
         self, entity: Entity, world: "carla.World"

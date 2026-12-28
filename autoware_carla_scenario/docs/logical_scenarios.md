@@ -405,11 +405,11 @@ their defaults. At least two vertices.
 
 | `kind` | Keys (default) | Python class |
 |--------|----------------|--------------|
-| `lane` | `ds` (0), `offset` (0), `d_lane` (0), `side` (`left`), `yaw` (null), `anchor` (null) | `RouteLanePose` |
-| `opposite` | `ds` (0), `lane` (1), `offset` (0), `side` (`left`), `yaw` (null), `anchor` (null) | `RouteOppositePose` |
+| `lane` | `ds` (0), `offset` (0), `d_lane` (0), `side` (`left`), `yaw` (null), `anchor` (null), `gap` (null), `ref` (null) | `RouteLanePose` |
+| `opposite` | `ds` (0), `lane` (1), `offset` (0), `side` (`left`), `yaw` (null), `anchor` (null), `gap` (null), `ref` (null) | `RouteOppositePose` |
 | `crossing` | `junction` (0), `approach` (`left`), `distance` (0), `turn` (null), `offset` (0), `yaw` (null), `d_lane` (0), `side` (`left`), `path` (null), `origin` (`entry`), `private` (`any`) | `RouteCrossingPose` |
 | `crosswalk` | `junction` (0), `leg` (`entry`), `side` (`right`), `along` (0), `yaw` (null) | `RouteCrosswalkPose` |
-| `roadside` | `ds` (0), `side` (`left`), `kerb_distance` (0.5), `yaw` (null), `anchor` (null), `kerb_to` (`centre`) | `RouteRoadsidePose` |
+| `roadside` | `ds` (0), `side` (`left`), `kerb_distance` (0.5), `yaw` (null), `anchor` (null), `kerb_to` (`centre`), `gap` (null), `ref` (null) | `RouteRoadsidePose` |
 
 All are resolved **when the action starts** (and again at every new run of
 it), against the scenario's route match; an unanchored `ds` counts from the
@@ -510,6 +510,138 @@ leg, no lanelet from that approach, a `ds` running off the map -- raises when
 the action starts, naming the vertex and what is missing. The validator checks
 what it can without the map: the rows' shape, at least two vertices, and that
 every `anchor` and `junction` index exists in the pattern.
+
+### Gaps between boxes: `gap` and `ref`
+
+`ds` places an actor's **origin** (its transform; for a car, the centre of its
+box, give or take the blueprint's `bounding_box.location`): `lane ds=13.9`
+with no anchor is 13.9 m from the ego's origin to the other's, centre to
+centre, and how much road is left between them depends on how long the two
+are: a 10.55 m bus at `ds=10.35` ahead of a 4.9 m car leaves
+10.35 - 5.275 - 2.45 = 2.6 m between them, a 4.5 m car at the same `ds`
+5.65 m.
+A distance in a scenario's specification between the ego and another road user
+is usually the **gap** between their boxes: from the ego's front to the
+other's rear when it is ahead, from the ego's rear to the other's front when
+it is behind. A `lane`, `opposite` or `roadside` vertex says that with
+`gap`:
+
+* with `gap`, `base + ds` is not where the vertex is but where the
+  **reference's origin** is -- the reference is `ref` (an entity's id), the
+  ego when it is left out; with no `anchor`, `base` is where the reference
+  is on the route now (its origin projected onto the route), so `ds` is
+  usually 0;
+* the vertex is put so that the gap between the reference's box and the box
+  of what is put there, along the route, is `gap` metres: **ahead** for
+  `gap >= 0` (the reference's front to the other's rear), **behind** for
+  `gap < 0` (the reference's rear to the other's front);
+* a box reaches from its actor's origin by its half extent along its
+  heading plus where its centre is off the origin (`bounding_box.extent`
+  and `bounding_box.location`): the placed thing's at its vertex's heading
+  (`yaw` relative to the route, half round on an `opposite` lane), the
+  reference's along the route. So a pedestrian's box counts as a car's
+  does, and a walker standing across the road (`yaw=1.5708`) reaches along
+  the route by its half width.
+
+The boxes are the actors' own, read **when the vertex is placed** -- the
+blueprint actually spawned, a `vehicle_type: auto` included, not the `size`
+written or a range's max. What is placed there:
+
+| Where the vertex is | Whose box is placed |
+|---------------------|---------------------|
+| a Spawn card's `route_pose` | the entity it brings in: its actor's box, or, for one declared hidden and not spawned yet, the box of the blueprint it will spawn as, read before the clock started |
+| a Set Goal card's `route_vertices` | the entity that follows them, read when the path is placed (the action starting) |
+| a `place_clear` condition's `route_pose` | its rectangle (`length` x `width`, centred on the place): the gap is to the rectangle's near end, so the same pose as the Spawn card's checks the same place for a box of that size |
+| any other condition's `route_pose` (`distance`, `place_sight`) | a point: the place is `gap` metres from the reference's front (behind: its rear) |
+
+A Spawn card that brings in a **prop** (its box is known only once it is
+put), a construction zone's `route_pose` and an `arrive_together` card's
+positions take no gap (the validator refuses it), nor do `crossing` and
+`crosswalk` vertices, which are placed along their own path or across the
+route rather than at a route s (the parser refuses them, saying so). `ref`
+must name an entity of the scenario other than the one placed, and takes a
+`gap`. Without an anchor, a reference not in the scene (spawned hidden and
+not brought in yet) has no place to count from: the vertex is not placed, as
+one written against an entity not in the scene is not (said); a reference
+brought in on the same tick counts from where it was put. With an anchor only
+its box is read, which a declared entity has from the start.
+
+Nothing before the run places a vertex: the validator and the route search
+read only its shape, its anchor and its `ref`, so no size is needed before
+spawn. A `ds` without `gap` is what it always was.
+
+```yaml
+actions:
+  # A car 10 m ahead of the ego (the ego's front to its rear), as the ego
+  # spawns at route s 20 (route.ego_spawn_s: 20): anchored, so the place
+  # does not move with the ego; the ego's origin is at start + 20.
+  - id: lead_enters
+    type: spawn
+    actor: lead
+    trigger: {type: route_progress, params: {value: 0.0, anchor: start}}
+    params: {speed_ms: 0.0, route_pose: "lane anchor=start ds=20 gap=10"}
+  # The same without an anchor: 10 m ahead of wherever the ego is.
+  #   route_pose: "lane gap=10"
+  # A bus 15 m behind the ego (its front to the ego's rear), a lane to the left.
+  - id: bus_enters
+    type: spawn
+    actor: bus
+    trigger: {type: route_progress, params: {value: 0.0, anchor: start}}
+    params: {speed_ms: 8.0, route_pose: "lane anchor=start ds=20 gap=-15 d_lane=1"}
+  # A truck 8 m ahead of the lead (the lead's front to its rear), counted
+  # from where the lead is (no anchor): the lead's own place was settled for
+  # its box, so a chain is written one link at a time. (With an anchor, ds
+  # would be where the lead's origin is, which the document does not know.)
+  - id: truck_enters
+    type: spawn
+    actor: truck
+    trigger:
+      type: action_state
+      params: {action: lead_enters, state: completeState}
+    params: {speed_ms: 0.0, route_pose: "lane gap=8 ref=lead"}
+  # A pedestrian standing on the kerb 3 m ahead of the ego's front, facing
+  # across the road (its box along the route is then its half width).
+  - id: walker_enters
+    type: spawn
+    actor: walker
+    trigger: {type: route_progress, params: {value: 0.0, anchor: start}}
+    params:
+      route_pose: "roadside anchor=start ds=20 gap=3 side=kerb kerb_distance=0.5 yaw=1.5708"
+  # A cut-in: spawned 5 m behind the ego's rear in the lane to its right,
+  # then driven along that lane and into the ego's. Its first vertex is the
+  # Spawn card's pose, settled for the same box: the path starts where it
+  # was put (with an anchor; one without moves with the ego, as any
+  # unanchored vertex does).
+  - id: cutter_enters
+    type: spawn
+    actor: cutter
+    trigger: {type: route_progress, params: {value: 0.0, anchor: start}}
+    params:
+      speed_ms: 12.0
+      route_pose: "lane anchor=start ds=20 gap=-5 d_lane=-1"
+  - id: cutter_drive
+    type: routing
+    actor: cutter
+    trigger:
+      type: action_state
+      params: {action: cutter_enters, state: completeState}
+    params:
+      path_source: route
+      mode: follow
+      time_domain: none
+      speed_ms: 12.0
+      route_vertices: |
+        lane anchor=start ds=20 gap=-5 d_lane=-1
+        lane anchor=start ds=60 d_lane=-1
+        lane anchor=start ds=80
+        lane anchor=end ds=-1
+```
+
+The Python poses take the same two fields: `RouteLanePose(anchor="start",
+ds=20.0, gap=10.0)`, `RouteLanePose(gap=8.0, ref="npc1")` (`ref` a role
+there, as a compiled document's is). A pose with a `gap` is settled by
+`trajectory.gap.settle_gap` for two boxes (`trajectory.gap.Box`);
+`route.positions.resolve_route_pose` refuses one not settled.
 
 ### Anchors
 
@@ -927,6 +1059,7 @@ actions:
     params:
       speed_ms: 13.9
       route_pose: "lane ds=13.9"     # no anchor: from the ego, centre to centre
+      # (box to box, the ego's front to the lead's rear: "lane gap=13.9")
   # Driven along the ego's lane at 13.9 m/s by the controller.
   - id: lead_drive
     type: routing

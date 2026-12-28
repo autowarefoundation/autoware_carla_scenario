@@ -4287,6 +4287,43 @@ def _anchor_crossing_unasked(route: RouteSearch, anchor: Any) -> Optional[str]:
     return _crossing_unasked(route, index, approach, turn, path)
 
 
+def _gap_problem(
+    row: dict[str, Any],
+    gap_for: Optional[str],
+    kinds: dict[str, Any],
+    built: bool = True,
+) -> Optional[str]:
+    """What is wrong with route vertex *row*'s ``gap`` and ``ref``
+    (:mod:`~..trajectory.gap`), or ``None``.  *gap_for* is the entity whose
+    box the gap is measured to (``""``: a condition's place, a point or its
+    rectangle; ``None``: the card takes no gap); *kinds* each entity's kind,
+    by its id.  *built* is false for a card this case leaves out
+    (``enabled`` false): for an entity whose kind each case chooses, a card
+    only the cases of another kind have is written for that kind, so this
+    case's kind (a prop, say) does not refuse its gap."""
+    if row.get("gap") is None:
+        return None
+    if gap_for is None:
+        return (
+            "gap is measured to the box of what is placed there: a Spawn card's "
+            "route pose (not a prop's), a Set Goal card's route vertices or a "
+            "condition's place take one, this card does not"
+        )
+    if built and kinds.get(gap_for) == "prop":
+        return (
+            f"gap is measured to the box of what is placed there, and prop "
+            f"{gap_for!r}'s box is not known before it is put; give its ds"
+        )
+    ref = row.get("ref")
+    if ref is None:
+        return None
+    if ref not in kinds:
+        return f"ref {ref!r} names no entity of this scenario"
+    if gap_for and ref == gap_for:
+        return f"ref {ref!r} is the entity placed here: a gap is to another's box"
+    return None
+
+
 def _check_route(out: _Collector, document: ScenarioDocument) -> None:
     """Check a logical scenario's route search, and everything measured on it.
 
@@ -4345,9 +4382,21 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
             if unasked is not None:
                 out.warn(where, f"Ego stop: {unasked}.")
 
-    def route_rows(where: str, owner: str, value: Any, what: str) -> None:
+    entity_kinds = {entity.id: entity.kind for entity in document.entities}
+
+    def route_rows(
+        where: str,
+        owner: str,
+        value: Any,
+        what: str,
+        gap_for: Optional[str] = "",
+        built: bool = True,
+    ) -> None:
         """Check route vertices *value* against the route search: there is
-        one, and it has the anchors and junctions they name."""
+        one, and it has the anchors and junctions they name.  A vertex's
+        ``gap`` is measured to the box of what is put there (*gap_for*: the
+        entity a spawn or a routing card places, ``""`` a condition's
+        place); ``None``: the card takes no gap."""
         if route is None:
             out.error(
                 where,
@@ -4375,6 +4424,8 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                     f"junction {row['junction']}: the route search has "
                     f"{junctions} junction segment(s)"
                 )
+            if problem is None:
+                problem = _gap_problem(row, gap_for, entity_kinds, built)
             if problem is not None:
                 out.error(where, f"Route vertex {number}: {problem}.", owner)
                 continue
@@ -4402,6 +4453,8 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 action.id,
                 params.get("route_vertices"),
                 "Route vertices are",
+                action_entity(action) or "",
+                action.enabled is not False,
             )
         raw_junction = params.get("route_junction")
         if (
@@ -4436,6 +4489,7 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                         action.id,
                         params.get(key),
                         "A route pose is",
+                        None,
                     )
         if action.type in ("spawn", *_ZONE_TYPES) and params.get("route_pose"):
             route_rows(
@@ -4443,6 +4497,8 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 action.id,
                 params.get("route_pose"),
                 "A route pose is",
+                (action_entity(action) or None) if action.type == "spawn" else None,
+                action.enabled is not False,
             )
 
     conditions = _condition_nodes(document)

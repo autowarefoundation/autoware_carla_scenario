@@ -18,6 +18,7 @@ from ..trajectory.model import (
     TrajectoryVertex,
     placed_against_entity,
 )
+from ..trajectory.gap import POINT_BOX, Box
 from .base import BaseCondition, ScenarioResult
 
 if TYPE_CHECKING:
@@ -61,6 +62,9 @@ class PlacedSpot:
     Args:
         position: The place.
         label: The condition's label, for what is said of it in the log.
+        box: What is looked at there, for a route pose written by its
+            ``gap`` to an entity's box (:mod:`~..trajectory.gap`): a point
+            by default.
     """
 
     # Declared for the static check (docs/typecheck.md).
@@ -71,10 +75,14 @@ class PlacedSpot:
     _follows: bool
     _unplaced: bool
     _said_unplaced: bool
+    _box: Box
 
-    def __init__(self, position: PlacePosition, label: str) -> None:
+    def __init__(
+        self, position: PlacePosition, label: str, box: Box = POINT_BOX
+    ) -> None:
         self._at = TrajectoryVertex(position)
         self._label = label
+        self._box = box
         self._follows = placed_against_entity(position)
         self.reset()
 
@@ -118,11 +126,13 @@ class PlacedSpot:
             resolve_along_lane,
             resolve_position,
         )
+        from ..trajectory.gap import settle_gap_in_run  # noqa: PLC0415
         from .entity_existence import ReferenceAbsentError, ReferencePoses  # noqa: PLC0415
 
         reference = ReferencePoses(world, present_only=True)
         position = self._at.position
         try:
+            position = settle_gap_in_run(position, reference.pose, self._box, world)
             if self._follows:
                 # Without a heading of its own, along the lane it is placed
                 # on: no lane is looked up for it afterwards (lane_place).
@@ -186,7 +196,9 @@ class PlaceClearCondition(BaseCondition):
     outlines are their bounding boxes where they stand, ahead of a car's
     origin; the rectangle itself is centred on *position*, no actor's box
     being known to it (a vehicle spawned on *position* puts its origin there,
-    its body a metre or so further on).
+    its body a metre or so further on).  A route pose written by its
+    ``gap`` to an entity's box (:mod:`~..trajectory.gap`) is settled for
+    the rectangle: the gap is to its near end.
 
     Args:
         position: The place's centre: a Lanelet2 pose, or any position a
@@ -221,7 +233,9 @@ class PlaceClearCondition(BaseCondition):
             raise ValueError("width must be positive and finite")
         if isinstance(margin, bool) or not math.isfinite(margin) or margin < 0.0:
             raise ValueError("margin must be non-negative and finite")
-        self._place = PlacedSpot(position, label)
+        self._place = PlacedSpot(
+            position, label, Box(float(length) / 2.0, float(width) / 2.0)
+        )
         self._length = float(length)
         self._width = float(width)
         self._margin = float(margin)

@@ -293,6 +293,11 @@ def _resolve_entity_refs(
             entity_id = holder.get(field_spec.name)
             if entity_id is not None:
                 holder[field_spec.name] = roles[str(entity_id)]
+        elif field_spec.kind == "route_trajectory":
+            # A route vertex's ``ref``: whose box its gap is measured from.
+            for row in holder.get(field_spec.name) or ():
+                if isinstance(row, dict) and row.get("ref") is not None:
+                    row["ref"] = roles[str(row["ref"])]
     return params
 
 
