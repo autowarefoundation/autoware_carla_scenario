@@ -2255,7 +2255,7 @@ class TestABackendDrivenEgoFollowsTheRoute:
         from autoware_carla_scenario.entity.ego import EgoVehicle
 
         ego = EgoVehicle()
-        ego._vehicle = SimpleNamespace(id=1)  # type: ignore[assignment]
+        ego._vehicle = SimpleNamespace(id=1, is_alive=True)  # type: ignore[assignment]
         tm = _RouteTM()
         ego.set_client(_RouteClient(tm))  # type: ignore[arg-type]
         return ego, tm
@@ -2311,6 +2311,9 @@ class TestABackendDrivenEgoFollowsTheRoute:
 
 class _StandingActor:
     """An NPC's actor where the route starts, read when no initial pose is given."""
+
+    #: In the world: the backend asks before it commands it (#4405).
+    is_alive = True
 
     def __init__(self, transform: Any) -> None:
         self._transform = transform

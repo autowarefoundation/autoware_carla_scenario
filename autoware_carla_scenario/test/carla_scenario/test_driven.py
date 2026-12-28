@@ -126,6 +126,9 @@ class _Client:
 
 
 class _Actor:
+    #: In the world: the backend asks before it commands it (#4405).
+    is_alive = True
+
     def __init__(self, transform: _Transform) -> None:
         self._transform = transform
         self.id = 1

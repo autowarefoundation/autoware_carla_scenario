@@ -11,6 +11,7 @@ from ..conditions.base import BaseCondition
 from ..conditions.lane_change_settled import LaneChangeSettledCondition
 from ..entity.registry import fail_if_pedestrian, find_vehicle_entity
 from ..traffic import LaneChangeDirection
+from ..traffic.base import entity_actor_gone
 from ..entity_role import EntityRole
 from ..enum_settings import enum_setting
 from ..control_domain import ControlDomain
@@ -60,7 +61,10 @@ class LaneChangeAction(BaseAction):
     actor can react to; ``done`` would fire while the car is still straddling
     the line.  With no such vehicle in the world there is nothing to settle:
     a run on the default *until* ends, holding the vehicle's lateral domain
-    for its trigger's tick alone, not for the rest of the run (#2898).
+    for its trigger's tick alone, not for the rest of the run (#2898).  A
+    vehicle whose actor was destroyed (a traffic backend removed it) is gone,
+    and the same: one warning and no command when it fires, and a run on the
+    default *until* that it is destroyed during ends on the next tick (#4405).
 
     The waiting is a :class:`LaneChangeSettledCondition` supplied as the run's
     *until*, so the end of the manoeuvre is written in the same vocabulary as
@@ -181,12 +185,32 @@ class LaneChangeAction(BaseAction):
         the vehicle has settled onto the next lane is a stop, as an overridden
         one is (:meth:`_stopped`): the lane change still to be carried out is
         dropped, so it does not happen on top of a later lateral action."""
+        if (
+            self.state in (ActionState.START_TRANSITION, ActionState.RUNNING)
+            and self._awaits is not None
+            and self._until is self._awaits
+            and self._vehicle_gone()
+        ):
+            # Destroyed mid-manoeuvre: it never settles, so the run ends
+            # rather than hold the vehicle's lane for the rest of the run
+            # (#4405), as one fired with no vehicle does.
+            if self._report_missing():
+                logger.warning(
+                    "LaneChangeAction: entity '%s' is gone; its lane change ends",
+                    str(self._entity_name),
+                )
+            self._until = None
         super().tick(world, elapsed)
         if (
             self.state is ActionState.END_TRANSITION
             and self._settled.check(world, elapsed) is None
         ):
             self._stopped(world)
+
+    def _vehicle_gone(self) -> bool:
+        """Whether the vehicle's actor was destroyed during the run."""
+        entity = find_vehicle_entity(self._entity_name)
+        return entity is not None and entity_actor_gone(entity)
 
     # ------------------------------------------------------------------
     # BaseAction interface
@@ -199,11 +223,20 @@ class LaneChangeAction(BaseAction):
     def execute(self, world: "carla.World") -> None:
         """Ask the named entity to change lane."""
         entity = find_vehicle_entity(self._entity_name)
+        gone = entity is not None and entity_actor_gone(entity)
+        if gone:
+            # Its actor was destroyed (a traffic backend removed it): no
+            # vehicle to command, as when there is no entity at all, rather
+            # than read a destroyed actor (#4405).
+            entity = None
         if entity is None:
-            fail_if_pedestrian(self._entity_name, "change_lane")
+            if not gone:
+                fail_if_pedestrian(self._entity_name, "change_lane")
             if self._report_missing():
                 logger.warning(
-                    "LaneChangeAction: entity '%s' not found", str(self._entity_name)
+                    "LaneChangeAction: entity '%s' %s",
+                    str(self._entity_name),
+                    "is gone" if gone else "not found",
                 )
             if self._awaits is not None:
                 # No lane change to settle: the run ends rather than wait for

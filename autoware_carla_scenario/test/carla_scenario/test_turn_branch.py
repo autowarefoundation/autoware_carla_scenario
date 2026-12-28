@@ -196,7 +196,9 @@ def test_a_turn_the_junction_does_not_offer_sets_no_path(
     tm.set_path = lambda vehicle, path: tm.paths.append(path)
     backend = TrafficManagerBackend(client=SimpleNamespace())
     monkeypatch.setattr(backend, "_require_tm", lambda name: tm)
-    actor = SimpleNamespace(id=7, get_location=lambda: start.transform.location)
+    actor = SimpleNamespace(
+        id=7, is_alive=True, get_location=lambda: start.transform.location
+    )
     entity = SimpleNamespace(actor=actor, role_name="npc")
     with caplog.at_level(logging.WARNING):
         backend.turn_at_junction(entity, SimpleNamespace(), TurnDirection.LEFT)  # type: ignore[arg-type]

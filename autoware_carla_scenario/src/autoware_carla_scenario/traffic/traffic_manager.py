@@ -1560,6 +1560,10 @@ class TrafficManagerBackend(TrafficBackend):
         actor = _actor_of(entity)
         if target is None or carla_map is None or actor is None:
             return False
+        if actor_destroyed(actor):
+            # Gone, not settled: reading it fails, or, another handle to it,
+            # reads at the origin (#4405).  LaneChangeAction ends its run.
+            return False
         aimed: Tuple[int, int] = target
         lane_map: "carla.Map" = carla_map
 
@@ -3207,12 +3211,22 @@ def _ground_distance(a: "carla.Location", b: "carla.Location") -> float:
 
 
 def _require_actor(entity: DrivenEntity, what: str) -> Optional["carla.Actor"]:
-    """Return *entity*'s actor, or ``None`` with a warning."""
+    """Return *entity*'s actor, or ``None`` with a warning: it has none yet,
+    or it was destroyed (:func:`.base.actor_destroyed`), whose handle every
+    manoeuvre would fail on, or read at the origin (#4405)."""
     actor = _actor_of(entity)
     if actor is None:
         logger.warning(
             "%s: %s asked for before the actor exists", _entity_name(entity), what
         )
+        return None
+    if actor_destroyed(actor):
+        logger.warning(
+            "%s: %s asked for after its actor was destroyed",
+            _entity_name(entity),
+            what,
+        )
+        return None
     return actor
 
 

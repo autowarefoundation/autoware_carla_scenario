@@ -1281,6 +1281,21 @@ def actor_destroyed(actor: "carla.Actor") -> bool:
         return True
 
 
+def entity_actor_gone(entity: object) -> bool:
+    """Whether *entity* had an actor that is no longer in the world
+    (:func:`actor_destroyed`): its entity stays registered with the dead
+    handle, whose reads fail or come back at the origin.
+
+    An entity with no actor yet is not gone.  An action handed one that is
+    treats it as having no vehicle to command (#4239, #4405).
+    """
+    # The entity mixins declare no actor; the entities they are mixed into do.
+    actor: Optional["carla.Actor"] = getattr(entity, "actor", None)
+    if actor is None:
+        return False
+    return actor_destroyed(actor)
+
+
 class NullTrafficBackend(TrafficBackend):
     """A run with no traffic model at all.
 

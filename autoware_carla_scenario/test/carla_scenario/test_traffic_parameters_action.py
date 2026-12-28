@@ -55,6 +55,9 @@ class _Client:
 
 
 class _Actor:
+    #: In the world: the backend asks before it commands it (#4405).
+    is_alive = True
+
     def __init__(self, actor_id: int) -> None:
         self.id = actor_id
         self.attributes: dict = {}
