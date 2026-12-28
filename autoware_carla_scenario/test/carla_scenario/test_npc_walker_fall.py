@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from autoware_carla_scenario.npc_collisions import NpcCollisionMonitor
+from autoware_carla_scenario.collision_events import CollisionEventMonitor
 
 WALKER_ID = 5
 #: A 1.8 m walker's box half-height.
@@ -29,7 +29,7 @@ def _world(z: float) -> Any:
 
 
 def _drop(by: float, half: float = HALF) -> list[Any]:
-    monitor = NpcCollisionMonitor()
+    monitor = CollisionEventMonitor()
     monitor._walkers = {WALKER_ID: (float("nan"),) * 3 + (half,)}  # type: ignore[assignment]
     monitor._names = {WALKER_ID: "w"}
     for look in range(10):
@@ -97,7 +97,7 @@ def _ticking_world() -> tuple[Any, Any, list[int]]:
 )
 def test_one_nan_in_a_walkers_pose_is_no_fall(bad: dict[str, float]) -> None:
     world, walker, destroyed = _ticking_world()
-    monitor = NpcCollisionMonitor()
+    monitor = CollisionEventMonitor()
     falls: list[Any] = []
     despawned: list[Any] = []
     for tick in range(400):  # 0.05 s ticks: 20 s

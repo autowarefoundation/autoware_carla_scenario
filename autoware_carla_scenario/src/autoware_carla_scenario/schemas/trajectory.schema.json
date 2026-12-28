@@ -1333,7 +1333,7 @@
     },
     "CollisionRecord": {
       "title": "CollisionRecord",
-      "description": "A vehicle, the ego (`ego: true`) or another, collided with a vehicle or a walker (`npc_collisions.NpcCollisionMonitor`): logged, not judged -- a collision condition, when the scenario has one, is what fails a run. The ego's contacts are written whatever conditions the run has. A contact is written when it begins (`phase: start`) and when it ends (`phase: end`, no event from the pair for a second), with how long it lasted. `frame` and `t` are always one tick's. Added in version 2, which a reader of version 2 that does not know it skips.",
+      "description": "A vehicle, the ego (`ego: true`) or another, collided with a vehicle or a walker (`collision_events.CollisionEventMonitor`): logged, not judged -- a collision condition, when the scenario has one, is what fails a run. The ego's contacts are written whatever conditions the run has. A contact is written when it begins (`phase: start`) and when it ends (`phase: end`, no event from the pair for a second), with how long it lasted. `frame` and `t` are always one tick's. Added in version 2, which a reader of version 2 that does not know it skips.",
       "type": "object",
       "properties": {
         "type": {

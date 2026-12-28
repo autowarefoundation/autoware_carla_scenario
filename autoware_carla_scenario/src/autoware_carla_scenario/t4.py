@@ -350,7 +350,7 @@ class _FrameCamera:
     def destroy(self) -> None:
         if self._sensor is not None:
             sensor, self._sensor = self._sensor, None
-            # Destroyed even when stopping it fails (npc_collisions._release).
+            # Destroyed even when stopping it fails (collision_events._release).
             try:
                 sensor.stop()
             finally:

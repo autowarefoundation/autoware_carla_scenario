@@ -47,7 +47,7 @@ class _Ego:
 
 
 def _npc_monitor(finished: list[Any] | None = None) -> MagicMock:
-    """A stand-in NpcCollisionMonitor that hears nothing on a tick and ends
+    """A stand-in CollisionEventMonitor that hears nothing on a tick and ends
     *finished* when the run does."""
     monitor = MagicMock()
     monitor.tick.return_value = ([], [], [])
@@ -125,7 +125,7 @@ def _run(
         ),
         patch("autoware_carla_scenario.scenario_runner._record_run"),
         patch(
-            "autoware_carla_scenario.scenario_runner._npc_collision_monitor",
+            "autoware_carla_scenario.scenario_runner._collision_event_monitor",
             new=MagicMock(return_value=npc_monitor or _npc_monitor()),
         ),
         patch("autoware_carla_scenario.scenario_runner._ScenarioClock") as clock,
@@ -584,7 +584,7 @@ def _queued_runs(
         patch("autoware_carla_scenario.scenario_runner._record_run"),
         patch("autoware_carla_scenario.scenario_runner._judge_metrics", new=judge),
         patch(
-            "autoware_carla_scenario.scenario_runner._npc_collision_monitor",
+            "autoware_carla_scenario.scenario_runner._collision_event_monitor",
             new=MagicMock(return_value=_npc_monitor()),
         ),
         patch("autoware_carla_scenario.scenario_runner._ScenarioClock") as clock,
@@ -919,7 +919,7 @@ def test_a_run_that_raised_before_the_monitors_tick_ends_contacts_on_one_tick(
     """#2019: a tick cut short between the world's tick and the NPC monitor's
     still ends the contacts under way with the frame and time of one tick --
     the tick the world last advanced to, not the monitor's last."""
-    from autoware_carla_scenario.npc_collisions import NpcCollisionMonitor
+    from autoware_carla_scenario.collision_events import CollisionEventMonitor
 
     trajectory = MagicMock()
     trajectory.active = True
@@ -927,7 +927,7 @@ def test_a_run_that_raised_before_the_monitors_tick_ends_contacts_on_one_tick(
     trajectory.record.side_effect = lambda world, t: frames.append(
         world.get_snapshot().frame
     )
-    monitor = NpcCollisionMonitor()
+    monitor = CollisionEventMonitor()
     # A contact heard, never taken up by a tick of the monitor.
     monitor._names.update({2: "npc1", 3: "npc2"})  # noqa: SLF001
     monitor._heard.append((1, 2, 3, "npc2", 5.0))  # noqa: SLF001
@@ -1040,7 +1040,7 @@ def _stand_in_run(
         ),
         patch("autoware_carla_scenario.scenario_runner._record_run"),
         patch(
-            "autoware_carla_scenario.scenario_runner._npc_collision_monitor",
+            "autoware_carla_scenario.scenario_runner._collision_event_monitor",
             new=MagicMock(return_value=_npc_monitor()),
         ),
         patch("autoware_carla_scenario.scenario_runner._ScenarioClock") as clock,

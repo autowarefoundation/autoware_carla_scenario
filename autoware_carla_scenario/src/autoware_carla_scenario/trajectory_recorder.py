@@ -107,7 +107,7 @@ One JSON object per line, in CARLA's (left-handed) frame, metres/degrees
   vehicle, the ego (``ego: true``) or another, began (``phase: "start"``)
   or ended (``"end"``, with how long it lasted) a contact with a vehicle or
   a walker
-  (:mod:`~autoware_carla_scenario.npc_collisions`); ``frame`` and ``t`` are
+  (:mod:`~autoware_carla_scenario.collision_events`); ``frame`` and ``t`` are
   the tick that took it up or saw it end, ``start_frame`` (optional) the
   frame of its first event.
 * ``{"type": "walker_fallen", "frame", "t", "id", "role", "drop", "tilt"}``
@@ -846,7 +846,7 @@ class TrajectoryRecorder:
 
     def record_collision(self, collision: Any) -> None:
         """Write a collision of a vehicle, the ego or another
-        (:class:`~autoware_carla_scenario.npc_collisions.NpcCollision`):
+        (:class:`~autoware_carla_scenario.collision_events.CollisionEvent`):
         its ``frame`` and ``t`` are one tick's, the frame of the contact's
         first event is ``start_frame`` (left out when unknown)."""
         if self._out is None:
@@ -875,7 +875,7 @@ class TrajectoryRecorder:
 
     def record_walker_fallen(self, fallen: Any) -> None:
         """Write a walker seen fallen over
-        (:class:`~autoware_carla_scenario.npc_collisions.WalkerFallen`)."""
+        (:class:`~autoware_carla_scenario.collision_events.WalkerFallen`)."""
         if self._out is None:
             return
         self._guarded(
