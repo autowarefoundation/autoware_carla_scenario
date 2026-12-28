@@ -616,26 +616,6 @@ pub fn kinematics<R: Real>(
         // under way, the wheels turn at their rate whether or not the ego
         // moves.
         let curve0 = inputs.offset_curve0;
-        let shape_for = |first: f64| {
-            let wanted = {
-                let c1 = d0 + slope0 * base / 4.0;
-                12.0 * (first - 2.0 * c1 + d0) / (base * base)
-            };
-            SetOut {
-                d0,
-                slope0,
-                curve0: match &plant {
-                    Some(p) => {
-                        let (lo, hi) = p.reachable(curve0, inputs.speed0_mps, dt);
-                        wanted.clamp(lo, hi)
-                    }
-                    None => wanted,
-                },
-            }
-        };
-        let profile: Vec<(f64, f64)> = std::iter::once((inputs.station0_m, inputs.speed0_mps))
-            .chain(k.station.iter().zip(&k.speed).map(|(s, v)| (s.v(), v.v())))
-            .collect();
         // The route's own curvature on a piece: the least and the largest at
         // the table's samples about it.
         let route_bend = |from: f64, to: f64| -> (f64, f64) {
@@ -648,6 +628,49 @@ pub fn kinematics<R: Real>(
                     (lo.min(*k), hi.max(*k))
                 })
         };
+        // The most the offset may curve where the path sets out and still
+        // keep the path within what the ego may turn at its speed
+        // (`max_curvature_at`, [`path_curvature_bound`] solved for the
+        // offset's curvature) -- or within what it is steering, if that is
+        // more. Past both, each plan set out at the last one's curvature and
+        // a row's turn of the wheels more: the plans of a bus going round a
+        // parked car at walking pace, lagging them, tightened step by step
+        // to well past what it may turn, and its box swung over a metre
+        // outside the plan's.
+        let set_out_room = {
+            let (lo, hi) = route_bend(inputs.station0_m, inputs.station0_m);
+            let bend = if lo.abs() > hi.abs() { lo } else { hi };
+            let q = 1.0 - bend * d0;
+            let allowed = config.max_curvature_at(inputs.speed0_mps.max(0.0));
+            let room = if q > 0.0 && allowed.is_finite() {
+                ((allowed * q - bend.abs()) * q - bend.abs() * slope0 * slope0 / q).max(0.0)
+            } else {
+                f64::INFINITY
+            };
+            room.max(curve0.abs())
+        };
+        let shape_for = |first: f64| {
+            let wanted = {
+                let c1 = d0 + slope0 * base / 4.0;
+                12.0 * (first - 2.0 * c1 + d0) / (base * base)
+            };
+            SetOut {
+                d0,
+                slope0,
+                curve0: match &plant {
+                    Some(p) => {
+                        let (lo, hi) = p.reachable(curve0, inputs.speed0_mps, dt);
+                        // (The room is at least the curvature steered, so
+                        // the two ranges meet.)
+                        wanted.clamp(lo.max(-set_out_room), hi.min(set_out_room))
+                    }
+                    None => wanted.clamp(-set_out_room, set_out_room),
+                },
+            }
+        };
+        let profile: Vec<(f64, f64)> = std::iter::once((inputs.station0_m, inputs.speed0_mps))
+            .chain(k.station.iter().zip(&k.speed).map(|(s, v)| (s.v(), v.v())))
+            .collect();
         let limit = |speed: f64| config.max_curvature_at(speed);
         let fit = |pair: [f64; 2]| {
             let shape = shape_for(pair[0]);

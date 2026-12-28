@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::StlDriverConfig;
 use crate::crosswalk::{read_crosswalk, CrosswalkMemory, CrosswalkObservation};
-use crate::fallback::{emergency_brake_plan, hold_plan, trajectory, PlanPoint};
+use crate::fallback::{hold_plan, trajectory, PlanPoint};
 use crate::frenet::{
     distance_behind_start, shift_route, turnable_room, turnable_shift, RouteTable, P2,
 };
@@ -805,16 +805,18 @@ impl StlDriver {
             // Not the optimizer's best plan: it breaks a rule we said we
             // would never break.
             self.memory.warm_start = None;
-            let (table, station0, offset0) = &frame;
+            // The emergency stop as the search lays it out
+            // (`Optimizer::emergency_stop_params`): braking at
+            // `emergency_decel_mps2`, the offset held, its path setting out
+            // along the ego's heading. (Laid along the route's tangent, a
+            // bus going round a parked car, askew of its route, was asked to
+            // turn the whole of that in the stop's first step.)
+            let stop = Plan {
+                params: self.optimizer.emergency_stop_params(&inputs),
+                envelope: Envelope::Emergency,
+            };
             let output = StepOutput {
-                trajectory: emergency_brake_plan(
-                    input.time_now_us,
-                    speed_mps,
-                    &config,
-                    Some(table),
-                    *station0,
-                    *offset0,
-                ),
+                trajectory: self.to_trajectory(&stop, &inputs, input.time_now_us),
                 sampled_trajectories: Vec::new(),
                 turn_indicator: indicator,
                 debug_scalars: scalars.0,

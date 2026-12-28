@@ -1837,6 +1837,39 @@ fn an_emergency_plan_made_at_rest_keeps_the_egos_heading() {
     assert!(plan.iter().all(|p| (p.x, p.y) == first));
 }
 
+/// The policy's emergency plan, made under way while the ego is askew of its
+/// route, sets out along the ego's heading and does not turn it onto the
+/// route's in the first step. (Laid along the route's tangent, a bus going
+/// round a parked car askew of its route was asked to turn the whole of that
+/// in the stop's first step.)
+#[test]
+fn the_emergency_plan_sets_out_along_the_egos_heading() {
+    let config = config();
+    for skew_deg in [12.0f64, -12.0] {
+        let yaw = skew_deg.to_radians();
+        let route: Vec<P2> = (0..151)
+            .map(|i| {
+                let s = i as f64 - 10.0;
+                [s * yaw.cos(), s * yaw.sin()]
+            })
+            .collect();
+        let mut driver = StlDriver::new(config.clone()).unwrap();
+        let mut input = context(&with_z(&route), 10.0, TIME_NOW_US);
+        // A car stopped across the way, too near to stop short of.
+        let ahead = config.limits.ego_front_m() + 2.0;
+        input.actors = vec![stopped_car(ahead, 0.0, 90.0)];
+        let output = driver.step(&input);
+        assert_eq!(scalar(&output, "stl_fallback"), 1.0, "{skew_deg}");
+        let plan = &output.trajectory;
+        let first = plan[0].yaw;
+        assert!(
+            first.abs() < yaw.abs() / 4.0,
+            "{skew_deg}: sets out at {first}"
+        );
+        assert!(plan.windows(2).all(|w| w[1].x >= w[0].x - 1e-9));
+    }
+}
+
 #[test]
 fn without_a_route_the_emergency_plan_brakes_straight_ahead() {
     let config = config();

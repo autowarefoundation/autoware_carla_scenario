@@ -59,7 +59,12 @@ shortest span that keeps both (`rollout::bounded_span_m`); where no span of
 the offsets it asks for does, it does not set out across but holds the
 offset the ego is at, and is drivable only if that is -- a plan slower, or
 stopping short of a bend, may be.  With none it can drive, a moving ego
-stops (`stl_fallback_rule_unturnable`).
+stops (`stl_fallback_rule_unturnable`).  A path may set out as tight as the
+ego is already steering (the last plan's curvature, carried), but no
+tighter than that and the limit: let set out a turn of the wheels tighter
+each step, the plans of an ego that lagged them ratcheted past the limit.
+The emergency stop is laid out as the search lays out its own
+(`Optimizer::emergency_stop_params`), setting out along the ego's heading.
 
 Every rule is an STL formula over a signal of nineteen columns, sampled at
 0.1 s over a 4 s horizon.  Each column is a **slack**: a quantity that should

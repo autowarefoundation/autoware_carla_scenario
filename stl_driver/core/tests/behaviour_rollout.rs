@@ -1528,3 +1528,36 @@ fn a_held_shift_is_no_further_inside_a_bend_than_keeps_it_turnable() {
     assert_eq!(turnable_room(&table, middle, 1.0 / 8.0).0, f64::INFINITY);
     assert!(turnable_room(&table, middle, 1.0 / 5.0).0 < 1.1);
 }
+
+/// Replanned while the ego has not yet followed (its offset and heading
+/// where they were), a plan does not set out tighter than the last one's
+/// curvature and the bound: it is not let ratchet past what the ego may
+/// turn a row's turn of the wheels at a time. (Each plan set out at the last
+/// one's curvature and a row's turn more, and a bus going round a parked car
+/// at walking pace, lagging, was planned tighter and tighter, to well past
+/// what it may turn, its box swinging over a metre outside the plan's.)
+#[test]
+fn replans_the_ego_lags_do_not_ratchet_past_the_bound() {
+    let config = config();
+    let bounds = Envelope::Comfort.bounds(&config);
+    // Heading away from the offset asked, as a bus that has not yet
+    // followed its plans round is.
+    for (speed, lateral, slope) in [(1.2, 3.0f64, -0.3), (1.2, -3.0, 0.3), (0.8, 2.5, -0.4)] {
+        let mut inputs = Scenario::at(speed).inputs(&config);
+        inputs.offset_slope0 = Some(slope);
+        let mut params = constant_accel(0.0, 0.0);
+        params[4] = lateral;
+        params[5] = lateral;
+        for replan in 0..20 {
+            let state = rollout::kinematics(&params, &inputs, &config, &bounds);
+            for (i, k) in state.offset_ss.iter().enumerate() {
+                let allowed = config.max_curvature_at(state.speed[i]);
+                assert!(
+                    !state.turnable || k.abs() <= allowed + 1e-6,
+                    "{speed} m/s to {lateral} m, replan {replan}: row {i}: {k} past {allowed}"
+                );
+            }
+            inputs.offset_curve0 = state.offset_ss[0];
+        }
+    }
+}
