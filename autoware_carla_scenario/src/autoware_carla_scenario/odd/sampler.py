@@ -74,6 +74,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import json
+import math
 import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
@@ -301,7 +302,10 @@ def controls_from_mapping(
         # not given or null, #2171) and a measure are both written as given.
         # openodd names a knob str(name): a bare ValueError for an integer
         # too long for it (#2974).
-        plain[key_name(name)] = (
+        label = key_name(name)
+        if label in plain:
+            raise ValueError(f"{key}: duplicate knob name after conversion: {label!r}")
+        plain[label] = (
             {k: v for k, v in spec.items() if v is not None and k != "target"}
             if isinstance(spec, Mapping)
             else spec
@@ -679,7 +683,37 @@ def sample_flaky(raw: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
             raise ValueError(
                 f"sweep.odd_sample.flaky: unknown fields {_field_list(unknown)}"
             )
-        return value
+        options = dict(value)
+        for field, raw_option in value.items():
+            path = f"sweep.odd_sample.flaky.{field}"
+            if field == "scenario":
+                continue
+            if field in (
+                "pool",
+                "coverage_depth",
+                "draws",
+                "directions",
+                "perturbations",
+            ):
+                count = whole_number_setting(path, raw_option, minimum=0)
+                if count is None or count > sys.maxsize:
+                    raise ValueError(
+                        f"{path} must be a whole number between 0 and {sys.maxsize}"
+                    )
+                options[field] = count
+                continue
+            try:
+                number = float(raw_option)
+            except (TypeError, ValueError, OverflowError):
+                number = math.nan
+            if isinstance(raw_option, bool) or not math.isfinite(number):
+                raise ValueError(
+                    f"{path} must be a finite number, got {shown(raw_option)}"
+                )
+            if field == "explore_fraction" and not 0 <= number <= 1:
+                raise ValueError(f"{path} must be in [0, 1]")
+            options[field] = number
+        return options
     try:
         on = check_flag("sweep.odd_sample.flaky", value)
     except ValueError:
