@@ -42,7 +42,13 @@ from ..coordinate.stacked import STACKED_HEIGHT_TOLERANCE_M
 from ..coordinate.transform import _project_with_height
 from ..odd.probes import lanelet_speed_limit
 from ..route.geometry import LaneSpan, MapFeatures
-from ..trajectory.relative_lane import _arc, _centreline, _point_at, reference_lane_pose
+from ..trajectory.relative_lane import (
+    _arc,
+    _centreline,
+    _point_at,
+    reference_lane_pose,
+    walk_abreast,
+)
 from ..utils.clearance import on_another_level as _levels_apart
 from .geometry import AgentFootprint
 
@@ -210,7 +216,10 @@ class SideLane:
     """The lane on one side of an agent, and who is on it abreast.
 
     Attributes:
-        lanelet: The neighbouring lanelet.
+        lanelet: The lanelet of the neighbouring lane abreast of the agent:
+            the routing-graph neighbour, or a lanelet before or after it on its lane
+            where the two lanes are cut into lanelets at different places
+            (#4354, as ``shift_lanes`` walks since #3430).
         s: The agent's position projected onto it (m along it).
         leader: The nearest vehicle ahead of that position, within the search.
         follower: The nearest vehicle behind it, within the search.
@@ -476,13 +485,20 @@ class Scene:
     def _side(
         self, agent: AgentSnapshot, lanelet: ConstLanelet, side: str
     ) -> Optional[SideLane]:
-        neighbour = self.features.neighbour(lanelet, side)
-        if neighbour is None:
+        found = self.features.neighbour(lanelet, side)
+        if found is None:
             return None
-        s, _t = _arc(neighbour, agent.x, agent.y)
-        chain = self.features.lane_chain(neighbour, s, self.search, self.search)
+        # On along the neighbour's lane to its lanelet abreast of the agent,
+        # as shift_lanes() steps (#3430): where the two lanes are cut into
+        # lanelets at different places, the neighbour can end before the
+        # agent or start after it, and _arc() would clamp s onto its end or
+        # start (#4354).  Beside it, or at a seam, it is the neighbour.
+        neighbour: ConstLanelet = found
+        beside = walk_abreast(self.features.graph, neighbour, agent.x, agent.y)[-1]
+        s, _t = _arc(beside, agent.x, agent.y)
+        chain = self.features.lane_chain(beside, s, self.search, self.search)
         leader, follower = self._neighbours(agent, chain)
-        return SideLane(neighbour, s, leader, follower)
+        return SideLane(beside, s, leader, follower)
 
     def lane_beside(
         self, name: str, lanelet: ConstLanelet, side: str
