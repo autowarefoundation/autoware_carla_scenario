@@ -1580,3 +1580,70 @@ def test_pid_compensates_a_low_passed_pitch() -> None:
     _pitched(follower, 0.04)
     gain = config.lpf_pitch_gain
     assert follower._pitch_rad == pytest.approx((1.0 - gain) * 0.04)
+
+
+# ---------------------------------------------------------------------------
+# Lateral control, time_indexed: the plan's curvature fed forward
+# ---------------------------------------------------------------------------
+
+
+def test_time_indexed_steers_at_the_plans_curvature_where_the_plan_has_it() -> None:
+    """On the plan, where it has the vehicle now, the time_indexed follower
+    steers at the plan's curvature at the lookahead point (``atan(L k)``):
+    pure pursuit adds nothing there. Pure pursuit alone steers at the chord's,
+    which on an arc is the arc's too."""
+    config = ControlConfig(longitudinal_controller="time_indexed", max_steer_rate=100.0)
+    radius = 20.0
+    command = TrajectoryFollower(config, mkz_powertrain()).step(
+        _arc(radius, 6.0), Pose.identity(), 6.0, _DT_S, now_us=0
+    )
+    follower = TrajectoryFollower(config, mkz_powertrain())
+    expected = -follower.steer_command(math.atan(config.wheelbase_m / radius), 6.0)
+    assert command.steer == pytest.approx(expected, abs=1e-3)
+
+
+def test_time_indexed_feeds_the_bend_ahead_forward() -> None:
+    """Where a straight plan starts to bend ahead, at the lookahead point,
+    the follower already steers at that bend, where pure pursuit's chord
+    steers at part of it: it turns in with the plan, not behind it."""
+    # Straight for 3 m, then a 15 m radius: the lookahead point, 4 m ahead
+    # at 6 m/s (the least lookahead), is 1 m into the bend.
+    straight = [(step * 1.0, 0.0) for step in range(4)]
+    radius = 15.0
+    bend = [
+        (
+            3.0 + radius * math.sin(step / radius),
+            radius * (1.0 - math.cos(step / radius)),
+        )
+        for step in range(1, 30)
+    ]
+    plan = _plan(straight + bend, speed_mps=6.0)
+    fed = TrajectoryFollower(
+        ControlConfig(longitudinal_controller="time_indexed", max_steer_rate=100.0),
+        mkz_powertrain(),
+    ).step(plan, Pose.identity(), 6.0, _DT_S, now_us=0)
+    chord = TrajectoryFollower(
+        ControlConfig(longitudinal_controller="pid", max_steer_rate=100.0),
+        mkz_powertrain(),
+    ).step(plan, Pose.identity(), 6.0, _DT_S)
+    assert fed.steer < chord.steer < 0.0
+
+
+def test_time_indexed_corrects_off_the_plan_by_pure_pursuit() -> None:
+    """Off the plan, pure pursuit's correction comes on top of the plan's
+    curvature: a vehicle to the right of a straight plan steers left, by as
+    much as pure pursuit asks beyond what it asks on the plan."""
+    config = ControlConfig(longitudinal_controller="time_indexed", max_steer_rate=100.0)
+    right = Pose.from_xyz_yaw(0.0, -0.5, 0.0, 0.0)
+    fed = TrajectoryFollower(config, mkz_powertrain()).step(
+        _straight(6.0), right, 6.0, _DT_S, now_us=0
+    )
+    assert fed.steer < 0.0
+
+
+def test_time_indexed_feedforward_keeps_the_steering_rate_limit() -> None:
+    config = ControlConfig(longitudinal_controller="time_indexed", max_steer_rate=1.0)
+    command = TrajectoryFollower(config, mkz_powertrain()).step(
+        _arc(8.0, 6.0), Pose.identity(), 6.0, _DT_S, now_us=0
+    )
+    assert command.steer == pytest.approx(-config.max_steer_rate * _DT_S, abs=1e-9)

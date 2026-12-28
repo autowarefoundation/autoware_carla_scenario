@@ -1770,21 +1770,88 @@ class TrajectoryFollower:
             return None
         return candidates[index]
 
-    def _lateral(
-        self,
-        target: npt.NDArray[np.float64],
-        speed_mps: float,
-        dt_s: float,
-        yaw_rate_rps: Optional[float],
-    ) -> float:
-        """Return the normalised steering command for *target*, rate limited."""
+    def _pursuit_curvature(self, target: npt.NDArray[np.float64]) -> float:
+        """Pure pursuit's curvature to *target*, from the rig origin along +x."""
         # A target nearer than the least lookahead (a short plan's end) is pursued
         # as if it were that far: its direction alone, not its nearness, sets the turn.
         distance = max(
             float(np.linalg.norm(target[:2])), self._config.min_lookahead_m, _EPSILON
         )
         alpha = math.atan2(float(target[1]), float(target[0]))
-        curvature = 2.0 * math.sin(alpha) / distance
+        return 2.0 * math.sin(alpha) / distance
+
+    def _feedforward(
+        self,
+        plan_in_rig: Trajectory,
+        pursued: npt.NDArray[np.float64],
+        target: npt.NDArray[np.float64],
+        now_us: Optional[int],
+    ) -> Optional[Tuple[float, float]]:
+        """``(the plan's curvature at the lookahead point, pure pursuit's curvature
+        from where the plan has the vehicle now)``, rig frame; ``None`` where the
+        plan's points there are too close together to bend (a plan at rest), or the
+        target is not one of them.
+
+        The first is what the vehicle is steered at (``atan(L k)``); pure pursuit
+        then adds only what it asks beyond what it would ask were the vehicle where
+        the plan has it now -- the feedback, 0 on the plan. Pure pursuit alone
+        steers at the chord to the lookahead point, which bends only as far as the
+        path has bent by the time it gets there: a path that starts to bend is
+        steered into late, behind the plan's heading.
+        """
+        matches = np.flatnonzero(np.all(pursued == target, axis=1))
+        if pursued.shape[0] < 3 or not matches.size:
+            return None
+        i = int(np.clip(matches[0], 1, pursued.shape[0] - 2))
+        a, b, c = pursued[i - 1, :2], pursued[i, :2], pursued[i + 1, :2]
+        ab, bc, ca = (
+            float(np.linalg.norm(b - a)),
+            float(np.linalg.norm(c - b)),
+            float(np.linalg.norm(a - c)),
+        )
+        if min(ab, bc, ca) < _EPSILON:
+            return None
+        # The circle through three points: 2 sin(angle at b) / |ca|, signed left.
+        cross = float((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]))
+        path_curvature = 2.0 * cross / (ab * bc * ca)
+        pose = plan_in_rig.interpolate(
+            plan_in_rig.timestamps_us[0] if now_us is None else now_us
+        )
+        if pose is None:
+            return None
+        heading = pose.rotation.apply([1.0, 0.0, 0.0])[:2]
+        norm = float(np.linalg.norm(heading))
+        if norm < _EPSILON:
+            return None
+        heading = heading / norm
+        # Where pure pursuit steers from, on the plan's vehicle, in the frame
+        # `_pursued` puts the points in.
+        origin = self._pursuit_origin_m
+        source = pose.position[:2] + origin * heading - np.array([origin, 0.0])
+        rel = target[:2] - source
+        seen = np.array(
+            [
+                heading[0] * rel[0] + heading[1] * rel[1],
+                heading[0] * rel[1] - heading[1] * rel[0],
+            ]
+        )
+        return path_curvature, self._pursuit_curvature(seen)
+
+    def _lateral(
+        self,
+        target: npt.NDArray[np.float64],
+        speed_mps: float,
+        dt_s: float,
+        yaw_rate_rps: Optional[float],
+        feedforward: Optional[Tuple[float, float]] = None,
+    ) -> float:
+        """Return the normalised steering command for *target*, rate limited: pure
+        pursuit's, or, with *feedforward* (`_feedforward`), the plan's curvature
+        with pure pursuit's correction on top."""
+        curvature = self._pursuit_curvature(target)
+        if feedforward is not None:
+            path_curvature, on_plan = feedforward
+            curvature = path_curvature + (curvature - on_plan)
         angle = math.atan(self._config.wheelbase_m * curvature)
         if yaw_rate_rps is not None:
             angle += self._yaw_rate_feedback(speed_mps, yaw_rate_rps, curvature, dt_s)
@@ -2471,7 +2538,12 @@ class TrajectoryFollower:
         if target is None:
             return self._hold_still()
 
-        steer = self._lateral(target, current_speed_mps, dt_s, yaw_rate_rps)
+        feedforward = self._feedforward(
+            plan_in_rig, self._pursued(points), target, now_us
+        )
+        steer = self._lateral(
+            target, current_speed_mps, dt_s, yaw_rate_rps, feedforward
+        )
         asked, target_speed = self._time_indexed_longitudinal(
             plan_in_rig, now_us, current_speed_mps, dt_s
         )
