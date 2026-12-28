@@ -179,6 +179,15 @@ def _setup(
         return 1
 
 
+def _names_file(exc: HilsConfigError, name: str) -> bool:
+    """Whether *exc* starts with the path ``load_config`` made of *name*."""
+    try:
+        path = str(Path(name).expanduser())
+    except RuntimeError:  # no such user: the message names no file
+        return False
+    return str(exc).startswith(path)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """The ``scenario-hils`` command; its exit status."""
     args = _parser().parse_args(argv)
@@ -212,8 +221,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         try:
             configs.append((name, load_config(name)))
         except HilsConfigError as exc:
-            # Several files: name the one at fault, unless the message does.
-            where = f"{name}: " if len(args.config) > 1 and name not in str(exc) else ""
+            # Several files: name the one at fault, unless the message
+            # starts with it, as load_config's own errors do.
+            where = (
+                f"{name}: "
+                if len(args.config) > 1 and not _names_file(exc, name)
+                else ""
+            )
             print(f"scenario-hils: {where}{exc}", file=sys.stderr)
             return 2
     if len(configs) > 1:

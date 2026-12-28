@@ -509,3 +509,14 @@ def test_a_load_error_names_its_file_once(
     wrong = _write_named(tmp_path, "wrong.yaml", "devices: 3\n")
     assert main([str(good), str(wrong), "--setup-vars"]) == 2
     assert capsys.readouterr().err.startswith(f"scenario-hils: {wrong}: ")
+
+
+def test_a_file_whose_name_is_in_the_message_is_still_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # "a" is in "expected a mapping", yet the message does not name the file.
+    monkeypatch.chdir(tmp_path)
+    _write_named(tmp_path, "good.yaml", "devices:\n  bus: {url: 'can://vcan0'}\n")
+    _write_named(tmp_path, "a", "devices: 3\n")
+    assert main(["good.yaml", "a", "--setup-vars"]) == 2
+    assert capsys.readouterr().err.startswith("scenario-hils: a: devices: ")
