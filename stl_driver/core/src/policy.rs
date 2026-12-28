@@ -30,7 +30,8 @@ use crate::perception::{
 };
 use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
 use crate::rollout::{
-    braking_need_mps2, plan_xy_paced, speed_reference, ActorRole, Envelope, Plan, RolloutInputs,
+    braking_need_mps2, kinematics, plan_xy_paced, speed_reference, ActorRole, Envelope, Plan,
+    RolloutInputs,
 };
 use crate::rules::{build_passing_rules, build_rules, build_signalling_rules};
 use crate::ruleset::{validate_rules, Rule, RuleSet};
@@ -209,6 +210,11 @@ pub struct Memory {
     /// Last step's answer, to start this step's search from.
     #[serde(default)]
     pub warm_start: Option<Plan>,
+    /// `d''` of last step's plan at its first row, where this step starts
+    /// ([`RolloutInputs::offset_curve0`]); `None` where last step's plan was
+    /// no optimized one (a hold, a fallback) or there was none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset_curve0: Option<f64>,
     /// The acceleration the last plan was anchored at, and when.
     pub anchor_accel_mps2: Option<f64>,
     pub anchor_time_us: Option<i64>,
@@ -465,6 +471,9 @@ impl StlDriver {
         let speed_mps = input.speed_mps;
         let accel =
             self.plausible_acceleration(input.accel_mps2.unwrap_or(0.0), Some(input.time_now_us));
+        // The curvature last step's plan steers at where this step starts:
+        // kept only for a step that ends in an optimized plan.
+        let offset_curve0 = self.memory.offset_curve0.take();
         let route = &input.route;
         let Some(anchor) = input.anchor.filter(|_| route.len() >= 2) else {
             // Not an error: the route has not arrived yet.
@@ -681,7 +690,9 @@ impl StlDriver {
                 });
             }
         };
-        let inputs = self.build_inputs(&anchor, input, speed_mps, accel, velocity_limit, &frame);
+        let mut inputs =
+            self.build_inputs(&anchor, input, speed_mps, accel, velocity_limit, &frame);
+        inputs.offset_curve0 = offset_curve0.unwrap_or(0.0);
 
         let warm_start = self.memory.warm_start;
         let clock = self.clock.as_deref_mut().map(|c| c as &mut dyn Clock);
@@ -750,6 +761,15 @@ impl StlDriver {
             };
         }
         self.memory.warm_start = Some(solution.plan);
+        self.memory.offset_curve0 = kinematics(
+            &solution.plan.params,
+            &inputs,
+            &self.config,
+            self.optimizer.bounds(solution.plan.envelope),
+        )
+        .offset_ss
+        .first()
+        .copied();
         let output = StepOutput {
             trajectory: self.to_trajectory(&solution.plan, &inputs, input.time_now_us),
             sampled_trajectories: solution
@@ -1387,6 +1407,7 @@ impl StlDriver {
             station0_m: *station0,
             offset0_m: *offset0,
             offset_slope0: offset_slope0(table, *station0, *offset0),
+            offset_curve0: 0.0,
             speed0_mps: speed_mps,
             accel0_mps2: accel_mps2,
             actor_centres: centres,

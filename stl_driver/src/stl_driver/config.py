@@ -29,6 +29,7 @@ __all__ = [
     "ACCEL_TRACKING_ERROR_MPS2",
     "EGO_TRACKING_ERROR_M",
     "RSS_RESPONSE_S",
+    "CURVATURE_RATE_MAX_PER_M_PER_S",
     "Crosswalk",
     "Horizon",
     "Limits",
@@ -43,6 +44,7 @@ __all__ = [
     "accel_tracking_error_mps2",
     "ego_tracking_error_m",
     "rss_response_s",
+    "curvature_rate_max_per_m_per_s",
     "config_from_json",
     "config_from_mapping",
     "config_to_json",
@@ -183,6 +185,52 @@ def rss_response_s(vehicle_type: str) -> float:
         return RSS_RESPONSE_S[vehicle_type]
     except KeyError:
         raise KeyError(_unmeasured(vehicle_type, "latency", RSS_RESPONSE_S)) from None
+
+
+#: The fastest a plan's path may change its curvature as each vehicle, by its
+#: CARLA blueprint, drives it, 1/(m s) (`Limits.max_curvature_rate_per_m_per_s`):
+#: what the ACS ``time_indexed`` tracker can steer through. Derived, not
+#: chosen. The tracker changes its ``[-1, 1]`` steer by at most
+#: ``max_steer_rate``, 4.0 /s (``ControlConfig.max_steer_rate``). mini-carla
+#: turns the wheels linearly in it (``VehicleSteering``: the front wheel's
+#: ``max_steer_angle`` at full steer), so the wheel angle `delta` changes by
+#: at most ``4.0 * max_steer_angle`` rad/s. On the bicycle model the
+#: curvature is ``tan(delta) / L``, and ``dk/dt = delta' / (L cos^2 delta)``:
+#: at least ``delta' / L``, which it is going straight, where a path sets out
+#: bending. So the bound is ``4.0 * max_steer_angle / L``. The wheelbase `L`
+#: and the lock are the blueprint's physics, as the campaigns' recorded
+#: ``blueprints.json`` gives them. The logs' yaw rate answers
+#: ``v tan(delta) / L`` for the commanded steer with no lag: the wheels are
+#: where they are steered (``tools/measure_errors.py steering``, which prints
+#: the entries: 140 runs of c64).
+#:
+#: * ``vehicle.fuso.mitsubishi``: ``4.0 * 70.0 deg / 4.534 m`` = 1.078, so 1.08.
+#:
+#: The lock taken is the one at a standstill. mini-carla scales it down with
+#: speed by the vehicle's ``steering_curve``, which the recorded blueprints
+#: do not carry. (The default curve is 0.9 at 20 km/h and 0.8 at 60 km/h.)
+#: Under way, the bound is that much looser than the vehicle.
+CURVATURE_RATE_MAX_PER_M_PER_S: Mapping[str, float] = MappingProxyType(
+    {
+        "vehicle.fuso.mitsubishi": 1.08,
+    }
+)
+
+
+def curvature_rate_max_per_m_per_s(vehicle_type: str) -> float:
+    """`Limits.max_curvature_rate_per_m_per_s` derived for the vehicle whose
+    CARLA blueprint is *vehicle_type* (`CURVATURE_RATE_MAX_PER_M_PER_S`).
+
+    Raises:
+        KeyError: For a vehicle not derived: its wheelbase and lock are read
+            from its blueprint's physics.
+    """
+    try:
+        return CURVATURE_RATE_MAX_PER_M_PER_S[vehicle_type]
+    except KeyError:
+        raise KeyError(
+            _unmeasured(vehicle_type, "steering", CURVATURE_RATE_MAX_PER_M_PER_S)
+        ) from None
 
 
 def _unmeasured(vehicle_type: str, what: str, table: Mapping[str, Any]) -> str:
@@ -457,6 +505,13 @@ class Limits:
     #: its full steering lock, inverted. A pass's move across is laid out no
     #: tighter than this.
     max_curvature_per_m: float = _default("limits", "max_curvature_per_m")
+    #: The fastest a plan's path may change its curvature as the ego drives
+    #: it, 1/(m s): what the tracker steers through at its steering-rate
+    #: limit, per vehicle (`CURVATURE_RATE_MAX_PER_M_PER_S`,
+    #: `curvature_rate_max_per_m_per_s`); the default is the least derived.
+    #: The path keeps within it by construction (``core/src/rollout.rs``,
+    #: ``rate_bounded_span_m``).
+    max_curvature_rate_per_m_per_s: float = _default("limits", "max_curvature_rate_per_m_per_s")
     #: The hardest a plan may brake, beyond `max_decel_mps2`: only a plan the
     #: search turns to when no comfortable one keeps the hard rules, and the
     #: fallback plan.

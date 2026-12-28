@@ -59,6 +59,13 @@ pub struct RolloutInputs {
     /// fixture) leaves the path's first slope free.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset_slope0: Option<f64>,
+    /// `d''` of the path the ego is driving where it is now, 1/m: the
+    /// previous plan's at the row this step starts at (plans are made a row
+    /// apart), 0 where that plan held its offset or there was none. Where a
+    /// path with `offset_slope0` sets out with, so its curvature does not
+    /// step from the one the ego is steering.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub offset_curve0: f64,
     pub speed0_mps: f64,
     pub accel0_mps2: f64,
     // -- environment --------------------------------------------------------
@@ -532,24 +539,6 @@ pub fn kinematics<R: Real>(
     let reference = offset_settle_m(config);
     let d0 = inputs.offset0_m;
     let bend = (offsets[1] - offsets[0] * 2.0 + d0) * 2.0 / (reference * reference);
-    // With the ego's heading known, the path is a quartic Bezier that sets
-    // out along it and settles along the route: its first control point on
-    // the ego's own heading, its last two at the offset it settles at, so
-    // the heading the path asks for never steps -- not where it sets out,
-    // not where it has settled. (A path free to set out at any angle asked
-    // a vehicle at rest to turn 13 deg in the plan's first 0.1 s, which no
-    // vehicle can: its heading turns only as it moves.)
-    // It settles over as far as the ego covers in the horizon at the speed
-    // it has (8 m at least, `offset_settle_m` at most): from rest a path
-    // that sets out along the ego's heading has to bend within the few
-    // metres a pass's taper gives it, where the free path set out askew.
-    let quartic = inputs.offset_slope0.map(|slope0| {
-        let span = 8.0f64
-            .max(inputs.speed0_mps.max(0.0) * horizon.duration_s())
-            .min(reference);
-        let p1 = R::cst(d0 + slope0 * span / 4.0);
-        (span, [R::cst(d0), p1, offsets[0], offsets[1], offsets[1]])
-    });
     let mut k = Kinematics {
         raw_speed: Vec::with_capacity(n),
         speed: Vec::with_capacity(n),
@@ -582,13 +571,81 @@ pub fn kinematics<R: Real>(
         speed_sum += (speed_before + speed) * 0.5;
         speed_before = speed;
         let station = speed_sum * dt + inputs.station0_m;
+        k.raw_speed.push(raw_speed);
+        k.speed.push(speed);
+        k.station.push(station);
+        // Acceleration and jerk as commanded, not differenced from the
+        // floored speed, whose kink at rest is no jerk anyone feels.
+        k.accel.push(commanded);
+        k.jerk.push((commanded - previous) / dt);
+        previous = commanded;
+    }
+    // With the ego's heading known, the path is a sextic Bezier that sets
+    // out along it with the curvature the ego is steering and settles along
+    // the route with none: its first three control points on the ego's
+    // offset, heading and curvature, its last three at the offset it
+    // settles at, so neither the heading nor the curvature the path asks
+    // for steps. (A path free to set out at any angle asked a vehicle at
+    // rest to turn 13 deg in the plan's first 0.1 s.) It settles over as
+    // far as the ego covers in the horizon at the speed it has (8 m at
+    // least -- the floor of `offset_settle_m` -- and `offset_settle_m` at
+    // most), or further, as far as keeps the curvature changing no faster
+    // than the tracker can steer ([`rate_bounded_span_m`]).
+    let sextic = inputs.offset_slope0.map(|slope0| {
+        let base = 8.0f64
+            .max(inputs.speed0_mps.max(0.0) * horizon.duration_s())
+            .min(reference);
+        let rate = config.limits.max_curvature_rate_per_m_per_s;
+        // Where the path sets out bending: as the free path through the
+        // plan's offsets would (the quartic with the ego's heading over
+        // `base`), but no further from the curvature the ego is steering
+        // than the tracker can steer in the one plan interval (a row) it
+        // has before the plan after this one: at rest as under way, the
+        // wheels turn at their rate whether or not the ego moves.
+        let wanted = {
+            let c1 = d0 + slope0 * base / 4.0;
+            12.0 * (offsets[0].v() - 2.0 * c1 + d0) / (base * base)
+        };
+        let step = rate * dt;
+        let curve0 = inputs.offset_curve0;
+        let shape = SetOut {
+            d0,
+            slope0,
+            curve0: wanted.clamp(curve0 - step, curve0 + step),
+        };
+        let profile: Vec<(f64, f64)> = std::iter::once((inputs.station0_m, inputs.speed0_mps))
+            .chain(k.station.iter().zip(&k.speed).map(|(s, v)| (s.v(), v.v())))
+            .collect();
+        let span = rate_bounded_span_m(
+            base,
+            &shape,
+            [offsets[0].v(), offsets[1].v()],
+            &profile,
+            rate,
+        );
+        let [c0, c1, c2] = shape.controls(span);
+        (
+            span,
+            [
+                R::cst(c0),
+                R::cst(c1),
+                R::cst(c2),
+                offsets[0],
+                offsets[1],
+                offsets[1],
+                offsets[1],
+            ],
+        )
+    });
+    for i in 0..n {
+        let station = k.station[i];
         // Lateral offset as a function of distance travelled, so braking
-        // does not also swerve: a quadratic Bezier from the measured offset.
-        let span = quartic.as_ref().map_or(reference, |(span, _)| *span);
+        // does not also swerve: a Bezier from the measured offset.
+        let span = sextic.as_ref().map_or(reference, |(span, _)| *span);
         let raw_progress = (station - inputs.station0_m) / span;
         let p = raw_progress.clamp(0.0, 1.0);
         let q = -p + 1.0;
-        let (offset, slope, curve, inside) = match &quartic {
+        let (offset, slope, curve, inside) = match &sextic {
             None => {
                 let offset = q * q * d0 + p * q * offsets[0] * 2.0 + p * p * offsets[1];
                 // The Bezier's slope along the route: `dd/dp / reference`.
@@ -598,41 +655,151 @@ pub fn kinematics<R: Real>(
                 (offset, slope, bend, inside)
             }
             Some((span, c)) => {
-                let (span, (q2, p2)) = (*span, (q * q, p * p));
-                let offset = q2 * q2 * c[0]
-                    + q2 * q * p * c[1] * 4.0
-                    + q2 * p2 * c[2] * 6.0
-                    + q * p2 * p * c[3] * 4.0
-                    + p2 * p2 * c[4];
-                let slope = (q2 * q * (c[1] - c[0])
-                    + q2 * p * (c[2] - c[1]) * 3.0
-                    + q * p2 * (c[3] - c[2]) * 3.0
-                    + p2 * p * (c[4] - c[3]))
-                    * 4.0
-                    / span;
-                let curve = (q2 * (c[2] - c[1] * 2.0 + c[0])
-                    + q * p * (c[3] - c[2] * 2.0 + c[1]) * 2.0
-                    + p2 * (c[4] - c[3] * 2.0 + c[2]))
-                    * 12.0
-                    / (span * span);
+                let (offset, slope, curve) = sextic_at(c, p, q, *span);
                 // At rest, where it sets out, the path already points the
                 // way the ego does.
                 (offset, slope, curve, raw_progress.v() < 1.0)
             }
         };
-        k.raw_speed.push(raw_speed);
-        k.speed.push(speed);
-        k.station.push(station);
-        // Acceleration and jerk as commanded, not differenced from the
-        // floored speed, whose kink at rest is no jerk anyone feels.
-        k.accel.push(commanded);
-        k.jerk.push((commanded - previous) / dt);
         k.offset.push(offset);
         k.offset_s.push(if inside { slope } else { R::cst(0.0) });
         k.offset_ss.push(if inside { curve } else { R::cst(0.0) });
-        previous = commanded;
     }
     k
+}
+
+fn is_zero(value: &f64) -> bool {
+    *value == 0.0
+}
+
+/// Where a plan's sextic path sets out from: the ego's offset, the slope of
+/// its heading and the curvature it is steering, all against the route.
+#[derive(Clone, Copy, Debug)]
+pub struct SetOut {
+    pub d0: f64,
+    pub slope0: f64,
+    pub curve0: f64,
+}
+
+impl SetOut {
+    /// The first three control points of a sextic over `span` that sets
+    /// out at `d0` with slope `slope0` and curvature `curve0`:
+    /// `B'(0) = 6 (c1 - c0)` and `B''(0) = 30 (c2 - 2 c1 + c0)`, over `span`
+    /// and `span^2`.
+    pub fn controls(&self, span: f64) -> [f64; 3] {
+        let c1 = self.d0 + self.slope0 * span / 6.0;
+        let c2 = 2.0 * c1 - self.d0 + self.curve0 * span * span / 30.0;
+        [self.d0, c1, c2]
+    }
+}
+
+/// The offset, its slope and its second derivative along the route of the
+/// sextic Bezier `c` over `span`, at `p` of the way (`q = 1 - p`).
+fn sextic_at<R: Real>(c: &[R; 7], p: R, q: R, span: f64) -> (R, R, R) {
+    let bernstein = |coefficients: &[R], degree: usize| -> R {
+        let mut sum = R::cst(0.0);
+        let mut choose = 1.0;
+        for (i, b) in coefficients.iter().enumerate() {
+            let mut term = *b * choose;
+            for _ in 0..(degree - i) {
+                term = term * q;
+            }
+            for _ in 0..i {
+                term = term * p;
+            }
+            sum += term;
+            choose = choose * (degree - i) as f64 / (i + 1) as f64;
+        }
+        sum
+    };
+    let first: Vec<R> = (0..6).map(|i| c[i + 1] - c[i]).collect();
+    let second: Vec<R> = (0..5).map(|i| first[i + 1] - first[i]).collect();
+    (
+        bernstein(c, 6),
+        bernstein(&first, 5) * 6.0 / span,
+        bernstein(&second, 4) * 30.0 / (span * span),
+    )
+}
+
+/// The shortest span, from `base` on, over which the sextic that sets out
+/// as `shape` and passes `offsets` (its free control point, then the offset
+/// it settles at) changes its curvature no faster than `rate`, 1/(m s),
+/// along the plan's speed profile (`profile`: `(station, speed)` where it
+/// starts and at every row). `dk/dt = v d3`, with `d3` the third derivative
+/// of the offset along the route: a cubic Bernstein polynomial in the
+/// progress `p` along the span, `120 / span^3` times the control points'
+/// third differences. Between two rows its magnitude is no larger than the
+/// largest of the cubic's control points on that piece of the span (its
+/// blossom at the piece's ends), the speed no larger than the faster row's
+/// -- so the bound holds everywhere along the plan, by construction, not
+/// only at the rows. Past the span the path runs along the route, `d3`
+/// 0. Found by doubling, then bisecting to a part in 10^12. The route's
+/// own curvature is not in it: a route that turns faster than this is the
+/// route's.
+pub fn rate_bounded_span_m(
+    base: f64,
+    shape: &SetOut,
+    offsets: [f64; 2],
+    profile: &[(f64, f64)],
+    rate: f64,
+) -> f64 {
+    let station0 = profile.first().map_or(0.0, |r| r.0);
+    let keeps = |span: f64| -> bool {
+        let [c0, c1, c2] = shape.controls(span);
+        let (f, e) = (offsets[0], offsets[1]);
+        let c = [c0, c1, c2, f, e, e, e];
+        let scale = 120.0 / (span * span * span);
+        let b: [f64; 4] =
+            std::array::from_fn(|i| scale * (c[i + 3] - 3.0 * c[i + 2] + 3.0 * c[i + 1] - c[i]));
+        profile.windows(2).all(|w| {
+            let at = |s: f64| ((s - station0) / span).clamp(0.0, 1.0);
+            let (lo, hi) = (at(w[0].0), at(w[1].0));
+            if lo >= 1.0 {
+                return true;
+            }
+            let speed = w[0].1.max(w[1].1).max(0.0);
+            let largest = [
+                blossom(&b, [lo, lo, lo]),
+                blossom(&b, [lo, lo, hi]),
+                blossom(&b, [lo, hi, hi]),
+                blossom(&b, [hi, hi, hi]),
+            ]
+            .iter()
+            .fold(0.0f64, |m, x| m.max(x.abs()));
+            largest * speed <= rate
+        })
+    };
+    if keeps(base) {
+        return base;
+    }
+    let (mut lo, mut hi) = (base, base * 2.0);
+    while !keeps(hi) {
+        lo = hi;
+        hi *= 2.0;
+    }
+    while hi - lo > hi * 1e-12 {
+        let mid = 0.5 * (lo + hi);
+        if keeps(mid) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    hi
+}
+
+/// The blossom (polar form) of the cubic Bernstein polynomial `b` at
+/// `t`: de Casteljau's steps, one parameter each. At `[a, a, b]` and the
+/// like, the control points of the cubic on `[a, b]`.
+fn blossom(b: &[f64; 4], t: [f64; 3]) -> f64 {
+    let mut level = b.to_vec();
+    for u in t {
+        level = level
+            .windows(2)
+            .map(|w| w[0] * (1.0 - u) + w[1] * u)
+            .collect();
+    }
+    level[0]
 }
 
 /// Centreline point, unit tangent and curvature at a station

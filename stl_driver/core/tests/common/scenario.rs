@@ -120,6 +120,7 @@ impl Scenario {
             station0_m: station0,
             offset0_m: offset0,
             offset_slope0: None,
+            offset_curve0: 0.0,
             speed0_mps: self.speed0_mps,
             accel0_mps2: self.accel0_mps2,
             actor_centres: (0..n_steps)

@@ -856,6 +856,30 @@ across the road adds the offset profile's own curvature `d″(s)`.  Cross terms
 in `d′` are dropped -- the offset moves about a metre over thirty, so `d′²` is
 under a percent.
 
+The offset profile's own curvature changes no faster than the tracker can
+steer, by construction rather than by a rule.  `limits.max_curvature_rate_per_m_per_s`
+is per vehicle (`stl_driver.config.CURVATURE_RATE_MAX_PER_M_PER_S`):
+`max_steer_rate · lock / wheelbase`, which is 1.08 for fuso,
+in 1/(m s).
+
+With the ego's heading given, the offset is a sextic Bezier in station:
+
+- its first three control points set out at the ego's offset and heading,
+  and at a curvature `d″(0)`;
+- its free control point is the plan's own;
+- its last three sit at the offset it settles at, so it settles with no
+  heading and no curvature left.
+
+`d″(0)` is the free path's, held to within `rate · step_s` of the curvature
+the previous plan had where this one starts.  That is what the wheels can
+turn in one plan interval, at rest as under way.
+
+The span it settles over is the shortest from the usual one on over which
+`v · |d‴|` stays within the rate along the plan's speed profile.  On each
+row interval, `|d‴|` is bounded by the cubic's control points on that piece
+and `v` by the faster row, so the bound holds between the rows too.  The
+route's own curvature is not in it.
+
 ## Liveness
 
 Standing still satisfies every rule above.  `makes_progress` is what stops

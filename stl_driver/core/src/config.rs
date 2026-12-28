@@ -100,6 +100,11 @@ pub const EGO_TRACKING_ERROR_DEFAULT_M: f64 = 0.942;
 /// for fuso).
 pub const RSS_RESPONSE_DEFAULT_S: f64 = 0.15;
 
+/// The default [`Limits::max_curvature_rate_per_m_per_s`], 1/(m s): the
+/// least derived of any vehicle (`vehicle.fuso.mitsubishi`, 1.08;
+/// `stl_driver.config.CURVATURE_RATE_MAX_PER_M_PER_S`).
+pub const CURVATURE_RATE_DEFAULT_PER_M_PER_S: f64 = 1.08;
+
 /// The physical and legal envelope the rules assert.
 ///
 /// These are the numbers that give the specification its meaning; a reader
@@ -224,6 +229,15 @@ pub struct Limits {
     /// than this, at any speed (`passing::taper_m`).
     #[serde(with = "crate::jsonf::num")]
     pub max_curvature_per_m: f64,
+    /// The fastest the path's curvature may change as the ego drives it,
+    /// 1/(m s): `dk/dt = dk/ds * v`, what the tracker can steer through at
+    /// its steering-rate limit. A property of the vehicle and of what tracks
+    /// the plan, derived, not chosen (per vehicle,
+    /// `stl_driver.config.CURVATURE_RATE_MAX_PER_M_PER_S`); the default is
+    /// the least derived. A plan's lateral path keeps within it by
+    /// construction ([`crate::rollout::kinematics`]).
+    #[serde(with = "crate::jsonf::num")]
+    pub max_curvature_rate_per_m_per_s: f64,
     /// The hardest a plan may brake, beyond `max_decel_mps2`: only a plan
     /// the search turns to when no comfortable one keeps the hard rules
     /// ([`crate::rollout::Envelope::Emergency`]), and the fallback plan.
@@ -376,6 +390,7 @@ impl Default for Limits {
             max_lat_accel_mps2: 2.5,
             // A 2.8 m wheelbase at 35 degrees of lock.
             max_curvature_per_m: 0.25,
+            max_curvature_rate_per_m_per_s: CURVATURE_RATE_DEFAULT_PER_M_PER_S,
             emergency_decel_mps2: 7.0,
             plan_bound_inset: 0.98,
             accel_tracking_error_mps2: 0.054,
@@ -553,6 +568,10 @@ impl Limits {
             ("max_jerk_mps3", self.max_jerk_mps3),
             ("max_lat_accel_mps2", self.max_lat_accel_mps2),
             ("max_curvature_per_m", self.max_curvature_per_m),
+            (
+                "max_curvature_rate_per_m_per_s",
+                self.max_curvature_rate_per_m_per_s,
+            ),
             ("emergency_decel_mps2", self.emergency_decel_mps2),
             // Magnitudes, as `max_decel_mps2` is: at zero or below the speed
             // reference never slows (or never speeds up), and NaN poisons

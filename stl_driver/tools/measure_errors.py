@@ -996,6 +996,92 @@ def summarise_latency(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return table
 
 
+# -- steering: how fast a path's curvature may change --------------------------
+
+#: The ACS ``time_indexed`` tracker's limit on its ``[-1, 1]`` steer, /s
+#: (``autoware_carla_scenario.driver.control.ControlConfig.max_steer_rate``).
+MAX_STEER_RATE_PER_S = 4.0
+
+
+def steering_response(path: str) -> dict[str, Any] | None:
+    """Per run, the ego's blueprint, and the sum of squares of its measured
+    yaw rate against the bicycle model's ``v tan(delta) / L`` for its
+    commanded steer, ``LAGS_S`` ticks late, while under way (above 2 m/s),
+    by lag; its blueprint's physics from the ``blueprints.json`` beside the
+    campaign's runs (``<campaign>/runs/<shard>/<run>``)."""
+    blueprints = Path(path).parents[2] / "blueprints.json"
+    if not blueprints.exists():
+        return None
+    ego = vehicle = None
+    rows = []
+    for r in records(path):
+        if r["type"] == "actor" and r.get("role") in EGO_ROLES and ego is None:
+            ego, vehicle = r["id"], r["type_id"]
+        elif r["type"] == "tick" and ego is not None:
+            a = next((x for x in r["actors"] if x[0] == ego), None)
+            control = (r.get("control") or {}).get(str(ego))
+            yaw_rate = (r.get("angular_velocity") or {}).get(str(ego))
+            if a and control and yaw_rate:
+                rows.append((math.hypot(a[7], a[8]), control[1], math.radians(yaw_rate[2])))
+    with open(blueprints) as f:
+        steering = json.load(f).get(vehicle, {}).get("steering")
+    if not steering or not rows:
+        return None
+    wheelbase = float(steering["wheelbase_m"])
+    lock = math.radians(float(steering["max_steer_deg"]))
+    lags = [k for k in range(len(LAGS_S)) if LAGS_S[k] >= 0.0]
+    sums: dict[float, float] = {}
+    n = 0
+    for i, (v, _steer, measured) in enumerate(rows):
+        if v <= 2.0 or i < len(lags):
+            continue
+        n += 1
+        for k, lag in enumerate(lags):
+            _v, steer_then, _ = rows[i - k]
+            # CARLA's frame is left-handed: a steer positive right turns
+            # it at a yaw rate positive in the log's own sense.
+            asked = v * math.tan(lock * steer_then) / wheelbase
+            sums[LAGS_S[lag]] = sums.get(LAGS_S[lag], 0.0) + (measured - asked) ** 2
+    return {
+        "run": path,
+        "vehicle": vehicle,
+        "wheelbase_m": wheelbase,
+        "lock_rad": lock,
+        "ticks": n,
+        "squared_error": sums,
+    }
+
+
+def summarise_steering(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """By vehicle, `CURVATURE_RATE_MAX_PER_M_PER_S`: at a linear steering map
+    the wheels turn at ``MAX_STEER_RATE_PER_S * lock`` at most, and the
+    curvature ``tan(delta) / L`` at no less than that over `L` -- what it
+    does going straight; with the lag the yaw rate best fits the bicycle
+    model at (0: the vehicle turns as it is steered)."""
+    by_vehicle: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in rows:
+        by_vehicle[r["vehicle"]].append(r)
+    table = {}
+    for vehicle, runs in sorted(by_vehicle.items()):
+        n = sum(r["ticks"] for r in runs)
+        rms = {
+            lag: math.sqrt(sum(r["squared_error"].get(lag, 0.0) for r in runs) / max(n, 1))
+            for lag in runs[0]["squared_error"]
+        }
+        wheelbase, lock = runs[0]["wheelbase_m"], runs[0]["lock_rad"]
+        rate = MAX_STEER_RATE_PER_S * lock / wheelbase
+        table[vehicle] = {
+            "entry": round(rate, 2),
+            "rate_per_m_per_s": rate,
+            "wheelbase_m": wheelbase,
+            "lock_deg": math.degrees(lock),
+            "best_lag_s": min(rms, key=lambda lag: rms[lag]) if rms else None,
+            "runs": len(runs),
+            "ticks": n,
+        }
+    return table
+
+
 # -- the command line ----------------------------------------------------------
 
 
@@ -1009,7 +1095,7 @@ def _map(function: Any, items: list[Any], jobs: int) -> list[Any]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="what", required=True)
-    for name in ("position", "prediction", "accel", "latency"):
+    for name in ("position", "prediction", "accel", "latency", "steering"):
         p = sub.add_parser(name)
         p.add_argument("logs", nargs="*", help="trajectory logs, or directories of them")
         p.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
@@ -1053,6 +1139,19 @@ def main(argv: list[str] | None = None) -> int:
         for c, values in summary["entry"].items():
             print(f'    "{c}": {values},  # {summary["samples"][c]} samples')
         print("unmeasured:", summary["unmeasured"], "skipped:", summary["skipped"])
+    elif args.what == "steering":
+        rows = [r for r in _map(steering_response, log_files(args.logs), args.jobs) if r]
+        summary = summarise_steering(rows)
+        print(
+            f"CURVATURE_RATE_MAX_PER_M_PER_S entries ({MAX_STEER_RATE_PER_S} /s of steer "
+            "x lock / wheelbase):"
+        )
+        for vehicle, s in summary.items():
+            print(
+                f'    "{vehicle}": {s["entry"]},  # {s["lock_deg"]:.3f} deg / '
+                f'{s["wheelbase_m"]:.3f} m; yaw rate {s["best_lag_s"]} s behind the steer; '
+                f'{s["runs"]} runs, {s["ticks"]} ticks'
+            )
     elif args.what == "latency":
         rows = [r for r in _map(latency_errors, log_files(args.logs), args.jobs) if r]
         summary = summarise_latency(rows)

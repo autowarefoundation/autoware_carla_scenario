@@ -16,6 +16,7 @@ import pytest
 
 from stl_driver.config import (
     ACCEL_TRACKING_ERROR_MPS2,
+    CURVATURE_RATE_MAX_PER_M_PER_S,
     EGO_TRACKING_ERROR_M,
     RSS_RESPONSE_S,
     Horizon,
@@ -26,6 +27,7 @@ from stl_driver.config import (
     accel_tracking_error_mps2,
     config_from_mapping,
     config_to_json,
+    curvature_rate_max_per_m_per_s,
     ego_tracking_error_m,
     rss_response_s,
 )
@@ -294,6 +296,17 @@ def test_each_vehicle_has_its_own_response_time():
     assert Limits().rss_response_s == max(RSS_RESPONSE_S.values())
     with pytest.raises(KeyError, match=r"vehicle\.tesla\.model3 is not measured.*latency"):
         rss_response_s("vehicle.tesla.model3")
+
+
+def test_each_vehicle_has_its_own_curvature_rate():
+    """How fast a plan's path may bend is the vehicle's: the tracker's
+    steering rate times its lock over its wheelbase; the default is the
+    least derived."""
+    assert curvature_rate_max_per_m_per_s("vehicle.fuso.mitsubishi") == 1.08
+    assert round(4.0 * math.radians(70.0) / 4.5340005980152025, 2) == 1.08
+    assert Limits().max_curvature_rate_per_m_per_s == min(CURVATURE_RATE_MAX_PER_M_PER_S.values())
+    with pytest.raises(KeyError, match=r"vehicle\.tesla\.model3 is not measured.*steering"):
+        curvature_rate_max_per_m_per_s("vehicle.tesla.model3")
 
 
 @pytest.mark.road_users_checked

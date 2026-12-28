@@ -1332,3 +1332,76 @@ fn a_path_sets_out_along_the_egos_heading() {
     );
     assert!(state.offset_s[0].abs() > 0.05, "{}", state.offset_s[0]);
 }
+
+/// With the ego's heading given, a plan's path changes its curvature no
+/// faster than `max_curvature_rate_per_m_per_s` as the plan drives it --
+/// whatever offsets the plan asks for, from rest as under way: between
+/// any two rows by no more than the rate over the row's time; and it sets
+/// out bending within a row's worth of the rate of the curvature the ego
+/// is steering (`offset_curve0`).
+#[test]
+fn a_path_changes_its_curvature_no_faster_than_the_tracker_steers() {
+    let config = config();
+    let rate = config.limits.max_curvature_rate_per_m_per_s;
+    let dt = config.horizon.step_s;
+    let bounds = Envelope::Comfort.bounds(&config);
+    for speed in [0.0, 2.0, 6.0, 11.0] {
+        for curve0 in [0.0, 0.05, -0.1] {
+            let mut inputs = Scenario::at(speed).inputs(&config);
+            inputs.offset_slope0 = Some(0.02);
+            inputs.offset_curve0 = curve0;
+            for lateral in [[3.0, -3.0], [-1.5, 0.5], [0.0, 2.0], [0.0, 0.0]] {
+                let mut params = constant_accel(if speed == 0.0 { 1.0 } else { 0.0 }, 0.0);
+                params[4] = lateral[0];
+                params[5] = lateral[1];
+                let state = rollout::kinematics(&params, &inputs, &config, &bounds);
+                let what = format!("{speed} m/s, {curve0} /m, {lateral:?}");
+                let first = state.offset_ss[0];
+                assert!(
+                    (first - curve0).abs() <= 2.0 * rate * dt + 1e-9,
+                    "{what}: sets out at {first}"
+                );
+                for (i, w) in state.offset_ss.windows(2).enumerate() {
+                    assert!(
+                        (w[1] - w[0]).abs() <= rate * dt + 1e-9,
+                        "{what}: row {i}: {} to {}",
+                        w[0],
+                        w[1]
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The span a path settles over is the shortest that keeps the rate, and
+/// no shorter than the speed asks for: at rest, the plan going nowhere, it
+/// is that; a sharper move, or a faster plan, lengthens it.
+#[test]
+fn the_span_is_the_shortest_that_keeps_the_curvature_rate() {
+    use stl_driver_core::rollout::{rate_bounded_span_m, SetOut};
+    let shape = SetOut {
+        d0: 0.0,
+        slope0: 0.0,
+        curve0: 0.0,
+    };
+    let still = [(0.0, 0.0), (0.0, 0.0)];
+    assert_eq!(
+        rate_bounded_span_m(8.0, &shape, [2.0, 2.0], &still, 0.5),
+        8.0
+    );
+    let profile =
+        |v: f64| -> Vec<(f64, f64)> { (0..=40).map(|i| (v * 0.1 * i as f64, v)).collect() };
+    let gentle = rate_bounded_span_m(8.0, &shape, [0.5, 0.5], &profile(4.0), 0.5);
+    let sharp = rate_bounded_span_m(8.0, &shape, [2.0, 2.0], &profile(4.0), 0.5);
+    let fast = rate_bounded_span_m(8.0, &shape, [2.0, 2.0], &profile(8.0), 0.5);
+    assert!(
+        gentle >= 8.0 && sharp > gentle && fast > sharp,
+        "{gentle} {sharp} {fast}"
+    );
+    // A straight run, nothing to bend: the speed's span.
+    assert_eq!(
+        rate_bounded_span_m(8.0, &shape, [0.0, 0.0], &profile(8.0), 0.5),
+        8.0
+    );
+}

@@ -1340,6 +1340,12 @@ fn goes_round_a_truck_seen_too_late_from_a_standstill() {
     };
     config.limits.ego_width_m = 2.096;
     config.limits.ego_length_m = 4.552;
+    // Its curvature rate, derived as each vehicle's is (the tracker's 4.0
+    // /s of steer at a linear map, over the wheelbase), from the default
+    // config's car: 35 deg of lock on a 2.8 m wheelbase
+    // (`max_curvature_per_m` 0.25), 0.873 /(m s).
+    let lock = (config.limits.max_curvature_per_m * 2.8).atan();
+    config.limits.max_curvature_rate_per_m_per_s = 4.0 * lock / 2.8;
     // The campaign's car kept 0.6 m from every actor and beside a pass (a
     // requirement's gap; its own tracking error is not measured). At the
     // default clearance, the largest measured of any vehicle (a bus's,
