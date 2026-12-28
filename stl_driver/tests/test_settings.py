@@ -276,6 +276,7 @@ def test_each_vehicle_has_its_own_tracking_error():
     its blueprint; one not measured has none (#4321)."""
     assert accel_tracking_error_mps2("vehicle.mini.cooper") == Limits().accel_tracking_error_mps2
     assert accel_tracking_error_mps2("vehicle.fuso.mitsubishi") == 0.060
+    assert accel_tracking_error_mps2("vehicle.byd.j6gen2") == 0.071
     assert accel_tracking_error_mps2("vehicle.tesla.model3") is None
     with pytest.raises(TypeError):
         ACCEL_TRACKING_ERROR_MPS2["vehicle.tesla.model3"] = 0.1  # type: ignore[index]
