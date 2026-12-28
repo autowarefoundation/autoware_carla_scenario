@@ -290,7 +290,11 @@ as for a missing one). The adversities' location gate reads them
 (`autoware_carla_scenario.adversity.location`).
 
 Import them from `autoware_carla_scenario.odd` itself
-(`from autoware_carla_scenario.odd import rain`).
+(`from autoware_carla_scenario.odd import rain`). The traffic probes
+(`vehicle_<field>_mean` and the like) are the exception: they are made one per
+traffic parameter and are not names of the package. Bind them by name
+(`probe: vehicle_speed_factor_mean`), or take them from
+`autoware_carla_scenario.odd.traffic_probes.TRAFFIC_PROBES`.
 
 ### Scenario measures
 
