@@ -767,3 +767,169 @@ def test_a_given_until_is_kept_with_no_entity() -> None:
     action = LaneChangeAction("absent", LaneChangeDirection.LEFT, until=until)
     action.tick(None, 0.0)  # type: ignore[arg-type]
     assert action._until is until
+
+
+def _destroyed(actor: _Actor) -> None:
+    """Destroy *actor* as CARLA does: the handle stays, says it is no longer
+    alive, and reading it fails."""
+
+    def fail(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("trying to operate on a destroyed actor")
+
+    actor.is_alive = False
+    actor.get_location = fail  # type: ignore[method-assign]
+    actor.get_transform = fail  # type: ignore[method-assign]
+    actor.get_velocity = fail  # type: ignore[method-assign]
+
+
+class TestDestroyedVehicle:
+    """The vehicle's actor was destroyed during the run (a traffic backend
+    removed it) while its entity stays registered with the dead handle: there
+    is no vehicle to command, rather than a crash on reading it (#4405)."""
+
+    @pytest.mark.parametrize("length_m", [0.0, 40.0])
+    def test_a_lane_change_fired_on_it_warns_and_ends(
+        self, length_m: float, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import logging
+
+        from autoware_carla_scenario.actions.base import control_holder
+
+        run = _Run()
+        register_entity("npc", _Driven(run.actor, run.backend))
+        try:
+            _destroyed(run.actor)
+            action = LaneChangeAction(
+                "npc", LaneChangeDirection.LEFT, lane_change_length_m=length_m
+            )
+            with caplog.at_level(logging.WARNING):
+                action.tick(run.world, 0.0)
+            assert "'npc' is gone" in caplog.text
+            assert run.tm.forced == []
+            assert run.backend._lane_change_requests == []
+            assert control_holder("npc", ControlDomain.LATERAL, 0.05) is None
+            action.tick(run.world, 0.05)
+            assert action.state is ActionState.COMPLETE
+        finally:
+            unregister_entity("npc")
+
+    @pytest.mark.parametrize(
+        ("start_after_m", "length_m"), [(0.0, 0.0), (0.0, 40.0), (40.0, 0.0)]
+    )
+    def test_one_destroyed_mid_lane_change_ends_its_run(
+        self, start_after_m: float, length_m: float
+    ) -> None:
+        """It never settles: the run ends rather than hold its lane."""
+        from autoware_carla_scenario.actions.base import control_holder
+
+        run = _Run()
+        register_entity("npc", _Driven(run.actor, run.backend))
+        try:
+            action = LaneChangeAction(
+                "npc",
+                LaneChangeDirection.LEFT,
+                start_after_m=start_after_m,
+                lane_change_length_m=length_m,
+            )
+            action.tick(run.world, 0.0)
+            assert run.tm.forced == ([] if start_after_m > 0.0 else [False])
+            if start_after_m > 0.0:
+                # Under way, waiting for its distance.
+                action.tick(run.world, 0.05)
+                assert action.state is ActionState.RUNNING
+            assert control_holder("npc", ControlDomain.LATERAL, 0.1) is not None
+            _destroyed(run.actor)
+
+            for tick in range(2, 5):
+                run.backend._carry_out_lane_changes(run.world)
+                action.tick(run.world, 0.05 * tick)
+
+            assert action.state is ActionState.COMPLETE
+            assert control_holder("npc", ControlDomain.LATERAL, 0.25) is None
+            assert run.backend._lane_change_requests == []
+            assert run.tm.forced == ([] if start_after_m > 0.0 else [False])
+        finally:
+            unregister_entity("npc")
+
+    def test_a_given_until_ends_it_without_reading_it(self) -> None:
+        run = _Run()
+        register_entity("npc", _Driven(run.actor, run.backend))
+        try:
+            until = _Flag()
+            action = LaneChangeAction("npc", LaneChangeDirection.LEFT, until=until)
+            action.tick(run.world, 0.0)
+            action.tick(run.world, 0.05)
+            _destroyed(run.actor)
+            action.tick(run.world, 0.1)
+            assert action.state is ActionState.RUNNING
+            until.on = True
+            action.tick(run.world, 0.15)
+            assert action.state is ActionState.END_TRANSITION
+        finally:
+            unregister_entity("npc")
+
+    def test_it_has_not_settled(self) -> None:
+        run = _Run()
+        run.ask(0.0, 0.0)
+        _destroyed(run.actor)
+        assert run.backend.lane_change_finished(run.entity, run.world) is False
+
+    def test_a_turn_fired_on_it_warns_and_ends(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import logging
+
+        from autoware_carla_scenario import TurnAction, TurnDirection
+
+        run = _Run()
+        register_entity("npc", _Driven(run.actor, run.backend))
+        try:
+            _destroyed(run.actor)
+            action = TurnAction("npc", TurnDirection.LEFT)
+            with caplog.at_level(logging.WARNING):
+                action.tick(run.world, 0.0)
+                action.tick(run.world, 0.05)
+            assert caplog.text.count("TurnAction: entity 'npc' is gone") == 1
+            assert action.state is ActionState.COMPLETE
+        finally:
+            unregister_entity("npc")
+
+
+class _EmergencyTrafficManager(_TrafficManager):
+    def __init__(self) -> None:
+        super().__init__()
+        self.lights: list[float] = []
+        self.signs: list[float] = []
+
+    def ignore_lights_percentage(self, actor: Any, pct: float) -> None:
+        self.lights.append(pct)
+
+    def ignore_signs_percentage(self, actor: Any, pct: float) -> None:
+        self.signs.append(pct)
+
+
+class _Ambulance(BackendDriven):
+    in_emergency = True
+
+    def __init__(self, actor: _Actor) -> None:
+        self.actor = actor
+
+
+def test_a_vehicle_not_ticked_yet_is_adopted_and_released() -> None:
+    """Until the world ticks, a client reads a new actor as not alive
+    (``_unticked``).  A vehicle a spawn brings in is adopted and released on
+    that tick: it is not taken for one destroyed, so it is still driven as an
+    emergency vehicle and kept off autopilot (#4405)."""
+    tm = _EmergencyTrafficManager()
+    backend = TrafficManagerBackend()
+    backend._client = _Client(tm)
+    actor = _Actor(42, 0.0)
+    actor.is_alive = False
+    entity = _Ambulance(actor)
+
+    backend.adopt(entity)
+    backend.release(entity, _World([actor], LANE_CHANGE_BOTH))
+
+    assert 42 in backend._emergencies
+    assert 42 in backend._released
+    assert tm.lights and tm.signs

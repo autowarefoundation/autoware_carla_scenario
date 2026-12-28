@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Optional, Union
 from ..conditions.base import BaseCondition
 from ..entity.registry import fail_if_pedestrian, find_vehicle_entity
 from ..traffic import TurnDirection
+from ..traffic.base import entity_actor_gone
 from ..entity_role import EntityRole
 from ..enum_settings import enum_setting
 from ..control_domain import ControlDomain
@@ -32,6 +33,10 @@ class TurnAction(BaseAction):
     whose heading change best matches *direction* (approximately -90 degrees
     for left, +90 for right and 0 for straight on, in CARLA's yaw convention)
     and sets it as the vehicle's path.
+
+    A vehicle not in the world, or whose actor was destroyed (a traffic
+    backend removed it), is not turned: the action warns once and ends
+    (#4405).
 
     The default *label* is ``"turn"`` (#2191): ``"turn_signal"``, its old
     default, read as :class:`~.turn_indicator.TurnIndicatorAction`'s.
@@ -129,11 +134,20 @@ class TurnAction(BaseAction):
     def execute(self, world: "carla.World") -> None:
         """Ask the named entity to turn at the next junction."""
         entity = find_vehicle_entity(self._entity_name)
+        gone = entity is not None and entity_actor_gone(entity)
+        if gone:
+            # Its actor was destroyed (a traffic backend removed it): no
+            # vehicle to command, as when there is no entity at all, rather
+            # than read a destroyed actor (#4405).
+            entity = None
         if entity is None:
-            fail_if_pedestrian(self._entity_name, "turn_at_junction")
+            if not gone:
+                fail_if_pedestrian(self._entity_name, "turn_at_junction")
             if self._report_missing():
                 logger.warning(
-                    "TurnAction: entity '%s' not found", str(self._entity_name)
+                    "TurnAction: entity '%s' %s",
+                    str(self._entity_name),
+                    "is gone" if gone else "not found",
                 )
             return
 

@@ -1560,6 +1560,10 @@ class TrafficManagerBackend(TrafficBackend):
         actor = _actor_of(entity)
         if target is None or carla_map is None or actor is None:
             return False
+        if actor_destroyed(actor):
+            # Gone, not settled: reading it fails, or, another handle to it,
+            # reads at the origin (#4405).  LaneChangeAction ends its run.
+            return False
         aimed: Tuple[int, int] = target
         lane_map: "carla.Map" = carla_map
 
