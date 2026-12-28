@@ -65,8 +65,11 @@ def test_whole_job_seconds_refuses_the_rest(seconds: float) -> None:
     assert whole_job_seconds(seconds) is None
 
 
-@pytest.mark.parametrize(("verdict", "expected"), [(True, 0), (False, 3), (None, 1)])
-def test_verdict_exit_code(verdict: bool | None, expected: int) -> None:
+@pytest.mark.parametrize(
+    ("verdict", "expected"),
+    [("passed", 0), ("failed", 3), ("invalid", 4), (None, 1)],
+)
+def test_verdict_exit_code(verdict: str | None, expected: int) -> None:
     assert verdict_exit_code(verdict) == expected
 
 
