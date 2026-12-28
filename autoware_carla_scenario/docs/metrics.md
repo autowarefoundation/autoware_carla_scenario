@@ -1168,8 +1168,8 @@ are not judged, records none either.
 
 `metrics.record` is a list of the keys of `BUILT_IN_METRICS`, each recorded
 once; anything else (`metrics.record=offroad`, a key that is no metric's) is
-refused, naming `metrics.record`, when the case is built. A scenario built in
-Python sets the same with `scenario._recorded_metrics`.
+refused, naming `metrics.record`, before the run, batch or sweep starts. A
+scenario built in Python sets the same with `scenario._recorded_metrics`.
 
 The ego's collisions are in every run's log anyway, heard by its collision
 sensor: `collision` records with `ego: true`

@@ -1231,3 +1231,47 @@ def test_a_batch_checks_the_maps_dir_only_when_it_runs_here(
     else:
         with pytest.raises(Checked):
             run.run_batch([name], list(_MISSING_MAPS))
+
+
+# ---------------------------------------------------------------------------
+# A misspelled metrics.record (#4401)
+# ---------------------------------------------------------------------------
+
+_BAD_RECORD = "metrics.record=[colision_any]"
+_BAD_RECORD_MESSAGE = r"metrics\.record: 'colision_any' is not a metric; known: "
+
+
+def test_a_misspelled_metrics_record_is_refused_before_the_run() -> None:
+    """It used to pass every pre-run check and be refused only once the case
+    was built, as a plain ValueError: a crash, not a config refusal."""
+    from autoware_carla_scenario.examples import run
+
+    cfg = _shipped([_BAD_RECORD])
+    with pytest.raises(run.RunConfigError, match=rf"^{_BAD_RECORD_MESSAGE}"):
+        run.check_run_config(cfg)
+    with pytest.raises(run.RunConfigError, match=rf"^bad: {_BAD_RECORD_MESSAGE}"):
+        run.check_batch_configs([_shipped([]), cfg], ["good", "bad"])
+    # And the build, should anything reach it unchecked.
+    with pytest.raises(run.RunConfigError, match=rf"^{_BAD_RECORD_MESSAGE}"):
+        run.metrics_record(cfg)
+
+
+def test_a_lanelet_sweep_refuses_a_misspelled_metrics_record_before_any_case(
+    capsys: Any,
+) -> None:
+    from autoware_carla_scenario.sweeper import lanelet_constraint_sweeper as sweeper
+
+    with pytest.raises(SystemExit) as exited:
+        sweeper._refuse_before_forking(_shipped([_BAD_RECORD]))
+    assert exited.value.code == 2
+    assert "Error: metrics.record: 'colision_any' is not a metric" in (
+        capsys.readouterr().err
+    )
+
+
+def test_a_valid_metrics_record_is_accepted() -> None:
+    from autoware_carla_scenario.examples import run
+
+    cfg = _shipped(["metrics.record=[collision_any,offroad]"])
+    run.check_run_config(cfg)
+    assert run.metrics_record(cfg) == ["collision_any", "offroad"]
