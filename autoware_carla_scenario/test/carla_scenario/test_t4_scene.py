@@ -218,6 +218,83 @@ def test_only_a_boolean_true_tags_the_scene_passed(
     assert all(":" in t and t.split(":", 1)[0] and t.split(":", 1)[1] for t in tags)
 
 
+def _status(role: str, satisfied: bool) -> dict[str, Any]:
+    return {
+        "label": f"{role}[0](c)",
+        "role": role,
+        "condition_type": "C",
+        "satisfied": satisfied,
+        "message": "m",
+    }
+
+
+# As TrajectoryRecorder.record_result writes them: an invalid condition ended
+# the run, so it did not test its scenario (#4391).
+_INVALID_RESULT = {
+    "type": "result",
+    "passed": False,
+    "verdict": "invalid",
+    "message": "seen",
+    "elapsed_seconds": 0.05,
+    "conditions": [_status("fail", True), _status("invalid", True)],
+}
+_OLD_INVALID_RESULT = {k: v for k, v in _INVALID_RESULT.items() if k != "verdict"}
+
+
+@pytest.mark.parametrize(
+    ("result", "tag"),
+    [
+        (_INVALID_RESULT, "result:invalid"),
+        # Written before the record had a verdict: inferred from its conditions.
+        (_OLD_INVALID_RESULT, "result:invalid"),
+        (
+            {**_INVALID_RESULT, "verdict": "failed"},
+            "result:failed",
+        ),
+        (
+            {
+                **_OLD_INVALID_RESULT,
+                "conditions": [_status("fail", True), _status("invalid", False)],
+            },
+            "result:failed",
+        ),
+        (
+            {
+                **_INVALID_RESULT,
+                "passed": True,
+                "verdict": "passed",
+                "conditions": [_status("pass", True)],
+            },
+            "result:passed",
+        ),
+        (
+            {
+                **_OLD_INVALID_RESULT,
+                "passed": True,
+                "conditions": [_status("pass", True)],
+            },
+            "result:passed",
+        ),
+    ],
+)
+def test_an_invalid_run_is_tagged_neither_passed_nor_failed(
+    tmp_path: Path, result: dict[str, Any], tag: str
+) -> None:
+    jsonschema.Draft202012Validator(
+        json.loads(_TRAJECTORY_SCHEMA.read_text())
+    ).validate(result)
+    log = _write_log(
+        tmp_path / "Run.trajectory.jsonl",
+        EGO,
+        _tick(100, _state(1, 10.0, 20.0)),
+        result,
+    )
+    tags = list(
+        trajectory_log_to_t4_scene(log, with_map=False).scene.scene_metadata.tags
+    )
+    assert [t for t in tags if t.startswith("result:")] == [tag]
+
+
 def test_ego_velocity_flips_y_and_speed_is_along_the_heading(tmp_path: Path) -> None:
     # CARLA -y: the map's +y, the way it faces.
     state = _state(1, 0.0, 0.0, yaw=-90.0, vy=-5.0)

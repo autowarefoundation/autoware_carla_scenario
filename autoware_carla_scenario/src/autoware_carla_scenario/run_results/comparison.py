@@ -9,6 +9,7 @@ one of ``pass``, ``fail``, ``invalid``, ``error`` or ``none``
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Optional
 
 
@@ -19,6 +20,7 @@ __all__ = [
     "outcome_of",
     "override_key",
     "own_override",
+    "record_verdict",
     "scenario_of",
 ]
 
@@ -51,6 +53,41 @@ def is_invalid(document: Any) -> bool:
     if not isinstance(document, dict):
         return False
     return document.get("verdict") == "invalid" or document.get("invalid") is not None
+
+
+#: The verdicts a run ends with (``ScenarioResult.verdict``).
+_VERDICTS = ("passed", "failed", "invalid")
+
+
+def record_verdict(record: Mapping[str, Any]) -> str:
+    """The verdict -- ``passed``, ``failed`` or ``invalid`` -- of the
+    trajectory log's ``result`` record *record* (docs/trajectory_log.md).
+
+    A record carries the run's ``verdict``.  One written before it did
+    (#4391) is ``invalid`` when the run did not pass and one of its
+    ``conditions`` with the role ``invalid`` held -- the runner checks those
+    first, so one that holds decides the run (``ScenarioResult.verdict``); a
+    record of a version before invalid conditions, without ``conditions`` or
+    ``role``, is never invalid.  Else only a JSON ``true`` ``passed`` is a
+    pass: ``bool("false")`` would make a failed run a pass.
+    """
+    verdict = record.get("verdict")
+    if verdict in _VERDICTS:
+        return str(verdict)
+    passed = record.get("passed") is True
+    conditions = record.get("conditions")
+    if (
+        not passed
+        and isinstance(conditions, list)
+        and any(
+            isinstance(status, dict)
+            and status.get("role") == "invalid"
+            and status.get("satisfied") is True
+            for status in conditions
+        )
+    ):
+        return "invalid"
+    return "passed" if passed else "failed"
 
 
 def outcome_of(errored: bool, passed: Optional[bool], invalid: bool = False) -> str:

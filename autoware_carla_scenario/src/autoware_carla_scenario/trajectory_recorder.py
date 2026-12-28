@@ -948,6 +948,7 @@ class TrajectoryRecorder:
                 {
                     "type": "result",
                     "passed": bool(result.passed),
+                    "verdict": str(result.verdict),
                     "message": str(result.message),
                     "elapsed_seconds": _r(result.elapsed_seconds),
                     "conditions": [

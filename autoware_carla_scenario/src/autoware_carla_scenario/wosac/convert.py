@@ -40,6 +40,7 @@ import orjson
 from ..atomic_file import write_bytes_atomically
 from ..constants import CARLA_BICYCLE_BLUEPRINTS
 from ..entity_role import canonical_role_name
+from ..run_results.comparison import record_verdict
 from ..run_outputs import WOSAC_SUFFIX, wosac_agents_path
 
 # The trajectory log's reader and its frame math are the T4Scene export's.
@@ -160,6 +161,9 @@ class WosacRollout:
         if self.result is not None:
             result = {
                 "passed": self.result.get("passed"),
+                # Inferred for a log written before its result record had
+                # one: an invalid run is neither a pass nor a failure (#4391).
+                "verdict": record_verdict(self.result),
                 "message": self.result.get("message"),
             }
         return {
