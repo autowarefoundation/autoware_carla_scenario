@@ -1102,7 +1102,7 @@ def test_a_dataset_that_cannot_be_finished_leaves_no_directory_it_made(
 
 
 def test_a_camera_that_cannot_be_stopped_is_still_destroyed() -> None:
-    """(#2617; as npc_collisions._release does.)"""
+    """(#2617; as collision_events._release does.)"""
 
     class _Unstoppable(_Sensor):
         def stop(self) -> None:

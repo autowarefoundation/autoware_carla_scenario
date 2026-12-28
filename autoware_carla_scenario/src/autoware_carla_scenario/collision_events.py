@@ -4,7 +4,7 @@ The ego's collisions fail a run when the scenario says so
 (:class:`~autoware_carla_scenario.conditions.CollisionCondition`);
 everyone else's go unremarked, though a scenario whose NPCs crash into each
 other, or knock a pedestrian over, is not the scenario that was written.
-:class:`NpcCollisionMonitor` makes them visible without judging them: each is
+:class:`CollisionEventMonitor` makes them visible without judging them: each is
 logged as a warning and written to the trajectory log (``collision`` and
 ``walker_fallen`` records).  The ego's are written too, whatever conditions
 the scenario has, so every run's log says when the ego touched whom.
@@ -23,7 +23,7 @@ sensor of its own.  The two vehicles of one crash each report it, and a
 contact keeps reporting while it lasts: one pair's contact is recorded when
 it begins and again when it ends -- once no event has come from the pair for
 :data:`REPEAT_S` seconds, or when the run ends with it still going
-(:meth:`NpcCollisionMonitor.finish`) -- with how long it lasted.  Each
+(:meth:`CollisionEventMonitor.finish`) -- with how long it lasted.  Each
 record's ``frame`` and ``t`` are one tick's: the tick that took the contact
 up (its start) or saw it end; the frame CARLA heard the contact's first event
 on is ``start_frame``.
@@ -62,8 +62,8 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "FALLEN_TILT_DEG",
     "release_actor",
-    "NpcCollision",
-    "NpcCollisionMonitor",
+    "CollisionEvent",
+    "CollisionEventMonitor",
     "REPEAT_S",
     "WalkerFallen",
 ]
@@ -89,7 +89,7 @@ _STANDING_LOOKS = 4
 
 
 @dataclass(frozen=True)
-class NpcCollision:
+class CollisionEvent:
     """A collision of a vehicle, the ego or another, as the log records it.
 
     Attributes:
@@ -153,8 +153,8 @@ class _Contact:
         phase: str,
         duration: Optional[float],
         ego_role: str,
-    ) -> NpcCollision:
-        return NpcCollision(
+    ) -> CollisionEvent:
+        return CollisionEvent(
             frame=frame,
             t=t,
             actors=self.names,
@@ -207,7 +207,7 @@ def release_actor(actor_id: int) -> None:
         _ACTIVE.release(actor_id)
 
 
-class NpcCollisionMonitor:
+class CollisionEventMonitor:
     """Hears the collisions of every vehicle, the ego's too; sees walkers fall.
 
     Call :meth:`tick` once per world tick, :meth:`finish` once the ticks
@@ -297,7 +297,7 @@ class NpcCollisionMonitor:
 
     def tick(
         self, world: "carla.World", elapsed: float
-    ) -> tuple[list[NpcCollision], list[WalkerFallen], list[tuple[str, int]]]:
+    ) -> tuple[list[CollisionEvent], list[WalkerFallen], list[tuple[str, int]]]:
         """What happened since the last tick: contacts begun and ended, falls,
         and the fallen walkers despawned (role, actor id), logged."""
         if self._broken:
@@ -311,7 +311,7 @@ class NpcCollisionMonitor:
             self._broken = True
             return [], [], []
 
-    def finish(self, elapsed: float, frame: int = -1) -> list[NpcCollision]:
+    def finish(self, elapsed: float, frame: int = -1) -> list[CollisionEvent]:
         """The run is over at *elapsed*, the last tick's time, on *frame*, its
         world frame: the records of the contacts it ends, all of that tick.
 
@@ -377,7 +377,7 @@ class NpcCollisionMonitor:
 
     def _tick(
         self, world: "carla.World", elapsed: float
-    ) -> tuple[list[NpcCollision], list[WalkerFallen], list[tuple[str, int]]]:
+    ) -> tuple[list[CollisionEvent], list[WalkerFallen], list[tuple[str, int]]]:
         # The frame this tick's records are of, read as the trajectory
         # recorder reads its tick's.
         self._frame = int(world.get_snapshot().frame)
@@ -529,14 +529,14 @@ class NpcCollisionMonitor:
                 (int(event.frame), parent, int(other.id), _name_of(other), magnitude)
             )
 
-    def _collisions(self, elapsed: float) -> list[NpcCollision]:
+    def _collisions(self, elapsed: float) -> list[CollisionEvent]:
         """A record for each contact that began, and for each that ended
         (no event from the pair for :data:`REPEAT_S`), with how long it
         lasted; a warning when one begins.  Every record is of this tick:
         its frame and *elapsed*."""
         with self._lock:
             heard, self._heard = self._heard, []
-        out: list[NpcCollision] = []
+        out: list[CollisionEvent] = []
         # The two actors' sensors queue from their own threads, so a batch
         # (or the next tick's) can hold a later frame before an earlier one:
         # take them in frame order, and keep a contact's earliest frame.
@@ -659,7 +659,7 @@ class NpcCollisionMonitor:
 
 
 #: The run's monitor, for :func:`release_actor`; ``None`` between runs.
-_ACTIVE: Optional[NpcCollisionMonitor] = None
+_ACTIVE: Optional[CollisionEventMonitor] = None
 
 
 def _name_of(actor: "carla.Actor") -> str:

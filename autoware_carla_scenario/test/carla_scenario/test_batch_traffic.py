@@ -105,7 +105,7 @@ def queue_on(tmp_path: Path) -> Iterator[Any]:
         patch("autoware_carla_scenario.scenario_runner._write_result"),
         patch("autoware_carla_scenario.scenario_runner._record_run"),
         patch(
-            "autoware_carla_scenario.scenario_runner._npc_collision_monitor",
+            "autoware_carla_scenario.scenario_runner._collision_event_monitor",
             new=MagicMock(return_value=_npc_monitor()),
         ),
         patch("autoware_carla_scenario.scenario_runner._ScenarioClock") as clock,

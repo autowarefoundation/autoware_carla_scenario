@@ -30,7 +30,7 @@ from autoware_carla_scenario.conditions import (
 from autoware_carla_scenario.conditions.base import BaseCondition
 from autoware_carla_scenario.conditions.composition.base import CompositionCondition
 from autoware_carla_scenario.conditions.persistent import PersistentCondition
-from autoware_carla_scenario.npc_collisions import NpcCollisionMonitor
+from autoware_carla_scenario.collision_events import CollisionEventMonitor
 
 from .test_metrics import _Actor
 from .test_scenario_runner import _mock_scenario
@@ -211,7 +211,7 @@ def _run(
         patch("autoware_carla_scenario.scenario_runner._write_result"),
         patch("autoware_carla_scenario.scenario_runner._record_run"),
         patch(
-            "autoware_carla_scenario.scenario_runner._npc_collision_monitor",
+            "autoware_carla_scenario.scenario_runner._collision_event_monitor",
             new=MagicMock(return_value=monitor),
         ),
         patch(
@@ -478,11 +478,11 @@ class TestPrepare:
         TimeoutCondition(1.0, label="t").prepare(MagicMock())
 
 
-class TestNpcCollisionMonitorPrepare:
+class TestCollisionEventMonitorPrepare:
     def test_prepare_attaches_the_vehicles_sensors(self) -> None:
         ego, npc = _actors()
         world = _UnitWorld(ego, npc)
-        monitor = NpcCollisionMonitor(despawn_fallen_after_s=None)
+        monitor = CollisionEventMonitor(despawn_fallen_after_s=None)
         try:
             monitor.prepare(world)  # type: ignore[arg-type]
             # The NPC's and the ego's.
@@ -497,7 +497,7 @@ class TestNpcCollisionMonitorPrepare:
     def test_a_failing_prepare_stops_the_log_without_raising(self) -> None:
         world = MagicMock()
         world.get_actors.side_effect = RuntimeError("gone")
-        monitor = NpcCollisionMonitor(despawn_fallen_after_s=None)
+        monitor = CollisionEventMonitor(despawn_fallen_after_s=None)
         try:
             monitor.prepare(world)
             assert monitor.tick(world, 0.05) == ([], [], [])

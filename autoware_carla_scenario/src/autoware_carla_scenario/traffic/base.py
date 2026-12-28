@@ -1056,7 +1056,7 @@ class TrafficBackend:
         """Let go of the walker *actor* for good: the caller destroys it next.
 
         For a walker no entity stands for (a fallen one,
-        :class:`~autoware_carla_scenario.npc_collisions.NpcCollisionMonitor`):
+        :class:`~autoware_carla_scenario.collision_events.CollisionEventMonitor`):
         a backend that put it in the world forgets it, and does not put it
         back.  Whether it was this backend's.  The base owns no walkers.
 
