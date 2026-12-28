@@ -426,11 +426,12 @@ def test_a_strict_conversion_fails_on_a_field_it_does_not_know(
         lenient.submit(log, "S")
     [ok] = lenient.close()
     assert ok.ok and ok.stats is not None
-    # Besides it, only a field added within version 2 that a converter older
-    # than the log may not know yet (a tick's ``angular_velocity``).
+    # Besides it, only the fields added within version 2 that a converter
+    # older than the log may not know yet (a tick's ``angular_velocity`` and
+    # ``acceleration``).
     unknown = dict(ok.stats["unknown_fields"])
     assert unknown.pop("world.from_the_future") == 1
-    assert set(unknown) <= {"tick.angular_velocity"}
+    assert set(unknown) <= {"tick.angular_velocity", "tick.acceleration"}
 
     # The installed converter may not know every record type the framework
     # writes, which a strict RerunConverter refuses up front (#2298): it
