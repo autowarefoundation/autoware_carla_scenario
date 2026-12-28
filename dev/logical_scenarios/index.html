@@ -3678,6 +3678,12 @@ A full example, using every feature this page describes:</p>
 <td><code>null</code></td>
 <td>A road user that passes the ego on its kerb side (or its opposite side), and the room a match must have for it: <code>{width_m, clearance_m, ego_offset_m, from_anchor, from_ds, to_anchor, to_ds, side}</code> (<a href="#a-road-user-passing-on-the-kerb-side">A road user passing on the kerb side</a>). Needs <code>ego_width_m</code>. <code>null</code> checks no room.</td>
 </tr>
+<tr>
+<td><code>anchors</code></td>
+<td>list or null</td>
+<td><code>null</code></td>
+<td>The anchors placed on the map's geometry (<code>junction:K:centre</code>, <code>junction:K:stop</code>, <code>segment:K:crosswalk</code>, <code>cross:...</code>) that the scenario reads on its route: written by the document, from its ego stops, kerb pass, route vertices and route poses and its <code>route_progress</code> / <code>route_arrival_time</code> conditions (a card with <code>enabled: false</code> aside). A match on which one of them does not resolve is skipped, as one the ego cannot be placed on is, by an expansion and by a run that searches the map itself alike: no case is made that cannot run.</td>
+</tr>
 </tbody>
 </table>
 <p>The distances must be finite numbers (<code>nan</code>, <code>inf</code>, a boolean and a blank are
@@ -4511,7 +4517,12 @@ thing on every map:</p>
 checks their junction index (and that <code>segment:K:crosswalk</code>'s segment <code>K</code> is
 a lane segment, as for a <code>crosswalk segment=K</code> vertex); a path that does not
 cross the route (or a junction with no such path) is refused when the anchor
-is first used. Ask
+is first used; a match on which one the scenario reads does not resolve is
+skipped by the search (<code>anchors</code>, above). <code>junction:K:stop</code> is read as the
+search reads a lane segment's <code>stop_line</code> / <code>traffic_light_stop_line</code>: at the
+end of the route's lanelets before the junction, summed from the map, with
+the ego's clearance (<code>ego_length_m</code>) -- not at a case's <code>junction:K:entry</code>,
+whose segment ends are rounded. Ask
 for the path with <code>crosses: "yes"</code> in the junction segment's <code>paths</code>
 (<code>{approach: right, turn: straight, crosses: "yes"}</code>) and the search leaves
 such matches out; the validator warns where a <code>cross:</code> anchor or an
@@ -6613,7 +6624,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 05:52:02 UTC"><span class="timeago" datetime="2026-12-28T05:52:02+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 05:52:02 UTC">2026-12-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 10:06:18 UTC"><span class="timeago" datetime="2026-12-28T10:06:18+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 10:06:18 UTC">2026-12-28</span>
   </span>
 
     
