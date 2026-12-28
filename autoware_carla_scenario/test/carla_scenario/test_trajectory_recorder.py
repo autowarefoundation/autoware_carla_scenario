@@ -26,6 +26,7 @@ from autoware_carla_scenario.debug_markers import DebugMarkers, DebugPolyline
 from autoware_carla_scenario.driver.geometry import Pose, Trajectory
 from autoware_carla_scenario.ego_plan import EgoPlan, PlanMarkers, ego_plan_markers
 from autoware_carla_scenario.ego_route import EgoRoute
+from autoware_carla_scenario.failure import InvalidRun
 from autoware_carla_scenario.trajectory_recorder import (
     CANVAS_CONFIG_ENV,
     CANVAS_PLUGIN_ENV,
@@ -1703,6 +1704,7 @@ def test_the_verdict_is_the_last_line(tmp_path) -> None:
     assert result == {
         "type": "result",
         "passed": False,
+        "verdict": "failed",
         "message": "Timeout after 10.00s",
         "elapsed_seconds": 10.0,
         "conditions": [
@@ -1715,6 +1717,39 @@ def test_the_verdict_is_the_last_line(tmp_path) -> None:
             }
         ],
     }
+
+
+@pytest.mark.parametrize("verdict", ["passed", "failed", "invalid"])
+def test_the_verdict_record_carries_the_run_s_verdict(tmp_path, verdict) -> None:
+    # An invalid run is neither a pass nor a failure: the record says which
+    # it was, so a reader need not infer it from the conditions (#4391).
+    recorder, world = _run(tmp_path)
+    world.snapshot = [_ActorSnapshot(1, 0.0, 0.0)]
+    recorder.record(world, 0.0)
+    invalid = verdict == "invalid"
+    recorder.record_result(
+        ScenarioResult(
+            passed=verdict == "passed",
+            message="m",
+            elapsed_seconds=1.0,
+            condition_statuses=[
+                ConditionStatus(
+                    label="invalid[0](seen)",
+                    satisfied=invalid,
+                    message="seen",
+                    condition_type="C",
+                    role="invalid",
+                )
+            ],
+            invalid=InvalidRun("invalid[0](seen)", 1.0, "seen") if invalid else None,
+        )
+    )
+    recorder.close()
+    result = _lines(recorder.path)[-1]
+    assert result["verdict"] == verdict
+    assert result["passed"] is (verdict == "passed")
+    _validator().validate(result)
+    _draft7_validator().validate(result)
 
 
 def test_the_new_records_never_fail_the_run(tmp_path) -> None:

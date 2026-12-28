@@ -127,7 +127,7 @@ One JSON object per line, in CARLA's (left-handed) frame, metres/degrees
   boolean for a yes/no metric, a string for one that names its state, or
   null), the values unrounded; then each metric condition's ``condition``
   records, from its first frame again.
-* ``{"type": "result", "passed", "message", "elapsed_seconds",
+* ``{"type": "result", "passed", "verdict", "message", "elapsed_seconds",
   "conditions"}`` -- last, the verdict.
 
 :data:`SCHEMA_PATH` is the JSON Schema (2020-12) of a line, the format's
@@ -948,6 +948,7 @@ class TrajectoryRecorder:
                 {
                     "type": "result",
                     "passed": bool(result.passed),
+                    "verdict": str(result.verdict),
                     "message": str(result.message),
                     "elapsed_seconds": _r(result.elapsed_seconds),
                     "conditions": [

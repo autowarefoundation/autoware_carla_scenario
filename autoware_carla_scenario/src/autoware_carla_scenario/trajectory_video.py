@@ -33,6 +33,7 @@ import orjson
 from PIL import Image, ImageDraw, ImageFont
 
 from .regular_file import open_regular
+from .run_results.comparison import record_verdict
 from .run_outputs import TRAJECTORY_SUFFIX, VIDEO_SUFFIX, trajectory_stem
 from .t4_scene.grid import is_ego, stem_collision, trajectory_logs
 from .utils.clearance import HIDDEN_BELOW_M
@@ -411,25 +412,10 @@ class Renderer:
 
 def _invalid(result: dict[str, Any]) -> bool:
     """Whether the result record *result* is an invalid run's: one an invalid
-    condition ended (docs/usage.md), so neither a pass nor a failure.
-
-    The record carries no verdict; a run is invalid when it did not pass and
-    one of its ``conditions`` with the role ``invalid`` held -- the runner
-    checks those first, so one that holds decides the run
-    (``ScenarioResult.verdict``). A record of a version before invalid
-    conditions, without ``conditions`` or ``role``, is never invalid.
-    """
-    conditions = result.get("conditions")
-    return (
-        not result["passed"]
-        and isinstance(conditions, list)
-        and any(
-            isinstance(status, dict)
-            and status.get("role") == "invalid"
-            and status.get("satisfied") is True
-            for status in conditions
-        )
-    )
+    condition ended (docs/usage.md), so neither a pass nor a failure
+    (:func:`.run_results.comparison.record_verdict`, which reads the
+    record's ``verdict``, or infers it in a log written before it had one)."""
+    return record_verdict(result) == "invalid"
 
 
 def _verdict(result: dict[str, Any]) -> tuple[str, Color]:

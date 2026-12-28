@@ -51,6 +51,7 @@ from ..constants import FIXED_DELTA_SECONDS, tick_multiple
 from ..regular_file import open_regular
 from ..perception_fault import PerceivedCategory, PerceptionFault, t4_label
 from ..rerun import TRAJECTORY_SUFFIX
+from ..run_results.comparison import record_verdict
 from ..run_outputs import (
     T4SCENE_MAP_SUFFIX,
     T4SCENE_SUFFIX,
@@ -674,10 +675,10 @@ def _fill_metadata(scene: pb.T4Scene, log: _Log, stem: str) -> None:
     if log.map is not None and log.map.get("name"):
         metadata.tags.append(f"map:{log.map['name']}")
     if log.result is not None:
-        # Only a JSON true is a pass: bool("false") would tag a failed run
-        # as passed.
-        passed = log.result.get("passed") is True
-        metadata.tags.append("result:passed" if passed else "result:failed")
+        # An invalid run did not test its scenario: neither a pass nor a
+        # failure (#4391).  Only a JSON true is a pass: bool("false") would
+        # tag a failed run as passed.
+        metadata.tags.append(f"result:{record_verdict(log.result)}")
 
 
 def _fill_ego(

@@ -187,6 +187,9 @@ INVALID = {
             "FAILED",
             tv.LIGHTS["Red"],
         ),
+        # The record's verdict decides, where it has one (#4391).
+        ({**INVALID, "verdict": "invalid", "conditions": []}, "INVALID", tv.BOUNDARY),
+        ({**INVALID, "verdict": "failed"}, "FAILED", tv.LIGHTS["Red"]),
         # Of a version before invalid conditions: no conditions, or no role.
         (RESULT, "PASSED", tv.LIGHTS["Green"]),
         ({**RESULT, "passed": False}, "FAILED", tv.LIGHTS["Red"]),

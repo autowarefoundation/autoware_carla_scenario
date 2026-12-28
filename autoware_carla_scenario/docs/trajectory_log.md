@@ -36,8 +36,9 @@ The records marked (2) in the table below that are not in that list
 `spawn`, `despawn`, `run`, `sensors`, `prop`, `prop_gone`) came later within version 2: a reader of version 2 that does not
 know one skips it. So did the `tick`'s optional `angular_velocity` and
 `acceleration` fields,
-the `collision`'s optional `start_frame` field and the `adversity`'s optional
-`run_weight` field: a file written before one has none.
+the `collision`'s optional `start_frame` field, the `adversity`'s optional
+`run_weight` field and the `result`'s optional `verdict` field: a file
+written before one has none.
 Every change keeps the records there are: a new version adds records (and
 optional fields), so a reader that skips the `type`s and ignores the fields
 it does not know reads any later file.
@@ -77,7 +78,7 @@ lines, and last a `condition` line for each condition that changed. A run judged
 {"type":"prop","frame":120,"t":1.0,"id":12,"type_id":"static.prop.constructioncone","name":"zone#1/0/0","extent":[0.2,0.2,0.4],"center":[0.0,0.0,0.4],"pose":[30.0,1.5,0.05,0.0,0.0,90.0]}
 {"type":"actor_gone","id":3,"frame":180,"t":4.0}
 {"type":"prop_gone","id":12,"frame":200,"t":5.0}
-{"type":"result","passed":true,"message":"Ego reached the goal","elapsed_seconds":12.3,"conditions":[{"label":"pass[0](arrived)","role":"pass","condition_type":"EntityPositionDistanceCondition","satisfied":true,"message":"..."}]}
+{"type":"result","passed":true,"verdict":"passed","message":"Ego reached the goal","elapsed_seconds":12.3,"conditions":[{"label":"pass[0](arrived)","role":"pass","condition_type":"EntityPositionDistanceCondition","satisfied":true,"message":"..."}]}
 ```
 
 | Record | Written | Fields |
@@ -109,7 +110,7 @@ lines, and last a `condition` line for each condition that changed. A run judged
 | `spawn` (2) | on the tick a `SpawnAction` brought an entity into the scene (one spawned hidden, as a rule; a prop it adds has a `prop` line instead) | `frame`, `t`, `label` (the action's), `entity` (role), `id` (its actor's, or null) |
 | `despawn` (2) | on the tick a `DespawnAction` removed an entity, or the run a walker that lay fallen 5 s | `frame`, `t`, `label` (the action's), `entity` (role; a fallen walker with none, its blueprint id), `id` (its actor's, or null), `reason` (`action`/`fallen`) |
 | `metric` (2) | after the last tick, a run judged on a `MetricCondition`, for each frame its metrics were computed for (every tick; CriMe's and CommonRoad-Reach's on the frames at least `period_s` apart, 0.1 s by default, `crime_ttr_s` every 0.5 s -- see `metric_periods_s` in [Metrics](metrics.md)) | `frame`, `t`, `values` `{key: value}` (the metrics computed for that tick: a number in the metric's unit, a boolean for a yes/no metric, or a string for one that names its state; null where one read nothing or no finite number) |
-| `result` (2) | last, when the run reached a verdict | `passed`, `message`, `elapsed_seconds`, `conditions` `[{label, role, condition_type, satisfied, message}]` (_result.json's, without the details) |
+| `result` (2) | last, when the run reached a verdict | `passed`, `verdict` (`passed`, `failed` or `invalid`, as _result.json's; (2), absent before it was recorded: a reader infers `invalid` when the run did not pass and a condition of the role `invalid` is satisfied), `message`, `elapsed_seconds`, `conditions` `[{label, role, condition_type, satisfied, message}]` (_result.json's, without the details) |
 
 Fixed-length arrays are tuples: the schema gives each position its meaning, and
 generated types keep them as tuples where the target language has them.

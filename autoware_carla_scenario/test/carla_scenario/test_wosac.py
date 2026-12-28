@@ -724,6 +724,50 @@ def test_scenario_id_of_drops_the_run_counter() -> None:
     assert scenario_id_of("Cut-In") == "Cut-In"
 
 
+def _invalid_status(satisfied: bool) -> dict[str, Any]:
+    return {
+        "label": "invalid[0](seen)",
+        "role": "invalid",
+        "condition_type": "C",
+        "satisfied": satisfied,
+        "message": "seen",
+    }
+
+
+@pytest.mark.parametrize(
+    ("result", "verdict"),
+    [
+        (
+            {
+                "passed": False,
+                "verdict": "invalid",
+                "conditions": [_invalid_status(True)],
+            },
+            "invalid",
+        ),
+        # A log written before the result record had a verdict: inferred.
+        ({"passed": False, "conditions": [_invalid_status(True)]}, "invalid"),
+        ({"passed": False, "conditions": [_invalid_status(False)]}, "failed"),
+        ({"passed": True, "conditions": []}, "passed"),
+        ({"passed": False, "verdict": "failed", "conditions": []}, "failed"),
+    ],
+)
+def test_the_agents_file_carries_the_run_s_verdict(
+    tmp_path: Path, result: dict[str, Any], verdict: str
+) -> None:
+    # An invalid run did not test its scenario: not a failure (#4391).
+    log = _write_log(
+        tmp_path / "Run-1.trajectory.jsonl",
+        result={"message": "m", "elapsed_seconds": 1.0, **result},
+    )
+    _, agents_path = write_rollout(log, tmp_path / "out", scenario_id="S")
+    assert json.loads(agents_path.read_text())["result"] == {
+        "passed": result["passed"],
+        "verdict": verdict,
+        "message": "m",
+    }
+
+
 def test_write_rollout_writes_the_rollout_and_its_agents(tmp_path: Path) -> None:
     log = _write_log(
         tmp_path / "Run-1.trajectory.jsonl",
@@ -740,7 +784,7 @@ def test_write_rollout_writes_the_rollout_and_its_agents(tmp_path: Path) -> None
     assert read_rollouts(rollouts_path).scenario_id == "S"
     agents = json.loads(agents_path.read_text())
     assert agents["scenario_id"] == "S"
-    assert agents["result"] == {"passed": True, "message": "ok"}
+    assert agents["result"] == {"passed": True, "verdict": "passed", "message": "ok"}
     assert (agents["step_s"], agents["current_index"], agents["steps"]) == (0.1, 10, 80)
     # A log written before the run record: neither is known.
     assert (agents["seed"], agents["scenario_hash"]) == (None, None)
