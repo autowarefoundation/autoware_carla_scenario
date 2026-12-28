@@ -246,6 +246,11 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
                 )
             raise
 
+    def lend_vehicle_type(self, session_uuid: str, vehicle_type: str) -> None:
+        """Lend the policy session *session_uuid*'s ego CARLA blueprint
+        (:func:`_lend_vehicle_type`), before :meth:`start_session` opens it."""
+        _lend_vehicle_type(self._config, session_uuid, vehicle_type)
+
     def _open_session(
         self,
         stub: egodriver_pb2_grpc.EgodriverServiceStub,
@@ -653,6 +658,26 @@ def _lend_steering(
     )
     if callable(lend):
         lend(session_uuid, steering)
+
+
+def _lend_vehicle_type(
+    config: DriverClientConfig,
+    session_uuid: str,
+    vehicle_type: Optional[str],
+) -> None:
+    """Lend the policy session *session_uuid*'s ego CARLA blueprint
+    *vehicle_type*, as :func:`_lend_steering` lends its steering: when this
+    run serves the policy and it takes one (``lend_vehicle_type``,
+    stl_driver's, which drives the vehicle by the tracking errors measured
+    for it).  The egodriver contract carries none; a policy served
+    elsewhere, or one that takes none, gets none."""
+    if vehicle_type is None or config.policy is None:
+        return
+    lend = getattr(
+        _policy(config.policy, config.policy_settings), "lend_vehicle_type", None
+    )
+    if callable(lend):
+        lend(session_uuid, vehicle_type)
 
 
 #: The policies whose ``map_dir`` this run set, and to what (:func:`_lend_map_dir`).

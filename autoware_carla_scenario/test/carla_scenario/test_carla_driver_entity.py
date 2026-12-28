@@ -91,12 +91,17 @@ class _FakeDriverClient(BaseEgoDriverClient):
         self.rear_axle_offsets: List[float] = []
         #: The ego box each start_session was given.
         self.boxes: List[object] = []
+        #: The ego blueprint lent for each session (``lend_vehicle_type``).
+        self.vehicle_types: List[Tuple[str, str]] = []
         #: The ego steering each start_session was given.
         self.steerings: List[object] = []
         self._terminate_after = terminate_after
         #: The turn indicator each drive answers, in order; then none.
         self._turn_indicators = list(turn_indicators)
         self._control_outputs = list(control_outputs)
+
+    def lend_vehicle_type(self, session_uuid: str, vehicle_type: str) -> None:
+        self.vehicle_types.append((session_uuid, vehicle_type))
 
     def start_session(
         self,
@@ -287,6 +292,9 @@ def test_start_opens_a_session_and_sends_a_route() -> None:
     assert scene_id == "Town10HD_Opt"
     # The cameras are declared in the rig, off the rear axle the entity found.
     assert client.rear_axle_offsets == [pytest.approx(-1.4)]
+    # The ego's blueprint is lent for the session before it opens.
+    assert [uuid for uuid, _ in client.vehicle_types] == [session_uuid]
+    assert all(isinstance(kind, str) for _, kind in client.vehicle_types)
 
     assert len(client.routes) == 1
     route = client.routes[0]

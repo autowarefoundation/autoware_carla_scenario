@@ -591,8 +591,11 @@ pub fn kinematics<R: Real>(
     // far as the ego covers in the horizon at the speed it has (8 m at
     // least -- the floor of `offset_settle_m` -- and `offset_settle_m` at
     // most), or further, as far as keeps the curvature changing no faster
-    // than the ego's wheels can turn ([`rate_bounded_span_m`]; with no
-    // steering given, `base`).
+    // than the ego's wheels can turn ([`rate_bounded_span_m`]), and as far
+    // as keeps the path, the route's curvature with the offset's, no
+    // tighter than the ego may turn at the speed (`max_curvature_at`,
+    // [`bounded_span_m`]): a 1.7 m offset settled over 8 m asked a bus at
+    // 2 m/s to turn at 20 deg/m on a straight.
     let plant = config.steering.plant();
     let sextic = inputs.offset_slope0.map(|slope0| {
         let base = 8.0f64
@@ -624,9 +627,28 @@ pub fn kinematics<R: Real>(
         let profile: Vec<(f64, f64)> = std::iter::once((inputs.station0_m, inputs.speed0_mps))
             .chain(k.station.iter().zip(&k.speed).map(|(s, v)| (s.v(), v.v())))
             .collect();
-        let span = plant.as_ref().map_or(base, |p| {
-            rate_bounded_span_m(base, &shape, [offsets[0].v(), offsets[1].v()], &profile, p)
-        });
+        // The route's own curvature on a piece: the least and the largest at
+        // the table's samples about it.
+        let route_bend = |from: f64, to: f64| -> (f64, f64) {
+            let size = inputs.route_curvature.len();
+            let index = |s: f64| ((s / inputs.route_ds).floor().max(0.0) as usize).min(size - 1);
+            let (a, b) = (index(from.min(to)), (index(from.max(to)) + 1).min(size - 1));
+            inputs.route_curvature[a..=b]
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), k| {
+                    (lo.min(*k), hi.max(*k))
+                })
+        };
+        let limit = |speed: f64| config.max_curvature_at(speed);
+        let span = bounded_span_m(
+            base,
+            &shape,
+            [offsets[0].v(), offsets[1].v()],
+            &profile,
+            plant.as_ref(),
+            &route_bend,
+            &limit,
+        );
         let [c0, c1, c2] = shape.controls(span);
         (
             span,
@@ -752,8 +774,57 @@ pub fn rate_bounded_span_m(
     profile: &[(f64, f64)],
     plant: &Plant,
 ) -> f64 {
+    bounded_span_m(
+        base,
+        shape,
+        offsets,
+        profile,
+        Some(plant),
+        &|_, _| (0.0, 0.0),
+        &|_| f64::INFINITY,
+    )
+}
+
+/// [`rate_bounded_span_m`], the wheels' rate bound only with `plant` given,
+/// and also as far as keeps the path no tighter than the ego may turn: on
+/// each piece of the span between two rows, the path's curvature, bounded
+/// from the route's there (`route_bend(from_station, to_station)`, its least
+/// and largest, signed) and the offset's (the sextic's, its slope's and its
+/// curvature's control points on the piece, which bound them there), keeps
+/// within `limit(speed)` at the faster row's speed -- or within what the ego
+/// is steering where it sets out, if that is more: what it steers now it
+/// can. Riding `d` off a bend of curvature `k` tightens it to
+/// `k / (1 - k d)`, and the offset's own bending adds to that
+/// ([`path_curvature_bound`]). Where the route alone turns tighter than the
+/// ego may, the piece is the route's, as the rate bound leaves the route's
+/// own curvature to the route.
+///
+/// The shortest span that keeps both, found by doubling from `base`, then
+/// bisecting to a part in 10^12. A span that settles later leaves the offset
+/// larger where a bend comes, so a longer span need not keep what a shorter
+/// one breaks: where none of the doublings keeps both, the one that comes
+/// nearest is taken.
+pub fn bounded_span_m(
+    base: f64,
+    shape: &SetOut,
+    offsets: [f64; 2],
+    profile: &[(f64, f64)],
+    plant: Option<&Plant>,
+    route_bend: &dyn Fn(f64, f64) -> (f64, f64),
+    limit: &dyn Fn(f64) -> f64,
+) -> f64 {
     let station0 = profile.first().map_or(0.0, |r| r.0);
-    let keeps = |span: f64| -> bool {
+    let steering_now = {
+        let (lo, hi) = route_bend(station0, station0);
+        let k = if lo.abs() > hi.abs() { lo } else { hi };
+        let q = 1.0 - k * shape.d0;
+        if q > 0.0 {
+            path_curvature_bound(k.abs(), q, shape.curve0.abs(), shape.slope0.abs())
+        } else {
+            0.0
+        }
+    };
+    let worst = |span: f64| -> f64 {
         let [c0, c1, c2] = shape.controls(span);
         let (f, e) = (offsets[0], offsets[1]);
         let c = [c0, c1, c2, f, e, e, e];
@@ -762,35 +833,91 @@ pub fn rate_bounded_span_m(
             std::array::from_fn(|i| scale3 * (c[i + 3] - 3.0 * c[i + 2] + 3.0 * c[i + 1] - c[i]));
         let scale2 = 30.0 / (span * span);
         let k: [f64; 5] = std::array::from_fn(|i| scale2 * (c[i + 2] - 2.0 * c[i + 1] + c[i]));
-        profile.windows(2).all(|w| {
+        let scale1 = 6.0 / span;
+        let slope: [f64; 6] = std::array::from_fn(|i| scale1 * (c[i + 1] - c[i]));
+        let largest_of = |xs: &[f64]| xs.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+        profile.windows(2).fold(0.0f64, |worst, w| {
             let at = |s: f64| ((s - station0) / span).clamp(0.0, 1.0);
             let (lo, hi) = (at(w[0].0), at(w[1].0));
-            if lo >= 1.0 {
-                return true;
-            }
             let speed = w[0].1.max(w[1].1).max(0.0);
-            let d3 = piece(&b, lo, hi);
-            let d2 = piece(&k, lo, hi);
-            let largest = d3.iter().fold(0.0f64, |m, x| m.max(x.abs()));
-            let sign = if d2.iter().all(|x| *x > 0.0) {
-                1.0
-            } else if d2.iter().all(|x| *x < 0.0) {
-                -1.0
+            // Past the span the offset is held: still riding the route.
+            let (d, d1, d2, d3) = if lo >= 1.0 {
+                ([e; 7], [0.0; 6], [0.0; 5], [0.0; 4])
             } else {
-                0.0
+                (
+                    piece(&c, lo, hi),
+                    piece(&slope, lo, hi),
+                    piece(&k, lo, hi),
+                    piece(&b, lo, hi),
+                )
             };
-            let shrinking = sign != 0.0 && d3.iter().all(|x| sign * x <= 0.0);
-            let authority = plant.least_authority(w[0].1, w[1].1);
-            largest * speed <= plant.curvature_rate(authority, !shrinking)
+            let mut ratio = 0.0f64;
+            let allowed = limit(speed);
+            let (k_lo, k_hi) = route_bend(w[0].0, w[1].0);
+            let bend = k_lo.abs().max(k_hi.abs());
+            if allowed.is_finite() && bend < allowed {
+                let (d_lo, d_hi) = d
+                    .iter()
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
+                        (a.min(*x), b.max(*x))
+                    });
+                let kd = [k_lo * d_lo, k_lo * d_hi, k_hi * d_lo, k_hi * d_hi]
+                    .into_iter()
+                    .fold(f64::NEG_INFINITY, f64::max);
+                let q = 1.0 - kd;
+                ratio = if q <= 0.0 {
+                    f64::INFINITY
+                } else {
+                    let tightest = path_curvature_bound(bend, q, largest_of(&d2), largest_of(&d1));
+                    (tightest - CURVATURE_ROUNDING) / allowed.max(steering_now)
+                };
+            }
+            if let Some(plant) = plant {
+                let sign = if d2.iter().all(|x| *x > 0.0) {
+                    1.0
+                } else if d2.iter().all(|x| *x < 0.0) {
+                    -1.0
+                } else {
+                    0.0
+                };
+                let shrinking = sign != 0.0 && d3.iter().all(|x| sign * x <= 0.0);
+                let authority = plant.least_authority(w[0].1, w[1].1);
+                let rate = plant.curvature_rate(authority, !shrinking);
+                let asked = largest_of(&d3) * speed;
+                if asked > 0.0 {
+                    ratio = ratio.max(if rate > 0.0 {
+                        asked / rate
+                    } else {
+                        f64::INFINITY
+                    });
+                }
+            }
+            worst.max(ratio)
         })
     };
+    let keeps = |span: f64| worst(span) <= 1.0;
     if keeps(base) {
         return base;
     }
     let (mut lo, mut hi) = (base, base * 2.0);
-    while !keeps(hi) {
+    let mut nearest = (worst(base), base);
+    // A span 2^40 times the base is past any plan: its pieces are the
+    // offset where it sets out.
+    let mut found = false;
+    for _ in 0..40 {
+        let ratio = worst(hi);
+        if ratio <= 1.0 {
+            found = true;
+            break;
+        }
+        if ratio < nearest.0 {
+            nearest = (ratio, hi);
+        }
         lo = hi;
         hi *= 2.0;
+    }
+    if !found {
+        return nearest.1;
     }
     while hi - lo > hi * 1e-12 {
         let mid = 0.5 * (lo + hi);
@@ -802,6 +929,21 @@ pub fn rate_bounded_span_m(
     }
     hi
 }
+
+/// The most a path at offset `d` off a route can curve, 1/m, on a piece
+/// where the route's curvature is at most `bend` in size, `1 - k d` at least
+/// `q` (positive), and the offset's curvature and slope along the route at
+/// most `offset_curve` and `offset_slope`: the Frenet curvature
+/// `(k + cos^2(t) (d'' + k d' tan(t)) / q) cos(t) / q`, `tan(t) = d' / q`,
+/// with the cosines at most 1 and the route's curvature taken as held over
+/// the piece.
+pub fn path_curvature_bound(bend: f64, q: f64, offset_curve: f64, offset_slope: f64) -> f64 {
+    (bend + (offset_curve + bend * offset_slope * offset_slope / q) / q) / q
+}
+
+/// How far past its room [`bounded_span_m`] lets an offset's curvature be,
+/// 1/m: rounding, not turning.
+const CURVATURE_ROUNDING: f64 = 1e-12;
 
 /// The blossom (polar form) of the Bernstein polynomial `b` at `lo` taken
 /// `N - 1 - his` times and `hi` `his` times: de Casteljau's steps, one
@@ -878,7 +1020,7 @@ pub fn plan_xy(
         positions.push(p);
         tangents.push(t);
     }
-    let headings = headings_along(&positions, &tangents, config.horizon.step_s);
+    let headings = headings_along(&positions, config.horizon.step_s);
     (positions, headings)
 }
 
@@ -950,7 +1092,7 @@ pub fn plan_xy_paced(
         positions.push(p);
         tangents.push(t);
     }
-    let headings = headings_along(&positions, &tangents, dt);
+    let headings = headings_along(&positions, dt);
     (positions, headings)
 }
 
@@ -1005,10 +1147,13 @@ fn cumulative_length(points: &[P2]) -> Vec<f64> {
     lengths
 }
 
-/// Headings along a path sampled every `dt`: central differences, one-sided
-/// at the ends. At rest, the heading of the last step that moved; before
-/// any has, the route's tangent there.
-fn headings_along(positions: &[P2], tangents: &[P2], dt: f64) -> Vec<f64> {
+/// Headings along a path sampled every `dt`, in the rig frame: central
+/// differences, one-sided at the ends. At rest, the heading of the last
+/// step that moved; before any has, the ego's own -- the rig's, 0. (The
+/// route's tangent there stood in for it: a bus stopped across a junction
+/// was planned to stand turned 39 deg from where it stood, a heading it
+/// can take only by driving.)
+fn headings_along(positions: &[P2], dt: f64) -> Vec<f64> {
     let n = positions.len();
     let mut headings = Vec::with_capacity(n);
     let mut carried: Option<f64> = None;
@@ -1031,7 +1176,7 @@ fn headings_along(positions: &[P2], tangents: &[P2], dt: f64) -> Vec<f64> {
             carried = Some(h);
             h
         } else {
-            carried.unwrap_or_else(|| tangents[i][1].atan2(tangents[i][0]))
+            carried.unwrap_or(0.0)
         };
         headings.push(heading);
     }

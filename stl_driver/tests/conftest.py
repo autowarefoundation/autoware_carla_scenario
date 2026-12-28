@@ -47,15 +47,32 @@ MADE_UP_STEERING = Steering(
 )
 #: A made-up specification's tightest turn for that ego, /m (a 4 m radius).
 MADE_UP_MAX_CURVATURE_PER_M = 0.25
+#: The made-up ego's tracking errors (`Limits.ego_tracking_error_m`, m, and
+#: `Limits.accel_tracking_error_mps2`, m/s²): made up, at what the tests were
+#: written against. Neither has a default: each is the vehicle's, measured.
+MADE_UP_TRACKING_ERROR_M = 0.942
+MADE_UP_ACCEL_TRACKING_ERROR_MPS2 = 0.054
 
 
 def made_up_ego(config: STLDriverConfig) -> STLDriverConfig:
-    """``config`` with the made-up ego's turning where it gives none."""
+    """``config`` with the made-up ego's turning and tracking errors where it
+    gives none."""
     if config.steering.missing():
         config = replace(config, steering=MADE_UP_STEERING)
     if config.limits.max_curvature_per_m is None:
         config = replace(
             config, limits=replace(config.limits, max_curvature_per_m=MADE_UP_MAX_CURVATURE_PER_M)
+        )
+    if config.limits.ego_tracking_error_m is None:
+        config = replace(
+            config, limits=replace(config.limits, ego_tracking_error_m=MADE_UP_TRACKING_ERROR_M)
+        )
+    if config.limits.accel_tracking_error_mps2 is None:
+        config = replace(
+            config,
+            limits=replace(
+                config.limits, accel_tracking_error_mps2=MADE_UP_ACCEL_TRACKING_ERROR_MPS2
+            ),
         )
     return config
 

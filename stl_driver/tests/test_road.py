@@ -21,6 +21,7 @@ from carla_driver_interface.protocol import (
 )
 
 from stl_driver import policy as policy_module
+from tests.conftest import made_up_ego
 from tests.fake_world import FakeWorld
 from tests.test_closed_loop import shared_policy
 
@@ -87,7 +88,7 @@ def policy():
 def _inside(policy) -> float:
     """How far from the road's edge the ego's centre keeps: half its width
     and its tracking error (`Limits.ego_tracking_error_m`)."""
-    limits = policy.config.limits
+    limits = made_up_ego(policy.config).limits
     return limits.ego_width_m / 2.0 + limits.ego_tracking_error_m
 
 

@@ -1383,7 +1383,7 @@ fn a_pass_set_out_from_rest_is_laid_out_from_where_it_set_out() {
     config.limits.ego_width_m = 2.5;
     config.limits.max_curvature_per_m = Some(1.0 / 8.0);
     config.limits.collision_margin_m = 1.0;
-    config.limits.ego_tracking_error_m = 0.0;
+    config.limits.ego_tracking_error_m = Some(0.0);
     config.passing.side_margin_m = 1.0;
     let child = [Vehicle {
         size: [0.37, 0.37],
@@ -1423,7 +1423,7 @@ fn goes_round_a_truck_seen_too_late_from_a_standstill() {
     // 0.942 m), the shift round the truck is 0.65 + 1.456 + 1.048 + 0.992 =
     // 4.15 m, past `max_shift_m` (3.5 m): no way round.
     config.limits.collision_margin_m = 0.6;
-    config.limits.ego_tracking_error_m = 0.0;
+    config.limits.ego_tracking_error_m = Some(0.0);
     config.passing.side_margin_m = 0.6;
     let margin = config.passing.side_margin_m;
     let truck = |rear_m: f64| {
@@ -1501,7 +1501,7 @@ fn a_bus_goes_round_a_pedestrian_at_the_kerb() {
     limits.max_curvature_per_m = Some(1.0 / 8.0);
     limits.max_accel_mps2 = 1.0;
     limits.max_decel_mps2 = 2.5;
-    limits.pace_accel_mps2 = 1.0 - limits.accel_tracking_error_mps2;
+    limits.pace_accel_mps2 = 1.0 - limits.accel_tracking_error_mps2.unwrap();
     limits.collision_margin_m = 1.0;
     config.passing.side_margin_m = 1.0;
     let ped = kerbside_pedestrian(&config, 16.7, -1.1);

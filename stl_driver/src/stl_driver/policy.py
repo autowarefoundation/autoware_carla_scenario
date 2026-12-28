@@ -42,7 +42,14 @@ from carla_driver_interface.geometry import Pose, Trajectory
 from carla_driver_interface.protocol import CarlaRendererData, TrafficLightState
 
 from stl_driver import _core
-from stl_driver.config import Steering, STLDriverConfig, config_from_mapping, config_to_json
+from stl_driver.config import (
+    ACCEL_TRACKING_ERROR_MPS2,
+    EGO_TRACKING_ERROR_M,
+    Steering,
+    STLDriverConfig,
+    config_from_mapping,
+    config_to_json,
+)
 from stl_driver.lane_paths import LanePaths
 from stl_driver.lanelet2_osm import Osm, read_osm
 from stl_driver.rules import build_passing_rules, build_rules, build_signalling_rules
@@ -964,6 +971,9 @@ class EgoPolicy(BaseDriver):
         # starts the session (`lend_vehicle_steering`); guarded by
         # `_rollouts_lock`.
         self._lent_steering: dict[str, Steering] = {}
+        # The ego's CARLA blueprint by session uuid, lent the same way
+        # (`lend_vehicle_type`); guarded by `_rollouts_lock`.
+        self._lent_vehicle_type: dict[str, str] = {}
 
     def _new_driver(self, config: STLDriverConfig | None = None) -> _core.Driver:
         """A core driver for one session, with this policy's rules and its
@@ -996,9 +1006,28 @@ class EgoPolicy(BaseDriver):
         with self._rollouts_lock:
             self._lent_steering[session_uuid] = lent
 
+    def lend_vehicle_type(self, session_uuid: str, vehicle_type: str) -> None:
+        """Take the ego's CARLA blueprint for session *session_uuid*, which
+        the runtime is about to start (``autoware_carla_scenario``'s
+        ``EgodriverClient.start_session``), as `lend_vehicle_steering` takes
+        its steering. The session's tracking errors not given in this
+        policy's limits (`Limits.ego_tracking_error_m`,
+        `Limits.accel_tracking_error_mps2`) are the vehicle's measured ones
+        (`EGO_TRACKING_ERROR_M`, `ACCEL_TRACKING_ERROR_MPS2`,
+        `session_config`); a vehicle measured for neither, with neither
+        given, is refused (`STLDriverConfig.check_ego`).
+        """
+        with self._rollouts_lock:
+            self._lent_vehicle_type[session_uuid] = str(vehicle_type)
+
     def session_config(self, session: SessionState) -> STLDriverConfig:
         """This policy's config, with the ego's body as the session declares it,
         and its steering as the runtime lent it (`lend_vehicle_steering`).
+        Its tracking errors, where this policy's limits do not give them,
+        are its vehicle's as measured (`EGO_TRACKING_ERROR_M`,
+        `ACCEL_TRACKING_ERROR_MPS2`), by the blueprint the runtime lent
+        (`lend_vehicle_type`); a vehicle not measured keeps none, and is
+        refused (`STLDriverConfig.check_ego`).
 
         The runtime declares the vehicle's box (alpasim's
         ``VehicleDefinition.bounding_box``) and where its centre sits in the
@@ -1015,6 +1044,7 @@ class EgoPolicy(BaseDriver):
         limits = self.config.limits
         with self._rollouts_lock:
             steering = self._lent_steering.get(session.uuid)
+            vehicle_type = self._lent_vehicle_type.get(session.uuid)
         config = self.config if steering is None else replace(self.config, steering=steering)
         changes: dict[str, float] = {}
         if session.bounding_box is not None:
@@ -1025,6 +1055,13 @@ class EgoPolicy(BaseDriver):
         for name, value in changes.items():
             if not math.isfinite(value) or (name != "ego_rear_axle_to_centre_m" and value <= 0.0):
                 raise ValueError(f"the session declares the ego's {name} as {value!r}")
+        if vehicle_type is not None:
+            for name, table in (
+                ("ego_tracking_error_m", EGO_TRACKING_ERROR_M),
+                ("accel_tracking_error_mps2", ACCEL_TRACKING_ERROR_MPS2),
+            ):
+                if getattr(limits, name) is None and vehicle_type in table:
+                    changes[name] = table[vehicle_type]
         if not changes:
             return config
         return replace(config, limits=replace(limits, **changes))
@@ -1037,21 +1074,34 @@ class EgoPolicy(BaseDriver):
 
         The rollout drives the vehicle the session declares
         (`session_config`); a declared box that is not one refuses the session,
-        and so does an ego whose turning is not given
-        (`STLDriverConfig.check_ego`).
+        and so does an ego whose turning or tracking errors are not given
+        (`STLDriverConfig.check_ego`, naming the blueprint lent).
         """
         config = self.session_config(session)
-        config.check_ego()
+        self._check_ego(session.uuid, config)
         driver = self._new_driver(config)
         with self._rollouts_lock:
             self._rollouts.pop(session.uuid, None)
             self._remember(session.uuid, driver)
+
+    def _check_ego(self, uuid: str, config: STLDriverConfig) -> None:
+        """`STLDriverConfig.check_ego`, its refusal naming the ego's
+        blueprint where the runtime lent one (`lend_vehicle_type`)."""
+        try:
+            config.check_ego()
+        except ValueError as error:
+            with self._rollouts_lock:
+                vehicle_type = self._lent_vehicle_type.get(uuid)
+            if vehicle_type is None:
+                raise
+            raise ValueError(f"{error} (the ego is {vehicle_type})") from None
 
     def on_session_close(self, session: SessionState) -> None:
         """Forget this rollout's state, and only this one's."""
         with self._rollouts_lock:
             self._rollouts.pop(session.uuid, None)
             self._lent_steering.pop(session.uuid, None)
+            self._lent_vehicle_type.pop(session.uuid, None)
 
     def _memory(self, uuid: str, session: SessionState | None = None) -> _core.Driver:
         """The core driver -- the step-to-step memory -- of session ``uuid``,
@@ -1068,7 +1118,7 @@ class EgoPolicy(BaseDriver):
                 return driver
         config = None if session is None else self.session_config(session)
         if config is not None:
-            config.check_ego()
+            self._check_ego(uuid, config)
         fresh = self._new_driver(config)
         with self._rollouts_lock:
             # Another thread may have made one meanwhile; the first one wins.

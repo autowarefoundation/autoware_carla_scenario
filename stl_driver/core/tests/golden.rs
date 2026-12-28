@@ -73,7 +73,9 @@ use stl_driver_core::{StlDriver, StlDriverConfig};
 fn recorded() -> StlDriverConfig {
     let mut config = StlDriverConfig::default();
     config.limits.collision_margin_m = 0.6;
-    config.limits.ego_tracking_error_m = 0.15;
+    config.limits.ego_tracking_error_m = Some(0.15);
+    // The plans kept 0.054 m/s² inside the comfort bounds then.
+    config.limits.accel_tracking_error_mps2 = Some(0.054);
     config.limits.rss_response_s = 0.5;
     config.passing.side_margin_m = 0.6;
     // The ego turned no tighter than 0.25 /m then; a driver now drives only

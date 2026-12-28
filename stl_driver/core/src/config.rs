@@ -90,12 +90,6 @@ impl Horizon {
     }
 }
 
-/// The default [`Limits::ego_tracking_error_m`], m: the largest measured of
-/// any vehicle (`vehicle.fuso.mitsubishi`, 0.942 m;
-/// `stl_driver.config.EGO_TRACKING_ERROR_M`). A campaign sets the vehicle's
-/// own; a vehicle not measured is refused there.
-pub const EGO_TRACKING_ERROR_DEFAULT_M: f64 = 0.942;
-
 /// The default [`Limits::rss_response_s`], s: the most measured of any
 /// vehicle (`stl_driver.config.RSS_RESPONSE_S`: the 0.05 s tick a hazard
 /// waits to be seen, the 0.1 s longest interval between plans and no lag,
@@ -159,11 +153,16 @@ pub struct Limits {
     /// A property of the vehicle and of what tracks the plan: measured, not
     /// chosen (`tools/measure_errors.py position`; per vehicle,
     /// `stl_driver.config.EGO_TRACKING_ERROR_M`): over every tick of every
-    /// run after the first 0.5 s, the most a corner of the box as driven
+    /// run, the most a corner of the box as driven
     /// stood outside the plan's box at the plan's pose and heading at that
     /// time. What other road users may do is not in it: that is RSS's.
-    #[serde(with = "crate::jsonf::num")]
-    pub ego_tracking_error_m: f64,
+    ///
+    /// The vehicle's, never the driver's: `None` by default -- one
+    /// vehicle's is no other's -- and a session refuses an ego without it
+    /// ([`StlDriverConfig::check_ego`]). A config not checked reckons none
+    /// strayed ([`Limits::tracking_error_m`]).
+    #[serde(with = "crate::jsonf::opt")]
+    pub ego_tracking_error_m: Option<f64>,
     /// The longitudinal safe distance follows Responsibility-Sensitive Safety
     /// (Shalev-Shwartz, Shammah & Shashua 2017):
     ///
@@ -247,15 +246,19 @@ pub struct Limits {
     /// delivers, not only the one planned, keeps to them.
     ///
     /// A property of the vehicle and of what tracks the plan, not of the
-    /// specification: measured, not chosen. The default is a mini.cooper's on
-    /// mini-carla under the ACS `time_indexed` tracker: the most its
-    /// acceleration, as CARLA reports it, stayed above the plan's ceiling for
-    /// 0.5 s on end -- how long a comfort requirement lets a bound be
-    /// exceeded for -- over 126 runs of 11 documents, 67 of them pinned at
-    /// the ceiling (autoware_carla_scenario#4293). Positive: with nothing
-    /// left between it and the bound, a plan pinned there reads exactly zero.
-    #[serde(with = "crate::jsonf::num")]
-    pub accel_tracking_error_mps2: f64,
+    /// specification: measured, not chosen (`tools/measure_errors.py accel`;
+    /// per vehicle, `stl_driver.config.ACCEL_TRACKING_ERROR_MPS2`): the most
+    /// the vehicle's acceleration, as CARLA reports it, stayed above the
+    /// plan's ceiling for 0.5 s on end -- how long a comfort requirement lets
+    /// a bound be exceeded for. Positive: with nothing left between it and
+    /// the bound, a plan pinned there reads exactly zero.
+    ///
+    /// The vehicle's, never the driver's: `None` by default -- one
+    /// vehicle's is no other's -- and a session refuses an ego without it
+    /// ([`StlDriverConfig::check_ego`]). A config not checked keeps its
+    /// plans to the bounds themselves ([`Limits::plan_accel_envelope`]).
+    #[serde(with = "crate::jsonf::opt")]
+    pub accel_tracking_error_mps2: Option<f64>,
 
     // -- liveness ---------------------------------------------------------
     /// `makes_progress` asks for this fraction of what free-flow travel over
@@ -364,7 +367,7 @@ impl Default for Limits {
             speed_headroom_scale_mps: 0.75,
             route_ends_within_m: 60.0,
             collision_margin_m: 0.0,
-            ego_tracking_error_m: EGO_TRACKING_ERROR_DEFAULT_M,
+            ego_tracking_error_m: None,
             rss_response_s: RSS_RESPONSE_DEFAULT_S,
             rss_response_accel_mps2: 2.0,
             standstill_gap_m: 2.5,
@@ -378,7 +381,7 @@ impl Default for Limits {
             max_curvature_per_m: None,
             emergency_decel_mps2: 7.0,
             plan_bound_inset: 0.98,
-            accel_tracking_error_mps2: 0.054,
+            accel_tracking_error_mps2: None,
             progress_fraction: 0.5,
             pace_fraction: 0.98,
             pace_accel_mps2: 1.5,
@@ -406,17 +409,21 @@ impl Default for Limits {
 impl Limits {
     /// Accelerations a plan may command, as `(lowest, highest)`.
     pub fn plan_accel_envelope(&self) -> (f64, f64) {
-        (
-            -(self.max_decel_mps2 - self.accel_tracking_error_mps2),
-            self.max_accel_mps2 - self.accel_tracking_error_mps2,
-        )
+        let error = self.accel_tracking_error_mps2.unwrap_or(0.0);
+        (-(self.max_decel_mps2 - error), self.max_accel_mps2 - error)
+    }
+
+    /// [`Limits::ego_tracking_error_m`], m; 0 where it is not given, which
+    /// only a config [`StlDriverConfig::check_ego`] has not passed is.
+    pub fn tracking_error_m(&self) -> f64 {
+        self.ego_tracking_error_m.unwrap_or(0.0)
     }
 
     /// The clearance kept between the ego's planned box and every predicted
     /// actor's, m: the ego's tracking error, or a requirement's gap
     /// (`collision_margin_m`) where that is the larger.
     pub fn clearance_m(&self) -> f64 {
-        self.collision_margin_m.max(self.ego_tracking_error_m)
+        self.collision_margin_m.max(self.tracking_error_m())
     }
 
     /// Distance from the rig origin, at the rear axle, to the front bumper.
@@ -533,7 +540,7 @@ impl Limits {
         }
         for (name, value) in [
             ("collision_margin_m", self.collision_margin_m),
-            ("ego_tracking_error_m", self.ego_tracking_error_m),
+            ("ego_tracking_error_m", self.tracking_error_m()),
         ] {
             if value.is_nan() || value < 0.0 {
                 return Err(Error::new(format!(
@@ -574,17 +581,19 @@ impl Limits {
                 )));
             }
         }
-        if !(self.accel_tracking_error_mps2.is_finite()
-            && self.accel_tracking_error_mps2 > 0.0
-            && self.accel_tracking_error_mps2 < self.max_accel_mps2.min(self.max_decel_mps2))
-        {
-            return Err(Error::new(format!(
-                "accel_tracking_error_mps2 must be positive and below max_accel_mps2 ({}) \
-                 and max_decel_mps2 ({}), got {}",
-                py_float(self.max_accel_mps2),
-                py_float(self.max_decel_mps2),
-                py_float(self.accel_tracking_error_mps2)
-            )));
+        if let Some(error) = self.accel_tracking_error_mps2 {
+            if !(error.is_finite()
+                && error > 0.0
+                && error < self.max_accel_mps2.min(self.max_decel_mps2))
+            {
+                return Err(Error::new(format!(
+                    "accel_tracking_error_mps2 must be positive and below max_accel_mps2 ({}) \
+                     and max_decel_mps2 ({}), got {}",
+                    py_float(self.max_accel_mps2),
+                    py_float(self.max_decel_mps2),
+                    py_float(error)
+                )));
+            }
         }
         Ok(())
     }
@@ -795,7 +804,9 @@ impl Default for StlDriverConfig {
 impl StlDriverConfig {
     /// Refuse to drive an ego whose turning is not given: its steering
     /// (`steering`, the vehicle's physics) and the tightest its
-    /// specification lets it turn (`limits.max_curvature_per_m`). Neither
+    /// specification lets it turn (`limits.max_curvature_per_m`); nor one
+    /// whose tracking errors are not (`limits.ego_tracking_error_m`,
+    /// `limits.accel_tracking_error_mps2`: the vehicle's, measured). None
     /// has a default. A config without them is a config (each section
     /// checks what it is given), but no driver drives by one
     /// ([`crate::StlDriver::new`]); worded as
@@ -814,6 +825,32 @@ impl StlDriverConfig {
                 "limits.max_curvature_per_m is not given: the tightest the ego may turn is its \
                  specification's (the smallest turning radius it gives the ego)",
             ));
+        }
+        for (name, absent, what) in [
+            (
+                "ego_tracking_error_m",
+                self.limits.ego_tracking_error_m.is_none(),
+                "how far the vehicle's box strays outside its plan's",
+            ),
+            (
+                "accel_tracking_error_mps2",
+                self.limits.accel_tracking_error_mps2.is_none(),
+                "how far the vehicle's acceleration strays from its plan's",
+            ),
+        ] {
+            if absent {
+                let mode = if name == "ego_tracking_error_m" {
+                    "position"
+                } else {
+                    "accel"
+                };
+                return Err(Error::new(format!(
+                    "limits.{name} is not given: it is {what}, measured for each vehicle \
+                     (stl_driver.config's table, by blueprint); for one not measured, measure it \
+                     from its runs (stl_driver/tools/measure_errors.py {mode}) and set \
+                     limits.{name}"
+                )));
+            }
         }
         Ok(())
     }
@@ -1555,7 +1592,10 @@ mod tests {
 
     #[test]
     fn stopping_distance_at_five() {
-        let l = Limits::default();
+        let l = Limits {
+            accel_tracking_error_mps2: Some(0.054),
+            ..Limits::default()
+        };
         let d = l.stopping_distance_m(5.0);
         // Braking at 4.0 - 0.054 m/s², the jerk limit 4.0 * 0.98.
         assert!((d - (25.0 / (2.0 * 3.946) + 5.0 * 3.946 / (2.0 * 3.92))).abs() < 1e-9);

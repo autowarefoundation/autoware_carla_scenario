@@ -1501,7 +1501,9 @@ mod tests {
         config.limits.max_curvature_per_m = Some(1.0 / 8.0);
         config.limits.max_accel_mps2 = 1.0;
         config.limits.max_decel_mps2 = 2.5;
-        config.limits.pace_accel_mps2 = 1.0 - config.limits.accel_tracking_error_mps2;
+        // Made up, as the bus is.
+        config.limits.accel_tracking_error_mps2 = Some(0.054);
+        config.limits.pace_accel_mps2 = 1.0 - 0.054;
         config.limits.collision_margin_m = 1.0;
         config.passing.side_margin_m = 1.0;
         config
@@ -1732,7 +1734,7 @@ mod tests {
         // beside a pass (a requirement's gap; the car's own tracking error
         // is not measured).
         config.limits.collision_margin_m = 0.6;
-        config.limits.ego_tracking_error_m = 0.0;
+        config.limits.ego_tracking_error_m = Some(0.0);
         config.passing.side_margin_m = 0.6;
         config.limits.ego_width_m = 2.096;
         config.limits.ego_length_m = 4.552;

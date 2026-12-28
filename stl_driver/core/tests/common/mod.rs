@@ -223,5 +223,20 @@ pub fn ego_config() -> stl_driver_core::config::StlDriverConfig {
         ..Default::default()
     };
     config.limits.max_curvature_per_m = Some(0.25);
+    measured_errors(&mut config.limits);
     config
 }
+
+/// The made-up ego's tracking errors, measured for each vehicle (neither
+/// has a default): made up, at what the tests were written against.
+#[allow(dead_code)]
+pub fn measured_errors(limits: &mut stl_driver_core::config::Limits) {
+    limits.ego_tracking_error_m = Some(MADE_UP_TRACKING_ERROR_M);
+    limits.accel_tracking_error_mps2 = Some(MADE_UP_ACCEL_TRACKING_ERROR_MPS2);
+}
+
+/// The made-up ego's tracking error, m ([`ego_config`]).
+pub const MADE_UP_TRACKING_ERROR_M: f64 = 0.942;
+
+/// The made-up ego's acceleration tracking error, m/s² ([`ego_config`]).
+pub const MADE_UP_ACCEL_TRACKING_ERROR_MPS2: f64 = 0.054;

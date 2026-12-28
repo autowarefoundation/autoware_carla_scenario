@@ -38,7 +38,7 @@ const TIME_NOW_US: i64 = 1_700_000_000_000_000;
 fn config() -> StlDriverConfig {
     let mut config = common::ego_config();
     config.limits.collision_margin_m = 0.6;
-    config.limits.ego_tracking_error_m = 0.0;
+    config.limits.ego_tracking_error_m = Some(0.0);
     config.passing.side_margin_m = 0.6;
     config
 }
@@ -689,6 +689,29 @@ fn no_driver_drives_an_ego_whose_turning_is_not_given() {
     no_turn.limits.max_curvature_per_m = None;
     let no_turn = refusal(no_turn);
     assert!(no_turn.contains("limits.max_curvature_per_m"), "{no_turn}");
+    // Nor one whose tracking errors are not: each vehicle's own, measured,
+    // and no default for any.
+    for (name, mode) in [
+        ("ego_tracking_error_m", "measure_errors.py position"),
+        ("accel_tracking_error_mps2", "measure_errors.py accel"),
+    ] {
+        let mut config = common::ego_config();
+        if name == "ego_tracking_error_m" {
+            config.limits.ego_tracking_error_m = None;
+        } else {
+            config.limits.accel_tracking_error_mps2 = None;
+        }
+        let refused = refusal(config);
+        assert!(
+            refused.contains(&format!("limits.{name} is not given")) && refused.contains(mode),
+            "{refused}"
+        );
+    }
+    assert_eq!(StlDriverConfig::default().limits.ego_tracking_error_m, None);
+    assert_eq!(
+        StlDriverConfig::default().limits.accel_tracking_error_mps2,
+        None
+    );
     assert!(StlDriver::new(common::ego_config()).is_ok());
 }
 
@@ -1759,6 +1782,27 @@ fn the_emergency_plan_faces_along_the_bend_and_keeps_that_at_rest() {
     }
 }
 
+/// An emergency plan made at rest stands where the ego stands and points the
+/// way it points (the rig's x), not along the route there: on a route at
+/// 30 deg to the ego, its heading is 0 throughout.
+#[test]
+fn an_emergency_plan_made_at_rest_keeps_the_egos_heading() {
+    let yaw = 30f64.to_radians();
+    let route: Vec<P2> = (0..151)
+        .map(|i| {
+            [
+                2.0 * i as f64 * yaw.cos() - 10.0,
+                2.0 * i as f64 * yaw.sin() - 5.0,
+            ]
+        })
+        .collect();
+    let located = locate(&route);
+    let plan = brake(0.0, &located);
+    assert!(plan.iter().all(|p| p.yaw == 0.0), "{:?}", plan[0]);
+    let first = (plan[0].x, plan[0].y);
+    assert!(plan.iter().all(|p| (p.x, p.y) == first));
+}
+
 #[test]
 fn without_a_route_the_emergency_plan_brakes_straight_ahead() {
     let config = config();
@@ -2049,7 +2093,7 @@ fn it_keeps_an_offset_on_the_road_through_precomputed_extents() {
     let trace = driver.step_traced(&input);
     let inputs = trace.inputs.expect("a solved step");
     // The route the plan follows is shifted right, but only to the edge.
-    let edge = 1.75 - config.limits.ego_width_m / 2.0 - config.limits.ego_tracking_error_m;
+    let edge = 1.75 - config.limits.ego_width_m / 2.0 - config.limits.tracking_error_m();
     let (_, offset0) = {
         let table = RouteTable {
             ds: inputs.route_ds,
@@ -2254,4 +2298,54 @@ fn a_cyclist_coming_up_close_beside_holds_the_ego_to_the_rules_speed() {
     assert!(free[n / 2..].iter().all(|v| *v > 4.5), "{free:?}");
     let kept = step(&ruled, 1.2);
     assert!(kept[n / 2..].iter().all(|v| *v > 4.5), "{kept:?}");
+}
+
+/// STFTR-NEAR-1 #2, on the made-up ego (turning no tighter than 4 m): a lane
+/// change held 6.3 m inside a turn of 6 m radius, 20 m ahead, at 2.2 m/s.
+/// Held where the ego is, the shifted route folded over itself (6.3 m
+/// inside a 6 m bend): the plan had no finite point. Held no further inside
+/// than keeps the shifted route turnable (2 m here), and settled onto it
+/// over a span that keeps the path within the ego's turn, every step of the
+/// plan goes forward and turns no tighter than the ego may. (With the bend
+/// 8 m ahead no settling the plans can take keeps it: they turn at up to
+/// 0.35 /m, the nearest.)
+#[test]
+fn a_lane_change_held_inside_a_tight_turn_keeps_its_plan_turnable() {
+    let config = config();
+    for side in [1.0, -1.0] {
+        // The route turns right (left) and the ego is 6.3 m to its right
+        // (left): inside the turn.
+        let route: Vec<P2> = turn_route(20.0, -90.0 * side, 6.0, 5.0)
+            .iter()
+            .map(|p| [p[0], p[1] + 6.3 * side])
+            .collect();
+        let mut driver = StlDriver::new(config.clone()).unwrap();
+        let output = driver.step(&context(&with_z(&route), 2.2, TIME_NOW_US));
+        assert_eq!(scalar(&output, "lane_change_held"), 1.0);
+        let plan = &output.trajectory;
+        for w in plan.windows(2) {
+            let step = [w[1].x - w[0].x, w[1].y - w[0].y];
+            let length = step[0].hypot(step[1]);
+            assert!(
+                w[1].x.is_finite() && step[0] * w[0].yaw.cos() + step[1] * w[0].yaw.sin() >= -1e-6,
+                "{side}: a step backwards at {:?}",
+                w[0]
+            );
+            if length < 0.05 {
+                continue;
+            }
+            let turn = (w[1].yaw - w[0].yaw + std::f64::consts::PI)
+                .rem_euclid(std::f64::consts::TAU)
+                - std::f64::consts::PI;
+            // Between two plan points, the heading's change over the chord:
+            // within a part in 10^3 of the arc's.
+            let bound = config.max_curvature_at(0.0);
+            assert!(
+                turn.abs() / length <= bound * 1.001,
+                "{side}: {} /m at {:?}",
+                turn.abs() / length,
+                w[0]
+            );
+        }
+    }
 }

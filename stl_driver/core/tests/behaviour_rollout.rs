@@ -310,7 +310,7 @@ fn a_path_walked_past_the_envelope_but_within_comfort_is_paced() {
     // is paced to the envelope.
     let mut config = config();
     config.limits.max_accel_mps2 += 1.0;
-    config.limits.accel_tracking_error_mps2 += 1.0;
+    *config.limits.accel_tracking_error_mps2.as_mut().unwrap() += 1.0;
     let dt = config.horizon.step_s;
     let bounds = Envelope::Comfort.bounds(&config);
     let highest = bounds.highest;
@@ -371,8 +371,12 @@ fn a_path_on_the_route_is_paced_as_it_is_stepped() {
     }
 }
 
+/// A plan entirely at rest keeps the ego's own heading (the rig's, 0), on
+/// a route at 30 deg to it: the route's heading there is one the ego could
+/// take only by driving. (Standing across a junction, a bus was planned to
+/// stand turned 39 deg from where it stood.)
 #[test]
-fn a_plan_entirely_at_rest_points_along_the_route() {
+fn a_plan_entirely_at_rest_keeps_the_egos_heading() {
     let config = config();
     let yaw = 30f64.to_radians();
     let route: Vec<[f64; 2]> = (0..151)
@@ -387,7 +391,7 @@ fn a_plan_entirely_at_rest_points_along_the_route() {
     assert!(positions
         .iter()
         .all(|p| (p[0] - positions[0][0]).abs() < 1e-8 && (p[1] - positions[0][1]).abs() < 1e-8));
-    assert!(heading.iter().all(|h| (h - yaw).abs() <= 1e-4));
+    assert!(heading.iter().all(|h| *h == 0.0), "{heading:?}");
 }
 
 #[test]
@@ -1225,7 +1229,7 @@ fn the_emergency_envelope_brakes_beyond_comfort_within_a_step() {
 fn a_zone_seen_late_is_kept_by_braking_as_hard_as_it_needs() {
     let mut cfg = config();
     // A plan may brake at up to 1.96 m/s².
-    cfg.limits.max_decel_mps2 = 1.96 + cfg.limits.accel_tracking_error_mps2;
+    cfg.limits.max_decel_mps2 = 1.96 + cfg.limits.accel_tracking_error_mps2.unwrap();
     cfg.turning.speed_mps = Some(2.778);
     let tolerance = cfg.limits.speed_tolerance_mps;
     let v = 10.7;
@@ -1456,4 +1460,71 @@ fn the_span_is_the_shortest_that_keeps_the_curvature_rate() {
         rate_bounded_span_m(8.0, &shape, [0.0, 0.0], &profile(8.0), &plant),
         8.0
     );
+}
+
+/// NTFTL-0-1 #1 on a made-up bus (turning no tighter than 8.0 m): at
+/// 2 m/s, 1.7 m off a straight route, heading along it, the plan settling
+/// back onto the route. Over the speed's 8 m span the sextic's curvature
+/// peaks at 8.13 x 1.7 / 64 = 0.22 /m, near twice what the bus may turn
+/// (the campaign's plans turned at 20 deg/m on a straight, and its box
+/// swung over 1 m outside the plan's); its span is lengthened until the
+/// path, the route's curvature with the offset's, keeps within the bound
+/// at every row.
+#[test]
+fn a_path_turns_no_tighter_than_the_ego_may() {
+    let mut config = config();
+    config.limits.max_curvature_per_m = Some(1.0 / 8.0);
+    let bounds = Envelope::Comfort.bounds(&config);
+    for (speed, d0) in [(2.0, 1.7), (2.0, -1.7), (6.0, 3.0), (0.0, 1.0)] {
+        let mut inputs = Scenario {
+            offset0_m: Some(d0),
+            ..Scenario::at(speed)
+        }
+        .inputs(&config);
+        inputs.offset_slope0 = Some(0.0);
+        let mut params = constant_accel(if speed == 0.0 { 1.0 } else { 0.0 }, 0.0);
+        params[4] = 0.0;
+        params[5] = 0.0;
+        let state = rollout::kinematics(&params, &inputs, &config, &bounds);
+        for (i, k) in state.offset_ss.iter().enumerate() {
+            let bound = config.max_curvature_at(state.speed[i]);
+            assert!(
+                k.abs() <= bound + 1e-9,
+                "{speed} m/s, {d0} m: row {i}: {k} past {bound}"
+            );
+        }
+        // Still settling back, not standing off.
+        if speed > 0.0 {
+            assert!(state.offset.last().unwrap().abs() < d0.abs());
+        }
+    }
+}
+
+/// A shift held the same all along keeps the shifted route turnable: inside
+/// a bend of 6 m radius, for an ego turning no tighter than 5 m, no further
+/// than (1 - 5/6) x 6 = 1 m (the table's sampled curvature, 0.95 m);
+/// outside it, and on a straight, without bound.
+#[test]
+fn a_held_shift_is_no_further_inside_a_bend_than_keeps_it_turnable() {
+    use stl_driver_core::frenet::{turnable_room, turnable_shift, RouteTable};
+    let radius = 6.0;
+    let mut route: Vec<[f64; 2]> = (0..20).map(|i| [i as f64 - 20.0, 0.0]).collect();
+    route.extend((0..=40).map(|i| {
+        let a = std::f64::consts::FRAC_PI_2 * i as f64 / 40.0;
+        [radius * a.sin(), radius * (1.0 - a.cos())]
+    }));
+    route.extend((1..20).map(|i| [radius, radius + i as f64]));
+    let table = RouteTable::build(&route, 0.5, 60.0, 0.0).unwrap();
+    let (left, right) = turnable_shift(&table, 0.0, 1.0 / 5.0);
+    assert!((left - 1.0).abs() < 0.1, "{left}");
+    assert!(right.is_infinite());
+    assert_eq!(
+        turnable_room(&table, 5.0, 1.0 / 5.0),
+        (f64::INFINITY, f64::INFINITY)
+    );
+    // Where the bend alone is tighter than the ego may turn, it is the
+    // route's: no bound there.
+    let middle = 20.0 + radius * std::f64::consts::FRAC_PI_4;
+    assert_eq!(turnable_room(&table, middle, 1.0 / 8.0).0, f64::INFINITY);
+    assert!(turnable_room(&table, middle, 1.0 / 5.0).0 < 1.1);
 }

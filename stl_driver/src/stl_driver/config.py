@@ -61,24 +61,27 @@ _DEFAULTS: dict[str, Any] = json.loads(_core.config_defaults())
 #: blueprint, on mini-carla / CARLA 1.0 under the ACS ``time_indexed`` tracker.
 #: How far a vehicle's acceleration strays from the plan's is a property of
 #: the vehicle (its mass, powertrain and brakes, as the tracker's inverse model
-#: meets them), so a run driving another vehicle sets that vehicle's value,
-#: not the default. The statistic is the one the default was measured with
-#: (#4293): per run, the most the acceleration CARLA reports, along the
-#: heading flattened to the ground, stayed above the plan's ceiling (below its
+#: meets them), so a run driving a vehicle sets that vehicle's value. The
+#: statistic is the one first measured for the mini.cooper (#4293): per run,
+#: the most the acceleration CARLA reports, along the heading flattened to the
+#: ground, stayed above the plan's ceiling (below its
 #: floor) for 0.5 s on end -- the rolling minimum (maximum) over the 11 ticks
 #: a 0.5 s persistence spans -- leaving out the windows where a plan in force
 #: was the fallback plan or itself broke ``comfort``; the value is the largest
 #: over the runs that reached the ceiling or the floor.
 #:
 #: * ``vehicle.mini.cooper``: 0.054, 67 of 126 runs pinned at the ceiling
-#:   (the default).
+#:   (autoware_carla_scenario#4293).
 #: * ``vehicle.fuso.mitsubishi``: 0.060, 90 of 152 runs of 16 ontoweave
 #:   documents reached the ceiling (median 0.012; one run at 0.060, the rest
 #:   at most 0.023); 2 reached the floor, neither past it (#4321).
 #:
-#: A vehicle not here is driven only with its value given per run
+#: No vehicle's is another's, so the setting has no default: a session fills
+#: it from here by the ego's blueprint (`EgoPolicy.lend_vehicle_type`), and
+#: a vehicle not here is driven only with its value given per run
 #: (``limits.accel_tracking_error_mps2``, measured with ``MEASURE_ERRORS
-#: accel``); `accel_tracking_error_mps2` refuses it.
+#: accel``); `STLDriverConfig.check_ego` refuses it otherwise, and
+#: `accel_tracking_error_mps2` refuses it.
 ACCEL_TRACKING_ERROR_MPS2: Mapping[str, float] = MappingProxyType(
     {
         "vehicle.mini.cooper": 0.054,
@@ -109,8 +112,9 @@ def accel_tracking_error_mps2(vehicle_type: str) -> float:
 
 #: How far the box of each vehicle, by its CARLA blueprint, strays outside the
 #: box its plan put it in, m (`Limits.ego_tracking_error_m`): on mini-carla /
-#: CARLA 1.0 under the ACS ``time_indexed`` tracker, for every tick but those
-#: of a run's first 0.5 s, the box as driven -- the rear axle (the actor's
+#: CARLA 1.0 under the ACS ``time_indexed`` tracker, for every tick of a run
+#: under a plan (the c64 value below left out each run's first 0.5 s; the
+#: measure now leaves out none), the box as driven -- the rear axle (the actor's
 #: origin moved along its heading by the log's ``rear_axle`` offset), its
 #: heading and the vehicle's extent -- against the plan's box at the plan's
 #: pose and heading interpolated at the tick's time (0 or 0.05 s after the
@@ -134,7 +138,10 @@ def accel_tracking_error_mps2(vehicle_type: str) -> float:
 #: (ontoweave's specs both name an ego, chosen by its size). A vehicle not
 #: here is driven only with its value given per run
 #: (``limits.ego_tracking_error_m``, measured with ``MEASURE_ERRORS
-#: position``); `ego_tracking_error_m` refuses it.
+#: position``): the setting has no default, a session fills it from here by
+#: the ego's blueprint (`EgoPolicy.lend_vehicle_type`), and
+#: `STLDriverConfig.check_ego` refuses a vehicle neither gives;
+#: `ego_tracking_error_m` refuses it.
 EGO_TRACKING_ERROR_M: Mapping[str, float] = MappingProxyType(
     {
         "vehicle.fuso.mitsubishi": 0.942,
@@ -407,10 +414,11 @@ class Limits:
     #: keeps clear -- it lies inside the planned box grown by this much, so
     #: no gap to another box is less than the planned gap less it. Measured,
     #: not chosen: the vehicle's (`EGO_TRACKING_ERROR_M`,
-    #: ``tools/measure_errors.py position``). The default is the largest
-    #: measured of any vehicle (``vehicle.fuso.mitsubishi``). What other road
-    #: users may do is not in it: that is RSS's.
-    ego_tracking_error_m: float = _default("limits", "ego_tracking_error_m")
+    #: ``tools/measure_errors.py position``). What other road users may do is
+    #: not in it: that is RSS's. No default -- one vehicle's is no other's:
+    #: a session fills it by the ego's blueprint (`EgoPolicy.lend_vehicle_type`)
+    #: and refuses an ego without it (`STLDriverConfig.check_ego`).
+    ego_tracking_error_m: float | None = _default("limits", "ego_tracking_error_m")
     # -- following distance, after RSS ------------------------------------
     #: The longitudinal safe distance follows the Responsibility-Sensitive
     #: Safety model (Shalev-Shwartz, Shammah & Shashua 2017), which asks:
@@ -497,17 +505,15 @@ class Limits:
     #: not only the one planned, keeps to them.
     #:
     #: A property of the vehicle and of what tracks the plan, not of the
-    #: specification: measured, not chosen. The default is a mini.cooper's on
-    #: mini-carla under the ACS ``time_indexed`` tracker: the most its
+    #: specification: measured, not chosen (`ACCEL_TRACKING_ERROR_MPS2`,
+    #: ``tools/measure_errors.py accel``): the most the vehicle's
     #: acceleration, as CARLA reports it, stayed above the plan's ceiling for
     #: 0.5 s on end -- how long a comfort requirement lets a bound be exceeded
-    #: for -- over 126 runs of 11 documents, 67 of them pinned at the ceiling
-    #: (autoware_carla_scenario#4293). Another vehicle, server or tracker
-    #: measures its own: `ACCEL_TRACKING_ERROR_MPS2` holds each vehicle's,
-    #: and `accel_tracking_error_mps2` looks one up by blueprint.
-    #: Positive: with nothing between it and the bound, a plan pinned there
-    #: reads exactly zero.
-    accel_tracking_error_mps2: float = _default("limits", "accel_tracking_error_mps2")
+    #: for. Positive: with nothing between it and the bound, a plan pinned
+    #: there reads exactly zero. No default -- one vehicle's is no other's: a
+    #: session fills it by the ego's blueprint (`EgoPolicy.lend_vehicle_type`)
+    #: and refuses an ego without it (`STLDriverConfig.check_ego`).
+    accel_tracking_error_mps2: float | None = _default("limits", "accel_tracking_error_mps2")
 
     # -- liveness ----------------------------------------------------------
     #: `makes_progress` asks for this fraction of what free-flow travel over
@@ -683,16 +689,19 @@ class Limits:
         specification in `rules.py` reads the comfort bounds directly, because
         only it is stating the requirement rather than staying inside it.
         """
-        return (
-            -(self.max_decel_mps2 - self.accel_tracking_error_mps2),
-            self.max_accel_mps2 - self.accel_tracking_error_mps2,
-        )
+        error = self.accel_tracking_error_mps2 or 0.0
+        return (-(self.max_decel_mps2 - error), self.max_accel_mps2 - error)
 
     def clearance_m(self) -> float:
         """The clearance kept between the ego's planned box and every
         predicted actor's, m: the ego's tracking error, or a requirement's
         gap (`collision_margin_m`) where that is the larger."""
-        return max(self.collision_margin_m, self.ego_tracking_error_m)
+        return max(self.collision_margin_m, self.tracking_error_m())
+
+    def tracking_error_m(self) -> float:
+        """`ego_tracking_error_m`, m; 0 where it is not given, which only a
+        config `STLDriverConfig.check_ego` has not passed is."""
+        return self.ego_tracking_error_m or 0.0
 
     def ego_front_m(self) -> float:
         """Distance from the rig origin, at the rear axle, to the front bumper.
@@ -1262,7 +1271,9 @@ class STLDriverConfig:
     def check_ego(self) -> None:
         """Refuse to drive an ego whose turning is not given: its steering
         (`Steering`, the vehicle's physics) and the tightest its
-        specification lets it turn (`Limits.max_curvature_per_m`). Neither
+        specification lets it turn (`Limits.max_curvature_per_m`); nor one
+        whose tracking errors are not (`Limits.ego_tracking_error_m`,
+        `Limits.accel_tracking_error_mps2`: the vehicle's, measured). None
         has a default.
 
         Raises:
@@ -1280,6 +1291,25 @@ class STLDriverConfig:
                 "limits.max_curvature_per_m is not given: the tightest the ego may turn "
                 "is its specification's (the smallest turning radius it gives the ego)"
             )
+        for name, what, mode in (
+            (
+                "ego_tracking_error_m",
+                "how far the vehicle's box strays outside its plan's",
+                "position",
+            ),
+            (
+                "accel_tracking_error_mps2",
+                "how far the vehicle's acceleration strays from its plan's",
+                "accel",
+            ),
+        ):
+            if getattr(self.limits, name) is None:
+                raise ValueError(
+                    f"limits.{name} is not given: it is {what}, measured for each vehicle "
+                    "(stl_driver.config's table, by blueprint); for one not measured, measure "
+                    f"it from its runs (stl_driver/tools/measure_errors.py {mode}) and set "
+                    f"limits.{name}"
+                )
 
     def target_speed_mps(
         self, speed_limit_mps: float, velocity_limit_mps: float | None = None

@@ -31,8 +31,10 @@ pub fn hold_plan(time_now_us: i64, speed_mps: f64, config: &StlDriverConfig) -> 
 
 /// Stop as quickly as the vehicle can (`emergency_decel_mps2`), along the
 /// route when there is one -- from where the ego is on it (`station0_m`,
-/// `offset0_m`), the offset held and the heading the route's tangent -- and
-/// straight ahead when there is not.
+/// `offset0_m`), the offset held and the heading the route's tangent once
+/// it has moved, the ego's own (the rig's, 0) until then: a plan made at rest
+/// stands where the ego stands, pointing the way it points -- and straight
+/// ahead when there is not.
 pub fn emergency_brake_plan(
     time_now_us: i64,
     speed_mps: f64,
@@ -50,7 +52,7 @@ pub fn emergency_brake_plan(
     for d in &travelled {
         let (p, t) = table.frenet_to_xy(station0_m + d, offset0_m);
         positions.push(p);
-        headings.push(t[1].atan2(t[0]));
+        headings.push(if *d > 0.0 { t[1].atan2(t[0]) } else { 0.0 });
     }
     trajectory(time_now_us, &positions, &headings, config)
 }

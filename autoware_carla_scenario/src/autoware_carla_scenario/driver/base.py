@@ -1286,6 +1286,17 @@ class BaseEgoDriverClient(ABC):
         """
         ...
 
+    def lend_vehicle_type(self, session_uuid: str, vehicle_type: str) -> None:  # noqa: B027
+        """Tell the policy the CARLA blueprint of session *session_uuid*'s
+        ego, before :meth:`start_session` opens it.
+
+        The egodriver contract carries none, so a client lends it to a
+        policy its run serves itself that takes it (``lend_vehicle_type``,
+        stl_driver's, which drives the vehicle by the tracking errors
+        measured for it). This one lends nothing; a client that cannot lend
+        it need not override this.
+        """
+
     @abstractmethod
     def submit_route(
         self,

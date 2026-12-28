@@ -21,7 +21,9 @@ use stl_driver_core::turning::turn_zone;
 use stl_driver_core::StlDriverConfig;
 
 fn config() -> StlDriverConfig {
-    StlDriverConfig::default()
+    let mut config = StlDriverConfig::default();
+    common::measured_errors(&mut config.limits);
+    config
 }
 
 fn optimizer_for(config: &StlDriverConfig) -> Optimizer {

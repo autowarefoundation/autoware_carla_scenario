@@ -616,10 +616,15 @@ accepts at exactly that gap.
 The clearance is measured, not chosen: `ego_tracking_error_m`, how far the
 vehicle's box strays outside the box its plan put it in -- the most a
 corner of the box as driven stood outside the plan's box, at the plan's pose
-and heading at that time, over every tick of every run after the first
-0.5 s (`tools/measure_errors.py position`; per vehicle,
+and heading at that time, over every tick of every run
+(`tools/measure_errors.py position`; per vehicle,
 `stl_driver.config.EGO_TRACKING_ERROR_M`: 0.942 m for
-`vehicle.fuso.mitsubishi`, the default; another vehicle's is given per run).  One number, not one
+`vehicle.fuso.mitsubishi`).  It has no default: one vehicle's is no other's.
+A session takes the ego's from that table by its blueprint, which the run
+lends (`EgoPolicy.lend_vehicle_type`); a vehicle not in it is driven only
+with `limits.ego_tracking_error_m` given, and is refused otherwise
+(`STLDriverConfig.check_ego`, which names the command that measures it).
+One number, not one
 across and one along: the box as driven lies inside the planned box grown
 by it (both are convex), so no gap to another box is less than the planned
 gap less it, whichever way the box strayed.  A requirement's gap
@@ -825,12 +830,14 @@ All in SI units.  A plan's own envelope is tighter
 acceleration strays from the plan's, and its jerk `limits.plan_bound_inset`
 of the bound.  The vehicle's acceleration, not the plan's, is what a
 requirement measures: a plan pinned at 0.98 of a 1.0 m/s^2 bound was driven
-past it for 0.5 s on end in 46 of 60 runs (#4293).  The default, 0.054 m/s^2,
-is measured: a mini.cooper on mini-carla under the ACS `time_indexed`
-tracker.  The value is the vehicle's: `stl_driver.config.ACCEL_TRACKING_ERROR_MPS2`
-holds each public vehicle measured, by blueprint (`vehicle.fuso.mitsubishi`: 0.060),
-and a run driving another vehicle sets the value measured on that vehicle in
-`limits.accel_tracking_error_mps2` (#4321): the excess of its acceleration over
+past it for 0.5 s on end in 46 of 60 runs (#4293).  The value is the
+vehicle's, with no default: `stl_driver.config.ACCEL_TRACKING_ERROR_MPS2`
+holds each public vehicle measured, by blueprint (`vehicle.mini.cooper`:
+0.054 m/s^2, on mini-carla under the ACS `time_indexed` tracker;
+`vehicle.fuso.mitsubishi`: 0.060), a session takes the ego's from it as it
+takes its tracking error, and a run driving another vehicle sets the value
+measured on that vehicle in `limits.accel_tracking_error_mps2` (#4321), or
+is refused: the excess of its acceleration over
 the plan's own ceiling (not over the requirement's bound), largest over runs
 that reach that ceiling.
 

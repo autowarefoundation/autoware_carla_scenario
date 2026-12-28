@@ -6,8 +6,9 @@ The driver's margins are measured, not chosen (`stl_driver.config`):
   (``ACCEL_TRACKING_ERROR_MPS2``, ``Limits.accel_tracking_error_mps2``);
 * ``position``: how far a vehicle's box strays outside the box its plan put
   it in, at its corners (``EGO_TRACKING_ERROR_M``,
-  ``Limits.ego_tracking_error_m``, the clearance ``collision_free`` keeps);
-  with the rear axle's error across and along the plan's heading beside it;
+  ``Limits.ego_tracking_error_m``, the clearance ``collision_free`` keeps),
+  over every tick of every run; with the rear axle's error across and along
+  the plan's heading beside it;
 * ``prediction``: how far an actor's box strays outside the box the driver's
   nominal prediction put it in, by actor category and by how far ahead the
   prediction is. A record of the nominal model's error, which the driver does
@@ -51,11 +52,10 @@ from typing import Any
 
 #: The ego's roles in a log (``EGO_ROLES``).
 EGO_ROLES = ("Ego", "ego", "hero")
-#: The first seconds of a run a tracking error is not measured over: the
-#: vehicle settling onto the ground and the first plans.
-SETTLE_S = 0.5
-#: A plan older than this when a tick reads it is not the one in force (the
-#: policy runs every 0.1 s, the simulator every 0.05 s).
+#: A plan older than this when a tick reads it was not replaced on time (the
+#: policy runs every 0.1 s, the simulator every 0.05 s): the tick is still
+#: measured against it -- it is the plan the vehicle was following -- and
+#: counted (``stale_ticks``).
 STALE_PLAN_S = 0.25
 #: CARLA ``z`` below which an actor is parked under the map, not on the road
 #: (``autoware_carla_scenario.utils.clearance.HIDDEN_BELOW_M``): the runtime
@@ -230,28 +230,32 @@ def _plan_point(points: list[list[float]], dt: float) -> tuple[float, float, flo
 
 
 def position_errors(path: str) -> dict[str, Any] | None:
-    """For every tick after `SETTLE_S`, the ego's rear axle against the point
-    of the plan in force at that tick's time: the difference across and along
+    """For every tick of the run, the ego's rear axle against the point of
+    the plan in force at that tick's time: the difference across and along
     the plan's heading, its heading difference, and the most a corner of the
-    ego's box stands outside the plan's box."""
+    ego's box stands outside the plan's box. No tick is left out: a plan
+    that was not replaced on time is still the one in force
+    (``stale_ticks``); only a tick before the first plan, or past the end
+    of the one in force, has no planned box to stand outside, and those are
+    counted (``unplanned_ticks``)."""
     run = Run(path)
     if run.ego is None or not run.plans:
         return None
     lateral = longitudinal = heading = corner = 0.0
     worst: dict[str, Any] = {}
-    n = 0
+    n = stale = unplanned = 0
     lag: dict[float, int] = defaultdict(int)
     corners: list[float] = []
     for t in run.ticks:
-        if t < SETTLE_S or t not in run.tracks[run.ego]:
+        if t not in run.tracks[run.ego]:
             continue
         plan = run.plan_at(t)
-        if plan is None or t - plan[0] > STALE_PLAN_S:
+        point = None if plan is None else _plan_point(plan[1], t - plan[0])
+        if plan is None or point is None:
+            unplanned += 1
             continue
         dt = t - plan[0]
-        point = _plan_point(plan[1], dt)
-        if point is None:
-            continue
+        stale += dt > STALE_PLAN_S
         x, y, _, yaw, _, _ = run.tracks[run.ego][t]
         h = math.radians(yaw)
         # The rear axle (base_link): the actor origin moved along its heading.
@@ -292,6 +296,8 @@ def position_errors(path: str) -> dict[str, Any] | None:
         "run": path,
         "vehicle": run.ego_type,
         "ticks": n,
+        "stale_ticks": stale,
+        "unplanned_ticks": unplanned,
         "plan_age_s": dict(sorted(lag.items())),
         "lateral_m": lateral,
         "longitudinal_m": longitudinal,
@@ -362,6 +368,8 @@ def summarise_position(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "entry": (ceil_mm(lat["lateral_m"]), ceil_mm(lon["longitudinal_m"])),
             "runs": len(runs),
             "ticks": sum(r["ticks"] for r in runs),
+            "stale_ticks": sum(r.get("stale_ticks", 0) for r in runs),
+            "unplanned_ticks": sum(r.get("unplanned_ticks", 0) for r in runs),
             "plan_age_s": dict(sorted(lags.items())),
             "worst_lateral": {"run": lat["run"], **lat["worst"]["lateral"]},
             "worst_longitudinal": {"run": lon["run"], **lon["worst"]["longitudinal"]},
@@ -758,7 +766,7 @@ def summarise_prediction(rows: list[dict[str, Any]], step_s: float) -> dict[str,
 PERSISTENCE_TICKS = 11
 
 
-def accel_errors(args: tuple[str, float, float, float]) -> dict[str, Any] | None:
+def accel_errors(args: tuple[str, float, float, float | None]) -> dict[str, Any] | None:
     """Per run, the most the acceleration CARLA reports (the ``acceleration``
     field of the ego's ticks, or ``probe_accel``, as earlier recorders named
     it), along the heading flattened to the ground, stayed above the plan's
@@ -767,13 +775,23 @@ def accel_errors(args: tuple[str, float, float, float]) -> dict[str, Any] | None
     windows where a plan in force was the fallback plan or itself broke
     ``comfort``. The plan's ceiling is ``max_accel - band``, its floor
     ``-(max_decel - band)`` (`Limits.plan_accel_envelope`), with the limits
-    and the band the run was driven with."""
+    and the band the run was driven with: where its settings gave none, its
+    vehicle's (``ACCEL_TRACKING_ERROR_MPS2``, what a session drives it by)."""
     import numpy as np
+
+    from stl_driver.config import ACCEL_TRACKING_ERROR_MPS2
 
     path, max_accel, max_decel, band = args
     run = Run(path)
     if run.ego is None or len(run.accels) < PERSISTENCE_TICKS:
         return None
+    if band is None:
+        band = ACCEL_TRACKING_ERROR_MPS2.get(run.ego_type)
+        if band is None:
+            raise SystemExit(
+                f"{path}: {run.ego_type} has no accel_tracking_error_mps2 measured and the "
+                "run's settings give none: give --band, the one it was driven with"
+            )
     top, floor = max_accel - band, -(max_decel - band)
     along = []
     keeps = []
@@ -798,12 +816,13 @@ def accel_errors(args: tuple[str, float, float, float]) -> dict[str, Any] | None
     }
 
 
-def _campaign_limits(campaign: str) -> dict[str, tuple[float, float, float]]:
+def _campaign_limits(campaign: str) -> dict[str, tuple[float, float, float | None]]:
     """Each run's ``(max_accel, max_decel, band)``, from an ontoweave
     campaign's directory: ``campaign.json`` names the shards, each shard's
     ``batch_results.json`` the document each run is of, and
     ``driver_settings/<document>.yaml`` the driver settings it ran with; a
-    setting none names is the core's default."""
+    limit none names is the core's default, a band none names the vehicle's
+    (``None`` here, `accel_errors`): it has no default."""
     import yaml
 
     from stl_driver import config as stl_config
@@ -821,7 +840,7 @@ def _campaign_limits(campaign: str) -> dict[str, tuple[float, float, float]]:
                 limits[str(shard / f"{r['stem']}.trajectory.jsonl")] = (
                     lim.get("max_accel_mps2", defaults["max_accel_mps2"]),
                     lim.get("max_decel_mps2", defaults["max_decel_mps2"]),
-                    lim.get("accel_tracking_error_mps2", defaults["accel_tracking_error_mps2"]),
+                    lim.get("accel_tracking_error_mps2"),
                 )
     return limits
 
@@ -1036,7 +1055,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f'    "{vehicle}": {s["entry"]},  # {s["runs"]} runs, {s["ticks"]} ticks')
         print("EGO_TRACKING_ERROR_M entries (box corners):")
         for vehicle, s in summary.items():
-            print(f'    "{vehicle}": {s["corner_entry"]},  # {s["runs"]} runs, {s["ticks"]} ticks')
+            print(
+                f'    "{vehicle}": {s["corner_entry"]},  # {s["runs"]} runs, {s["ticks"]} ticks '
+                f'({s["stale_ticks"]} on a stale plan; {s["unplanned_ticks"]} with no plan)'
+            )
     elif args.what == "prediction":
         from stl_driver import _core
 
@@ -1061,7 +1083,7 @@ def main(argv: list[str] | None = None) -> int:
                 f'{s["runs"]} runs, {s["ticks"]} ticks'
             )
     else:
-        limits: dict[str, tuple[float, float, float]] = {}
+        limits: dict[str, tuple[float, float, float | None]] = {}
         for campaign in args.campaign:
             limits.update(_campaign_limits(campaign))
         files = log_files(args.logs) or sorted(limits)
@@ -1072,7 +1094,7 @@ def main(argv: list[str] | None = None) -> int:
                 v if v is not None else g
                 for v, g in zip((args.max_accel, args.max_decel, args.band), given, strict=True)
             ]
-            if None in values:
+            if None in values[:2]:
                 parser.error(
                     f"{log}: the limits it was driven with are unknown: give --campaign, "
                     "or --max-accel, --max-decel and --band"

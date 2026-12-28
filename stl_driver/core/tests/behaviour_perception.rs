@@ -22,6 +22,7 @@ const LEAD_BRAKE_MPS2: f64 = 8.0;
 fn config() -> StlDriverConfig {
     let mut config = StlDriverConfig::default();
     config.road_users.vehicle_decel_max_mps2 = Some(LEAD_BRAKE_MPS2);
+    common::measured_errors(&mut config.limits);
     config
 }
 

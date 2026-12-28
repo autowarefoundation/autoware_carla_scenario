@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use crate::config::StlDriverConfig;
 use crate::crosswalk::{read_crosswalk, CrosswalkMemory, CrosswalkObservation};
 use crate::fallback::{emergency_brake_plan, hold_plan, trajectory, PlanPoint};
-use crate::frenet::{distance_behind_start, shift_route, RouteTable, P2};
+use crate::frenet::{
+    distance_behind_start, shift_route, turnable_room, turnable_shift, RouteTable, P2,
+};
 use crate::geometry::Pose;
 use crate::hook::{read_hook, HookReading, HookTurn};
 use crate::jsonf;
@@ -543,6 +545,15 @@ impl StlDriver {
         // Set again below while a pass is pending.
         self.memory.pass_hold_m = None;
         if offset != 0.0 {
+            // As far as keeps the shifted route turnable, as a held lane.
+            let offset = match published.as_ref() {
+                Some((table, station0, _)) => {
+                    let (left, right) =
+                        turnable_shift(table, *station0, config.max_curvature_at(speed_mps));
+                    offset.clamp(-right, left)
+                }
+                None => offset,
+            };
             let asked = vec![offset; route.len()];
             let offsets = self.offsets_on_road(
                 route,
@@ -697,6 +708,18 @@ impl StlDriver {
             // (`lane_change_settled_m`), so this is a step back into it. A
             // pass held so sets out from the ego's lane once it may.
             let lane = self.memory.lane_anchor_m.unwrap_or(here);
+            // Held no further inside a bend ahead than keeps the shifted
+            // route turnable (`turnable_shift`): held 6.3 m inside a
+            // junction's turn, the shifted route folded over itself and
+            // the plans along it turned at 20 to 60 deg/m.
+            let lane = match published.as_ref() {
+                Some((table, station0, _)) => {
+                    let (left, right) =
+                        turnable_shift(table, *station0, config.max_curvature_at(speed_mps));
+                    lane.clamp(-right, left)
+                }
+                None => lane,
+            };
             shifted = Some(shift_route(route, &vec![lane; route.len()]));
             unshifted = None;
             indicator_scalars.set("lane_change_held", 1.0);
@@ -959,7 +982,7 @@ impl StlDriver {
         let actors = actors_in_rig(&input.actors, anchor);
         let was_passing = self.memory.pass_start_xy.is_some();
         // The map is read only with a vehicle to go round.
-        let room = match road {
+        let map_room = match road {
             Some(road)
                 if find_stopped_obstacle(
                     &actors,
@@ -975,6 +998,33 @@ impl StlDriver {
                 self.shift_room(route, anchor, table, road)
             }
             _ => ShiftRoom::default(),
+        };
+        // And no further inside a bend than keeps the shifted route
+        // turnable ([`turnable_room`]).
+        let room = {
+            let kmax = self.config.max_curvature_at(input.speed_mps);
+            let stations: Vec<f64> = route
+                .iter()
+                .map(|p| table.project([p[0], p[1]]).0)
+                .collect();
+            let turn: Vec<(f64, f64)> = stations
+                .iter()
+                .map(|s| turnable_room(table, *s, kmax))
+                .collect();
+            let side = |map: &[f64], i: usize| map.get(i).copied().unwrap_or(f64::INFINITY);
+            ShiftRoom {
+                left_m: turn
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| t.0.min(side(&map_room.left_m, i)))
+                    .collect(),
+                right_m: turn
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| t.1.min(side(&map_room.right_m, i)))
+                    .collect(),
+                stations_m: stations,
+            }
         };
         let passing = &self.config.passing;
         let geometry = &self.pass_geometry;
@@ -1305,7 +1355,7 @@ impl StlDriver {
             asked,
             road,
             limits.ego_width_m / 2.0,
-            limits.ego_tracking_error_m,
+            limits.tracking_error_m(),
             20.0,
             limits.road_bridge_m,
         ) {
