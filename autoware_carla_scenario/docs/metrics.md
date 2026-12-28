@@ -529,7 +529,8 @@ are computed](#how-metrics-are-computed)):
 - `MapRoute(lanelet_ids=..., speed_kmh=..., start_s=..., lateral_offset_m=...)`:
   along the centrelines of a route of lanelets, in the order they are driven,
   each starting within 8 m of where the one before it ends (a lane beside
-  that starts back where the previous one started does not; such a route is
+  more than 8 m long that starts back where the previous one started does
+  not; such a route is
   refused as one that cannot be placed),
   `lateral_offset_m` to their left; timed when `speed_kmh` is above `0`, the
   ego expected at the first lanelet's start `start_s` seconds into the run and
