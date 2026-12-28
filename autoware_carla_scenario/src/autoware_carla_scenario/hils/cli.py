@@ -11,7 +11,10 @@
 ``--setup`` prepares the PC for the configuration's virtual devices first
 (vcan interfaces, v4l2loopback cameras: :mod:`.host_setup`), running hilspy's
 ansible playbooks with the variables it derives; ``--setup-vars`` prints those
-variables and runs nothing.
+variables and runs nothing. Both take every bridge's configuration on the PC
+(``scenario-hils a.yaml b.yaml --setup``) and set up their devices together:
+the playbooks replace the PC's whole set, so a run for one bridge alone would
+remove the others'.
 
 It is meant to stay up on the HILS PC (a systemd service, say): it runs its
 ``startup`` steps, serves scenario runs one after another -- each one's
@@ -29,8 +32,9 @@ import signal
 import sys
 import threading
 from importlib import resources
+from pathlib import Path
 from types import FrameType
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from ..canvas import CanvasUnavailableError
 from ..serve_cli import port as _port
@@ -60,7 +64,14 @@ def _parser() -> argparse.ArgumentParser:
             "test (CAN, GNSS, LiDAR, cameras) through hilspy."
         ),
     )
-    parser.add_argument("config", nargs="?", help="the bridge's YAML configuration")
+    parser.add_argument(
+        "config",
+        nargs="*",
+        help=(
+            "the bridge's YAML configuration; with --setup or --setup-vars, "
+            "every bridge's on this PC"
+        ),
+    )
     parser.add_argument("--host", help="the CARLA host (overrides carla.host)")
     parser.add_argument(
         "--port", type=_port, help="the CARLA port, 1-65535 (overrides carla.port)"
@@ -84,15 +95,19 @@ def _parser() -> argparse.ArgumentParser:
         "--setup",
         action="store_true",
         help=(
-            "set this PC up for the configuration's virtual devices (vcan, "
+            "set this PC up for the configurations' virtual devices (vcan, "
             "v4l2loopback) with hilspy's ansible playbooks, and exit; with "
-            "--check, show what would change"
+            "--check, show what would change. The playbooks replace the PC's "
+            "whole set: name every bridge's configuration on the PC at once"
         ),
     )
     parser.add_argument(
         "--setup-vars",
         action="store_true",
-        help="print the playbooks --setup runs and their variables (JSON), and exit",
+        help=(
+            "print the playbooks --setup runs and their variables (JSON), for "
+            "every configuration given, and exit"
+        ),
     )
     parser.add_argument(
         "--example", action="store_true", help="print an example configuration"
@@ -136,18 +151,41 @@ def _describe(config: HilsConfig) -> str:
     return "\n".join(lines)
 
 
-def _setup(config: HilsConfig, *, check: bool, only_vars: bool) -> int:
-    from .host_setup import HostSetupError, host_setup, run_host_setup  # noqa: PLC0415
+def _setup(
+    configs: List[Tuple[str, HilsConfig]], *, check: bool, only_vars: bool
+) -> int:
+    from .host_setup import (  # noqa: PLC0415
+        HostSetupConflictError,
+        HostSetupError,
+        host_setup_of,
+        run_host_setup,
+    )
 
     try:
         if only_vars:
-            runs = host_setup(config).playbooks()
+            runs = host_setup_of(configs).playbooks()
             print(json.dumps(dict(runs), indent=2))
             return 0
-        return run_host_setup(config, check=check)
+        if len(configs) == 1:
+            return run_host_setup(configs[0][1], check=check)
+        return run_host_setup(host_setup_of(configs), check=check)
+    except HostSetupConflictError as exc:
+        # Two configurations at odds, as two cameras on one device in one
+        # configuration are (load_config refuses those).
+        print(f"scenario-hils: --setup: {exc}", file=sys.stderr)
+        return 2
     except HostSetupError as exc:
         print(f"scenario-hils: --setup: {exc}", file=sys.stderr)
         return 1
+
+
+def _names_file(exc: HilsConfigError, name: str) -> bool:
+    """Whether *exc* starts with the path ``load_config`` made of *name*."""
+    try:
+        path = str(Path(name).expanduser())
+    except RuntimeError:  # no such user: the message names no file
+        return False
+    return str(exc).startswith(path)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -169,11 +207,45 @@ def main(argv: Optional[List[str]] = None) -> int:
         _parser().print_usage(sys.stderr)
         print("scenario-hils: a configuration file is needed", file=sys.stderr)
         return 2
-    try:
-        config = load_config(args.config)
-    except HilsConfigError as exc:
-        print(f"scenario-hils: {exc}", file=sys.stderr)
+    setup = args.setup or args.setup_vars
+    if len(args.config) > 1 and not setup:
+        print(
+            f"scenario-hils: {len(args.config)} configurations given; a bridge "
+            "runs one (start one scenario-hils per configuration). Several are "
+            "for --setup and --setup-vars, which set this PC up for all of them",
+            file=sys.stderr,
+        )
         return 2
+    configs: List[Tuple[str, HilsConfig]] = []
+    for name in args.config:
+        try:
+            configs.append((name, load_config(name)))
+        except HilsConfigError as exc:
+            # Several files: name the one at fault, unless the message
+            # starts with it, as load_config's own errors do.
+            where = (
+                f"{name}: "
+                if len(args.config) > 1 and not _names_file(exc, name)
+                else ""
+            )
+            print(f"scenario-hils: {where}{exc}", file=sys.stderr)
+            return 2
+    if len(configs) > 1:
+        # One file named twice would set its cameras up against themselves.
+        seen: Dict[Path, str] = {}
+        for name, _ in configs:
+            try:
+                resolved = Path(name).expanduser().resolve()
+            except (OSError, RuntimeError):
+                continue
+            if resolved in seen:
+                print(
+                    f"scenario-hils: {name}: the same file as {seen[resolved]}; "
+                    "name each configuration once",
+                    file=sys.stderr,
+                )
+                return 2
+            seen[resolved] = name
     # An empty override names nothing, as "" does in the file (#2170): it
     # neither turns the run link off nor sets an empty host or role_name.
     for flag, value in (
@@ -205,11 +277,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         "role_name": args.role_name,
         "runner_listen": args.listen,
     }
-    config = dataclasses.replace(
-        config, **{k: v for k, v in overrides.items() if v is not None}
-    )
-    if args.setup or args.setup_vars:
-        return _setup(config, check=args.check, only_vars=args.setup_vars)
+    configs = [
+        (
+            name,
+            dataclasses.replace(
+                config, **{k: v for k, v in overrides.items() if v is not None}
+            ),
+        )
+        for name, config in configs
+    ]
+    if setup:
+        return _setup(configs, check=args.check, only_vars=args.setup_vars)
+    ((_, config),) = configs
     if args.check:
         print(_describe(config))
         return 0

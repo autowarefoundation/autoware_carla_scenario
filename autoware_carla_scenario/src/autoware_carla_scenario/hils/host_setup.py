@@ -30,7 +30,7 @@ import sys
 import tempfile
 from importlib import resources
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Protocol
+from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple, Union
 
 from .config import HilsConfig
 
@@ -42,20 +42,23 @@ from .host_devices import _TRUE as _TRUE
 from .host_devices import _VIDEO_DEVICE as _VIDEO_DEVICE
 from .host_devices import VCAN_PREFIX as VCAN_PREFIX
 from .host_devices import HostSetup as HostSetup
+from .host_devices import HostSetupConflictError as HostSetupConflictError
 from .host_devices import HostSetupError as HostSetupError
 from .host_devices import LoopbackCamera as LoopbackCamera
 from .host_devices import VcanInterface as VcanInterface
 from .host_devices import _flag as _flag
 from .host_devices import _label as _label
 from .host_devices import _user as _user
-from .host_devices import host_devices
+from .host_devices import host_devices, merge_host_setups
 
 __all__ = [
     "HostSetup",
+    "HostSetupConflictError",
     "HostSetupError",
     "LoopbackCamera",
     "VcanInterface",
     "host_setup",
+    "host_setup_of",
     "playbook_dir",
     "run_host_setup",
 ]
@@ -86,6 +89,30 @@ def host_setup(config: HilsConfig) -> HostSetup:
             a boolean.
     """
     return host_devices((device.name, device.url) for device in config.devices)
+
+
+def host_setup_of(configs: Sequence[Tuple[str, HilsConfig]]) -> HostSetup:
+    """The virtual devices every one of *configs*, ``(source, config)`` of
+    each bridge on this PC, needs: their :func:`host_setup`, merged
+    (:func:`~.host_devices.merge_host_setups`). hilspy's playbooks replace
+    the PC's whole set of vcan interfaces and v4l2loopback devices, so the
+    setup of the PC names every bridge's devices at once. One configuration's
+    is its :func:`host_setup`.
+
+    Raises:
+        HostSetupError: See :func:`host_setup` (naming the configuration's
+            source when there are several).
+        HostSetupConflictError: Two configurations' cameras on one device.
+    """
+    if len(configs) == 1:
+        return host_setup(configs[0][1])
+    setups: List[Tuple[str, HostSetup]] = []
+    for source, config in configs:
+        try:
+            setups.append((source, host_setup(config)))
+        except HostSetupError as exc:
+            raise HostSetupError(f"{source}: {exc}") from exc
+    return merge_host_setups(setups)
 
 
 def playbook_dir() -> Path:
@@ -177,13 +204,15 @@ class AnsibleRunner:
 
 
 def run_host_setup(
-    config: HilsConfig,
+    config: Union[HilsConfig, HostSetup],
     *,
     check: bool = False,
     runner: Optional[Runner] = None,
     out: Any = None,
 ) -> int:
-    """Set this PC up for *config*'s virtual devices; the exit status.
+    """Set this PC up for *config*'s virtual devices, or for a
+    :class:`HostSetup`'s (:func:`host_setup_of` several configurations); the
+    exit status.
 
     Prints what it derived, then runs each of hilspy's playbooks that has
     something to do (*check*: ansible's ``--check --diff``, which changes
@@ -196,7 +225,7 @@ def run_host_setup(
     out = sys.stdout if out is None else out
     if sys.platform != "linux":
         raise HostSetupError("the setup (vcan, v4l2loopback) is Linux-only")
-    setup = host_setup(config)
+    setup = config if isinstance(config, HostSetup) else host_setup(config)
     runs = setup.playbooks()
     print(setup.describe() or "  (no devices)", file=out)
     if not runs:

@@ -20,18 +20,20 @@ from __future__ import annotations
 import getpass
 import os
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qsl, urlsplit
 
 __all__ = [
     "HostSetup",
+    "HostSetupConflictError",
     "HostSetupError",
     "LoopbackCamera",
     "VCAN_PREFIX",
     "VcanInterface",
     "host_devices",
+    "merge_host_setups",
     "v4l2_device_path",
 ]
 
@@ -57,6 +59,11 @@ class HostSetupError(Exception):
     # keyword.
     def __init__(self, *args: str, **kwargs: str) -> None:
         super().__init__(*args, **kwargs)
+
+
+class HostSetupConflictError(HostSetupError):
+    """Two configurations need what the PC cannot give both: one
+    v4l2loopback device for two cameras (:func:`merge_host_setups`)."""
 
 
 @dataclass(frozen=True)
@@ -225,5 +232,44 @@ def host_devices(devices: Iterable[Tuple[str, str]]) -> HostSetup:
     return HostSetup(
         vcan=tuple(VcanInterface(name, fd) for name, fd in vcan.items()),
         cameras=tuple(cameras[n] for n in sorted(cameras)),
+        untouched=tuple(untouched),
+    )
+
+
+def merge_host_setups(setups: Sequence[Tuple[str, HostSetup]]) -> HostSetup:
+    """What the PC needs for every one of *setups*, ``(source, setup)`` of
+    each bridge's configuration on it: hilspy's playbooks replace the PC's
+    whole set of vcan interfaces and v4l2loopback devices, so one run has to
+    name them all.
+
+    The vcan interfaces are their union, in the order the configurations
+    name them (FD if one of them makes it FD); the cameras the union of their
+    devices, by number; the devices left alone are named with their source.
+    One setup is returned as it is.
+
+    Raises:
+        HostSetupConflictError: Two configurations' cameras on one device.
+    """
+    if len(setups) == 1:
+        return setups[0][1]
+    vcan: Dict[str, bool] = {}
+    cameras: Dict[int, Tuple[str, LoopbackCamera]] = {}
+    untouched: List[Tuple[str, str]] = []
+    for source, setup in setups:
+        for interface in setup.vcan:
+            vcan[interface.name] = vcan.get(interface.name, False) or interface.fd
+        for camera in setup.cameras:
+            if camera.number in cameras:
+                owner, first = cameras[camera.number]
+                raise HostSetupConflictError(
+                    f"{source}: /dev/video{camera.number} ({camera.label!r}) is "
+                    f"already {owner}'s {first.label!r}; give each camera its "
+                    "own device"
+                )
+            cameras[camera.number] = (source, camera)
+        untouched += [(f"{source}: {device}", why) for device, why in setup.untouched]
+    return HostSetup(
+        vcan=tuple(VcanInterface(name, fd) for name, fd in vcan.items()),
+        cameras=tuple(cameras[n][1] for n in sorted(cameras)),
         untouched=tuple(untouched),
     )
