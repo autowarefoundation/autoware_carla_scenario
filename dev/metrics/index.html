@@ -2321,6 +2321,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#recording-metrics-without-judging-them" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recording metrics without judging them
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#off-the-road-as-a-fail-condition" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2632,6 +2643,17 @@
     <span class="md-ellipsis">
       
         How metrics are computed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#recording-metrics-without-judging-them" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recording metrics without judging them
       
     </span>
   </a>
@@ -4013,6 +4035,34 @@ far (<a href="#weaving">Weaving</a>, and <code>importance_sampling_weight</code>
 replay of the recorded frames gathers. <code>evaluate_metrics(frames, carla_map,
 keys)</code> computes any of them over recorded frames, on <code>carla_map</code>, whichever
 map the run's <code>MapManager</code> holds.</p>
+<h3 id="recording-metrics-without-judging-them">Recording metrics without judging them<a class="headerlink" href="#recording-metrics-without-judging-them" title="Permanent link">&para;</a></h3>
+<p>A run computes a metric only when a metric condition reads it. To have every
+run write some metrics into its trajectory log whatever its conditions --
+for a sweep's runs to be reviewed afterwards, or as the per-timestep
+screening cues of AlpaSim's <code>metrics.parquet</code> that a reviewer of the run
+(NVIDIA's Halos Safety Reasoner, say) starts from -- name them in
+<code>metrics.record</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span><span class="nv">scenario</span><span class="o">=</span>intersection_passing/straight<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="w">  </span><span class="s1">'metrics.record=[collision_any,collision_at_fault,offroad]'</span>
+</code></pre></div>
+<p>The run records its frames as it does for a metric condition and, once it is
+over, computes the metrics named and writes them as <code>metric</code> records, beside
+those of its metric conditions (<a href="#how-metrics-are-computed">How metrics are computed</a>).
+They neither fail nor pass the run, and recording them is best effort, as the
+trajectory log is: a metric that cannot be computed -- a heavy one with the
+heavy metrics off, a route metric without a reference route the run's map can
+place, one that raised in every frame, a CommonRoad worker that failed -- is
+left out with a warning, and the run's verdict stands. A metric a metric
+condition also reads is computed once. An invalid run, whose metric conditions
+are not judged, records none either.</p>
+<p><code>metrics.record</code> is a list of the keys of <code>BUILT_IN_METRICS</code>, each recorded
+once; anything else (<code>metrics.record=offroad</code>, a key that is no metric's) is
+refused, naming <code>metrics.record</code>, when the case is built. A scenario built in
+Python sets the same with <code>scenario._recorded_metrics</code>.</p>
+<p>The ego's collisions are in every run's log anyway, heard by its collision
+sensor: <code>collision</code> records with <code>ego: true</code>
+(<a href="../trajectory_log/">Trajectory Log</a>), each contact with a vehicle or a
+walker when it begins and when it ends.</p>
 <h3 id="off-the-road-as-a-fail-condition">Off the road as a fail condition<a class="headerlink" href="#off-the-road-as-a-fail-condition" title="Permanent link">&para;</a></h3>
 <p><code>offroad</code> is a measurement, and a strict one: it reads <code>1</code> as soon as any one
 corner of the ego's box is on no driving lane. A corner over a gap between a
@@ -4022,9 +4072,9 @@ where the vehicle drives, counts though the vehicle is in its lane, so
 lets them through). To judge a run by how much of
 the box is off instead, use <code>OffRoadFractionCondition(fraction, entity_name,
 *, label)</code>, a condition rather than a metric:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">OffRoadFractionCondition</span>
-<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>
-<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span><span class="n">OffRoadFractionCondition</span><span class="p">(</span><span class="mf">0.3</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"offroad"</span><span class="p">))</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">autoware_carla_scenario</span><span class="w"> </span><span class="kn">import</span> <span class="n">OffRoadFractionCondition</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_fail_condition</span><span class="p">(</span><span class="n">OffRoadFractionCondition</span><span class="p">(</span><span class="mf">0.3</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"offroad"</span><span class="p">))</span>
 </code></pre></div>
 <p>Every tick it samples a 5 x 3 grid of points over the entity's bounding box
 (the ego's unless <code>entity_name</code> names another): 5 evenly spaced along its
@@ -4071,7 +4121,7 @@ refuses one that returns anything but a <code>float</code> or an <code>Optional[
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 26, 2026 21:19:09 UTC"><span class="timeago" datetime="2026-12-26T21:19:09+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 26, 2026 21:19:09 UTC">2026-12-26</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 27, 2026 23:59:59 UTC"><span class="timeago" datetime="2026-12-27T23:59:59+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 27, 2026 23:59:59 UTC">2026-12-27</span>
   </span>
 
     
