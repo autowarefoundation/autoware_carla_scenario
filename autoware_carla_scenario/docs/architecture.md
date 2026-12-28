@@ -852,7 +852,7 @@ commanded holds them for that tick alone -- so does one that runs on but
 turns out to command nothing past its trigger's tick (a `PlayMotionAction` or
 `SmartPedestrianControllerAction` whose pedestrian is not there, a
 `RoutingAction` whose route is already over, a `LaneChangeAction` or an
-immediate relative or rate-limited `SetSpeedAction` given no `until` whose vehicle is not there or whose actor was destroyed (one given an `until` still waits for it; a `LaneChangeAction` whose vehicle is destroyed during its run ends on the next tick), an
+immediate relative or rate-limited `SetSpeedAction` given no `until` whose vehicle is not there or whose actor was destroyed (one given an `until` still waits for it; a `LaneChangeAction` whose vehicle is destroyed during its run ends on the next tick; a `TurnAction`, over the moment it is commanded, sends such a vehicle nothing and warns once), an
 adversarial action with nothing to carry out: its trigger does not hold when
 its `condition` fires, or there is no path to plan). An action that fires to command a domain another action holds raises
 `ControlConflictError`, naming both, and commands nothing: the run ends in

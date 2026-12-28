@@ -874,21 +874,6 @@ class TestDestroyedVehicle:
         _destroyed(run.actor)
         assert run.backend.lane_change_finished(run.entity, run.world) is False
 
-    def test_the_backend_commands_it_nothing(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        import logging
-
-        from autoware_carla_scenario.traffic import TurnDirection
-
-        run = _Run()
-        _destroyed(run.actor)
-        with caplog.at_level(logging.WARNING):
-            run.ask(0.0, 0.0)
-            run.backend.turn_at_junction(run.entity, run.world, TurnDirection.LEFT)
-        assert run.tm.forced == []
-        assert "after its actor was destroyed" in caplog.text
-
     def test_a_turn_fired_on_it_warns_and_ends(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
@@ -908,3 +893,43 @@ class TestDestroyedVehicle:
             assert action.state is ActionState.COMPLETE
         finally:
             unregister_entity("npc")
+
+
+class _EmergencyTrafficManager(_TrafficManager):
+    def __init__(self) -> None:
+        super().__init__()
+        self.lights: list[float] = []
+        self.signs: list[float] = []
+
+    def ignore_lights_percentage(self, actor: Any, pct: float) -> None:
+        self.lights.append(pct)
+
+    def ignore_signs_percentage(self, actor: Any, pct: float) -> None:
+        self.signs.append(pct)
+
+
+class _Ambulance(BackendDriven):
+    in_emergency = True
+
+    def __init__(self, actor: _Actor) -> None:
+        self.actor = actor
+
+
+def test_a_vehicle_not_ticked_yet_is_adopted_and_released() -> None:
+    """Until the world ticks, a client reads a new actor as not alive
+    (``_unticked``).  A vehicle a spawn brings in is adopted and released on
+    that tick: it is not taken for one destroyed, so it is still driven as an
+    emergency vehicle and kept off autopilot (#4405)."""
+    tm = _EmergencyTrafficManager()
+    backend = TrafficManagerBackend()
+    backend._client = _Client(tm)
+    actor = _Actor(42, 0.0)
+    actor.is_alive = False
+    entity = _Ambulance(actor)
+
+    backend.adopt(entity)
+    backend.release(entity, _World([actor], LANE_CHANGE_BOTH))
+
+    assert 42 in backend._emergencies
+    assert 42 in backend._released
+    assert tm.lights and tm.signs

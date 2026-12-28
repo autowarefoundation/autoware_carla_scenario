@@ -126,7 +126,8 @@ class _Client:
 
 
 class _Actor:
-    #: In the world: the backend asks before it commands it (#4405).
+    #: In the world: whether a lane change has settled is not read off a
+    #: destroyed actor (#4405).
     is_alive = True
 
     def __init__(self, transform: _Transform) -> None:

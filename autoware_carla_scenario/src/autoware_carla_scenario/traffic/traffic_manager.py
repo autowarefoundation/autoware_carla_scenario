@@ -3211,22 +3211,12 @@ def _ground_distance(a: "carla.Location", b: "carla.Location") -> float:
 
 
 def _require_actor(entity: DrivenEntity, what: str) -> Optional["carla.Actor"]:
-    """Return *entity*'s actor, or ``None`` with a warning: it has none yet,
-    or it was destroyed (:func:`.base.actor_destroyed`), whose handle every
-    manoeuvre would fail on, or read at the origin (#4405)."""
+    """Return *entity*'s actor, or ``None`` with a warning."""
     actor = _actor_of(entity)
     if actor is None:
         logger.warning(
             "%s: %s asked for before the actor exists", _entity_name(entity), what
         )
-        return None
-    if actor_destroyed(actor):
-        logger.warning(
-            "%s: %s asked for after its actor was destroyed",
-            _entity_name(entity),
-            what,
-        )
-        return None
     return actor
 
 
