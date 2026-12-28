@@ -2193,3 +2193,65 @@ fn an_oncoming_car_going_straight_on_is_given_way_to_at_a_turn_across_it() {
     let ahead = step(oncoming_car(70.0, -3.5, -8.0));
     assert!(ahead.scalar("oncoming_yielding_to").is_none());
 }
+
+// -- keep_lateral: a gap beside a kind of road user, or a speed ----------------
+
+/// The plan's speed over each of its steps, m/s.
+fn plan_speeds(output: &StepOutput) -> Vec<f64> {
+    output
+        .trajectory
+        .windows(2)
+        .map(|w| {
+            let dt = (w[1].timestamp_us - w[0].timestamp_us) as f64 * 1e-6;
+            (w[1].x - w[0].x).hypot(w[1].y - w[0].y) / dt
+        })
+        .collect()
+}
+
+/// On a straight road at 6 m/s, a cyclist coming up 8 m behind at 9 m/s,
+/// 0.6 m from the ego's side: with a rule asking 1.0 m beside a cyclist
+/// coming up from behind, or else 3 m/s (made-up values), the ego is under
+/// 3 m/s by the time the cyclist comes abreast, about 2 s on, and stays so.
+/// Without the rule it keeps its speed; with the cyclist 1.2 m from its
+/// side, the gap is kept and the speed too.
+#[test]
+fn a_cyclist_coming_up_close_beside_holds_the_ego_to_the_rules_speed() {
+    let route = with_z(&(0..120).map(|i| [i as f64, 0.0]).collect::<Vec<_>>());
+    let base = config();
+    let half = base.limits.ego_width_m / 2.0;
+    let mut ruled = base.clone();
+    ruled.keep_lateral.bicycle_behind_gap_m = Some(1.0);
+    ruled.keep_lateral.bicycle_behind_or_speed_mps = Some(3.0);
+    ruled.road_users.bicycle_lateral_speed_max_mps = Some(0.5);
+    ruled.road_users.bicycle_decel_max_mps2 = Some(3.0);
+    let step = |config: &StlDriverConfig, gap: f64| {
+        let mut input = context(&route, 6.0, TIME_NOW_US);
+        input.actors = vec![Actor {
+            velocity_mps: [9.0, 0.0, 0.0],
+            two_wheeler: true,
+            ..cyclist_behind(half + 0.3 + gap)
+        }];
+        plan_speeds(&StlDriver::new(config.clone()).unwrap().step(&input))
+    };
+    let held = step(&ruled, 0.6);
+    let n = held.len();
+    eprintln!(
+        "FREE {:?}",
+        step(
+            &{
+                let mut c = base.clone();
+                c.road_users = ruled.road_users.clone();
+                c
+            },
+            0.6
+        )
+    );
+    let late = &held[n / 2..];
+    assert!(late.iter().all(|v| *v <= 3.0 + 1e-6), "{held:?}");
+    let mut free_config = base.clone();
+    free_config.road_users = ruled.road_users.clone();
+    let free = step(&free_config, 0.6);
+    assert!(free[n / 2..].iter().all(|v| *v > 4.5), "{free:?}");
+    let kept = step(&ruled, 1.2);
+    assert!(kept[n / 2..].iter().all(|v| *v > 4.5), "{kept:?}");
+}

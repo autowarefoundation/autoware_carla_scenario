@@ -17,6 +17,7 @@ use crate::frenet::{distance_behind_start, shift_route, RouteTable, P2};
 use crate::geometry::Pose;
 use crate::hook::{read_hook, HookReading, HookTurn};
 use crate::jsonf;
+use crate::keep_lateral::{EgoAlong, KeepLateral};
 use crate::oncoming::{read_oncoming, OncomingReading};
 use crate::optimizer::{Clock, Optimizer, PlanSolution};
 use crate::passing::{
@@ -1356,6 +1357,50 @@ impl StlDriver {
 
     /// Everything the rollout needs that does not depend on the plan
     /// (`_build_inputs`).
+    /// The speed `keep_lateral` holds the plans under this step, where a
+    /// road user of a kind it gives a rule for will be abreast of the ego
+    /// with less than its gap ([`crate::keep_lateral::zone`]).
+    fn keep_lateral_zone(
+        &self,
+        anchor: &Pose,
+        input: &StepInput,
+        frame: &Frame,
+        speed_mps: f64,
+    ) -> Option<crate::rollout::SpeedZone> {
+        let config = &self.config;
+        if config.keep_lateral == KeepLateral::default() {
+            return None;
+        }
+        let (table, station0, offset0) = frame;
+        let to_rig = anchor.inverse();
+        let velocities: Vec<P2> = input
+            .actors
+            .iter()
+            .map(|a| {
+                let v = to_rig.rotate(a.velocity_mps);
+                [v[0], v[1]]
+            })
+            .collect();
+        let limits = &config.limits;
+        crate::keep_lateral::zone(
+            &config.keep_lateral,
+            &actors_in_rig(&input.actors, anchor),
+            &velocities,
+            table,
+            &EgoAlong {
+                station_m: *station0,
+                offset_m: *offset0,
+                speed_mps,
+                front_m: limits.ego_front_m(),
+                rear_m: limits.ego_rear_m(),
+                half_width_m: limits.ego_width_m / 2.0,
+            },
+            config.horizon.duration_s(),
+            config.horizon.step_s,
+            limits.pace_decel_mps2,
+        )
+    }
+
     fn build_inputs(
         &mut self,
         anchor: &Pose,
@@ -1544,7 +1589,10 @@ impl StlDriver {
             },
             actor_role: roles,
             route_end_station_m: Some(self.stop_before_m(table, *station0, speed_mps)),
-            speed_zones: turn_zone(config, turn).into_iter().collect(),
+            speed_zones: turn_zone(config, turn)
+                .into_iter()
+                .chain(self.keep_lateral_zone(anchor, input, frame, speed_mps))
+                .collect(),
             turning_m: turn,
             speed_reference_mps: Vec::new(),
             braking_need_mps2: None,

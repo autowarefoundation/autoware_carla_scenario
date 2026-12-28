@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::crosswalk::Crosswalk;
+use crate::keep_lateral::KeepLateral;
 use crate::passing::Passing;
 use crate::road_users::RoadUsers;
 use crate::signalling::Signalling;
@@ -759,6 +760,10 @@ pub struct StlDriverConfig {
     /// What other road users may do sideways, by kind: the bounds of the
     /// RSS lateral safe distance (`road_users`). None by default.
     pub road_users: RoadUsers,
+    /// A requirement's least sideways gap from each kind of road user
+    /// abreast of the ego, or the speed kept under without it
+    /// (`keep_lateral`). None by default.
+    pub keep_lateral: KeepLateral,
     /// The ego's steering, as its physics control gives it
     /// ([`crate::steering`]). None by default.
     pub steering: Steering,
@@ -785,6 +790,7 @@ impl Default for StlDriverConfig {
             stop_sign: StopSign::default(),
             crosswalk: Crosswalk::default(),
             road_users: RoadUsers::default(),
+            keep_lateral: KeepLateral::default(),
             steering: Steering::default(),
             route_table_ds_m: 1.0,
             route_table_margin_m: 20.0,
@@ -954,7 +960,7 @@ impl StlDriverConfig {
     }
 
     /// Each section's own checks, by the name of the section.
-    fn section_checks(&self) -> [(&'static str, Result<(), Error>); 10] {
+    fn section_checks(&self) -> [(&'static str, Result<(), Error>); 11] {
         [
             ("horizon", self.horizon.validate()),
             ("limits", self.limits.validate()),
@@ -965,6 +971,7 @@ impl StlDriverConfig {
             ("stop_sign", self.stop_sign.validate()),
             ("crosswalk", self.crosswalk.validate()),
             ("road_users", self.road_users.validate()),
+            ("keep_lateral", self.keep_lateral.validate()),
             ("steering", self.steering.validate()),
         ]
     }

@@ -24,6 +24,7 @@ pub mod frenet;
 pub mod geometry;
 pub mod hook;
 pub mod jsonf;
+pub mod keep_lateral;
 pub mod oncoming;
 pub mod optimizer;
 pub mod passing;

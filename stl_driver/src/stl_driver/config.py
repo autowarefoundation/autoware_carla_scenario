@@ -33,6 +33,7 @@ __all__ = [
     "Horizon",
     "Limits",
     "OptimizerConfig",
+    "KeepLateral",
     "Passing",
     "RoadUsers",
     "STLDriverConfig",
@@ -221,6 +222,7 @@ _SECTIONS: dict[str, str | None] = {
     "StopSign": "stop_sign",
     "Crosswalk": "crosswalk",
     "RoadUsers": "road_users",
+    "KeepLateral": "keep_lateral",
     "Steering": "steering",
     "STLDriverConfig": None,
 }
@@ -1131,6 +1133,61 @@ class RoadUsers:
 
 
 @dataclass(frozen=True)
+class KeepLateral:
+    """A requirement's least sideways gap from each kind of road user abreast
+    of the ego, or else the speed the ego keeps under (``core/src/
+    keep_lateral.rs``; ``docs/RULES.md``, ``keep_lateral``). The scenario's --
+    its specification, as its requirements map them -- never the driver's:
+    every one is ``None``, no rule, by default.
+
+    For each kind (``vehicle``, ``bicycle``, ``motorcycle``, ``pedestrian``)
+    and each way it comes abreast (``behind``: coming up faster along the
+    route than the ego; ``ahead``: caught up by the ego), both or neither:
+
+    * ``<kind>_<from>_gap_m`` -- the least gap, edge to edge across the
+      route, m;
+    * ``<kind>_<from>_or_speed_mps`` -- the speed the ego keeps under,
+      without that gap, while one is abreast of it, m/s.
+    """
+
+    vehicle_behind_gap_m: float | None = _default("keep_lateral", "vehicle_behind_gap_m")
+    vehicle_behind_or_speed_mps: float | None = _default(
+        "keep_lateral", "vehicle_behind_or_speed_mps"
+    )
+    vehicle_ahead_gap_m: float | None = _default("keep_lateral", "vehicle_ahead_gap_m")
+    vehicle_ahead_or_speed_mps: float | None = _default(
+        "keep_lateral", "vehicle_ahead_or_speed_mps"
+    )
+    bicycle_behind_gap_m: float | None = _default("keep_lateral", "bicycle_behind_gap_m")
+    bicycle_behind_or_speed_mps: float | None = _default(
+        "keep_lateral", "bicycle_behind_or_speed_mps"
+    )
+    bicycle_ahead_gap_m: float | None = _default("keep_lateral", "bicycle_ahead_gap_m")
+    bicycle_ahead_or_speed_mps: float | None = _default(
+        "keep_lateral", "bicycle_ahead_or_speed_mps"
+    )
+    motorcycle_behind_gap_m: float | None = _default("keep_lateral", "motorcycle_behind_gap_m")
+    motorcycle_behind_or_speed_mps: float | None = _default(
+        "keep_lateral", "motorcycle_behind_or_speed_mps"
+    )
+    motorcycle_ahead_gap_m: float | None = _default("keep_lateral", "motorcycle_ahead_gap_m")
+    motorcycle_ahead_or_speed_mps: float | None = _default(
+        "keep_lateral", "motorcycle_ahead_or_speed_mps"
+    )
+    pedestrian_behind_gap_m: float | None = _default("keep_lateral", "pedestrian_behind_gap_m")
+    pedestrian_behind_or_speed_mps: float | None = _default(
+        "keep_lateral", "pedestrian_behind_or_speed_mps"
+    )
+    pedestrian_ahead_gap_m: float | None = _default("keep_lateral", "pedestrian_ahead_gap_m")
+    pedestrian_ahead_or_speed_mps: float | None = _default(
+        "keep_lateral", "pedestrian_ahead_or_speed_mps"
+    )
+
+    def __post_init__(self) -> None:
+        _validate(self)
+
+
+@dataclass(frozen=True)
 class Steering:
     """The ego's steering, as its vehicle's physics control gives it
     (``core/src/steering.rs``): never the driver's, every one ``None`` by
@@ -1192,6 +1249,9 @@ class STLDriverConfig:
     crosswalk: Crosswalk = field(default_factory=Crosswalk)
     #: What other road users may do sideways (RSS lateral; none by default).
     road_users: RoadUsers = field(default_factory=RoadUsers)
+    #: A requirement's least gap beside each kind of road user abreast of
+    #: the ego, or the speed kept under without it (none by default).
+    keep_lateral: KeepLateral = field(default_factory=KeepLateral)
     #: The ego's steering, as its physics control gives it (none by default).
     steering: Steering = field(default_factory=Steering)
 

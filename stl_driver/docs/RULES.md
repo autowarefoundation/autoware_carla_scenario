@@ -229,6 +229,24 @@ The published route has to reach the junction's exit for the turn to be seen
 more). The debug scalar
 `zone_speed_limit_mps` is the limit at the ego while a zone is ahead.
 
+A requirement may ask the ego to keep a gap beside a kind of road user while
+abreast of it, or else to go slowly (`keep_lateral`, none by default: the
+values are the scenario's, never the driver's). Japan's Road Traffic Act
+art. 18(3) asks a vehicle passing a cyclist to keep a sufficient interval or
+else go at a safe speed for the interval it has; the National Police
+Agency's guidance puts that at about 1 m, or else 20 to 30 km/h. Each rule is
+`<kind>_<from>_gap_m` with `<kind>_<from>_or_speed_mps`, for `vehicle`,
+`bicycle`, `motorcycle` and `pedestrian`, `from` being `behind` (coming up
+faster along the route than the ego) or `ahead` (one the ego catches up);
+given both, either way. Where a road user of such a kind is less than the gap
+from the ego's side now -- edge to edge across the route -- and comes abreast
+of the ego's box within the horizon, the route ahead is a hard zone at the
+rule's speed from where the ego would be when it comes abreast, braking to
+that speed at `limits.pace_decel_mps2` (`keep_lateral::zone`), on to the end
+of the plan; laid again every step, it goes once the road user is past or
+the gap is kept. The ego does not move away to make the gap; a pass round a
+stopped one keeps `passing.side_margin_m`.
+
 ### `no_reverse` — hard, weight 4, margin 0.5
 ```
 □ (speed > -0.05)
