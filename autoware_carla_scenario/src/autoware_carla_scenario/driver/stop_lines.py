@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Dict, List, Optional, Tuple, cast
+from typing import TYPE_CHECKING, Dict, List, Optional, Set, Tuple, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -76,6 +76,19 @@ def stop_waypoints(light: "carla.TrafficLight") -> List["carla.Waypoint"]:
     except (RuntimeError, AttributeError):
         logger.debug("get_stop_waypoints() unavailable", exc_info=True)
         return []
+
+
+def _lane_key(waypoint: "carla.Waypoint") -> Tuple[int, Optional[int], int]:
+    """``(road_id, section_id, lane_id)`` of *waypoint*: the lane it is on.
+
+    ``section_id`` is ``None`` where it is not an integer.
+    """
+    section = getattr(waypoint, "section_id", None)
+    return (
+        int(waypoint.road_id),
+        section if isinstance(section, int) else None,
+        int(waypoint.lane_id),
+    )
 
 
 def junction_mouth(stop: "carla.Waypoint") -> "carla.Waypoint":
@@ -360,6 +373,11 @@ class StopLines:
         up by its stop waypoints only where its signal names no lane, or no
         OpenDRIVE road network is loaded.
 
+        Each lane is named once, the first of its waypoints kept: a
+        ``<signal>`` and its ``<signalReference>`` elements often name the same
+        approach lane (most signals of CARLA's Town maps do), as the
+        simulator's stop waypoints do not.
+
         The signal's waypoints are cached by the light's actor id: lights do
         not move.  The stop waypoints are asked for at each call, as before;
         the two callers cache what they make of them.
@@ -368,6 +386,7 @@ class StopLines:
         cached = self._light_stops.get(key)
         if cached is None:
             cached = []
+            seen: Set[Tuple[int, Optional[int], int]] = set()
             signals = self._signal_lanes()
             lanes: Tuple[Tuple[str, int, float], ...] = ()
             if signals:
@@ -382,7 +401,10 @@ class StopLines:
                     logger.debug("get_waypoint_xodr() unavailable", exc_info=True)
                     waypoint = None
                 if waypoint is not None:
-                    cached.append(waypoint)
+                    lane = _lane_key(waypoint)
+                    if lane not in seen:
+                        seen.add(lane)
+                        cached.append(waypoint)
             self._light_stops[key] = cached
         return cached if cached else stop_waypoints(light)
 

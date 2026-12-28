@@ -699,7 +699,6 @@ def test_the_renderer_delegates_to_one_stop_lines_per_builder() -> None:
     builder = RendererDataBuilder(world, world.ego, DriverClientConfig())
     assert isinstance(builder._stop_lines, stop_lines.StopLines)
     assert builder._stop_lines._map is builder._map
-    assert renderer.stop_waypoints is stop_lines.stop_waypoints
 
 
 def test_a_light_s_stop_points_are_cached_by_its_actor_id() -> None:

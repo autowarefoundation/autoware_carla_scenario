@@ -54,7 +54,7 @@ from .actor_visibility import ActorFootprint, visible_actors
 from .base import DriverClientConfig, PolicyStep
 from .geometry import Pose
 from .observation import to_local_pose, to_local_vector
-from .stop_lines import StopLines, stop_waypoints
+from .stop_lines import StopLines
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -297,9 +297,16 @@ class RendererDataBuilder:
     def _traffic_lights(self) -> List[carla_driver_pb2.TrafficLight]:
         """Every light in the world with its state now -- the map's dynamic layer.
 
-        Where to stop for each is cached: lights do not move.  The stop points are
-        CARLA's stop waypoints as they are, named by OpenDRIVE road, lane section
-        and lane, which is how the policy finds them in its map file.
+        Where to stop for each is cached: lights do not move.  The stop points
+        are on the lanes the driver's own walk stops for the light
+        (:meth:`StopLines.light_stops
+        <autoware_carla_scenario.driver.stop_lines.StopLines.light_stops>`): those
+        its OpenDRIVE signal names, or CARLA's stop waypoints where it names none
+        or no road network is loaded.  A far-side head's stop waypoint lies past
+        the junction, on another approach, so a policy reading the raw ones would
+        put the light on the wrong approach (#4382).  Each point is the waypoint
+        as it is, named by OpenDRIVE road, lane section and lane, which is how
+        the policy finds it in its map file.
         """
         if self._lights is None:
             lights: List[
@@ -320,7 +327,7 @@ class RendererDataBuilder:
                                     to_local_pose(waypoint.transform).position
                                 ),
                             )
-                            for waypoint in stop_waypoints(light)
+                            for waypoint in self._stop_lines.light_stops(light)
                         ],
                     )
                 )
