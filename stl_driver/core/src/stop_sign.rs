@@ -24,10 +24,10 @@ pub struct StopSign {
     /// standstill (`STANDSTILL_SPEED_MPS` in autoware_carla_scenario).
     #[serde(with = "crate::jsonf::num")]
     pub standstill_mps: f64,
-    /// How far short of where it stops for the line (`stop_line_margin_m`
-    /// before it) a standstill still counts as at the line, m: one further
-    /// back -- behind a vehicle queueing at it -- does not, and the vehicle
-    /// moves up and stops again.
+    /// How far short of where it stops for the line (its front at the line,
+    /// `Limits::ego_front_m` ahead of the rear axle) a standstill still counts
+    /// as at the line, m: one further back -- behind a vehicle queueing at
+    /// it -- does not, and the vehicle moves up and stops again.
     #[serde(with = "crate::jsonf::num")]
     pub at_line_m: f64,
 }
@@ -118,8 +118,8 @@ impl StopSignMemory {
 /// the route is seen to cross it until the ego has stood at it -- at or
 /// under `standstill_mps`, within `at_line_m` of where it stops for it --
 /// for `dwell_s`; that line is then done with. The stop is placed as a red
-/// light's is ([`stop_short_of`]): `stop_line_margin_m` short of the line,
-/// which keeps the front of the ego behind it.
+/// light's is ([`stop_short_of`]): `Limits::ego_front_m` short of the line,
+/// the front of the ego at it.
 #[allow(clippy::too_many_arguments)]
 pub fn read_stop_line(
     observed: &[StopLineObservation],
@@ -206,8 +206,8 @@ mod tests {
             &mut memory,
         );
         assert!(reading.active);
-        assert_eq!(reading.margin_m, config.limits.stop_line_margin_m);
-        assert!((reading.stop_station_m - 26.0).abs() < 1e-9);
+        assert_eq!(reading.margin_m, config.limits.ego_front_m());
+        assert!((reading.stop_station_m - (30.0 - config.limits.ego_front_m())).abs() < 1e-9);
     }
 
     #[test]
@@ -293,11 +293,11 @@ mod tests {
         let mut memory = StopSignMemory::default();
         // The first is behind the reference point.
         let reading = read_stop_line(&lines, &straight(), 12.0, &config, 5.0, 0.0, 0, &mut memory);
-        assert!((reading.stop_station_m - 26.0).abs() < 1e-9);
+        assert!((reading.stop_station_m - (30.0 - config.limits.ego_front_m())).abs() < 1e-9);
         // The second done with: the third.
         memory.last_stopped = Some(lines[1].position);
         let reading = read_stop_line(&lines, &straight(), 27.0, &config, 0.0, 0.0, 0, &mut memory);
-        assert!((reading.stop_station_m - 56.0).abs() < 1e-9);
+        assert!((reading.stop_station_m - (60.0 - config.limits.ego_front_m())).abs() < 1e-9);
     }
 
     #[test]

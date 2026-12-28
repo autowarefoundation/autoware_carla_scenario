@@ -34,7 +34,7 @@ from autoware_carla_scenario.route.model import (
     parse_route_search,
 )
 from autoware_carla_scenario.route.search import find_route_matches, lane_shape
-from autoware_carla_scenario.route.stop_index import STOP_LINE_WINDOW_M
+from autoware_carla_scenario.route.stop_index import light_clearance_m
 from autoware_carla_scenario.authoring.hydra_config import ROUTE_EXCLUDED_KEYS
 from autoware_carla_scenario.sweeper import expand as expand_module
 from autoware_carla_scenario.sweeper.expand import expand_route, expand_sweep
@@ -902,27 +902,68 @@ class TestLanes:
         ]
         assert matches[0].start_s == 0.0  # 100 m: the whole road
 
-    def test_a_last_segment_ends_at_a_stop_line_within_the_window_of_its_end(
+    def test_a_last_segment_ends_at_a_stop_line_short_of_its_end(
         self, road: tuple[Any, Any]
     ) -> None:
-        """W_IN2's light has its stop line 48 m along it.  A segment from the
-        start of the road, W_IN1, that ends 30 m into W_IN2 is 18 m short of
-        it and has none; one that would end 45 m in, 3 m short of it, is so
-        near that the ego stops for the light before it reaches the end
-        (#3776): it is ended STOP_LINE_WINDOW_M short of the line, 43 m in,
-        and still ends at it; one ending 49 m in has passed it by 1 m
-        (#2807)."""
+        """W_IN2's light has its stop line 48 m along it, and W_IN2 holds the
+        light.  A segment from the start of the road, W_IN1, that ends 30 m
+        into W_IN2 is 18 m short of it and has none; one that would end 45 m
+        in is still 3 m short of it, and no line past a segment's end counts
+        unless it is the line of the way in -- it has none, and is ended
+        light_clearance_m() short of the line, 44.65 m in (#3776).  One
+        ending 49 m in has passed it by 1 m, within light_clearance_m()
+        (#2807), and one ending at W_IN2's end, where it leads into the
+        junction, ends at the line W_IN2 holds however far back it lies."""
         road_in = (rm.W_IN1, rm.W_IN2)
         assert _ends(road, 80.0, traffic_light_stop_line="yes") == []
         assert (road_in, 30.0) in _ends(road, 80.0, traffic_light_stop_line="no")
-        assert _ends(road, 95.0, traffic_light_stop_line="yes") == [
-            (road_in, 48.0 - STOP_LINE_WINDOW_M)
-        ]
-        assert (road_in, 45.0) not in _ends(road, 95.0, traffic_light_stop_line="no")
+        assert _ends(road, 95.0, traffic_light_stop_line="yes") == []
+        assert (road_in, round(48.0 - light_clearance_m(), 6)) in _ends(
+            road, 95.0, traffic_light_stop_line="no"
+        )
         assert _ends(road, 99.0, traffic_light_stop_line="yes") == [(road_in, 49.0)]
         assert (road_in, 49.0) not in _ends(road, 99.0, traffic_light_stop_line="no")
+        assert _ends(road, 100.0, traffic_light_stop_line="yes") == [(road_in, 50.0)]
         # A traffic light's stop line is no stop line no light governs.
         assert _ends(road, 99.0, stop_line="yes") == []
+
+    def test_a_long_ego_s_route_is_ended_further_short_and_still_at_the_line(
+        self,
+    ) -> None:
+        """The W approach's light has its stop line 1.5 m into the junction,
+        the line of the way in: a segment ending at W_IN2's end ends at it,
+        read at the junction's entry.  An 8.184 m vehicle.fuso.mitsubishi's
+        origin rests 5.092 m short of the line (half its length, and the 1 m
+        the driver may settle short of its stop): its route is ended that far
+        short of the entry the line is read at, 44.908 m into W_IN2, the
+        nominal car's 3.35 m short, and either still ends at the light's
+        line.  A segment ending 1 m short of W_IN2's end does not: it is not
+        at the way in, and the line is past it."""
+        lanelet_map = rm.crossroads(junction_stop_x=-8.5)
+        road = (lanelet_map, rm.routing_graph(lanelet_map))
+        road_in = (rm.W_IN1, rm.W_IN2)
+        clearance = light_clearance_m(8.184)
+        assert clearance == pytest.approx(5.092)
+
+        def ends(length_max: float, **search: Any) -> list[tuple[Any, float]]:
+            matches = _find(
+                road,
+                segments=[
+                    _lane(length={"max": length_max}, traffic_light_stop_line="yes")
+                ],
+                **search,
+            )
+            return [
+                (m.lanelet_ids, round(m.end_s, 6))
+                for m in matches
+                if m.lanelet_ids == road_in
+            ]
+
+        assert ends(100.0, ego_length_m=8.184) == [
+            (road_in, round(50.0 - clearance, 6))
+        ]
+        assert ends(100.0) == [(road_in, round(50.0 - light_clearance_m(), 6))]
+        assert ends(99.0) == []
 
     @pytest.mark.parametrize(
         ("stop_x", "reached"),
@@ -972,12 +1013,12 @@ class TestLanes:
     ) -> None:
         """A last segment run to its last lanelet's end stops where the
         junction after it starts: at a stop line a junction lanelet owns at
-        its entry.  Its light's, it ends STOP_LINE_WINDOW_M short of that
+        its entry.  Its light's, it ends light_clearance_m() short of that
         entry, where the ego stopping for the light still reaches it.  Cut
         short part-way, it reads its last lanelet only:
         :meth:`test_a_last_segment_cut_short_reaches_no_stop_line_past_its_end`."""
         # W_IN2's end, 50 m in, is the lit junction's entry.
-        into_w = ((rm.W_IN1, rm.W_IN2), 50.0 - STOP_LINE_WINDOW_M)
+        into_w = ((rm.W_IN1, rm.W_IN2), round(50.0 - light_clearance_m(), 6))
         assert into_w in _ends(junction_stops, 100.0, traffic_light_stop_line="yes")
         assert into_w not in _ends(junction_stops, 100.0, traffic_light_stop_line="no")
         # S_IN runs to the stop sign's line, 0.5 m into the junction.
@@ -1767,15 +1808,16 @@ class TestNishishinjuku:
             assert way.turn == "right"
 
     @pytest.mark.parametrize("key", ["stop_line", "traffic_light_stop_line"])
-    def test_a_last_segment_ends_within_the_window_of_its_stop_line(
+    def test_a_last_segment_ends_at_its_stop_line(
         self, nishishinjuku: tuple[Any, Any], key: str
     ) -> None:
-        """A last segment asking for a stop line ends within
-        :data:`STOP_LINE_WINDOW_M` of one (a line at a junction's entry read
-        at that entry), cut short or run to a junction (#3776)."""
+        """A last segment asking for a stop line ends at one, cut short or run
+        to a junction (#3776): the line of the junction's way in it leads
+        into (wherever along its last lanelet, or at the junction's entry),
+        or one no more than light_clearance_m() short of where it ends and
+        not past it."""
         from autoware_carla_scenario.route.geometry import MapFeatures
         from autoware_carla_scenario.route.stop_index import (
-            STOP_LINE_WINDOW_M,
             TRAFFIC_LIGHT,
             UNSIGNALISED_KINDS,
         )
@@ -1789,20 +1831,24 @@ class TestNishishinjuku:
         assert matches
         features = MapFeatures(*nishishinjuku)
         kinds = UNSIGNALISED_KINDS if key == "stop_line" else {TRAFFIC_LIGHT}
+        clearance = light_clearance_m()
         for match in matches:
             ids = match.segments[-1].lanelet_ids
             way: list[Any] = [features.lanelet(i) for i in ids]
             end = sum(features.length(ll) for ll in way[:-1]) + match.end_s
-            found = features.stop_lines.next_stop_line(
-                way,
-                max(0.0, end - STOP_LINE_WINDOW_M),
-                kinds=kinds,
-                then_any=True,
-                boundary=True,
+            # Ended short of a light: read where it ended before, at the
+            # way in (the end of its last lanelet).
+            full = sum(features.length(ll) for ll in way)
+            found = features.stop_lines.ending_at(
+                way, end, clearance, then_any=True, kinds=kinds
+            ) or features.stop_lines.ending_at(
+                way, full, clearance, then_any=True, kinds=kinds
             )
-            assert found is not None, (match.lanelet_ids, match.end_s)
-            gap = max(0.0, end - STOP_LINE_WINDOW_M) + found.distance - end
-            assert abs(gap) <= STOP_LINE_WINDOW_M + 1e-6, (match.lanelet_ids, gap)
+            assert found, (match.lanelet_ids, match.end_s)
+            assert all(0.0 <= short for short, _record in found.values()), (
+                match.lanelet_ids,
+                found,
+            )
         keys = [(m.lanelet_ids, m.start_s, m.end_s) for m in matches]
         assert keys == sorted(keys)
         assert [m.index for m in matches] == list(range(len(matches)))

@@ -453,9 +453,13 @@ class LaneSegmentSpec:
         shape: ``straight``, ``curved_left`` or ``curved_right`` by its net
             heading change (:data:`STRAIGHT_MAX_TURN_DEG`); ``any``.
         stop_line: Whether the segment ends at a stop line no traffic
-            light governs (a stop sign's or a road marking's): one within
-            :data:`~.stop_index.STOP_LINE_WINDOW_M` either side of its end
-            (:meth:`~.stop_index.StopLineIndex.next_stop_line`).
+            light governs (a stop sign's or a road marking's)
+            (:meth:`~.stop_index.StopLineIndex.ending_at`): the line of the
+            way into the junction it leads into (a junction entry line, or
+            one across its last lanelet whose element that lanelet or the
+            junction's first lanelet holds), or another lying no more than
+            :func:`~.stop_index.light_clearance_m` of the ego's length short
+            of its end, and not past it.
         traffic_light_stop_line: Whether it ends at a traffic light's stop
             line, read the same way.
         private: Whether its lanelets lie in a private area (a car park, a
@@ -1111,6 +1115,14 @@ class RouteSearchSpec:
             spawn and its goal, outside junctions, is narrower than this
             cannot place that road user (:func:`~.frame.road_users_fit`).
             ``None`` checks no width.
+        ego_length_m: The length (m) of the ego the route has to stop: a
+            specified ego's, or the box of the vehicle the ego is driven as,
+            set the same way.  The route's end and the ego's goal are kept
+            half of it, plus the gap the driver may settle short of its stop,
+            short of where the ego stops for a traffic light
+            (:func:`~.stop_index.light_clearance_m`): where its origin, which
+            the route's checks measure, comes to rest with its front at the
+            line.  ``None`` takes the driver's nominal 4.7 m car.
     """
 
     segments: tuple["LaneSegmentSpec | JunctionSegmentSpec", ...]
@@ -1126,6 +1138,7 @@ class RouteSearchSpec:
     timeout: Optional[RouteTimeoutSpec] = None
     ego_width_m: Optional[float] = None
     road_user_width_m: Optional[float] = None
+    ego_length_m: Optional[float] = None
 
     def timeout_seconds(self, match: "RouteMatch") -> Optional[float]:
         """The timeout of a case on *match* (:attr:`timeout`), from the
@@ -1188,6 +1201,7 @@ _SEARCH_KEYS = {
     "timeout",
     "ego_width_m",
     "road_user_width_m",
+    "ego_length_m",
 }
 
 
@@ -1241,6 +1255,7 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
         timeout=_parse_route_timeout(raw.get("timeout")),
         ego_width_m=_ego_width(raw.get("ego_width_m")),
         road_user_width_m=_width("road_user_width_m", raw.get("road_user_width_m")),
+        ego_length_m=_width("ego_length_m", raw.get("ego_length_m")),
     )
 
 
@@ -1258,12 +1273,12 @@ def _width(name: str, value: Any) -> Optional[float]:
     if isinstance(value, bool) or (isinstance(value, str) and not value.strip()):
         raise ValueError(f"{name} must be a number, got {value!r}")
     try:
-        width = float(value)
+        size = float(value)
     except (TypeError, ValueError):
         raise ValueError(f"{name} must be a number, got {value!r}") from None
-    if not math.isfinite(width) or width <= 0.0:
+    if not math.isfinite(size) or size <= 0.0:
         raise ValueError(f"{name} must be finite and above 0, got {value!r}")
-    return width
+    return size
 
 
 def _search_number(name: str, value: Any) -> Optional[int]:

@@ -2117,6 +2117,12 @@ class RouteSearch(_Node):
             narrower than this is skipped, as one too narrow for the ego is
             (#4339).  May be an expression over the document's parameters.
             ``None`` checks no width.
+        ego_length_m: The length (m) of the ego the route has to stop, set
+            the same way: the route's end and the goal are kept half of it,
+            plus the gap the driver may settle short of its stop, short of
+            where the ego stops for a traffic light, so the ego (its origin,
+            which the route's checks measure) still reaches them stopped for
+            a red light.  ``None`` takes the driver's nominal 4.7 m car.
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)
@@ -2133,6 +2139,7 @@ class RouteSearch(_Node):
     timeout: Optional[RouteTimeout] = None
     ego_width_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
     road_user_width_m: Optional[PositiveNumberOrExpression] = None
+    ego_length_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
 
     @field_validator(
         "match_index", "max_matches", "seed", "ego_spawn_d_lane", mode="before"
@@ -2152,6 +2159,7 @@ class RouteSearch(_Node):
         "ego_goal_margin",
         "ego_width_m",
         "road_user_width_m",
+        "ego_length_m",
         mode="before",
     )(_refuse_bool)
     _read_side = field_validator("ego_spawn_side", mode="before")(

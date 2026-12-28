@@ -207,11 +207,14 @@ pub fn read_traffic_light(
 }
 
 /// Where to stop for a line `distance_m` ahead, at `line_xy` in the local
-/// frame (`None` when it cannot be placed): `stop_line_margin_m` short of
-/// it, less what the vehicle can no longer stop short of, and no more than a
-/// margin that gave way for the same line last step (`previous`). The stop
-/// station of a red light (`read_traffic_light`) and of a stop line without
-/// one (`stop_sign::read_stop_line`) alike.
+/// frame (`None` when it cannot be placed): `Limits::ego_front_m` short of
+/// it, the rear axle (where `distance_m` and stations are measured) to the
+/// front bumper, so the front stops at the line; less what the vehicle can
+/// no longer stop short of, and no more than a margin that gave way for the
+/// same line last step (`previous`). The stop station of a red light
+/// (`read_traffic_light`), of a stop line without one
+/// (`stop_sign::read_stop_line`), of a crosswalk (`crosswalk::read_crosswalk`)
+/// and of a hook (`hook::read_hook`) alike.
 pub fn stop_short_of(
     distance_m: f64,
     line_xy: Option<P2>,
@@ -222,7 +225,7 @@ pub fn stop_short_of(
     previous: Option<&TrafficLight>,
 ) -> TrafficLight {
     let stoppable = (distance_m - limits.stop_room_m(speed_mps, accel_mps2)).max(0.0);
-    let mut margin = limits.stop_line_margin_m.min(stoppable);
+    let mut margin = limits.ego_front_m().min(stoppable);
     if let (Some(xy), Some(prev)) = (line_xy, previous) {
         if let (true, Some(prev_xy)) = (prev.active, prev.line_xy) {
             if dist(prev_xy, xy) <= SAME_STOP_LINE_M {

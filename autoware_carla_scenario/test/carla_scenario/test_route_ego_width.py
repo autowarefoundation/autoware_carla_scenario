@@ -81,6 +81,22 @@ class TestTheSearch:
             "ego_width_m" not in RouteSearch.model_validate(_STRAIGHT).to_sweep_dict()
         )
 
+    def test_it_reads_the_length_as_it_reads_the_width(self) -> None:
+        """``ego_length_m`` (how far short of a traffic light the route ends,
+        :func:`~autoware_carla_scenario.route.stop_index.light_clearance_m`)
+        is read, checked and handed on as ``ego_width_m`` is."""
+        spec = parse_route_search({**_STRAIGHT, "ego_length_m": 8.184})
+        assert spec.ego_length_m == pytest.approx(8.184)
+        assert parse_route_search(_STRAIGHT).ego_length_m is None
+        for bad in (0, -1.0, float("nan"), float("inf"), True, "", "x"):
+            with pytest.raises(ValueError, match="ego_length_m"):
+                parse_route_search({**_STRAIGHT, "ego_length_m": bad})
+        route = RouteSearch.model_validate({**_STRAIGHT, "ego_length_m": 8.184})
+        assert parse_route_search(route.to_sweep_dict()).ego_length_m == 8.184
+        assert (
+            "ego_length_m" not in RouteSearch.model_validate(_STRAIGHT).to_sweep_dict()
+        )
+
 
 class TestPlacing:
     def test_the_narrowest_lane_is_the_lane_width_outside_the_junction(

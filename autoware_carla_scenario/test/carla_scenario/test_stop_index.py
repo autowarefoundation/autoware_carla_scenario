@@ -31,11 +31,12 @@ from autoware_carla_scenario.route.model import (  # noqa: E402
 )
 from autoware_carla_scenario.route.search import find_route_matches  # noqa: E402
 from autoware_carla_scenario.route.stop_index import (  # noqa: E402
+    NOMINAL_EGO_LENGTH_M,
     ROAD_MARKING,
-    STOP_LINE_WINDOW_M,
-    STOP_MARGIN_M,
+    STOP_GAP_M,
     STOP_SIGN,
     TRAFFIC_LIGHT,
+    light_clearance_m,
     stop_line_kind,
 )
 from autoware_carla_scenario.sweeper.constraints import (  # noqa: E402
@@ -237,6 +238,35 @@ def test_the_next_stop_line_ahead(road: dict[str, Any]) -> None:
     assert index.next_stop_line([road["J2"]], 6.0, kinds=(STOP_SIGN,)) is None
 
 
+def test_a_lane_ends_at_the_lines_tied_to_its_way_in(road: dict[str, Any]) -> None:
+    """A lane ending at A's end leads into the junction at J1: it ends at
+    the light's entry line (read at the junction's entry) and at the road
+    marking J1 holds, drawn on A 1 m before J1's start, by the map's
+    association and no distance.  Ended short of A's end, a line counts only
+    lying no more than the clearance short of where it ends, none past it;
+    with no way on asked, the junction it leads into is not known."""
+    index = road["features"].stop_lines
+    a = road["A"]
+
+    def kinds(end: float, clearance: float, **way: Any) -> dict[str, float]:
+        return {
+            kind: round(short, 6)
+            for kind, (short, _record) in index.ending_at(
+                [a], end, clearance, **way
+            ).items()
+        }
+
+    assert kinds(30.0, 0.0, then_any=True) == {TRAFFIC_LIGHT: 0.0, ROAD_MARKING: 1.0}
+    assert kinds(30.0, 0.0, into=[road["J1"], road["J2"]]) == {
+        TRAFFIC_LIGHT: 0.0,
+        ROAD_MARKING: 1.0,
+    }
+    assert kinds(30.0, 0.0) == {}
+    assert kinds(29.5, 0.0, then_any=True) == {}
+    assert kinds(29.5, 1.0, then_any=True) == {ROAD_MARKING: 0.5}
+    assert kinds(28.0, 5.0, then_any=True) == {}
+
+
 def _find(road: dict[str, Any], **lane: Any) -> list[tuple[int, ...]]:
     search = parse_route_search(
         {
@@ -266,23 +296,29 @@ def test_a_lane_ends_at_the_entry_line_of_a_second_junction_lanelet(
 
 
 def test_the_goal_is_kept_clear_of_a_light_s_line(road: dict[str, Any]) -> None:
-    """A route ending 36 m along, 2 m short of the light's line: a vehicle
-    stopping 4 m short of the line never reaches it, so the goal is put
-    STOP_LINE_WINDOW_M before the line."""
+    """A route ending 36 m along, 2 m short of the light's line: the ego's
+    origin, resting up to half its length plus 1 m short of the line, never
+    reaches it, so the goal is put light_clearance_m() before the line."""
     ids = (road["A"].id, road["J1"].id, road["J2"].id)
     match = RouteMatch(ids, 0.0, 3.0, (RouteSegmentMatch("lane", 0.0, 36.0, ids),))
     features = road["features"]
     frame = RouteFrame(match, road["map"], features.graph, features=features)
     _spawn, goal = ego_placement(frame, 5.0, True, 0.0)
-    assert goal == frame.locate(38.0 - STOP_LINE_WINDOW_M)
+    clearance = light_clearance_m()
+    assert goal == frame.locate(38.0 - clearance)
     # The light governs at the junction's entry, x = 30, where its line is
-    # read from before it: a goal 4 m short of that entry is put
-    # STOP_LINE_WINDOW_M short of it.
-    _spawn, goal = ego_placement(frame, 5.0, True, 10.0)
-    assert goal == (road["A"].id, pytest.approx(30.0 - STOP_LINE_WINDOW_M))
+    # read from before it: a goal 2 m short of that entry is put
+    # light_clearance_m() short of it.
+    _spawn, goal = ego_placement(frame, 5.0, True, 8.0)
+    assert goal == (road["A"].id, pytest.approx(30.0 - clearance))
     # Far enough short of it, the goal stays where the margin puts it.
     _spawn, goal = ego_placement(frame, 5.0, True, 12.0)
     assert goal == (road["A"].id, pytest.approx(24.0))
+    # A bus (8.184 m) rests further short: its goal is put 5.092 m short.
+    _spawn, goal = ego_placement(frame, 5.0, True, 10.0, ego_length_m=8.184)
+    assert goal == (road["A"].id, pytest.approx(30.0 - 5.092))
+    _spawn, goal = ego_placement(frame, 5.0, True, 10.0)
+    assert goal == (road["A"].id, pytest.approx(26.0))
 
 
 def test_each_kind_s_nearest_is_read_in_one_walk(road: dict[str, Any]) -> None:
@@ -372,13 +408,16 @@ def test_a_light_without_a_line_is_stopped_for_where_its_lanelet_is_entered(
     # From inside the junction, past its entry: R's, at R's end.
     assert index.next_light_stop([p, q], 40.0) == pytest.approx(40.0)
     assert index.next_light_stop([p, q, r], 70.0, horizon=5.0) is None
-    # A route ending at Q's entry is ended STOP_LINE_WINDOW_M short of it;
-    # one past R's end is clear.
-    assert index.clear_of_lights([p], 30.0) == pytest.approx(30.0 - STOP_LINE_WINDOW_M)
-    assert index.clear_of_lights([p, q, r], 78.0) == pytest.approx(
-        80.0 - STOP_LINE_WINDOW_M
+    # A route ending at Q's entry is ended the clearance short of it; one
+    # past R's end is clear.
+    clearance = light_clearance_m()
+    assert index.clear_of_lights([p], 30.0, clearance) == pytest.approx(
+        30.0 - clearance
     )
-    assert index.clear_of_lights([p, q, r, unlined["S"]], 85.0) == 85.0
+    assert index.clear_of_lights([p, q, r], 78.0, clearance) == pytest.approx(
+        80.0 - clearance
+    )
+    assert index.clear_of_lights([p, q, r, unlined["S"]], 85.0, clearance) == 85.0
 
 
 def test_a_route_ending_at_a_light_is_ended_short_of_it(
@@ -392,30 +431,27 @@ def test_a_route_ending_at_a_light_is_ended_short_of_it(
     graph = unlined["features"].graph
     matches = find_route_matches(spec, unlined["map"], graph)
     ends = {(m.lanelet_ids, round(m.end_s, 6)) for m in matches}
-    assert ((unlined["P"].id,), 30.0 - STOP_LINE_WINDOW_M) in ends
+    assert ((unlined["P"].id,), round(30.0 - light_clearance_m(), 6)) in ends
     assert ((unlined["P"].id,), 30.0) not in ends
     # Run on past R's light to the road's end, it is clear of it.
     assert ((unlined["R"].id, unlined["S"].id), 30.0) in ends
 
 
-def test_the_window_is_where_the_driver_comes_to_rest() -> None:
-    """STOP_LINE_WINDOW_M is how far short of a red light's line stl_driver
-    lets the vehicle come to rest: its stop margin, and the gap short of
-    that stop it may settle in (``liveness_stop_gap_m``)."""
+def test_the_clearance_is_where_the_driver_s_ego_comes_to_rest() -> None:
+    """stl_driver stops a red light's line less ``ego_front_m`` (its rear axle
+    to its front bumper: the front at the line), and lets the ego settle up to
+    ``liveness_stop_gap_m`` short of that stop.  Its origin, at its box's
+    centre, rests then no further short of the line than half its length plus
+    that gap: light_clearance_m.  STOP_GAP_M and NOMINAL_EGO_LENGTH_M are the
+    driver's defaults, which the framework cannot import."""
     config = pytest.importorskip("stl_driver.config")
     limits = config.Limits()
-    assert STOP_LINE_WINDOW_M == pytest.approx(
-        limits.stop_line_margin_m + limits.liveness_stop_gap_m
-    )
-    assert STOP_LINE_WINDOW_M - STOP_MARGIN_M == pytest.approx(
-        limits.liveness_stop_gap_m
-    )
-
-
-def test_the_stop_margin_is_the_driver_s() -> None:
-    """STOP_MARGIN_M is stl_driver's default ``stop_line_margin_m``, which
-    the framework cannot import (it does not depend on the driver)."""
-    from autoware_carla_scenario.route.stop_index import STOP_MARGIN_M
-
-    config = pytest.importorskip("stl_driver.config")
-    assert STOP_MARGIN_M == config.Limits().stop_line_margin_m
+    assert STOP_GAP_M == limits.liveness_stop_gap_m
+    assert NOMINAL_EGO_LENGTH_M == limits.ego_length_m
+    for length, centre in ((4.7, 1.4), (3.8, 1.58), (8.184, 1.711)):
+        ego = config.Limits(ego_length_m=length, ego_rear_axle_to_centre_m=centre)
+        # The stop, from the rear axle; the origin is `centre` ahead of it.
+        rest = ego.ego_front_m() + ego.liveness_stop_gap_m - centre
+        assert light_clearance_m(length) == pytest.approx(rest)
+    assert light_clearance_m() == pytest.approx(3.35)
+    assert light_clearance_m(8.184) == pytest.approx(5.092)
