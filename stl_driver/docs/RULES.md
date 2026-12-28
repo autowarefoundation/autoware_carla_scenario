@@ -670,9 +670,10 @@ segment, so a lead driving past the end keeps moving and an oncoming car
 passes behind the ego, rather than either stopping at the end it reached.
 
 **Road users coming up from behind keep their own gap.** A road user moving
-on along the route that is not yet clear ahead of the ego -- behind it,
-beside it, or still within reach of its front (a `Follower`,
-`perception::coming_from_behind`) -- answers for its own gap to the ego, as
+on along the route faster than the ego is going that is not yet clear ahead
+of the ego -- behind it, beside it, or still within reach of its front (a
+`Follower`, `perception::coming_from_behind`) -- answers for its own gap to
+the ego, as
 the follower does in traffic law: the ego only ever moves forward, and
 speeding up to stay ahead of it is never the answer. Its discs count for this
 rule (and for what obstructs the ego) only once, along the plan, it is clear
@@ -680,7 +681,10 @@ ahead of the ego's front, so that the ego must not then run into it; or where
 the ego moves across into its path -- sideways towards it by more than half a
 lane's half-width, or while turning through a junction (as the turn speed cap
 finds the turn, `turning::turn_span`, capped or not) with it beside the ego's
-path, its centre out past the ego's side when first seen.  There the ego
+path, its centre out past the ego's side when first seen.  One slower than the
+ego, which the ego is catching up -- a cyclist the bus overtakes -- is not a
+follower: the ego is the one coming up, and keeps its gap to it as to any
+obstacle.  There the ego
 turns across the path of whatever rides straight on beside it -- a cyclist on
 the inside of a turn, the classic left hook (right hook where traffic drives
 on the right) -- so it yields: it stays out of the junction until that road

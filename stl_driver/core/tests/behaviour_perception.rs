@@ -674,7 +674,35 @@ fn what_comes_up_from_behind_keeps_its_own_gap() {
     let radii: Vec<f64> = discs.iter().map(|d| d.1).collect();
     let expected: Vec<bool> = discs.iter().map(|d| d.2).collect();
     assert_eq!(
-        coming_from_behind(&centres, &radii, &table(), 0.0, &config),
+        coming_from_behind(&centres, &radii, &table(), 0.0, 0.0, &config),
         expected
+    );
+}
+
+#[test]
+fn what_the_ego_catches_up_is_not_coming_up_from_behind() {
+    // NBD-BREAR-1 #3 at 37.55 s, in the rig frame: a cyclist (2 discs of
+    // radius 0.5) at 3.9 m/s, 2.3 m to the left, 0.6 m ahead of the ego's
+    // front and still within reach of it, as the ego overtakes it at
+    // 6.5 m/s. It is the ego that comes up on it: the cyclist counts for
+    // `collision_free`. The same cyclist gaining on an ego at 3 m/s keeps
+    // its own gap.
+    let config = config();
+    let dt = config.horizon.step_s;
+    let front = config.limits.ego_front_m();
+    let centres: Vec<Vec<[f64; 2]>> = (1..=config.horizon.n_steps)
+        .map(|t| {
+            let x = front + 0.6 + 3.9 * t as f64 * dt;
+            vec![[x, 2.3], [x + 0.75, 2.3]]
+        })
+        .collect();
+    let radii = vec![0.5, 0.5];
+    assert_eq!(
+        coming_from_behind(&centres, &radii, &table(), 0.0, 6.5, &config),
+        vec![false, false]
+    );
+    assert_eq!(
+        coming_from_behind(&centres, &radii, &table(), 0.0, 3.0, &config),
+        vec![true, true]
     );
 }

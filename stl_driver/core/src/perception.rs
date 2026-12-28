@@ -1001,30 +1001,42 @@ pub fn standing_aside(
 
 /// `(A,)` whether a disc is a road user coming up from behind
 /// ([`crate::rollout::ActorRole::Follower`]): one moving on along the route
-/// and not yet clear ahead of the ego's front, or pushed out of the forecast
-/// for being behind the ego. Padding, and what stands still, are not.
+/// faster than the ego is going now (`ego_speed_mps`) and not yet clear
+/// ahead of the ego's front, or pushed out of the forecast for being behind
+/// the ego. Padding, and what stands still, are not. One the ego is
+/// catching up -- slower along the route than the ego, ahead of it or
+/// beside it -- is not coming up from behind: the ego is, and keeps its
+/// gap to it as to any obstacle.
 pub fn coming_from_behind(
     centres: &[Vec<P2>],
     radii: &[f64],
     table: &RouteTable,
     station0_m: f64,
+    ego_speed_mps: f64,
     config: &StlDriverConfig,
 ) -> Vec<bool> {
     let padding = [PADDING_DISTANCE_M, PADDING_DISTANCE_M];
     let (offsets, ego_radius) = config.ego_footprint();
     let clear_ahead = station0_m + config.limits.clear_ahead_m(&offsets, ego_radius);
+    let dt = config.horizon.step_s;
     (0..radii.len())
         .map(|k| {
             if radii[k] <= 0.0 {
                 return false;
             }
-            let mut seen = centres.iter().map(|row| row[k]).filter(|p| *p != padding);
-            match (centres.first(), seen.next()) {
-                (Some(first), _) if first[k] == padding => true,
-                (_, Some(first)) => {
+            let seen: Vec<(usize, P2)> = centres
+                .iter()
+                .enumerate()
+                .map(|(t, row)| (t, row[k]))
+                .filter(|(_, p)| *p != padding)
+                .collect();
+            match (centres.first(), seen.first(), seen.last()) {
+                (Some(first), _, _) if first[k] == padding => true,
+                (_, Some(&(t0, first)), Some(&(t1, last))) => {
                     let start = table.project(first).0;
-                    let end = seen.next_back().map_or(start, |p| table.project(p).0);
-                    start - radii[k] < clear_ahead && end - start > 0.5
+                    let end = table.project(last).0;
+                    let gaining = t1 > t0 && (end - start) / ((t1 - t0) as f64 * dt) > ego_speed_mps;
+                    start - radii[k] < clear_ahead && end - start > 0.5 && gaining
                 }
                 _ => false,
             }

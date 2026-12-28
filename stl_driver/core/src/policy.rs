@@ -1347,7 +1347,7 @@ impl StlDriver {
                 }
             }
         }
-        let following = coming_from_behind(&centres, &radii, table, *station0, config);
+        let following = coming_from_behind(&centres, &radii, table, *station0, input.speed_mps, config);
         let roles = excused
             .iter()
             .zip(following)
