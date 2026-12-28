@@ -691,7 +691,16 @@ def steer_command(angle_rad: float, config: ControlConfig) -> float:
 #: input rate, which CARLA's vehicles keep and mini-carla follows
 #: (``STEERING_RATE``, typesafe_carla ``1.7.0-20261221``
 #: ``simulator/src/world.rs:128``; ``interp_input``, ``world.rs:143-148``):
-#: the wheels then turn to the followed input at once.  The tracker steers no
+#: the wheels then turn to the followed input at once.  Unreal Engine 5.8's
+#: ``UChaosVehicleMovementComponent`` sets it so as it is made
+#: (``Engine/Plugins/Experimental/ChaosVehiclesPlugin/Source/ChaosVehicles/
+#: Private/ChaosVehicleMovementComponent.cpp:635-636``, over the 5.0 both
+#: ways ``FVehicleInputRateConfig`` gives itself, ``Public/
+#: ChaosVehicleMovementComponent.h:398``; rising as mini-carla rises,
+#: ``InterpInputValue``, ``.h:401-413``), and CARLA's vehicle changes only
+#: its curve, to linear (``ACarlaWheeledVehicle``, carla-ue58 ``Unreal/
+#: CarlaUnreal/Plugins/Carla/Source/Carla/Vehicle/CarlaWheeledVehicle.cpp:
+#: 166``).  The tracker steers no
 #: faster (:func:`rate_limited_steer`), and the driver plans the path to bend
 #: no faster (:meth:`VehicleSteering.for_driver`).
 STEERING_INPUT_RATE_PER_S: Tuple[float, float] = (2.5, 5.0)
