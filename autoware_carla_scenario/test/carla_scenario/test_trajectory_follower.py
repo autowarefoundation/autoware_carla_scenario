@@ -1602,6 +1602,49 @@ def test_time_indexed_steers_at_the_plans_curvature_where_the_plan_has_it() -> N
     assert command.steer == pytest.approx(expected, abs=1e-3)
 
 
+def _polyline_arc(
+    radius_m: float, chord_m: float, spacing_m: float, phase_m: float
+) -> list[tuple[float, float]]:
+    """Points every *spacing_m* along a left-hand polyline of *chord_m* chords
+    inscribed in a *radius_m* circle (a route as the runtime publishes it),
+    from the rig origin heading +x, the first chord's vertex *phase_m* back."""
+    step = 2.0 * math.asin(chord_m / (2.0 * radius_m))
+    vertices = [
+        (radius_m * math.sin(k * step), radius_m * (1.0 - math.cos(k * step)))
+        for k in range(200)
+    ]
+    points = []
+    along = phase_m
+    while len(points) < 160:
+        k, into = divmod(along, chord_m)
+        (ax, ay), (bx, by) = vertices[int(k)], vertices[int(k) + 1]
+        u = into / chord_m
+        points.append((ax + u * (bx - ax), ay + u * (by - ay)))
+        along += spacing_m
+    x0, y0 = points[0]
+    return [(x - x0, y - y0) for x, y in points]
+
+
+@pytest.mark.parametrize("phase_m", [0.0, 0.05, 0.1, 0.15, 0.2])
+def test_time_indexed_feeds_forward_the_bend_not_the_polylines_vertices(
+    phase_m: float,
+) -> None:
+    """A plan laid on a polyline (a 20 m radius in 0.25 m chords) and sampled
+    as a walking vehicle's (1.5 m/s, 0.15 m apart) is steered at the radius,
+    wherever its vertices fall among the points: the circle through the
+    lookahead point's neighbours reads each vertex's turn over their spacing
+    (0 to 0.48 /m), not the bend."""
+    config = ControlConfig(longitudinal_controller="time_indexed", max_steer_rate=100.0)
+    radius, speed = 20.0, 1.5
+    plan = _plan(_polyline_arc(radius, 0.25, speed * 0.1, phase_m), speed_mps=speed)
+    command = TrajectoryFollower(config, mkz_powertrain()).step(
+        plan, Pose.identity(), speed, _DT_S, now_us=0
+    )
+    follower = TrajectoryFollower(config, mkz_powertrain())
+    expected = -follower.steer_command(math.atan(config.wheelbase_m / radius), speed)
+    assert command.steer == pytest.approx(expected, abs=0.1 * abs(expected))
+
+
 def test_time_indexed_feeds_the_bend_ahead_forward() -> None:
     """Where a straight plan starts to bend ahead, at the lookahead point,
     the follower already steers at that bend, where pure pursuit's chord

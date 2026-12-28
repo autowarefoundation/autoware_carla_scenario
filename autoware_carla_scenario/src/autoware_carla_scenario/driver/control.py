@@ -1861,11 +1861,25 @@ class TrajectoryFollower:
         pursued: npt.NDArray[np.float64],
         target: npt.NDArray[np.float64],
         now_us: Optional[int],
+        lookahead_m: float,
     ) -> Optional[Tuple[float, float]]:
         """``(the plan's curvature at the lookahead point, pure pursuit's curvature
         from where the plan has the vehicle now)``, rig frame; ``None`` where the
         plan's points there are too close together to bend (a plan at rest), or the
         target is not one of them.
+
+        The curvature is the circle's through the plan's points *lookahead_m*
+        either side of the target along the plan (or its ends, if nearer), and the
+        target: the path's bend over the distance pure pursuit looks ahead, centred
+        on where it looks. Not the circle through the target's neighbours: a plan
+        is laid on a polyline (the route the runtime publishes, its table), whose
+        bend is all at its vertices, and its points are as close as the vehicle is
+        slow -- a few centimetres at a walk -- so three neighbours either straddle
+        a vertex or not, and read its turn over their spacing or nothing. On a
+        20 m radius taken in 0.25 m chords, at 1 to 2 m/s, they read 0 to 0.48 /m,
+        steering the vehicle inside a right turn by 11 m (#4371's oncoming right
+        turn, ``axftr_onc``), where the circle over the lookahead reads 0.03 to
+        0.07 /m.
 
         The first is what the vehicle is steered at (``atan(L k)``); pure pursuit
         then adds only what it asks beyond what it would ask were the vehicle where
@@ -1877,8 +1891,17 @@ class TrajectoryFollower:
         matches = np.flatnonzero(np.all(pursued == target, axis=1))
         if pursued.shape[0] < 3 or not matches.size:
             return None
-        i = int(np.clip(matches[0], 1, pursued.shape[0] - 2))
-        a, b, c = pursued[i - 1, :2], pursued[i, :2], pursued[i + 1, :2]
+        i = int(matches[0])
+        along = np.concatenate(
+            [[0.0], np.cumsum(np.linalg.norm(np.diff(pursued[:, :2], axis=0), axis=1))]
+        )
+        before = int(np.searchsorted(along, along[i] - lookahead_m, side="right")) - 1
+        after = int(np.searchsorted(along, along[i] + lookahead_m, side="left"))
+        before = max(0, min(before, i - 1))
+        after = min(pursued.shape[0] - 1, max(after, i + 1))
+        if before == i or after == i:
+            return None
+        a, b, c = pursued[before, :2], pursued[i, :2], pursued[after, :2]
         ab, bc, ca = (
             float(np.linalg.norm(b - a)),
             float(np.linalg.norm(c - b)),
@@ -2609,8 +2632,9 @@ class TrajectoryFollower:
         if target is None:
             return self._hold_still()
 
+        lookahead_m = self._lookahead_m(current_speed_mps)
         feedforward = self._feedforward(
-            plan_in_rig, self._pursued(points), target, now_us
+            plan_in_rig, self._pursued(points), target, now_us, lookahead_m
         )
         steer = self._lateral(
             target, current_speed_mps, dt_s, yaw_rate_rps, feedforward
