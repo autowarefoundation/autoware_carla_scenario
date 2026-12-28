@@ -34,6 +34,7 @@ __all__ = [
     "LOG_LINES_ENV",
     "MAX_FILE_SIZE_ENV",
     "MAX_REPORTS_ENV",
+    "SENDABLE_ITEMS",
     "SEND_ITEMS_ENV",
     "Settings",
 ]
@@ -58,8 +59,11 @@ ITEMS: tuple[str, ...] = ("locals", "log", "config", "environment", "packages", 
 #: ``none``, or ``all,-locals`` (all but those named with ``-``; a list
 #: that starts with one, ``-locals``, starts from ``all``).
 ITEMS_ENV = "SCENARIO_CRASH_REPORT_ITEMS"
-#: What of a report is sent, with a DSN: the same form; only what reports
-#: hold can be sent.  What :data:`ITEMS_ENV` says when unset.
+#: The items that can be sent, with a DSN: the installed packages.  The rest
+#: is free text or holds values, and stays on disk (:mod:`.crash_report_send`).
+SENDABLE_ITEMS: tuple[str, ...] = ("packages",)
+#: Which of them are sent: the same form as :data:`ITEMS_ENV`; only what
+#: reports hold can be.  All of them when unset.
 SEND_ITEMS_ENV = "SCENARIO_CRASH_REPORT_SEND_ITEMS"
 #: The largest ``log.txt``, ``traceback.txt`` and ``config.yaml`` of a
 #: report (``1MiB``, ``512KB``, a number of bytes; ``0``: no limit): a
@@ -109,7 +113,8 @@ class Settings:
 
     Attributes:
         items: What reports hold (:data:`ITEMS`).
-        send_items: What of them is sent, with a DSN (within :attr:`items`).
+        send_items: Which of them are sent, with a DSN (within :attr:`items` and
+            :data:`SENDABLE_ITEMS`).
         max_file_size: The largest ``log.txt``, ``traceback.txt`` and
             ``config.yaml`` of a report, in bytes; ``None``: no limit
             (``context.json`` and ``repro.sh`` are never cut).  1 MiB:
@@ -123,7 +128,7 @@ class Settings:
     """
 
     items: frozenset[str] = frozenset(ITEMS)
-    send_items: frozenset[str] = frozenset(ITEMS)
+    send_items: frozenset[str] = frozenset(SENDABLE_ITEMS)
     max_file_size: int | None = 1024**2
     max_reports: int | None = 20
     log_lines: int = 5000
