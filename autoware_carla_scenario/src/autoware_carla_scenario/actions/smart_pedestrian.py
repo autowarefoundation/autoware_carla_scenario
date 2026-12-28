@@ -202,12 +202,10 @@ class SmartPedestrianControllerAction(BaseAction):
         # NaN passes `<= 0` and `< 0`: it would fail int() at start, or never
         # reach the end of the run; infinity would put every waypoint at 0.
         # A boolean would read as 0 or 1 (#2273, #2597).
-        if isinstance(speed_ms, bool) or not math.isfinite(speed_ms) or speed_ms <= 0:
+        if not math.isfinite(_real(speed_ms, "speed_ms")) or speed_ms <= 0:
             raise ValueError(f"speed_ms must be finite and positive, not {speed_ms!r}")
         if duration_s is not None and (
-            isinstance(duration_s, bool)
-            or not math.isfinite(duration_s)
-            or duration_s <= 0
+            not math.isfinite(_real(duration_s, "duration_s")) or duration_s <= 0
         ):
             raise ValueError(
                 f"duration_s must be finite and positive, not {duration_s!r}"
@@ -533,7 +531,10 @@ def _real(value: object, what: str) -> float:
     """
     if isinstance(value, bool) or not isinstance(value, numbers.Real):
         raise ValueError(f"{what} must be a finite number, not {value!r}")
-    return float(value)
+    try:
+        return float(value)
+    except OverflowError:
+        raise ValueError(f"{what} must be a finite number") from None
 
 
 def _finite(value: object, what: str) -> float:

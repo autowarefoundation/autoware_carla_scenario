@@ -633,6 +633,10 @@ class TestSmartPedestrianControllerAction:
     @pytest.mark.parametrize(
         "kwargs, match",
         [
+            ({"speed_ms": 10**400}, "speed_ms"),
+            ({"duration_s": 10**400}, "duration_s"),
+            ({"waypoints": [WalkWaypoint(10**400, 0)]}, "waypoint"),
+            ({"prompts": [TimedPrompt(10**400, "x")]}, "time_s"),
             ({"speed_ms": 0.0}, "speed_ms"),
             ({"duration_s": -1.0}, "duration_s"),
             ({"prompts": [TimedPrompt(-1.0, "x")]}, "negative"),
@@ -848,6 +852,14 @@ class TestSmartPedestrianControllerAction:
         with pytest.raises(
             ValueError, match=f"not a keyframes file \\({field} must be finite"
         ):
+            SmartPedestrianControllerAction("walker1", keyframes=str(bad))
+
+    def test_huge_keyframe_time_names_the_field(self, tmp_path: Path) -> None:
+        bad = tmp_path / "huge.json"
+        bad.write_text(
+            '{"keyframes": [{"time_s": %d, "joints": {"pelvis": [0,0,1]}}]}' % (10**400)
+        )
+        with pytest.raises(ValueError, match="time_s"):
             SmartPedestrianControllerAction("walker1", keyframes=str(bad))
 
     def test_a_finite_keyframes_file_loads(self, tmp_path: Path) -> None:
