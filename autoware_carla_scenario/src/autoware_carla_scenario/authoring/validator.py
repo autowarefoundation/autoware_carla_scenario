@@ -3924,19 +3924,43 @@ def _enabled_text(value: "bool | str") -> str:
     return value
 
 
+def _route_vertex_refs(value: Any) -> list[str]:
+    """The entities route vertices *value* name by ``ref=``, in order, each
+    once; none for a value that is not route vertices (reported against its
+    field)."""
+    try:
+        rows = parse_route_vertices(value)
+    except ValueError:
+        return []
+    found: list[str] = []
+    for row in rows:
+        ref = row.get("ref")
+        if ref and str(ref) not in found:
+            found.append(str(ref))
+    return found
+
+
 def _reference_sites(
     document: ScenarioDocument,
 ) -> "list[tuple[str, Optional[ActionNode], str, str]]":
     """Every place that names an action or an entity, as ``(path, owner,
     kind, id)``: *kind* ``"action"`` or ``"entity"``, *owner* the action
     whose trigger, waypoint condition or parameter it is (``None`` in an
-    assertion).  A condition is reported at its own node's path."""
+    assertion).  A condition is reported at its own node's path.  A route
+    vertex's ``ref=`` (the entity a ``gap`` is measured from, #4411) names an
+    entity too, in a card's ``route_trajectory`` field or a condition's."""
     found: list[tuple[str, Optional[ActionNode], str, str]] = []
 
     def walk(path: str, owner: Optional[ActionNode], node: ConditionNode) -> None:
         for kind in ("action", "entity"):
             for ref in condition_refs(node, kind):
                 found.append((path, owner, kind, ref))
+        condition_spec = get_condition_spec(node.type)
+        if condition_spec is not None:
+            for field_spec, holder in field_holders(condition_spec.fields, node.params):
+                if field_spec.kind == "route_trajectory":
+                    for ref in _route_vertex_refs(holder.get(field_spec.name)):
+                        found.append((path, owner, "entity", ref))
         for index, child in enumerate(node.children):
             walk(f"{path}.children[{index}]", owner, child)
 
@@ -3955,6 +3979,11 @@ def _reference_sites(
                             str(value),
                         )
                     )
+                elif field_spec.kind == "route_trajectory":
+                    for ref in _route_vertex_refs(value):
+                        found.append(
+                            (f"{path}.{field_spec.name}", action, "entity", ref)
+                        )
         if action.trigger is not None:
             walk(f"{path}.trigger", action, action.trigger)
         for gate_index, gate in enumerate(action.advance_conditions):
