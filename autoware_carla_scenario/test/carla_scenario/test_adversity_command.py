@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import dataclasses
 import math
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import lanelet2
 import pytest
 
 from autoware_carla_scenario.action_state import ActionState
@@ -24,14 +26,25 @@ from autoware_carla_scenario.adversity import (
     plan_command,
     predict_command,
 )
-from autoware_carla_scenario.adversity.command import _LaneWalk, _times
+from autoware_carla_scenario.adversity.command import (
+    _crossing_speed,
+    _LaneWalk,
+    _times,
+)
 from autoware_carla_scenario.adversity.observation import AgentSnapshot, Scene
 from autoware_carla_scenario.adversity.prediction import (
     lane_change_longitudinal_speed,
     predict_distance_velocity,
 )
+from autoware_carla_scenario.coordinate.map_manager import build_routing_graph
+from autoware_carla_scenario.coordinate.projection import load_lanelet2
 from autoware_carla_scenario.route.geometry import MapFeatures
 from autoware_carla_scenario.trajectory.model import MapPose, TrajectoryFollowingMode
+from autoware_carla_scenario.trajectory.relative_lane import (
+    _centreline,
+    _heading_at,
+    _point_at,
+)
 
 from . import _route_maps as rm
 
@@ -319,6 +332,104 @@ def test_on_the_centreline_the_paths_are_unchanged(
     assert plan_command(features, seen, change) == _old_change_lane(
         features, seen, beside, change
     )
+
+
+# -- the lane beside where the lanes are cut elsewhere (#4354) -------------------
+
+#: The nishishinjuku fixture map, kept at the repository root.
+_OSM = Path(__file__).resolve().parents[3] / "data" / "nishishinjuku.osm"
+
+
+@pytest.fixture(scope="module")
+def fixture_map() -> MapFeatures:
+    lanelet_map, _, _ = load_lanelet2(_OSM, lanelet2.io.Origin(35.68855, 139.69142))
+    graph = build_routing_graph(
+        lanelet_map, lanelet2.traffic_rules.Participants.Vehicle
+    )
+    return MapFeatures(lanelet_map, graph)
+
+
+def _on(features: MapFeatures, name: str, lanelet_id: int, s: float) -> AgentSnapshot:
+    """A car at 10 m/s *s* metres along lanelet *lanelet_id*, along it."""
+    points = _centreline(features.map.laneletLayer[lanelet_id])
+    x, y = _point_at(points, s)
+    return AgentSnapshot(name, x, y, _heading_at(points, s), 10.0, 0.0, CAR)
+
+
+def _forward(agent: AgentSnapshot, path: list[PredictedState]) -> list[float]:
+    """How far each state of *path* is ahead of *agent*, along its heading."""
+    c, s = math.cos(agent.yaw), math.sin(agent.yaw)
+    return [(p.x - agent.x) * c + (p.y - agent.y) * s for p in path]
+
+
+class TestTheLaneBesideWhereTheLanesAreCutElsewhere:
+    """141's right neighbour in the routing graph is 142, which ends about
+    7.3 m before 141 does, 146 following it.  The lane beside is read on its
+    lanelet abreast of the agent, as ``shift_lanes`` steps (#3430); it was
+    clamped onto 142's end, and the crossing planned from there went
+    backwards (#4354)."""
+
+    def test_past_the_neighbour_s_end_the_lane_beside_is_its_successor(
+        self, fixture_map: MapFeatures
+    ) -> None:
+        layer = fixture_map.map.laneletLayer
+        neighbour = fixture_map.neighbour(layer[141], "right")
+        assert neighbour is not None and int(neighbour.id) == 142
+        assert [int(ll.id) for ll in fixture_map.following(layer[142])] == [146]
+        agent = _on(fixture_map, "npc1", 141, 95.0)
+        seen = Scene(fixture_map, [agent], {}).vehicle("npc1")
+        assert seen.right is not None
+        assert int(seen.right.lanelet.id) == 146
+        assert seen.right.s == pytest.approx(7.31, abs=0.01)
+
+    def test_the_crossing_goes_forward(self, fixture_map: MapFeatures) -> None:
+        agent = _on(fixture_map, "npc1", 141, 95.0)
+        seen = Scene(fixture_map, [agent], {}).vehicle("npc1")
+        path = plan_command(fixture_map, seen, AdversarialCommand.change_lane("right"))
+        forward = _forward(agent, path)
+        assert all(b > a for a, b in zip(forward, forward[1:]))
+        assert seen.lane is not None and seen.right is not None
+        speed = _crossing_speed(fixture_map, seen.lane, seen.right, 10.0, 1.0)
+        assert speed > 9.0
+        assert forward == pytest.approx([speed * p.t for p in path], abs=0.05)
+
+    def test_a_car_abreast_on_the_successor_overlaps(
+        self, fixture_map: MapFeatures
+    ) -> None:
+        agent = _on(fixture_map, "npc1", 141, 95.0)
+        beside = _on(fixture_map, "npc2", 146, 7.31)
+        seen = Scene(fixture_map, [agent, beside], {}).vehicle("npc1")
+        assert seen.right is not None
+        near = [n for n in (seen.right.leader, seen.right.follower) if n is not None]
+        assert [n.name for n in near] == ["npc2"]
+        # Abreast: overlapping by the cars' length, not 2.3 m ahead.
+        assert near[0].gap == pytest.approx(-CAR.length, abs=0.01)
+
+    def test_before_the_neighbour_s_start_the_lane_beside_is_its_predecessor(
+        self, fixture_map: MapFeatures
+    ) -> None:
+        agent = _on(fixture_map, "npc1", 146, 1.0)
+        seen = Scene(fixture_map, [agent], {}).vehicle("npc1")
+        neighbour = fixture_map.neighbour(fixture_map.map.laneletLayer[146], "left")
+        assert neighbour is not None and int(neighbour.id) == 145
+        assert seen.left is not None
+        assert int(seen.left.lanelet.id) == 141
+        assert seen.left.s == pytest.approx(88.67, abs=0.01)
+        path = plan_command(fixture_map, seen, AdversarialCommand.change_lane("left"))
+        forward = _forward(agent, path)
+        assert all(b > a for a, b in zip(forward, forward[1:]))
+        assert forward[-1] == pytest.approx(9.5, abs=0.1)
+
+    def test_a_neighbour_beside_the_agent_is_kept(
+        self, fixture_map: MapFeatures
+    ) -> None:
+        agent = _on(fixture_map, "npc1", 141, 50.0)
+        seen = Scene(fixture_map, [agent], {}).vehicle("npc1")
+        assert seen.right is not None
+        assert int(seen.right.lanelet.id) == 142
+        assert seen.right.s == pytest.approx(49.93, abs=0.01)
+        path = plan_command(fixture_map, seen, AdversarialCommand.change_lane("right"))
+        assert _forward(agent, path)[-1] == pytest.approx(9.54, abs=0.01)
 
 
 # -- driving --------------------------------------------------------------------
