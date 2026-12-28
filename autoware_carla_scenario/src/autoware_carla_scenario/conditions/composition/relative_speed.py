@@ -88,8 +88,9 @@ class RelativeSpeedCondition(CompositionCondition):
             field="relative_speed", rule=rule, value=value, tolerance=tolerance
         )
         self._direction = enum_setting("direction", SpeedDirection, direction)
-        # A walker's velocity, measured from where it stood when last checked.
-        self._velocities = WalkerVelocities()
+        # A walker's velocity, measured from where it stood when last checked
+        # -- on the tick before: not across ticks the guards skipped (#4359).
+        self._velocities = WalkerVelocities(consecutive=True)
 
     def close(self) -> None:
         """Forget the walkers measured (the run is over), then close the

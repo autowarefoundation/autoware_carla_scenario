@@ -209,6 +209,13 @@ When the action fires:
    instead (`WalkerVelocities`), so it sees the step. Only what reads CARLA's own
    velocity directly, such as the TrafficManager, does not
    ([#957](https://github.com/autowarefoundation/autoware_carla_scenario/issues/957)).
+   A condition measures a walker only from the tick before: one it did not
+   read for more than one and a half ticks -- absent, hidden under the map,
+   or its guards not holding -- is measured afresh, rather than read as its
+   move over the gap. A walker CARLA reports standing (one on its AI
+   controller) is then not known yet on its first tick back (its
+   acceleration on its first two)
+   ([#4359](https://github.com/autowarefoundation/autoware_carla_scenario/issues/4359)).
 4. Each time the motion it holds is about to run out, it asks for more,
    generated from the motion shown so far.
 

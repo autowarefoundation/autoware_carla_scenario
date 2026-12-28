@@ -1127,7 +1127,14 @@ Position). Its route comes from one of five sources:
   times are waypoint conditions (below). This is what a recording
   transcribes to, so a replayed road user's card can be edited like any other.
 - **Along lanelets** -- the lanelets picked on the map, followed along their
-  centrelines at a lateral offset and timed at a constant speed.
+  centrelines at a lateral offset and timed at a constant speed. Each one
+  must start within 8 m of where the one before it ends (a crosswalk in two
+  pieces or round a corner, a connector of a metre left out, or a step to the
+  side onto a lane beside, joins). A lane beside more than 8 m long that
+  starts back where the previous one started is a jump, refused when the card
+  is built
+  (`lanelet 243 does not start where lanelet 242 ends (30.2 m away, more than
+  8 m)`), as a lanelet the map does not have is.
 - **Along the scenario's route** -- route vertices, see
   [Logical Scenarios from Routes](logical_scenarios.md).
 - **Relative to an entity's lane** -- [lane-relative vertices](#lane-relative-vertices),

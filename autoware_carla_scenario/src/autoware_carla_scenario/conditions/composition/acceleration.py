@@ -52,7 +52,10 @@ class AccelerationCondition(CompositionCondition):
     (:class:`~autoware_carla_scenario.kinematics.walker_motion.WalkerVelocities`):
     the change since the last check over the simulated time between the two.
     It is known from the second velocity read on, so a walker's acceleration
-    is not compared on the first check or two that see it.
+    is not compared on the first check or two that see it -- nor on the first
+    two after ticks it was not checked on (absent, hidden under the map, or
+    its guards not holding): a velocity or a change spread over those ticks
+    is not the walker's now (#4359).
 
     Longitudinal and lateral components are taken in the **entity's own**
     frame, which is what makes a signed threshold mean "braking" rather than
@@ -98,8 +101,9 @@ class AccelerationCondition(CompositionCondition):
         # component (#3292).
         self._direction = enum_setting("direction", AccelerationDirection, direction)
         # A walker's velocity, measured from where it stood when last checked,
-        # and the acceleration differentiated from it (#2271).
-        self._velocities = WalkerVelocities()
+        # and the acceleration differentiated from it (#2271) -- each on the
+        # tick before: not across ticks the guards skipped (#4359).
+        self._velocities = WalkerVelocities(consecutive=True)
         self._walker_reads = {}
 
     def close(self) -> None:
@@ -135,8 +139,10 @@ class AccelerationCondition(CompositionCondition):
     ) -> Optional[Vector3]:
         """*walker*'s acceleration: the change of its measured velocity since
         the last check over the time between the two, or ``None`` until two
-        velocities have been read (and again after the walker was teleported,
-        or the clock went back)."""
+        velocities have been read on consecutive ticks (and again after the
+        walker was teleported, the clock went back, or the walker was not
+        read for more than a tick: absent, hidden, or the guards not
+        holding, #4359)."""
         key = int(walker.id)
         read = self._velocities.velocity(walker, elapsed)
         if read is None:
@@ -154,7 +160,9 @@ class AccelerationCondition(CompositionCondition):
                 if was:
                     return Vector3(ax, ay, az)
                 return None
-            if span > 0.0:
+            if span > 0.0 and not self._velocities.spans_gap(span):
+                # Not across ticks the guards skipped, which would spread a
+                # change over the gap (#4359): from the next read on.
                 acceleration = Vector3(
                     (velocity.x - vx) / span,
                     (velocity.y - vy) / span,
