@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::crosswalk::Crosswalk;
 use crate::passing::Passing;
+use crate::road_users::RoadUsers;
 use crate::signalling::Signalling;
 use crate::stop_sign::StopSign;
 use crate::turning::Turning;
@@ -87,6 +88,12 @@ impl Horizon {
     }
 }
 
+/// The default [`Limits::ego_tracking_error_m`], m: the largest measured of
+/// any vehicle (`vehicle.fuso.mitsubishi`, 0.942 m;
+/// `stl_driver.config.EGO_TRACKING_ERROR_M`). A campaign sets the vehicle's
+/// own; a vehicle not measured is refused there.
+pub const EGO_TRACKING_ERROR_DEFAULT_M: f64 = 0.942;
+
 /// The physical and legal envelope the rules assert.
 ///
 /// These are the numbers that give the specification its meaning; a reader
@@ -125,9 +132,30 @@ pub struct Limits {
     pub route_ends_within_m: f64,
 
     // -- safety -----------------------------------------------------------
-    /// Clearance kept from every predicted actor footprint.
+    /// A requirement's least gap between the ego's box and every predicted
+    /// actor's, m: a floor on the clearance kept ([`Limits::clearance_m`]),
+    /// which is otherwise the ego's own tracking error
+    /// (`ego_tracking_error_m`). 0, the default, is no requirement. A
+    /// campaign sets it to a requirement's lateral gap (ontoweave's
+    /// `pass_gap_m`).
     #[serde(with = "crate::jsonf::num")]
     pub collision_margin_m: f64,
+    /// How far the vehicle's box strays outside the box its plan put it in,
+    /// m: the clearance `collision_free` keeps between the planned box and
+    /// every predicted actor's ([`Limits::clearance_m`]), so that the box as
+    /// driven, not only the one planned, keeps clear. The box as driven lies
+    /// inside the planned box grown by this much (both are convex), so no
+    /// gap to another box is less than the planned gap less it, whichever
+    /// way the box strayed.
+    ///
+    /// A property of the vehicle and of what tracks the plan: measured, not
+    /// chosen (`tools/measure_errors.py position`; per vehicle,
+    /// `stl_driver.config.EGO_TRACKING_ERROR_M`): over every tick of every
+    /// run after the first 0.5 s, the most a corner of the box as driven
+    /// stood outside the plan's box at the plan's pose and heading at that
+    /// time. What other road users may do is not in it: that is RSS's.
+    #[serde(with = "crate::jsonf::num")]
+    pub ego_tracking_error_m: f64,
     /// The longitudinal safe distance follows Responsibility-Sensitive Safety
     /// (Shalev-Shwartz, Shammah & Shashua 2017):
     ///
@@ -324,7 +352,8 @@ impl Default for Limits {
             default_speed_limit_mps: 13.9,
             speed_headroom_scale_mps: 0.75,
             route_ends_within_m: 60.0,
-            collision_margin_m: 0.6,
+            collision_margin_m: 0.0,
+            ego_tracking_error_m: EGO_TRACKING_ERROR_DEFAULT_M,
             rss_response_s: 0.5,
             rss_response_accel_mps2: 2.0,
             rss_brake_mps2: 4.0,
@@ -375,6 +404,13 @@ impl Limits {
         )
     }
 
+    /// The clearance kept between the ego's planned box and every predicted
+    /// actor's, m: the ego's tracking error, or a requirement's gap
+    /// (`collision_margin_m`) where that is the larger.
+    pub fn clearance_m(&self) -> f64 {
+        self.collision_margin_m.max(self.ego_tracking_error_m)
+    }
+
     /// Distance from the rig origin, at the rear axle, to the front bumper.
     pub fn ego_front_m(&self) -> f64 {
         self.ego_rear_axle_to_centre_m + self.ego_length_m / 2.0
@@ -384,13 +420,13 @@ impl Limits {
     /// ego disc (`StlDriverConfig::ego_footprint`'s `offsets` and `radius`)
     /// to reach it within the collision margin.
     pub fn clear_ahead_m(&self, offsets: &[f64], radius: f64) -> f64 {
-        offsets.iter().copied().fold(0.0f64, f64::max) + radius + self.collision_margin_m
+        offsets.iter().copied().fold(0.0f64, f64::max) + radius + self.clearance_m()
     }
 
     /// How far behind the rig origin a disc's near edge must be for no ego
     /// disc to reach it within the collision margin.
     pub fn clear_behind_m(&self, offsets: &[f64], radius: f64) -> f64 {
-        offsets.iter().map(|o| -o).fold(0.0f64, f64::max) + radius + self.collision_margin_m
+        offsets.iter().map(|o| -o).fold(0.0f64, f64::max) + radius + self.clearance_m()
     }
 
     /// Distance from the rig origin back to the rear bumper.
@@ -486,6 +522,17 @@ impl Limits {
                 "road_bridge_m must be finite and not negative, got {}",
                 py_float(self.road_bridge_m)
             )));
+        }
+        for (name, value) in [
+            ("collision_margin_m", self.collision_margin_m),
+            ("ego_tracking_error_m", self.ego_tracking_error_m),
+        ] {
+            if value.is_nan() || value < 0.0 {
+                return Err(Error::new(format!(
+                    "{name} must not be negative, got {}",
+                    py_float(value)
+                )));
+            }
         }
         if !(self.plan_bound_inset > 0.0 && self.plan_bound_inset <= 1.0) {
             return Err(Error::new(
@@ -689,6 +736,9 @@ pub struct StlDriverConfig {
     pub stop_sign: StopSign,
     /// When the ego gives way to a pedestrian at a crosswalk (`crosswalk`).
     pub crosswalk: Crosswalk,
+    /// What other road users may do sideways, by kind: the bounds of the
+    /// RSS lateral safe distance (`road_users`). None by default.
+    pub road_users: RoadUsers,
     /// Spacing of the resampled route table. Uniform on purpose: it turns
     /// the station lookup into index arithmetic.
     #[serde(with = "crate::jsonf::num")]
@@ -711,6 +761,7 @@ impl Default for StlDriverConfig {
             turning: Turning::default(),
             stop_sign: StopSign::default(),
             crosswalk: Crosswalk::default(),
+            road_users: RoadUsers::default(),
             route_table_ds_m: 1.0,
             route_table_margin_m: 20.0,
         }
@@ -764,7 +815,7 @@ impl StlDriverConfig {
         let l = &self.limits;
         let reach = self.top_speed_mps(velocity_limit_mps) * self.horizon.duration_s()
             + l.ego_front_m()
-            + l.collision_margin_m;
+            + l.clearance_m();
         l.actor_reach_m.max(reach)
     }
 
@@ -841,7 +892,7 @@ impl StlDriverConfig {
     }
 
     /// Each section's own checks, by the name of the section.
-    fn section_checks(&self) -> [(&'static str, Result<(), Error>); 8] {
+    fn section_checks(&self) -> [(&'static str, Result<(), Error>); 9] {
         [
             ("horizon", self.horizon.validate()),
             ("limits", self.limits.validate()),
@@ -851,6 +902,7 @@ impl StlDriverConfig {
             ("turning", self.turning.validate()),
             ("stop_sign", self.stop_sign.validate()),
             ("crosswalk", self.crosswalk.validate()),
+            ("road_users", self.road_users.validate()),
         ]
     }
 

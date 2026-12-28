@@ -442,7 +442,7 @@ fn clearance_accounts_for_the_rear_axle_origin() {
     };
     let signal = run(&constant_accel(0.0, 0.0), &scenario);
     // From the ego's front bumper, `ego_front_m` ahead of the rear axle.
-    let expected = 10.0 - config.limits.ego_front_m() - 1.0 - config.limits.collision_margin_m;
+    let expected = 10.0 - config.limits.ego_front_m() - 1.0 - config.limits.clearance_m();
     let got = signal.get(0, col::CLEARANCE);
     assert!(
         (got - expected).abs() <= 1e-3 * expected.abs(),
@@ -492,7 +492,7 @@ fn clearance_is_exact_in_dense_traffic() {
             } else {
                 qx.max(qy)
             };
-            exact = exact.min(to_box - r - limits.collision_margin_m);
+            exact = exact.min(to_box - r - limits.clearance_m());
         }
         let got = signal.get(t, col::CLEARANCE);
         assert!(
@@ -1209,4 +1209,54 @@ fn a_zone_seen_late_is_kept_by_braking_as_hard_as_it_needs() {
     assert!(headroom(need) > -1e-6, "{}", headroom(need));
     assert!(headroom(unramped) < -1e-3, "{}", headroom(unramped));
     assert!(headroom(cfg.limits.pace_decel_mps2) < -0.1);
+}
+
+/// A road user standing beside the ego's path, its box 1.2 m clear of the
+/// ego's side: `collision_free` keeps the clearance from it, and, its kind
+/// given lateral bounds, the RSS lateral safe distance on top -- each side
+/// accelerating towards the other at its bound for `rss_response_s`, then
+/// braking out: `a rho^2` for each at rest. Ahead of the ego, out of the
+/// boxes' overlap along its heading, the safe distance is not asked for.
+#[test]
+fn a_road_user_beside_is_kept_the_rss_lateral_distance_from() {
+    use stl_driver_core::perception::ActorSlice;
+    let mut config = config();
+    let scenario = Scenario::at(0.0);
+    let half_width = config.limits.ego_width_m / 2.0;
+    let beside = |x: f64, config: &StlDriverConfig, bounds: Option<[f64; 2]>| {
+        let mut inputs = Scenario {
+            actors: vec![(x, half_width + 1.2 + 0.5, 0.5)],
+            ..scenario.clone()
+        }
+        .inputs(config);
+        let n = config.horizon.n_steps;
+        inputs.actor_headings = vec![vec![[1.0, 0.0]]; n];
+        inputs.actor_slices = vec![ActorSlice {
+            ahead_m: 0.0,
+            half_length_m: 2.0,
+            half_width_m: 0.5,
+            lateral_bounds: bounds,
+        }];
+        rollout(&HOLD, &inputs, config).get(0, col::CLEARANCE)
+    };
+    let x = config.limits.ego_rear_axle_to_centre_m;
+    let plain = beside(x, &config, None);
+    assert!(
+        (plain - (1.2 - config.limits.clearance_m())).abs() < 1e-5,
+        "{plain}"
+    );
+    config.road_users.vehicle_lateral_accel_mps2 = Some(1.0);
+    config.road_users.vehicle_lateral_brake_mps2 = Some(1.0);
+    let rho = config.limits.rss_response_s;
+    let ego = config.limits.max_lat_accel_mps2 * rho * rho;
+    let actor = 1.0 * rho * rho;
+    let kept = beside(x, &config, Some([1.0, 1.0]));
+    assert!(
+        (kept - (plain - ego - actor)).abs() < 1e-4,
+        "{kept} vs {plain}"
+    );
+    // Well ahead, no longer beside: the clearance alone.
+    let ahead = beside(x + 30.0, &config, Some([1.0, 1.0]));
+    let ahead_plain = beside(x + 30.0, &config, None);
+    assert!((ahead - ahead_plain).abs() < 1e-12);
 }

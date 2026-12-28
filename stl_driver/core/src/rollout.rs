@@ -988,7 +988,13 @@ pub fn rollout<R: Real>(
             }
             None => &inputs.actor_role,
         };
-        let (clearance, obstruction) = clearance(position, heading, t, inputs, roles, limits);
+        let lateral = EgoLateral {
+            normal: [-tangent[1].v(), tangent[0].v()],
+            velocity_mps: speed.v() * state.offset_s[t].v(),
+            step_s: config.horizon.step_s,
+        };
+        let (clearance, obstruction) =
+            clearance(position, heading, t, inputs, roles, &lateral, config);
         let headway = headway_slack(station, speed, t, inputs, limits);
         // How far short of a stop station the vehicle can still stop.
         let slack_to = |stop_station_m: f64| {
@@ -1357,19 +1363,30 @@ pub(crate) fn ego_heading<R: Real>(tangent: [R; 2], one_less_kd: R, offset_s: R)
 /// feature attaining it ([`BoxFeature`]). The slices are compared by value,
 /// and only the one attaining the minimum is carried at `R`. A disc counts
 /// for each as its role on the row says ([`ActorRole`]).
+///
+/// From a road user whose kind has lateral bounds given
+/// ([`crate::road_users::RoadUsers`]) and that is beside the ego on the row
+/// -- the two boxes overlapping along the ego's heading, where no
+/// longitudinal distance keeps them apart -- the clearance is kept beyond
+/// the RSS lateral safe distance too ([`rss_lateral_extra_m`]).
 fn clearance<R: Real>(
     position: [R; 2],
     heading: [R; 2],
     t: usize,
     inputs: &RolloutInputs,
     roles: &[ActorRole],
-    limits: &Limits,
+    lateral: &EgoLateral,
+    config: &StlDriverConfig,
 ) -> (R, R) {
+    let limits = &config.limits;
     let cap = limits.saturation_m;
     if inputs.actor_radii.is_empty() {
         return (R::cst(cap), R::cst(cap));
     }
     let ego = EgoBox::at(position.map(|x| x.v()), heading.map(|x| x.v()), limits);
+    let margin = |a: usize, shape: &ActorShape| {
+        limits.clearance_m() + rss_lateral_extra_m(&ego, shape, t, a, inputs, lateral, limits)
+    };
     // (value, actor disc, feature, whether the cap stands in for a disc
     // left out)
     let mut clear = (f64::INFINITY, 0usize, BoxFeature::Overlap(0), false);
@@ -1391,7 +1408,7 @@ fn clearance<R: Real>(
                 // yet cannot be the nearest, and its exact distance is not
                 // needed.
                 let circles = circle_gap(&ego, &shape);
-                let apart = circles - limits.collision_margin_m;
+                let apart = circles - margin(a, &shape);
                 let obstacle = role == ActorRole::Obstacle;
                 if circles > 0.0 && apart >= clear.0 && (!obstacle || apart >= obstruct.0) {
                     if !obstacle && cap < obstruct.0 {
@@ -1400,7 +1417,7 @@ fn clearance<R: Real>(
                     continue;
                 }
                 let (d, feature) = box_distance(&ego, &shape);
-                let g = d - limits.collision_margin_m;
+                let g = d - margin(a, &shape);
                 measured = Some((shape, g, feature));
                 (g, feature)
             }
@@ -1418,11 +1435,9 @@ fn clearance<R: Real>(
         if left_out {
             return R::cst(cap);
         }
-        feature_distance(
-            &EgoBox::at(position, heading, limits),
-            &actor_shape(inputs, t, a),
-            feature,
-        ) - limits.collision_margin_m
+        let shape = actor_shape(inputs, t, a);
+        let m = margin(a, &shape);
+        feature_distance(&EgoBox::at(position, heading, limits), &shape, feature) - m
     };
     let clearance = saturate(pair(clear), cap);
     if roles.iter().all(|r| *r == ActorRole::Obstacle) {
@@ -1430,6 +1445,78 @@ fn clearance<R: Real>(
     }
     let obstruction = saturate(pair(obstruct), cap);
     (clearance, obstruction)
+}
+
+/// The ego's sideways motion on a row, in the road's frame: the route's
+/// unit normal there, and the rate the plan moves the ego along it, m/s
+/// (its speed times the rate its offset changes with station).
+struct EgoLateral {
+    normal: P2,
+    velocity_mps: f64,
+    /// The spacing of the rows, s.
+    step_s: f64,
+}
+
+/// How much further than the clearance `collision_free` keeps disc `a` of
+/// row `t` from the ego for the RSS lateral safe distance, m
+/// ([`crate::road_users::rss_lateral_m`]): 0 unless the road user's kind has
+/// lateral bounds given and it is beside the ego (the boxes overlap along
+/// the ego's heading). Each side's sideways speed towards the other, in the
+/// road's frame -- the ego's as the plan moves it, the road user's as its
+/// prediction moves it between rows -- is carried for the response time
+/// (`rss_response_s`) at the most it may accelerate towards the other and
+/// then braked out at the least it brakes by: the ego's both
+/// `max_lat_accel_mps2`, the road user's its kind's.
+fn rss_lateral_extra_m(
+    ego: &EgoBox<f64>,
+    shape: &ActorShape,
+    t: usize,
+    a: usize,
+    inputs: &RolloutInputs,
+    lateral: &EgoLateral,
+    limits: &Limits,
+) -> f64 {
+    use crate::road_users::{lateral_travel_m, rss_lateral_m};
+    let Some([accel, brake]) = inputs.actor_slices.get(a).and_then(|s| s.lateral_bounds) else {
+        return 0.0;
+    };
+    let ActorShape::Box {
+        centre,
+        heading,
+        half,
+    } = *shape
+    else {
+        return 0.0;
+    };
+    let along = ego.heading;
+    let (dx, dy) = (centre[0] - ego.centre[0], centre[1] - ego.centre[1]);
+    let reach = (heading[0] * along[0] + heading[1] * along[1]).abs() * half[0]
+        + (heading[0] * along[1] - heading[1] * along[0]).abs() * half[1];
+    if (dx * along[0] + dy * along[1]).abs() > ego.half[0] + reach {
+        return 0.0;
+    }
+    let n = lateral.normal;
+    let side = if dx * n[0] + dy * n[1] >= 0.0 {
+        1.0
+    } else {
+        -1.0
+    };
+    let rows = &inputs.actor_centres;
+    let (from, to) = if t == 0 { (0, 1) } else { (t - 1, t) };
+    let step = lateral.step_s;
+    let actor_mps = match (rows.get(from), rows.get(to)) {
+        (Some(p), Some(q)) if rows.len() > 1 => {
+            let v = [(q[a][0] - p[a][0]) / step, (q[a][1] - p[a][1]) / step];
+            v[0] * n[0] + v[1] * n[1]
+        }
+        _ => 0.0,
+    };
+    let rho = limits.rss_response_s;
+    let ego_bound = limits.max_lat_accel_mps2;
+    rss_lateral_m(
+        lateral_travel_m(side * lateral.velocity_mps, ego_bound, ego_bound, rho),
+        lateral_travel_m(-side * actor_mps, accel, brake, rho),
+    )
 }
 
 /// The ego's box on a row: its centre, unit heading, and half its length

@@ -589,11 +589,50 @@ heading, `t (1 - k d) + n d'` for the offset `d` it rides at and the rate
 `d'` it moves across at, so a long ego's corners swing out as it moves
 across, as they do on the road) and each actor's, as the
 runtime reports its size -- the exact signed distance between the two
-rectangles, less `collision_margin_m`: apart, the least distance from a
-corner of either to the other; overlapping, minus the least overlap along
-their sides' normals.  Nothing is added round either box, so a pass sized
-to `side_margin_m` between the boxes (below) is one this rule accepts at
-exactly that gap.
+rectangles, less the clearance (`Limits::clearance_m`): apart, the least
+distance from a corner of either to the other; overlapping, minus the least
+overlap along their sides' normals.  Nothing is added round either box, so
+a pass sized to `side_margin_m` between the boxes (below) is one this rule
+accepts at exactly that gap.
+
+The clearance is measured, not chosen: `ego_tracking_error_m`, how far the
+vehicle's box strays outside the box its plan put it in -- the most a
+corner of the box as driven stood outside the plan's box, at the plan's pose
+and heading at that time, over every tick of every run after the first
+0.5 s (`tools/measure_errors.py position`; per vehicle,
+`stl_driver.config.EGO_TRACKING_ERROR_M`: 0.942 m for
+`vehicle.fuso.mitsubishi`, the default; another vehicle's is given per run).  One number, not one
+across and one along: the box as driven lies inside the planned box grown
+by it (both are convex), so no gap to another box is less than the planned
+gap less it, whichever way the box strayed.  A requirement's gap
+(`collision_margin_m`, 0 by default; ontoweave's `pass_gap_m`) is a floor
+on it.  What other road users may do is not in it: they are planned against
+on their nominal prediction, and the worst they may do within the
+scenario's ranges is answered by RSS -- along the route the following
+distance (`headway`), across it the lateral safe distance below.
+
+**RSS lateral.**  From a road user whose kind has lateral bounds given
+(`road_users`: `<kind>_lateral_accel_mps2` and `<kind>_lateral_brake_mps2`
+for vehicle, bicycle, motorcycle, pedestrian) and that is beside the ego on
+a row -- the two boxes overlapping along the ego's heading, where no
+longitudinal distance keeps them apart -- the rule keeps the clearance and
+the RSS lateral safe distance (Shalev-Shwartz, Shammah & Shashua 2017,
+Definition 4) on top:
+
+    d_lat = [ T(u_ego, a_ego, b_ego) + T(u_other, a_other, b_other) ]_+
+    T(u, a, b) = u rho + a rho^2 / 2 + w |w| / 2 b,   w = u + rho a
+
+`u` each side's sideways speed towards the other in the road's frame (the
+ego's as the plan moves it, the other's as its prediction moves it between
+rows), `rho` `rss_response_s`; the ego's `a` and `b` both
+`max_lat_accel_mps2`, the other's its kind's.  The clearance stands for the
+paper's fluctuation margin `mu`.  A pass's shift keeps the distance from a
+road user at rest beside an ego moving straight on
+(`PassGeometry::rss_abreast_m`, the largest of the kinds given).  A kind
+with no bounds given is kept the clearance alone: the bounds are the
+scenario's, and `tools/road_user_bounds.py`, which reads them from a
+document's ranges into these settings, refuses a document with a kind it
+has no range for rather than the driver inventing one.
 
 Perception still lays each actor out as discs along its body -- as many as a
 stated bound on how much wider they would make it (0.15 m) asks for, shared
@@ -1015,7 +1054,7 @@ Until the ego has left its lane (moved `lane_change_settled_m` off where it
 last kept to it), the route is shifted only while the way round is clear:
 no road user moving faster than `stopped_speed_mps` is forecast, at
 constant velocity until the ego is back in its lane, on the far side of the
-ego's own footprint and within `collision_margin_m` of the band the ego
+ego's own footprint and within the clearance of the band the ego
 sweeps moving out, anywhere from beside the ego to as far as it can have
 got by then -- a car coming up behind in that lane, or one coming the other
 way (`pass_way_blocked`).
@@ -1109,10 +1148,11 @@ behind the vehicle to get round it.
 
 The shift is sized on the same boxes `collision_free` judges a plan by: the
 ego's centreline keeps `ego_half_width + obstacle_half_width +
-max(side_margin_m, collision_margin_m + 0.05 m)` from the obstacle's centre
-(its half width across the route from its box's corners, at its angle to
-the route).  So `side_margin_m` (0.6 m) is the least edge-to-edge gap of a
-pass -- set it to 1.0 for a metre -- and the shifted route never leaves the
+max(side_margin_m, clearance + rss_abreast_m + 0.05 m)` from the
+obstacle's centre (its half width across the route from its box's corners,
+at its angle to the route).  So `side_margin_m` (0 by default: no
+requirement) is a requirement's least edge-to-edge gap of a pass -- set it
+to 1.0 for a metre -- and the shifted route never leaves the
 ego beside the obstacle with every plan forward breaking `collision_free`
 (sized on the side margin alone, short of the rule's margin, a pedestrian
 at the lane's edge was passed 0.2 m short of the rule, and the ego stopped
@@ -1143,7 +1183,7 @@ end -- `L >= pi sqrt(shift / 2 k)` and
 `shift pi^2 (v^2 + 2 pace L) <= 2 a_lat L^2`, the shorter that meets both.
 A car's shift of 1.9 m takes 11 m from rest and 22 m set out on at 8 m/s.
 The taper ends a little before the obstacle's rear, where the ego's box
-comes within `collision_margin_m` of it (`ego_ahead`: the ego's front
+comes within the clearance of it (`ego_ahead`: the ego's front
 bumper and that margin), and starts no sooner than where the ego is.  The
 pass is held until the ego's rear is past the obstacle's front, and the
 shift is given back over the same taper at the speed the pass set out at.
@@ -1154,7 +1194,7 @@ stops first -- where a comfortable stop still leaves the shift room to be
 taken on from rest at full lock (`StopFirst`), or, if no such stop fits
 (`Neither`), as soon as it comfortably can.  Either way -- at speed or from
 rest -- it sets out only if the ego's box, turned the way the pass moves it,
-keeps `collision_margin_m` clear of the vehicle's box all the way round and
+keeps the clearance clear of the vehicle's box all the way round and
 back (`pass_clears`, looked at every `creep_speed_mps x step_s` along the
 route): a car 6.44 m behind a parked truck, going round from rest over the
 tightest taper, swings its front corner to within 0.577 m of the truck's,

@@ -312,8 +312,17 @@ def _plan_dependent(name: str) -> bool:
 def test_steps_through_the_binding_match_the_golden_fixtures():
     """`core/tests/golden.rs`'s `policy_steps_are_pythons`, through `_core`."""
     fixture = json.loads((FIXTURES / "policy.json").read_text())
+    # The config the fixtures were recorded under (golden.rs's `recorded`):
+    # 0.6 m kept from every actor and beside a pass, as a requirement's gap,
+    # over a vehicle that tracks its plan exactly.
+    recorded = config_from_mapping(
+        {
+            "limits": {"collision_margin_m": 0.6, "ego_tracking_error_m": 0.0},
+            "passing": {"side_margin_m": 0.6},
+        }
+    )
     for sequence in fixture["sequences"]:
-        driver = _core.Driver()
+        driver = _core.Driver(config_to_json(recorded))
         for k, step in enumerate(sequence["steps"]):
             what = f"{sequence['name']} step {k}"
             output = json.loads(driver.step(json.dumps(step["input"])))

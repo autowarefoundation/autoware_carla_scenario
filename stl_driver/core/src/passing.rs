@@ -53,9 +53,10 @@ pub struct Passing {
     /// still lies along the lane and can be parked, deg.
     #[serde(with = "crate::jsonf::num")]
     pub aligned_deg: f64,
-    /// Room kept between the ego's side and the side of what it passes, m:
-    /// the least edge-to-edge gap of a pass. The shift keeps more when
-    /// `collision_free` needs more ([`PassClearance::centre_gap_m`]).
+    /// A requirement's room between the ego's side and the side of what it
+    /// passes, m: the least edge-to-edge gap of a pass. The shift keeps more
+    /// when `collision_free` needs more (the clearance,
+    /// [`PassClearance::centre_gap_m`]). 0, the default, is no requirement.
     #[serde(with = "crate::jsonf::num")]
     pub side_margin_m: f64,
     /// Largest shift asked for, m: about a lane.
@@ -75,7 +76,7 @@ impl Default for Passing {
             reach_m: 20.0,
             aside_m: 0.3,
             aligned_deg: 30.0,
-            side_margin_m: 0.6,
+            side_margin_m: 0.0,
             max_shift_m: 3.5,
             gate: 10.0,
         }
@@ -100,7 +101,6 @@ impl Passing {
             ("stopped_speed_mps", self.stopped_speed_mps),
             ("reach_m", self.reach_m),
             ("aligned_deg", self.aligned_deg),
-            ("side_margin_m", self.side_margin_m),
             ("max_shift_m", self.max_shift_m),
             ("gate", self.gate),
         ] {
@@ -110,6 +110,12 @@ impl Passing {
                     crate::config::py_float(value)
                 )));
             }
+        }
+        if self.side_margin_m.is_nan() || self.side_margin_m < 0.0 {
+            return Err(Error::new(format!(
+                "side_margin_m must not be negative, got {}",
+                crate::config::py_float(self.side_margin_m)
+            )));
         }
         if self.aligned_deg > 90.0 {
             return Err(Error::new(format!(
@@ -536,11 +542,17 @@ pub struct PassGeometry {
     pub ego_front_m: f64,
     pub ego_rear_m: f64,
     /// How far ahead of and behind the rig origin `collision_free` keeps
-    /// the ego's box from anything: its bumpers and `collision_margin_m`,
-    /// m.
+    /// the ego's box from anything: its bumpers and the clearance, m.
     pub ego_ahead_m: f64,
     pub ego_behind_m: f64,
+    /// The clearance `collision_free` keeps from every actor
+    /// ([`crate::config::Limits::clearance_m`]), m.
     pub collision_margin_m: f64,
+    /// How much further `collision_free` keeps from a road user standing
+    /// beside the ego, the ego moving straight on, for the RSS lateral safe
+    /// distance: the largest of any kind with lateral bounds given
+    /// ([`crate::road_users::RoadUsers`]); 0 with none, m.
+    pub rss_abreast_m: f64,
     pub footprint_max_inflation_m: f64,
     pub lead_capture_half_width_m: f64,
     /// The limits a move across is laid out within ([`taper_m`]): the
@@ -567,9 +579,10 @@ impl PassGeometry {
             ego_half_width_m: limits.ego_width_m / 2.0,
             ego_front_m: limits.ego_front_m(),
             ego_rear_m: limits.ego_rear_m(),
-            ego_ahead_m: limits.ego_front_m() + limits.collision_margin_m,
-            ego_behind_m: limits.ego_rear_m() + limits.collision_margin_m,
-            collision_margin_m: limits.collision_margin_m,
+            ego_ahead_m: limits.ego_front_m() + limits.clearance_m(),
+            ego_behind_m: limits.ego_rear_m() + limits.clearance_m(),
+            collision_margin_m: limits.clearance_m(),
+            rss_abreast_m: rss_abreast_m(config),
             footprint_max_inflation_m: limits.footprint_max_inflation_m,
             lead_capture_half_width_m: limits.lead_capture_half_width_m,
             max_curvature_per_m: limits.max_curvature_per_m,
@@ -657,7 +670,11 @@ impl PassGeometry {
     /// for `collision_free` to hold: the two boxes' half widths and
     /// `collision_margin_m` between their sides (`rollout::abreast_gap_m`).
     pub fn abreast_gap_m(&self, half_width_m: f64) -> f64 {
-        abreast_gap_m(self.ego_half_width_m, half_width_m, self.collision_margin_m)
+        abreast_gap_m(
+            self.ego_half_width_m,
+            half_width_m,
+            self.collision_margin_m + self.rss_abreast_m,
+        )
     }
 
     /// How far before an obstacle's rear a pass of `shift_m` setting out
@@ -728,6 +745,31 @@ pub enum SetOut {
     /// Neither fits: the ego stops as it can, short of the obstacle, and
     /// `collision_free` judges whether a pass from there gets by.
     Neither,
+}
+
+/// [`PassGeometry::rss_abreast_m`]: the RSS lateral safe distance from a road
+/// user at rest beside an ego moving straight on, for the kind that needs
+/// the most of those with lateral bounds given.
+fn rss_abreast_m(config: &StlDriverConfig) -> f64 {
+    use crate::road_users::{lateral_travel_m, rss_lateral_m, RoadUserKind};
+    let limits = &config.limits;
+    let rho = limits.rss_response_s;
+    let ego = lateral_travel_m(
+        0.0,
+        limits.max_lat_accel_mps2,
+        limits.max_lat_accel_mps2,
+        rho,
+    );
+    [
+        RoadUserKind::Vehicle,
+        RoadUserKind::Bicycle,
+        RoadUserKind::Motorcycle,
+        RoadUserKind::Pedestrian,
+    ]
+    .into_iter()
+    .filter_map(|kind| config.road_users.lateral(kind))
+    .map(|[accel, brake]| rss_lateral_m(ego, lateral_travel_m(0.0, accel, brake, rho)))
+    .fold(0.0, f64::max)
 }
 
 /// How far sideways to go round `obstacle`, positive left, unclipped
@@ -1217,7 +1259,7 @@ mod tests {
     /// at `x` along a straight route, `shift` across.
     fn collision_free_at(config: &StlDriverConfig, x: f64, shift: f64, shape: &ActorShape) -> f64 {
         let ego = EgoBox::at([x, shift], [1.0, 0.0], &config.limits);
-        box_distance(&ego, shape).0 - config.limits.collision_margin_m
+        box_distance(&ego, shape).0 - config.limits.clearance_m()
     }
 
     /// A: the shift is sized on the boxes `collision_free` measures, and
@@ -1233,14 +1275,14 @@ mod tests {
             let ego_half = config.limits.ego_width_m / 2.0;
             let gap = passing
                 .side_margin_m
-                .max(config.limits.collision_margin_m + CLEARANCE_EPSILON_M);
+                .max(config.limits.clearance_m() + CLEARANCE_EPSILON_M);
             assert!((shift - (-1.1 + ego_half + 0.185 + gap)).abs() < 1e-12);
             // Abreast of it, the rig `ego_rear_axle_to_centre_m` behind the
             // body's centre.
             let abreast = ped.rear_m + 0.185 - config.limits.ego_rear_axle_to_centre_m;
             let clear = collision_free_at(&config, abreast, shift, &shape);
             assert!(
-                (clear - (gap - config.limits.collision_margin_m)).abs() < 1e-9,
+                (clear - (gap - config.limits.clearance_m())).abs() < 1e-9,
                 "{clear}"
             );
             // The discs round the boxes would have asked for more: the
@@ -1248,8 +1290,8 @@ mod tests {
             // floored at 0.5 m.
             let (_, ego_radius) = config.ego_footprint();
             let ped_radius = crate::perception::disc_layout(0.37, 0.37, 1).1;
-            let discs = ego_radius + ped_radius + config.limits.collision_margin_m;
-            assert!(discs > ego_half + 0.185 + config.limits.collision_margin_m + 0.2);
+            let discs = ego_radius + ped_radius + config.limits.clearance_m();
+            assert!(discs > ego_half + 0.185 + config.limits.clearance_m() + 0.2);
             assert_eq!(footprint_discs(7.0, 2.5, 0.15).0.len(), 6);
             assert!(blocking_gap_holds(&geometry, &ped));
         }
@@ -1274,6 +1316,12 @@ mod tests {
     #[test]
     fn a_pass_from_rest_clears_only_where_its_turned_box_does() {
         let mut config = StlDriverConfig::default();
+        // The campaign's settings then: 0.6 m kept from every actor and
+        // beside a pass (a requirement's gap; the car's own tracking error
+        // is not measured).
+        config.limits.collision_margin_m = 0.6;
+        config.limits.ego_tracking_error_m = 0.0;
+        config.passing.side_margin_m = 0.6;
         config.limits.ego_width_m = 2.096;
         config.limits.ego_length_m = 4.552;
         let geometry = PassGeometry::new(&config);
@@ -1372,7 +1420,7 @@ mod tests {
         let (_, ego_radius) = config.ego_footprint();
         let ped_radius = crate::perception::disc_layout(0.37, 0.37, 1).1;
         let disc_shift =
-            -1.1 + ego_radius + ped_radius + config.limits.collision_margin_m + CLEARANCE_EPSILON_M;
+            -1.1 + ego_radius + ped_radius + config.limits.clearance_m() + CLEARANCE_EPSILON_M;
         assert!(disc_shift - shift > 0.29, "{shift} {disc_shift}");
         // The rig 24.5 m short of the pedestrian's rear, the bus's front
         // 19.6 m short of it: room for the taper at speed on the boxes

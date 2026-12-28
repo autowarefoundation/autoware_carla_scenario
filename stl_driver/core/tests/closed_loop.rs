@@ -666,7 +666,7 @@ fn pass_a_pedestrian(
             let d = (disc[0] - ped_x).hypot(disc[1] - ped_y);
             run.clearance = run
                 .clearance
-                .min(d - ego_radius - ped_radius - limits.collision_margin_m);
+                .min(d - ego_radius - ped_radius - limits.clearance_m());
         }
     }
     run.final_x = world.x;
@@ -1340,6 +1340,14 @@ fn goes_round_a_truck_seen_too_late_from_a_standstill() {
     };
     config.limits.ego_width_m = 2.096;
     config.limits.ego_length_m = 4.552;
+    // The campaign's car kept 0.6 m from every actor and beside a pass (a
+    // requirement's gap; its own tracking error is not measured). At the
+    // default clearance, the largest measured of any vehicle (a bus's,
+    // 0.942 m), the shift round the truck is 0.65 + 1.456 + 1.048 + 0.992 =
+    // 4.15 m, past `max_shift_m` (3.5 m): no way round.
+    config.limits.collision_margin_m = 0.6;
+    config.limits.ego_tracking_error_m = 0.0;
+    config.passing.side_margin_m = 0.6;
     let margin = config.passing.side_margin_m;
     let truck = |rear_m: f64| {
         [Vehicle {
@@ -1367,7 +1375,7 @@ fn goes_round_a_truck_seen_too_late_from_a_standstill() {
     // lane, its box no nearer the truck's rear than `collision_free` keeps
     // it. (Set out on, it pulled its nose out into the next lane and stood
     // there for good.)
-    let front_m = config.limits.ego_front_m() + config.limits.collision_margin_m;
+    let front_m = config.limits.ego_front_m() + config.limits.clearance_m();
     let run = round_parked_cars(
         config,
         0.0,

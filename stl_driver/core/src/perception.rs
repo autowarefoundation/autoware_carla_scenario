@@ -13,6 +13,7 @@ use crate::frenet::{dist, RouteTable, P2};
 use crate::geometry::Pose;
 use crate::jsonf;
 use crate::passing::corners;
+use crate::road_users::RoadUserKind;
 
 /// Where padding discs, and the discs pushed aside as behind the ego, are
 /// put: far enough that `saturate` reads them as the "nothing there" the
@@ -65,6 +66,12 @@ pub struct ActorSlice {
     pub ahead_m: f64,
     pub half_length_m: f64,
     pub half_width_m: f64,
+    /// `[accel, brake]` sideways of the road user the slice is of, m/s²
+    /// ([`crate::road_users::RoadUsers::lateral`]): what the RSS lateral
+    /// safe distance from it is reckoned from; `None` where its kind has
+    /// none given, and it is then not reckoned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lateral_bounds: Option<[f64; 2]>,
 }
 
 /// The slices of a `length_m` by `width_m` box that its `n` discs
@@ -83,6 +90,7 @@ pub fn slice_layout(length_m: f64, width_m: f64, n: usize) -> Vec<ActorSlice> {
             ahead_m: (i as f64 + 0.5) * spacing - length / 2.0 - o,
             half_length_m: spacing / 2.0,
             half_width_m: width_m.max(0.0) / 2.0,
+            lateral_bounds: None,
         })
         .collect()
 }
@@ -304,6 +312,20 @@ pub struct Actor {
     pub two_wheeler: bool,
 }
 
+impl Actor {
+    /// The kind of road user it is, as its bounds are given by
+    /// ([`crate::road_users::RoadUsers`]): a cyclist is a pedestrian and a
+    /// two-wheeler, a motorcyclist a two-wheeler alone.
+    pub fn kind(&self) -> RoadUserKind {
+        match (self.pedestrian, self.two_wheeler) {
+            (true, true) => RoadUserKind::Bicycle,
+            (false, true) => RoadUserKind::Motorcycle,
+            (true, false) => RoadUserKind::Pedestrian,
+            (false, false) => RoadUserKind::Vehicle,
+        }
+    }
+}
+
 /// Heading of a local-frame orientation once brought into the rig frame.
 fn yaw_in_rig(to_rig: &Pose, quat_local_xyzw: [f64; 4]) -> f64 {
     to_rig
@@ -436,6 +458,12 @@ pub fn forecast_actors(
     let (mut discs, mut radii, mut boxes) =
         disc_forecast(&centres, &velocities, &yaws, &sizes, table, config);
     let mut shapes = disc_shapes(&boxes, &sizes);
+    let n_per_actor = boxes.disc_offsets.first().map_or(0, Vec::len);
+    for (k, slice) in shapes.1.iter_mut().enumerate() {
+        if let Some(actor) = actors.get(k / n_per_actor.max(1)) {
+            slice.lateral_bounds = config.road_users.lateral(actor.kind());
+        }
+    }
     boxes.heading_unknown = actors.iter().map(|a| a.heading_unknown).collect();
     let offsets: Vec<Vec<f64>> = discs
         .iter()
@@ -815,7 +843,7 @@ fn drop_traffic_out_of_lane(
         .iter()
         .enumerate()
         .map(|(k, r)| {
-            let reach = limits.lane_half_width_m + ego_radius + limits.collision_margin_m + r;
+            let reach = limits.lane_half_width_m + ego_radius + limits.clearance_m() + r;
             let nearest = offsets
                 .iter()
                 .map(|row| row[k].abs())
@@ -854,7 +882,7 @@ fn drop_traffic_out_of_reach(
 /// moves forward, so it cannot cause a collision with something behind.
 fn drop_traffic_behind(discs: &mut [Vec<P2>], limits: &Limits) {
     let rear_extent = limits.ego_rear_axle_to_centre_m - limits.ego_length_m / 2.0;
-    let threshold = rear_extent - limits.collision_margin_m;
+    let threshold = rear_extent - limits.clearance_m();
     for row in discs.iter_mut() {
         for p in row.iter_mut() {
             if p[0] < threshold {

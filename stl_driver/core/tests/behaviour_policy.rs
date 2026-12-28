@@ -31,8 +31,17 @@ type P2 = [f64; 2];
 
 const TIME_NOW_US: i64 = 1_700_000_000_000_000;
 
+/// The defaults these tests were written to, when `collision_free` kept a
+/// fixed 0.6 m from every actor and a pass 0.6 m beside what it passed: a
+/// requirement's gap of 0.6 m (`collision_margin_m`, `side_margin_m`) over
+/// a vehicle that tracks its plan exactly. The geometry they check is the
+/// same at any clearance; the numbers they quote are at that one.
 fn config() -> StlDriverConfig {
-    StlDriverConfig::default()
+    let mut config = StlDriverConfig::default();
+    config.limits.collision_margin_m = 0.6;
+    config.limits.ego_tracking_error_m = 0.0;
+    config.passing.side_margin_m = 0.6;
+    config
 }
 
 fn close(a: f64, b: f64, tol: f64) {
@@ -1058,7 +1067,7 @@ fn the_way_round_is_looked_over_until_the_ego_is_back_in_its_lane() {
     close(sweep.horizon_s, 12.5, 0.05);
     close(back + geometry.ego_ahead_m, 51.3, 0.1);
     close(
-        back + geometry.ego_ahead_m + 2.3 + config.limits.collision_margin_m,
+        back + geometry.ego_ahead_m + 2.3 + config.limits.clearance_m(),
         54.2,
         0.1,
     );
@@ -1094,7 +1103,7 @@ fn box_clearance(obstacle: &Obstacle, shift: f64) -> f64 {
     (obstacle.offset_m - shift).abs()
         - config.limits.ego_width_m / 2.0
         - obstacle.half_width_m
-        - config.limits.collision_margin_m
+        - config.limits.clearance_m()
 }
 
 #[test]
@@ -1113,7 +1122,7 @@ fn the_shift_round_a_pedestrian_keeps_collision_free_clear() {
     let gap = (1.1 - shift) - 1.0 - 0.165;
     close(
         gap,
-        config.limits.collision_margin_m + CLEARANCE_EPSILON_M,
+        config.limits.clearance_m() + CLEARANCE_EPSILON_M,
         1e-12,
     );
     assert!(gap > config.passing.side_margin_m, "{gap}");
@@ -1134,7 +1143,7 @@ fn the_side_margin_is_the_edge_to_edge_gap_of_a_pass() {
     close((1.1 - shift) - 1.0 - 0.165, 1.0, 1e-12);
     close(
         box_clearance(&ped, shift),
-        1.0 - config.limits.collision_margin_m,
+        1.0 - config.limits.clearance_m(),
         1e-12,
     );
 }

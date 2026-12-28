@@ -33,6 +33,7 @@ __all__ = [
     "Limits",
     "OptimizerConfig",
     "Passing",
+    "RoadUsers",
     "STLDriverConfig",
     "Signalling",
     "StopSign",
@@ -139,6 +140,7 @@ _SECTIONS: dict[str, str | None] = {
     "Turning": "turning",
     "StopSign": "stop_sign",
     "Crosswalk": "crosswalk",
+    "RoadUsers": "road_users",
     "STLDriverConfig": None,
 }
 
@@ -310,8 +312,22 @@ class Limits:
     route_ends_within_m: float = _default("limits", "route_ends_within_m")
 
     # -- safety ------------------------------------------------------------
-    #: Clearance kept from every predicted actor footprint.
+    #: A requirement's least gap between the ego's box and every predicted
+    #: actor's, m: a floor on the clearance kept (`clearance_m`), which is
+    #: otherwise the ego's own tracking error (`ego_tracking_error_m`). 0, the
+    #: default, is no requirement. A campaign sets it to a requirement's
+    #: lateral gap (ontoweave's ``pass_gap_m``).
     collision_margin_m: float = _default("limits", "collision_margin_m")
+    #: How far the vehicle's box strays outside the box its plan put it in,
+    #: m: the clearance ``collision_free`` keeps from every predicted actor
+    #: (`clearance_m`), so that the box as driven, not only the one planned,
+    #: keeps clear -- it lies inside the planned box grown by this much, so
+    #: no gap to another box is less than the planned gap less it. Measured,
+    #: not chosen: the vehicle's (`EGO_TRACKING_ERROR_M`,
+    #: ``tools/measure_errors.py position``). The default is the largest
+    #: measured of any vehicle (``vehicle.fuso.mitsubishi``). What other road
+    #: users may do is not in it: that is RSS's.
+    ego_tracking_error_m: float = _default("limits", "ego_tracking_error_m")
     # -- following distance, after RSS ------------------------------------
     #: The longitudinal safe distance follows the Responsibility-Sensitive
     #: Safety model (Shalev-Shwartz, Shammah & Shashua 2017), which asks:
@@ -519,7 +535,8 @@ class Limits:
     #: already includes the other vehicle's predicted motion, so this radius
     #: has only to cover how far the ego itself can get: at
     #: `default_speed_limit_mps` over a four-second horizon, 55.6 m, plus the
-    #: front of the car (3.75 m from the rear axle) and `collision_margin_m`.
+    #: front of the car (3.75 m from the rear axle) and the clearance
+    #: (`clearance_m`).
     #: Round that up and nothing the ego could touch is outside it.
     #:
     #: A floor, not the radius itself: `STLDriverConfig.actor_reach_m` raises
@@ -586,6 +603,12 @@ class Limits:
             -(self.max_decel_mps2 - self.accel_tracking_error_mps2),
             self.max_accel_mps2 - self.accel_tracking_error_mps2,
         )
+
+    def clearance_m(self) -> float:
+        """The clearance kept between the ego's planned box and every
+        predicted actor's, m: the ego's tracking error, or a requirement's
+        gap (`collision_margin_m`) where that is the larger."""
+        return max(self.collision_margin_m, self.ego_tracking_error_m)
 
     def ego_front_m(self) -> float:
         """Distance from the rig origin, at the rear axle, to the front bumper.
@@ -845,7 +868,9 @@ class Passing:
     #: Largest angle between a stopped vehicle and the route at which it
     #: still lies along the lane and can be parked, deg.
     aligned_deg: float = _default("passing", "aligned_deg")
-    #: Room kept between the ego's side and the vehicle it passes, m.
+    #: A requirement's room between the ego's side and the side of what it
+    #: passes, m: the shift keeps more where ``collision_free`` needs more
+    #: (`Limits.clearance_m`). 0, the default, is no requirement.
     side_margin_m: float = _default("passing", "side_margin_m")
     #: Largest shift asked for, m: about a lane.
     max_shift_m: float = _default("passing", "max_shift_m")
@@ -924,6 +949,41 @@ class Crosswalk:
 
 
 @dataclass(frozen=True)
+class RoadUsers:
+    """What other road users may do sideways, by kind: the bounds of the RSS
+    lateral safe distance (``core/src/road_users.rs``; ``docs/RULES.md``,
+    ``collision_free``).
+
+    For each kind, the most it may accelerate sideways towards the ego during
+    the response time (`Limits.rss_response_s`), and the least it then
+    brakes its sideways motion by, m/s². The scenario's bounds, not the
+    driver's: ``None`` is not given, and a road user of a kind with none is
+    kept the clearance alone. ``tools/road_user_bounds.py`` reads them from a
+    scenario's ranges, and refuses one with a kind it has no range for.
+    """
+
+    vehicle_lateral_accel_mps2: float | None = _default("road_users", "vehicle_lateral_accel_mps2")
+    vehicle_lateral_brake_mps2: float | None = _default("road_users", "vehicle_lateral_brake_mps2")
+    bicycle_lateral_accel_mps2: float | None = _default("road_users", "bicycle_lateral_accel_mps2")
+    bicycle_lateral_brake_mps2: float | None = _default("road_users", "bicycle_lateral_brake_mps2")
+    motorcycle_lateral_accel_mps2: float | None = _default(
+        "road_users", "motorcycle_lateral_accel_mps2"
+    )
+    motorcycle_lateral_brake_mps2: float | None = _default(
+        "road_users", "motorcycle_lateral_brake_mps2"
+    )
+    pedestrian_lateral_accel_mps2: float | None = _default(
+        "road_users", "pedestrian_lateral_accel_mps2"
+    )
+    pedestrian_lateral_brake_mps2: float | None = _default(
+        "road_users", "pedestrian_lateral_brake_mps2"
+    )
+
+    def __post_init__(self) -> None:
+        _validate(self)
+
+
+@dataclass(frozen=True)
 class STLDriverConfig:
     """Everything :class:`~stl_driver.policy.EgoPolicy` needs."""
 
@@ -943,6 +1003,8 @@ class STLDriverConfig:
     stop_sign: StopSign = field(default_factory=StopSign)
     #: When the ego gives way to a pedestrian at a crosswalk.
     crosswalk: Crosswalk = field(default_factory=Crosswalk)
+    #: What other road users may do sideways (RSS lateral; none by default).
+    road_users: RoadUsers = field(default_factory=RoadUsers)
 
     #: Spacing of the resampled route table. Uniform on purpose: it turns the
     #: differentiable station lookup into index arithmetic.
@@ -983,16 +1045,16 @@ class STLDriverConfig:
         """How near a predicted disc must come to be kept for `collision_free`.
 
         The ego's own reach -- the top speed over the horizon, plus the front
-        of the car and `Limits.collision_margin_m` -- floored at
-        `Limits.actor_reach_m`, which covers it at the defaults (59.95 m
-        against 60). At a 20 m/s cruise it is 84.35 m, where a fixed 60 left
-        out of the check traffic the plan could reach within the horizon.
+        of the car and `Limits.clearance_m` -- floored at
+        `Limits.actor_reach_m`. At a 20 m/s cruise it is 84.35 m plus the
+        clearance, where a fixed 60 left out of the check traffic the plan
+        could reach within the horizon.
         """
         limits = self.limits
         reach = (
             self._top_speed_mps(velocity_limit_mps) * self.horizon.duration_s
             + limits.ego_front_m()
-            + limits.collision_margin_m
+            + limits.clearance_m()
         )
         return max(limits.actor_reach_m, reach)
 

@@ -61,6 +61,21 @@ use stl_driver_core::{StlDriver, StlDriverConfig};
 
 // -- reading fixtures -----------------------------------------------------------
 
+/// The config the fixtures were recorded under: the defaults of then, when
+/// `collision_free` kept a fixed 0.6 m (`collision_margin_m`) from every
+/// actor and a pass 0.6 m (`side_margin_m`) beside what it passed. The
+/// clearance is now the vehicle's measured tracking error
+/// (`ego_tracking_error_m`), which a requirement's gap floors; 0.6 m as that
+/// floor and no tracking error is the clearance the fixtures were recorded
+/// with, so they still say what the core computes from it.
+fn recorded() -> StlDriverConfig {
+    let mut config = StlDriverConfig::default();
+    config.limits.collision_margin_m = 0.6;
+    config.limits.ego_tracking_error_m = 0.0;
+    config.passing.side_margin_m = 0.6;
+    config
+}
+
 fn load(name: &str) -> Value {
     let path = format!("{}/tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -344,7 +359,7 @@ fn same_rules(rust: &[Rule], python: &Value, what: &str) {
 #[test]
 fn rules_are_pythons() {
     let fixture = load("rules");
-    let config = StlDriverConfig::default();
+    let config = recorded();
     same_rules(
         &fixture_rules(&config),
         &fixture["default"]["driving"],
@@ -416,7 +431,7 @@ fn stl_robustness_is_stlcgpps() {
 
 fn check_rollout_case(name: &str) {
     let fixture = load(&format!("rollout_{name}"));
-    let config = StlDriverConfig::default();
+    let config = recorded();
     let rules = driving(&config);
     let inputs: RolloutInputs = de(&fixture["inputs"]);
     let temperatures = vecf(&fixture["temperatures"]);
@@ -579,7 +594,7 @@ fn rollout_from_rest() {
 #[test]
 fn seeds_are_the_documented_sequence() {
     let fixture = load("optimizer");
-    let config = StlDriverConfig::default();
+    let config = recorded();
     let seeds = build_seeds(&config);
     let expected = mat(&fixture["seeds"]);
     let got: Vec<Vec<f64>> = seeds.iter().map(|s| s.to_vec()).collect();
@@ -613,7 +628,7 @@ fn seeds_are_the_documented_sequence() {
 #[test]
 fn the_search_is_pythons_given_the_same_seeds() {
     let fixture = load("optimizer");
-    let config = StlDriverConfig::default();
+    let config = recorded();
     let seeds: Vec<Params> = fixture["seeds"]
         .as_array()
         .unwrap()
@@ -753,7 +768,7 @@ fn write(name: &str, fixture: &Value) {
 #[test]
 #[ignore]
 fn rewrite_the_rollout_and_search_fixtures() {
-    let config = StlDriverConfig::default();
+    let config = recorded();
     let rules = driving(&config);
     for name in [
         "straight",
@@ -1072,7 +1087,7 @@ fn indicator(name: &str) -> TurnIndicator {
 #[test]
 fn indicators_are_pythons() {
     let fixture = load("signalling");
-    let config = StlDriverConfig::default();
+    let config = recorded();
     let rules = RuleSet::new(
         build_signalling_rules(&config).unwrap(),
         &SIGNALLING_COLUMNS,
@@ -1144,7 +1159,7 @@ fn passing_case_obstacle(
 #[test]
 fn passing_is_pythons() {
     let fixture = load("passing");
-    let config = StlDriverConfig::default();
+    let config = recorded();
     let passing = &config.passing;
     let geometry = PassGeometry::new(&config);
     for case in fixture["obstacles"].as_array().unwrap() {
@@ -1226,7 +1241,7 @@ fn passing_is_pythons() {
 #[test]
 fn fallback_plans_are_pythons() {
     let fixture = load("fallback");
-    let config = StlDriverConfig::default();
+    let config = recorded();
     for case in fixture["hold"].as_array().unwrap() {
         let plan = hold_plan(1_000_000, num(&case["speed"]), &config);
         close_rows(&plan_rows(&plan), &mat(&case["plan"]), F64, "hold");
@@ -1291,7 +1306,7 @@ fn road_offsets_are_pythons() {
 #[test]
 fn forecasts_are_pythons() {
     let fixture = load("perception");
-    let config = StlDriverConfig::default();
+    let config = recorded();
     for (k, case) in fixture["cases"].as_array().unwrap().iter().enumerate() {
         let anchor: Pose = de(&case["anchor"]);
         let route: Vec<[f64; 2]> = p3s(&case["route"]).iter().map(|p| [p[0], p[1]]).collect();
@@ -1492,7 +1507,7 @@ fn policy_steps_are_pythons() {
     let fixture = load("policy");
     for sequence in fixture["sequences"].as_array().unwrap() {
         let name = sequence["name"].as_str().unwrap();
-        let config = StlDriverConfig::default();
+        let config = recorded();
         let rules = fixture_rules(&config);
         let mut driver = StlDriver::with_rules(config, Some(rules), None, None).unwrap();
         for (k, step) in sequence["steps"].as_array().unwrap().iter().enumerate() {

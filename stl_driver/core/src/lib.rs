@@ -31,6 +31,7 @@ pub mod perception;
 pub mod policy;
 pub mod real;
 pub mod road;
+pub mod road_users;
 pub mod rollout;
 pub mod rules;
 pub mod ruleset;
