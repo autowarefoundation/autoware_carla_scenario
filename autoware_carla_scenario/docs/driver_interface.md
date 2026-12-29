@@ -1138,8 +1138,19 @@ reader of the set takes it. A file in that frame already (carla-ue5-maps') is
 copied as it is. The run's own map -- the file the run loaded, `map.pack`'s or
 `map.lanelet2_path`'s -- is in the map frame, the run's MGRS offset away (a
 content pack's Autoware map): its copy is moved into `local`, every `local_x` /
-`local_y` / `ele` less the offset (`lat` / `lon` kept), the manifest entry says
+`local_y` / `ele` (and `local_z`) less the offset (`lat` / `lon` kept), the manifest entry says
 by how much (`"local_offset": [x, y, z]`), and the offset is in the set's id.
+More precisely, each node is written where the run read it -- the `MapManager`'s
+point for that node id, less the offset: CARLA's (x, -y, z) -- since its tags
+need not be what the run read it from. A map with lat/lon alone (as
+`lanelet2.io.write` writes one) has `local_x` / `local_y` / `ele` added to every
+node, and one whose `map_projector_info.yaml` names LocalCartesianUTM,
+TransverseMercator or LocalCartesian while its tags hold MGRS values has them
+replaced; the set's id then holds the copy's content too, so a set an earlier
+version wrote for it is not reused. A tag within a millimetre of the point is
+the tag moved by the offset, so an MGRS map read from its lat/lon (nishishinjuku,
+Odaiba) gets the copy, and the set, it had. A node the run did not load is
+moved by the offset alone, with a warning.
 Before, such a map was copied as it is, and every lookup a policy made on it --
 the junctions, the lights' lanelets, the road's edges -- missed by the offset
 (tens of kilometres on Odaiba). Nothing checks that any other file and the
