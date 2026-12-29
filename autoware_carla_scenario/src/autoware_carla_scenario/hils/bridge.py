@@ -1307,7 +1307,7 @@ class HilsBridge:
         #: Whether a scenario runs (its scenario_start steps ran).
         self._active = False
         #: Whether a run is connected: then the run, not the ego appearing,
-        #: starts scenarios.
+        #: starts scenarios (:meth:`_run_connected`).
         self._session = False
         #: The actor id of the last run's ego (its ``start``), while that
         #: actor lives.  Once the run is gone (it failed, or ended) its ego
@@ -2144,9 +2144,25 @@ class HilsBridge:
         # one a receiving thread forwards as soon as forwarding starts.
         self._forward(start=True)
 
+    def _run_connected(self) -> bool:
+        """Whether a run is connected, by its ``connect`` event or by the link
+        itself: a run connects before it spawns its ego (#4437), and its
+        ``connect`` can still be queued behind the tick that first shows that
+        ego, which the bridge was waiting for meanwhile."""
+        if self._session:
+            return True
+        link = self._link
+        return isinstance(link, RunnerLink) and link.connected
+
     def _find_ego(self) -> None:
         """Without a run connected, the ego appearing starts a scenario -- not
-        the ego of a run that went away."""
+        the ego of a run that went away.
+
+        While a run is connected, the ego that appears is left alone: a run
+        connects before it spawns its ego (#4437), and the ECUs stay idle
+        until its ``start``.  A connection that goes away without one (a
+        health check, or a run that failed before its scenario) leaves the
+        ego to this rule again: the bridge cannot tell the two apart."""
         now = time.monotonic()
         if now < self._next_scan:
             return
@@ -2167,6 +2183,8 @@ class HilsBridge:
             logger.debug("no actors to look for the ego in: %s", exc)
             return
         if ego is None:
+            return
+        if self._run_connected():
             return
         self._run_scenario = False
         try:
@@ -2263,7 +2281,7 @@ class HilsBridge:
         self._last_tick = time.monotonic()
         self._serving = snapshot
         try:
-            if not self._active and not self._session:
+            if not self._active:
                 if self._run_ego is not None and snapshot.find(self._run_ego) is None:
                     self._run_ego = None
                 self._find_ego()

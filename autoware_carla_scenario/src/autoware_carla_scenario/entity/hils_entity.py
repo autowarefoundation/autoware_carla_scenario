@@ -4,6 +4,9 @@
 ``ego.entity=hils`` connects to it for each scenario
 (:mod:`~autoware_carla_scenario.hils.protocol`):
 
+* :meth:`HilsEgoEntity.spawn` reaches the bridge, and has its greeting, before
+  the ego's actor exists: a bridge with a run connected leaves the ego
+  appearing alone rather than start a scenario of its own on it (#4437);
 * :meth:`HilsEgoEntity.on_scenario_start` tells the bridge the scenario starts
   and which actor the ego is; the bridge starts the ECUs' periodic inputs,
   runs its ``scenario_start`` steps and then attaches its sensors.  The runner
@@ -29,7 +32,17 @@ import math
 import socket
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Dict, Mapping, Optional, Sequence, Tuple, Union
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
 
 from ..carla_release import server_is_mini_carla
 from ..driver.control_output import server_ackermann_steer
@@ -50,6 +63,7 @@ from ..server import (
     BACKEND_MINI_CARLA,
     check_backend,
 )
+from .ego import EgoConfig
 from .externally_driven import ExternallyDrivenEgo
 from .registry import find_vehicle_entity
 
@@ -191,6 +205,13 @@ class HilsEgoEntity(ExternallyDrivenEgo):
     _configured_mini_carla: bool
     _sock: Optional[socket.socket]
     _reader: Optional[LineReader]
+    #: Why the link opened at :meth:`spawn` could not be, until
+    #: :meth:`on_scenario_start` ends the run with it.
+    _link_error: Optional[str]
+    #: What the bridge sent after its greeting, for :meth:`on_scenario_start`.
+    _greeting: List[Dict[str, Any]]
+    #: Whether this scenario's ``start`` went to the bridge.
+    _started: bool
     _ready: bool
     _start_sent: float
     _command: Optional[Tuple[str, Dict[str, float]]]
@@ -216,6 +237,9 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         self._episode_name = episode_name
         self._sock = None
         self._reader = None
+        self._link_error = None
+        self._greeting = []
+        self._started = False
         self._ready = False
         self._start_sent = 0.0
         self._command = None
@@ -245,8 +269,40 @@ class HilsEgoEntity(ExternallyDrivenEgo):
     # Lifecycle
     # ------------------------------------------------------------------
 
+    def spawn(self, world: "carla.World", config: EgoConfig) -> "carla.Actor":
+        """Reach the bridge, then spawn the ego vehicle.
+
+        The link is opened, and the bridge's greeting read, before the actor
+        exists: the bridge then knows a run is connected when the ego first
+        appears in a tick, and leaves the ECUs idle until this run's
+        ``start`` (:meth:`on_scenario_start`) rather than start a scenario
+        of its own on the ego and restart it once the ``start`` comes
+        (#4437).  A bridge that cannot be reached does not stop the spawn:
+        :meth:`on_scenario_start` ends the run with the reason, as it did
+        when it reached the bridge itself.
+
+        Raises:
+            ValueError, RuntimeError: As :meth:`EgoVehicle.spawn`; the link
+                is closed first.
+        """
+        # An actor an earlier spawn left goes first, with its link (one that
+        # was never started): EgoVehicle.spawn() would destroy() it after
+        # the new link is open, and close that.
+        if self._vehicle is not None:
+            self.destroy()
+        self._close()
+        self._started = False
+        self._link_error = self._open_link()
+        try:
+            return super().spawn(world, config)
+        except BaseException:
+            self._close()
+            raise
+
     def on_scenario_start(self, world: "carla.World") -> None:
-        """Reach the bridge and tell it the scenario starts.
+        """Tell the bridge the scenario starts, on the link :meth:`spawn`
+        opened (reaching the bridge now when it opened none: an actor this
+        entity did not spawn, or a link the last scenario closed).
 
         Readiness is awaited in ticks (:attr:`is_initialized`); a bridge that
         cannot be reached ends the run (:attr:`termination_requested`).
@@ -265,50 +321,80 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         # The bridge restores every cut at the scenario's end: number afresh.
         self._cuts = 0
         self._dropped = 0
+        self._started = False
+        error, self._link_error = self._link_error, None
+        if error is None and self._sock is None:
+            error = self._open_link()
+        if error is not None:
+            self._terminate(error)
+            return
+        greeting, self._greeting = self._greeting, []
+        self._handle(greeting)
+        if self.termination_requested:
+            return
+        if not self._send(
+            {"type": "start", "scenario": self._episode_name, "ego_id": int(actor.id)}
+        ):
+            return
+        self._started = True
+        self._start_sent = time.monotonic()
         cfg = self._config
+        logger.info(
+            "Waiting for the HILS bridge at %s to initialize the ECUs",
+            format_address(cfg.host, cfg.port),
+        )
+
+    def _open_link(self) -> Optional[str]:
+        """Connect to the bridge and read its greeting
+        (``hils.connect_timeout_s`` for each); why that failed, else ``None``.
+
+        A link that fails is closed.  What came after the greeting waits in
+        :attr:`_greeting`.
+        """
+        cfg = self._config
+        self._greeting = []
         try:
             sock = socket.create_connection(
                 (cfg.host, cfg.port), timeout=cfg.connect_timeout_s
             )
         except OSError as exc:
-            self._terminate(
+            return (
                 f"The HILS bridge at {format_address(cfg.host, cfg.port)} cannot be "
                 f"reached ({exc}); "
                 "is scenario-hils running?"
             )
-            return
         sock.settimeout(_SEND_TIMEOUT_S)
         self._sock = sock
         self._reader = LineReader(sock)
         try:
             hello = self._reader.read(timeout=cfg.connect_timeout_s)
         except (OSError, ValueError) as exc:
-            self._fail(f"The HILS bridge's greeting was broken ({exc})")
-            return
+            self._close()
+            return f"The HILS bridge's greeting was broken ({exc})"
         if not hello or hello[0].get("type") != "hello":
-            self._fail(
+            self._close()
+            return (
                 f"The HILS bridge at {format_address(cfg.host, cfg.port)} did not "
                 f"greet within "
                 f"{cfg.connect_timeout_s:.0f} s (another run connected?)"
             )
-            return
         protocol = hello[0].get("protocol")
         if protocol != PROTOCOL_VERSION:
-            self._fail(
+            self._close()
+            return (
                 f"The HILS bridge speaks protocol {protocol}, this run "
                 f"{PROTOCOL_VERSION}: update one of them"
             )
-            return
-        self._handle(hello[1:])
-        if not self._send(
-            {"type": "start", "scenario": self._episode_name, "ego_id": int(actor.id)}
-        ):
-            return
-        self._start_sent = time.monotonic()
-        logger.info(
-            "Waiting for the HILS bridge at %s to initialize the ECUs",
-            format_address(cfg.host, cfg.port),
-        )
+        self._greeting = list(hello[1:])
+        return None
+
+    def destroy(self) -> None:
+        """Destroy (or let go of) the ego, then close the link to the bridge
+        (a scenario's that never started, :meth:`on_scenario_end`)."""
+        try:
+            super().destroy()
+        finally:
+            self._close()
 
     def on_tick(self, world: "carla.World", elapsed: float) -> None:
         """Take what the bridge sent, and apply the ECUs' command once ready."""
@@ -329,9 +415,24 @@ class HilsEgoEntity(ExternallyDrivenEgo):
 
     def on_scenario_end(self, world: "carla.World") -> None:
         """Tell the bridge the scenario ends and wait for its ``scenario_end``
-        steps.  A failure is logged rather than raised."""
+        steps.  A failure is logged rather than raised.
+
+        A scenario that never started (the run failed between :meth:`spawn`
+        and :meth:`on_scenario_start`) sends no ``end``: there is nothing of
+        its own to end, and an ``end`` would end whatever else the bridge
+        runs.  Its link stays open until :meth:`destroy`, so that the
+        bridge, which takes an ego appearing with no run connected for a
+        scenario of its own, does not take this one for it."""
         reader = self._reader
-        if reader is not None and not reader.closed and self._send({"type": "end"}):
+        started, self._started = self._started, False
+        if not started and reader is not None and not reader.closed:
+            return
+        if (
+            started
+            and reader is not None
+            and not reader.closed
+            and self._send({"type": "end"})
+        ):
             deadline = time.monotonic() + self._config.end_timeout_s
             ended = False
             while not ended and not reader.closed:
@@ -371,10 +472,13 @@ class HilsEgoEntity(ExternallyDrivenEgo):
 
         Returns:
             The cut's id, or ``None`` when the request did not go to the bridge
-            (before it is reached, or once the link to it failed).  A device
-            the bridge does not have ends the run, as its other errors do.
+            (before the scenario's ``start`` went to it, or once the link to
+            it failed).  A device the bridge does not have ends the run, as
+            its other errors do.
         """
-        if self._sock is None or self.termination_requested:
+        if self._sock is None or not self._started or self.termination_requested:
+            # Nor before the scenario's start (an init action's cut): the
+            # link spawn() opened has no scenario on the bridge to cut yet.
             logger.warning(
                 "The HILS bridge is not connected; the data of %s is not stopped",
                 "every device" if device is None else repr(device),
@@ -396,10 +500,13 @@ class HilsEgoEntity(ExternallyDrivenEgo):
 
         Returns:
             Whether the request went to the bridge (when it did not, the
-            bridge restores everything at the scenario's end).
+            bridge restores everything at the scenario's end); never before
+            the scenario's ``start``.
         """
-        return not self.termination_requested and self._send(
-            {"type": "reconnect", "id": cut_id}
+        return (
+            self._started
+            and not self.termination_requested
+            and self._send({"type": "reconnect", "id": cut_id})
         )
 
     # ------------------------------------------------------------------
@@ -511,6 +618,7 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         self._close()
 
     def _close(self) -> None:
+        self._greeting = []
         sock, self._sock, self._reader = self._sock, None, None
         if sock is not None:
             try:
