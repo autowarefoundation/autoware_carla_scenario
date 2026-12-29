@@ -3,6 +3,8 @@
 The ego vehicle in a scenario is normally driven by CARLA's TrafficManager. This page
 describes the alternative: handing the ego to an **external driving policy** that plans
 over gRPC, so a scenario becomes a test of that policy rather than of TrafficManager.
+For a worked example with a real model, see
+[Driving with an AlpaSim-Compatible Model (AutoE2E)](tutorial_autoe2e.md).
 
 The wire contract is alpasim's `egodriver.EgodriverService`. Its policy side is
 [**`carla-driver-interface`**](https://github.com/hakuturu583/carla_driver_interface)
