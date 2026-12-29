@@ -152,7 +152,7 @@ sequenceDiagram
             Note over SR: Phase 1: Setup
             SR->>W: Reload the runs' map if another client loaded a world
             SR->>W: Destroy leftover dynamic actors
-            SR->>W: apply_settings(sync=True, dt=0.05)
+            SR->>W: apply_settings(sync=True, dt=server.fixed_delta_seconds)
             SR->>TB: prepare(TrafficContext)
             TB->>TM: set_synchronous_mode(True)
             TB->>TM: set_random_device_seed(seed)
@@ -175,7 +175,7 @@ sequenceDiagram
             SR->>EGO: on_scenario_start(world)
             SR->>EGO: _wait_for_ego (until the ego is ready)
             Note over SR: An ego that asks to terminate here<br/>ends the run (no tick loop)
-            SR->>BS: prepare(world) on pass/fail conditions<br/>(CollisionCondition attaches its sensor)
+            SR->>BS: prepare(world) on invalid/pass/fail conditions<br/>(CollisionCondition attaches its sensor)
             SR->>W: Release the vehicles' brakes
             SR->>TB: start(world, skip_actor_ids)
             TB->>W: set_autopilot(True) on the vehicles it owns
@@ -257,7 +257,7 @@ The tick loop runs in CARLA synchronous mode at a fixed time step, `server.fixed
 │ 10. Ego progress, metric  → frames kept for MetricConditions    │
 │     frames                                                      │
 │ 11. Coverage              → sample TICK / condition items       │
-│ 12. Periodic logging      → ego OpenDRIVE position (20 ticks)   │
+│ 12. Periodic logging      → ego position, every 20 ticks        │
 │ 13. Invalid conditions    → first held → INVALID & exit         │
 │ 14. Pass conditions       → first satisfied → PASS & exit       │
 │ 15. Fail conditions       → first triggered → FAIL & exit       │
@@ -1445,7 +1445,7 @@ The conversion rule is: insert `_` before each uppercase letter that follows a l
 
 ### Synchronous Simulation Mode
 
-All scenario execution uses CARLA's synchronous mode at 20 Hz. This ensures:
+All scenario execution uses CARLA's synchronous mode, at a fixed time step (`server.fixed_delta_seconds`, 20 Hz by default). This ensures:
 
 - Deterministic tick ordering (actions, conditions, physics all advance together)
 - Reproducible results with fixed random seeds
