@@ -11,6 +11,7 @@ on:
       - "web_editor/**"
       - "data/nishishinjuku.osm"
       - "data/nishishinjuku_carla.xodr"
+      - "data/Town10HD_Opt.xodr"
       - "autoware_carla_scenario/src/autoware_carla_scenario/authoring/**"
       - "stl_driver/**"
       - "uv.lock"

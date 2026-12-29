@@ -469,9 +469,11 @@ saved before then still carries `map.name: repo`: fetch its map again (or set
 `map.name`) to take the repository's name.
 
 **You do not need it to write a scenario.** A scenario is written against
-Lanelet2 — a spawn, a goal and a constraint search all name lanelets — so the
-editor's preview and a constraint sweep work with no OpenDRIVE and no CARLA
-anywhere. A *run* needs it, and a run has CARLA: `ScenarioQueue` writes the
+Lanelet2 — a spawn, a goal and a constraint search all name lanelets — so
+the editor's map and a constraint sweep work with no OpenDRIVE and no CARLA
+anywhere. The editor's preview is a run, on mini-carla, and needs it: the
+editor ships Town10HD_Opt's, and takes any other map's `.xodr` with its `.osm`.
+A *run* on CARLA needs it too, and a run has CARLA: `ScenarioQueue` writes the
 loaded world's OpenDRIVE into the cache the first time a scenario runs on it.
 
 To fetch it ahead of time, use **Fetch OpenDRIVE** in the Scenario inspector

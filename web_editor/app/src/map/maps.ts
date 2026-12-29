@@ -33,6 +33,19 @@ export const BUILTIN_MAPS: BuiltinMap[] = [
   },
 ];
 
+/** The OpenDRIVE of CARLA's towns, by the name of the folder their Lanelet2 map
+ *  is published in: that folder has none, as the roads are CARLA's. */
+const TOWN_XODR: Record<string, string> = {
+  Town10HD_Opt: "maps/Town10HD_Opt.xodr.gz",
+};
+
+/** The OpenDRIVE of the map whose Lanelet2 file is at *osm*, when the site
+ *  ships it. */
+export function townXodr(osm: string): string | null {
+  const folder = osm.split("/").at(-2);
+  return (folder && Object.hasOwn(TOWN_XODR, folder) && TOWN_XODR[folder]) || null;
+}
+
 export interface LoadedMap {
   source: MapSource;
   name: string;
@@ -204,10 +217,8 @@ export async function loadMap(
   } else {
     name = source.osm.split("/").pop() ?? source.osm;
     progress(`Downloading ${name}…`);
-    [osm, xodr] = await Promise.all([
-      fetchBytes(source.osm),
-      source.xodr ? fetchBytes(source.xodr) : null,
-    ]);
+    const xodrUrl = source.xodr ?? townXodr(source.osm);
+    [osm, xodr] = await Promise.all([fetchBytes(source.osm), xodrUrl ? fetchBytes(xodrUrl) : null]);
   }
   progress("Reading the OpenDRIVE header…");
   const xodrText = xodr ? await bytesToText(xodr) : null;
