@@ -1201,13 +1201,19 @@ For each case:
 The related parameters are drawn together from a seed of their own, made like
 a distribution's; a parameter in no relation draws exactly what it drew
 without relations, so adding a relation moves only the values it relates.
-Relations are linear in practice: a product of two drawn parameters is
-non-linear, which Z3 may not decide (an error), and whose ranges are then not
-narrowed. A relation that does not parse, holds something else than the
-shapes above, gives an operand the wrong type (`ego.initial_speed_kmh ==
-"fast"`; a string where the case's value is a number), or a
-`sweep.relations` with nothing to expand (no constraints, route or ODD
-sample) is refused, naming the item (`sweep.relations[1]`).
+Relations are linear in practice: a product of two drawn parameters (or a
+division by one) is non-linear, which Z3 may not decide (an error). Step 2
+leaves such a relation out, so it narrows no range; the linear relations still
+narrow every parameter, those it names too (`gap <= 5` beside `gap >= v / 3.6 *
+ttc` draws `gap` within 0 to 5). In step 4, the relation also narrows a
+parameter drawn after the others of the product, being linear once they are
+drawn. Steps 1, 3 and 4 still hold every draw to the relation. A product with a value of the
+case (`gap >= v / 3.6 * ttc` with `ttc` a grid value) is linear. A relation
+that does not parse, holds something else than the shapes above, gives an
+operand the wrong type (`ego.initial_speed_kmh == "fast"`; a string where the
+case's value is a number), or a `sweep.relations` with nothing to expand (no
+constraints, route or ODD sample) is refused, naming the item
+(`sweep.relations[1]`).
 
 A map quantity the case does not hold as a value (a lanelet's length, its
 speed limit) cannot be named: the constraints only select lanelets by it.

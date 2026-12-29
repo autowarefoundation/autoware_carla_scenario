@@ -781,3 +781,210 @@ def test_a_drawn_value_meeting_its_relations_rounded_is_written_rounded() -> Non
     for case in expand_sweep(sweep, None, scenario="s"):
         text = _values_typed(case)["a"]
         assert text == str(round(float(text), 9))
+
+
+# -- Non-linear relations (#4416) --------------------------------------------------
+
+_TTC = {
+    "v": _uniform(20.0, 60.0),
+    "ttc": _uniform(1.0, 4.0),
+    "gap": _uniform(0.0, 100.0),
+}
+
+
+class _OptimizeSpy:
+    """What Z3's ``Optimize`` is asked: the variables it bounds, in order,
+    and how many problems it checks.  A problem that holds non-linear
+    arithmetic fails the test at once, rather than after the timeout a
+    non-linear bound waited out."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+        self.checks = 0
+
+
+def _nonlinear_z3(expr: Any, pinned: set[str]) -> bool:
+    """Whether Z3 expression *expr* multiplies two terms that are not
+    numbers, or divides by one; a variable in *pinned* (asserted equal to a
+    number) counts as a number."""
+    import z3
+
+    def number(e: Any) -> bool:
+        if z3.is_rational_value(e) or z3.is_algebraic_value(e):
+            return True
+        if z3.is_const(e) and str(e) in pinned:
+            return True
+        return (
+            z3.is_app(e) and e.num_args() > 0 and all(number(c) for c in e.children())
+        )
+
+    if z3.is_mul(expr) and sum(not number(c) for c in expr.children()) > 1:
+        return True
+    if z3.is_div(expr) and not number(expr.arg(1)):
+        return True
+    return any(_nonlinear_z3(c, pinned) for c in expr.children())
+
+
+@pytest.fixture
+def optimized(monkeypatch: pytest.MonkeyPatch) -> _OptimizeSpy:
+    import z3
+
+    found = _OptimizeSpy()
+    for sense in ("minimize", "maximize"):
+        original = getattr(z3.Optimize, sense)
+
+        def spy(self: Any, expr: Any, _original: Any = original) -> Any:
+            found.asked.append(str(expr))
+            return _original(self, expr)
+
+        monkeypatch.setattr(z3.Optimize, sense, spy)
+    check = z3.Optimize.check
+
+    def checked(self: Any, *args: Any) -> Any:
+        found.checks += 1
+        assertions = list(self.assertions())
+        # A key fixed to a number (Z3 may write it on either side).
+        pinned = {
+            str(var)
+            for a in assertions
+            if z3.is_eq(a)
+            for var, value in ((a.arg(0), a.arg(1)), (a.arg(1), a.arg(0)))
+            if z3.is_const(var)
+            and not z3.is_rational_value(var)
+            and z3.is_rational_value(value)
+        }
+        for assertion in assertions:
+            if _nonlinear_z3(assertion, pinned):
+                raise AssertionError(f"Optimize holds non-linear {assertion}")
+        return check(self, *args)
+
+    monkeypatch.setattr(z3.Optimize, "check", checked)
+    return found
+
+
+def test_a_non_linear_relation_is_left_out_of_optimize(
+    optimized: _OptimizeSpy,
+) -> None:
+    # Minimising a key over it waited out Optimize's 10 s timeout per key to
+    # come back unknown: 30 s for this check (#4416).
+    sweep = {"constraints": _TTC, "relations": ["gap >= v / 3.6 * ttc"]}
+    check_constraint_keys(sweep)
+    assert optimized.checks > 0
+    solver = RelationSolver(
+        parse_relations(sweep["relations"]),
+        {k: UniformDistribution(c[0]["low"], c[0]["high"]) for k, c in _TTC.items()},
+    )
+    # Not narrowed: the distributions' bounds.
+    assert solver._case({}).ranges == {
+        "gap": (0.0, 100.0),
+        "ttc": (1.0, 4.0),
+        "v": (20.0, 60.0),
+    }
+
+
+def test_the_linear_relations_still_narrow_every_key(
+    optimized: _OptimizeSpy,
+) -> None:
+    solver = RelationSolver(
+        parse_relations(["gap >= v / 3.6 * ttc", "k >= v / 10", "k <= 8"]),
+        {
+            "v": UniformDistribution(20.0, 60.0),
+            "ttc": UniformDistribution(1.0, 4.0),
+            "gap": UniformDistribution(0.0, 100.0),
+            "k": UniformDistribution(0.0, 10.0),
+        },
+    )
+    ranges = solver._case({}).ranges
+    assert ranges["k"] == (2.0, 8.0)
+    # v is in both: `k >= v / 10` and `k <= 8` leave it v <= 80.
+    assert ranges["v"] == (20.0, 60.0)
+    assert set(optimized.asked) == {"gap", "k", "ttc", "v"}
+
+
+@pytest.mark.parametrize(("bound", "high"), [(5.0, 5.0), (2.0, 2.0), (20.0, 20.0)])
+def test_a_key_in_a_linear_and_a_non_linear_relation_is_narrowed(
+    optimized: _OptimizeSpy, caplog: pytest.LogCaptureFixture, bound: float, high: float
+) -> None:
+    # The linear relation's bound is kept: without it, most draws missed
+    # `gap <= 5` and fell back to drawing one after another.
+    relations = parse_relations([f"gap <= {bound}", "gap >= v / 3.6 * ttc"])
+    distributions = {
+        "v": UniformDistribution(0.0, 100.0),
+        "ttc": UniformDistribution(0.0, 10.0),
+        "gap": UniformDistribution(0.0, 200.0),
+    }
+    solver = RelationSolver(relations, distributions)
+    assert solver._case({}).ranges["gap"] == (0.0, high)
+    with caplog.at_level("WARNING"):
+        for seed in range(50):
+            drawn = solver.draw({}, random.Random(seed))
+            assert 0.0 <= drawn["gap"] <= high
+    assert "one after another" not in caplog.text
+
+
+def test_a_case_value_makes_a_product_linear(optimized: _OptimizeSpy) -> None:
+    # `v * k` with k a value of the case is linear: v is narrowed as before.
+    solver = RelationSolver(
+        parse_relations(["v * k <= 40"]), {"v": UniformDistribution(20.0, 60.0)}
+    )
+    assert solver._case({"k": 1.0}).ranges == {"v": (20.0, 40.0)}
+    assert set(optimized.asked) == {"v"}
+
+
+def test_a_non_linear_relation_drawn_one_after_another_draws_as_before(
+    optimized: _OptimizeSpy,
+) -> None:
+    # `a` is drawn first, within its distribution's bounds; `b` once `a` is
+    # fixed, when the product is linear and Optimize bounds it as before.
+    sweep = {
+        "constraints": {"a": _uniform(1.0, 10.0), "b": _uniform(1.0, 10.0)},
+        "relations": ["a * b == 6"],
+        "samples": 3,
+    }
+    assert expand_sweep(sweep, None, scenario="s") == [
+        ["a=2.20303617872543", "b=2.723514056619492"],
+        ["a=4.887901900439216", "b=1.2275205440315513"],
+        ["a=3.9011326328481615", "b=1.5380148702146241"],
+    ]
+    assert "b" in optimized.asked
+
+
+@pytest.mark.parametrize(
+    ("sweep", "expected"),
+    [
+        (
+            # Linear: Optimize narrows the ranges as it did.
+            {
+                "constraints": {
+                    "c": [{"type": "values", "values": [20, 40]}],
+                    "d": _uniform(0.0, 50.0),
+                },
+                "relations": ["d >= c / 2 + 1", "d < c"],
+                "samples": 3,
+                "seed": 7,
+            },
+            [
+                ["c=20", "d=19.383901127"],
+                ["c=20", "d=13.921489083"],
+                ["c=20", "d=11.016866904"],
+                ["c=40", "d=36.68320216"],
+                ["c=40", "d=29.507053394"],
+                ["c=40", "d=33.909448747"],
+            ],
+        ),
+        (
+            # Non-linear: Optimize gave up on these bounds after its timeout.
+            {"constraints": _TTC, "relations": ["gap >= v / 3.6 * ttc"], "samples": 4},
+            [
+                ["gap=30.768415473", "ttc=2.194497589", "v=39.618113321"],
+                ["gap=43.198910005", "ttc=2.733341855", "v=39.809536589"],
+                ["gap=32.234807032", "ttc=1.114303851", "v=27.333729557"],
+                ["gap=45.630450611", "ttc=2.202056081", "v=26.847025759"],
+            ],
+        ),
+    ],
+)
+def test_relations_draw_what_they_drew_before_4416(
+    sweep: dict[str, Any], expected: list[list[str]]
+) -> None:
+    assert expand_sweep(sweep, None, scenario="s") == expected

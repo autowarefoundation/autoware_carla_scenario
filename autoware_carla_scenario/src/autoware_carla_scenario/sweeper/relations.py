@@ -52,7 +52,10 @@ For each case the relations are handed to the SMT solver Z3
 2. Each drawn parameter's range is narrowed to the values the relations
    leave it (Z3's ``Optimize``, minimising and maximising it over the
    relations' closure).  Narrowing never removes a value a solution has, so
-   the draws below are distributed exactly as before, only drawn faster.
+   the draws below are distributed exactly as before, only drawn faster.  A
+   relation non-linear in the drawn parameters (a product of two, or a
+   division by one) is left out, so it narrows no range (the linear
+   relations still do): Z3 does not optimise non-linear arithmetic.
 3. Values are drawn from the distributions, truncated to the narrowed ranges,
    until a draw meets every relation: the values are the distributions'
    *conditioned on the relations*.  A parameter in no relation is drawn on
@@ -532,6 +535,30 @@ def _fold(tree: Any, constants: Mapping[str, Any]) -> Any:
     return tree
 
 
+def _nonlinear(tree: Any, free: frozenset[str]) -> bool:
+    """Whether *tree* is non-linear in the *free* keys (Z3's variables, the
+    others being values): it multiplies two terms that both name a free key,
+    or divides by one that does.  ``abs``, ``min`` and ``max`` are piecewise
+    linear."""
+    if isinstance(tree, _Arith):
+        if tree.op == "*" and _keys(tree.left) & free and _keys(tree.right) & free:
+            return True
+        if tree.op == "/" and _keys(tree.right) & free:
+            return True
+        return _nonlinear(tree.left, free) or _nonlinear(tree.right, free)
+    if isinstance(tree, _Compare):
+        return _nonlinear(tree.left, free) or _nonlinear(tree.right, free)
+    if isinstance(tree, _Call):
+        return any(_nonlinear(a, free) for a in tree.args)
+    if isinstance(tree, _In):
+        return _nonlinear(tree.item, free)
+    if isinstance(tree, _BoolOp):
+        return any(_nonlinear(o, free) for o in tree.operands)
+    if isinstance(tree, _Not):
+        return _nonlinear(tree.operand, free)
+    return False
+
+
 @dataclass(frozen=True)
 class Relation:
     """One relation of ``sweep.relations``: its text, where it is, and its
@@ -919,15 +946,17 @@ def _format_value(value: Any) -> str:
 @dataclass
 class _Case:
     """What the solver keeps for the constants of a case (a signature):
-    the relations in Z3, the ranges the relations leave each related key,
-    and whether drawing until a draw meets them has failed once (so the
-    warning is given once)."""
+    the relations in Z3, each relation's expression with the case's values
+    folded (``None`` for one decided on them alone), the ranges the
+    relations leave each related key, and whether drawing until a draw
+    meets them has failed once (so the warning is given once)."""
 
     constants: dict[str, Any]
     env: dict[str, Any]
     formulas: list[Any]
     relaxed: list[Any]
     bounds: list[Any]
+    trees: list[Any]
     ranges: dict[str, tuple[float, float]] = field(default_factory=dict)
     sequential: bool = False
 
@@ -1046,6 +1075,7 @@ class RelationSolver:
                 for i in range(len(self.relations))
             ],
             bounds=bounds,
+            trees=[folded.get(i) for i in range(len(self.relations))],
         )
         self._check(case)
         case.ranges = self._ranges(case, self.related, {})
@@ -1108,11 +1138,40 @@ class RelationSolver:
         distribution's bounds.  One
         ``Optimize`` holds the relations; each bound is one objective of its
         own (``push``/``pop``).  Not Z3's box mode, which several objectives
-        could share: z3 4.15 answers it with wrong bounds."""
+        could share: z3 4.15 answers it with wrong bounds.
+
+        A relation non-linear in the keys not *fixed* (:func:`_nonlinear`,
+        on its expression with the case's values folded: ``gap >= v / 3.6 *
+        ttc`` with ``v`` and ``ttc`` drawn) is left out of the ``Optimize``,
+        which bounds every key over the linear relations alone: Z3 does not
+        optimise non-linear arithmetic, and minimising waited out the whole
+        timeout per bound to come back ``unknown`` (#4416).  A key the
+        non-linear relation names keeps the bounds the linear ones give it
+        (``gap <= 5`` beside it still narrows ``gap``).  Leaving a
+        relation out only widens a range, so no solution is lost; whether a
+        case can hold is :meth:`_check`'s, with a ``Solver``.  A key fixed to
+        a value that is no rational (an algebraic model value) is no constant
+        of linear arithmetic, so it counts as not fixed here."""
         z3 = _z3()
+        free = frozenset(
+            key
+            for key in self.related
+            if key not in fixed or not z3.is_rational_value(fixed[key])
+        )
+        nonlinear = {
+            i
+            for i, tree in enumerate(case.trees)
+            if tree is not None and _nonlinear(tree, free)
+        }
         opt = z3.Optimize()
+        # A safety net, as before: what is left is linear arithmetic, which
+        # Z3 optimises in milliseconds (but for a key fixed to an algebraic
+        # value, which waits it out as it did).
         opt.set("timeout", 10_000)
-        opt.add(*case.relaxed, *case.bounds)
+        opt.add(
+            *(r for i, r in enumerate(case.relaxed) if i not in nonlinear),
+            *case.bounds,
+        )
         for key, value in fixed.items():
             opt.add(case.env[key] == value)
 
