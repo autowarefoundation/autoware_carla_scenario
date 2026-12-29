@@ -48,7 +48,6 @@ on:
       - "web_editor/**"
       - "data/nishishinjuku.osm"
       - "data/nishishinjuku_carla.xodr"
-      - "data/Town10HD_Opt.xodr"
       - ".github/scripts/publish-docs.sh"
       - ".github/workflows/docs.yml"
   workflow_dispatch:

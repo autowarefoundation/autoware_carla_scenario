@@ -63,7 +63,7 @@ it("gives CARLA's towns the OpenDRIVE their folder lacks", () => {
   expect(xodr).toBe("maps/Town10HD_Opt.xodr.gz");
   // What copy-maps.mjs copies it from.
   const name = xodr?.replace(/^maps\/|\.gz$/g, "");
-  expect(existsSync(new URL(`../../../data/${name}`, import.meta.url))).toBe(true);
+  expect(existsSync(new URL(`../maps/${name}`, import.meta.url))).toBe(true);
   expect(townXodr("https://example.com/toString/a.osm")).toBeNull();
   expect(townXodr("a.osm")).toBeNull();
 });
