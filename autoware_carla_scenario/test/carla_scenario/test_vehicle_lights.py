@@ -18,6 +18,7 @@ from autoware_carla_scenario import (
     TurnIndicatorState,
     VehicleLightsAction,
 )
+from autoware_carla_scenario.action_state import ActionState
 from autoware_carla_scenario.authoring import registry
 from autoware_carla_scenario.authoring.builders import instantiate_action
 from autoware_carla_scenario.authoring.compiler import BuildContext, compile_document
@@ -149,6 +150,19 @@ class TestTheAction:
         with pytest.raises(ControlConflictError):
             VehicleLightsAction("ego", fog="off").tick(world, 0.0)
         assert _lights(world) == _LOW | _HIGH | _FOG
+
+    def test_an_override_of_two_lights_stops_both_holders(self) -> None:
+        world = _world(0)
+        low = VehicleLightsAction("ego", low_beam="on", label="low")
+        high = VehicleLightsAction("ego", high_beam="on", label="high")
+        low.tick(world, 0.0)
+        high.tick(world, 0.0)
+        VehicleLightsAction(
+            "ego", low_beam="off", high_beam="off", label="both", overrides=True
+        ).tick(world, 0.0)
+        assert low.state is ActionState.COMPLETE
+        assert high.state is ActionState.COMPLETE
+        assert _lights(world) == 0
 
     def test_takes_the_lighting_domain(self) -> None:
         action = VehicleLightsAction("npc1", low_beam="on")

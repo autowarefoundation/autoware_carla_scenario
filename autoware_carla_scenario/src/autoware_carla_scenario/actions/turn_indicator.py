@@ -41,6 +41,11 @@ class TurnIndicatorAction(BaseAction):
     What a camera sees, and what
     :class:`~autoware_carla_scenario.conditions.TurnIndicatorCondition` reads.
 
+    It takes the vehicle's lighting domain (:class:`ControlDomain`), but only
+    its blinker bits, both of them, whatever it shows: an action switching the
+    beams or the siren lights in the same tick does not conflict with it,
+    another indicator action does (#4441).
+
     Args:
         entity_name: ``role_name`` of the vehicle whose indicators to set.
         state: The indicators to show, e.g. ``LEFT``, or ``KERB`` read on
@@ -52,11 +57,6 @@ class TurnIndicatorAction(BaseAction):
         once: If ``True`` (default) the action fires at most once.
         overrides: Take over a control domain of the entity another action
             holds (:attr:`~BaseAction.overrides`).
-
-    It takes the vehicle's lighting domain (:class:`ControlDomain`), but only
-    its blinker bits, both of them, whatever it shows: an action switching the
-    beams or the siren lights in the same tick does not conflict with it,
-    another indicator action does (#4441).
     """
 
     # Declared for the static check (docs/typecheck.md).

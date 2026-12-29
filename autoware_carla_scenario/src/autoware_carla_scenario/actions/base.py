@@ -730,23 +730,23 @@ class _ControlSlots:
         overridden: list[BaseAction] = []
         keys = self._keys(owner, claims)
         for key in keys:
-            held = self._holder(key, at)
-            if held is None:
-                continue
-            holder: BaseAction = held
-            if not owner.overrides and not holder._yields_control:
-                raise ControlConflictError(
-                    key[0],
-                    ControlDomain(key[1]),
-                    holder._control_name,
-                    owner._control_name,
-                )
-            if not any(stopped is holder for stopped in overridden):
-                overridden.append(holder)
+            # Every action holding a bit of it: holders of disjoint parts of
+            # the bits taken are all overridden, not only the first (#4441).
+            for holder in self._holders(key, at):
+                if not owner.overrides and not holder._yields_control:
+                    raise ControlConflictError(
+                        key[0],
+                        ControlDomain(key[1]),
+                        holder._control_name,
+                        owner._control_name,
+                    )
+                if not any(stopped is holder for stopped in overridden):
+                    overridden.append(holder)
         for stopped in overridden:
             self.release(stopped)
         for key in keys:
-            # What is left of the bits taken is a hold over by now.
+            # Every live hold on these bits was overridden and released just
+            # now, so what still overlaps them is a hold of a past tick.
             for over in [k for k in self._holds if _overlap(k, key)]:
                 del self._holds[over]
             self._holds[key] = _Hold(owner, at, runs)
@@ -826,12 +826,23 @@ class _ControlSlots:
         )
 
     def _holder(self, wanted: _HoldKey, at: float) -> Optional[BaseAction]:
-        """The action holding any bit of *wanted* at scenario time *at*, or
-        ``None``."""
+        """The first action holding any bit of *wanted* at scenario time
+        *at*, or ``None``."""
+        holders = self._holders(wanted, at)
+        if not holders:
+            return None
+        return holders[0]
+
+    def _holders(self, wanted: _HoldKey, at: float) -> list[BaseAction]:
+        """Each action holding any bit of *wanted* at scenario time *at*,
+        once, in the order they took it."""
+        holders: list[BaseAction] = []
         for key, hold in self._holds.items():
-            if _overlap(key, wanted) and (hold.runs or hold.at == at):
-                return hold.owner
-        return None
+            if not _overlap(key, wanted) or not (hold.runs or hold.at == at):
+                continue
+            if not any(held is hold.owner for held in holders):
+                holders.append(hold.owner)
+        return holders
 
     def clear(self) -> None:
         """Forget every hold."""
