@@ -49,6 +49,9 @@ __all__ = [
     "MANIFEST_VERSIONS",
     "RUN_FILE_SUFFIXES",
     "SBATCH_IN_FLIGHT_SECONDS",
+    "VERDICT_FAILED",
+    "VERDICT_INVALID",
+    "VERDICT_PASSED",
     "BatchLayout",
     "CaseOutcome",
     "Manifest",
@@ -63,6 +66,7 @@ __all__ = [
     "read_json",
     "read_submission_record",
     "readable_result",
+    "recorded_outcome",
     "recorded_verdict",
     "no_job_note",
     "sbatch_in_flight",
@@ -769,6 +773,35 @@ def recorded_verdict(record: CaseOutcome | None) -> bool | None:
     if result is None:
         return None
     return _verdict_of_result(result)
+
+
+#: The verdicts :func:`recorded_outcome` reads (``ScenarioResult.verdict``,
+#: not imported: ``conditions`` imports every condition).
+VERDICT_PASSED = "passed"
+VERDICT_FAILED = "failed"
+VERDICT_INVALID = "invalid"
+
+
+def recorded_outcome(record: CaseOutcome | None) -> str | None:
+    """The verdict of the outcome a task recorded for a case --
+    ``passed``, ``failed`` or ``invalid`` -- or ``None`` for a record that
+    holds none (:func:`recorded_verdict`).
+
+    A run an invalid condition ended did not test its scenario (#4216): its
+    ``passed`` is ``False``, but it neither passed nor failed.  It is read,
+    as ``collect``'s summary reads it (``batch_report``), by the ``invalid``
+    object ``ScenarioResult.to_dict`` writes beside ``"verdict":
+    "invalid"``, so that ``status``, ``wait``, ``collect`` and ``resubmit
+    --failed`` agree on it (#4446).  A record of a version before invalid
+    conditions has no ``invalid``, and is ``passed`` or ``failed`` as its
+    ``passed`` says."""
+    verdict = recorded_verdict(record)
+    if verdict is None or record is None:
+        return None
+    result = record.result()
+    if result is not None and isinstance(result.get("invalid"), dict):
+        return VERDICT_INVALID
+    return VERDICT_PASSED if verdict else VERDICT_FAILED
 
 
 def _verdict_of_result(result: JsonObject) -> bool | None:

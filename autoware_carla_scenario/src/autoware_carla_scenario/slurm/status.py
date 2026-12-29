@@ -22,8 +22,10 @@ from .manifest import (
     Manifest,
     SubmissionRecord,
     TaskStatus,
+    VERDICT_INVALID,
+    VERDICT_PASSED,
     no_job_note,
-    recorded_verdict,
+    recorded_outcome,
     sbatch_in_flight,
     sbatch_timed_out,
 )
@@ -173,7 +175,7 @@ def print_status(layout: BatchLayout) -> int:
     status``.  Its exit status, 0."""
     manifest = layout.read_manifest()
     cases = manifest.cases()
-    done = passed = errored = 0
+    done = passed = errored = invalid = 0
     stale: list[str] = []
     for case in cases:
         record = layout.read_result(case.index())
@@ -185,15 +187,20 @@ def print_status(layout: BatchLayout) -> int:
             stale.append(case.label())
             continue
         done += 1
-        verdict = recorded_verdict(outcome)
-        if verdict is not None and verdict:
+        verdict = recorded_outcome(outcome)
+        if verdict == VERDICT_PASSED:
             passed += 1
         if outcome.errored:
             errored += 1
+        elif verdict == VERDICT_INVALID:
+            # Neither passed nor failed, as collect counts it (#4446).
+            invalid += 1
+    # Said only where a case was invalid, as collect's summary says it.
+    invalid_text = f", {invalid} invalid" if invalid else ""
     print(f"Batch {layout.batch_dir}: {len(cases)} case(s)")  # noqa: T201
     print(  # noqa: T201
-        f"  {done} with a result ({passed} passed, {errored} errored), "
-        f"{len(cases) - done} without"
+        f"  {done} with a result ({passed} passed{invalid_text}, "
+        f"{errored} errored), {len(cases) - done} without"
     )
     if stale:
         print(  # noqa: T201

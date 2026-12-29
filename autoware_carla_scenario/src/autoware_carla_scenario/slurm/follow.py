@@ -20,8 +20,10 @@ import time
 
 from .manifest import (
     SBATCH_IN_FLIGHT_SECONDS,
+    VERDICT_INVALID,
+    VERDICT_PASSED,
     BatchLayout,
-    recorded_verdict,
+    recorded_outcome,
     sbatch_in_flight,
     sbatch_timed_out,
 )
@@ -201,19 +203,25 @@ def follow(layout: BatchLayout, index: int, settings: SlurmSettings) -> int:
     try:
         while True:
             states = squeue_states(job)
-            done = passed = 0
+            done = passed = invalid = 0
             for case in cases:
                 record = layout.read_result(case)
                 if record is not None and record.names_submission(index):
                     done += 1
-                    verdict = recorded_verdict(record)
-                    if verdict is not None and verdict:
+                    verdict = recorded_outcome(record)
+                    if verdict == VERDICT_PASSED:
                         passed += 1
+                    elif verdict == VERDICT_INVALID and not record.errored:
+                        # Neither passed nor failed, as collect counts it
+                        # (#4446).
+                        invalid += 1
             running = _count(states, "RUNNING")
             pending = _count(states, "PENDING")
+            invalid_text = f", {invalid} invalid" if invalid else ""
             line = (
                 f"[slurm] job {job}: {done}/{len(cases)} case(s) done "
-                f"({passed} passed); {running} task(s) running, {pending} pending"
+                f"({passed} passed{invalid_text}); {running} task(s) running, "
+                f"{pending} pending"
             )
             if line != last:
                 print(line, flush=True)  # noqa: T201

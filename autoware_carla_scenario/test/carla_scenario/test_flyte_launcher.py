@@ -34,6 +34,7 @@ from autoware_carla_scenario.slurm.settings import (
 )
 
 from ._slurm_ports import RANGE_SLOTS
+from .test_slurm_collect import write_verdicts
 from .test_slurm_launcher import (  # noqa: F401 - port_base: a fixture
     _SWEEP,
     _outputs,
@@ -482,6 +483,28 @@ def test_resubmit_runs_once_every_task_of_the_latest_submission_has_ended(
     capsys.readouterr()
     assert flyte_cli.main(["resubmit", str(tmp_path)]) == 0
     assert json.loads(capsys.readouterr().out)["submission"] == 1
+
+
+def test_resubmit_failed_leaves_an_invalid_case_out(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An invalid case neither passed nor failed (#4446): ``--failed`` does
+    not run it again; ``--cases`` does."""
+    layout = _flyte_batch(tmp_path, str(tmp_path), [[0], [1], [2]])
+    for task in range(3):
+        write_json(layout.task(0, task), {"task": task, "state": "done"})
+    write_verdicts(layout, ["pass", "fail", "invalid"])
+    capsys.readouterr()
+    assert flyte_cli.main(["resubmit", str(tmp_path), "--failed", "--dry-run"]) == 0
+    assert capsys.readouterr().err == "Running again 1 case(s): c1\n"
+    assert flyte_cli.main(["resubmit", str(tmp_path), "--dry-run"]) == 0
+    assert capsys.readouterr().err == (
+        "Nothing to run again: every case has a verdict.\n"
+    )
+    assert (
+        flyte_cli.main(["resubmit", str(tmp_path), "--cases", "c2", "--dry-run"]) == 0
+    )
+    assert capsys.readouterr().err == "Running again 1 case(s): c2\n"
 
 
 # ---------------------------------------------------------------------------

@@ -61,6 +61,7 @@ from autoware_carla_scenario.slurm.settings import SlurmSettings
 from autoware_carla_scenario.value_text import print_printable
 
 from .test_slurm_batch_readers import _write, nested, write_batch
+from .test_slurm_collect import write_verdicts
 
 #: The fixed wall clock.
 _NOW = 1_800_000_000.25
@@ -974,6 +975,33 @@ def test_following_a_submission_word_for_word(
         "missing or cannot be read; collect the batch with: "
         f"scenario-slurm collect {batch_dir}\n"
     )
+
+
+def test_following_a_submission_counts_an_invalid_case(
+    tmp_path: Path, slurm: Slurm, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The progress line counts the invalid cases as ``collect`` does
+    (#4446): neither passed nor failed."""
+    batch_dir = tmp_path / "batch"
+    root = batch_dir / "slurm"
+    cases = [{"index": i, "label": f"c{i}"} for i in range(4)]
+    _write(
+        root / "manifest.json",
+        json.dumps({"version": MANIFEST_VERSION, "launcher": {}, "cases": cases}),
+    )
+    _write(
+        root / "submissions" / "0.json",
+        json.dumps({"job_id": 1000, "chunks": [[0, 1, 2, 3]], "cases": [0, 1, 2, 3]}),
+    )
+    write_verdicts(BatchLayout(batch_dir), ["pass", "fail", "invalid", "error"])
+    slurm.answer({"1000": [""]})
+    assert submit.follow(BatchLayout(batch_dir), 0, SlurmSettings()) == 1
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == (
+        "[slurm] job 1000: 4/4 case(s) done (1 passed, 1 invalid); "
+        "0 task(s) running, 0 pending"
+    )
+    assert "1/4 scenarios passed, 1 invalid, 1 errored" in out
 
 
 def test_resubmit_cases_word_for_word(

@@ -32,7 +32,10 @@ from .manifest import (
     BatchLayout,
     CaseOutcome,
     SubmissionRecord,
+    VERDICT_FAILED,
+    VERDICT_INVALID,
     no_job_note,
+    recorded_outcome,
     recorded_verdict,
     resubmit_target,
     sbatch_in_flight,
@@ -611,7 +614,10 @@ def _flyte_missing_message(layout: BatchLayout, case: int, again: str) -> str:
 def unfinished_cases(layout: BatchLayout, *, failed: bool = False) -> list[int]:
     """The cases to run again: without an outcome, with one that holds no
     verdict, one that raised on every attempt (``ERROR``) or a stale one
-    (:func:`stale_reason`); with *failed*, also those that ran and failed."""
+    (:func:`stale_reason`); with *failed*, also those that ran and failed.
+    An invalid case (:func:`.manifest.recorded_outcome`) did not fail, so
+    *failed* leaves it out (#4446), as the sweeper never retries one
+    (#4223)."""
     manifest = layout.read_manifest()
     chosen: list[int] = []
     for case in manifest.cases():
@@ -621,11 +627,11 @@ def unfinished_cases(layout: BatchLayout, *, failed: bool = False) -> list[int]:
             chosen.append(index)
             continue
         outcome: CaseOutcome = record
-        verdict = recorded_verdict(outcome)
+        verdict = recorded_outcome(outcome)
         if (
             verdict is None
             or outcome.errored
-            or (failed and not verdict)
+            or (failed and verdict == VERDICT_FAILED)
             or stale_reason(layout, index, outcome) is not None
         ):
             chosen.append(index)
@@ -670,6 +676,8 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
     # The cases whose outcome an earlier submission recorded, which the last
     # one to give them did not reach (#2247): ERROR, as if missing.
     stale: list[int] = []
+    # The cases an invalid condition ended (#4446): neither passed nor failed.
+    invalid: list[int] = []
     # The cases whose Rerun recording the task failed to make (rerun.enabled).
     rerun_errors: dict[int, str] = {}
     for position, case in enumerate(manifest.cases()):
@@ -714,6 +722,8 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
         results.append(RecordedResult(result))
         if record.errored:
             errored.append(position)
+        elif recorded_outcome(record) == VERDICT_INVALID:
+            invalid.append(position)
     overrides: list[list[str]] | None = None
     if manifest.is_true("expand"):
         overrides = [case.case_overrides() for case in manifest.cases()]
@@ -756,17 +766,18 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
                 else _missing_hint(layout, target, advice, force=force)
             )
         )
+    collected: dict[str, Any] = {
+        "cases": len(labels),
+        "passed": sum(1 for r in results if r.passed),
+        "errored": [
+            labels[i] for i in sorted(set(errored) | set(unreadable) | set(stale))
+        ],
+        "missing": [labels[i] for i in missing],
+    }
+    if invalid:
+        # Only where a case was invalid, as the summary says so (#4446).
+        collected["invalid"] = len(invalid)
     # Written last: the summary and the hints are printed even when the batch
     # directory cannot be written (#1740).
-    write_json(
-        layout.root / "collected.json",
-        {
-            "cases": len(labels),
-            "passed": sum(1 for r in results if r.passed),
-            "errored": [
-                labels[i] for i in sorted(set(errored) | set(unreadable) | set(stale))
-            ],
-            "missing": [labels[i] for i in missing],
-        },
-    )
+    write_json(layout.root / "collected.json", collected)
     return 0 if all_passed else 1
