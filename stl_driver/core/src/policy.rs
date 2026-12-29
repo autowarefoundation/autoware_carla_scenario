@@ -1794,7 +1794,7 @@ pub fn offset_slope0(table: &RouteTable, station: f64, offset: f64) -> Option<f6
     let (_, tangent, curvature) = table.lookup(station);
     // The rig's x, [1, 0], on the route's tangent and normal.
     let (along, across) = (tangent[0], -tangent[1]);
-    (along > 0.5).then(|| across / along * (1.0 - curvature * offset))
+    (along > 0.5).then_some(across / along * (1.0 - curvature * offset))
 }
 
 /// The route table, long enough for the fastest plan under

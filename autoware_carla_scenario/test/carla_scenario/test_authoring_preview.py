@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import logging.config
+import math
 import os
 import subprocess
 import sys
@@ -29,8 +30,8 @@ from autoware_carla_scenario.hydra_override import quote_value
 
 REPO = Path(__file__).resolve().parents[3]
 
-#: A made-up ego's turning radius, m (no vehicle's): the starter document's
-#: ego gives none, and a preview is refused without one.
+#: A made-up ego's turning radius, m (no vehicle's), for numbers the tests
+#: can check by hand: the starter's ego is the vehicle it runs as.
 MADE_UP_TURNING_RADIUS_M = 5.0
 
 
@@ -250,7 +251,7 @@ def test_the_driver_turns_the_ego_no_tighter_than_its_specification() -> None:
     axle's centre's path. Made-up numbers: R 5.0 m, L 2.6 m, T 1.5 m."""
     doc = new_document()
     settings = preview.preview_policy_settings(doc)
-    assert settings == {"config": {"limits": {"max_curvature_per_m": 1.0 / 5.0}}}
+    assert settings["config"]["limits"] == {"max_curvature_per_m": 1.0 / 5.0}
     vehicle = doc.ego.specified_vehicle  # type: ignore[union-attr]
     vehicle.wheelbase_m, vehicle.wheel_tread_m = 2.6, 1.5
     curvature = preview.preview_policy_settings(doc)["config"]["limits"][
@@ -263,6 +264,36 @@ def test_the_driver_turns_the_ego_no_tighter_than_its_specification() -> None:
         preview.preview_policy_settings(doc)
 
 
+def test_the_starter_gives_its_ego_and_its_vehicle_what_the_driver_needs() -> None:
+    """The starter previews as it is: its ego the vehicle it runs as, and
+    NPC1's bounds the document's parameters."""
+    settings = preview.preview_policy_settings(starter_document())["config"]
+    # The rear axle's circle, wheelbase / tan(lock), back from the radius.
+    assert settings["limits"]["max_curvature_per_m"] == pytest.approx(
+        math.tan(math.radians(70.0)) / 2.996
+    )
+    assert settings["road_users"] == {
+        "vehicle_lateral_speed_max_mps": 1.8,
+        "vehicle_lateral_accel_max_mps2": 1.6,
+        "vehicle_decel_max_mps2": 9.81,
+    }
+
+
+def test_a_document_lacking_a_road_users_bound_is_refused_before_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    doc = new_document()
+    doc.parameters = [p for p in doc.parameters if p.name != "vehicle_decel_max_mps2"]
+
+    def no_run(argv: list[str]) -> int:
+        raise AssertionError("the run must not start")
+
+    monkeypatch.setattr(preview, "_run_scenario", no_run)
+    with pytest.raises(preview.NoRoadUserBounds, match="bound for vehicle"):
+        preview.run_preview(doc, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
 @pytest.mark.parametrize("given", ["no_vehicle", "no_radius", "no_ego"])
 def test_a_document_whose_ego_gives_no_turning_is_refused_before_the_run(
     tmp_path: Path,
@@ -273,6 +304,8 @@ def test_a_document_whose_ego_gives_no_turning_is_refused_before_the_run(
     doc = starter_document()
     ego = doc.ego
     assert ego is not None
+    if given == "no_vehicle":
+        ego.specified_vehicle = None
     if given == "no_radius":
         ego.specified_vehicle = SpecifiedVehicle(length_m=3.8, width_m=1.8)
     if given == "no_ego":

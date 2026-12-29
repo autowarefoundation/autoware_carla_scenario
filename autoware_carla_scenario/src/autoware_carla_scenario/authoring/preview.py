@@ -19,7 +19,10 @@ together, in this interpreter and on a document it is given:
   specification's (:func:`preview_policy_settings`, from the ego's
   :class:`~.models.SpecifiedVehicle`); a document whose ego gives no
   turning radius is refused (:class:`NoEgoTurning`) before anything is
-  written, as the STL driver refuses to drive it;
+  written, as the STL driver refuses to drive it; and other road users are
+  driven against the bounds the document's parameters give
+  (:mod:`.road_user_bounds`), a document lacking one for a kind it
+  places refused as well (:class:`NoRoadUserBounds`);
 - returns where the run's outputs are and what it decided.
 
 Nothing here is specific to the browser: ``python -m
@@ -61,6 +64,7 @@ from ..hydra_override import (
     refuse_interpolation,
 )
 from .models import ScenarioDocument
+from .road_user_bounds import bounds_of_document
 
 if TYPE_CHECKING:
     from ..coordinate import GroundProjectionConfig, Lanelet2Pose
@@ -71,6 +75,7 @@ __all__ = [
     "POLICY_SETTINGS",
     "RUN_MARKER",
     "NoEgoTurning",
+    "NoRoadUserBounds",
     "PreviewResult",
     "main",
     "preview_overrides",
@@ -97,6 +102,13 @@ class NoEgoTurning(ValueError):
     to drive the ego (``stl_driver.config.STLDriverConfig.check_ego``)."""
 
 
+class NoRoadUserBounds(ValueError):
+    """The document places a kind of road user and its parameters give no
+    lateral or no braking bound for it: the STL driver takes them from the
+    scenario and has no default, so it would refuse the session
+    (``stl_driver.config.RoadUsers.check``)."""
+
+
 def preview_policy_settings(document: ScenarioDocument) -> dict[str, Any]:
     """The STL driver's settings for a preview of *document*
     (``driver.policy_settings``): the tightest its ego may turn,
@@ -112,9 +124,14 @@ def preview_policy_settings(document: ScenarioDocument) -> dict[str, Any]:
     for a campaign.) The ego's steering is not here: it is the run's
     vehicle's, lent as the session starts.
 
+    And what other road users may do, ``road_users``: the bounds the
+    document's parameters give, by kind (:mod:`.road_user_bounds`).
+
     Raises:
         NoEgoTurning: The document has no ego, or its ego no
             ``specified_vehicle.minimum_turning_radius_m``.
+        NoRoadUserBounds: A kind of road user the document places has no
+            lateral or no braking bound.
     """
     ego = document.ego
     if ego is None:
@@ -148,7 +165,19 @@ def preview_policy_settings(document: ScenarioDocument) -> dict[str, Any]:
         curvature = 1.0 / rear_axle_m
     else:
         curvature = 1.0 / radius
-    return {"config": {"limits": {"max_curvature_per_m": curvature}}}
+    bounds = bounds_of_document(document.to_yaml_dict())
+    if bounds["missing"]:
+        raise NoRoadUserBounds(
+            f"{document.id}: no lateral or no braking bound for "
+            f"{', '.join(bounds['missing'])}: the STL driver takes what other "
+            "road users may do from the scenario, and has no default; give "
+            "the document's parameters <kind>_lateral_speed_max_mps or "
+            "<kind>_lateral_accel_max_mps2, and <kind>_decel_max_mps2"
+        )
+    config: dict[str, Any] = {"limits": {"max_curvature_per_m": curvature}}
+    if bounds["road_users"]:
+        config["road_users"] = bounds["road_users"]
+    return {"config": config}
 
 
 class RunDirectoryRefused(FileExistsError):
@@ -423,6 +452,8 @@ def run_preview(
     Raises:
         NoEgoTurning: The document's ego gives no turning radius
             (:func:`preview_policy_settings`); nothing is written.
+        NoRoadUserBounds: The document lacks a road user's bound
+            (:func:`preview_policy_settings`); nothing is written.
     """
     document = _on_given_files(document, xodr_path, lanelet2_path)
     run_dir = _prepare(document, run_dir)
@@ -442,6 +473,8 @@ def _prepare(document: ScenarioDocument, run_dir: Path) -> Path:
 
     Raises:
         NoEgoTurning: The document's ego gives no turning radius; nothing is
+            written.
+        NoRoadUserBounds: The document lacks a road user's bound; nothing is
             written.
         OutputDirRefused: *run_dir* holds a ``${``; nothing is written.
         RunDirectoryRefused: Its ``run/`` is not a previous preview's.
@@ -540,6 +573,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except (
         _DocumentError,
         NoEgoTurning,
+        NoRoadUserBounds,
         RunDirectoryRefused,
         RunDirectoryUnwritable,
         OutputDirRefused,

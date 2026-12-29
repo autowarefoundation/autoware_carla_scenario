@@ -65,10 +65,13 @@ PLAIN: dict[str, Any] = {
 
 
 def test_an_unset_one_is_not_written() -> None:
-    dumped = new_document().to_yaml_dict()
+    document = new_document()
+    for entity in document.entities:
+        entity.specified_vehicle = None
+    dumped = document.to_yaml_dict()
     assert dumped["entities"]
     assert all("specified_vehicle" not in e for e in dumped["entities"])
-    assert "specified_vehicle" not in dump_document_yaml(new_document())
+    assert "specified_vehicle" not in dump_document_yaml(document)
 
 
 def test_a_document_without_one_digests_as_it_did() -> None:

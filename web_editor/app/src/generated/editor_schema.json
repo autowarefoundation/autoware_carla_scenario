@@ -13826,6 +13826,15 @@
           "title": "Ego",
           "vehicle_type": "vehicle.mini.cooper",
           "size": null,
+          "specified_vehicle": {
+            "category": "passenger_car",
+            "length_m": 4.552,
+            "width_m": 2.096,
+            "height_m": 1.772,
+            "wheelbase_m": 2.996,
+            "wheel_tread_m": 1.826,
+            "minimum_turning_radius_m": 3.6041430636477605
+          },
           "initial_speed_kmh": 10.0,
           "spawn": {
             "mode": "fixed",
@@ -13982,6 +13991,32 @@
           }
         ]
       },
+      "parameters": [
+        {
+          "name": "vehicle_lateral_speed_max_mps",
+          "default": 1.8,
+          "unit": "m/s",
+          "description": "The fastest another vehicle moves sideways (JAMA Ver 4.0, 6.3)",
+          "min": 0.0,
+          "max": 1.8
+        },
+        {
+          "name": "vehicle_lateral_accel_max_mps2",
+          "default": 1.6,
+          "unit": "m/s^2",
+          "description": "The hardest another vehicle accelerates sideways (highD)",
+          "min": 0.0,
+          "max": 1.6
+        },
+        {
+          "name": "vehicle_decel_max_mps2",
+          "default": 9.81,
+          "unit": "m/s^2",
+          "description": "The hardest another vehicle brakes (JAMA Ver 4.0, Annex G)",
+          "min": 0.0,
+          "max": 9.81
+        }
+      ],
       "ui": {
         "actor_order": [
           "ego",
@@ -14024,6 +14059,15 @@
           "title": "Ego",
           "vehicle_type": "vehicle.mini.cooper",
           "size": null,
+          "specified_vehicle": {
+            "category": "passenger_car",
+            "length_m": 4.552,
+            "width_m": 2.096,
+            "height_m": 1.772,
+            "wheelbase_m": 2.996,
+            "wheel_tread_m": 1.826,
+            "minimum_turning_radius_m": 3.6041430636477605
+          },
           "initial_speed_kmh": 0.0,
           "spawn": {
             "mode": "fixed",
