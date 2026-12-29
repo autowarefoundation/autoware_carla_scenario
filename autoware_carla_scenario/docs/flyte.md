@@ -234,7 +234,7 @@ scenario-flyte resubmit /mnt/acs/run-1         # a new submission: the cases wit
 | Command | Option | |
 |---|---|---|
 | `tasks`, `run-task` | `--submission K` | the submission, by its index (`slurm/submissions/<K>.json`; `0` is the first); default: the latest when the command starts. A workflow passes `run-task` the `submission` that `tasks` (or `resubmit`) printed |
-| `resubmit` | `--failed` | also the cases that ran and failed |
+| `resubmit` | `--failed` | also the cases that ran and failed (not the invalid ones) |
 | `resubmit` | `--cases a,b` | these cases instead, by label or index; a case named twice runs once |
 | `resubmit` | `--cases-per-task N` | cases a task runs (at least 1); default: the batch's `launcher.cases_per_task` |
 | `resubmit` | `--force` | record it even while a task of the latest submission has not ended |
@@ -242,7 +242,8 @@ scenario-flyte resubmit /mnt/acs/run-1         # a new submission: the cases wit
 
 `resubmit` records a new submission of the cases with no outcome, no verdict
 or a stale one, and those that raised on every attempt (`--failed` adds those
-that ran and failed), and prints its tasks as `tasks` does; run the workflow's
+that ran and failed, not the invalid ones: an invalid condition ended those, so
+they neither passed nor failed; name them with `--cases`, #4446), and prints its tasks as `tasks` does; run the workflow's
 `map_task` over them (`run-task --submission K`), then `collect`. With nothing
 to run again it says so and exits 0. Ctrl-C, in any command, prints
 `scenario-flyte: interrupted` and exits 130.

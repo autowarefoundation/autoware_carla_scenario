@@ -175,7 +175,7 @@ says how to collect it by hand.
 |---|---|---|
 | `wait` | `--submission K` | the submission to follow, by its index (`slurm/submissions/<K>.json`; `0` is the first); default: the latest |
 | `wait` | `--poll-seconds S` | seconds between two polls of `squeue`; default: the batch's `launcher.poll_seconds`. Below 0.1 is taken as 0.1, a negative number is refused |
-| `resubmit` | `--failed` | also the cases that ran and failed |
+| `resubmit` | `--failed` | also the cases that ran and failed (not the invalid ones) |
 | `resubmit` | `--cases a,b` | these cases instead, by label or index; a case named twice runs once |
 | `resubmit` | `--array-parallelism K` | at most this many tasks at once (at least 1); default: the batch's `launcher.array_parallelism` |
 | `resubmit` | `--cases-per-task N` | cases a task runs (at least 1); default: the batch's `launcher.cases_per_task` |
@@ -252,8 +252,10 @@ as without a result (#2247), and `scenario-gate` counts it as
 unrecorded whatever gate record is at its stem (#2418, [gate](gate.md)).
 `resubmit` submits again the cases with no outcome, no verdict or a stale
 one and those that raised on every attempt (`ERROR`); `--failed` adds the ones that ran and
-failed, `--cases a,b` names them (labels or indices; a case named twice runs
-once), and `--array-parallelism`/`--cases-per-task` change how they are
+failed, but not the invalid ones (`INVALID`: an invalid condition ended them,
+so they neither passed nor failed, and the sweeper never retries one either,
+#4446); `--cases a,b` names them (labels or indices; a case named twice runs
+once, and an invalid one runs again so), and `--array-parallelism`/`--cases-per-task` change how they are
 spread. A case run again replaces its earlier files: before it runs, the task
 removes every output of its stem (`run_outputs`), its T4 dataset directory
 (`{stem}.t4`) included, so none of the last attempt's is left beside the new
@@ -267,7 +269,9 @@ naming the file, and the command exits 1, as for a directory that holds no
 batch. `collect` (and `wait`, and `resubmit --wait`, which end in it) prints
 the summary's verdict even when `batch_results.json` cannot be written, and
 writes `slurm/collected.json` after its hints, so the verdict is not lost
-(#1740).
+(#1740). `status`, the `wait` progress line and `collected.json` count the
+invalid cases as `collect` does: `N invalid` beside the passed ones, and an
+`invalid` count in `collected.json`, where any case was invalid (#4446).
 
 Two resubmits of one batch may run at once -- from two shells, say. Each submission's record,
 `slurm/submissions/<k>.json`, is created exclusively before sbatch runs,

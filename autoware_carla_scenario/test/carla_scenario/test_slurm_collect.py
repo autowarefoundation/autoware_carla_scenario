@@ -1217,3 +1217,112 @@ def test_collect_prints_a_lone_surrogate_in_a_label_as_an_escape(
     assert "  [ERROR] caf\\udce9#1 (0.0s)" in out
     assert "0/1 scenarios passed, 1 errored" in out
     assert "1 case(s) have no result: caf\\udce9#1\n" in out
+
+
+# -- An invalid case (#4446) ---------------------------------------------------
+
+
+def write_verdicts(
+    layout: BatchLayout, verdicts: list[str], submission: int = 0
+) -> None:
+    """Case *i*'s outcome as its task records it (the worker's own
+    ``_case_record``): ``pass``, ``fail``, ``invalid``, ``error`` (an
+    invalid run that raised on every attempt), or ``old-fail`` (a failed
+    result of a version before invalid conditions, without ``verdict``)."""
+    from autoware_carla_scenario.conditions.base import ScenarioResult
+    from autoware_carla_scenario.failure import InvalidRun
+    from autoware_carla_scenario.slurm.worker import _case_record
+
+    labels = [case.label() for case in layout.read_manifest().cases()]
+    for index, verdict in enumerate(verdicts):
+        invalid = InvalidRun("invalid[0](seen)", 1.0, "seen")
+        result = {
+            "pass": ScenarioResult(True, "ok", 1.0),
+            "fail": ScenarioResult(False, "hit", 1.0),
+            "old-fail": ScenarioResult(False, "hit", 1.0),
+            "invalid": ScenarioResult(False, "seen", 1.0, invalid=invalid),
+            "error": ScenarioResult(False, "seen", 1.0, invalid=invalid),
+        }[verdict]
+        record = _case_record(
+            index=index,
+            label=labels[index],
+            stem=f"s-{index}",
+            result=result,
+            errored=verdict == "error",
+            submission=submission,
+            task=0,
+            status={"job_id": "70", "host": "node"},
+            wall_seconds=1.0,
+            rerun_error=None,
+        )
+        if verdict == "old-fail":
+            del record["result"]["verdict"]
+        write_json(layout.result(index), record)
+
+
+_VERDICTS = ["pass", "fail", "invalid", "error", "old-fail"]
+
+
+def test_resubmit_failed_leaves_an_invalid_case_out(tmp_path: Path) -> None:
+    """An invalid case neither passed nor failed (#4446): ``--failed`` runs
+    the failed ones again, an older record's included, and leaves it out,
+    as the sweeper never retries one (#4223)."""
+    layout = _layout(tmp_path, cases=len(_VERDICTS))
+    write_verdicts(layout, _VERDICTS)
+    assert unfinished_cases(layout) == [3]
+    assert unfinished_cases(layout, failed=True) == [1, 3, 4]
+
+
+def test_status_collect_and_collected_json_count_an_invalid_case(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``status`` and ``collected.json`` count the invalid cases as
+    ``collect``'s summary does (#4446); an invalid case that raised on every
+    attempt is errored."""
+    from autoware_carla_scenario.slurm import collect as collect_module
+    from autoware_carla_scenario.slurm import status as status_module
+
+    monkeypatch.setattr(collect_module, "resubmit_target", lambda *_a: _TARGET)
+    layout = _layout(tmp_path, cases=len(_VERDICTS))
+    write_verdicts(layout, _VERDICTS)
+    assert collect(layout) == 1
+    out = capsys.readouterr().out
+    assert "  [INVALID] s#3 (1.0s)" in out
+    assert "1/5 scenarios passed, 1 invalid, 1 errored" in out
+    assert json.loads((layout.root / "collected.json").read_text()) == {
+        "cases": 5,
+        "passed": 1,
+        "errored": ["s#4"],
+        "missing": [],
+        "invalid": 1,
+    }
+    assert status_module.print_status(layout) == 0
+    status = capsys.readouterr().out
+    assert "  5 with a result (1 passed, 1 invalid, 1 errored), 0 without\n" in status
+
+
+def test_a_batch_without_an_invalid_case_is_counted_as_before(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from autoware_carla_scenario.slurm import collect as collect_module
+    from autoware_carla_scenario.slurm import status as status_module
+
+    monkeypatch.setattr(collect_module, "resubmit_target", lambda *_a: _TARGET)
+    layout = _layout(tmp_path, cases=3)
+    write_verdicts(layout, ["pass", "fail", "old-fail"])
+    assert unfinished_cases(layout, failed=True) == [1, 2]
+    assert collect(layout) == 1
+    capsys.readouterr()
+    assert json.loads((layout.root / "collected.json").read_text()) == {
+        "cases": 3,
+        "passed": 1,
+        "errored": [],
+        "missing": [],
+    }
+    status_module.print_status(layout)
+    status = capsys.readouterr().out
+    assert "  3 with a result (1 passed, 0 errored), 0 without\n" in status
