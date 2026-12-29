@@ -1794,7 +1794,14 @@ vehicle's. Everything else -- CARLA's weather, the visibility -- is the
 default rules'.
 
 `weather_rules.weather_rule_files()` lists every rule file a run follows,
-with the SHA-256 of each.
+with the SHA-256 of each. The run's coverage file records the default rules'
+in `rules.files` and `rules.parts`, and each `vehicles` entry, in order, in
+`rules.vehicles`: its `pattern`, the `files` its rules were read from (the
+default rules' first, then its own and those it `extends`, each as
+`[path or URL, sha256]`) and the `parts` of the grip it gives, each with its
+`basis` (`weather_rules.vehicle_rule_records()`). A run whose rules do not
+differ by vehicle records no `rules.vehicles`; the merged report, which
+reads `rules.files` and `rules.parts`, reads a file with it as one without.
 
 ### Traffic parameters from the ODD
 

@@ -33,13 +33,21 @@ its scenario measures mean:
   :func:`current_measure_coverage` is the coverage a sampler reads instead;
 * ``measures``: each measure the ODD maps, with its version, unit and text,
   and for the vehicle-ahead measures how many frames each definition read
-  them (:func:`~autoware_carla_scenario.measures.vehicle_ahead_definitions`).
+  them (:func:`~autoware_carla_scenario.measures.vehicle_ahead_definitions`);
+* ``rules.vehicles``, where the run's weather rules differ by vehicle
+  (``environment.rules.vehicles``): each entry's pattern, the files its rules
+  were read from with their sha256, and its grip's parts with their basis.
+  openodd's ``rules.files`` and ``rules.parts`` are the default rules',
+  which every vehicle no entry names follows (docs/odd.md, "Rules by
+  vehicle").  A run whose rules do not differ by vehicle has no
+  ``rules.vehicles``.
 """
 
 from __future__ import annotations
 
 import copy
 import dataclasses
+import logging
 from collections.abc import Mapping
 from importlib import metadata
 from types import SimpleNamespace
@@ -52,6 +60,8 @@ from openodd.collector import CoverageCollector as _CoverageCollector
 # Re-exported: these were defined here before coverage.item_names (#824).
 from .item_names import VERSION_MARK as VERSION_MARK
 from .item_names import _split_versioned, versioned_item_name
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "COVERAGE_SCHEMA",
@@ -330,6 +340,29 @@ class CoverageCollector(_CoverageCollector):
         )
         self._measured_items = _measured_items(odd) if odd is not None else {}
         self._definitions: dict[str, int] = {}
+
+    def _rules(self) -> Optional[dict[str, Any]]:
+        """openodd's record of the rules the backend followed, and, where the
+        CARLA backend's rules differ by vehicle, each vehicle's: its pattern,
+        files and grip parts, as ``rules.vehicles``
+        (:func:`~autoware_carla_scenario.weather_rules.vehicle_rule_records`).
+        A run whose rules do not differ by vehicle records openodd's alone."""
+        from ..odd.backend import CARLA_BACKEND  # noqa: PLC0415 - odd imports coverage
+        from ..weather_rules import vehicle_rule_records  # noqa: PLC0415
+
+        rules = super()._rules()
+        if rules is None or self._backend is not CARLA_BACKEND:
+            return rules
+        try:
+            vehicles = vehicle_rule_records()
+        except Exception:
+            logger.warning(
+                "coverage: could not record the rules by vehicle", exc_info=True
+            )
+            return rules
+        if vehicles:
+            rules["vehicles"] = vehicles
+        return rules
 
     def end(self, context: Any, elapsed: float) -> None:
         """Sample the items on the end, and keep which definitions the
