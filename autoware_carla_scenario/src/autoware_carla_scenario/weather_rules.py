@@ -78,6 +78,7 @@ __all__ = [
     "RESOLVED_QUANTITIES",
     "EGO_KEY",
     "QUANTITIES",
+    "VEHICLE_QUANTITIES",
     "WEATHER_INPUTS",
     "RulesError",
     "check_weather_rules",
@@ -91,6 +92,7 @@ __all__ = [
     "use_weather_rules",
     "vehicle_at",
     "vehicle_range",
+    "vehicle_rule_records",
     "vehicle_rules_in_use",
     "warn_below_rules",
     "weather_at",
@@ -105,6 +107,9 @@ DEFAULT_RULES: Path = Path(__file__).resolve().parent / "weather_rules.yaml"
 _DEFAULT: Optional[Rules] = None
 #: Blueprint pattern (or :data:`EGO_KEY`) -> its rules, for the run.
 _VEHICLE_RULES: list[tuple[str, Rules]] = []
+#: The quantities a vehicle's own rules give it (:func:`vehicle_at`): the
+#: grip.  Everything else is the default rules'.
+VEHICLE_QUANTITIES: tuple[str, ...] = ("tire_friction",)
 #: Whether the run follows a rule file of its own over the default rules
 #: (``environment.rules``, or its ``default``).
 _RULE_FILE: bool = False
@@ -260,7 +265,9 @@ def _with_labels(
 
 def weather_rule_files() -> list[tuple[str, str]]:
     """``(path or URL, sha256)`` of every rule file the run follows, the
-    default rules' first: what a run records of them."""
+    default rules' first, then each vehicle's (the run's log names them).
+    A run's coverage file records the default rules' in ``rules.files`` and
+    each vehicle's in ``rules.vehicles`` (:func:`vehicle_rule_records`)."""
     seen: list[tuple[str, str]] = []
     active = _backend().active_rules
     for rules in [active, *(r for _p, r in _VEHICLE_RULES)]:
@@ -270,6 +277,33 @@ def weather_rule_files() -> list[tuple[str, str]]:
             if entry not in seen:
                 seen.append(entry)
     return seen
+
+
+def vehicle_rule_records() -> list[dict[str, Any]]:
+    """What a run's coverage file records of its rules by vehicle, as its
+    ``rules.vehicles``: one entry per ``vehicles`` entry, in the order a
+    vehicle is matched -- its ``pattern`` (a blueprint pattern, or
+    :data:`EGO_KEY`), the ``files`` its rules were read from, ``(path or
+    URL, sha256)``, the run's default rules' first (it is read over them),
+    and the ``parts`` of :data:`VEHICLE_QUANTITIES` it gives, each with its
+    ``basis``, as ``rules.parts`` records the default rules'.  Empty when the
+    rules do not differ by vehicle."""
+    records: list[dict[str, Any]] = []
+    for pattern, rules in _VEHICLE_RULES:
+        known = set(rules.quantities)
+        records.append(
+            {
+                "pattern": pattern,
+                "files": [list(entry) for entry in rules.files],
+                "parts": [
+                    {"quantity": q, "part": part, "basis": rules.basis(q, part)}
+                    for q in VEHICLE_QUANTITIES
+                    if q in known
+                    for part in rules.parts(q)
+                ],
+            }
+        )
+    return records
 
 
 def weather_range(quantity: str, inputs: Mapping[str, Any]) -> tuple[float, float]:

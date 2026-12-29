@@ -975,6 +975,108 @@ def test_in_a_batch_each_case_runs_under_its_own_rules(tmp_path, monkeypatch) ->
     assert recorded() == ["weather_rules.yaml"]
 
 
+def _hash(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_the_coverage_file_records_the_rules_by_vehicle(tmp_path) -> None:
+    """#4419: each ``vehicles`` entry's pattern, files with their sha256 and
+    grip parts; the ego's grip came from a file the coverage file named
+    nowhere."""
+    import json
+
+    from autoware_carla_scenario.coverage.collector import CoverageCollector
+
+    shared = _grip_file(tmp_path / "shared.yaml", (0.35, 0.55))
+    ego = tmp_path / "ego.yaml"
+    ego.write_text(
+        "version: 2\nextends: shared.yaml\nquantities:\n  tire_friction:\n"
+        "    parts:\n      wetness:\n        basis: {kind: literature, by: track}\n"
+    )
+    mini = _grip_file(tmp_path / "mini.yaml", (0.20, 0.30))
+    use_weather_rules({"vehicles": {"ego": str(ego), "vehicle.mini.*": str(mini)}})
+    doc = json.loads(json.dumps(CoverageCollector([]).to_dict("case")))
+    rules = doc["rules"]
+    # The default rules' alone, as before.
+    assert [Path(p).name for p, _ in rules["files"]] == ["weather_rules.yaml"]
+    vehicles = rules["vehicles"]
+    assert [v["pattern"] for v in vehicles] == ["ego", "vehicle.mini.*"]
+    # Read over the default rules: theirs first, then the file's and those
+    # it extends.
+    assert vehicles[0]["files"] == [
+        *rules["files"],
+        [str(shared), _hash(shared)],
+        [str(ego), _hash(ego)],
+    ]
+    assert vehicles[1]["files"] == [*rules["files"], [str(mini), _hash(mini)]]
+    for vehicle in vehicles:
+        assert {p["quantity"] for p in vehicle["parts"]} == {"tire_friction"}
+        assert [p["part"] for p in vehicle["parts"]] == [
+            "wetness",
+            "standing_water",
+        ]
+    assert vehicles[0]["parts"][0]["basis"]["kind"] == "literature"
+    # The default rules' parts keep the default's basis.
+    (wetness,) = (
+        p
+        for p in rules["parts"]
+        if (p["quantity"], p["part"]) == ("tire_friction", "wetness")
+    )
+    assert wetness["basis"]["kind"] == "expert"
+
+
+def test_without_rules_by_vehicle_the_coverage_file_records_what_openodd_does(
+    tmp_path,
+) -> None:
+    """A run whose rules do not differ by vehicle records openodd's rules
+    alone, key for key."""
+    from openodd.collector import CoverageCollector as OpenoddCollector
+
+    from autoware_carla_scenario.coverage.collector import CoverageCollector
+
+    for spec in (None, str(_grip_file(tmp_path / "grip_low.yaml", (0.3, 0.4)))):
+        use_weather_rules(spec)
+        ours = CoverageCollector([]).to_dict("case")["rules"]
+        theirs = OpenoddCollector([], backend=CARLA_BACKEND).to_dict("case")["rules"]
+        assert ours == theirs
+        assert list(ours) == ["version", "taxonomy", "files", "parts"]
+
+
+def test_a_coverage_file_with_rules_by_vehicle_reads_back_and_merges(
+    tmp_path,
+) -> None:
+    from autoware_carla_scenario.coverage.collector import CoverageCollector
+    from autoware_carla_scenario.coverage.report import (
+        load_and_merge,
+        load_coverage_files,
+    )
+    from autoware_carla_scenario.coverage.report import main as coverage_main
+
+    use_weather_rules(
+        {"vehicles": {"ego": str(_grip_file(tmp_path / "ego.yaml", (0.3, 0.4)))}}
+    )
+    CoverageCollector([]).write(tmp_path / "by_vehicle_coverage.json", "case")
+    use_weather_rules(None)
+    CoverageCollector([]).write(tmp_path / "default_coverage.json", "case")
+    read = {path.name: doc for path, doc in load_coverage_files([tmp_path])}
+    assert [
+        v["pattern"] for v in read["by_vehicle_coverage.json"]["rules"]["vehicles"]
+    ] == ["ego"]
+    assert "vehicles" not in read["default_coverage.json"]["rules"]
+    report = load_and_merge([tmp_path])
+    assert report.runs == 2
+    # scenario-coverage reads them too.
+    assert coverage_main([str(tmp_path)]) == 0
+    (wetness,) = (
+        a
+        for a in report.assumptions
+        if (a["quantity"], a["part"]) == ("tire_friction", "wetness")
+    )
+    assert wetness["runs"] == 2
+
+
 def test_a_scenario_built_without_the_config_runs_under_the_default_rules(
     tmp_path,
 ) -> None:
