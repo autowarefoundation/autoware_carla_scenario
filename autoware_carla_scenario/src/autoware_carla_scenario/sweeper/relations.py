@@ -54,8 +54,8 @@ For each case the relations are handed to the SMT solver Z3
    relations' closure).  Narrowing never removes a value a solution has, so
    the draws below are distributed exactly as before, only drawn faster.  A
    relation non-linear in the drawn parameters (a product of two, or a
-   division by one) is left out, and the parameters it names keep their
-   distributions' ranges: Z3 does not optimise non-linear arithmetic.
+   division by one) is left out, so it narrows no range (the linear
+   relations still do): Z3 does not optimise non-linear arithmetic.
 3. Values are drawn from the distributions, truncated to the narrowed ranges,
    until a draw meets every relation: the values are the distributions'
    *conditioned on the relations*.  A parameter in no relation is drawn on
@@ -1143,9 +1143,11 @@ class RelationSolver:
         A relation non-linear in the keys not *fixed* (:func:`_nonlinear`,
         on its expression with the case's values folded: ``gap >= v / 3.6 *
         ttc`` with ``v`` and ``ttc`` drawn) is left out of the ``Optimize``,
-        and each key it names keeps its distribution's bounds: Z3 does not
+        which bounds every key over the linear relations alone: Z3 does not
         optimise non-linear arithmetic, and minimising waited out the whole
-        timeout per bound to come back ``unknown`` (#4416).  Leaving a
+        timeout per bound to come back ``unknown`` (#4416).  A key the
+        non-linear relation names keeps the bounds the linear ones give it
+        (``gap <= 5`` beside it still narrows ``gap``).  Leaving a
         relation out only widens a range, so no solution is lost; whether a
         case can hold is :meth:`_check`'s, with a ``Solver``.  A key fixed to
         a value that is no rational (an algebraic model value) is no constant
@@ -1161,7 +1163,6 @@ class RelationSolver:
             for i, tree in enumerate(case.trees)
             if tree is not None and _nonlinear(tree, free)
         }
-        unbounded = frozenset().union(*(_keys(case.trees[i]) & free for i in nonlinear))
         opt = z3.Optimize()
         # A safety net, as before: what is left is linear arithmetic, which
         # Z3 optimises in milliseconds (but for a key fixed to an algebraic
@@ -1191,13 +1192,10 @@ class RelationSolver:
 
         ranges: dict[str, tuple[float, float]] = {}
         for key in keys:
-            low = self.distributions[key].low
-            high = self.distributions[key].high
-            if key in unbounded:
-                ranges[key] = (low, high)
-                continue
             least = bound(key, "min")
             most = bound(key, "max")
+            low = self.distributions[key].low
+            high = self.distributions[key].high
             low = low if least is None else max(low, least)
             high = high if most is None else min(high, most)
             # Rounding can leave a pinned key's bounds a hair apart, crossed.

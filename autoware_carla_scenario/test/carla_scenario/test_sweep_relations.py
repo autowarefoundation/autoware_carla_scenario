@@ -793,13 +793,36 @@ _TTC = {
 
 
 class _OptimizeSpy:
-    """The variables Z3's ``Optimize`` is asked to bound, in order; asking
-    it for one of *forbidden* fails the test at once (rather than after the
-    timeout a non-linear bound waits out)."""
+    """What Z3's ``Optimize`` is asked: the variables it bounds, in order,
+    and how many problems it checks.  A problem that holds non-linear
+    arithmetic fails the test at once, rather than after the timeout a
+    non-linear bound waited out."""
 
     def __init__(self) -> None:
         self.asked: list[str] = []
-        self.forbidden: set[str] = set()
+        self.checks = 0
+
+
+def _nonlinear_z3(expr: Any, pinned: set[str]) -> bool:
+    """Whether Z3 expression *expr* multiplies two terms that are not
+    numbers, or divides by one; a variable in *pinned* (asserted equal to a
+    number) counts as a number."""
+    import z3
+
+    def number(e: Any) -> bool:
+        if z3.is_rational_value(e) or z3.is_algebraic_value(e):
+            return True
+        if z3.is_const(e) and str(e) in pinned:
+            return True
+        return (
+            z3.is_app(e) and e.num_args() > 0 and all(number(c) for c in e.children())
+        )
+
+    if z3.is_mul(expr) and sum(not number(c) for c in expr.children()) > 1:
+        return True
+    if z3.is_div(expr) and not number(expr.arg(1)):
+        return True
+    return any(_nonlinear_z3(c, pinned) for c in expr.children())
 
 
 @pytest.fixture
@@ -812,23 +835,41 @@ def optimized(monkeypatch: pytest.MonkeyPatch) -> _OptimizeSpy:
 
         def spy(self: Any, expr: Any, _original: Any = original) -> Any:
             found.asked.append(str(expr))
-            if str(expr) in found.forbidden:
-                raise AssertionError(f"Optimize asked to bound {expr}")
             return _original(self, expr)
 
         monkeypatch.setattr(z3.Optimize, sense, spy)
+    check = z3.Optimize.check
+
+    def checked(self: Any, *args: Any) -> Any:
+        found.checks += 1
+        assertions = list(self.assertions())
+        # A key fixed to a number (Z3 may write it on either side).
+        pinned = {
+            str(var)
+            for a in assertions
+            if z3.is_eq(a)
+            for var, value in ((a.arg(0), a.arg(1)), (a.arg(1), a.arg(0)))
+            if z3.is_const(var)
+            and not z3.is_rational_value(var)
+            and z3.is_rational_value(value)
+        }
+        for assertion in assertions:
+            if _nonlinear_z3(assertion, pinned):
+                raise AssertionError(f"Optimize holds non-linear {assertion}")
+        return check(self, *args)
+
+    monkeypatch.setattr(z3.Optimize, "check", checked)
     return found
 
 
-def test_a_non_linear_relation_s_keys_are_not_optimised(
+def test_a_non_linear_relation_is_left_out_of_optimize(
     optimized: _OptimizeSpy,
 ) -> None:
-    # Minimising one of them waited out Optimize's 10 s timeout per key to
+    # Minimising a key over it waited out Optimize's 10 s timeout per key to
     # come back unknown: 30 s for this check (#4416).
-    optimized.forbidden = {"v", "ttc", "gap"}
     sweep = {"constraints": _TTC, "relations": ["gap >= v / 3.6 * ttc"]}
     check_constraint_keys(sweep)
-    assert optimized.asked == []
+    assert optimized.checks > 0
     solver = RelationSolver(
         parse_relations(sweep["relations"]),
         {k: UniformDistribution(c[0]["low"], c[0]["high"]) for k, c in _TTC.items()},
@@ -841,10 +882,9 @@ def test_a_non_linear_relation_s_keys_are_not_optimised(
     }
 
 
-def test_the_linear_relations_still_narrow_the_other_keys(
+def test_the_linear_relations_still_narrow_every_key(
     optimized: _OptimizeSpy,
 ) -> None:
-    optimized.forbidden = {"v", "ttc", "gap"}
     solver = RelationSolver(
         parse_relations(["gap >= v / 3.6 * ttc", "k >= v / 10", "k <= 8"]),
         {
@@ -854,9 +894,32 @@ def test_the_linear_relations_still_narrow_the_other_keys(
             "k": UniformDistribution(0.0, 10.0),
         },
     )
-    assert solver._case({}).ranges["k"] == (2.0, 8.0)
-    assert solver._case({}).ranges["v"] == (20.0, 60.0)
-    assert set(optimized.asked) == {"k"}
+    ranges = solver._case({}).ranges
+    assert ranges["k"] == (2.0, 8.0)
+    # v is in both: `k >= v / 10` and `k <= 8` leave it v <= 80.
+    assert ranges["v"] == (20.0, 60.0)
+    assert set(optimized.asked) == {"gap", "k", "ttc", "v"}
+
+
+@pytest.mark.parametrize(("bound", "high"), [(5.0, 5.0), (2.0, 2.0), (20.0, 20.0)])
+def test_a_key_in_a_linear_and_a_non_linear_relation_is_narrowed(
+    optimized: _OptimizeSpy, caplog: pytest.LogCaptureFixture, bound: float, high: float
+) -> None:
+    # The linear relation's bound is kept: without it, most draws missed
+    # `gap <= 5` and fell back to drawing one after another.
+    relations = parse_relations([f"gap <= {bound}", "gap >= v / 3.6 * ttc"])
+    distributions = {
+        "v": UniformDistribution(0.0, 100.0),
+        "ttc": UniformDistribution(0.0, 10.0),
+        "gap": UniformDistribution(0.0, 200.0),
+    }
+    solver = RelationSolver(relations, distributions)
+    assert solver._case({}).ranges["gap"] == (0.0, high)
+    with caplog.at_level("WARNING"):
+        for seed in range(50):
+            drawn = solver.draw({}, random.Random(seed))
+            assert 0.0 <= drawn["gap"] <= high
+    assert "one after another" not in caplog.text
 
 
 def test_a_case_value_makes_a_product_linear(optimized: _OptimizeSpy) -> None:
@@ -873,7 +936,6 @@ def test_a_non_linear_relation_drawn_one_after_another_draws_as_before(
 ) -> None:
     # `a` is drawn first, within its distribution's bounds; `b` once `a` is
     # fixed, when the product is linear and Optimize bounds it as before.
-    optimized.forbidden = {"a"}
     sweep = {
         "constraints": {"a": _uniform(1.0, 10.0), "b": _uniform(1.0, 10.0)},
         "relations": ["a * b == 6"],
@@ -884,7 +946,7 @@ def test_a_non_linear_relation_drawn_one_after_another_draws_as_before(
         ["a=4.887901900439216", "b=1.2275205440315513"],
         ["a=3.9011326328481615", "b=1.5380148702146241"],
     ]
-    assert set(optimized.asked) == {"b"}
+    assert "b" in optimized.asked
 
 
 @pytest.mark.parametrize(

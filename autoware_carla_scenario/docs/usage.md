@@ -1203,11 +1203,11 @@ a distribution's; a parameter in no relation draws exactly what it drew
 without relations, so adding a relation moves only the values it relates.
 Relations are linear in practice: a product of two drawn parameters (or a
 division by one) is non-linear, which Z3 may not decide (an error). Step 2
-leaves such a relation out, so the parameters it names keep their
-distributions' ranges: they are not narrowed, while the linear relations still
-narrow the other parameters. In step 4, a parameter drawn after the others of
-the product is narrowed, the relation being linear once they are drawn. Steps
-1, 3 and 4 still hold every draw to the relation. A product with a value of the
+leaves such a relation out, so it narrows no range; the linear relations still
+narrow every parameter, those it names too (`gap <= 5` beside `gap >= v / 3.6 *
+ttc` draws `gap` within 0 to 5). In step 4, the relation also narrows a
+parameter drawn after the others of the product, being linear once they are
+drawn. Steps 1, 3 and 4 still hold every draw to the relation. A product with a value of the
 case (`gap >= v / 3.6 * ttc` with `ttc` a grid value) is linear. A relation
 that does not parse, holds something else than the shapes above, gives an
 operand the wrong type (`ego.initial_speed_kmh == "fast"`; a string where the
