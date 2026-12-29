@@ -649,7 +649,7 @@ One number, not one
 across and one along: the box as driven lies inside the planned box grown
 by it (both are convex), so no gap to another box is less than the planned
 gap less it, whichever way the box strayed.  A requirement's gap
-(`collision_margin_m`, 0 by default; ontoweave's `pass_gap_m`) is a floor
+(`collision_margin_m`, 0 by default) is a floor
 on it.  What other road users may do is not in it: they are planned against
 on their nominal prediction, and the worst they may do within the
 scenario's ranges is answered by RSS -- along the route the following

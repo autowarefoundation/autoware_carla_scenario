@@ -108,7 +108,7 @@ def preview_policy_settings(document: ScenarioDocument) -> dict[str, Any]:
     wheelbase *L* and the front track *T* given, that centre's radius is
     ``sqrt(R^2 - L^2) - T / 2``; without them, ``1 / R``, below the bound
     (the rear axle's circle is the smaller), so the ego is planned to turn
-    no tighter than it can. (As ontoweave's ``spec_max_curvature`` takes it
+    no tighter than it can. (As a scenario generator takes it
     for a campaign.) The ego's steering is not here: it is the run's
     vehicle's, lent as the session starts.
 

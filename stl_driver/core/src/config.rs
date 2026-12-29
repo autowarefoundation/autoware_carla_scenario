@@ -132,8 +132,7 @@ pub struct Limits {
     /// actor's, m: a floor on the clearance kept ([`Limits::clearance_m`]),
     /// which is otherwise the ego's own tracking error
     /// (`ego_tracking_error_m`). 0, the default, is no requirement. A
-    /// campaign sets it to a requirement's lateral gap (ontoweave's
-    /// `pass_gap_m`).
+    /// campaign sets it to a requirement's lateral gap.
     #[serde(with = "crate::jsonf::num")]
     pub collision_margin_m: f64,
     /// How far the vehicle's box strays outside the box its plan put it in,

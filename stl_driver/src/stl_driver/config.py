@@ -73,7 +73,7 @@ _DEFAULTS: dict[str, Any] = json.loads(_core.config_defaults())
 #: Each value is the largest any pass measured on this driver, checked by a
 #: further pass driven at that value that measured no more (a fixed point:
 #: the value bounds the plan the vehicle is then driven by). Each pass is
-#: 116 runs of 8 ontoweave documents (2 samples of each case).
+#: 116 runs of 8 scenario documents (2 samples of each case).
 #:
 #: * ``vehicle.mini.cooper``: 0.047, two passes (81 of 116 runs at the
 #:   ceiling, 3 at the floor, in the last).
@@ -135,7 +135,7 @@ def accel_tracking_error_mps2(vehicle_type: str) -> float:
 #: Each value is the largest any pass measured on this driver, checked by a
 #: further pass driven at that value that measured no more (the value sets the
 #: clearance kept, so it shapes the plans it is measured from). Each pass is
-#: 116 runs of 8 ontoweave documents (2 samples of each case).
+#: 116 runs of 8 scenario documents (2 samples of each case).
 #:
 #: * ``vehicle.mini.cooper``: 0.124, two passes (99 403 ticks in the last).
 #: * ``vehicle.fuso.mitsubishi``: 0.187, three passes (109 338 ticks in the
@@ -185,7 +185,7 @@ def ego_tracking_error_m(vehicle_type: str) -> float:
 #: and this lag.
 #:
 #: Each value is the largest any pass measured on this driver (116 runs of 8
-#: ontoweave documents a pass), checked by a further pass at that value.
+#: scenario documents a pass), checked by a further pass at that value.
 #:
 #: * ``vehicle.mini.cooper``: 0.040, two passes (76 901 ticks in the last,
 #:   which measured 0.039).
@@ -420,7 +420,7 @@ class Limits:
     #: actor's, m: a floor on the clearance kept (`clearance_m`), which is
     #: otherwise the ego's own tracking error (`ego_tracking_error_m`). 0, the
     #: default, is no requirement. A campaign sets it to a requirement's
-    #: lateral gap (ontoweave's ``pass_gap_m``).
+    #: lateral gap.
     collision_margin_m: float = _default("limits", "collision_margin_m")
     #: How far the vehicle's box strays outside the box its plan put it in,
     #: m: the clearance ``collision_free`` keeps from every predicted actor

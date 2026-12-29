@@ -18,7 +18,7 @@ The driver's margins are measured, not chosen (`stl_driver.config`):
   prediction is. A record of the nominal model's error, which the driver does
   not keep clear of: what other road users may do is answered by RSS, from
   the bounds of the scenario's ranges, not by a footprint grown by it. On
-  898 logs of ontoweave campaigns (8.6 million predictions) a vehicle's
+  898 logs of scenario campaigns (8.6 million predictions) a vehicle's
   largest was 0.48 m 0.1 s ahead, 3.9 m 1 s ahead and 32 m 4 s ahead (a
   lead braking to a stop from 11 m/s), its p99 0.06, 1.8 and 17 m; every
   category's median under a centimetre.
@@ -822,7 +822,7 @@ def accel_errors(args: tuple[str, float, float, float | None]) -> dict[str, Any]
 
 
 def _campaign_limits(campaign: str) -> dict[str, tuple[float, float, float | None]]:
-    """Each run's ``(max_accel, max_decel, band)``, from an ontoweave
+    """Each run's ``(max_accel, max_decel, band)``, from a
     campaign's directory: ``campaign.json`` names the shards, each shard's
     ``batch_results.json`` the document each run is of, and
     ``driver_settings/<document>.yaml`` the driver settings it ran with; a
@@ -1042,7 +1042,7 @@ def main(argv: list[str] | None = None) -> int:
         "--campaign",
         action="append",
         default=[],
-        help="an ontoweave campaign directory: its runs, with the limits each ran with",
+        help="a campaign directory: its runs, with the limits each ran with",
     )
     for flag, help_ in (
         ("--max-accel", "the max_accel_mps2 the runs were driven with"),
