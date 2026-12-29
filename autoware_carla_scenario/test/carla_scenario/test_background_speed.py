@@ -155,6 +155,7 @@ def _sumo_backend() -> tuple[SumoTrafficBackend, list[tuple[Any, ...]]]:
         _background_unstepped=set(),
         _blueprints={},
         _blueprint_offsets={},
+        _blueprint_lengths={},
         _offset=(0.0, 0.0),
         _config=SimpleNamespace(blueprint="vehicle.x"),
         _net=SimpleNamespace(
