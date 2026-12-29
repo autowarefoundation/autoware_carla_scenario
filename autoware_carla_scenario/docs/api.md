@@ -496,6 +496,7 @@ Defined in `pyproject.toml`'s `[project.scripts]`, in that order:
 | `scenario-t4scene` | `autoware_carla_scenario.t4_scene.__main__:main` | Write runs' trajectory logs as T4Scenes (tier4/T4Scene). See [T4 Scene](t4_scene.md). |
 | `scenario-wosac` | `autoware_carla_scenario.wosac.__main__:main` | Write runs' trajectory logs as Waymo Open Sim Agents Challenge rollouts, and pack them by scenario as a submission. See [WOSAC Rollouts](wosac.md). |
 | `scenario-video` | `autoware_carla_scenario.trajectory_video:main` | Draw runs' trajectory logs as bird's-eye MP4 videos; needs `ffmpeg`. See [Usage](usage.md#as-a-video). |
+| `scenario-alpasim` | `autoware_carla_scenario.alpasim:main` | Run a driver policy in AlpaSim, NVIDIA's simulator, setting it up on first use; needs Docker and an NVIDIA GPU. See [Running an ACS Policy in AlpaSim](tutorial_autoe2e_alpasim.md). |
 
 The `scenario` command also exposes Python-level helpers for downstream
 packages, in `autoware_carla_scenario.examples.run` unless noted:

@@ -27,6 +27,7 @@ The package provides these CLI commands:
 | [`scenario-t4scene`](t4_scene.md) | argparse | Write runs' trajectory logs as T4Scenes (tier4/T4Scene) |
 | [`scenario-wosac`](wosac.md) | argparse | Write runs' trajectory logs as WOSAC rollouts, and pack them as a submission |
 | [`scenario-video`](#as-a-video) | argparse | Draw runs' trajectory logs as bird's-eye MP4 videos; needs `ffmpeg` |
+| [`scenario-alpasim`](tutorial_autoe2e_alpasim.md) | argparse | Run a driver policy in AlpaSim, NVIDIA's simulator; needs Docker and an NVIDIA GPU |
 
 ---
 

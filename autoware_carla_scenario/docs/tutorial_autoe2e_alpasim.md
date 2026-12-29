@@ -11,7 +11,7 @@ This tutorial takes [AutoE2E](https://github.com/autowarefoundation/auto_e2e)'s
 reconstructed from real drives. One command does it:
 
 ```bash
-make alpasim
+scenario-alpasim <the policy's driver file>
 ```
 
 CARLA and this framework do not run here: AlpaSim is the simulator.
@@ -47,7 +47,7 @@ What differs from the CARLA run is around the policy, not in it:
 - Docker that runs without `sudo`, with the compose and buildx plugins, and the
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
 - About 100 GB of free disk. The renderer image alone is 14 GB compressed.
-- [uv](https://docs.astral.sh/uv/) 0.9.17 or later, Rust's `cargo`, `git`, `make` and `curl`.
+- [uv](https://docs.astral.sh/uv/) 0.9.17 or later, Rust's `cargo` and `git`.
 - A Hugging Face token of an account that has been granted access to the gated dataset
   [`nvidia/PhysicalAI-Autonomous-Vehicles-NuRec`](https://huggingface.co/datasets/nvidia/PhysicalAI-Autonomous-Vehicles-NuRec),
   which holds the scenes.
@@ -59,9 +59,12 @@ The released checkpoints are for **non-commercial use**
 
 ```bash
 git clone https://github.com/autowarefoundation/auto_e2e.git
-cd auto_e2e
+cd auto_e2e/Model/plugins/carla_driver
 export HF_TOKEN=<your token>
 ```
+
+`autoe2e_nuplan_alpasim.yaml` there is AutoE2E's driver file: what goes into the policy's
+image, the checkpoint to download, and the cameras to render.
 
 ## Step 2 — Check the wiring with a mock
 
@@ -69,37 +72,40 @@ The mock loads no model and plans straight ahead. If this run finishes, the imag
 cameras and the connection work, and what is left is the model.
 
 ```bash
-make alpasim MOCK=1
+uvx --from autoware-carla-scenario scenario-alpasim autoe2e_nuplan_alpasim.yaml \
+  --policy-arg checkpoint_path=MOCK
 ```
 
-The first run sets up everything and takes long: it clones AlpaSim to `~/alpasim` at the
-commit AutoE2E tests with, builds the policy's image and AlpaSim's, pulls the renderer and
-downloads the scene, about 2 GB. Later runs reuse all of it.
+`uvx` runs the command in an environment of its own; where this framework is installed,
+`scenario-alpasim` alone will do.
 
-It ends with `Log directory: ~/closed-loop-runs/<time>-policy-mock`. The policy's log is in
-`driver/` there. It should say `policy 'auto_e2e' serving on 0.0.0.0:<port> (alpasim mode)`,
-then `start_session` with the six cameras.
+The first run sets up everything and takes long: it clones AlpaSim at the commit this
+framework tests with, downloads the nuPlan checkpoint (335 MB), builds the policy's image
+and AlpaSim's, pulls the renderer and downloads the scene, about 2 GB. Later runs reuse
+all of it, from `~/.cache/autoware_carla_scenario/alpasim` and from Docker.
+
+It ends by printing the run's directory, `outputs/alpasim/autoe2e_nuplan_alpasim/<time>`.
+The policy's log is in `driver/` there. It should say
+`policy 'auto_e2e' serving on 0.0.0.0:<port> (alpasim mode)`, then `start_session` with the
+six cameras.
 
 ## Step 3 — Drive with the checkpoint
 
 ```bash
-make alpasim
+uvx --from autoware-carla-scenario scenario-alpasim autoe2e_nuplan_alpasim.yaml
 ```
 
-This also downloads the nuPlan checkpoint (335 MB) the first time. AlpaSim waits for every
-plan, so a slow model makes the run longer, not different. The scene runs for 20 s, of which
-the model drives the last 13 s with a plan every 0.1 s. At the 10.5 s per plan AutoE2E
-reports for a Tesla V100, that is about 24 minutes.
+AlpaSim waits for every plan, so a slow model makes the run longer, not different. The
+scene runs for 20 s, of which the model drives the last 13 s with a plan every 0.1 s. At the
+10.5 s per plan AutoE2E reports for a Tesla V100, that is about 24 minutes.
 
-To run other scenes, name them, separated by commas. AutoE2E keeps
-[a short list](https://github.com/autowarefoundation/auto_e2e/blob/main/experiment/closed-loop/scenes.txt):
-
-```bash
-SCENES=clipgt-026d6a39-bd8f-4175-bc61-fe50ed0403a3 make alpasim
-```
-
-`ARGS` passes anything else to AlpaSim's wizard. `make alpasim ARGS=wizard.run_method=NONE`
-writes the run's configs, `docker-compose.yaml` among them, without starting it.
+| Option | What it does |
+| --- | --- |
+| `--scene ID` | runs that scene instead, repeatable. AutoE2E keeps [a short list](https://github.com/autowarefoundation/auto_e2e/blob/main/experiment/closed-loop/scenes.txt) |
+| `--policy-arg KEY=VALUE` | sets an argument of the policy, over the file's |
+| `-o DIR` | writes the run to `DIR` |
+| `--alpasim-root DIR` | uses your own AlpaSim checkout, as it is |
+| `key=value` | goes to AlpaSim's wizard. `wizard.run_method=NONE` writes the run's configs, `docker-compose.yaml` among them, without starting it |
 
 ## Step 4 — Read the result
 
@@ -116,23 +122,13 @@ the recorded path. Read what the model does after it has left that path with car
 
 ## What the command does
 
-It runs
-[`experiment/closed-loop/run_policy.sh`](https://github.com/autowarefoundation/auto_e2e/blob/main/experiment/closed-loop/run_policy.sh).
-Setup aside, three steps take the policy to AlpaSim:
-
-1. **Build an image.** `carla-driver-interface alpasim build-image` makes a Docker image
-   with the interface and what the model imports. AutoE2E's code is not a pip package, so
-   it is mounted when the container starts.
-2. **Write a driver config.** AutoE2E's `driver_preset.py alpasim nuplan_nurec` writes a
-   `driver=<name>` for the wizard. It names the image and the `serve --mode alpasim`
-   command, mounts the code and the checkpoint, has the renderer render the six nuPlan
-   cameras, and lets the ego follow the recording for the first 7 s: the model reads 6.4 s
-   of ego motion before it can plan.
-3. **Start the wizard.** `alpasim_wizard driver=<name>` finds that config through
-   `hydra.searchpath` and starts all the containers.
-
-AlpaSim is a checkout, not a dependency to install: it is not on PyPI, and its wizard
-mounts its own source tree into the containers it starts.
+1. **Prepares AlpaSim.** It is a checkout, not a dependency: AlpaSim is not on PyPI, and
+   its wizard mounts its own source tree into the containers it starts.
+2. **Builds the policy's image**, with `carla-driver-interface` and the driver file's
+   `install`. The image serves the policy with `serve --mode alpasim`.
+3. **Writes a driver config** for the wizard: that image, its mounts, and the driver file's
+   `runtime` settings. It is in the run's `driver-config-group/`.
+4. **Starts the wizard**, which starts all the containers.
 
 ## Running with the HD map
 
@@ -143,27 +139,34 @@ small patch to AlpaSim. Use it for the model's best inputs:
 
 ## Your own policy
 
-Any `BaseDriver` that runs here takes the same path. If it is a pip package, two commands
-do it, with no preset script:
+Any `BaseDriver` that runs here takes the same path. For one that is a pip package, this is
+a whole driver file; local paths are relative to it:
 
-```bash
-uvx carla-driver-interface alpasim build-image --tag my-policy:0.1 \
-  --install ./my_policy --policy my_policy.driver:MyPolicy
-uvx carla-driver-interface alpasim wizard-config --image my-policy:0.1 --out ./conf
+```yaml
+policy: my_policy.driver:MyPolicy
+install: [./my_policy]
 ```
 
-Then run the wizard with `driver=carla_driver_interface`. The policy must not depend on
-what only this framework sends: `ctx.renderer_data`, `ctx.map` and LiDAR are absent in
-AlpaSim. See
-[Running a policy in alpasim](https://github.com/hakuturu583/carla_driver_interface#running-a-policy-in-alpasim)
-for the camera options.
+| Key | What it is |
+| --- | --- |
+| `policy` | `package.module:Class` (required) |
+| `policy_args` | its keyword arguments |
+| `install` | pip requirements of the image: names, or local projects and wheels starting with `.` or `/` |
+| `apt`, `base_image` | Debian packages of the image, and what it is built on (default `python:3.12-slim`) |
+| `mounts` | `HOST:CONTAINER[:ro]`, for code that is not a pip package |
+| `environment` | environment variables of the policy |
+| `files` | downloads such as weights, by their path in the container, each with `url` and `sha256` |
+| `runtime` | AlpaSim's own `runtime` settings: `simulation_config.cameras`, `extra_cameras`, `simulation_config.force_gt_duration_us`, ... Without them the policy gets AlpaSim's two default cameras |
+| `scenes` | the scenes to run |
+
+The policy must not depend on what only this framework sends: `ctx.renderer_data`,
+`ctx.map` and LiDAR are absent in AlpaSim.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `GatedRepoError` from the wizard | `HF_TOKEN` is unset, or its account has no access to the NuRec dataset yet. |
-| `No module named 'acs_autoe2e'` in the driver's log | The config was written by an older AutoE2E, or by `driver_preset.py` without `--model-root`. |
-| `needs the camera CAM_F0` at session start | The policy was given the CARLA rig `nuplan` instead of `nuplan_nurec`. |
-| `AutoE2E checkpoint ... not found` | It is not at `~/alpasim/data/drivers/autoe2e/checkpoint.pt`, where the command puts it. |
-| Every plan logs `history not ready` | `runtime.simulation_config.force_gt_duration_us` was overridden. Leave it at 7 s. |
+| `Could not find ... scenario-alpasim` from `uvx` | An older release is cached. Add `--refresh`. |
+| `GatedRepoError` from the wizard | The token's account has no access to the NuRec dataset yet. |
+| `docker does not answer` | The daemon is not running, or you are not in the `docker` group. |
+| Every plan logs `history not ready` | `runtime.simulation_config.force_gt_duration_us` was overridden. Leave it at the driver file's 7 s. |
