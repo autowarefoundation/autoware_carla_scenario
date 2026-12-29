@@ -1437,6 +1437,7 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
         raise ValueError(f"max_matches must be between 1 and {MAX_MATCHES_LIMIT}")
     goal = raw.get("ego_goal")
     ego_width = _ego_width(raw.get("ego_width_m"))
+    kerb_offset = raw.get("kerb_offset")
     return RouteSearchSpec(
         segments=segments,
         ego_spawn_s=spawn_s,
@@ -1456,8 +1457,8 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
         ego_length_m=_width("ego_length_m", raw.get("ego_length_m")),
         kerb_pass=_parse_kerb_pass(raw.get("kerb_pass"), ego_width),
         kerb_offset=False
-        if raw.get("kerb_offset") is None
-        else check_flag("kerb_offset", raw.get("kerb_offset")),
+        if kerb_offset is None
+        else check_flag("kerb_offset", kerb_offset),
         anchors=_parse_search_anchors(raw.get("anchors")),
     )
 
