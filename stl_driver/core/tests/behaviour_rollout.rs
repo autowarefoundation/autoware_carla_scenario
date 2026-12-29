@@ -22,8 +22,12 @@ use stl_driver_core::turning::turn_zone;
 use stl_driver_core::StlDriverConfig;
 
 fn config() -> StlDriverConfig {
-    StlDriverConfig::default()
+    common::ego_config()
 }
+
+/// The hardest a lead vehicle may brake in these scenes, m/s²
+/// (`Scenario::lead_brake_mps2`).
+const LEAD_BRAKE_MPS2: f64 = 8.0;
 
 fn rules(config: &StlDriverConfig) -> RuleSet {
     RuleSet::new(build_rules(config).unwrap(), &DRIVING_COLUMNS).unwrap()
@@ -277,7 +281,7 @@ fn the_vehicle_is_asked_to_speed_up_along_its_path_no_harder_than_the_plan_does(
         );
     }
     let paced_peak = mean_peak(&paced_accel, dt);
-    // Within the comfort bound the pacing keeps to (`pace_limits`): the
+    // Within the comfort bound the pacing keeps to (`plan_xy_paced`): the
     // linear interpolation along each sample interval at the bend leaves
     // the mean over a second a few hundredths above the plan's own.
     assert!(paced_peak <= config.limits.max_accel_mps2, "{paced_peak}");
@@ -294,6 +298,96 @@ fn the_vehicle_is_asked_to_speed_up_along_its_path_no_harder_than_the_plan_does(
         assert!(off < 0.025, "{p:?} is {off} m off the path");
         assert!(h.is_finite());
     }
+}
+
+#[test]
+fn a_path_walked_past_the_envelope_but_within_comfort_is_paced() {
+    // The scene above, on a vehicle whose acceleration strays 1 m/s² more
+    // from what it is asked (a made-up error) and whose comfort limit is
+    // 1 m/s² higher: the same envelope. The stepped path asks for more
+    // than the envelope and less than the comfort limit; the vehicle,
+    // straying by its error, would be driven past that limit, so the path
+    // is paced to the envelope.
+    let mut config = config();
+    config.limits.max_accel_mps2 += 1.0;
+    *config.limits.accel_tracking_error_mps2.as_mut().unwrap() += 1.0;
+    let dt = config.horizon.step_s;
+    let bounds = Envelope::Comfort.bounds(&config);
+    let highest = bounds.highest;
+    let inputs = Scenario {
+        route: straight_into_a_bend(),
+        offset0_m: Some(-2.0),
+        accel0_mps2: highest,
+        ..Scenario::at(3.0)
+    }
+    .inputs(&config);
+    let mut params = constant_accel(highest, highest);
+    params[4..].copy_from_slice(&rollout::offset_params(-2.0, &bounds));
+    let start = [0.0, -2.0];
+    let (stepped, _) = plan_xy(&params, &inputs, &config);
+    let stepped_peak = mean_peak(&path_speeds(start, &stepped, dt).1, dt);
+    assert!(
+        stepped_peak > highest + 0.2 && stepped_peak < config.limits.max_accel_mps2,
+        "{stepped_peak}"
+    );
+    let (paced, _) = plan_xy_paced(&params, &inputs, &config);
+    let paced_peak = mean_peak(&path_speeds(start, &paced, dt).1, dt);
+    // The few hundredths the interpolation leaves (the test above), well
+    // within the error the vehicle may add.
+    assert!(
+        paced_peak < highest + 0.05,
+        "{paced_peak} against {highest}"
+    );
+}
+
+#[test]
+fn a_path_setting_out_faster_than_the_vehicle_is_paced_from_the_vehicles_speed() {
+    // Held 2 m outside a bend of 30 m radius, the path is longer than the
+    // route throughout by the same fraction: its own change of speed is the
+    // plan's, scaled by that fraction, within the envelope, but it sets out
+    // faster than the vehicle, which has the route's pace. A vehicle keeping
+    // to it in time closes that step on top: over the controller's second,
+    // from the speed it has, it is asked for more than the envelope. Paced,
+    // the path sets out at the vehicle's pace and is asked for the plan's.
+    let config = config();
+    let dt = config.horizon.step_s;
+    let bounds = Envelope::Comfort.bounds(&config);
+    let highest = bounds.highest;
+    let accel = 0.8 * highest;
+    let inputs = Scenario {
+        route: curved_route(30.0, 1.2),
+        offset0_m: Some(-2.0),
+        accel0_mps2: accel,
+        ..Scenario::at(8.0)
+    }
+    .inputs(&config);
+    let mut params = constant_accel(accel, accel);
+    params[4..].copy_from_slice(&rollout::offset_params(-2.0, &bounds));
+    let start = [0.0, -2.0];
+    let span = (1.0 / dt).round() as usize;
+    // What a vehicle at the plan's start speed is asked over a second.
+    let asked = |positions: &[[f64; 2]]| {
+        let (speeds, accels) = path_speeds(start, positions, dt);
+        let first = inputs.speed0_mps + 0.5 * accel * dt;
+        (
+            (speeds[span] - first) / (span as f64 * dt),
+            mean_peak(&accels, dt),
+        )
+    };
+
+    let (stepped, _) = plan_xy(&params, &inputs, &config);
+    let (stepped_asked, stepped_own) = asked(&stepped);
+    assert!(stepped_own <= highest, "{stepped_own}");
+    assert!(stepped_asked > highest + 0.1, "{stepped_asked}");
+
+    let (paced, _) = plan_xy_paced(&params, &inputs, &config);
+    assert_ne!(paced, stepped);
+    let (paced_asked, paced_own) = asked(&paced);
+    assert!(paced_own <= highest, "{paced_own}");
+    assert!(
+        (paced_asked - accel).abs() < 0.02,
+        "{paced_asked} against {accel}"
+    );
 }
 
 fn distance_to_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -327,8 +421,12 @@ fn a_path_on_the_route_is_paced_as_it_is_stepped() {
     }
 }
 
+/// A plan entirely at rest keeps the ego's own heading (the rig's, 0), on
+/// a route at 30 deg to it: the route's heading there is one the ego could
+/// take only by driving. (Standing across a junction, a bus was planned to
+/// stand turned 39 deg from where it stood.)
 #[test]
-fn a_plan_entirely_at_rest_points_along_the_route() {
+fn a_plan_entirely_at_rest_keeps_the_egos_heading() {
     let config = config();
     let yaw = 30f64.to_radians();
     let route: Vec<[f64; 2]> = (0..151)
@@ -343,7 +441,7 @@ fn a_plan_entirely_at_rest_points_along_the_route() {
     assert!(positions
         .iter()
         .all(|p| (p[0] - positions[0][0]).abs() < 1e-8 && (p[1] - positions[0][1]).abs() < 1e-8));
-    assert!(heading.iter().all(|h| (h - yaw).abs() <= 1e-4));
+    assert!(heading.iter().all(|h| *h == 0.0), "{heading:?}");
 }
 
 #[test]
@@ -441,9 +539,8 @@ fn clearance_accounts_for_the_rear_axle_origin() {
         ..Scenario::at(0.0)
     };
     let signal = run(&constant_accel(0.0, 0.0), &scenario);
-    let (offsets, radius) = config.ego_footprint();
-    let front = offsets.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let expected = 10.0 - front - radius - 1.0 - config.limits.collision_margin_m;
+    // From the ego's front bumper, `ego_front_m` ahead of the rear axle.
+    let expected = 10.0 - config.limits.ego_front_m() - 1.0 - config.limits.clearance_m();
     let got = signal.get(0, col::CLEARANCE);
     assert!(
         (got - expected).abs() <= 1e-3 * expected.abs(),
@@ -473,19 +570,27 @@ fn clearance_is_exact_in_dense_traffic() {
     .inputs(&config);
     let signal = rollout(&HOLD, &inputs, &config);
     let (positions, heading) = plan_xy(&HOLD, &inputs, &config);
-    let (offsets, radius) = config.ego_footprint();
+    let limits = &config.limits;
+    let (half_length, half_width) = (limits.ego_length_m / 2.0, limits.ego_width_m / 2.0);
     for (t, p) in positions.iter().enumerate() {
+        // Each disc's centre to the ego's box, its centre
+        // `ego_rear_axle_to_centre_m` ahead of the rear axle.
+        let (c, s) = (heading[t].cos(), heading[t].sin());
+        let centre = [
+            p[0] + limits.ego_rear_axle_to_centre_m * c,
+            p[1] + limits.ego_rear_axle_to_centre_m * s,
+        ];
         let mut exact = f64::INFINITY;
-        for o in &offsets {
-            let e = [p[0] + o * heading[t].cos(), p[1] + o * heading[t].sin()];
-            for (x, y, r) in &actors {
-                exact = exact.min(
-                    ((e[0] - x).powi(2) + (e[1] - y).powi(2)).sqrt()
-                        - radius
-                        - r
-                        - config.limits.collision_margin_m,
-                );
-            }
+        for (x, y, r) in &actors {
+            let (dx, dy) = (x - centre[0], y - centre[1]);
+            let qx = (dx * c + dy * s).abs() - half_length;
+            let qy = (dy * c - dx * s).abs() - half_width;
+            let to_box = if qx > 0.0 && qy > 0.0 {
+                qx.hypot(qy)
+            } else {
+                qx.max(qy)
+            };
+            exact = exact.min(to_box - r - limits.clearance_m());
         }
         let got = signal.get(t, col::CLEARANCE);
         assert!(
@@ -507,11 +612,11 @@ fn headway_saturates_with_no_lead_vehicle() {
 
 fn rss_distance(speed: f64, lead_speed: f64, config: &StlDriverConfig) -> f64 {
     let l = &config.limits;
-    let rho = l.rss_response_s;
+    let rho = l.rss_response();
     let required = speed * rho
         + 0.5 * l.rss_response_accel_mps2 * rho * rho
-        + (speed + rho * l.rss_response_accel_mps2).powi(2) / (2.0 * l.rss_brake_mps2)
-        - lead_speed.powi(2) / (2.0 * l.rss_lead_brake_mps2);
+        + (speed + rho * l.rss_response_accel_mps2).powi(2) / (2.0 * l.max_decel_mps2)
+        - lead_speed.powi(2) / (2.0 * LEAD_BRAKE_MPS2);
     required.max(l.standstill_gap_m)
 }
 
@@ -598,7 +703,7 @@ fn a_lead_at_our_own_speed_needs_far_less_room_than_a_stopped_one() {
 fn a_stopped_lead_still_demands_the_full_stopping_distance() {
     let config = config();
     assert!((rss_distance(2.0, 12.0, &config) - config.limits.standstill_gap_m).abs() < 1e-12);
-    assert!(rss_distance(10.0, 0.0, &config) > 100.0 / (2.0 * config.limits.rss_brake_mps2));
+    assert!(rss_distance(10.0, 0.0, &config) > 100.0 / (2.0 * config.limits.max_decel_mps2));
 }
 
 #[test]
@@ -1174,7 +1279,7 @@ fn the_emergency_envelope_brakes_beyond_comfort_within_a_step() {
 fn a_zone_seen_late_is_kept_by_braking_as_hard_as_it_needs() {
     let mut cfg = config();
     // A plan may brake at up to 1.96 m/s².
-    cfg.limits.max_decel_mps2 = 1.96 + cfg.limits.accel_tracking_error_mps2;
+    cfg.limits.max_decel_mps2 = 1.96 + cfg.limits.accel_tracking_error_mps2.unwrap();
     cfg.turning.speed_mps = Some(2.778);
     let tolerance = cfg.limits.speed_tolerance_mps;
     let v = 10.7;
@@ -1202,4 +1307,466 @@ fn a_zone_seen_late_is_kept_by_braking_as_hard_as_it_needs() {
     assert!(headroom(need) > -1e-6, "{}", headroom(need));
     assert!(headroom(unramped) < -1e-3, "{}", headroom(unramped));
     assert!(headroom(cfg.limits.pace_decel_mps2) < -0.1);
+}
+
+/// A road user standing beside the ego's path, its box 1.2 m clear of the
+/// ego's side: `collision_free` keeps the clearance from it, and, its kind
+/// given lateral bounds, the RSS lateral safe distance on top -- each side
+/// accelerating towards the other at its bound for `rss_response_s`, then
+/// braking out: `a rho^2` for each at rest; or, bounded by a lateral speed
+/// alone, coming on at it. Ahead of the ego, out of the
+/// boxes' overlap along its heading, the safe distance is not asked for.
+#[test]
+fn a_road_user_beside_is_kept_the_rss_lateral_distance_from() {
+    use stl_driver_core::perception::ActorSlice;
+    let mut config = config();
+    let scenario = Scenario::at(0.0);
+    let half_width = config.limits.ego_width_m / 2.0;
+    use stl_driver_core::road_users::Lateral;
+    let beside = |x: f64, config: &StlDriverConfig, bounds: Option<Lateral>| {
+        let mut inputs = Scenario {
+            actors: vec![(x, half_width + 1.2 + 0.5, 0.5)],
+            ..scenario.clone()
+        }
+        .inputs(config);
+        let n = config.horizon.n_steps;
+        inputs.actor_headings = vec![vec![[1.0, 0.0]]; n];
+        inputs.actor_slices = vec![ActorSlice {
+            ahead_m: 0.0,
+            half_length_m: 2.0,
+            half_width_m: 0.5,
+            lateral_bounds: bounds,
+        }];
+        rollout(&HOLD, &inputs, config).get(0, col::CLEARANCE)
+    };
+    let x = config.limits.ego_rear_axle_to_centre_m;
+    let plain = beside(x, &config, None);
+    assert!(
+        (plain - (1.2 - config.limits.clearance_m())).abs() < 1e-5,
+        "{plain}"
+    );
+    config.road_users.vehicle_lateral_accel_max_mps2 = Some(1.0);
+    config.road_users.vehicle_lateral_decel_mps2 = Some(1.0);
+    let by_accel = Lateral {
+        accel_max_mps2: Some(1.0),
+        decel_mps2: Some(1.0),
+        ..Lateral::default()
+    };
+    let rho = config.limits.rss_response();
+    let ego = config.limits.max_lat_accel_mps2 * rho * rho;
+    let actor = 1.0 * rho * rho;
+    let kept = beside(x, &config, Some(by_accel));
+    assert!(
+        (kept - (plain - ego - actor)).abs() < 1e-4,
+        "{kept} vs {plain}"
+    );
+    // Well ahead, no longer beside: the clearance alone.
+    let ahead = beside(x + 30.0, &config, Some(by_accel));
+    let ahead_plain = beside(x + 30.0, &config, None);
+    assert!((ahead - ahead_plain).abs() < 1e-12);
+    // A vehicle bounded by its lateral speed alone (R157's 1.8 m/s), with no
+    // lateral braking given: it comes on at that speed through the response
+    // and on for as long as the ego then takes to brake out the sideways
+    // speed it may have reached by then -- `a rho / a`, `rho` again.
+    let by_speed = Lateral {
+        speed_max_mps: Some(1.8),
+        ..Lateral::default()
+    };
+    let kept = beside(x, &config, Some(by_speed));
+    assert!(
+        (kept - (plain - ego - 1.8 * 2.0 * rho)).abs() < 1e-4,
+        "{kept} vs {plain}"
+    );
+}
+
+/// With the ego's heading given (`offset_slope0`), a plan's path sets out
+/// along it whatever offsets the plan asks for -- from rest as under way --
+/// and the plan's heading does not step where it sets out: its first
+/// row's heading is the ego's to within the turn its first metres of
+/// path make. Without it the path sets out at whatever slope its first
+/// control point gives.
+#[test]
+fn a_path_sets_out_along_the_egos_heading() {
+    let config = config();
+    for (speed, tolerance) in [(0.0, 1e-12), (0.5, 1e-3), (6.0, 5e-3)] {
+        let mut inputs = Scenario::at(speed).inputs(&config);
+        let slope0 = 0.05;
+        inputs.offset_slope0 = Some(slope0);
+        for lateral in [[1.0, -1.0], [-1.5, 0.5], [0.0, 0.0]] {
+            let mut params = constant_accel(if speed == 0.0 { 0.0 } else { 0.5 }, 0.0);
+            params[4] = lateral[0];
+            params[5] = lateral[1];
+            let (positions, _) = plan_xy(&params, &inputs, &config);
+            let state = rollout::kinematics(
+                &params,
+                &inputs,
+                &config,
+                &Envelope::Comfort.bounds(&config),
+            );
+            // The slope where the path sets out, from its first two rows.
+            let ds = state.station[0] - inputs.station0_m;
+            let near = state.offset_s[0] - (state.offset_ss[0] * ds);
+            assert!(
+                (near - slope0).abs() <= tolerance,
+                "{speed} {lateral:?}: {near}"
+            );
+            assert!(positions[0][0] >= 0.0);
+        }
+    }
+    // Free, the path sets out askew of the ego.
+    let inputs = Scenario::at(0.5).inputs(&config);
+    let mut params = constant_accel(0.5, 0.0);
+    params[4] = 1.0;
+    params[5] = -1.0;
+    let state = rollout::kinematics(
+        &params,
+        &inputs,
+        &config,
+        &Envelope::Comfort.bounds(&config),
+    );
+    assert!(state.offset_s[0].abs() > 0.05, "{}", state.offset_s[0]);
+}
+
+/// With the ego's heading given, a plan's path changes its curvature no
+/// faster than the ego's wheels turn as the plan drives it (`steering`) --
+/// whatever offsets the plan asks for, from rest as under way: between
+/// any two rows by no more than the rate over the row's time (the rising
+/// one while `|k|` grows, the falling one while it shrinks, at the share
+/// of the lock the wheels have at the faster row's speed); and it sets out
+/// bending within a row's worth of the rate of the curvature the ego is
+/// steering (`offset_curve0`).
+#[test]
+fn a_path_changes_its_curvature_no_faster_than_the_wheels_turn() {
+    let config = config();
+    let plant = config.steering.plant().unwrap();
+    let dt = config.horizon.step_s;
+    let bounds = Envelope::Comfort.bounds(&config);
+    for speed in [0.0, 2.0, 6.0, 11.0] {
+        for curve0 in [0.0, 0.05, -0.1] {
+            let mut inputs = Scenario::at(speed).inputs(&config);
+            inputs.offset_slope0 = Some(0.02);
+            inputs.offset_curve0 = curve0;
+            for lateral in [[3.0, -3.0], [-1.5, 0.5], [0.0, 2.0], [0.0, 0.0]] {
+                let mut params = constant_accel(if speed == 0.0 { 1.0 } else { 0.0 }, 0.0);
+                params[4] = lateral[0];
+                params[5] = lateral[1];
+                let state = rollout::kinematics(&params, &inputs, &config, &bounds);
+                let what = format!("{speed} m/s, {curve0} /m, {lateral:?}");
+                let first = state.offset_ss[0];
+                let fall = plant.curvature_rate_at(0.0, false);
+                assert!(
+                    (first - curve0).abs() <= 2.0 * fall * dt + 1e-9,
+                    "{what}: sets out at {first}"
+                );
+                for (i, w) in state.offset_ss.windows(2).enumerate() {
+                    let faster = state.speed[i].max(state.speed[i + 1]);
+                    let shrinking = w[0] * w[1] >= 0.0 && w[1].abs() < w[0].abs();
+                    let rate = plant.curvature_rate_at(faster, !shrinking);
+                    assert!(
+                        (w[1] - w[0]).abs() <= rate * dt + 1e-9,
+                        "{what}: row {i}: {} to {}",
+                        w[0],
+                        w[1]
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The span a path settles over is the shortest that keeps the rate, and
+/// no shorter than the speed asks for: at rest, the plan going nowhere, it
+/// is that; a sharper move, or a faster plan, lengthens it.
+#[test]
+fn the_span_is_the_shortest_that_keeps_the_curvature_rate() {
+    use stl_driver_core::rollout::{rate_bounded_span_m, SetOut};
+    let plant = common::made_up_steering().plant().unwrap();
+    let shape = SetOut {
+        d0: 0.0,
+        slope0: 0.0,
+        curve0: 0.0,
+    };
+    let still = [(0.0, 0.0), (0.0, 0.0)];
+    assert_eq!(
+        rate_bounded_span_m(8.0, &shape, [2.0, 2.0], &still, &plant),
+        8.0
+    );
+    let profile =
+        |v: f64| -> Vec<(f64, f64)> { (0..=40).map(|i| (v * 0.1 * i as f64, v)).collect() };
+    let gentle = rate_bounded_span_m(8.0, &shape, [0.5, 0.5], &profile(4.0), &plant);
+    let sharp = rate_bounded_span_m(8.0, &shape, [2.0, 2.0], &profile(4.0), &plant);
+    let fast = rate_bounded_span_m(8.0, &shape, [2.0, 2.0], &profile(8.0), &plant);
+    assert!(
+        gentle >= 8.0 && sharp > gentle && fast > sharp,
+        "{gentle} {sharp} {fast}"
+    );
+    // Wheels with less lock at speed bend the path slower: a longer span.
+    let mut weaker = plant.clone();
+    weaker.curve = vec![[0.0, 1.0], [10.0, 0.5]];
+    let weak = rate_bounded_span_m(8.0, &shape, [2.0, 2.0], &profile(8.0), &weaker);
+    assert!(weak > fast, "{weak} {fast}");
+    // A straight run, nothing to bend: the speed's span.
+    assert_eq!(
+        rate_bounded_span_m(8.0, &shape, [0.0, 0.0], &profile(8.0), &plant),
+        8.0
+    );
+}
+
+/// NTFTL-0-1 #1 on a made-up bus (turning no tighter than 8.0 m): at
+/// 2 m/s, 1.7 m off a straight route, heading along it, the plan settling
+/// back onto the route. Over the speed's 8 m span the sextic's curvature
+/// peaks at 8.13 x 1.7 / 64 = 0.22 /m, near twice what the bus may turn
+/// (the campaign's plans turned at 20 deg/m on a straight, and its box
+/// swung over 1 m outside the plan's); its span is lengthened until the
+/// path, the route's curvature with the offset's, keeps within the bound
+/// at every row.
+#[test]
+fn a_path_turns_no_tighter_than_the_ego_may() {
+    let mut config = config();
+    config.limits.max_curvature_per_m = Some(1.0 / 8.0);
+    let bounds = Envelope::Comfort.bounds(&config);
+    for (speed, d0) in [(2.0, 1.7), (2.0, -1.7), (6.0, 3.0), (0.0, 1.0)] {
+        let mut inputs = Scenario {
+            offset0_m: Some(d0),
+            ..Scenario::at(speed)
+        }
+        .inputs(&config);
+        inputs.offset_slope0 = Some(0.0);
+        let mut params = constant_accel(if speed == 0.0 { 1.0 } else { 0.0 }, 0.0);
+        params[4] = 0.0;
+        params[5] = 0.0;
+        let state = rollout::kinematics(&params, &inputs, &config, &bounds);
+        for (i, k) in state.offset_ss.iter().enumerate() {
+            let bound = config.max_curvature_at(state.speed[i]);
+            assert!(
+                k.abs() <= bound + 1e-9,
+                "{speed} m/s, {d0} m: row {i}: {k} past {bound}"
+            );
+        }
+        // Still settling back, not standing off.
+        if speed > 0.0 {
+            assert!(state.offset.last().unwrap().abs() < d0.abs());
+        }
+    }
+}
+
+/// A shift held the same all along keeps the shifted route turnable: inside
+/// a bend of 6 m radius, for an ego turning no tighter than 5 m, no further
+/// than (1 - 5/6) x 6 = 1 m (the table's sampled curvature, 0.95 m);
+/// outside it, and on a straight, without bound.
+#[test]
+fn a_held_shift_is_no_further_inside_a_bend_than_keeps_it_turnable() {
+    use stl_driver_core::frenet::{turnable_room, turnable_shift, RouteTable};
+    let radius = 6.0;
+    let mut route: Vec<[f64; 2]> = (0..20).map(|i| [i as f64 - 20.0, 0.0]).collect();
+    route.extend((0..=40).map(|i| {
+        let a = std::f64::consts::FRAC_PI_2 * i as f64 / 40.0;
+        [radius * a.sin(), radius * (1.0 - a.cos())]
+    }));
+    route.extend((1..20).map(|i| [radius, radius + i as f64]));
+    let table = RouteTable::build(&route, 0.5, 60.0, 0.0).unwrap();
+    let (left, right) = turnable_shift(&table, 0.0, 1.0 / 5.0);
+    assert!((left - 1.0).abs() < 0.1, "{left}");
+    assert!(right.is_infinite());
+    assert_eq!(
+        turnable_room(&table, 5.0, 1.0 / 5.0),
+        (f64::INFINITY, f64::INFINITY)
+    );
+    // Where the bend alone is tighter than the ego may turn, it is the
+    // route's: no bound there.
+    let middle = 20.0 + radius * std::f64::consts::FRAC_PI_4;
+    assert_eq!(turnable_room(&table, middle, 1.0 / 8.0).0, f64::INFINITY);
+    assert!(turnable_room(&table, middle, 1.0 / 5.0).0 < 1.1);
+}
+
+/// Replanned while the ego has not yet followed (its offset and heading
+/// where they were), a plan does not set out tighter than the last one's
+/// curvature and the bound: it is not let ratchet past what the ego may
+/// turn a row's turn of the wheels at a time. (Each plan set out at the last
+/// one's curvature and a row's turn more, and a bus going round a parked car
+/// at walking pace, lagging, was planned tighter and tighter, to well past
+/// what it may turn, its box swinging over a metre outside the plan's.)
+#[test]
+fn replans_the_ego_lags_do_not_ratchet_past_the_bound() {
+    let config = config();
+    let bounds = Envelope::Comfort.bounds(&config);
+    // Heading away from the offset asked, as a bus that has not yet
+    // followed its plans round is.
+    for (speed, lateral, slope) in [(1.2, 3.0f64, -0.3), (1.2, -3.0, 0.3), (0.8, 2.5, -0.4)] {
+        let mut inputs = Scenario::at(speed).inputs(&config);
+        inputs.offset_slope0 = Some(slope);
+        let mut params = constant_accel(0.0, 0.0);
+        params[4] = lateral;
+        params[5] = lateral;
+        for replan in 0..20 {
+            let state = rollout::kinematics(&params, &inputs, &config, &bounds);
+            for (i, k) in state.offset_ss.iter().enumerate() {
+                let allowed = config.max_curvature_at(state.speed[i]);
+                assert!(
+                    !state.turnable || k.abs() <= allowed + 1e-6,
+                    "{speed} m/s to {lateral} m, replan {replan}: row {i}: {k} past {allowed}"
+                );
+            }
+            inputs.offset_curve0 = state.offset_ss[0];
+        }
+    }
+}
+
+/// The bound on a path's curvature is signed: where the offset curves
+/// against the route's bend the two take from each other, and the bound
+/// holds every curvature in its box. (Summed in size, a bus on a pass's
+/// taper, heading off it and curving back, was read as turning half as
+/// tight again as it may, at any span, and stood behind a pedestrian for
+/// good.)
+#[test]
+fn the_path_curvature_bound_is_signed_and_holds_its_box() {
+    use stl_driver_core::rollout::{path_curvature, path_curvature_reach};
+    // A left bend, the offset curving right: they nearly cancel.
+    let against = path_curvature_reach([0.1, 0.1], [1.0, 1.0], [-0.15, -0.15], [0.0, 0.0]);
+    assert!((against - 0.05).abs() < 1e-12, "{against}");
+    let with = path_curvature_reach([0.1, 0.1], [1.0, 1.0], [0.15, 0.15], [0.0, 0.0]);
+    assert!((with - 0.25).abs() < 1e-12, "{with}");
+    // Every point of a box is within the bound for it.
+    let (k, q, d2, s) = ([-0.05, 0.08], [0.85, 1.1], [-0.3, 0.2], [0.0, 0.16]);
+    let most = path_curvature_reach(k, q, d2, s);
+    let n = 12;
+    for i in 0..=n {
+        for j in 0..=n {
+            for l in 0..=n {
+                for m in 0..=n {
+                    let at = |r: [f64; 2], t: usize| r[0] + (r[1] - r[0]) * t as f64 / n as f64;
+                    let kappa = path_curvature(at(k, i), at(q, j), at(d2, l), at(s, m).sqrt());
+                    assert!(kappa.abs() <= most + 1e-12, "{kappa} past {most}");
+                }
+            }
+        }
+    }
+}
+
+/// From rest, heading off its way and steering back as tight as it may, a
+/// plan sets out no tighter than its span needs: the longer the span, the
+/// gentler the start. (Set out as over the shortest span
+/// whatever span it settled in, the start was at the edge of what the ego
+/// may turn and every span broke it at once: the ego stood for good.)
+#[test]
+fn a_plan_from_rest_heading_off_its_way_can_turn_back() {
+    let config = config();
+    let bounds = Envelope::Comfort.bounds(&config);
+    // A route that wavers a little, as a shifted one does: its curvature
+    // about +-0.03 /m.
+    let wavering: Vec<[f64; 2]> = (0..400)
+        .map(|i| {
+            let x = i as f64 * 0.5 - 20.0;
+            [x, 0.076 * (std::f64::consts::TAU * x / 10.0).sin()]
+        })
+        .collect();
+    for (offset0, slope) in [(1.0, 0.33f64), (-1.0, -0.33), (0.5, 0.4)] {
+        let mut inputs = Scenario {
+            route: wavering.clone(),
+            offset0_m: Some(offset0),
+            ..Scenario::at(0.0)
+        }
+        .inputs(&config);
+        inputs.offset_slope0 = Some(slope);
+        // Steering back as tight as it may, as the last plan set out.
+        inputs.offset_curve0 = -slope.signum() * config.max_curvature_at(0.0);
+        let mut params = constant_accel(0.5, 0.0);
+        params[4..].copy_from_slice(&rollout::offset_params(0.0, &bounds));
+        let state = rollout::kinematics(&params, &inputs, &config, &bounds);
+        assert!(state.turnable, "{offset0} m off, slope {slope}");
+        // The offset's own curvature: within what the ego may turn and the
+        // route's wavering it rides.
+        for (i, kappa) in state.offset_ss.iter().enumerate() {
+            let allowed = config.max_curvature_at(state.speed[i]) + 0.035;
+            assert!(kappa.abs() <= allowed, "row {i}: {kappa} past {allowed}");
+        }
+    }
+}
+
+/// While a pass is under way ([`RolloutInputs::lane_room_m`]), `lane_keeping`
+/// reads the offset against the road the pass was granted: past the lane's
+/// half width but within that room it holds, with nothing to spare; past
+/// the room it fails by the metres past it, as it fails past the half width
+/// outside a pass. NBD-NEAR-1 #6 (Odaiba): a bus standing at the edge of
+/// the band round its pass's shifted route, heading out of it, on road the
+/// pass was given -- every plan that moved overshot the band, and
+/// `lane_keeping` failing for it kept the bus standing behind the
+/// pedestrian.
+#[test]
+fn lane_keeping_reads_a_pass_against_the_room_it_was_granted() {
+    let config = config();
+    let half = config.limits.lane_half_width_m;
+    let rules = rules(&config);
+    let lane = |inputs: &RolloutInputs| {
+        rules
+            .per_rule(&rollout(&HOLD, inputs, &config), Eval::Exact)
+            .into_iter()
+            .find(|(name, _)| name == "lane_keeping")
+            .unwrap()
+            .1
+    };
+    for side in [1.0, -1.0] {
+        // At rest 0.5 m past the band's edge, on the one side or the other.
+        let scenario = Scenario {
+            offset0_m: Some(side * (half + 0.5)),
+            ..Scenario::at(0.0)
+        };
+        let mut inputs = scenario.inputs(&config);
+        let rows = inputs.route_xy.len();
+        let outside = lane(&inputs);
+        assert!((outside + 0.5).abs() < 1e-9, "no pass: {outside}");
+        // The room on that side 1.0 m past the band's edge, the other's at it.
+        let room = |far: f64| if side > 0.0 { [far, half] } else { [half, far] };
+        inputs.lane_room_m = vec![room(half + 1.0); rows];
+        let within = lane(&inputs);
+        assert!(within.abs() < 1e-9, "within the room: {within}");
+        // The room 0.2 m past the band's edge: 0.3 m past it.
+        inputs.lane_room_m = vec![room(half + 0.2); rows];
+        let past = lane(&inputs);
+        assert!((past + 0.3).abs() < 1e-9, "past the room: {past}");
+        // No narrower than the band where the room is.
+        inputs.lane_room_m = vec![room(0.0); rows];
+        let narrow = lane(&inputs);
+        assert!((narrow - outside).abs() < 1e-9, "a narrow room: {narrow}");
+    }
+}
+
+#[test]
+fn a_plan_at_walking_pace_turns_where_its_route_bends_not_at_once() {
+    // A route bent by 9 deg at one waypoint, as one shifted round a vehicle
+    // is at each of its waypoints. The route table joins its samples with
+    // straight lines, so the path has the corner; read off chords a few
+    // centimetres long, the plan's heading turned by half the corner within
+    // one of them (4.5 deg in 6 cm, at walking pace). It turns as the path
+    // does: as the table's tangent, which spreads the bend over the samples
+    // about the corner.
+    let config = config();
+    let bend = 9f64.to_radians();
+    let mut route: Vec<[f64; 2]> = (0..=2).map(|i| [-3.0 + 2.0 * i as f64, 0.0]).collect();
+    route.extend((1..=20).map(|i| {
+        [
+            1.0 + 2.0 * i as f64 * bend.cos(),
+            2.0 * i as f64 * bend.sin(),
+        ]
+    }));
+    let inputs = Scenario {
+        route,
+        ..Scenario::at(0.6)
+    }
+    .inputs(&config);
+    let (positions, headings) = plan_xy_paced(&constant_accel(0.0, 0.0), &inputs, &config);
+    assert!(
+        positions.iter().any(|p| p[0] > 2.0),
+        "the plan passes the corner"
+    );
+    let steepest = headings
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs().to_degrees())
+        .fold(0.0, f64::max);
+    assert!(steepest < 1.0, "{steepest} deg in one step");
+    // And it still points the way the path runs.
+    let n = positions.len();
+    let last = (positions[n - 1][1] - positions[n - 11][1])
+        .atan2(positions[n - 1][0] - positions[n - 11][0]);
+    assert!((headings[n - 1] - last).abs() < 0.5f64.to_radians());
 }

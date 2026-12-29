@@ -34,7 +34,7 @@ from carla_driver_interface.protocol import Quat as QuatProto
 
 from stl_driver.config import Limits, STLDriverConfig, config_from_mapping
 from stl_driver.policy import FALLBACK_ACTOR_SIZE_M, EgoPolicy
-from tests.conftest import curved_route, straight_route
+from tests.conftest import curved_route, made_up_ego, straight_route
 
 TIME_NOW_US = 1_700_000_000_000_000
 CONFIG = STLDriverConfig()
@@ -792,10 +792,42 @@ def test_actors_reach_the_policy(policy):
     assert result.debug_scalars["min_clearance_m"] < 50.0
 
 
+@pytest.mark.road_users_checked
+def test_a_road_user_of_a_kind_with_no_bounds_refuses_the_step():
+    """RSS keeps the ego safe from what another road user may do within the
+    scenario's bounds, which the driver has none of its own of: a car in
+    view with none given for vehicles refuses the step, naming the setting;
+    given them, it is driven."""
+    data = CarlaRendererData(
+        ego_traffic_light=TrafficLightState.TRAFFIC_LIGHT_STATE_NONE,
+        ego_traffic_light_distance_m=-1.0,
+        speed_limit_mps=13.9,
+        actors=[
+            CarlaActorState(
+                track_id="a",
+                type_id="vehicle.tesla.model3",
+                pose_local_to_aabb=PoseProto(
+                    vec=Vec3(x=25.0, y=0.0, z=0.0),
+                    quat=QuatProto(w=1.0, x=0.0, y=0.0, z=0.0),
+                ),
+                aabb=AABB(size_x=4.5, size_y=2.0, size_z=1.6),
+                dynamic_state=DynamicState(linear_velocity=Vec3(x=0.0, y=0.0, z=0.0)),
+            )
+        ],
+    )
+    with pytest.raises(ValueError, match="vehicle_lateral_speed_max_mps"):
+        EgoPolicy().drive(context(route=straight_route(), renderer_data=data))
+    bounded = EgoPolicy(
+        config={"road_users": {"vehicle_lateral_speed_max_mps": 1.8, "vehicle_decel_max_mps2": 6.0}}
+    )
+    result = bounded.drive(context(route=straight_route(), renderer_data=data))
+    assert result.debug_scalars["n_actor_discs"] >= 2.0
+
+
 def test_a_failed_warm_up_is_logged_not_swallowed(caplog):
     """It must not stop a session starting, but it used to vanish without a
     trace -- and whatever broke it breaks the first step too."""
-    driver = EgoPolicy()
+    driver = EgoPolicy(config=made_up_ego(STLDriverConfig()))
 
     def broken():
         raise RuntimeError("warm-up broke (simulated)")
@@ -805,6 +837,18 @@ def test_a_failed_warm_up_is_logged_not_swallowed(caplog):
         driver.warm_up()
     assert "warm-up failed" in caplog.text
     assert "warm-up broke (simulated)" in caplog.text
+
+
+def test_a_policy_with_no_vehicle_has_nothing_to_warm_up(caplog):
+    """Its config gives no ego's turning -- a session lends it -- and a driver
+    drives only an ego whose turning is given (the core refuses one that is
+    not), so the warm-up is skipped, and says why."""
+    driver = EgoPolicy()
+    with caplog.at_level(logging.INFO, logger="stl_driver.policy"):
+        driver.warm_up()
+    assert "no warm-up" in caplog.text
+    assert "steering is not given" in caplog.text
+    assert "warm-up failed" not in caplog.text
 
 
 def test_a_route_published_short_ends_where_it_ends(policy):
@@ -1895,10 +1939,12 @@ def test_a_session_drives_the_vehicle_it_declares():
     )
     assert mini.limits.ego_rear_axle_to_centre_m == pytest.approx(1.58)
     assert mini.limits.ego_front_m() == pytest.approx(3.48)
-    # The rest of the config is the policy's.
-    assert dataclasses.replace(mini, limits=policy.config.limits) == policy.config
+    # The rest of the config is the policy's (with the made-up ego's turning
+    # the tests' sessions are given, `tests.conftest.made_up_ego`).
+    base = made_up_ego(policy.config)
+    assert dataclasses.replace(mini, limits=base.limits) == base
     # A session that declares no vehicle keeps the config's.
-    assert nominal == policy.config
+    assert nominal == base
     policy.drive(context(route=straight_route(), uuid="mini"))
 
 

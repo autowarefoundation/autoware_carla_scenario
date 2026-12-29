@@ -13,11 +13,8 @@ use stl_driver_core::geometry::Pose;
 use stl_driver_core::passing::{
     find_stopped_obstacle, is_parked, pass_back_m, pass_offsets, pass_shift, taper_m,
     way_round_is_clear, Obstacle, PassGeometry, PassSweep, Passing, VehicleBox,
-    CLEARANCE_EPSILON_M,
 };
-use stl_driver_core::perception::{
-    disc_layout, footprint_discs, standing_aside, Actor, LightObservation, LightState,
-};
+use stl_driver_core::perception::{standing_aside, Actor, LightObservation, LightState};
 use stl_driver_core::road::{offsets_on_road, PrecomputedExtents, RoadMap};
 use stl_driver_core::rules::build_signalling_rules;
 use stl_driver_core::ruleset::{Rule, RuleSet};
@@ -33,8 +30,17 @@ type P2 = [f64; 2];
 
 const TIME_NOW_US: i64 = 1_700_000_000_000_000;
 
+/// The defaults these tests were written to, when `collision_free` kept a
+/// fixed 0.6 m from every actor and a pass 0.6 m beside what it passed: a
+/// requirement's gap of 0.6 m (`collision_margin_m`, `side_margin_m`) over
+/// a vehicle that tracks its plan exactly. The geometry they check is the
+/// same at any clearance; the numbers they quote are at that one.
 fn config() -> StlDriverConfig {
-    StlDriverConfig::default()
+    let mut config = common::ego_config();
+    config.limits.collision_margin_m = 0.6;
+    config.limits.ego_tracking_error_m = Some(0.0);
+    config.passing.side_margin_m = 0.6;
+    config
 }
 
 fn close(a: f64, b: f64, tol: f64) {
@@ -659,6 +665,92 @@ fn a_way_back_from_a_pass_away_from_a_turn_within_30_m_is_not_held_back() {
 }
 
 #[test]
+fn no_driver_drives_an_ego_whose_turning_is_not_given() {
+    let refusal = |config: StlDriverConfig| match StlDriver::new(config) {
+        Err(error) => error.to_string(),
+        Ok(_) => panic!("a driver was made"),
+    };
+    let no_steering = refusal(StlDriverConfig {
+        steering: Default::default(),
+        ..common::ego_config()
+    });
+    assert!(
+        no_steering.contains("steering is not given"),
+        "{no_steering}"
+    );
+    assert!(no_steering.contains("lock_rad"), "{no_steering}");
+    let mut half = common::ego_config();
+    half.steering.curve = None;
+    let no_curve = refusal(half);
+    assert!(
+        no_curve.contains("curve not given") && !no_curve.contains("lock_rad"),
+        "{no_curve}"
+    );
+    let mut no_turn = common::ego_config();
+    no_turn.limits.max_curvature_per_m = None;
+    let no_turn = refusal(no_turn);
+    assert!(no_turn.contains("limits.max_curvature_per_m"), "{no_turn}");
+    // Nor one whose tracking errors are not: each vehicle's own, measured,
+    // and no default for any.
+    for (name, mode) in [
+        ("ego_tracking_error_m", "measure_errors.py position"),
+        ("accel_tracking_error_mps2", "measure_errors.py accel"),
+    ] {
+        let mut config = common::ego_config();
+        if name == "ego_tracking_error_m" {
+            config.limits.ego_tracking_error_m = None;
+        } else {
+            config.limits.accel_tracking_error_mps2 = None;
+        }
+        let refused = refusal(config);
+        assert!(
+            refused.contains(&format!("limits.{name} is not given")) && refused.contains(mode),
+            "{refused}"
+        );
+    }
+    // Nor one whose response time cannot be reckoned: the session's timing
+    // and the vehicle's lag, unless the response time is given.
+    for (name, what) in [
+        ("replan_period_s", "lend_session_timing"),
+        ("tick_s", "lend_session_timing"),
+        ("actuation_lag_s", "measure_errors.py latency"),
+    ] {
+        let mut config = common::ego_config();
+        match name {
+            "replan_period_s" => config.limits.replan_period_s = None,
+            "tick_s" => config.limits.tick_s = None,
+            _ => config.limits.actuation_lag_s = None,
+        }
+        let refused = refusal(config.clone());
+        assert!(
+            refused.contains(&format!("limits.{name} is not given")) && refused.contains(what),
+            "{refused}"
+        );
+        config.limits.rss_response_s = Some(0.2);
+        assert!(StlDriver::new(config).is_ok(), "{name}");
+    }
+    let limits = &common::ego_config().limits;
+    assert!((limits.rss_response() - 0.15).abs() < 1e-12);
+    let lagging = stl_driver_core::config::Limits {
+        actuation_lag_s: Some(0.07),
+        ..limits.clone()
+    };
+    assert!((lagging.rss_response() - 0.22).abs() < 1e-12);
+    let leading = stl_driver_core::config::Limits {
+        actuation_lag_s: Some(-0.013),
+        ..limits.clone()
+    };
+    assert!((leading.rss_response() - 0.15).abs() < 1e-12);
+    assert_eq!(StlDriverConfig::default().limits.rss_response_s, None);
+    assert_eq!(StlDriverConfig::default().limits.ego_tracking_error_m, None);
+    assert_eq!(
+        StlDriverConfig::default().limits.accel_tracking_error_mps2,
+        None
+    );
+    assert!(StlDriver::new(common::ego_config()).is_ok());
+}
+
+#[test]
 fn inconsistent_signalling_constants_are_refused() {
     let base = Signalling::default();
     for bad in [
@@ -748,13 +840,10 @@ fn a_parked_car_is_passed_after_the_wait_on_its_free_side() {
     assert!(shift < 0.0); // to the right
     assert!(scalar(&after, "stl_pass_go") > scalar(&after, "stl_pass_stay"));
     // Far enough that, beside the car, `collision_free` holds: between the
-    // worst pair of discs, abreast of each other, with room to spare.
-    let car = Obstacle {
-        disc_reach_m: footprint_discs(3.9, 1.8, 0.15).1,
-        ..obstacle(10.0, 13.9, 0.9, 0.9, 1.0)
-    };
-    let clear = disc_clearance(&car, shift);
-    assert!(clear >= CLEARANCE_EPSILON_M - 1e-6, "{clear}");
+    // two boxes, abreast of each other.
+    let car = obstacle(10.0, 13.9, 0.9, 0.9, 1.0);
+    let clear = box_clearance(&car, shift);
+    assert!(clear >= -1e-6, "{clear}");
 }
 
 /// A parked car to go round on the right, `ahead_of_bumper()` ahead, and a
@@ -928,7 +1017,18 @@ fn a_pass_away_from_a_turn_within_30_m_sets_out_unsignalled() {
     );
     assert!(output.scalar("lane_change_held").is_none());
     assert_eq!(scalar(&output, "lane_change_unsignalled"), 1.0);
-    assert!(plan_end_y(&output) < -0.5, "{}", plan_end_y(&output));
+    // The plan heads out to the right: more than a seventh of the shift on
+    // by its end (the shift is 1.65 m, sized on the boxes). From rest the
+    // path sets out along the ego's heading and bends from there, which
+    // puts 0.32 m on by the end; the path free to set out askew put 0.42 m
+    // on, its first point 1.5 mm ahead already turned 0.49 deg -- a
+    // curvature of 5.5 /m, far past any full lock.
+    let shift = scalar(&output, "pass_shift_m");
+    assert!(
+        plan_end_y(&output) < 0.15 * shift,
+        "{} {shift}",
+        plan_end_y(&output)
+    );
 }
 
 /// An ego on its way back to its lane after going round one car is not
@@ -1051,14 +1151,15 @@ fn the_way_round_is_looked_over_until_the_ego_is_back_in_its_lane() {
     assert!(sweep.reach_m(2.0) > 0.0 && sweep.reach_m(2.0) < 4.0 + 1e-9);
     close(sweep.reach_m(sweep.horizon_s), back, 1e-12);
     // The numbers `docs/RULES.md` quotes, with the default settings: about
-    // 12.5 s looked over, and a 4.6 m car's centre held within about 55 m
-    // ahead (the band's 52 m, half the car and `collision_margin_m`).
+    // 12.5 s looked over, and a 4.6 m car's centre held within about 54 m
+    // ahead (the band's 51.3 m -- to the ego's front bumper and
+    // `collision_margin_m` -- half the car and `collision_margin_m`).
     close(sweep.horizon_s, 12.5, 0.05);
-    close(back + geometry.ego_ahead_m, 52.0, 0.1);
+    close(back + geometry.ego_ahead_m, 51.3, 0.1);
     close(
-        back + geometry.ego_ahead_m + 2.3 + config.limits.collision_margin_m,
-        55.0,
-        0.2,
+        back + geometry.ego_ahead_m + 2.3 + config.limits.clearance_m(),
+        54.2,
+        0.1,
     );
 }
 
@@ -1080,21 +1181,19 @@ fn traffic_further_off_than_a_plan_horizon_can_still_block_the_way_round() {
 fn pedestrian(offset_m: f64) -> Obstacle {
     Obstacle {
         boxes: vec![([0.0, 0.0], [1.0, 0.0], 0.33, 0.33)],
-        // One disc, its box floored at 0.5 m.
-        disc_reach_m: disc_layout(0.33, 0.33, 1).1,
         ..obstacle(20.0, 20.33, offset_m, 0.165, 1.0)
     }
 }
 
-/// The disc clearance `collision_free` measures between an ego driving
-/// `shift` off the route and `obstacle`, abreast of it.
-fn disc_clearance(obstacle: &Obstacle, shift: f64) -> f64 {
+/// The clearance `collision_free` measures between an ego driving `shift`
+/// off the route and `obstacle`, abreast of it: between the sides of their
+/// boxes, less the collision margin.
+fn box_clearance(obstacle: &Obstacle, shift: f64) -> f64 {
     let config = config();
-    let (_, ego_radius) = config.ego_footprint();
     (obstacle.offset_m - shift).abs()
-        - ego_radius
-        - obstacle.disc_reach_m
-        - config.limits.collision_margin_m
+        - config.limits.ego_width_m / 2.0
+        - obstacle.half_width_m
+        - config.limits.clearance_m()
 }
 
 #[test]
@@ -1103,16 +1202,16 @@ fn the_shift_round_a_pedestrian_keeps_collision_free_clear() {
     let geometry = PassGeometry::new(&config);
     let ped = pedestrian(1.1);
     let shift = pass_shift(&ped, &geometry, 0.0, &config.passing);
-    // Golden: the ego's discs (radius 1.105 m), the pedestrian's (0.354 m,
-    // its box floored at 0.5 m), the 0.6 m margin and 0.05 m to spare.
-    close(shift, 1.1 - 2.108_497, 1e-6);
-    close(disc_clearance(&ped, shift), CLEARANCE_EPSILON_M, 1e-9);
-    // The edge-to-edge gap is more than the side margin asks for.
+    // Golden: the ego's half width (1.0 m), the pedestrian's (0.165 m, its
+    // own box, not floored) and the 0.6 m margin -- the boxes
+    // `collision_free` measures, and nothing round them.
+    close(shift, 1.1 - 1.765, 1e-12);
+    close(box_clearance(&ped, shift), 0.0, 1e-12);
+    // The edge-to-edge gap is the collision margin: more than the side
+    // margin asks for.
     let gap = (1.1 - shift) - 1.0 - 0.165;
+    close(gap, config.limits.clearance_m(), 1e-12);
     assert!(gap > config.passing.side_margin_m, "{gap}");
-    // Sized by the boxes alone, the shift left `collision_free` broken.
-    let boxes = 1.1 - (1.0 + 0.165 + config.passing.side_margin_m);
-    assert!(disc_clearance(&ped, boxes) < 0.0);
     assert!(is_parked(&ped, &geometry, &config.passing));
 }
 
@@ -1124,7 +1223,11 @@ fn the_side_margin_is_the_edge_to_edge_gap_of_a_pass() {
     let ped = pedestrian(1.1);
     let shift = pass_shift(&ped, &geometry, 0.0, &config.passing);
     close((1.1 - shift) - 1.0 - 0.165, 1.0, 1e-12);
-    assert!(disc_clearance(&ped, shift) > CLEARANCE_EPSILON_M);
+    close(
+        box_clearance(&ped, shift),
+        1.0 - config.limits.clearance_m(),
+        1e-12,
+    );
 }
 
 #[test]
@@ -1231,15 +1334,15 @@ fn obstacle(
         front_m,
         offset_m,
         half_width_m,
-        disc_reach_m: 0.0,
         boxes: vec![([0.0, 0.0], [1.0, 0.0], 0.0, 0.0)],
         alignment,
+        rss_abreast_m: 0.0,
+        max_shift_m: f64::INFINITY,
     }
 }
 
 /// Passing geometry of boxes alone: an ego 2 m wide, 3.75 m ahead of and
-/// 1 m behind its origin, whose discs reach no further than its sides, and
-/// no collision margin.
+/// 1 m behind its origin, and no collision margin.
 fn box_geometry() -> PassGeometry {
     PassGeometry {
         ego_half_width_m: 1.0,
@@ -1247,7 +1350,6 @@ fn box_geometry() -> PassGeometry {
         ego_rear_m: 1.0,
         ego_ahead_m: 3.75,
         ego_behind_m: 1.0,
-        ego_disc_radius_m: 0.0,
         collision_margin_m: 0.0,
         footprint_max_inflation_m: 0.15,
         lead_capture_half_width_m: 0.0,
@@ -1269,7 +1371,13 @@ fn parked_means_off_centre_along_the_lane_and_passable() {
     assert!(parked(0.9, 0.9, -1.0)); // facing us, still along the lane
     assert!(!parked(0.1, 0.9, 1.0)); // queued in the middle
     assert!(!parked(0.9, 0.9, 60f64.to_radians().cos())); // across the lane
-    assert!(!parked(0.5, 2.5, 1.0)); // too wide to go round
+                                                          // Too wide to go round on a road leaving a shift of 2.5 m.
+    let narrow = Obstacle {
+        max_shift_m: 2.5,
+        ..obstacle(10.0, 14.0, 0.5, 2.5, 1.0)
+    };
+    assert!(!is_parked(&narrow, &box_geometry(), &passing));
+    assert!(parked(0.5, 2.5, 1.0)); // with no map saying, it is not
 }
 
 fn find(actor: VehicleBox) -> Option<Obstacle> {
@@ -1294,6 +1402,7 @@ fn vehicle(centre: P2, speed_mps: f64) -> VehicleBox {
         length_m: 3.9,
         width_m: 1.8,
         heading_unknown: false,
+        kind: stl_driver_core::road_users::RoadUserKind::Vehicle,
     }
 }
 
@@ -1348,7 +1457,7 @@ fn cars_parked_one_after_the_other_on_one_side_are_one_obstacle() {
     let merge_gap = geometry.merge_gap_m(shift, shift, 0.0);
     // Each taper laid out from rest at `pace_accel_mps2`, within
     // `max_lat_accel_mps2`, and the ego's discs clear at either end.
-    assert!((25.0..35.0).contains(&merge_gap), "{merge_gap}");
+    assert!((30.0..45.0).contains(&merge_gap), "{merge_gap}");
     // 3.9 m long: room for one car between them, for a few, and for the
     // ego to get back in between.
     for (second, joined) in [(22.0, true), (37.0, true), (62.0, false)] {
@@ -1446,19 +1555,18 @@ fn a_pass_gives_its_shift_back_where_the_next_takes_it_on_at_the_merge_gap() {
 }
 
 /// A taper of `across` m, set out on at `v0` m/s and sped up along at
-/// `pace` m/s^2: its peak curvature and its peak lateral acceleration.
+/// `pace` m/s^2: its peak curvature, and the lateral acceleration of that
+/// curvature at the speed reached by its end -- as `taper_m` reckons it,
+/// the sextic's curvature `A 60 u (1 - u)^2 (2 - 5 u) / L^2` peaking short
+/// of where the ego is fastest.
 fn taper_peaks(across: f64, v0: f64, length: f64, pace: f64) -> (f64, f64) {
-    let pi = std::f64::consts::PI;
-    (0..=1000)
+    let peak = (0..=100_000)
         .map(|k| {
-            let s = length * f64::from(k) / 1000.0;
-            let curvature = across * pi * pi / (2.0 * length * length) * (pi * s / length).cos();
-            (
-                curvature.abs(),
-                (v0 * v0 + 2.0 * pace * s) * curvature.abs(),
-            )
+            let u = f64::from(k) / 100_000.0;
+            (across * 60.0 * u * (1.0 - u) * (1.0 - u) * (2.0 - 5.0 * u) / (length * length)).abs()
         })
-        .fold((0.0, 0.0), |(k, a), (k1, a1)| (k.max(k1), a.max(a1)))
+        .fold(0.0, f64::max);
+    (peak, (v0 * v0 + 2.0 * pace * length) * peak)
 }
 
 /// The taper a pass takes its shift on over is as short as the limits
@@ -1469,7 +1577,7 @@ fn taper_peaks(across: f64, v0: f64, length: f64, pace: f64) -> (f64, f64) {
 fn a_taper_is_as_short_as_the_turning_and_lateral_limits_allow() {
     let limits = config().limits;
     let (kappa, a_lat, pace) = (
-        limits.max_curvature_per_m,
+        limits.max_curvature_per_m.unwrap(),
         limits.max_lat_accel_mps2,
         limits.pace_accel_mps2,
     );
@@ -1505,10 +1613,7 @@ fn a_stopped_vehicle_is_seen_in_time_to_wait_for_its_pass() {
     let config = config();
     let passing = &config.passing;
     let geometry = PassGeometry::new(&config);
-    let parked = Obstacle {
-        disc_reach_m: footprint_discs(3.9, 1.8, 0.15).1,
-        ..obstacle(30.0, 33.9, 0.9, 0.9, 1.0)
-    };
+    let parked = obstacle(30.0, 33.9, 0.9, 0.9, 1.0);
     let hold = geometry.hold_back_m(&parked, passing);
     let shift = pass_shift(&parked, &geometry, 0.0, passing);
     close(
@@ -1558,10 +1663,6 @@ fn inconsistent_passing_constants_are_refused() {
         },
         Passing {
             aside_m: -0.1,
-            ..base.clone()
-        },
-        Passing {
-            max_shift_m: f64::NAN,
             ..base.clone()
         },
         Passing {
@@ -1713,6 +1814,60 @@ fn the_emergency_plan_faces_along_the_bend_and_keeps_that_at_rest() {
     assert!(at_rest.len() > 10);
     for p in &plan[at_rest[0]..] {
         close(p.yaw, plan.last().unwrap().yaw, 1e-9);
+    }
+}
+
+/// An emergency plan made at rest stands where the ego stands and points the
+/// way it points (the rig's x), not along the route there: on a route at
+/// 30 deg to the ego, its heading is 0 throughout.
+#[test]
+fn an_emergency_plan_made_at_rest_keeps_the_egos_heading() {
+    let yaw = 30f64.to_radians();
+    let route: Vec<P2> = (0..151)
+        .map(|i| {
+            [
+                2.0 * i as f64 * yaw.cos() - 10.0,
+                2.0 * i as f64 * yaw.sin() - 5.0,
+            ]
+        })
+        .collect();
+    let located = locate(&route);
+    let plan = brake(0.0, &located);
+    assert!(plan.iter().all(|p| p.yaw == 0.0), "{:?}", plan[0]);
+    let first = (plan[0].x, plan[0].y);
+    assert!(plan.iter().all(|p| (p.x, p.y) == first));
+}
+
+/// The policy's emergency plan, made under way while the ego is askew of its
+/// route, sets out along the ego's heading and does not turn it onto the
+/// route's in the first step. (Laid along the route's tangent, a bus going
+/// round a parked car askew of its route was asked to turn the whole of that
+/// in the stop's first step.)
+#[test]
+fn the_emergency_plan_sets_out_along_the_egos_heading() {
+    let config = config();
+    for skew_deg in [12.0f64, -12.0] {
+        let yaw = skew_deg.to_radians();
+        let route: Vec<P2> = (0..151)
+            .map(|i| {
+                let s = i as f64 - 10.0;
+                [s * yaw.cos(), s * yaw.sin()]
+            })
+            .collect();
+        let mut driver = StlDriver::new(config.clone()).unwrap();
+        let mut input = context(&with_z(&route), 10.0, TIME_NOW_US);
+        // A car stopped across the way, too near to stop short of.
+        let ahead = config.limits.ego_front_m() + 2.0;
+        input.actors = vec![stopped_car(ahead, 0.0, 90.0)];
+        let output = driver.step(&input);
+        assert_eq!(scalar(&output, "stl_fallback"), 1.0, "{skew_deg}");
+        let plan = &output.trajectory;
+        let first = plan[0].yaw;
+        assert!(
+            first.abs() < yaw.abs() / 4.0,
+            "{skew_deg}: sets out at {first}"
+        );
+        assert!(plan.windows(2).all(|w| w[1].x >= w[0].x - 1e-9));
     }
 }
 
@@ -1886,6 +2041,71 @@ fn an_offset_goes_on_across_an_unmapped_strip_to_the_road_beyond() {
     );
 }
 
+/// [`PARTED`] from `parts_at_m` along the route on, one wide stretch
+/// before it: where a median starts to open between the ego's lane and the
+/// oncoming one.
+struct Parting {
+    parts_at_m: f64,
+    road: Strips,
+}
+
+impl RoadMap for Parting {
+    fn drivable_extent(
+        &mut self,
+        points: &[[f64; 2]],
+        headings: &[f64],
+        reach_m: f64,
+    ) -> Result<(Vec<f64>, Vec<f64>), Error> {
+        let (mut left, mut right) = self.road.drivable_extent(points, headings, reach_m)?;
+        for (k, p) in points.iter().enumerate() {
+            if p[0] < self.parts_at_m {
+                let mut whole = Strips::new(&[(PARTED[0].0, PARTED[1].1)]);
+                let (l, r) = whole.drivable_extent(&[*p], &[headings[k]], reach_m)?;
+                (left[k], right[k]) = (l[0], r[0]);
+            }
+        }
+        Ok((left, right))
+    }
+
+    fn can_bridge(&self) -> bool {
+        true
+    }
+
+    fn barriers_across(&mut self, from: &[[f64; 2]], to: &[[f64; 2]]) -> Result<Vec<bool>, Error> {
+        self.road.barriers_across(from, to)
+    }
+}
+
+#[test]
+fn the_first_waypoint_where_the_road_parts_is_carried_across_unprobed() {
+    // Waypoints every 2 m; the road parts between the first two. The first
+    // waypoint is on the whole road, which ends short of the offset asked:
+    // probed, it has no road beyond to bridge to. The second, on the parted
+    // road, is the one left out of the probing; the third is probed and
+    // bridged. The second is carried across as far as the nearer of the
+    // two, not held to its own lane.
+    let mut road = Parting {
+        parts_at_m: 1.0,
+        road: Strips::new(&PARTED),
+    };
+    let kept = offsets_on_road(
+        &straight_rig(10),
+        &Pose::identity(),
+        &[-7.0; 10],
+        &mut road,
+        1.0,
+        0.15,
+        20.0,
+        2.5,
+    )
+    .unwrap();
+    close(kept[0], -(6.4 - 1.15), 1e-9);
+    for (i, o) in kept.iter().enumerate().skip(1) {
+        close(*o, -(6.4 - 1.15), 1e-9);
+        assert!(*o < -1.0, "waypoint {i}: {kept:?}");
+    }
+}
+
 #[test]
 fn a_strip_wider_than_road_bridge_m_ends_the_road() {
     for (spans, bridge_m) in [
@@ -2006,7 +2226,7 @@ fn it_keeps_an_offset_on_the_road_through_precomputed_extents() {
     let trace = driver.step_traced(&input);
     let inputs = trace.inputs.expect("a solved step");
     // The route the plan follows is shifted right, but only to the edge.
-    let edge = 1.75 - config.limits.ego_width_m / 2.0 - config.limits.road_edge_margin_m;
+    let edge = 1.75 - config.limits.ego_width_m / 2.0 - config.limits.tracking_error_m();
     let (_, offset0) = {
         let table = RouteTable {
             ds: inputs.route_ds,
@@ -2163,4 +2383,141 @@ fn an_oncoming_car_going_straight_on_is_given_way_to_at_a_turn_across_it() {
     assert!(last.y > way_y, "stopped at y = {} m", last.y);
     let ahead = step(oncoming_car(70.0, -3.5, -8.0));
     assert!(ahead.scalar("oncoming_yielding_to").is_none());
+}
+
+// -- keep_lateral: a gap beside a kind of road user, or a speed ----------------
+
+/// The plan's speed over each of its steps, m/s.
+fn plan_speeds(output: &StepOutput) -> Vec<f64> {
+    output
+        .trajectory
+        .windows(2)
+        .map(|w| {
+            let dt = (w[1].timestamp_us - w[0].timestamp_us) as f64 * 1e-6;
+            (w[1].x - w[0].x).hypot(w[1].y - w[0].y) / dt
+        })
+        .collect()
+}
+
+/// On a straight road at 6 m/s, a cyclist coming up 8 m behind at 9 m/s,
+/// 0.6 m from the ego's side: with a rule asking 1.0 m beside a cyclist
+/// coming up from behind, or else 3 m/s (made-up values), the ego is under
+/// 3 m/s by the time the cyclist comes abreast, about 2 s on, and stays so.
+/// Without the rule it keeps its speed; with the cyclist 1.2 m from its
+/// side, the gap is kept and the speed too.
+#[test]
+fn a_cyclist_coming_up_close_beside_holds_the_ego_to_the_rules_speed() {
+    let route = with_z(&(0..120).map(|i| [i as f64, 0.0]).collect::<Vec<_>>());
+    let base = config();
+    let half = base.limits.ego_width_m / 2.0;
+    let mut ruled = base.clone();
+    ruled.keep_lateral.bicycle_behind_gap_m = Some(1.0);
+    ruled.keep_lateral.bicycle_behind_or_speed_mps = Some(3.0);
+    ruled.road_users.bicycle_lateral_speed_max_mps = Some(0.5);
+    ruled.road_users.bicycle_decel_max_mps2 = Some(3.0);
+    let step = |config: &StlDriverConfig, gap: f64| {
+        let mut input = context(&route, 6.0, TIME_NOW_US);
+        input.actors = vec![Actor {
+            velocity_mps: [9.0, 0.0, 0.0],
+            two_wheeler: true,
+            ..cyclist_behind(half + 0.3 + gap)
+        }];
+        plan_speeds(&StlDriver::new(config.clone()).unwrap().step(&input))
+    };
+    let held = step(&ruled, 0.6);
+    let n = held.len();
+    eprintln!(
+        "FREE {:?}",
+        step(
+            &{
+                let mut c = base.clone();
+                c.road_users = ruled.road_users.clone();
+                c
+            },
+            0.6
+        )
+    );
+    let late = &held[n / 2..];
+    assert!(late.iter().all(|v| *v <= 3.0 + 1e-6), "{held:?}");
+    let mut free_config = base.clone();
+    free_config.road_users = ruled.road_users.clone();
+    let free = step(&free_config, 0.6);
+    assert!(free[n / 2..].iter().all(|v| *v > 4.5), "{free:?}");
+    let kept = step(&ruled, 1.2);
+    assert!(kept[n / 2..].iter().all(|v| *v > 4.5), "{kept:?}");
+}
+
+/// A lane change held 6.3 m inside a turn of 6 m radius, `ahead_m` on, at
+/// 2.2 m/s, on the made-up ego (turning no tighter than 4 m): the plan the
+/// policy drives, with whether it is the emergency stop.
+fn held_inside_a_tight_turn(ahead_m: f64, side: f64) -> (Vec<PlanPoint>, StepOutput) {
+    // The route turns right (left) and the ego is 6.3 m to its right
+    // (left): inside the turn.
+    let route: Vec<P2> = turn_route(ahead_m, -90.0 * side, 6.0, 5.0)
+        .iter()
+        .map(|p| [p[0], p[1] + 6.3 * side])
+        .collect();
+    let mut driver = StlDriver::new(config()).unwrap();
+    let output = driver.step(&context(&with_z(&route), 2.2, TIME_NOW_US));
+    assert_eq!(scalar(&output, "lane_change_held"), 1.0);
+    (output.trajectory.clone(), output)
+}
+
+/// Every step of `plan` goes forward and turns no tighter than the ego may
+/// (between two points, the heading's change over the chord: within a part
+/// in 10^3 of the arc's).
+fn assert_turnable(plan: &[PlanPoint], what: &str) {
+    let bound = config().max_curvature_at(0.0);
+    for w in plan.windows(2) {
+        let step = [w[1].x - w[0].x, w[1].y - w[0].y];
+        let length = step[0].hypot(step[1]);
+        assert!(
+            w[1].x.is_finite() && step[0] * w[0].yaw.cos() + step[1] * w[0].yaw.sin() >= -1e-6,
+            "{what}: a step backwards at {:?}",
+            w[0]
+        );
+        if length < 0.05 {
+            continue;
+        }
+        let turn = (w[1].yaw - w[0].yaw + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+            - std::f64::consts::PI;
+        assert!(
+            turn.abs() / length <= bound * 1.001,
+            "{what}: {} /m at {:?}",
+            turn.abs() / length,
+            w[0]
+        );
+    }
+}
+
+/// STFTR-NEAR-1 #2, the turn 20 m ahead. Held where the ego is, the shifted
+/// route folded over itself (6.3 m inside a 6 m bend): the plan had no
+/// finite point. Held no further inside than keeps the shifted route
+/// turnable (2 m here), and settled onto it over a span that keeps the path
+/// within the ego's turn, every step of the plan goes forward and turns no
+/// tighter than the ego may.
+#[test]
+fn a_lane_change_held_inside_a_tight_turn_keeps_its_plan_turnable() {
+    for side in [1.0, -1.0] {
+        let (plan, _) = held_inside_a_tight_turn(20.0, side);
+        assert_turnable(&plan, &format!("20 m, side {side}"));
+    }
+}
+
+/// The same, the turn 8 m ahead: at the speed the ego has, no span the plans
+/// can settle over keeps the path within its turn (the nearest turned at
+/// 0.35 /m, the ego at most 0.25), and holding its offset folds in the bend.
+/// The plan it drives is one slow enough that a span is turnable, and
+/// stops short of the bend: every step forward, none tighter than the ego
+/// may -- not the emergency stop, and not the nearest of the unturnable ones.
+#[test]
+fn a_lane_change_held_with_no_turnable_span_slows_until_one_is() {
+    for side in [1.0, -1.0] {
+        let what = format!("8 m, side {side}");
+        let (plan, output) = held_inside_a_tight_turn(8.0, side);
+        assert_turnable(&plan, &what);
+        let last = plan.last().unwrap();
+        assert!(last.x < 8.0, "{what}: ends at {last:?}");
+        assert_eq!(scalar(&output, "stl_fallback"), 0.0, "{what}");
+    }
 }

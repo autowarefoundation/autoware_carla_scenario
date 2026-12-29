@@ -10,15 +10,19 @@ wanted.
 
 from __future__ import annotations
 
+import math
+
 from .models import (
     ActionNode,
     Assertions,
     ConditionNode,
+    DocumentParameter,
     Entity,
     GoalSpec,
     MapRef,
     ScenarioDocument,
     SpawnSpec,
+    SpecifiedVehicle,
     SValue,
 )
 from .registry import default_params, get_action_spec, get_condition_spec
@@ -31,6 +35,78 @@ __all__ = ["blank_document", "new_document"]
 #: moment it starts.  Every scenario needs a goal, and a starter that shipped
 #: without one would open invalid.
 _DEFAULT_GOAL_LANELET_ID = 141
+
+
+def _starter_ego_vehicle() -> SpecifiedVehicle:
+    """The vehicle the starter's ego is: the one it runs as,
+    ``vehicle.mini.cooper`` (``ego.vehicle_type``'s default), as mini-carla
+    1.6.0's vehicle table gives it.
+
+    Its box is 4.552 x 2.096 x 1.772 m (``extent`` 2.276, 1.048, 0.886); its
+    front wheels are 1.37 m ahead of the centre and the rear 1.626 m behind
+    (a 2.996 m wheelbase), 0.913 m to each side (a 1.826 m track), and turn
+    up to 70 deg (``max_steer_angle``). The radius is the outer front
+    wheel's centre's, with the rear axle's centre on a circle of
+    ``wheelbase / tan(lock)``, as the driver's steering takes the lock
+    (``core/src/steering.rs``); a preview turns it back into that circle.
+    """
+    wheelbase_m, track_m = 2.996, 1.826
+    rear_axle_m = wheelbase_m / math.tan(math.radians(70.0))
+    return SpecifiedVehicle(
+        category="passenger_car",
+        length_m=4.552,
+        width_m=2.096,
+        height_m=1.772,
+        wheelbase_m=wheelbase_m,
+        wheel_tread_m=track_m,
+        minimum_turning_radius_m=math.hypot(wheelbase_m, rear_axle_m + track_m / 2.0),
+    )
+
+
+def _vehicle_bounds() -> list[DocumentParameter]:
+    """What another vehicle may do, as the STL driver keeps the ego safe from
+    it (:mod:`.road_user_bounds`): the starter's NPC1 is a passenger
+    car. None is the driver's own; each is a published one.
+
+    * ``vehicle_lateral_speed_max_mps`` 1.8: the largest lateral speed of a
+      cut-in in real traffic, JAMA, Automated Driving Safety Evaluation
+      Framework Ver 4.0, section 6.3 (p. 100).
+    * ``vehicle_lateral_accel_max_mps2`` 1.6: the largest lateral
+      acceleration recorded in the highD data set (Krajewski et al.,
+      arXiv:1903.04249, Fig. 23).
+    * ``vehicle_decel_max_mps2`` 9.81: the reasonably foreseeable hardest
+      braking, 1.0 G, JAMA Ver 4.0, Annex G (3).
+    """
+    return [
+        DocumentParameter(
+            name=name,
+            default=value,
+            unit=unit,
+            description=description,
+            min=0.0,
+            max=value,
+        )
+        for name, value, unit, description in (
+            (
+                "vehicle_lateral_speed_max_mps",
+                1.8,
+                "m/s",
+                "The fastest another vehicle moves sideways (JAMA Ver 4.0, 6.3)",
+            ),
+            (
+                "vehicle_lateral_accel_max_mps2",
+                1.6,
+                "m/s^2",
+                "The hardest another vehicle accelerates sideways (highD)",
+            ),
+            (
+                "vehicle_decel_max_mps2",
+                9.81,
+                "m/s^2",
+                "The hardest another vehicle brakes (JAMA Ver 4.0, Annex G)",
+            ),
+        )
+    ]
 
 
 def _default_map() -> MapRef:
@@ -91,6 +167,7 @@ def blank_document(
                 title="Ego",
                 spawn=SpawnSpec(mode="fixed", lanelet_id=183, s=SValue(value=0.0)),
                 goal=GoalSpec(lanelet_id=_DEFAULT_GOAL_LANELET_ID),
+                specified_vehicle=_starter_ego_vehicle(),
             )
         ],
         assertions=Assertions(
@@ -128,6 +205,7 @@ def new_document(
         initial_speed_kmh=10.0,
         spawn=SpawnSpec(mode="fixed", lanelet_id=183, s=SValue(value=20.0)),
         goal=GoalSpec(lanelet_id=_DEFAULT_GOAL_LANELET_ID),
+        specified_vehicle=_starter_ego_vehicle(),
     )
     npc = Entity(
         id="npc1",
@@ -175,6 +253,7 @@ def new_document(
         description="NPC1 overtakes the ego and cuts into its lane 8 m ahead of it.",
         timeout_seconds=30.0,
         map=_default_map(),
+        parameters=_vehicle_bounds(),
         entities=[ego, npc],
         actions=[lane_change, npc_speed, ego_speed],
         assertions=Assertions(

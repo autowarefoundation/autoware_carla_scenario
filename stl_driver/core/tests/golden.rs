@@ -4,9 +4,10 @@
 //! from the Python package (`cd stl_driver && uv run python
 //! core/tests/gen_golden.py`).
 //!
-//! Except the expectations of the rollout fixtures (`rollout_*.json`) and of
-//! the optimizer's search cases (`optimizer.json`'s `cases`), which the Rust
-//! core writes itself ([`rewrite_the_rollout_and_search_fixtures`]): the
+//! Except the expectations of the rollout fixtures (`rollout_*.json`), of
+//! the optimizer's search cases (`optimizer.json`'s `cases`), of the
+//! policy's steps and of the passing obstacles, which the Rust core writes
+//! itself ([`rewrite_the_rollout_and_search_fixtures`]): the
 //! torch package is no longer in the repository, and the rollout's
 //! integration has moved on from it (#4269). Those hold the core to itself,
 //! as a regression check; their inputs, parameters and seeds are still
@@ -59,6 +60,49 @@ use stl_driver_core::stl::{Eval, Formula};
 use stl_driver_core::{StlDriver, StlDriverConfig};
 
 // -- reading fixtures -----------------------------------------------------------
+
+/// The config the fixtures were recorded under: the defaults of then, when
+/// `collision_free` kept a fixed 0.6 m (`collision_margin_m`) from every
+/// actor and a pass 0.6 m (`side_margin_m`) beside what it passed. The
+/// clearance is now the vehicle's measured tracking error
+/// (`ego_tracking_error_m`), which a requirement's gap floors; 0.6 m as that
+/// floor is the clearance the fixtures were recorded with, so they still say
+/// what the core computes from it. An offset was kept 0.15 m inside the
+/// road's edge then (`road_edge_margin_m`); that is the tracking error now,
+/// and 0.15 m of it leaves the clearance the 0.6 m floor.
+fn recorded() -> StlDriverConfig {
+    let mut config = StlDriverConfig::default();
+    config.limits.collision_margin_m = 0.6;
+    config.limits.ego_tracking_error_m = Some(0.15);
+    // The plans kept 0.054 m/s² inside the comfort bounds then.
+    config.limits.accel_tracking_error_mps2 = Some(0.054);
+    config.limits.rss_response_s = Some(0.5);
+    config.passing.side_margin_m = 0.6;
+    // The ego turned no tighter than 0.25 /m then; a driver now drives only
+    // with its steering given, and the made-up ego's is the one taken.
+    config.limits.max_curvature_per_m = Some(0.25);
+    config.steering = common::made_up_steering();
+    // Every lead braked at most at 8 m/s² then (`rss_lead_brake_mps2`).
+    let u = &mut config.road_users;
+    u.vehicle_decel_max_mps2 = Some(RECORDED_LEAD_BRAKE_MPS2);
+    u.bicycle_decel_max_mps2 = Some(RECORDED_LEAD_BRAKE_MPS2);
+    u.motorcycle_decel_max_mps2 = Some(RECORDED_LEAD_BRAKE_MPS2);
+    u.pedestrian_decel_max_mps2 = Some(RECORDED_LEAD_BRAKE_MPS2);
+    config
+}
+
+/// The hardest a lead could brake when the fixtures were recorded, m/s².
+const RECORDED_LEAD_BRAKE_MPS2: f64 = 8.0;
+
+/// A fixture's rollout inputs, recorded before a lead's braking bound was
+/// an input of its own: the bound every lead had then.
+fn recorded_inputs(v: &Value) -> RolloutInputs {
+    let mut inputs: RolloutInputs = de(v);
+    inputs
+        .lead_brake_mps2
+        .get_or_insert(RECORDED_LEAD_BRAKE_MPS2);
+    inputs
+}
 
 fn load(name: &str) -> Value {
     let path = format!("{}/tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
@@ -343,7 +387,7 @@ fn same_rules(rust: &[Rule], python: &Value, what: &str) {
 #[test]
 fn rules_are_pythons() {
     let fixture = load("rules");
-    let config = StlDriverConfig::default();
+    let config = recorded();
     same_rules(
         &fixture_rules(&config),
         &fixture["default"]["driving"],
@@ -415,9 +459,9 @@ fn stl_robustness_is_stlcgpps() {
 
 fn check_rollout_case(name: &str) {
     let fixture = load(&format!("rollout_{name}"));
-    let config = StlDriverConfig::default();
+    let config = recorded();
     let rules = driving(&config);
-    let inputs: RolloutInputs = de(&fixture["inputs"]);
+    let inputs = recorded_inputs(&fixture["inputs"]);
     let temperatures = vecf(&fixture["temperatures"]);
     let gradient_temperatures = vecf(&fixture["gradient_temperatures"]);
     for (k, result) in fixture["results"].as_array().unwrap().iter().enumerate() {
@@ -578,7 +622,7 @@ fn rollout_from_rest() {
 #[test]
 fn seeds_are_the_documented_sequence() {
     let fixture = load("optimizer");
-    let config = StlDriverConfig::default();
+    let config = recorded();
     let seeds = build_seeds(&config);
     let expected = mat(&fixture["seeds"]);
     let got: Vec<Vec<f64>> = seeds.iter().map(|s| s.to_vec()).collect();
@@ -612,7 +656,7 @@ fn seeds_are_the_documented_sequence() {
 #[test]
 fn the_search_is_pythons_given_the_same_seeds() {
     let fixture = load("optimizer");
-    let config = StlDriverConfig::default();
+    let config = recorded();
     let seeds: Vec<Params> = fixture["seeds"]
         .as_array()
         .unwrap()
@@ -622,7 +666,7 @@ fn the_search_is_pythons_given_the_same_seeds() {
     let optimizer = Optimizer::with_seeds(driving(&config), config.clone(), seeds);
     for case in fixture["cases"].as_array().unwrap() {
         let what = format!("{} warm={}", case["case"], !case["warm_start"].is_null());
-        let inputs: RolloutInputs = de(&case["inputs"]);
+        let inputs = recorded_inputs(&case["inputs"]);
         let warm = (!case["warm_start"].is_null()).then(|| Plan {
             params: params(&case["warm_start"]),
             envelope: Envelope::Comfort,
@@ -727,8 +771,8 @@ fn write(name: &str, fixture: &Value) {
 }
 
 /// Rewrite the expectations of the rollout fixtures, of the optimizer's
-/// search cases and acceleration parameters, of the policy's steps and of
-/// the traffic lights' stops from
+/// search cases and acceleration parameters, of the policy's steps, of
+/// the traffic lights' stops and of the passing obstacles from
 /// the Rust core, their inputs, parameters and seeds kept
 /// as `gen_golden.py` wrote them. Run by hand, after a change to the rollout
 /// those fixtures hold the core to:
@@ -745,11 +789,14 @@ fn write(name: &str, fixture: &Value) {
 /// acceleration envelope from a fraction of the comfort bounds to the vehicle's
 /// tracking error inside them (#4293). The traffic lights' stops of the
 /// perception fixture too: a stop is the ego's front short of its line, no
-/// longer a fixed 4 m margin. Every other fixture is still Python's.
+/// longer a fixed 4 m margin. And the passing fixture's obstacles, shifts
+/// and offsets: `collision_free` measures the ego's box to the actors'
+/// boxes, no longer the discs round them, and the shift is sized on the
+/// same boxes. Every other fixture is still Python's.
 #[test]
 #[ignore]
 fn rewrite_the_rollout_and_search_fixtures() {
-    let config = StlDriverConfig::default();
+    let config = recorded();
     let rules = driving(&config);
     for name in [
         "straight",
@@ -763,7 +810,7 @@ fn rewrite_the_rollout_and_search_fixtures() {
     ] {
         let file = format!("rollout_{name}");
         let mut fixture = load(&file);
-        let inputs: RolloutInputs = de(&fixture["inputs"]);
+        let inputs = recorded_inputs(&fixture["inputs"]);
         let temperatures = vecf(&fixture["temperatures"]);
         let gradient_temperatures = vecf(&fixture["gradient_temperatures"]);
         for result in fixture["results"].as_array_mut().unwrap() {
@@ -840,7 +887,7 @@ fn rewrite_the_rollout_and_search_fixtures() {
         .collect();
     let optimizer = Optimizer::with_seeds(driving(&config), config.clone(), seeds);
     for case in fixture["cases"].as_array_mut().unwrap() {
-        let inputs: RolloutInputs = de(&case["inputs"]);
+        let inputs = recorded_inputs(&case["inputs"]);
         let warm = (!case["warm_start"].is_null()).then(|| Plan {
             params: params(&case["warm_start"]),
             envelope: Envelope::Comfort,
@@ -898,6 +945,12 @@ fn rewrite_the_rollout_and_search_fixtures() {
         for step in sequence["steps"].as_array_mut().unwrap() {
             let input: StepInput = de(&step["input"]);
             let trace = driver.step_traced(&input);
+            // The indicator a step commands: a pass whose shift is no lane
+            // change (`lane_change_min_m`) commands none.
+            step.as_object_mut().unwrap().insert(
+                "turn_indicator".into(),
+                serde_json::to_value(trace.output.turn_indicator).unwrap(),
+            );
             // Only what has moved past the tolerance: the rest stays Python's.
             let scalars = step["scalars"].as_object_mut().unwrap();
             for (key, value) in scalars.iter_mut() {
@@ -947,6 +1000,32 @@ fn rewrite_the_rollout_and_search_fixtures() {
         previous = Some(light);
     }
     write("perception", &fixture);
+
+    // The obstacles' shifts and offsets: sized on the boxes
+    // `collision_free` measures, no longer on the discs round them.
+    let mut fixture = load("passing");
+    let passing = &config.passing;
+    let geometry = PassGeometry::new(&config);
+    for case in fixture["obstacles"].as_array_mut().unwrap() {
+        let Some(obstacle) = passing_case_obstacle(case, &geometry, passing) else {
+            continue;
+        };
+        let shift = pass_shift(&obstacle, &geometry, 0.0, passing);
+        let offsets = pass_offsets(
+            &vecf(&case["waypoint_stations"]),
+            -2.0,
+            0.0,
+            &obstacle,
+            &geometry,
+            0.0,
+            passing,
+        );
+        let c = case.as_object_mut().unwrap();
+        c.insert("obstacle".into(), serde_json::to_value(&obstacle).unwrap());
+        c.insert("shift".into(), jnum(shift));
+        c.insert("offsets".into(), jvec(&offsets));
+    }
+    write("passing", &fixture);
 }
 
 // -- frenet, signalling, passing, fallback, road ----------------------------------
@@ -1036,7 +1115,7 @@ fn indicator(name: &str) -> TurnIndicator {
 #[test]
 fn indicators_are_pythons() {
     let fixture = load("signalling");
-    let config = StlDriverConfig::default();
+    let config = recorded();
     let rules = RuleSet::new(
         build_signalling_rules(&config).unwrap(),
         &SIGNALLING_COLUMNS,
@@ -1075,36 +1154,46 @@ fn indicators_are_pythons() {
     }
 }
 
+/// The obstacle [`find_stopped_obstacle`] finds in one of the passing
+/// fixture's cases.
+fn passing_case_obstacle(
+    case: &Value,
+    geometry: &PassGeometry,
+    passing: &stl_driver_core::passing::Passing,
+) -> Option<Obstacle> {
+    let route: Vec<[f64; 2]> = p3s(&case["route"]).iter().map(|p| [p[0], p[1]]).collect();
+    let table = RouteTable::build(&route, 1.0, 60.0, 0.0).unwrap();
+    let actors: Vec<VehicleBox> = case["actors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            let c = vecf(&a["centre"]);
+            let h = vecf(&a["heading"]);
+            VehicleBox {
+                centre: [c[0], c[1]],
+                heading: [h[0], h[1]],
+                speed_mps: num(&a["speed_mps"]),
+                length_m: num(&a["length_m"]),
+                width_m: num(&a["width_m"]),
+                heading_unknown: false,
+                kind: stl_driver_core::road_users::RoadUserKind::Vehicle,
+            }
+        })
+        .collect();
+    let station0 = num(&case["station0_m"]);
+    find_stopped_obstacle(&actors, &table, station0, 0.0, false, geometry, passing)
+}
+
 #[test]
 fn passing_is_pythons() {
     let fixture = load("passing");
-    let config = StlDriverConfig::default();
+    let config = recorded();
     let passing = &config.passing;
     let geometry = PassGeometry::new(&config);
     for case in fixture["obstacles"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
-        let route: Vec<[f64; 2]> = p3s(&case["route"]).iter().map(|p| [p[0], p[1]]).collect();
-        let table = RouteTable::build(&route, 1.0, 60.0, 0.0).unwrap();
-        let actors: Vec<VehicleBox> = case["actors"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|a| {
-                let c = vecf(&a["centre"]);
-                let h = vecf(&a["heading"]);
-                VehicleBox {
-                    centre: [c[0], c[1]],
-                    heading: [h[0], h[1]],
-                    speed_mps: num(&a["speed_mps"]),
-                    length_m: num(&a["length_m"]),
-                    width_m: num(&a["width_m"]),
-                    heading_unknown: false,
-                }
-            })
-            .collect();
-        let station0 = num(&case["station0_m"]);
-        let obstacle =
-            find_stopped_obstacle(&actors, &table, station0, 0.0, false, &geometry, passing);
+        let obstacle = passing_case_obstacle(case, &geometry, passing);
         if case["obstacle"].is_null() {
             assert!(obstacle.is_none(), "{name}: {obstacle:?}");
             continue;
@@ -1181,7 +1270,7 @@ fn passing_is_pythons() {
 #[test]
 fn fallback_plans_are_pythons() {
     let fixture = load("fallback");
-    let config = StlDriverConfig::default();
+    let config = recorded();
     for case in fixture["hold"].as_array().unwrap() {
         let plan = hold_plan(1_000_000, num(&case["speed"]), &config);
         close_rows(&plan_rows(&plan), &mat(&case["plan"]), F64, "hold");
@@ -1246,7 +1335,7 @@ fn road_offsets_are_pythons() {
 #[test]
 fn forecasts_are_pythons() {
     let fixture = load("perception");
-    let config = StlDriverConfig::default();
+    let config = recorded();
     for (k, case) in fixture["cases"].as_array().unwrap().iter().enumerate() {
         let anchor: Pose = de(&case["anchor"]);
         let route: Vec<[f64; 2]> = p3s(&case["route"]).iter().map(|p| [p[0], p[1]]).collect();
@@ -1447,7 +1536,7 @@ fn policy_steps_are_pythons() {
     let fixture = load("policy");
     for sequence in fixture["sequences"].as_array().unwrap() {
         let name = sequence["name"].as_str().unwrap();
-        let config = StlDriverConfig::default();
+        let config = recorded();
         let rules = fixture_rules(&config);
         let mut driver = StlDriver::with_rules(config, Some(rules), None, None).unwrap();
         for (k, step) in sequence["steps"].as_array().unwrap().iter().enumerate() {

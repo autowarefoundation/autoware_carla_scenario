@@ -11,8 +11,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::crosswalk::Crosswalk;
+use crate::keep_lateral::KeepLateral;
 use crate::passing::Passing;
+use crate::road_users::RoadUsers;
 use crate::signalling::Signalling;
+use crate::steering::Steering;
 use crate::stop_sign::StopSign;
 use crate::turning::Turning;
 use crate::Error;
@@ -125,39 +128,79 @@ pub struct Limits {
     pub route_ends_within_m: f64,
 
     // -- safety -----------------------------------------------------------
-    /// Clearance kept from every predicted actor footprint.
+    /// A requirement's least gap between the ego's box and every predicted
+    /// actor's, m: a floor on the clearance kept ([`Limits::clearance_m`]),
+    /// which is otherwise the ego's own tracking error
+    /// (`ego_tracking_error_m`). 0, the default, is no requirement. A
+    /// campaign sets it to a requirement's lateral gap.
     #[serde(with = "crate::jsonf::num")]
     pub collision_margin_m: f64,
+    /// How far the vehicle's box strays outside the box its plan put it in,
+    /// m: the clearance `collision_free` keeps between the planned box and
+    /// every predicted actor's ([`Limits::clearance_m`]), so that the box as
+    /// driven, not only the one planned, keeps clear. The box as driven lies
+    /// inside the planned box grown by this much (both are convex), so no
+    /// gap to another box is less than the planned gap less it, whichever
+    /// way the box strayed.
+    ///
+    /// A property of the vehicle and of what tracks the plan: measured, not
+    /// chosen (`tools/measure_errors.py position`; per vehicle,
+    /// `stl_driver.config.EGO_TRACKING_ERROR_M`): over every tick of every
+    /// run, the most a corner of the box as driven
+    /// stood outside the plan's box at the plan's pose and heading at that
+    /// time. What other road users may do is not in it: that is RSS's.
+    ///
+    /// The vehicle's, never the driver's: `None` by default -- one
+    /// vehicle's is no other's -- and a session refuses an ego without it
+    /// ([`StlDriverConfig::check_ego`]). A config not checked reckons none
+    /// strayed ([`Limits::tracking_error_m`]).
+    #[serde(with = "crate::jsonf::opt")]
+    pub ego_tracking_error_m: Option<f64>,
     /// The longitudinal safe distance follows Responsibility-Sensitive Safety
     /// (Shalev-Shwartz, Shammah & Shashua 2017):
     ///
     /// `d = v_r*rho + a*rho^2/2 + (v_r + rho*a)^2 / 2*b_min - v_f^2 / 2*b_max`
     ///
     /// The last term credits the lead for the distance its own braking takes,
-    /// which a fixed time headway leaves out. Response delay before our
-    /// braking takes effect.
-    #[serde(with = "crate::jsonf::num")]
-    pub rss_response_s: f64,
+    /// which a fixed time headway leaves out. `b_min` is the braking the
+    /// ego commits to, the plans' own bound (`max_decel_mps2`, which a
+    /// campaign sets to its requirement's); `b_max` the lead's kind's
+    /// `decel_max_mps2` (`road_users`), the scenario's -- not given, the lead
+    /// may stop at once and is credited none.
+    ///
+    /// `rho`: the ego's response time, s ([`Limits::rss_response`]). Given,
+    /// it is taken as it is; `None`, the default, it is reckoned at run time
+    /// from the session's timing and the vehicle's lag: the longest a plan
+    /// waits for the next (`replan_period_s`), the tick a hazard waits to be
+    /// seen (`tick_s`), and the lag of the vehicle's acceleration behind a
+    /// plan's command (`actuation_lag_s`, not less than 0).
+    #[serde(with = "crate::jsonf::opt")]
+    pub rss_response_s: Option<f64>,
+    /// How long a plan waits for the next, s: the period the runtime asks the
+    /// policy for plans at -- the session's, lent as it starts
+    /// (`EgoPolicy.lend_session_timing`). No default.
+    #[serde(with = "crate::jsonf::opt")]
+    pub replan_period_s: Option<f64>,
+    /// The simulation's tick, s: a hazard that appears between ticks is first
+    /// seen at the next -- the session's, lent as it starts. No default.
+    #[serde(with = "crate::jsonf::opt")]
+    pub tick_s: Option<f64>,
+    /// How far the vehicle's acceleration lags behind the plan's command, s:
+    /// the vehicle's, measured (`tools/measure_errors.py latency`, its
+    /// `lag_s`; per vehicle, `stl_driver.config.ACTUATION_LAG_S`); may be
+    /// negative, as a fit, and counts as 0 then. No default: one vehicle's
+    /// is no other's.
+    #[serde(with = "crate::jsonf::opt")]
+    pub actuation_lag_s: Option<f64>,
     /// What we might still be doing during that delay.
     #[serde(with = "crate::jsonf::num")]
     pub rss_response_accel_mps2: f64,
-    /// The braking we guarantee to apply afterwards.
-    #[serde(with = "crate::jsonf::num")]
-    pub rss_brake_mps2: f64,
-    /// The hardest the vehicle ahead might brake. Larger is more conservative.
-    #[serde(with = "crate::jsonf::num")]
-    pub rss_lead_brake_mps2: f64,
     /// Never ride closer than this, whatever the arithmetic says.
     #[serde(with = "crate::jsonf::num")]
     pub standstill_gap_m: f64,
     /// Half-width of the corridor `lane_keeping` allows.
     #[serde(with = "crate::jsonf::num")]
     pub lane_half_width_m: f64,
-    /// How far inside the road's edge the vehicle's side keeps when the
-    /// runtime asks for a lateral offset and the map says where the edge is
-    /// (`road`). The Euro NCAP road-edge limit is 0.1 m *past* it.
-    #[serde(with = "crate::jsonf::num")]
-    pub road_edge_margin_m: f64,
     /// How wide an unmapped painted area between lanelets, between the road
     /// the ego is on and road beyond it, the road is taken to go on across
     /// when no barrier lies across it (`road`), m: a map leaves such an area
@@ -180,12 +223,16 @@ pub struct Limits {
     pub max_jerk_mps3: f64,
     #[serde(with = "crate::jsonf::num")]
     pub max_lat_accel_mps2: f64,
-    /// The tightest the ego can turn, 1/m: the reciprocal of its smallest
-    /// turning radius (its wheelbase over the tangent of its full steering
-    /// lock). A move across, round a parked vehicle, is laid out no tighter
-    /// than this, at any speed (`passing::taper_m`).
-    #[serde(with = "crate::jsonf::num")]
-    pub max_curvature_per_m: f64,
+    /// The tightest the specification lets the ego turn, 1/m: the
+    /// reciprocal of the smallest turning radius it gives the ego's vehicle.
+    /// The scenario's, never the driver's: `None` by default, and a session
+    /// refuses an ego without it, and so does a driver
+    /// ([`StlDriverConfig::check_ego`]).
+    /// The ego turns no tighter than this nor than its own wheels let it
+    /// at the speed ([`StlDriverConfig::max_curvature_at`]); a move across,
+    /// round a parked vehicle, is laid out within both (`passing::taper_m`).
+    #[serde(with = "crate::jsonf::opt")]
+    pub max_curvature_per_m: Option<f64>,
     /// The hardest a plan may brake, beyond `max_decel_mps2`: only a plan
     /// the search turns to when no comfortable one keeps the hard rules
     /// ([`crate::rollout::Envelope::Emergency`]), and the fallback plan.
@@ -208,15 +255,19 @@ pub struct Limits {
     /// delivers, not only the one planned, keeps to them.
     ///
     /// A property of the vehicle and of what tracks the plan, not of the
-    /// specification: measured, not chosen. The default is a mini.cooper's on
-    /// mini-carla under the ACS `time_indexed` tracker: the most its
-    /// acceleration, as CARLA reports it, stayed above the plan's ceiling for
-    /// 0.5 s on end -- how long a comfort requirement lets a bound be
-    /// exceeded for -- over 126 runs of 11 documents, 67 of them pinned at
-    /// the ceiling (autoware_carla_scenario#4293). Positive: with nothing
-    /// left between it and the bound, a plan pinned there reads exactly zero.
-    #[serde(with = "crate::jsonf::num")]
-    pub accel_tracking_error_mps2: f64,
+    /// specification: measured, not chosen (`tools/measure_errors.py accel`;
+    /// per vehicle, `stl_driver.config.ACCEL_TRACKING_ERROR_MPS2`): the most
+    /// the vehicle's acceleration, as CARLA reports it, stayed above the
+    /// plan's ceiling for 0.5 s on end -- how long a comfort requirement lets
+    /// a bound be exceeded for. Positive: with nothing left between it and
+    /// the bound, a plan pinned there reads exactly zero.
+    ///
+    /// The vehicle's, never the driver's: `None` by default -- one
+    /// vehicle's is no other's -- and a session refuses an ego without it
+    /// ([`StlDriverConfig::check_ego`]). A config not checked keeps its
+    /// plans to the bounds themselves ([`Limits::plan_accel_envelope`]).
+    #[serde(with = "crate::jsonf::opt")]
+    pub accel_tracking_error_mps2: Option<f64>,
 
     // -- liveness ---------------------------------------------------------
     /// `makes_progress` asks for this fraction of what free-flow travel over
@@ -324,24 +375,24 @@ impl Default for Limits {
             default_speed_limit_mps: 13.9,
             speed_headroom_scale_mps: 0.75,
             route_ends_within_m: 60.0,
-            collision_margin_m: 0.6,
-            rss_response_s: 0.5,
+            collision_margin_m: 0.0,
+            ego_tracking_error_m: None,
+            rss_response_s: None,
+            replan_period_s: None,
+            tick_s: None,
+            actuation_lag_s: None,
             rss_response_accel_mps2: 2.0,
-            rss_brake_mps2: 4.0,
-            rss_lead_brake_mps2: 8.0,
             standstill_gap_m: 2.5,
             lane_half_width_m: 1.2,
-            road_edge_margin_m: 0.15,
             road_bridge_m: 2.5,
             max_accel_mps2: 2.0,
             max_decel_mps2: 4.0,
             max_jerk_mps3: 4.0,
             max_lat_accel_mps2: 2.5,
-            // A 2.8 m wheelbase at 35 degrees of lock.
-            max_curvature_per_m: 0.25,
+            max_curvature_per_m: None,
             emergency_decel_mps2: 7.0,
             plan_bound_inset: 0.98,
-            accel_tracking_error_mps2: 0.054,
+            accel_tracking_error_mps2: None,
             progress_fraction: 0.5,
             pace_fraction: 0.98,
             pace_accel_mps2: 1.5,
@@ -369,10 +420,35 @@ impl Default for Limits {
 impl Limits {
     /// Accelerations a plan may command, as `(lowest, highest)`.
     pub fn plan_accel_envelope(&self) -> (f64, f64) {
-        (
-            -(self.max_decel_mps2 - self.accel_tracking_error_mps2),
-            self.max_accel_mps2 - self.accel_tracking_error_mps2,
-        )
+        let error = self.accel_tracking_error_mps2.unwrap_or(0.0);
+        (-(self.max_decel_mps2 - error), self.max_accel_mps2 - error)
+    }
+
+    /// The ego's response time RSS reckons with, s: `rss_response_s` where
+    /// given; else the longest a plan waits for the next, the lag of the
+    /// vehicle's response (not less than 0) and the tick a hazard waits to
+    /// be seen: `replan_period_s + max(actuation_lag_s, 0) + tick_s`. A part
+    /// not given counts as 0, which only a config
+    /// [`StlDriverConfig::check_ego`] has not passed has.
+    pub fn rss_response(&self) -> f64 {
+        self.rss_response_s.unwrap_or_else(|| {
+            self.replan_period_s.unwrap_or(0.0)
+                + self.actuation_lag_s.unwrap_or(0.0).max(0.0)
+                + self.tick_s.unwrap_or(0.0)
+        })
+    }
+
+    /// [`Limits::ego_tracking_error_m`], m; 0 where it is not given, which
+    /// only a config [`StlDriverConfig::check_ego`] has not passed is.
+    pub fn tracking_error_m(&self) -> f64 {
+        self.ego_tracking_error_m.unwrap_or(0.0)
+    }
+
+    /// The clearance kept between the ego's planned box and every predicted
+    /// actor's, m: the ego's tracking error, or a requirement's gap
+    /// (`collision_margin_m`) where that is the larger.
+    pub fn clearance_m(&self) -> f64 {
+        self.collision_margin_m.max(self.tracking_error_m())
     }
 
     /// Distance from the rig origin, at the rear axle, to the front bumper.
@@ -384,13 +460,13 @@ impl Limits {
     /// ego disc (`StlDriverConfig::ego_footprint`'s `offsets` and `radius`)
     /// to reach it within the collision margin.
     pub fn clear_ahead_m(&self, offsets: &[f64], radius: f64) -> f64 {
-        offsets.iter().copied().fold(0.0f64, f64::max) + radius + self.collision_margin_m
+        offsets.iter().copied().fold(0.0f64, f64::max) + radius + self.clearance_m()
     }
 
     /// How far behind the rig origin a disc's near edge must be for no ego
     /// disc to reach it within the collision margin.
     pub fn clear_behind_m(&self, offsets: &[f64], radius: f64) -> f64 {
-        offsets.iter().map(|o| -o).fold(0.0f64, f64::max) + radius + self.collision_margin_m
+        offsets.iter().map(|o| -o).fold(0.0f64, f64::max) + radius + self.clearance_m()
     }
 
     /// Distance from the rig origin back to the rear bumper.
@@ -487,6 +563,39 @@ impl Limits {
                 py_float(self.road_bridge_m)
             )));
         }
+        for (name, value) in [
+            ("collision_margin_m", self.collision_margin_m),
+            ("ego_tracking_error_m", self.tracking_error_m()),
+        ] {
+            if value.is_nan() || value < 0.0 {
+                return Err(Error::new(format!(
+                    "{name} must not be negative, got {}",
+                    py_float(value)
+                )));
+            }
+        }
+        for (name, value) in [
+            ("rss_response_s", self.rss_response_s),
+            ("replan_period_s", self.replan_period_s),
+            ("tick_s", self.tick_s),
+        ] {
+            if let Some(value) = value {
+                if !(value.is_finite() && value > 0.0) {
+                    return Err(Error::new(format!(
+                        "{name} must be positive, got {}",
+                        py_float(value)
+                    )));
+                }
+            }
+        }
+        if let Some(lag) = self.actuation_lag_s {
+            if !lag.is_finite() {
+                return Err(Error::new(format!(
+                    "actuation_lag_s must be finite, got {}",
+                    py_float(lag)
+                )));
+            }
+        }
         if !(self.plan_bound_inset > 0.0 && self.plan_bound_inset <= 1.0) {
             return Err(Error::new(
                 "plan_bound_inset must be a fraction of the comfort bounds",
@@ -497,7 +606,6 @@ impl Limits {
             ("max_decel_mps2", self.max_decel_mps2),
             ("max_jerk_mps3", self.max_jerk_mps3),
             ("max_lat_accel_mps2", self.max_lat_accel_mps2),
-            ("max_curvature_per_m", self.max_curvature_per_m),
             ("emergency_decel_mps2", self.emergency_decel_mps2),
             // Magnitudes, as `max_decel_mps2` is: at zero or below the speed
             // reference never slows (or never speeds up), and NaN poisons
@@ -512,17 +620,27 @@ impl Limits {
                 )));
             }
         }
-        if !(self.accel_tracking_error_mps2.is_finite()
-            && self.accel_tracking_error_mps2 > 0.0
-            && self.accel_tracking_error_mps2 < self.max_accel_mps2.min(self.max_decel_mps2))
-        {
-            return Err(Error::new(format!(
-                "accel_tracking_error_mps2 must be positive and below max_accel_mps2 ({}) \
-                 and max_decel_mps2 ({}), got {}",
-                py_float(self.max_accel_mps2),
-                py_float(self.max_decel_mps2),
-                py_float(self.accel_tracking_error_mps2)
-            )));
+        if let Some(k) = self.max_curvature_per_m {
+            if !k.is_finite() || k <= 0.0 {
+                return Err(Error::new(format!(
+                    "max_curvature_per_m must be positive, got {}",
+                    py_float(k)
+                )));
+            }
+        }
+        if let Some(error) = self.accel_tracking_error_mps2 {
+            if !(error.is_finite()
+                && error > 0.0
+                && error < self.max_accel_mps2.min(self.max_decel_mps2))
+            {
+                return Err(Error::new(format!(
+                    "accel_tracking_error_mps2 must be positive and below max_accel_mps2 ({}) \
+                     and max_decel_mps2 ({}), got {}",
+                    py_float(self.max_accel_mps2),
+                    py_float(self.max_decel_mps2),
+                    py_float(error)
+                )));
+            }
         }
         Ok(())
     }
@@ -689,6 +807,16 @@ pub struct StlDriverConfig {
     pub stop_sign: StopSign,
     /// When the ego gives way to a pedestrian at a crosswalk (`crosswalk`).
     pub crosswalk: Crosswalk,
+    /// What other road users may do sideways, by kind: the bounds of the
+    /// RSS lateral safe distance (`road_users`). None by default.
+    pub road_users: RoadUsers,
+    /// A requirement's least sideways gap from each kind of road user
+    /// abreast of the ego, or the speed kept under without it
+    /// (`keep_lateral`). None by default.
+    pub keep_lateral: KeepLateral,
+    /// The ego's steering, as its physics control gives it
+    /// ([`crate::steering`]). None by default.
+    pub steering: Steering,
     /// The side of the road traffic keeps to, `"right"` or `"left"`: which
     /// turn crosses the oncoming flow and gives way to it
     /// (`oncoming::read_oncoming`), a left turn where traffic keeps right
@@ -718,6 +846,9 @@ impl Default for StlDriverConfig {
             turning: Turning::default(),
             stop_sign: StopSign::default(),
             crosswalk: Crosswalk::default(),
+            road_users: RoadUsers::default(),
+            keep_lateral: KeepLateral::default(),
+            steering: Steering::default(),
             driving_side: None,
             route_table_ds_m: 1.0,
             route_table_margin_m: 20.0,
@@ -726,6 +857,94 @@ impl Default for StlDriverConfig {
 }
 
 impl StlDriverConfig {
+    /// Refuse to drive an ego whose turning is not given: its steering
+    /// (`steering`, the vehicle's physics) and the tightest its
+    /// specification lets it turn (`limits.max_curvature_per_m`); nor one
+    /// whose tracking errors are not (`limits.ego_tracking_error_m`,
+    /// `limits.accel_tracking_error_mps2`: the vehicle's, measured). None
+    /// has a default. A config without them is a config (each section
+    /// checks what it is given), but no driver drives by one
+    /// ([`crate::StlDriver::new`]); worded as
+    /// `stl_driver.config.STLDriverConfig.check_ego`.
+    pub fn check_ego(&self) -> Result<(), Error> {
+        let missing = self.steering.missing();
+        if !missing.is_empty() {
+            return Err(Error::new(format!(
+                "the ego's steering is not given ({}): it is the vehicle's, read off its \
+                 physics control as the session starts (EgoPolicy.lend_vehicle_steering)",
+                missing.join(", ")
+            )));
+        }
+        if self.limits.max_curvature_per_m.is_none() {
+            return Err(Error::new(
+                "limits.max_curvature_per_m is not given: the tightest the ego may turn is its \
+                 specification's (the smallest turning radius it gives the ego)",
+            ));
+        }
+        for (name, absent, what, mode) in [
+            (
+                "ego_tracking_error_m",
+                self.limits.ego_tracking_error_m.is_none(),
+                "how far the vehicle's box strays outside its plan's",
+                "position",
+            ),
+            (
+                "accel_tracking_error_mps2",
+                self.limits.accel_tracking_error_mps2.is_none(),
+                "how far the vehicle's acceleration strays from its plan's",
+                "accel",
+            ),
+        ] {
+            if absent {
+                return Err(Error::new(format!(
+                    "limits.{name} is not given: it is {what}, measured for each vehicle \
+                     (stl_driver.config's table, by blueprint); for one not measured, measure it \
+                     from its runs (stl_driver/tools/measure_errors.py {mode}) and set \
+                     limits.{name}"
+                )));
+            }
+        }
+        // The response time RSS reckons with, unless given: the session's
+        // timing and the vehicle's lag.
+        let limits = &self.limits;
+        if limits.rss_response_s.is_none() {
+            for (name, absent) in [
+                ("replan_period_s", limits.replan_period_s.is_none()),
+                ("tick_s", limits.tick_s.is_none()),
+            ] {
+                if absent {
+                    return Err(Error::new(format!(
+                        "limits.{name} is not given: it is the session's timing, which the \
+                         runtime lends as the session starts (EgoPolicy.lend_session_timing); \
+                         the ego's response time (limits.rss_response_s) is reckoned from it"
+                    )));
+                }
+            }
+            if limits.actuation_lag_s.is_none() {
+                return Err(Error::new(
+                    "limits.actuation_lag_s is not given: it is how far the vehicle's \
+                     acceleration lags behind the plan's command, measured for each vehicle \
+                     (stl_driver.config's table, by blueprint); for one not measured, measure \
+                     it from its runs (stl_driver/tools/measure_errors.py latency, its lag_s) \
+                     and set limits.actuation_lag_s",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The tightest the ego may turn at `speed_mps`, 1/m: the less of the
+    /// specification's bound (`limits.max_curvature_per_m`) and its wheels'
+    /// at the speed (`steering`, [`crate::steering::Plant::max_curvature_at`]);
+    /// infinite with neither given.
+    pub fn max_curvature_at(&self, speed_mps: f64) -> f64 {
+        crate::steering::max_curvature_at(
+            self.limits.max_curvature_per_m,
+            self.steering.plant().as_ref(),
+            speed_mps,
+        )
+    }
+
     /// The ego's collision discs, as offsets from the rig origin (shifted
     /// forward from the body centre by `ego_rear_axle_to_centre_m`), and
     /// their shared radius.
@@ -783,7 +1002,7 @@ impl StlDriverConfig {
         let l = &self.limits;
         let reach = self.top_speed_mps(velocity_limit_mps) * self.horizon.duration_s()
             + l.ego_front_m()
-            + l.collision_margin_m;
+            + l.clearance_m();
         l.actor_reach_m.max(reach)
     }
 
@@ -860,7 +1079,7 @@ impl StlDriverConfig {
     }
 
     /// Each section's own checks, by the name of the section.
-    fn section_checks(&self) -> [(&'static str, Result<(), Error>); 8] {
+    fn section_checks(&self) -> [(&'static str, Result<(), Error>); 11] {
         [
             ("horizon", self.horizon.validate()),
             ("limits", self.limits.validate()),
@@ -870,6 +1089,9 @@ impl StlDriverConfig {
             ("turning", self.turning.validate()),
             ("stop_sign", self.stop_sign.validate()),
             ("crosswalk", self.crosswalk.validate()),
+            ("road_users", self.road_users.validate()),
+            ("keep_lateral", self.keep_lateral.validate()),
+            ("steering", self.steering.validate()),
         ]
     }
 
@@ -1146,7 +1368,11 @@ fn whole_setting(number: Numeric, value: &Value, place: &str) -> Result<Value, E
 }
 
 /// The settings that take `None` as well as a number.
-const OPTIONAL: [&str; 2] = [".optimizer.time_budget_s", ".turning.speed_mps"];
+const OPTIONAL: [&str; 3] = [
+    ".optimizer.time_budget_s",
+    ".turning.speed_mps",
+    ".limits.max_curvature_per_m",
+];
 /// The settings that take `None` as well as a text.
 const OPTIONAL_TEXT: [&str; 1] = ["config.driving_side"];
 
@@ -1167,6 +1393,17 @@ fn setting(current: &Value, value: &Value, place: &str) -> Result<Value, Error> 
     // typed by that, not by what they hold now.
     if value.is_null() && (current.is_null() || OPTIONAL.iter().any(|o| place.ends_with(o))) {
         return Ok(Value::Null);
+    }
+    // The steering curve, a list of `[km/h, share]` pairs or `None`: its
+    // pairs are checked as it is read (`Steering::validate`).
+    if place.ends_with(".steering.curve") {
+        if value.is_null() || value.is_array() {
+            return Ok(value.clone());
+        }
+        return Err(Error::new(format!(
+            "{place} must be a list of [km/h, share] pairs, got {}",
+            py_repr(value)
+        )));
     }
     let expected = if current.is_null() {
         "float"
@@ -1514,7 +1751,10 @@ mod tests {
 
     #[test]
     fn stopping_distance_at_five() {
-        let l = Limits::default();
+        let l = Limits {
+            accel_tracking_error_mps2: Some(0.054),
+            ..Limits::default()
+        };
         let d = l.stopping_distance_m(5.0);
         // Braking at 4.0 - 0.054 m/s², the jerk limit 4.0 * 0.98.
         assert!((d - (25.0 / (2.0 * 3.946) + 5.0 * 3.946 / (2.0 * 3.92))).abs() < 1e-9);

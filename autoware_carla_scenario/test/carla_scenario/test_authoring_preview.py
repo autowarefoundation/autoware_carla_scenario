@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import logging.config
+import math
 import os
 import subprocess
 import sys
@@ -21,12 +22,29 @@ import yaml
 from autoware_carla_scenario import registry
 from autoware_carla_scenario.authoring import preview
 from autoware_carla_scenario.authoring.persistence import dump_document_yaml
-from autoware_carla_scenario.authoring.starter import new_document
+from autoware_carla_scenario.authoring.models import ScenarioDocument, SpecifiedVehicle
+from autoware_carla_scenario.authoring.starter import new_document as starter_document
 from autoware_carla_scenario.carla_release import CARLA_REF_ENV, MINI_CARLA_CLIENT_REF
 from autoware_carla_scenario.examples.run import client_environment
 from autoware_carla_scenario.hydra_override import quote_value
 
 REPO = Path(__file__).resolve().parents[3]
+
+#: A made-up ego's turning radius, m (no vehicle's), for numbers the tests
+#: can check by hand: the starter's ego is the vehicle it runs as.
+MADE_UP_TURNING_RADIUS_M = 5.0
+
+
+def new_document() -> ScenarioDocument:
+    """The editor's starter, its ego the made-up vehicle turning no tighter
+    than :data:`MADE_UP_TURNING_RADIUS_M`."""
+    doc = starter_document()
+    ego = doc.ego
+    assert ego is not None
+    ego.specified_vehicle = SpecifiedVehicle(
+        length_m=3.8, width_m=1.8, minimum_turning_radius_m=MADE_UP_TURNING_RADIUS_M
+    )
+    return doc
 
 
 def test_the_run_drives_the_ego_with_the_stl_driver_and_records_it(
@@ -226,6 +244,128 @@ def test_a_preview_into_a_directory_named_awkwardly_gets_past_hydra(
     # Nothing written anywhere else under tmp_path: no directory named by an
     # interpolation the run resolved.
     assert sorted(p.name for p in tmp_path.iterdir()) == [out.name]
+
+
+def test_the_driver_turns_the_ego_no_tighter_than_its_specification() -> None:
+    """The radius is the outer front wheel's; the driver's bound the rear
+    axle's centre's path. Made-up numbers: R 5.0 m, L 2.6 m, T 1.5 m."""
+    doc = new_document()
+    settings = preview.preview_policy_settings(doc)
+    assert settings["config"]["limits"] == {"max_curvature_per_m": 1.0 / 5.0}
+    vehicle = doc.ego.specified_vehicle  # type: ignore[union-attr]
+    assert vehicle is not None
+    vehicle.wheelbase_m, vehicle.wheel_tread_m = 2.6, 1.5
+    curvature = preview.preview_policy_settings(doc)["config"]["limits"][
+        "max_curvature_per_m"
+    ]
+    assert curvature == pytest.approx(1.0 / ((5.0**2 - 2.6**2) ** 0.5 - 0.75))
+    # A radius no circle of the rear axle's fits is no turning radius.
+    vehicle.wheelbase_m, vehicle.wheel_tread_m = 4.9, 3.0
+    with pytest.raises(preview.NoEgoTurning, match="turns no circle"):
+        preview.preview_policy_settings(doc)
+
+
+def test_the_starter_gives_its_ego_and_its_vehicle_what_the_driver_needs() -> None:
+    """The starter previews as it is: its ego the vehicle it runs as, and
+    NPC1's bounds the document's parameters."""
+    settings = preview.preview_policy_settings(starter_document())["config"]
+    # The rear axle's circle, wheelbase / tan(lock), back from the radius.
+    assert settings["limits"]["max_curvature_per_m"] == pytest.approx(
+        math.tan(math.radians(70.0)) / 2.996
+    )
+    assert settings["road_users"] == {
+        "vehicle_lateral_speed_max_mps": 1.8,
+        "vehicle_lateral_accel_max_mps2": 1.6,
+        "vehicle_decel_max_mps2": 9.81,
+    }
+
+
+def test_a_document_lacking_a_road_users_bound_is_refused_before_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    doc = new_document()
+    doc.parameters = [p for p in doc.parameters if p.name != "vehicle_decel_max_mps2"]
+
+    def no_run(argv: list[str]) -> int:
+        raise AssertionError("the run must not start")
+
+    monkeypatch.setattr(preview, "_run_scenario", no_run)
+    with pytest.raises(preview.NoRoadUserBounds, match="bound for vehicle"):
+        preview.run_preview(doc, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("given", ["no_vehicle", "no_radius", "no_ego"])
+def test_a_document_whose_ego_gives_no_turning_is_refused_before_the_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    given: str,
+) -> None:
+    doc = starter_document()
+    ego = doc.ego
+    assert ego is not None
+    if given == "no_vehicle":
+        ego.specified_vehicle = None
+    if given == "no_radius":
+        ego.specified_vehicle = SpecifiedVehicle(length_m=3.8, width_m=1.8)
+    if given == "no_ego":
+        doc.entities = [e for e in doc.entities if e.kind != "ego"]
+    expected = {
+        "no_vehicle": "has no specified_vehicle",
+        "no_radius": "with no minimum_turning_radius_m",
+        "no_ego": "no ego entity",
+    }[given]
+
+    def no_run(argv: list[str]) -> int:
+        raise AssertionError("the run must not start")
+
+    monkeypatch.setattr(preview, "_run_scenario", no_run)
+    with pytest.raises(preview.NoEgoTurning, match=expected):
+        preview.run_preview(doc, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+    if given == "no_ego":
+        return  # no document the command reads has no ego
+    doc_path = tmp_path / "doc.yaml"
+    doc_path.write_text(dump_document_yaml(doc), encoding="utf-8")
+    assert preview.main([str(doc_path), "-o", str(tmp_path / "out")]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("Error: ") and expected in captured.err
+    assert "max_curvature_per_m" in captured.err
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_run_gives_the_driver_the_egos_turning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from autoware_carla_scenario.driver.egodriver_client import (  # noqa: PLC0415
+        policy_settings,
+    )
+
+    seen: dict[str, str] = {}
+
+    def fake_run(argv: list[str]) -> int:
+        seen.update(_override_values(argv))
+        return 1
+
+    monkeypatch.setattr(preview, "_run_scenario", fake_run)
+    doc = new_document()
+    try:
+        preview.run_preview(doc, tmp_path / "out")
+    finally:
+        registry.unregister_scenario(doc.id)
+        registry.unregister_conf_dir(tmp_path / "out" / "conf")
+    path = seen["driver.policy_settings"]
+    assert Path(path) == (tmp_path / "out" / "conf" / preview.POLICY_SETTINGS).resolve()
+    settings = policy_settings(path)
+    assert settings == preview.preview_policy_settings(doc)
+    stl_policy = pytest.importorskip("stl_driver.policy")
+    policy = stl_policy.EgoPolicy(**settings)
+    assert policy.config.limits.max_curvature_per_m == pytest.approx(0.2)
+    # The steering is the run's vehicle's, lent as the session starts: none
+    # in the settings.
+    assert policy.config.steering.missing()
 
 
 def test_the_policy_is_the_stl_drivers() -> None:

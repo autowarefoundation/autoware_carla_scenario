@@ -12,25 +12,30 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::StlDriverConfig;
 use crate::crosswalk::{read_crosswalk, CrosswalkMemory, CrosswalkObservation};
-use crate::fallback::{emergency_brake_plan, hold_plan, trajectory, PlanPoint};
-use crate::frenet::{distance_behind_start, shift_route, RouteTable, P2};
+use crate::fallback::{hold_plan, trajectory, PlanPoint};
+use crate::frenet::{
+    distance_behind_start, shift_route, turnable_room, turnable_shift, RouteTable, P2,
+};
 use crate::geometry::Pose;
 use crate::hook::{read_hook, HookReading, HookTurn};
 use crate::jsonf;
+use crate::keep_lateral::{EgoAlong, KeepLateral};
 use crate::oncoming::{read_oncoming, OncomingReading};
 use crate::optimizer::{Clock, Optimizer, PlanSolution};
 use crate::passing::{
-    choose_pass, find_stopped_obstacle, is_parked, on_any_box, pass_back_m, pass_offsets,
-    pass_shift, share_a_box, way_across_is_clear, way_round_is_clear, BoxXY, Obstacle,
-    PassGeometry, PassSweep, PassingHistory, STALL_WAIT_S, STALL_WIDEN_MPS,
+    choose_pass, find_stopped_obstacle, find_stopped_obstacle_in, is_parked, least_clearing_widen,
+    on_any_box, pass_back_m, pass_offsets, pass_shift, room_shift, share_a_box,
+    way_across_is_clear, way_round_is_clear, BoxXY, Obstacle, PassGeometry, PassSweep,
+    PassingHistory, SetOut, ShiftRoom, STALL_WAIT_S, STALL_WIDEN_MPS,
 };
 use crate::perception::{
-    actors_in_rig, coming_from_behind, forecast_actors, light_requires_stop, pad_actor_discs,
+    actors_in_rig, coming_from_behind, forecast_actors, light_requires_stop, pad_actors,
     read_traffic_light, standing_aside, Actor, LightObservation, TrafficLight,
 };
 use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
 use crate::rollout::{
-    braking_need_mps2, plan_xy_paced, speed_reference, ActorRole, Envelope, Plan, RolloutInputs,
+    braking_need_mps2, kinematics, plan_xy_paced, speed_reference, ActorRole, Envelope, Plan,
+    RolloutInputs,
 };
 use crate::rules::{build_passing_rules, build_rules, build_signalling_rules};
 use crate::ruleset::{validate_rules, Rule, RuleSet};
@@ -204,9 +209,14 @@ enum Pass {
     /// A parked vehicle the passing rules have not yet called for going
     /// round, `shift` m off the route (positive left).
     Pending { shift: f64 },
-    /// Going round: the offset at each route waypoint, and the waypoint
-    /// where the ego is headed.
-    Going { offsets: Vec<f64>, target: usize },
+    /// Going round: the offset at each route waypoint, the waypoint where
+    /// the ego is headed, and the room the road leaves either side of the
+    /// route there (`None` with no map to say).
+    Going {
+        offsets: Vec<f64>,
+        target: usize,
+        room: Option<ShiftRoom>,
+    },
 }
 
 /// What one rollout carries from one step to the next (`_RolloutMemory`).
@@ -215,6 +225,11 @@ pub struct Memory {
     /// Last step's answer, to start this step's search from.
     #[serde(default)]
     pub warm_start: Option<Plan>,
+    /// `d''` of last step's plan at its first row, where this step starts
+    /// ([`RolloutInputs::offset_curve0`]); `None` where last step's plan was
+    /// no optimized one (a hold, a fallback) or there was none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset_curve0: Option<f64>,
     /// The acceleration the last plan was anchored at, and when.
     pub anchor_accel_mps2: Option<f64>,
     pub anchor_time_us: Option<i64>,
@@ -260,6 +275,10 @@ pub struct Memory {
     /// ([`StlDriver::track_pass_stall`]), m.
     #[serde(default)]
     pub pass_widen_m: f64,
+    /// How far the road beside the pass's obstacle lets its shift widen,
+    /// m: infinite with no map. Set every step a pass is looked for.
+    #[serde(skip, default = "unbounded")]
+    pub pass_widen_room_m: f64,
     /// How fast the ego went as the pass under way set out from its lane,
     /// m/s: what its tapers are laid out for ([`pass_offsets`]).
     #[serde(default)]
@@ -323,6 +342,10 @@ impl Scalars {
 /// Where the ego is: the route table and its `(station, offset)` on it.
 type Frame = (RouteTable, f64, f64);
 
+fn unbounded() -> f64 {
+    f64::INFINITY
+}
+
 /// The STL driver (`EgoPolicy`), for one session.
 pub struct StlDriver {
     config: StlDriverConfig,
@@ -352,7 +375,8 @@ impl StlDriver {
 
     /// A driver whose specification, signalling or passing rules may be
     /// replaced; a replacement is validated against this config's horizons
-    /// as the Python policy does.
+    /// as the Python policy does. An ego whose turning is not given is
+    /// refused ([`StlDriverConfig::check_ego`]).
     pub fn with_rules(
         config: StlDriverConfig,
         rules: Option<Vec<Rule>>,
@@ -360,6 +384,30 @@ impl StlDriver {
         passing_rules: Option<Vec<Rule>>,
     ) -> Result<StlDriver, Error> {
         config.validate()?;
+        config.check_ego()?;
+        StlDriver::assembled(config, rules, signalling_rules, passing_rules)
+    }
+
+    /// Refuse what [`StlDriver::with_rules`] refuses but the ego: a config
+    /// that is not one, or rules that do not fit its horizons. For a policy
+    /// that holds a config with no vehicle in it, before any session lends
+    /// it one (the Python `EgoPolicy`).
+    pub fn check_rules(
+        config: StlDriverConfig,
+        rules: Option<Vec<Rule>>,
+        signalling_rules: Option<Vec<Rule>>,
+        passing_rules: Option<Vec<Rule>>,
+    ) -> Result<(), Error> {
+        config.validate()?;
+        StlDriver::assembled(config, rules, signalling_rules, passing_rules).map(|_| ())
+    }
+
+    fn assembled(
+        config: StlDriverConfig,
+        rules: Option<Vec<Rule>>,
+        signalling_rules: Option<Vec<Rule>>,
+        passing_rules: Option<Vec<Rule>>,
+    ) -> Result<StlDriver, Error> {
         let rules = match rules {
             Some(r) => {
                 validate_rules(&r, config.horizon.n_steps)?;
@@ -471,6 +519,9 @@ impl StlDriver {
         let speed_mps = input.speed_mps;
         let accel =
             self.plausible_acceleration(input.accel_mps2.unwrap_or(0.0), Some(input.time_now_us));
+        // The curvature last step's plan steers at where this step starts:
+        // kept only for a step that ends in an optimized plan.
+        let offset_curve0 = self.memory.offset_curve0.take();
         let route = &input.route;
         let Some(anchor) = input.anchor.filter(|_| route.len() >= 2) else {
             // Not an error: the route has not arrived yet.
@@ -500,11 +551,23 @@ impl StlDriver {
         let mut shifted: Option<Vec<[f64; 3]>> = None;
         let mut unshifted: Option<Frame> = None;
         let mut passing = false;
+        // While a pass is under way, the room either side of its shifted
+        // route at each waypoint ([`RolloutInputs::lane_room_m`]).
+        let mut lane_room: Option<Vec<[f64; 2]>> = None;
         // Where a pass round a stopped vehicle takes the ego, off the route.
         let mut pass_target: Option<f64> = None;
         // Set again below while a pass is pending.
         self.memory.pass_hold_m = None;
         if offset != 0.0 {
+            // As far as keeps the shifted route turnable, as a held lane.
+            let offset = match published.as_ref() {
+                Some((table, station0, _)) => {
+                    let (left, right) =
+                        turnable_shift(table, *station0, config.max_curvature_at(speed_mps));
+                    offset.clamp(-right, left)
+                }
+                None => offset,
+            };
             let asked = vec![offset; route.len()];
             let offsets = self.offsets_on_road(
                 route,
@@ -515,10 +578,21 @@ impl StlDriver {
             offset_here = offsets[0];
             shifted = Some(shift_route(route, &offsets));
         } else if let Some(frame) = published.clone() {
-            let (pass, scalars) = self.pass_offsets(route, &anchor, input, &frame, target_speed);
+            let (pass, scalars) = self.pass_offsets(
+                route,
+                &anchor,
+                input,
+                &frame,
+                target_speed,
+                road.as_mut().map(|r| &mut **r as &mut dyn RoadMap),
+            );
             pass_scalars = scalars;
             match pass {
-                Pass::Going { offsets, target } => {
+                Pass::Going {
+                    offsets,
+                    target,
+                    room,
+                } => {
                     passing = true;
                     let asked = offsets;
                     let offsets = self.offsets_on_road(
@@ -532,6 +606,18 @@ impl StlDriver {
                         pass_scalars.set("pass_shift_on_road_m", widest_shift(&offsets));
                     }
                     pass_target = Some(offsets[target]);
+                    // How far either side of the shifted route the room
+                    // reaches, at each waypoint.
+                    lane_room = room.map(|room| {
+                        offsets
+                            .iter()
+                            .enumerate()
+                            .map(|(i, o)| {
+                                let side = |m: &[f64]| m.get(i).copied().unwrap_or(f64::INFINITY);
+                                [side(&room.left_m) - o, side(&room.right_m) + o]
+                            })
+                            .collect::<Vec<[f64; 2]>>()
+                    });
                     shifted = Some(shift_route(route, &offsets));
                 }
                 Pass::Pending { shift } => {
@@ -652,8 +738,21 @@ impl StlDriver {
             // (`lane_change_settled_m`), so this is a step back into it. A
             // pass held so sets out from the ego's lane once it may.
             let lane = self.memory.lane_anchor_m.unwrap_or(here);
+            // Held no further inside a bend ahead than keeps the shifted
+            // route turnable (`turnable_shift`): held 6.3 m inside a
+            // junction's turn, the shifted route folded over itself and
+            // the plans along it turned at 20 to 60 deg/m.
+            let lane = match published.as_ref() {
+                Some((table, station0, _)) => {
+                    let (left, right) =
+                        turnable_shift(table, *station0, config.max_curvature_at(speed_mps));
+                    lane.clamp(-right, left)
+                }
+                None => lane,
+            };
             shifted = Some(shift_route(route, &vec![lane; route.len()]));
             unshifted = None;
+            lane_room = None;
             indicator_scalars.set("lane_change_held", 1.0);
         }
         // The ego's own lane: where it last kept to one, held while it moves
@@ -687,7 +786,12 @@ impl StlDriver {
                 });
             }
         };
-        let inputs = self.build_inputs(&anchor, input, speed_mps, accel, velocity_limit, &frame);
+        let mut inputs =
+            self.build_inputs(&anchor, input, speed_mps, accel, velocity_limit, &frame);
+        inputs.offset_curve0 = offset_curve0.unwrap_or(0.0);
+        if let Some(room) = lane_room {
+            inputs.lane_room_m = lane_room_rows(&frame.0, &route, &room);
+        }
 
         let warm_start = self.memory.warm_start;
         let clock = self.clock.as_deref_mut().map(|c| c as &mut dyn Clock);
@@ -735,16 +839,18 @@ impl StlDriver {
             // Not the optimizer's best plan: it breaks a rule we said we
             // would never break.
             self.memory.warm_start = None;
-            let (table, station0, offset0) = &frame;
+            // The emergency stop as the search lays it out
+            // (`Optimizer::emergency_stop_params`): braking at
+            // `emergency_decel_mps2`, the offset held, its path setting out
+            // along the ego's heading. (Laid along the route's tangent, a
+            // bus going round a parked car, askew of its route, was asked to
+            // turn the whole of that in the stop's first step.)
+            let stop = Plan {
+                params: self.optimizer.emergency_stop_params(&inputs),
+                envelope: Envelope::Emergency,
+            };
             let output = StepOutput {
-                trajectory: emergency_brake_plan(
-                    input.time_now_us,
-                    speed_mps,
-                    &config,
-                    Some(table),
-                    *station0,
-                    *offset0,
-                ),
+                trajectory: self.to_trajectory(&stop, &inputs, input.time_now_us),
                 sampled_trajectories: Vec::new(),
                 turn_indicator: indicator,
                 debug_scalars: scalars.0,
@@ -756,6 +862,15 @@ impl StlDriver {
             };
         }
         self.memory.warm_start = Some(solution.plan);
+        self.memory.offset_curve0 = kinematics(
+            &solution.plan.params,
+            &inputs,
+            &self.config,
+            self.optimizer.bounds(solution.plan.envelope),
+        )
+        .offset_ss
+        .first()
+        .copied();
         let output = StepOutput {
             trajectory: self.to_trajectory(&solution.plan, &inputs, input.time_now_us),
             sampled_trajectories: solution
@@ -897,14 +1012,64 @@ impl StlDriver {
         input: &StepInput,
         frame: &Frame,
         target_speed: f64,
+        road: Option<&mut dyn RoadMap>,
     ) -> (Pass, Scalars) {
-        let passing = &self.config.passing;
-        let geometry = &self.pass_geometry;
         let (table, station0, here) = frame;
         let actors = actors_in_rig(&input.actors, anchor);
+        let was_passing = self.memory.pass_start_xy.is_some();
+        // Each waypoint's station on the route table.
+        let stations: Vec<f64> = route
+            .iter()
+            .map(|p| table.project([p[0], p[1]]).0)
+            .collect();
+        // The map is read only with a vehicle to go round.
+        let map_room = match road {
+            Some(road)
+                if find_stopped_obstacle(
+                    &actors,
+                    table,
+                    *station0,
+                    input.speed_mps,
+                    was_passing,
+                    &self.pass_geometry,
+                    &self.config.passing,
+                )
+                .is_some() =>
+            {
+                self.shift_room(route, anchor, &stations, road)
+            }
+            _ => ShiftRoom::default(),
+        };
+        // And no further inside a bend than keeps the shifted route
+        // turnable ([`turnable_room`]).
+        let room = {
+            let kmax = self.config.max_curvature_at(input.speed_mps);
+            let turn: Vec<(f64, f64)> = stations
+                .iter()
+                .map(|s| turnable_room(table, *s, kmax))
+                .collect();
+            let side = |map: &[f64], i: usize| map.get(i).copied().unwrap_or(f64::INFINITY);
+            ShiftRoom {
+                left_m: turn
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| t.0.min(side(&map_room.left_m, i)))
+                    .collect(),
+                right_m: turn
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| t.1.min(side(&map_room.right_m, i)))
+                    .collect(),
+                stations_m: stations.clone(),
+            }
+        };
+        // The road a pass goes round on, as `lane_keeping` is to read it
+        // while the pass is under way: only where the map gave one.
+        let lane_room = (!map_room.stations_m.is_empty()).then(|| room.clone());
+        let passing = &self.config.passing;
+        let geometry = &self.pass_geometry;
         let memory = &mut self.memory;
-        let was_passing = memory.pass_start_xy.is_some();
-        let obstacle = find_stopped_obstacle(
+        let obstacle = find_stopped_obstacle_in(
             &actors,
             table,
             *station0,
@@ -912,7 +1077,13 @@ impl StlDriver {
             was_passing,
             geometry,
             passing,
+            &room,
         );
+        // How far the stall may widen the pass: what the road leaves
+        // beside the obstacle.
+        memory.pass_widen_room_m = obstacle.as_ref().map_or(f64::INFINITY, |o| {
+            (o.max_shift_m - pass_shift(o, geometry, 0.0, passing).abs()).max(0.0)
+        });
         let red = light_requires_stop(input.traffic_light.as_ref());
         // Judged without the widening: a stall must not turn the obstacle
         // into one too far out to go round.
@@ -931,10 +1102,7 @@ impl StlDriver {
             passing,
         );
         // Where going round takes the ego, off the route.
-        let shift = |o: &Obstacle, widen: f64| {
-            let max = passing.max_shift_m;
-            pass_shift(o, geometry, widen, passing).clamp(-max, max)
-        };
+        let shift = |o: &Obstacle, widen: f64| room_shift(o, geometry, widen, passing);
         // Until the ego has left its lane, the pass sets out only once the
         // way round is clear of traffic, and from where the ego is: held
         // up, it keeps to its lane behind the vehicle, as far back as a
@@ -971,23 +1139,57 @@ impl StlDriver {
         };
         // From its lane, a pass sets out at speed only with room left
         // before the vehicle to take its shift on at that speed
-        // ([`PassGeometry::taper_m`]); with less, the ego stops first, and
-        // sets out from rest over what room there is, as slowly as
-        // `comfort` then asks.
-        let room = |o: &Obstacle| {
-            input.speed_mps <= passing.stopped_speed_mps
-                || o.rear_m - geometry.ego_ahead_m - *station0
-                    >= geometry.taper_m(shift(o, memory.pass_widen_m), input.speed_mps)
+        // ([`PassGeometry::set_out`]); with less, the ego stops first --
+        // where it can stop comfortably and still have room for the shift
+        // from rest, or, if it cannot, as soon as it can -- and sets out
+        // from rest over what room there is, as slowly as `comfort` then
+        // asks.
+        // Either way, only a pass whose box, turned the way the pass moves
+        // it, keeps clear of the vehicle all the way round
+        // ([`pass_clears`]): from too close behind, a long ego's corner
+        // swings into it, and the ego, out of its lane with no plan that
+        // gets by, would stand there for good.
+        // Where the pass, sized abreast of a straight, keeps short of the
+        // margin -- on a bend, where the turned box reaches further --
+        // it is widened to the least shift that clears all the way round
+        // ([`least_clearing_widen`]): no wider than the road leaves, nor
+        // than the turned box can reach past the ego's half width.
+        let room = |o: &Obstacle| -> Option<f64> {
+            let max_widen = memory
+                .pass_widen_room_m
+                .min(geometry.turned_reach_m())
+                .max(memory.pass_widen_m);
+            let widen = least_clearing_widen(
+                table,
+                *station0,
+                input.speed_mps,
+                o,
+                geometry,
+                memory.pass_widen_m,
+                max_widen,
+                passing,
+            )?;
+            let fits = input.speed_mps <= passing.stopped_speed_mps
+                || geometry.set_out(
+                    o.rear_m - geometry.ego_ahead_m - *station0,
+                    shift(o, widen),
+                    input.speed_mps,
+                ) == SetOut::AtSpeed;
+            fits.then_some(widen)
         };
         let set_out = memory.pass_start_xy.is_some();
+        let mut room_widen = None;
         let going = obstacle.as_ref().filter(|o| {
             go && (!in_lane
-                || ((set_out || room(o)) && sweep.is_some_and(|sweep| clear(o, &sweep))))
+                || ((set_out || {
+                    room_widen = room(o);
+                    room_widen.is_some()
+                }) && sweep.is_some_and(|sweep| clear(o, &sweep))))
         });
         let blocked = go && obstacle.is_some() && going.is_none();
         match going {
             None => memory.pass_start_xy = None,
-            Some(_) if memory.pass_start_xy.is_none() || in_lane => {
+            Some(_) if memory.pass_start_xy.is_none() => {
                 let p = anchor.transform_point([0.0; 3]);
                 memory.pass_start_xy = Some([p[0], p[1]]);
                 memory.pass_speed_mps = input.speed_mps.max(0.0);
@@ -1002,6 +1204,9 @@ impl StlDriver {
         if !share_a_box(&memory.passed_boxes, &passed_boxes) {
             memory.pass_widen_m = 0.0;
             memory.pass_stalled_since = None;
+        }
+        if let (Some(_), Some(widen)) = (going, room_widen) {
+            memory.pass_widen_m = memory.pass_widen_m.max(widen);
         }
         memory.passed_boxes = passed_boxes;
         let mut scalars = Scalars::default();
@@ -1038,10 +1243,6 @@ impl StlDriver {
             .inverse()
             .transform_point([start_xy[0], start_xy[1], 0.0]);
         let (ramp_from, _) = table.project([start_rig[0], start_rig[1]]);
-        let stations: Vec<f64> = route
-            .iter()
-            .map(|p| table.project([p[0], p[1]]).0)
-            .collect();
         let widen = self.memory.pass_widen_m;
         if widen > 0.0 {
             scalars.set("pass_widen_m", widen);
@@ -1062,7 +1263,14 @@ impl StlDriver {
             .iter()
             .position(|s| *s >= target_m)
             .unwrap_or(stations.len() - 1);
-        (Pass::Going { offsets, target }, scalars)
+        (
+            Pass::Going {
+                offsets,
+                target,
+                room: lane_room,
+            },
+            scalars,
+        )
     }
 
     /// Where the plan stops before (`RolloutInputs::route_end_station_m`):
@@ -1096,7 +1304,7 @@ impl StlDriver {
     /// `max(8 m, cruise x horizon)` (`rollout::kinematics`), and a pass
     /// decided only a few metres short of the obstacle can leave the ego
     /// behind it with every plan forward breaking the rule. The shift then grows at
-    /// `STALL_WIDEN_MPS`, as far as `max_shift_m` and the road allow, until
+    /// `STALL_WIDEN_MPS`, as far as the road allows beside the obstacle, until
     /// a plan gets by, and keeps that width until the pass (or its
     /// obstacle) changes.
     fn track_pass_stall(
@@ -1134,7 +1342,31 @@ impl StlDriver {
         };
         if now_s - since > STALL_WAIT_S {
             memory.pass_widen_m =
-                (memory.pass_widen_m + STALL_WIDEN_MPS * dt).min(passing.max_shift_m);
+                (memory.pass_widen_m + STALL_WIDEN_MPS * dt).min(memory.pass_widen_room_m);
+        }
+    }
+
+    /// How far the road lets the ego's centreline go either side of the
+    /// route at each waypoint ([`ShiftRoom`]): the offsets
+    /// [`Self::offsets_on_road`] leaves of one asked for without bound
+    /// either way, so a pass is sized on the road it will be kept to --
+    /// the drivable extent the map gives, an adjacent or opposite lane
+    /// included, less the ego's half width and how far its box strays from
+    /// the plan's (`ego_tracking_error_m`).
+    fn shift_room(
+        &mut self,
+        route: &[[f64; 3]],
+        anchor: &Pose,
+        stations_m: &[f64],
+        road: &mut dyn RoadMap,
+    ) -> ShiftRoom {
+        let n = route.len();
+        let left = self.offsets_on_road(route, anchor, &vec![f64::INFINITY; n], Some(&mut *road));
+        let right = self.offsets_on_road(route, anchor, &vec![f64::NEG_INFINITY; n], Some(road));
+        ShiftRoom {
+            stations_m: stations_m.to_vec(),
+            left_m: left,
+            right_m: right.iter().map(|r| -r).collect(),
         }
     }
 
@@ -1161,7 +1393,7 @@ impl StlDriver {
             asked,
             road,
             limits.ego_width_m / 2.0,
-            limits.road_edge_margin_m,
+            limits.tracking_error_m(),
             20.0,
             limits.road_bridge_m,
         ) {
@@ -1210,6 +1442,50 @@ impl StlDriver {
     /// (`_locate_ego`).
     fn locate_ego(&self, route: &[[f64; 3]], velocity_limit: Option<f64>) -> Result<Frame, Error> {
         locate_ego(&self.config, route, velocity_limit)
+    }
+
+    /// The speed `keep_lateral` holds the plans under this step, where a
+    /// road user of a kind it gives a rule for will be abreast of the ego
+    /// with less than its gap ([`crate::keep_lateral::zone`]).
+    fn keep_lateral_zone(
+        &self,
+        anchor: &Pose,
+        input: &StepInput,
+        frame: &Frame,
+        speed_mps: f64,
+    ) -> Option<crate::rollout::SpeedZone> {
+        let config = &self.config;
+        if config.keep_lateral == KeepLateral::default() {
+            return None;
+        }
+        let (table, station0, offset0) = frame;
+        let to_rig = anchor.inverse();
+        let velocities: Vec<P2> = input
+            .actors
+            .iter()
+            .map(|a| {
+                let v = to_rig.rotate(a.velocity_mps);
+                [v[0], v[1]]
+            })
+            .collect();
+        let limits = &config.limits;
+        crate::keep_lateral::zone(
+            &config.keep_lateral,
+            &actors_in_rig(&input.actors, anchor),
+            &velocities,
+            table,
+            &EgoAlong {
+                station_m: *station0,
+                offset_m: *offset0,
+                speed_mps,
+                front_m: limits.ego_front_m(),
+                rear_m: limits.ego_rear_m(),
+                half_width_m: limits.ego_width_m / 2.0,
+            },
+            config.horizon.duration_s(),
+            config.horizon.step_s,
+            limits.pace_decel_mps2,
+        )
     }
 
     /// Everything the rollout needs that does not depend on the plan
@@ -1267,9 +1543,11 @@ impl StlDriver {
         );
         let target_speed = config.target_speed_mps(input.speed_limit_mps, velocity_limit);
         let (ego_offsets, ego_radius) = config.ego_footprint();
-        let (centres, radii) = pad_actor_discs(
+        let ((centres, radii), (headings, slices)) = pad_actors(
             &forecast.centres,
             &forecast.radii,
+            &forecast.headings,
+            &forecast.slices,
             config.limits.max_actor_discs,
         );
         let mut excused = standing_aside(&centres, &radii, table, *station0, &config.limits);
@@ -1283,7 +1561,8 @@ impl StlDriver {
                 }
             }
         }
-        let following = coming_from_behind(&centres, &radii, table, *station0, config);
+        let following =
+            coming_from_behind(&centres, &radii, table, *station0, input.speed_mps, config);
         let roles = excused
             .iter()
             .zip(following)
@@ -1369,16 +1648,21 @@ impl StlDriver {
             published_length_m: table.published_length_m,
             station0_m: *station0,
             offset0_m: *offset0,
+            offset_slope0: offset_slope0(table, *station0, *offset0),
+            offset_curve0: 0.0,
             speed0_mps: speed_mps,
             accel0_mps2: accel_mps2,
             actor_centres: centres,
             actor_radii: radii,
+            actor_headings: headings,
+            actor_slices: slices,
             n_actors: forecast.n_actors,
             n_forecast_discs: forecast.n_discs(),
             ego_disc_offsets: ego_offsets,
             ego_disc_radius: ego_radius,
             lead_station_m: forecast.lead_station_m,
             lead_speed_mps: forecast.lead_speed_mps,
+            lead_brake_mps2: forecast.lead_brake_mps2,
             stop_station_m: light.stop_station_m,
             light_gate: if light.active { gate } else { -gate },
             sign_station_m: sign.stop_station_m,
@@ -1392,8 +1676,12 @@ impl StlDriver {
             },
             actor_role: roles,
             route_end_station_m: Some(self.stop_before_m(table, *station0, speed_mps)),
-            speed_zones: turn_zone(config, turn).into_iter().collect(),
+            speed_zones: turn_zone(config, turn)
+                .into_iter()
+                .chain(self.keep_lateral_zone(anchor, input, frame, speed_mps))
+                .collect(),
             turning_m: turn,
+            lane_room_m: Vec::new(),
             speed_reference_mps: Vec::new(),
             braking_need_mps2: None,
         };
@@ -1504,6 +1792,19 @@ impl StlDriver {
     }
 }
 
+/// `d'` of the ego's own heading at `station`, `offset` on `table`: the rig
+/// frame's x, the way the ego points, against the route's tangent there --
+/// `tan` of the angle between them, by `1 - k d` -- where a plan's path sets
+/// out from ([`RolloutInputs::offset_slope0`]). `None` for an ego pointing
+/// across the route or back along it (within 60 deg of square to it), where
+/// a path along the route does not set out from its heading.
+pub fn offset_slope0(table: &RouteTable, station: f64, offset: f64) -> Option<f64> {
+    let (_, tangent, curvature) = table.lookup(station);
+    // The rig's x, [1, 0], on the route's tangent and normal.
+    let (along, across) = (tangent[0], -tangent[1]);
+    (along > 0.5).then_some(across / along * (1.0 - curvature * offset))
+}
+
 /// The route table, long enough for the fastest plan under
 /// `velocity_limit`, reaching back over the ego, and the ego's `(station,
 /// offset)` on it (`_locate_ego`).
@@ -1552,4 +1853,33 @@ fn widest_shift(offsets: &[f64]) -> f64 {
     } else {
         0.0
     }
+}
+
+/// [`RolloutInputs::lane_room_m`] per row of `table`: the room at each
+/// waypoint of `route`, by its station, linear between them and held past
+/// the ends.
+fn lane_room_rows(table: &RouteTable, route: &[[f64; 3]], room: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let stations: Vec<f64> = route
+        .iter()
+        .map(|p| table.project([p[0], p[1]]).0)
+        .collect();
+    (0..table.xy.len())
+        .map(|j| {
+            let s = j as f64 * table.ds;
+            let k = stations.partition_point(|x| *x <= s);
+            if k == 0 {
+                room[0]
+            } else if k >= stations.len() {
+                room[stations.len() - 1]
+            } else {
+                let (s0, s1) = (stations[k - 1], stations[k]);
+                let w = if s1 > s0 {
+                    ((s - s0) / (s1 - s0)).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                [0, 1].map(|i| room[k - 1][i] + w * (room[k][i] - room[k - 1][i]))
+            }
+        })
+        .collect()
 }

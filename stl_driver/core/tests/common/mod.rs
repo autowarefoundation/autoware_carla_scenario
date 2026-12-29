@@ -199,3 +199,55 @@ impl RoadMap for Strips {
             .collect())
     }
 }
+
+/// A made-up ego's steering: 35 deg of lock on a 2.8 m wheelbase, CARLA's
+/// default steering curve (`(0, 1), (20, 0.9), (60, 0.8), (120, 0.7)` in
+/// km/h, as mini-carla's public blueprints give the default one) and
+/// mini-carla's steering input rates (`STEERING_RATE`, typesafe_carla
+/// `1.7.0-20261221` `simulator/src/world.rs:128`).
+pub fn made_up_steering() -> stl_driver_core::steering::Steering {
+    stl_driver_core::steering::Steering {
+        lock_rad: Some(35f64.to_radians()),
+        wheelbase_m: Some(2.8),
+        curve: Some(vec![[0.0, 1.0], [20.0, 0.9], [60.0, 0.8], [120.0, 0.7]]),
+        input_rate_rise_per_s: Some(2.5),
+        input_rate_fall_per_s: Some(5.0),
+    }
+}
+
+/// The default config driving the made-up ego ([`made_up_steering`]) to a
+/// made-up specification that lets it turn no tighter than a 4 m radius --
+/// what its wheels allow at rest.
+pub fn ego_config() -> stl_driver_core::config::StlDriverConfig {
+    let mut config = stl_driver_core::config::StlDriverConfig {
+        steering: made_up_steering(),
+        ..Default::default()
+    };
+    config.limits.max_curvature_per_m = Some(0.25);
+    measured_errors(&mut config.limits);
+    config
+}
+
+/// The made-up ego's tracking errors and lag, measured for each vehicle,
+/// and a session's timing (none has a default): made up, at what the tests were written against.
+#[allow(dead_code)]
+pub fn measured_errors(limits: &mut stl_driver_core::config::Limits) {
+    limits.ego_tracking_error_m = Some(MADE_UP_TRACKING_ERROR_M);
+    limits.accel_tracking_error_mps2 = Some(MADE_UP_ACCEL_TRACKING_ERROR_MPS2);
+    // A session's timing and a made-up lag: a 0.15 s response.
+    limits.replan_period_s = Some(MADE_UP_REPLAN_PERIOD_S);
+    limits.tick_s = Some(MADE_UP_TICK_S);
+    limits.actuation_lag_s = Some(MADE_UP_ACTUATION_LAG_S);
+}
+
+/// A made-up session's replan period and tick, s ([`measured_errors`]).
+pub const MADE_UP_REPLAN_PERIOD_S: f64 = 0.1;
+pub const MADE_UP_TICK_S: f64 = 0.05;
+/// The made-up ego's actuation lag, s ([`measured_errors`]).
+pub const MADE_UP_ACTUATION_LAG_S: f64 = 0.0;
+
+/// The made-up ego's tracking error, m ([`ego_config`]).
+pub const MADE_UP_TRACKING_ERROR_M: f64 = 0.942;
+
+/// The made-up ego's acceleration tracking error, m/s² ([`ego_config`]).
+pub const MADE_UP_ACCEL_TRACKING_ERROR_MPS2: f64 = 0.054;

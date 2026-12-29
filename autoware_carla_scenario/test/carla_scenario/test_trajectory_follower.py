@@ -97,6 +97,7 @@ def test_steering_is_rate_limited() -> None:
     follower = _follower(config)
     plan = _plan([(step * 1.0, -step * 3.0) for step in range(21)])
     command = follower.step(plan, Pose.identity(), 8.0, _DT_S)
+    assert config.max_steer_rate is not None
     assert command.steer == pytest.approx(config.max_steer_rate * _DT_S, abs=1e-9)
 
 
@@ -1580,3 +1581,263 @@ def test_pid_compensates_a_low_passed_pitch() -> None:
     _pitched(follower, 0.04)
     gain = config.lpf_pitch_gain
     assert follower._pitch_rad == pytest.approx((1.0 - gain) * 0.04)
+
+
+# ---------------------------------------------------------------------------
+# Lateral control, time_indexed: the plan's curvature fed forward
+# ---------------------------------------------------------------------------
+
+
+def test_time_indexed_steers_at_the_plans_curvature_where_the_plan_has_it() -> None:
+    """On the plan, where it has the vehicle now, the time_indexed follower
+    steers at the plan's curvature on to the lookahead point (``atan(L k)``):
+    pure pursuit adds nothing there. Pure pursuit alone steers at the chord's,
+    which on an arc is the arc's too."""
+    config = ControlConfig(longitudinal_controller="time_indexed", max_steer_rate=100.0)
+    radius = 20.0
+    command = TrajectoryFollower(config, mkz_powertrain()).step(
+        _arc(radius, 6.0), Pose.identity(), 6.0, _DT_S, now_us=0
+    )
+    follower = TrajectoryFollower(config, mkz_powertrain())
+    expected = -follower.steer_command(math.atan(config.wheelbase_m / radius), 6.0)
+    assert command.steer == pytest.approx(expected, abs=1e-3)
+
+
+@pytest.mark.parametrize("wheelbase_m", [5.0, None])
+def test_the_follower_steers_by_the_vehicles_own_wheelbase(
+    monkeypatch: pytest.MonkeyPatch, wheelbase_m: float | None
+) -> None:
+    """Read with the vehicle's response, the vehicle's wheelbase is the one a
+    curvature is turned into a wheel angle by (``atan(L k)``), not the
+    config's 2.8 m: by that a vehicle with a longer wheelbase was steered
+    short of every curvature asked, by their ratio, and a bus ran wide of a
+    junction's turn. Without one, the config's still is."""
+    _on_mini_carla(monkeypatch, "1.0.0-mini-carla")
+    steering = VehicleSteering(math.radians(50.0), (), wheelbase_m)
+    monkeypatch.setattr(
+        VehicleSteering, "from_actor", classmethod(lambda cls, actor: steering)
+    )
+    config = ControlConfig(longitudinal_controller="time_indexed", max_steer_rate=100.0)
+    radius = 20.0
+    follower = TrajectoryFollower(config, mkz_powertrain())
+    follower.follow_steering(object())  # type: ignore[arg-type]
+    base = config.wheelbase_m if wheelbase_m is None else wheelbase_m
+    assert follower.wheelbase_m == base
+    command = follower.step(_arc(radius, 6.0), Pose.identity(), 6.0, _DT_S, now_us=0)
+    expected = -follower.steer_command(math.atan(base / radius), 6.0)
+    assert command.steer == pytest.approx(expected, abs=1e-3)
+
+
+def _polyline_arc(
+    radius_m: float, chord_m: float, spacing_m: float, phase_m: float
+) -> list[tuple[float, float]]:
+    """Points every *spacing_m* along a left-hand polyline of *chord_m* chords
+    inscribed in a *radius_m* circle (a route as the runtime publishes it),
+    from the rig origin heading +x, the first chord's vertex *phase_m* back."""
+    step = 2.0 * math.asin(chord_m / (2.0 * radius_m))
+    vertices = [
+        (radius_m * math.sin(k * step), radius_m * (1.0 - math.cos(k * step)))
+        for k in range(200)
+    ]
+    points: list[tuple[float, float]] = []
+    along = phase_m
+    while len(points) < 160:
+        k, into = divmod(along, chord_m)
+        (ax, ay), (bx, by) = vertices[int(k)], vertices[int(k) + 1]
+        u = into / chord_m
+        points.append((ax + u * (bx - ax), ay + u * (by - ay)))
+        along += spacing_m
+    x0, y0 = points[0]
+    return [(x - x0, y - y0) for x, y in points]
+
+
+@pytest.mark.parametrize("phase_m", [0.0, 0.05, 0.1, 0.15, 0.2])
+def test_time_indexed_feeds_forward_the_bend_not_the_polylines_vertices(
+    phase_m: float,
+) -> None:
+    """A plan laid on a polyline (a 20 m radius in 0.25 m chords) and sampled
+    as a walking vehicle's (1.5 m/s, 0.15 m apart) is steered at the radius,
+    wherever its vertices fall among the points: the circle through the
+    lookahead point's neighbours reads each vertex's turn over their spacing
+    (0 to 0.48 /m), not the bend."""
+    config = ControlConfig(longitudinal_controller="time_indexed", max_steer_rate=100.0)
+    radius, speed = 20.0, 1.5
+    plan = _plan(_polyline_arc(radius, 0.25, speed * 0.1, phase_m), speed_mps=speed)
+    command = TrajectoryFollower(config, mkz_powertrain()).step(
+        plan, Pose.identity(), speed, _DT_S, now_us=0
+    )
+    follower = TrajectoryFollower(config, mkz_powertrain())
+    expected = -follower.steer_command(math.atan(config.wheelbase_m / radius), speed)
+    assert command.steer == pytest.approx(expected, abs=0.1 * abs(expected))
+
+
+def test_time_indexed_feeds_the_bend_ahead_forward() -> None:
+    """Where a straight plan starts to bend ahead, at the lookahead point,
+    the follower already steers at that bend, where pure pursuit's chord
+    steers at part of it: it turns in with the plan, not behind it."""
+    # Straight for 3 m, then a 15 m radius: the lookahead point, 4 m ahead
+    # at 6 m/s (the least lookahead), is 1 m into the bend.
+    straight = [(step * 1.0, 0.0) for step in range(4)]
+    radius = 15.0
+    bend = [
+        (
+            3.0 + radius * math.sin(step / radius),
+            radius * (1.0 - math.cos(step / radius)),
+        )
+        for step in range(1, 30)
+    ]
+    plan = _plan(straight + bend, speed_mps=6.0)
+    fed = TrajectoryFollower(
+        ControlConfig(longitudinal_controller="time_indexed", max_steer_rate=100.0),
+        mkz_powertrain(),
+    ).step(plan, Pose.identity(), 6.0, _DT_S, now_us=0)
+    chord = TrajectoryFollower(
+        ControlConfig(longitudinal_controller="pid", max_steer_rate=100.0),
+        mkz_powertrain(),
+    ).step(plan, Pose.identity(), 6.0, _DT_S)
+    assert fed.steer < chord.steer < 0.0
+
+
+def test_time_indexed_steers_into_a_shift_that_bends_back_within_the_lookahead() -> (
+    None
+):
+    """A plan that shifts 2.5 m left over 6 m from where the vehicle is -- out
+    round a stopped road user, laid out anew from the vehicle each step, at a
+    walk -- bends back beyond its middle, inside the least lookahead (4 m).
+    The follower steers left into it, as pure pursuit does, not at the bend
+    back: fed forward from the circle round the lookahead point, it steered
+    right, against the shift, every step, and a bus going round a pedestrian
+    got by well inside the gap its plans kept (sxftr_near_1, Odaiba)."""
+    shift, length, speed = 2.5, 6.0, 2.0
+
+    def across(x: float) -> float:
+        u = min(1.0, x / length)
+        return shift * (10.0 * u**3 - 15.0 * u**4 + 6.0 * u**5)
+
+    plan = _plan(
+        [(step * 0.2, across(step * 0.2)) for step in range(60)], speed_mps=speed
+    )
+    fed = TrajectoryFollower(
+        ControlConfig(longitudinal_controller="time_indexed", max_steer_rate=100.0),
+        mkz_powertrain(),
+    ).step(plan, Pose.identity(), speed, _DT_S, now_us=0)
+    chord = TrajectoryFollower(
+        ControlConfig(longitudinal_controller="pid", max_steer_rate=100.0),
+        mkz_powertrain(),
+    ).step(plan, Pose.identity(), speed, _DT_S)
+    assert chord.steer < 0.0
+    assert fed.steer < 0.5 * chord.steer
+
+
+def test_time_indexed_corrects_off_the_plan_by_pure_pursuit() -> None:
+    """Off the plan, pure pursuit's correction comes on top of the plan's
+    curvature: a vehicle to the right of a straight plan steers left, by as
+    much as pure pursuit asks beyond what it asks on the plan."""
+    config = ControlConfig(longitudinal_controller="time_indexed", max_steer_rate=100.0)
+    right = Pose.from_xyz_yaw(0.0, -0.5, 0.0, 0.0)
+    fed = TrajectoryFollower(config, mkz_powertrain()).step(
+        _straight(6.0), right, 6.0, _DT_S, now_us=0
+    )
+    assert fed.steer < 0.0
+
+
+def test_time_indexed_feedforward_keeps_the_steering_rate_limit() -> None:
+    config = ControlConfig(longitudinal_controller="time_indexed", max_steer_rate=1.0)
+    command = TrajectoryFollower(config, mkz_powertrain()).step(
+        _arc(8.0, 6.0), Pose.identity(), 6.0, _DT_S, now_us=0
+    )
+    assert config.max_steer_rate is not None
+    assert command.steer == pytest.approx(-config.max_steer_rate * _DT_S, abs=1e-9)
+
+
+def test_by_default_the_steer_changes_no_faster_than_the_vehicle_follows_it() -> None:
+    """Unset, ``max_steer_rate`` is the vehicle's: Chaos's steering input
+    rate, which mini-carla follows -- 2.5 /s while the steer's magnitude
+    grows or leaves 0, 5.0 /s while it falls back, and on through 0 at
+    that; set, the rate either way."""
+    from autoware_carla_scenario.driver.control import (  # noqa: PLC0415
+        STEERING_INPUT_RATE_PER_S,
+        rate_limited_steer,
+    )
+
+    assert STEERING_INPUT_RATE_PER_S == (2.5, 5.0)
+    assert ControlConfig().max_steer_rate is None
+    assert rate_limited_steer(0.0, 1.0, 0.05) == pytest.approx(0.125)
+    assert rate_limited_steer(0.0, -1.0, 0.05) == pytest.approx(-0.125)
+    assert rate_limited_steer(0.5, 1.0, 0.05) == pytest.approx(0.625)
+    assert rate_limited_steer(0.5, 0.0, 0.05) == pytest.approx(0.25)
+    assert rate_limited_steer(-0.5, 0.0, 0.05) == pytest.approx(-0.25)
+    assert rate_limited_steer(0.1, -1.0, 0.05) == pytest.approx(-0.15)
+    assert rate_limited_steer(0.5, 0.52, 0.05) == pytest.approx(0.52)
+    assert rate_limited_steer(0.5, 0.0, 0.05, 1.0) == pytest.approx(0.45)
+    follower = _follower(ControlConfig())
+    plan = _plan([(step * 1.0, -step * 3.0) for step in range(21)])
+    command = follower.step(plan, Pose.identity(), 8.0, _DT_S)
+    assert command.steer == pytest.approx(2.5 * _DT_S, abs=1e-9)
+
+
+def test_the_vehicle_steering_is_what_the_driver_plans_by() -> None:
+    """The steering a driver is lent is the vehicle's: its lock, wheelbase
+    and curve, and the rates it follows the steer at; none without a
+    wheelbase."""
+    curve = ((0.0, 1.0), (20.0, 0.9))
+    steering = VehicleSteering(math.radians(70.0), curve, 2.8)
+    assert steering.for_driver() == {
+        "lock_rad": math.radians(70.0),
+        "wheelbase_m": 2.8,
+        "curve": [[0.0, 1.0], [20.0, 0.9]],
+        "input_rate_rise_per_s": 2.5,
+        "input_rate_fall_per_s": 5.0,
+    }
+    assert VehicleSteering(math.radians(70.0), curve).for_driver() is None
+
+
+@pytest.mark.parametrize("speed", [2.5, 4.0, 6.0])
+def test_time_indexed_brakes_as_hard_as_a_plan_stopping_within_the_preview(
+    speed: float,
+) -> None:
+    """A plan braking at 5 m/s² to a stop sooner than ``speed_preview_s`` is read up
+    to where it stops, not spread over the whole preview: read over the preview, a
+    plan stopping in 0.8 s from 4 m/s asked for 4 m/s² of braking, and ever less as
+    the speed fell."""
+    config = ControlConfig(longitudinal_controller="time_indexed")
+    follower = _follower(config)
+    decel, dt = 5.0, 0.1
+    stop_s = speed / decel
+    plan = Trajectory.empty()
+    for k in range(30):
+        t = min(k * dt, stop_s)
+        x = speed * t - 0.5 * decel * t * t
+        plan.append(int(round(k * dt * 1e6)), Pose.from_xyz_yaw(x, 0.0, 0.0, 0.0))
+    command = follower.step(plan, Pose.identity(), speed, 0.05, now_us=0, gear=1)
+    # The chords' mean speeds put the stop up to a step late.
+    assert command.acceleration_mps2 <= -decel * stop_s / (stop_s + dt) + 1e-6
+    assert command.acceleration_mps2 >= -decel - 1e-6
+
+
+def test_time_indexed_stops_a_moving_vehicle_within_a_short_plan() -> None:
+    """A plan reaching less than ``stop_distance_m`` ahead of a vehicle still moving
+    asks it to stop within that reach, not to brake on ``stop_brake`` alone: the stop
+    brake held a standing vehicle and let a moving one run on past where the plan
+    stopped."""
+    config = ControlConfig(longitudinal_controller="time_indexed")
+    follower = _follower(config)
+    speed, reach = 2.0, 0.3
+    plan = Trajectory.empty()
+    for k in range(10):
+        plan.append(
+            int(k * 100_000), Pose.from_xyz_yaw(min(k * 0.1, reach), 0.0, 0.0, 0.0)
+        )
+    command = follower.step(plan, Pose.identity(), speed, 0.05, now_us=0, gear=1)
+    asked = -(speed**2) / (2.0 * reach)
+    assert command.acceleration_mps2 == pytest.approx(asked)
+    assert command.throttle == 0.0
+    assert command.brake >= config.stop_brake
+    assert follower.powertrain is not None
+    assert command.brake == pytest.approx(
+        max(config.stop_brake, follower.powertrain.pedals(asked, speed, 1)[1])
+    )
+
+    standing = follower.step(plan, Pose.identity(), 0.0, 0.05, now_us=0, gear=1)
+    assert standing.brake == config.stop_brake
+    assert standing.acceleration_mps2 == 0.0

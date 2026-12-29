@@ -39,7 +39,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, List, Mapping, Optional, Tuple
+from typing import TYPE_CHECKING, Any, List, Mapping, Optional, Tuple, get_type_hints
 
 import numpy as np
 import numpy.typing as npt
@@ -49,8 +49,10 @@ from ..carla_release import (
     default_steer_exponent,
     server_is_mini_carla,
 )
+from ..utils.polyline import arc_lengths_2d
 from ..utils.powertrain import GRAVITY_MPS2, ChaosPowertrain, follow_wheel_grip
 from .geometry import POSITION_LIMIT_M, Pose, Trajectory, position_within_limit
+from .observation import wheelbase
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -67,6 +69,8 @@ __all__ = [
     "TrajectoryFollower",
     "VehicleCommand",
     "VehicleSteering",
+    "STEERING_INPUT_RATE_PER_S",
+    "rate_limited_steer",
     "plan_velocities",
     "steer_angle",
     "steer_command",
@@ -76,6 +80,10 @@ logger = logging.getLogger(__name__)
 
 #: Denominator guard for divisions by elapsed time or lookahead distance.
 _EPSILON: float = 1e-6
+
+#: A plan's segment covered slower than this, m/s, stands still (:func:`_reference`):
+#: a millimetre a second, rounding in its points' positions.
+_STOPPED_MPS: float = 1e-3
 
 #: The longitudinal controllers :attr:`ControlConfig.longitudinal_controller` names.
 LONGITUDINAL_CONTROLLERS: Tuple[str, str] = ("pid", "time_indexed")
@@ -174,8 +182,12 @@ class ControlConfig:
     linear map.
     """
 
-    max_steer_rate: float = 4.0
-    """Maximum change in normalised steering per second; positive."""
+    max_steer_rate: Optional[float] = None
+    """Maximum change in normalised steering per second, either way; positive.
+
+    ``None`` (the default) steers no faster than the vehicle follows the
+    steer: :data:`STEERING_INPUT_RATE_PER_S`, faster back towards 0 than
+    away from it (:func:`rate_limited_steer`)."""
 
     yaw_rate_ki: float = 3.0
     """Integral feedback on the yaw rate.
@@ -463,7 +475,8 @@ class ControlConfig:
 
     stop_distance_m: float = 0.5
     """``time_indexed``: a plan none of whose points is this far from the vehicle is a
-    request to stand still, and the vehicle is held on :attr:`stop_brake`."""
+    request to stand still: a standing vehicle is held on :attr:`stop_brake`, a moving
+    one brakes to stop within the plan's reach, no less."""
 
     # -- Vehicle interface ----------------------------------------------------------
     throttle_deadband: float = 0.3
@@ -532,6 +545,12 @@ class ControlConfig:
         from ..value_text import shown  # noqa: PLC0415
 
         known = {field.name for field in fields(cls)}
+        # The fields a number or nothing may set (their default: nothing).
+        optional_numbers = {
+            name
+            for name, hint in get_type_hints(cls).items()
+            if hint == Optional[float]
+        }
         aliases = {
             name[: -len("_rad")] + "_deg": name
             for name in known
@@ -575,7 +594,7 @@ class ControlConfig:
                     raise ValueError(f"{key} must be true or false, got {shown(value)}")
             elif isinstance(field_default, int):
                 values[name] = check_whole_number(key, value)
-            elif isinstance(field_default, float):
+            elif isinstance(field_default, float) or name in optional_numbers:
                 values[name] = _config_number(key, value)
         config = cls(**values)
         if config.longitudinal_controller not in LONGITUDINAL_CONTROLLERS:
@@ -610,7 +629,7 @@ class ControlConfig:
             value = getattr(config, name)
             if not 0.0 <= value <= 1.0:
                 raise ValueError(f"{keys[name]} must be in [0, 1], got {value!r}")
-        if config.max_steer_rate <= 0.0:
+        if config.max_steer_rate is not None and config.max_steer_rate <= 0.0:
             raise ValueError(
                 f"max_steer_rate must be positive, got {config.max_steer_rate!r}"
             )
@@ -679,6 +698,49 @@ def steer_command(angle_rad: float, config: ControlConfig) -> float:
     return math.copysign(ratio ** (1.0 / config.steer_exponent), angle_rad)
 
 
+#: How fast a vehicle follows its ``[-1, 1]`` steer, /s: while its magnitude
+#: grows, or from 0, and while it falls back towards 0.  Chaos's steering
+#: input rate, which CARLA's vehicles keep and mini-carla follows
+#: (``STEERING_RATE``, typesafe_carla ``1.7.0-20261221``
+#: ``simulator/src/world.rs:128``; ``interp_input``, ``world.rs:143-148``):
+#: the wheels then turn to the followed input at once.  Unreal Engine 5.8's
+#: ``UChaosVehicleMovementComponent`` sets it so as it is made
+#: (``Engine/Plugins/Experimental/ChaosVehiclesPlugin/Source/ChaosVehicles/
+#: Private/ChaosVehicleMovementComponent.cpp:635-636``, over the 5.0 both
+#: ways ``FVehicleInputRateConfig`` gives itself, ``Public/
+#: ChaosVehicleMovementComponent.h:398``; rising as mini-carla rises,
+#: ``InterpInputValue``, ``.h:401-413``), and CARLA's vehicle changes only
+#: its curve, to linear (``ACarlaWheeledVehicle``, carla-ue58 ``Unreal/
+#: CarlaUnreal/Plugins/Carla/Source/Carla/Vehicle/CarlaWheeledVehicle.cpp:
+#: 166``).  The tracker steers no
+#: faster (:func:`rate_limited_steer`), and the driver plans the path to bend
+#: no faster (:meth:`VehicleSteering.for_driver`).
+STEERING_INPUT_RATE_PER_S: Tuple[float, float] = (2.5, 5.0)
+
+
+def rate_limited_steer(
+    previous: float, target: float, dt_s: float, max_rate: Optional[float] = None
+) -> float:
+    """*target*, from *previous*, moved no further than a step of *dt_s* allows:
+    *max_rate* per second either way, or with ``None``
+    :data:`STEERING_INPUT_RATE_PER_S` -- the rising rate while the magnitude
+    grows or leaves 0, the falling one while it shrinks -- as the vehicle
+    follows its steer (``interp_input``)."""
+    dt = max(dt_s, 0.0)
+    if dt == 0.0:
+        return target
+    delta = target - previous
+    if max_rate is None:
+        rise, fall = STEERING_INPUT_RATE_PER_S
+        rising = ((delta > 0.0) == (previous > 0.0)) or (
+            delta != 0.0 and previous == 0.0
+        )
+        step = dt * (rise if rising else fall)
+    else:
+        step = dt * max_rate
+    return previous + float(np.clip(delta, -step, step))
+
+
 def steer_angle(command: float, config: ControlConfig) -> float:
     """Inverse of :func:`steer_command`: the wheel angle a steer gives."""
     ratio = min(1.0, abs(command)) ** config.steer_exponent
@@ -694,7 +756,8 @@ class VehicleSteering:
     mini-carla turns its wheels this way (0.15.1: 70 degrees, the curve
     ``(0, 1), (20, 0.9), (60, 0.8), (120, 0.7)`` in km/h), not as CARLA 1.0's
     MKZ, which :class:`ControlConfig`'s default map is measured on
-    (:meth:`TrajectoryFollower.follow_steering`).
+    (:meth:`TrajectoryFollower.follow_steering`), following the steer at
+    :data:`STEERING_INPUT_RATE_PER_S`.
     """
 
     max_steer_angle_rad: float
@@ -704,6 +767,26 @@ class VehicleSteering:
     curve: Tuple[Tuple[float, float], ...] = ()
     """``steering_curve``: ``(speed km/h, factor)`` pairs in increasing speed,
     linearly interpolated and held beyond the ends; empty is a factor of 1."""
+
+    wheelbase_m: Optional[float] = None
+    """Front axle to rear, from the wheels' positions
+    (:func:`~.observation.wheelbase`); ``None`` where they say nothing."""
+
+    def for_driver(self) -> Optional[dict[str, Any]]:
+        """This steering as a driver plans by it -- stl_driver's ``Steering``,
+        by field: the lock, the wheelbase, the curve and the rates the
+        vehicle follows the steer at (:data:`STEERING_INPUT_RATE_PER_S`) --
+        or ``None`` without a wheelbase."""
+        if self.wheelbase_m is None:
+            return None
+        rise, fall = STEERING_INPUT_RATE_PER_S
+        return {
+            "lock_rad": self.max_steer_angle_rad,
+            "wheelbase_m": self.wheelbase_m,
+            "curve": [list(point) for point in self.curve],
+            "input_rate_rise_per_s": rise,
+            "input_rate_fall_per_s": fall,
+        }
 
     @classmethod
     def from_actor(cls, actor: "carla.Actor") -> Optional["VehicleSteering"]:
@@ -723,7 +806,11 @@ class VehicleSteering:
         curve = tuple(
             sorted(point for point in curve if all(map(math.isfinite, point)))
         )
-        return cls(math.radians(max_steer_deg), curve)
+        try:
+            base = wheelbase(actor, physics)
+        except Exception:  # noqa: BLE001 - a fake actor's transform may be missing
+            base = None
+        return cls(math.radians(max_steer_deg), curve, base)
 
     def full_lock_rad(self, speed_mps: float) -> float:
         """The wheel angle full steer gives at *speed_mps*, rad."""
@@ -1276,6 +1363,7 @@ class TrajectoryFollower:
     _last_given: Optional[List[float]]
     _last_given_accelerations: Optional[List[float]]
     _started: bool
+    _engine_rpm: Optional[float]
     # How many non-finite plans, measurements and commands were refused (the log's
     # rate limit); not cleared by reset().
     _non_finite: int
@@ -1409,6 +1497,20 @@ class TrajectoryFollower:
         (:meth:`follow_steering`), or ``None``: the config's map."""
         return self._steering
 
+    @property
+    def wheelbase_m(self) -> float:
+        """The wheelbase the pure pursuit law and the yaw rate trim turn a
+        curvature into a wheel angle by: the vehicle's own, where
+        :meth:`follow_steering` read one with it, else the config's
+        (``wheelbase_m``).  With the config's 2.8 m a vehicle with a longer
+        wheelbase was steered short of every curvature asked, by their
+        ratio: a bus in a junction's turn ran wide of its route and stopped
+        across it."""
+        steering = self._steering
+        if steering is not None and steering.wheelbase_m is not None:
+            return steering.wheelbase_m
+        return self._config.wheelbase_m
+
     def steer_command(self, angle_rad: float, speed_mps: float) -> float:
         """The ``[-1, 1]`` steer that turns this follower's vehicle's wheels by
         *angle_rad* at *speed_mps*: the vehicle's own response where
@@ -1473,6 +1575,7 @@ class TrajectoryFollower:
         self._last_given = None
         self._last_given_accelerations = None
         self._started = False
+        self._engine_rpm = None
 
     # ------------------------------------------------------------------
     # Control
@@ -1577,6 +1680,13 @@ class TrajectoryFollower:
         if yaw_rate_rps is not None and not math.isfinite(yaw_rate_rps):
             self._refuse_non_finite("yaw rate")
             yaw_rate_rps = None
+        # Where the engine is, lagging the wheels as Chaos has it, for the pedals
+        # (ChaosPowertrain.engine_rpm_after; a stand-in powertrain may not say).
+        engine_rpm_after = getattr(self.powertrain, "engine_rpm_after", None)
+        if engine_rpm_after is not None:
+            self._engine_rpm = engine_rpm_after(
+                self._engine_rpm, max(current_speed_mps, 0.0), gear, dt_s
+            )
         if time_indexed:
             self._last_plan = plan_in_local
             command = self._step_time_indexed(
@@ -1683,6 +1793,32 @@ class TrajectoryFollower:
         self.reset()
         return VehicleCommand(throttle=0.0, steer=0.0, brake=self._config.stop_brake)
 
+    def _stop_within(
+        self, reach_m: float, current_speed_mps: float, gear: int
+    ) -> VehicleCommand:
+        """Hold still (:meth:`_hold_still`), or, for a vehicle still moving
+        (:attr:`ControlConfig.standstill_speed_mps` or faster), stop within the
+        *reach_m* its plan has left: ``v² / (2 · reach)`` of braking, never less
+        than :attr:`ControlConfig.stop_brake`, the steering held where it was.
+
+        The stop brake alone holds a standing vehicle, not a moving one to its
+        plan: a plan stopping 0.33 m ahead of a vehicle at 2.1 m/s asks for 6.8 m/s²,
+        and the stop brake gave a truck 3.7.
+        """
+        if current_speed_mps < self._config.standstill_speed_mps:
+            return self._hold_still()
+        steer = self._previous_steer
+        asked = -(current_speed_mps**2) / (2.0 * max(reach_m, _EPSILON))
+        _, brake = self._pedals(asked, current_speed_mps, gear)
+        self.reset()
+        self._previous_steer = steer
+        return VehicleCommand(
+            throttle=0.0,
+            steer=steer,
+            brake=max(brake, self._config.stop_brake),
+            acceleration_mps2=asked,
+        )
+
     def _fallback(self) -> VehicleCommand:
         """The command for a step that could not be computed: no throttle, the stop
         brake, and the steering held where it was (not snapped to straight at
@@ -1770,22 +1906,126 @@ class TrajectoryFollower:
             return None
         return candidates[index]
 
-    def _lateral(
-        self,
-        target: npt.NDArray[np.float64],
-        speed_mps: float,
-        dt_s: float,
-        yaw_rate_rps: Optional[float],
-    ) -> float:
-        """Return the normalised steering command for *target*, rate limited."""
+    def _pursuit_curvature(self, target: npt.NDArray[np.float64]) -> float:
+        """Pure pursuit's curvature to *target*, from the rig origin along +x."""
         # A target nearer than the least lookahead (a short plan's end) is pursued
         # as if it were that far: its direction alone, not its nearness, sets the turn.
         distance = max(
             float(np.linalg.norm(target[:2])), self._config.min_lookahead_m, _EPSILON
         )
         alpha = math.atan2(float(target[1]), float(target[0]))
-        curvature = 2.0 * math.sin(alpha) / distance
-        angle = math.atan(self._config.wheelbase_m * curvature)
+        return 2.0 * math.sin(alpha) / distance
+
+    def _feedforward(
+        self,
+        plan_in_rig: Trajectory,
+        pursued: npt.NDArray[np.float64],
+        target: npt.NDArray[np.float64],
+        now_us: Optional[int],
+    ) -> Optional[Tuple[float, float]]:
+        """``(the plan's curvature between where it has the vehicle now and the
+        lookahead point, pure pursuit's curvature from where the plan has the
+        vehicle now)``, rig frame; ``None`` where the plan's points there are too
+        close together to bend (a plan at rest), or the target is not one of them,
+        or is not ahead of where the plan has the vehicle.
+
+        The curvature is the circle's through where the plan has the vehicle now,
+        the plan's point halfway along from there to the target, and the target:
+        the path's bend over the stretch pure pursuit looks across. Not the
+        circle through the target's neighbours: a plan is laid on a polyline (the
+        route the runtime publishes, its table), whose bend is all at its
+        vertices, and its points are as close as the vehicle is slow -- a few
+        centimetres at a walk -- so three neighbours either straddle a vertex or
+        not, and read its turn over their spacing or nothing. On a 20 m radius
+        taken in 0.25 m chords, at 1 to 2 m/s, they read 0 to 0.48 /m, steering
+        the vehicle inside a right turn by 11 m (#4371's oncoming right turn,
+        ``axftr_onc``), where the circle over the lookahead reads 0.03 to
+        0.07 /m.
+
+        Nor the circle centred on the target, over the lookahead either side of
+        it: that is the bend the plan makes a lookahead on, which at the least
+        lookahead (4 m) and a walk is the bend 2 s on. A plan that shifts across
+        within it -- out round a stopped road user, as a driver lays it out
+        anew from the vehicle each step -- bends back beyond its middle, and
+        the circle there reads the bend back. On the plan, pure pursuit adds
+        nothing to it, so the vehicle was steered against the shift every step,
+        and a bus going round a pedestrian got by well inside the gap its plans
+        kept (sxftr_near_1, Odaiba). A plan laid out for the vehicle's
+        steering (``VehicleSteering.for_driver``) bends no faster than the
+        steering follows, so the bend from where the vehicle is on is one it
+        can steer now.
+
+        The first is what the vehicle is steered at (``atan(L k)``); pure pursuit
+        then adds only what it asks beyond what it would ask were the vehicle where
+        the plan has it now -- the feedback, 0 on the plan. Pure pursuit alone
+        steers at the chord to the lookahead point, tangent to the vehicle's
+        heading, which bends only as far as the path has bent by the time it gets
+        there: a path that starts to bend is steered into late, behind the plan's
+        heading.
+        """
+        matches = np.flatnonzero(np.all(pursued == target, axis=1))
+        if pursued.shape[0] < 3 or not matches.size:
+            return None
+        i = int(matches[0])
+        if now_us is None:
+            now_us = plan_in_rig.timestamps_us[0]
+        pose = plan_in_rig.interpolate(now_us)
+        if pose is None:
+            return None
+        heading = pose.rotation.apply([1.0, 0.0, 0.0])[:2]
+        norm = float(np.linalg.norm(heading))
+        if norm < _EPSILON:
+            return None
+        heading = heading / norm
+        along = arc_lengths_2d(pursued[:, :2])
+        stamps = np.asarray(plan_in_rig.timestamps_us, dtype=np.float64)
+        along_now = float(np.interp(float(now_us), stamps, along))
+        # Where the plan has the vehicle now, in the frame `_pursued` puts the
+        # points in, and the point halfway along from there to the target.
+        origin = self._pursuit_origin_m
+        a = pose.position[:2] - np.array([origin, 0.0])
+        half = 0.5 * (along_now + along[i])
+        middle = int(np.argmin(np.abs(along - half)))
+        if not along_now < along[middle] < along[i]:
+            return None
+        b, c = pursued[middle, :2], pursued[i, :2]
+        ab, bc, ca = (
+            float(np.linalg.norm(b - a)),
+            float(np.linalg.norm(c - b)),
+            float(np.linalg.norm(a - c)),
+        )
+        if min(ab, bc, ca) < _EPSILON:
+            return None
+        # The circle through three points: 2 sin(angle at b) / |ca|, signed left.
+        cross = float((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]))
+        path_curvature = 2.0 * cross / (ab * bc * ca)
+        # Where pure pursuit steers from, on the plan's vehicle, in that frame.
+        source = pose.position[:2] + origin * heading - np.array([origin, 0.0])
+        rel = target[:2] - source
+        seen = np.array(
+            [
+                heading[0] * rel[0] + heading[1] * rel[1],
+                heading[0] * rel[1] - heading[1] * rel[0],
+            ]
+        )
+        return path_curvature, self._pursuit_curvature(seen)
+
+    def _lateral(
+        self,
+        target: npt.NDArray[np.float64],
+        speed_mps: float,
+        dt_s: float,
+        yaw_rate_rps: Optional[float],
+        feedforward: Optional[Tuple[float, float]] = None,
+    ) -> float:
+        """Return the normalised steering command for *target*, rate limited: pure
+        pursuit's, or, with *feedforward* (`_feedforward`), the plan's curvature
+        with pure pursuit's correction on top."""
+        curvature = self._pursuit_curvature(target)
+        if feedforward is not None:
+            path_curvature, on_plan = feedforward
+            curvature = path_curvature + (curvature - on_plan)
+        angle = math.atan(self.wheelbase_m * curvature)
         if yaw_rate_rps is not None:
             angle += self._yaw_rate_feedback(speed_mps, yaw_rate_rps, curvature, dt_s)
         if not math.isfinite(angle):
@@ -1795,13 +2035,9 @@ class TrajectoryFollower:
         # Rig frame is right-handed (positive angle = left); CARLA steers positive right.
         command = -self.steer_command(angle, speed_mps)
 
-        max_delta = self._config.max_steer_rate * max(dt_s, 0.0)
-        if max_delta > 0.0:
-            lower, upper = (
-                self._previous_steer - max_delta,
-                self._previous_steer + max_delta,
-            )
-            command = float(np.clip(command, lower, upper))
+        command = rate_limited_steer(
+            self._previous_steer, command, dt_s, self._config.max_steer_rate
+        )
         self._previous_steer = command
         return command
 
@@ -1820,7 +2056,7 @@ class TrajectoryFollower:
             return self._yaw_rate_trim
         # The yaw-rate error as a steering angle: what the bicycle model says it would
         # take to turn by the missing yaw rate.
-        error = config.wheelbase_m * (asked - yaw_rate_rps / speed_mps)
+        error = self.wheelbase_m * (asked - yaw_rate_rps / speed_mps)
         limit = config.yaw_rate_trim_limit_rad
         self._yaw_rate_trim = _finite_or(
             float(
@@ -1852,7 +2088,9 @@ class TrajectoryFollower:
             raise RuntimeError(
                 "TrajectoryFollower has no powertrain to turn accelerations into pedals"
             )
-        throttle, brake = self.powertrain.pedals(acceleration, current_speed_mps, gear)
+        throttle, brake = self.powertrain.pedals(
+            acceleration, current_speed_mps, gear, self._engine_rpm
+        )
         if current_speed_mps < self._config.standstill_speed_mps and acceleration > 0.0:
             throttle = max(throttle, self._config.throttle_deadband)
         return throttle, brake
@@ -2463,15 +2701,18 @@ class TrajectoryFollower:
         plan_in_rig = plan_in_local.transform(pose_local_to_rig.inverse())
         points = plan_in_rig.positions
 
-        if _reach_m(points) < self._config.stop_distance_m:
-            return self._hold_still()
-        target = self._lookahead_point(
-            self._pursued(points), self._lookahead_m(current_speed_mps)
-        )
+        reach_m = _reach_m(points)
+        if reach_m < self._config.stop_distance_m:
+            return self._stop_within(reach_m, current_speed_mps, gear)
+        pursued = self._pursued(points)
+        target = self._lookahead_point(pursued, self._lookahead_m(current_speed_mps))
         if target is None:
-            return self._hold_still()
+            return self._stop_within(reach_m, current_speed_mps, gear)
 
-        steer = self._lateral(target, current_speed_mps, dt_s, yaw_rate_rps)
+        feedforward = self._feedforward(plan_in_rig, pursued, target, now_us)
+        steer = self._lateral(
+            target, current_speed_mps, dt_s, yaw_rate_rps, feedforward
+        )
         asked, target_speed = self._time_indexed_longitudinal(
             plan_in_rig, now_us, current_speed_mps, dt_s
         )
@@ -2553,8 +2794,14 @@ def _reference(
     """Where the plan has the vehicle at *now_us*: ``(speed, acceleration, gap)``.
 
     The speed is the plan's at that instant, the acceleration its mean over the
-    next *preview_s*, and the gap how far along the plan that point is ahead of
-    the rig origin (negative behind), in metres.
+    next *preview_s* -- or, where the plan comes to a stop sooner, up to where it
+    stops -- and the gap how far along the plan that point is ahead of the rig
+    origin (negative behind), in metres.
+
+    Read over the whole preview, a plan braking to a stop within it asks for only
+    the speed it has to lose spread over the preview: a vehicle braking at 7 m/s²
+    from 4 m/s, a stop 0.6 s off, was asked for 4 m/s², and as its speed fell, for
+    less still, and it ran on into what the plan stopped short of.
     """
     times_s = (
         np.asarray(plan_in_rig.timestamps_us, dtype=np.float64)
@@ -2574,10 +2821,19 @@ def _reference(
     now_s = float(np.clip(now_s, 0.0, times_s[-1]))
     ahead_s = min(now_s + preview_s, float(times_s[-1]))
     speed = float(np.interp(now_s, middles, speeds))
+    ahead_speed = float(np.interp(ahead_s, middles, speeds))
+    # The first segment from now on that stands still: the plan has stopped by
+    # its start, the end of the last one it moves on.
+    starts_s = times_s[:-1][moving]
+    stops = np.nonzero((starts_s >= now_s) & (speeds <= _STOPPED_MPS))[0]
+    if speed > _STOPPED_MPS and stops.size and starts_s[stops[0]] < ahead_s:
+        stop_s = float(starts_s[stops[0]])
+        # Stopping right now: read up to the middle of the standing segment.
+        if stop_s - now_s <= _EPSILON:
+            stop_s = float(middles[stops[0]])
+        ahead_s, ahead_speed = stop_s, 0.0
     acceleration = (
-        (float(np.interp(ahead_s, middles, speeds)) - speed) / (ahead_s - now_s)
-        if ahead_s - now_s > _EPSILON
-        else 0.0
+        (ahead_speed - speed) / (ahead_s - now_s) if ahead_s - now_s > _EPSILON else 0.0
     )
 
     # The rig origin's projection onto the plan, as a distance along it.

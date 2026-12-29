@@ -10,8 +10,11 @@ vehicle's :class:`carla.VehiclePhysicsControl` alone, read off that source:
   ``max_rpm / 20`` from 0 up to ``max_rpm`` -- 21 samples, or 20 where UE's float32
   loop overshoots the last one (about a third of integer ``max_rpm`` values, 1003
   among them) -- normalised by its largest key and scaled to
-  ``max_torque`` (``FillEngineSetup``).  In gear, the rpm is the wheels' times the gear
-  ratio, held within ``[idle_rpm, max_rpm]``.
+  ``max_torque`` (``FillEngineSetup``).  In gear, the rpm closes on the wheels' times
+  the gear ratio, held within ``[idle_rpm, max_rpm]``, at 4 per second
+  (``FSimpleEngineSim::Simulate``; :data:`ENGINE_SPEED_RATE_PER_S`): speeding up, it
+  lags them, and where the curve falls with rpm the engine pushes harder than at the
+  speed the car is at.
 * **Gearbox.**  Torque reaches the driven wheels times the gear's ratio, the final
   ratio and the transmission efficiency, shared evenly between them.  The automatic
   box changes up at ``change_up_rpm`` and down at ``change_down_rpm``, passing
@@ -73,6 +76,15 @@ _TRACTION_SCALING: float = 0.98
 #: The friction of Town10's road surface, fitted to an MKZ's full-throttle pull-away.
 #: The road's physical material is not readable through CARLA's API.
 DEFAULT_ROAD_FRICTION: float = 0.41
+
+#: How fast an engine in gear closes on the speed the wheels turn it at, per second:
+#: ``FSimpleEngineSim::Simulate`` moves its speed ``(TargetSpeed - Omega) * 4.0f *
+#: DeltaTime`` towards the wheels' each step (``EngineSystem.cpp``), the target set by
+#: ``SetEngineRPM`` from the driven wheels' rpm through the gearbox.  The torque is
+#: read at that lagging speed: speeding up, the engine turns slower than the wheels
+#: would have it, and where its torque falls with rpm it pushes harder than at the
+#: speed the car is at.
+ENGINE_SPEED_RATE_PER_S: float = 4.0
 
 #: A throttle too small to push the car (its square is 1e-4) that still takes engine
 #: braking off and keeps the gearbox in gear: Chaos engine-brakes only at a throttle
@@ -307,11 +319,46 @@ class ChaosPowertrain:
     def _engine_rpm(self, speed_mps: float, ratio: float) -> float:
         return min(max(self._wheel_rpm(speed_mps) * ratio, self.idle_rpm), self.max_rpm)
 
-    def _drive_force(self, throttle: float, speed_mps: float, ratio: float) -> float:
-        """Force the driven wheels push with at *throttle*, grip-limited, N."""
+    def _rpm_or_wheels(
+        self, engine_rpm: float | None, speed_mps: float, ratio: float
+    ) -> float:
+        """*engine_rpm*, or (``None``) the rpm the wheels turn the engine at."""
+        return self._engine_rpm(speed_mps, ratio) if engine_rpm is None else engine_rpm
+
+    def engine_rpm_after(
+        self,
+        engine_rpm: float | None,
+        speed_mps: float,
+        gear: int,
+        dt_s: float,
+    ) -> float:
+        """The engine's rpm *dt_s* after it was at *engine_rpm*, the car at
+        *speed_mps* in *gear*: closing on the rpm the wheels turn it at at
+        :data:`ENGINE_SPEED_RATE_PER_S`.  ``None`` (not known yet) takes the
+        wheels' rpm, the engine settled."""
+        target = self._engine_rpm(speed_mps, self._ratio(gear))
+        if engine_rpm is None or not math.isfinite(engine_rpm):
+            return target
+        if not dt_s > 0.0:
+            return engine_rpm
+        closed = target + (engine_rpm - target) * math.exp(
+            -ENGINE_SPEED_RATE_PER_S * dt_s
+        )
+        return min(max(closed, self.idle_rpm), self.max_rpm)
+
+    def _drive_force(
+        self,
+        throttle: float,
+        speed_mps: float,
+        ratio: float,
+        engine_rpm: float | None = None,
+    ) -> float:
+        """Force the driven wheels push with at *throttle*, grip-limited, N; the
+        engine at *engine_rpm*, or (``None``) at the wheels' rpm."""
         if self._wheel_rpm(speed_mps) * ratio > self.max_rpm:
             return 0.0  # past the engine's top rpm Chaos cuts the drive
-        torque = throttle**2 * self.engine_torque(self._engine_rpm(speed_mps, ratio))
+        rpm = self._rpm_or_wheels(engine_rpm, speed_mps, ratio)
+        torque = throttle**2 * self.engine_torque(rpm)
         per_wheel = (
             torque * ratio * self.transmission_efficiency / len(self.driven_wheels)
         )
@@ -333,9 +380,16 @@ class ChaosPowertrain:
     # -- forward and inverse ---------------------------------------------------------
 
     def acceleration(
-        self, speed_mps: float, throttle: float, brake: float, gear: int
+        self,
+        speed_mps: float,
+        throttle: float,
+        brake: float,
+        gear: int,
+        engine_rpm: float | None = None,
     ) -> float:
-        """Settled acceleration at *speed_mps* in *gear* with these pedals, m/s².
+        """Settled acceleration at *speed_mps* in *gear* with these pedals, m/s²:
+        the engine at *engine_rpm* (:meth:`engine_rpm_after`), or with ``None`` at
+        the rpm the wheels turn it at.
 
         Forward travel only; a standing car is taken to stay put under the brakes.
         """
@@ -355,9 +409,9 @@ class ChaosPowertrain:
             if throttle < 1e-8
             else 0.0
         )
-        drive_per_wheel = self._drive_force(throttle, speed_mps, ratio) / len(
-            self.driven_wheels
-        )
+        drive_per_wheel = self._drive_force(
+            throttle, speed_mps, ratio, engine_rpm
+        ) / len(self.driven_wheels)
         force = 0.0
         for index, brake_torque in enumerate(self.wheel_brake_torques_nm):
             driven = index in self.driven_wheels
@@ -371,9 +425,15 @@ class ChaosPowertrain:
         return (force - drag) / self.mass_kg
 
     def pedals(
-        self, acceleration: float, speed_mps: float, gear: int
+        self,
+        acceleration: float,
+        speed_mps: float,
+        gear: int,
+        engine_rpm: float | None = None,
     ) -> Tuple[float, float]:
-        """``(throttle, brake)`` that settle at *acceleration* at *speed_mps* in *gear*.
+        """``(throttle, brake)`` that settle at *acceleration* at *speed_mps* in *gear*,
+        the engine at *engine_rpm* (:meth:`engine_rpm_after`), or with ``None`` at
+        the rpm the wheels turn it at.
 
         Slowing down is left to the brakes: the throttle stays at
         :data:`CREEP_THROTTLE`, which pushes nothing but keeps the gear in and the
@@ -385,15 +445,12 @@ class ChaosPowertrain:
         if force <= 0.0:
             return CREEP_THROTTLE, min(-force / self._full_brake_force(), 1.0)
         ratio = self._ratio(gear)
-        full = self._drive_force(1.0, speed, ratio)
+        full = self._drive_force(1.0, speed, ratio, engine_rpm)
         if full <= force:
             return 1.0, 0.0
         # Below the grip limit the drive force goes with the throttle's square.
-        ungripped = (
-            self.engine_torque(self._engine_rpm(speed, ratio))
-            * ratio
-            * self.transmission_efficiency
-        )
+        rpm = self._rpm_or_wheels(engine_rpm, speed, ratio)
+        ungripped = self.engine_torque(rpm) * ratio * self.transmission_efficiency
         throttle = math.sqrt(force * self.wheel_radius_m / ungripped)
         return max(min(throttle, 1.0), CREEP_THROTTLE), 0.0
 

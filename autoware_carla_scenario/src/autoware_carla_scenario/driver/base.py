@@ -1263,6 +1263,7 @@ class BaseEgoDriverClient(ABC):
         *,
         rear_axle_offset_m: float = 0.0,
         box: Optional["EgoBox"] = None,
+        steering: Optional[Mapping[str, Any]] = None,
     ) -> None:
         """Open a rollout session with the policy.
 
@@ -1277,8 +1278,34 @@ class BaseEgoDriverClient(ABC):
                 (:func:`~autoware_carla_scenario.driver.observation.ego_box`),
                 declared as the vehicle's ``bounding_box`` and
                 ``rig_to_bounding_box``; ``None`` declares none.
+            steering: The ego's steering as a driver plans by it
+                (:meth:`~autoware_carla_scenario.driver.control.VehicleSteering.for_driver`).
+                The egodriver contract carries none, so it is lent to a policy
+                this run serves itself that takes it
+                (``lend_vehicle_steering``); ``None`` lends none.
         """
         ...
+
+    def lend_vehicle_type(self, session_uuid: str, vehicle_type: str) -> None:  # noqa: B027
+        """Tell the policy the CARLA blueprint of session *session_uuid*'s
+        ego, before :meth:`start_session` opens it.
+
+        The egodriver contract carries none, so a client lends it to a
+        policy its run serves itself that takes it (``lend_vehicle_type``,
+        stl_driver's, which drives the vehicle by the tracking errors
+        measured for it). This one lends nothing; a client that cannot lend
+        it need not override this.
+        """
+
+    def lend_session_timing(  # noqa: B027
+        self, session_uuid: str, replan_period_s: float, tick_s: float
+    ) -> None:
+        """Tell the policy session *session_uuid*'s timing -- the period it
+        is asked for plans at and the simulation tick, s -- before
+        :meth:`start_session` opens it, as :meth:`lend_vehicle_type` lends
+        the ego's blueprint (``lend_session_timing``, stl_driver's, which
+        reckons the ego's response time from it). This one lends nothing.
+        """
 
     @abstractmethod
     def submit_route(

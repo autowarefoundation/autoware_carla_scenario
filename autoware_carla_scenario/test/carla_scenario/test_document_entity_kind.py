@@ -604,6 +604,19 @@ def test_the_prop_case_runs_on_mini_carla_and_is_named_by_its_role(
     # Holds as soon as the box stands anywhere near: what is checked is that
     # the condition finds it, not how the ego drives up to it.
     raw["assertions"]["pass"][0]["params"]["distance"] = 200.0
+    # The STL driver drives the ego only as a specified vehicle, against the
+    # bounds of the road users the document may place: made up, no vehicle's
+    # and no one's (the preview refuses a document without them).
+    raw["entities"][0]["specified_vehicle"] = {
+        "length_m": 3.8,
+        "width_m": 1.8,
+        "minimum_turning_radius_m": 5.0,
+    }
+    raw["parameters"] += [
+        {"name": f"{kind}_{bound}", "default": 1.0, "min": 0.0, "max": 1.0}
+        for kind in ("vehicle", "bicycle", "pedestrian")
+        for bound in ("lateral_speed_max_mps", "decel_max_mps2")
+    ]
     doc_path = tmp_path / "doc.yaml"
     doc_path.write_text(dump_document_yaml(_document(raw)), encoding="utf-8")
     done = subprocess.run(

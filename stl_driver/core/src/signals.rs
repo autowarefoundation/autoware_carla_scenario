@@ -96,7 +96,10 @@ pub mod col {
     pub const ACCEL: usize = 1;
     /// Longitudinal jerk, m/s^3.
     pub const JERK: usize = 2;
-    /// Signed offset from the route centreline, positive left, m.
+    /// Signed offset from the route centreline, positive left, m; while a
+    /// pass is under way, past the lane's half width, as `lane_keeping`
+    /// reads it against the road the pass was granted
+    /// ([`crate::rollout::lane_offset`]).
     pub const LATERAL_OFFSET: usize = 3;
     /// Lateral acceleration implied by the planned path, m/s^2.
     pub const LATERAL_ACCEL: usize = 4;
@@ -133,7 +136,13 @@ pub mod col {
     /// `+gate_magnitude` while a pedestrian is at that crosswalk, `-gate`
     /// else.
     pub const CROSSWALK_GATE: usize = 18;
-    pub const N_COLUMNS: usize = 19;
+    /// Bumper-to-bumper gap to the lead less the RSS safe distance at the
+    /// lead's own speed -- the distance following it takes -- m; what
+    /// `makes_progress` is gated on. The plan's own speed is no part of it: a
+    /// plan heading at a vehicle fast enough to eat into `HEADWAY_SLACK`
+    /// made itself obstructed, and the rule asked it for nothing.
+    pub const LEAD_ROOM: usize = 19;
+    pub const N_COLUMNS: usize = 20;
 }
 
 /// The driving signal's column names, in column order: what a predicate in
@@ -158,6 +167,7 @@ pub const DRIVING_COLUMNS: [&str; col::N_COLUMNS] = [
     "sign_gate",
     "crosswalk_slack",
     "crosswalk_gate",
+    "lead_room",
 ];
 
 /// Squash a distance-like quantity into `(-cap, cap)`, smoothly: within a
@@ -180,7 +190,7 @@ pub fn signal_from_columns(columns: &[(&str, Vec<f64>)]) -> Signal<f64> {
     );
     let defaults = [
         8.0, 0.0, 0.0, 0.0, 0.0, 50.0, 50.0, 50.0, -20.0, 50.0, 10.0, 5.0, 50.0, 50.0, 5.0, 50.0,
-        -20.0, 50.0, -20.0,
+        -20.0, 50.0, -20.0, 50.0,
     ];
     let mut signal = Signal::<f64>::filled(n_steps, col::N_COLUMNS, 0.0);
     for t in 0..n_steps {

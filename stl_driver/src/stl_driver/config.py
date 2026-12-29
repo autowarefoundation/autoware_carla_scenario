@@ -27,16 +27,24 @@ from stl_driver import _core
 
 __all__ = [
     "ACCEL_TRACKING_ERROR_MPS2",
+    "EGO_TRACKING_ERROR_M",
+    "ACTUATION_LAG_S",
     "Crosswalk",
     "Horizon",
     "Limits",
     "OptimizerConfig",
+    "KeepLateral",
     "Passing",
+    "RoadUsers",
     "STLDriverConfig",
+    "Steering",
     "Signalling",
     "StopSign",
     "Turning",
+    "MEASURE_ERRORS",
     "accel_tracking_error_mps2",
+    "ego_tracking_error_m",
+    "actuation_lag_s",
     "config_from_json",
     "config_from_mapping",
     "config_to_json",
@@ -53,34 +61,170 @@ _DEFAULTS: dict[str, Any] = json.loads(_core.config_defaults())
 #: blueprint, on mini-carla / CARLA 1.0 under the ACS ``time_indexed`` tracker.
 #: How far a vehicle's acceleration strays from the plan's is a property of
 #: the vehicle (its mass, powertrain and brakes, as the tracker's inverse model
-#: meets them), so a run driving another vehicle sets that vehicle's value,
-#: not the default. The statistic is the one the default was measured with
-#: (#4293): per run, the most the acceleration CARLA reports, along the
-#: heading flattened to the ground, stayed above the plan's ceiling (below its
+#: meets them), so a run driving a vehicle sets that vehicle's value. The
+#: statistic is the one first measured for the mini.cooper (#4293): per run,
+#: the most the acceleration CARLA reports, along the heading flattened to the
+#: ground, stayed above the plan's ceiling (below its
 #: floor) for 0.5 s on end -- the rolling minimum (maximum) over the 11 ticks
 #: a 0.5 s persistence spans -- leaving out the windows where a plan in force
 #: was the fallback plan or itself broke ``comfort``; the value is the largest
 #: over the runs that reached the ceiling or the floor.
 #:
-#: * ``vehicle.mini.cooper``: 0.054, 67 of 126 runs pinned at the ceiling
-#:   (the default).
-#: * ``vehicle.fuso.mitsubishi``: 0.060, 90 of 152 runs of 16 ontoweave
-#:   documents reached the ceiling (median 0.012; one run at 0.060, the rest
-#:   at most 0.023); 2 reached the floor, neither past it (#4321).
+#: Each value is the largest any pass measured on this driver, checked by a
+#: further pass driven at that value that measured no more (a fixed point:
+#: the value bounds the plan the vehicle is then driven by). Each pass is
+#: 116 runs of 8 scenario documents (2 samples of each case).
+#:
+#: * ``vehicle.mini.cooper``: 0.047, two passes (81 of 116 runs at the
+#:   ceiling, 3 at the floor, in the last).
+#: * ``vehicle.fuso.mitsubishi``: 0.037, the three passes (82 of 116 runs at
+#:   the ceiling, 2 at the floor, in the last).
+#:
+#: No vehicle's is another's, so the setting has no default: a session fills
+#: it from here by the ego's blueprint (`EgoPolicy.lend_vehicle_type`), and
+#: a vehicle not here is driven only with its value given per run
+#: (``limits.accel_tracking_error_mps2``, measured with ``MEASURE_ERRORS
+#: accel``); `STLDriverConfig.check_ego` refuses it otherwise, and
+#: `accel_tracking_error_mps2` refuses it.
 ACCEL_TRACKING_ERROR_MPS2: Mapping[str, float] = MappingProxyType(
     {
-        "vehicle.mini.cooper": 0.054,
-        "vehicle.fuso.mitsubishi": 0.060,
+        "vehicle.mini.cooper": 0.047,
+        "vehicle.fuso.mitsubishi": 0.037,
     }
 )
 
 
-def accel_tracking_error_mps2(vehicle_type: str) -> float | None:
+#: The script a vehicle's errors are measured with, named where one is
+#: missing.
+MEASURE_ERRORS = "stl_driver/tools/measure_errors.py"
+
+
+def accel_tracking_error_mps2(vehicle_type: str) -> float:
     """`Limits.accel_tracking_error_mps2` measured for the vehicle whose CARLA
-    blueprint is *vehicle_type* (`ACCEL_TRACKING_ERROR_MPS2`); ``None`` for a
-    vehicle not measured, which then has to be measured before a plan can be
-    held inside a bound by its tracking error."""
-    return ACCEL_TRACKING_ERROR_MPS2.get(vehicle_type)
+    blueprint is *vehicle_type* (`ACCEL_TRACKING_ERROR_MPS2`).
+
+    Raises:
+        KeyError: For a vehicle not measured: a plan is held inside a bound
+            by the vehicle's own tracking error, which has to be measured
+            from its runs (``MEASURE_ERRORS accel``) before it is driven.
+    """
+    return _measured(ACCEL_TRACKING_ERROR_MPS2, "accel", vehicle_type)
+
+
+#: How far the box of each vehicle, by its CARLA blueprint, strays outside the
+#: box its plan put it in, m (`Limits.ego_tracking_error_m`): on mini-carla /
+#: CARLA 1.0 under the ACS ``time_indexed`` tracker, for every tick of a run
+#: under a plan, the box as driven -- the rear axle (the actor's
+#: origin moved along its heading by the log's ``rear_axle`` offset), its
+#: heading and the vehicle's extent -- against the plan's box at the plan's
+#: pose and heading interpolated at the tick's time (0 or 0.05 s after the
+#: plan was made: one is made every 0.1 s): the most a corner stood outside.
+#: The value is the largest over every run, rounded up to the millimetre
+#: (``tools/measure_errors.py position``).
+#:
+#: One number, not one across and one along: ``collision_free`` keeps a
+#: signed distance between two boxes, and the box as driven lies inside the
+#: plan's box grown by this much (both are convex), so no gap to any other
+#: box is ever less than the planned gap less it -- whichever way the box
+#: strayed. The heading's share is in it: the rear axle alone strayed at most
+#: 0.099 m across and 0.051 m along (fuso).
+#:
+#: Each value is the largest any pass measured on this driver, checked by a
+#: further pass driven at that value that measured no more (the value sets the
+#: clearance kept, so it shapes the plans it is measured from). Each pass is
+#: 116 runs of 8 scenario documents (2 samples of each case).
+#:
+#: * ``vehicle.mini.cooper``: 0.124, two passes (99 403 ticks in the last).
+#: * ``vehicle.fuso.mitsubishi``: 0.187, three passes (109 338 ticks in the
+#:   last, which measured 0.180).
+#:
+#: A vehicle not here is driven only with its value given per run
+#: (``limits.ego_tracking_error_m``, measured with ``MEASURE_ERRORS
+#: position``): the setting has no default, a session fills it from here by
+#: the ego's blueprint (`EgoPolicy.lend_vehicle_type`), and
+#: `STLDriverConfig.check_ego` refuses a vehicle neither gives;
+#: `ego_tracking_error_m` refuses it.
+EGO_TRACKING_ERROR_M: Mapping[str, float] = MappingProxyType(
+    {
+        "vehicle.mini.cooper": 0.124,
+        "vehicle.fuso.mitsubishi": 0.187,
+    }
+)
+
+
+def ego_tracking_error_m(vehicle_type: str) -> float:
+    """`Limits.ego_tracking_error_m` measured for the vehicle whose CARLA
+    blueprint is *vehicle_type* (`EGO_TRACKING_ERROR_M`).
+
+    Raises:
+        KeyError: For a vehicle not measured: the clearance kept from every
+            actor is how far the vehicle strays from its plan, which has to
+            be measured from its runs (``MEASURE_ERRORS position``) before
+            it is driven.
+    """
+    return _measured(EGO_TRACKING_ERROR_M, "position", vehicle_type)
+
+
+#: How far each vehicle's acceleration, by its CARLA blueprint, lags behind
+#: the plan's command, s (`Limits.actuation_lag_s`), on mini-carla / CARLA
+#: 1.0 under the ACS ``time_indexed`` tracker (``tools/measure_errors.py
+#: latency``, its ``lag_s``): the lag that best fits the acceleration along
+#: the heading, while under way, to the acceleration the plan in force
+#: commands at the time into it. A fit: it may come out below 0, and counts
+#: as 0 in the response time (`Limits.rss_response`).
+#:
+#: The ego's response time RSS reckons with is reckoned from it at run time
+#: (`Limits.rss_response`): the longest a plan waits for the next and the
+#: tick a hazard waits to be seen, the session's (`EgoPolicy.lend_session_timing`),
+#: and this lag.
+#:
+#: Each value is the largest any pass measured on this driver (116 runs of 8
+#: scenario documents a pass), checked by a further pass at that value.
+#:
+#: * ``vehicle.mini.cooper``: 0.040, two passes (76 901 ticks in the last,
+#:   which measured 0.039).
+#: * ``vehicle.fuso.mitsubishi``: 0.039, three passes (75 856 ticks in the
+#:   last).
+#:
+#: No vehicle's is another's, so the setting has no default: a session fills
+#: it from here by the ego's blueprint (`EgoPolicy.lend_vehicle_type`); a
+#: vehicle not here is driven only with its value given per run
+#: (``limits.actuation_lag_s``, measured with ``MEASURE_ERRORS latency``),
+#: or with ``limits.rss_response_s`` given, and is refused otherwise
+#: (`STLDriverConfig.check_ego`); `actuation_lag_s` refuses it.
+ACTUATION_LAG_S: Mapping[str, float] = MappingProxyType(
+    {
+        "vehicle.mini.cooper": 0.040,
+        "vehicle.fuso.mitsubishi": 0.039,
+    }
+)
+
+
+def actuation_lag_s(vehicle_type: str) -> float:
+    """`Limits.actuation_lag_s` measured for the vehicle whose CARLA blueprint
+    is *vehicle_type* (`ACTUATION_LAG_S`).
+
+    Raises:
+        KeyError: For a vehicle not measured (``MEASURE_ERRORS latency``).
+    """
+    return _measured(ACTUATION_LAG_S, "latency", vehicle_type)
+
+
+def _measured(table: Mapping[str, float], what: str, vehicle_type: str) -> float:
+    """*vehicle_type*'s entry in *table*, measured by ``MEASURE_ERRORS``'s
+    *what* mode.
+
+    Raises:
+        KeyError: For a vehicle not in *table*, naming how to measure it.
+    """
+    try:
+        return table[vehicle_type]
+    except KeyError:
+        raise KeyError(
+            f"{vehicle_type} is not measured ({what}; measured: {', '.join(sorted(table))}): "
+            f"measure it from its trajectory logs with `{MEASURE_ERRORS} {what}` and add "
+            "the entry it prints"
+        ) from None
 
 
 def _default(section: str | None, name: str) -> Any:
@@ -98,6 +242,9 @@ _SECTIONS: dict[str, str | None] = {
     "Turning": "turning",
     "StopSign": "stop_sign",
     "Crosswalk": "crosswalk",
+    "RoadUsers": "road_users",
+    "KeepLateral": "keep_lateral",
+    "Steering": "steering",
     "STLDriverConfig": None,
 }
 
@@ -274,8 +421,23 @@ class Limits:
     route_ends_within_m: float = _default("limits", "route_ends_within_m")
 
     # -- safety ------------------------------------------------------------
-    #: Clearance kept from every predicted actor footprint.
+    #: A requirement's least gap between the ego's box and every predicted
+    #: actor's, m: a floor on the clearance kept (`clearance_m`), which is
+    #: otherwise the ego's own tracking error (`ego_tracking_error_m`). 0, the
+    #: default, is no requirement. A campaign sets it to a requirement's
+    #: lateral gap.
     collision_margin_m: float = _default("limits", "collision_margin_m")
+    #: How far the vehicle's box strays outside the box its plan put it in,
+    #: m: the clearance ``collision_free`` keeps from every predicted actor
+    #: (`clearance_m`), so that the box as driven, not only the one planned,
+    #: keeps clear -- it lies inside the planned box grown by this much, so
+    #: no gap to another box is less than the planned gap less it. Measured,
+    #: not chosen: the vehicle's (`EGO_TRACKING_ERROR_M`,
+    #: ``tools/measure_errors.py position``). What other road users may do is
+    #: not in it: that is RSS's. No default -- one vehicle's is no other's:
+    #: a session fills it by the ego's blueprint (`EgoPolicy.lend_vehicle_type`)
+    #: and refuses an ego without it (`STLDriverConfig.check_ego`).
+    ego_tracking_error_m: float | None = _default("limits", "ego_tracking_error_m")
     # -- following distance, after RSS ------------------------------------
     #: The longitudinal safe distance follows the Responsibility-Sensitive
     #: Safety model (Shalev-Shwartz, Shammah & Shashua 2017), which asks:
@@ -293,24 +455,35 @@ class Limits:
     #: required gap kept while following, and `safe_headway` reported violated
     #: with the lead 29 m away.
     #:
-    #: Response delay before our braking takes effect.
-    rss_response_s: float = _default("limits", "rss_response_s")
+    #: `b_min`, the braking the ego commits to, is the plans' own bound
+    #: (`max_decel_mps2`, a requirement's where a campaign sets it); `b_max`,
+    #: the hardest the lead may brake, its kind's ``decel_max_mps2``
+    #: (`RoadUsers`), the scenario's -- not given, the lead may stop at once.
+    #:
+    #: `rho`, the ego's response time, s (`rss_response`). Given, it is taken
+    #: as it is; ``None``, the default, it is reckoned at run time: the
+    #: longest a plan waits for the next (`replan_period_s`), the tick a
+    #: hazard waits to be seen (`tick_s`) -- the session's -- and the lag of
+    #: the vehicle's acceleration behind a plan's command (`actuation_lag_s`,
+    #: not less than 0).
+    rss_response_s: float | None = _default("limits", "rss_response_s")
+    #: How long a plan waits for the next, s: the period the runtime asks for
+    #: plans at, the session's (`EgoPolicy.lend_session_timing`). No default.
+    replan_period_s: float | None = _default("limits", "replan_period_s")
+    #: The simulation's tick, s: a hazard that appears between ticks is first
+    #: seen at the next. The session's, lent as it starts. No default.
+    tick_s: float | None = _default("limits", "tick_s")
+    #: How far the vehicle's acceleration lags behind the plan's command, s:
+    #: the vehicle's, measured (`ACTUATION_LAG_S`, ``tools/measure_errors.py
+    #: latency``); below 0 counts as 0. No default: one vehicle's is no
+    #: other's; a session fills it by the ego's blueprint.
+    actuation_lag_s: float | None = _default("limits", "actuation_lag_s")
     #: What we might still be doing during that delay.
     rss_response_accel_mps2: float = _default("limits", "rss_response_accel_mps2")
-    #: The braking we guarantee to apply afterwards.
-    rss_brake_mps2: float = _default("limits", "rss_brake_mps2")
-    #: The hardest the vehicle ahead might brake. Larger is more conservative.
-    rss_lead_brake_mps2: float = _default("limits", "rss_lead_brake_mps2")
     #: Never ride closer than this, whatever the arithmetic says.
     standstill_gap_m: float = _default("limits", "standstill_gap_m")
     #: Half-width of the corridor `lane_keeping` allows.
     lane_half_width_m: float = _default("limits", "lane_half_width_m")
-    #: How far inside the road's edge the vehicle's side keeps when the runtime
-    #: asks for a lateral offset and the map says where the edge is
-    #: (`stl_driver.road`). The Euro NCAP road-edge limit is 0.1 m *past* it;
-    #: this keeps a car 2.1 m wide on the right side of that with room for
-    #: how closely it follows the route.
-    road_edge_margin_m: float = _default("limits", "road_edge_margin_m")
     #: How wide an unmapped painted area between lanelets, between the road
     #: the ego is on and road beyond it, the road is taken to go on across
     #: when no barrier lies across it (`stl_driver.road`): a map leaves such
@@ -329,10 +502,13 @@ class Limits:
     max_decel_mps2: float = _default("limits", "max_decel_mps2")
     max_jerk_mps3: float = _default("limits", "max_jerk_mps3")
     max_lat_accel_mps2: float = _default("limits", "max_lat_accel_mps2")
-    #: The tightest the ego can turn, 1/m: its wheelbase over the tangent of
-    #: its full steering lock, inverted. A pass's move across is laid out no
-    #: tighter than this.
-    max_curvature_per_m: float = _default("limits", "max_curvature_per_m")
+    #: The tightest the specification lets the ego turn, 1/m: the reciprocal
+    #: of the smallest turning radius it gives the ego's vehicle. The
+    #: scenario's, never the driver's: ``None`` by default, and a session
+    #: refuses an ego without it (`STLDriverConfig.check_ego`). The ego turns
+    #: no tighter than this nor than its own wheels let it at the speed
+    #: (`Steering`); a pass's move across is laid out within both.
+    max_curvature_per_m: float | None = _default("limits", "max_curvature_per_m")
     #: The hardest a plan may brake, beyond `max_decel_mps2`: only a plan the
     #: search turns to when no comfortable one keeps the hard rules, and the
     #: fallback plan.
@@ -361,17 +537,15 @@ class Limits:
     #: not only the one planned, keeps to them.
     #:
     #: A property of the vehicle and of what tracks the plan, not of the
-    #: specification: measured, not chosen. The default is a mini.cooper's on
-    #: mini-carla under the ACS ``time_indexed`` tracker: the most its
+    #: specification: measured, not chosen (`ACCEL_TRACKING_ERROR_MPS2`,
+    #: ``tools/measure_errors.py accel``): the most the vehicle's
     #: acceleration, as CARLA reports it, stayed above the plan's ceiling for
     #: 0.5 s on end -- how long a comfort requirement lets a bound be exceeded
-    #: for -- over 126 runs of 11 documents, 67 of them pinned at the ceiling
-    #: (autoware_carla_scenario#4293). Another vehicle, server or tracker
-    #: measures its own: `ACCEL_TRACKING_ERROR_MPS2` holds each vehicle's,
-    #: and `accel_tracking_error_mps2` looks one up by blueprint.
-    #: Positive: with nothing between it and the bound, a plan pinned there
-    #: reads exactly zero.
-    accel_tracking_error_mps2: float = _default("limits", "accel_tracking_error_mps2")
+    #: for. Positive: with nothing between it and the bound, a plan pinned
+    #: there reads exactly zero. No default -- one vehicle's is no other's: a
+    #: session fills it by the ego's blueprint (`EgoPolicy.lend_vehicle_type`)
+    #: and refuses an ego without it (`STLDriverConfig.check_ego`).
+    accel_tracking_error_mps2: float | None = _default("limits", "accel_tracking_error_mps2")
 
     # -- liveness ----------------------------------------------------------
     #: `makes_progress` asks for this fraction of what free-flow travel over
@@ -483,7 +657,8 @@ class Limits:
     #: already includes the other vehicle's predicted motion, so this radius
     #: has only to cover how far the ego itself can get: at
     #: `default_speed_limit_mps` over a four-second horizon, 55.6 m, plus the
-    #: front of the car (3.75 m from the rear axle) and `collision_margin_m`.
+    #: front of the car (3.75 m from the rear axle) and the clearance
+    #: (`clearance_m`).
     #: Round that up and nothing the ego could touch is outside it.
     #:
     #: A floor, not the radius itself: `STLDriverConfig.actor_reach_m` raises
@@ -546,10 +721,32 @@ class Limits:
         specification in `rules.py` reads the comfort bounds directly, because
         only it is stating the requirement rather than staying inside it.
         """
+        error = self.accel_tracking_error_mps2 or 0.0
+        return (-(self.max_decel_mps2 - error), self.max_accel_mps2 - error)
+
+    def clearance_m(self) -> float:
+        """The clearance kept between the ego's planned box and every
+        predicted actor's, m: the ego's tracking error, or a requirement's
+        gap (`collision_margin_m`) where that is the larger."""
+        return max(self.collision_margin_m, self.tracking_error_m())
+
+    def rss_response(self) -> float:
+        """The ego's response time RSS reckons with, s: `rss_response_s` where
+        given; else ``replan_period_s + max(actuation_lag_s, 0) + tick_s``.
+        A part not given counts as 0, which only a config
+        `STLDriverConfig.check_ego` has not passed has."""
+        if self.rss_response_s is not None:
+            return self.rss_response_s
         return (
-            -(self.max_decel_mps2 - self.accel_tracking_error_mps2),
-            self.max_accel_mps2 - self.accel_tracking_error_mps2,
+            (self.replan_period_s or 0.0)
+            + max(self.actuation_lag_s or 0.0, 0.0)
+            + (self.tick_s or 0.0)
         )
+
+    def tracking_error_m(self) -> float:
+        """`ego_tracking_error_m`, m; 0 where it is not given, which only a
+        config `STLDriverConfig.check_ego` has not passed is."""
+        return self.ego_tracking_error_m or 0.0
 
     def ego_front_m(self) -> float:
         """Distance from the rig origin, at the rear axle, to the front bumper.
@@ -809,10 +1006,10 @@ class Passing:
     #: Largest angle between a stopped vehicle and the route at which it
     #: still lies along the lane and can be parked, deg.
     aligned_deg: float = _default("passing", "aligned_deg")
-    #: Room kept between the ego's side and the vehicle it passes, m.
+    #: A requirement's room between the ego's side and the side of what it
+    #: passes, m: the shift keeps more where ``collision_free`` needs more
+    #: (`Limits.clearance_m`). 0, the default, is no requirement.
     side_margin_m: float = _default("passing", "side_margin_m")
-    #: Largest shift asked for, m: about a lane.
-    max_shift_m: float = _default("passing", "max_shift_m")
     #: Magnitude of the gate columns.
     gate: float = _default("passing", "gate")
 
@@ -888,6 +1085,197 @@ class Crosswalk:
 
 
 @dataclass(frozen=True)
+class RoadUsers:
+    """What other road users may do, by kind: the bounds RSS reckons from
+    (``core/src/road_users.rs``; ``docs/RULES.md``, ``collision_free`` and
+    ``safe_headway``). The scenario's -- its specification's ODD, overridden
+    where its document gives a value -- never the driver's: every one is
+    ``None``, not given, by default.
+
+    For each kind (``vehicle``, ``bicycle``, ``motorcycle``, ``pedestrian``):
+
+    * ``<kind>_lateral_speed_max_mps`` -- the fastest it may move sideways
+      towards the ego, m/s;
+    * ``<kind>_lateral_accel_max_mps2`` -- the hardest it may accelerate
+      sideways towards the ego, m/s² (one of the two is needed; given both,
+      the speed caps what the acceleration reaches);
+    * ``<kind>_lateral_decel_mps2`` -- the least it brakes its sideways
+      motion by once it responds, m/s²; not given, it goes on at the speed
+      it has reached for as long as the ego takes to brake out its own;
+    * ``<kind>_accel_max_mps2`` -- the hardest it may accelerate along its
+      way, m/s²;
+    * ``<kind>_decel_max_mps2`` -- the hardest it may brake along its way,
+      m/s², positive: the lead's ``b_max`` in the RSS following distance.
+
+    A session refuses a road user of a kind with no lateral bound or no
+    ``decel_max_mps2`` (`check`, ``EgoPolicy.drive``).
+    """
+
+    vehicle_lateral_speed_max_mps: float | None = _default(
+        "road_users", "vehicle_lateral_speed_max_mps"
+    )
+    vehicle_lateral_accel_max_mps2: float | None = _default(
+        "road_users", "vehicle_lateral_accel_max_mps2"
+    )
+    vehicle_lateral_decel_mps2: float | None = _default("road_users", "vehicle_lateral_decel_mps2")
+    vehicle_accel_max_mps2: float | None = _default("road_users", "vehicle_accel_max_mps2")
+    vehicle_decel_max_mps2: float | None = _default("road_users", "vehicle_decel_max_mps2")
+    bicycle_lateral_speed_max_mps: float | None = _default(
+        "road_users", "bicycle_lateral_speed_max_mps"
+    )
+    bicycle_lateral_accel_max_mps2: float | None = _default(
+        "road_users", "bicycle_lateral_accel_max_mps2"
+    )
+    bicycle_lateral_decel_mps2: float | None = _default("road_users", "bicycle_lateral_decel_mps2")
+    bicycle_accel_max_mps2: float | None = _default("road_users", "bicycle_accel_max_mps2")
+    bicycle_decel_max_mps2: float | None = _default("road_users", "bicycle_decel_max_mps2")
+    motorcycle_lateral_speed_max_mps: float | None = _default(
+        "road_users", "motorcycle_lateral_speed_max_mps"
+    )
+    motorcycle_lateral_accel_max_mps2: float | None = _default(
+        "road_users", "motorcycle_lateral_accel_max_mps2"
+    )
+    motorcycle_lateral_decel_mps2: float | None = _default(
+        "road_users", "motorcycle_lateral_decel_mps2"
+    )
+    motorcycle_accel_max_mps2: float | None = _default("road_users", "motorcycle_accel_max_mps2")
+    motorcycle_decel_max_mps2: float | None = _default("road_users", "motorcycle_decel_max_mps2")
+    pedestrian_lateral_speed_max_mps: float | None = _default(
+        "road_users", "pedestrian_lateral_speed_max_mps"
+    )
+    pedestrian_lateral_accel_max_mps2: float | None = _default(
+        "road_users", "pedestrian_lateral_accel_max_mps2"
+    )
+    pedestrian_lateral_decel_mps2: float | None = _default(
+        "road_users", "pedestrian_lateral_decel_mps2"
+    )
+    pedestrian_accel_max_mps2: float | None = _default("road_users", "pedestrian_accel_max_mps2")
+    pedestrian_decel_max_mps2: float | None = _default("road_users", "pedestrian_decel_max_mps2")
+
+    def __post_init__(self) -> None:
+        _validate(self)
+
+    def check(self, kind: str) -> None:
+        """Refuse a road user of *kind* (``vehicle``, ``bicycle``,
+        ``motorcycle``, ``pedestrian``) whose bounds RSS needs and these do
+        not give.
+
+        Raises:
+            ValueError: Naming the setting not given.
+        """
+        lateral = (
+            getattr(self, f"{kind}_lateral_speed_max_mps"),
+            getattr(self, f"{kind}_lateral_accel_max_mps2"),
+        )
+        if lateral == (None, None):
+            raise ValueError(
+                f"a {kind} is in view and road_users gives neither "
+                f"{kind}_lateral_speed_max_mps nor {kind}_lateral_accel_max_mps2: how it "
+                "may move sideways is the scenario's to bound (its ODD, or the document)"
+            )
+        if getattr(self, f"{kind}_decel_max_mps2") is None:
+            raise ValueError(
+                f"a {kind} is in view and road_users gives no {kind}_decel_max_mps2: how "
+                "hard it may brake is the scenario's to bound (its ODD, or the document)"
+            )
+
+
+@dataclass(frozen=True)
+class KeepLateral:
+    """A requirement's least sideways gap from each kind of road user abreast
+    of the ego, or else the speed the ego keeps under (``core/src/
+    keep_lateral.rs``; ``docs/RULES.md``, ``keep_lateral``). The scenario's --
+    its specification, as its requirements map them -- never the driver's:
+    every one is ``None``, no rule, by default.
+
+    For each kind (``vehicle``, ``bicycle``, ``motorcycle``, ``pedestrian``)
+    and each way it comes abreast (``behind``: coming up faster along the
+    route than the ego; ``ahead``: caught up by the ego), both or neither:
+
+    * ``<kind>_<from>_gap_m`` -- the least gap, edge to edge across the
+      route, m;
+    * ``<kind>_<from>_or_speed_mps`` -- the speed the ego keeps under,
+      without that gap, while one is abreast of it, m/s.
+    """
+
+    vehicle_behind_gap_m: float | None = _default("keep_lateral", "vehicle_behind_gap_m")
+    vehicle_behind_or_speed_mps: float | None = _default(
+        "keep_lateral", "vehicle_behind_or_speed_mps"
+    )
+    vehicle_ahead_gap_m: float | None = _default("keep_lateral", "vehicle_ahead_gap_m")
+    vehicle_ahead_or_speed_mps: float | None = _default(
+        "keep_lateral", "vehicle_ahead_or_speed_mps"
+    )
+    bicycle_behind_gap_m: float | None = _default("keep_lateral", "bicycle_behind_gap_m")
+    bicycle_behind_or_speed_mps: float | None = _default(
+        "keep_lateral", "bicycle_behind_or_speed_mps"
+    )
+    bicycle_ahead_gap_m: float | None = _default("keep_lateral", "bicycle_ahead_gap_m")
+    bicycle_ahead_or_speed_mps: float | None = _default(
+        "keep_lateral", "bicycle_ahead_or_speed_mps"
+    )
+    motorcycle_behind_gap_m: float | None = _default("keep_lateral", "motorcycle_behind_gap_m")
+    motorcycle_behind_or_speed_mps: float | None = _default(
+        "keep_lateral", "motorcycle_behind_or_speed_mps"
+    )
+    motorcycle_ahead_gap_m: float | None = _default("keep_lateral", "motorcycle_ahead_gap_m")
+    motorcycle_ahead_or_speed_mps: float | None = _default(
+        "keep_lateral", "motorcycle_ahead_or_speed_mps"
+    )
+    pedestrian_behind_gap_m: float | None = _default("keep_lateral", "pedestrian_behind_gap_m")
+    pedestrian_behind_or_speed_mps: float | None = _default(
+        "keep_lateral", "pedestrian_behind_or_speed_mps"
+    )
+    pedestrian_ahead_gap_m: float | None = _default("keep_lateral", "pedestrian_ahead_gap_m")
+    pedestrian_ahead_or_speed_mps: float | None = _default(
+        "keep_lateral", "pedestrian_ahead_or_speed_mps"
+    )
+
+    def __post_init__(self) -> None:
+        _validate(self)
+
+
+@dataclass(frozen=True)
+class Steering:
+    """The ego's steering, as its vehicle's physics control gives it
+    (``core/src/steering.rs``): never the driver's, every one ``None`` by
+    default; given, all of it is. A session refuses an ego without it
+    (`STLDriverConfig.check_ego`); the runtime lends it as it starts the
+    session (`stl_driver.policy.EgoPolicy.lend_vehicle_steering`, from
+    ``autoware_carla_scenario.driver.control.VehicleSteering``).
+
+    The model is mini-carla's, as Chaos steers: the ``[-1, 1]`` steer is
+    followed at ``input_rate_rise_per_s`` while its magnitude grows (or from
+    0) and at ``input_rate_fall_per_s`` while it falls back; the wheels are
+    at that input times ``lock_rad`` times the ``curve`` at the speed; the
+    vehicle turns on them as a bicycle of ``wheelbase_m``. So the ego turns
+    no tighter than ``tan(lock * curve(v)) / wheelbase`` and its path's
+    curvature changes no faster than ``rate * lock * curve(v) / wheelbase``.
+    """
+
+    #: The front wheels' ``max_steer_angle``, rad.
+    lock_rad: float | None = _default("steering", "lock_rad")
+    #: Front axle to rear, m.
+    wheelbase_m: float | None = _default("steering", "wheelbase_m")
+    #: The ``steering_curve``: ``(km/h, share of the lock)`` pairs in
+    #: increasing speed.
+    curve: tuple[tuple[float, float], ...] | None = _default("steering", "curve")
+    #: How fast the steer input may grow, or leave 0, /s.
+    input_rate_rise_per_s: float | None = _default("steering", "input_rate_rise_per_s")
+    #: How fast it may fall back towards 0, /s.
+    input_rate_fall_per_s: float | None = _default("steering", "input_rate_fall_per_s")
+
+    def __post_init__(self) -> None:
+        if self.curve is not None:
+            object.__setattr__(self, "curve", tuple((float(x), float(y)) for x, y in self.curve))
+        _validate(self)
+
+    def missing(self) -> tuple[str, ...]:
+        """The settings not given, by name."""
+        return tuple(f.name for f in fields(self) if getattr(self, f.name) is None)
+
+
+@dataclass(frozen=True)
 class STLDriverConfig:
     """Everything :class:`~stl_driver.policy.EgoPolicy` needs."""
 
@@ -907,6 +1295,13 @@ class STLDriverConfig:
     stop_sign: StopSign = field(default_factory=StopSign)
     #: When the ego gives way to a pedestrian at a crosswalk.
     crosswalk: Crosswalk = field(default_factory=Crosswalk)
+    #: What other road users may do sideways (RSS lateral; none by default).
+    road_users: RoadUsers = field(default_factory=RoadUsers)
+    #: A requirement's least gap beside each kind of road user abreast of
+    #: the ego, or the speed kept under without it (none by default).
+    keep_lateral: KeepLateral = field(default_factory=KeepLateral)
+    #: The ego's steering, as its physics control gives it (none by default).
+    steering: Steering = field(default_factory=Steering)
     #: The side of the road traffic keeps to, ``"right"`` or ``"left"``: which
     #: turn crosses the oncoming flow and gives way to it at a junction (a left
     #: turn where traffic keeps right, a right turn where it keeps left;
@@ -925,6 +1320,66 @@ class STLDriverConfig:
 
     def __post_init__(self) -> None:
         _validate(self)
+
+    def check_ego(self) -> None:
+        """Refuse to drive an ego whose turning is not given: its steering
+        (`Steering`, the vehicle's physics) and the tightest its
+        specification lets it turn (`Limits.max_curvature_per_m`); nor one
+        whose tracking errors are not (`Limits.ego_tracking_error_m`,
+        `Limits.accel_tracking_error_mps2`: the vehicle's, measured). None
+        has a default.
+
+        Raises:
+            ValueError: Naming what is not given.
+        """
+        missing = self.steering.missing()
+        if missing:
+            raise ValueError(
+                f"the ego's steering is not given ({', '.join(missing)}): it is the "
+                "vehicle's, read off its physics control as the session starts "
+                "(EgoPolicy.lend_vehicle_steering)"
+            )
+        if self.limits.max_curvature_per_m is None:
+            raise ValueError(
+                "limits.max_curvature_per_m is not given: the tightest the ego may turn "
+                "is its specification's (the smallest turning radius it gives the ego)"
+            )
+        for name, what, mode in (
+            (
+                "ego_tracking_error_m",
+                "how far the vehicle's box strays outside its plan's",
+                "position",
+            ),
+            (
+                "accel_tracking_error_mps2",
+                "how far the vehicle's acceleration strays from its plan's",
+                "accel",
+            ),
+        ):
+            if getattr(self.limits, name) is None:
+                raise ValueError(
+                    f"limits.{name} is not given: it is {what}, measured for each vehicle "
+                    "(stl_driver.config's table, by blueprint); for one not measured, measure "
+                    f"it from its runs (stl_driver/tools/measure_errors.py {mode}) and set "
+                    f"limits.{name}"
+                )
+        limits = self.limits
+        if limits.rss_response_s is None:
+            for name in ("replan_period_s", "tick_s"):
+                if getattr(limits, name) is None:
+                    raise ValueError(
+                        f"limits.{name} is not given: it is the session's timing, which the "
+                        "runtime lends as the session starts (EgoPolicy.lend_session_timing); "
+                        "the ego's response time (limits.rss_response_s) is reckoned from it"
+                    )
+            if limits.actuation_lag_s is None:
+                raise ValueError(
+                    "limits.actuation_lag_s is not given: it is how far the vehicle's "
+                    "acceleration lags behind the plan's command, measured for each vehicle "
+                    "(stl_driver.config's table, by blueprint); for one not measured, measure "
+                    "it from its runs (stl_driver/tools/measure_errors.py latency, its lag_s) "
+                    "and set limits.actuation_lag_s"
+                )
 
     def target_speed_mps(
         self, speed_limit_mps: float, velocity_limit_mps: float | None = None
@@ -955,16 +1410,16 @@ class STLDriverConfig:
         """How near a predicted disc must come to be kept for `collision_free`.
 
         The ego's own reach -- the top speed over the horizon, plus the front
-        of the car and `Limits.collision_margin_m` -- floored at
-        `Limits.actor_reach_m`, which covers it at the defaults (59.95 m
-        against 60). At a 20 m/s cruise it is 84.35 m, where a fixed 60 left
-        out of the check traffic the plan could reach within the horizon.
+        of the car and `Limits.clearance_m` -- floored at
+        `Limits.actor_reach_m`. At a 20 m/s cruise it is 84.35 m plus the
+        clearance, where a fixed 60 left out of the check traffic the plan
+        could reach within the horizon.
         """
         limits = self.limits
         reach = (
             self._top_speed_mps(velocity_limit_mps) * self.horizon.duration_s
             + limits.ego_front_m()
-            + limits.collision_margin_m
+            + limits.clearance_m()
         )
         return max(limits.actor_reach_m, reach)
 

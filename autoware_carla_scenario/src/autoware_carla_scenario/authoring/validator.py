@@ -76,6 +76,7 @@ from .field_bounds import bounds_text, within_bounds
 from .field_bounds import traffic_mean_bounds as _traffic_mean_bounds
 from .hydra_config import MAP_EXCLUSION_REF, swept_slot, unused_map_paths
 from .package_names import framework_name_problem, scenario_id_problem
+from .road_user_bounds import BOUND_PARAMETERS
 from .route_progress_checks import route_bound, route_progress_warning
 from ._builders_generated import (
     FAILURE_ONLY_CONDITIONS,
@@ -3661,6 +3662,8 @@ def _check_expressions(
             sound.append((path, value))
         else:
             bad.add(path)
+    # The driver reads its road users' bounds by name (:mod:`.road_user_bounds`).
+    used |= BOUND_PARAMETERS
     for index, parameter in enumerate(document.parameters):
         if parameter.name not in used:
             out.warn(

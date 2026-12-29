@@ -36,6 +36,25 @@ mount. A policy on carla-driver-interface 2.12 or later reads them as
 footprint from them. A `vehicle.mini.cooper`'s centre, for instance, is 1.58 m ahead
 of its rear axle.
 
+The session does not declare how the ego steers: alpasim's `VehicleDefinition`, and
+so the egodriver contract, carries no steering. stl_driver needs it (it plans no
+path that bends tighter or faster than the ego's wheels turn, and refuses a session
+without it), so a run that serves the policy itself (`driver.policy` set, over any
+`driver.transport`) lends it as the session starts, read off the ego's physics
+control: the front wheels' `max_steer_angle`, the wheelbase, the blueprint's
+`steering_curve`, and the rate the vehicle follows its steer at
+(`STEERING_INPUT_RATE_PER_S`, Chaos's). It goes to the policy's
+`lend_vehicle_steering(session_uuid, steering)` (`VehicleSteering.for_driver`), in
+the run's process.
+
+**Known limit.** A policy served in a process of its own (`driver.policy` unset) is
+lent nothing, and stl_driver served that way refuses every session ("the ego's
+steering is not given"). Lending it across processes needs the steering in the
+contract: an addition to carla-driver-interface's session (a field of its own, as
+`bounding_box` was added in 2.12), which has to stay a superset of alpasim's
+`VehicleDefinition` so that an alpasim driver and runtime still speak it unchanged.
+Until then, run stl_driver in the run's own process.
+
 A 2.x policy is handed the optical frame either way, also by autoware_carla_scenario 4.x,
 whose cameras its server translates. A revision the framework does not know fails
 `start_session` with `ContractError`, before the scenario starts.
@@ -267,8 +286,11 @@ version the server manager reads as it starts or reuses the server
 What the controller divides by -- `wheelbase_m`,
 `max_steer_angle_deg` (or `_rad`), `steer_exponent`, `min_lookahead_m` and
 `velocity_lookahead_time` -- must be positive, and `max_lookahead_m` at least
-`min_lookahead_m`. So must `max_steer_rate` (a steering rate limit of 0 would
-not steer at all; a large one barely limits). The pedal values `stop_brake` and
+`min_lookahead_m`. So must `max_steer_rate`, if set (a steering rate limit of 0
+would not steer at all; a large one barely limits); unset (`null`, the
+default), the steer changes no faster than the vehicle follows it -- Chaos's
+steering input rate, which mini-carla follows: 2.5 /s while its magnitude
+grows or leaves 0, 5.0 /s while it falls back (`STEERING_INPUT_RATE_PER_S`). The pedal values `stop_brake` and
 `throttle_deadband` (0: no floor) and the low-pass gains `lpf_vel_error_gain`,
 `lpf_acc_error_gain`, `accel_lowpass_gain` and `lpf_pitch_gain` are in [0, 1],
 `min_pitch_deg` (or `_rad`) is at most `max_pitch_deg`, and

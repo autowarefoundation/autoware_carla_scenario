@@ -50,8 +50,11 @@ from stl_driver.stl import (
     column,
     validate_rules,
 )
+from tests.conftest import made_up_ego
 
 FIXTURES = Path(__file__).resolve().parents[1] / "core" / "tests" / "fixtures"
+#: A config a driver drives by: the default's, with the made-up ego's turning.
+EGO = config_to_json(made_up_ego(STLDriverConfig()))
 
 # -- the config ----------------------------------------------------------------
 
@@ -100,8 +103,8 @@ def test_a_config_round_trips_through_the_core():
         }
     )
     assert config_from_json(config_to_json(config)) == config
-    driver = _core.Driver(config_to_json(config))
-    assert config_from_json(driver.config()) == config
+    driver = _core.Driver(config_to_json(made_up_ego(config)))
+    assert config_from_json(driver.config()) == made_up_ego(config)
 
 
 def test_the_torch_settings_load_and_are_ignored():
@@ -164,7 +167,7 @@ def test_the_column_enums_are_the_cores():
 
 
 def test_a_policy_drives_by_the_rules_it_was_given():
-    driver = _core.Driver(None, RuleSet(build_rules(STLDriverConfig())).to_json())
+    driver = _core.Driver(EGO, RuleSet(build_rules(STLDriverConfig())).to_json())
     assert [rule["name"] for rule in json.loads(driver.rules())] == [
         rule.name for rule in build_rules(STLDriverConfig())
     ]
@@ -272,7 +275,22 @@ def test_rule_mistakes_are_value_errors():
     with pytest.raises(ValueError):
         (column("nowhere", 99) > 0.0).robustness([[0.0]])
     with pytest.raises(ValueError):
-        _core.Driver(None, RuleSet([late]).to_json())
+        _core.Driver(EGO, RuleSet([late]).to_json())
+    # A config with no vehicle in it is checked the same way (`EgoPolicy`
+    # holds one until a session lends it its vehicle).
+    with pytest.raises(ValueError, match="late"):
+        _core.Driver.check(None, RuleSet([late]).to_json())
+    _core.Driver.check(None, RuleSet(build_rules(STLDriverConfig())).to_json())
+
+
+def test_no_driver_drives_an_ego_whose_turning_is_not_given():
+    """The core refuses as a session does (`STLDriverConfig.check_ego`)."""
+    with pytest.raises(ValueError, match=r"steering is not given \(lock_rad, wheelbase_m"):
+        _core.Driver()
+    no_turn = made_up_ego(STLDriverConfig())
+    no_turn = replace(no_turn, limits=replace(no_turn.limits, max_curvature_per_m=None))
+    with pytest.raises(ValueError, match="limits.max_curvature_per_m is not given"):
+        _core.Driver(config_to_json(no_turn))
 
 
 # -- steps ---------------------------------------------------------------------
@@ -312,8 +330,18 @@ def _plan_dependent(name: str) -> bool:
 def test_steps_through_the_binding_match_the_golden_fixtures():
     """`core/tests/golden.rs`'s `policy_steps_are_pythons`, through `_core`."""
     fixture = json.loads((FIXTURES / "policy.json").read_text())
+    # The config the fixtures were recorded under (golden.rs's `recorded`):
+    # 0.6 m kept from every actor and beside a pass, as a requirement's gap,
+    # and an offset kept 0.15 m inside the road's edge: the tracking error now,
+    # under the 0.6 m floor.
+    recorded = config_from_mapping(
+        {
+            "limits": {"collision_margin_m": 0.6, "ego_tracking_error_m": 0.15},
+            "passing": {"side_margin_m": 0.6},
+        }
+    )
     for sequence in fixture["sequences"]:
-        driver = _core.Driver()
+        driver = _core.Driver(config_to_json(made_up_ego(recorded)))
         for k, step in enumerate(sequence["steps"]):
             what = f"{sequence['name']} step {k}"
             output = json.loads(driver.step(json.dumps(step["input"])))
@@ -341,12 +369,12 @@ def _input(speed_mps: float = 6.0, time_now_us: int = 0) -> str:
 
 
 def test_a_driver_carries_its_memory_and_forgets_it_on_reset():
-    driver = _core.Driver()
+    driver = _core.Driver(EGO)
     assert json.loads(driver.memory())["warm_start"] is None
     driver.step(_input())
     carried = json.loads(driver.memory())
     assert carried["warm_start"] is not None
-    other = _core.Driver()
+    other = _core.Driver(EGO)
     other.set_memory(driver.memory())
     assert json.loads(other.memory()) == carried
     driver.reset()
@@ -358,7 +386,7 @@ def test_a_plan_braking_beyond_comfort_is_carried_with_its_envelope():
     18 m ahead at 10 m/s, so the policy brakes harder than comfort allows,
     says so, and carries the plan on in the envelope it was found in."""
     gentle = config_from_mapping({"limits": {"max_decel_mps2": 2.0}})
-    driver = _core.Driver(config_to_json(gentle))
+    driver = _core.Driver(config_to_json(made_up_ego(gentle)))
     step = json.loads(_input(speed_mps=10.0))
     step["actors"] = [
         {
@@ -380,7 +408,7 @@ def test_a_plan_braking_beyond_comfort_is_carried_with_its_envelope():
 
 
 def test_bad_step_input_is_a_value_error():
-    driver = _core.Driver()
+    driver = _core.Driver(EGO)
     with pytest.raises(ValueError, match="step input"):
         driver.step("{}")
     with pytest.raises(ValueError, match="step input"):
@@ -396,7 +424,7 @@ def test_a_step_releases_the_gil():
     # that the counter thread is scheduled during a step even on a busy
     # machine.
     heavy = config_from_mapping({"optimizer": {"n_samples": 1024, "n_refine_steps": 16}})
-    driver = _core.Driver(config_to_json(heavy))
+    driver = _core.Driver(config_to_json(made_up_ego(heavy)))
     driver.step(_input())
     stop = threading.Event()
     ticks = [0]
@@ -429,7 +457,7 @@ def test_a_step_releases_the_gil():
 
 
 def test_steps_of_one_driver_from_two_threads_are_serialised():
-    driver = _core.Driver()
+    driver = _core.Driver(EGO)
     errors: list[BaseException] = []
 
     def run(offset: int) -> None:
@@ -448,7 +476,7 @@ def test_steps_of_one_driver_from_two_threads_are_serialised():
 
 
 def test_a_road_callback_that_cannot_say_is_remembered():
-    driver = _core.Driver()
+    driver = _core.Driver(EGO)
     asked = []
 
     def road(points, headings, reach_m):
@@ -467,4 +495,37 @@ def test_a_road_callback_that_cannot_say_is_remembered():
         raise KeyError("boom")
 
     with pytest.raises(KeyError, match="boom"):
-        _core.Driver().step(json.dumps(step), broken)
+        _core.Driver(EGO).step(json.dumps(step), broken)
+
+
+def test_the_prediction_alone_is_the_drivers():
+    """`_core.predict_actor_boxes` predicts as a step does
+    (`tools/measure_errors.py prediction` measures it): a car driving along a
+    straight route keeps its speed along it, and one standing stays put."""
+    route = [[x, 0.0, 0.0] for x in range(0, 82, 2)]
+    identity = {"position": [0.0, 0.0, 0.0], "quat_xyzw": [0.0, 0.0, 0.0, 1.0]}
+    actors = [
+        {
+            "pose": {"position": [10.0, 0.5, 0.0], "quat_xyzw": [0.0, 0.0, 0.0, 1.0]},
+            "velocity_mps": [5.0, 0.0, 0.0],
+            "size_m": [4.0, 2.0],
+        },
+        {
+            "pose": {"position": [20.0, -3.0, 0.0], "quat_xyzw": [0.0, 0.0, 0.0, 1.0]},
+            "velocity_mps": [0.0, 0.0, 0.0],
+            "size_m": [4.0, 2.0],
+        },
+    ]
+    out = json.loads(
+        _core.predict_actor_boxes(
+            config_to_json(STLDriverConfig()),
+            json.dumps(route),
+            json.dumps(identity),
+            json.dumps(actors),
+        )
+    )
+    assert len(out["centres"]) == STLDriverConfig().horizon.n_steps
+    moving, standing = out["centres"][-1]
+    assert moving == pytest.approx([30.0, 0.5], abs=1e-9)
+    assert standing == pytest.approx([20.0, -3.0], abs=1e-9)
+    assert out["headings"][-1][0] == pytest.approx([1.0, 0.0])

@@ -11,19 +11,26 @@ from __future__ import annotations
 import json
 import math
 import re
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
 from stl_driver.config import (
     ACCEL_TRACKING_ERROR_MPS2,
+    ACTUATION_LAG_S,
+    EGO_TRACKING_ERROR_M,
     Horizon,
     Limits,
     OptimizerConfig,
+    RoadUsers,
+    Steering,
     STLDriverConfig,
     accel_tracking_error_mps2,
+    actuation_lag_s,
     config_from_mapping,
     config_to_json,
+    ego_tracking_error_m,
 )
 from stl_driver.policy import EgoPolicy
 
@@ -276,19 +283,249 @@ def test_the_turn_speed_cap_is_off_unless_set():
     assert config_from_mapping({"turning": {"speed_mps": None}}, config).turning.speed_mps is None
 
 
+def test_each_vehicle_has_its_own_box_tracking_error():
+    """How far a vehicle's box strays outside its plan's is the vehicle's,
+    measured at the box's corners (`tools/measure_errors.py position`): no
+    default."""
+    assert Limits().ego_tracking_error_m is None
+    assert ego_tracking_error_m("vehicle.fuso.mitsubishi") == 0.187
+    assert ego_tracking_error_m("vehicle.mini.cooper") == 0.124
+    with pytest.raises(KeyError, match=r"vehicle\.tesla\.model3 is not measured.*position"):
+        ego_tracking_error_m("vehicle.tesla.model3")
+    with pytest.raises(TypeError):
+        EGO_TRACKING_ERROR_M["vehicle.tesla.model3"] = 0.1  # type: ignore[index]
+    for vehicle, value in EGO_TRACKING_ERROR_M.items():
+        assert 0.0 < value < 2.0, vehicle
+
+
+def test_the_response_time_is_reckoned_from_the_session_and_the_vehicles_lag():
+    """The ego's RSS response time has no default: unless given, it is the
+    session's longest wait for a plan and its tick, with the vehicle's lag
+    measured from its runs (`tools/measure_errors.py latency`) -- a lag
+    below 0 counting as 0."""
+    limits = Limits()
+    assert limits.rss_response_s is None and limits.actuation_lag_s is None
+    assert actuation_lag_s("vehicle.fuso.mitsubishi") == ACTUATION_LAG_S["vehicle.fuso.mitsubishi"]
+    with pytest.raises(KeyError, match=r"vehicle\.tesla\.model3 is not measured.*latency"):
+        actuation_lag_s("vehicle.tesla.model3")
+    timed = replace(limits, replan_period_s=0.1, tick_s=0.05, actuation_lag_s=0.07)
+    assert timed.rss_response() == pytest.approx(0.22)
+    assert replace(timed, actuation_lag_s=-0.013).rss_response() == pytest.approx(0.15)
+    assert replace(timed, rss_response_s=0.3).rss_response() == 0.3
+    with pytest.raises(ValueError, match="tick_s must be positive"):
+        Limits(tick_s=0.0)
+
+
+@pytest.mark.ego_turning_checked
+def test_a_session_reckons_its_response_time_from_its_timing_and_vehicle():
+    """The runtime lends the session's timing (`EgoPolicy.lend_session_timing`)
+    and the ego's blueprint; the lag is the vehicle's as measured. Without
+    the timing, or for a vehicle whose lag is not measured, the session is
+    refused, naming what is missing; a response time given is kept."""
+    from carla_driver_interface.driver import SessionState
+
+    errors = {"ego_tracking_error_m": 0.3, "accel_tracking_error_mps2": 0.05}
+    policy = EgoPolicy(config={"limits": {"max_curvature_per_m": 0.2, **errors}})
+    session = SessionState(uuid="lent", seed=0, scene_id="t", cameras={})
+    policy.lend_vehicle_steering("lent", MADE_UP_STEERING)
+    policy.lend_vehicle_type("lent", "vehicle.fuso.mitsubishi")
+    with pytest.raises(
+        ValueError, match=r"limits\.replan_period_s is not given.*lend_session_timing"
+    ):
+        policy.on_session_start(session)
+    policy.lend_session_timing("lent", 0.1, 0.05)
+    limits = policy.session_config(session).limits
+    assert (limits.replan_period_s, limits.tick_s) == (0.1, 0.05)
+    assert limits.actuation_lag_s == ACTUATION_LAG_S["vehicle.fuso.mitsubishi"]
+    assert limits.rss_response() == pytest.approx(
+        0.15 + max(ACTUATION_LAG_S["vehicle.fuso.mitsubishi"], 0.0)
+    )
+    policy.on_session_start(session)
+    policy.on_session_close(session)
+    policy.lend_vehicle_steering("lent", MADE_UP_STEERING)
+    policy.lend_session_timing("lent", 0.1, 0.05)
+    policy.lend_vehicle_type("lent", "vehicle.made.up")
+    unmeasured = EgoPolicy(config={"limits": {"max_curvature_per_m": 0.2, **errors}})
+    unmeasured.lend_vehicle_steering("lent", MADE_UP_STEERING)
+    unmeasured.lend_session_timing("lent", 0.1, 0.05)
+    unmeasured.lend_vehicle_type("lent", "vehicle.made.up")
+    with pytest.raises(
+        ValueError, match=r"actuation_lag_s is not given.*latency.*\(the ego is vehicle\.made\.up\)"
+    ):
+        unmeasured.on_session_start(session)
+    given = EgoPolicy(
+        config={"limits": {"max_curvature_per_m": 0.2, "rss_response_s": 0.4, **errors}}
+    )
+    given.lend_vehicle_steering("lent", MADE_UP_STEERING)
+    given.lend_vehicle_type("lent", "vehicle.made.up")
+    assert given.session_config(session).limits.rss_response() == 0.4
+    given.on_session_start(session)
+    given.on_session_close(session)
+    with pytest.raises(ValueError, match="timing must be positive"):
+        given.lend_session_timing("lent", 0.0, 0.05)
+
+
+#: A made-up vehicle's steering: none of it any real vehicle's.
+MADE_UP_STEERING = {
+    "lock_rad": math.radians(40.0),
+    "wheelbase_m": 3.0,
+    "curve": ((0.0, 1.0), (50.0, 0.5)),
+    "input_rate_rise_per_s": 2.0,
+    "input_rate_fall_per_s": 4.0,
+}
+
+
+@pytest.mark.ego_turning_checked
+def test_the_egos_turning_is_the_vehicles_and_the_specifications():
+    """How tight and how fast the ego's path may bend has no default: its
+    steering is its vehicle's, lent as the session starts, and the tightest
+    turn its specification's; a session without either is refused, and
+    steering is given all or not at all."""
+    assert Steering().missing() == tuple(MADE_UP_STEERING)
+    assert Limits().max_curvature_per_m is None
+    with pytest.raises(ValueError, match=r"steering.*curve not given"):
+        Steering(**{**MADE_UP_STEERING, "curve": None})
+    with pytest.raises(ValueError, match=r"increasing speed"):
+        Steering(**{**MADE_UP_STEERING, "curve": ((20.0, 1.0), (10.0, 0.5))})
+    with pytest.raises(ValueError, match=r"lock_rad must be finite and positive"):
+        Steering(**{**MADE_UP_STEERING, "lock_rad": 0.0})
+    with pytest.raises(ValueError, match=r"the ego's steering is not given"):
+        STLDriverConfig().check_ego()
+    steered = STLDriverConfig(steering=Steering(**MADE_UP_STEERING))
+    with pytest.raises(ValueError, match=r"limits\.max_curvature_per_m is not given"):
+        steered.check_ego()
+    from dataclasses import replace
+
+    turned = replace(steered, limits=replace(steered.limits, max_curvature_per_m=0.2))
+    with pytest.raises(
+        ValueError,
+        match=r"limits\.ego_tracking_error_m is not given.*measure_errors\.py position",
+    ):
+        turned.check_ego()
+    tracked = replace(turned, limits=replace(turned.limits, ego_tracking_error_m=0.3))
+    with pytest.raises(
+        ValueError,
+        match=r"limits\.accel_tracking_error_mps2 is not given.*measure_errors\.py accel",
+    ):
+        tracked.check_ego()
+    ready = replace(
+        tracked, limits=replace(tracked.limits, accel_tracking_error_mps2=0.05, rss_response_s=0.15)
+    )
+    ready.check_ego()
+    # Through the core and back, as a settings file gives it.
+    assert config_from_mapping({"steering": dict(MADE_UP_STEERING)}).steering == Steering(
+        **MADE_UP_STEERING
+    )
+
+    from carla_driver_interface.driver import SessionState
+
+    policy = EgoPolicy(
+        config={
+            "limits": {
+                "max_curvature_per_m": 0.2,
+                "ego_tracking_error_m": 0.3,
+                "accel_tracking_error_mps2": 0.05,
+                "rss_response_s": 0.15,
+            }
+        }
+    )
+    session = SessionState(uuid="lent", seed=0, scene_id="t", cameras={})
+    with pytest.raises(ValueError, match=r"the ego's steering is not given"):
+        policy.on_session_start(session)
+    policy.lend_vehicle_steering("lent", MADE_UP_STEERING)
+    assert policy.session_config(session).steering == Steering(**MADE_UP_STEERING)
+    policy.on_session_start(session)
+    policy.on_session_close(session)
+    assert policy.session_config(session).steering == Steering()
+
+
+@pytest.mark.road_users_checked
+def test_road_users_have_no_bounds_but_the_scenarios():
+    """Every bound of another road user is the scenario's: none by default,
+    and a kind with no lateral bound or no braking bound is refused."""
+    users = RoadUsers()
+    assert all(v is None for v in vars(users).values())
+    with pytest.raises(ValueError, match="vehicle_lateral_speed_max_mps"):
+        users.check("vehicle")
+    users = RoadUsers(vehicle_lateral_speed_max_mps=1.8)
+    with pytest.raises(ValueError, match="vehicle_decel_max_mps2"):
+        users.check("vehicle")
+    users = RoadUsers(vehicle_lateral_speed_max_mps=1.8, vehicle_decel_max_mps2=6.0)
+    users.check("vehicle")
+    with pytest.raises(ValueError, match="pedestrian_lateral"):
+        users.check("pedestrian")
+    RoadUsers(pedestrian_lateral_accel_max_mps2=1.0, pedestrian_decel_max_mps2=2.0).check(
+        "pedestrian"
+    )
+    with pytest.raises(ValueError, match="bicycle_lateral_decel_mps2 must be finite and positive"):
+        RoadUsers(bicycle_lateral_decel_mps2=0.0)
+    config = config_from_mapping({"road_users": {"vehicle_lateral_speed_max_mps": 1.8}})
+    assert config.road_users.vehicle_lateral_speed_max_mps == 1.8
+    # The ego's committed braking is the plans' own bound, not a setting.
+    with pytest.raises(ValueError, match="rss_brake_mps2 is no setting"):
+        config_from_mapping({"limits": {"rss_brake_mps2": 4.0}})
+
+
 def test_each_vehicle_has_its_own_tracking_error():
     """How far a vehicle's acceleration strays from the plan's is the vehicle's:
-    the default is the mini.cooper's, and a vehicle measured is looked up by
-    its blueprint; one not measured has none (#4321)."""
-    assert accel_tracking_error_mps2("vehicle.mini.cooper") == Limits().accel_tracking_error_mps2
-    assert accel_tracking_error_mps2("vehicle.fuso.mitsubishi") == 0.060
-    assert accel_tracking_error_mps2("vehicle.tesla.model3") is None
+    no default, a vehicle measured is looked up by its blueprint; one not
+    measured has none (#4321)."""
+    assert Limits().accel_tracking_error_mps2 is None
+    assert accel_tracking_error_mps2("vehicle.mini.cooper") == 0.047
+    assert accel_tracking_error_mps2("vehicle.fuso.mitsubishi") == 0.037
+    with pytest.raises(KeyError, match=r"vehicle\.tesla\.model3 is not measured.*accel"):
+        accel_tracking_error_mps2("vehicle.tesla.model3")
     with pytest.raises(TypeError):
         ACCEL_TRACKING_ERROR_MPS2["vehicle.tesla.model3"] = 0.1  # type: ignore[index]
     for vehicle, value in ACCEL_TRACKING_ERROR_MPS2.items():
         # A value the settings accept, below every bound a requirement sets here
         limits = config_from_mapping({"limits": {"accel_tracking_error_mps2": value}}).limits
         assert limits.accel_tracking_error_mps2 == value, vehicle
+
+
+@pytest.mark.ego_turning_checked
+def test_a_session_takes_the_tracking_errors_of_its_vehicle():
+    """A session's tracking errors not given in the policy's limits are its
+    vehicle's as measured, by the blueprint the runtime lends
+    (`EgoPolicy.lend_vehicle_type`); one given is kept; a vehicle measured
+    for neither, with neither given, is refused, naming it and how to
+    measure it."""
+    from carla_driver_interface.driver import SessionState
+
+    turning = {"max_curvature_per_m": 0.2, "rss_response_s": 0.15}
+    policy = EgoPolicy(config={"limits": turning})
+    session = SessionState(uuid="lent", seed=0, scene_id="t", cameras={})
+    policy.lend_vehicle_steering("lent", MADE_UP_STEERING)
+    with pytest.raises(ValueError, match=r"ego_tracking_error_m is not given"):
+        policy.on_session_start(session)
+    policy.lend_vehicle_type("lent", "vehicle.made.up")
+    with pytest.raises(
+        ValueError,
+        match=r"ego_tracking_error_m is not given.*position.*\(the ego is vehicle\.made\.up\)",
+    ):
+        policy.on_session_start(session)
+    policy.lend_vehicle_type("lent", "vehicle.fuso.mitsubishi")
+    limits = policy.session_config(session).limits
+    assert limits.ego_tracking_error_m == EGO_TRACKING_ERROR_M["vehicle.fuso.mitsubishi"]
+    assert limits.accel_tracking_error_mps2 == ACCEL_TRACKING_ERROR_MPS2["vehicle.fuso.mitsubishi"]
+    policy.on_session_start(session)
+    policy.on_session_close(session)
+    # Measured for the acceleration only: the box's is refused.
+    policy.lend_vehicle_steering("lent", MADE_UP_STEERING)
+    policy.lend_vehicle_type("lent", "vehicle.mini.cooper")
+    if "vehicle.mini.cooper" not in EGO_TRACKING_ERROR_M:
+        with pytest.raises(ValueError, match=r"ego_tracking_error_m.*vehicle\.mini\.cooper"):
+            policy.on_session_start(session)
+    # One given per run is kept over the table's.
+    given = EgoPolicy(config={"limits": {**turning, "ego_tracking_error_m": 0.4}})
+    given.lend_vehicle_steering("lent", MADE_UP_STEERING)
+    given.lend_vehicle_type("lent", "vehicle.mini.cooper")
+    limits = given.session_config(session).limits
+    assert limits.ego_tracking_error_m == 0.4
+    assert limits.accel_tracking_error_mps2 == ACCEL_TRACKING_ERROR_MPS2["vehicle.mini.cooper"]
+    given.on_session_start(session)
+    given.on_session_close(session)
+    assert given.session_config(session).limits.ego_tracking_error_m == 0.4
 
 
 def test_traffic_keeps_to_the_side_the_settings_say_else_to_the_maps():

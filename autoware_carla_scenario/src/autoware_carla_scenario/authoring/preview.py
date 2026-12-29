@@ -13,6 +13,16 @@ together, in this interpreter and on a document it is given:
   process), on the given simulator backend -- ``in_process`` in the browser,
   ``mini_carla`` for the same run natively (CI compares the two) -- with a
   Rerun recording of the run (``rerun.enabled=true``);
+- drives the ego as the vehicle it is: its steering is the run's vehicle's,
+  read off its physics as the session starts and lent to the policy
+  (``driver.control.VehicleSteering``), and the tightest it may turn is the
+  specification's (:func:`preview_policy_settings`, from the ego's
+  :class:`~.models.SpecifiedVehicle`); a document whose ego gives no
+  turning radius is refused (:class:`NoEgoTurning`) before anything is
+  written, as the STL driver refuses to drive it; and other road users are
+  driven against the bounds the document's parameters give
+  (:mod:`.road_user_bounds`), a document lacking one for a kind it
+  places refused as well (:class:`NoRoadUserBounds`);
 - returns where the run's outputs are and what it decided.
 
 Nothing here is specific to the browser: ``python -m
@@ -39,6 +49,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import os
 import shutil
 import sys
@@ -53,6 +64,7 @@ from ..hydra_override import (
     refuse_interpolation,
 )
 from .models import ScenarioDocument
+from .road_user_bounds import bounds_of_document
 
 if TYPE_CHECKING:
     from ..coordinate import GroundProjectionConfig, Lanelet2Pose
@@ -60,10 +72,14 @@ if TYPE_CHECKING:
 
 __all__ = [
     "PREVIEW_POLICY",
+    "POLICY_SETTINGS",
     "RUN_MARKER",
+    "NoEgoTurning",
+    "NoRoadUserBounds",
     "PreviewResult",
     "main",
     "preview_overrides",
+    "preview_policy_settings",
     "run_preview",
 ]
 
@@ -73,6 +89,95 @@ RUN_MARKER = ".autoware_carla_scenario_preview"
 
 #: The ego's policy in a preview: the STL driver, loaded into this process.
 PREVIEW_POLICY = "stl_driver.policy:EgoPolicy"
+
+
+#: The policy's settings a preview writes into its ``conf/``
+#: (``driver.policy_settings``, :func:`preview_policy_settings`).
+POLICY_SETTINGS = "policy_settings.yaml"
+
+
+class NoEgoTurning(ValueError):
+    """The document says nothing of how tight its ego turns: the STL driver
+    takes it from the specification and has no default, so it would refuse
+    to drive the ego (``stl_driver.config.STLDriverConfig.check_ego``)."""
+
+
+class NoRoadUserBounds(ValueError):
+    """The document places a kind of road user and its parameters give no
+    lateral or no braking bound for it: the STL driver takes them from the
+    scenario and has no default, so it would refuse the session
+    (``stl_driver.config.RoadUsers.check``)."""
+
+
+def preview_policy_settings(document: ScenarioDocument) -> dict[str, Any]:
+    """The STL driver's settings for a preview of *document*
+    (``driver.policy_settings``): the tightest its ego may turn,
+    ``limits.max_curvature_per_m``, from the turning radius the ego's
+    :class:`~.models.SpecifiedVehicle` gives.
+
+    The radius is the outer front wheel's centre's at full lock; the driver's
+    bound is the curvature of the rear axle's centre's path. With the
+    wheelbase *L* and the front track *T* given, that centre's radius is
+    ``sqrt(R^2 - L^2) - T / 2``; without them, ``1 / R``, below the bound
+    (the rear axle's circle is the smaller), so the ego is planned to turn
+    no tighter than it can. (As a scenario generator takes it
+    for a campaign.) The ego's steering is not here: it is the run's
+    vehicle's, lent as the session starts.
+
+    And what other road users may do, ``road_users``: the bounds the
+    document's parameters give, by kind (:mod:`.road_user_bounds`).
+
+    Raises:
+        NoEgoTurning: The document has no ego, or its ego no
+            ``specified_vehicle.minimum_turning_radius_m``.
+        NoRoadUserBounds: A kind of road user the document places has no
+            lateral or no braking bound.
+    """
+    ego = document.ego
+    if ego is None:
+        raise NoEgoTurning(
+            f"{document.id}: no ego entity: a preview drives one, and needs "
+            "to know how tight it turns"
+        )
+    vehicle = ego.specified_vehicle
+    radius = None if vehicle is None else vehicle.minimum_turning_radius_m
+    if vehicle is None or radius is None:
+        what = (
+            "no specified_vehicle"
+            if vehicle is None
+            else "a specified_vehicle with no minimum_turning_radius_m"
+        )
+        raise NoEgoTurning(
+            f"{document.id}: the ego {ego.id!r} has {what}: the STL driver "
+            "takes the tightest the ego may turn from the specification, and "
+            "has no default (limits.max_curvature_per_m); give the ego's "
+            "specified_vehicle a minimum_turning_radius_m"
+        )
+    wheelbase, track = vehicle.wheelbase_m, vehicle.wheel_tread_m
+    if wheelbase is not None and track is not None and radius > wheelbase:
+        rear_axle_m = math.sqrt(radius * radius - wheelbase * wheelbase) - track / 2.0
+        if rear_axle_m <= 0.0:
+            raise NoEgoTurning(
+                f"{document.id}: the ego {ego.id!r}'s specified_vehicle turns "
+                f"no circle: a {radius} m radius for a {wheelbase} m wheelbase "
+                f"and a {track} m track leaves the rear axle's centre none"
+            )
+        curvature = 1.0 / rear_axle_m
+    else:
+        curvature = 1.0 / radius
+    bounds = bounds_of_document(document.to_yaml_dict())
+    if bounds["missing"]:
+        raise NoRoadUserBounds(
+            f"{document.id}: no lateral or no braking bound for "
+            f"{', '.join(bounds['missing'])}: the STL driver takes what other "
+            "road users may do from the scenario, and has no default; give "
+            "the document's parameters <kind>_lateral_speed_max_mps or "
+            "<kind>_lateral_accel_max_mps2, and <kind>_decel_max_mps2"
+        )
+    config: dict[str, Any] = {"limits": {"max_curvature_per_m": curvature}}
+    if bounds["road_users"]:
+        config["road_users"] = bounds["road_users"]
+    return {"config": config}
 
 
 class RunDirectoryRefused(FileExistsError):
@@ -114,13 +219,16 @@ def preview_overrides(
     backend: str,
     xodr_path: Optional[str] = None,
     lanelet2_path: Optional[str] = None,
+    policy_settings: Optional[Path] = None,
     extra: Sequence[str] = (),
 ) -> list[str]:
     """The ``scenario`` command line a preview of *document* runs.
 
     *xodr_path* and *lanelet2_path* replace the map files the document's map
     group names (the editor's map, written into the interpreter's file
-    system); *extra* goes last, so it wins.
+    system); *policy_settings* is the STL driver's settings file
+    (:func:`preview_policy_settings`, written by :func:`run_preview`); *extra*
+    goes last, so it wins.
 
     Raises:
         OutputDirRefused: *run_dir* holds a ``${``
@@ -157,6 +265,8 @@ def preview_overrides(
         overrides.append(f"map.xodr_path={quote_value(str(xodr_path))}")
     if lanelet2_path is not None:
         overrides.append(f"map.lanelet2_path={quote_value(str(lanelet2_path))}")
+    if policy_settings is not None:
+        overrides.append(f"driver.policy_settings={quote_value(str(policy_settings))}")
     overrides.extend(extra)
     return overrides
 
@@ -338,6 +448,12 @@ def run_preview(
             With both, the map the document names need not be here
             (:func:`_on_given_files`).
         extra: More ``key=value`` overrides, applied last.
+
+    Raises:
+        NoEgoTurning: The document's ego gives no turning radius
+            (:func:`preview_policy_settings`); nothing is written.
+        NoRoadUserBounds: The document lacks a road user's bound
+            (:func:`preview_policy_settings`); nothing is written.
     """
     document = _on_given_files(document, xodr_path, lanelet2_path)
     run_dir = _prepare(document, run_dir)
@@ -356,6 +472,10 @@ def _prepare(document: ScenarioDocument, run_dir: Path) -> Path:
     does before the run.  Returns *run_dir*, resolved.
 
     Raises:
+        NoEgoTurning: The document's ego gives no turning radius; nothing is
+            written.
+        NoRoadUserBounds: The document lacks a road user's bound; nothing is
+            written.
         OutputDirRefused: *run_dir* holds a ``${``; nothing is written.
         RunDirectoryRefused: Its ``run/`` is not a previous preview's.
         RunDirectoryUnwritable: It, its ``run/`` or its ``conf/`` cannot be
@@ -364,10 +484,14 @@ def _prepare(document: ScenarioDocument, run_dir: Path) -> Path:
     run_dir = Path(run_dir).resolve()
     # Before anything is written (#3665).
     refuse_interpolation(run_dir / "run", "the preview's output directory")
+    settings = preview_policy_settings(document)
     try:
         run_dir.mkdir(parents=True, exist_ok=True)
         _clear(run_dir / "run")
         _register(document, run_dir / "conf")
+        (run_dir / "conf" / POLICY_SETTINGS).write_text(
+            json.dumps(settings, allow_nan=False), encoding="utf-8"
+        )
     except RunDirectoryRefused:
         raise
     except OSError as exc:
@@ -401,6 +525,7 @@ def _run(
             backend=backend,
             xodr_path=xodr_path,
             lanelet2_path=lanelet2_path,
+            policy_settings=run_dir / "conf" / POLICY_SETTINGS,
             extra=extra,
         )
     )
@@ -447,6 +572,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         run_dir = _prepare(document, Path(args.output))
     except (
         _DocumentError,
+        NoEgoTurning,
+        NoRoadUserBounds,
         RunDirectoryRefused,
         RunDirectoryUnwritable,
         OutputDirRefused,

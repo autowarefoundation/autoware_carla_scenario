@@ -14,7 +14,7 @@ use stl_driver_core::{StlDriver, StlDriverConfig};
 
 #[test]
 fn stops_for_red_follows_the_lead_and_goes_on_green() {
-    let config = StlDriverConfig::default();
+    let config = common::ego_config();
     let front = config.limits.ego_front_m();
     let mut driver = StlDriver::new(config).unwrap();
     let mut world = World::new();
@@ -60,7 +60,7 @@ fn stops_for_red_follows_the_lead_and_goes_on_green() {
 /// `stop_sign.dwell_s` there, and on past it, the line done with.
 #[test]
 fn stops_at_a_stop_line_stands_and_goes_on() {
-    let config = StlDriverConfig::default();
+    let config = common::ego_config();
     let front = config.limits.ego_front_m();
     let dwell = config.stop_sign.dwell_s;
     let standstill = config.stop_sign.standstill_mps;
@@ -124,7 +124,7 @@ fn stops_at_a_stop_line_stands_and_goes_on() {
 /// before the near edge, stays there while they cross, and then goes on.
 #[test]
 fn yields_to_a_pedestrian_waiting_at_a_crosswalk() {
-    let config = StlDriverConfig::default();
+    let config = common::ego_config();
     let front = config.limits.ego_front_m();
     let mut driver = StlDriver::new(config).unwrap();
     let mut world = World::new();
@@ -199,7 +199,7 @@ fn yields_to_a_pedestrian_waiting_at_a_crosswalk() {
 /// stopped at once, and the run goes on.
 #[test]
 fn a_line_stopped_at_is_not_stopped_at_again() {
-    let mut driver = StlDriver::new(StlDriverConfig::default()).unwrap();
+    let mut driver = StlDriver::new(common::ego_config()).unwrap();
     let mut world = World::new();
     world.speed = 0.0;
     world.green_at_s = 0.0;
@@ -222,7 +222,7 @@ fn a_line_stopped_at_is_not_stopped_at_again() {
 
 #[test]
 fn no_route_holds() {
-    let mut driver = StlDriver::new(StlDriverConfig::default()).unwrap();
+    let mut driver = StlDriver::new(common::ego_config()).unwrap();
     let mut input = World::new().input();
     input.route.clear();
     let output = driver.step(&input);
@@ -240,7 +240,7 @@ fn no_route_holds() {
 /// (#3569). 6.3 tells the two apart.
 #[test]
 fn cruises_an_empty_road_on_torchs_points() {
-    let mut driver = StlDriver::new(StlDriverConfig::default()).unwrap();
+    let mut driver = StlDriver::new(common::ego_config()).unwrap();
     let mut world = World::new();
     world.speed = 0.0;
     world.lead_x = None;
@@ -281,7 +281,7 @@ fn turn_route(s: f64, turn: bool) -> ([f64; 2], f64) {
 /// needed the emergency plan. The route turns through the junction when
 /// `turn`, and goes straight through it otherwise.
 fn through_a_junction(turn: bool, v0: f64, entry_x: f64) -> (f64, f64, usize) {
-    let mut config = StlDriverConfig::default();
+    let mut config = common::ego_config();
     config.turning.speed_mps = Some(2.5);
     let run = junction_run(config, turn, v0, entry_x);
     (run.inside_peak, run.after_peak, run.fallbacks)
@@ -399,7 +399,7 @@ fn slows_down_for_a_turn_at_the_comfortable_deceleration_when_the_pace_is_low() 
     let cap = 2.778;
     let mut config = StlDriverConfig {
         cruise_speed_mps: 11.111,
-        ..StlDriverConfig::default()
+        ..common::ego_config()
     };
     config.turning.speed_mps = Some(cap);
     config.limits.max_accel_mps2 = 0.8;
@@ -418,7 +418,13 @@ fn slows_down_for_a_turn_at_the_comfortable_deceleration_when_the_pace_is_low() 
             "braked too hard: {what}"
         );
         if v0 == 8.5 {
-            assert!(run.hardest_braking <= decel, "braked too hard: {what}");
+            // At the pace exactly, to rounding: walked along its own path
+            // (`plan_xy_paced`), the plan's points sit where their lengths
+            // sum, which leaves the last bits.
+            assert!(
+                run.hardest_braking <= decel + 1e-9,
+                "braked too hard: {what}"
+            );
         }
     }
 }
@@ -446,7 +452,7 @@ struct CyclistRun {
 /// centre, 12 m behind the ego's centre, 1.5 m/s faster, riding straight on
 /// through the junction -- across the ego's path as it turns.
 fn turn_with_a_cyclist(cap: f64, cyclist: bool) -> CyclistRun {
-    let mut config = StlDriverConfig::default();
+    let mut config = common::ego_config();
     config.turning.speed_mps = Some(cap);
     let limits = config.limits.clone();
     let (front, rear_axle_to_centre) = (limits.ego_front_m(), limits.ego_rear_axle_to_centre_m);
@@ -666,7 +672,7 @@ fn pass_a_pedestrian(
             let d = (disc[0] - ped_x).hypot(disc[1] - ped_y);
             run.clearance = run
                 .clearance
-                .min(d - ego_radius - ped_radius - limits.collision_margin_m);
+                .min(d - ego_radius - ped_radius - limits.clearance_m());
         }
     }
     run.final_x = world.x;
@@ -692,7 +698,7 @@ struct DartOut {
 fn a_cyclist_darting_out() -> DartOut {
     let mut config = StlDriverConfig {
         cruise_speed_mps: 11.1,
-        ..StlDriverConfig::default()
+        ..common::ego_config()
     };
     config.limits.max_decel_mps2 = 2.0;
     config.limits.max_accel_mps2 = 0.8;
@@ -762,7 +768,7 @@ fn a_cyclist_darting_out() -> DartOut {
 fn bus() -> StlDriverConfig {
     let mut config = StlDriverConfig {
         cruise_speed_mps: 11.1111,
-        ..StlDriverConfig::default()
+        ..common::ego_config()
     };
     config.limits.max_accel_mps2 = 0.8;
     config.limits.max_decel_mps2 = 2.0;
@@ -779,7 +785,7 @@ fn bus() -> StlDriverConfig {
 /// passed rather than queued behind for ever.
 #[test]
 fn goes_round_a_pedestrian_standing_at_the_lane_edge() {
-    let side_margin = StlDriverConfig::default().passing.side_margin_m;
+    let side_margin = common::ego_config().passing.side_margin_m;
     for ped_y in [1.1, 1.3] {
         let run = pass_a_pedestrian(bus(), 0.0, 50.0, ped_y, 400);
         assert!(run.final_x > 70.0, "stuck behind the pedestrian: {run:?}");
@@ -865,12 +871,18 @@ impl Vehicle {
         [at(1.0, 1.0), at(1.0, -1.0), at(-1.0, -1.0), at(-1.0, 1.0)]
     }
 
-    /// The gap between two boxes along the axis that separates them most;
-    /// negative when they overlap.
+    /// The gap between two boxes, as `collision_free` measures it: apart,
+    /// the least distance between them (from a corner of one to a side of
+    /// the other -- two convex polygons apart come nearest at a vertex of
+    /// one); overlapping, minus the least overlap along the four sides'
+    /// normals. (The separation along the axis that separates them most,
+    /// taken before, is no distance where they come nearest corner to
+    /// corner: there it reads short of it. A truck's rear corner and a
+    /// car's front one, 0.716 m apart, read 0.592 m.)
     fn gap(&self, other: &Vehicle) -> f64 {
         let (a, b) = (self.corners(), other.corners());
         let half_pi = std::f64::consts::FRAC_PI_2;
-        [self.yaw, self.yaw + half_pi, other.yaw, other.yaw + half_pi]
+        let separation = [self.yaw, self.yaw + half_pi, other.yaw, other.yaw + half_pi]
             .iter()
             .map(|yaw| {
                 let axis = [yaw.cos(), yaw.sin()];
@@ -884,7 +896,27 @@ impl Vehicle {
                 let ((a_lo, a_hi), (b_lo, b_hi)) = (span(&a), span(&b));
                 (b_lo - a_hi).max(a_lo - b_hi)
             })
-            .fold(f64::NEG_INFINITY, f64::max)
+            .fold(f64::NEG_INFINITY, f64::max);
+        if separation <= 0.0 {
+            return separation;
+        }
+        // From corner `p` to the side `q`-`r`.
+        let to_side = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| {
+            let (dx, dy) = (r[0] - q[0], r[1] - q[1]);
+            let t =
+                (((p[0] - q[0]) * dx + (p[1] - q[1]) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            (p[0] - q[0] - t * dx).hypot(p[1] - q[1] - t * dy)
+        };
+        let mut nearest = f64::INFINITY;
+        for i in 0..4 {
+            for j in 0..4 {
+                let k = (j + 1) % 4;
+                nearest = nearest
+                    .min(to_side(a[i], b[j], b[k]))
+                    .min(to_side(b[i], a[j], a[k]));
+            }
+        }
+        nearest
     }
 }
 
@@ -921,7 +953,7 @@ fn round_a_parked_car(
     clear: impl Fn(&[Vehicle], f64) -> bool,
 ) -> ParkedRun {
     round_parked_cars(
-        StlDriverConfig::default(),
+        common::ego_config(),
         speed0,
         &[parked],
         Ground::Unbounded,
@@ -1147,7 +1179,7 @@ fn waits_in_its_lane_for_oncoming_traffic_then_goes_round_a_parked_car() {
 /// the parked car and back than 4 s, in the oncoming lane.)
 #[test]
 fn going_round_a_parked_car_from_rest_waits_until_oncoming_traffic_cannot_meet_it() {
-    let config = StlDriverConfig::default();
+    let config = common::ego_config();
     // Straight away: once the passing rules have waited and the indicator
     // has been on for its lead.
     let straight_away = config.passing.wait_s + config.signalling.lane_change_lead_s;
@@ -1188,7 +1220,7 @@ fn going_round_a_parked_car_from_rest_waits_until_oncoming_traffic_cannot_meet_i
 /// close behind it, it could no longer get round.)
 #[test]
 fn goes_round_two_cars_parked_one_after_the_other() {
-    let mut config = StlDriverConfig::default();
+    let mut config = common::ego_config();
     config.limits.max_accel_mps2 = 0.9;
     for spacing in [10.0, 25.0, 50.0] {
         for y in [-0.55, -0.4] {
@@ -1214,31 +1246,36 @@ fn goes_round_two_cars_parked_one_after_the_other() {
 
 /// [`goes_round_two_cars_parked_one_after_the_other`] on a road reaching
 /// little beyond the next lane, the second car nearer the lane's centre
-/// than the first: kept on the road, the pass goes by the second close.
-/// (Only the first was excused as what was gone round: the second, close
-/// beside the ego, held it up as if it were in the way, and the ego came
-/// to a stand beside the two for ever.)
+/// than the first: with room for the shift beside both, the pass goes by
+/// the second too. (Only the first was excused as what was gone round: the
+/// second, close beside the ego, held it up as if it were in the way, and
+/// the ego came to a stand beside the two for ever.) On a road leaving
+/// less than the clearance beside them, the ego does not go round: what is
+/// gone round is excused from `collision_free`, and the pass cut back to
+/// the road went by 0.55 m from a car the clearance asked 0.94 m of.
 #[test]
 fn goes_round_two_cars_parked_one_after_the_other_on_a_narrow_road() {
-    let mut config = StlDriverConfig::default();
+    let mut config = common::ego_config();
     config.limits.max_accel_mps2 = 0.9;
     for (first, second) in [([26.0, -0.9], [36.0, -0.45]), ([18.0, -1.0], [24.0, -0.6])] {
         let parked = [
             Vehicle::at(first[0], first[1], 0.0, 0.0),
             Vehicle::at(second[0], second[1], 0.0, 0.0),
         ];
-        let run = round_parked_cars(
-            config.clone(),
-            6.5,
-            &parked,
-            Ground::Extents([2.8, 3.0]),
-            Vec::new(),
-            400,
-            |_, _| true,
-        );
-        let case = format!("{first:?} and {second:?}: {run:?}");
-        assert!(run.nearest > 0.3, "{case}");
-        assert!(run.final_x > second[0] + 10.0, "never got by: {case}");
+        for (left, gets_by) in [(4.5, true), (2.8, false)] {
+            let run = round_parked_cars(
+                config.clone(),
+                6.5,
+                &parked,
+                Ground::Extents([left, 3.0]),
+                Vec::new(),
+                400,
+                |_, _| true,
+            );
+            let case = format!("{first:?} and {second:?}, {left} m left: {run:?}");
+            assert!(run.nearest > 0.3, "{case}");
+            assert_eq!(run.final_x > second[0] + 10.0, gets_by, "{case}");
+        }
     }
 }
 
@@ -1257,7 +1294,7 @@ fn goes_round_a_parked_car_across_an_unmapped_painted_area() {
     }];
     let ground = Ground::Mapped(vec![(-9.7, -6.4), (-6.4, -3.2), (-1.5, 1.5), (3.0, 6.3)]);
     let run = round_parked_cars(
-        StlDriverConfig::default(),
+        common::ego_config(),
         6.0,
         &parked,
         ground.clone(),
@@ -1271,7 +1308,7 @@ fn goes_round_a_parked_car_across_an_unmapped_painted_area() {
         "never got by: {run:?}"
     );
     // Kept to its own lane, it does not.
-    let mut config = StlDriverConfig::default();
+    let mut config = common::ego_config();
     config.limits.road_bridge_m = 0.0;
     let run = round_parked_cars(config, 6.0, &parked, ground, Vec::new(), 300, |_, _| true);
     assert!(run.final_x < parked[0].xy[0], "{run:?}");
@@ -1283,14 +1320,14 @@ fn goes_round_a_parked_car_across_an_unmapped_painted_area() {
 /// whole taper its speed needs; seen too late for that -- the car coming
 /// up at 9.6 m/s or 5 m/s with less room than the taper takes -- the car
 /// stops behind it first and goes round from rest. Either way the gap
-/// beside it, box to box at the car's heading, is never under the margin.
+/// beside it, the least distance box to box, is never under the margin.
 /// (Committed a few metres before the truck at 2.2 m/s, the shift was taken
 /// on over 6 m, the car arrived yawed and crept by at 0.98 m, #4193.)
 #[test]
 fn goes_round_a_parked_truck_with_its_whole_taper_or_from_rest() {
     let mut config = StlDriverConfig {
         cruise_speed_mps: 11.111,
-        ..StlDriverConfig::default()
+        ..common::ego_config()
     };
     config.limits.max_accel_mps2 = 0.8;
     config.limits.pace_accel_mps2 = 0.64;
@@ -1325,6 +1362,46 @@ fn goes_round_a_parked_truck_with_its_whole_taper_or_from_rest() {
     }
 }
 
+/// SIF-NEAR-1 #1 on cmm, its scene on a made-up bus (7.0 m x 2.5 m,
+/// turning no tighter than 8.0 m): a child standing 1.1 m left of the
+/// route, the bus at rest with its rig 12.9 m short of the child's rear,
+/// 1.0 m kept from it. On mini-carla the bus set out on a pass laid as a
+/// half cosine, whose curvature its wheels could not step to, the pass
+/// laid out afresh from where it was at every step while it was in its
+/// lane, and it braked to a stop 0.3 m short of the child. Laid out as the
+/// plans drive it, from where it set out, the pass gets by with the gap.
+/// (This loop turns the ego as the plan asks at once, so it does not by
+/// itself bring back the old failure; `goes_round_a_parked_truck_with_its_whole_taper_or_from_rest`'s
+/// truck at 35 m does, laid out afresh.)
+#[test]
+fn a_pass_set_out_from_rest_is_laid_out_from_where_it_set_out() {
+    let mut config = StlDriverConfig {
+        cruise_speed_mps: 11.111,
+        ..common::ego_config()
+    };
+    config.limits.ego_length_m = 7.0;
+    config.limits.ego_width_m = 2.5;
+    config.limits.max_curvature_per_m = Some(1.0 / 8.0);
+    config.limits.collision_margin_m = 1.0;
+    config.limits.ego_tracking_error_m = Some(0.0);
+    config.passing.side_margin_m = 1.0;
+    let child = [Vehicle {
+        size: [0.37, 0.37],
+        ..Vehicle::at(12.9 + 0.185, 1.1, 0.0, 0.0)
+    }];
+    let run = round_parked_cars(
+        config,
+        0.0,
+        &child,
+        Ground::Unbounded,
+        Vec::new(),
+        400,
+        |_, _| true,
+    );
+    assert!(run.final_x > 30.0, "never got by: {run:?}");
+    assert!(run.nearest >= 1.0 - 1e-6, "passed too close: {run:?}");
+}
+
 /// A truck (8.0 m x 2.9 m) parked 0.65 m off the lane's centre, its rear
 /// 11.65 m ahead of a car coming up at 6.85 m/s (NIF-CWSTOP-1 #5, the
 /// campaign's settings: a 4.55 m x 2.10 m car, cruising at 11.1 m/s): too
@@ -1336,10 +1413,18 @@ fn goes_round_a_parked_truck_with_its_whole_taper_or_from_rest() {
 fn goes_round_a_truck_seen_too_late_from_a_standstill() {
     let mut config = StlDriverConfig {
         cruise_speed_mps: 11.111,
-        ..StlDriverConfig::default()
+        ..common::ego_config()
     };
     config.limits.ego_width_m = 2.096;
     config.limits.ego_length_m = 4.552;
+    // The campaign's car kept 0.6 m from every actor and beside a pass (a
+    // requirement's gap; its own tracking error is not measured). At the
+    // default clearance, the largest measured of any vehicle (a bus's,
+    // 0.942 m), the shift round the truck is 0.65 + 1.456 + 1.048 + 0.992 =
+    // 4.15 m, past `max_shift_m` (3.5 m): no way round.
+    config.limits.collision_margin_m = 0.6;
+    config.limits.ego_tracking_error_m = Some(0.0);
+    config.passing.side_margin_m = 0.6;
     let margin = config.passing.side_margin_m;
     let truck = |rear_m: f64| {
         [Vehicle {
@@ -1359,8 +1444,15 @@ fn goes_round_a_truck_seen_too_late_from_a_standstill() {
     assert!(run.final_x > 40.0, "never got by: {run:?}");
     assert!(run.nearest >= margin, "passed too close: {run:?}");
     // Stopped with its rig 6.44 m behind the truck, where the campaign's
-    // car came to rest: no move a car can steer keeps `collision_free`
-    // from there, so it keeps behind rather than squeeze by.
+    // car came to rest: the pass, taken on from rest over the tightest
+    // taper a car turns (7.03 m for its 2.50 m shift), swings the car's
+    // front-left corner to within 0.577 m of the truck's rear corner, short
+    // of `collision_margin_m` (0.6 m) -- no plan following it keeps
+    // `collision_free` -- so it keeps behind rather than squeeze by: in its
+    // lane, its box no nearer the truck's rear than `collision_free` keeps
+    // it. (Set out on, it pulled its nose out into the next lane and stood
+    // there for good.)
+    let front_m = config.limits.ego_front_m() + config.limits.clearance_m();
     let run = round_parked_cars(
         config,
         0.0,
@@ -1370,6 +1462,80 @@ fn goes_round_a_truck_seen_too_late_from_a_standstill() {
         200,
         |_, _| true,
     );
-    assert!(run.final_x < 0.5, "squeezed out: {run:?}");
+    assert!(run.moved_out_s.is_none(), "squeezed out: {run:?}");
+    assert!(run.final_x + front_m <= 6.44, "squeezed up: {run:?}");
     assert!(run.nearest >= margin, "came too close: {run:?}");
+}
+
+/// A pedestrian (0.37 m square) standing still at the kerb, its centre
+/// `offset_m` off the lane's centre and its rear `ahead_m` ahead of the
+/// ego's front bumper.
+fn kerbside_pedestrian(config: &StlDriverConfig, ahead_m: f64, offset_m: f64) -> Vehicle {
+    Vehicle {
+        size: [0.37, 0.37],
+        ..Vehicle::at(
+            config.limits.ego_front_m() + ahead_m + 0.185,
+            offset_m,
+            0.0,
+            0.0,
+        )
+    }
+}
+
+/// A made-up bus (7.0 m x 2.5 m, turning no tighter than 8.0 m; the 1.0 m
+/// lateral gap of NBS-NEAR-1 #5's campaign as both
+/// `side_margin_m` and `collision_margin_m`) coming up at 8.96 m/s on a
+/// pedestrian at the kerb, 1.1 m right of its lane's centre, 16.7 m ahead
+/// of its front: it gets by, the required gap kept between the boxes --
+/// the shift sized on the boxes `collision_free` measures (1.36 m, a lane
+/// offset, unsignalled), no longer on the discs round them (1.67 m).
+#[test]
+fn a_bus_goes_round_a_pedestrian_at_the_kerb() {
+    let mut config = StlDriverConfig {
+        cruise_speed_mps: 11.111,
+        ..common::ego_config()
+    };
+    let limits = &mut config.limits;
+    limits.ego_length_m = 7.0;
+    limits.ego_width_m = 2.5;
+    limits.max_curvature_per_m = Some(1.0 / 8.0);
+    limits.max_accel_mps2 = 1.0;
+    limits.max_decel_mps2 = 2.5;
+    limits.pace_accel_mps2 = 1.0 - limits.accel_tracking_error_mps2.unwrap();
+    limits.collision_margin_m = 1.0;
+    config.passing.side_margin_m = 1.0;
+    let ped = kerbside_pedestrian(&config, 16.7, -1.1);
+    let run = round_parked_cars(
+        config.clone(),
+        8.96,
+        &[ped],
+        Ground::Unbounded,
+        Vec::new(),
+        120,
+        |_, _| true,
+    );
+    assert!(run.final_x > ped.xy[0] + 10.0, "never got by: {run:?}");
+    assert!(run.nearest >= 1.0 - 1e-6, "passed too close: {run:?}");
+}
+
+/// A car (the defaults, the same 1.0 m gap asked for) coming up at 8 m/s
+/// on a pedestrian at the kerb 0.9 m right of its lane's centre, 15 m ahead
+/// of its front: it gets by, the required gap kept between the boxes.
+#[test]
+fn a_car_goes_round_a_pedestrian_at_the_kerb() {
+    let mut config = common::ego_config();
+    config.limits.collision_margin_m = 1.0;
+    config.passing.side_margin_m = 1.0;
+    let ped = kerbside_pedestrian(&config, 15.0, -0.9);
+    let run = round_parked_cars(
+        config.clone(),
+        8.0,
+        &[ped],
+        Ground::Unbounded,
+        Vec::new(),
+        120,
+        |_, _| true,
+    );
+    assert!(run.final_x > ped.xy[0] + 10.0, "never got by: {run:?}");
+    assert!(run.nearest >= 1.0 - 1e-6, "passed too close: {run:?}");
 }

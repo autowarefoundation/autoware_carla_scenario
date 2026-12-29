@@ -7,6 +7,7 @@ to a speed and then left on a pedal (``vehicle.lincoln.mkz``, 20 Hz synchronous)
 from __future__ import annotations
 
 import dataclasses
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -14,6 +15,7 @@ import pytest
 from autoware_carla_scenario.carla_release import CARLA_REF_ENV, MINI_CARLA_CLIENT_REF
 from autoware_carla_scenario.utils.powertrain import (
     CREEP_THROTTLE,
+    ENGINE_SPEED_RATE_PER_S,
     ChaosPowertrain,
 )
 
@@ -324,3 +326,105 @@ def test_a_powertrain_keeps_its_damping_when_it_follows_the_wheel_grip() -> None
     damped = dataclasses.replace(mkz_powertrain(), linear_damping_per_s=0.01)
     note_wheel_friction_change()
     assert follow_wheel_grip(damped, _Follower()).linear_damping_per_s == 0.01  # type: ignore[arg-type]
+
+
+# -- the engine lagging the wheels -------------------------------------------------
+
+
+def _falling_powertrain() -> ChaosPowertrain:
+    """A made-up single-gear vehicle whose torque falls with rpm past 1000 rpm, as an
+    electric motor's does past its base speed."""
+    physics = mkz_physics()
+    physics.torque_curve = [
+        SimpleNamespace(x=x, y=y) for x, y in [(0.0, 1.0), (1000.0, 1.0), (5000.0, 0.2)]
+    ]
+    physics.max_torque = 400.0
+    physics.max_rpm = 5000.0
+    physics.idle_rpm = 100.0
+    physics.forward_gear_ratios = [1.0]
+    physics.final_ratio = 8.0
+    return ChaosPowertrain.from_physics_control(physics, linear_damping_per_s=0.0)
+
+
+def test_the_engine_closes_on_the_wheels_rpm_as_chaos_steps_it() -> None:
+    """``FSimpleEngineSim::Simulate``, in gear: the engine's speed closes on the
+    wheels' at 4 per second; one not known yet is taken as settled."""
+    powertrain = _falling_powertrain()
+    speed = 6.0
+    settled = powertrain.engine_rpm_after(None, speed, 1, 0.05)
+    assert settled == pytest.approx(speed / 0.355 * 60.0 / (2.0 * np.pi) * 8.0)
+    after = powertrain.engine_rpm_after(1000.0, speed, 1, 0.05)
+    assert settled - after == pytest.approx(
+        (settled - 1000.0) * np.exp(-ENGINE_SPEED_RATE_PER_S * 0.05)
+    )
+    assert powertrain.engine_rpm_after(1000.0, speed, 1, 0.0) == 1000.0
+    assert powertrain.engine_rpm_after(0.0, 0.0, 1, 10.0) == pytest.approx(100.0)
+
+
+def test_pedals_push_from_where_the_engine_lags() -> None:
+    """Speeding up, the engine turns slower than the wheels would have it; where its
+    torque falls with rpm a lighter throttle gives the acceleration asked."""
+    powertrain = _falling_powertrain()
+    speed, asked = 6.0, 1.5
+    settled = powertrain.engine_rpm_after(None, speed, 1, 0.05)
+    lagging = settled - 150.0
+    settled_throttle, _ = powertrain.pedals(asked, speed, 1)
+    throttle, brake = powertrain.pedals(asked, speed, 1, lagging)
+    assert throttle < settled_throttle
+    assert powertrain.acceleration(speed, throttle, brake, 1, lagging) == pytest.approx(
+        asked, abs=1e-9
+    )
+    # The settled engine is the one asked for without an rpm.
+    assert powertrain.pedals(asked, speed, 1, settled) == powertrain.pedals(
+        asked, speed, 1
+    )
+
+
+def test_a_trajectory_follower_pedals_from_where_the_engine_lags() -> None:
+    """Speeding up along a plan, the follower's throttle is the one for the engine
+    lagging the wheels, lighter where the torque falls with rpm than the settled
+    engine's."""
+    from autoware_carla_scenario.driver.control import ControlConfig, TrajectoryFollower
+    from autoware_carla_scenario.driver.geometry import Pose, Trajectory
+
+    powertrain = _falling_powertrain()
+    follower = TrajectoryFollower(
+        ControlConfig(longitudinal_controller="time_indexed"), powertrain
+    )
+    v0, accel, dt = 5.0, 1.5, 0.05
+
+    def at(t: float) -> float:
+        return v0 * t + 0.5 * accel * t * t
+
+    command = None
+    for k in range(40):
+        now = k * dt
+        plan = Trajectory.empty()
+        for j in range(40):
+            t = now + 0.1 * j
+            plan.append(int(round(t * 1e6)), Pose.from_xyz_yaw(at(t), 0.0, 0.0, 0.0))
+        speed = v0 + accel * now
+        command = follower.step(
+            plan,
+            Pose.from_xyz_yaw(at(now), 0.0, 0.0, 0.0),
+            speed,
+            dt,
+            now_us=int(round(now * 1e6)),
+            gear=1,
+        )
+    assert command is not None
+    settled, _ = powertrain.pedals(command.acceleration_mps2, speed, 1)
+    assert command.throttle < settled - 0.005
+    # Lagging the wheels as a ramp is lagged at the engine's rate.
+    behind = powertrain.engine_rpm_after(
+        None, speed, 1, dt
+    ) - powertrain.engine_rpm_after(
+        None, speed - accel / ENGINE_SPEED_RATE_PER_S, 1, dt
+    )
+    lagging, _ = powertrain.pedals(
+        command.acceleration_mps2,
+        speed,
+        1,
+        powertrain.engine_rpm_after(None, speed, 1, dt) - behind,
+    )
+    assert command.throttle == pytest.approx(lagging, abs=0.01)

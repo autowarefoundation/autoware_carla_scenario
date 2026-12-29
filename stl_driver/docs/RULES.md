@@ -49,6 +49,27 @@ breach of a `hard` rule.  `speed_zone`
 (below, `speed_limit`) is the one.  Everywhere else the best plan found is
 driven, violations and all.
 
+Before any rule, a filter: a plan whose path turns tighter than the ego may
+at its speed (`StlDriverConfig::max_curvature_at`: the specification's
+`limits.max_curvature_per_m` and the wheels' at the speed), or bends faster
+than its wheels turn, is one it cannot drive, and ranks below every plan it
+can.  It is a physical limit, as the acceleration envelope is, not a rule:
+no rule's robustness carries it.  A plan's lateral path settles over the
+shortest span that keeps both (`rollout::bounded_span_m`); where no span of
+the offsets it asks for does, it does not set out across but holds the
+offset the ego is at, and is drivable only if that is -- a plan slower, or
+stopping short of a bend, may be.  With none it can drive, a moving ego
+stops (`stl_fallback_rule_unturnable`).  A path may set out as tight as the
+ego is already steering (the last plan's curvature, carried), but no
+tighter than that and the limit: let set out a turn of the wheels tighter
+each step, the plans of an ego that lagged them ratcheted past the limit.
+The path's curvature is bounded signed (`rollout::path_curvature_reach`):
+where the offset curves against the route's bend the two take from each
+other.  And a path sets out as its span needs, not as the shortest span
+would: from rest, heading off its way, a longer span starts gentler.
+The emergency stop is laid out as the search lays out its own
+(`Optimizer::emergency_stop_params`), setting out along the ego's heading.
+
 Every rule is an STL formula over a signal of nineteen columns, sampled at
 0.1 s over a 4 s horizon.  Each column is a **slack**: a quantity that should
 stay positive.  Speed limits, stop-line positions and route lengths change
@@ -228,6 +249,24 @@ The published route has to reach the junction's exit for the turn to be seen
 (`driver.route_horizon_m`, 80 m by default; Odaiba's junctions run 100 m and
 more). The debug scalar
 `zone_speed_limit_mps` is the limit at the ego while a zone is ahead.
+
+A requirement may ask the ego to keep a gap beside a kind of road user while
+abreast of it, or else to go slowly (`keep_lateral`, none by default: the
+values are the scenario's, never the driver's). Japan's Road Traffic Act
+art. 18(3) asks a vehicle passing a cyclist to keep a sufficient interval or
+else go at a safe speed for the interval it has; the National Police
+Agency's guidance puts that at about 1 m, or else 20 to 30 km/h. Each rule is
+`<kind>_<from>_gap_m` with `<kind>_<from>_or_speed_mps`, for `vehicle`,
+`bicycle`, `motorcycle` and `pedestrian`, `from` being `behind` (coming up
+faster along the route than the ego) or `ahead` (one the ego catches up);
+given both, either way. Where a road user of such a kind is less than the gap
+from the ego's side now -- edge to edge across the route -- and comes abreast
+of the ego's box within the horizon, the route ahead is a hard zone at the
+rule's speed from where the ego would be when it comes abreast, braking to
+that speed at `limits.pace_decel_mps2` (`keep_lateral::zone`), on to the end
+of the plan; laid again every step, it goes once the road user is past or
+the gap is kept. The ego does not move away to make the gap; a pass round a
+stopped one keeps `passing.side_margin_m`.
 
 ### `no_reverse` — hard, weight 4, margin 0.5
 ```
@@ -596,15 +635,85 @@ did before.
 ```
 □ (clearance > 0)
 ```
-Keep clearance from every predicted actor at all times.  Every vehicle,
-including the ego, is covered by discs whose count comes from a stated bound
-on how much wider they make it -- 0.15 m -- rather than being fixed at two.
-Two discs turn a 2.0 m car into a 3.0 m one, which leaves almost nothing
-between us and a vehicle one lane over, so an ordinary lane offset reads as an
-imminent collision.
+Keep clearance from every predicted actor at all times.  The clearance is
+measured between **boxes**: the ego's own (`ego_length_m` x `ego_width_m`,
+its centre `ego_rear_axle_to_centre_m` ahead of the *rear axle*, where the
+rig frame is anchored, pointing the way the plan moves it -- the path's own
+heading, `t (1 - k d) + n d'` for the offset `d` it rides at and the rate
+`d'` it moves across at, so a long ego's corners swing out as it moves
+across, as they do on the road) and each actor's, as the
+runtime reports its size -- the exact signed distance between the two
+rectangles, less the clearance (`Limits::clearance_m`): apart, the least
+distance from a corner of either to the other; overlapping, minus the least
+overlap along their sides' normals.  Nothing is added round either box, so
+a pass sized to `side_margin_m` between the boxes (below) is one this rule
+accepts at exactly that gap.
 
-The ego's discs are placed relative to the *rear axle*, since that is where
-the rig frame is anchored, not the vehicle centre.
+The clearance is measured, not chosen: `ego_tracking_error_m`, how far the
+vehicle's box strays outside the box its plan put it in -- the most a
+corner of the box as driven stood outside the plan's box, at the plan's pose
+and heading at that time, over every tick of every run
+(`tools/measure_errors.py position`; per vehicle,
+`stl_driver.config.EGO_TRACKING_ERROR_M`: 0.124 m for
+`vehicle.mini.cooper`, 0.187 m for `vehicle.fuso.mitsubishi`).  It has no default: one vehicle's is no other's.
+A session takes the ego's from that table by its blueprint, which the run
+lends (`EgoPolicy.lend_vehicle_type`); a vehicle not in it is driven only
+with `limits.ego_tracking_error_m` given, and is refused otherwise
+(`STLDriverConfig.check_ego`, which names the command that measures it).
+One number, not one
+across and one along: the box as driven lies inside the planned box grown
+by it (both are convex), so no gap to another box is less than the planned
+gap less it, whichever way the box strayed.  A requirement's gap
+(`collision_margin_m`, 0 by default) is a floor
+on it.  What other road users may do is not in it: they are planned against
+on their nominal prediction, and the worst they may do within the
+scenario's ranges is answered by RSS -- along the route the following
+distance (`headway`), across it the lateral safe distance below.
+
+**RSS lateral.**  From a road user whose kind has a lateral bound given
+(`road_users`, for vehicle, bicycle, motorcycle, pedestrian:
+`<kind>_lateral_speed_max_mps` or `<kind>_lateral_accel_max_mps2`, and
+optionally `<kind>_lateral_decel_mps2`) and that is beside the ego on a
+row -- the two boxes overlapping along the ego's heading, where no
+longitudinal distance keeps them apart -- the rule keeps the clearance and
+the RSS lateral safe distance (Shalev-Shwartz, Shammah & Shashua 2017,
+Definition 4) on top:
+
+    d_lat = [ T_ego + T_other ]_+
+    T_ego   = u rho + a rho^2 / 2 + w |w| / 2 a,   w = u + rho a,  a = max_lat_accel_mps2
+    T_other = the way it comes towards the ego in rho, then braking out
+
+`u` each side's sideways speed towards the other in the road's frame (the
+ego's as the plan moves it, the other's as its prediction moves it between
+rows), `rho` the response time (`Limits::rss_response`, below).  Through the response the other speeds up
+towards the ego at its `lateral_accel_max_mps2` -- with only a speed bound,
+it is at `lateral_speed_max_mps` at once -- never past
+`lateral_speed_max_mps`; then it brakes that out at `lateral_decel_mps2`
+or, with none given, goes on at the speed it has reached for as long as the
+ego takes to brake out its own sideways speed (`w / a`), the span of the
+check.  For a vehicle at R157's 1.8 m/s beside an ego at rest across:
+`1.8 * 2 rho`.  The clearance stands for the paper's fluctuation margin
+`mu`.  A pass's shift keeps the distance from a road user at rest beside an
+ego moving straight on (`PassGeometry::rss_abreast_m`, the largest of the
+kinds given).
+
+The bounds are the scenario's -- its specification's ODD, overridden where
+the document gives a value -- never the driver's: there are none by default,
+and a session refuses a road user of a kind with no lateral bound or no
+`decel_max_mps2` (`RoadUsers.check`, `EgoPolicy.drive`;
+`tools/road_user_bounds.py` refuses such a document beforehand).  The core,
+asked to plan against one all the same, keeps it the clearance alone.
+
+Perception still lays each actor out as discs along its body -- as many as a
+stated bound on how much wider they would make it (0.15 m) asks for, shared
+by every actor in view -- and drops, forecasts and assigns roles disc by
+disc; each disc carries the slice of its actor's box it stands for, the
+slices tiling the box end to end (`perception::slice_layout`), and the rule
+measures the ego's box to those slices.  Measured to the discs themselves,
+which reach past the box's sides, the ego's discs past its own, a bus
+passing a pedestrian kept 0.31 m more than the gap asked
+for, and the wider shift's taper no longer fitted the room it had
+(NBS-NEAR-1).
 
 Other vehicles are predicted **along the road**, not in a straight line:
 their velocity is resolved into the route's own frame and advanced there, so a
@@ -620,9 +729,10 @@ segment, so a lead driving past the end keeps moving and an oncoming car
 passes behind the ego, rather than either stopping at the end it reached.
 
 **Road users coming up from behind keep their own gap.** A road user moving
-on along the route that is not yet clear ahead of the ego -- behind it,
-beside it, or still within reach of its front (a `Follower`,
-`perception::coming_from_behind`) -- answers for its own gap to the ego, as
+on along the route faster than the ego is going that is not yet clear ahead
+of the ego -- behind it, beside it, or still within reach of its front (a
+`Follower`, `perception::coming_from_behind`) -- answers for its own gap to
+the ego, as
 the follower does in traffic law: the ego only ever moves forward, and
 speeding up to stay ahead of it is never the answer. Its discs count for this
 rule (and for what obstructs the ego) only once, along the plan, it is clear
@@ -630,7 +740,10 @@ ahead of the ego's front, so that the ego must not then run into it; or where
 the ego moves across into its path -- sideways towards it by more than half a
 lane's half-width, or while turning through a junction (as the turn speed cap
 finds the turn, `turning::turn_span`, capped or not) with it beside the ego's
-path, its centre out past the ego's side when first seen.  There the ego
+path, its centre out past the ego's side when first seen.  One slower than the
+ego, which the ego is catching up -- a cyclist the bus overtakes -- is not a
+follower: the ego is the one coming up, and keeps its gap to it as to any
+obstacle.  There the ego
 turns across the path of whatever rides straight on beside it -- a cyclist on
 the inside of a turn, the classic left hook (right hook where traffic drives
 on the right) -- so it yields: it stays out of the junction until that road
@@ -644,7 +757,7 @@ in the next lane leaves, against 2.0 per metre of progress, so backing off
 outscored getting on whenever traffic came past: on a 400-step drive, 44 steps
 braked below -1 m/s² with every rule satisfied by simply holding speed.
 
-The clearance is an exact minimum over disc pairs, not a soft one.  A soft
+The clearance is an exact minimum over the actors' slices, not a soft one.  A soft
 minimum would spread gradient more widely, but its error scales with
 `log(N)/β` where `N` is the traffic density: unnormalised it manufactures
 phantom collisions in traffic, normalised it silently spends 0.46 m of the
@@ -663,21 +776,34 @@ right now, we could still stop behind it after a response delay,
 d = v·ρ + a·ρ²/2 + (v + ρ·a)² / 2·b_min − v_lead² / 2·b_max ,   d ≥ standstill_gap_m
 ```
 
-with `ρ = rss_response_s` (0.5 s), `a = rss_response_accel_mps2` (2 m/s²),
-`b_min = rss_brake_mps2` (4 m/s²), `b_max = rss_lead_brake_mps2` (8 m/s²) and
-`standstill_gap_m` 2.5 m.  The last term credits the lead for its own braking,
-so at 8 m/s a lead at the same speed asks for 10.4 m and a stopped one 14.4 m.
+with `ρ` the ego's response time (`Limits::rss_response`): `rss_response_s`
+where a run gives it, else reckoned at run time as the longest a plan waits
+for the next (`replan_period_s`) plus the lag of the vehicle's response
+(`actuation_lag_s`, not less than 0) plus the tick a hazard waits to be seen
+(`tick_s`).  The period and the tick are the session's, which the runtime
+lends as it starts (`EgoPolicy.lend_session_timing`); the lag is the
+vehicle's, measured (`tools/measure_errors.py latency`, its `lag_s`; per
+vehicle, `stl_driver.config.ACTUATION_LAG_S`), and has no default: a
+vehicle neither the table nor the run gives is refused --
+`a = rss_response_accel_mps2` (2 m/s²), `b_min` the braking the ego commits
+to, the plans' own bound `max_decel_mps2` (a requirement's, where a
+campaign sets it), `b_max` the hardest the lead may brake, its kind's
+`road_users.<kind>_decel_max_mps2` -- the scenario's; not given, the lead
+may stop at once and the last term is 0 -- and `standstill_gap_m` 2.5 m.
+The last term credits the lead for its own braking: at 8 m/s, with
+`ρ = 0.5 s`, `b_min = 4` and `b_max = 8 m/s²`, a lead at the same speed asks
+for 10.4 m and a stopped one 14.4 m.
 `headway_slack` is the bumper-to-bumper gap less `d`: from the ego's front
 bumper (`ego_rear_axle_to_centre_m + ego_length_m / 2`, 3.75 m ahead of the
 rear axle the rig frame is anchored at) to the lead's rear edge.
 
 The rear edge is the lead's *box*, from its own length and width: the nearest
 station any of its corners projects to, so a vehicle at an angle reaches back
-by its corner.  The discs that cover it are `collision_free`'s and are not
-used for this.  Their radius is mostly half the vehicle's width and their
-count is shared with the largest vehicle in the scene, so the rear disc's
-centre less its radius put a car's rear 0.6–0.8 m behind its bumper, and the
-ego queued that much further back than `standstill_gap_m` (#1151).
+by its corner.  The discs perception lays it out with are not used for
+this.  Their radius is mostly half the vehicle's width and their count is
+shared with the largest vehicle in the scene, so the rear disc's centre less
+its radius put a car's rear 0.6–0.8 m behind its bumper, and the ego queued
+that much further back than `standstill_gap_m` (#1151).
 
 The lead is chosen in route coordinates rather than by heading, so a vehicle on
 a parallel road does not become our lead just because it points the same way;
@@ -722,6 +848,22 @@ asked for too. With the map, that shift is first kept on the road
 than this 1.2 m does. The offset itself is a request, not a rule: there is no
 road-edge term for the search to trade against the others.
 
+While a pass round a stopped road user is under way, the corridor reaches as
+far as the road the pass was sized on: the room the map leaves either side
+of the shifted route (`passing::ShiftRoom`, an adjacent or oncoming lane
+included, less the ego's half width and its tracking error), never less than
+the 1.2 m. Within 1.2 m the offset reads as itself. Past it but within the
+room, it reads as 1.2 m, so the rule holds with nothing to spare. Past the
+room it reads as 1.2 m plus the metres past it
+(`rollout::lane_offset`, through `RolloutInputs::lane_room_m`). The
+quartic a plan sets out on overshoots its end offset when it starts out
+heading away from it. Read against the 1.2 m alone, a bus standing at the
+edge of that band beside a pass, heading out of it, failed the rule with
+every plan that moved. The rule then outweighed `makes_progress`, which is
+saturated at rest, and the bus stood behind the pedestrian it was going
+round, on road the pass had been given (NBD-NEAR-1 #6, Odaiba). Outside a
+pass, waiting for one, or while a lane change is held, nothing changes.
+
 Two details are deliberate.  The window starts half a second in, not at zero:
 the plan begins at the *measured* lateral offset, so over the full horizon the
 worst value is whatever the vehicle inherited and no choice of parameters can
@@ -745,12 +887,14 @@ All in SI units.  A plan's own envelope is tighter
 acceleration strays from the plan's, and its jerk `limits.plan_bound_inset`
 of the bound.  The vehicle's acceleration, not the plan's, is what a
 requirement measures: a plan pinned at 0.98 of a 1.0 m/s^2 bound was driven
-past it for 0.5 s on end in 46 of 60 runs (#4293).  The default, 0.054 m/s^2,
-is measured: a mini.cooper on mini-carla under the ACS `time_indexed`
-tracker.  The value is the vehicle's: `stl_driver.config.ACCEL_TRACKING_ERROR_MPS2`
-holds each public vehicle measured, by blueprint (`vehicle.fuso.mitsubishi`: 0.060),
-and a run driving another vehicle sets the value measured on that vehicle in
-`limits.accel_tracking_error_mps2` (#4321): the excess of its acceleration over
+past it for 0.5 s on end in 46 of 60 runs (#4293).  The value is the
+vehicle's, with no default: `stl_driver.config.ACCEL_TRACKING_ERROR_MPS2`
+holds each public vehicle measured, by blueprint (`vehicle.mini.cooper`:
+0.047 m/s^2, on mini-carla under the ACS `time_indexed` tracker;
+`vehicle.fuso.mitsubishi`: 0.037), a session takes the ego's from it as it
+takes its tracking error, and a run driving another vehicle sets the value
+measured on that vehicle in `limits.accel_tracking_error_mps2` (#4321), or
+is refused: the excess of its acceleration over
 the plan's own ceiling (not over the requirement's bound), largest over runs
 that reach that ceiling.
 
@@ -797,6 +941,38 @@ radius to `κ / (1 − κ·d)` (the denominator floored at 0.1); and steering
 across the road adds the offset profile's own curvature `d″(s)`.  Cross terms
 in `d′` are dropped -- the offset moves about a metre over thirty, so `d′²` is
 under a percent.
+
+The offset profile's own curvature changes no faster than the ego's wheels
+can turn, by construction rather than by a rule.  The steering is the
+vehicle's, read off its physics control as the session starts (`steering`:
+its lock, wheelbase and steering curve, and the rates the simulator follows
+the steer input at -- mini-carla's, as Chaos's, 2.5 /s while the input
+grows or leaves 0 and 5.0 /s while it falls back); a session without it is
+refused.  The wheels are at the input times the lock times the curve at the
+speed, so the curvature changes no faster than
+`rate · lock · curve(v) / wheelbase`: the rising rate while `|κ|` grows,
+the falling one while it shrinks.
+
+With the ego's heading given, the offset is a sextic Bezier in station:
+
+- its first three control points set out at the ego's offset and heading,
+  and at a curvature `d″(0)`;
+- its free control point is the plan's own;
+- its last three sit at the offset it settles at, so it settles with no
+  heading and no curvature left.
+
+`d″(0)` is the free path's, held to what the wheels can reach in one plan
+interval from the curvature the previous plan had where this one starts --
+away from 0 at the rising rate, back towards it at the falling one -- at
+rest as under way.
+
+The span it settles over is the shortest from the usual one on over which
+`v · |d‴|` stays within the rate along the plan's speed profile.  On each
+row interval, `|d‴|` is bounded by the cubic's control points on that piece,
+`v` by the faster row and the curve by its least between the two rows'
+speeds, so the bound holds between the rows too; the falling rate is taken
+only where the quartic `d″` is sure to be shrinking on the piece.  The
+route's own curvature is not in it.
 
 ## Liveness
 
@@ -1015,7 +1191,7 @@ Until the ego has left its lane (moved `lane_change_settled_m` off where it
 last kept to it), the route is shifted only while the way round is clear:
 no road user moving faster than `stopped_speed_mps` is forecast, at
 constant velocity until the ego is back in its lane, on the far side of the
-ego's own footprint and within `collision_margin_m` of the band the ego
+ego's own footprint and within the clearance of the band the ego
 sweeps moving out, anywhere from beside the ego to as far as it can have
 got by then -- a car coming up behind in that lane, or one coming the other
 way (`pass_way_blocked`).
@@ -1033,9 +1209,9 @@ out of its lane stops for it there rather than get back.  How far the ego
 can have got by a time is reckoned as fast as a plan may go (the envelope's
 highest acceleration, to `speed_tolerance_mps` over the target).  With the
 default settings, from rest just behind a parked car, the time is about
-12.5 s and the band reaches about 52 m ahead, so an oncoming car holds the
-pass while its centre is within about `55 m + 12.5 s x its speed`: 155 m at
-8 m/s, 230 m at 13.9 m/s (`the_way_round_is_looked_over_until_the_ego_is_back_in_its_lane`
+12.5 s and the band reaches about 51 m ahead, so an oncoming car holds the
+pass while its centre is within about `54 m + 12.5 s x its speed`: 154 m at
+8 m/s, 228 m at 13.9 m/s (`the_way_round_is_looked_over_until_the_ego_is_back_in_its_lane`
 asserts these).  A blocked pass reports the time as `pass_horizon_s` and
 how far ahead the ego is back in its lane as `pass_back_m`.
 
@@ -1073,7 +1249,17 @@ oncoming vehicle that had stopped mid-turn put the ego into it.  A vehicle
 whose heading the runtime could not report (a non-finite quaternion, read as
 the identity with a square footprint) never counts as along the lane, so
 never as parked: the stand-in heading would otherwise decide by how the map
-happens to lie.  And going round it takes no more than `max_shift_m` (3.5 m).
+happens to lie.  And going round it leaves the ego's box, the shift cut back
+to the room the road leaves beside it, at least the clearance from it: the
+road is the drivable extent the map gives (an adjacent or opposite lane
+included) less the ego's half width and its tracking error
+(`ego_tracking_error_m`, `ShiftRoom`);
+with no map there is no bound.  Beyond that floor the road may cut a pass
+back -- the side margin, the RSS distance abreast -- and `collision_free`
+judges the plans that drive it; but what is gone round is excused from
+`collision_free`, so a pass the road leaves less than the clearance beside
+is not set out on at all: on a road 2.8 m to the left, a pass cut back to it
+went by 0.55 m from a car the clearance asked 0.94 m of.
 
 "Blocks" is anything that would hold the ego up on its route: its box
 reaches across the ego's side, or -- though the boxes clear -- beside it
@@ -1107,25 +1293,31 @@ signalled for going round the next only once it was nearly back, was held
 for the indicator's lead once it might go, and by then stood too close
 behind the vehicle to get round it.
 
-The shift is sized by the clearance `collision_free` judges a plan by, not
-by the boxes alone: the ego's centreline keeps the larger of
-`ego_disc_radius + obstacle_disc_reach + collision_margin_m + 0.05 m`
-(the obstacle's discs as perception lays them out -- at the disc count it
-shares across every actor in view -- and at its angle to the route) and `ego_half_width + obstacle_half_width +
-side_margin_m` from the obstacle's centre.  So `side_margin_m` (0.6 m) is
-the least edge-to-edge gap of a pass -- set it to 1.0 for a metre -- and the
-shifted route never leaves the ego beside the obstacle with every plan
-forward breaking `collision_free` (sized by the boxes alone, a pedestrian
+The shift is sized on the same boxes `collision_free` judges a plan by: the
+ego's centreline keeps `ego_half_width + obstacle_half_width +
+max(side_margin_m, clearance + rss_abreast_m)` from the
+obstacle's centre (its half width across the route from its box's corners,
+at its angle to the route; `rss_abreast_m` the RSS lateral distance from a
+road user of the obstacle's own kind).  Where the route bends beside the
+obstacle the ego's turned box reaches further than abreast of a straight:
+the pass is then widened to the least shift that clears all the way round
+(`least_clearing_widen`), as far as the road beside it allows and the
+turned box can reach past the ego's half width.  So `side_margin_m` (0 by default: no
+requirement) is a requirement's least edge-to-edge gap of a pass -- set it
+to 1.0 for a metre -- and the shifted route never leaves the
+ego beside the obstacle with every plan forward breaking `collision_free`
+(sized on the side margin alone, short of the rule's margin, a pedestrian
 at the lane's edge was passed 0.2 m short of the rule, and the ego stopped
-behind it for good).
+behind it for good).  It is no wider than that either: sized on the discs
+round the boxes, it took 0.3–0.4 m more than either margin asks for.
 
 A plan's lateral offset settles over `max(8 m, cruise × horizon)`, so an
 ego already close behind its obstacle may still find no plan that gets by.
 When a pass stalls -- the ego and its plan standing still for longer than
 1 s, with no light holding it and no traffic (`ActorRole::Obstacle`) in
 view -- the shift widens at 0.5 m/s (`pass_widen_m`), as far as
-`max_shift_m` and the road (`road_edge_margin_m` inside its drivable extent,
-an opposite lane included) allow, until a plan gets by; it keeps that width
+the road beside the obstacle (the tracking error inside its drivable
+extent, an opposite lane included) allows, until a plan gets by; it keeps that width
 until the pass ends, and starts again from none when the obstacle changes.
 Vehicles gone round as one stay the same obstacle while any of them is
 still in the group: the first dropping out -- pulling away, or unseen for a
@@ -1133,22 +1325,42 @@ step -- does not start the widening again beside the next.
 This is a last resort, for a shift the plans cannot follow in the room
 left.
 
-The shift is taken on, and given back, along half a cosine wave,
-`shift x (1 - cos(pi s / L)) / 2`, over a taper `L` that follows from the
-ego's limits and the speed the pass is set out on, not from a fixed
-length: no tighter than `limits.max_curvature_per_m` (0.25 /m, a 2.8 m
-wheelbase at 35 degrees of lock), and, speeding up at `pace_accel_mps2`
-along it, within `limits.max_lat_accel_mps2` at the speed reached by its
-end -- `L >= pi sqrt(shift / 2 k)` and
-`shift pi^2 (v^2 + 2 pace L) <= 2 a_lat L^2`, the shorter that meets both.
-A car's shift of 1.9 m takes 11 m from rest and 22 m set out on at 8 m/s.
-The taper ends a little before the obstacle's rear, where the ego's discs
-reach it (`ego_ahead`), and starts no sooner than where the ego is.  The
+The shift is taken on, and given back, along the path the plans drive
+(`rollout::kinematics`) set out from the lane and settled at the shift: the
+sextic `shift x S(s / L)`, `S(u) = sum_{i=3}^{6} C(6,i) u^i (1-u)^(6-i)`,
+whose curvature is 0 where it starts and ends and peaks at `K shift / L^2`,
+`K = 8.13` (`passing::taper_share`). (Laid as half a cosine wave, its
+curvature stepped to its peak where it began, which no wheels turning at a
+finite rate follow: on mini-carla a bus set out from rest 12.9 m short of a
+child, its plans could not take the shift on in time, and it stopped 0.3 m
+short of the child.) The taper `L` follows from the ego's limits and the
+speed the pass is set out on, not from a fixed length: no tighter than the
+ego may turn at the speed reached by its end -- the less of the
+specification's `limits.max_curvature_per_m` (its smallest turning radius;
+none by default, and a session without it is refused) and the wheels'
+`tan(lock · curve(v)) / wheelbase` -- speeding up at `pace_accel_mps2`
+along it, within `limits.max_lat_accel_mps2` at that speed --
+`L >= sqrt(shift K / k)` and `shift K (v^2 + 2 pace L) <= a_lat L^2` --
+and, the wheels given, its curvature changing no faster than they turn at
+the speed reached at each point of it (`v shift |S'''| / L^3`), the
+shortest that meets all three.
+The taper ends a little before the obstacle's rear, where the ego's box
+comes within the clearance of it (`ego_ahead`: the ego's front
+bumper and that margin), and starts no sooner than where the ego is.  The
 pass is held until the ego's rear is past the obstacle's front, and the
 shift is given back over the same taper at the speed the pass set out at.
 
 From its lane a pass sets out only with room for that taper at the speed
-the ego has; with less it waits.  While a pass is pending (the wait, or a
+the ego has (`PassGeometry::set_out`, `AtSpeed`); with less it waits, and
+stops first -- where a comfortable stop still leaves the shift room to be
+taken on from rest at full lock (`StopFirst`), or, if no such stop fits
+(`Neither`), as soon as it comfortably can.  Either way -- at speed or from
+rest -- it sets out only if the ego's box, turned the way the pass moves it,
+keeps the clearance clear of the vehicle's box all the way round and
+back (`pass_clears`, looked at every `creep_speed_mps x step_s` along the
+route): a car 6.44 m behind a parked truck, going round from rest over the
+tightest taper, swings its front corner to within 0.577 m of the truck's,
+and, set out on, stood half out in the next lane for good.  While a pass is pending (the wait, or a
 way round not yet clear), the route ends where the ego is to wait: the
 whole taper from rest, plus `ego_ahead`, behind the obstacle's rear
 (`stop_at_route_end`, braking at the comfortable rate), so a pass set out

@@ -384,3 +384,38 @@ impl RouteTable {
         (station, t[0] * residual[1] - t[1] * residual[0])
     }
 }
+
+/// How far a path may be shifted off the route at `station`, to the left and
+/// to the right, and still turn no tighter than `max_curvature_per_m`, m:
+/// riding `d` inside a bend of curvature `k` tightens it to `k / (1 - k d)`,
+/// so inside, `d <= (1 - |k| / kmax) / |k|`; outside it eases, and there is
+/// no bound. Where the route alone turns as tight as the ego may, or
+/// tighter, the bend is the route's: no bound either way. `k` is the
+/// table's at the station.
+pub fn turnable_room(table: &RouteTable, station: f64, max_curvature_per_m: f64) -> (f64, f64) {
+    let (_, _, k) = table.lookup(station);
+    let bound = |k: f64| {
+        if k.abs() < 1e-12 || k.abs() >= max_curvature_per_m {
+            f64::INFINITY
+        } else {
+            (1.0 - k.abs() / max_curvature_per_m) / k.abs()
+        }
+    };
+    if k > 0.0 {
+        (bound(k), f64::INFINITY)
+    } else {
+        (f64::INFINITY, bound(k))
+    }
+}
+
+/// [`turnable_room`]'s least over the table from `from_m` to its end: how far
+/// a shift held the same all along may go either way, m.
+pub fn turnable_shift(table: &RouteTable, from_m: f64, max_curvature_per_m: f64) -> (f64, f64) {
+    (0..table.xy.len())
+        .map(|i| i as f64 * table.ds)
+        .filter(|s| *s >= from_m)
+        .map(|s| turnable_room(table, s, max_curvature_per_m))
+        .fold((f64::INFINITY, f64::INFINITY), |(l, r), (a, b)| {
+            (l.min(a), r.min(b))
+        })
+}

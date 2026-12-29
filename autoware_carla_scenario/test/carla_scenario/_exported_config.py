@@ -39,11 +39,16 @@ def resolved_config(
     document: ScenarioDocument, config: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     """*config* (*document*'s export when ``None``) with its ``ego`` keys
-    read from *document*, as a plain dict.  Only those: the other sections'
-    references (``${map...}``) are the composed run's to resolve."""
+    read from *document*, as a plain dict.  Only those, beside the
+    ``scenario`` section they may read (``${scenario.params...}``, a document
+    with parameters): the other sections' references (``${map...}``) are the
+    composed run's to resolve."""
     exported = build_scenario_config(document) if config is None else config
     if "ego" not in exported:
         return dict(exported)
     with registered_document(document):
-        ego = OmegaConf.to_container(OmegaConf.create(exported["ego"]), resolve=True)
-    return {**exported, "ego": ego}
+        params = exported.get("scenario", {}).get("params", {})
+        read = {"ego": exported["ego"], "scenario": {"params": params}}
+        resolved = OmegaConf.to_container(OmegaConf.create(read), resolve=True)
+    assert isinstance(resolved, dict)
+    return {**exported, "ego": resolved["ego"]}

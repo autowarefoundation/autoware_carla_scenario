@@ -21,7 +21,7 @@ import math
 import os
 import shutil
 import tempfile
-from typing import Any, Optional, Sequence, cast
+from typing import Any, Mapping, Optional, Sequence, cast
 
 import numpy as np
 import yaml
@@ -203,6 +203,7 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         *,
         rear_axle_offset_m: float = 0.0,
         box: Optional[EgoBox] = None,
+        steering: Optional[Mapping[str, Any]] = None,
     ) -> None:
         """Open a rollout session with the policy.
 
@@ -221,6 +222,8 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
             box: The ego's bounding box, declared as the vehicle's
                 ``bounding_box`` and ``rig_to_bounding_box``; ``None`` declares
                 none.
+            steering: The ego's steering, lent to the policy before the
+                session opens (:func:`_lend_steering`); ``None`` lends none.
 
         Raises:
             grpc.RpcError: If the policy cannot be reached.
@@ -229,6 +232,7 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         """
         stub = self._connect()
         try:
+            _lend_steering(self._config, session_uuid, steering)
             self._open_session(stub, session_uuid, scene_id, rear_axle_offset_m, box)
         except BaseException:
             # Do not leave what _connect opened behind: nothing will call
@@ -241,6 +245,18 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
                     "closing after a failed start_session failed", exc_info=True
                 )
             raise
+
+    def lend_vehicle_type(self, session_uuid: str, vehicle_type: str) -> None:
+        """Lend the policy session *session_uuid*'s ego CARLA blueprint
+        (:func:`_lend_vehicle_type`), before :meth:`start_session` opens it."""
+        _lend_vehicle_type(self._config, session_uuid, vehicle_type)
+
+    def lend_session_timing(
+        self, session_uuid: str, replan_period_s: float, tick_s: float
+    ) -> None:
+        """Lend the policy session *session_uuid*'s timing
+        (:func:`_lend_session_timing`), before :meth:`start_session` opens it."""
+        _lend_session_timing(self._config, session_uuid, replan_period_s, tick_s)
 
     def _open_session(
         self,
@@ -620,6 +636,73 @@ def policy_settings(path: Optional[str]) -> dict[str, Any]:
             f"keyword arguments, got {type(settings).__name__}"
         )
     return settings
+
+
+def _lend_steering(
+    config: DriverClientConfig,
+    session_uuid: str,
+    steering: Optional[Mapping[str, Any]],
+) -> None:
+    """Lend the policy session *session_uuid*'s ego *steering*, when this run
+    serves the policy (``driver.policy``) and it takes one
+    (``lend_vehicle_steering``, stl_driver's): the egodriver contract carries
+    no steering.  A policy served elsewhere, or one that takes none, gets
+    none; a policy that needs it refuses the session.
+
+    A known limit: lending it to a policy in another process needs the
+    steering in the contract, a carla-driver-interface session addition
+    that stays a superset of alpasim's ``VehicleDefinition``
+    (``docs/driver_interface.md``, "Known limit")."""
+    if steering is None or config.policy is None:
+        if steering is not None:
+            logger.debug(
+                "the ego's steering is not lent: the policy at %s is served elsewhere",
+                config.address,
+            )
+        return
+    _lend(config, "lend_vehicle_steering", session_uuid, steering)
+
+
+def _lend_vehicle_type(
+    config: DriverClientConfig,
+    session_uuid: str,
+    vehicle_type: Optional[str],
+) -> None:
+    """Lend the policy session *session_uuid*'s ego CARLA blueprint
+    *vehicle_type*, as :func:`_lend_steering` lends its steering: when this
+    run serves the policy and it takes one (``lend_vehicle_type``,
+    stl_driver's, which drives the vehicle by the tracking errors measured
+    for it).  The egodriver contract carries none; a policy served
+    elsewhere, or one that takes none, gets none."""
+    if vehicle_type is None:
+        return
+    _lend(config, "lend_vehicle_type", session_uuid, vehicle_type)
+
+
+def _lend_session_timing(
+    config: DriverClientConfig,
+    session_uuid: str,
+    replan_period_s: float,
+    tick_s: float,
+) -> None:
+    """Lend the policy session *session_uuid*'s timing, as
+    :func:`_lend_vehicle_type` lends the ego's blueprint: when this run
+    serves the policy and it takes it (``lend_session_timing``, stl_driver's,
+    which reckons the ego's response time from it and the vehicle's lag)."""
+    _lend(config, "lend_session_timing", session_uuid, replan_period_s, tick_s)
+
+
+def _lend(
+    config: DriverClientConfig, method: str, session_uuid: str, *args: Any
+) -> None:
+    """Call the policy this run serves (``driver.policy``) at *method* with
+    *session_uuid* and *args*, when it has one: a policy served elsewhere, or
+    one without the method, is lent nothing."""
+    if config.policy is None:
+        return
+    lend = getattr(_policy(config.policy, config.policy_settings), method, None)
+    if callable(lend):
+        lend(session_uuid, *args)
 
 
 #: The policies whose ``map_dir`` this run set, and to what (:func:`_lend_map_dir`).

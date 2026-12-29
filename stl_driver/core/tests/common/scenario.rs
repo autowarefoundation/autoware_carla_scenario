@@ -119,18 +119,24 @@ impl Scenario {
             published_length_m: self.published_length_m.unwrap_or(table.published_length_m),
             station0_m: station0,
             offset0_m: offset0,
+            offset_slope0: None,
+            offset_curve0: 0.0,
             speed0_mps: self.speed0_mps,
             accel0_mps2: self.accel0_mps2,
             actor_centres: (0..n_steps)
                 .map(|_| self.actors.iter().map(|(x, y, _)| [*x, *y]).collect())
                 .collect(),
             actor_radii: self.actors.iter().map(|(_, _, r)| *r).collect(),
+            actor_headings: Vec::new(),
+            actor_slices: Vec::new(),
             n_actors: self.actors.len() / 2,
             n_forecast_discs: self.actors.len(),
             ego_disc_offsets: ego_offsets,
             ego_disc_radius: ego_radius,
             lead_station_m: vec![self.lead_station_m; n_steps],
             lead_speed_mps: vec![self.lead_speed_mps; n_steps],
+            // The hardest the lead may brake: 8 m/s² in every scene here.
+            lead_brake_mps2: Some(8.0),
             stop_station_m: self.stop_station_m,
             light_gate: if self.light_active { gate } else { -gate },
             sign_station_m: self.sign_station_m,
@@ -153,6 +159,7 @@ impl Scenario {
             speed_reference_mps: Vec::new(),
             braking_need_mps2: None,
             turning_m: None,
+            lane_room_m: Vec::new(),
         }
     }
 }
