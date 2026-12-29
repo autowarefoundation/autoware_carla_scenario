@@ -781,3 +781,148 @@ def test_a_drawn_value_meeting_its_relations_rounded_is_written_rounded() -> Non
     for case in expand_sweep(sweep, None, scenario="s"):
         text = _values_typed(case)["a"]
         assert text == str(round(float(text), 9))
+
+
+# -- Non-linear relations (#4416) --------------------------------------------------
+
+_TTC = {
+    "v": _uniform(20.0, 60.0),
+    "ttc": _uniform(1.0, 4.0),
+    "gap": _uniform(0.0, 100.0),
+}
+
+
+class _OptimizeSpy:
+    """The variables Z3's ``Optimize`` is asked to bound, in order; asking
+    it for one of *forbidden* fails the test at once (rather than after the
+    timeout a non-linear bound waits out)."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+        self.forbidden: set[str] = set()
+
+
+@pytest.fixture
+def optimized(monkeypatch: pytest.MonkeyPatch) -> _OptimizeSpy:
+    import z3
+
+    found = _OptimizeSpy()
+    for sense in ("minimize", "maximize"):
+        original = getattr(z3.Optimize, sense)
+
+        def spy(self: Any, expr: Any, _original: Any = original) -> Any:
+            found.asked.append(str(expr))
+            if str(expr) in found.forbidden:
+                raise AssertionError(f"Optimize asked to bound {expr}")
+            return _original(self, expr)
+
+        monkeypatch.setattr(z3.Optimize, sense, spy)
+    return found
+
+
+def test_a_non_linear_relation_s_keys_are_not_optimised(
+    optimized: _OptimizeSpy,
+) -> None:
+    # Minimising one of them waited out Optimize's 10 s timeout per key to
+    # come back unknown: 30 s for this check (#4416).
+    optimized.forbidden = {"v", "ttc", "gap"}
+    sweep = {"constraints": _TTC, "relations": ["gap >= v / 3.6 * ttc"]}
+    check_constraint_keys(sweep)
+    assert optimized.asked == []
+    solver = RelationSolver(
+        parse_relations(sweep["relations"]),
+        {k: UniformDistribution(c[0]["low"], c[0]["high"]) for k, c in _TTC.items()},
+    )
+    # Not narrowed: the distributions' bounds.
+    assert solver._case({}).ranges == {
+        "gap": (0.0, 100.0),
+        "ttc": (1.0, 4.0),
+        "v": (20.0, 60.0),
+    }
+
+
+def test_the_linear_relations_still_narrow_the_other_keys(
+    optimized: _OptimizeSpy,
+) -> None:
+    optimized.forbidden = {"v", "ttc", "gap"}
+    solver = RelationSolver(
+        parse_relations(["gap >= v / 3.6 * ttc", "k >= v / 10", "k <= 8"]),
+        {
+            "v": UniformDistribution(20.0, 60.0),
+            "ttc": UniformDistribution(1.0, 4.0),
+            "gap": UniformDistribution(0.0, 100.0),
+            "k": UniformDistribution(0.0, 10.0),
+        },
+    )
+    assert solver._case({}).ranges["k"] == (2.0, 8.0)
+    assert solver._case({}).ranges["v"] == (20.0, 60.0)
+    assert set(optimized.asked) == {"k"}
+
+
+def test_a_case_value_makes_a_product_linear(optimized: _OptimizeSpy) -> None:
+    # `v * k` with k a value of the case is linear: v is narrowed as before.
+    solver = RelationSolver(
+        parse_relations(["v * k <= 40"]), {"v": UniformDistribution(20.0, 60.0)}
+    )
+    assert solver._case({"k": 1.0}).ranges == {"v": (20.0, 40.0)}
+    assert set(optimized.asked) == {"v"}
+
+
+def test_a_non_linear_relation_drawn_one_after_another_draws_as_before(
+    optimized: _OptimizeSpy,
+) -> None:
+    # `a` is drawn first, within its distribution's bounds; `b` once `a` is
+    # fixed, when the product is linear and Optimize bounds it as before.
+    optimized.forbidden = {"a"}
+    sweep = {
+        "constraints": {"a": _uniform(1.0, 10.0), "b": _uniform(1.0, 10.0)},
+        "relations": ["a * b == 6"],
+        "samples": 3,
+    }
+    assert expand_sweep(sweep, None, scenario="s") == [
+        ["a=2.20303617872543", "b=2.723514056619492"],
+        ["a=4.887901900439216", "b=1.2275205440315513"],
+        ["a=3.9011326328481615", "b=1.5380148702146241"],
+    ]
+    assert set(optimized.asked) == {"b"}
+
+
+@pytest.mark.parametrize(
+    ("sweep", "expected"),
+    [
+        (
+            # Linear: Optimize narrows the ranges as it did.
+            {
+                "constraints": {
+                    "c": [{"type": "values", "values": [20, 40]}],
+                    "d": _uniform(0.0, 50.0),
+                },
+                "relations": ["d >= c / 2 + 1", "d < c"],
+                "samples": 3,
+                "seed": 7,
+            },
+            [
+                ["c=20", "d=19.383901127"],
+                ["c=20", "d=13.921489083"],
+                ["c=20", "d=11.016866904"],
+                ["c=40", "d=36.68320216"],
+                ["c=40", "d=29.507053394"],
+                ["c=40", "d=33.909448747"],
+            ],
+        ),
+        (
+            # Non-linear: Optimize gave up on these bounds after its timeout.
+            {"constraints": _TTC, "relations": ["gap >= v / 3.6 * ttc"], "samples": 4},
+            [
+                ["gap=30.768415473", "ttc=2.194497589", "v=39.618113321"],
+                ["gap=43.198910005", "ttc=2.733341855", "v=39.809536589"],
+                ["gap=32.234807032", "ttc=1.114303851", "v=27.333729557"],
+                ["gap=45.630450611", "ttc=2.202056081", "v=26.847025759"],
+            ],
+        ),
+    ],
+)
+def test_relations_draw_what_they_drew_before_4416(
+    sweep: dict[str, Any], expected: list[list[str]]
+) -> None:
+    assert expand_sweep(sweep, None, scenario="s") == expected
