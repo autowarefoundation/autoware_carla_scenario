@@ -3282,7 +3282,7 @@
             Note over SR: Phase 1: Setup
             SR-&gt;&gt;W: Reload the runs' map if another client loaded a world
             SR-&gt;&gt;W: Destroy leftover dynamic actors
-            SR-&gt;&gt;W: apply_settings(sync=True, dt=0.05)
+            SR-&gt;&gt;W: apply_settings(sync=True, dt=server.fixed_delta_seconds)
             SR-&gt;&gt;TB: prepare(TrafficContext)
             TB-&gt;&gt;TM: set_synchronous_mode(True)
             TB-&gt;&gt;TM: set_random_device_seed(seed)
@@ -3305,7 +3305,7 @@
             SR-&gt;&gt;EGO: on_scenario_start(world)
             SR-&gt;&gt;EGO: _wait_for_ego (until the ego is ready)
             Note over SR: An ego that asks to terminate here&lt;br/&gt;ends the run (no tick loop)
-            SR-&gt;&gt;BS: prepare(world) on pass/fail conditions&lt;br/&gt;(CollisionCondition attaches its sensor)
+            SR-&gt;&gt;BS: prepare(world) on invalid/pass/fail conditions&lt;br/&gt;(CollisionCondition attaches its sensor)
             SR-&gt;&gt;W: Release the vehicles' brakes
             SR-&gt;&gt;TB: start(world, skip_actor_ids)
             TB-&gt;&gt;W: set_autopilot(True) on the vehicles it owns
@@ -3323,6 +3323,8 @@
                 SR-&gt;&gt;TB: tick(world, elapsed)
                 SR-&gt;&gt;BS: post_tick_actions.tick(world, elapsed)
                 SR-&gt;&gt;BS: post_tick_callbacks(world)
+                SR-&gt;&gt;BS: Check invalid_conditions
+                Note over SR: If any invalid condition&lt;br/&gt;returns ScenarioResult → INVALID
                 SR-&gt;&gt;BS: Check pass_conditions
                 Note over SR: If any pass condition&lt;br/&gt;returns ScenarioResult → PASS
                 SR-&gt;&gt;BS: Check fail_conditions (not MetricConditions)
@@ -3361,14 +3363,14 @@ attempt that follows (<code>reset_world(strict=True)</code>), so that a world it
 not reset fails that attempt -- retried, or erroring the case -- rather than
 being the world the next case runs on.</p>
 <h3 id="tick-loop-detail">Tick Loop Detail<a class="headerlink" href="#tick-loop-detail" title="Permanent link">&para;</a></h3>
-<p>The tick loop runs at a fixed 20 Hz (0.05 s per tick) in CARLA synchronous mode. Each tick follows a strict evaluation order:</p>
+<p>The tick loop runs in CARLA synchronous mode at a fixed time step, <code>server.fixed_delta_seconds</code> (0.05 s, 20 Hz, by default). Each tick follows a strict evaluation order:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>┌─────────────────────────────────────────────────────────────────┐
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>│                        Single Tick Cycle                        │
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>├─────────────────────────────────────────────────────────────────┤
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>│  0. is_done() check       → True → exit (PASS if no result)     │
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>│  1. Pre-tick actions      → action.tick(world, elapsed)         │
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>│  2. Pre-tick callbacks    → callback(world)                     │
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>│  3. world.tick()          → advance simulation by 0.05 s        │
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>│  3. world.tick()          → advance simulation by one step      │
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>│  4. Trajectory log        → record the new frame                │
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>│  5. Ego entity            → ego.on_tick(world, elapsed)         │
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>│  6. Traffic backend       → backend.tick(world, elapsed)        │
@@ -3379,26 +3381,28 @@ being the world the next case runs on.</p>
 <a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>│ 10. Ego progress, metric  → frames kept for MetricConditions    │
 <a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>│     frames                                                      │
 <a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>│ 11. Coverage              → sample TICK / condition items       │
-<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>│ 12. Periodic logging      → ego OpenDRIVE position (1/s)        │
-<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>│ 13. Pass conditions       → first satisfied → PASS &amp; exit       │
-<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>│ 14. Fail conditions       → first triggered → FAIL &amp; exit       │
-<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>│ 15. Ego termination       → requested → not a pass, &amp; exit      │
-<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>└─────────────────────────────────────────────────────────────────┘
-<a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>After the loop: MetricConditions are judged on the recorded frames.
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>│ 12. Periodic logging      → ego position, every 20 ticks        │
+<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>│ 13. Invalid conditions    → first held → INVALID &amp; exit         │
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>│ 14. Pass conditions       → first satisfied → PASS &amp; exit       │
+<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>│ 15. Fail conditions       → first triggered → FAIL &amp; exit       │
+<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>│ 16. Ego termination       → requested → not a pass, &amp; exit      │
+<a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>└─────────────────────────────────────────────────────────────────┘
+<a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a>After the loop: MetricConditions are judged on the recorded frames.
 </code></pre></div>
-<p>No pass or fail condition is checked before step 13 of the first tick, but the vehicles
+<p>No invalid, pass or fail condition is checked before step 13 of the first tick, but the vehicles
 move from the brake-release ticks before the loop (two at 20 Hz): three
 ticks go by before the first check. So just before it releases
-the brakes the runner calls <code>prepare(world)</code> on every pass and fail
-condition, and attaches the NPC collision monitor's sensors:
+the brakes the runner calls <code>prepare(world)</code> on every invalid, pass and
+fail condition, and attaches the NPC collision monitor's sensors:
 <code>CollisionCondition</code> attaches its <code>sensor.other.collision</code> to the ego and
 keeps the actors' state there, and a contact on the brake-release ticks or
 the loop's first is queued and fails the run at the first check.</p>
 <p><strong>Evaluation semantics:</strong></p>
 <ul>
-<li><strong>Pass conditions</strong> are checked first. The <strong>first</strong> condition to return a non-<code>None</code> <code>ScenarioResult</code> terminates the loop with a pass.</li>
-<li><strong>Fail conditions</strong> are checked only if no pass condition was satisfied. The <strong>first</strong> triggered fail condition terminates the loop with a failure. A <code>MetricCondition</code> is not checked in the loop: it is judged on the recorded frames once the run is over, and can still fail a run the loop passed.</li>
-<li>An <strong>ego termination</strong> request (e.g. the driver policy signalled one) is checked after the conditions, so a pass or fail on the same tick still decides the outcome; on its own it is not a pass.</li>
+<li><strong>Invalid conditions</strong> are checked first. The <strong>first</strong> to return a non-<code>None</code> <code>ScenarioResult</code> terminates the loop with an <code>invalid</code> verdict, whatever the pass and fail conditions say on that tick: the scenario was not set up, so the run did not test it. The fail conditions that also held are named in the result (<a href="../usage/#why-a-run-was-invalid">Why a run was invalid</a>).</li>
+<li><strong>Pass conditions</strong> are checked next. The <strong>first</strong> condition to return a non-<code>None</code> <code>ScenarioResult</code> terminates the loop with a pass.</li>
+<li><strong>Fail conditions</strong> are checked only if no invalid or pass condition held. The <strong>first</strong> triggered fail condition terminates the loop with a failure. A <code>MetricCondition</code> is not checked in the loop: it is judged on the recorded frames once the run is over, and can still fail a run the loop passed.</li>
+<li>An <strong>ego termination</strong> request (e.g. the driver policy signalled one) is checked after the conditions, so an invalid, pass or fail result on the same tick still decides the outcome; on its own it is not a pass.</li>
 <li>If the loop exits via <code>is_done()</code> returning <code>True</code> with no result, the scenario is treated as <strong>passed</strong>. Every path that reaches the tick loop records one <code>condition_statuses</code> entry per registered condition; an ego that asks to terminate before it (its stack never became ready) records none, since no condition was ever checked.</li>
 </ul>
 <h3 id="the-initialization-phase">The initialization phase<a class="headerlink" href="#the-initialization-phase" title="Permanent link">&para;</a></h3>
@@ -4711,7 +4715,7 @@ CARLA map name using <code>map_asset_env_var()</code> (<code>maps/opendrive.py</
 <hr />
 <h2 id="key-design-decisions">Key Design Decisions<a class="headerlink" href="#key-design-decisions" title="Permanent link">&para;</a></h2>
 <h3 id="synchronous-simulation-mode">Synchronous Simulation Mode<a class="headerlink" href="#synchronous-simulation-mode" title="Permanent link">&para;</a></h3>
-<p>All scenario execution uses CARLA's synchronous mode at 20 Hz. This ensures:</p>
+<p>All scenario execution uses CARLA's synchronous mode, at a fixed time step (<code>server.fixed_delta_seconds</code>, 20 Hz by default). This ensures:</p>
 <ul>
 <li>Deterministic tick ordering (actions, conditions, physics all advance together)</li>
 <li>Reproducible results with fixed random seeds</li>
@@ -4756,7 +4760,7 @@ CARLA map name using <code>map_asset_env_var()</code> (<code>maps/opendrive.py</
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 21:31:25 UTC"><span class="timeago" datetime="2026-12-28T21:31:25+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 21:31:25 UTC">2026-12-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 29, 2026 08:21:40 UTC"><span class="timeago" datetime="2026-12-29T08:21:40+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 29, 2026 08:21:40 UTC">2026-12-29</span>
   </span>
 
     

@@ -29,7 +29,7 @@
    "install_dir": "site",
    "name": "antlr4-python3-runtime",
    "package_type": "package",
-   "sha256": "652888338b44ae87597771f2170cac2768fbecc7d1d34258b1d7b9e6e60896b3",
+   "sha256": "26a62827c440a0c4f180305c0e0b750e3ff3162567cad99773b6c1839ab1bb7d",
    "unvendored_tests": false,
    "version": "4.9.3"
   },
@@ -55,7 +55,7 @@
     "t4scene",
     "tqdm"
    ],
-   "file_name": "autoware_carla_scenario-37.0.18-py3-none-any.whl",
+   "file_name": "autoware_carla_scenario-37.0.19-py3-none-any.whl",
    "imports": [
     "autoware_carla_scenario",
     "hydra_plugins"
@@ -63,9 +63,9 @@
    "install_dir": "site",
    "name": "autoware-carla-scenario",
    "package_type": "package",
-   "sha256": "80c97293ea22f85df7b4040760c612cf5adfd903603eed6d623973c7f82247b3",
+   "sha256": "bf2f8e63f59e032469872e33b72f1903297c79e3ce2a6e43cdd4fa87f1d3442c",
    "unvendored_tests": false,
-   "version": "37.0.18"
+   "version": "37.0.19"
   },
   "autoware-carla-scenario-rerun": {
    "depends": [],
@@ -391,16 +391,16 @@
     "carla-driver-interface",
     "numpy"
    ],
-   "file_name": "stl_driver-37.0.18-cp310-abi3-pyemscripten_2026_0_wasm32.whl",
+   "file_name": "stl_driver-37.0.19-cp310-abi3-pyemscripten_2026_0_wasm32.whl",
    "imports": [
     "stl_driver"
    ],
    "install_dir": "site",
    "name": "stl-driver",
    "package_type": "package",
-   "sha256": "84d14066dc8ab9b807b779574dbb3a8b89605e010b2eada49d239badef57e975",
+   "sha256": "f00a92098dd2f4e4f0dcbf98f5cfa1a71d5ba34eec86bcff4392b741a2e4f3fc",
    "unvendored_tests": false,
-   "version": "37.0.18"
+   "version": "37.0.19"
   },
   "t4scene": {
    "depends": [
