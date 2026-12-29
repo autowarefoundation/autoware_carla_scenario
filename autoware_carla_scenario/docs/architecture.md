@@ -152,7 +152,7 @@ sequenceDiagram
             Note over SR: Phase 1: Setup
             SR->>W: Reload the runs' map if another client loaded a world
             SR->>W: Destroy leftover dynamic actors
-            SR->>W: apply_settings(sync=True, dt=0.05)
+            SR->>W: apply_settings(sync=True, dt=server.fixed_delta_seconds)
             SR->>TB: prepare(TrafficContext)
             TB->>TM: set_synchronous_mode(True)
             TB->>TM: set_random_device_seed(seed)
@@ -175,7 +175,7 @@ sequenceDiagram
             SR->>EGO: on_scenario_start(world)
             SR->>EGO: _wait_for_ego (until the ego is ready)
             Note over SR: An ego that asks to terminate here<br/>ends the run (no tick loop)
-            SR->>BS: prepare(world) on pass/fail conditions<br/>(CollisionCondition attaches its sensor)
+            SR->>BS: prepare(world) on invalid/pass/fail conditions<br/>(CollisionCondition attaches its sensor)
             SR->>W: Release the vehicles' brakes
             SR->>TB: start(world, skip_actor_ids)
             TB->>W: set_autopilot(True) on the vehicles it owns
@@ -193,6 +193,8 @@ sequenceDiagram
                 SR->>TB: tick(world, elapsed)
                 SR->>BS: post_tick_actions.tick(world, elapsed)
                 SR->>BS: post_tick_callbacks(world)
+                SR->>BS: Check invalid_conditions
+                Note over SR: If any invalid condition<br/>returns ScenarioResult → INVALID
                 SR->>BS: Check pass_conditions
                 Note over SR: If any pass condition<br/>returns ScenarioResult → PASS
                 SR->>BS: Check fail_conditions (not MetricConditions)
@@ -235,7 +237,7 @@ being the world the next case runs on.
 
 ### Tick Loop Detail
 
-The tick loop runs at a fixed 20 Hz (0.05 s per tick) in CARLA synchronous mode. Each tick follows a strict evaluation order:
+The tick loop runs in CARLA synchronous mode at a fixed time step, `server.fixed_delta_seconds` (0.05 s, 20 Hz, by default). Each tick follows a strict evaluation order:
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
@@ -244,7 +246,7 @@ The tick loop runs at a fixed 20 Hz (0.05 s per tick) in CARLA synchronous mode.
 │  0. is_done() check       → True → exit (PASS if no result)     │
 │  1. Pre-tick actions      → action.tick(world, elapsed)         │
 │  2. Pre-tick callbacks    → callback(world)                     │
-│  3. world.tick()          → advance simulation by 0.05 s        │
+│  3. world.tick()          → advance simulation by one step      │
 │  4. Trajectory log        → record the new frame                │
 │  5. Ego entity            → ego.on_tick(world, elapsed)         │
 │  6. Traffic backend       → backend.tick(world, elapsed)        │
@@ -255,28 +257,30 @@ The tick loop runs at a fixed 20 Hz (0.05 s per tick) in CARLA synchronous mode.
 │ 10. Ego progress, metric  → frames kept for MetricConditions    │
 │     frames                                                      │
 │ 11. Coverage              → sample TICK / condition items       │
-│ 12. Periodic logging      → ego OpenDRIVE position (1/s)        │
-│ 13. Pass conditions       → first satisfied → PASS & exit       │
-│ 14. Fail conditions       → first triggered → FAIL & exit       │
-│ 15. Ego termination       → requested → not a pass, & exit      │
+│ 12. Periodic logging      → ego position, every 20 ticks        │
+│ 13. Invalid conditions    → first held → INVALID & exit         │
+│ 14. Pass conditions       → first satisfied → PASS & exit       │
+│ 15. Fail conditions       → first triggered → FAIL & exit       │
+│ 16. Ego termination       → requested → not a pass, & exit      │
 └─────────────────────────────────────────────────────────────────┘
 After the loop: MetricConditions are judged on the recorded frames.
 ```
 
-No pass or fail condition is checked before step 13 of the first tick, but the vehicles
+No invalid, pass or fail condition is checked before step 13 of the first tick, but the vehicles
 move from the brake-release ticks before the loop (two at 20 Hz): three
 ticks go by before the first check. So just before it releases
-the brakes the runner calls `prepare(world)` on every pass and fail
-condition, and attaches the NPC collision monitor's sensors:
+the brakes the runner calls `prepare(world)` on every invalid, pass and
+fail condition, and attaches the NPC collision monitor's sensors:
 `CollisionCondition` attaches its `sensor.other.collision` to the ego and
 keeps the actors' state there, and a contact on the brake-release ticks or
 the loop's first is queued and fails the run at the first check.
 
 **Evaluation semantics:**
 
-- **Pass conditions** are checked first. The **first** condition to return a non-`None` `ScenarioResult` terminates the loop with a pass.
-- **Fail conditions** are checked only if no pass condition was satisfied. The **first** triggered fail condition terminates the loop with a failure. A `MetricCondition` is not checked in the loop: it is judged on the recorded frames once the run is over, and can still fail a run the loop passed.
-- An **ego termination** request (e.g. the driver policy signalled one) is checked after the conditions, so a pass or fail on the same tick still decides the outcome; on its own it is not a pass.
+- **Invalid conditions** are checked first. The **first** to return a non-`None` `ScenarioResult` terminates the loop with an `invalid` verdict, whatever the pass and fail conditions say on that tick: the scenario was not set up, so the run did not test it. The fail conditions that also held are named in the result ([Why a run was invalid](usage.md#why-a-run-was-invalid)).
+- **Pass conditions** are checked next. The **first** condition to return a non-`None` `ScenarioResult` terminates the loop with a pass.
+- **Fail conditions** are checked only if no invalid or pass condition held. The **first** triggered fail condition terminates the loop with a failure. A `MetricCondition` is not checked in the loop: it is judged on the recorded frames once the run is over, and can still fail a run the loop passed.
+- An **ego termination** request (e.g. the driver policy signalled one) is checked after the conditions, so an invalid, pass or fail result on the same tick still decides the outcome; on its own it is not a pass.
 - If the loop exits via `is_done()` returning `True` with no result, the scenario is treated as **passed**. Every path that reaches the tick loop records one `condition_statuses` entry per registered condition; an ego that asks to terminate before it (its stack never became ready) records none, since no condition was ever checked.
 
 ### The initialization phase
@@ -1441,7 +1445,7 @@ The conversion rule is: insert `_` before each uppercase letter that follows a l
 
 ### Synchronous Simulation Mode
 
-All scenario execution uses CARLA's synchronous mode at 20 Hz. This ensures:
+All scenario execution uses CARLA's synchronous mode, at a fixed time step (`server.fixed_delta_seconds`, 20 Hz by default). This ensures:
 
 - Deterministic tick ordering (actions, conditions, physics all advance together)
 - Reproducible results with fixed random seeds
