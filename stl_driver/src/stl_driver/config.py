@@ -79,6 +79,9 @@ _DEFAULTS: dict[str, Any] = json.loads(_core.config_defaults())
 #:   ceiling, 3 at the floor, in the last).
 #: * ``vehicle.fuso.mitsubishi``: 0.037, the three passes (82 of 116 runs at
 #:   the ceiling, 2 at the floor, in the last).
+#: * ``vehicle.lincoln.mkz``: 0.032, three passes of its own set of runs
+#:   (`EGO_TRACKING_ERROR_M`; 49 of 125 runs at the ceiling, none at the
+#:   floor, in the last, which measured 0.031).
 #:
 #: No vehicle's is another's, so the setting has no default: a session fills
 #: it from here by the ego's blueprint (`EgoPolicy.lend_vehicle_type`), and
@@ -90,6 +93,7 @@ ACCEL_TRACKING_ERROR_MPS2: Mapping[str, float] = MappingProxyType(
     {
         "vehicle.mini.cooper": 0.047,
         "vehicle.fuso.mitsubishi": 0.037,
+        "vehicle.lincoln.mkz": 0.032,
     }
 )
 
@@ -127,7 +131,7 @@ def accel_tracking_error_mps2(vehicle_type: str) -> float:
 #: plan's box grown by this much (both are convex), so no gap to any other
 #: box is ever less than the planned gap less it -- whichever way the box
 #: strayed. The heading's share is in it: the rear axle alone strayed at most
-#: 0.099 m across and 0.051 m along (fuso).
+#: 0.099 m across (fuso) and 0.251 m along (mkz).
 #:
 #: Each value is the largest any pass measured on this driver, checked by a
 #: further pass driven at that value that measured no more (the value sets the
@@ -137,6 +141,16 @@ def accel_tracking_error_mps2(vehicle_type: str) -> float:
 #: * ``vehicle.mini.cooper``: 0.124, two passes (99 403 ticks in the last).
 #: * ``vehicle.fuso.mitsubishi``: 0.187, three passes (109 338 ticks in the
 #:   last, which measured 0.180).
+#: * ``vehicle.lincoln.mkz``: 0.340, three passes (43 002 ticks in the last)
+#:   of another set of runs than the two above: 125 (122 in the first pass),
+#:   one sample a case, of a cut-in, a slower lead, a pedestrian darting out,
+#:   a red light met and left, a stop sign, turns through a junction and a
+#:   vehicle stopped ahead, on CARLA's Town10HD_Opt and on Nishishinjuku.
+#:   The largest is on a right turn of Nishishinjuku whose lane's centreline
+#:   zigzags: the vehicle swings with it, its heading up to 5 deg off the
+#:   plan's. The mini.cooper, driven over the first pass's cases, strayed
+#:   0.333 m there -- more than its value here -- and 0.119 m at most on
+#:   Town10HD_Opt, where the mkz's first pass measured 0.118 m.
 #:
 #: A vehicle not here is driven only with its value given per run
 #: (``limits.ego_tracking_error_m``, measured with ``MEASURE_ERRORS
@@ -148,6 +162,7 @@ EGO_TRACKING_ERROR_M: Mapping[str, float] = MappingProxyType(
     {
         "vehicle.mini.cooper": 0.124,
         "vehicle.fuso.mitsubishi": 0.187,
+        "vehicle.lincoln.mkz": 0.340,
     }
 )
 
@@ -185,6 +200,8 @@ def ego_tracking_error_m(vehicle_type: str) -> float:
 #:   which measured 0.039).
 #: * ``vehicle.fuso.mitsubishi``: 0.039, three passes (75 856 ticks in the
 #:   last).
+#: * ``vehicle.lincoln.mkz``: 0.045, three passes of its own set of runs
+#:   (`EGO_TRACKING_ERROR_M`; 25 015 ticks in the last, which measured 0.040).
 #:
 #: No vehicle's is another's, so the setting has no default: a session fills
 #: it from here by the ego's blueprint (`EgoPolicy.lend_vehicle_type`); a
@@ -196,6 +213,7 @@ ACTUATION_LAG_S: Mapping[str, float] = MappingProxyType(
     {
         "vehicle.mini.cooper": 0.040,
         "vehicle.fuso.mitsubishi": 0.039,
+        "vehicle.lincoln.mkz": 0.045,
     }
 )
 
