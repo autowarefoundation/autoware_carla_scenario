@@ -25,7 +25,7 @@ flowchart LR
     subgraph alpasim["AlpaSim's containers"]
         R["runtime, NuRec renderer,<br/>physics, controller"]
     end
-    subgraph image["autoe2e-driver image"]
+    subgraph image["the policy's image"]
         D["carla-driver-interface serve<br/>--mode alpasim<br/>AutoE2EPolicy"]
     end
     R -->|"six cameras, ego poses, route"| D
