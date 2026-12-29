@@ -365,7 +365,9 @@ def evaluate_metrics(
     to read does; the first exception of each metric is logged.  Those of
     *best_effort* (the ones a run records without judging it,
     ``metrics.record``) raise none of the errors below: one that cannot be
-    computed is left out of the result with a warning.  The ego's
+    computed is left out of the result with a warning, and the others are
+    kept -- only a CommonRoad worker failing leaves out every CommonRoad one
+    of its period.  The ego's
     motion and the weight the replay reads are its own: what the module
     holds of the live run (its progress,
     :func:`~autoware_carla_scenario.metrics.ego_progress`) is left as it is.
@@ -429,7 +431,14 @@ def evaluate_metrics(
         for (period, lax), keys_at in sorted(by_period.items()):
             picked = sampled(frames, period)
             try:
-                values = evaluate_commonroad(picked, carla_map, keys_at)
+                if lax:
+                    # The one metric the workers cannot read is left out
+                    # by them, with a warning; the others are kept (#4427).
+                    values = evaluate_commonroad(
+                        picked, carla_map, keys_at, best_effort=True
+                    )
+                else:
+                    values = evaluate_commonroad(picked, carla_map, keys_at)
             except Exception as error:
                 if not lax:
                     raise
@@ -443,6 +452,9 @@ def evaluate_metrics(
                     del series[key]
                 continue
             for key in keys_at:
+                if key not in values:
+                    del series[key]
+                    continue
                 series[key].times = [frame.t for frame in picked]
                 series[key].values = [_not_nan(v) for v in values[key]]
     return series
