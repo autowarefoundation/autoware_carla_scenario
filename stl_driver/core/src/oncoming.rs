@@ -6,6 +6,13 @@
 //! road user's way, inside the junction, until it has gone past. See
 //! `docs/RULES.md`, `yield_at_crosswalk`.
 //!
+//! Only on that turn: which one it is, the driving side says
+//! ([`StlDriverConfig::across_side`]). On the kerb-side turn (a left turn
+//! where traffic keeps left) it is the oncoming road user turning across
+//! that gives way, and its way, which can join the ego's exit, is not read:
+//! inside a junction a right-of-way turner into the exit of a turn across
+//! and a kerb-side merger into the exit of a kerb-side turn look alike.
+//!
 //! A road user's way is its lane's: the lanelet it is on and those that
 //! follow, as the policy reads them off the map (`StepInput::actor_lanes`),
 //! driven at the speed it has now. A straight line from its velocity missed
@@ -27,6 +34,11 @@ pub struct OncomingReading {
 
 /// Where to stop for oncoming road users whose way crosses the turn ahead,
 /// as a crosswalk's stop: the station and gate `yield_at_crosswalk` reads.
+///
+/// Nothing is read unless `turn` goes to the side a turn across oncoming
+/// traffic goes to: the left where traffic keeps right, the right where it
+/// keeps left (`config.driving_side`, else `map_side`, the side the map
+/// says, else the right; [`StlDriverConfig::across_side`]).
 ///
 /// A vehicle or a two-wheeler (not a pedestrian: [`Actor::pedestrian`]
 /// without [`Actor::two_wheeler`]) is yielded to when it is coming the other
@@ -59,6 +71,7 @@ pub fn read_oncoming(
     station0_m: f64,
     offset0_m: f64,
     turn: Option<HookTurn>,
+    map_side: Option<&str>,
     config: &StlDriverConfig,
     speed_mps: f64,
     accel_mps2: f64,
@@ -69,6 +82,10 @@ pub fn read_oncoming(
     let Some(turn) = turn else {
         return inactive;
     };
+    // The kerb-side turn: the oncoming road user gives way.
+    if turn.side * config.across_side(map_side) <= 0.0 {
+        return inactive;
+    }
     let limits = &config.limits;
     let front = station0_m + limits.ego_front_m();
     if front >= turn.exit_m || table.len() < 2 {
@@ -257,9 +274,12 @@ mod tests {
         vec![vec![[x, y], [x + dx, y]]]
     }
 
+    /// Traffic keeping left, as these tests lay it out (the oncoming lane at
+    /// y = -3.5, right of the ego's): a right turn is across it.
     fn capped() -> StlDriverConfig {
         let mut config = StlDriverConfig::default();
         config.turning.speed_mps = Some(2.778);
+        config.driving_side = Some("left".to_string());
         config
     }
 
@@ -301,6 +321,7 @@ mod tests {
             station,
             0.0,
             Some(RIGHT),
+            None,
             &capped(),
             speed,
             0.0,
@@ -398,5 +419,147 @@ mod tests {
                 .0
                 .active
         );
+    }
+
+    /// Straight to x = 30, a quarter circle left of radius 12, then north.
+    fn left_turn() -> RouteTable {
+        let r = 12.0;
+        let mut xy: Vec<P2> = (0..30).map(|i| [i as f64, 0.0]).collect();
+        for k in 0..19 {
+            let a = k as f64 / 18.0 * std::f64::consts::FRAC_PI_2;
+            xy.push([30.0 + r * a.sin(), r * (1.0 - a.cos())]);
+        }
+        xy.extend((1..60).map(|i| [30.0 + r, r + i as f64]));
+        RouteTable::build(&xy, 1.0, 110.0, 0.0).unwrap()
+    }
+
+    const LEFT: HookTurn = HookTurn {
+        entry_m: 30.0,
+        exit_m: 52.0,
+        side: 1.0,
+    };
+
+    fn sided(side: Option<&str>) -> StlDriverConfig {
+        let mut config = capped();
+        config.driving_side = side.map(str::to_string);
+        config
+    }
+
+    /// `read_oncoming` at station 30 and 2 m/s, for `config`, the map saying
+    /// `map_side`.
+    fn read_turn(
+        actors: &[Actor],
+        lanes: &[Vec<Vec<P2>>],
+        (table, turn): (RouteTable, HookTurn),
+        config: &StlDriverConfig,
+        map_side: Option<&str>,
+    ) -> (TrafficLight, OncomingReading) {
+        read_oncoming(
+            actors,
+            lanes,
+            &origin(),
+            &table,
+            30.0,
+            0.0,
+            Some(turn),
+            map_side,
+            config,
+            2.0,
+            0.0,
+            8.333,
+            None,
+        )
+    }
+
+    /// Whether [`read_turn`] stops.
+    fn stops(
+        actor: Actor,
+        lanes: &[Vec<Vec<P2>>],
+        turn: (RouteTable, HookTurn),
+        side: Option<&str>,
+        map_side: Option<&str>,
+    ) -> bool {
+        read_turn(&[actor], lanes, turn, &sided(side), map_side)
+            .0
+            .active
+    }
+
+    #[test]
+    fn a_kerb_side_turn_reads_no_oncoming_way_that_joins_its_exit() {
+        // #4413: keeping left, the ego turns left (north, onto x = 42). An
+        // oncoming car on the lane right of the ego's comes round to its
+        // right into that same exit: it turns across the ego's way and gives
+        // way to it (art. 37), so it is not read, from the setting or the map.
+        let car = car(80.0, -3.5, -10.0);
+        let merging = vec![vec![
+            [80.0, -3.5],
+            [50.0, -3.5],
+            [44.0, 0.0],
+            [42.0, 6.0],
+            [42.0, 80.0],
+        ]];
+        let lanes = [merging];
+        let turn = || (left_turn(), LEFT);
+        // Read whatever the side, it would be given way to: its way enters
+        // the band where the two converge. (Keeping right, this car would be
+        // on the wrong side of the road; the point is only that its way
+        // reaches the band.)
+        assert!(stops(car, &lanes, turn(), Some("right"), None));
+        let (stop, reading) = read_turn(&[car], &lanes, turn(), &sided(Some("left")), None);
+        assert!(!stop.active);
+        assert_eq!(reading.yielding_to, 0);
+        assert!(!stops(car, &lanes, turn(), None, Some("left")));
+    }
+
+    #[test]
+    fn keeping_left_a_right_turn_still_gives_way_across_oncoming_traffic() {
+        // The turn across: the map's side, or the setting's, says so.
+        let car = car(80.0, -3.5, -10.0);
+        let lanes = [straight_lane(&car)];
+        for (side, map_side) in [
+            (Some("left"), None),
+            (None, Some("left")),
+            (Some("left"), Some("right")),
+        ] {
+            let config = sided(side);
+            let (stop, reading) =
+                read_turn(&[car], &lanes, (right_turn(), RIGHT), &config, map_side);
+            assert!(stop.active, "{side:?} {map_side:?}");
+            assert_eq!(reading.yielding_to, 1);
+        }
+    }
+
+    #[test]
+    fn traffic_keeps_right_by_default_and_the_rule_mirrors() {
+        // By default, and where the map says nothing, traffic keeps right: a
+        // right turn is the kerb-side turn and reads no oncoming car, even
+        // one whose way crosses it. The setting wins over the map.
+        let across = car(80.0, -3.5, -10.0);
+        let lanes = [straight_lane(&across)];
+        let turn = || (right_turn(), RIGHT);
+        assert!(!stops(across, &lanes, turn(), None, None));
+        assert!(!stops(across, &lanes, turn(), Some("right"), None));
+        assert!(!stops(across, &lanes, turn(), Some("right"), Some("left")));
+        // And a left turn is across: the oncoming lane left of the ego's,
+        // at y = 3.5, straight on, is given way to short of it.
+        let mirrored = car(80.0, 3.5, -10.0);
+        let lanes = [straight_lane(&mirrored)];
+        for side in [None, Some("right")] {
+            let config = sided(side);
+            let (stop, reading) =
+                read_turn(&[mirrored], &lanes, (left_turn(), LEFT), &config, None);
+            assert!(stop.active);
+            assert_eq!(reading.yielding_to, 1);
+            let front = stop.stop_station_m + config.limits.ego_front_m();
+            assert!(front > 30.0 && front < 39.4, "front {front}");
+        }
+        // Keeping left, that left turn is the kerb-side one.
+        assert!(!stops(
+            mirrored,
+            &lanes,
+            (left_turn(), LEFT),
+            Some("left"),
+            None
+        ));
     }
 }

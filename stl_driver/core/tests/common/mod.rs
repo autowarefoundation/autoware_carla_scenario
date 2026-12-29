@@ -102,6 +102,7 @@ impl World {
                 .collect(),
             crosswalks: Vec::new(),
             actor_lanes: Vec::new(),
+            driving_side: None,
         }
     }
 

@@ -66,6 +66,7 @@ fn context(route: &[[f64; 3]], speed_mps: f64, time_now_us: i64) -> StepInput {
         stop_lines: Vec::new(),
         crosswalks: Vec::new(),
         actor_lanes: Vec::new(),
+        driving_side: None,
     }
 }
 
@@ -2120,24 +2121,38 @@ fn lane_of(actor: &Actor) -> Vec<Vec<[f64; 2]>> {
     vec![vec![[x, y], [x + dx, y]]]
 }
 
-/// Turning right at a junction 26 m ahead under a 10 km/h cap, a car coming
-/// the other way going straight on, in the oncoming lane 3.5 m to the right,
-/// is given way to: the ego stops short of where its turn meets the car's
-/// way (Road Traffic Act, art. 37), rather than speed up through the turn to
-/// keep ahead of it. One going the ego's way is not.
+/// Turning right at a junction 26 m ahead under a 10 km/h cap, where traffic
+/// keeps left, a car coming the other way going straight on, in the oncoming
+/// lane 3.5 m to the right, is given way to: the ego stops short of where its
+/// turn meets the car's way (Road Traffic Act, art. 37), rather than speed up
+/// through the turn to keep ahead of it. One going the ego's way is not.
 #[test]
 fn an_oncoming_car_going_straight_on_is_given_way_to_at_a_turn_across_it() {
     let mut config = config();
     config.turning.speed_mps = Some(2.778);
+    config.driving_side = Some("left".to_string());
     let route = with_z(&turn_route(30.0, -90.0, 12.0, 5.0));
-    let step = |actor: Actor| {
+    let step_on = |config: &StlDriverConfig, map_side: Option<&str>, actor: Actor| {
         let mut input = context(&route, 5.0, TIME_NOW_US);
         input.junction_ahead_m = Some(26.0);
         input.junction_exit_m = Some(56.0);
         input.actor_lanes = vec![lane_of(&actor)];
         input.actors = vec![actor];
+        input.driving_side = map_side.map(str::to_string);
         StlDriver::new(config.clone()).unwrap().step(&input)
     };
+    let step = |actor: Actor| step_on(&config, None, actor);
+    // Keeping left as the map says it does, the setting left unset, too.
+    let unset = StlDriverConfig {
+        driving_side: None,
+        ..config.clone()
+    };
+    let by_map = step_on(&unset, Some("left"), oncoming_car(70.0, -3.5, 8.0));
+    assert_eq!(scalar(&by_map, "oncoming_yielding_to"), 1.0);
+    // Where traffic keeps right -- by default, the map saying nothing -- the
+    // right turn is the kerb-side one: the oncoming car gives way.
+    let keeping_right = step_on(&unset, None, oncoming_car(70.0, -3.5, 8.0));
+    assert!(keeping_right.scalar("oncoming_yielding_to").is_none());
     let oncoming = step(oncoming_car(70.0, -3.5, 8.0));
     assert_eq!(scalar(&oncoming, "oncoming_yielding_to"), 1.0);
     assert_eq!(scalar(&oncoming, "crosswalk_active"), 1.0);
