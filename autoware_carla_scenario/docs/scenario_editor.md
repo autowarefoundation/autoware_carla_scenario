@@ -99,7 +99,8 @@ YAML files below; click one to open it as a draft. Python scenarios have no
 document, so the editor cannot open them. A map the site does not ship is
 taken from the repository when the document's `lanelet2_path` and `xodr_path`
 name files in it (Git LFS files cannot be read), and one that the document's
-`map.source` names in a Hugging Face repository is taken from there.
+`map.source` names in a Hugging Face repository is taken from there (with
+CARLA's OpenDRIVE for Town10HD_Opt, which the site ships).
 
 The draft remembers its file, and the button becomes **Commit to GitHub**:
 

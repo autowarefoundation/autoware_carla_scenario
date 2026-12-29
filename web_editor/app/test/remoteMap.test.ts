@@ -1,6 +1,8 @@
 // The map a document's `map.source` names, on Hugging Face.
 
+import { existsSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
+import { townXodr } from "../src/map/maps";
 import { chooseMapFiles, parseHubSource, remoteMap } from "../src/map/remote";
 
 const SOURCE = "git+https://huggingface.co/datasets/o/maps@abc123#autoware_maps/TownA";
@@ -54,4 +56,14 @@ it("gives the files' URLs", async () => {
   status = 404;
   await expect(remoteMap(SOURCE)).rejects.toThrow("HTTP 404");
   expect(await remoteMap(undefined)).toBeNull();
+});
+
+it("gives CARLA's towns the OpenDRIVE their folder lacks", () => {
+  const xodr = townXodr("https://huggingface.co/x/resolve/r/autoware_maps/Town10HD_Opt/a.osm");
+  expect(xodr).toBe("maps/Town10HD_Opt.xodr.gz");
+  // What copy-maps.mjs copies it from.
+  const name = xodr?.replace(/^maps\/|\.gz$/g, "");
+  expect(existsSync(new URL(`../maps/${name}`, import.meta.url))).toBe(true);
+  expect(townXodr("https://example.com/toString/a.osm")).toBeNull();
+  expect(townXodr("a.osm")).toBeNull();
 });

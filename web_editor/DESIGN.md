@@ -215,8 +215,10 @@ read: a reload reopens the draft.
 
 A document whose map is named by `map.source` in a Hugging Face repository
 is drawn from there (`app/src/map/remote.ts`), which lets any site read its
-files; GitHub's archives do not. Without an OpenDRIVE file there, the map is
-drawn but the preview cannot run.
+files; GitHub's archives do not. CARLA's Town10HD_Opt
+has no OpenDRIVE file there, as its roads are CARLA's: the site ships that
+one (`app/maps/README.md`). Without an OpenDRIVE file, a map is drawn but the
+preview cannot run on it.
 
 ## Layout of this directory
 
