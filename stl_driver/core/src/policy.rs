@@ -24,13 +24,13 @@ use crate::oncoming::{read_oncoming, OncomingReading};
 use crate::optimizer::{Clock, Optimizer, PlanSolution};
 use crate::passing::{
     choose_pass, find_stopped_obstacle, find_stopped_obstacle_in, is_parked, least_clearing_widen,
-    on_any_box, pass_back_m, pass_offsets, pass_shift, share_a_box, way_across_is_clear,
-    way_round_is_clear, BoxXY, Obstacle, PassGeometry, PassSweep, PassingHistory, SetOut,
-    ShiftRoom, STALL_WAIT_S, STALL_WIDEN_MPS,
+    on_any_box, pass_back_m, pass_offsets, pass_shift, room_shift, share_a_box,
+    way_across_is_clear, way_round_is_clear, BoxXY, Obstacle, PassGeometry, PassSweep,
+    PassingHistory, SetOut, ShiftRoom, STALL_WAIT_S, STALL_WIDEN_MPS,
 };
 use crate::perception::{
-    actors_in_rig, coming_from_behind, forecast_actors, light_requires_stop, pad_actor_discs,
-    pad_actor_shapes, read_traffic_light, standing_aside, Actor, LightObservation, TrafficLight,
+    actors_in_rig, coming_from_behind, forecast_actors, light_requires_stop, pad_actors,
+    read_traffic_light, standing_aside, Actor, LightObservation, TrafficLight,
 };
 use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
 use crate::rollout::{
@@ -1011,6 +1011,11 @@ impl StlDriver {
         let (table, station0, here) = frame;
         let actors = actors_in_rig(&input.actors, anchor);
         let was_passing = self.memory.pass_start_xy.is_some();
+        // Each waypoint's station on the route table.
+        let stations: Vec<f64> = route
+            .iter()
+            .map(|p| table.project([p[0], p[1]]).0)
+            .collect();
         // The map is read only with a vehicle to go round.
         let map_room = match road {
             Some(road)
@@ -1025,7 +1030,7 @@ impl StlDriver {
                 )
                 .is_some() =>
             {
-                self.shift_room(route, anchor, table, road)
+                self.shift_room(route, anchor, &stations, road)
             }
             _ => ShiftRoom::default(),
         };
@@ -1033,10 +1038,6 @@ impl StlDriver {
         // turnable ([`turnable_room`]).
         let room = {
             let kmax = self.config.max_curvature_at(input.speed_mps);
-            let stations: Vec<f64> = route
-                .iter()
-                .map(|p| table.project([p[0], p[1]]).0)
-                .collect();
             let turn: Vec<(f64, f64)> = stations
                 .iter()
                 .map(|s| turnable_room(table, *s, kmax))
@@ -1053,7 +1054,7 @@ impl StlDriver {
                     .enumerate()
                     .map(|(i, t)| t.1.min(side(&map_room.right_m, i)))
                     .collect(),
-                stations_m: stations,
+                stations_m: stations.clone(),
             }
         };
         // The road a pass goes round on, as `lane_keeping` is to read it
@@ -1095,9 +1096,7 @@ impl StlDriver {
             passing,
         );
         // Where going round takes the ego, off the route.
-        let shift = |o: &Obstacle, widen: f64| {
-            pass_shift(o, geometry, widen, passing).clamp(-o.max_shift_m, o.max_shift_m)
-        };
+        let shift = |o: &Obstacle, widen: f64| room_shift(o, geometry, widen, passing);
         // Until the ego has left its lane, the pass sets out only once the
         // way round is clear of traffic, and from where the ego is: held
         // up, it keeps to its lane behind the vehicle, as far back as a
@@ -1238,10 +1237,6 @@ impl StlDriver {
             .inverse()
             .transform_point([start_xy[0], start_xy[1], 0.0]);
         let (ramp_from, _) = table.project([start_rig[0], start_rig[1]]);
-        let stations: Vec<f64> = route
-            .iter()
-            .map(|p| table.project([p[0], p[1]]).0)
-            .collect();
         let widen = self.memory.pass_widen_m;
         if widen > 0.0 {
             scalars.set("pass_widen_m", widen);
@@ -1356,17 +1351,14 @@ impl StlDriver {
         &mut self,
         route: &[[f64; 3]],
         anchor: &Pose,
-        table: &RouteTable,
+        stations_m: &[f64],
         road: &mut dyn RoadMap,
     ) -> ShiftRoom {
         let n = route.len();
         let left = self.offsets_on_road(route, anchor, &vec![f64::INFINITY; n], Some(&mut *road));
         let right = self.offsets_on_road(route, anchor, &vec![f64::NEG_INFINITY; n], Some(road));
         ShiftRoom {
-            stations_m: route
-                .iter()
-                .map(|p| table.project([p[0], p[1]]).0)
-                .collect(),
+            stations_m: stations_m.to_vec(),
             left_m: left,
             right_m: right.iter().map(|r| -r).collect(),
         }
@@ -1446,8 +1438,6 @@ impl StlDriver {
         locate_ego(&self.config, route, velocity_limit)
     }
 
-    /// Everything the rollout needs that does not depend on the plan
-    /// (`_build_inputs`).
     /// The speed `keep_lateral` holds the plans under this step, where a
     /// road user of a kind it gives a rule for will be abreast of the ego
     /// with less than its gap ([`crate::keep_lateral::zone`]).
@@ -1492,6 +1482,8 @@ impl StlDriver {
         )
     }
 
+    /// Everything the rollout needs that does not depend on the plan
+    /// (`_build_inputs`).
     fn build_inputs(
         &mut self,
         anchor: &Pose,
@@ -1545,13 +1537,9 @@ impl StlDriver {
         );
         let target_speed = config.target_speed_mps(input.speed_limit_mps, velocity_limit);
         let (ego_offsets, ego_radius) = config.ego_footprint();
-        let (centres, radii) = pad_actor_discs(
+        let ((centres, radii), (headings, slices)) = pad_actors(
             &forecast.centres,
             &forecast.radii,
-            config.limits.max_actor_discs,
-        );
-        let (headings, slices) = pad_actor_shapes(
-            &forecast.centres,
             &forecast.headings,
             &forecast.slices,
             config.limits.max_actor_discs,
@@ -1796,9 +1784,6 @@ impl StlDriver {
     }
 }
 
-/// The route table, long enough for the fastest plan under
-/// `velocity_limit`, reaching back over the ego, and the ego's `(station,
-/// offset)` on it (`_locate_ego`).
 /// `d'` of the ego's own heading at `station`, `offset` on `table`: the rig
 /// frame's x, the way the ego points, against the route's tangent there --
 /// `tan` of the angle between them, by `1 - k d` -- where a plan's path sets
@@ -1812,6 +1797,9 @@ pub fn offset_slope0(table: &RouteTable, station: f64, offset: f64) -> Option<f6
     (along > 0.5).then(|| across / along * (1.0 - curvature * offset))
 }
 
+/// The route table, long enough for the fastest plan under
+/// `velocity_limit`, reaching back over the ego, and the ego's `(station,
+/// offset)` on it (`_locate_ego`).
 pub fn locate_ego(
     config: &StlDriverConfig,
     route: &[[f64; 3]],

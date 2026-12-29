@@ -108,10 +108,7 @@ def accel_tracking_error_mps2(vehicle_type: str) -> float:
             by the vehicle's own tracking error, which has to be measured
             from its runs (``MEASURE_ERRORS accel``) before it is driven.
     """
-    try:
-        return ACCEL_TRACKING_ERROR_MPS2[vehicle_type]
-    except KeyError:
-        raise KeyError(_unmeasured(vehicle_type, "accel", ACCEL_TRACKING_ERROR_MPS2)) from None
+    return _measured(ACCEL_TRACKING_ERROR_MPS2, "accel", vehicle_type)
 
 
 #: How far the box of each vehicle, by its CARLA blueprint, strays outside the
@@ -165,10 +162,7 @@ def ego_tracking_error_m(vehicle_type: str) -> float:
             be measured from its runs (``MEASURE_ERRORS position``) before
             it is driven.
     """
-    try:
-        return EGO_TRACKING_ERROR_M[vehicle_type]
-    except KeyError:
-        raise KeyError(_unmeasured(vehicle_type, "position", EGO_TRACKING_ERROR_M)) from None
+    return _measured(EGO_TRACKING_ERROR_M, "position", vehicle_type)
 
 
 #: How far each vehicle's acceleration, by its CARLA blueprint, lags behind
@@ -213,18 +207,24 @@ def actuation_lag_s(vehicle_type: str) -> float:
     Raises:
         KeyError: For a vehicle not measured (``MEASURE_ERRORS latency``).
     """
+    return _measured(ACTUATION_LAG_S, "latency", vehicle_type)
+
+
+def _measured(table: Mapping[str, float], what: str, vehicle_type: str) -> float:
+    """*vehicle_type*'s entry in *table*, measured by ``MEASURE_ERRORS``'s
+    *what* mode.
+
+    Raises:
+        KeyError: For a vehicle not in *table*, naming how to measure it.
+    """
     try:
-        return ACTUATION_LAG_S[vehicle_type]
+        return table[vehicle_type]
     except KeyError:
-        raise KeyError(_unmeasured(vehicle_type, "latency", ACTUATION_LAG_S)) from None
-
-
-def _unmeasured(vehicle_type: str, what: str, table: Mapping[str, Any]) -> str:
-    return (
-        f"{vehicle_type} is not measured ({what}; measured: {', '.join(sorted(table))}): "
-        f"measure it from its trajectory logs with `{MEASURE_ERRORS} {what}` and add "
-        "the entry it prints"
-    )
+        raise KeyError(
+            f"{vehicle_type} is not measured ({what}; measured: {', '.join(sorted(table))}): "
+            f"measure it from its trajectory logs with `{MEASURE_ERRORS} {what}` and add "
+            "the entry it prints"
+        ) from None
 
 
 def _default(section: str | None, name: str) -> Any:

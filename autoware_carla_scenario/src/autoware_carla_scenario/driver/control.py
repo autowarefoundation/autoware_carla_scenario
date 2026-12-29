@@ -39,7 +39,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, List, Mapping, Optional, Tuple
+from typing import TYPE_CHECKING, Any, List, Mapping, Optional, Tuple, get_type_hints
 
 import numpy as np
 import numpy.typing as npt
@@ -49,6 +49,7 @@ from ..carla_release import (
     default_steer_exponent,
     server_is_mini_carla,
 )
+from ..utils.polyline import arc_lengths_2d
 from ..utils.powertrain import GRAVITY_MPS2, ChaosPowertrain, follow_wheel_grip
 from .geometry import POSITION_LIMIT_M, Pose, Trajectory, position_within_limit
 from .observation import wheelbase
@@ -544,6 +545,12 @@ class ControlConfig:
         from ..value_text import shown  # noqa: PLC0415
 
         known = {field.name for field in fields(cls)}
+        # The fields a number or nothing may set (their default: nothing).
+        optional_numbers = {
+            name
+            for name, hint in get_type_hints(cls).items()
+            if hint == Optional[float]
+        }
         aliases = {
             name[: -len("_rad")] + "_deg": name
             for name in known
@@ -587,7 +594,7 @@ class ControlConfig:
                     raise ValueError(f"{key} must be true or false, got {shown(value)}")
             elif isinstance(field_default, int):
                 values[name] = check_whole_number(key, value)
-            elif isinstance(field_default, float) or name == "max_steer_rate":
+            elif isinstance(field_default, float) or name in optional_numbers:
                 values[name] = _config_number(key, value)
         config = cls(**values)
         if config.longitudinal_controller not in LONGITUDINAL_CONTROLLERS:
@@ -1915,7 +1922,6 @@ class TrajectoryFollower:
         pursued: npt.NDArray[np.float64],
         target: npt.NDArray[np.float64],
         now_us: Optional[int],
-        lookahead_m: float,
     ) -> Optional[Tuple[float, float]]:
         """``(the plan's curvature between where it has the vehicle now and the
         lookahead point, pure pursuit's curvature from where the plan has the
@@ -1961,9 +1967,9 @@ class TrajectoryFollower:
         if pursued.shape[0] < 3 or not matches.size:
             return None
         i = int(matches[0])
-        pose = plan_in_rig.interpolate(
-            plan_in_rig.timestamps_us[0] if now_us is None else now_us
-        )
+        if now_us is None:
+            now_us = plan_in_rig.timestamps_us[0]
+        pose = plan_in_rig.interpolate(now_us)
         if pose is None:
             return None
         heading = pose.rotation.apply([1.0, 0.0, 0.0])[:2]
@@ -1971,12 +1977,9 @@ class TrajectoryFollower:
         if norm < _EPSILON:
             return None
         heading = heading / norm
-        along = np.concatenate(
-            [[0.0], np.cumsum(np.linalg.norm(np.diff(pursued[:, :2], axis=0), axis=1))]
-        )
+        along = arc_lengths_2d(pursued[:, :2])
         stamps = np.asarray(plan_in_rig.timestamps_us, dtype=np.float64)
-        now = float(stamps[0] if now_us is None else now_us)
-        along_now = float(np.interp(now, stamps, along))
+        along_now = float(np.interp(float(now_us), stamps, along))
         # Where the plan has the vehicle now, in the frame `_pursued` puts the
         # points in, and the point halfway along from there to the target.
         origin = self._pursuit_origin_m
@@ -2701,16 +2704,12 @@ class TrajectoryFollower:
         reach_m = _reach_m(points)
         if reach_m < self._config.stop_distance_m:
             return self._stop_within(reach_m, current_speed_mps, gear)
-        target = self._lookahead_point(
-            self._pursued(points), self._lookahead_m(current_speed_mps)
-        )
+        pursued = self._pursued(points)
+        target = self._lookahead_point(pursued, self._lookahead_m(current_speed_mps))
         if target is None:
             return self._stop_within(reach_m, current_speed_mps, gear)
 
-        lookahead_m = self._lookahead_m(current_speed_mps)
-        feedforward = self._feedforward(
-            plan_in_rig, self._pursued(points), target, now_us, lookahead_m
-        )
+        feedforward = self._feedforward(plan_in_rig, pursued, target, now_us)
         steer = self._lateral(
             target, current_speed_mps, dt_s, yaw_rate_rps, feedforward
         )

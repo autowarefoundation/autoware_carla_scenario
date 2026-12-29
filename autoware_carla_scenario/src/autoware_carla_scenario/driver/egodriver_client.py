@@ -660,11 +660,7 @@ def _lend_steering(
                 config.address,
             )
         return
-    lend = getattr(
-        _policy(config.policy, config.policy_settings), "lend_vehicle_steering", None
-    )
-    if callable(lend):
-        lend(session_uuid, steering)
+    _lend(config, "lend_vehicle_steering", session_uuid, steering)
 
 
 def _lend_vehicle_type(
@@ -678,13 +674,9 @@ def _lend_vehicle_type(
     stl_driver's, which drives the vehicle by the tracking errors measured
     for it).  The egodriver contract carries none; a policy served
     elsewhere, or one that takes none, gets none."""
-    if vehicle_type is None or config.policy is None:
+    if vehicle_type is None:
         return
-    lend = getattr(
-        _policy(config.policy, config.policy_settings), "lend_vehicle_type", None
-    )
-    if callable(lend):
-        lend(session_uuid, vehicle_type)
+    _lend(config, "lend_vehicle_type", session_uuid, vehicle_type)
 
 
 def _lend_session_timing(
@@ -697,13 +689,20 @@ def _lend_session_timing(
     :func:`_lend_vehicle_type` lends the ego's blueprint: when this run
     serves the policy and it takes it (``lend_session_timing``, stl_driver's,
     which reckons the ego's response time from it and the vehicle's lag)."""
+    _lend(config, "lend_session_timing", session_uuid, replan_period_s, tick_s)
+
+
+def _lend(
+    config: DriverClientConfig, method: str, session_uuid: str, *args: Any
+) -> None:
+    """Call the policy this run serves (``driver.policy``) at *method* with
+    *session_uuid* and *args*, when it has one: a policy served elsewhere, or
+    one without the method, is lent nothing."""
     if config.policy is None:
         return
-    lend = getattr(
-        _policy(config.policy, config.policy_settings), "lend_session_timing", None
-    )
+    lend = getattr(_policy(config.policy, config.policy_settings), method, None)
     if callable(lend):
-        lend(session_uuid, replan_period_s, tick_s)
+        lend(session_uuid, *args)
 
 
 #: The policies whose ``map_dir`` this run set, and to what (:func:`_lend_map_dir`).

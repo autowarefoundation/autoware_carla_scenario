@@ -236,6 +236,15 @@ impl Plant {
     }
 }
 
+/// The tightest the ego may turn at `speed_mps`, 1/m: the less of the
+/// specification's bound `spec_per_m` and the wheels' at the speed
+/// (`plant`, [`Plant::max_curvature_at`]); infinite with neither given.
+pub fn max_curvature_at(spec_per_m: Option<f64>, plant: Option<&Plant>, speed_mps: f64) -> f64 {
+    let spec = spec_per_m.unwrap_or(f64::INFINITY);
+    let wheels = plant.map_or(f64::INFINITY, |p| p.max_curvature_at(speed_mps));
+    spec.min(wheels)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

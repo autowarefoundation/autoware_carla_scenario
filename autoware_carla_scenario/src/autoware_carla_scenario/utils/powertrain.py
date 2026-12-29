@@ -319,6 +319,12 @@ class ChaosPowertrain:
     def _engine_rpm(self, speed_mps: float, ratio: float) -> float:
         return min(max(self._wheel_rpm(speed_mps) * ratio, self.idle_rpm), self.max_rpm)
 
+    def _rpm_or_wheels(
+        self, engine_rpm: float | None, speed_mps: float, ratio: float
+    ) -> float:
+        """*engine_rpm*, or (``None``) the rpm the wheels turn the engine at."""
+        return self._engine_rpm(speed_mps, ratio) if engine_rpm is None else engine_rpm
+
     def engine_rpm_after(
         self,
         engine_rpm: float | None,
@@ -351,7 +357,7 @@ class ChaosPowertrain:
         engine at *engine_rpm*, or (``None``) at the wheels' rpm."""
         if self._wheel_rpm(speed_mps) * ratio > self.max_rpm:
             return 0.0  # past the engine's top rpm Chaos cuts the drive
-        rpm = self._engine_rpm(speed_mps, ratio) if engine_rpm is None else engine_rpm
+        rpm = self._rpm_or_wheels(engine_rpm, speed_mps, ratio)
         torque = throttle**2 * self.engine_torque(rpm)
         per_wheel = (
             torque * ratio * self.transmission_efficiency / len(self.driven_wheels)
@@ -443,7 +449,7 @@ class ChaosPowertrain:
         if full <= force:
             return 1.0, 0.0
         # Below the grip limit the drive force goes with the throttle's square.
-        rpm = self._engine_rpm(speed, ratio) if engine_rpm is None else engine_rpm
+        rpm = self._rpm_or_wheels(engine_rpm, speed, ratio)
         ungripped = self.engine_torque(rpm) * ratio * self.transmission_efficiency
         throttle = math.sqrt(force * self.wheel_radius_m / ungripped)
         return max(min(throttle, 1.0), CREEP_THROTTLE), 0.0

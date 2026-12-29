@@ -389,7 +389,6 @@ impl Default for Limits {
             max_decel_mps2: 4.0,
             max_jerk_mps3: 4.0,
             max_lat_accel_mps2: 2.5,
-            // A 2.8 m wheelbase at 35 degrees of lock.
             max_curvature_per_m: None,
             emergency_decel_mps2: 7.0,
             plan_bound_inset: 0.98,
@@ -874,24 +873,21 @@ impl StlDriverConfig {
                  specification's (the smallest turning radius it gives the ego)",
             ));
         }
-        for (name, absent, what) in [
+        for (name, absent, what, mode) in [
             (
                 "ego_tracking_error_m",
                 self.limits.ego_tracking_error_m.is_none(),
                 "how far the vehicle's box strays outside its plan's",
+                "position",
             ),
             (
                 "accel_tracking_error_mps2",
                 self.limits.accel_tracking_error_mps2.is_none(),
                 "how far the vehicle's acceleration strays from its plan's",
+                "accel",
             ),
         ] {
             if absent {
-                let mode = if name == "ego_tracking_error_m" {
-                    "position"
-                } else {
-                    "accel"
-                };
                 return Err(Error::new(format!(
                     "limits.{name} is not given: it is {what}, measured for each vehicle \
                      (stl_driver.config's table, by blueprint); for one not measured, measure it \
@@ -934,12 +930,11 @@ impl StlDriverConfig {
     /// at the speed (`steering`, [`crate::steering::Plant::max_curvature_at`]);
     /// infinite with neither given.
     pub fn max_curvature_at(&self, speed_mps: f64) -> f64 {
-        let spec = self.limits.max_curvature_per_m.unwrap_or(f64::INFINITY);
-        let wheels = self
-            .steering
-            .plant()
-            .map_or(f64::INFINITY, |p| p.max_curvature_at(speed_mps));
-        spec.min(wheels)
+        crate::steering::max_curvature_at(
+            self.limits.max_curvature_per_m,
+            self.steering.plant().as_ref(),
+            speed_mps,
+        )
     }
 
     /// The ego's collision discs, as offsets from the rig origin (shifted

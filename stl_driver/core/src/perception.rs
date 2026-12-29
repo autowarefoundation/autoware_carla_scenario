@@ -917,18 +917,28 @@ pub fn pad_actor_discs(
     )
 }
 
-/// The headings and slices of the discs [`pad_actor_discs`] keeps, in its
-/// order: a padding disc's slice is a point, pointing along the rig's `+x`.
-pub fn pad_actor_shapes(
+/// [`pad_actor_discs`], and the headings and slices of the discs it keeps,
+/// in its order, the order worked out once: a padding disc's slice is a
+/// point, pointing along the rig's `+x`. `slices` holds one per disc, as
+/// `radii` does.
+pub fn pad_actors(
     centres: &[Vec<P2>],
+    radii: &[f64],
     headings: &[Vec<P2>],
     slices: &[ActorSlice],
     capacity: usize,
-) -> (Vec<Vec<P2>>, Vec<ActorSlice>) {
-    let order = pad_order(centres, slices.len(), capacity);
+) -> ((Vec<Vec<P2>>, Vec<f64>), Shapes) {
+    debug_assert_eq!(slices.len(), radii.len());
+    let order = pad_order(centres, radii.len(), capacity);
     (
-        pad_rows(headings, &order, [1.0, 0.0]),
-        pad_row(slices, &order, ActorSlice::default()),
+        (
+            pad_rows(centres, &order, [PADDING_DISTANCE_M; 2]),
+            pad_row(radii, &order, 0.0),
+        ),
+        (
+            pad_rows(headings, &order, [1.0, 0.0]),
+            pad_row(slices, &order, ActorSlice::default()),
+        ),
     )
 }
 

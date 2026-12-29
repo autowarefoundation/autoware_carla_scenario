@@ -281,7 +281,7 @@ fn the_vehicle_is_asked_to_speed_up_along_its_path_no_harder_than_the_plan_does(
         );
     }
     let paced_peak = mean_peak(&paced_accel, dt);
-    // Within the comfort bound the pacing keeps to (`pace_limits`): the
+    // Within the comfort bound the pacing keeps to (`plan_xy_paced`): the
     // linear interpolation along each sample interval at the bend leaves
     // the mean over a second a few hundredths above the plan's own.
     assert!(paced_peak <= config.limits.max_accel_mps2, "{paced_peak}");

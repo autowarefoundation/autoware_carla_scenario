@@ -50,7 +50,7 @@ import math
 import os
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -314,13 +314,20 @@ def position_errors(path: str) -> dict[str, Any] | None:
     }
 
 
+def _moved(x: float, y: float, c: float, s: float, cx: float, cy: float) -> tuple[float, float]:
+    """``(x, y)`` moved by ``(cx, cy)`` in the frame turned to the heading
+    whose cosine and sine are ``c`` and ``s``: a box's centre from its
+    reference point."""
+    return x + cx * c - cy * s, y + cx * s + cy * c
+
+
 def _box(
     x: float, y: float, h: float, cx: float, cy: float, extent: tuple[float, float]
 ) -> list[tuple[float, float]]:
     """The corners of a box whose reference point is at ``(x, y)`` heading
     ``h``, its centre ``(cx, cy)`` from it in its own frame."""
     c, s = math.cos(h), math.sin(h)
-    ox, oy = x + cx * c - cy * s, y + cx * s + cy * c
+    ox, oy = _moved(x, y, c, s, cx, cy)
     return [
         (ox + i * extent[0] * c - j * extent[1] * s, oy + i * extent[0] * s + j * extent[1] * c)
         for i, j in ((1, 1), (1, -1), (-1, -1), (-1, 1))
@@ -335,7 +342,7 @@ def _box_outside(
     heading, centre offset, half extents), m; 0 inside."""
     x, y, h, cx, cy, extent = box
     c, s = math.cos(h), math.sin(h)
-    ox, oy = x + cx * c - cy * s, y + cx * s + cy * c
+    ox, oy = _moved(x, y, c, s, cx, cy)
     out = 0.0
     for px, py in corners:
         dx, dy = px - ox, py - oy
@@ -410,8 +417,7 @@ def _box_centre(
     turned by the yaw."""
     x, y, _, yaw_deg = track[:4]
     h = math.radians(yaw_deg)
-    bx = x + center[0] * math.cos(h) - center[1] * math.sin(h)
-    by = y + center[0] * math.sin(h) + center[1] * math.cos(h)
+    bx, by = _moved(x, y, math.cos(h), math.sin(h), center[0], center[1])
     lx, ly = _local(bx, by)
     return lx, ly, -h
 
@@ -428,22 +434,32 @@ def _route_ahead(route: list[list[float]], rig: tuple[float, float]) -> list[lis
     arc = [0.0]
     for a, b in zip(pts, pts[1:], strict=False):
         arc.append(arc[-1] + math.dist(a, b))
-    best = (math.inf, 0.0)
-    for i, (a, b) in enumerate(zip(pts, pts[1:], strict=False)):
-        seg = (b[0] - a[0], b[1] - a[1])
-        l2 = seg[0] ** 2 + seg[1] ** 2
-        f = 0.0 if l2 < 1e-12 else ((rig[0] - a[0]) * seg[0] + (rig[1] - a[1]) * seg[1]) / l2
-        f = min(max(f, 0.0), 1.0)
-        d = math.dist(rig, (a[0] + f * seg[0], a[1] + f * seg[1]))
-        if d < best[0]:
-            best = (d, arc[i] + f * (arc[i + 1] - arc[i]))
-    here = best[1]
+    d, i, f = _nearest_on(pts, rig)
+    here = arc[i] + f * (arc[i + 1] - arc[i]) if d < math.inf else 0.0
     out = []
     s = here
     while s <= here + ROUTE_HORIZON_M + 1e-9:
         out.append(_along(pts, arc, s))
         s += ROUTE_RESOLUTION_M
     return [[p[0], p[1], 0.0] for p in out]
+
+
+def _nearest_on(
+    polyline: Sequence[Sequence[float]], point: Sequence[float]
+) -> tuple[float, int, float]:
+    """The point of ``polyline`` nearest ``point``: how far it is, the
+    segment it is on (the first, of equally near ones) and how far along it,
+    a share; ``(inf, 0, 0.0)`` with no segment."""
+    best = (math.inf, 0, 0.0)
+    for i, (a, b) in enumerate(zip(polyline, polyline[1:], strict=False)):
+        seg = (b[0] - a[0], b[1] - a[1])
+        l2 = seg[0] ** 2 + seg[1] ** 2
+        f = 0.0 if l2 < 1e-12 else ((point[0] - a[0]) * seg[0] + (point[1] - a[1]) * seg[1]) / l2
+        f = min(max(f, 0.0), 1.0)
+        d = math.dist(point, (a[0] + f * seg[0], a[1] + f * seg[1]))
+        if d < best[0]:
+            best = (d, i, f)
+    return best
 
 
 def _along(pts: list[tuple[float, float]], arc: list[float], s: float) -> tuple[float, float]:
@@ -675,14 +691,7 @@ def _lane_reach(config: dict[str, Any]) -> float:
 
 def _offset(route: list[list[float]], point: list[float]) -> float:
     """How far ``point`` is from the polyline ``route``."""
-    best = math.inf
-    for a, b in zip(route, route[1:], strict=False):
-        seg = (b[0] - a[0], b[1] - a[1])
-        l2 = seg[0] ** 2 + seg[1] ** 2
-        f = 0.0 if l2 < 1e-12 else ((point[0] - a[0]) * seg[0] + (point[1] - a[1]) * seg[1]) / l2
-        f = min(max(f, 0.0), 1.0)
-        best = min(best, math.dist(point, (a[0] + f * seg[0], a[1] + f * seg[1])))
-    return best
+    return _nearest_on(route, point)[0]
 
 
 def _props_at(run: Run, t: float) -> list[tuple[int, list[float]]]:
@@ -1058,7 +1067,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.what == "position":
         rows = [r for r in _map(position_errors, log_files(args.logs), args.jobs) if r]
         summary: Any = summarise_position(rows)
-        print("POSITION_TRACKING_ERROR_M entries (lateral_m, longitudinal_m):")
+        print("Rear axle's errors by vehicle (lateral_m, longitudinal_m):")
         for vehicle, s in summary.items():
             print(f'    "{vehicle}": {s["entry"]},  # {s["runs"]} runs, {s["ticks"]} ticks')
         print("EGO_TRACKING_ERROR_M entries (box corners):")

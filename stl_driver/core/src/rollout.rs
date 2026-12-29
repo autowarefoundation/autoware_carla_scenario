@@ -614,6 +614,10 @@ pub fn kinematics<R: Real>(
     // [`bounded_span_m`]): a 1.7 m offset settled over 8 m asked a bus at
     // 2 m/s to turn at 20 deg/m on a straight.
     let plant = config.steering.plant();
+    // `config.max_curvature_at`, on the plant built once here.
+    let max_curvature_at = |speed: f64| {
+        crate::steering::max_curvature_at(config.limits.max_curvature_per_m, plant.as_ref(), speed)
+    };
     let sextic = inputs.offset_slope0.map(|slope0| {
         let base = 8.0f64
             .max(inputs.speed0_mps.max(0.0) * horizon.duration_s())
@@ -651,7 +655,7 @@ pub fn kinematics<R: Real>(
             let (lo, hi) = route_bend(inputs.station0_m, inputs.station0_m);
             let bend = if lo.abs() > hi.abs() { lo } else { hi };
             let q = 1.0 - bend * d0;
-            let allowed = config.max_curvature_at(inputs.speed0_mps.max(0.0));
+            let allowed = max_curvature_at(inputs.speed0_mps.max(0.0));
             let (lo, hi) = if q > 0.0 && allowed.is_finite() {
                 // [`path_curvature`] is `k c / q + c^3 x / q^2`, `x` the
                 // offset's curvature and `k s^2 / q`: within `+-allowed`.
@@ -692,7 +696,6 @@ pub fn kinematics<R: Real>(
         let profile: Vec<(f64, f64)> = std::iter::once((inputs.station0_m, inputs.speed0_mps))
             .chain(k.station.iter().zip(&k.speed).map(|(s, v)| (s.v(), v.v())))
             .collect();
-        let limit = |speed: f64| config.max_curvature_at(speed);
         let fit = |pair: [f64; 2]| {
             let span = bounded_span_m(
                 base,
@@ -701,7 +704,7 @@ pub fn kinematics<R: Real>(
                 &profile,
                 plant.as_ref(),
                 &route_bend,
-                &limit,
+                &max_curvature_at,
             );
             (shape_for(pair[0], span.unwrap_or(base)), span)
         };
@@ -766,7 +769,7 @@ pub fn kinematics<R: Real>(
     k
 }
 
-fn is_zero(value: &f64) -> bool {
+pub(crate) fn is_zero(value: &f64) -> bool {
     *value == 0.0
 }
 
@@ -992,26 +995,35 @@ pub fn bounded_span_m(
             worst.max(ratio)
         })
     };
-    let keeps = |span: f64| worst(span) <= 1.0;
+    // A span 2^40 times the base is past any plan: its pieces are the
+    // offset where it sets out.
+    double_then_bisect(base, |span| worst(span) <= 1.0, 40, 1e-12)
+}
+
+/// The least of `base` and its doublings `base 2^k`, `k` in `1..=doublings`,
+/// that `keeps`, bisected down from it towards the last that did not until
+/// the two are within `relative` of it: `base` if it keeps itself, `None`
+/// if none of the doublings does.
+pub(crate) fn double_then_bisect(
+    base: f64,
+    keeps: impl Fn(f64) -> bool,
+    doublings: usize,
+    relative: f64,
+) -> Option<f64> {
     if keeps(base) {
         return Some(base);
     }
     let (mut lo, mut hi) = (base, base * 2.0);
-    // A span 2^40 times the base is past any plan: its pieces are the
-    // offset where it sets out.
-    let mut found = false;
-    for _ in 0..40 {
-        if keeps(hi) {
-            found = true;
-            break;
+    let mut doubled = 0;
+    while !keeps(hi) {
+        doubled += 1;
+        if doubled >= doublings {
+            return None;
         }
         lo = hi;
         hi *= 2.0;
     }
-    if !found {
-        return None;
-    }
-    while hi - lo > hi * 1e-12 {
+    while hi - lo > hi * relative {
         let mid = 0.5 * (lo + hi);
         if keeps(mid) {
             hi = mid;
@@ -1180,7 +1192,7 @@ pub fn plan_xy(
     let mut positions = Vec::with_capacity(state.station.len());
     let mut directions = Vec::with_capacity(state.station.len());
     for ((s, d), slope) in state.station.iter().zip(&state.offset).zip(&state.offset_s) {
-        let (_, p, _) = place(*s, *d, inputs);
+        let (_, p) = place(*s, *d, inputs);
         positions.push(p);
         directions.push(path_direction(*s, *d, *slope, inputs));
     }
@@ -1204,7 +1216,7 @@ const PACE_TOLERANCE_M: f64 = 1e-9;
 /// equals the route length the rollout covers by then, so the speed along
 /// the path is the plan's, which the plan envelope bounds. The rules judge
 /// [`plan_xy`]. Pacing only a path that would be driven outside the plan
-/// envelope ([`pace_limits`]), from the speed the vehicle sets out at on
+/// envelope (`bounds`), from the speed the vehicle sets out at on
 /// ([`outpaces`]), keeps every other plan's output as it was:
 /// always on, it changes closed-loop driving for any offset or curved plan,
 /// and a gate on the envelope's inset flipped chaotically. Flipping the
@@ -1227,18 +1239,25 @@ pub fn plan_xy_paced(
     let slopes: Vec<f64> = std::iter::once(inputs.offset_slope0.unwrap_or(0.0))
         .chain(state.offset_s.iter().copied())
         .collect();
-    let placed: Vec<(P2, P2, P2)> = stations
+    let placed: Vec<(P2, P2)> = stations
         .iter()
         .zip(&offsets)
         .map(|(s, d)| place(*s, *d, inputs))
         .collect();
-    let centre: Vec<P2> = placed.iter().map(|(c, _, _)| *c).collect();
-    let path: Vec<P2> = placed.iter().map(|(_, p, _)| *p).collect();
+    let centre: Vec<P2> = placed.iter().map(|(c, _)| *c).collect();
+    let path: Vec<P2> = placed.iter().map(|(_, p)| *p).collect();
     let route_m = cumulative_length(&centre);
     let path_m = cumulative_length(&path);
 
     let dt = config.horizon.step_s;
-    let pace = outpaces(&path_m, &route_m, dt, pace_limits(bounds));
+    // The accelerations a path may be driven at before it is paced: the
+    // plan envelope's, which [`crate::config::Limits::plan_accel_envelope`]
+    // insets from the comfort limits by the vehicle's measured
+    // `accel_tracking_error_mps2`, or an emergency's braking where that
+    // reaches further. The vehicle follows the path's own speed, and its
+    // acceleration strays from it by up to that error: a path walked faster
+    // than the envelope but within the comfort limits is driven past them.
+    let pace = outpaces(&path_m, &route_m, dt, (bounds.lowest, bounds.highest));
     let mut positions = Vec::with_capacity(n);
     let mut directions = Vec::with_capacity(n);
     let mut k = 0;
@@ -1265,7 +1284,7 @@ pub fn plan_xy_paced(
         let s = stations[k] + f * (stations[k + 1] - stations[k]);
         let d = offsets[k] + f.min(1.0) * (offsets[k + 1] - offsets[k]);
         let slope = slopes[k] + f.min(1.0) * (slopes[k + 1] - slopes[k]);
-        let (_, p, _) = place(s, d, inputs);
+        let (_, p) = place(s, d, inputs);
         positions.push(p);
         directions.push(path_direction(s, d, slope, inputs));
     }
@@ -1277,17 +1296,6 @@ pub fn plan_xy_paced(
 /// a plan in time follows its speed, not each step's chord. It mirrors the
 /// time-indexed controller's `speed_preview_s` (1 s).
 const PACE_WINDOW_S: f64 = 1.0;
-
-/// The accelerations a path may be driven at before it is paced: the
-/// plan envelope's, which [`crate::config::Limits::plan_accel_envelope`]
-/// insets from the comfort limits by the vehicle's measured
-/// `accel_tracking_error_mps2`, or an emergency's braking where that
-/// reaches further. The vehicle follows the path's own speed, and its
-/// acceleration strays from it by up to that error: a path walked faster
-/// than the envelope but within the comfort limits is driven past them.
-fn pace_limits(bounds: &EnvelopeBounds) -> (f64, f64) {
-    (bounds.lowest, bounds.highest)
-}
 
 /// Whether a vehicle keeping in time to points `path_m` along a path, one
 /// every `dt`, would speed up or slow down outside `(lowest, highest)` over
@@ -1319,11 +1327,11 @@ fn outpaces(path_m: &[f64], route_m: &[f64], dt: f64, (lowest, highest): (f64, f
         || speeds.windows(span + 1).any(|w| outside(w[0], w[span]))
 }
 
-/// The route's centre at station `s`, the point `d` to the left of it, and
-/// the route's tangent there: one centreline lookup.
-fn place(s: f64, d: f64, inputs: &RolloutInputs) -> (P2, P2, P2) {
+/// The route's centre at station `s` and the point `d` to the left of it:
+/// one centreline lookup.
+fn place(s: f64, d: f64, inputs: &RolloutInputs) -> (P2, P2) {
     let (p, t, _) = lookup_centreline(s, inputs);
-    (p, [p[0] - d * t[1], p[1] + d * t[0]], t)
+    (p, [p[0] - d * t[1], p[1] + d * t[0]])
 }
 
 /// Length along a polyline to each of its points, 0 at the first. Not
@@ -1999,59 +2007,61 @@ fn clearance<R: Real>(
         return (R::cst(cap), R::cst(cap));
     }
     let ego = EgoBox::at(position.map(|x| x.v()), heading.map(|x| x.v()), limits);
+    let ego_radius = ego.half[0].hypot(ego.half[1]);
     let margin = |a: usize, shape: &ActorShape| {
         limits.clearance_m() + rss_lateral_extra_m(&ego, shape, t, a, inputs, lateral, limits)
     };
     // (value, actor disc, feature, whether the cap stands in for a disc
-    // left out)
-    let mut clear = (f64::INFINITY, 0usize, BoxFeature::Overlap(0), false);
-    let mut obstruct = (f64::INFINITY, 0usize, BoxFeature::Overlap(0), false);
+    // left out, the disc's margin where it was worked out)
+    let mut clear = (f64::INFINITY, 0usize, BoxFeature::Overlap(0), false, None);
+    let mut obstruct = (f64::INFINITY, 0usize, BoxFeature::Overlap(0), false, None);
     let mut measured: Option<(ActorShape, f64, BoxFeature)> = None;
     for a in 0..inputs.actor_radii.len() {
         let role = roles.get(a).copied().unwrap_or_default();
-        let (g, feature) = if role == ActorRole::Follower {
-            (cap, BoxFeature::Overlap(0))
+        let (g, feature, m) = if role == ActorRole::Follower {
+            (cap, BoxFeature::Overlap(0), None)
         } else {
             let shape = actor_shape(inputs, t, a);
             // The padding discs are one shape over and over: it is measured
             // once.
             if let Some((g, feature)) = measured.filter(|m| m.0 == shape).map(|m| (m.1, m.2)) {
-                (g, feature)
+                (g, feature, None)
             } else {
                 // Circles round the two apart are no nearer than the shapes
                 // in them: a shape whose circle is no nearer than the nearest
                 // yet cannot be the nearest, and its exact distance is not
                 // needed.
-                let circles = circle_gap(&ego, &shape);
-                let apart = circles - margin(a, &shape);
+                let circles = circle_gap(&ego, ego_radius, &shape);
+                let m = margin(a, &shape);
+                let apart = circles - m;
                 let obstacle = role == ActorRole::Obstacle;
                 if circles > 0.0 && apart >= clear.0 && (!obstacle || apart >= obstruct.0) {
                     if !obstacle && cap < obstruct.0 {
-                        obstruct = (cap, a, BoxFeature::Overlap(0), true);
+                        obstruct = (cap, a, BoxFeature::Overlap(0), true, None);
                     }
                     continue;
                 }
                 let (d, feature) = box_distance(&ego, &shape);
-                let g = d - margin(a, &shape);
+                let g = d - m;
                 measured = Some((shape, g, feature));
-                (g, feature)
+                (g, feature, Some(m))
             }
         };
         if g < clear.0 {
-            clear = (g, a, feature, role == ActorRole::Follower);
+            clear = (g, a, feature, role == ActorRole::Follower, m);
         }
         let obstacle = role == ActorRole::Obstacle;
         let value = if obstacle { g } else { cap };
         if value < obstruct.0 {
-            obstruct = (value, a, feature, !obstacle);
+            obstruct = (value, a, feature, !obstacle, m);
         }
     }
-    let pair = |(_, a, feature, left_out): (f64, usize, BoxFeature, bool)| -> R {
+    let pair = |(_, a, feature, left_out, m): (f64, usize, BoxFeature, bool, Option<f64>)| -> R {
         if left_out {
             return R::cst(cap);
         }
         let shape = actor_shape(inputs, t, a);
-        let m = margin(a, &shape);
+        let m = m.unwrap_or_else(|| margin(a, &shape));
         feature_distance(&EgoBox::at(position, heading, limits), &shape, feature) - m
     };
     let clearance = saturate(pair(clear), cap);
@@ -2105,9 +2115,7 @@ fn rss_lateral_extra_m(
     };
     let along = ego.heading;
     let (dx, dy) = (centre[0] - ego.centre[0], centre[1] - ego.centre[1]);
-    let reach = (heading[0] * along[0] + heading[1] * along[1]).abs() * half[0]
-        + (heading[0] * along[1] - heading[1] * along[0]).abs() * half[1];
-    if (dx * along[0] + dy * along[1]).abs() > ego.half[0] + reach {
+    if (dx * along[0] + dy * along[1]).abs() > ego.half[0] + half_extent(along, heading, half) {
         return 0.0;
     }
     let n = lateral.normal;
@@ -2215,8 +2223,9 @@ pub(crate) enum BoxFeature {
 }
 
 /// The four corners of a box centred at `centre`, pointing along `heading`,
-/// `half` its length and width.
-fn box_corners<R: Real>(centre: [R; 2], heading: [R; 2], half: [f64; 2]) -> [[R; 2]; 4] {
+/// `half` its length and width: `+along+across, +along-across,
+/// -along+across, -along-across` ([`BoxFeature`] indexes them so).
+pub(crate) fn box_corners<R: Real>(centre: [R; 2], heading: [R; 2], half: [f64; 2]) -> [[R; 2]; 4] {
     let along = [heading[0] * half[0], heading[1] * half[0]];
     let across = [-heading[1] * half[1], heading[0] * half[1]];
     let at = |a: f64, c: f64| {
@@ -2252,13 +2261,16 @@ fn axis_overlap<R: Real>(
     a: ([R; 2], [R; 2], [f64; 2]),
     b: ([R; 2], [R; 2], [f64; 2]),
 ) -> R {
-    let extent = |(_, h, half): ([R; 2], [R; 2], [f64; 2])| {
-        let along = w[0] * h[0] + w[1] * h[1];
-        let across = w[1] * h[0] - w[0] * h[1];
-        along.abs() * half[0] + across.abs() * half[1]
-    };
     let apart = (w[0] * (b.0[0] - a.0[0]) + w[1] * (b.0[1] - a.0[1])).abs();
-    extent(a) + extent(b) - apart
+    half_extent(w, a.1, a.2) + half_extent(w, b.1, b.2) - apart
+}
+
+/// How far a box pointing along `heading`, `half` its length and width,
+/// reaches either way from its centre along the unit axis `w`.
+fn half_extent<R: Real>(w: [R; 2], heading: [R; 2], half: [f64; 2]) -> R {
+    let along = w[0] * heading[0] + w[1] * heading[1];
+    let across = w[1] * heading[0] - w[0] * heading[1];
+    along.abs() * half[0] + across.abs() * half[1]
 }
 
 /// The axis `k` of [`BoxFeature::Overlap`]: the ego's heading and its
@@ -2274,14 +2286,13 @@ fn overlap_axis<R: Real>(k: usize, ego: [R; 2], actor: [R; 2]) -> [R; 2] {
 
 /// The gap between the circles round the ego's box and an actor's shape:
 /// where it is positive the shapes are apart, by no less than it.
-fn circle_gap(ego: &EgoBox<f64>, shape: &ActorShape) -> f64 {
+/// `ego_radius` is the ego's circle's, `ego.half[0].hypot(ego.half[1])`.
+fn circle_gap(ego: &EgoBox<f64>, ego_radius: f64, shape: &ActorShape) -> f64 {
     let (centre, radius) = match *shape {
         ActorShape::Box { centre, half, .. } => (centre, half[0].hypot(half[1])),
         ActorShape::Circle { centre, radius } => (centre, radius),
     };
-    (centre[0] - ego.centre[0]).hypot(centre[1] - ego.centre[1])
-        - ego.half[0].hypot(ego.half[1])
-        - radius
+    (centre[0] - ego.centre[0]).hypot(centre[1] - ego.centre[1]) - ego_radius - radius
 }
 
 /// [`feature_distance`] at its minimum: the exact signed distance between
@@ -2298,7 +2309,11 @@ pub(crate) fn box_distance(ego: &EgoBox<f64>, shape: &ActorShape) -> (f64, BoxFe
             let f = BoxFeature::ActorCorner(0);
             (feature_distance(ego, shape, f), f)
         }
-        ActorShape::Box { .. } => {
+        ActorShape::Box {
+            centre,
+            heading,
+            half,
+        } => {
             let overlaps: [f64; 4] =
                 std::array::from_fn(|k| feature_distance(ego, shape, BoxFeature::Overlap(k)));
             if overlaps.iter().all(|o| *o < 0.0) {
@@ -2307,10 +2322,19 @@ pub(crate) fn box_distance(ego: &EgoBox<f64>, shape: &ActorShape) -> (f64, BoxFe
                     .unwrap_or(0);
                 return (overlaps[k], BoxFeature::Overlap(k));
             }
+            // [`feature_distance`]'s corner features, each box's corners
+            // worked out once.
+            let ego_corners = box_corners(ego.centre, ego.heading, ego.half);
+            let actor_corners = box_corners(centre, heading, half);
             (0..4)
-                .map(BoxFeature::EgoCorner)
-                .chain((0..4).map(BoxFeature::ActorCorner))
-                .map(|f| (feature_distance(ego, shape, f), f))
+                .map(|i| {
+                    let d = point_to_box(ego_corners[i], centre, heading, half);
+                    (d, BoxFeature::EgoCorner(i))
+                })
+                .chain((0..4).map(|i| {
+                    let d = point_to_box(actor_corners[i], ego.centre, ego.heading, ego.half);
+                    (d, BoxFeature::ActorCorner(i))
+                }))
                 .fold((f64::INFINITY, BoxFeature::Overlap(0)), |m, x| {
                     if x.0 < m.0 {
                         x
@@ -2374,18 +2398,6 @@ pub(crate) fn feature_distance<R: Real>(
             (lift(centre), lift(heading), half),
         ),
     }
-}
-
-/// How far apart across the route the ego's centreline and the centre of
-/// an actor reaching `actor_half_width_m` across from it must be, abreast
-/// and along the route, for [`clearance`] to hold: the two boxes' half
-/// widths and `collision_margin_m` between their sides.
-pub(crate) fn abreast_gap_m(
-    ego_half_width_m: f64,
-    actor_half_width_m: f64,
-    collision_margin_m: f64,
-) -> f64 {
-    ego_half_width_m + actor_half_width_m + collision_margin_m
 }
 
 /// Gap to the lead vehicle beyond the RSS safe longitudinal distance,
