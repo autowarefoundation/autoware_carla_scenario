@@ -689,6 +689,13 @@ pub struct StlDriverConfig {
     pub stop_sign: StopSign,
     /// When the ego gives way to a pedestrian at a crosswalk (`crosswalk`).
     pub crosswalk: Crosswalk,
+    /// The side of the road traffic keeps to, `"right"` or `"left"`: which
+    /// turn crosses the oncoming flow and gives way to it
+    /// (`oncoming::read_oncoming`), a left turn where traffic keeps right
+    /// and a right turn where it keeps left. `None` (the default) is the
+    /// side the map says (`StepInput::driving_side`, its OpenDRIVE's road
+    /// `rule`), or the right -- CARLA's towns' -- where nothing says.
+    pub driving_side: Option<String>,
     /// Spacing of the resampled route table. Uniform on purpose: it turns
     /// the station lookup into index arithmetic.
     #[serde(with = "crate::jsonf::num")]
@@ -711,6 +718,7 @@ impl Default for StlDriverConfig {
             turning: Turning::default(),
             stop_sign: StopSign::default(),
             crosswalk: Crosswalk::default(),
+            driving_side: None,
             route_table_ds_m: 1.0,
             route_table_margin_m: 20.0,
         }
@@ -735,6 +743,17 @@ impl StlDriverConfig {
                 .collect(),
             radius,
         )
+    }
+
+    /// The side a turn across oncoming traffic goes to, +1 left and -1
+    /// right: the left where traffic keeps right, the right where it keeps
+    /// left. Traffic keeps to `driving_side` when set, else to `map_side`
+    /// (the side the map says, `StepInput::driving_side`), else to the right.
+    pub fn across_side(&self, map_side: Option<&str>) -> f64 {
+        match self.driving_side.as_deref().or(map_side) {
+            Some(LEFT) => -1.0,
+            _ => 1.0,
+        }
     }
 
     /// The speed to aim for, given what the runtime reports as the limits.
@@ -862,6 +881,9 @@ impl StlDriverConfig {
                 py_float(self.cruise_speed_mps)
             )));
         }
+        if let Some(side) = &self.driving_side {
+            check_driving_side(side, "driving_side")?;
+        }
         if !self.route_table_ds_m.is_finite() || self.route_table_ds_m <= 0.0 {
             return Err(Error::new(format!(
                 "route_table_ds_m must be positive, got {}",
@@ -875,6 +897,22 @@ impl StlDriverConfig {
     pub fn defaults_json() -> Value {
         serde_json::to_value(StlDriverConfig::default()).expect("the config serializes")
     }
+}
+
+/// What `driving_side` may be set to: keep left, or keep right.
+pub const LEFT: &str = "left";
+pub const RIGHT: &str = "right";
+
+/// Refuse a driving side (`side`, the setting at `place`) that is neither
+/// [`LEFT`] nor [`RIGHT`].
+pub fn check_driving_side(side: &str, place: &str) -> Result<(), Error> {
+    if side == LEFT || side == RIGHT {
+        return Ok(());
+    }
+    Err(Error::new(format!(
+        "{place} must be 'left' or 'right', got {}",
+        py_repr(&Value::String(side.to_string()))
+    )))
 }
 
 /// `config_from_mapping`: `base` (the defaults if `None`) with the settings
@@ -1109,10 +1147,21 @@ fn whole_setting(number: Numeric, value: &Value, place: &str) -> Result<Value, E
 
 /// The settings that take `None` as well as a number.
 const OPTIONAL: [&str; 2] = [".optimizer.time_budget_s", ".turning.speed_mps"];
+/// The settings that take `None` as well as a text.
+const OPTIONAL_TEXT: [&str; 1] = ["config.driving_side"];
 
 fn setting(current: &Value, value: &Value, place: &str) -> Result<Value, Error> {
     if current.is_object() {
         return replaced(current, value, place);
+    }
+    if OPTIONAL_TEXT.contains(&place) {
+        if !(value.is_null() || value.is_string()) {
+            return Err(Error::new(format!(
+                "{place} must be str or None, got {}",
+                py_repr(value)
+            )));
+        }
+        return Ok(value.clone());
     }
     // The fields that may hold `None` (`OPTIONAL`) are a float or `None`:
     // typed by that, not by what they hold now.
@@ -1300,6 +1349,47 @@ mod tests {
         assert_eq!(
             error,
             "config.turning.speed_mps must be positive or None, got -1.0"
+        );
+    }
+
+    #[test]
+    fn traffic_keeps_right_unless_the_setting_or_the_map_says_left() {
+        let default = StlDriverConfig::default();
+        assert_eq!(default.driving_side, None);
+        // Keeping right, a turn across oncoming traffic is a left turn.
+        assert_eq!(default.across_side(None), 1.0);
+        assert_eq!(default.across_side(Some("right")), 1.0);
+        // The map's side, where the setting says none.
+        assert_eq!(default.across_side(Some("left")), -1.0);
+        let left = config_from_value(&json!({"driving_side": "left"}), None).unwrap();
+        assert_eq!(left.driving_side.as_deref(), Some("left"));
+        assert_eq!(left.across_side(None), -1.0);
+        // The setting wins over the map.
+        let right = config_from_value(&json!({"driving_side": "right"}), Some(&left)).unwrap();
+        assert_eq!(right.across_side(Some("left")), 1.0);
+        assert_eq!(left.across_side(Some("right")), -1.0);
+        let unset = config_from_value(&json!({"driving_side": null}), Some(&left)).unwrap();
+        assert_eq!(unset.driving_side, None);
+        for (mapping, message) in [
+            (
+                json!({"driving_side": "up"}),
+                "config.driving_side must be 'left' or 'right', got 'up'",
+            ),
+            (
+                json!({"driving_side": 1}),
+                "config.driving_side must be str or None, got 1",
+            ),
+        ] {
+            let error = config_from_value(&mapping, None).unwrap_err().to_string();
+            assert_eq!(error, message);
+        }
+        let wrong = StlDriverConfig {
+            driving_side: Some("LHT".to_string()),
+            ..StlDriverConfig::default()
+        };
+        assert_eq!(
+            wrong.validate().unwrap_err().to_string(),
+            "driving_side must be 'left' or 'right', got 'LHT'"
         );
     }
 

@@ -126,6 +126,12 @@ pub struct StepInput {
     /// reads a road user's way along.
     #[serde(default)]
     pub actor_lanes: Vec<Vec<Vec<P2>>>,
+    /// The side of the road traffic keeps to on the map, `"left"` or
+    /// `"right"`, when it says (the policy reads its OpenDRIVE's road
+    /// `rule`); `None` when it does not. The config's `driving_side` wins
+    /// over it ([`StlDriverConfig::across_side`]).
+    #[serde(default)]
+    pub driving_side: Option<String>,
 }
 
 impl StepInput {
@@ -1329,7 +1335,8 @@ impl StlDriver {
         );
         self.memory.hook = Some(hook).filter(|h| h.active);
         self.memory.hook_found = hook_found;
-        // Oncoming road users whose lanes cross the turn ahead, too.
+        // Oncoming road users whose lanes cross the turn ahead, too, on a
+        // turn across their flow.
         let (oncoming, oncoming_found) = read_oncoming(
             &input.actors,
             &input.actor_lanes,
@@ -1338,6 +1345,7 @@ impl StlDriver {
             *station0,
             *offset0,
             hook_turn,
+            input.driving_side.as_deref(),
             config,
             speed_mps,
             accel_mps2,

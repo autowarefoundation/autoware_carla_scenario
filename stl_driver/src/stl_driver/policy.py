@@ -884,6 +884,56 @@ def _actor_lanes(
     return found if any(found) else []
 
 
+#: The side traffic keeps to on an OpenDRIVE road, by its ``rule``.
+_RULE_SIDES = {"RHT": "right", "LHT": "left"}
+
+
+@lru_cache(maxsize=4)
+def _driving_side_of(path: str) -> str | None:
+    """The side traffic keeps to on the OpenDRIVE map at ``path``: the side
+    most of its roads keep to by their ``rule`` (``RHT``, which a road
+    without one keeps, or ``LHT``); ``None`` when no road says, or as many
+    keep each side. Read once.
+
+    Raises:
+        OSError, xml.etree.ElementTree.ParseError: The file cannot be read.
+    """
+    votes = {"left": 0, "right": 0}
+    for _, element in ET.iterparse(path):
+        if element.tag.rsplit("}", 1)[-1] == "road":
+            side = _RULE_SIDES.get(element.get("rule", "RHT"))
+            if side is not None:
+                votes[side] += 1
+        element.clear()
+    if votes["left"] == votes["right"]:
+        return None
+    return max(votes, key=lambda side: votes[side])
+
+
+def _map_driving_side(road: Any) -> str | None:
+    """The side traffic keeps to on ``road`` (``ctx.map``), as the OpenDRIVE
+    its map set was converted from says (``MapFiles.opendrive_path``,
+    :func:`_driving_side_of`); ``None`` when there is no map, it names no
+    OpenDRIVE, or that does not say.
+
+    A map that cannot be read is logged once and then left alone: the core
+    keeps right unless the config says otherwise.
+    """
+    path = getattr(road, "opendrive_path", None)
+    if path is None:
+        return None
+    try:
+        return _driving_side_of(str(path))
+    except (OSError, ET.ParseError):
+        key = f"{path} driving side"
+        if key not in _UNREADABLE_MAPS:
+            _UNREADABLE_MAPS.add(key)
+            logger.warning(
+                "cannot read the driving side of %s; traffic keeps right", path, exc_info=True
+            )
+        return None
+
+
 class EgoPolicy(BaseDriver):
     """Drive by maximising the robustness of an STL specification.
 
@@ -1116,6 +1166,11 @@ class EgoPolicy(BaseDriver):
         actor_lanes = _actor_lanes(ctx, route, anchor, step_input.get("actors", []))
         if actor_lanes:
             step_input["actor_lanes"] = actor_lanes
+        if self.config.driving_side is None:
+            # Which turn crosses the oncoming flow: the config's side wins.
+            side = _map_driving_side(ctx.map)
+            if side is not None:
+                step_input["driving_side"] = side
         road = None if ctx.map is None else _RoadQuery(ctx.map)
         unreadable_before = road is not None and driver.road_unreadable
         # `allow_nan=False`: a non-finite number would be written as a bare

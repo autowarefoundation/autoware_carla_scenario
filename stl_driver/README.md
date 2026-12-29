@@ -316,7 +316,13 @@ It reads where the road users around it go along the map's lanes, too
 follow, through the first junction they go through. At a turn across
 oncoming traffic, it gives way to a road user whose way along its lanes
 meets the turn before the ego could be through (`yield_at_crosswalk`,
-`docs/RULES.md`). Without a map it reads no one's.
+`docs/RULES.md`). Without a map it reads no one's. Which turn is across
+oncoming traffic depends on the side traffic keeps to, which the map set
+says too: the road `rule` (`LHT` or `RHT`) of the OpenDRIVE it was converted
+from. On a map that keeps left, such as the nishishinjuku fixture map, it is
+the right turn; on one that keeps right, or with nothing to say -- as on
+CARLA's towns -- the left. The kerb-side turn gives way to no oncoming road
+user (`driving_side`, below).
 
 autoware_carla_scenario loads the policy into its own process
 (`driver.transport=direct`, [docs/driver_interface.md](../autoware_carla_scenario/docs/driver_interface.md)),
@@ -380,6 +386,14 @@ checked, so that an old settings file loads, but nothing uses them.
 `{"config": {"turning": {"speed_mps": 2.78}}}` caps a turn through a junction
 at 10 km/h (off by default; needs the map; [docs/RULES.md](docs/RULES.md),
 `speed_limit`).
+
+`{"config": {"driving_side": "left"}}` drives as traffic keeping left: a right
+turn gives way to oncoming traffic, and a left turn, on the kerb side, to
+none; `"right"` the mirror. Unset (`null`, the default) it is the side the
+map says, and the right where nothing says -- no map, or an OpenDRIVE whose
+roads say no `rule` (the standard's default is right-hand traffic). Set it
+where the map set's OpenDRIVE does not tell the map's side
+([docs/RULES.md](docs/RULES.md), `yield_at_crosswalk`).
 
 Without a simulator, against carla_driver_interface's fake straight road:
 
