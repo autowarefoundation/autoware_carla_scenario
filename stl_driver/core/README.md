@@ -169,6 +169,10 @@ frame, from where it is, along the lanelet it is on and every lanelet that
 follows, through the first junction they go through: `stl_driver.lane_paths`);
 the oncoming-traffic rule reads a road user's way along them
 (`docs/RULES.md`, `yield_at_crosswalk`). Without it, that rule reads none.
+`driving_side` (`left` or `right`) is the side traffic keeps to on the map,
+when it says (the policy reads its OpenDRIVE's road `rule`): it picks which
+turn gives way to oncoming traffic, the one across it, unless the config's
+`driving_side` says; without either, traffic keeps right.
 
 A bare `NaN`/`Infinity` token is not JSON and is refused. The Python policy
 (`stl_driver.policy`) never writes one: it leaves out an actor with a

@@ -12,6 +12,7 @@ import json
 import math
 import re
 from dataclasses import replace
+from typing import Any
 
 import pytest
 
@@ -172,14 +173,19 @@ def test_an_object_whose_repr_reads_as_a_number_is_no_number(text):
 def test_every_number_setting_refuses_a_string():
     defaults = json.loads(config_to_json(STLDriverConfig()))
     # Every leaf that is no bool and no str is a number (or None, for
-    # `optimizer.time_budget_s`, a float or None).
+    # `optimizer.time_budget_s`, a float or None) -- but `driving_side`, a
+    # text or None.
+    texts = {"driving_side"}
     expected = sum(
         not isinstance(value, bool | str)
-        for values in defaults.values()
+        for section, values in defaults.items()
+        if section not in texts
         for value in (values.values() if isinstance(values, dict) else [values])
     )
     checked = 0
     for section, values in defaults.items():
+        if section in texts:
+            continue
         for name, value in values.items() if isinstance(values, dict) else [(None, values)]:
             if isinstance(value, bool) or isinstance(value, str):
                 continue
@@ -520,3 +526,37 @@ def test_a_session_takes_the_tracking_errors_of_its_vehicle():
     given.on_session_start(session)
     given.on_session_close(session)
     assert given.session_config(session).limits.ego_tracking_error_m == 0.4
+
+
+def test_traffic_keeps_to_the_side_the_settings_say_else_to_the_maps():
+    """`driving_side` is unset by default: the map's side, or the right."""
+    assert STLDriverConfig().driving_side is None
+    left = config_from_mapping({"driving_side": "left"})
+    assert left.driving_side == "left"
+    assert json.loads(config_to_json(left))["driving_side"] == "left"
+    assert config_from_mapping({"driving_side": "right"}, left).driving_side == "right"
+    assert config_from_mapping({"driving_side": None}, left).driving_side is None
+    # A settings file's `config` reaches the policy, and the core.
+    policy = EgoPolicy(config={"driving_side": "left"})
+    assert policy.config.driving_side == "left"
+    assert json.loads(policy._driver_args[0])["driving_side"] == "left"
+
+
+@pytest.mark.parametrize(
+    ("mapping", "message"),
+    [
+        ({"driving_side": "LHT"}, "config.driving_side must be 'left' or 'right', got 'LHT'"),
+        ({"driving_side": "nan"}, "config.driving_side must be 'left' or 'right', got 'nan'"),
+        ({"driving_side": 1}, "config.driving_side must be str or None, got 1"),
+    ],
+)
+def test_a_driving_side_that_is_neither_side_is_refused(mapping, message):
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        config_from_mapping(mapping)
+
+
+def test_a_config_refuses_a_driving_side_that_is_neither_side():
+    up: Any = "up"
+    message = "driving_side must be 'left' or 'right', got 'up'"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        STLDriverConfig(driving_side=up)

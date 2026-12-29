@@ -1280,6 +1280,9 @@ class _FakeWorld:
         self.box_location: Any = None
         #: Where each actor was spawned, in spawn order.
         self.spawned_at: list[Any] = []
+        #: Blueprint id -> the half length (``extent.x``) its actors' boxes
+        #: have, where not a car's 2.3 m.
+        self.half_lengths: dict[str, float] = {}
 
     def get_snapshot(self) -> _Snapshot:
         self.frame += 1
@@ -1305,6 +1308,8 @@ class _FakeWorld:
             blueprint.id,
             box_location=self.box_location,
         )
+        if blueprint.id in self.half_lengths:
+            actor.bounding_box.extent = _Extent(self.half_lengths[blueprint.id], 1.0)
         self.spawned.append(actor)
         self.spawned_at.append(transform)
         return actor
@@ -4658,6 +4663,290 @@ def test_a_background_vehicle_has_the_length_its_bumper_was_put_ahead_by(
         backend.close()
 
 
+def _queue_gaps(
+    backend: Any, world: _FakeWorld, leader: str, follower: str
+) -> tuple[float, float]:
+    """The gap from *follower*'s front to *leader*'s rear on their lane, in
+    SUMO and between their CARLA mirrors (boxes centred on their origins)."""
+    tc = backend._traci
+    assert tc.vehicle.getLaneID(leader) == tc.vehicle.getLaneID(follower)
+    sumo_gap = (
+        tc.vehicle.getLanePosition(leader)
+        - tc.vehicle.getLength(leader)
+        - tc.vehicle.getLanePosition(follower)
+    )
+    ahead, behind = backend._ambient[leader], backend._ambient[follower]
+    carla_gap = (
+        ahead.transform.location.x
+        - ahead.bounding_box.extent.x
+        - (behind.transform.location.x + behind.bounding_box.extent.x)
+    )
+    return sumo_gap, carla_gap
+
+
+@needs_sumo
+@pytest.mark.parametrize("truck_first", [True, False])
+def test_a_long_background_mirror_keeps_the_gap_sumo_keeps(
+    crossroads: Path, tmp_path: Path, truck_first: bool
+) -> None:
+    """A background vehicle was 4.6 m long in SUMO whatever its mirror: a
+    car queued 2.5 m behind a truck with a 10 m box overlapped it in CARLA
+    (#4423).  SUMO drives it with its mirror's length, the truck queued
+    behind a car as well as ahead of one."""
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path, npc_at=(-115.0, 5.25))
+    world.half_lengths["vehicle.truck"] = 5.0
+    tc = backend._traci
+    try:
+        first, second = (
+            ("vehicle.truck", None) if truck_first else (None, "vehicle.truck")
+        )
+        leader = backend.spawn_background(
+            world, _carla_transform(-60.0, 5.25, 0.0), speed_kmh=20.0, blueprint=first
+        )
+        follower = backend.spawn_background(
+            world, _carla_transform(-75.0, 5.25, 0.0), speed_kmh=20.0, blueprint=second
+        )
+        assert leader is not None and follower is not None
+        tc.vehicle.setSpeed(leader, 0.0)
+        tc.vehicle.setLaneChangeMode(follower, 0)
+        for i in range(400):
+            backend.tick(world, i * 0.05)
+        sumo_gap, carla_gap = _queue_gaps(backend, world, leader, follower)
+        assert sumo_gap > 1.0
+        assert carla_gap == pytest.approx(sumo_gap, abs=0.1)
+        truck = leader if truck_first else follower
+        assert tc.vehicle.getLength(truck) == pytest.approx(10.0)
+    finally:
+        backend.close()
+
+
+@needs_sumo
+def test_a_background_vehicle_is_given_its_blueprints_length_as_it_is_added(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """Once an actor of a blueprint has stood in CARLA, a background vehicle
+    of it is added to SUMO with that length, its front bumper half of it
+    ahead of the spot asked for (#4423)."""
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path, npc_at=(-115.0, 5.25))
+    world.half_lengths["vehicle.truck"] = 5.0
+    tc = backend._traci
+    try:
+        first = backend.spawn_background(
+            world,
+            _carla_transform(-40.0, 1.75, 0.0),
+            speed_kmh=20.0,
+            blueprint="vehicle.truck",
+        )
+        assert first is not None
+        for i in range(3):
+            backend.tick(world, i * 0.05)
+        assert first in backend._ambient
+        handle = backend.spawn_background(
+            world,
+            _carla_transform(-60.0, 5.25, 0.0),
+            speed_kmh=20.0,
+            blueprint="vehicle.truck",
+        )
+        assert handle is not None
+        assert tc.vehicle.getLength(handle) == pytest.approx(10.0)
+    finally:
+        backend.close()
+
+
+@needs_sumo
+def test_a_long_ambient_mirror_keeps_the_gap_sumo_keeps(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """SUMO's own vehicles, of its 5 m default type, were mirrored as the
+    configured blueprint whatever its length: with a 10 m one the mirrors of
+    a queue overlapped by 2.5 m (#4423).  Each is given its mirror's length
+    as the mirror spawns, its centre kept where it was."""
+    backend, world, _npc, _ego = _prepared(
+        crossroads, tmp_path, npc_at=(-115.0, 5.25), blueprint="vehicle.truck"
+    )
+    world.half_lengths["vehicle.truck"] = 5.0
+    tc = backend._traci
+    try:
+        edge, _pos, lane = tc.simulation.convertRoad(-50.0, -5.25, False, "passenger")
+        tc.route.add("route:ambient", [edge])
+        for sumo_id, pos in (("lead", 60.0), ("tail", 40.0)):
+            tc.vehicle.add(
+                sumo_id,
+                "route:ambient",
+                departLane=str(lane),
+                departPos=f"{pos:.2f}",
+                departSpeed="0",
+            )
+        tc.vehicle.setSpeed("lead", 0.0)
+        tc.vehicle.setLaneChangeMode("tail", 0)
+        backend.tick(world, 0.0)
+        mirror = backend._ambient["lead"]
+        spawned = world.spawned_at[world.spawned.index(mirror)]
+        # Its centre where it spawned: SUMO's bumper moved on by the 2.5 m
+        # its length grew ahead.
+        assert tc.vehicle.getLength("lead") == pytest.approx(10.0)
+        assert mirror.transform.location.x == pytest.approx(
+            spawned.location.x, abs=0.01
+        )
+        # And after SUMO's next step, standing.
+        backend.tick(world, 0.05)
+        assert mirror.transform.location.x == pytest.approx(
+            spawned.location.x, abs=0.01
+        )
+        for i in range(2, 400):
+            backend.tick(world, i * 0.05)
+        sumo_gap, carla_gap = _queue_gaps(backend, world, "lead", "tail")
+        assert sumo_gap > 1.0
+        assert carla_gap == pytest.approx(sumo_gap, abs=0.1)
+    finally:
+        backend.close()
+
+
+def _standing_ambient(backend: Any, sumo_id: str, route: list[str], pos: float) -> None:
+    """A SUMO vehicle of its own, standing on the eastbound kerb lane of
+    *route*'s first edge with its front bumper at *pos*."""
+    tc = backend._traci
+    tc.route.add(f"route:{sumo_id}", route)
+    tc.vehicle.add(
+        sumo_id,
+        f"route:{sumo_id}",
+        departLane="0",
+        departPos=f"{pos:.2f}",
+        departSpeed="0",
+    )
+    tc.vehicle.setSpeed(sumo_id, 0.0)
+
+
+@needs_sumo
+@pytest.mark.parametrize("short_of_the_end", [0.5, 1.5])
+def test_a_lengthened_mirror_does_not_jump_at_the_end_of_its_lane(
+    crossroads: Path, tmp_path: Path, short_of_the_end: float
+) -> None:
+    """A vehicle standing first at its lane's end has no room for its bumper
+    to move on by half of what its mirror adds: it was lengthened all the
+    same, its bumper left where it was, and its mirror jumped back 2.5 m on
+    the next tick, into the car behind it (#4423).  It grows by as much as
+    the lane has room for, its centre where the mirror spawned, and by the
+    rest once it moves on."""
+    backend, world, _npc, _ego = _prepared(
+        crossroads, tmp_path, npc_at=(-115.0, 5.25), blueprint="vehicle.truck"
+    )
+    world.half_lengths["vehicle.truck"] = 5.0
+    tc = backend._traci
+    try:
+        edge, _pos, _lane = tc.simulation.convertRoad(-50.0, -5.25, False, "passenger")
+        end = float(tc.lane.getLength(f"{edge}_0"))
+        straight = next(
+            link for link in tc.lane.getLinks(f"{edge}_0") if link[6] == "s"
+        )
+        _standing_ambient(
+            backend,
+            "first",
+            [edge, straight[0].rsplit("_", 1)[0]],
+            end - short_of_the_end,
+        )
+        backend.tick(world, 0.0)
+        mirror = backend._ambient["first"]
+        spawned = mirror.transform.location.x
+        for i in range(1, 6):
+            backend.tick(world, i * 0.05)
+            assert mirror.transform.location.x == pytest.approx(spawned, abs=0.02)
+        # As long as the room ahead let it grow, its bumper at the lane's end.
+        assert tc.vehicle.getLength("first") == pytest.approx(
+            5.0 + 2.0 * short_of_the_end, abs=0.05
+        )
+        assert tc.vehicle.getLanePosition("first") == pytest.approx(end, abs=0.05)
+        # The rest once it has driven on.
+        tc.vehicle.setSpeed("first", -1)
+        for i in range(6, 40):
+            backend.tick(world, i * 0.05)
+        assert tc.vehicle.getLength("first") == pytest.approx(10.0)
+    finally:
+        backend.close()
+
+
+@needs_sumo
+def test_a_lengthened_mirror_does_not_jump_on_a_junction_lane(
+    crossroads: Path, tmp_path: Path
+) -> None:
+    """A vehicle mirrored while it crosses the junction is moved along its
+    junction lane like any other (#4423): its centre stays where its mirror
+    spawned."""
+    backend, world, _npc, _ego = _prepared(
+        crossroads, tmp_path, npc_at=(-115.0, 5.25), blueprint="vehicle.truck"
+    )
+    world.half_lengths["vehicle.truck"] = 5.0
+    tc = backend._traci
+    try:
+        edge, _pos, _lane = tc.simulation.convertRoad(-50.0, -5.25, False, "passenger")
+        straight = next(
+            link for link in tc.lane.getLinks(f"{edge}_0") if link[6] == "s"
+        )
+        _standing_ambient(
+            backend, "crossing", [edge, straight[0].rsplit("_", 1)[0]], 95.0
+        )
+        tc.vehicle.setSpeed("crossing", 8.0)
+        # In SUMO alone until it stands on its junction lane: no mirror yet.
+        for _ in range(400):
+            tc.simulationStep()
+            if str(tc.vehicle.getLaneID("crossing")).startswith(":"):
+                break
+        tc.vehicle.setSpeed("crossing", 0.0)
+        for _ in range(100):
+            tc.simulationStep()
+            if tc.vehicle.getSpeed("crossing") == 0.0:
+                break
+        assert str(tc.vehicle.getLaneID("crossing")).startswith(":")
+        assert tc.vehicle.getSpeed("crossing") == 0.0
+        backend.tick(world, 0.0)
+        mirror = backend._ambient["crossing"]
+        spawned = mirror.transform.location.x
+        for i in range(1, 6):
+            backend.tick(world, i * 0.05)
+            assert mirror.transform.location.x == pytest.approx(spawned, abs=0.02)
+        assert tc.vehicle.getLength("crossing") == pytest.approx(10.0)
+    finally:
+        backend.close()
+
+
+@needs_sumo
+def test_a_background_mirror_as_long_as_its_sumo_vehicle_is_left_where_it_is(
+    crossroads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 4.6 m mirror, the length a background vehicle is added with, is not
+    moved in SUMO when it spawns, and a car queued behind it keeps the gap
+    SUMO keeps (#4423)."""
+    backend, world, _npc, _ego = _prepared(crossroads, tmp_path, npc_at=(-115.0, 5.25))
+    tc = backend._traci
+    moved: list[Any] = []
+    try:
+        leader = backend.spawn_background(
+            world, _carla_transform(-60.0, 5.25, 0.0), speed_kmh=20.0
+        )
+        follower = backend.spawn_background(
+            world, _carla_transform(-75.0, 5.25, 0.0), speed_kmh=20.0
+        )
+        assert leader is not None and follower is not None
+        tc.vehicle.setSpeed(leader, 0.0)
+        tc.vehicle.setLaneChangeMode(follower, 0)
+        move_to = tc.vehicle.moveTo
+
+        def spy(*args: Any, **kwargs: Any) -> Any:
+            moved.append(args)
+            return move_to(*args, **kwargs)
+
+        monkeypatch.setattr(tc.vehicle, "moveTo", spy)
+        for i in range(400):
+            backend.tick(world, i * 0.05)
+        assert moved == []
+        for handle in (leader, follower):
+            assert tc.vehicle.getLength(handle) == pytest.approx(4.6)
+        sumo_gap, carla_gap = _queue_gaps(backend, world, leader, follower)
+        assert carla_gap == pytest.approx(sumo_gap, abs=0.1)
+    finally:
+        backend.close()
+
+
 def _block_the_spot(backend: Any, world: _FakeWorld, x: float, y: float) -> str:
     """A SUMO car of its own standing where a background vehicle asked for at
     CARLA ``(x, y)`` would enter: SUMO keeps that one pending."""
@@ -6460,7 +6749,11 @@ def test_a_mirror_is_spawned_with_its_box_where_sumos_vehicle_is(
                 checked.add(mirror.id)
                 bx, by = _sumo_bumper(backend, sumo_id)
                 yaw = math.radians(_carla_yaw(backend, sumo_id))
-                half = float(tc.vehicle.getLength(sumo_id)) / 2.0
+                # SUMO gives the position the vehicle had at the start of the
+                # step until the next: its bumper with its type's length, not
+                # with the mirror's it was given as the mirror spawned (#4423).
+                type_id = str(tc.vehicle.getTypeID(sumo_id)).split("@", 1)[0]
+                half = float(tc.vehicletype.getLength(type_id)) / 2.0
                 cx, cy = (
                     mirror.transform.location.x + 1.3 * math.cos(yaw),
                     mirror.transform.location.y + 1.3 * math.sin(yaw),

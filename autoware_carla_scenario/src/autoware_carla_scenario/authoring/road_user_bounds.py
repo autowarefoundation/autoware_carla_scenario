@@ -58,7 +58,12 @@ BOUND_PARAMETERS = frozenset(f"{kind}_{field}" for kind in KINDS for field, _ in
 def entity_kinds(entity: dict[str, Any]) -> set[str]:
     kind = entity.get("kind")
     if isinstance(kind, dict):
-        return {c.get("kind") for c in kind.get("choices", []) if isinstance(c, dict)}
+        choices = kind.get("choices", [])
+        return {
+            c["kind"]
+            for c in choices
+            if isinstance(c, dict) and isinstance(c.get("kind"), str)
+        }
     return {kind} if isinstance(kind, str) else set()
 
 
@@ -104,11 +109,17 @@ def bounds_of_document(doc: dict[str, Any]) -> dict[str, Any]:
         decel = (action.get("params") or {}).get("max_deceleration_mps2")
         if decel is not None:
             longitudinal.append(
-                {"action": action.get("id"), "actor": action.get("actor"), "decel_mps2": decel}
+                {
+                    "action": action.get("id"),
+                    "actor": action.get("actor"),
+                    "decel_mps2": decel,
+                }
             )
     for name, p in parameters.items():
         if name.endswith("_acceleration_ms2"):
-            longitudinal.append({"parameter": name, "min": p.get("min"), "max": p.get("max")})
+            longitudinal.append(
+                {"parameter": name, "min": p.get("min"), "max": p.get("max")}
+            )
     return {
         "kinds": kinds,
         "road_users": settings,

@@ -49,5 +49,6 @@ def resolved_config(
     with registered_document(document):
         params = exported.get("scenario", {}).get("params", {})
         read = {"ego": exported["ego"], "scenario": {"params": params}}
-        ego = OmegaConf.to_container(OmegaConf.create(read), resolve=True)["ego"]  # type: ignore[index]
-    return {**exported, "ego": ego}
+        resolved = OmegaConf.to_container(OmegaConf.create(read), resolve=True)
+    assert isinstance(resolved, dict)
+    return {**exported, "ego": resolved["ego"]}

@@ -952,7 +952,7 @@ def test_the_egos_steering_is_lent_to_a_policy_this_run_serves(
         def lend_vehicle_steering(self, uuid: str, steering: dict) -> None:  # noqa: D102
             lent.append((uuid, steering))
 
-    served = {"policy": Taking()}
+    served: dict[str, object] = {"policy": Taking()}
     monkeypatch.setattr(
         egodriver_client, "_policy", lambda spec, settings=None: served["policy"]
     )
@@ -980,7 +980,7 @@ def test_the_egos_blueprint_is_lent_to_a_policy_this_run_serves(
         def lend_vehicle_type(self, uuid: str, vehicle_type: str) -> None:  # noqa: D102
             lent.append((uuid, vehicle_type))
 
-    served = {"policy": Taking()}
+    served: dict[str, object] = {"policy": Taking()}
     monkeypatch.setattr(
         egodriver_client, "_policy", lambda spec, settings=None: served["policy"]
     )
@@ -1007,7 +1007,7 @@ def test_the_sessions_timing_is_lent_to_a_policy_this_run_serves(
         def lend_session_timing(self, uuid: str, period: float, tick: float) -> None:  # noqa: D102
             lent.append((uuid, period, tick))
 
-    served = {"policy": Taking()}
+    served: dict[str, object] = {"policy": Taking()}
     monkeypatch.setattr(
         egodriver_client, "_policy", lambda spec, settings=None: served["policy"]
     )

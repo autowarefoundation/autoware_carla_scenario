@@ -275,6 +275,7 @@ def _sumo_spawn(lane_offset_m: float) -> Optional[str]:
         _background_unstepped=set(),
         _blueprints={},
         _blueprint_offsets={},
+        _blueprint_lengths={},
         _offset=(0.0, 0.0),
         _config=SimpleNamespace(blueprint="vehicle.x"),
         _net=SimpleNamespace(

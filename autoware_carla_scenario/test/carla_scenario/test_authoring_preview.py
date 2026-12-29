@@ -253,6 +253,7 @@ def test_the_driver_turns_the_ego_no_tighter_than_its_specification() -> None:
     settings = preview.preview_policy_settings(doc)
     assert settings["config"]["limits"] == {"max_curvature_per_m": 1.0 / 5.0}
     vehicle = doc.ego.specified_vehicle  # type: ignore[union-attr]
+    assert vehicle is not None
     vehicle.wheelbase_m, vehicle.wheel_tread_m = 2.6, 1.5
     curvature = preview.preview_policy_settings(doc)["config"]["limits"][
         "max_curvature_per_m"

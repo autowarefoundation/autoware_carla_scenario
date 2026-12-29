@@ -21,7 +21,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Literal
 
 from stl_driver import _core
 
@@ -265,6 +265,11 @@ def _jsonable(value: Any) -> Any:
     return value
 
 
+#: The top-level settings that take a text or ``None``: not numbers, though
+#: their default is ``None``.
+_TEXT_SETTINGS = ("driving_side",)
+
+
 def _refuse_non_numbers(values: Any, defaults: Any, place: str) -> None:
     """Refuse what is not a number in ``values`` where ``defaults`` holds one.
 
@@ -284,7 +289,7 @@ def _refuse_non_numbers(values: Any, defaults: Any, place: str) -> None:
     if not isinstance(values, Mapping) or not isinstance(defaults, Mapping):
         return
     for key, value in values.items():
-        if key not in defaults:
+        if key not in defaults or (defaults is _DEFAULTS and key in _TEXT_SETTINGS):
             continue
         default = defaults[key]
         where = f"{place}.{key}" if place else str(key)
@@ -1297,6 +1302,14 @@ class STLDriverConfig:
     keep_lateral: KeepLateral = field(default_factory=KeepLateral)
     #: The ego's steering, as its physics control gives it (none by default).
     steering: Steering = field(default_factory=Steering)
+    #: The side of the road traffic keeps to, ``"right"`` or ``"left"``: which
+    #: turn crosses the oncoming flow and gives way to it at a junction (a left
+    #: turn where traffic keeps right, a right turn where it keeps left;
+    #: ``docs/RULES.md``, ``yield_at_crosswalk``). ``None`` (the default) is the
+    #: side the map says -- the road ``rule`` of the OpenDRIVE the policy's map
+    #: set was converted from -- or the right, CARLA's towns', where nothing
+    #: says.
+    driving_side: Literal["left", "right"] | None = _default(None, "driving_side")
 
     #: Spacing of the resampled route table. Uniform on purpose: it turns the
     #: differentiable station lookup into index arithmetic.

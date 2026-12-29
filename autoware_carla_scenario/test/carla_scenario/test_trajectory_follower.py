@@ -97,6 +97,7 @@ def test_steering_is_rate_limited() -> None:
     follower = _follower(config)
     plan = _plan([(step * 1.0, -step * 3.0) for step in range(21)])
     command = follower.step(plan, Pose.identity(), 8.0, _DT_S)
+    assert config.max_steer_rate is not None
     assert command.steer == pytest.approx(config.max_steer_rate * _DT_S, abs=1e-9)
 
 
@@ -1638,7 +1639,7 @@ def _polyline_arc(
         (radius_m * math.sin(k * step), radius_m * (1.0 - math.cos(k * step)))
         for k in range(200)
     ]
-    points = []
+    points: list[tuple[float, float]] = []
     along = phase_m
     while len(points) < 160:
         k, into = divmod(along, chord_m)
@@ -1745,6 +1746,7 @@ def test_time_indexed_feedforward_keeps_the_steering_rate_limit() -> None:
     command = TrajectoryFollower(config, mkz_powertrain()).step(
         _arc(8.0, 6.0), Pose.identity(), 6.0, _DT_S, now_us=0
     )
+    assert config.max_steer_rate is not None
     assert command.steer == pytest.approx(-config.max_steer_rate * _DT_S, abs=1e-9)
 
 
@@ -1831,6 +1833,7 @@ def test_time_indexed_stops_a_moving_vehicle_within_a_short_plan() -> None:
     assert command.acceleration_mps2 == pytest.approx(asked)
     assert command.throttle == 0.0
     assert command.brake >= config.stop_brake
+    assert follower.powertrain is not None
     assert command.brake == pytest.approx(
         max(config.stop_brake, follower.powertrain.pedals(asked, speed, 1)[1])
     )

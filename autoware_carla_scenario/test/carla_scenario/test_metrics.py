@@ -2883,7 +2883,9 @@ def test_a_best_effort_commonroad_metric_whose_workers_fail_is_left_out(
     from autoware_carla_scenario.commonroad import session as cr_session
     from autoware_carla_scenario.metric_batch import evaluate_metrics
 
-    def failing(frames: Any, carla_map: Any, keys: list[str]) -> Any:
+    def failing(
+        frames: Any, carla_map: Any, keys: list[str], *, best_effort: bool = False
+    ) -> Any:
         raise cr_session.CommonRoadWorkerError("worker exited")
 
     monkeypatch.setattr(cr_session, "evaluate_commonroad", failing)

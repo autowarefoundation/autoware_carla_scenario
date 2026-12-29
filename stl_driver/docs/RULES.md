@@ -546,7 +546,11 @@ the first reaches the ego's way) are set while it stops for one.
 across its way (`core/src/oncoming.rs`): a vehicle turning right (left, on
 the right) at a junction must not hinder one coming the other way going
 straight on or turning left (Japan's Road Traffic Act, art. 37; the Vienna
-Convention, art. 18.4).  Without it, `collision_free` alone, which the plan
+Convention, art. 18.4).  Only that turn gives way: the left where traffic
+keeps right, the right where it keeps left, by `driving_side` -- the side
+the settings say, else the side the map says (the road `rule` of the
+OpenDRIVE its map set was converted from, `LHT` or `RHT`), else the right,
+as in CARLA's towns.  Without it, `collision_free` alone, which the plan
 may trade, kept an oncoming vehicle that came into view late behind by
 speeding up through the turn over `turning.speed_mps`, then stopped in its
 way.  A road user is given way to while it is
@@ -565,9 +569,20 @@ way.  A road user is given way to while it is
 Its way is its lane's, not a straight line from its velocity: a truck on a
 curved oncoming lane turns into the ego's way off its line, and ran into an
 ego stopped beside the line.  A road user on no lane of the map (or with no
-map) is not read by this rule.  No side is read: the geometry is the test, so
-a turn away from oncoming traffic, whose band no oncoming lane enters, gives
-way to none, whichever side traffic keeps to.
+map) is not read by this rule.
+
+The kerb-side turn (a left turn where traffic keeps left) reads no oncoming
+road user: there it is the oncoming one, turning across, that gives way.  The
+geometry alone cannot tell the two turns apart.  Where an oncoming lane turns
+across the ego's way into the lane the ego turns into, its way enters the
+ego's band where the two converge: read by the geometry, a kerb-side turn
+gave way to an oncoming car's possible turn across, even to one going
+straight on, as every branch of its lanes is read, and once stopped held for
+every oncoming user whose way crossed (#4413; on the nishishinjuku fixture
+map, 45 of its 103 left-turn lanelets share an exit with a right-turn one).
+Inside a junction, such a merger into a kerb-side turn's exit and an oncoming
+car turning into the exit of a turn across it with right of way look alike;
+the driving side tells them apart.  A U-turn is a turn across.
 
 The ego stops with its front where its route meets the band of the nearest
 such way: the stop station is that station less `ego_front_m`, with no
