@@ -2198,6 +2198,10 @@ class RouteSearch(_Node):
         kerb_pass: A road user passing the ego on its kerb side, and the
             room a match must have for it (:class:`KerbPass`); needs
             *ego_width_m*.  ``None`` checks no room.
+        kerb_offset: Whether each case is given the kerb's largest distance
+            from the route's centreline over the route's first segment, from
+            the ego's spawn to the segment's end, as
+            ``scenario.route.kerb_offset_m``, for ``sweep.relations`` to read.
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)
@@ -2216,6 +2220,7 @@ class RouteSearch(_Node):
     road_user_width_m: Optional[PositiveNumberOrExpression] = None
     ego_length_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
     kerb_pass: Optional[KerbPass] = None
+    kerb_offset: bool = False
 
     @field_validator(
         "match_index", "max_matches", "seed", "ego_spawn_d_lane", mode="before"

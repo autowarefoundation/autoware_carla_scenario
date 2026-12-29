@@ -48,6 +48,7 @@ __all__ = [
     "EgoStopSpec",
     "JunctionPathSpec",
     "JunctionSegmentSpec",
+    "KERB_OFFSET_KEY",
     "KERB_PASS",
     "KERB_SIDE",
     "PASS_SIDES",
@@ -1079,6 +1080,11 @@ def _parse_route_timeout(raw: Any) -> Optional[RouteTimeoutSpec]:
 #: (:attr:`RouteSearchSpec.kerb_pass`).
 KERB_PASS = "kerb_pass"
 
+#: The case key a route search with ``kerb_offset`` gives each case of a
+#: match the kerb's largest distance from the route's centreline under
+#: (:attr:`RouteSearchSpec.kerb_offset`).
+KERB_OFFSET_KEY = "scenario.route.kerb_offset_m"
+
 
 @dataclass(frozen=True)
 class KerbPassSpec:
@@ -1293,6 +1299,13 @@ class RouteSearchSpec:
         kerb_pass: A road user passing the ego on its kerb side, and the
             room a match must have for it (:class:`KerbPassSpec`); ``None``
             checks no room.  Needs *ego_width_m*.
+        kerb_offset: Whether each case of a match is given how far the kerb
+            is from the route's centreline, at most, over the route's first
+            segment from the ego's spawn to the segment's end
+            (:func:`~.positions.kerb_offset_m`), as
+            ``scenario.route.kerb_offset_m`` (:data:`KERB_OFFSET_KEY`): a
+            value ``sweep.relations`` can read, such as how far across the
+            ego has to move to pass a vehicle stopped at the kerb.
         anchors: The anchors whose route s needs the map
             (:func:`anchor_needs_map`) that the scenario's actions,
             conditions and assertions read
@@ -1318,6 +1331,7 @@ class RouteSearchSpec:
     road_user_width_m: Optional[float] = None
     ego_length_m: Optional[float] = None
     kerb_pass: Optional[KerbPassSpec] = None
+    kerb_offset: bool = False
     anchors: tuple[str, ...] = ()
 
     def timeout_seconds(self, match: "RouteMatch") -> Optional[float]:
@@ -1383,6 +1397,7 @@ _SEARCH_KEYS = {
     "road_user_width_m",
     "ego_length_m",
     "kerb_pass",
+    "kerb_offset",
     "anchors",
 }
 
@@ -1422,6 +1437,7 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
         raise ValueError(f"max_matches must be between 1 and {MAX_MATCHES_LIMIT}")
     goal = raw.get("ego_goal")
     ego_width = _ego_width(raw.get("ego_width_m"))
+    kerb_offset = raw.get("kerb_offset")
     return RouteSearchSpec(
         segments=segments,
         ego_spawn_s=spawn_s,
@@ -1440,6 +1456,9 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
         road_user_width_m=_width("road_user_width_m", raw.get("road_user_width_m")),
         ego_length_m=_width("ego_length_m", raw.get("ego_length_m")),
         kerb_pass=_parse_kerb_pass(raw.get("kerb_pass"), ego_width),
+        kerb_offset=False
+        if kerb_offset is None
+        else check_flag("kerb_offset", kerb_offset),
         anchors=_parse_search_anchors(raw.get("anchors")),
     )
 

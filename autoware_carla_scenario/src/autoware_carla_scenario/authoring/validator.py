@@ -3409,6 +3409,7 @@ def _check_document_sweep(
         parse_relation,
         parse_term,
     )
+    from ..route.model import KERB_OFFSET_KEY  # noqa: PLC0415
 
     sweep = document.sweep
     defaults = parameter_values(document)
@@ -3494,6 +3495,15 @@ def _check_document_sweep(
         sweep_reads |= set(term.keys)
         if undeclared(path, term.keys, f"Derived {name}"):
             ok = False
+    # The values a route match gives each of its cases, which a relation or
+    # a tag may read beside the parameters: measured on the map, so the
+    # points below, laid out without one, leave the relations that read
+    # them unjudged (the expansion judges them on each match's cases).
+    matched = (
+        {KERB_OFFSET_KEY}
+        if document.route is not None and document.route.kerb_offset
+        else set()
+    )
     relations: list[Relation] = []
     for index, text in enumerate(sweep.relations):
         path = f"sweep.relations[{index}]"
@@ -3503,9 +3513,10 @@ def _check_document_sweep(
             out.error(path, str(exc))
             ok = False
             continue
-        relations.append(relation)
-        sweep_reads |= set(relation.keys) - swept
-        if undeclared(path, relation.keys, "The relation"):
+        if not set(relation.keys) & matched:
+            relations.append(relation)
+        sweep_reads |= set(relation.keys) - swept - matched
+        if undeclared(path, set(relation.keys) - matched, "The relation"):
             ok = False
     for tag, text in sweep.tags.items():
         path = f"sweep.tags.{tag}"
@@ -3515,8 +3526,8 @@ def _check_document_sweep(
             out.error(path, str(exc))
             ok = False
             continue
-        sweep_reads |= set(relation.keys) - swept
-        if undeclared(path, relation.keys, f"Tag {tag!r}"):
+        sweep_reads |= set(relation.keys) - swept - matched
+        if undeclared(path, set(relation.keys) - matched, f"Tag {tag!r}"):
             ok = False
     if not ok:
         return [], sweep_reads
