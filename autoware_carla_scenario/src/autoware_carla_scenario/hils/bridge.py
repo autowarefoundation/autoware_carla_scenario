@@ -1307,8 +1307,17 @@ class HilsBridge:
         #: Whether a scenario runs (its scenario_start steps ran).
         self._active = False
         #: Whether a run is connected: then the run, not the ego appearing,
-        #: starts scenarios.
+        #: starts scenarios (:meth:`_run_connected`).
         self._session = False
+        #: The actor id of the ego that appeared while a run was connected
+        #: and had not sent its ``start`` yet: that run's own, spawned after it
+        #: connected (#4437).  A run that goes away without a ``start`` (it
+        #: failed before its scenario began) leaves it as :attr:`_run_ego`,
+        #: so that it does not start a scenario of the bridge's own either.
+        self._session_ego: Optional[int] = None
+        #: Whether the run connected sent its ``start``: an ego appearing
+        #: after that run's scenario is no ego of its to remember.
+        self._session_started = False
         #: The actor id of the last run's ego (its ``start``), while that
         #: actor lives.  Once the run is gone (it failed, or ended) its ego
         #: can stay in the world a while: it does not start a scenario of the
@@ -2054,6 +2063,8 @@ class HilsBridge:
             return
         if kind == "gone":
             self._session = False
+            session_ego, self._session_ego = self._session_ego, None
+            self._session_started = False
             if (
                 self._active
                 and self._run_scenario
@@ -2061,6 +2072,11 @@ class HilsBridge:
             ):
                 logger.warning("the run went away during its scenario")
                 self._finish()
+            elif not self._active and session_ego is not None:
+                # It went away before its start (it failed setting up): its
+                # ego, still in the world a while, starts nothing (#4437).
+                logger.info("the run went away before its scenario started")
+                self._run_ego = session_ego
             return
         assert link is not None
         if kind == "end":
@@ -2106,6 +2122,8 @@ class HilsBridge:
             self._run_conn = conn
         ego_id = message.get("ego_id")
         self._run_ego = ego_id if isinstance(ego_id, int) else None
+        self._session_ego = None
+        self._session_started = True
         try:
             if self._client is not None:
                 # The run may have loaded another map: a new world.
@@ -2144,9 +2162,24 @@ class HilsBridge:
         # one a receiving thread forwards as soon as forwarding starts.
         self._forward(start=True)
 
+    def _run_connected(self) -> bool:
+        """Whether a run is connected, by its ``connect`` event or by the link
+        itself: a run connects before it spawns its ego (#4437), and its
+        ``connect`` can still be queued behind the tick that first shows that
+        ego, which the bridge was waiting for meanwhile."""
+        if self._session:
+            return True
+        link = self._link
+        return isinstance(link, RunnerLink) and link.connected
+
     def _find_ego(self) -> None:
         """Without a run connected, the ego appearing starts a scenario -- not
-        the ego of a run that went away."""
+        the ego of a run that went away.
+
+        With a run connected that has not started its scenario yet, the ego
+        that appears is that run's: the ECUs stay idle until its ``start``,
+        and the ego is remembered (:attr:`_session_ego`) in case the run goes
+        away without one."""
         now = time.monotonic()
         if now < self._next_scan:
             return
@@ -2167,6 +2200,10 @@ class HilsBridge:
             logger.debug("no actors to look for the ego in: %s", exc)
             return
         if ego is None:
+            return
+        if self._run_connected():
+            if not self._session_started:
+                self._session_ego = int(ego.id)
             return
         self._run_scenario = False
         try:
@@ -2263,7 +2300,7 @@ class HilsBridge:
         self._last_tick = time.monotonic()
         self._serving = snapshot
         try:
-            if not self._active and not self._session:
+            if not self._active:
                 if self._run_ego is not None and snapshot.find(self._run_ego) is None:
                     self._run_ego = None
                 self._find_ego()

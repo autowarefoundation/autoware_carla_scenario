@@ -39,8 +39,16 @@ scenario, a whole batch, for as long as it runs.
 
 A scenario's life, with `ego.entity=hils`:
 
-1. The runner spawns the ego and connects to the bridge (`hils.host`,
-   `hils.port`): `start`, with the ego's actor id.
+1. The runner connects to the bridge (`hils.host`, `hils.port`) and waits
+   for its greeting (`hils.connect_timeout_s`), then spawns the ego: the
+   bridge knows a run is connected before the ego appears, and keeps the ECUs
+   idle meanwhile. After the warm-up ticks and the init actions it sends
+   `start`, with the ego's actor id; `hils.ready_timeout_s` counts from then.
+   A run that fails before its `start` only closes the connection: the
+   bridge starts nothing, and its ego, still in the world a while, does not
+   start a scenario either. A bridge that cannot be reached, or does not
+   greet in time, does not stop the spawn: the run fails when its ego comes
+   up, before any `start`.
 2. The bridge starts the devices' periodic messages (one hilspy refuses --
    no `period` and no cycle time in the DBC, a misspelled message or field
    -- fails the run with an `error` naming it: the messages already started
@@ -84,7 +92,8 @@ starts nothing.
 
 Without a run connected (any other `ego.entity`), the bridge streams the ego to
 the ECUs all the same, and the ego appearing and disappearing start and end the
-scenario; the ECUs' commands then go nowhere. The ego of a run that went away
+scenario; the ECUs' commands then go nowhere. With one connected, only its
+`start` starts a scenario, so each run wakes the ECUs and runs `warmup` once. The ego of a run that went away
 -- it failed, or ended -- can stay in the world a while; it does not start a
 scenario, but an ego spawned after it does.
 
