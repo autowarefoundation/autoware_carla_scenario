@@ -385,6 +385,11 @@ _KEEP_ROUTE_ANYWHERE = 2 | 4
 #: stood in CARLA, whose length it is given from then on (#4423), m, and how
 #: many junctions its route runs through.
 _BACKGROUND_LENGTH_M = 4.6
+#: How close a SUMO vehicle's length must be to its mirror's to count as
+#: given it, m, and how far short of its lane's end its bumper is moved at
+#: most to give it, m (:meth:`SumoTrafficBackend._take_mirror_length`).
+_LENGTH_TOLERANCE_M = 1e-3
+_LANE_END_MARGIN_M = 0.01
 _BACKGROUND_ROUTE_EDGES = 40
 #: How far from a pedestrian an edge to add its person on is looked for, m.
 _PERSON_EDGE_RADIUS_M = 50.0
@@ -751,6 +756,9 @@ class SumoTrafficBackend(TrafficBackend):
         #: Blueprint id -> the length (m) the last actor spawned from it had:
         #: the length a background vehicle of it is added to SUMO with.
         self._blueprint_lengths: dict[str, float] = {}
+        #: SUMO id -> the length (m) of its mirror, while SUMO's vehicle has
+        #: not been given all of it yet (:meth:`_take_mirror_length`).
+        self._mirror_lengths: dict[str, float] = {}
         #: How often a SUMO vehicle was moved to its car (physics feedback).
         self._feedback_count = 0
         #: With mesoscopic.enabled: the queue model far traffic runs in.
@@ -1859,6 +1867,7 @@ class SumoTrafficBackend(TrafficBackend):
             except RuntimeError:
                 pass
         self._ambient = {}
+        self._mirror_lengths = {}
         self._persons = {}
 
     def close(self) -> None:
@@ -1981,6 +1990,7 @@ class SumoTrafficBackend(TrafficBackend):
         self._resolved_blueprints = {}
         self._unknown_blueprints = set()
         self._ambient = {}
+        self._mirror_lengths = {}
         self._vclasses = {}
         self._emergency_ids = {}
         self._bicycle_blueprints = None
@@ -3199,6 +3209,7 @@ class SumoTrafficBackend(TrafficBackend):
         if sumo_id is None:
             return
         self._ambient.pop(sumo_id)
+        self._mirror_lengths.pop(sumo_id, None)
         self._physics.pop(actor.id, None)
         modes = self._hand_over(sumo_id, actor)
         self._handed_ambient[sumo_id] = (-1, -1) if modes is None else modes
@@ -4923,6 +4934,7 @@ class SumoTrafficBackend(TrafficBackend):
         wanted_set = set(wanted)
         for sumo_id in [i for i in self._ambient if i not in wanted_set]:
             gone = self._ambient.pop(sumo_id)
+            self._mirror_lengths.pop(sumo_id, None)
             self._physics.pop(gone.id, None)
             self._constant_speed.pop(gone.id, None)
             self._box_offsets.pop(gone.id, None)
@@ -4972,7 +4984,8 @@ class SumoTrafficBackend(TrafficBackend):
                 # position it had at the start of the step until the next
                 # one, moveTo or not -- its bumper with the old length, the
                 # box centre the mirror was just spawned at.
-                self._take_mirror_length(sumo_id, length, actor)
+                self._mirror_lengths[sumo_id] = self._length(actor)
+                self._take_mirror_length(sumo_id, length)
                 if control == "physics":
                     # Moving at SUMO's speed from its first tick; steered from
                     # the next, once CARLA has placed it.
@@ -4984,44 +4997,56 @@ class SumoTrafficBackend(TrafficBackend):
                         )
                     )
                     continue
+            elif sumo_id in self._mirror_lengths:
+                # The rest of its mirror's length, as far as its lane has
+                # room for now; followed with the old length, as on the
+                # tick it spawned.
+                self._take_mirror_length(sumo_id, length)
             self._follow(actor, sumo_id, length, control)
 
-    def _take_mirror_length(self, sumo_id: str, length: float, actor: Any) -> None:
-        """Give SUMO vehicle *sumo_id*, *length* m long in SUMO, the length of
-        its new mirror *actor*.
+    def _take_mirror_length(self, sumo_id: str, length: float) -> None:
+        """Give SUMO vehicle *sumo_id*, *length* m long in SUMO, as much of
+        its mirror's length (:attr:`_mirror_lengths`) as its lane has room
+        for, its box centre kept where it is.
 
         SUMO keeps its gaps by its own lengths, so a mirror longer than its
         vehicle -- a truck mirrored for a 4.6 m background vehicle or SUMO's
         5 m default type -- overlapped the vehicles queued round it in CARLA
         (#4423).  SUMO's position is the front bumper, and a new length
         stretches a vehicle backwards from it; the bumper is moved along its
-        lane by half the difference, so that the box centre the mirror was
-        just spawned at stays where it is.  On a junction's lane, or where
-        that would leave the lane, the bumper stays put and the mirror is
-        followed to the new centre.
+        lane by half the difference (``moveTo``, on a junction's lane as on
+        any other; it keeps the vehicle's speed), so that the box centre the
+        mirror was spawned at stays where it is.  Where the lane ends closer
+        ahead than that (a car first at a stop line), or starts closer behind
+        for a shorter mirror, the vehicle grows or shrinks only by twice the
+        room there is, and gets the rest on a later tick, once it has moved
+        on: a mirror never jumps, and never sticks out further behind than
+        it did with SUMO's own length.
         """
-        real = self._length(actor)
-        if abs(real - length) < 1e-3:
+        target = self._mirror_lengths[sumo_id]
+        if abs(target - length) < _LENGTH_TOLERANCE_M:
+            self._mirror_lengths.pop(sumo_id, None)
             return
         tc = self._traci
         try:
             lane_id = str(tc.vehicle.getLaneID(sumo_id))
-            pos = float(tc.vehicle.getLanePosition(sumo_id)) + (real - length) / 2.0
-            tc.vehicle.setLength(sumo_id, real)
+            pos = float(tc.vehicle.getLanePosition(sumo_id))
+            # Never onto the lane's very end, which is its next lane's start.
+            room = max(float(tc.lane.getLength(lane_id)) - _LANE_END_MARGIN_M, 0.0)
+            shift = (target - length) / 2.0
+            shift = min(shift, max(room - pos, 0.0)) if shift > 0 else max(shift, -pos)
+            if abs(shift) < _LENGTH_TOLERANCE_M / 2.0:
+                return
+            tc.vehicle.setLength(sumo_id, length + 2.0 * shift)
+            tc.vehicle.moveTo(sumo_id, lane_id, pos + shift)
         except Exception as exc:  # noqa: BLE001 - one vehicle must not end the run
             logger.debug(
                 "SUMO: could not give %s its mirror's length: %s", sumo_id, exc
             )
+            self._mirror_lengths.pop(sumo_id, None)
             return
-        try:
-            if not lane_id.startswith(":") and 0.0 <= pos <= float(
-                tc.lane.getLength(lane_id)
-            ):
-                tc.vehicle.moveTo(sumo_id, lane_id, pos)
-        except Exception as exc:  # noqa: BLE001 - SUMO refused: leave it be
-            logger.debug(
-                "SUMO: could not move %s on by its new length: %s", sumo_id, exc
-            )
+        if abs(target - (length + 2.0 * shift)) < _LENGTH_TOLERANCE_M:
+            self._mirror_lengths.pop(sumo_id, None)
 
     # ------------------------------------------------------------------
     # Internals: mesoscopic traffic
@@ -5328,6 +5353,7 @@ class SumoTrafficBackend(TrafficBackend):
             self._forget_actor(actor)
         else:
             self._forget_actor(self._ambient.pop(sumo_id, None))
+        self._mirror_lengths.pop(sumo_id, None)
         try:
             tc.vehicle.remove(sumo_id)
         except Exception as exc:  # noqa: BLE001 - it may have left this step

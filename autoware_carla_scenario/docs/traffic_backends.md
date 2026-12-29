@@ -1646,10 +1646,12 @@ each of its vehicles is driven with its CARLA mirror's length
 (`2 * bounding_box.extent.x`). An ambient vehicle, of SUMO's 5 m default type,
 is given it as its mirror spawns, its front bumper moved on along its lane by
 half the difference so that the mirror's box centre stays where it spawned.
-A background vehicle is added with the length the last actor of its blueprint
-had, and with 4.6 m until one has stood in CARLA, given its mirror's like an
-ambient vehicle. A scenario's vehicle has its own bounding box's length from
-the start.
+Where its lane ends (or, for a shorter mirror, starts) closer than that -- a
+vehicle first at a stop line -- it grows only by twice the room there is, and
+by the rest once it has moved on: a mirror never jumps. A background vehicle
+is added with the length the last actor of its blueprint had, and with 4.6 m
+until one has stood in CARLA, given its mirror's like an ambient vehicle. A
+scenario's vehicle has its own bounding box's length from the start.
 
 A published pedestrian is a SUMO person moved to its CARLA pose every tick
 with `moveToXY` and `keepRoute` 6: placed exactly there, on whichever lane is
