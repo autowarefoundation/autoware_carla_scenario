@@ -832,15 +832,19 @@ An action that commands an entity takes control of one or more of its
 **control domains**, OpenSCENARIO's four (`ControlDomain`, in
 `autoware_carla_scenario.control_domain`): *longitudinal* (how fast it goes),
 *lateral* (where across it goes), *lighting* and *animation*. Longitudinal and
-lateral together are its movement (`MOVEMENT`).
+lateral together are its movement (`MOVEMENT`). The lighting domain is taken
+in parts, by the bits of CARLA's light state each action writes: two lighting
+actions conflict only where those bits meet, so headlights and an indicator
+switched in the same tick both apply, while two indicator actions, or two
+`VehicleLightsAction`s switching the same light, in one tick conflict (#4441).
 
 | Action | Domains of its entity |
 |---|---|
 | `SetSpeedAction` | longitudinal |
 | `LaneChangeAction`, `TurnAction` | lateral |
-| `TurnIndicatorAction` | lighting |
-| `VehicleLightsAction` | lighting |
-| `EmergencyAction` | lighting |
+| `TurnIndicatorAction` | lighting: the blinker bits (`LeftBlinker`, `RightBlinker`) |
+| `VehicleLightsAction` | lighting: the bits of the lights it switches (`LowBeam`, `HighBeam`, `Position`, `Fog`) |
+| `EmergencyAction` | lighting: the siren bit (`Special1`) |
 | `WalkStraightAction` | longitudinal, lateral |
 | `RoutingAction`, `follow` / `position` | longitudinal, lateral |
 | `RoutingAction`, `driver` | lateral; longitudinal too with a `speed`, a timed waypoint, `stop_at_goal`, or for a pedestrian (which it walks) |

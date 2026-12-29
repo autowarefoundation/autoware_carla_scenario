@@ -15,6 +15,7 @@ from ..utils.turn_indicator import (
     on_map,
     requested_indicator,
     set_turn_indicators,
+    with_turn_indicators,
 )
 from ..control_domain import ControlDomain
 from .base import BaseAction, TickTiming
@@ -39,6 +40,11 @@ class TurnIndicatorAction(BaseAction):
     (``ego.entity=ros2``).
     What a camera sees, and what
     :class:`~autoware_carla_scenario.conditions.TurnIndicatorCondition` reads.
+
+    It takes the vehicle's lighting domain (:class:`ControlDomain`), but only
+    its blinker bits, both of them, whatever it shows: an action switching the
+    beams or the siren lights in the same tick does not conflict with it,
+    another indicator action does (#4441).
 
     Args:
         entity_name: ``role_name`` of the vehicle whose indicators to set.
@@ -82,6 +88,11 @@ class TurnIndicatorAction(BaseAction):
     def _control_claims(self) -> list[tuple[str, ControlDomain]]:
         """The vehicle's indicators: its lighting domain."""
         return [(str(self._entity_name), ControlDomain.LIGHTING)]
+
+    def _control_bits(self, domain: ControlDomain) -> int:
+        """Both blinker bits of the light state: it sets the one and clears
+        the other, or sets or clears both."""
+        return with_turn_indicators(0, TurnIndicatorState.HAZARD)
 
     def execute(self, world: "carla.World") -> None:
         """Set the named vehicle's turn indicators."""

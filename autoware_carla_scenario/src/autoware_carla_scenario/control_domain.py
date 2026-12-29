@@ -8,7 +8,10 @@ pedestrian's gestures, a vehicle's moving parts) -- the first two its
 domains of its entity that it commands: a ``SpeedAction`` the longitudinal
 one, a ``LaneChangeAction`` the lateral one, a ``FollowTrajectoryAction`` both.
 
-Two actions that command the same domain of the same entity conflict.  What
+Two actions that command the same domain of the same entity conflict.  The
+lighting domain is commanded in parts, the bits of CARLA's light state an
+action writes (the beams, the blinkers, the siren): two lighting actions
+conflict only where those bits meet (#4441).  What
 happens then is the newer action's to say:
 
 * by default it is an error (:class:`ControlConflictError`), raised as the

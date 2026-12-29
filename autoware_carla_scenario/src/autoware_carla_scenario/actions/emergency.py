@@ -10,6 +10,7 @@ from ..control_domain import ControlDomain
 from ..entity.registry import fail_if_pedestrian, find_vehicle_entity
 from ..entity_role import EntityRole
 from ..enum_settings import bool_setting
+from ..utils.vehicles import with_siren_lights
 from .base import BaseAction, TickTiming
 
 if TYPE_CHECKING:
@@ -32,6 +33,11 @@ class EmergencyAction(BaseAction):
     again.  A vehicle that is not an emergency vehicle is left as it is, with
     a warning; a vehicle not found is too, but a pedestrian raises, as for
     the other vehicle actions.
+
+    It takes the vehicle's lighting domain (:class:`ControlDomain`), but only
+    its siren bit: an action switching the beams or the indicators in the
+    same tick does not conflict with it, another emergency action does
+    (#4441).
 
     Args:
         entity_name: ``role_name`` of the emergency vehicle.
@@ -73,6 +79,10 @@ class EmergencyAction(BaseAction):
     def _control_claims(self) -> list[tuple[str, ControlDomain]]:
         """The vehicle's siren lights: its lighting domain."""
         return [(str(self._entity_name), ControlDomain.LIGHTING)]
+
+    def _control_bits(self, domain: ControlDomain) -> int:
+        """The siren bit of the light state (``Special1``), all it writes."""
+        return with_siren_lights(0, True)
 
     def execute(self, world: "carla.World") -> None:
         """Put the named emergency vehicle on a call, or take it off one."""

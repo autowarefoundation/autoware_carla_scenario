@@ -12,13 +12,14 @@ lights and stop signs.  How SUMO takes it on (as a vehicle of its
 from __future__ import annotations
 
 from typing import Any, List, Optional, Tuple
+from unittest.mock import MagicMock
 
 import pytest
 import typesafe_carla.carla as carla
 
 import autoware_carla_scenario as acs
-from autoware_carla_scenario.actions import EmergencyAction
-from autoware_carla_scenario.control_domain import ControlDomain
+from autoware_carla_scenario.actions import EmergencyAction, TurnIndicatorAction
+from autoware_carla_scenario.control_domain import ControlConflictError, ControlDomain
 from autoware_carla_scenario.entity import (
     ANY_EMERGENCY_VEHICLE,
     EmergencyVehicleEntity,
@@ -38,6 +39,7 @@ from autoware_carla_scenario.entity.vehicle_entity import (
     is_emergency_vehicle_blueprint,
     resolve_emergency_vehicle_type,
 )
+from autoware_carla_scenario.utils.turn_indicator import TurnIndicatorState
 from autoware_carla_scenario.traffic.base import DrivenEntity, NullTrafficBackend
 from autoware_carla_scenario.traffic.config import TrafficManagerBackendConfig
 from autoware_carla_scenario.traffic.context import TrafficContext
@@ -505,6 +507,23 @@ class TestTheEmergencyAction:
         assert EmergencyAction("ambulance")._control_claims() == [
             ("ambulance", ControlDomain.LIGHTING)
         ]
+
+    def test_an_indicator_in_the_same_tick_applies_too(
+        self, spawned: List[Tuple[str, str]]
+    ) -> None:
+        """Each writes its own bits of the light state (#4441)."""
+        ambulance = self._registered(spawned)
+        actor: Any = ambulance.actor
+        actor.attributes = {"role_name": "ambulance"}
+        actor.type_id = "vehicle.ford.ambulance"
+        world = MagicMock()
+        world.get_actors.return_value = [actor]
+        EmergencyAction("ambulance").tick(world, 0.0)
+        TurnIndicatorAction("ambulance", TurnIndicatorState.LEFT).tick(world, 0.0)
+        assert actor.light_state == _LOW_BEAM | _SIREN | _LEFT
+        with pytest.raises(ControlConflictError):
+            EmergencyAction("ambulance", active=False).tick(world, 0.0)
+        assert ambulance.in_emergency
 
     def test_a_vehicle_that_is_no_emergency_vehicle_is_left_as_it_is(
         self, caplog: pytest.LogCaptureFixture

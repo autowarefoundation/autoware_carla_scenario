@@ -30,6 +30,10 @@ __all__ = ["ActionState", "BaseAction", "TickTiming", "check_required_blueprints
 #: How far apart (m) the points of :meth:`BaseAction._path_ahead` are.
 PATH_AHEAD_STEP_M = 0.5
 
+#: What :meth:`BaseAction._control_bits` answers for a domain the action
+#: commands as a whole: every bit, so it overlaps any other claim on it.
+WHOLE_DOMAIN: int = -1
+
 
 class TickTiming(enum.Enum):
     """When the action is evaluated within the tick loop."""
@@ -317,6 +321,15 @@ class BaseAction(ABC):
         the answer may depend on what the entity is."""
         none: list[tuple[str, ControlDomain]] = []
         return none
+
+    def _control_bits(self, domain: ControlDomain) -> int:
+        """Which part of *domain* the action commands, as a bit mask: two
+        actions on the same domain of an entity conflict only where their
+        masks share a bit.  :data:`WHOLE_DOMAIN` (every bit) by default;
+        the lighting actions answer the bits of CARLA's light state they
+        write (#4441), so headlights and an indicator switched in one tick
+        both apply.  A claim of no bits is not taken."""
+        return WHOLE_DOMAIN
 
     def _take_control(self, world: "carla.World", at: float) -> None:
         """Take the domains the action commands as it fires at *at*: for its
@@ -672,6 +685,11 @@ class _Hold:
     runs: bool
 
 
+#: A hold's key: the entity's canonical name, the domain's value, and the
+#: bits of the domain it holds (:meth:`BaseAction._control_bits`).
+_HoldKey = tuple[str, str, int]
+
+
 class _ControlSlots:
     """Who holds each control domain of each entity
     (:mod:`~autoware_carla_scenario.control_domain`).
@@ -680,9 +698,12 @@ class _ControlSlots:
     entity under each of its names (``"Ego"``, ``"ego"``, ``"hero"``): two
     actions commanding it under two of them conflict (#2273).  A release is
     by owner, so it frees whatever name the domain was taken under.
+
+    A domain is held in parts, by bit mask (:meth:`BaseAction._control_bits`):
+    actions whose masks on it share no bit hold it side by side.
     """
 
-    _holds: dict[tuple[str, str], _Hold]
+    _holds: dict[_HoldKey, _Hold]
 
     def __init__(self) -> None:
         self._holds = {}
@@ -707,24 +728,42 @@ class _ControlSlots:
                 *owner* does not override; none is taken then.
         """
         overridden: list[BaseAction] = []
-        for named, domain in claims:
-            entity = canonical_role_name(named)
-            held = self.holder(entity, domain, at)
-            if held is None:
-                continue
-            holder: BaseAction = held
-            if not owner.overrides and not holder._yields_control:
-                raise ControlConflictError(
-                    entity, domain, holder._control_name, owner._control_name
-                )
-            if not any(stopped is holder for stopped in overridden):
-                overridden.append(holder)
+        keys = self._keys(owner, claims)
+        for key in keys:
+            # Every action holding a bit of it: holders of disjoint parts of
+            # the bits taken are all overridden, not only the first (#4441).
+            for holder in self._holders(key, at):
+                if not owner.overrides and not holder._yields_control:
+                    raise ControlConflictError(
+                        key[0],
+                        ControlDomain(key[1]),
+                        holder._control_name,
+                        owner._control_name,
+                    )
+                if not any(stopped is holder for stopped in overridden):
+                    overridden.append(holder)
         for stopped in overridden:
             self.release(stopped)
-        for named, domain in claims:
-            key = (canonical_role_name(named), domain.value)
+        for key in keys:
+            # Every live hold on these bits was overridden and released just
+            # now, so what still overlaps them is a hold of a past tick.
+            for over in [k for k in self._holds if _overlap(k, key)]:
+                del self._holds[over]
             self._holds[key] = _Hold(owner, at, runs)
         return overridden
+
+    @staticmethod
+    def _keys(
+        owner: BaseAction, claims: list[tuple[str, ControlDomain]]
+    ) -> list[_HoldKey]:
+        """The key of each of *claims* of *owner*'s, with the bits it takes;
+        a claim of no bits is left out, as it takes nothing."""
+        keys: list[_HoldKey] = []
+        for named, domain in claims:
+            bits = owner._control_bits(domain)
+            if bits != 0:
+                keys.append((canonical_role_name(named), domain.value, bits))
+        return keys
 
     def release(self, owner: BaseAction) -> None:
         """Give back what *owner* took."""
@@ -768,7 +807,7 @@ class _ControlSlots:
         Returns:
             Whether *owner* holds all of *claims* for its run now.
         """
-        keys = [(canonical_role_name(named), domain.value) for named, domain in claims]
+        keys = self._keys(owner, claims)
         for key in keys:
             if key not in self._holds or self._holds[key].owner is not owner:
                 return False
@@ -780,19 +819,40 @@ class _ControlSlots:
     def holder(
         self, entity: str, domain: ControlDomain, at: float
     ) -> Optional[BaseAction]:
-        """The action holding *domain* of *entity* at scenario time *at*, or
-        ``None``."""
-        key = (canonical_role_name(entity), domain.value)
-        if key not in self._holds:
+        """The action holding *domain* of *entity* (any part of it) at
+        scenario time *at*, or ``None``."""
+        return self._holder(
+            (canonical_role_name(entity), domain.value, WHOLE_DOMAIN), at
+        )
+
+    def _holder(self, wanted: _HoldKey, at: float) -> Optional[BaseAction]:
+        """The first action holding any bit of *wanted* at scenario time
+        *at*, or ``None``."""
+        holders = self._holders(wanted, at)
+        if not holders:
             return None
-        hold = self._holds[key]
-        if hold.runs or hold.at == at:
-            return hold.owner
-        return None
+        return holders[0]
+
+    def _holders(self, wanted: _HoldKey, at: float) -> list[BaseAction]:
+        """Each action holding any bit of *wanted* at scenario time *at*,
+        once, in the order they took it."""
+        holders: list[BaseAction] = []
+        for key, hold in self._holds.items():
+            if not _overlap(key, wanted) or not (hold.runs or hold.at == at):
+                continue
+            if not any(held is hold.owner for held in holders):
+                holders.append(hold.owner)
+        return holders
 
     def clear(self) -> None:
         """Forget every hold."""
         self._holds = {}
+
+
+def _overlap(key: _HoldKey, other: _HoldKey) -> bool:
+    """Whether two holds' keys are on the same domain of the same entity and
+    share a bit of it."""
+    return key[0] == other[0] and key[1] == other[1] and (key[2] & other[2]) != 0
 
 
 #: Who controls which entity: process-wide, as the entity registry is.
