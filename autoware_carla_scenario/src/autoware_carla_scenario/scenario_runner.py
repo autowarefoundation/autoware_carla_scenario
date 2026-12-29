@@ -2476,7 +2476,9 @@ class ScenarioRunner:
                 # resolved: a symlinked output_dir keeps the spelling it was
                 # given, which a server in another mount namespace may share
                 # where it does not share the link's target.
-                self._client.start_recorder(str(output_path.absolute()))
+                recorder_reply = self._client.start_recorder(
+                    str(output_path.absolute())
+                )
             except RuntimeError as error:
                 # CARLA 0.10 (UE5) can refuse start_recorder; a missing replay
                 # log must not fail an otherwise healthy scenario run.
@@ -2486,7 +2488,22 @@ class ScenarioRunner:
                     error,
                 )
             else:
-                recording_started = True
+                # CARLA does not raise when it cannot open the file: it answers
+                # "" and stays off (ACarlaRecorder::Start), where it answers the
+                # file's name otherwise (#4439).  An empty answer counts as a
+                # failure only when no file was written either, so a server
+                # that records without naming the file still records.
+                if not recorder_reply and not output_path.exists():
+                    logger.warning(
+                        "[%s] CARLA recorder unavailable (the server could not "
+                        "open %s: a remote or containerised server needs a path "
+                        "it can write); continuing without a replay log",
+                        scenario_name,
+                        output_path.absolute(),
+                    )
+                else:
+                    recording_started = True
+            if recording_started:
                 recording_start_frame = int(world.get_snapshot().frame)
                 logger.info("[%s] Recording to %s", scenario_name, output_path)
 

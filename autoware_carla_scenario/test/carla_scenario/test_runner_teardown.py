@@ -6,7 +6,7 @@ import logging
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import ANY, MagicMock, patch
 
 import pytest
@@ -60,6 +60,7 @@ def _run(
     trajectory: Any,
     *,
     stop_recorder_fails: bool = False,
+    start_recorder: Any = None,
     scenario_out: list[Any] | None = None,
     traffic_backend: Any = None,
     write_result: Any = None,
@@ -81,6 +82,8 @@ def _run(
         runner_out.append(runner)
     if stop_recorder_fails:
         runner._client.stop_recorder.side_effect = RuntimeError("std::exception")
+    if start_recorder is not None:
+        cast(MagicMock, runner._client).start_recorder.side_effect = start_recorder
     if traffic_backend is not None:
         runner._traffic_backend = traffic_backend
     runner.rerun = rerun
@@ -704,6 +707,65 @@ def test_a_failing_recorder_stop_still_ends_the_trajectory_log(tmp_path: Path) -
     runner._client.stop_recorder.assert_called_once()
     trajectory.record_result.assert_called_once()
     trajectory.close.assert_called_once()
+
+
+def _recorder_run(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, start_recorder: Any
+) -> tuple[MagicMock, MagicMock]:
+    """The client and the trajectory log of a run whose ``start_recorder``
+    is *start_recorder* (a side effect)."""
+    trajectory = MagicMock()
+    trajectory.active = True
+    with caplog.at_level(logging.INFO, logger="autoware_carla_scenario"):
+        runner = _run(tmp_path, trajectory, start_recorder=start_recorder)
+    trajectory.record_warmup.assert_called_once()
+    return cast(MagicMock, runner._client), trajectory
+
+
+@pytest.mark.parametrize("reply", ["", None])
+def test_a_recorder_that_names_no_file_is_unavailable(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, reply: str | None
+) -> None:
+    """CARLA answers "" rather than raising when it cannot open the file (a
+    remote or containerised server): the run goes on as when it raises, with
+    no recording to stop and none in the warmup record (#4439)."""
+    client, trajectory = _recorder_run(tmp_path, caplog, lambda path: reply)
+    ticks, start_frame, end_frame = trajectory.record_warmup.call_args.args
+    assert (ticks, start_frame) == (0, -1)
+    assert end_frame > 0
+    client.stop_recorder.assert_not_called()
+    assert "CARLA recorder unavailable" in caplog.text
+    assert "could not open" in caplog.text
+    assert "Recording to" not in caplog.text
+
+
+def test_a_recorder_that_names_its_file_records(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    client, trajectory = _recorder_run(tmp_path, caplog, lambda path: path)
+    ticks, start_frame, end_frame = trajectory.record_warmup.call_args.args
+    assert start_frame >= 0
+    assert ticks == end_frame - start_frame > 0
+    client.stop_recorder.assert_called_once()
+    assert "CARLA recorder unavailable" not in caplog.text
+    assert "Recording to" in caplog.text
+
+
+def test_a_recorder_that_names_no_file_but_writes_one_records(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An empty answer is a failure only where no file was written: a server
+    that records without naming the file still records."""
+
+    def start(path: str) -> str:
+        Path(path).write_bytes(b"")
+        return ""
+
+    client, trajectory = _recorder_run(tmp_path, caplog, start)
+    _ticks, start_frame, _end_frame = trajectory.record_warmup.call_args.args
+    assert start_frame >= 0
+    client.stop_recorder.assert_called_once()
+    assert "CARLA recorder unavailable" not in caplog.text
 
 
 def test_the_conditions_are_closed_before_the_ego_is_destroyed(tmp_path: Path) -> None:

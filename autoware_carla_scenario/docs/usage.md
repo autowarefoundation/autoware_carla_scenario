@@ -2387,7 +2387,7 @@ started in the same second as another run or a batch gets `HH-MM-SS-1`, then
 
 | File | Description |
 |------|-------------|
-| `{ScenarioName}.log` | CARLA native recording (replay format) |
+| `{ScenarioName}.log` | CARLA native recording (replay format). Absent when the server refuses the recorder or cannot open the path (a remote or containerised server that does not share the output directory): the run warns "CARLA recorder unavailable" and goes on, its trajectory log's `warmup` record with `start_frame` null |
 | `{ScenarioName}_result.json` | Machine-readable result with condition statuses |
 | `{ScenarioName}_coverage.json` | ODD and scenario coverage hits of the run (merge with `scenario-coverage`, see [Coverage](coverage.md)) |
 | `{ScenarioName}_gate.json` | A logical scenario's gate record: its case, outcome and the ego's drive in the route's frame, which `scenario-gate` judges the scenario's gate from (a document with a gate only, see [Gates](gate.md)) |
