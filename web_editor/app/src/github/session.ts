@@ -1,5 +1,6 @@
 // Opening a repository's scenarios as drafts, and committing them back.
 
+import { PROJECTOR_FILE } from "../map/coords";
 import { basename, hasUserMap, type MapSource, saveUserMap } from "../map/maps";
 import { remoteMap } from "../map/remote";
 import type { ScenarioDocument } from "../model/doc";
@@ -142,17 +143,27 @@ async function mapFor(
   const osm = findMapFile(listing.files, path, doc.map?.lanelet2_path);
   if (!osm) return remoteMap(doc.map?.source);
   const xodr = findMapFile(listing.files, path, doc.map?.xodr_path);
-  const key = `github-${osm.sha}-${xodr?.sha ?? "none"}`;
+  // Beside the .osm, as the framework reads it.
+  const beside = osm.path.slice(0, osm.path.lastIndexOf("/") + 1) + PROJECTOR_FILE;
+  const projector = listing.files.find((f) => f.path === beside);
+  const key = `github-${osm.sha}-${xodr?.sha ?? "none"}${projector ? `-${projector.sha}` : ""}`;
   if (await hasUserMap(key)) return { kind: "user", key };
   const name = basename(osm.path);
   githubStore.set({ busy: `Downloading ${name}…` });
-  const [osmBytes, xodrBytes] = await Promise.all([
+  const [osmBytes, xodrBytes, projectorBytes] = await Promise.all([
     readBlob(listing.repo, osm.sha, token),
     xodr ? readBlob(listing.repo, xodr.sha, token) : null,
+    projector ? readBlob(listing.repo, projector.sha, token) : null,
   ]);
   if (isLfsPointer(osmBytes) || (xodrBytes && isLfsPointer(xodrBytes)))
     throw new Error("its files are in Git LFS, which the editor cannot read");
-  await saveUserMap(name, new Blob([osmBytes]), xodrBytes && new Blob([xodrBytes]), key);
+  await saveUserMap(
+    name,
+    new Blob([osmBytes]),
+    xodrBytes && new Blob([xodrBytes]),
+    key,
+    projectorBytes && new TextDecoder().decode(projectorBytes),
+  );
   return { kind: "user", key };
 }
 

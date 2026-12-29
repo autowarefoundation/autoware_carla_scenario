@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  mapOffset,
   mgrsLocal,
   mgrsOffset,
   parseProj,
@@ -24,6 +25,14 @@ describe("geoReference", () => {
     const off = mgrsOffset(geo);
     expect(off.x).toBeCloseTo(vectors.mgrs_offset[0], 2);
     expect(off.y).toBeCloseTo(vectors.mgrs_offset[1], 2);
+  });
+
+  it("is (0, 0) for a Local map, whose tags are in the OpenDRIVE's frame", () => {
+    const town = "+proj=tmerc +lat_0=0 +lon_0=0 +k=1 +x_0=0 +y_0=0 +datum=WGS84";
+    expect(mapOffset(town, "# CARLA\nprojector_type: Local\n")).toEqual({ x: 0, y: 0 });
+    for (const mgrs of [null, "projector_type: MGRS\n", "projector_type: LocalCartesian\n"])
+      expect(mapOffset(town, mgrs)).toEqual(mgrsOffset(town));
+    expect(mgrsOffset(town).x).toBeCloseTo(66021.44, 1);
   });
 
   it("is (0, 0) without a geoReference", () => {

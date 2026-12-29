@@ -3,7 +3,7 @@
 // or a URL.
 
 import { bytesToText } from "./bytes";
-import { mgrsOffset, xodrGeoReference } from "./coords";
+import { mapOffset, PROJECTOR_FILE, xodrGeoReference } from "./coords";
 import type { LaneletMap } from "./osm";
 import type { MapWorkerRequest } from "./worker";
 
@@ -54,6 +54,9 @@ export interface LoadedMap {
    *  writes them for the framework, which reads the map itself. */
   osm: ArrayBuffer;
   xodr: string | null;
+  /** The text of the map_projector_info.yaml beside the .osm, if it has one:
+   *  the framework reads the map with the projection it names. */
+  projector: string | null;
   geoReference: string | null;
 }
 
@@ -88,6 +91,8 @@ interface StoredMap {
   name: string;
   osm: Blob | ArrayBuffer;
   xodr: Blob | ArrayBuffer | null;
+  /** Not on maps stored before the editor read it. */
+  projector?: string | null;
   savedAt: string;
 }
 
@@ -125,6 +130,7 @@ export async function saveUserMap(
   osm: Blob,
   xodr: Blob | null,
   key = `${name.replace(/[^\w.-]+/g, "_")}-${Date.now().toString(36)}`,
+  projector: string | null = null,
 ): Promise<string> {
   await tx("readwrite", (s) =>
     s.put({
@@ -132,6 +138,7 @@ export async function saveUserMap(
       name,
       osm,
       xodr,
+      projector,
       savedAt: new Date().toISOString(),
     } satisfies StoredMap),
   );
@@ -187,12 +194,30 @@ async function fetchBytes(url: string): Promise<ArrayBuffer> {
   return await res.arrayBuffer();
 }
 
+/** The descriptor beside the .osm at *osm*, or null when there is none. */
+async function fetchProjector(osm: string): Promise<string | null> {
+  const url = new URL(PROJECTOR_FILE, new URL(osm, document.baseURI)).href;
+  let res: Response;
+  try {
+    res = await fetch(url);
+  } catch (e) {
+    // Hugging Face answers any site, a missing file included. Another host
+    // may leave the headers that allow it off a 404, which fails the same.
+    if (url.startsWith("https://huggingface.co/")) throw e;
+    return null;
+  }
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  return await res.text();
+}
+
 export async function loadMap(
   source: MapSource,
   progress: (text: string) => void = () => {},
 ): Promise<LoadedMap> {
   let osm: ArrayBuffer;
   let xodr: ArrayBuffer | null = null;
+  let projector: string | null = null;
   let name: string;
   if (source.kind === "builtin") {
     const m = BUILTIN_MAPS.find((b) => b.key === source.key);
@@ -210,6 +235,7 @@ export async function loadMap(
         "This draft's map files are no longer stored in this browser; load them again.",
       );
     name = stored.name;
+    projector = stored.projector ?? null;
     [osm, xodr] = await Promise.all([
       storedBytes(stored.osm),
       stored.xodr && storedBytes(stored.xodr),
@@ -218,13 +244,17 @@ export async function loadMap(
     name = source.osm.split("/").pop() ?? source.osm;
     progress(`Downloading ${name}…`);
     const xodrUrl = source.xodr ?? townXodr(source.osm);
-    [osm, xodr] = await Promise.all([fetchBytes(source.osm), xodrUrl ? fetchBytes(xodrUrl) : null]);
+    [osm, xodr, projector] = await Promise.all([
+      fetchBytes(source.osm),
+      xodrUrl ? fetchBytes(xodrUrl) : null,
+      fetchProjector(source.osm),
+    ]);
   }
   progress("Reading the OpenDRIVE header…");
   const xodrText = xodr ? await bytesToText(xodr) : null;
   const geoReference = xodrText ? xodrGeoReference(xodrText) : null;
   progress("Building lanelets…");
   // A copy goes to the worker, which takes the buffer it is given.
-  const lanelets = await parseInWorker(osm.slice(0), mgrsOffset(geoReference));
-  return { source, name, lanelets, osm, xodr: xodrText, geoReference };
+  const lanelets = await parseInWorker(osm.slice(0), mapOffset(geoReference, projector));
+  return { source, name, lanelets, osm, xodr: xodrText, projector, geoReference };
 }

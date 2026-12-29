@@ -51,7 +51,7 @@ class Controller {
       this.client ??= new PreviewClient();
       const outcome = await this.client.run(
         dumpDocumentYaml(doc),
-        { osm: map.osm, xodr: map.xodr },
+        { osm: map.osm, xodr: map.xodr, projector: map.projector },
         (message) => {
           if (gen === this.generation) previewStore.set({ message });
         },

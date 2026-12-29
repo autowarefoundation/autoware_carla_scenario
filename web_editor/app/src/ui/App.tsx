@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { agentStore, restorePairing } from "../agent/bridge";
 import { changeStore } from "../agent/changes";
 import { githubStore } from "../github/session";
+import { PROJECTOR_FILE } from "../map/coords";
 import { BUILTIN_MAPS, deleteUserMap, listUserMaps, saveUserMap } from "../map/maps";
 import { preview } from "../preview/controller";
 import {
@@ -52,26 +53,38 @@ function pickFiles(accept: string, multiple: boolean): Promise<File[]> {
 }
 
 async function importFiles(files: File[]) {
-  const yaml = files.filter((f) => /\.ya?ml$/i.test(f.name));
-  const osm = files.find((f) => /\.osm(\.gz)?$/i.test(f.name));
-  const xodr = files.find((f) => /\.xodr(\.gz)?$/i.test(f.name));
+  const yaml = files.filter((f) => /\.ya?ml$/i.test(f.name) && f.name !== PROJECTOR_FILE);
   for (const f of yaml) importYaml(await f.text(), f.name);
-  if (osm) await applyMapFiles(osm, xodr ?? null);
-  else if (xodr && !yaml.length) toast("Drop the .osm together with the .xodr", "error");
+  if (await applyMapFiles(files)) return;
+  if (files.length && !yaml.length)
+    toast("Drop a map's .osm together with its other files", "error");
 }
 
-async function applyMapFiles(osm: File, xodr: File | null) {
+/** Use the map among *files*: its .osm, with the .xodr and the
+ *  map_projector_info.yaml when they are there. False without an .osm. */
+async function applyMapFiles(files: File[]): Promise<boolean> {
+  const osm = files.find((f) => /\.osm(\.gz)?$/i.test(f.name));
+  if (!osm) return false;
+  const xodr = files.find((f) => /\.xodr(\.gz)?$/i.test(f.name)) ?? null;
+  const projector = files.find((f) => f.name === PROJECTOR_FILE);
   let key: string;
   try {
-    key = await saveUserMap(osm.name.replace(/\.gz$/, ""), osm, xodr);
+    key = await saveUserMap(
+      osm.name.replace(/\.gz$/, ""),
+      osm,
+      xodr,
+      undefined,
+      projector ? await projector.text() : null,
+    );
   } catch (e) {
     toast(`${osm.name} could not be stored: ${e instanceof Error ? e.message : e}`, "error");
-    return;
+    return true;
   }
   setDraftMap({ kind: "user", key });
   toast(
     `Using ${osm.name}${xodr ? ` + ${xodr.name}` : " (no .xodr: CARLA coordinates without its offset, and no preview)"}`,
   );
+  return true;
 }
 
 function Header() {
@@ -261,7 +274,8 @@ function MapDialog() {
     <Dialog title="Map" onClose={close}>
       <p class="muted small">
         The map is the Lanelet2 <code>.osm</code>, drawn in CARLA coordinates; its OpenDRIVE{" "}
-        <code>.xodr</code> gives the geo offset and runs the preview. The document's{" "}
+        <code>.xodr</code> gives the geo offset and runs the preview. Load its{" "}
+        <code>map_projector_info.yaml</code> with them if it has one. The document's{" "}
         <code>map</code> paths are what a run uses; set them in the Scenario inspector.
       </p>
       <h4>Shipped with the site</h4>
@@ -282,13 +296,11 @@ function MapDialog() {
         type="button"
         class="primary"
         onClick={async () => {
-          const files = await pickFiles(".osm,.xodr,.gz", true);
-          const osm = files.find((f) => /\.osm(\.gz)?$/i.test(f.name));
-          if (!osm) {
+          const files = await pickFiles(".osm,.xodr,.gz,.yaml", true);
+          if (!(await applyMapFiles(files))) {
             toast("Choose a .osm (and its .xodr)", "error");
             return;
           }
-          await applyMapFiles(osm, files.find((f) => /\.xodr(\.gz)?$/i.test(f.name)) ?? null);
           close();
         }}
       >

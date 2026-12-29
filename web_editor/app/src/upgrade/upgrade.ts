@@ -13,7 +13,7 @@
 
 import { type PackageManifest, readManifest } from "../model/packageManifest";
 import { loadYaml } from "../model/yaml";
-import type { RunComparison, UpgradeOutcome } from "../preview/client";
+import type { PreviewMap, RunComparison, UpgradeOutcome } from "../preview/client";
 import type { PreviewOutcome } from "../preview/types";
 import type { PackageFolder } from "./folder";
 
@@ -23,7 +23,7 @@ export const MANIFEST_PATH = "scenario/manifest.yaml";
 export interface PreviewWorker {
   run(
     document: string,
-    map: { osm: ArrayBuffer; xodr: string },
+    map: PreviewMap,
     progress?: (message: string) => void,
     options?: { cache?: boolean; returnRun?: boolean },
   ): Promise<PreviewOutcome & { run?: Record<string, string> }>;
@@ -47,9 +47,7 @@ export interface UpgradeEnvironment {
   template(): Promise<string | null>;
   /** The map the document names (its `map` section), or null when the
    *  editor has no map for it. */
-  map(
-    docMap: Record<string, unknown> | undefined,
-  ): Promise<{ osm: ArrayBuffer; xodr: string } | null>;
+  map(docMap: Record<string, unknown> | undefined): Promise<PreviewMap | null>;
 }
 
 export interface BrowserUpgrade {
