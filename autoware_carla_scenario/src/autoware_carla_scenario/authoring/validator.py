@@ -95,6 +95,7 @@ from .parameters import (
     expression_texts,
     has_expression,
     kind_choice_indices,
+    mask_placeholders,
     parameter_values,
     parse_expression,
     resolve_document,
@@ -3925,31 +3926,47 @@ def _enabled_text(value: "bool | str") -> str:
     return value
 
 
+#: What a ``${...}`` in a route vertex's text is read as by
+#: :func:`_route_vertex_refs`: no blank or comma in it, so the expression
+#: splits no pair, and no entity id, so a ``ref`` that held one is known.
+_MASKED_EXPRESSION = "${}"
+
+
+def _text_row_pairs(number: int, line: str) -> Optional[dict[str, str]]:
+    """A route vertex's ``kind key=value ...`` text *line* as its pairs, each
+    ``${...}`` in it masked (:data:`_MASKED_EXPRESSION`); ``None`` for a line
+    that is no such pairs (reported against its field)."""
+    try:
+        _, pairs = route_tokens(number, mask_placeholders(line, _MASKED_EXPRESSION))
+    except ValueError:
+        return None
+    return dict(pairs)
+
+
 def _route_vertex_refs(value: Any) -> list[str]:
     """The entities route vertices *value* name by ``ref=``, in order, each
     once.
 
-    Only each row's ``ref`` is read, not the whole row, so an expression in
-    another cell (``gap=${g}``, which a logical scenario sweeps) hides no
-    ref: the document is checked as written, before the expressions are
-    resolved (#4411).  A ``ref`` that is itself an expression names no one
-    entity and is skipped, as are a row or a value that is no route vertex
-    (reported against its field)."""
+    The document is checked as written, before its expressions are resolved
+    (#4411), so only each row's ``ref`` is read, never its numbers: an
+    expression in any other cell (``gap=${g}``, ``ds=${x * 2}``, which a
+    logical scenario sweeps) neither hides the row's ref nor those of the
+    other rows.  A row is text (``kind key=value ...``, one per line of a
+    text value, or an item of a list) or a mapping.  A ``ref`` that is
+    itself an expression names no one entity and is skipped, as are a row
+    or a value that is no route vertex (reported against its field)."""
+    rows: list[Any] = []
     if isinstance(value, str):
-        rows: list[Any] = []
         for number, line in enumerate(value.splitlines(), start=1):
             line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            try:
-                _, pairs = route_tokens(number, line)
-            except ValueError:
-                continue
-            rows.append(dict(pairs))
+            if line and not line.startswith("#"):
+                rows.append(_text_row_pairs(number, line))
     elif isinstance(value, (list, tuple)):
-        rows = list(value)
-    else:
-        return []
+        for number, item in enumerate(value, start=1):
+            if isinstance(item, str):
+                rows.append(_text_row_pairs(number, item.strip()))
+            else:
+                rows.append(item)
     found: list[str] = []
     for row in rows:
         if not isinstance(row, Mapping):
@@ -3958,7 +3975,11 @@ def _route_vertex_refs(value: Any) -> list[str]:
         if ref is None or isinstance(ref, (bool, Mapping, list, tuple)):
             continue
         text = str(ref).strip()
-        if text.lower() in ("", "none", "null") or has_expression(text):
+        if (
+            text.lower() in ("", "none", "null")
+            or _MASKED_EXPRESSION in text
+            or has_expression(text)
+        ):
             continue
         if text not in found:
             found.append(text)

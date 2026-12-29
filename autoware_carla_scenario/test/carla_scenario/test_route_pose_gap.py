@@ -542,6 +542,46 @@ class TestDisabledRef:
             "walker"
         ]
 
+    @pytest.mark.parametrize(
+        "spawn",
+        [
+            "lane ds=${x * 2} gap=8 ref=walker",
+            "lane gap=${g / 2 * 2} ref=walker",
+            "lane gap=${max(g, 4)} ref=walker",
+        ],
+    )
+    def test_a_spaced_expression_in_the_row_hides_no_ref(self, spawn: Any) -> None:
+        errors, warnings = self._issues(False, spawn=spawn)
+        assert errors == []
+        assert self._disabled_warnings(warnings) == ["actions[3].route_pose"]
+
+    def test_a_spaced_expression_in_a_set_goal_row_hides_no_ref(self) -> None:
+        errors, warnings = self._issues(
+            False, routing="lane ds=0\nlane ds=${x / 2 + 5} gap=8 ref=walker"
+        )
+        assert errors == []
+        assert self._disabled_warnings(warnings) == ["actions[0].route_vertices"]
+
+    def test_a_list_of_text_rows(self) -> None:
+        errors, warnings = self._issues(
+            False, routing=["lane gap=8 ref=walker", "lane ds=40"]
+        )
+        assert errors == []
+        assert self._disabled_warnings(warnings) == ["actions[0].route_vertices"]
+
+    def test_a_spaced_ref_expression_is_skipped(self) -> None:
+        from autoware_carla_scenario.authoring.validator import _route_vertex_refs
+
+        assert _route_vertex_refs("lane gap=8 ref=${a + b}") == []
+        assert _route_vertex_refs(["lane gap=8 ref=${a + b}"]) == []
+        assert _route_vertex_refs("lane gap=8 ref=${a + b}\nlane ref=walker") == [
+            "walker"
+        ]
+        # Only the expression is skipped, not the row's neighbours.
+        assert _route_vertex_refs(
+            ["lane ref=${a + b} gap=8", "lane ds=${x * 2} ref=walker"]
+        ) == ["walker"]
+
     def test_a_condition_naming_it_twice_is_warned_of_once(self) -> None:
         errors, warnings = self._issues(
             False, place="lane gap=8 ref=walker", place_entity="walker"
