@@ -1048,6 +1048,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
 
         lanelet2_path = _driver_lanelet2_path(self._config.lanelet2_path)
         local_offset = _given_map_offset(lanelet2_path)
+        local_points = None if local_offset is None else _own_map_points()
         if self._t4 is not None and self._config.t4_scene_map == "map_set":
             # The scenes go on the set's Lanelet2 map: write the set without
             # them first, then again with the map they reference.
@@ -1058,6 +1059,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                 ("lanelet2",),
                 lanelet2_path=lanelet2_path,
                 local_offset=local_offset,
+                local_points=local_points,
             )
             self._t4.use_map(Path(map_dir) / plain / MAP_FORMATS["lanelet2"])
         resource = None if self._t4 is None else self._t4.map_resource
@@ -1068,6 +1070,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             self._config.map_formats,
             lanelet2_path=lanelet2_path,
             local_offset=local_offset,
+            local_points=local_points,
             t4_map=(
                 None
                 if resource is None
@@ -2176,3 +2179,33 @@ def _given_map_offset(
     if not same:
         return None
     return (float(offset[0]), float(offset[1]), float(offset[2]))
+
+
+def _own_map_points() -> Optional[Dict[int, Tuple[float, float, float]]]:
+    """Where the run read each node of its own map, in the ``local`` frame, by
+    node id: the ``MapManager``'s points less its offset (:func:`_given_map_offset`),
+    for :func:`export_map`'s ``local_points``.
+
+    The run's map is read through its projector, from lat/lon (or, for a
+    ``Local`` map, from its local tags): the tags of a node need not be what
+    it was read from -- a map with lat/lon alone, or MGRS tags under another
+    projector (#4431) -- so the set's copy is written from these.  ``None``
+    when no map is loaded.
+    """
+    from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+
+    manager = MapManager.get_instance()
+    try:
+        ox, oy = manager.mgrs_offset
+        oz = manager.z_offset
+        layer = manager.lanelet_map.pointLayer
+    except RuntimeError:
+        return None
+    return {
+        int(point.id): (
+            float(point.x) - ox,
+            float(point.y) - oy,
+            float(point.z) - oz,
+        )
+        for point in layer
+    }

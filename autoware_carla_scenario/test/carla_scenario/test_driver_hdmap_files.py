@@ -6,6 +6,7 @@ Needs no roadgen, unlike ``test_driver_hdmap.py``: these are what
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import Mapping, Optional
 
@@ -177,3 +178,199 @@ def test_a_malformed_offset_is_refused(
             lanelet2_path=given_osm,
             local_offset=offset,  # type: ignore[arg-type]
         )
+
+
+def test_local_z_is_moved_with_ele(tmp_path: Path) -> None:
+    """#4431: ``local_z``, which a ``Local`` map is read from, moves too."""
+    given = tmp_path / "given" / "lanelet2_map.osm"
+    given.parent.mkdir()
+    given.write_text(
+        "<osm><node id='1' lat='0' lon='0'>"
+        '<tag k="local_x" v="10"/><tag k="local_y" v="20"/>'
+        '<tag k="ele" v="3"/><tag k="local_z" v="4"/></node></osm>\n',
+        encoding="utf-8",
+    )
+    maps = tmp_path / "maps"
+    map_id = hdmap_export.export_map(
+        "<OpenDRIVE/>",
+        "Town",
+        maps,
+        formats=(),
+        lanelet2_path=given,
+        local_offset=(1.0, 2.0, 0.5),
+    )
+    text = (maps / map_id / "lanelet2_map.osm").read_text()
+    assert '<tag k="ele" v="2.5000"/><tag k="local_z" v="3.5000"/>' in text
+    assert '<tag k="local_x" v="9.0000"/><tag k="local_y" v="18.0000"/>' in text
+
+
+#: Node 1 has lat/lon alone; node 2 MGRS tags the run did not read it from
+#: (LocalCartesianUTM); node 3 is self-closing, node 4 has a local_z, and
+#: node 5 is not among the points the run loaded.
+_READ_ELSEWHERE_OSM = (
+    "<?xml version='1.0'?>\n<osm version='0.6'>\n"
+    '  <node id="1" lat="35.6" lon="139.7">\n'
+    '    <tag k="ele" v="34.137"/>\n'
+    '    <tag k="type" v="stop"/>\n'
+    "  </node>\n"
+    '  <node id="2" lat="35.6" lon="139.7">\n'
+    '    <tag k="mgrs_code" v="54SUE815501"/>\n'
+    '    <tag k="local_x" v="81596.1357"/>\n'
+    '    <tag k="local_y" v="50194.0803"/>\n'
+    '    <tag k="ele" v="34.137"/>\n'
+    "  </node>\n"
+    "  <node id='3' lat='35.6' lon='139.7' />\n"
+    '  <node id="4" lat="35.6" lon="139.7">'
+    '<tag k="local_x" v="7"/><tag k="local_y" v="8"/><tag k="local_z" v="9"/>'
+    "</node>\n"
+    '  <node id="5" lat="35.6" lon="139.7">\n'
+    '    <tag k="local_x" v="11"/>\n'
+    "  </node>\n"
+    "</osm>\n"
+)
+
+_POINTS = {
+    1: (-59.5943, 56.6501, -8.4846),
+    2: (-1.25, 2.5, 0.75),
+    3: (3.0, -4.0, 5.0),
+    4: (6.0, 7.0, 8.0),
+}
+
+
+def test_every_node_is_written_where_the_run_read_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#4431: with the run's points, each node of the copy carries local_x /
+    local_y / ele at its point -- added where it had none, set where its tags
+    held another frame's -- lat/lon and its other tags kept; a node the run
+    did not load is moved by the offset alone, with a warning."""
+    given = tmp_path / "given" / "lanelet2_map.osm"
+    given.parent.mkdir()
+    given.write_text(_READ_ELSEWHERE_OSM, encoding="utf-8")
+    maps = tmp_path / "maps"
+    offset = (0.0, 0.0, 42.62)
+    shifted = hdmap_export.export_map(
+        "<OpenDRIVE/>",
+        "Town",
+        maps,
+        formats=(),
+        lanelet2_path=given,
+        local_offset=offset,
+    )
+    with caplog.at_level("WARNING", logger=hdmap_export.__name__):
+        placed = hdmap_export.export_map(
+            "<OpenDRIVE/>",
+            "Town",
+            maps,
+            formats=(),
+            lanelet2_path=given,
+            local_offset=offset,
+            local_points=_POINTS,
+        )
+    # Not the set that only moved it: one a version before wrote is not reused.
+    assert placed != shifted
+    assert "1 node(s)" in caplog.text
+    text = (maps / placed / "lanelet2_map.osm").read_text()
+    assert (
+        '  <node id="1" lat="35.6" lon="139.7">\n'
+        '    <tag k="ele" v="-8.4846"/>\n'
+        '    <tag k="type" v="stop"/>\n'
+        '    <tag k="local_x" v="-59.5943"/>\n'
+        '    <tag k="local_y" v="56.6501"/>\n'
+        "  </node>\n"
+    ) in text
+    assert (
+        '    <tag k="mgrs_code" v="54SUE815501"/>\n'
+        '    <tag k="local_x" v="-1.2500"/>\n'
+        '    <tag k="local_y" v="2.5000"/>\n'
+        '    <tag k="ele" v="0.7500"/>\n'
+    ) in text
+    assert (
+        "<node id='3' lat='35.6' lon='139.7'>"
+        '<tag k="local_x" v="3.0000"/><tag k="local_y" v="-4.0000"/>'
+        '<tag k="ele" v="5.0000"/></node>'
+    ) in text
+    assert (
+        '<tag k="local_x" v="6.0000"/><tag k="local_y" v="7.0000"/>'
+        '<tag k="local_z" v="8.0000"/><tag k="ele" v="8.0000"/></node>'
+    ) in text
+    # Not loaded: moved by the offset alone, nothing added.
+    assert (
+        '<node id="5" lat="35.6" lon="139.7">\n    <tag k="local_x" v="11.0000"/>\n  </node>'
+        in text
+    )
+    entry = hdmap_files.read_manifest(maps / placed)["formats"]["lanelet2"]
+    assert entry["local_offset"] == [0.0, 0.0, 42.62]
+
+
+def test_points_where_the_offset_moves_the_tags_keep_the_copy_and_id(
+    tmp_path: Path,
+) -> None:
+    """A map read from its tags (MGRS with local tags) is the copy it was,
+    in the set it was: the points change nothing the offset did not."""
+    given = tmp_path / "given" / "lanelet2_map.osm"
+    given.parent.mkdir()
+    osm = _MAP_FRAME_OSM.replace(
+        "<tag k='type' v='begin'/>", "<tag k='ele' v='0.5'/><tag k='type' v='begin'/>"
+    )
+    given.write_text(osm, encoding="utf-8")
+    maps = tmp_path / "maps"
+    offset = (92008.5, 45335.1, -0.054)
+    shifted = hdmap_export.export_map(
+        "<OpenDRIVE/>",
+        "Town",
+        maps,
+        formats=(),
+        lanelet2_path=given,
+        local_offset=offset,
+    )
+    before = (maps / shifted / "lanelet2_map.osm").read_text()
+    shutil.rmtree(maps)
+    # Where the MGRS projector reads them: within a micrometre of the tags.
+    points = {
+        1: (89338.2831 - 92008.5 + 1e-6, 43125.8105 - 45335.1, 6.706 + 0.054),
+        2: (0.0, -1e-6, 0.554),
+    }
+    placed = hdmap_export.export_map(
+        "<OpenDRIVE/>",
+        "Town",
+        maps,
+        formats=(),
+        lanelet2_path=given,
+        local_offset=offset,
+        local_points=points,
+    )
+    assert placed == shifted
+    assert (maps / placed / "lanelet2_map.osm").read_text() == before
+
+
+def test_points_with_no_offset_place_only_what_needs_it(
+    given_osm: Path, tmp_path: Path
+) -> None:
+    """No offset and every node where its tags are: copied as it is; points
+    alone, without the run's offset (another file), change nothing."""
+    maps = tmp_path / "maps"
+    as_is = hdmap_export.export_map(
+        "<OpenDRIVE/>",
+        "Town",
+        maps,
+        formats=(),
+        lanelet2_path=given_osm,
+        local_points={1: (1.0, 2.0, 3.0)},
+    )
+    assert as_is == "Town-c1e43f649d0f"
+    placed = hdmap_export.export_map(
+        "<OpenDRIVE/>",
+        "Town",
+        maps,
+        formats=(),
+        lanelet2_path=given_osm,
+        local_offset=(0.0, 0.0, 0.0),
+        local_points={1: (1.0, 2.0, 3.0)},
+    )
+    assert placed != as_is
+    text = (maps / placed / "lanelet2_map.osm").read_text()
+    assert (
+        "<node id='1' lat='0' lon='0'><tag k=\"local_x\" v=\"1.0000\"/>"
+        '<tag k="local_y" v="2.0000"/><tag k="ele" v="3.0000"/></node>'
+    ) in text
