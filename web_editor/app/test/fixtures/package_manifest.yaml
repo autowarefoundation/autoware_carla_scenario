@@ -41,4 +41,5 @@ generated:
 - src/my_cut_in_scenario/document.yaml
 - uv.lock
 upgrade_workflow: true
+repository: null
 notes: []

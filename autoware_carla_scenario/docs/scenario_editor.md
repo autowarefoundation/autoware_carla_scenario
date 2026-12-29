@@ -20,11 +20,18 @@ registry (`authoring/registry.py`).
 
 ## Open the editor
 
+<a class="md-button md-button--primary" href="../editor/" target="_blank" rel="noopener">Open the editor in its own window</a>
+
+It is laid out for a wide window, so prefer that to the small one below. Its
+address without a version, for a bookmark or a link, is
+<https://autowarefoundation.github.io/autoware_carla_scenario/editor/>: it
+forwards to the newest release's editor, and
+[opens a scenario package](#open-a-package-by-its-url) given its URL.
+
 <iframe src="../editor/" title="Scenario Editor" loading="lazy"
   style="width: 100%; height: 760px; border: 1px solid var(--md-default-fg-color--lightest); border-radius: 6px;"></iframe>
 
-<a href="../editor/" target="_blank" rel="noopener">Open the editor full-screen</a>
-(recommended: it is laid out for a wide window). Every version of this site
+Every version of this site
 carries the editor of that version, at `<site>/<version>/editor/`, with
 the preview's bundle at `<site>/<version>/editor/wheels/`. The first 32.0
 releases were published without the bundle: their Run button says so.
@@ -85,13 +92,14 @@ draft. Undo and redo (Ctrl+Z, Ctrl+Shift+Z) cover every edit.
 
 **Open from GitHub** (top bar) edits the scenarios of a scenario package's
 repository. Give the repository as `owner/name`, `owner/name@branch` or its
-GitHub URL; the field starts at
-`autowarefoundation/autoware_eval_scenario`, then at the last repository you
+GitHub URL, or the URL of a folder or a file in it; the field starts at
+`autowarefoundation/autoware_eval_scenarios`, then at the last repository you
 listed. **List scenarios** shows every `document.yaml` in it, and its other
 YAML files below; click one to open it as a draft. Python scenarios have no
 document, so the editor cannot open them. A map the site does not ship is
 taken from the repository when the document's `lanelet2_path` and `xodr_path`
-name files in it (Git LFS files cannot be read).
+name files in it (Git LFS files cannot be read), and one that the document's
+`map.source` names in a Hugging Face repository is taken from there.
 
 The draft remembers its file, and the button becomes **Commit to GitHub**:
 
@@ -107,6 +115,31 @@ commit, needs a
 [fine-grained personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
 with *Contents* access to the repository (read, or read and write to commit).
 The token is sent to `api.github.com` only, and is kept for the browser tab.
+
+### Open a package by its URL
+
+Give the editor's address a package's GitHub URL as `package`, and it opens
+that package's scenario:
+
+```text
+https://autowarefoundation.github.io/autoware_carla_scenario/editor/?package=https://github.com/autowarefoundation/autoware_eval_scenarios/tree/HEAD/logical_cut_in_scenario
+```
+
+The URL is the repository's, a folder's (`/tree/<branch>/<folder>`) or a
+document's (`/blob/<branch>/<file>`), and `HEAD` stands for the default
+branch. A repository whose root is a package opens that package's scenario.
+Where there are several to choose from, or the repository cannot be read (a
+private one needs a token), the GitHub dialog opens instead.
+
+The README of an exported package has a table of its scenarios with these
+links once the package knows where it is on GitHub: export it with
+`--repository`, or run `scenario-document upgrade` in the Git checkout it is
+committed in, which reads the checkout's `origin`. The table lists the
+packages in folders below it as well, so the README of a package at a
+repository's root lists them all. The manifest records the address
+(`repository`); `upgrade --repository` changes it.
+
+### After a commit
 
 Only the document is committed. The other files of an exported package are
 generated from it, so run `uv run scenario-document upgrade .` in the package

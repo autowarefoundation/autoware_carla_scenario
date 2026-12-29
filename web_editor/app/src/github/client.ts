@@ -6,14 +6,16 @@
 import { toBase64 } from "../map/bytes";
 
 /** The repository the editor offers first. */
-export const DEFAULT_REPO = "autowarefoundation/autoware_eval_scenario";
+export const DEFAULT_REPO = "autowarefoundation/autoware_eval_scenarios";
 
 const API = "https://api.github.com";
 
 export interface RepoRef {
   /** `owner/name`. */
   repo: string;
-  /** A branch, tag or commit; null for the default branch. */
+  /** A branch, tag or commit; null for the default branch. From a URL of a
+   *  folder or a file, its path follows (`main/my_scenario`): only GitHub
+   *  knows where a branch's name ends (`listRepo`). */
   ref: string | null;
 }
 
@@ -37,9 +39,11 @@ export interface RepoFile {
 export interface RepoListing {
   repo: string;
   ref: string;
-  /** The packages' scenario documents (`document.yaml`). */
+  /** The folder or file the URL named; "" for the whole repository. */
+  path: string;
+  /** The packages' scenario documents (`document.yaml`), under `path`. */
   documents: RepoFile[];
-  /** The other YAML files, any of which may be a document. */
+  /** The other YAML files under `path`, any of which may be a document. */
   otherYaml: RepoFile[];
   /** Every file, to find a document's map. */
   files: RepoFile[];
@@ -56,8 +60,9 @@ export class GitHubError extends Error {
 }
 
 /** *text* as a repository: `owner/name`, `owner/name@ref`, or its URL
- *  (`https://github.com/owner/name/tree/ref`, `git@github.com:owner/name.git`);
- *  null when it is none. */
+ *  (`https://github.com/owner/name/tree/ref`, `git@github.com:owner/name.git`),
+ *  or the URL of a folder or a file in it (`.../tree/ref/folder`,
+ *  `.../blob/ref/file`); null when it is none. */
 export function parseRepo(text: string): RepoRef | null {
   const rest = text
     .trim()
@@ -66,7 +71,7 @@ export function parseRepo(text: string): RepoRef | null {
     .replace(/[?#].*$/, "")
     .replace(/\/+$/, "");
   const m =
-    /^([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\/([\w.-]+?)(?:\.git)?(?:\/tree\/(.+)|@(.+))?$/.exec(
+    /^([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\/([\w.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/(.+)|@(.+))?$/.exec(
       rest,
     );
   if (!m || /^\.+$/.test(m[2])) return null;
@@ -155,14 +160,57 @@ export async function listRepo(target: RepoRef, token: string): Promise<RepoList
     throw e;
   }
   const repo: string = info.full_name;
-  const ref = target.ref ?? (info.default_branch as string);
-  const tree = await json(
-    request(`/repos/${repo}/git/trees/${await headOf(repo, ref, token)}?recursive=1`, token),
+  const head: string = info.default_branch;
+  // HEAD is the default branch, whatever it is called: a link that says HEAD
+  // outlives a rename, and a draft's commit needs the branch itself.
+  const named = (target.ref ?? head).replace(/^HEAD(?=\/|$)/, () => head);
+  const parts = named.split("/");
+  let missing: GitHubError | null = null;
+  // The shortest name GitHub knows whose rest is in it: `main/my_scenario` is
+  // a folder of `main`, `feat/x` a branch.
+  for (let n = named.startsWith(`${head}/`) ? head.split("/").length : 1; n <= parts.length; n++) {
+    const ref = parts.slice(0, n).join("/");
+    const path = parts.slice(n).join("/");
+    let commit: string;
+    try {
+      commit = await headOf(repo, ref, token);
+    } catch (e) {
+      if (!(e instanceof GitHubError && (e.status === 404 || e.status === 422))) throw e;
+      continue;
+    }
+    const tree = await json(request(`/repos/${repo}/git/trees/${commit}?recursive=1`, token));
+    const files = (tree.tree as { path: string; type: string; sha: string }[])
+      .filter((e) => e.type === "blob")
+      .map(({ path, sha }) => ({ path, sha }));
+    const within = files.filter((f) => isWithin(f.path, path));
+    if (path && !within.length) {
+      missing = new GitHubError(`${repo}@${ref} has no "${path}".`, 404);
+      continue;
+    }
+    return { repo, ref, path, files, ...classify(within), truncated: tree.truncated === true };
+  }
+  throw missing ?? new GitHubError(`${repo} has no branch, tag or commit "${named}".`, 404);
+}
+
+/** Whether the file at *path* is *folder* itself, or in it. */
+function isWithin(path: string, folder: string): boolean {
+  return !folder || path === folder || path.startsWith(`${folder}/`);
+}
+
+/** The one document a link to the listing's `path` means: the file itself,
+ *  the only one there, or, where packages hold others in folders below them,
+ *  the package's own; null when it is for the user to choose. */
+export function linkedDocument(listing: RepoListing): RepoFile | null {
+  const { path, files, documents } = listing;
+  const file = path && files.find((f) => f.path === path);
+  if (file) return file;
+  if (documents.length === 1) return documents[0];
+  const at = path && `${path}/`;
+  if (!files.some((f) => f.path === `${at}scenario/manifest.yaml`)) return null;
+  const own = documents.filter(
+    (f) => f.path.startsWith(at) && /^src\/[^/]+\/[^/]+$/.test(f.path.slice(at.length)),
   );
-  const files = (tree.tree as { path: string; type: string; sha: string }[])
-    .filter((e) => e.type === "blob")
-    .map(({ path, sha }) => ({ path, sha }));
-  return { repo, ref, files, ...classify(files), truncated: tree.truncated === true };
+  return own.length === 1 ? own[0] : null;
 }
 
 /** The commit *ref* names: its id alone, not its files. */

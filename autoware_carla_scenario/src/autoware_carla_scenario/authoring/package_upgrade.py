@@ -53,6 +53,7 @@ from .document_migrations import DocumentFormatError, document_format
 from .models import DOCUMENT_FORMAT_VERSION, ScenarioDocument
 from .package_export import MANIFEST_PATH, PackageExportError, export_package
 from .persistence import load_yaml
+from .scenario_table import detect_repository, nested_scenarios, table_of
 
 if TYPE_CHECKING:
     from .package_lock import LockTemplate
@@ -347,6 +348,17 @@ def _roll_back(
     return lost
 
 
+def _table_changed(old: Path, new: Path) -> bool:
+    """Whether the README's table of scenarios differs between two exports."""
+    before, after = (
+        table_of(path.read_text(encoding="utf-8", errors="replace"))
+        if path.is_file()
+        else None
+        for path in (old / "README.md", new / "README.md")
+    )
+    return before != after
+
+
 def upgrade_package(
     package: str | Path,
     *,
@@ -357,6 +369,7 @@ def upgrade_package(
     dry_run: bool = False,
     lock_template: Optional[LockTemplate] = None,
     upgrade_workflow: Optional[bool] = None,
+    repository: Optional[str] = None,
 ) -> UpgradeResult:
     """Upgrade the exported package at *package* to this framework.
 
@@ -374,6 +387,11 @@ def upgrade_package(
             (:data:`~.package_export.UPGRADE_WORKFLOW_PATH`).  ``None`` keeps
             what its manifest says, and adds it to a package exported before
             the manifest said (the export's default).
+        repository: Where the package is on GitHub, for the README's table
+            of scenarios (as for ``export_package``).  ``None`` keeps what
+            its manifest says or, when that says nothing, takes it from the
+            Git checkout the package is committed in.  The table lists the
+            packages in folders below this one too.
 
     Raises:
         PackageUpgradeError: The package or its document cannot be read, the
@@ -389,6 +407,10 @@ def upgrade_package(
     manifest = _read_manifest(root)
     document, found, written = _load_document(_document_path(root, manifest))
     old_generated = _old_generated(manifest)
+
+    if repository is None:
+        recorded = (manifest or {}).get("repository")
+        repository = recorded if isinstance(recorded, str) else detect_repository(root)
 
     scratch = Path(tempfile.mkdtemp(prefix="scenario-upgrade-"))
     try:
@@ -406,6 +428,8 @@ def upgrade_package(
                     if upgrade_workflow is not None
                     else (manifest or {}).get("upgrade_workflow") is not False
                 ),
+                repository=repository,
+                scenarios_below=nested_scenarios(root) if repository else (),
             )
         except PackageExportError as exc:
             raise PackageUpgradeError(
@@ -470,8 +494,10 @@ def upgrade_package(
         # The README and the manifest describe the export -- when, how it was
         # locked, its wheelhouse -- not the package: when nothing else
         # changes, there is nothing to upgrade, and they are left as they are.
+        # The README's table of scenarios is about the package, though.
         if (
             not result.removed
+            and not _table_changed(root, exported.root)
             and not result.added
             and set(result.updated)
             <= {
@@ -483,6 +509,15 @@ def upgrade_package(
             result.unchanged.sort()
             result.updated = []
             writes = []
+        elif (
+            result.updated == ["README.md"]
+            and not (result.added or result.removed)
+            and old_stamp is not None
+            and new_stamp is not None
+        ):
+            # Its table alone: it keeps the time the manifest, left as it is,
+            # says.
+            writes = [(t, s, d.replace(new_stamp, old_stamp)) for t, s, d in writes]
         if not dry_run:
             _apply(writes, [path for _, path in doomed])
         return result

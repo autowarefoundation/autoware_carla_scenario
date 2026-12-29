@@ -8,6 +8,8 @@ import {
   githubStore,
   loadRepo,
   openFromRepo,
+  openPackageLink,
+  packageLink,
 } from "../src/github/session";
 import { template } from "../src/model/doc";
 import { dumpDocumentYaml, parseDocument } from "../src/model/yaml";
@@ -74,6 +76,12 @@ describe("parseRepo", () => {
     ["https://github.com/owner/name", "owner/name", null],
     ["https://github.com/owner/name.git", "owner/name", null],
     ["https://github.com/owner/name/tree/feat/x/", "owner/name", "feat/x"],
+    ["https://github.com/owner/name/tree/main/a%20b", "owner/name", "main/a b"],
+    [
+      "https://github.com/owner/name/blob/main/src/x/document.yaml",
+      "owner/name",
+      "main/src/x/document.yaml",
+    ],
     ["git@github.com:owner/name.git", "owner/name", null],
   ])("reads %s", (input, repo, ref) => {
     expect(parseRepo(input)).toEqual({ repo, ref });
@@ -86,8 +94,8 @@ describe("parseRepo", () => {
   );
 });
 
-it("offers autoware_eval_scenario first", () => {
-  expect(DEFAULT_REPO).toBe("autowarefoundation/autoware_eval_scenario");
+it("offers autoware_eval_scenarios first", () => {
+  expect(DEFAULT_REPO).toBe("autowarefoundation/autoware_eval_scenarios");
 });
 
 it("tells documents from the other YAML files", () => {
@@ -185,5 +193,63 @@ describe("a repository's scenario", () => {
     githubStore.set({ repo: "a/private" });
     await loadRepo();
     expect(githubStore.get().error).toContain("If it is private, add an access token");
+  });
+});
+
+describe("a package's link", () => {
+  const url = `https://github.com/${DEFAULT_REPO}`;
+  const SUB = `pkgs/two/${DOC}`;
+  const listed = () => githubStore.get().listing?.documents.map((f) => f.path);
+
+  /** The repository holds *paths*, on main and, for a branch with a slash, feat/x. */
+  async function holding(...paths: string[]) {
+    const sha = await blobSha(text);
+    const tree = paths.map((path) => ({ path, type: "blob", sha }));
+    answers[`GET /repos/${DEFAULT_REPO}/git/trees/c0?recursive=1`] = () =>
+      reply({ tree, truncated: false });
+    answers[`GET /repos/${DEFAULT_REPO}/commits/feat%2Fx`] = () => new Response("c0");
+    answers[`GET /repos/${DEFAULT_REPO}/commits/feat/x`] = () => new Response("c0");
+  }
+
+  it("is read from the page's URL", () => {
+    expect(packageLink(`?package=${encodeURIComponent(`${url}/tree/main/a%20b`)}`)).toBe(
+      `${url}/tree/main/a%20b`,
+    );
+    expect(packageLink(`?package=${url}`)).toBe(url);
+    expect(packageLink("?package=")).toBeNull();
+    expect(packageLink("")).toBeNull();
+  });
+
+  it.each([
+    ["/tree/HEAD/pkgs/two", SUB, "main"],
+    ["/tree/main/pkgs/two/", SUB, "main"],
+    ["/tree/feat/x/pkgs/two", SUB, "feat/x"],
+    [`/blob/main/${SUB}`, SUB, "main"],
+    // The repository's root is a package itself: its own document.
+    ["", DOC, "main"],
+  ])("opens %j", async (rest, path, ref) => {
+    await holding(DOC, "scenario/manifest.yaml", SUB, "pkgs/two/scenario/manifest.yaml");
+    expect(await openPackageLink(url + rest)).toBe(true);
+    // A commit goes to the branch, not to HEAD.
+    expect(app.get().draft?.github).toMatchObject({ path, ref, base: ref });
+    expect(githubStore.get().dialogOpen).toBe(false);
+  });
+
+  it("lists the scenarios when it names several packages", async () => {
+    await holding(`pkgs/one/${DOC}`, SUB, "README.md");
+    expect(await openPackageLink(`${url}/tree/main/pkgs`)).toBe(false);
+    expect(githubStore.get()).toMatchObject({ dialogOpen: true, error: null });
+    expect(listed()).toEqual([`pkgs/one/${DOC}`, SUB]);
+    expect(app.get().draft).toBeNull();
+  });
+
+  it("says what is missing", async () => {
+    expect(await openPackageLink(`${url}/tree/main/nowhere`)).toBe(false);
+    expect(githubStore.get().error).toContain('@main has no "nowhere"');
+    expect(await openPackageLink(`${url}/tree/gone`)).toBe(false);
+    expect(githubStore.get().error).toContain('no branch, tag or commit "gone"');
+    expect(await openPackageLink("https://example.com/a/b")).toBe(false);
+    expect(githubStore.get().error).toContain("GitHub URL");
+    expect(githubStore.get().dialogOpen).toBe(true);
   });
 });

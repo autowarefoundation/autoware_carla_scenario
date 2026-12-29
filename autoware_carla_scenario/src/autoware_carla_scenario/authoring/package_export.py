@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import zlib
+from collections.abc import Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
@@ -59,6 +60,13 @@ from .package_names import (  # noqa: F401  (re-exported)
     scenario_id_problem,
 )
 from .persistence import dump_document_yaml, dump_yaml, utc_timestamp
+from .scenario_table import (
+    EDITOR_URL,
+    ScenarioRow,
+    editor_link,
+    normalize_repository,
+    render_table,
+)
 from .uv_tool import UvUnavailable, run_uv
 from .uv_tool import uv_version as _uv_version
 from .validator import validate_document
@@ -116,6 +124,15 @@ _REQUIRED_MACHINES: tuple[str, ...] = ("x86_64", "aarch64")
 
 _LOCK_TIMEOUT_SECONDS = 900
 _TEST_TIMEOUT_SECONDS = 900
+
+
+@dataclass(frozen=True)
+class Place:
+    """Where a package is on GitHub, and the scenarios of the packages in
+    folders below it."""
+
+    repository: str
+    below: tuple[ScenarioRow, ...] = ()
 
 
 class PackageExportError(RuntimeError):
@@ -272,6 +289,7 @@ def _template_context(
     warnings: list[str],
     generated_at: Optional[str] = None,
     upgrade_workflow: bool = False,
+    place: Optional[Place] = None,
 ) -> dict[str, Any]:
     """What the package's templates are rendered with."""
     if generated_at is None:
@@ -309,7 +327,14 @@ def _template_context(
         "invalid_count": len(document.assertions.invalid_conditions),
         "warnings": warnings,
         "upgrade_workflow": UPGRADE_WORKFLOW_PATH if upgrade_workflow else None,
+        "editor_url": EDITOR_URL,
+        "scenario_table": None,
+        "editor_link": None,
     }
+    if place is not None:
+        own = ScenarioRow(title=document.title, id=names["scenario_id"])
+        context["scenario_table"] = render_table(place.repository, [own, *place.below])
+        context["editor_link"] = editor_link(place.repository)
     return context
 
 
@@ -322,6 +347,7 @@ def _write_readme(
     warnings: list[str],
     generated_at: str,
     upgrade_workflow: bool = False,
+    place: Optional[Place] = None,
 ) -> None:
     """Render the package's ``README.md`` with the caveats in *warnings*.
 
@@ -331,7 +357,14 @@ def _write_readme(
     """
     env = code_environment(TEMPLATES_DIR)
     context = _template_context(
-        document, names, pin, uv_version, warnings, generated_at, upgrade_workflow
+        document,
+        names,
+        pin,
+        uv_version,
+        warnings,
+        generated_at,
+        upgrade_workflow,
+        place,
     )
     (root / "README.md").write_text(
         env.get_template("README.md.jinja").render(**context), encoding="utf-8"
@@ -462,6 +495,7 @@ def _build_manifest(
     warnings: list[str],
     generated: list[str],
     upgrade_workflow: bool = True,
+    place: Optional[Place] = None,
 ) -> dict[str, Any]:
     """Return the machine-readable manifest for the exported package.
 
@@ -513,6 +547,9 @@ def _build_manifest(
         # Whether the export was asked for the upgrade workflow: an upgrade
         # keeps the choice (package_upgrade).
         "upgrade_workflow": upgrade_workflow,
+        # Where the package is on GitHub, for the README's links; an upgrade
+        # keeps it too.
+        "repository": place.repository if place is not None else None,
         "notes": notes,
     }
 
@@ -864,6 +901,7 @@ def _export_from_template(
     target: Path,
     wheelhouse_target: Path,
     upgrade_workflow: bool = True,
+    place: Optional[Place] = None,
 ) -> ExportResult:
     """:func:`export_package` with a *template* (its *lock_template*).
 
@@ -911,6 +949,7 @@ def _export_from_template(
             warnings,
             _generated_files(staging, files),
             upgrade_workflow,
+            place,
         )
         _write_readme(
             staging,
@@ -921,6 +960,7 @@ def _export_from_template(
             list(manifest["notes"]),
             manifest["generated_by"]["generated_at"],
             "upgrade_workflow" in files,
+            place,
         )
         manifest_path = staging / files["manifest"]
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -956,6 +996,8 @@ def export_package(
     force: bool = False,
     lock_template: Optional[LockTemplate] = None,
     upgrade_workflow: bool = True,
+    repository: Optional[str] = None,
+    scenarios_below: Sequence[ScenarioRow] = (),
 ) -> ExportResult:
     """Export *document* as a reproducible Scenario Package under *destination*.
 
@@ -990,13 +1032,20 @@ def export_package(
             framework's ``upgrade-scenario-package`` action), for a package
             pinned to a release.  The manifest records the choice, which an
             upgrade keeps.
+        repository: Where the package will be on GitHub: ``owner/name``, or
+            the URL of its folder.  The README then has a table of the
+            scenarios with a link that opens each in the published Scenario
+            Editor.  Recorded in the manifest, which an upgrade keeps.
+        scenarios_below: The scenarios of other packages in folders below
+            this one, for that table (an upgrade finds them).
 
     Returns:
         An :class:`ExportResult` describing what was produced.
 
     Raises:
         PackageExportError: If the document is invalid, its id cannot name a
-            package of its own (``scenario_id_problem``), the framework cannot be
+            package of its own (``scenario_id_problem``), *repository* is not
+            on GitHub, the framework cannot be
             pinned immutably, the destination is occupied, or locking or
             verification failed.  Nothing this export made is left at
             *destination* in that case, and with *force* what an earlier
@@ -1010,6 +1059,13 @@ def export_package(
     id_problem = scenario_id_problem(document.id)
     if id_problem is not None:
         raise PackageExportError(f"Cannot export this scenario: {id_problem}")
+
+    place: Optional[Place] = None
+    if repository is not None:
+        try:
+            place = Place(normalize_repository(repository), tuple(scenarios_below))
+        except ValueError as exc:
+            raise PackageExportError(f"Cannot export this scenario: {exc}") from exc
 
     names = package_names(document)
     parent = Path(destination).expanduser().resolve()
@@ -1062,6 +1118,7 @@ def export_package(
                 target,
                 wheelhouse_target,
                 upgrade_workflow,
+                place,
             )
         finally:
             _RECORDED_PYTHON.reset(token)
@@ -1137,6 +1194,7 @@ def export_package(
             warnings,
             _generated_files(staging, files),
             upgrade_workflow,
+            place,
         )
         # Rendered first with only the caveats known before the self check;
         # again now that every step has added its own.
@@ -1149,6 +1207,7 @@ def export_package(
             list(manifest["notes"]),
             manifest["generated_by"]["generated_at"],
             "upgrade_workflow" in files,
+            place,
         )
         manifest_path = staging / files["manifest"]
         manifest_path.parent.mkdir(parents=True, exist_ok=True)

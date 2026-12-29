@@ -7,6 +7,14 @@ lives in [`src/{{ package_name }}/document.yaml`](src/{{ package_name }}/documen
 -- the Scenario IR the editor produces -- and is executed by the framework's
 declarative runtime. There is no hand-written scenario logic in this package.
 
+{% if scenario_table %}
+## Scenarios
+
+Open a scenario in the [Scenario Editor]({{ editor_url }}), in the browser:
+
+{{ scenario_table }}
+
+{% endif %}
 This directory is the **build input**. What the editor hands out is the
 wheelhouse built from it, which installs with pip alone; see
 [Ship it](#ship-it).
@@ -128,9 +136,17 @@ secret to have this package's CI run on it. `scenario-document upgrade
 
 ## Edit it
 
-Open `src/{{ package_name }}/document.yaml` in the web Scenario Editor
-(the framework documentation's `/editor/` page), then check it and update the
-files generated from it, from this directory:
+{% if editor_link %}
+[Open the scenario in the web Scenario Editor]({{ editor_link }}) and commit it
+to GitHub from there, or edit `src/{{ package_name }}/document.yaml`; then check
+it and update the files generated from it, from this directory:
+{% else %}
+Open `src/{{ package_name }}/document.yaml` in the web
+[Scenario Editor]({{ editor_url }}), then check it and update the files
+generated from it, from this directory. Once the package is committed to a
+GitHub repository, `upgrade` adds a table of its scenarios to this file, with
+links that open them in the editor (`--repository` says where it is).
+{% endif %}
 
 ```bash
 uv run scenario-document validate src/{{ package_name }}/document.yaml

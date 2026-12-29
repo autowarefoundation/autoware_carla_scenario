@@ -116,6 +116,7 @@ function OpenRepo() {
           <p class="muted small">
             <code>
               {listing.repo}@{listing.ref}
+              {listing.path ? `/${listing.path}` : ""}
             </code>
             :{" "}
             {listing.documents.length
