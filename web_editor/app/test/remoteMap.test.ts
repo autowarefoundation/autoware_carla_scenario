@@ -1,0 +1,57 @@
+// The map a document's `map.source` names, on Hugging Face.
+
+import { afterEach, expect, it, vi } from "vitest";
+import { chooseMapFiles, parseHubSource, remoteMap } from "../src/map/remote";
+
+const SOURCE = "git+https://huggingface.co/datasets/o/maps@abc123#autoware_maps/TownA";
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("reads a source on the Hub, and no other", () => {
+  expect(parseHubSource(SOURCE)).toEqual({
+    repo: "datasets/o/maps",
+    ref: "abc123",
+    path: "autoware_maps/TownA",
+  });
+  expect(parseHubSource("git+https://huggingface.co/o/maps.git")).toEqual({
+    repo: "o/maps",
+    ref: "main",
+    path: "",
+  });
+  for (const other of ["git+https://github.com/o/maps@v1#m", "/a/dir", "", null])
+    expect(parseHubSource(other)).toBeNull();
+});
+
+it("chooses the files the framework does", () => {
+  expect(chooseMapFiles(["m/T/a.osm", "m/T/lanelet2_map.osm", "m/T/x.xodr", "m/T/T.xodr"])).toEqual(
+    {
+      osm: "m/T/lanelet2_map.osm",
+      xodr: "m/T/T.xodr",
+    },
+  );
+  expect(chooseMapFiles(["m/T/a.osm"])).toEqual({ osm: "m/T/a.osm", xodr: null });
+  expect(chooseMapFiles(["m/T/a.osm", "m/T/b.osm"])).toBeNull();
+});
+
+it("gives the files' URLs", async () => {
+  const fetched: string[] = [];
+  let status = 200;
+  vi.stubGlobal("fetch", async (url: string) => {
+    fetched.push(url);
+    const files = ["lanelet2_map.osm", "pointcloud_map.pcd"];
+    return new Response(
+      JSON.stringify(files.map((f) => ({ type: "file", path: `autoware_maps/TownA/${f}` }))),
+      { status },
+    );
+  });
+  expect(await remoteMap(SOURCE)).toEqual({
+    kind: "url",
+    osm: "https://huggingface.co/datasets/o/maps/resolve/abc123/autoware_maps/TownA/lanelet2_map.osm",
+  });
+  expect(fetched).toEqual([
+    "https://huggingface.co/api/datasets/o/maps/tree/abc123/autoware_maps/TownA",
+  ]);
+  status = 404;
+  await expect(remoteMap(SOURCE)).rejects.toThrow("HTTP 404");
+  expect(await remoteMap(undefined)).toBeNull();
+});

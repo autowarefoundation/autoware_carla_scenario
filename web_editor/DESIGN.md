@@ -200,6 +200,24 @@ otherwise an export (`export_package(lock_template=...)`) without `uv sync
 --locked`, the package's tests and the wheelhouse, which the manifest and
 README say.
 
+## The editor's address, and links to it
+
+Each version's editor is at `<site>/<version>/editor/`; it finds the other
+versions' files (an upgrade's old release) relative to that. `<site>/editor/`
+is a page `.github/scripts/publish-docs.sh` keeps on `gh-pages`, which
+forwards to `latest/editor/` with the query and the hash, so links to it do
+not name a release. `?package=<GitHub URL>` opens a package
+(`openPackageLink` in `app/src/github/session.ts`); the READMEs of exported
+packages link to it (`authoring/scenario_table.py`). In
+`/tree/<ref>/<folder>` only GitHub knows where the ref ends, so `listRepo`
+tries the shortest first. The parameter is removed from the address once
+read: a reload reopens the draft.
+
+A document whose map is named by `map.source` in a Hugging Face repository
+is drawn from there (`app/src/map/remote.ts`), which lets any site read its
+files; GitHub's archives do not. Without an OpenDRIVE file there, the map is
+drawn but the preview cannot run.
+
 ## Layout of this directory
 
 ```

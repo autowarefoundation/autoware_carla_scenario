@@ -226,6 +226,7 @@ def _export(args: argparse.Namespace) -> int:
         "verify": args.verify,
         "run_tests": args.run_tests,
         "upgrade_workflow": args.upgrade_workflow,
+        "repository": args.repository,
     }
     build_dir = (
         Path(tempfile.mkdtemp(prefix="scenario-export-")) if to_archive else None
@@ -391,6 +392,7 @@ def _upgrade(args: argparse.Namespace) -> int:
             dry_run=args.dry_run,
             lock_template=template,
             upgrade_workflow=args.upgrade_workflow,
+            repository=args.repository,
         )
     except PackageUpgradeError as exc:
         print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
@@ -568,6 +570,14 @@ def build_parser() -> argparse.ArgumentParser:
         "release",
     )
     export.add_argument(
+        "--repository",
+        metavar="URL",
+        default=None,
+        help="where the package will be on GitHub (owner/name, or the URL of "
+        "its folder): its README then links the scenario to the published "
+        "Scenario Editor",
+    )
+    export.add_argument(
         "--force",
         action="store_true",
         help="replace what an earlier export left at the output",
@@ -637,6 +647,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="add (or, with --no-upgrade-workflow, remove) the workflow that "
         "upgrades the package on a schedule (default: as the package has it)",
+    )
+    upgrade.add_argument(
+        "--repository",
+        metavar="URL",
+        default=None,
+        help="where the package is on GitHub (owner/name, or the URL of its "
+        "folder), for the table of scenarios in its README (default: as its "
+        "manifest says, or the origin of the Git checkout it is committed in)",
     )
     upgrade.add_argument(
         "--lock-template",

@@ -94,6 +94,7 @@ def _run(
     state: list[dict[str, Any]],
     *args: str,
     env: dict[str, str] | None = None,
+    real_git: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], list[dict[str, Any]], list[str]]:
     """Run the script on *state*; return the process, the state and mike's calls."""
     bin_dir = tmp_path / "bin"
@@ -102,8 +103,9 @@ def _run(
     uv.write_text(f"#!{sys.executable}\n{_FAKE_UV}")
     uv.chmod(0o755)
     git = bin_dir / "git"
-    git.write_text(_FAKE_GIT)
-    git.chmod(0o755)
+    if not real_git:
+        git.write_text(_FAKE_GIT)
+        git.chmod(0o755)
     state_path = tmp_path / "state.json"
     state_path.write_text(json.dumps(state))
     log = tmp_path / "mike.log"
@@ -251,3 +253,52 @@ def test_a_failing_mike_list_aborts_rather_than_passing_the_check(
     assert "list failed" in process.stderr
     assert not [call for call in calls if call.split()[0] != "list"], calls
     assert state == site
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(  # noqa: S603
+        ["git", "-C", str(repo), *args],  # noqa: S607
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def test_the_editors_own_page_forwards_to_the_newest_editor(tmp_path: Path) -> None:
+    """``<site>/editor/`` is pushed with the docs, beside what is there."""
+    remote = tmp_path / "remote.git"
+    subprocess.run(  # noqa: S603
+        ["git", "init", "-q", "--bare", str(remote)],  # noqa: S607
+        check=True,
+    )
+    for args in (
+        ("init", "-q", "-b", "gh-pages"),
+        ("config", "user.name", "t"),
+        ("config", "user.email", "t@example.com"),
+        ("config", "commit.gpgsign", "false"),
+        ("remote", "add", "origin", str(remote)),
+    ):
+        _git(tmp_path, *args)
+    (tmp_path / "versions.json").write_text("[]")
+    _git(tmp_path, "add", "versions.json")
+    _git(tmp_path, "commit", "-q", "-m", "docs")
+    _git(tmp_path, "push", "-q", "origin", "gh-pages")
+    _git(tmp_path, "checkout", "-q", "--orphan", "master")
+
+    def deploy(state: list[dict[str, Any]], *args: str) -> tuple[str, int]:
+        process, _, _ = _run(tmp_path, state, *args, real_git=True)
+        assert process.returncode == 0, process.stdout + process.stderr
+        files = _git(remote, "ls-tree", "-r", "--name-only", "gh-pages").split()
+        assert files == ["editor/index.html", "versions.json"]
+        return (
+            _git(remote, "show", "gh-pages:editor/index.html"),
+            int(_git(remote, "rev-list", "--count", "gh-pages")),
+        )
+
+    page, commits = deploy([], "dev")
+    assert '"../dev/editor/" + location.search + location.hash' in page
+    page, commits_after = deploy([], "latest", "30.5.0")
+    assert '"../latest/editor/" + location.search + location.hash' in page
+    assert commits_after == commits + 1
+    # The same page is not committed again.
+    assert deploy(_site(), "latest", "30.6.0") == (page, commits_after)

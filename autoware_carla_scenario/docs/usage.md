@@ -2913,6 +2913,10 @@ uv run scenario-document migrate -i my_scenario.yaml
 # GitHub workflow that opens upgrade pull requests (--no-upgrade-workflow:
 # without it) ...
 uv run scenario-document export my_scenario.yaml -o exports/
+# ... with links in its README that open it in the published editor
+# (upgrade takes --repository too; default: the checkout's origin) ...
+uv run scenario-document export my_scenario.yaml -o exports/ \
+  --repository https://github.com/OWNER/NAME
 # ... or the wheelhouse alone, zipped under its own directory
 uv run scenario-document export my_scenario.yaml -o my_scenario.zip
 

@@ -1,6 +1,7 @@
 // Opening a repository's scenarios as drafts, and committing them back.
 
 import { basename, hasUserMap, type MapSource, saveUserMap } from "../map/maps";
+import { remoteMap } from "../map/remote";
 import type { ScenarioDocument } from "../model/doc";
 import { parseDocument } from "../model/yaml";
 import {
@@ -20,6 +21,7 @@ import {
   commitFile,
   DEFAULT_REPO,
   isLfsPointer,
+  linkedDocument,
   listRepo,
   parseRepo,
   type RepoFile,
@@ -93,7 +95,9 @@ export async function loadRepo(): Promise<void> {
   if (!target) {
     githubStore.set({
       listing: null,
-      error: "Give the repository as owner/name, owner/name@branch, or its GitHub URL.",
+      error:
+        "Give the repository as owner/name, owner/name@branch, or its GitHub URL (or that of " +
+        "a folder or a file in it).",
     });
     return;
   }
@@ -125,8 +129,8 @@ export function findMapFile(
   return named.length === 1 ? named[0] : null;
 }
 
-/** The document's map: the site's, or the repository's, kept in this browser
- *  as a map the user loads is. */
+/** The document's map: the site's; the repository's, kept in this browser as a
+ *  map the user loads is; or the one its `map.source` names. */
 async function mapFor(
   doc: ScenarioDocument,
   path: string,
@@ -136,7 +140,7 @@ async function mapFor(
   const builtin = mapSourceFor(doc);
   if (builtin) return builtin;
   const osm = findMapFile(listing.files, path, doc.map?.lanelet2_path);
-  if (!osm) return null;
+  if (!osm) return remoteMap(doc.map?.source);
   const xodr = findMapFile(listing.files, path, doc.map?.xodr_path);
   const key = `github-${osm.sha}-${xodr?.sha ?? "none"}`;
   if (await hasUserMap(key)) return { kind: "user", key };
@@ -183,6 +187,25 @@ export async function openFromRepo(file: RepoFile): Promise<void> {
       toast(`Opened ${file.path}, but not its map: ${mapProblem}. Load the map yourself.`, "error");
     else reportImported(file.path, format);
   });
+}
+
+/** The scenario package the page's URL asks for:
+ *  `?package=https://github.com/owner/name/tree/main/my_scenario`. */
+export function packageLink(search: string): string | null {
+  return new URLSearchParams(search).get("package")?.trim() || null;
+}
+
+/** Open the scenario of the package at *link* (a GitHub URL); whether one was
+ *  opened. The dialog shows the progress and stays open when the user has to
+ *  act: to choose among several scenarios, or to give a token. */
+export async function openPackageLink(link: string): Promise<boolean> {
+  githubStore.set({ repo: link, dialogOpen: true });
+  await loadRepo();
+  const { listing } = githubStore.get();
+  const file = listing && linkedDocument(listing);
+  if (!file) return false;
+  await openFromRepo(file);
+  return !githubStore.get().error;
 }
 
 /** Commit the open draft to *branch* of the repository it came from. */
