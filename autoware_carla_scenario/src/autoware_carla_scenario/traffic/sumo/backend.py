@@ -381,8 +381,9 @@ _MOVEMENT_SLACK_M = 0.01
 #: crossing the road is put on the nearest footway, where no vehicle sees it.
 _KEEP_ROUTE_ANYWHERE = 2 | 4
 #: The length SUMO is told a background vehicle has (``setLength`` when it is
-#: added; SUMO's own default is 5 m), m, and how many junctions its route
-#: runs through.
+#: added; SUMO's own default is 5 m) until an actor of its blueprint has
+#: stood in CARLA, whose length it is given from then on (#4423), m, and how
+#: many junctions its route runs through.
 _BACKGROUND_LENGTH_M = 4.6
 _BACKGROUND_ROUTE_EDGES = 40
 #: How far from a pedestrian an edge to add its person on is looked for, m.
@@ -747,6 +748,9 @@ class SumoTrafficBackend(TrafficBackend):
         #: Blueprint id -> the box offset the last actor spawned from it had:
         #: the guess the next one is spawned with (:meth:`_spawn_at_centre`).
         self._blueprint_offsets: dict[str, tuple[float, float]] = {}
+        #: Blueprint id -> the length (m) the last actor spawned from it had:
+        #: the length a background vehicle of it is added to SUMO with.
+        self._blueprint_lengths: dict[str, float] = {}
         #: How often a SUMO vehicle was moved to its car (physics feedback).
         self._feedback_count = 0
         #: With mesoscopic.enabled: the queue model far traffic runs in.
@@ -3470,13 +3474,15 @@ class SumoTrafficBackend(TrafficBackend):
         # TrafficManager backend spawns it and as background_vehicles gives
         # it back; SUMO's bumper is half a length ahead of the box centre,
         # which the blueprint's last mirror's box offset puts ahead (#887).
+        # As long as the blueprint's last mirror was, where one has stood in
+        # CARLA; else 4.6 m, until its mirror spawns (_sync_ambient).
+        mirrored_as = blueprint or self._config.blueprint
+        length = self._blueprint_lengths.get(mirrored_as, _BACKGROUND_LENGTH_M)
         centre = origin_to_box_centre(
             Pose2D(location.x, location.y, location.z, rotation.yaw),
-            self._blueprint_offsets.get(
-                blueprint or self._config.blueprint, (0.0, 0.0)
-            ),
+            self._blueprint_offsets.get(mirrored_as, (0.0, 0.0)),
         )
-        pose = carla_to_sumo(centre, _BACKGROUND_LENGTH_M, self._offset)
+        pose = carla_to_sumo(centre, length, self._offset)
         place = self._background_place(pose, sumo_id)
         if place is None:
             return None
@@ -3497,7 +3503,7 @@ class SumoTrafficBackend(TrafficBackend):
             )
             # The length its bumper was put ahead by, so that its centre is
             # given back where it was asked for (background_vehicles).
-            tc.vehicle.setLength(sumo_id, _BACKGROUND_LENGTH_M)
+            tc.vehicle.setLength(sumo_id, length)
             # Exactly the cap asked for, as the TrafficManager backend gives
             # it: no floor of SUMO's own (#967).
             tc.vehicle.setMaxSpeed(sumo_id, speed_kmh / 3.6)
@@ -4962,6 +4968,11 @@ class SumoTrafficBackend(TrafficBackend):
                 if actor is None:
                     continue
                 self._ambient[sumo_id] = actor
+                # Followed with the old length this tick: SUMO gives the
+                # position it had at the start of the step until the next
+                # one, moveTo or not -- its bumper with the old length, the
+                # box centre the mirror was just spawned at.
+                self._take_mirror_length(sumo_id, length, actor)
                 if control == "physics":
                     # Moving at SUMO's speed from its first tick; steered from
                     # the next, once CARLA has placed it.
@@ -4974,6 +4985,43 @@ class SumoTrafficBackend(TrafficBackend):
                     )
                     continue
             self._follow(actor, sumo_id, length, control)
+
+    def _take_mirror_length(self, sumo_id: str, length: float, actor: Any) -> None:
+        """Give SUMO vehicle *sumo_id*, *length* m long in SUMO, the length of
+        its new mirror *actor*.
+
+        SUMO keeps its gaps by its own lengths, so a mirror longer than its
+        vehicle -- a truck mirrored for a 4.6 m background vehicle or SUMO's
+        5 m default type -- overlapped the vehicles queued round it in CARLA
+        (#4423).  SUMO's position is the front bumper, and a new length
+        stretches a vehicle backwards from it; the bumper is moved along its
+        lane by half the difference, so that the box centre the mirror was
+        just spawned at stays where it is.  On a junction's lane, or where
+        that would leave the lane, the bumper stays put and the mirror is
+        followed to the new centre.
+        """
+        real = self._length(actor)
+        if abs(real - length) < 1e-3:
+            return
+        tc = self._traci
+        try:
+            lane_id = str(tc.vehicle.getLaneID(sumo_id))
+            pos = float(tc.vehicle.getLanePosition(sumo_id)) + (real - length) / 2.0
+            tc.vehicle.setLength(sumo_id, real)
+        except Exception as exc:  # noqa: BLE001 - one vehicle must not end the run
+            logger.debug(
+                "SUMO: could not give %s its mirror's length: %s", sumo_id, exc
+            )
+            return
+        try:
+            if not lane_id.startswith(":") and 0.0 <= pos <= float(
+                tc.lane.getLength(lane_id)
+            ):
+                tc.vehicle.moveTo(sumo_id, lane_id, pos)
+        except Exception as exc:  # noqa: BLE001 - SUMO refused: leave it be
+            logger.debug(
+                "SUMO: could not move %s on by its new length: %s", sumo_id, exc
+            )
 
     # ------------------------------------------------------------------
     # Internals: mesoscopic traffic
@@ -5479,6 +5527,7 @@ class SumoTrafficBackend(TrafficBackend):
             return None
         offset = self._box_offset(actor)
         self._blueprint_offsets[blueprint_id] = offset
+        self._blueprint_lengths[blueprint_id] = self._length(actor)
         if offset != guess:
             actor.set_transform(at(offset, lift))
         return actor
