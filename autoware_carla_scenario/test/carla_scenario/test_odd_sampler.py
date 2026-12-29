@@ -2602,7 +2602,9 @@ def test_picks_that_decide_the_same_attributes_are_drawn_as_before(
     ] == MASTER_RECORDS
 
 
-def test_an_attribute_some_picks_leave_out_is_undecided_by_a_bucket_s_share() -> None:
+def test_an_attribute_a_maximal_pick_leaves_out_is_undecided_by_a_bucket_s_share() -> (
+    None
+):
     from autoware_carla_scenario.sweeper.expand import _undecided_shares
 
     knobs = {
@@ -2610,10 +2612,51 @@ def test_an_attribute_some_picks_leave_out_is_undecided_by_a_bucket_s_share() ->
         "b": {"values": {"1": [0.0, 1.0], "2": [1.0, 2.0]}},
         "c": {"values": {"y": "y"}},
     }
-    buckets = [{"a": "x", "c": "y"}, {"b": "1", "c": "y"}, {"b": "2", "c": "y"}]
+    # Two maximal sets, {a, c} and {b, c}; {c} and {} are neither.
+    buckets = [{"a": "x", "c": "y"}, {"b": "1", "c": "y"}, {"c": "y"}, {}]
 
-    assert _undecided_shares(buckets, knobs) == {"a": 1 / 2, "b": 1 / 3}
-    assert _undecided_shares([{"a": "x", "b": "1", "c": "y"}], knobs) == {}
+    assert _undecided_shares(buckets, knobs) == ({"a": 1 / 2, "b": 1 / 3}, [0, 1])
+    # A pick deciding every attribute: nothing undecided, every pick placed.
+    full = [{"a": "x", "b": "1", "c": "y"}, {"c": "y"}, {}]
+    assert _undecided_shares(full, knobs) == ({}, [0, 1, 2])
+
+
+@pytest.mark.parametrize(
+    "deficient",
+    [
+        pytest.param({"scenery.junction": "false"}, id="untagged-speed-limit"),
+        pytest.param({}, id="not-on-the-map"),
+    ],
+)
+def test_a_pick_short_of_a_tag_takes_no_case_as_before(
+    monkeypatch, deficient: dict[str, str]
+) -> None:
+    # Nine picks decide both, one decides less (no speed limit tag, or no
+    # reading at all), one is a junction: some pick decides every attribute,
+    # so nothing is drawn undecided and the deficient pick, which no case
+    # fits, runs none -- as before #4435's fix.
+    buckets = (
+        [
+            {
+                "scenery.junction": "false",
+                "scenery.speed_limit": "[30, 60)" if i % 2 else "[0, 30)",
+            }
+            for i in range(9)
+        ]
+        + [deficient]
+        + [{"scenery.junction": "true", "scenery.speed_limit": "[30, 60)"}]
+    )
+    _on_road(monkeypatch, buckets)
+    sweep = {
+        "constraints": {"ego.spawn_lanelet_id": [{}]},
+        "odd_sample": {"count": 200, "seed": 4},
+    }
+
+    cases = expand_sweep(sweep, object(), (), odd=_road_odd())
+
+    assert len(cases) == 200
+    assert not any(c[0] == "ego.spawn_lanelet_id=10" for c in cases)
+    assert all("scenery.speed_limit" in _drawn(c) for c in cases)
 
 
 #: Where the picks of test_picks_that_decide_the_same_attributes_are_drawn_as_

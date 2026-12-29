@@ -1192,24 +1192,41 @@ def _map_knobs(
 
 def _undecided_shares(
     buckets: list[dict[str, str]], knobs: Mapping[str, Any]
-) -> dict[str, float]:
-    """For each attribute of *knobs* (:func:`_map_knobs`) that some base
-    cases' lanelets leave undecided -- ``junction_type`` off a junction,
-    ``lane_count`` in one, an untagged ``speed_limit`` (*buckets* lack it) --
-    the share of the cases drawn with it undecided: that of one more bucket
-    of its knob, ``1 / (buckets + 1)``.
+) -> tuple[dict[str, float], list[int]]:
+    """The attributes of *knobs* (:func:`_map_knobs`) a case may be drawn
+    undecided in, each with the share of the draws it is undecided in, and
+    the base cases the drawn cases may then go on, by index.
 
-    A knob draws only the buckets of the attribute's cover item, and
-    undecided is none of them, so the knob alone puts every case in a bucket
-    -- in a junction, say -- and on no lanelet that leaves it undecided
-    (#4435); :func:`_road_drawn` draws the rest undecided instead.  Empty
-    when every base case decides every attribute with a knob: the cases are
-    drawn as they always were."""
-    shares: dict[str, float] = {}
-    for name, knob in knobs.items():
-        if any(name not in b for b in buckets):
-            shares[name] = 1.0 / (len(knob["values"]) + 1)
-    return shares
+    A lanelet may leave an attribute undecided -- ``junction_type`` off a
+    junction, ``lane_count`` in one -- or untagged (no ``speed_limit``).  A
+    knob draws only the buckets of the attribute's cover item, and undecided
+    is none of them, so a sweep with both junction lanelets and lanelets off
+    one had every case drawn in a junction with a lane count, which no
+    lanelet is (#4435).  Each base case decides a set of the attributes; a
+    *maximal* one decides a set no other base case's holds more than (none
+    is a strict superset of it).  An attribute a maximal base case leaves out
+    is drawn undecided as often as one more bucket of its knob,
+    ``1 / (buckets + 1)`` of the draws (:func:`_road_drawn`), and the drawn
+    cases go on the maximal base cases only.  So a lanelet that decides less
+    than another for want of a tag, or reads nothing (``{}``: not on the
+    map), neither makes an attribute undecided nor takes the cases drawn
+    undecided.
+
+    Where some base case decides every attribute with a knob, it is the one
+    maximal set: nothing is undecided, and every base case is returned, so
+    the cases are drawn and placed as they always were."""
+    names = set(knobs)
+    decided = [frozenset(n for n in b if n in names) for b in buckets]
+    maximal = [
+        i
+        for i, d in enumerate(decided)
+        if d and not any(d < other for other in decided)
+    ]
+    left_out = sorted({n for i in maximal for n in names - decided[i]})
+    if not left_out:
+        return {}, list(range(len(buckets)))
+    shares = {n: 1.0 / (len(knobs[n]["values"]) + 1) for n in left_out}
+    return shares, maximal
 
 
 def _road_drawn(
@@ -1403,6 +1420,8 @@ def _with_odd_samples(
     buckets: list[dict[str, str]] = []
     map_attributes: list[str] = []
     undecided: dict[str, float] = {}
+    # The base cases the drawn cases may go on, by index (_undecided_shares).
+    placeable: list[int] = list(range(len(base_cases)))
     if lanelet_map is not None:
         definition = resolve_odd(sample_odd(raw, odd))
         if lanelets is None:
@@ -1414,7 +1433,7 @@ def _with_odd_samples(
         if map_knobs:
             raw["knobs"] = {**map_knobs, **given}
             map_attributes = list(map_knobs)
-            undecided = _undecided_shares(buckets, map_knobs)
+            undecided, placeable = _undecided_shares(buckets, map_knobs)
     sampler, search, count = search_from_config(
         raw,
         odd=odd,
@@ -1434,17 +1453,19 @@ def _with_odd_samples(
             return sample.buckets
         return _road_drawn(sample, map_attributes, undecided, seed)
 
+    targets = [buckets[i] for i in placeable] if map_attributes else []
     if search is not None:
         samples = search.sample(wanted)
     elif map_attributes:
-        samples = _on_some_case(sampler, wanted, buckets, map_attributes, road)
+        samples = _on_some_case(sampler, wanted, targets, map_attributes, road)
     else:
         samples = sampler.sample(wanted)
     space = search.space if search is not None else ParameterSpace.of(sampler)
     if map_attributes:
-        indices, full = _choose_cases(
-            [road(s) for s in samples], buckets, map_attributes
+        chosen, full = _choose_cases(
+            [road(s) for s in samples], targets, map_attributes
         )
+        indices = [placeable[i] for i in chosen]
         # Every attribute the map decides is the lanelet's, a derived one too
         # (it has no knob, but it was derived from the buckets drawn).
         decided = sorted({*map_attributes, *(n for r in readings for n in r)})
