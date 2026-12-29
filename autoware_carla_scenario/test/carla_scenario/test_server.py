@@ -419,6 +419,67 @@ def test_the_installed_carla_is_the_fallback(
     assert CarlaServerManager.executable() == Path("/opt/carla/CarlaUnreal.sh")
 
 
+def test_carla_executable_expands_a_leading_tilde(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, free_port: int
+) -> None:
+    """``CARLA_EXECUTABLE=~/...`` (as a .env writes it) names a file under HOME."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    launcher = tmp_path / "carla" / LAUNCHER
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text("#!/bin/sh\n")
+    monkeypatch.setenv(CarlaServerManager.ENV_VAR, f"  ~/carla/{LAUNCHER}  ")
+    assert CarlaServerManager.executable() == launcher
+    manager = CarlaServerManager(port=free_port, reuse_if_running=False)
+    assert manager._launcher_path() == launcher
+
+
+def test_a_blank_carla_executable_counts_as_unset(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A whitespace-only ``CARLA_EXECUTABLE`` falls back to the installed CARLA."""
+    monkeypatch.setenv(HOME_ENV, str(tmp_path))
+    monkeypatch.setenv(CarlaServerManager.ENV_VAR, "   ")
+    assert CarlaServerManager.executable() is None
+    launcher = install_dir() / LAUNCHER
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text("#!/bin/sh\n")
+    assert CarlaServerManager.executable() == launcher
+
+
+def test_mini_carla_bin_expands_a_leading_tilde(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``MINI_CARLA_BIN=~/...`` names a file under HOME."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    binary = tmp_path / "mini" / "mini-carla"
+    binary.parent.mkdir()
+    binary.write_text("#!/bin/sh\n")
+    monkeypatch.setenv(server_module.MINI_CARLA_BIN_ENV, " ~/mini/mini-carla ")
+    found = server_module.mini_carla_executable()
+    assert found == binary
+    assert found is not None and found.exists()
+
+
+def test_a_blank_mini_carla_bin_counts_as_unset(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A whitespace-only ``MINI_CARLA_BIN`` falls back to the installed mini-carla,
+    and its version is checked as when the variable is unset."""
+    beside = tmp_path / "bin" / "mini-carla"
+    beside.parent.mkdir()
+    beside.write_text("#!/bin/sh\n")
+    monkeypatch.setattr(server_module.sys, "executable", str(beside.parent / "python"))
+    monkeypatch.setenv(server_module.MINI_CARLA_BIN_ENV, "   ")
+    assert server_module.mini_carla_executable() == beside
+
+    def not_installed(name: str) -> str:
+        raise server_module.importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(server_module.importlib.metadata, "version", not_installed)
+    problem = server_module.mini_carla_version_problem()
+    assert problem is not None and "not installed" in problem
+
+
 def test_start_raises_without_env_var(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, free_port: int
 ) -> None:

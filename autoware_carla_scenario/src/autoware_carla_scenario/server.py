@@ -110,9 +110,9 @@ def mini_carla_executable() -> Optional[Path]:
     beside this interpreter (the ``mini-carla`` wheel, a dependency of the
     framework, puts it in the environment's ``bin``), else the one on
     ``PATH``; ``None`` when there is none."""
-    configured = os.environ.get(MINI_CARLA_BIN_ENV, "")
+    configured = os.environ.get(MINI_CARLA_BIN_ENV, "").strip()
     if configured:
-        return Path(configured)
+        return Path(configured).expanduser()
     beside = Path(sys.executable).parent / _MINI_CARLA_BINARY
     if beside.is_file():
         return beside
@@ -129,7 +129,7 @@ def mini_carla_version_problem() -> Optional[str]:
     tested against that client only, so the two distributions must agree.
     Unchecked when ``MINI_CARLA_BIN`` names the executable (a source build).
     """
-    if os.environ.get(MINI_CARLA_BIN_ENV, ""):
+    if os.environ.get(MINI_CARLA_BIN_ENV, "").strip():
         return None
     try:
         simulator = importlib.metadata.version("mini-carla")
@@ -1115,8 +1115,8 @@ class CarlaServerManager:
     @classmethod
     def executable(cls) -> Optional[Path]:
         """The launcher :meth:`start` runs: ``CARLA_EXECUTABLE``, else the installed one."""
-        configured = os.environ.get(cls.ENV_VAR)
-        return Path(configured) if configured else installed_executable()
+        configured = os.environ.get(cls.ENV_VAR, "").strip()
+        return Path(configured).expanduser() if configured else installed_executable()
 
     def stop(self) -> None:
         """Terminate the CARLA server process group.
