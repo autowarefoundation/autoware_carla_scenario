@@ -639,8 +639,8 @@ vehicle's box strays outside the box its plan put it in -- the most a
 corner of the box as driven stood outside the plan's box, at the plan's pose
 and heading at that time, over every tick of every run
 (`tools/measure_errors.py position`; per vehicle,
-`stl_driver.config.EGO_TRACKING_ERROR_M`: 0.942 m for
-`vehicle.fuso.mitsubishi`).  It has no default: one vehicle's is no other's.
+`stl_driver.config.EGO_TRACKING_ERROR_M`: 0.124 m for
+`vehicle.mini.cooper`, 0.187 m for `vehicle.fuso.mitsubishi`).  It has no default: one vehicle's is no other's.
 A session takes the ego's from that table by its blueprint, which the run
 lends (`EgoPolicy.lend_vehicle_type`); a vehicle not in it is driven only
 with `limits.ego_tracking_error_m` given, and is refused otherwise
@@ -875,8 +875,8 @@ requirement measures: a plan pinned at 0.98 of a 1.0 m/s^2 bound was driven
 past it for 0.5 s on end in 46 of 60 runs (#4293).  The value is the
 vehicle's, with no default: `stl_driver.config.ACCEL_TRACKING_ERROR_MPS2`
 holds each public vehicle measured, by blueprint (`vehicle.mini.cooper`:
-0.054 m/s^2, on mini-carla under the ACS `time_indexed` tracker;
-`vehicle.fuso.mitsubishi`: 0.060), a session takes the ego's from it as it
+0.047 m/s^2, on mini-carla under the ACS `time_indexed` tracker;
+`vehicle.fuso.mitsubishi`: 0.037), a session takes the ego's from it as it
 takes its tracking error, and a run driving another vehicle sets the value
 measured on that vehicle in `limits.accel_tracking_error_mps2` (#4321), or
 is refused: the excess of its acceleration over

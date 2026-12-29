@@ -282,7 +282,8 @@ def test_each_vehicle_has_its_own_box_tracking_error():
     measured at the box's corners (`tools/measure_errors.py position`): no
     default."""
     assert Limits().ego_tracking_error_m is None
-    assert ego_tracking_error_m("vehicle.fuso.mitsubishi") == 0.942
+    assert ego_tracking_error_m("vehicle.fuso.mitsubishi") == 0.187
+    assert ego_tracking_error_m("vehicle.mini.cooper") == 0.124
     with pytest.raises(KeyError, match=r"vehicle\.tesla\.model3 is not measured.*position"):
         ego_tracking_error_m("vehicle.tesla.model3")
     with pytest.raises(TypeError):
@@ -464,8 +465,8 @@ def test_each_vehicle_has_its_own_tracking_error():
     no default, a vehicle measured is looked up by its blueprint; one not
     measured has none (#4321)."""
     assert Limits().accel_tracking_error_mps2 is None
-    assert accel_tracking_error_mps2("vehicle.mini.cooper") == 0.054
-    assert accel_tracking_error_mps2("vehicle.fuso.mitsubishi") == 0.060
+    assert accel_tracking_error_mps2("vehicle.mini.cooper") == 0.047
+    assert accel_tracking_error_mps2("vehicle.fuso.mitsubishi") == 0.037
     with pytest.raises(KeyError, match=r"vehicle\.tesla\.model3 is not measured.*accel"):
         accel_tracking_error_mps2("vehicle.tesla.model3")
     with pytest.raises(TypeError):

@@ -70,11 +70,15 @@ _DEFAULTS: dict[str, Any] = json.loads(_core.config_defaults())
 #: was the fallback plan or itself broke ``comfort``; the value is the largest
 #: over the runs that reached the ceiling or the floor.
 #:
-#: * ``vehicle.mini.cooper``: 0.054, 67 of 126 runs pinned at the ceiling
-#:   (autoware_carla_scenario#4293).
-#: * ``vehicle.fuso.mitsubishi``: 0.060, 90 of 152 runs of 16 ontoweave
-#:   documents reached the ceiling (median 0.012; one run at 0.060, the rest
-#:   at most 0.023); 2 reached the floor, neither past it (#4321).
+#: Each value is the largest any pass measured on this driver, checked by a
+#: further pass driven at that value that measured no more (a fixed point:
+#: the value bounds the plan the vehicle is then driven by). Each pass is
+#: 116 runs of 8 ontoweave documents (2 samples of each case).
+#:
+#: * ``vehicle.mini.cooper``: 0.047, two passes (81 of 116 runs at the
+#:   ceiling, 3 at the floor, in the last).
+#: * ``vehicle.fuso.mitsubishi``: 0.037, the three passes (82 of 116 runs at
+#:   the ceiling, 2 at the floor, in the last).
 #:
 #: No vehicle's is another's, so the setting has no default: a session fills
 #: it from here by the ego's blueprint (`EgoPolicy.lend_vehicle_type`), and
@@ -84,8 +88,8 @@ _DEFAULTS: dict[str, Any] = json.loads(_core.config_defaults())
 #: `accel_tracking_error_mps2` refuses it.
 ACCEL_TRACKING_ERROR_MPS2: Mapping[str, float] = MappingProxyType(
     {
-        "vehicle.mini.cooper": 0.054,
-        "vehicle.fuso.mitsubishi": 0.060,
+        "vehicle.mini.cooper": 0.047,
+        "vehicle.fuso.mitsubishi": 0.037,
     }
 )
 
@@ -113,8 +117,7 @@ def accel_tracking_error_mps2(vehicle_type: str) -> float:
 #: How far the box of each vehicle, by its CARLA blueprint, strays outside the
 #: box its plan put it in, m (`Limits.ego_tracking_error_m`): on mini-carla /
 #: CARLA 1.0 under the ACS ``time_indexed`` tracker, for every tick of a run
-#: under a plan (the c64 value below left out each run's first 0.5 s; the
-#: measure now leaves out none), the box as driven -- the rear axle (the actor's
+#: under a plan, the box as driven -- the rear axle (the actor's
 #: origin moved along its heading by the log's ``rear_axle`` offset), its
 #: heading and the vehicle's extent -- against the plan's box at the plan's
 #: pose and heading interpolated at the tick's time (0 or 0.05 s after the
@@ -129,14 +132,16 @@ def accel_tracking_error_mps2(vehicle_type: str) -> float:
 #: strayed. The heading's share is in it: the rear axle alone strayed at most
 #: 0.099 m across and 0.051 m along (fuso).
 #:
-#: * ``vehicle.fuso.mitsubishi``: 0.942, the 140 runs of the c64 campaign and
-#:   two of NBS-OBST-3 (103 156 ticks); the worst at 6.95 m/s, the heading
-#:   8.7 deg off (one of the latter, at 53.8 s); c64 alone 0.652; p99 0.16 m,
-#:   p99.9 0.38 m.
+#: Each value is the largest any pass measured on this driver, checked by a
+#: further pass driven at that value that measured no more (the value sets the
+#: clearance kept, so it shapes the plans it is measured from). Each pass is
+#: 116 runs of 8 ontoweave documents (2 samples of each case).
 #:
-#: ``vehicle.mini.cooper`` has no runs measured, and no campaign drives it
-#: (ontoweave's specs both name an ego, chosen by its size). A vehicle not
-#: here is driven only with its value given per run
+#: * ``vehicle.mini.cooper``: 0.124, two passes (99 403 ticks in the last).
+#: * ``vehicle.fuso.mitsubishi``: 0.187, three passes (109 338 ticks in the
+#:   last, which measured 0.180).
+#:
+#: A vehicle not here is driven only with its value given per run
 #: (``limits.ego_tracking_error_m``, measured with ``MEASURE_ERRORS
 #: position``): the setting has no default, a session fills it from here by
 #: the ego's blueprint (`EgoPolicy.lend_vehicle_type`), and
@@ -144,7 +149,8 @@ def accel_tracking_error_mps2(vehicle_type: str) -> float:
 #: `ego_tracking_error_m` refuses it.
 EGO_TRACKING_ERROR_M: Mapping[str, float] = MappingProxyType(
     {
-        "vehicle.fuso.mitsubishi": 0.942,
+        "vehicle.mini.cooper": 0.124,
+        "vehicle.fuso.mitsubishi": 0.187,
     }
 )
 
@@ -178,9 +184,13 @@ def ego_tracking_error_m(vehicle_type: str) -> float:
 #: tick a hazard waits to be seen, the session's (`EgoPolicy.lend_session_timing`),
 #: and this lag.
 #:
-#: * ``vehicle.fuso.mitsubishi``: -0.013, 137 runs of c64 (55 610 ticks; its
-#:   logs have no acceleration, which is the centred difference of the
-#:   velocity).
+#: Each value is the largest any pass measured on this driver (116 runs of 8
+#: ontoweave documents a pass), checked by a further pass at that value.
+#:
+#: * ``vehicle.mini.cooper``: 0.040, two passes (76 901 ticks in the last,
+#:   which measured 0.039).
+#: * ``vehicle.fuso.mitsubishi``: 0.039, three passes (75 856 ticks in the
+#:   last).
 #:
 #: No vehicle's is another's, so the setting has no default: a session fills
 #: it from here by the ego's blueprint (`EgoPolicy.lend_vehicle_type`); a
@@ -190,7 +200,8 @@ def ego_tracking_error_m(vehicle_type: str) -> float:
 #: (`STLDriverConfig.check_ego`); `actuation_lag_s` refuses it.
 ACTUATION_LAG_S: Mapping[str, float] = MappingProxyType(
     {
-        "vehicle.fuso.mitsubishi": -0.013,
+        "vehicle.mini.cooper": 0.040,
+        "vehicle.fuso.mitsubishi": 0.039,
     }
 )
 
