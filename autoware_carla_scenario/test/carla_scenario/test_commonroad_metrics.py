@@ -2914,6 +2914,146 @@ def test_a_metric_failing_in_every_frame_fails_the_run(
     assert series[CRIME_TTC_S].values == [1.0, 1.0, 1.0]
 
 
+@pytest.mark.parametrize(
+    ("measures", "answer", "why"),
+    [
+        (
+            [CRIME_TTC_S, CRIME_HW_M],
+            {
+                "values": {CRIME_TTC_S: 2.5, CRIME_HW_M: None},
+                "errors": {CRIME_HW_M: "RuntimeError: boom"},
+            },
+            "failed in every frame evaluated (3)",
+        ),
+        (
+            [CRIME_TTC_S],
+            {"values": {CRIME_TTC_S: 2.5}, "errors": {}},
+            "does not know the metrics crime_hw_m",
+        ),
+    ],
+    ids=["failing-in-every-frame", "unknown-to-the-worker"],
+)
+def test_a_recorded_metric_the_workers_cannot_read_leaves_out_only_itself(
+    opendrive: str,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    measures: list[str],
+    answer: dict[str, Any],
+    why: str,
+) -> None:
+    """#4427: of the CommonRoad metrics a run records best effort at one
+    period, the one that fails in every frame, or that the worker does not
+    know, is left out alone: the others keep their series, read by the same
+    requests (the worker is not asked again)."""
+    log = _answering(tmp_path, measures, answer, period_s=0.5)
+    world = _following(opendrive)
+    keys = [CRIME_TTC_S, CRIME_HW_M]
+    with caplog.at_level(logging.WARNING):
+        series = evaluate_metrics(
+            _recorded(world, TIMES), world.get_map(), keys, best_effort=keys
+        )
+
+    assert list(series) == [CRIME_TTC_S]
+    assert series[CRIME_TTC_S].times == [0.0, 0.5, 1.0]
+    assert series[CRIME_TTC_S].values == [2.5, 2.5, 2.5]
+    left_out = [r.getMessage() for r in caplog.records if "left out" in r.getMessage()]
+    assert len(left_out) == 1
+    assert left_out[0].startswith("The metrics ['crime_hw_m'] left out: ")
+    assert why in left_out[0]
+    # One request a frame, and the unknown metric is never asked for.
+    evaluated = [r for r in _requests(log) if r["op"] == "evaluate"]
+    assert len(evaluated) == 3
+    if CRIME_HW_M not in measures:
+        assert all(r["measures"] == [CRIME_TTC_S] for r in evaluated)
+    # The workers are fine, and kept.
+    assert all(worker.running() for worker in cr_session._POOL.workers)
+
+
+def test_recorded_metrics_the_workers_know_none_of_read_nothing(
+    opendrive: str, tmp_path: Path
+) -> None:
+    """#4427: when the worker knows none of the recorded metrics, they are all
+    left out, and it is sent no frame."""
+    log = _answering(tmp_path, [CRIME_TTC_S], {"values": {}, "errors": {}})
+    world = _following(opendrive)
+    series = evaluate_metrics(
+        _recorded(world, TIMES), world.get_map(), [CRIME_HW_M], best_effort=[CRIME_HW_M]
+    )
+    assert series == {}
+    assert [r["op"] for r in _requests(log)] == ["init"]
+
+
+@pytest.mark.parametrize(
+    ("measures", "answer", "message"),
+    [
+        (
+            [CRIME_TTC_S, CRIME_HW_M],
+            {
+                "values": {CRIME_TTC_S: 2.5, CRIME_HW_M: None},
+                "errors": {CRIME_HW_M: "RuntimeError: boom"},
+            },
+            "the CommonRoad metrics crime_hw_m (failed: RuntimeError: boom) failed "
+            "in every frame evaluated (3), so read nothing",
+        ),
+        (
+            [CRIME_TTC_S],
+            {"values": {CRIME_TTC_S: 2.5}, "errors": {}},
+            "does not know the metrics crime_hw_m (it knows crime_ttc_s)",
+        ),
+    ],
+    ids=["failing-in-every-frame", "unknown-to-the-worker"],
+)
+def test_a_judged_metric_the_workers_cannot_read_still_fails_the_run(
+    opendrive: str,
+    tmp_path: Path,
+    measures: list[str],
+    answer: dict[str, Any],
+    message: str,
+) -> None:
+    """#4427: a metric a condition judges is not best effort: the one the
+    workers cannot read raises as before, though the run also records
+    another at its period best effort."""
+    _answering(tmp_path, measures, answer, period_s=0.5)
+    world = _following(opendrive)
+    frames = _recorded(world, TIMES)
+    for record in ([], [CRIME_TTC_S]):
+        with pytest.raises(cr_worker.CommonRoadWorkerError, match=re.escape(message)):
+            evaluate_metrics(
+                frames, world.get_map(), [CRIME_TTC_S, CRIME_HW_M], best_effort=record
+            )
+        with pytest.raises(cr_worker.CommonRoadWorkerError, match=re.escape(message)):
+            cr_session.evaluate_commonroad(
+                _recorded(world, [0.0, 0.5, 1.0]),
+                world.get_map(),
+                [CRIME_TTC_S, CRIME_HW_M],
+            )
+
+
+def test_a_worker_failing_leaves_out_every_recorded_metric_it_was_to_read(
+    opendrive: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#4427: a worker answering out of protocol is a failure of the worker,
+    not of one metric: every recorded metric of its period is left out, and
+    the pool is reset."""
+    _answering(
+        tmp_path,
+        [CRIME_TTC_S, CRIME_HW_M],
+        {"values": {CRIME_TTC_S: 2.5}, "errors": {}},
+    )
+    world = _following(opendrive)
+    (worker,) = cr_session._workers_for(world.get_map())
+    keys = [CRIME_TTC_S, CRIME_HW_M]
+    with caplog.at_level(logging.WARNING):
+        series = evaluate_metrics(
+            _recorded(world, TIMES), world.get_map(), keys, best_effort=keys
+        )
+    assert series == {}
+    assert "The metrics ['crime_ttc_s', 'crime_hw_m'] left out: " in caplog.text
+    assert "no value nor error for crime_hw_m" in caplog.text
+    assert cr_session._POOL.workers == []
+    assert not worker.running()
+
+
 def test_a_frame_failing_every_metric_reads_nothing_and_the_run_reads_on(
     opendrive: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -21,7 +21,9 @@ not know a metric (a worker older than the framework, #1953), when one of
 them does not answer a frame within :attr:`CommonRoadSettings.request_timeout_s`
 (#1954), and when a metric fails in every frame it is evaluated on: a metric
 that fails only now and then reads nothing in those frames, as one with no
-one to measure from does.
+one to measure from does.  The metrics a run only records (best effort,
+``metrics.record``) are left out one at a time instead: the one the workers
+do not know, or that fails in every frame, and not the others (#4427).
 """
 
 from __future__ import annotations
@@ -549,17 +551,28 @@ def _start_workers(map_path: Path) -> list[CommonRoadWorker]:
 
 
 def evaluate_commonroad(
-    frames: list["Frame"], carla_map: Any, keys: list[str]
+    frames: list["Frame"],
+    carla_map: Any,
+    keys: list[str],
+    *,
+    best_effort: bool = False,
 ) -> dict[str, list[Optional[float]]]:
     """The CommonRoad metrics *keys* on each of *frames*, on the run's
     *carla_map*: for each key, a value per frame (``None`` where it reads
     nothing).
 
+    With *best_effort* (the metrics a run records without judging them,
+    ``metrics.record``), a key the workers do not know, or that failed in
+    every frame evaluated, raises nothing: it is left out of the result with
+    a warning, and the other keys are read all the same, by the same
+    requests.  A worker that fails still raises.
+
     Raises:
         CommonRoadWorkerError: The workers cannot be started, do not know a
             key, or one failed (exited, answered out of protocol, or did not
             answer a frame within :attr:`CommonRoadSettings.request_timeout_s`);
-            or a key failed in every frame evaluated.
+            or a key failed in every frame evaluated.  With *best_effort*,
+            only the workers' own failures.
     """
     from ..metric_batch import ReplayWorld  # noqa: PLC0415
 
@@ -570,6 +583,20 @@ def evaluate_commonroad(
         return values
     workers = _workers_for(carla_map)
     settings = _POOL.settings
+    if best_effort:
+        # Not sent to the workers at all: the keys they know are read alone.
+        for worker in workers:
+            problem = unknown_measures_problem(
+                str(worker.command), keys, worker.measures
+            )
+            if problem is not None:
+                unknown = [key for key in keys if key not in worker.measures]
+                logger.warning("The metrics %s left out: %s", unknown, problem)
+                keys = [key for key in keys if key not in unknown]
+                for key in unknown:
+                    del values[key]
+        if not keys:
+            return values
     for worker in workers:
         _check_measures(worker, keys)
     world = ReplayWorld(carla_map)
@@ -647,6 +674,16 @@ def evaluate_commonroad(
     # A metric that failed in every frame read nothing at all: a fail
     # condition on it would pass the run without having judged it.
     always = [key for key in keys if evaluated and failed.get(key, 0) == evaluated]
+    if always and best_effort:
+        logger.warning(
+            "The metrics %s left out: they failed in every frame evaluated (%s): %s",
+            always,
+            evaluated,
+            ", ".join(f"{key} (failed: {first_error[key]})" for key in always),
+        )
+        for key in always:
+            del values[key]
+        return values
     if always:
         raise CommonRoadWorkerError(
             "the CommonRoad metrics "

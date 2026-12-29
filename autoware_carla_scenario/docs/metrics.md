@@ -1161,8 +1161,11 @@ those of its metric conditions ([How metrics are computed](#how-metrics-are-comp
 They neither fail nor pass the run, and recording them is best effort, as the
 trajectory log is: a metric that cannot be computed -- a heavy one with the
 heavy metrics off, a route metric without a reference route the run's map can
-place, one that raised in every frame, a CommonRoad worker that failed -- is
-left out with a warning, and the run's verdict stands. A metric a metric
+place, one that raised in every frame, a CommonRoad metric the CommonRoad
+worker does not know -- is left out with a warning, and the run's verdict
+stands. The others are recorded all the same; only a CommonRoad worker that
+fails (exits, answers out of protocol or out of time) leaves out every
+CommonRoad metric it was to compute at that period. A metric a metric
 condition also reads is computed once. An invalid run, whose metric conditions
 are not judged, records none either.
 
