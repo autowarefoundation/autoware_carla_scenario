@@ -3117,6 +3117,23 @@ mount. A policy on carla-driver-interface 2.12 or later reads them as
 <code>session.bounding_box</code> and <code>session.rig_to_bounding_box</code>. stl_driver builds its
 footprint from them. A <code>vehicle.mini.cooper</code>'s centre, for instance, is 1.58 m ahead
 of its rear axle.</p>
+<p>The session does not declare how the ego steers: alpasim's <code>VehicleDefinition</code>, and
+so the egodriver contract, carries no steering. stl_driver needs it (it plans no
+path that bends tighter or faster than the ego's wheels turn, and refuses a session
+without it), so a run that serves the policy itself (<code>driver.policy</code> set, over any
+<code>driver.transport</code>) lends it as the session starts, read off the ego's physics
+control: the front wheels' <code>max_steer_angle</code>, the wheelbase, the blueprint's
+<code>steering_curve</code>, and the rate the vehicle follows its steer at
+(<code>STEERING_INPUT_RATE_PER_S</code>, Chaos's). It goes to the policy's
+<code>lend_vehicle_steering(session_uuid, steering)</code> (<code>VehicleSteering.for_driver</code>), in
+the run's process.</p>
+<p><strong>Known limit.</strong> A policy served in a process of its own (<code>driver.policy</code> unset) is
+lent nothing, and stl_driver served that way refuses every session ("the ego's
+steering is not given"). Lending it across processes needs the steering in the
+contract: an addition to carla-driver-interface's session (a field of its own, as
+<code>bounding_box</code> was added in 2.12), which has to stay a superset of alpasim's
+<code>VehicleDefinition</code> so that an alpasim driver and runtime still speak it unchanged.
+Until then, run stl_driver in the run's own process.</p>
 <p>A 2.x policy is handed the optical frame either way, also by autoware_carla_scenario 4.x,
 whose cameras its server translates. A revision the framework does not know fails
 <code>start_session</code> with <code>ContractError</code>, before the scenario starts.</p>
@@ -3335,8 +3352,11 @@ version the server manager reads as it starts or reuses the server
 What the controller divides by -- <code>wheelbase_m</code>,
 <code>max_steer_angle_deg</code> (or <code>_rad</code>), <code>steer_exponent</code>, <code>min_lookahead_m</code> and
 <code>velocity_lookahead_time</code> -- must be positive, and <code>max_lookahead_m</code> at least
-<code>min_lookahead_m</code>. So must <code>max_steer_rate</code> (a steering rate limit of 0 would
-not steer at all; a large one barely limits). The pedal values <code>stop_brake</code> and
+<code>min_lookahead_m</code>. So must <code>max_steer_rate</code>, if set (a steering rate limit of 0
+would not steer at all; a large one barely limits); unset (<code>null</code>, the
+default), the steer changes no faster than the vehicle follows it -- Chaos's
+steering input rate, which mini-carla follows: 2.5 /s while its magnitude
+grows or leaves 0, 5.0 /s while it falls back (<code>STEERING_INPUT_RATE_PER_S</code>). The pedal values <code>stop_brake</code> and
 <code>throttle_deadband</code> (0: no floor) and the low-pass gains <code>lpf_vel_error_gain</code>,
 <code>lpf_acc_error_gain</code>, <code>accel_lowpass_gain</code> and <code>lpf_pitch_gain</code> are in [0, 1],
 <code>min_pitch_deg</code> (or <code>_rad</code>) is at most <code>max_pitch_deg</code>, and
@@ -4652,7 +4672,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 09:26:35 UTC"><span class="timeago" datetime="2026-12-28T09:26:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 09:26:35 UTC">2026-12-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 29, 2026 12:00:24 UTC"><span class="timeago" datetime="2026-12-29T12:00:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 29, 2026 12:00:24 UTC">2026-12-29</span>
   </span>
 
     
