@@ -1909,6 +1909,19 @@ warning. So `strategy: coverage` aims at the road as at everything else: the
 buckets of junction, lane count or speed limit that earlier runs left uncovered
 come first, as far as the sweep's cases reach them.
 
+A lanelet may leave an attribute undecided: one off a junction has no
+`junction_type`, a junction lanelet no `lane_count`, an untagged one no
+`speed_limit` or `location`. A knob draws only buckets, so where some of the
+sweep's lanelets decide an attribute and others leave it undecided, each case
+drawn is also drawn undecided in it as often as in one more of its buckets
+(`junction_type`, which reaches only `intersection`: one draw in two), and a
+case drawn undecided fits only a lanelet that leaves the attribute undecided
+too. So a case drawn in a junction goes on a junction lanelet with no lane
+count, and one drawn with a lane count on a lanelet off the junction; and not
+every case is drawn in a junction because one of the sweep's lanelets is in
+one. Where every lanelet decides the same attributes, nothing is drawn
+undecided.
+
 A sweep that gives an attribute a knob itself (`odd_sample.knobs`) keeps it.
 The flaky search (`odd_sample.flaky`) draws its cases as it chooses them, none
 passed over; each goes on the lanelet in most of its buckets.

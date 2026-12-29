@@ -15,7 +15,7 @@ any other write of it (:func:`write_override`).
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 __all__ = [
     "case_lanelet",
@@ -58,10 +58,14 @@ def case_lanelet(case: Sequence[str]) -> Optional[int]:
 
 
 def fits(
-    drawn: Dict[str, str], buckets: Dict[str, str], attributes: Sequence[str]
+    drawn: Mapping[str, Optional[str]],
+    buckets: Dict[str, str],
+    attributes: Sequence[str],
 ) -> bool:
     """Whether a base case in *buckets* is in every bucket a drawn case drew
-    (*drawn*, its ``buckets``) for those of *attributes* it drew."""
+    (*drawn*, its ``buckets``) for those of *attributes* it drew.  A bucket
+    drawn as ``None`` is undecided: only a base case that leaves the
+    attribute undecided (out of *buckets*) is in it (#4435)."""
     for a in attributes:
         if a in drawn and buckets.get(a) != drawn[a]:
             return False
@@ -69,7 +73,7 @@ def fits(
 
 
 def choose_cases(
-    drawn: Sequence[Dict[str, str]],
+    drawn: Sequence[Mapping[str, Optional[str]]],
     buckets: List[Dict[str, str]],
     attributes: Sequence[str],
 ) -> Tuple[List[int], int]:
@@ -77,14 +81,15 @@ def choose_cases(
     index: one on a lanelet in every bucket the case drew for *attributes*,
     else in as many of them as any; among those, the one run least so far
     (the first of equals), so the cases are spread over as many lanelets as
-    the buckets allow.  Returns the indices and how many matched fully.
+    the buckets allow.  A bucket drawn as ``None`` is undecided, as in
+    :func:`fits`.  Returns the indices and how many matched fully.
 
     Raises ValueError if there is a drawn case but no base case."""
     chosen: List[int] = []
     uses: List[int] = [0] * len(buckets)
     full = 0
     for sample in drawn:
-        wanted: Dict[str, str] = {}
+        wanted: Dict[str, Optional[str]] = {}
         for a in attributes:
             if a in sample:
                 wanted[a] = sample[a]
