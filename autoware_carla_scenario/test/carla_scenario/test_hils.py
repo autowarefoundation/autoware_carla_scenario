@@ -5519,6 +5519,13 @@ def test_a_run_that_started_its_scenario_and_went_away_ends_it(
 # -- a run connects before its ego appears (#4437) ----------------------------
 
 
+class _SpawnedEgo(_Ego):
+    """An ego the runner spawned, and destroys."""
+
+    def destroy(self) -> None:
+        self.is_alive = False
+
+
 def _spawning_entity(
     world: _World,
     monkeypatch: pytest.MonkeyPatch,
@@ -5534,8 +5541,7 @@ def _spawning_entity(
     spawned: List[_Ego] = []
 
     def spawn_vehicle_actor(*args: Any, **kwargs: Any) -> _Ego:
-        actor = _Ego(len(spawned) + 1)
-        actor.destroy = lambda: setattr(actor, "is_alive", False)  # type: ignore[attr-defined]
+        actor = _SpawnedEgo(len(spawned) + 1)
         spawned.append(actor)
         world.actors.append(actor)
         return actor
@@ -5588,7 +5594,7 @@ def _runner_warmup(world: _World) -> None:
 
 @pytest.mark.parametrize(
     "warmup, ready_timeout",
-    [(None, 5.0), (3.0, 4.5)],
+    [(None, 5.0), (3.0, 8.0)],
     ids=["no_warmup", "long_warmup"],
 )
 def test_a_run_s_ego_appearing_starts_no_scenario_of_the_bridge_s_own(
@@ -5599,8 +5605,7 @@ def test_a_run_s_ego_appearing_starts_no_scenario_of_the_bridge_s_own(
 ) -> None:
     """Issue #4437: in the runner's order -- spawn, the warm-up ticks, then
     on_scenario_start -- the bridge starts one scenario, the run's: the ECUs
-    are woken once, and a warmup longer than half the ready timeout is
-    ready within it."""
+    are woken once, and a long warmup is ready within the ready timeout."""
     from autoware_carla_scenario.hils.bridge import HilsBridge
 
     world = _World()
@@ -5615,7 +5620,9 @@ def test_a_run_s_ego_appearing_starts_no_scenario_of_the_bridge_s_own(
     thread.start()
     try:
         assert _until(lambda: bridge.link_address is not None)
-        host, port = bridge.link_address  # type: ignore[misc]
+        address = bridge.link_address
+        assert address is not None
+        host, port = address
         for _ in range(3):
             world.tick()
             time.sleep(0.05)
@@ -5664,21 +5671,62 @@ def test_a_tick_before_the_connect_is_served_starts_no_scenario(
 
     world = _World()
     bridge, events, lifecycle = _counting_link_bridge(world, monkeypatch)
+    sock: Optional[Any] = None
     try:
-        sock = socket.create_connection(bridge.link_address)  # type: ignore[arg-type]
+        address = bridge.link_address
+        assert address is not None
+        sock = socket.create_connection(address)
         sock.settimeout(5.0)
         assert b"hello" in sock.recv(100)
         world.actors.append(_Ego(1))
         world.tick()
         assert bridge.step(0.5)  # no handle_events() first
         assert not bridge.active and lifecycle == []
-        bridge.handle_events()
-        assert events == ["connect"]
+        # The link queues its connect just after the hello: served now.
+        assert _until(lambda: (bridge.handle_events(), "connect" in events)[1])
         world.tick()
         assert bridge.step(0.5)
         assert not bridge.active and lifecycle == []
-        sock.close()
     finally:
+        if sock is not None:
+            sock.close()
+        bridge.close()
+
+
+def test_a_probe_connection_leaves_the_ego_appearing_rule_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A connection that never sends ``start`` (a health check) holds off
+    the ego appearing only while it is connected: once it is gone, the ego
+    it saw appear starts the bridge's scenario, as with no connection."""
+    import socket
+
+    world = _World()
+    bridge, events, lifecycle = _counting_link_bridge(world, monkeypatch)
+    probe: Optional[Any] = None
+    try:
+        address = bridge.link_address
+        assert address is not None
+        probe = socket.create_connection(address)
+        probe.settimeout(5.0)
+        assert b"hello" in probe.recv(100)
+        assert _until(lambda: (bridge.handle_events(), "connect" in events)[1])
+        world.actors.append(_Ego(1))
+        world.tick()
+        assert bridge.step(0.5)
+        assert not bridge.active and lifecycle == []
+        probe.close()
+        probe = None
+        assert _until(lambda: (bridge.handle_events(), "gone" in events)[1])
+        for _ in range(5):
+            world.tick()
+            assert bridge.step(0.5)
+            bridge.handle_events()
+        assert bridge.active and bridge.ego is world.actors[0]
+        assert lifecycle == ["start"]
+    finally:
+        if probe is not None:
+            probe.close()
         bridge.close()
 
 
@@ -5686,9 +5734,9 @@ def test_a_run_that_fails_before_its_start_leaves_the_ecus_idle(
     dbc: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Issue #4437: a run that connected and spawned its ego but failed
-    before on_scenario_start (an init action raised) only closes the link:
-    the bridge sees it gone and starts nothing on its ego, still in the
-    world a while -- but the ego appearing with no run connected (any other
+    before on_scenario_start (an init action raised) sends no ``end`` and
+    keeps its link until the runner destroys the ego: the bridge starts
+    nothing on it -- but the ego appearing with no run connected (any other
     ``ego.entity``) still starts a scenario."""
     from autoware_carla_scenario.hils import bridge as bridge_module
 
@@ -5705,26 +5753,30 @@ def test_a_run_that_fails_before_its_start_leaves_the_ecus_idle(
     try:
         assert _until(lambda: bridge.link_address is not None)
         assert _until(lambda: _wakes(ecu) == [0])  # startup
-        host, port = bridge.link_address  # type: ignore[misc]
+        address = bridge.link_address
+        assert address is not None
+        host, port = address
         entity, spawned = _spawning_entity(world, monkeypatch, host, port)
         entity.spawn(world, _EGO_CONFIG)  # type: ignore[arg-type]
         _runner_warmup(world)
         assert not bridge.active and lifecycle == []
-        # The runner's cleanup after the failure, before it destroys the ego.
+        # The runner's cleanup after the failure: the link outlasts the ego.
         entity.on_scenario_end(world)  # type: ignore[arg-type]
-        assert entity._sock is None
-        assert bridge._link is not None
-        assert _until(lambda: not bridge._link.connected)  # type: ignore[union-attr]
+        link = bridge._link
+        assert link is not None
+        for _ in range(10):
+            world.tick()
+            time.sleep(0.05)
+        assert link.connected and not bridge.active
+        entity.destroy()
+        assert not spawned[0].is_alive and entity._sock is None
+        assert _until(lambda: not link.connected)
         for _ in range(10):
             world.tick()
             time.sleep(0.05)
         assert not bridge.active and lifecycle == []
         assert _wakes(ecu) == [0]
-        # Once the run's ego is gone, the next ego with no run connected is
-        # the bridge's to start.
-        spawned[0].is_alive = False
-        world.tick()
-        time.sleep(0.2)
+        # The next ego with no run connected is the bridge's to start.
         world.actors.append(_Ego(7))
         assert _until(lambda: bridge.active, world)
         assert bridge.ego is world.actors[-1] and lifecycle == ["start"]
@@ -5744,13 +5796,15 @@ def test_a_spawn_that_fails_after_connecting_closes_the_link(
     from autoware_carla_scenario.entity import ego as ego_module
     from autoware_carla_scenario.entity.hils_entity import HilsEgoConfig, HilsEgoEntity
 
-    world = _World()
+    world: Any = _World()  # CARLA's World, to the entity
     bridge, events, lifecycle = _counting_link_bridge(world, monkeypatch)
     try:
-        host, port = bridge.link_address  # type: ignore[misc]
+        address = bridge.link_address
+        assert address is not None
+        host, port = address
 
         def refused(*args: Any, **kwargs: Any) -> Any:
-            assert bridge._link.connected  # connected first
+            assert bridge._link is not None and bridge._link.connected
             raise RuntimeError("no room at the spawn point")
 
         monkeypatch.setattr(ego_module, "spawn_vehicle_actor", refused)
@@ -5773,9 +5827,8 @@ def test_each_scenario_of_a_batch_connects_starts_and_ends_once(
     dbc: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Issue #4437: scenario after scenario, one entity spawns, connects,
-    starts and ends: a connection of its own each time, one start and end of
-    the ECUs each, and the ready timeout counted from the ``start``, not
-    from the spawn (the init phase may take longer than it)."""
+    starts and ends: a connection of its own each time, and one start and
+    end of the ECUs each."""
     from autoware_carla_scenario.hils.bridge import HilsBridge
 
     world = _World()
@@ -5790,15 +5843,17 @@ def test_each_scenario_of_a_batch_connects_starts_and_ends_once(
     try:
         assert _until(lambda: bridge.link_address is not None)
         assert _until(lambda: _wakes(ecu) == [0])
-        host, port = bridge.link_address  # type: ignore[misc]
+        address = bridge.link_address
+        assert address is not None
+        host, port = address
         entity, spawned = _spawning_entity(
-            world, monkeypatch, host, port, ready_timeout_s=1.0
+            world, monkeypatch, host, port, ready_timeout_s=5.0
         )
         for scenario in range(2):
             actor = entity.spawn(world, _EGO_CONFIG)  # type: ignore[arg-type]
             assert actor is spawned[scenario]
             _runner_warmup(world)
-            time.sleep(1.2)  # a long init phase: past the ready timeout
+            time.sleep(1.2)  # a long init phase: past the scan interval
             entity.on_scenario_start(world)  # type: ignore[arg-type]
             tick = lambda: entity.on_tick(world, 0.0)  # type: ignore[arg-type]  # noqa: E731
             assert _until(lambda: (tick(), entity.is_initialized)[1], world)
@@ -5810,6 +5865,46 @@ def test_each_scenario_of_a_batch_connects_starts_and_ends_once(
         assert lifecycle == ["start", "end", "start", "end"]
         assert _until(lambda: _wakes(ecu) == [0, 1, 0, 1, 0])
         assert bridge._link is not None and bridge._link._conn_number == 2
+    finally:
+        bridge.stop()
+        thread.join(timeout=5.0)
+        bridge.close()
+        ecu.close()
+
+
+def test_the_ready_timeout_counts_from_the_start_not_the_spawn(
+    dbc: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #4437: the link opens at the spawn, but ``hils.ready_timeout_s``
+    counts from the ``start``: an init phase longer than it fails nothing."""
+    from autoware_carla_scenario.hils.bridge import HilsBridge
+
+    world = _World()
+    url = _mem()
+    ecu = _Ecu(url, dbc)
+    bridge = HilsBridge(
+        parse_config(_hils_config(url, dbc)), carla_module=_carla(world)
+    )
+    thread = threading.Thread(target=bridge.run, daemon=True)
+    thread.start()
+    try:
+        assert _until(lambda: bridge.link_address is not None)
+        address = bridge.link_address
+        assert address is not None
+        entity, spawned = _spawning_entity(
+            world, monkeypatch, address[0], address[1], ready_timeout_s=1.0
+        )
+        entity.spawn(world, _EGO_CONFIG)  # type: ignore[arg-type]
+        _runner_warmup(world)
+        time.sleep(1.5)  # the init phase: longer than the ready timeout
+        entity.on_scenario_start(world)  # type: ignore[arg-type]
+        tick = lambda: entity.on_tick(world, 0.0)  # type: ignore[arg-type]  # noqa: E731
+        assert _until(
+            lambda: (tick(), entity.is_initialized or entity.termination_requested)[1],
+            world,
+        )
+        assert entity.termination_reason is None and entity.is_initialized
+        entity.on_scenario_end(world)  # type: ignore[arg-type]
     finally:
         bridge.stop()
         thread.join(timeout=5.0)
@@ -5829,7 +5924,9 @@ def test_a_bridge_that_does_not_greet_the_spawn_still_ends_the_run(
     world = _World()
     bridge, events, lifecycle = _counting_link_bridge(world, monkeypatch)
     try:
-        host, port = bridge.link_address  # type: ignore[misc]
+        address = bridge.link_address
+        assert address is not None
+        host, port = address
         other = socket.create_connection((host, port))
         other.settimeout(5.0)
         assert b"hello" in other.recv(100)

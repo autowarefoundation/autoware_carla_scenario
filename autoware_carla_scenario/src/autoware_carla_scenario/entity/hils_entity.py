@@ -285,7 +285,11 @@ class HilsEgoEntity(ExternallyDrivenEgo):
             ValueError, RuntimeError: As :meth:`EgoVehicle.spawn`; the link
                 is closed first.
         """
-        # A link an earlier spawn opened (one that was never started) goes.
+        # An actor an earlier spawn left goes first, with its link (one that
+        # was never started): EgoVehicle.spawn() would destroy() it after
+        # the new link is open, and close that.
+        if self._vehicle is not None:
+            self.destroy()
         self._close()
         self._started = False
         self._link_error = self._open_link()
@@ -384,6 +388,14 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         self._greeting = list(hello[1:])
         return None
 
+    def destroy(self) -> None:
+        """Destroy (or let go of) the ego, then close the link to the bridge
+        (a scenario's that never started, :meth:`on_scenario_end`)."""
+        try:
+            super().destroy()
+        finally:
+            self._close()
+
     def on_tick(self, world: "carla.World", elapsed: float) -> None:
         """Take what the bridge sent, and apply the ECUs' command once ready."""
         actor = self.actor
@@ -406,11 +418,15 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         steps.  A failure is logged rather than raised.
 
         A scenario that never started (the run failed between :meth:`spawn`
-        and :meth:`on_scenario_start`, or its ``start`` could not be sent)
-        only closes the link: there is nothing of its own to end, and an
-        ``end`` would end whatever else the bridge runs."""
+        and :meth:`on_scenario_start`) sends no ``end``: there is nothing of
+        its own to end, and an ``end`` would end whatever else the bridge
+        runs.  Its link stays open until :meth:`destroy`, so that the
+        bridge, which takes an ego appearing with no run connected for a
+        scenario of its own, does not take this one for it."""
         reader = self._reader
         started, self._started = self._started, False
+        if not started and reader is not None and not reader.closed:
+            return
         if (
             started
             and reader is not None
