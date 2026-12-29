@@ -23,7 +23,7 @@ from autoware_carla_scenario.authoring.builders import instantiate_action
 from autoware_carla_scenario.authoring.compiler import BuildContext, compile_document
 from autoware_carla_scenario.authoring.models import ScenarioDocument
 from autoware_carla_scenario.authoring.validator import validate_document
-from autoware_carla_scenario.control_domain import ControlDomain
+from autoware_carla_scenario.control_domain import ControlConflictError, ControlDomain
 from autoware_carla_scenario.utils.turn_indicator import (
     AUTOWARE_DISABLE,
     AUTOWARE_ENABLE_LEFT,
@@ -122,6 +122,33 @@ class TestTheAction:
             assert _lights(world) & _LOW
         set_siren_lights(actor, True)
         assert _lights(world) == _LOW | _LEFT | _SIREN
+
+    def test_lights_and_an_indicator_in_one_tick_both_apply(self) -> None:
+        """Each writes its own bits of the light state (#4441)."""
+        world = _world(0)
+        VehicleLightsAction("ego", low_beam="on").tick(world, 0.0)
+        TurnIndicatorAction("ego", TurnIndicatorState.LEFT).tick(world, 0.0)
+        assert _lights(world) == _LOW | _LEFT
+        TurnIndicatorAction("ego", TurnIndicatorState.OFF).tick(world, 0.1)
+        VehicleLightsAction("ego", high_beam="on").tick(world, 0.1)
+        assert _lights(world) == _LOW | _HIGH
+
+    def test_two_indicators_in_one_tick_conflict(self) -> None:
+        world = _world(0)
+        TurnIndicatorAction("ego", TurnIndicatorState.LEFT).tick(world, 0.0)
+        with pytest.raises(ControlConflictError, match="blinkers.*'Ego'"):
+            TurnIndicatorAction("ego", TurnIndicatorState.OFF, label="blinkers").tick(
+                world, 0.0
+            )
+        assert _lights(world) == _LEFT
+
+    def test_the_same_light_twice_in_one_tick_conflicts(self) -> None:
+        world = _world(0)
+        VehicleLightsAction("ego", low_beam="on", fog="on").tick(world, 0.0)
+        VehicleLightsAction("ego", high_beam="on").tick(world, 0.0)
+        with pytest.raises(ControlConflictError):
+            VehicleLightsAction("ego", fog="off").tick(world, 0.0)
+        assert _lights(world) == _LOW | _HIGH | _FOG
 
     def test_takes_the_lighting_domain(self) -> None:
         action = VehicleLightsAction("npc1", low_beam="on")

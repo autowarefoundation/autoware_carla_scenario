@@ -256,3 +256,66 @@ class TestRunsThatHandOff:
         ]
         execution = AdversarialExecution("npc", path)
         assert execution._follow._claims_control is False
+
+
+LIGHTS = ControlDomain.LIGHTING
+
+
+class _Bits(_Command):
+    """A lighting command writing *bits* of the entity's light state."""
+
+    def __init__(self, label: str, bits: int, **kwargs: Any) -> None:
+        super().__init__(label, (LIGHTS,), **kwargs)
+        self.bits = bits
+
+    def _control_bits(self, domain: ControlDomain) -> int:
+        return self.bits
+
+
+class TestTheDomainInParts:
+    """A domain is taken in parts, by the bits an action writes (#4441)."""
+
+    def test_disjoint_bits_share_a_tick(self) -> None:
+        _Bits("beams", 0b01).tick(None, 0.0)
+        _Bits("blink", 0b10).tick(None, 0.0)
+
+    def test_shared_bits_in_a_tick_conflict(self) -> None:
+        _Bits("beams", 0b011).tick(None, 0.0)
+        with pytest.raises(ControlConflictError) as raised:
+            _Bits("high", 0b110).tick(None, 0.0)
+        assert raised.value.domain is LIGHTS
+        assert raised.value.holder == "_Bits 'beams'"
+
+    def test_the_whole_domain_meets_any_part(self) -> None:
+        _Bits("beams", 0b01).tick(None, 0.0)
+        with pytest.raises(ControlConflictError):
+            _Command("all", (LIGHTS,)).tick(None, 0.0)
+
+    def test_no_bits_take_nothing(self) -> None:
+        _Bits("nothing", 0).tick(None, 0.0)
+        assert control_holder("npc", LIGHTS, 0.0) is None
+        _Command("all", (LIGHTS,)).tick(None, 0.0)
+
+    def test_a_running_part_blocks_only_its_bits(self) -> None:
+        switch = _Switch()
+        running = _Bits("blink", 0b10, until=switch)
+        running.tick(None, 0.0)
+        _Bits("beams", 0b01).tick(None, 0.0)
+        _Bits("beams2", 0b01).tick(None, 1.0)
+        with pytest.raises(ControlConflictError, match="blink2.*blink"):
+            _Bits("blink2", 0b10).tick(None, 1.0)
+        assert control_holder("npc", LIGHTS, 1.0) == "_Bits 'blink'"
+        switch.on = True
+        running.tick(None, 1.1)
+        _Bits("blink3", 0b10).tick(None, 1.2)
+
+    def test_an_override_stops_only_a_holder_of_the_same_bits(self) -> None:
+        beams = _Bits("beams", 0b01, until=_Switch())
+        blink = _Bits("blink", 0b10, until=_Switch())
+        beams.tick(None, 0.0)
+        blink.tick(None, 0.0)
+        _Bits("hazard", 0b10, overrides=True).tick(None, 1.0)
+        assert blink.state is ActionState.COMPLETE
+        assert beams.state is not ActionState.COMPLETE
+        with pytest.raises(ControlConflictError, match="beams"):
+            _Bits("beams2", 0b01).tick(None, 1.0)
