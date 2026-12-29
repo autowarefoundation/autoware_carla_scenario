@@ -1019,7 +1019,15 @@ def _with_relations_holding(
 #: The overrides of a route case that say where it stands among the others
 #: (:func:`expand_route`), left out of its draws' seed so that a case keeps
 #: its values when the map gains or loses another match (#2607).
-_UNSEEDED_KEYS = frozenset({"scenario.route.index", "scenario.route.case_count"})
+#: ``scenario.route.kerb_offset_m`` is the match's own, measured on the map:
+#: left out so that a sweep that starts measuring it draws as before.
+_UNSEEDED_KEYS = frozenset(
+    {
+        "scenario.route.index",
+        "scenario.route.case_count",
+        "scenario.route.kerb_offset_m",
+    }
+)
 
 
 def _with_distribution_draws(
@@ -2429,7 +2437,8 @@ def _route_placer(
         kerb_pass_fits,
         road_users_fit,
     )
-    from ..route.positions import route_anchor_s  # noqa: PLC0415
+    from ..route.model import KERB_OFFSET_KEY  # noqa: PLC0415
+    from ..route.positions import kerb_offset_m, route_anchor_s  # noqa: PLC0415
 
     excluded = _excluded_overrides({"exclude": exclude})
 
@@ -2510,6 +2519,30 @@ def _route_placer(
             values["ego.goal_s"] = round(goal[1], 4)
         for key, value in match.to_config().items():
             values[f"scenario.route.{key}"] = value
+        if spec.kerb_offset:
+            try:
+                offset = kerb_offset_m(
+                    frame, spec.ego_spawn_s, route_anchor_s(frame, "segment:0:end")
+                )
+            except ValueError as exc:
+                logger.log(
+                    logging.DEBUG if quiet else logging.INFO,
+                    "Route match %s shows no kerb to measure (%s); skipping it.",
+                    list(match.lanelet_ids),
+                    exc,
+                )
+                return None
+            if offset is None:
+                logger.log(
+                    logging.DEBUG if quiet else logging.INFO,
+                    "Route match %s has no lane between the ego's spawn and the "
+                    "end of its first segment to measure the kerb on; skipping it.",
+                    list(match.lanelet_ids),
+                )
+                return None
+            # Written with ``++``: a package exported before the key existed
+            # declares no such key (as DRAWN_PARAMS_KEY).
+            values[f"++{KERB_OFFSET_KEY}"] = round(offset, 4)
         timeout = spec.timeout_seconds(match)
         if timeout is not None:
             # The route's own timeout (sweep.route.timeout): its time at the

@@ -60,6 +60,7 @@ __all__ = [
     "forks_off_route",
     "junction_centre",
     "junction_traffic_lights",
+    "kerb_offset_m",
     "kerb_room",
     "paths_from_left",
     "resolve_route_pose",
@@ -956,10 +957,69 @@ def _roadside(
     s = route_base_s(frame, pose.anchor, ego_s) + pose.ds
     lanelet_id, along = _past_end_one_way(frame, s)
     lanelet = frame.map.laneletLayer[lanelet_id]
+    heading = _heading_at(_centreline(lanelet), along)
+    kerb = _kerb(frame, lanelet, along, pose.side, s)
+    kx, ky, nx, ny = kerb[2], kerb[3], kerb[4], kerb[5]
+    distance = float(pose.kerb_distance)
+    return MapPose(
+        kx + nx * distance,
+        ky + ny * distance,
+        None if pose.yaw is None else heading + float(pose.yaw),
+    )
+
+
+def kerb_offset_m(
+    frame: RouteFrame, start_s: float, end_s: float, side: str = KERB_SIDE
+) -> Optional[float]:
+    """The largest distance (m) from the route's centreline to the kerb on
+    *side*, as a roadside pose finds the kerb (:func:`_kerb`), over route s
+    *start_s* to *end_s*: at each point of the centreline of a lanelet of
+    the route there (the map's own points, as :func:`~.frame.kerb_pass_fits`
+    walks them), outside junctions.  ``None`` when the stretch holds no such
+    point.
+
+    A roadside pose ``kerb_distance`` from the kerb stands this far less
+    that distance from the route's centreline, or nearer: what a sweep's
+    relations read as ``scenario.route.kerb_offset_m``
+    (:attr:`~.model.RouteSearchSpec.kerb_offset`).
+
+    Raises:
+        ValueError: As :func:`_kerb` does, at a point where the map shows no
+            kerb on *side*.
+    """
+    features = frame.features
+    widest: Optional[float] = None
+    for index, lanelet in enumerate(frame.lanelets):
+        if features.is_junction(lanelet):
+            continue
+        points = _centreline(lanelet)
+        along = 0.0
+        for i, (x, y) in enumerate(points):
+            if i:
+                along += math.hypot(x - points[i - 1][0], y - points[i - 1][1])
+            s = frame._offsets[index] + along
+            if s < start_s - 1e-9 or s > end_s + 1e-9:
+                continue
+            px, py, kx, ky, _nx, _ny = _kerb(frame, lanelet, along, side, s)
+            offset = math.hypot(kx - px, ky - py)
+            widest = offset if widest is None else max(widest, offset)
+    return widest
+
+
+def _kerb(
+    frame: RouteFrame, lanelet: ConstLanelet, along: float, pose_side: str, s: float
+) -> tuple[float, float, float, float, float, float]:
+    """``(x, y, kx, ky, nx, ny)``: the point *along* metres along *lanelet*'s
+    centreline (route s *s*), the kerb on *pose_side* abreast of it, and the
+    unit normal from the point out to the kerb.
+
+    Raises:
+        ValueError: If the map shows no road edge on that side there.
+    """
     points = _centreline(lanelet)
     x, y = _point_at(points, along)
     heading = _heading_at(points, along)
-    side = frame.features.placement_side(pose.side, lanelet, along)
+    side = frame.features.placement_side(pose_side, lanelet, along)
     edge = frame.features.abreast(frame.features.outermost(lanelet, side, x, y), x, y)
     opposite = frame.features.opposite_abreast(lanelet, x, y)
     if opposite is not None and opposite[1] == side:
@@ -1002,12 +1062,7 @@ def _roadside(
             break
         out = _exit_along(road, kx, ky, nx, ny)
         kx, ky = kx + nx * out, ky + ny * out
-    distance = float(pose.kerb_distance)
-    return MapPose(
-        kx + nx * distance,
-        ky + ny * distance,
-        None if pose.yaw is None else heading + float(pose.yaw),
-    )
+    return x, y, kx, ky, nx, ny
 
 
 #: How far (m) past the kerb a roadside pose looks for a road lanelet it is
