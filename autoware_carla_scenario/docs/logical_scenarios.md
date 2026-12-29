@@ -1990,6 +1990,10 @@ actions:
   or an entity that can be disabled -- `enabled: false`, or an expression --
   from outside what is dropped with it: a reference in the entity's own
   actions, or in an action switched by the same `enabled`, is not warned of.
+  A route vertex's `ref=` (the entity its `gap=` is measured from) is such a
+  reference, in a Spawn card's route pose, a Set Goal card's route vertices
+  or a condition's place alike: where the entity is left out, the gap has no
+  box to be measured from and nothing is placed there (#4411).
   A disabled entity's or action's card is still validated as any card is,
   but for the kind of its actor.
 * The editor offers *Enabled* on every action card and on every entity card

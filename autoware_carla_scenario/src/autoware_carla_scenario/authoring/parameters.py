@@ -422,6 +422,15 @@ def is_expression(value: Any) -> bool:
     return match is not None and not is_hydra_reference(match.group(1))
 
 
+def mask_placeholders(text: str, mask: str) -> str:
+    """*text* with each ``${...}`` in it -- an expression or a Hydra
+    interpolation, found as :func:`substitute` finds them -- replaced by
+    *mask*: for reading the rest of a text (its ``key=value`` pairs, say)
+    before its expressions are resolved, an expression with blanks or commas
+    in it then splitting nothing."""
+    return _PLACEHOLDER.sub(lambda _match: mask, text)
+
+
 def has_expression(value: Any) -> bool:
     """Whether *value* -- a text, or a list or mapping holding texts -- holds
     a ``${expr}`` anywhere."""
