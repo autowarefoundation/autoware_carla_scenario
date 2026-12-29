@@ -218,3 +218,29 @@ def test_on_some_case_keeps_what_master_kept(seed: int) -> None:
     )
     got = expand._on_some_case(_Sampler(drawn), wanted, buckets, attributes)
     assert [id(s) for s in got] == [id(s) for s in expected]
+
+
+# -- An undecided bucket (#4435) ---------------------------------------------
+
+
+def test_a_bucket_drawn_undecided_fits_only_a_case_that_leaves_it_out() -> None:
+    attributes = ["junction", "lanes"]
+    junction = {"junction": "yes"}
+    road = {"lanes": "2"}
+
+    assert fits({"junction": None, "lanes": "2"}, road, attributes)
+    assert not fits({"junction": None, "lanes": "2"}, junction, attributes)
+    assert fits({"junction": "yes", "lanes": None}, junction, attributes)
+    assert not fits({"junction": "yes", "lanes": None}, road, attributes)
+
+
+def test_a_case_drawn_undecided_goes_on_a_case_that_leaves_it_out() -> None:
+    attributes = ["junction", "lanes"]
+    buckets = [{"junction": "yes"}, {"lanes": "2"}, {"lanes": "4"}]
+    drawn = [
+        {"junction": None, "lanes": "4"},
+        {"junction": "yes", "lanes": None},
+        {"junction": None, "lanes": "2"},
+    ]
+
+    assert choose_cases(drawn, buckets, attributes) == ([2, 0, 1], 3)

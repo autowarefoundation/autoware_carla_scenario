@@ -1909,9 +1909,31 @@ warning. So `strategy: coverage` aims at the road as at everything else: the
 buckets of junction, lane count or speed limit that earlier runs left uncovered
 come first, as far as the sweep's cases reach them.
 
+A lanelet may leave an attribute undecided: one off a junction has no
+`junction_type`, a junction lanelet no `lane_count`, an untagged one no
+`speed_limit` or `location`. A knob draws only buckets, so the sweeper draws
+undecided itself, where the sweep's lanelets differ in what they decide in
+kind and not only for want of a tag. Each lanelet decides a set of the
+attributes; a maximal one decides a set no other lanelet's holds more than.
+An attribute that a maximal lanelet leaves out is drawn undecided in
+`1 / (n + 1)` of the draws, `n` being the buckets its knob reaches -- as if
+undecided were one more of them (`junction_type`, which reaches only
+`intersection`: one draw in two, before the draws no lanelet fits are passed
+over, so the share of the cases kept depends on the other attributes too).
+A case drawn undecided fits only a lanelet that leaves the attribute
+undecided too, and then the cases go on maximal lanelets only. So a case drawn in
+a junction goes on a junction lanelet, one drawn with a lane count on a
+lanelet off the junction, and not every case is drawn in a junction because
+one of the sweep's lanelets is in one. A lanelet that decides less than
+another -- an untagged speed limit, or no reading at all, as for a lanelet
+the map lacks -- makes nothing undecided and takes no case drawn undecided. Where some lanelet
+decides every attribute with a knob, nothing is drawn undecided and the
+cases are drawn and placed as before.
+
 A sweep that gives an attribute a knob itself (`odd_sample.knobs`) keeps it.
 The flaky search (`odd_sample.flaky`) draws its cases as it chooses them, none
-passed over; each goes on the lanelet in most of its buckets.
+passed over; each goes on the lanelet in most of its buckets, undecided ones
+included as above.
 
 ### How a case is drawn
 

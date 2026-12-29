@@ -2460,6 +2460,224 @@ def test_too_few_fitting_draws_go_on_the_nearest_case(caplog) -> None:
     assert "Only 1 of 40" in caplog.text
 
 
+# A lanelet leaves some attributes undecided -- junction_type off a junction,
+# lane_count in one -- and a knob draws only buckets: drawn in a junction and
+# with a lane count, no case fit any lanelet (#4435).
+
+
+def _placed(monkeypatch) -> list[tuple[dict[str, Any], dict[str, str]]]:
+    """Each drawn case's buckets as it is put on a case, and that case's
+    buckets, as expand chooses them."""
+    from autoware_carla_scenario.sweeper import expand as expand_module
+
+    placed: list[tuple[dict[str, Any], dict[str, str]]] = []
+    choose = expand_module._choose_cases
+
+    def spy(drawn: Any, buckets: Any, attributes: Any) -> Any:
+        indices, full = choose(drawn, buckets, attributes)
+        placed.extend((dict(d), buckets[i]) for d, i in zip(drawn, indices))
+        return indices, full
+
+    monkeypatch.setattr(expand_module, "_choose_cases", spy)
+    return placed
+
+
+def _on_its_lanelet(drawn: dict[str, Any], on: dict[str, str]) -> bool:
+    """Whether a case drawn in *drawn* (``None``: undecided) is on a lanelet
+    in *on* in every bucket: an undecided one on a lanelet leaving it out."""
+    return all(on.get(a) == label for a, label in drawn.items())
+
+
+@pytest.fixture(scope="module")
+def nishishinjuku_map() -> Any:
+    from autoware_carla_scenario.sweeper.map_loader import load_lanelet2_map
+
+    data = Path(__file__).resolve().parents[3] / "data"
+    return load_lanelet2_map(
+        data / "nishishinjuku.osm", data / "nishishinjuku_carla.xodr"
+    )
+
+
+def test_picks_that_decide_other_attributes_each_fit_a_case(
+    monkeypatch, caplog, nishishinjuku_map: Any
+) -> None:
+    from autoware_carla_scenario.sweeper import expand as expand_module
+
+    # 203 (4 lanes), the junction lanelet 411 and 207 (2 lanes): 411 has no
+    # lane count, the other two no junction type.
+    picks = [203, 411, 207]
+    monkeypatch.setattr(
+        expand_module,
+        "_lanelet_cases",
+        lambda sweep, lanelet_map: (
+            [[f"ego.spawn_lanelet_id={p}"] for p in picks],
+            list(picks),
+        ),
+    )
+    placed = _placed(monkeypatch)
+    sweep = {
+        "constraints": {"ego.spawn_lanelet_id": [{}]},
+        "odd_sample": {"count": 12, "seed": 3},
+    }
+
+    with caplog.at_level("INFO"):
+        cases = expand_sweep(sweep, nishishinjuku_map, (), odd="default")
+
+    assert len(cases) == len(placed) == 12
+    # Every case is on a lanelet in every bucket it was drawn in.
+    assert all(_on_its_lanelet(d, on) for d, on in placed)
+    assert "fit a lanelet" not in caplog.text
+    assert "12 of 12 on a lanelet in every bucket drawn" in caplog.text
+    # Drawn only in buckets some pick is in; and each pick in turn.
+    reached = {(a, b) for _d, on in placed for a, b in on.items()}
+    for drawn, _on in placed:
+        assert {(a, b) for a, b in drawn.items() if b is not None} <= reached
+    assert {c[0] for c in cases} == {f"ego.spawn_lanelet_id={p}" for p in picks}
+    # Each records its own lanelet's buckets: no lane count in the junction.
+    for case in cases:
+        recorded = {a.rsplit(".", 1)[-1] for a in _drawn(case)}
+        junction = case[0] == "ego.spawn_lanelet_id=411"
+        assert ("junction_type" in recorded) is junction
+        assert ("lane_count" in recorded) is not junction
+
+
+def test_one_junction_among_many_picks_is_not_drawn_for_every_case(
+    monkeypatch,
+) -> None:
+    # One junction, which says nothing of the speed limit, and nine lanelets
+    # that say nothing of the junction.
+    buckets = [{"scenery.junction": "true"}] + [
+        {"scenery.speed_limit": "[30, 60)" if i % 2 else "[0, 30)"} for i in range(9)
+    ]
+    _on_road(monkeypatch, buckets)
+    placed = _placed(monkeypatch)
+    sweep = {
+        "constraints": {"ego.spawn_lanelet_id": [{}]},
+        "odd_sample": {"count": 60, "seed": 4},
+    }
+
+    cases = expand_sweep(sweep, object(), (), odd=_road_odd())
+
+    junction = [d.get("scenery.junction") == "true" for d, _on in placed]
+    assert 0 < sum(junction) < len(junction)
+    assert all(_on_its_lanelet(d, on) for d, on in placed)
+    on_junction = [c[0] == "ego.spawn_lanelet_id=1" for c in cases]
+    assert on_junction == junction
+    # And the records say so: a junction case alone records the junction.
+    for case, is_junction in zip(cases, on_junction):
+        recorded = _drawn(case)
+        assert ("scenery.junction" in recorded) is is_junction
+        assert ("scenery.speed_limit" in recorded) is not is_junction
+
+
+def test_picks_that_decide_the_same_attributes_are_drawn_as_before(
+    monkeypatch,
+) -> None:
+    from autoware_carla_scenario.sweeper import expand as expand_module
+
+    def undecided(*args: Any) -> Any:
+        raise AssertionError("no attribute is undecided")
+
+    # raising=False: master, which this pins, has no _road_drawn.
+    monkeypatch.setattr(expand_module, "_road_drawn", undecided, raising=False)
+    _on_road(
+        monkeypatch,
+        [
+            {"scenery.junction": "true", "scenery.speed_limit": "[30, 60)"},
+            {"scenery.junction": "false", "scenery.speed_limit": "[30, 60)"},
+            {"scenery.junction": "false", "scenery.speed_limit": "[0, 30)"},
+        ],
+    )
+    sweep = {
+        "constraints": {"ego.spawn_lanelet_id": [{}]},
+        "odd_sample": {"count": 12, "seed": 3},
+    }
+
+    cases = expand_sweep(sweep, object(), (), odd=_road_odd())
+
+    # The lanelets and records drawn before #4435.
+    assert [int(c[0].rsplit("=", 1)[1]) for c in cases] == MASTER_LANELETS
+    assert [
+        (_drawn(c)["scenery.junction"], _drawn(c)["environment.rain"]) for c in cases
+    ] == MASTER_RECORDS
+
+
+def test_an_attribute_a_maximal_pick_leaves_out_is_undecided_by_a_bucket_s_share() -> (
+    None
+):
+    from autoware_carla_scenario.sweeper.expand import _undecided_shares
+
+    knobs = {
+        "a": {"values": {"x": "x"}},
+        "b": {"values": {"1": [0.0, 1.0], "2": [1.0, 2.0]}},
+        "c": {"values": {"y": "y"}},
+    }
+    # Two maximal sets, {a, c} and {b, c}; {c} and {} are neither.
+    buckets = [{"a": "x", "c": "y"}, {"b": "1", "c": "y"}, {"c": "y"}, {}]
+
+    assert _undecided_shares(buckets, knobs) == ({"a": 1 / 2, "b": 1 / 3}, [0, 1])
+    # A pick deciding every attribute: nothing undecided, every pick placed.
+    full = [{"a": "x", "b": "1", "c": "y"}, {"c": "y"}, {}]
+    assert _undecided_shares(full, knobs) == ({}, [0, 1, 2])
+
+
+@pytest.mark.parametrize(
+    "deficient",
+    [
+        pytest.param({"scenery.junction": "false"}, id="untagged-speed-limit"),
+        pytest.param({}, id="not-on-the-map"),
+    ],
+)
+def test_a_pick_short_of_a_tag_takes_no_case_as_before(
+    monkeypatch, deficient: dict[str, str]
+) -> None:
+    # Nine picks decide both, one decides less (no speed limit tag, or no
+    # reading at all), one is a junction: some pick decides every attribute,
+    # so nothing is drawn undecided and the deficient pick, which no case
+    # fits, runs none -- as before #4435's fix.
+    buckets = (
+        [
+            {
+                "scenery.junction": "false",
+                "scenery.speed_limit": "[30, 60)" if i % 2 else "[0, 30)",
+            }
+            for i in range(9)
+        ]
+        + [deficient]
+        + [{"scenery.junction": "true", "scenery.speed_limit": "[30, 60)"}]
+    )
+    _on_road(monkeypatch, buckets)
+    sweep = {
+        "constraints": {"ego.spawn_lanelet_id": [{}]},
+        "odd_sample": {"count": 200, "seed": 4},
+    }
+
+    cases = expand_sweep(sweep, object(), (), odd=_road_odd())
+
+    assert len(cases) == 200
+    assert not any(c[0] == "ego.spawn_lanelet_id=10" for c in cases)
+    assert all("scenery.speed_limit" in _drawn(c) for c in cases)
+
+
+#: Where the picks of test_picks_that_decide_the_same_attributes_are_drawn_as_
+#: before put their cases, and what those record, before #4435.
+MASTER_LANELETS = [2, 3, 2, 2, 1, 2, 2, 1, 1, 1, 1, 1]
+MASTER_RECORDS = [
+    ("false", "none"),
+    ("false", "moderate"),
+    ("false", "none"),
+    ("false", "light"),
+    ("true", "light"),
+    ("false", "moderate"),
+    ("false", "none"),
+    ("true", "none"),
+    ("true", "light"),
+    ("true", "light"),
+    ("true", "heavy"),
+    ("true", "none"),
+]
+
+
 def test_a_derived_attribute_gets_no_knob_of_its_own() -> None:
     from autoware_carla_scenario.sweeper.expand import _map_knobs
 
