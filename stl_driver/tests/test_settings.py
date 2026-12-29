@@ -290,6 +290,7 @@ def test_each_vehicle_has_its_own_box_tracking_error():
     assert Limits().ego_tracking_error_m is None
     assert ego_tracking_error_m("vehicle.fuso.mitsubishi") == 0.187
     assert ego_tracking_error_m("vehicle.mini.cooper") == 0.124
+    assert ego_tracking_error_m("vehicle.lincoln.mkz") == 0.340
     with pytest.raises(KeyError, match=r"vehicle\.tesla\.model3 is not measured.*position"):
         ego_tracking_error_m("vehicle.tesla.model3")
     with pytest.raises(TypeError):
@@ -306,6 +307,7 @@ def test_the_response_time_is_reckoned_from_the_session_and_the_vehicles_lag():
     limits = Limits()
     assert limits.rss_response_s is None and limits.actuation_lag_s is None
     assert actuation_lag_s("vehicle.fuso.mitsubishi") == ACTUATION_LAG_S["vehicle.fuso.mitsubishi"]
+    assert actuation_lag_s("vehicle.lincoln.mkz") == 0.045
     with pytest.raises(KeyError, match=r"vehicle\.tesla\.model3 is not measured.*latency"):
         actuation_lag_s("vehicle.tesla.model3")
     timed = replace(limits, replan_period_s=0.1, tick_s=0.05, actuation_lag_s=0.07)
@@ -473,6 +475,7 @@ def test_each_vehicle_has_its_own_tracking_error():
     assert Limits().accel_tracking_error_mps2 is None
     assert accel_tracking_error_mps2("vehicle.mini.cooper") == 0.047
     assert accel_tracking_error_mps2("vehicle.fuso.mitsubishi") == 0.037
+    assert accel_tracking_error_mps2("vehicle.lincoln.mkz") == 0.032
     with pytest.raises(KeyError, match=r"vehicle\.tesla\.model3 is not measured.*accel"):
         accel_tracking_error_mps2("vehicle.tesla.model3")
     with pytest.raises(TypeError):
