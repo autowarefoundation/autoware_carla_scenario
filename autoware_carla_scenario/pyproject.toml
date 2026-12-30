@@ -370,5 +370,3 @@ scenario-t4scene = "autoware_carla_scenario.t4_scene.__main__:main"
 scenario-wosac = "autoware_carla_scenario.wosac.__main__:main"
 # Draw runs' trajectory logs as bird's-eye MP4 videos (docs/usage.md, "As a video").
 scenario-video = "autoware_carla_scenario.trajectory_video:main"
-# Run a driver policy in AlpaSim (docs/tutorial_autoe2e_alpasim.md).
-scenario-alpasim = "autoware_carla_scenario.alpasim:main"
