@@ -152,9 +152,10 @@ tolerance when it was not given and the cases' logs have different ticks
 | 130 | Ctrl-C |
 
 The first line counts the cases and, for each side, how many passed of those
-it ran: `passed: base 2/3, candidate 1/3`. Only an interrupted batch's
-pending cases are left out of those run; a job or a run that left no result
-(it crashed, or was killed) ran, and is counted. An `invalid` case ran but
+it ran: `passed: base 2/3, candidate 1/3`. Only a batch's pending cases (an
+interrupted batch's, or a SLURM or `launcher.jobs` batch's not finished yet)
+are left out of those run; a job or a run that left no result (it crashed, or
+was killed) ran, and is counted. An `invalid` case ran but
 neither passed nor failed, so it is in the count of those run, and the side's
 `invalid` cases follow it when there is one (`base 1/3 (1 invalid)`). A side
 none of whose cases passed or failed -- each raised, left no result, or was
