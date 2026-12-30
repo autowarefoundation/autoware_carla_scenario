@@ -1199,12 +1199,25 @@ A key the config interpolates from another
 (`scenario.lead_speed_kmh: ${scenario.ego_speed_kmh}`) reads as the case's
 run resolves it: from the case's value of the key it is interpolated from,
 when the case sets that one. This holds for `relations`, `tags`, `derived`
-and a route search's expressions alike. One interpolated from a key set only
-after it is read cannot be read so, and is refused, naming both keys: a key a
-distribution draws, for `relations`, `derived` and a route search; its own
-or a later `derived` key, for a `derived` term; and a key the lanelet cases,
-the route's matches or the ODD sample set, for a `derived` term. `tags` are
-read last, so they read every key of the case.
+and a route search's expressions alike. The interpolation is followed
+through other keys and into a resolver's arguments
+(`${oc.select:scenario.ego_speed_kmh,0}` reads `scenario.ego_speed_kmh`).
+A key the case sets itself (a grid key, a derived or drawn one, a binding, a
+route match's, the ODD sample's, an override of the run) reads the case's
+value, whatever the config interpolates it from. A key read from the config
+that is interpolated from a key set only after it is read cannot be read so,
+and is refused, naming both keys:
+
+- for `relations`, `derived` and a route search, a key a distribution draws;
+- for a `derived` term, its own or a later `derived` key, or a key the
+  lanelet cases, the route's matches or the ODD sample set.
+
+`tags` are read last, so they read every key of the case. A key whose
+interpolation names its key by another (`${scenario.${scenario.which}}`) is
+refused when a case reads it: which key it reads is not known before the run. A key
+interpolated from inside a config group that a case selects (`traffic=sumo`
+in a case's overrides) reads the composed config's group: the sweep does not
+compose the case's groups.
 
 An expression is made of keys (`a.b.c`), numbers, strings, `True`, `False`,
 `+ - * /`, `abs()`, `min()`, `max()`, the comparisons `< <= > >= == !=`

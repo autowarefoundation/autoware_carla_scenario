@@ -54,7 +54,6 @@ test suite fanning them out over a cluster.
 
 from __future__ import annotations
 
-import copy
 import dataclasses
 import difflib
 import logging
@@ -68,6 +67,7 @@ from typing import (
     Any,
     Callable,
     Collection,
+    Iterable,
     Mapping,
     NamedTuple,
     Optional,
@@ -107,9 +107,16 @@ from .grid import (
     Grid,
     case_values,
     config_interpolated,
+    config_sources,
     config_under,
     number_text,
     parse_grid,
+)
+from .interpolation import (
+    DynamicInterpolation,
+    Interpolations,
+    parsed_override,
+    reads_interpolation,
 )
 from .overridden import overridden_message as _overridden_message
 from .relations import (
@@ -345,12 +352,11 @@ def expand_sweep(
         odd_sample = {**odd_sample, "seed": run_seed}
     relations = parse_relations(sweep.get("relations"))
     solver = RelationSolver(relations, distributions) if relations else None
-    _refuse_late_interpolations(grid, distributions, solver, config_value)
     distinct = _distinct_keys(sweep.get("distinct"))
     run_overrides = [*arguments, *composed]
     # The grid's combinations, each the overrides it sets (one empty
     # combination without a grid).
-    combos = _grid_combinations(grid, run_overrides, config_value)
+    combos = _grid_combinations(grid, run_overrides, config_value, distributions)
     if distinct and not grid.empty:
         # Cases of one lanelet in two combinations are two cases.
         distinct = [*distinct, *grid.enumerated, *grid.derived]
@@ -392,6 +398,7 @@ def expand_sweep(
             base_cases,
             "the lanelet cases (their target key or bindings)",
             config_value,
+            run_overrides,
         )
         # Every lanelet case in every combination of the grid.
         base_cases = [[*case, *combo] for combo in combos for case in base_cases]
@@ -537,6 +544,9 @@ class _Defaulted:
     def interpolated(self, key: str) -> bool:
         return config_interpolated(self._config_value, key)
 
+    def sources(self, key: str, candidates: Sequence[str]) -> list[str]:
+        return config_sources(self._config_value, key, candidates)
+
     def under(self, overrides: Sequence[str]) -> Callable[[str], Any]:
         config = config_under(self._config_value, overrides)
         return lambda key: self._read(config, key)
@@ -565,15 +575,22 @@ def _grid_combinations(
     grid: Grid,
     arguments: Sequence[str],
     config_value: Callable[[str], Any] | None,
+    drawn: Collection[str] = (),
 ) -> list[list[str]]:
     """The overrides each combination of *grid* sets (:meth:`.grid.Grid.combinations`):
     its enumerated values, then its derived keys.  One empty combination
     when the grid enumerates and derives nothing.
 
+    A derived term reads a key the config interpolates from an enumerated
+    or earlier derived key as its combination's run resolves it (#4481).
+
     Raises:
         ValueError: If one of *arguments* sets a key the grid sets (the run
             would follow it while the case said otherwise), or a derived
-            key does not evaluate.
+            key does not evaluate, or a derived term reads, from the config,
+            a key it interpolates from one set only after the term is
+            worked out: a key of *drawn* (those a distribution draws), the
+            term's own or a later derived key.
     """
     keys = {*grid.enumerated, *grid.derived}
     clash = _clashes(keys, arguments)
@@ -584,59 +601,36 @@ def _grid_combinations(
             "with sweep.case_tags_filter, or drop the override)"
         )
     names = sorted({key for term in grid.derived.values() for key in term.keys})
+    # A key an argument sets, the combination or an earlier derived key
+    # reads as the case's own value.
+    argued = {_override_key(o) for o in arguments}
+    derived = list(grid.derived)
+    for at, term in enumerate(grid.derived.values()):
+        set_before = {*grid.enumerated, *derived[:at], *argued}
+        _refuse_interpolated_from(
+            [k for k in term.keys if k not in set_before],
+            [*sorted(drawn), *derived[at:]],
+            config_value,
+            term.label,
+            "which is drawn or derived after it",
+        )
     value_of = case_values(names, arguments, config_value, grid.defaults)
     value_in: Callable[[Sequence[tuple[str, float]]], Callable[[str], Any]] | None
     value_in = None
     if any(config_interpolated(config_value, key) for key in names):
         # A key the config interpolates from one the combination sets reads
         # as the case's run resolves it (#4481).
+        # The combination's own keys are read from it (Grid.combinations),
+        # so only the config is read under its overrides.
         def value_in(pairs: Sequence[tuple[str, float]]) -> Callable[[str], Any]:
             combo = [f"{key}={number_text(value)}" for key, value in pairs]
-            return case_values(names, [*combo, *arguments], config_value, grid.defaults)
+            config = config_under(config_value, [*combo, *arguments])
+            return case_values(names, arguments, config, grid.defaults)
 
     return [
         [f"{key}={number_text(value)}" for key, value in pairs]
         for pairs in grid.combinations(value_of, value_in)
     ]
-
-
-def _refuse_late_interpolations(
-    grid: Grid,
-    distributions: Mapping[str, Any],
-    solver: RelationSolver | None,
-    config_value: Callable[[str], Any] | None,
-) -> None:
-    """Refuse a derived term, or a relation, reading a key the config
-    interpolates from one set only after it is read (#4481): a derived term
-    reads the key as its combination's run resolves it (the enumerated
-    values and the earlier derived keys applied), not from a key a
-    distribution draws, its own or a later derived key; a relation reads it
-    as its case's run does, not from a key a distribution draws -- as
-    reading such a key itself is refused (:func:`.grid.parse_grid`).
-
-    Raises:
-        ValueError: Naming the reader, the key and what it is interpolated
-            from.
-    """
-    drawn = sorted(distributions)
-    derived = list(grid.derived)
-    for at, (key, term) in enumerate(grid.derived.items()):
-        set_before = {*grid.enumerated, *derived[:at]}
-        _refuse_interpolated_from(
-            [k for k in term.keys if k not in set_before],
-            [*drawn, *derived[at:]],
-            config_value,
-            term.label,
-            "which is drawn or derived after it",
-        )
-    if solver is not None:
-        _refuse_interpolated_from(
-            solver.constant_keys,
-            drawn,
-            config_value,
-            "sweep.relations",
-            "which a distribution draws after the relations are judged",
-        )
 
 
 def _route_cases(
@@ -693,16 +687,18 @@ def _route_cases(
                 "draws after the route is searched; enumerate it (type: values) "
                 "or derive it instead"
             )
-        _refuse_interpolated_from(
-            sorted(keys.values()),
-            sorted(drawn),
-            config_value,
-            "sweep.route",
-            "which a distribution draws after the route is searched",
-        )
         found: dict[str, list[list[str]]] = {}
         searches = []
         for combo in combos:
+            # A key the combination or an argument sets reads its own value.
+            given = {_override_key(o) for o in [*combo, *arguments]}
+            _refuse_interpolated_from(
+                [key for key in keys.values() if key not in given],
+                sorted(drawn),
+                config_value,
+                "sweep.route",
+                "which a distribution draws after the route is searched",
+            )
             value_of = case_values(
                 list(keys.values()),
                 [*combo, *arguments],
@@ -736,7 +732,9 @@ def _route_cases(
             len(found),
         )
     for matches in searches:
-        _refuse_case_set_grid_keys(grid, matches, "the route's matches", config_value)
+        _refuse_case_set_grid_keys(
+            grid, matches, "the route's matches", config_value, arguments
+        )
     cases = [
         [*combo, *_without_case_count(match)]
         for combo, matches in zip(combos, searches)
@@ -948,6 +946,7 @@ def _refuse_case_set_grid_keys(
     cases: Sequence[Sequence[str]],
     setter: str,
     config_value: Callable[[str], Any] | None = None,
+    arguments: Sequence[str] = (),
 ) -> None:
     """Refuse a grid over a key *cases* (lanelet cases with their bindings,
     route matches, or the settings drawn from the ODD) set, or a derived term
@@ -957,23 +956,16 @@ def _refuse_case_set_grid_keys(
     the config's value of such a key, not the case's; and of a grid key and
     a case's value of it, the run would follow whichever comes last, while
     the case recorded both -- as a drawn key over one is refused
-    (:func:`_with_distribution_draws`).  So is a derived term reading a key
-    the config (*config_value*) interpolates from one *cases* set (#4481).
+    (:func:`_with_distribution_draws`).  So is a derived term reading, from
+    the config (*config_value*), a key it interpolates from one *cases* set
+    (#4481); not one the grid or one of *arguments* sets, which the term
+    reads as the case's own value.
 
     Raises:
         ValueError: Naming the keys.
     """
     keys = {*grid.enumerated, *grid.derived}
     read = {key for term in grid.derived.values() for key in term.keys}
-    if read and any(config_interpolated(config_value, key) for key in read):
-        set_keys = sorted({_override_key(o) for case in cases for o in case} - keys)
-        _refuse_interpolated_from(
-            sorted(read),
-            set_keys,
-            config_value,
-            "sweep.derived",
-            f"which {setter} set for each case after the grid is laid out",
-        )
     for case in cases:
         clash = _clashes(keys, case)
         if clash:
@@ -989,6 +981,16 @@ def _refuse_case_set_grid_keys(
                 "value, not the case's (use sweep.relations or sweep.tags, "
                 "which read the case's own values)"
             )
+    from_config = read - keys - {_override_key(o) for o in arguments}
+    if any(config_interpolated(config_value, key) for key in from_config):
+        set_keys = sorted({_override_key(o) for case in cases for o in case} - keys)
+        _refuse_interpolated_from(
+            from_config,
+            set_keys,
+            config_value,
+            "sweep.derived",
+            f"which {setter} set for each case after the grid is laid out",
+        )
 
 
 def _clashes(keys: set[str], overrides: Sequence[str]) -> str:
@@ -1039,72 +1041,6 @@ def _select(cfg: Any, key: str) -> Any:
         return None
 
 
-def _reads_interpolation(cfg: Any, key: str) -> bool:
-    """Whether reading the dotted *key* of *cfg* goes through an
-    interpolation: the key's own value, or a node it lies under, is one."""
-    node = cfg
-    for part in key.split("."):
-        index: int | str = part
-        if isinstance(node, ListConfig):
-            if not part.lstrip("-").isdigit():
-                return False
-            index = int(part)
-        elif not isinstance(node, DictConfig) or part not in node:
-            return False
-        try:
-            if OmegaConf.is_interpolation(node, index):
-                return True
-            node = node[index]
-        except Exception:  # noqa: BLE001 -- a key it cannot read
-            return False
-    return False
-
-
-def _with_overrides(cfg: Any, overrides: Sequence[str]) -> Any:
-    """A copy of *cfg* with *overrides* applied, as Hydra applies a run's
-    (``key=value``, ``+``/``++``, ``~key`` and null) -- leniently: one that
-    does not parse or apply, a sweep of values, or a config group's
-    selection (a value that is no mapping at a mapping, ``traffic=sumo``,
-    which sets none of its keys: :func:`.control_fields.sets_key`) is
-    skipped, as a case's value of a key is read from its overrides
-    elsewhere."""
-    from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
-        OverridesParser,
-    )
-    from omegaconf import open_dict  # noqa: PLC0415
-
-    merged = copy.deepcopy(cfg)
-    OmegaConf.set_readonly(merged, False)
-    parser = OverridesParser.create()
-    with open_dict(merged):
-        for override in overrides:
-            try:
-                parsed = parser.parse_override(override)
-            except Exception:  # noqa: BLE001 -- not applied
-                continue
-            if parsed.is_sweep_override() or parsed.package is not None:
-                continue
-            key = parsed.key_or_group
-            try:
-                if parsed.is_delete():
-                    parent, _, leaf = key.rpartition(".")
-                    node = OmegaConf.select(merged, parent) if parent else merged
-                    if isinstance(node, DictConfig) and leaf in node:
-                        del node[leaf]
-                    continue
-                value = parsed.value()
-                if value is not None and not isinstance(value, Mapping):
-                    current = OmegaConf.select(
-                        merged, key, default=None, throw_on_missing=False
-                    )
-                    if isinstance(current, DictConfig):
-                        continue
-                OmegaConf.update(merged, key, value, merge=True, force_add=True)
-            except Exception:  # noqa: BLE001 -- not applied
-                continue
-    return merged
-
-
 class ConfigLookup:
     """A reader of a scenario config's value at a dotted key
     (:func:`config_lookup`), and of the value a case's run would read there.
@@ -1113,12 +1049,15 @@ class ConfigLookup:
     key it does not have, a missing value or an interpolation that does not
     resolve.  :meth:`under` reads a key the config interpolates
     (``lead_speed_kmh: ${ego_speed_kmh}``) as the run of a case with
-    given overrides resolves it: on the config with them applied (#4481).
-    Every other key reads as the config holds it, merging nothing.
+    given overrides resolves it (#4481): from the nodes the interpolation
+    reads, with the case's overrides that set one applied
+    (:meth:`.interpolation.Interpolations.resolve`), never copying the
+    config.  Every other key reads as the config holds it.
     """
 
     def __init__(self, cfg: Any) -> None:
         self._cfg = cfg
+        self._interpolations = Interpolations(cfg)
         self._interpolated: dict[str, bool] = {}
 
     def __call__(self, key: str) -> Any:
@@ -1128,24 +1067,44 @@ class ConfigLookup:
         """Whether the config reads *key* through an interpolation."""
         held = self._interpolated.get(key)
         if held is None:
-            held = self._interpolated[key] = _reads_interpolation(self._cfg, key)
+            held = self._interpolated[key] = reads_interpolation(self._cfg, key)
         return held
+
+    def sources(self, key: str, candidates: Sequence[str]) -> list[str]:
+        """The keys of *candidates* the config interpolates *key* from,
+        directly or through other keys; none when it does not interpolate it.
+
+        Raises:
+            ValueError: If an interpolation on the way names its key by
+                another (:class:`.interpolation.DynamicInterpolation`).
+        """
+        if not candidates or not self.interpolated(key):
+            return []
+        return self._interpolations.sources(key, candidates)
 
     def under(self, overrides: Sequence[str]) -> Callable[[str], Any]:
         """A reader of a case's value at a key the case's *overrides* do not
-        set themselves: an interpolated one's resolved on the config with
-        *overrides* applied (:func:`_with_overrides`, merged once, when such
-        a key is first read), any other the config's."""
+        set themselves: an interpolated one's resolved with *overrides*
+        applied, any other the config's.
+
+        The reader raises :class:`.interpolation.DynamicInterpolation` (a
+        ``ValueError``) for a key whose interpolation names its key by
+        another, which it cannot tell the case's value of."""
         if not overrides:
             return self
-        merged: list[Any] = []
 
         def value(key: str) -> Any:
             if not self.interpolated(key):
                 return self(key)
-            if not merged:
-                merged.append(_with_overrides(self._cfg, overrides))
-            return _select(merged[0], key)
+            try:
+                return self._interpolations.resolve(key, overrides)
+            except DynamicInterpolation as exc:
+                raise DynamicInterpolation(
+                    f"the sweep reads {key}, which the config interpolates "
+                    f"through {exc}, naming its key by another interpolation; "
+                    "which key it reads, and so its value in a case, is not "
+                    "known before the case runs (name the key directly)"
+                ) from None
 
         return value
 
@@ -1158,42 +1117,24 @@ def config_lookup(cfg: Any) -> ConfigLookup:
     return ConfigLookup(cfg)
 
 
-def _interpolation_sources(
-    config_value: Callable[[str], Any] | None, key: str, sources: Sequence[str]
-) -> list[str]:
-    """The keys of *sources* the config's value of *key* is interpolated
-    from: those whose value, set to two different ones, moves it
-    (directly, through a chain of interpolations or a string holding one).
-    Empty when the config does not interpolate *key*."""
-    if not sources or not config_interpolated(config_value, key):
-        return []
-    found: list[str] = []
-    for source in sources:
-        if source == key:
-            continue
-        readers = [config_under(config_value, [f"++{source}={v}"]) for v in (0, 1)]
-        values = [reader(key) if reader is not None else None for reader in readers]
-        if values[0] != values[1]:
-            found.append(source)
-    return found
-
-
 def _refuse_interpolated_from(
-    keys: Sequence[str],
+    keys: Iterable[str],
     sources: Sequence[str],
     config_value: Callable[[str], Any] | None,
     reader: str,
     later: str,
 ) -> None:
-    """Refuse a key of *keys* the config interpolates from one of *sources*,
-    which are set only after *reader* reads it (*later* says by what): it
-    would read the config's value, not the case's (#4481).
+    """Refuse a key of *keys* the config interpolates from one of *sources*
+    (:func:`.grid.config_sources`, through other keys too), which are set
+    only after *reader* reads it (*later* says by what): it would read the
+    config's value, not the case's (#4481).  *keys* are those *reader* reads
+    from the config: a key the case sets itself reads the case's value.
 
     Raises:
         ValueError: Naming the key and the sources.
     """
-    for key in keys:
-        found = _interpolation_sources(config_value, key, sources)
+    for key in sorted(set(keys)):
+        found = config_sources(config_value, key, sources)
         if found:
             raise ValueError(
                 f"{reader} reads {key}, which the config interpolates from "
@@ -1217,26 +1158,32 @@ def _relation_values(
     holds a value.  An override
     setting a key to null (or deleting it) leaves it to *defaults*
     (``sweep.defaults``), as a null config value does."""
-    from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
-        OverridesParser,
-    )
-
     wanted = set(solver.constant_keys)
-    # A key the config interpolates reads as the case's run resolves it.
-    config = config_under(config_value, overrides)
-    values: dict[str, Any] = {
-        key: constant_value(config(key)) if config else None for key in wanted
-    }
-    parser = OverridesParser.create()
+    values: dict[str, Any] = {}
     for override in overrides:
         if _override_key(override) not in wanted:
             continue
-        parsed = parser.parse_override(override)
-        if not parsed.is_sweep_override():
+        parsed = parsed_override(override)
+        if not parsed.sweep:
             key = _override_key(override)
-            raw = None if parsed.is_delete() else parsed.value()
+            raw = None if parsed.delete else parsed.value
             values[key] = constant_value(defaults.get(key) if raw is None else raw)
-    return values
+    # The others, from the config: one it interpolates reads as the case's
+    # run resolves it -- unless from a key drawn after the relations judge
+    # the case, which no case holds yet (#4481).
+    unset = sorted(wanted - set(values))
+    _refuse_interpolated_from(
+        unset,
+        sorted(solver.distributions),
+        config_value,
+        "sweep.relations",
+        "which a distribution draws after the relations are judged",
+    )
+    config = config_under(config_value, overrides)
+    for key in unset:
+        values[key] = constant_value(config(key)) if config else None
+    # In the order the keys were always given in.
+    return {key: values[key] for key in wanted}
 
 
 def _with_relations_holding(
@@ -1743,7 +1690,11 @@ def _with_odd_samples(
     _refuse_overridden(samples, arguments, raw, odd, controls, rules, environment_rules)
     if grid is not None:
         _refuse_case_set_grid_keys(
-            grid, [s.overrides for s in samples], "the ODD sample", config_value
+            grid,
+            [s.overrides for s in samples],
+            "the ODD sample",
+            config_value,
+            arguments,
         )
     odd_cases = [f"++{ODD_CASE_KEY}={encode_case(sample, space)}" for sample in samples]
     if recorded is not None:

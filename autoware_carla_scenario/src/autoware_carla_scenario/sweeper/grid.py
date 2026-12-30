@@ -72,6 +72,7 @@ __all__ = [
     "TAG_PATTERN",
     "case_values",
     "config_interpolated",
+    "config_sources",
     "config_under",
     "parse_grid",
 ]
@@ -95,6 +96,17 @@ def config_interpolated(config_value: Callable[[str], Any] | None, key: str) -> 
     (:func:`config_under`); ``False`` when it cannot tell."""
     interpolated = getattr(config_value, "interpolated", None)
     return False if interpolated is None else bool(interpolated(key))
+
+
+def config_sources(
+    config_value: Callable[[str], Any] | None, key: str, candidates: Sequence[str]
+) -> list[str]:
+    """The keys of *candidates* the config (*config_value*) interpolates
+    *key* from, directly or through other keys, as its interpolations name
+    them (:meth:`.interpolation.Interpolations.sources`); none when it
+    does not interpolate *key*, or cannot tell."""
+    sources = getattr(config_value, "sources", None)
+    return [] if sources is None else list(sources(key, candidates))
 
 
 @dataclass(frozen=True)
@@ -346,19 +358,16 @@ def case_values(
     #4481).  An override setting a key to null (or deleting it)
     leaves it to the document's default, as a null config value does:
     *defaults*' value (``sweep.defaults``), else ``None``."""
-    from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
-        OverridesParser,
-    )
+    from .interpolation import parsed_override  # noqa: PLC0415
 
     wanted = set(keys)
     found: dict[str, Any] = {}
-    parser = OverridesParser.create()
     for override in overrides:
-        parsed = parser.parse_override(override)
-        key = parsed.key_or_group
-        if key not in wanted or parsed.is_sweep_override():
+        parsed = parsed_override(override)
+        key = parsed.key
+        if key not in wanted or parsed.sweep:
             continue
-        found[key] = None if parsed.is_delete() else parsed.value()
+        found[key] = None if parsed.delete else parsed.value
     config = config_under(config_value, overrides)
 
     def value(key: str) -> Any:
