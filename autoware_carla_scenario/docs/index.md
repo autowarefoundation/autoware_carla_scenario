@@ -37,6 +37,7 @@ This package provides a framework for creating and running automated scenario te
 
 - [Quick Start](quickstart.md) - Download CARLA and test a driving policy, in three commands
 - [Tutorial: Driving with an AlpaSim-Compatible Model](tutorial_autoe2e.md) - Run AutoE2E as the ego
+- [Tutorial: Running an ACS Policy in AlpaSim](tutorial_autoe2e_alpasim.md) - Run the same AutoE2E policy in AlpaSim
 - [Installation Guide](installation.md) - Get started with installing the package
 - [Usage Guide](usage.md) - Learn how to run scenarios
 - [Architecture](architecture.md) - Software architecture and design decisions

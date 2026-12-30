@@ -111,7 +111,8 @@ PYTHONPATH=Model/plugins/carla_driver carla-driver-interface serve \
 ```
 
 Wait for `policy 'auto_e2e' serving on 0.0.0.0:50051 (carla mode)`. Leave `--mode` at
-its default, `carla`; `--mode alpasim` is for a policy that AlpaSim itself drives.
+its default, `carla`; `--mode alpasim` is for a policy that AlpaSim itself drives
+([Running an ACS Policy in AlpaSim](tutorial_autoe2e_alpasim.md)).
 
 **Terminal 2**, in `auto_e2e/experiment/closed-loop-carla`:
 

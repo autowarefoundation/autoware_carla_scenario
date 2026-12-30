@@ -71,6 +71,7 @@ nav:
   - Installation: installation.md
   - Tutorial: tutorial.md
   - "Tutorial: AlpaSim-Compatible Model (AutoE2E)": tutorial_autoe2e.md
+  - "Tutorial: ACS Policy in AlpaSim (AutoE2E)": tutorial_autoe2e_alpasim.md
   - Writing Scenarios with a Coding Agent: coding_agents.md
   - Usage: usage.md
   - Scenario Editor: scenario_editor.md
