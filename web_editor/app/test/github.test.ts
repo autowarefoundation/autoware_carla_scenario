@@ -200,6 +200,8 @@ describe("a repository's scenario", () => {
     answers[`GET /repos/${DEFAULT_REPO}/contents/${DOC}?ref=c1`] = () => reply({ sha: "b1" });
     answers[`GET /repos/${DEFAULT_REPO}/git/commits/c1`] = () => reply({ tree: { sha: "t1" } });
     answers[`PATCH /repos/${DEFAULT_REPO}/git/refs/heads/edit/x`] = () => reply({});
+    const committed = Buffer.from(blob.content, "base64").toString();
+    answers[`GET /repos/${DEFAULT_REPO}/git/blobs/b1`] = () => new Response(committed);
     edit((d) => {
       d.title = "again";
     });
@@ -208,6 +210,28 @@ describe("a repository's scenario", () => {
     expect(githubStore.get().error).toBeNull();
     expect(posted("/git/commits")).toEqual([{ message: "again", tree: "t1", parents: ["c1"] }]);
     expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ sha: "c1", force: false });
+  });
+
+  it("is committed over the file's own text", async () => {
+    // A comment and a float spelt as the editor would not: kept.
+    const file = text.replace(/^timeout_seconds: .*$/m, "# Keep me.\n$&").concat("extra: [1.0]\n");
+    const sha = await blobSha(file);
+    answers[`GET /repos/${DEFAULT_REPO}/git/trees/c0?recursive=1`] = () =>
+      reply({ tree: [{ path: DOC, type: "blob", sha }], truncated: false });
+    answers[`GET /repos/${DEFAULT_REPO}/git/blobs/${sha}`] = () => new Response(file);
+    answers[`GET /repos/${DEFAULT_REPO}/contents/${DOC}?ref=c0`] = () => reply({ sha });
+    await open();
+    githubStore.set({ token: "t" });
+    edit((d) => {
+      d.title = "Edited";
+    });
+    await commitDraft("edit/y", "m");
+    expect(githubStore.get().error).toBeNull();
+    const blob = calls.find((c) => c.method === "POST" && c.path.endsWith("/git/blobs"))?.body;
+    const title = parseDocument(file).doc.title;
+    expect(Buffer.from(blob.content, "base64").toString()).toBe(
+      file.replace(`title: ${title}`, "title: Edited"),
+    );
   });
 
   it("is not overwritten when it changed on GitHub", async () => {

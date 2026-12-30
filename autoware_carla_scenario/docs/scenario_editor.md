@@ -106,8 +106,11 @@ The draft remembers its file, and the button becomes **Commit to GitHub**:
 
 - **Commit** writes the document to the branch you name, by default a new one,
   in one commit with the package's files generated from it (see
-  [After a commit](#after-a-commit)). A document that has changed on GitHub
-  since you opened it is not overwritten.
+  [After a commit](#after-a-commit)). The document is written over the file as
+  GitHub has it: what you did not change keeps the file's own text (its
+  comments, how its long lines are folded, a `15.0`), so the commit's diff
+  is your edit. A document that has changed on GitHub since you opened it is
+  not overwritten.
 - **Open a pull request** then opens one from that branch into the one the
   document was opened from, and **Compare on GitHub** opens GitHub's page for
   it, to open one there.
