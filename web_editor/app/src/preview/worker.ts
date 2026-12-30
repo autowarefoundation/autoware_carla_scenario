@@ -9,6 +9,7 @@
 /// <reference lib="webworker" />
 
 import { inflate } from "../map/bytes";
+import { PROJECTOR_FILE } from "../map/coords";
 import { type BootModule, callBoot } from "./boot";
 import { type BundleManifest, pyodideLocation } from "./bundle";
 import { DERIVED_BUDGET_BYTES, DerivedCache, type IdbFS } from "./derivedCache";
@@ -27,6 +28,8 @@ export type WorkerRequest =
       /** The map, as the editor read it (the .osm possibly gzipped). */
       osm: ArrayBuffer;
       xodr: string;
+      /** The map's map_projector_info.yaml, if it has one. */
+      projector: string | null;
       /** Keep what the run derives from the map in IndexedDB (default:
        *  true). Off for another release's bundle, whose data may differ. */
       cache?: boolean;
@@ -168,6 +171,8 @@ async function relabel(req: Extract<WorkerRequest, { type: "relabel" }>) {
   return py.FS.readFile(callBoot(py, boot, "relabel", req.trajectory, req.lightLabels)).slice();
 }
 
+const PROJECTOR_PATH = `/preview/maps/${PROJECTOR_FILE}`;
+
 async function run(req: Extract<WorkerRequest, { type: "run" }>, progress: (m: string) => void) {
   const { py, boot, cache } = await ensure(req.wheels, progress, req.cache ?? true);
   // The last run's save is written before this run changes the directory.
@@ -176,6 +181,9 @@ async function run(req: Extract<WorkerRequest, { type: "run" }>, progress: (m: s
   py.FS.writeFile("/preview/document.yaml", req.document);
   py.FS.writeFile("/preview/maps/map.xodr", req.xodr);
   py.FS.writeFile("/preview/maps/map.osm", await inflate(req.osm));
+  // Beside the .osm, where the framework looks for it; the last run's removed.
+  if (req.projector !== null) py.FS.writeFile(PROJECTOR_PATH, req.projector);
+  else py.runPython(`import pathlib; pathlib.Path("${PROJECTOR_PATH}").unlink(missing_ok=True)`);
   progress("Running the scenario…");
   const result = JSON.parse(
     callBoot(

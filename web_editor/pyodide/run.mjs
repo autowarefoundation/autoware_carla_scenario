@@ -5,10 +5,12 @@
 //
 //   node web_editor/pyodide/run.mjs BUNDLE_DIR DOC.yaml XODR OSM OUT_DIR
 //
+// A map_projector_info.yaml beside OSM goes with it, as in the editor.
+//
 // OUT_DIR receives the run directory as the run left it (the trajectory log,
 // the .rrd, the result) and result.json, the run's PreviewResult. Exit status
 // 0 when the run ran (passed or failed), 1 when it could not.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 // Node strips its types (22.18 or later).
@@ -42,6 +44,10 @@ for (const name of ["boot.py", "grpc_stub.py"]) {
 py.FS.writeFile("/preview/document.yaml", readFileSync(docPath));
 py.FS.writeFile("/preview/maps/map.xodr", readFileSync(xodrPath));
 py.FS.writeFile("/preview/maps/map.osm", readFileSync(osmPath));
+const projector = join(dirname(osmPath), "map_projector_info.yaml");
+if (existsSync(projector)) {
+  py.FS.writeFile("/preview/maps/map_projector_info.yaml", readFileSync(projector));
+}
 
 let status = 0;
 try {

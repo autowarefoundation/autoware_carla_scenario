@@ -5,9 +5,15 @@
 //   carla_x =  (local_x - mgrs_offset.x)
 //   carla_y = -(local_y - mgrs_offset.y)
 //
+// A map whose map_projector_info.yaml says `projector_type: Local` has the
+// offset (0, 0) (mapOffset).
+//
 // The transverse Mercator below is Krüger's series to n^4 (sub-millimetre
 // within a UTM zone), enough to place the geo origin and to stand in for a
 // node's missing local_x/local_y.
+
+/** The file beside a Lanelet2 map that says how to read it (Autoware's). */
+export const PROJECTOR_FILE = "map_projector_info.yaml";
 
 export interface Offset {
   x: number;
@@ -174,6 +180,16 @@ export function mgrsOffset(geoReference: string | null): Offset {
   const [lat, lon] = tmercInverse(p, 0, 0);
   const [x, y] = mgrsLocal(lat, lon);
   return { x, y };
+}
+
+/** Where the OpenDRIVE frame starts in the Lanelet2 map's, for a map with the
+ *  descriptor *projector* (its map_projector_info.yaml's text): (0, 0) for a
+ *  `Local` map, whose local tags are in the OpenDRIVE's own frame
+ *  (coordinate/map_manager.py's _xodr_offset). */
+export function mapOffset(geoReference: string | null, projector: string | null): Offset {
+  if (projector && /^projector_type:\s*["']?Local["']?\s*(?:#.*)?$/m.test(projector))
+    return { x: 0, y: 0 };
+  return mgrsOffset(geoReference);
 }
 
 /** Lanelet2 map frame -> CARLA (x, y). */

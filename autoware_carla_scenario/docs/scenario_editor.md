@@ -157,8 +157,9 @@ drives on.
 - The sample map, **Nishishinjuku** (`data/`), ships with the site and is
   used for any document whose `map.group` is `nishishinjuku`.
 - **Change…** (Scenario inspector) loads your own `.osm` and `.xodr` (or a URL
-  to each). The files are kept in the browser's IndexedDB, so the draft finds
-  them again; dropping both on the window works too.
+  to each). Choose the map's `map_projector_info.yaml` with them, if it has one;
+  from a URL it is read from beside the `.osm`. The files are kept in the browser's IndexedDB, so the draft finds
+  them again; dropping them on the window works too.
 
 The map the editor draws is only for picking places. What a run uses is the
 document's `map` block (`group`, `name`, `lanelet2_path`, `xodr_path`), edited

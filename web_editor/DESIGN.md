@@ -217,7 +217,9 @@ A document whose map is named by `map.source` in a Hugging Face repository
 is drawn from there (`app/src/map/remote.ts`), which lets any site read its
 files; GitHub's archives do not. CARLA's Town10HD_Opt
 has no OpenDRIVE file there, as its roads are CARLA's: the site ships that
-one (`app/maps/README.md`). Without an OpenDRIVE file, a map is drawn but the
+one (`app/maps/README.md`). The `map_projector_info.yaml` beside an `.osm`
+goes with it into the preview: without it the framework reads the map as MGRS,
+which puts a `Local` one some 100 km from CARLA's roads. Without an OpenDRIVE file, a map is drawn but the
 preview cannot run on it.
 
 ## Layout of this directory
@@ -261,7 +263,9 @@ For a `+proj=tmerc +lat_0=0 +lon_0=<CM> +k=0.9996 +x_0=X0 +y_0=Y0` geoReference
 tmerc false origin (`coordinate/projection.py::_tmerc_frame_origin`) and the
 offset is its UTM coordinates modulo 100 km. When a node has no
 `local_x`/`local_y`, use UTM(lat, lon) modulo 100 km. Without an `.xodr` the
-offset is (0, 0).
+offset is (0, 0), as it is for a map whose `map_projector_info.yaml` says
+`projector_type: Local` (CARLA's towns): its local tags are in the OpenDRIVE's
+own frame.
 
 Test vectors (nishishinjuku, from the framework):
 `mgrs_offset = (81655.730002272, 50137.430248167366)`;

@@ -8,6 +8,14 @@ export function wheelsUrl(base: string = document.baseURI): string {
   return new URL("wheels/", base).href;
 }
 
+/** A map's files, as the preview runs on them. */
+export interface PreviewMap {
+  osm: ArrayBuffer;
+  xodr: string;
+  /** Its map_projector_info.yaml, or null when it has none. */
+  projector: string | null;
+}
+
 /** A request without its id, which the client assigns. */
 type Request = WorkerRequest extends infer R ? (R extends unknown ? Omit<R, "id"> : never) : never;
 
@@ -77,14 +85,22 @@ export class PreviewClient {
   /** Run *document* (its YAML) on the map; *progress* hears what it is doing. */
   async run(
     document: string,
-    map: { osm: ArrayBuffer; xodr: string },
+    map: PreviewMap,
     progress: (message: string) => void = () => {},
     options: { cache?: boolean; returnRun?: boolean } = {},
   ): Promise<PreviewOutcome & { run?: Record<string, string> }> {
     // A copy of the .osm: the editor keeps its own.
     const osm = map.osm.slice(0);
     const m = await this.ask(
-      { type: "run", wheels: this.wheels, document, osm, xodr: map.xodr, ...options },
+      {
+        type: "run",
+        wheels: this.wheels,
+        document,
+        osm,
+        xodr: map.xodr,
+        projector: map.projector,
+        ...options,
+      },
       [osm],
       progress,
     );

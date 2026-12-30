@@ -45,12 +45,12 @@ const environment: UpgradeEnvironment = {
     const builtin = docMap ? builtinFor(docMap) : null;
     if (builtin) {
       const m = await loadMap({ kind: "builtin", key: builtin.key });
-      return m.xodr ? { osm: m.osm, xodr: m.xodr } : null;
+      return m.xodr ? { osm: m.osm, xodr: m.xodr, projector: m.projector } : null;
     }
     // The map loaded in the editor, if it is the one the document names.
     const loaded = app.get().map;
     if (loaded?.xodr && loaded.name === basename(docMap?.lanelet2_path))
-      return { osm: loaded.osm, xodr: loaded.xodr };
+      return { osm: loaded.osm, xodr: loaded.xodr, projector: loaded.projector };
     return null;
   },
 };

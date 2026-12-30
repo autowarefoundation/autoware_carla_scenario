@@ -86,7 +86,7 @@ function environment(overrides: Partial<UpgradeEnvironment> = {}) {
     wheels: "https://site/34.20.0/editor/wheels/",
     site: "https://site/",
     template: async () => '{"format_version": 1}',
-    map: async () => ({ osm: new ArrayBuffer(1), xodr: "<OpenDRIVE/>" }),
+    map: async () => ({ osm: new ArrayBuffer(1), xodr: "<OpenDRIVE/>", projector: null }),
     ...overrides,
   };
   return { env, workers };
