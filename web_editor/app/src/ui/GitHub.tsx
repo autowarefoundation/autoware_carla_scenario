@@ -3,7 +3,16 @@
 
 import { useState } from "preact/hooks";
 import { editUrl, type GitHubSource, pullRequestUrl, type RepoFile } from "../github/client";
-import { commitDraft, githubStore, loadRepo, openFromRepo, setToken } from "../github/session";
+import type { CommitMode } from "../github/package";
+import {
+  commitDraft,
+  githubStore,
+  loadRepo,
+  openFromRepo,
+  pullRequestDraft,
+  setToken,
+} from "../github/session";
+import { FRAMEWORK_VERSION } from "../model/packageManifest";
 import { app, exportYaml, toast } from "../state/app";
 import { useSelector } from "../state/createStore";
 import { Dialog } from "./Dialog";
@@ -62,8 +71,9 @@ function TokenField() {
         >
           fine-grained personal access token
         </a>{" "}
-        for the repository, with <b>Contents</b>: read, or read and write to commit. It is sent to
-        GitHub only, and forgotten when this tab closes.
+        for the repository, with <b>Contents</b>: read, or read and write to commit, and{" "}
+        <b>Pull requests</b>: read and write to open one. It is sent to GitHub only, and forgotten
+        when this tab closes.
       </p>
       <input
         type="password"
@@ -166,11 +176,21 @@ function newBranch(): string {
 
 function Commit(props: { source: GitHubSource }) {
   const { source } = props;
-  const { token, busy } = useSelector(githubStore, (s) => s);
+  const { token, busy, regenerateError } = useSelector(githubStore, (s) => s);
+  const committedHere = useSelector(githubStore, (s) =>
+    s.committed && s.committed.draftId === app.get().draft?.id ? s.committed : null,
+  );
   const title = useSelector(app, (s) => s.doc?.title || s.doc?.id || "the scenario");
   const committed = source.ref !== source.base;
   const [branch, setBranch] = useState(() => (committed ? source.ref : newBranch()));
   const [message, setMessage] = useState(`Edit ${title}`);
+  const [lastMode, setLastMode] = useState<CommitMode>("package");
+  const ready = !!token && !busy && !!branch.trim() && !!message.trim();
+  const commit = (mode: CommitMode) => {
+    setLastMode(mode);
+    void commitDraft(branch.trim(), message.trim(), mode);
+  };
+  const what = committedHere?.what;
   return (
     <>
       <h4>Commit this scenario</h4>
@@ -194,9 +214,9 @@ function Commit(props: { source: GitHubSource }) {
         <button
           type="button"
           class="primary"
-          disabled={!token || !!busy || !branch.trim() || !message.trim()}
+          disabled={!ready}
           title={token ? "" : "Committing needs an access token (below)"}
-          onClick={() => void commitDraft(branch.trim(), message.trim())}
+          onClick={() => commit("package")}
         >
           Commit
         </button>
@@ -207,15 +227,53 @@ function Commit(props: { source: GitHubSource }) {
         >
           Copy YAML and edit on GitHub
         </button>
-        {committed ? (
-          <a href={pullRequestUrl(source)} target="_blank" rel="noopener noreferrer">
-            Open a pull request
-          </a>
-        ) : null}
       </div>
+      {regenerateError ? (
+        <div class="small">
+          <p class="error">{regenerateError} Nothing was committed.</p>
+          <div class="inline wrap">
+            {lastMode === "package" ? (
+              <button type="button" disabled={!ready} onClick={() => commit("upgrade")}>
+                Commit, and upgrade the package to {FRAMEWORK_VERSION}
+              </button>
+            ) : null}
+            <button type="button" disabled={!ready} onClick={() => commit("document")}>
+              Commit the document only
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {committed ? (
+        <div class="inline wrap">
+          {committedHere?.pullRequest ? (
+            <a href={committedHere.pullRequest} target="_blank" rel="noopener noreferrer">
+              The pull request
+            </a>
+          ) : (
+            <button
+              type="button"
+              disabled={!token || !!busy}
+              onClick={() => void pullRequestDraft(message.trim() || `Edit ${title}`)}
+            >
+              Open a pull request
+            </button>
+          )}
+          <a href={pullRequestUrl(source)} target="_blank" rel="noopener noreferrer">
+            Compare on GitHub
+          </a>
+        </div>
+      ) : null}
+      {what ? (
+        <p class="muted small">
+          Committed with {what.changes.length - 1} file
+          {what.changes.length === 2 ? "" : "s"} generated from it, exported again on {what.release}
+          {what.before && what.before !== what.release ? ` (upgraded from ${what.before})` : ""}.
+        </p>
+      ) : null}
       <p class="muted small">
-        Only the document is committed. An exported package's other files are generated from it: run{" "}
-        <code>uv run scenario-document upgrade .</code> in the package afterwards.
+        In an exported package, the files generated from the document (its Hydra config, README,
+        manifest, ...) are committed with it: the editor exports the package again, in the browser,
+        on the release it was exported with.
       </p>
     </>
   );

@@ -4,7 +4,9 @@ import { PROJECTOR_FILE } from "../map/coords";
 import { basename, hasUserMap, type MapSource, saveUserMap } from "../map/maps";
 import { remoteMap } from "../map/remote";
 import type { ScenarioDocument } from "../model/doc";
+import { FRAMEWORK_VERSION } from "../model/packageManifest";
 import { parseDocument } from "../model/yaml";
+import { PreviewClient, wheelsUrl } from "../preview/client";
 import {
   app,
   createDraft,
@@ -19,16 +21,25 @@ import { createStore } from "../state/createStore";
 import { listDrafts } from "../state/drafts";
 import {
   blobSha,
-  commitFile,
+  commitFiles,
   DEFAULT_REPO,
   isLfsPointer,
   linkedDocument,
   listRepo,
+  openPullRequest,
   parseRepo,
   type RepoFile,
   type RepoListing,
   readBlob,
 } from "./client";
+import {
+  type CommitMode,
+  type PackageCommit,
+  packageCommit,
+  pullRequestBody,
+  type RegenerateEnvironment,
+  RegenerateError,
+} from "./package";
 
 const REPO_KEY = "acs-editor.github.repo";
 const TOKEN_KEY = "acs-editor.github.token";
@@ -59,6 +70,11 @@ export interface GitHubState {
   listing: RepoListing | null;
   busy: string | null;
   error: string | null;
+  /** Why the package's files could not be generated again: the commit then
+   *  offers the other ways. */
+  regenerateError: string | null;
+  /** The last commit of the open draft: what it held, and its pull request. */
+  committed: { draftId: string; what: PackageCommit | null; pullRequest: string | null } | null;
 }
 
 export const githubStore = createStore<GitHubState>({
@@ -68,6 +84,8 @@ export const githubStore = createStore<GitHubState>({
   listing: null,
   busy: null,
   error: null,
+  regenerateError: null,
+  committed: null,
 });
 
 export function setToken(token: string): void {
@@ -219,18 +237,121 @@ export async function openPackageLink(link: string): Promise<boolean> {
   return !githubStore.get().error;
 }
 
-/** Commit the open draft to *branch* of the repository it came from. */
-export async function commitDraft(branch: string, message: string): Promise<void> {
+/** The site's root: this editor is at <site>/<version>/editor/. */
+const site = () => new URL("../../", document.baseURI).href;
+
+async function fetchText(url: string): Promise<string | null> {
+  try {
+    const r = await fetch(url);
+    return r.ok ? await r.text() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The editor as the commit of a package uses it: the site's releases, and a
+ *  preview worker on one of them. */
+export function regenerateEnvironment(token: string, repo: string): RegenerateEnvironment {
+  return {
+    async release(release) {
+      const own = release === FRAMEWORK_VERSION;
+      const wheels = own ? wheelsUrl() : new URL(`${release}/editor/wheels/`, site()).href;
+      const template = await fetchText(
+        own
+          ? new URL("lock-template.json", document.baseURI).href
+          : new URL(`${release}/editor/lock-template.json`, site()).href,
+      );
+      return template ? { wheels, template } : null;
+    },
+    async upgrade(wheels, files, template, progress) {
+      const worker = new PreviewClient(wheels);
+      try {
+        return await worker.upgrade(files, template, progress);
+      } finally {
+        worker.dispose();
+      }
+    },
+    read: async (file: RepoFile) => new Uint8Array(await readBlob(repo, file.sha, token)),
+  };
+}
+
+let environment: (token: string, repo: string) => RegenerateEnvironment = regenerateEnvironment;
+/** For tests: the editor the commit uses. */
+export function setRegenerateEnvironment(
+  make: (token: string, repo: string) => RegenerateEnvironment,
+): void {
+  environment = make;
+}
+
+/** Commit the open draft to *branch* of the repository it came from: with the
+ *  package's files generated from it on the package's release (*mode*
+ *  "package"), or on this editor's, which upgrades the package too
+ *  ("upgrade"), or the document alone ("document"). When the files cannot be
+ *  generated, nothing is committed and `regenerateError` says why. */
+export async function commitDraft(
+  branch: string,
+  message: string,
+  mode: CommitMode = "package",
+): Promise<void> {
   const { draft } = app.get();
   const out = exportYaml();
   const source = draft?.github;
   if (!draft || !out || !source) return;
+  githubStore.set({ regenerateError: null });
   await working(`Committing to ${branch}…`, async () => {
     if ((await blobSha(out.text)) === source.sha)
       throw new Error(`Nothing to commit: ${source.path} is as it is on GitHub.`);
     const { token } = githubStore.get();
-    const after = await commitFile(source, out.text, branch, message, token);
+    const progress = (m: string) => githubStore.set({ busy: m });
+    let what: PackageCommit | null = null;
+    if (mode !== "document") {
+      progress(`Reading ${source.repo}@${source.ref}…`);
+      const listing = await listRepo({ repo: source.repo, ref: source.ref }, token);
+      try {
+        if (listing.truncated)
+          throw new RegenerateError(
+            "GitHub listed only a part of this large repository, so the package's files cannot all be read.",
+          );
+        what = await packageCommit(
+          source,
+          out.text,
+          listing.files,
+          mode,
+          environment(token, source.repo),
+          progress,
+        );
+      } catch (e) {
+        if (!(e instanceof RegenerateError)) throw e;
+        githubStore.set({ regenerateError: e.message });
+        return;
+      }
+    }
+    const changes = what?.changes ?? [
+      { path: source.path, content: new TextEncoder().encode(out.text) },
+    ];
+    progress(`Committing to ${branch}…`);
+    const after = await commitFiles(source, changes, branch, message, token);
     updateDraftMeta(draft.id, { github: after });
-    toast(`Committed ${source.path} to ${branch}`);
+    githubStore.set({ committed: { draftId: draft.id, what, pullRequest: null } });
+    toast(
+      what && changes.length > 1
+        ? `Committed ${source.path} and ${changes.length - 1} generated file${changes.length === 2 ? "" : "s"} to ${branch}`
+        : `Committed ${source.path} to ${branch}`,
+    );
+  });
+}
+
+/** Open the pull request of the open draft's last commit. */
+export async function pullRequestDraft(title: string): Promise<void> {
+  const source = app.get().draft?.github;
+  const { committed, token } = githubStore.get();
+  if (!source) return;
+  const what = committed && committed.draftId === app.get().draft?.id ? committed.what : null;
+  await working("Opening the pull request…", async () => {
+    const url = await openPullRequest(source, title, pullRequestBody(source.path, what), token);
+    githubStore.set({
+      committed: { draftId: app.get().draft?.id ?? "", what, pullRequest: url },
+    });
+    window.open(url, "_blank", "noopener");
   });
 }

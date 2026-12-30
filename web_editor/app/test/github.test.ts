@@ -1,7 +1,15 @@
 // A scenario package's repository on GitHub: named, listed, edited, committed.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { blobSha, classify, commitFile, DEFAULT_REPO, parseRepo } from "../src/github/client";
+import {
+  blobSha,
+  classify,
+  commitFiles,
+  DEFAULT_REPO,
+  openPullRequest,
+  parseRepo,
+} from "../src/github/client";
+import { packageRoot, pullRequestBody } from "../src/github/package";
 import {
   commitDraft,
   findMapFile,
@@ -10,6 +18,7 @@ import {
   openFromRepo,
   openPackageLink,
   packageLink,
+  setRegenerateEnvironment,
 } from "../src/github/session";
 import { template } from "../src/model/doc";
 import { dumpDocumentYaml, parseDocument } from "../src/model/yaml";
@@ -51,8 +60,12 @@ beforeEach(async () => {
     [`GET /repos/${DEFAULT_REPO}/git/trees/c0?recursive=1`]: () =>
       reply({ tree: [{ path: DOC, type: "blob", sha }], truncated: false }),
     [`GET /repos/${DEFAULT_REPO}/git/blobs/${sha}`]: () => new Response(text),
+    [`GET /repos/${DEFAULT_REPO}/contents/${DOC}?ref=c0`]: () => reply({ sha }),
+    [`GET /repos/${DEFAULT_REPO}/git/commits/c0`]: () => reply({ tree: { sha: "t0" } }),
+    [`POST /repos/${DEFAULT_REPO}/git/blobs`]: () => reply({ sha: "b1" }, 201),
+    [`POST /repos/${DEFAULT_REPO}/git/trees`]: () => reply({ sha: "t1" }, 201),
+    [`POST /repos/${DEFAULT_REPO}/git/commits`]: () => reply({ sha: "c1" }, 201),
     [`POST /repos/${DEFAULT_REPO}/git/refs`]: () => reply({}, 201),
-    [`PUT /repos/${DEFAULT_REPO}/contents/${DOC}`]: () => reply({ content: { sha: "b1" } }),
   };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const call: Call = {
@@ -162,31 +175,48 @@ describe("a repository's scenario", () => {
     edit((d) => {
       d.title = "変更";
     });
-    const opened = app.get().draft?.github?.sha;
     calls = [];
     await commitDraft("edit/x", "m");
     expect(githubStore.get().error).toBeNull();
     expect(calls.every((c) => c.auth === "Bearer t")).toBe(true);
-    expect(calls.find((c) => c.method === "POST")?.body).toEqual({
-      ref: "refs/heads/edit/x",
-      sha: "c0",
-    });
-    const put = calls.find((c) => c.method === "PUT")?.body;
-    expect(put).toMatchObject({ branch: "edit/x", message: "m", sha: opened });
-    expect(Buffer.from(put.content, "base64").toString()).toContain("title: 変更");
+    const posted = (path: string) =>
+      calls.filter((c) => c.method === "POST" && c.path.endsWith(path)).map((c) => c.body);
+    // In no package: the document alone, in one commit on a branch made at it.
+    const [blob] = posted("/git/blobs");
+    expect(Buffer.from(blob.content, "base64").toString()).toContain("title: 変更");
+    expect(posted("/git/trees")).toEqual([
+      { base_tree: "t0", tree: [{ path: DOC, mode: "100644", type: "blob", sha: "b1" }] },
+    ]);
+    expect(posted("/git/commits")).toEqual([{ message: "m", tree: "t1", parents: ["c0"] }]);
+    expect(posted("/git/refs")).toEqual([{ ref: "refs/heads/edit/x", sha: "c1" }]);
     expect(app.get().draft?.github).toMatchObject({ ref: "edit/x", base: "main", sha: "b1" });
 
-    answers[`GET /repos/${DEFAULT_REPO}/git/ref/heads/edit/x`] = () => reply({});
+    // Again: onto that branch, which moves forward only.
+    answers[`GET /repos/${DEFAULT_REPO}/git/ref/heads/edit/x`] = () =>
+      reply({ object: { sha: "c1" } });
+    answers[`GET /repos/${DEFAULT_REPO}/commits/edit/x`] = () => new Response("c1");
+    answers[`GET /repos/${DEFAULT_REPO}/git/trees/c1?recursive=1`] = () =>
+      reply({ tree: [{ path: DOC, type: "blob", sha: "b1" }], truncated: false });
+    answers[`GET /repos/${DEFAULT_REPO}/contents/${DOC}?ref=c1`] = () => reply({ sha: "b1" });
+    answers[`GET /repos/${DEFAULT_REPO}/git/commits/c1`] = () => reply({ tree: { sha: "t1" } });
+    answers[`PATCH /repos/${DEFAULT_REPO}/git/refs/heads/edit/x`] = () => reply({});
+    edit((d) => {
+      d.title = "again";
+    });
     calls = [];
     await commitDraft("edit/x", "again");
-    expect(calls.map((c) => c.method)).toEqual(["GET", "PUT"]);
-    expect(calls[1].body.sha).toBe("b1");
+    expect(githubStore.get().error).toBeNull();
+    expect(posted("/git/commits")).toEqual([{ message: "again", tree: "t1", parents: ["c1"] }]);
+    expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ sha: "c1", force: false });
   });
 
   it("is not overwritten when it changed on GitHub", async () => {
-    answers[`PUT /repos/${DEFAULT_REPO}/contents/${DOC}`] = () => reply({ message: "x" }, 409);
     const source = { repo: DEFAULT_REPO, ref: "main", base: "main", path: DOC, sha: "old" };
-    await expect(commitFile(source, "a", "b", "m", "t")).rejects.toThrow("has changed on GitHub");
+    const change = [{ path: DOC, content: new Uint8Array([97]) }];
+    await expect(commitFiles(source, change, "b", "m", "t")).rejects.toThrow(
+      "has changed on GitHub",
+    );
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
   });
 
   it("asks for a token when the repository is not found", async () => {
@@ -251,5 +281,157 @@ describe("a package's link", () => {
     expect(await openPackageLink("https://example.com/a/b")).toBe(false);
     expect(githubStore.get().error).toContain("GitHub URL");
     expect(githubStore.get().dialogOpen).toBe(true);
+  });
+});
+
+describe("a package's commit", () => {
+  const PKG = "stop_sign_scenario";
+  const PDOC = `${PKG}/src/stop_sign_scenario/document.yaml`;
+  const manifest = (source: string) =>
+    [
+      "format_version: 4",
+      "scenario: {id: stop_sign, title: Stop sign, package: stop-sign-scenario}",
+      `autoware_carla_scenario: {source: ${source}, version: 37.4.0}`,
+      "files: {document: src/stop_sign_scenario/document.yaml}",
+      "runtime: {python: 3.14.11, uv: 0.14.0}",
+      "",
+    ].join("\n");
+  let manifestText = manifest("version");
+  let upgrades: { wheels: string; files: Record<string, Uint8Array>; template: string }[];
+
+  beforeEach(async () => {
+    manifestText = manifest("version");
+    const sha = await blobSha(text);
+    const tree = [
+      { path: PDOC, type: "blob", sha },
+      { path: `${PKG}/scenario/manifest.yaml`, type: "blob", sha: "m0" },
+      { path: `${PKG}/README.md`, type: "blob", sha: "r0" },
+      { path: `${PKG}/maps/big.osm`, type: "blob", sha: "big", size: 50_000_000 },
+      { path: `${PKG}/.venv/lib/x.py`, type: "blob", sha: "venv" },
+      { path: "other_scenario/README.md", type: "blob", sha: "o0" },
+    ];
+    answers[`GET /repos/${DEFAULT_REPO}/git/trees/c0?recursive=1`] = () =>
+      reply({ tree, truncated: false });
+    answers[`GET /repos/${DEFAULT_REPO}/git/blobs/m0`] = () => new Response(manifestText);
+    answers[`GET /repos/${DEFAULT_REPO}/git/blobs/r0`] = () => new Response("# readme\n");
+    answers[`GET /repos/${DEFAULT_REPO}/contents/${PDOC}?ref=c0`] = () => reply({ sha });
+    let n = 0;
+    answers[`POST /repos/${DEFAULT_REPO}/git/blobs`] = () => reply({ sha: `b${++n}` }, 201);
+    upgrades = [];
+    setRegenerateEnvironment((token, repo) => ({
+      release: async (release) =>
+        release === "0.0.1"
+          ? null
+          : {
+              wheels: `site/${release}/editor/wheels/`,
+              template: JSON.stringify({ python: "3.12.3", uv: "0.14.0", lock: "x" }),
+            },
+      async upgrade(wheels, files, template) {
+        upgrades.push({ wheels, files, template });
+        return {
+          documentFormat: [1, 1],
+          framework: ["37.4.0", "37.4.0"],
+          added: [],
+          updated: ["src/stop_sign_scenario/conf/scenario/stop_sign.yaml", "README.md"],
+          removed: ["old.yaml"],
+          warnings: ["locked from the template"],
+          files: {
+            "src/stop_sign_scenario/conf/scenario/stop_sign.yaml": new TextEncoder().encode("c"),
+            "README.md": new TextEncoder().encode("r"),
+          },
+        };
+      },
+      read: async (file) =>
+        new Uint8Array(
+          await (
+            await fetch(`https://api.github.com/repos/${repo}/git/blobs/${file.sha}`, {
+              headers: { Authorization: `Bearer ${token}` },
+            })
+          ).arrayBuffer(),
+        ),
+    }));
+    await loadRepo();
+    const file = githubStore.get().listing?.documents.find((f) => f.path === PDOC);
+    if (!file) throw new Error("not listed");
+    await openFromRepo(file);
+    githubStore.set({ token: "t" });
+    edit((d) => {
+      d.title = "Edited";
+    });
+  });
+
+  it("finds the package a document is in", () => {
+    const files = [`${PKG}/scenario/manifest.yaml`, PDOC].map((path) => ({ path, sha: path }));
+    expect(packageRoot(files, PDOC)).toBe(PKG);
+    expect(
+      packageRoot([...files, { path: "scenario/manifest.yaml", sha: "x" }], "a/doc.yaml"),
+    ).toBe("");
+    expect(packageRoot(files, "other/document.yaml")).toBeNull();
+  });
+
+  it("commits the files generated from the document, on the package's release", async () => {
+    await commitDraft("edit/x", "m");
+    expect(githubStore.get().error).toBeNull();
+    expect(githubStore.get().regenerateError).toBeNull();
+    expect(upgrades).toHaveLength(1);
+    expect(upgrades[0].wheels).toBe("site/37.4.0/editor/wheels/");
+    // The package's interpreter, not the template's.
+    expect(JSON.parse(upgrades[0].template)).toEqual({
+      python: "3.14.11",
+      uv: "0.14.0",
+      lock: "x",
+    });
+    // The package's own files, the document as edited, nothing skipped or too large.
+    expect(Object.keys(upgrades[0].files).sort()).toEqual([
+      "README.md",
+      "scenario/manifest.yaml",
+      "src/stop_sign_scenario/document.yaml",
+    ]);
+    expect(
+      new TextDecoder().decode(upgrades[0].files["src/stop_sign_scenario/document.yaml"]),
+    ).toContain("title: Edited");
+    const tree = calls.find((c) => c.method === "POST" && c.path.endsWith("/git/trees"))?.body;
+    expect(tree.tree.map((e: { path: string; sha: string | null }) => [e.path, e.sha])).toEqual([
+      [PDOC, "b1"],
+      [`${PKG}/src/stop_sign_scenario/conf/scenario/stop_sign.yaml`, expect.any(String)],
+      [`${PKG}/README.md`, expect.any(String)],
+      [`${PKG}/old.yaml`, null],
+    ]);
+    const what = githubStore.get().committed?.what;
+    expect(what?.release).toBe("37.4.0");
+    const body = pullRequestBody(PDOC, what ?? null);
+    expect(body).toContain("exported again on autoware-carla-scenario 37.4.0");
+    expect(body).toContain(`\`${PKG}/old.yaml\` (removed)`);
+    expect(body).not.toContain("upgrades the package");
+  });
+
+  it("commits nothing when the package's files cannot be generated", async () => {
+    manifestText = manifest("git");
+    await commitDraft("edit/x", "m");
+    expect(githubStore.get().regenerateError).toContain("from a git commit, not a release");
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+
+    // The document alone, when the user says so.
+    await commitDraft("edit/x", "m", "document");
+    expect(githubStore.get().regenerateError).toBeNull();
+    const tree = calls.find((c) => c.method === "POST" && c.path.endsWith("/git/trees"))?.body;
+    expect(tree.tree.map((e: { path: string }) => e.path)).toEqual([PDOC]);
+    expect(pullRequestBody(PDOC, null)).toContain("scenario-document upgrade");
+  });
+
+  it("opens its pull request, or finds the one open", async () => {
+    const source = { repo: DEFAULT_REPO, ref: "edit/x", base: "main", path: PDOC, sha: "b1" };
+    answers[`POST /repos/${DEFAULT_REPO}/pulls`] = () => reply({ html_url: "https://pr/1" }, 201);
+    expect(await openPullRequest(source, "T", "B", "t")).toBe("https://pr/1");
+    expect(calls.at(-1)?.body).toEqual({ title: "T", body: "B", head: "edit/x", base: "main" });
+
+    answers[`POST /repos/${DEFAULT_REPO}/pulls`] = () => reply({ message: "exists" }, 422);
+    answers[
+      `GET /repos/${DEFAULT_REPO}/pulls?state=open&head=${encodeURIComponent("autowarefoundation:edit/x")}`
+    ] = () => reply([{ html_url: "https://pr/0" }]);
+    expect(await openPullRequest(source, "T", "B", "t")).toBe("https://pr/0");
+
+    answers[`POST /repos/${DEFAULT_REPO}/pulls`] = () => reply({ message: "no" }, 403);
+    await expect(openPullRequest(source, "T", "B", "t")).rejects.toThrow("Pull requests");
   });
 });

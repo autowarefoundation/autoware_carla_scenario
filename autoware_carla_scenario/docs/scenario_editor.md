@@ -105,8 +105,12 @@ CARLA's OpenDRIVE for Town10HD_Opt, which the site ships).
 The draft remembers its file, and the button becomes **Commit to GitHub**:
 
 - **Commit** writes the document to the branch you name, by default a new one,
-  and **Open a pull request** then opens GitHub's page for it. A file that has
-  changed on GitHub since you opened it is not overwritten.
+  in one commit with the package's files generated from it (see
+  [After a commit](#after-a-commit)). A document that has changed on GitHub
+  since you opened it is not overwritten.
+- **Open a pull request** then opens one from that branch into the one the
+  document was opened from, and **Compare on GitHub** opens GitHub's page for
+  it, to open one there.
 - **Copy YAML and edit on GitHub** needs no token: it opens the file in
   GitHub's own editor, where you paste the YAML. GitHub offers a fork to
   someone who may not write to the repository.
@@ -114,8 +118,8 @@ The draft remembers its file, and the button becomes **Commit to GitHub**:
 A public repository is read without signing in. A private one, and every
 commit, needs a
 [fine-grained personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
-with *Contents* access to the repository (read, or read and write to commit).
-The token is sent to `api.github.com` only, and is kept for the browser tab.
+with *Contents* access to the repository (read, or read and write to commit),
+and *Pull requests: Read and write* to open a pull request. The token is sent to `api.github.com` only, and is kept for the browser tab.
 
 ### Open a package by its URL
 
@@ -123,7 +127,7 @@ Give the editor's address a package's GitHub URL as `package`, and it opens
 that package's scenario:
 
 ```text
-https://autowarefoundation.github.io/autoware_carla_scenario/editor/?package=https://github.com/autowarefoundation/autoware_eval_scenarios/tree/HEAD/logical_cut_in_scenario
+https://autowarefoundation.github.io/autoware_carla_scenario/editor/?package=https://github.com/autowarefoundation/autoware_eval_scenarios/tree/HEAD/stop_sign_scenario
 ```
 
 The URL is the repository's, a folder's (`/tree/<branch>/<folder>`) or a
@@ -142,9 +146,23 @@ repository's root lists them all. The manifest records the address
 
 ### After a commit
 
-Only the document is committed. The other files of an exported package are
-generated from it, so run `uv run scenario-document upgrade .` in the package
-afterwards.
+The other files of an exported package -- its Hydra config, README, manifest,
+... -- are generated from its document, so a commit of the document carries
+them too: the editor exports the package again in the browser, as
+`scenario-document upgrade` does, on the release the package was exported
+with (that release's preview bundle and lock template on the site), so that
+the commit changes what the edit changes, and the package stays on its release.
+The package's `.python-version` and uv are kept. As in any export from the
+editor, the manifest and the README say that the package was locked without uv
+and has no wheelhouse: its CI runs `uv sync --locked` and its tests.
+
+When that cannot be done, nothing is committed, and the dialog says why and
+offers the other ways: **Commit, and upgrade the package** to the editor's
+release (the pull request says so), or **Commit the document only**, after
+which `uv run scenario-document upgrade .` in the package brings the other
+files in step. A package that depends on the framework from a git commit or a
+local path, or whose release the site has no lock template for, is one of
+those.
 
 ## The map
 
