@@ -3037,7 +3037,7 @@ uv run scenario-document schema -o web_editor/app/src/generated/editor_schema.js
 | `AUTOWARE_CARLA_SCENARIO_HOME` | `scenario-setup`, scenario runner | Moves `~/.autoware_carla_scenario` (CARLA lives in `bin/carla`) |
 | `NISHISHINJUKU_XODR_PATH` | map config | Override default OpenDRIVE file path for nishishinjuku |
 | `NISHISHINJUKU_LANELET2_PATH` | map config | Override default Lanelet2 file path for nishishinjuku |
-| `SCENARIO_EXPORT_FRAMEWORK_VERSION` | package export | Pin exported packages to a published framework release. Not needed from a git checkout (pinned by commit) or from a release installed from a package index (`pip install`, `uvx --from autoware-carla-scenario==X.Y.Z`: pinned to it); needed for a framework installed from a wheel file |
+| `SCENARIO_EXPORT_FRAMEWORK_VERSION` | package export | Pin exported packages to a published framework release. Not needed from a git checkout (pinned by commit), from an export's wheelhouse (`pip install --no-index --find-links <wheelhouse>`: pinned to the commit its framework wheel was built from, which the wheelhouse records in the wheel's `scenario_export_source.json`; refused for a development export's wheelhouse) or from a release installed from a package index (`pip install`, `uvx --from autoware-carla-scenario==X.Y.Z`: pinned to it); needed for a framework installed from a wheel file. An installer records no source for any other wheel taken from `--find-links`, so a framework wheel you build yourself from an unreleased commit and install that way is pinned to the release of its version: install it as a file (`pip install ./<wheel>`) instead |
 | `SCENARIO_EXPORT_FRAMEWORK_REPOSITORY` | package export | Repository URL recorded for a commit pin |
 
 ---

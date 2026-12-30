@@ -43,12 +43,16 @@ nothing else -- no ``cc``, no build step.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
 import logging
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -60,6 +64,8 @@ from jinja2 import TemplateError
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from ..templating import code_environment
+from .framework_pin import DISTRIBUTION as _FRAMEWORK
+from .framework_pin import SOURCE_STAMP as _SOURCE_STAMP
 
 # The requirements pinning is plain string work and lives in requirements_pin;
 # its names stay importable from here under the names they had.
@@ -367,6 +373,93 @@ def _download_wheels(venv: Path, requirements: Path, destination: Path) -> str:
     return log
 
 
+def _framework_reference(requirements: str) -> Optional[str]:
+    """Return the source the requirements build the framework from, or ``None``.
+
+    That is the direct reference of the framework's line -- ``git+...@<sha>``
+    for a package pinned to a commit, a ``file:`` URL or a path for a
+    development export -- without its markers.  ``None`` when the framework is
+    a version from an index, whose wheel is the index's own.
+    """
+    for line in requirements.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if " @ " in stripped:
+            name, _sep, reference = stripped.partition(" @ ")
+            if _canonical(name.split("[")[0].strip()) != _FRAMEWORK:
+                continue
+        elif stripped.startswith(_DIRECT_SCHEMES):
+            if _canonical(_referenced_distribution(stripped)) != _FRAMEWORK:
+                continue
+            reference = stripped
+        else:
+            continue
+        return reference.split(";", 1)[0].strip()
+    return None
+
+
+def _stamp_source(wheel: Path, source: str) -> None:
+    """Record in *wheel*'s ``.dist-info`` the source it was built from.
+
+    The framework's :data:`~.framework_pin.SOURCE_STAMP`, listed in ``RECORD``
+    with its hash as any other file, so installers keep it.  It is what tells
+    a framework installed from this wheelhouse -- with no ``direct_url.json``,
+    as ``--find-links`` installs it -- from the index's release of the same
+    version (#4490).  The wheel is rewritten beside itself and moved over it.
+
+    Raises:
+        WheelhouseError: If *wheel* is not a wheel with a ``RECORD``.
+    """
+    payload = (json.dumps({"url": source}, indent=2) + "\n").encode("utf-8")
+    digest = base64.urlsafe_b64encode(hashlib.sha256(payload).digest())
+    try:
+        with zipfile.ZipFile(wheel) as archive:
+            records = [
+                info
+                for info in archive.infolist()
+                if info.filename.count("/") == 1
+                and info.filename.endswith(".dist-info/RECORD")
+            ]
+            if len(records) != 1:
+                raise WheelhouseError(
+                    f"{wheel.name} has no single .dist-info/RECORD, so the "
+                    "source it was built from cannot be recorded in it."
+                )
+            record = records[0]
+            stamp = f"{record.filename.rsplit('/', 1)[0]}/{_SOURCE_STAMP}"
+            lines = [
+                line
+                for line in archive.read(record).decode("utf-8").splitlines()
+                if line and not line.startswith(f"{stamp},")
+            ]
+            lines.append(
+                f"{stamp},sha256={digest.rstrip(b'=').decode()},{len(payload)}"
+            )
+            rewritten = wheel.with_name(f".{wheel.name}.stamping")
+            with zipfile.ZipFile(rewritten, "w") as output:
+                for info in archive.infolist():
+                    if info.filename in (record.filename, stamp):
+                        continue
+                    output.writestr(info, archive.read(info))
+                output.writestr(
+                    zipfile.ZipInfo(stamp, date_time=record.date_time),
+                    payload,
+                    compress_type=zipfile.ZIP_DEFLATED,
+                )
+                output.writestr(
+                    record,
+                    ("\n".join(lines) + "\n").encode("utf-8"),
+                    compress_type=zipfile.ZIP_DEFLATED,
+                )
+    except (zipfile.BadZipFile, UnicodeDecodeError) as exc:
+        raise WheelhouseError(
+            f"{wheel.name} could not be read to record the source it was "
+            f"built from: {exc}"
+        ) from exc
+    os.replace(rewritten, wheel)
+
+
 def build_wheelhouse(
     package_root: Path,
     destination: Path,
@@ -485,6 +578,16 @@ def build_wheelhouse(
             for wheel in sorted(directory.glob("*.whl")):
                 os.replace(wheel, destination / wheel.name)
             shutil.rmtree(directory)
+
+        # A framework wheel built from a commit (or a directory) carries the
+        # static version of that commit, which is usually the last release's.
+        # Installed from here it leaves no direct_url.json, so without a stamp
+        # an export run from it would pin that release from the index (#4490).
+        source = _framework_reference(requirements)
+        if source is not None:
+            for wheel in sorted(destination.glob("*.whl")):
+                if _canonical(wheel.name.split("-", 1)[0]) == _FRAMEWORK:
+                    _stamp_source(wheel, source)
 
         # Inside the guard: the last two files are small, but the disk they go
         # on has just taken 160 MB of wheels, and a wheelhouse missing its
