@@ -307,21 +307,49 @@ class ReferenceMeeting:
 
 def _tangents(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
     """The unit tangent at each vertex of *points*: the bisector of its two
-    segments (a segment's own direction at the ends, or where they cancel)."""
+    segments (a segment's own direction at the ends, or where they cancel).
+
+    A segment that does not move (the same point written again: a stop, its
+    time kept by the vertices' times, not here) has no direction of its
+    own, so each vertex takes the nearest segments either side of it that
+    do move, looking past those that do not, as
+    ``ResolvedTrajectory._find_corners`` does; its +x stood in for one, and a car that pulls away from a stop
+    written at its path's first point started its rear axle off a straight
+    path heading anywhere but +x (#4449).  A path that never moves faces +x.
+    """
     count = len(points)
     if count < 2:
         return [(1.0, 0.0)] * count
-    units = [_unit(points, k) for k in range(count - 1)]
-    tangents = [units[0]]
-    for k in range(1, count - 1):
-        bx = units[k - 1][0] + units[k][0]
-        by = units[k - 1][1] + units[k][1]
+    moving: list[Optional[tuple[float, float]]] = []
+    for k in range(count - 1):
+        x0, y0 = points[k]
+        x1, y1 = points[k + 1]
+        moving.append(
+            _unit(points, k) if math.hypot(x1 - x0, y1 - y0) > 1e-12 else None
+        )
+    # The nearest moving segment arriving at (ending at or before) each
+    # vertex, and leaving (starting at or after) it.
+    arriving: list[Optional[tuple[float, float]]] = [None] * count
+    for k in range(1, count):
+        arriving[k] = moving[k - 1] if moving[k - 1] is not None else arriving[k - 1]
+    leaving: list[Optional[tuple[float, float]]] = [None] * count
+    for k in range(count - 2, -1, -1):
+        leaving[k] = moving[k] if moving[k] is not None else leaving[k + 1]
+    tangents: list[tuple[float, float]] = []
+    for k in range(count):
+        before = arriving[k]
+        after = leaving[k]
+        if before is None or after is None:
+            one = after if after is not None else before
+            tangents.append(one if one is not None else (1.0, 0.0))
+            continue
+        bx = before[0] + after[0]
+        by = before[1] + after[1]
         length = math.hypot(bx, by)
         if length <= 1e-9:
-            tangents.append(units[k])
+            tangents.append(after)
         else:
             tangents.append((bx / length, by / length))
-    tangents.append(units[-1])
     return tangents
 
 
