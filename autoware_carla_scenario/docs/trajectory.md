@@ -294,8 +294,11 @@ every tick, sets the driver's speed to meet them (`TrafficManager`
 - the next waypoint with a time: the distance left to it **along the planned
   path** over the time left, clamped to `[0, limit]` (the lane's speed limit;
   for a walker, `carla_release.walker_max_speed_mps()`: 10 m/s on CARLA 1.0,
-  2 m/s on 0.10) and smoothed. A late entity goes at the limit to catch
-  up -- a late pedestrian on CARLA 1.0 runs. The driver still stops for lights and yields; the speed is a target;
+  2 m/s on 0.10) and smoothed. The time left is the time actually left, to
+  the last tick, so an entity on time keeps its speed up to the waypoint
+  (reached within `ARRIVAL_TOLERANCE_M`, 1 m, of it); one that is behind is sent
+  faster as the time runs out, and once the waypoint is due or past it goes
+  at the limit to catch up -- a late pedestrian on CARLA 1.0 runs. The driver still stops for lights and yields; the speed is a target;
 - the next waypoint with a departure condition: a rising `route_progress`
   condition (what a logical scenario times its road users by) is
   **predicted** -- its entity's progress rate says when it will hold -- and

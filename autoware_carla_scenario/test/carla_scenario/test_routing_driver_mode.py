@@ -163,6 +163,60 @@ class TestPacer:
         pacer = RoutePacer("npc1", "driver", [PaceMark(1, 50.0, time=10.0)], 1.0, 15.0)
         assert pacer.speed(_WORLD, 0.0, 10.0, cruise=8.0, limit=15.0) == 15.0
 
+    def test_an_entity_on_time_is_not_sent_the_limit_just_before_a_waypoint(
+        self,
+    ) -> None:
+        # #4448: 1.5 m to go in 0.3 s is 5 m/s, the speed it goes at; the
+        # last 0.5 s before a waypoint used to count as late.
+        pacer = RoutePacer("npc1", "driver", [PaceMark(1, 10.0, time=2.0)], 1.0, 5.0)
+        assert pacer.speed(_WORLD, 8.5, 1.7, cruise=13.9, limit=13.9) == (
+            pytest.approx(5.0)
+        )
+
+    def test_an_entity_behind_just_before_a_waypoint_is_sent_faster(self) -> None:
+        # 3 m to go in 0.3 s: 10 m/s, more than it goes at, short of the limit.
+        pacer = RoutePacer("npc1", "driver", [PaceMark(1, 10.0, time=2.0)], 1.0, 5.0)
+        speed = pacer.speed(_WORLD, 7.0, 1.7, cruise=13.9, limit=13.9)
+        assert 5.0 < speed < 13.9
+        for _ in range(30):
+            speed = pacer.speed(_WORLD, 7.0, 1.7, cruise=13.9, limit=13.9)
+        assert speed == pytest.approx(10.0, abs=0.01)
+
+    @staticmethod
+    def _drive(start: float, speed: float) -> tuple[list[float], list[float]]:
+        """Drive a plant that follows the command at no more than 3.5 m/s²
+        along waypoints every 10 m, each 2 s after the last (5 m/s), from
+        *start* m at *speed*; the commands and speeds until the last one."""
+        marks = [PaceMark(i, 10.0 * i, time=2.0 * i) for i in range(1, 11)]
+        pacer = RoutePacer("npc1", "driver", marks, 1.0, speed)
+        here, t, dt = start, 0.0, 0.05
+        commands: list[float] = []
+        speeds: list[float] = []
+        while marks[-1].reached_at is None:
+            pacer.observe(here, t)
+            if marks[-1].reached_at is not None:
+                break
+            command = pacer.speed(_WORLD, here, t, cruise=13.9, limit=13.9)
+            commands.append(command)
+            speeds.append(speed)
+            speed += max(-3.5 * dt, min(3.5 * dt, command - speed))
+            here += speed * dt
+            t += dt
+        return commands, speeds
+
+    def test_an_entity_on_time_keeps_its_speed_through_the_waypoints(self) -> None:
+        # #4448: on time, the command jumped towards the limit (13.6 m/s)
+        # before every waypoint, and the speed pulsed 4.6-6.2 m/s with it.
+        commands, speeds = self._drive(0.0, 5.0)
+        assert max(commands) <= 6.0
+        assert min(speeds) >= 4.5
+        assert max(speeds) <= 5.5
+
+    def test_a_late_entity_is_still_sent_the_limit(self) -> None:
+        # 20 m behind at rest: two waypoints' worth late.
+        commands, _ = self._drive(-20.0, 0.0)
+        assert max(commands) == pytest.approx(13.9, abs=0.05)
+
     def test_the_speed_is_clamped_to_the_limit(self) -> None:
         pacer = RoutePacer("npc1", "driver", [PaceMark(1, 500.0, time=10.0)], 1.0, 15.0)
         assert pacer.speed(_WORLD, 0.0, 0.0, cruise=8.0, limit=15.0) == 15.0

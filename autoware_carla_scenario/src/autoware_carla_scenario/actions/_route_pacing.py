@@ -72,8 +72,11 @@ _PREDICTABLE_RATE_MPS: float = 0.5
 #: first reading of an estimate it takes whole); scaled to the time a
 #: reading covers as :data:`_SMOOTHING` is.
 _RATE_SMOOTHING: float = 0.1
-#: The shortest time to go (s) a target speed is worked out over: a waypoint
-#: due now or past is caught up with at the limit.
+#: The shortest time to go (s) a target speed towards a predicted departure
+#: condition is worked out over.  A timed waypoint is not floored by it: it is
+#: worked out over the time actually left, so an entity on time keeps its
+#: speed up to the waypoint, and only one due now or past is caught up with at
+#: the limit (#4448).
 _MIN_TIME_TO_GO_S: float = 0.5
 
 
@@ -298,8 +301,14 @@ class RoutePacer:
         due = mark.time
         if due is not None:
             to_go = due - elapsed
-            if to_go < _MIN_TIME_TO_GO_S:
-                return limit  # late, or due now: catch up
+            if to_go <= 0.0:
+                return limit  # due now or past: catch up
+            # Over the time actually left: on time this is the speed the
+            # entity goes at, to the last tick (it reaches the waypoint
+            # tolerance early, so a waypoint met on time is never due here);
+            # behind, it rises to the limit as the time runs out.  A floor on
+            # the time would sag an on-time entity's speed (or, as before
+            # #4448, jump it to the limit) before every waypoint.
             return remaining / to_go
         condition = mark.gate
         assert condition is not None
