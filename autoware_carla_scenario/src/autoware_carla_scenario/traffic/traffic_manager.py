@@ -287,10 +287,11 @@ _CROSSING_REFUSED_WITHIN_M = 15.0
 #: How fast (rad per m driven) the lane's frame that drift is measured in may
 #: turn, and by how much more (rad) for the waypoints' own unevenness: a
 #: waypoint whose frame turned further since the last one taken is of another
-#: lane (one overlapping at a merge taper, say), not the road bending, and is
-#: not taken, or the vehicle's driving along its lane would read as drifting
+#: lane crossing or overlapping this one, not the road bending, and is not
+#: taken, or the vehicle's driving along its lane would read as drifting
 #: across it.  The tightest bend of a lane outside a junction (where no frame
-#: is taken anyway) is about 10 m in radius: 0.1 rad/m.
+#: is taken anyway) is about 10 m in radius: 0.1 rad/m.  A lane overlapping at
+#: a small angle for long enough is still taken in the end.
 _CROSSING_FRAME_TURN_RAD_PER_M = 1.0 / 10.0
 _CROSSING_FRAME_TURN_SLACK_RAD = 0.02
 
