@@ -3659,6 +3659,67 @@ def test_the_simulated_clock_counts_lifecycle_steps_once(
         bridge.close()
 
 
+def test_a_warmup_leaves_its_newest_state_with_the_devices(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The tick whose ego starts a scenario serves the warmup's ticks inside
+    it (:meth:`_pump`): afterwards, it must not hand the devices its own,
+    older state, which hilspy's threads would send until the next tick, its
+    time going backwards (#4474)."""
+    from autoware_carla_scenario.hils import bridge as bridge_module
+
+    monkeypatch.setattr(bridge_module, "_EGO_SCAN_INTERVAL_S", 0.0)
+    url = _mem()
+    receiver = hilspy.open(url, "nmea")
+    world = _RealTimeWorld()
+    world.actors.append(_Ego(7))
+    document = {
+        "clock": "wall",
+        "runner": {"listen": None},
+        "devices": {
+            "gps": {
+                "url": url,
+                "codec": "nmea",
+                "messages": [
+                    {
+                        "name": "GGA",
+                        "period": 0.05,
+                        "fields": {
+                            "latitude": "$latitude",
+                            "longitude": "$longitude",
+                            "fix_type": "Rtk",
+                        },
+                    }
+                ],
+            }
+        },
+        "lifecycle": {"warmup": [{"sleep": 0.5}]},
+    }
+    bridge = bridge_module.HilsBridge(
+        parse_config(document), carla_module=_carla(world)
+    )
+    bridge.connect()
+    bridge.open_devices()
+    try:
+        with world:
+            assert bridge.step(1.0)
+            assert bridge.active
+            newest = bridge._signals["frame"]
+            # The warmup served ten ticks or so after the one that started it.
+            assert newest >= 5
+            time.sleep(0.35)
+            sent = _drain(receiver)
+        assert sent
+        # _World puts the ego at x = 0.5 m a frame: the newest tick's, not
+        # the first tick's 0.5 m (a latitude of 35 + 0.5e-5).
+        assert sent[-1]["latitude"] == pytest.approx(
+            35.0 + 0.5 * newest * 1e-5, abs=1e-7
+        )
+    finally:
+        bridge.close()
+        receiver.close()
+
+
 @pytest.mark.parametrize("first_arc", [0, 2**24 + 2])
 def test_wall_clock_lidar_arc_ids_stay_exact_and_start_over_on_attach(
     world: _World, first_arc: int
@@ -5939,7 +6000,7 @@ def test_a_bridge_that_does_not_greet_the_spawn_still_ends_the_run(
         assert entity._sock is None and not entity.termination_requested
         entity.on_scenario_start(world)  # type: ignore[arg-type]
         assert entity.termination_requested
-        assert "did not greet within 0 s (another run connected?)" in str(
+        assert "did not greet within 0.3 s (another run connected?)" in str(
             entity.termination_reason
         )
         entity.on_scenario_end(world)  # type: ignore[arg-type]
@@ -6720,6 +6781,19 @@ def test_a_retry_numbers_its_cuts_afresh_and_waits_for_a_command() -> None:
     entity.on_scenario_end(None)
 
 
+def test_one_message_name_is_cut_as_one() -> None:
+    # Not as its letters, which stop nothing (#4474).
+    bridge = _ScriptedBridge([{"type": "ready"}])
+    entity = _entity(bridge.port)
+    assert _ticked(entity, lambda: entity.is_initialized)
+    assert entity.disconnect("can", "VehicleSpeed") == "1"
+    assert entity.disconnect("can", ["VehicleSpeed", "Wake"]) == "2"
+    assert _until(lambda: sum(m["type"] == "disconnect" for m in bridge.received) == 2)
+    cuts = [m for m in bridge.received if m["type"] == "disconnect"]
+    assert [m["messages"] for m in cuts] == [["VehicleSpeed"], ["VehicleSpeed", "Wake"]]
+    entity.on_scenario_end(None)
+
+
 def test_an_ackermann_command_drives_carlas_controller() -> None:
     command = {"type": "command", "mode": "ackermann", "steer": 0.1, "speed": 5.0}
     entity = _entity(_ScriptedBridge([{"type": "ready"}, command]).port)
@@ -7431,6 +7505,19 @@ def test_a_line_reader_refuses_what_is_not_a_message_and_reads_on() -> None:
         a.sendall(b'{"type": "hello"}\n')
         assert reader.read(timeout=1.0) == [{"type": "hello"}]
         assert not reader.closed
+
+
+def test_a_line_reader_takes_a_wait_longer_than_a_select_does() -> None:
+    # epoll refuses a timeout past ~2.1e6 s with an OverflowError (#4474).
+    import socket
+
+    from autoware_carla_scenario.hils.protocol import LineReader
+
+    a, b = socket.socketpair()
+    with a, b:
+        reader = LineReader(b)
+        a.sendall(b'{"type": "hello"}\n')
+        assert reader.read(timeout=1e7) == [{"type": "hello"}]
 
 
 def test_a_line_reader_returns_the_messages_before_a_bad_line_first() -> None:

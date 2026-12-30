@@ -80,9 +80,11 @@ A scenario's life, with `ego.entity=hils`:
 
 A message that cannot be sent on the link ends the link: either side gives a
 peer that does not read 10 s to take it, and a send that fails or times out
-may have written part of its line, so nothing is sent after it. The bridge
-then shuts the connection down and counts the run as gone (ending its
-scenario, as above), and the run fails with "The HILS bridge's link failed".
+may have written part of its line, so nothing is sent after it. When the
+bridge's send fails, it shuts the connection down and counts the run as gone
+(ending its scenario, as above), and the run fails with "The HILS bridge
+closed the link"; when the run's own send fails, the run fails with "The HILS
+bridge's link failed" and the reason.
 Waiting for what the peer sends never shortens or lengthens that 10 s.
 
 The bridge answers a run on the connection it asked on, and only while that
@@ -140,9 +142,9 @@ uv run scenario ego.entity=hils hils.host=hils-pc
 | `hils.` setting | Default | |
 | --- | --- | --- |
 | `host`, `port` | `localhost`, `7700` | the bridge's `runner.listen`; an IPv6 host without brackets (`hils.host=::1`); with brackets, quote it (`'hils.host="[::1]"'`), or Hydra reads `[::1]` as a list; the port is a whole number from 1 to 65535 |
-| `connect_timeout_s` | `10.0` | reaching the bridge |
-| `ready_timeout_s` | `60.0` | its `scenario_start` and `warmup` steps together (wall clock): raise it to cover the steps' timeouts when they add up to more |
-| `end_timeout_s` | `30.0` | its `scenario_end` steps (wall clock) |
+| `connect_timeout_s` | `10.0` | reaching the bridge; at most `1e6` |
+| `ready_timeout_s` | `60.0` | its `scenario_start` and `warmup` steps together (wall clock): raise it to cover the steps' timeouts when they add up to more; at most `1e6` |
+| `end_timeout_s` | `30.0` | its `scenario_end` steps (wall clock); at most `1e6` |
 | `stale_s` | `0.5` | a command older than this (wall clock) is stale |
 | `on_stale` | `brake` | `brake`, or `hold` the last command, once stale; before any command the ego brakes |
 

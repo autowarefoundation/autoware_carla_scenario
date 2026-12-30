@@ -68,6 +68,7 @@ __all__ = [
     "DEFAULT_PORT",
     "LINK_DIRECTIONS",
     "MAX_LINE_BYTES",
+    "MAX_TIMEOUT_S",
     "RUNNER_MESSAGES",
     "PROTOCOL_VERSION",
     "LineReader",
@@ -80,6 +81,11 @@ __all__ = [
 #: The longest line :class:`LineReader` buffers, bytes: a peer that sends more
 #: without a newline is refused rather than buffered without bound.
 MAX_LINE_BYTES = 1 << 20
+
+#: The longest wait :meth:`LineReader.read` makes in one select, seconds
+#: (some eleven days): epoll refuses a timeout past about 2.1e6 s with an
+#: OverflowError (#4474).  The ``hils.*_timeout_s`` settings are at most this.
+MAX_TIMEOUT_S = 1e6
 
 
 def _parse(line: bytes) -> Dict[str, Any]:
@@ -167,7 +173,11 @@ class LineReader:
                 return self._take()
             while True:
                 try:
-                    ready = selector.select(wait)
+                    # Clamped (:data:`MAX_TIMEOUT_S`): a longer wait returns
+                    # what arrived by then, as a shorter one would.
+                    ready = selector.select(
+                        None if wait is None else min(wait, MAX_TIMEOUT_S)
+                    )
                 except (OSError, ValueError):
                     self._eof = True
                     return self._take()
