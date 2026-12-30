@@ -255,6 +255,26 @@ def test_the_output_directory(tmp_path, write_log, monkeypatch):
     assert written == [tmp_path / "videos" / "Stop.mp4"]
 
 
+@pytest.mark.parametrize("output", ["videos", "videos/sub"])
+def test_an_output_directory_that_cannot_be_made_is_a_usage_error(
+    tmp_path, write_log, monkeypatch, capsys, output
+):
+    """An -o that is a file, or under one, is refused in one line before any
+    log is drawn (#4468)."""
+    log = write_log([_tick(0)], RESULT)
+    (tmp_path / "videos").write_text("")
+    written = []
+    monkeypatch.setattr(
+        tv, "write_video", lambda log, output, *_: written.append(output)
+    )
+    with pytest.raises(SystemExit) as refused:
+        tv.main([str(log), "-o", str(tmp_path / output), "--jobs", "1"])
+    assert refused.value.code == 2
+    assert written == []
+    error = capsys.readouterr().err.strip().splitlines()[-1]
+    assert error.startswith(f"scenario-video: error: -o {tmp_path / output}: ")
+
+
 @pytest.mark.parametrize("path", [".", "missing"])
 def test_nothing_to_draw_is_a_usage_error(tmp_path, path):
     with pytest.raises(SystemExit) as refused:

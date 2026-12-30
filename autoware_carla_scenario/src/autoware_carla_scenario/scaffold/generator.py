@@ -457,8 +457,9 @@ def create_scenario_package(
         A directory that is a Git work tree (one holding ``.git``, a
         directory or, in a linked worktree or a submodule, a file) is refused
         even with *force*, as ``export_package`` refuses it: replacing it
-        would delete its history with it.  A symlink at *root* is replaced as
-        itself, never what it points at, so it is not looked into.
+        would delete its history with it.  A symlink to a directory at *root*
+        is replaced as itself, never what it points at, so it is not looked
+        into; a dangling symlink, or one to a file, is refused as a file is.
 
     Returns
     -------

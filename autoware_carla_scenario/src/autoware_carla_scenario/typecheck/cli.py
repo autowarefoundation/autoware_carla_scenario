@@ -23,7 +23,8 @@ message suggests the closest key; ``+key=value`` adds a new one; each config
 of a glob that does not compose is reported, named).  ``HYDRA_FULL_ERROR=1``
 shows the traceback of such an error.
 ``scenario='*'`` is every config, like ``scenario='*/*'`` or no ``scenario=``.
-A package author checks only theirs: ``scenario='my_package/*'``.
+A package author checks only theirs: ``scenario='<scenario_name>/*'``
+(a config group is named after the scenario, not the package).
 
 ``--library`` checks the framework's own modules instead: every module of the
 package, or the modules named after it (docs/typecheck.md, "Checking the
