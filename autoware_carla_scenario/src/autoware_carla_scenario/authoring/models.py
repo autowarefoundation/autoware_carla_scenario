@@ -2978,8 +2978,8 @@ class ScenarioDocument(_Node):
         expanded read it alike (:meth:`route_search_dict`).  A route row
         that does not parse as written -- an expression in one of its fields
         (``ds: ${gap}``) -- gives the ``anchor`` it states; an anchor that is
-        not one (an expression, a typo) is left out: the validator reports
-        it.
+        not one is left out: a typo, which the validator reports, or an
+        expression (``junction:${k}:stop``), which no case is searched on.
         """
         from ..route.model import anchor_needs_map  # noqa: PLC0415
         from ..trajectory.authoring import parse_route_vertices  # noqa: PLC0415
