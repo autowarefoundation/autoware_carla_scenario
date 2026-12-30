@@ -50,6 +50,7 @@ from ..hils.protocol import (
     COMMAND_FIELDS,
     DEFAULT_PORT,
     PROTOCOL_VERSION,
+    MAX_TIMEOUT_S,
     LineReader,
     command_value,
     encode,
@@ -101,6 +102,8 @@ class HilsEgoConfig:
         connect_timeout_s: For the connection and the bridge's greeting.
         ready_timeout_s: For the ``scenario_start`` steps (wall clock).
         end_timeout_s: For the ``scenario_end`` steps (wall clock).
+            The three timeouts are at most
+            :data:`~autoware_carla_scenario.hils.protocol.MAX_TIMEOUT_S` (1e6 s).
         stale_s: A command older than this (wall clock) is stale.
         on_stale: ``"brake"`` or ``"hold"`` the last command once stale; before
             any command the ego brakes either way.
@@ -162,6 +165,14 @@ class HilsEgoConfig:
                 raise ValueError(
                     f"hils.{key} must be a positive, finite number of seconds, "
                     f"got {seconds!r}"
+                )
+            if key != "stale_s" and seconds > MAX_TIMEOUT_S:
+                # The connection's and the link reader's select take no
+                # longer: epoll refuses ~2.1e6 s with an OverflowError, which
+                # crashed spawn() or escaped on_scenario_end (#4474).
+                raise ValueError(
+                    f"hils.{key} must be at most 1e6 seconds (the longest wait "
+                    f"a select takes), got {seconds!r}"
                 )
 
     @classmethod
@@ -376,7 +387,7 @@ class HilsEgoEntity(ExternallyDrivenEgo):
             return (
                 f"The HILS bridge at {format_address(cfg.host, cfg.port)} did not "
                 f"greet within "
-                f"{cfg.connect_timeout_s:.0f} s (another run connected?)"
+                f"{cfg.connect_timeout_s:g} s (another run connected?)"
             )
         protocol = hello[0].get("protocol")
         if protocol != PROTOCOL_VERSION:
@@ -466,8 +477,8 @@ class HilsEgoEntity(ExternallyDrivenEgo):
 
         Args:
             device: The bridge's device, by name; ``None`` for every device.
-            messages: The names of the messages to stop; ``None`` for
-                everything the device carries.
+            messages: The names of the messages to stop (a ``str`` is one
+                name); ``None`` for everything the device carries.
             direction: One of :data:`~autoware_carla_scenario.hils.protocol.LINK_DIRECTIONS`.
 
         Returns:
@@ -484,6 +495,9 @@ class HilsEgoEntity(ExternallyDrivenEgo):
                 "every device" if device is None else repr(device),
             )
             return None
+        if isinstance(messages, str):
+            # One name, not its letters (#4474).
+            messages = [messages]
         self._cuts += 1
         cut_id = str(self._cuts)
         message = {

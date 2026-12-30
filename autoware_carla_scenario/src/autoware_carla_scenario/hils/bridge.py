@@ -23,7 +23,8 @@ for an ECU's message, sleep) run at five points:
   before its clock starts -- its warm-up, as for an ego whose stack has to
   localize, route and engage;
 * ``scenario_end`` -- when it ends: the run's ``end``, the run going away, or
-  the ego disappearing; then the periodic messages stop and the sensors go;
+  the ego disappearing; the sensors go first, then the periodic messages stop
+  once the steps are over;
 * ``shutdown`` -- when the bridge stops (Ctrl-C, SIGTERM).
 
 **Each tick** of a scenario: the ego's state (:class:`~.signals.EgoState`)
@@ -2281,11 +2282,18 @@ class HilsBridge:
         self._last_tick = time.monotonic()
         self._serving = snapshot
         try:
+            stale = False
             if not self._active:
                 if self._run_ego is not None and snapshot.find(self._run_ego) is None:
                     self._run_ego = None
                 self._find_ego()
-            if self._active and self._ego is not None:
+                # A scenario that just started here may have served newer
+                # ticks already (its warmup steps follow the world,
+                # :meth:`_pump`): this one's state is older, and the ECUs
+                # would get it until the next tick, its time and frame going
+                # backwards (#4474).
+                stale = self._signals.get("frame", -math.inf) > snapshot.frame
+            if self._active and self._ego is not None and not stale:
                 state = self._state(snapshot)
                 if state is None:
                     logger.info("the ego is gone")

@@ -290,6 +290,25 @@ def test_the_hils_config_refuses(key: str, value: float) -> None:
 
 
 @pytest.mark.parametrize(
+    "key", ["connect_timeout_s", "ready_timeout_s", "end_timeout_s"]
+)
+def test_the_hils_config_refuses_a_timeout_too_long_for_a_select(key: str) -> None:
+    # epoll refuses ~2.1e6 s: spawn() crashed with an OverflowError, or it
+    # escaped on_scenario_end (#4474).
+    assert getattr(HilsEgoConfig.from_mapping({key: 1e6}), key) == 1e6
+    with pytest.raises(
+        ValueError,
+        match=f"^hils\\.{key} must be at most 1e6 seconds \\(.*\\), got 10000000\\.0$",
+    ):
+        HilsEgoConfig.from_mapping({key: 1e7})
+
+
+def test_a_long_stale_s_is_still_taken() -> None:
+    # Compared with an age, never waited for.
+    assert HilsEgoConfig.from_mapping({"stale_s": 1e7}).stale_s == 1e7
+
+
+@pytest.mark.parametrize(
     "key", ["connect_timeout_s", "ready_timeout_s", "end_timeout_s", "stale_s"]
 )
 def test_a_hils_ego_with_a_nan_setting_is_refused(key: str) -> None:
