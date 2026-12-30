@@ -3145,7 +3145,9 @@ which tells a run out of time apart), which the replay leaves as it is.</p>
 its velocity across the lane under its centre, summed over time. The lane's
 heading is taken anew every frame, so following a bend is not a drift, and
 moving to the next lane is a drift of a lane's width with no jump at the lane
-line. Off the driving lanes the drift holds until the ego is back on one.</p>
+line. Off the driving lanes the drift holds until the ego is back on one, and
+in a frame whose velocity is not finite it holds for that frame: one broken
+reading does not stop the weaving metrics for the rest of the run.</p>
 <ul>
 <li><code>lateral_reversals</code> counts the times the drift turned back by 0.1 m or
   more: it went right, then came back left by 0.1 m or more. This is the
@@ -3380,7 +3382,11 @@ interpolated at the stamp (the heading the short way round), so a stack
 whose estimate arrives a tick late is not charged the 0.5 m the ego drove
 meanwhile at 36 km/h. How late it is reads apart, as <code>localization_age_s</code>. A
 stamp more than 25 ms outside the frames recorded has no ground truth, and
-the errors read nothing there.</p>
+the errors read nothing there. An estimate whose position or heading is NaN
+or infinite -- a localization that diverged -- is broken, not missing: all
+four errors read <code>inf</code> for it (written as <code>null</code> in the run's results and its
+trajectory log), so a condition such as <code>localization_error_m &gt; 1.0</code> is NG
+there and fails the run loudly rather than passing it as clear.</p>
 <p>The comparison is at <code>base_link</code>, where the stack localizes, and horizontal:
 the ground truth is the ego actor's origin moved along its heading by the
 <code>base_link</code> offset the bridge hands the stack (<code>autoware.base_link_offset_m</code>,
@@ -4222,7 +4228,7 @@ refuses one that returns anything but a <code>float</code> or an <code>Optional[
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 29, 2026 11:21:35 UTC"><span class="timeago" datetime="2026-12-29T11:21:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 29, 2026 11:21:35 UTC">2026-12-29</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 30, 2026 20:19:33 UTC"><span class="timeago" datetime="2026-12-30T20:19:33+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 30, 2026 20:19:33 UTC">2026-12-30</span>
   </span>
 
     
