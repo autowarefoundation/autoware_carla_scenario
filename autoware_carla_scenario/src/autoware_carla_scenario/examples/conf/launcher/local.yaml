@@ -1,3 +1,21 @@
-# The batch runs its cases here, one after another on one CARLA: what a run
-# that selects no launcher does (docs/slurm.md).
+# The batch runs its cases here: one after another on one CARLA, which is what
+# a run that selects no launcher does, or, with jobs, several at once, each job
+# on a CARLA of its own (docs/usage.md, "Several cases at once"):
+#
+#   uv run scenario --multirun 'scenario=cut_in/*' launcher=local launcher.jobs=4
 type: local
+
+# How many cases run at once. Each job is a process with a CARLA server, a
+# driver policy and an Autoware stack (if the run starts them) of its own: no
+# more than the machine has the cores, the memory and, for CARLA UE5, the GPU
+# memory for.
+jobs: 1
+
+# The rest is read with jobs above 1.
+# No job starts sooner than this after another did.
+start_stagger_seconds: 0
+# Each job's ports: a slot of 10 from port_base, one no other job on this
+# machine holds (null: the locks are in /dev/shm, else /tmp).
+port_base: 20000
+port_slots: 1000
+port_lock_dir: null

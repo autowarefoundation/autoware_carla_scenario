@@ -355,6 +355,46 @@ uv run scenario --multirun 'scenario=cut_in/*' +sweep.odd_sample.count=24 \
   launcher=slurm launcher.array_parallelism=2
 ```
 
+#### Several cases at once
+
+`launcher=local launcher.jobs=N` runs N of a batch's cases at a time on this
+machine, with nothing to install or submit:
+
+```bash
+uv run scenario --multirun 'scenario=cut_in/*' +sweep.odd_sample.count=24 \
+  launcher=local launcher.jobs=4
+```
+
+The cases are spread evenly over N processes. Each runs its share one after
+another in a queue of its own, on a CARLA server, a driver policy and an
+Autoware stack (those the run starts) of its own, on ports no other one uses.
+The outputs, `batch_results.json`, the summary and the exit status are those of
+the same batch run in one process, so `scenario-gate` and `scenario-video` read
+it alike. A job's `ROS_DOMAIN_ID` is also its own: the run's, or the next one no
+other job on the machine holds.
+
+| Key | Default | |
+|---|---|---|
+| `jobs` | `1` | cases that run at once, each job on a CARLA of its own; `1`: one after another in this process |
+| `start_stagger_seconds` | `0` | no job starts sooner than this after another did |
+| `port_base`, `port_slots`, `port_lock_dir` | `20000`, `1000`, `null` | each job's ports, as [SLURM's](slurm.md#ports): they replace `server.port` and `traffic_manager.port` |
+
+- **How many.** A job needs what a whole run needs: on
+  [mini-carla](mini_carla.md) about a core, on CARLA UE5 its GPU memory too. More
+  jobs than the machine holds make each slower, and a job takes a few seconds to
+  start (a CARLA UE5 about 50 s), so it pays off for more than a few short cases.
+- **One scenario** is run as a batch too with `launcher.jobs` above 1:
+  `scenario=<name> --multirun launcher=local launcher.jobs=4` runs every case of
+  its sweep. A single run whose scenario's config sets `launcher.jobs` is refused.
+- **Logs.** The run says how each case ended as it does; a job's own output is in
+  `slurm/logs/local-0_<job>.log` in the batch's directory, and the end of it is
+  shown when the job fails. A case whose job died before running it is an
+  `ERROR`.
+- **Stopping it** (Ctrl-C, `SIGTERM`) stops every job and its CARLA. They also
+  stop when the run is killed.
+- **`--resume-into`** runs one case after another: it is refused with
+  `launcher.jobs` above 1.
+
 #### Resetting the world between cases
 
 Between two cases of a batch (and between two cases of a SLURM task) the world

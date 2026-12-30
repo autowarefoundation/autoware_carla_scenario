@@ -2,7 +2,8 @@
 
 ``launcher.type`` is ``local`` -- the batch runs its cases one after another in
 this process, on one CARLA, which is what a config with no ``launcher`` at all
-means -- ``slurm``, which runs them as the tasks of a SLURM array job, or
+means, or in ``launcher.jobs`` processes here (:mod:`..local_batch`) --
+``slurm``, which runs them as the tasks of a SLURM array job, or
 ``flyte``, which prepares them as the tasks of a Flyte workflow (docs/flyte.md,
 :mod:`..flyte`).  The
 ``launcher`` group is not part of the default config: nothing changes unless a
@@ -162,7 +163,8 @@ def require_sbatch() -> str:
             "launcher=slurm needs SLURM's sbatch, which is not on PATH: run the "
             "batch on a SLURM submit (login) host, or add SLURM's bin directory "
             "to PATH. Without launcher=slurm the batch runs here, case after "
-            "case (docs/slurm.md)."
+            "case, or several at once with launcher=local launcher.jobs=N "
+            "(docs/slurm.md)."
         )
     return path
 

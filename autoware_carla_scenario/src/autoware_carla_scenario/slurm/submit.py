@@ -240,10 +240,11 @@ def submit_batch(
 
 
 def refuse_existing_batch(
-    layout: BatchLayout, kind: str = "SLURM", tool: str = "scenario-slurm"
+    layout: BatchLayout, kind: str = "SLURM", tool: str | None = "scenario-slurm"
 ) -> None:
     """Refuse a directory that holds a batch already; *kind* and *tool* are
-    the launcher's name and command, as the error names them.
+    the launcher's name and command, as the error names them (no command, for
+    a launcher that has none to run cases again).
 
     Raises:
         FileExistsError: *layout* has a manifest: a fresh batch only.
@@ -253,11 +254,16 @@ def refuse_existing_batch(
         # manifest (submit_cases), and never comes here.  Writing over another
         # batch's manifest would hand its tasks this batch's cases (#1223).
         output_dir = layout.batch_dir
-        target = shlex.quote(str(output_dir))
+        again = ""
+        if tool is not None:
+            target = shlex.quote(str(output_dir))
+            again = (
+                " (to run some of that batch's cases again: "
+                f"{tool} resubmit {target})"
+            )
         raise FileExistsError(
             f"{output_dir} already holds a {kind} batch ({layout.manifest}); "
-            "a new batch needs a directory of its own (to run some of that "
-            f"batch's cases again: {tool} resubmit {target})"
+            f"a new batch needs a directory of its own{again}"
         )
 
 
@@ -336,7 +342,8 @@ def batch_manifest(
 ) -> dict[str, Any]:
     """The batch's manifest (``slurm/manifest.json``, docs/slurm.md): what
     every task reads.  *scheduler* is ``flyte`` for a ``launcher=flyte`` batch
-    (docs/flyte.md), ``None`` for a SLURM one, whose manifest names none."""
+    (docs/flyte.md), ``local`` for one run here in several jobs, ``None`` for a
+    SLURM one, whose manifest names none."""
     return {
         "version": version,
         **({} if scheduler is None else {"scheduler": scheduler}),

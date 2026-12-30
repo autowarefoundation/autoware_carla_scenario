@@ -119,6 +119,9 @@ class RecordedResult(_Result):
 #: ``launcher=flyte`` batch's (docs/flyte.md).
 _SLURM_TOOL = "scenario-slurm"
 _FLYTE_TOOL = "scenario-flyte"
+#: What the hints name instead for a batch run here in several jobs
+#: (``launcher.jobs``), which no command runs part of again.
+_LOCAL_AGAIN = "the batch's own command line"
 
 
 def _last_submission_of(
@@ -587,13 +590,14 @@ def _no_verdict_message(layout: BatchLayout, case: int, again: str) -> str:
     )
 
 
-def _flyte_missing_message(layout: BatchLayout, case: int, again: str) -> str:
-    """The message of *case* of a ``launcher=flyte`` batch, which has no
-    outcome (docs/flyte.md): which task of which submission was to run it,
-    and what its status says.  Flyte, not SLURM, runs the tasks, so there is
-    no queue to ask: the batch is collected once the workflow's tasks ended,
-    and a case without an outcome is run again with ``scenario-flyte
-    resubmit``."""
+def _unqueued_missing_message(
+    layout: BatchLayout, case: int, again: str, where_ran: str
+) -> str:
+    """The message of *case* of a ``launcher=flyte`` batch, or of one run here
+    in several jobs (*where_ran* says which), which has no outcome: which task
+    of which submission was to run it, and what its status says.  SLURM does
+    not run the tasks, so there is no queue to ask: the batch is collected once
+    its tasks ended, and a case without an outcome is run again with *again*."""
     where = _last_submission_of(layout, case)
     if where is None:
         detail = "it was never submitted"
@@ -606,7 +610,7 @@ def _flyte_missing_message(layout: BatchLayout, case: int, again: str) -> str:
         if error is not None:
             detail += f": {error}"
     return (
-        f"No result: the case did not finish under Flyte ({detail}). "
+        f"No result: the case did not finish {where_ran} ({detail}). "
         f"Run it again with: {again}"
     )
 
@@ -655,9 +659,13 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
     flyte = manifest.is_flyte()
     # The command that runs cases again, as every hint below names it.
     again = f"{_FLYTE_TOOL if flyte else _SLURM_TOOL} resubmit {target}"
+    # A batch run here in several jobs asks no queue either.
+    local = manifest.is_local()
+    if local:
+        again = _LOCAL_AGAIN
     # A job on another cluster refuses a plain resubmit (#3673).
     # Read once here, not for each case (#3673).
-    force = not flyte and has_other_cluster_job(layout)
+    force = not flyte and not local and has_other_cluster_job(layout)
     # ... and said in full once, in the hints.
     again_hint = again
     if force:
@@ -686,9 +694,12 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
         record = layout.read_result(index)
         if record is None:
             missing.append(position)
-            if flyte:
+            if flyte or local:
+                where = "under Flyte" if flyte else "here"
                 results.append(
-                    _error_result(_flyte_missing_message(layout, index, again))
+                    _error_result(
+                        _unqueued_missing_message(layout, index, again, where)
+                    )
                 )
                 continue
             message, kind, about = _missing_message(layout, index, target, force=force)
@@ -762,7 +773,7 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
             + "\n"
             + (
                 f"Run them again with: {again}"
-                if flyte
+                if flyte or local
                 else _missing_hint(layout, target, advice, force=force)
             )
         )

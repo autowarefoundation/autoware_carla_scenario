@@ -18,7 +18,8 @@ batch: ...`, exit 2) rather than running the default scenario locally.
 **It is off unless a run selects it.** The `launcher` config group is not part
 of the default config: a run that does not name it composes the same config as
 before, and the batch runs here, exactly as it always has. `launcher=local`
-says the same explicitly.
+says the same explicitly, and runs several cases at once here, without SLURM,
+with [`launcher.jobs`](usage.md#several-cases-at-once).
 
 To run the cases as the tasks of a Flyte workflow on Kubernetes instead, see
 [Flyte](flyte.md): `launcher=flyte` prepares the same batch, and its tasks run

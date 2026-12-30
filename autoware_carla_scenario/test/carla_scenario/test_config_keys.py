@@ -239,6 +239,7 @@ class TestEveryShippedConfig:
             ["ego.entity=autoware", "ego.native_autoware_interface=true"],
             ["launcher=slurm"],
             ["launcher=flyte"],
+            ["launcher=local", "launcher.jobs=2"],
             [
                 "background_traffic.enabled=true",
                 "rerun.enabled=true",
