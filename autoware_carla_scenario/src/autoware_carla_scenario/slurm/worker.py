@@ -454,6 +454,7 @@ def _check_same_config(
     differing = _differences(expected, actual, same=same)
     if differing:
         from ..flyte.settings import is_flyte_launcher  # noqa: PLC0415
+        from ..local_batch.settings import is_local_launcher  # noqa: PLC0415
 
         shown = ", ".join(differing[:10]) + (" ..." if len(differing) > 10 else "")
         if is_flyte_launcher(launcher):
@@ -463,6 +464,8 @@ def _check_same_config(
                 "framework versions, and set environment variables in the "
                 "pod template (docs/flyte.md)"
             )
+        elif is_local_launcher(launcher):
+            hint = "A file it is composed from changed while the batch started"
         else:
             hint = (
                 "The job does not run in the submitting environment: check "
@@ -739,11 +742,12 @@ def _first_slot(
 ) -> int:
     """The slot task *task* of submission *submission* tries first: a SLURM
     task's from its array job and task ids, a Flyte task's from its batch,
-    submission and index (``flyte_first_slot``), not from its process id,
+    submission and index (``flyte_first_slot``), as a local job's, not from its process id,
     the same in every pod (#3118)."""
     from ..flyte.settings import is_flyte_launcher  # noqa: PLC0415
+    from ..local_batch.settings import is_local_launcher  # noqa: PLC0415
 
-    if is_flyte_launcher(launcher):
+    if is_flyte_launcher(launcher) or is_local_launcher(launcher):
         return flyte_first_slot(str(batch_dir), submission, task, settings.port_slots)
     return first_slot(os.environ, settings.port_slots)
 
@@ -751,11 +755,18 @@ def _first_slot(
 def _task_settings(launcher: Any) -> SlurmSettings:
     """What a task reads of the batch's ``launcher`` settings: a SLURM
     batch's as they are, a Flyte batch's (``launcher.type: flyte``,
-    docs/flyte.md) as the fields a task reads (``FlyteSettings.task_settings``)."""
+    docs/flyte.md) and a local one's as the fields a task reads
+    (``FlyteSettings.task_settings``, ``LocalSettings.task_settings``)."""
     from ..flyte.settings import FlyteSettings, is_flyte_launcher  # noqa: PLC0415
+    from ..local_batch.settings import (  # noqa: PLC0415
+        LocalSettings,
+        is_local_launcher,
+    )
 
     if is_flyte_launcher(launcher):
         return FlyteSettings.from_mapping(launcher).task_settings()
+    if is_local_launcher(launcher):
+        return LocalSettings.from_mapping(launcher).task_settings()
     return SlurmSettings.from_mapping(launcher)
 
 
@@ -798,6 +809,8 @@ def _select_task_client(cases: list[dict[str, Any]], launcher_env: Any) -> None:
 
 def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int:
     """Run task *task_index* of submission *submission_index*; its exit status."""
+    from ..local_batch.settings import is_local_launcher  # noqa: PLC0415
+
     layout = BatchLayout(manifest_path.resolve().parent.parent)
     manifest = layout.read_manifest()
     submission = layout.submission_record(submission_index)
@@ -914,6 +927,16 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
             # (the submitting process already did, for a batch it checked).
             timeouts.append(run_timeout_seconds(cfg))
             configs.append(cfg)
+        if is_local_launcher(manifest["launcher"]):
+            # The jobs share the environment they were started with: what
+            # joins ROS in this process (a driver policy, say) must not meet
+            # another job's nodes.  Set once the configs have read it.
+            domain = _env_domain_id(
+                os.environ.get("ROS_DOMAIN_ID", "").strip() or "0", "ROS_DOMAIN_ID"
+            )
+            os.environ["ROS_DOMAIN_ID"] = str(
+                _take_domain(domains, domain, "ROS_DOMAIN_ID")
+            )
         _record_domains(task, domains)
         # A declarative case on another map than its document names, as the
         # submitting process refused it (#1424); refused again, beside

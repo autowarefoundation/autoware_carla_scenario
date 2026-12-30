@@ -597,6 +597,12 @@ class Manifest(_Record):
         scheduler = self.document.get("scheduler")
         return isinstance(scheduler, str) and scheduler == "flyte"
 
+    def is_local(self) -> bool:
+        """Whether the manifest is that of a batch run here in several jobs
+        (``launcher.jobs``): its ``scheduler`` is ``"local"``."""
+        scheduler = self.document.get("scheduler")
+        return isinstance(scheduler, str) and scheduler == "local"
+
     def cases(self) -> list[ManifestCase]:
         """The manifest's cases, as ``for case in manifest["cases"]`` gives
         them (a list's items, an object's keys, a string's characters): a

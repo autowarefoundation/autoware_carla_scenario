@@ -241,6 +241,15 @@ def _flyte_batch(path: str, own_files: bool) -> bool:
         return False
 
 
+def _local_batch(path: str, own_files: bool) -> bool:
+    """Whether *path* holds a batch run here in several jobs
+    (``launcher.jobs``), which has no SLURM job either."""
+    try:
+        return _layout(path, own_files).read_manifest().is_local()
+    except Exception:  # noqa: BLE001 - the command reports it
+        return False
+
+
 def main(argv: list[str] | None = None) -> int:
     """The ``scenario-slurm`` command.
 
@@ -263,6 +272,14 @@ def _main(argv: list[str] | None) -> int:
             f"Error: {args.batch_dir} holds a launcher=flyte batch, which its "
             "Flyte workflow runs: run, resubmit and collect it with "
             "scenario-flyte (docs/flyte.md)",
+            file=sys.stderr,
+        )
+        return 1
+    if args.command != "collect" and _local_batch(args.batch_dir, args.own_files):
+        print(  # noqa: T201
+            f"Error: {args.batch_dir} holds a launcher=local batch, which ran "
+            "where it was started and has no SLURM job: run its command again to "
+            "run its cases again",
             file=sys.stderr,
         )
         return 1

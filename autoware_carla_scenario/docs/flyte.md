@@ -25,6 +25,9 @@ a chunk of its cases and the collector; only who runs the tasks differs.
 | Collects (`batch_results.json`, the summary) | `scenario-slurm collect` | `scenario-flyte collect`, the same collector |
 | Runs cases again | `scenario-slurm resubmit` | `scenario-flyte resubmit`, then the workflow's tasks over its new submission |
 
+To run several cases at once on one machine, no Flyte is needed: that is
+[`launcher=local launcher.jobs=N`](usage.md#several-cases-at-once).
+
 flytekit is not a dependency of this package: the workflow belongs to the
 platform that runs it, and calls the commands below.
 

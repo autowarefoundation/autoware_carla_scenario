@@ -258,6 +258,7 @@ from .cut_in import CutInScenario
 from .traffic_light_compliance import TrafficLightComplianceScenario
 
 if TYPE_CHECKING:
+    from ..local_batch.settings import LocalSettings
     from autoware_carla_scenario import AutowareBridgeConfig
     from autoware_carla_scenario.driver import ControlConfig, DriverClientConfig
     from autoware_carla_scenario.driver.autoware_lateral import LateralChainConfig
@@ -4036,6 +4037,7 @@ def check_run_config(
     Raises:
         RunConfigError: naming the key of the first value refused.
     """
+    from ..local_batch.settings import launcher_jobs  # noqa: PLC0415
     from ..slurm.settings import launcher_type  # noqa: PLC0415
 
     try:
@@ -4048,6 +4050,17 @@ def check_run_config(
             f"run does not read: put launcher={kind} on the command line, or "
             "name the scenario with a glob, to run it as a batch; or "
             "launcher=local, to run it here"
+        )
+    try:
+        jobs = launcher_jobs(cfg)
+    except ValueError as exc:
+        raise RunConfigError(str(exc)) from exc
+    if jobs != 1:
+        raise RunConfigError(
+            f"launcher.jobs is {jobs} in the scenario's config, which a single "
+            "run does not read: put it on the command line (launcher=local "
+            f"launcher.jobs={jobs}), or name the scenario with a glob, to run it "
+            "as a batch"
         )
     check_batch_configs([cfg], build_scenario_fn=build_scenario_fn, sweeping=sweeping)
     try:
@@ -4113,6 +4126,26 @@ def _batch_launcher(configs: list[DictConfig]) -> str:
             print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
             sys.exit(2)
     return kind
+
+
+def _local_jobs(configs: list[DictConfig]) -> LocalSettings | None:
+    """The launcher settings of a ``launcher.type: local`` batch that runs in
+    several jobs (``launcher.jobs`` above 1), ``None`` for one that runs in
+    this process.
+
+    Exits with an error when a setting is refused, or the cases' differ.
+    """
+    from ..local_batch.settings import LocalSettings, launcher_jobs  # noqa: PLC0415
+    from ..slurm.submit import batch_launcher  # noqa: PLC0415
+
+    try:
+        # The other settings are not read, nor checked, without several jobs.
+        if all(launcher_jobs(cfg) == 1 for cfg in configs):
+            return None
+        return LocalSettings.from_mapping(batch_launcher(configs))
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)  # noqa: T201
+        sys.exit(1)
 
 
 def _may_select_slurm(scenario_names: list[str], overrides: list[str]) -> bool:
@@ -4373,10 +4406,12 @@ def run_batch(
         sys.exit(1)
 
     launcher = _batch_launcher(configs)
+    local_settings = _local_jobs(configs) if launcher == "local" else None
     # Its cases run elsewhere, as the tasks of a SLURM array or of a Flyte
-    # workflow: this process only checks and records them.
-    remote_tasks = launcher != "local"
-    if not remote_tasks:
+    # workflow, or in other processes here (launcher.jobs): this process only
+    # checks and records them.
+    remote_tasks = launcher != "local" or local_settings is not None
+    if launcher == "local":
         # The mini-carla this batch launches reads its maps directory here;
         # a remote launcher's tasks read it on their node (#3556).
         for label, cfg in zip(labels, configs):
@@ -4384,6 +4419,13 @@ def run_batch(
                 _check_mini_carla_maps_dir(cfg)
             except ValueError as exc:
                 raise RunConfigError(f"{label}: {exc}") from exc
+    if resumed is not None and local_settings is not None:
+        print(  # noqa: T201
+            "Error: --resume-into runs a batch's cases one after another: leave "
+            "launcher.jobs out",
+            file=sys.stderr,
+        )
+        sys.exit(2)
     if resumed is not None and remote_tasks:
         name, tool = _REMOTE_LAUNCHERS[launcher]
         print(  # noqa: T201
@@ -4498,6 +4540,30 @@ def run_batch(
     run_stems = all_stems[len(kept) :]
     kept_errored = [i for i, result in enumerate(kept) if result.errored]
 
+    if local_settings is not None:
+        # The cases run in several processes here, each on a CARLA of its own,
+        # and write their outputs under the names this batch would give them.
+        from ..local_batch.launch import run_jobs  # noqa: PLC0415
+
+        del scenarios
+        sys.exit(
+            run_jobs(
+                settings=local_settings,
+                scenario_names=scenario_names,
+                cases=cases,
+                labels=labels,
+                case_overrides=case_overrides,
+                configs=configs,
+                scenario_classes=scenario_classes,
+                overrides=overrides,
+                expand=expand,
+                output_dir=output_dir,
+                build_scenario_fn=build_scenario_fn,
+                batch_settings=batch_settings_cases(
+                    configs, heavy_metrics=heavy_metrics
+                ),
+            )
+        )
     if flyte_settings is not None:
         # The cases run as the tasks of a Flyte workflow, each on a CARLA of
         # its own; nothing is submitted from here (docs/flyte.md).
@@ -6887,25 +6953,30 @@ def _dispatch(resume_from: int, resume_into: str | None = None) -> None:
     if no_wait:
         sys.argv = [arg for arg in sys.argv if arg != "--no-wait"]
 
+    from ..local_batch.settings import jobs_requested_in_argv  # noqa: PLC0415
     from ..slurm.settings import launcher_requested_in_argv  # noqa: PLC0415
 
+    # Several jobs here (launcher.jobs) run a batch as the remote launchers do.
+    several = jobs_requested_in_argv(sys.argv)
     # A repeated scenario= is refused (exit 2); the refusal suggests a Hydra
     # list only where one runs: not in a SLURM or Flyte batch, which reads
     # the value as one scenario name (#3144).
     scenario_value, remaining = _extract_scenario_override(
         sys.argv,
-        hydra_list=launcher_requested_in_argv(sys.argv) not in _REMOTE_LAUNCHERS,
+        hydra_list=not several
+        and launcher_requested_in_argv(sys.argv) not in _REMOTE_LAUNCHERS,
     )
     # A SLURM launcher runs a batch, so a single scenario selected with it runs
     # as one too: --multirun's cases, or the scenario once, as SLURM tasks.
     # So does a Flyte launcher (docs/flyte.md), which prepares one.
     requested = launcher_requested_in_argv(remaining)
-    remote = requested in _REMOTE_LAUNCHERS
+    remote = several or requested in _REMOTE_LAUNCHERS
     if remote and scenario_value is None and not asks_for_no_job(sys.argv):
         # @hydra.main would compose the default scenario and run it here,
         # ignoring the launcher (#2089).
+        asked = "launcher.jobs" if several else f"launcher={requested}"
         print(  # noqa: T201
-            f"Error: launcher={requested} runs a batch: name its scenarios with "
+            f"Error: {asked} runs a batch: name its scenarios with "
             "scenario=<name or glob>",
             file=sys.stderr,
         )
