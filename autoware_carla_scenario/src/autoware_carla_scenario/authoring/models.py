@@ -2789,6 +2789,27 @@ class ScenarioDocument(_Node):
                 return False
         return True
 
+    def disabled_entity_ids(self) -> "tuple[str, ...]":
+        """The ids of the non-ego entities whose ``enabled`` is ``false``, in
+        document order: those :func:`~.compiler.compile_document` leaves out
+        (the ego cannot be disabled).  An expression is not ``false``: on a
+        concrete document (:func:`~.parameters.resolve_document`) it is a
+        flag."""
+        return tuple(
+            e.id for e in self.entities if e.kind != "ego" and e.enabled is False
+        )
+
+    def disabled_action_ids(self) -> "tuple[str, ...]":
+        """The ids of the actions :func:`~.compiler.compile_document` leaves
+        out, in document order: those whose ``enabled`` is ``false``, and
+        every action of a disabled entity (:meth:`disabled_entity_ids`)."""
+        entities = self.disabled_entity_ids()
+        return tuple(
+            a.id
+            for a in self.actions
+            if a.enabled is False or action_entity(a) in entities
+        )
+
     @property
     def ego(self) -> Optional[Entity]:
         """Return the ego entity, or ``None`` when the document has none."""
@@ -2949,8 +2970,11 @@ class ScenarioDocument(_Node):
         card's along the route, an arrive-together card's, a spawn or zone
         card's, a condition's place), and its route conditions' (route
         progress, route arrival time).  A card left out (``enabled``
-        false) is not read.  A value that does not parse is left out: the
-        validator reports it.
+        false, or an action of an entity so) is not read, nor are its
+        trigger and waypoint conditions: what
+        :func:`~.compiler.compile_document` leaves out
+        (:meth:`disabled_action_ids`).  The assertions are always read.  A
+        value that does not parse is left out: the validator reports it.
         """
         from ..route.model import anchor_needs_map  # noqa: PLC0415
         from ..trajectory.authoring import parse_route_vertices  # noqa: PLC0415
@@ -2986,15 +3010,20 @@ class ScenarioDocument(_Node):
         if route.kerb_pass is not None:
             take(route.kerb_pass.from_anchor)
             take(route.kerb_pass.to_anchor)
-        for action in self.actions:
-            if action.enabled is False:
-                continue
+        left_out = self.disabled_action_ids()
+        kept = [a for a in self.actions if a.id not in left_out]
+        for action in kept:
             params = action.params
             if action.type == "routing":
                 take_rows(params.get("route_vertices"))
             for key in ("position", "partner_position", "route_pose"):
                 take_rows(params.get(key))
-        for root in self.condition_roots():
+        # condition_roots()'s order, without the left-out actions' trees.
+        roots = [a.trigger for a in kept if a.trigger is not None]
+        roots.extend(gate.condition for a in kept for gate in a.advance_conditions)
+        for _verdict, conditions in self.assertions.by_verdict():
+            roots.extend(conditions)
+        for root in roots:
             for node in root.walk():
                 take_rows(node.params.get("route_pose"))
                 if node.type in ("route_progress", "route_arrival_time"):

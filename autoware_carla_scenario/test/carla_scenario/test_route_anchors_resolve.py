@@ -19,13 +19,15 @@ On the synthetic crossroads of :mod:`._route_maps`.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 import yaml
 
+from autoware_carla_scenario.authoring.compiler import compile_document
 from autoware_carla_scenario.authoring.hydra_config import build_scenario_config
 from autoware_carla_scenario.authoring.models import ScenarioDocument
+from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.route.frame import RouteFrame
 from autoware_carla_scenario.route.model import RouteMatch, parse_route_search
 from autoware_carla_scenario.route.positions import route_anchor_s
@@ -194,3 +196,87 @@ class TestTheDocument:
         document = ScenarioDocument.model_validate(raw)
         assert document.route is not None
         assert document.route_search_dict() == document.route.to_sweep_dict()
+
+
+#: A routing card reading two map anchors in its trees alone: its trigger's
+#: and its waypoint condition's (#4488).
+_TREES_DOCUMENT = """
+version: 1
+id: anchors_of_a_card_s_trees
+map: {name: Town01}
+entities:
+  - {id: ego, kind: ego}
+  - {id: car, kind: vehicle, spawn: {hidden: true}}
+route:
+  segments:
+    - {kind: lane, length: {min: 40, max: 200}, stop_line: 'yes'}
+    - {kind: junction, turn: straight}
+    - {kind: lane, length: {max: 50}}
+actions:
+  - id: car_drives
+    type: routing
+    actor: car
+    trigger:
+      type: route_progress
+      params: {value: 0.0, anchor: 'junction:0:centre'}
+    params:
+      path_source: route
+      mode: follow
+      time_domain: none
+      speed_ms: 8.0
+      route_vertices:
+        - {kind: lane, ds: 0}
+        - {kind: lane, ds: 10}
+    advance_conditions:
+      - vertex: 2
+        condition:
+          type: route_progress
+          params: {value: -5, anchor: 'junction:0:stop'}
+assertions:
+  pass:
+    - type: route_progress
+      params: {anchor: end, rule: greater_than_or_equal, value: -2.0}
+  fail:
+    - type: timeout
+      params: {timeout_seconds: 60}
+"""
+
+
+class TestTheTreesOfACardLeftOut:
+    """A card :func:`compile_document` leaves out -- an action with
+    ``enabled: false``, or any action of an entity so -- contributes no
+    anchor from its trigger or its waypoint conditions either (#4488)."""
+
+    @staticmethod
+    def _document(left_out: Optional[str]) -> ScenarioDocument:
+        raw = yaml.safe_load(_TREES_DOCUMENT)
+        if left_out == "action":
+            raw["actions"][0]["enabled"] = False
+        if left_out == "entity":
+            raw["entities"][1]["enabled"] = False
+        document = ScenarioDocument.model_validate(raw)
+        assert validate_document(document).ok
+        return document
+
+    def test_an_enabled_card_s_trees_are_read(self) -> None:
+        document = self._document(None)
+        assert document.route_anchors() == ["junction:0:centre", "junction:0:stop"]
+        config = build_scenario_config(document)
+        assert config["sweep"]["route"]["anchors"] == [
+            "junction:0:centre",
+            "junction:0:stop",
+        ]
+
+    @pytest.mark.parametrize("left_out", ["action", "entity"])
+    def test_a_card_left_out_reads_none(self, left_out: str) -> None:
+        document = self._document(left_out)
+        assert compile_document(document).disabled_actions == ("car_drives",)
+        assert document.route_anchors() == []
+        config = build_scenario_config(document)
+        assert "anchors" not in config["sweep"]["route"]
+
+    def test_an_action_of_a_disabled_entity_reads_no_params(self) -> None:
+        raw = yaml.safe_load(_DOCUMENT)
+        raw["entities"][1]["enabled"] = False
+        document = ScenarioDocument.model_validate(raw)
+        assert document.route_anchors() == ["junction:0:stop"]
