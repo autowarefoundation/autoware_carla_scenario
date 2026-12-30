@@ -1890,7 +1890,7 @@ class _Before(BaseCondition):
 # ---------------------------------------------------------------------------
 
 
-def _straight(points: list[tuple[float, float]]) -> Trajectory:
+def _timed_line(points: list[tuple[float, float]]) -> Trajectory:
     """A timed path along CARLA +x through ``(x, t)`` *points*."""
     return Trajectory(
         "stops",
@@ -1901,7 +1901,7 @@ def _straight(points: list[tuple[float, float]]) -> Trajectory:
     )
 
 
-def _follow(
+def _follow_timed(
     entity: _Entity, trajectory: Trajectory, seconds: float
 ) -> tuple[list[tuple[float, float, float, float]], RoutingAction]:
     """Follow *trajectory* for up to *seconds*, or until it ends: every tick's
@@ -1923,7 +1923,9 @@ class TestFollowTimedStops:
     def test_a_stop_at_the_start_holds_then_pulls_away(self, entity: _Entity) -> None:
         # The same point twice, 2 s apart, then 10 m in 2.5 s.  It crept
         # 2.5 m forward under throttle through the stop, with no brake.
-        ticks, action = _follow(entity, _straight([(0, 0), (0, 2), (10, 4.5)]), 9.0)
+        ticks, action = _follow_timed(
+            entity, _timed_line([(0, 0), (0, 2), (10, 4.5)]), 9.0
+        )
         # The world steps after the tick that drives it, so the last stamp
         # held is the departure's own.
         waiting = [tick for tick in ticks if tick[0] <= 2.0 + 1e-9]
@@ -1940,8 +1942,8 @@ class TestFollowTimedStops:
     def test_a_stop_in_the_middle_is_stood_at(self, entity: _Entity) -> None:
         # 10 m in 2.5 s, 2 s at x=10, 10 m in 2.5 s.  It drove through the
         # stop at 2.9 m/s and was 13.6 m on at its departure.
-        ticks, action = _follow(
-            entity, _straight([(0, 0), (10, 2.5), (10, 4.5), (20, 7)]), 11.0
+        ticks, action = _follow_timed(
+            entity, _timed_line([(0, 0), (10, 2.5), (10, 4.5), (20, 7)]), 11.0
         )
         window = [tick for tick in ticks if 2.5 <= tick[0] <= 4.5 + 1e-9]
         # Not run past it: braked where it comes to rest on the stop.
@@ -1971,7 +1973,7 @@ class TestFollowTimedStops:
             x, t = 0.4 * step, 0.1 * step
             points += [(x, t), (x, t + 0.05)]
         entity.actor.vx = entity.actor.speed = 4.0
-        ticks, action = _follow(entity, _straight(points[:-1]), 8.0)
+        ticks, action = _follow_timed(entity, _timed_line(points[:-1]), 8.0)
         before_end = [tick for tick in ticks if tick[1] < 20.0 - 1.5]
         assert before_end
         assert all(brake < 1.0 for *_, brake in before_end)

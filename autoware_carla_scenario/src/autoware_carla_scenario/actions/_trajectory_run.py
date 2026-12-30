@@ -1190,6 +1190,8 @@ class TrajectoryRun(BaseAction):
             self._brake_to_rest(actor)
             return
         stop: Optional[float] = None
+        # Read once a tick, where it is first needed.
+        velocity: Optional["carla.Vector3D"] = None
         if self._timeline is not None:
             velocity = actor.get_velocity()
             stop = self._follow_gates(
@@ -1225,20 +1227,23 @@ class TrajectoryRun(BaseAction):
             else:
                 self._finished = True
             return
-        moving = actor.get_velocity()
-        if self._timeline is None and self._held_at_stop(
-            here, math.hypot(moving.x, moving.y)
+        if (
+            self._timeline is None
+            and self._time_reference is not None
+            and self._timed_stops()
         ):
-            # At a stop of its timed path, the clock between its arrival and
-            # its departure: on the brake, as at the end, the controller's
-            # memory cleared so it pulls away cleanly.
-            import typesafe_carla.carla as carla  # noqa: PLC0415
+            velocity = actor.get_velocity()
+            if self._held_at_stop(here, math.hypot(velocity.x, velocity.y)):
+                # At a stop of its timed path, the clock between its arrival
+                # and its departure: on the brake, as at the end, the
+                # controller's memory cleared so it pulls away cleanly.
+                import typesafe_carla.carla as carla  # noqa: PLC0415
 
-            self._follower.reset()
-            as_vehicle(actor).apply_control(
-                carla.VehicleControl(throttle=0.0, brake=1.0)
-            )
-            return
+                self._follower.reset()
+                as_vehicle(actor).apply_control(
+                    carla.VehicleControl(throttle=0.0, brake=1.0)
+                )
+                return
         ramp = self._ramp
         # Tracked on every tick, ramp or not: a closed path's laps are
         # counted from where the vehicle is, so a later retime (a
@@ -1270,7 +1275,8 @@ class TrajectoryRun(BaseAction):
             if self._timeline is None
             else self._timeline_plan(here, stop)
         )
-        velocity = actor.get_velocity()
+        if velocity is None:
+            velocity = actor.get_velocity()
         angular = actor.get_angular_velocity()
         control = as_vehicle(actor).get_control()
         # A control without a gear (a test double) reads as gear 0.
@@ -1467,8 +1473,9 @@ class TrajectoryRun(BaseAction):
         where it stays on one point (a run of zero-length segments, the same
         point written twice in a row or more) for :data:`_STOP_HOLD_MIN_S` or
         longer, how far along it is (m), and the vertex times it arrives and
-        departs at.  None at the end of an open path, which
-        :meth:`_held_at_end` holds; none on an untimed one."""
+        departs at.  None at the end of the path, which :meth:`_held_at_end`
+        holds; none on an untimed one.  A timed trajectory is never closed
+        (:class:`Trajectory` refuses one), so the path is open."""
         resolved = self._resolved
         assert resolved is not None
         if self._timed_stops_of is resolved:
@@ -1476,7 +1483,6 @@ class TrajectoryRun(BaseAction):
         stops: list[tuple[float, float, float]] = []
         times = resolved.times
         if times is not None:
-            # A closed path's closing segment has no time.
             segments = len(times) - 1
             index = 0
             while index < segments:
@@ -1490,8 +1496,7 @@ class TrajectoryRun(BaseAction):
                     index += 1
                     continue
                 arrival, departure = float(times[index]), float(times[end])
-                at_end = not resolved.closed and end == segments
-                if departure - arrival >= _STOP_HOLD_MIN_S - 1e-9 and not at_end:
+                if departure - arrival >= _STOP_HOLD_MIN_S - 1e-9 and end < segments:
                     stops.append((at, arrival, departure))
                 index = end
         self._timed_stop_list = stops
@@ -1508,9 +1513,9 @@ class TrajectoryRun(BaseAction):
         stopped (below :data:`_RAMP_HOLD_MPS`).  The plan has only one of the
         stop's two times at its point (``time_at_distance``: the arrival at
         the start, else the departure), so on the clock alone the controller
-        read the stop as a slow roll through it.  Once held, the vehicle is held until the departure
-        wherever its braking leaves it, so one that arrives moving is not let
-        go a few decimetres on to be driven back."""
+        read the stop as a slow roll through it.  Once held, the vehicle is
+        held until the departure wherever its braking leaves it, so one that
+        arrives moving is not let go a few decimetres on to be driven back."""
         if self._time_reference is None:
             return False
         now = self._trajectory_time()
