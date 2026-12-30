@@ -48,7 +48,8 @@ What differs from the CARLA run is around the policy, not in it:
 - Linux x86_64 with an NVIDIA GPU of 10 GB or more, and driver 570 or later.
 - Docker that runs without `sudo`, with the compose and buildx plugins, and the
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
-- About 100 GB of free disk. The renderer image alone is 14 GB compressed.
+- About 60 GB of free disk where Docker keeps its images. The first run took 51 GB: the
+  renderer image (14 GB compressed), AlpaSim's image, the policy's, and the scene.
 - [uv](https://docs.astral.sh/uv/) 0.9.17 or later, Rust's `cargo` and `git`.
 - carla-driver-interface 2.13.0 or later, the first with `alpasim run`. `uvx` below
   fetches it.
@@ -84,7 +85,8 @@ uvx carla-driver-interface alpasim run autoe2e_nuplan_alpasim.yaml \
 installed (this framework installs it), `carla-driver-interface alpasim run` alone will
 do.
 
-The first run sets up everything and takes long: it clones AlpaSim at the commit
+The first run sets up everything and takes long, 30 minutes on an RTX 3090 with most of
+it spent pulling and building images: it clones AlpaSim at the commit
 carla-driver-interface tests with, downloads the nuPlan checkpoint (335 MB), builds the
 policy's image and AlpaSim's, pulls the renderer and downloads the scene, about 2 GB. Later runs reuse
 all of it, from `~/.cache/carla-driver-interface/alpasim` and from Docker.
@@ -101,8 +103,20 @@ uvx carla-driver-interface alpasim run autoe2e_nuplan_alpasim.yaml
 ```
 
 AlpaSim waits for every plan, so a slow model makes the run longer, not different. The
-scene runs for 20 s, of which the model drives the last 13 s with a plan every 0.1 s. At the
-10.5 s per plan AutoE2E reports for a Tesla V100, that is about 24 minutes.
+scene runs for 20 s, of which the model drives the last 13 s with a plan every 0.1 s, 129
+plans. On an RTX 3090 a plan took 8.5 s, and the run 27 minutes.
+
+### What to expect
+
+The released nuPlan checkpoint does not stay on the road in closed loop. Its first plan,
+made while the ego is still on the recording, follows the recorded drive; after that the
+plans bend right, and the ego leaves the road about 4 s after the model takes over, then
+circles. The model extrapolates its own yaw history, so a small turn grows with every plan
+([auto_e2e#221](https://github.com/autowarefoundation/auto_e2e/issues/221)). AutoE2E's own
+AlpaSim plugin, with the HD map, does the same on this scene
+([results](https://github.com/autowarefoundation/auto_e2e/blob/main/experiment/closed-loop/RESULTS.md)).
+The mock, which plans straight ahead, stays on the road: what differs is the model, not
+the wiring.
 
 | Option | What it does |
 | --- | --- |
