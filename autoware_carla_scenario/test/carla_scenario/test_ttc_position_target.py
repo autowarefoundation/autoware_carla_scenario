@@ -8,7 +8,9 @@ a range that starts at the bounding box.
 from __future__ import annotations
 
 import math
+import random
 import re
+from collections.abc import Callable
 from unittest.mock import MagicMock
 
 import typesafe_carla.carla as carla
@@ -288,69 +290,90 @@ class TestFreespaceFromTheBoxCentre:
         assert condition.check(_world(ego, npc), 0.0) is None
 
 
-def _alongside(ahead: float) -> tuple[MagicMock, MagicMock]:
+def _alongside(ahead: float, cut_in: float = 0.0) -> tuple[MagicMock, MagicMock]:
     """The ego overtaking at 15 m/s an NPC doing 10 m/s one lane over: 3.5 m
-    to the side and *ahead* m in front, both on parallel courses (#4493)."""
+    to the side and *ahead* m in front, moving in towards the ego's lane at
+    *cut_in* m/s (#4493)."""
     ego = _actor("Ego", (0.0, 0.0, 0.0), velocity=(15.0, 0.0, 0.0))
-    npc = _actor("npc1", (ahead, 3.5, 0.0), velocity=(10.0, 0.0, 0.0))
+    npc = _actor("npc1", (ahead, 3.5, 0.0), velocity=(10.0, -cut_in, 0.0))
     return ego, npc
 
 
-def _closing(ahead: float) -> float:
-    """The 5 m/s overtake resolved onto the centre-to-centre line of sight."""
-    return 5.0 * ahead / math.hypot(ahead, 3.5)
+def _measure(condition: TimeToCollisionCondition, world: MagicMock) -> float | None:
+    return condition._measure(world)
 
 
-class TestFreespaceOffTheAxis:
-    """The range is the gap between the oriented boxes, not between their
-    shadows on the line of sight, which overlap for a pair offset both along
-    and across (#4493)."""
+class TestFreespaceAlongTheGapNormal:
+    """Edge to edge, the range is the gap between the oriented boxes and the
+    closing speed is the relative velocity along the normal between their
+    closest points: the rate that gap closes at (#4493)."""
 
     @pytest.mark.parametrize(
         ("ahead", "gap"),
         [(10.0, math.hypot(5.0, 1.5)), (5.0, 1.5), (3.0, 1.5)],
         ids=["10m-ahead", "5m-ahead", "3m-ahead"],
     )
-    def test_a_car_alongside_is_its_box_gap_away(
+    def test_a_parallel_overtake_closes_only_along_the_gap_normal(
         self, ahead: float, gap: float
     ) -> None:
+        """The boxes are *gap* apart, and with the two alongside (5 m and 3 m
+        ahead) that gap is not closing: no collision course, whatever the
+        centres do.  10 m ahead the corners close only as the ego draws level,
+        along the corner-to-corner normal."""
         ego, npc = _alongside(ahead)
         separated = separation(ego, npc, edge_to_edge=True)
         assert separated is not None and math.isclose(separated, gap, abs_tol=1e-6)
-        condition = _between(ego, npc, value=1e9, edge_to_edge=True)
-        ttc = condition._measure(_world(ego, npc))
-        assert ttc is not None
-        assert math.isclose(ttc, gap / _closing(ahead), rel_tol=1e-6)
-
-    def test_the_lane_change_gap_is_not_read_as_a_collision(self) -> None:
-        """3 m ahead and one lane over the boxes are 1.5 m apart, so a
-        four-second TTC fail condition must not read 0 s."""
-        ego, npc = _alongside(3.0)
-        condition = _between(ego, npc, value=1e9, edge_to_edge=True)
-        ttc = condition._measure(_world(ego, npc))
-        assert ttc is not None
-        assert ttc * _closing(3.0) == pytest.approx(1.5)
-        assert ttc > 0.4
-
-    def test_the_closing_speed_is_still_along_the_centres(self) -> None:
-        """Only the range changed: the closing speed is the relative
-        velocity on the line between the box centres."""
-        ego, npc = _alongside(10.0)
-        centres = _between(ego, npc, value=1e9)._measure(_world(ego, npc))
-        assert centres is not None
-        assert math.isclose(
-            centres, math.hypot(10.0, 3.5) / _closing(10.0), rel_tol=1e-6
+        ttc = _measure(
+            _between(ego, npc, value=1e9, edge_to_edge=True), _world(ego, npc)
         )
+        if ahead < 5.0 + 1e-9:
+            assert ttc is None
+        else:
+            closing = 5.0 * 5.0 / gap  # along (5, 1.5) / gap
+            assert ttc is not None
+            assert math.isclose(ttc, gap / closing, rel_tol=1e-6)
+
+    def test_a_parallel_overtake_does_not_fail_a_four_second_condition(self) -> None:
+        ego, npc = _alongside(3.0)
+        condition = _between(
+            ego, npc, value=4.0, rule=ComparisonRule.LESS_THAN, edge_to_edge=True
+        )
+        assert condition.check(_world(ego, npc), 0.0) is None
+
+    @pytest.mark.parametrize("ahead", [3.0, 4.9])
+    def test_a_cut_in_closes_at_its_lateral_speed(self, ahead: float) -> None:
+        """Overlapping lengthwise and 1.5 m apart across, the NPC moving in
+        at 2 m/s meets the ego in 0.75 s, wherever along it is; 2.5 m apart,
+        in 1.25 s."""
+        ego, npc = _alongside(ahead, cut_in=2.0)
+        ttc = _measure(
+            _between(ego, npc, value=1e9, edge_to_edge=True), _world(ego, npc)
+        )
+        assert ttc is not None and math.isclose(ttc, 0.75, rel_tol=1e-9)
+        npc.get_location.return_value = carla.Location(ahead, 4.5, 0.0)
+        ttc = _measure(
+            _between(ego, npc, value=1e9, edge_to_edge=True), _world(ego, npc)
+        )
+        assert ttc is not None and math.isclose(ttc, 1.25, rel_tol=1e-9)
+
+    def test_following_in_line_is_unchanged(self) -> None:
+        """Lined up, the normal is the centre line and the gap the centre
+        distance less the two half lengths: 25 m closed at 5 m/s."""
+        ego = _actor("Ego", (0.0, 0.0, 0.0), velocity=(15.0, 0.0, 0.0))
+        npc = _actor("npc1", (30.0, 0.0, 0.0), velocity=(10.0, 0.0, 0.0))
+        ttc = _measure(
+            _between(ego, npc, value=1e9, edge_to_edge=True), _world(ego, npc)
+        )
+        assert ttc is not None and math.isclose(ttc, 25.0 / 5.0, rel_tol=1e-9)
 
     def test_head_on_in_line_is_unchanged(self) -> None:
-        """Lined up along both boxes' axes, the box gap is the centre range
-        less the two half lengths, as before."""
         ego = _actor("Ego", (0.0, 0.0, 0.0), velocity=(10.0, 0.0, 0.0))
         npc = _actor(
             "npc1", (30.0, 0.0, 0.0), velocity=(-10.0, 0.0, 0.0), heading=(-1.0, 0.0)
         )
-        condition = _between(ego, npc, value=1e9, edge_to_edge=True)
-        ttc = condition._measure(_world(ego, npc))
+        ttc = _measure(
+            _between(ego, npc, value=1e9, edge_to_edge=True), _world(ego, npc)
+        )
         assert ttc is not None and math.isclose(ttc, 25.0 / 20.0, rel_tol=1e-9)
 
     def test_overlapping_offset_boxes_are_a_collision(self) -> None:
@@ -359,22 +382,119 @@ class TestFreespaceOffTheAxis:
         npc = _actor("npc1", (3.0, 1.5, 0.0))
         assert separation(ego, npc, edge_to_edge=True) == 0.0
         condition = _between(ego, npc, value=1e9, edge_to_edge=True)
-        assert condition._measure(_world(ego, npc)) == 0.0
+        assert _measure(condition, _world(ego, npc)) == 0.0
 
-    def test_a_place_off_the_axis_is_the_box_distance_to_the_point(self) -> None:
-        """A place has no box: the range is from the source's box to the point.
-        The point 3 m ahead and 3.5 m to the side of a box reaching 2.5 m
-        forward and 1 m across is hypot(0.5, 2.5) away, not the 2.22 m the
-        box's reach along the line of sight leaves."""
+    def test_a_place_off_the_axis_closes_along_the_normal_to_it(self) -> None:
+        """A place has no box: the range is from the source's box to the point,
+        and closes along the line from the box's nearest corner to it.  The
+        point 3 m ahead and 3.5 m to the side of a box reaching 2.5 m forward
+        and 1 m across is hypot(0.5, 2.5) away along (0.5, 2.5)."""
         world = _world(_actor("Ego", (97.0, -3.5, 0.0), velocity=(10.0, 0.0, 0.0)))
-        ttc = _to_stop_line(edge_to_edge=True)._measure(world)
-        closing = 10.0 * 3.0 / math.hypot(3.0, 3.5)
+        ttc = _measure(_to_stop_line(edge_to_edge=True), world)
+        gap = math.hypot(0.5, 2.5)
+        closing = 10.0 * 0.5 / gap
         assert ttc is not None
-        assert math.isclose(ttc, math.hypot(0.5, 2.5) / closing, rel_tol=1e-6)
+        assert math.isclose(ttc, gap / closing, rel_tol=1e-6)
 
     def test_a_place_on_the_box_is_a_collision(self) -> None:
         world = _world(_actor("Ego", (99.0, 0.5, 0.0), velocity=(10.0, 0.0, 0.0)))
-        assert _to_stop_line(edge_to_edge=True)._measure(world) == 0.0
+        assert _measure(_to_stop_line(edge_to_edge=True), world) == 0.0
+
+
+def _random_actor(rng: random.Random, role: str) -> Callable[[float], MagicMock]:
+    """A random box, pose and constant velocity: the actor at time *t*."""
+    position = (rng.uniform(-15.0, 15.0), rng.uniform(-15.0, 15.0))
+    velocity = (rng.uniform(-15.0, 15.0), rng.uniform(-15.0, 15.0))
+    angle = rng.uniform(-math.pi, math.pi)
+    heading = (math.cos(angle), math.sin(angle))
+    extent = (rng.uniform(0.3, 3.0), rng.uniform(0.3, 1.5), 0.75)
+    offset = (rng.uniform(-1.5, 1.5), rng.uniform(-0.5, 0.5), 0.0)
+
+    def at(t: float) -> MagicMock:
+        return _actor(
+            role,
+            (position[0] + velocity[0] * t, position[1] + velocity[1] * t, 0.0),
+            velocity=(*velocity, 0.0),
+            extent=extent,
+            heading=heading,
+            box_offset=offset,
+        )
+
+    return at
+
+
+class TestFreespaceClosingIsTheGapRate:
+    """For any poses and constant velocities the closing speed is the rate
+    the box gap shrinks at, so gap / closing is the TTC the gap itself
+    predicts.  The step is 0.2 ms: a CARLA location is single precision,
+    which a much smaller one would difference away, and a much larger one
+    straddles the corner where the closest feature changes."""
+
+    _DT = 2e-4
+
+    def _rate(self, gap_at: Callable[[float], float]) -> float:
+        return (gap_at(-self._DT) - gap_at(self._DT)) / (2.0 * self._DT)
+
+    def test_between_two_boxes(self) -> None:
+        rng = random.Random(4493)
+        checked = 0
+        for _ in range(400):
+            ego_at = _random_actor(rng, "Ego")
+            npc_at = _random_actor(rng, "npc1")
+
+            def gap_at(t: float) -> float:
+                gap = separation(ego_at(t), npc_at(t), edge_to_edge=True)
+                assert gap is not None
+                return gap
+
+            gap = gap_at(0.0)
+            if gap < 0.5:
+                continue
+            rate = self._rate(gap_at)
+            ego, npc = ego_at(0.0), npc_at(0.0)
+            ttc = _measure(
+                _between(ego, npc, value=1e9, edge_to_edge=True), _world(ego, npc)
+            )
+            if rate > 0.5:
+                assert ttc is not None
+                assert math.isclose(ttc, gap / rate, rel_tol=5e-3)
+                checked += 1
+            elif rate < -0.5:
+                assert ttc is None
+        assert checked > 50
+
+    def test_from_a_box_to_a_place(self) -> None:
+        rng = random.Random(44930)
+        checked = 0
+        for _ in range(400):
+            ego_at = _random_actor(rng, "Ego")
+            px, py = rng.uniform(-15.0, 15.0), rng.uniform(-15.0, 15.0)
+            condition = TimeToCollisionCondition(
+                source="Ego",
+                position=CarlaWorldPose(x=px, y=py, z=0.0),
+                value=1e9,
+                edge_to_edge=True,
+                label="ttc",
+            )
+            point = _actor("place", (px, py, 0.0), extent=None)
+
+            def gap_at(t: float) -> float:
+                gap = separation(ego_at(t), point, edge_to_edge=True)
+                assert gap is not None
+                return gap
+
+            gap = gap_at(0.0)
+            if gap < 0.5:
+                continue
+            rate = self._rate(gap_at)
+            ttc = _measure(condition, _world(ego_at(0.0)))
+            if rate > 0.5:
+                assert ttc is not None
+                assert math.isclose(ttc, gap / rate, rel_tol=5e-3)
+                checked += 1
+            elif rate < -0.5:
+                assert ttc is None
+        assert checked > 50
 
 
 class TestConstruction:
