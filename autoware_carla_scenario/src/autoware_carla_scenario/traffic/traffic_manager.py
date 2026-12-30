@@ -284,6 +284,15 @@ _LANE_CHANGE_LEFT_BIT = 2
 #: direction, so the road bending is no drift (#4456).
 _CROSSING_REFUSED_M = 0.5
 _CROSSING_REFUSED_WITHIN_M = 15.0
+#: How fast (rad per m driven) the lane's frame that drift is measured in may
+#: turn, and by how much more (rad) for the waypoints' own unevenness: a
+#: waypoint whose frame turned further since the last one taken is of another
+#: lane (one overlapping at a merge taper, say), not the road bending, and is
+#: not taken, or the vehicle's driving along its lane would read as drifting
+#: across it.  The tightest bend of a lane outside a junction (where no frame
+#: is taken anyway) is about 10 m in radius: 0.1 rad/m.
+_CROSSING_FRAME_TURN_RAD_PER_M = 1.0 / 10.0
+_CROSSING_FRAME_TURN_SLACK_RAD = 0.02
 
 
 class _LaneChangeRequest:
@@ -309,10 +318,12 @@ class _LaneChangeRequest:
     #: turns with the road (:meth:`TrafficManagerBackend._crossing_refused`).
     across_m: float
     #: Where :attr:`across_m` was last measured, and the unit vector across,
-    #: towards the lane, there.
+    #: towards the lane, last taken from a waypoint there or before.
     across_location: "carla.Location"
     across_x: float
     across_y: float
+    #: Driven since that vector was taken, m.
+    across_since_m: float
     #: Slowed for something in the way, so to be given its own speed back.
     slowed: bool
     #: Being given a lane offset, so to have it taken off.
@@ -341,6 +352,7 @@ class _LaneChangeRequest:
         self.across_location = self.last_location
         self.across_x = 0.0
         self.across_y = 0.0
+        self.across_since_m = 0.0
         self.slowed = False
         self.stretched = False
         self.locked_lanes = False
@@ -1436,6 +1448,7 @@ class TrafficManagerBackend(TrafficBackend):
                 sign = -1.0 if offset > 0.0 else 1.0
                 request.across_x = sign * right.x
                 request.across_y = sign * right.y
+                request.across_since_m = 0.0
                 tm.vehicle_lane_offset(vehicle, offset)
                 stretched = True
             else:
@@ -1474,9 +1487,14 @@ class TrafficManagerBackend(TrafficBackend):
         following a bend toward its outside reads as drifting the wrong way,
         by about d²/2R over d m of a bend of radius R (#4456).  Each step is
         taken across the mean of the frames at its two ends, which on a
-        circular bend is square to the step along the lane."""
+        circular bend is square to the step along the lane.  A frame that
+        turned faster than a lane bends
+        (:data:`_CROSSING_FRAME_TURN_RAD_PER_M`) is another lane's, and the
+        last one taken is kept."""
         if request.travelled_m > _CROSSING_REFUSED_WITHIN_M:
             return False
+        start = request.across_location
+        request.across_since_m += location.distance(start)
         across_x = request.across_x
         across_y = request.across_y
         if waypoint is not None:
@@ -1485,16 +1503,25 @@ class TrafficManagerBackend(TrafficBackend):
             if not lane.is_junction:
                 right = lane.transform.get_right_vector()
                 # Towards the lane it goes to, whichever way the lane runs.
-                sign = 1.0 if right.x * across_x + right.y * across_y >= 0.0 else -1.0
-                across_x = sign * right.x
-                across_y = sign * right.y
+                dot = right.x * across_x + right.y * across_y
+                sign = 1.0 if dot >= 0.0 else -1.0
+                turn = math.atan2(
+                    abs(right.x * across_y - right.y * across_x), sign * dot
+                )
+                bound = (
+                    request.across_since_m * _CROSSING_FRAME_TURN_RAD_PER_M
+                    + _CROSSING_FRAME_TURN_SLACK_RAD
+                )
+                if turn <= bound:
+                    across_x = sign * right.x
+                    across_y = sign * right.y
+                    request.across_since_m = 0.0
         mean_x = 0.5 * (request.across_x + across_x)
         mean_y = 0.5 * (request.across_y + across_y)
         norm = math.hypot(mean_x, mean_y)
         if norm > 0.0:
             mean_x /= norm
             mean_y /= norm
-        start = request.across_location
         request.across_m += (location.x - start.x) * mean_x + (
             location.y - start.y
         ) * mean_y

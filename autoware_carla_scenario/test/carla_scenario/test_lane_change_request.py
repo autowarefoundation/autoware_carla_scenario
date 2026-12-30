@@ -554,7 +554,8 @@ class TestOnABend:
     the vehicle drifting the wrong way (#4456)."""
 
     @pytest.mark.parametrize(
-        ("radius_m", "length_m"), [(100.0, 60.0), (60.0, 40.0), (150.0, 100.0)]
+        ("radius_m", "length_m"),
+        [(100.0, 60.0), (60.0, 40.0), (150.0, 100.0), (30.0, 40.0)],
     )
     def test_toward_the_outside_it_runs_its_length(
         self, radius_m: float, length_m: float, caplog: pytest.LogCaptureFixture
@@ -564,7 +565,7 @@ class TestOnABend:
             ended = _drive_crossing(run, _BendMap(radius_m, outside=True), length_m)
         assert ended == pytest.approx(length_m, abs=2.0)
         assert run.tm.offsets[-1] == 0.0
-        assert "refused" not in caplog.text
+        assert caplog.records == []
 
     @pytest.mark.parametrize(
         ("radius_m", "length_m"), [(100.0, 60.0), (60.0, 40.0), (30.0, 40.0)]
@@ -576,7 +577,7 @@ class TestOnABend:
         with caplog.at_level(logging.WARNING):
             ended = _drive_crossing(run, _BendMap(radius_m, outside=False), length_m)
         assert ended == pytest.approx(length_m, abs=3.0)
-        assert "refused" not in caplog.text
+        assert caplog.records == []
 
     def test_on_a_straight_road_it_runs_its_length(
         self, caplog: pytest.LogCaptureFixture
@@ -585,7 +586,47 @@ class TestOnABend:
         with caplog.at_level(logging.WARNING):
             ended = _drive_crossing(run, None, 60.0)
         assert ended == pytest.approx(60.0, abs=1.0)
-        assert "refused" not in caplog.text
+        assert caplog.records == []
+
+    @pytest.mark.parametrize(
+        ("turn_deg", "from_m", "to_m"),
+        [(20.0, 4.0, 6.0), (30.0, 4.0, 6.0), (60.0, 4.0, 6.0), (90.0, 4.5, 5.0)],
+        ids=["20deg-2m", "30deg-2m", "60deg-2m", "90deg-one-tick"],
+    )
+    @pytest.mark.parametrize("side", [1.0, -1.0], ids=["away", "toward"])
+    def test_a_lane_of_another_heading_is_no_drift(
+        self,
+        turn_deg: float,
+        from_m: float,
+        to_m: float,
+        side: float,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Where the waypoint found is of a lane overlapping the vehicle's at
+        an angle (a merge taper), outside a junction, its frame is not taken:
+        driving straight on is no drift across the lane.  Turned *away*, that
+        frame reads the vehicle's steps along its lane as away from the lane
+        it goes to."""
+        run = _Run()
+        lane_change = run.world.map.lane_change
+        turn = side * math.radians(turn_deg)
+
+        def found(location: _Vector, **kwargs: Any) -> _Waypoint:
+            waypoint = _Waypoint(0.0, location.x, lane_change)
+            if from_m < location.x <= to_m:
+                waypoint.transform = _BendTransform(
+                    _Vector(location.x, 0.0),
+                    _Vector(math.sin(turn), math.cos(turn)),
+                )
+            return waypoint
+
+        monkeypatch.setattr(run.world.map, "get_waypoint", found)
+        with caplog.at_level(logging.WARNING):
+            # Long enough that it has barely started across by then.
+            ended = _drive_crossing(run, None, 100.0)
+        assert ended == pytest.approx(100.0, abs=1.0)
+        assert caplog.records == []
 
     @pytest.mark.parametrize(
         "bend",
