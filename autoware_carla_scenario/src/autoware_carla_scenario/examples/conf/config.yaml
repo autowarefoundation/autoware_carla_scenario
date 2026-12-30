@@ -402,8 +402,9 @@ controls: {}
 # draws it per case). `tire_friction` fixes the share of the dry grip instead.
 #
 # How far drivers see follows the conditions too (docs/odd.md): a clear day
-# 250-400 m, night 50-150 m, thick fog 12-18 m, at `visibility_quantile` (0-1,
-# the median when null; an odd_sample sweep draws it per case).
+# 250-400 m, night 50-150 m, thick fog (15-50 m) 12-60 m, at
+# `visibility_quantile` (0-1, the median when null; an odd_sample sweep draws
+# it per case).
 # `visibility_m` fixes it instead. The `sumo` traffic backend holds its
 # traffic to the speed it can stop from within it
 # (traffic.vehicles.follow_visibility, on by default there); the

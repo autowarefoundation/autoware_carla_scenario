@@ -873,8 +873,16 @@ def _work_out_seen(
             continue
         reads = set(rules.inputs(quantity))
         # A quantity follows what is known: a cause named, or a quantity set
-        # or worked out; the visibility follows the causes alone.
-        led = reads & causes if quantity == "visibility" else reads & set(known)
+        # or worked out; the visibility follows the causes alone, read
+        # directly or through the quantities it reads -- a custom file's
+        # visibility bounded by CARLA's fog density follows the fog the
+        # density is worked out from (#4465).  The CARLA fields set alone
+        # name no cause, so they still lead it nowhere.
+        led = (
+            _ancestors(rules, quantity) & causes
+            if quantity == "visibility"
+            else reads & set(known)
+        )
         if not led:
             continue
         inputs = known

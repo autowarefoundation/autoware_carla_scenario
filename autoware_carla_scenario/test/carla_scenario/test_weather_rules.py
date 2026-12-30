@@ -1902,6 +1902,67 @@ class TestNamedConditionAgainstItsField:
         assert self._warnings(caplog) == []
 
 
+def _chained_visibility_file(path: Path) -> Path:
+    """A rule file whose visibility reads no cause but the light: the fog
+    bounds it through CARLA's fog density (one link), the rain through the
+    road's wetness (two: the rainfall rate, the precipitation, the wetness)."""
+    path.write_text(
+        "version: 3\ntaxonomy: {bundled: default}\nquantities:\n"
+        "  visibility:\n    combine: min\n    parts:\n"
+        "      fog:\n        at: {carla_fog_density: [0, 50, 100]}\n"
+        "        uniform: {low: [250, 80, 10], high: [400, 120, 20]}\n"
+        "      rain:\n        at: {carla_wetness: [0, 100]}\n"
+        "        uniform: {low: [250, 60], high: [400, 90]}\n"
+    )
+    return path
+
+
+class TestVisibilityThroughTheQuantitiesItReads:
+    """A cause leads to the visibility through the quantities it reads, not
+    only where it reads the cause itself (#4465)."""
+
+    @pytest.fixture(autouse=True)
+    def _chained(self, tmp_path: Path) -> None:
+        use_weather_rules(str(_chained_visibility_file(tmp_path / "chain.yaml")))
+
+    def test_the_fog_gives_the_visibility_through_the_fog_density(self) -> None:
+        out = resolve_environment({"fog_visibility_range_m": 20.0})
+        density = out["fog_density"]
+        assert density == pytest.approx(96.43, abs=0.01)
+        # The fog part at that density, interpolated between 50 and 100.
+        low = 10.0 + 70.0 * (100.0 - density) / 50.0
+        high = 20.0 + 100.0 * (100.0 - density) / 50.0
+        assert low == pytest.approx(15.0, abs=0.01)
+        assert high == pytest.approx(27.14, abs=0.01)
+        assert low <= out["visibility_m"] <= high
+        for quantile, expected in ((0.0, low), (1.0, high)):
+            out = resolve_environment(
+                {"fog_visibility_range_m": 20.0, "visibility_quantile": quantile}
+            )
+            assert out["visibility_m"] == pytest.approx(expected)
+
+    def test_the_rain_gives_the_visibility_through_two_quantities(self) -> None:
+        out = resolve_environment({"rainfall_rate_mm_h": 25.0})
+        wetness = out["wetness"]
+        assert wetness > 0.0
+        low = 250.0 - 190.0 * wetness / 100.0
+        high = 400.0 - 310.0 * wetness / 100.0
+        assert low <= out["visibility_m"] <= high
+
+    def test_the_fields_set_alone_still_give_no_visibility(self, caplog) -> None:
+        for settings in (
+            {"fog_density": 96.0},
+            {"precipitation": 100.0, "wetness": 100.0},
+            {"fog_density": 96.0, "sun_altitude_angle": -45.0},
+        ):
+            out = resolve_environment(settings)
+            assert "visibility_m" not in out
+        assert "names no condition" in caplog.text
+
+    def test_a_cause_it_does_not_follow_gives_no_visibility(self) -> None:
+        assert "visibility_m" not in resolve_environment({"wind_speed_kmh": 30.0})
+
+
 class TestMergedVisibility:
     """How far drivers see once an action's causes meet the run's (#2458)."""
 
