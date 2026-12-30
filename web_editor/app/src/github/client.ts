@@ -34,6 +34,14 @@ export interface GitHubSource {
 export interface RepoFile {
   path: string;
   sha: string;
+  /** Its size in bytes, when GitHub said. */
+  size?: number;
+}
+
+/** A file of a commit: its new bytes, or null to remove it. */
+export interface FileChange {
+  path: string;
+  content: Uint8Array | null;
 }
 
 export interface RepoListing {
@@ -179,9 +187,9 @@ export async function listRepo(target: RepoRef, token: string): Promise<RepoList
       continue;
     }
     const tree = await json(request(`/repos/${repo}/git/trees/${commit}?recursive=1`, token));
-    const files = (tree.tree as { path: string; type: string; sha: string }[])
+    const files = (tree.tree as { path: string; type: string; sha: string; size?: number }[])
       .filter((e) => e.type === "blob")
-      .map(({ path, sha }) => ({ path, sha }));
+      .map(({ path, sha, size }) => (size === undefined ? { path, sha } : { path, sha, size }));
     const within = files.filter((f) => isWithin(f.path, path));
     if (path && !within.length) {
       missing = new GitHubError(`${repo}@${ref} has no "${path}".`, 404);
@@ -249,54 +257,140 @@ export async function blobSha(text: string): Promise<string> {
   return [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** Commit *text* as the source's file on *branch*, which is made from
- *  the source's ref when the repository does not have it. Returns the
- *  source as it is after the commit. */
-export async function commitFile(
+/** The blob of *path* in *commit*, or null when it has none. */
+async function blobAt(repo: string, commit: string, path: string, token: string) {
+  try {
+    const at = `/repos/${repo}/contents/${encodePath(path)}?ref=${encodeURIComponent(commit)}`;
+    return ((await json(request(at, token))) as { sha: string }).sha;
+  } catch (e) {
+    if (e instanceof GitHubError && e.status === 404) return null;
+    throw e;
+  }
+}
+
+/** Commit *changes* -- the source's document and, for an exported package,
+ *  the files generated from it -- to *branch* in one commit. The branch is
+ *  made from the source's ref when the repository does not have it. The
+ *  commit is refused when the document there is not the one that was opened
+ *  (or last committed), so nobody's edit is overwritten. Returns the source
+ *  as it is after the commit. */
+export async function commitFiles(
   source: GitHubSource,
-  text: string,
+  changes: FileChange[],
   branch: string,
   message: string,
   token: string,
 ): Promise<GitHubSource> {
   const { repo, path } = source;
-  const exists = await request(`/repos/${repo}/git/ref/heads/${encodePath(branch)}`, token)
-    .then(() => true)
-    .catch((e) => {
-      if (e instanceof GitHubError && e.status === 404) return false;
-      throw e;
-    });
+  const branchRef = `heads/${encodePath(branch)}`;
   try {
-    if (!exists)
-      await request(`/repos/${repo}/git/refs`, token, {
-        method: "POST",
-        body: { ref: `refs/heads/${branch}`, sha: await headOf(repo, source.ref, token) },
+    const existing = await json(request(`/repos/${repo}/git/ref/${branchRef}`, token))
+      .then((r) => r.object.sha as string)
+      .catch((e) => {
+        if (e instanceof GitHubError && e.status === 404) return null;
+        throw e;
       });
-    const done = await json(
-      request(`/repos/${repo}/contents/${encodePath(path)}`, token, {
-        method: "PUT",
-        body: {
-          message,
-          content: toBase64(new TextEncoder().encode(text)),
-          sha: source.sha,
-          branch,
-        },
-      }),
-    );
-    return { ...source, ref: branch, sha: done.content.sha };
-  } catch (e) {
-    if (!(e instanceof GitHubError)) throw e;
-    // GitHub answers 409 when the file is not the one that was opened.
-    if (e.status === 409)
+    const parent = existing ?? (await headOf(repo, source.ref, token));
+    if ((await blobAt(repo, parent, path, token)) !== source.sha)
       throw new GitHubError(
         `${path} has changed on GitHub since you opened it. Nothing was overwritten: open it ` +
           "again and redo the edit, or use another branch.",
         409,
       );
+    const base = await json(request(`/repos/${repo}/git/commits/${parent}`, token));
+    const entries = await Promise.all(
+      changes.map(async (c) => ({
+        path: c.path,
+        mode: "100644",
+        type: "blob",
+        sha:
+          c.content === null
+            ? null
+            : (
+                await json(
+                  request(`/repos/${repo}/git/blobs`, token, {
+                    method: "POST",
+                    body: { content: toBase64(c.content), encoding: "base64" },
+                  }),
+                )
+              ).sha,
+      })),
+    );
+    const tree = await json(
+      request(`/repos/${repo}/git/trees`, token, {
+        method: "POST",
+        body: { base_tree: base.tree.sha, tree: entries },
+      }),
+    );
+    const commit = await json(
+      request(`/repos/${repo}/git/commits`, token, {
+        method: "POST",
+        body: { message, tree: tree.sha, parents: [parent] },
+      }),
+    );
+    if (existing)
+      await request(`/repos/${repo}/git/refs/${branchRef}`, token, {
+        method: "PATCH",
+        body: { sha: commit.sha, force: false },
+      });
+    else
+      await request(`/repos/${repo}/git/refs`, token, {
+        method: "POST",
+        body: { ref: `refs/heads/${branch}`, sha: commit.sha },
+      });
+    const doc = entries.find((e) => e.path === path);
+    return { ...source, ref: branch, sha: doc?.sha ?? source.sha };
+  } catch (e) {
+    if (!(e instanceof GitHubError) || e.status === 409) throw e;
+    // GitHub answers 422 when the branch moved while committing.
+    if (e.status === 422)
+      throw new GitHubError(
+        `${branch} moved on GitHub while committing, and was left as it was: commit again.`,
+        422,
+      );
     if (e.status === 403 || e.status === 404)
       throw new GitHubError(
         `The token may not write to ${repo}: it needs "Contents: Read and write" there. ` +
           'Without it, use "Edit on GitHub".',
+        e.status,
+      );
+    throw e;
+  }
+}
+
+/** Open a pull request of the source's branch into the branch it was opened
+ *  from, or find the one already open; its page's URL. */
+export async function openPullRequest(
+  source: GitHubSource,
+  title: string,
+  body: string,
+  token: string,
+): Promise<string> {
+  const { repo } = source;
+  try {
+    const pr = await json(
+      request(`/repos/${repo}/pulls`, token, {
+        method: "POST",
+        body: { title, body, head: source.ref, base: source.base },
+      }),
+    );
+    return pr.html_url;
+  } catch (e) {
+    if (!(e instanceof GitHubError)) throw e;
+    if (e.status === 422) {
+      const owner = repo.split("/")[0];
+      const open = await json(
+        request(
+          `/repos/${repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${source.ref}`)}`,
+          token,
+        ),
+      );
+      if (Array.isArray(open) && open.length) return open[0].html_url;
+    }
+    if (e.status === 403 || e.status === 404)
+      throw new GitHubError(
+        `The token may not open pull requests in ${repo}: it needs "Pull requests: Read and ` +
+          'write" there. Open it on GitHub instead.',
         e.status,
       );
     throw e;
