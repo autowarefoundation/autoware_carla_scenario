@@ -295,6 +295,45 @@ def _installed_version() -> Optional[str]:
         return None
 
 
+def _installed_from_index() -> bool:
+    """Whether the framework was installed from a package index.
+
+    An installer writes ``direct_url.json`` (PEP 610) into the distribution's
+    metadata for everything it did *not* take from an index: a local wheel or
+    directory, a URL, a git source, an editable checkout.  Its absence is the
+    one record that the installed files are the index's release of that
+    version, rather than a wheel built from some other commit under the last
+    release's version.
+    """
+    from importlib import metadata  # noqa: PLC0415
+
+    try:
+        distribution = metadata.distribution(DISTRIBUTION)
+    except metadata.PackageNotFoundError:  # pragma: no cover - always installed
+        return False
+    return distribution.read_text("direct_url.json") is None
+
+
+def _index_release_pin() -> Optional[Pin]:
+    """Return a version pin for a framework installed from an index, or ``None``.
+
+    ``pip install autoware-carla-scenario==X.Y.Z`` and ``uvx --from
+    autoware-carla-scenario==X.Y.Z`` install the index's release, so the
+    package can depend on exactly that version.  A development version
+    (``.dev``), which no release carries, is not pinned.
+    """
+    if not _installed_from_index():
+        return None
+    version = _installed_version()
+    if version is None or _version_problem(version) is not None:
+        return None
+    from packaging.version import Version  # noqa: PLC0415
+
+    if Version(version).is_devrelease:
+        return None
+    return Pin(kind="version", version=version)
+
+
 def _project_name(pyproject: Path) -> Optional[str]:
     """Return ``[project].name`` of *pyproject*, or ``None`` if it has none.
 
@@ -428,14 +467,19 @@ def resolve_framework_pin(*, dev_mode: bool = False) -> Pin:
        package should track exactly.  Surrounding whitespace is ignored, and a
        blank value counts as unset.
     2. The framework's own git checkout, pinned to ``HEAD``'s commit SHA.
+    3. The installed version, when the framework was installed from a package
+       index (:func:`_installed_from_index`: no ``direct_url.json``), as
+       ``pip install`` or ``uvx --from autoware-carla-scenario==X.Y.Z`` install
+       it.
 
     A commit or a path pin is only made from the framework's own source tree
     (a ``pyproject.toml`` naming ``autoware-carla-scenario``), never from a
     wheel install's directory, whichever git work tree that sits in.  A
-    framework installed from a wheel is not pinned to its installed version
-    either: a wheel built from an unreleased commit carries the version of
-    the last release, so ``==<it>`` would silently resolve a different
-    framework.  Such an install needs :data:`VERSION_ENV`.
+    framework installed from a wheel *file* (or a URL, or a directory) is not
+    pinned to its installed version either: a wheel built from an unreleased
+    commit carries the version of the last release, so ``==<it>`` would
+    silently resolve a different framework.  Such an install needs
+    :data:`VERSION_ENV`.
 
     Args:
         dev_mode: Depend on the local framework checkout by path.  Packages
@@ -488,10 +532,15 @@ def resolve_framework_pin(*, dev_mode: bool = False) -> Pin:
     if git_pin is not None:
         return git_pin
 
+    index_pin = _index_release_pin()
+    if index_pin is not None:
+        return index_pin
+
     raise PinResolutionError(
-        "Cannot pin autoware-carla-scenario to an exact version or commit. "
-        f"Set {VERSION_ENV} to a released version (the way to export from a "
-        "framework installed from a wheel), run the export from a git "
-        "checkout of the framework, or export in development mode (which "
-        "produces a non-portable package)."
+        "Cannot pin autoware-carla-scenario to an exact version or commit: it "
+        "was not installed from a package index (it was installed from a wheel "
+        "file, a URL or a directory), nor is it a git checkout. "
+        f"Set {VERSION_ENV} to a released version, install a release from the "
+        "index, run the export from a git checkout of the framework, or export "
+        "in development mode (which produces a non-portable package)."
     )
