@@ -6,6 +6,7 @@ import { remoteMap } from "../map/remote";
 import type { ScenarioDocument } from "../model/doc";
 import { FRAMEWORK_VERSION } from "../model/packageManifest";
 import { parseDocument } from "../model/yaml";
+import { patchDocumentYaml } from "../model/yamlPatch";
 import { PreviewClient, wheelsUrl } from "../preview/client";
 import {
   app,
@@ -293,15 +294,18 @@ export async function commitDraft(
   message: string,
   mode: CommitMode = "package",
 ): Promise<void> {
-  const { draft } = app.get();
-  const out = exportYaml();
+  const { draft, doc } = app.get();
   const source = draft?.github;
-  if (!draft || !out || !source) return;
+  if (!draft || !doc || !exportYaml() || !source) return;
   githubStore.set({ regenerateError: null });
   await working(`Committing to ${branch}…`, async () => {
+    const { token } = githubStore.get();
+    // Written over the file as GitHub has it: the commit shows the edit, not
+    // how the editor's YAML differs from the file's.
+    const original = new TextDecoder().decode(await readBlob(source.repo, source.sha, token));
+    const out = { text: patchDocumentYaml(original, doc) };
     if ((await blobSha(out.text)) === source.sha)
       throw new Error(`Nothing to commit: ${source.path} is as it is on GitHub.`);
-    const { token } = githubStore.get();
     const progress = (m: string) => githubStore.set({ busy: m });
     let what: PackageCommit | null = null;
     if (mode !== "document") {
