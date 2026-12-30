@@ -676,11 +676,24 @@ def compare(
     criteria = criterion_changes(
         before.criteria if before else [], after.criteria if after else []
     )
+    base_outcomes = _outcomes(baseline, drawn)
     newly_failing, fixed, missing = case_changes(
-        _outcomes(baseline, drawn), _outcomes(candidate, drawn)
+        base_outcomes, _outcomes(candidate, drawn)
     )
     if missing and after is not None:
-        warnings.append(f"{missing} case(s) the baseline ran did not run")
+        # A case the candidate ran whose every run was invalid is not in its
+        # outcomes, so it is among those missing: it ran, and is counted
+        # apart (#4478).
+        unrun = case_changes(
+            base_outcomes, _outcomes(candidate, drawn, with_invalid=True)
+        )[2]
+        if unrun:
+            warnings.append(f"{unrun} case(s) the baseline ran did not run")
+        if missing > unrun:
+            warnings.append(
+                f"{missing - unrun} case(s) the baseline ran had only invalid "
+                "runs in the candidate"
+            )
     latest = after or before
     assert latest is not None  # noqa: S101 -- one side has runs
     return GateComparison(

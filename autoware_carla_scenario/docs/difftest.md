@@ -150,11 +150,12 @@ tolerance when it was not given and the cases' logs have different ticks
 | 130 | Ctrl-C |
 
 The first line counts the cases and, for each side, how many passed of those
-it ran: `passed: base 2/3, candidate 1/3`. An `invalid` case ran but neither
-passed nor failed, so it is in the count of those run, and the side's
-`invalid` cases follow it when there is one (`base 1/3 (1 invalid)`). A side
-none of whose cases passed or failed -- each raised, left no result, or was
-invalid -- tested nothing, and the command warns of it on stderr (`no case
+it ran: `passed: base 2/3, candidate 1/3`. A case whose outcome is `none`
+(no result, such as an interrupted batch's pending case) is not one of those
+run. An `invalid` case ran but neither passed nor failed, so it is in the
+count of those run, and the side's `invalid` cases follow it when there is
+one (`base 1/3 (1 invalid)`). A side none of whose cases passed or failed --
+each raised, left no result, or was invalid -- tested nothing, and the command warns of it on stderr (`no case
 of base reached a verdict`), even when the two sides compare alike.
 
 The cases that differ are printed (`--show-same` lists the others too).
