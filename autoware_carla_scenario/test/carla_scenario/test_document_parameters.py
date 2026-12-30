@@ -1358,6 +1358,70 @@ def test_a_route_reads_the_default_of_a_parameter_overridden_to_null(
     ]
 
 
+#: A route search reading a parameter, and no sweep of its own: it runs at the
+#: defaults (#4459).
+GAP_ROUTE = """
+id: gap_route
+title: An approach as long as the gap
+parameters:
+  - {name: gap_m, default: 40, unit: m}
+route:
+  segments:
+    - kind: lane
+      length: {min: "${gap_m}"}
+    - {kind: junction, turn: left}
+entities:
+  - {id: ego, kind: ego, driven_by: autopilot}
+assertions:
+  pass:
+    - type: route_progress
+      params: {value: -1.0, anchor: end}
+  fail:
+    - type: timeout
+      params: {timeout_seconds: 60}
+"""
+
+
+@pytest.mark.parametrize("sweep", [None, {}], ids=["no_sweep", "empty_sweep"])
+def test_a_route_reading_a_parameter_without_a_sweep_expands_at_the_defaults(
+    sweep: dict[str, Any] | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import autoware_carla_scenario.sweeper.expand as expand_module
+    from autoware_carla_scenario.sweeper.expand import config_lookup
+
+    raw = yaml.safe_load(GAP_ROUTE)
+    if sweep is not None:
+        raw["sweep"] = sweep
+    document = ScenarioDocument.model_validate(raw)
+    assert _issues(document) == []
+    searched: list[Any] = []
+
+    def one_match(route: Any, lanelet_map: Any, *args: Any, **kwargs: Any) -> Any:
+        searched.append(route["segments"][0]["length"]["min"])
+        return [["ego.spawn_lanelet_id=1", "ego.spawn_s=0"]]
+
+    monkeypatch.setattr(expand_module, "expand_route", one_match)
+    config = build_scenario_config(document)
+    assert config["sweep"]["defaults"] == {"scenario.params.gap_m": 40}
+    config.setdefault("map", {})["no_3d_model_lanelet_ids"] = []
+    cfg = OmegaConf.create(config)
+    exported = OmegaConf.to_container(cfg.sweep, resolve=True)
+    assert isinstance(exported, dict)
+    cases = expand_sweep(exported, None, config_value=config_lookup(cfg))
+    # One case, its route searched at the parameter's default.
+    assert cases == [
+        ["ego.spawn_lanelet_id=1", "ego.spawn_s=0", "scenario.route.case_count=1"]
+    ]
+    assert searched == [40]
+
+
+def test_parameters_without_a_search_or_a_sweep_export_no_sweep() -> None:
+    raw = yaml.safe_load(GAP_ROUTE)
+    del raw["route"]
+    config = build_scenario_config(ScenarioDocument.model_validate(raw))
+    assert "sweep" not in config
+
+
 def test_an_unexpanded_run_searches_with_its_parameters() -> None:
     document = _routed()
     scenario = _scenario(

@@ -1912,7 +1912,9 @@ route:
   each name read as `scenario.params.<name>`: the combination's value, else the
   run's override, the config's or `sweep.defaults`' -- and searches the map
   once per distinct route the combinations give (a speed tied route searched
-  once per speed, whatever the impact locations). Each combination then runs
+  once per speed, whatever the impact locations). A document with no `sweep`
+  (or `sweep: {}`) still has its defaults exported as `sweep.defaults`, so its
+  route is searched once, at them (#4459). Each combination then runs
   on each of *its* matches: cases are combinations times their own matches,
   and a combination whose route the map does not have runs nowhere (the log
   says how many searches there were). `scenario.route.case_count` is the
