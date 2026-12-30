@@ -1195,6 +1195,17 @@ over them. A key a relation names is
   enum's name too) or a bool. A key the case and the config hold nothing for
   (null, a list, a mapping, a missing key) is refused, naming the relation.
 
+A key the config interpolates from another
+(`scenario.lead_speed_kmh: ${scenario.ego_speed_kmh}`) reads as the case's
+run resolves it: from the case's value of the key it is interpolated from,
+when the case sets that one. This holds for `relations`, `tags`, `derived`
+and a route search's expressions alike. One interpolated from a key set only
+after it is read cannot be read so, and is refused, naming both keys: a key a
+distribution draws, for `relations`, `derived` and a route search; its own
+or a later `derived` key, for a `derived` term; and a key the lanelet cases,
+the route's matches or the ODD sample set, for a `derived` term. `tags` are
+read last, so they read every key of the case.
+
 An expression is made of keys (`a.b.c`), numbers, strings, `True`, `False`,
 `+ - * /`, `abs()`, `min()`, `max()`, the comparisons `< <= > >= == !=`
 (chained too: `0 < a.x < b.y`), `in [...]` and `not in [...]` (a list of
@@ -1297,8 +1308,10 @@ sweep:
   1 still needs one.
 - `derived` sets a key per combination from an expression in the relations'
   grammar (numbers and `+ - * /`, `abs`, `min`, `max`) over the enumerated
-  keys, earlier derived keys, `defaults` and the config's own values. It may
-  not read a drawn key (they are drawn after the grid is laid out), nor be a
+  keys, earlier derived keys, `defaults` and the config's own values (a key
+  the config interpolates from an enumerated or earlier derived key reads the
+  combination's value). It may not read a drawn key (they are drawn after the
+  grid is laid out), or one the config interpolates from it, nor be a
   constraint's key too. To tie one parameter to another -- a target speed to
   the VUT's -- derive it: a relation `a == b` would be met by a drawn value
   with probability 0.
@@ -1320,7 +1333,7 @@ sweep:
   the ODD sample (a control's `key`) also sets is refused, and so is a
   `derived` term that reads one (the lanelet target, a binding's key, a
   route's `ego.spawn_*`, `ego.goal_*` or `scenario.route.*`, a key an ODD
-  control draws): the grid is laid
+  control draws), or a key the config interpolates from one: the grid is laid
   out before those cases, so the term would read the config's value, not the
   case's. `sweep.relations` and `sweep.tags` read the case's own values.
 
