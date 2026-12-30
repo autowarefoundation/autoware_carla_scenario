@@ -85,6 +85,14 @@ _EPSILON: float = 1e-6
 #: a millimetre a second, rounding in its points' positions.
 _STOPPED_MPS: float = 1e-3
 
+#: How near the vehicle a plan's first pose is the vehicle's own, m
+#: (:func:`_planned_place`): over what single-precision coordinates round.
+_ANCHOR_M: float = 1e-3
+
+#: The stretch of a driver's plan it is read back to now from, m
+#: (:func:`_planned_place`): half the least lookahead.
+_READ_BACK_M: float = 2.0
+
 #: The longitudinal controllers :attr:`ControlConfig.longitudinal_controller` names.
 LONGITUDINAL_CONTROLLERS: Tuple[str, str] = ("pid", "time_indexed")
 
@@ -1969,21 +1977,17 @@ class TrajectoryFollower:
         i = int(matches[0])
         if now_us is None:
             now_us = plan_in_rig.timestamps_us[0]
-        pose = plan_in_rig.interpolate(now_us)
-        if pose is None:
+        planned = _planned_place(plan_in_rig, now_us)
+        if planned is None:
             return None
-        heading = pose.rotation.apply([1.0, 0.0, 0.0])[:2]
-        norm = float(np.linalg.norm(heading))
-        if norm < _EPSILON:
-            return None
-        heading = heading / norm
+        place, heading = planned
         along = arc_lengths_2d(pursued[:, :2])
         stamps = np.asarray(plan_in_rig.timestamps_us, dtype=np.float64)
         along_now = float(np.interp(float(now_us), stamps, along))
         # Where the plan has the vehicle now, in the frame `_pursued` puts the
         # points in, and the point halfway along from there to the target.
         origin = self._pursuit_origin_m
-        a = pose.position[:2] - np.array([origin, 0.0])
+        a = place - np.array([origin, 0.0])
         half = 0.5 * (along_now + along[i])
         middle = int(np.argmin(np.abs(along - half)))
         if not along_now < along[middle] < along[i]:
@@ -2000,7 +2004,7 @@ class TrajectoryFollower:
         cross = float((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]))
         path_curvature = 2.0 * cross / (ab * bc * ca)
         # Where pure pursuit steers from, on the plan's vehicle, in that frame.
-        source = pose.position[:2] + origin * heading - np.array([origin, 0.0])
+        source = place + origin * heading - np.array([origin, 0.0])
         rel = target[:2] - source
         seen = np.array(
             [
@@ -2786,6 +2790,60 @@ class TrajectoryFollower:
         self._integral = integral
         asked = proportional + config.speed_ki * integral
         return asked, target
+
+
+def _planned_place(
+    plan_in_rig: Trajectory, now_us: int
+) -> Optional[Tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]]:
+    """Where the plan has the vehicle at *now_us*, and its heading there (a unit
+    vector), rig frame; ``None`` where it says neither.
+
+    A plan from a driver starts with the vehicle's own pose now, which the
+    entity puts there (``planning_output_to_local``'s ``anchor``), not the
+    driver.  Read as the plan, it has the vehicle on every plan, so pure pursuit
+    never corrects, and the bend from it to a path beside the vehicle leads away
+    from that path: a planner that lays its plan on the lane, not from the
+    vehicle, was steered off a straight road.  Such a plan is read back to now
+    from the driver's own points: a cubic over their first
+    :data:`_READ_BACK_M`, which keeps the bend of a plan laid from the vehicle
+    and the vertices of a polyline from tilting it.
+    """
+    positions = plan_in_rig.positions[:, :2]
+    stamps = plan_in_rig.timestamps_us
+    if (
+        len(stamps) >= 3
+        and stamps[0] == now_us
+        and float(np.linalg.norm(positions[0])) < _ANCHOR_M
+    ):
+        own = positions[1:]
+        along = arc_lengths_2d(own)
+        moved = np.concatenate(([True], np.diff(along) > _EPSILON))
+        own, along = own[moved], along[moved]
+        if along.size >= 2:
+            # How far before the driver's first point the plan is now, at the
+            # speed it leaves that point.
+            lead = (stamps[1] - now_us) / (stamps[2] - stamps[1])
+            now_m = -lead * float(np.linalg.norm(positions[2] - positions[1]))
+            count = max(4, int(np.searchsorted(along, _READ_BACK_M, side="right")))
+            degree = min(3, along.size - 1)
+            fit = np.polynomial.polynomial.polyfit(along[:count], own[:count], degree)
+            place = np.asarray(np.polynomial.polynomial.polyval(now_m, fit))
+            slope = np.asarray(
+                np.polynomial.polynomial.polyval(
+                    now_m, np.polynomial.polynomial.polyder(fit)
+                )
+            )
+            norm = float(np.linalg.norm(slope))
+            if norm >= _EPSILON:
+                return place, slope / norm
+    pose = plan_in_rig.interpolate(now_us)
+    if pose is None:
+        return None
+    heading = pose.rotation.apply([1.0, 0.0, 0.0])[:2]
+    norm = float(np.linalg.norm(heading))
+    if norm < _EPSILON:
+        return None
+    return pose.position[:2], heading / norm
 
 
 def _reference(

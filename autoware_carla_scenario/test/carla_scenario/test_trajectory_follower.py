@@ -1625,7 +1625,8 @@ def test_the_follower_steers_by_the_vehicles_own_wheelbase(
     assert follower.wheelbase_m == base
     command = follower.step(_arc(radius, 6.0), Pose.identity(), 6.0, _DT_S, now_us=0)
     expected = -follower.steer_command(math.atan(base / radius), 6.0)
-    assert command.steer == pytest.approx(expected, abs=1e-3)
+    # The plan is read back to now from the points after the vehicle's own.
+    assert command.steer == pytest.approx(expected, abs=2e-3)
 
 
 def _polyline_arc(
@@ -1739,6 +1740,26 @@ def test_time_indexed_corrects_off_the_plan_by_pure_pursuit() -> None:
         _straight(6.0), right, 6.0, _DT_S, now_us=0
     )
     assert fed.steer < 0.0
+
+
+@pytest.mark.parametrize("offset", [-0.5, -0.05, 0.05, 0.5])
+def test_time_indexed_steers_back_to_a_path_beside_the_vehicle(offset: float) -> None:
+    """A driver's plan on the lane, the vehicle *offset* m beside it, begins with
+    the vehicle's own pose now, as the entity hands it over: the follower steers
+    to the path.  Taking that pose for the plan's, it steered away from it, and
+    left a straight road (colcon_minicarla_test's planners)."""
+    speed = 4.0
+    plan = Trajectory([0], [Pose.identity()])
+    for k in range(1, 40):
+        plan.append(
+            k * 100_000, Pose.from_xyz_yaw(k * 0.1 * speed + 0.3, offset, 0.0, 0.0)
+        )
+    config = ControlConfig(longitudinal_controller="time_indexed", max_steer_rate=100.0)
+    command = TrajectoryFollower(config, mkz_powertrain()).step(
+        plan, Pose.identity(), speed, _DT_S, now_us=0
+    )
+    # CARLA steers positive right, the rig frame is positive left.
+    assert command.steer * offset < 0.0
 
 
 def test_time_indexed_feedforward_keeps_the_steering_rate_limit() -> None:
