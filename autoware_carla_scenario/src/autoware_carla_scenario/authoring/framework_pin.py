@@ -22,12 +22,14 @@ prevent.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
+from importlib import metadata
 from pathlib import Path
 from typing import Any, Literal, Optional
 
@@ -36,6 +38,7 @@ from .requirements_pin import canonical_name
 
 __all__ = [
     "DISTRIBUTION",
+    "SOURCE_STAMP",
     "Pin",
     "PinResolutionError",
     "framework_source_root",
@@ -51,6 +54,16 @@ VERSION_ENV = "SCENARIO_EXPORT_FRAMEWORK_VERSION"
 #: Overrides the repository URL recorded for a commit pin (useful when the
 #: checkout's ``origin`` is a fork or an SSH remote the consumer cannot reach).
 REPOSITORY_ENV = "SCENARIO_EXPORT_FRAMEWORK_REPOSITORY"
+
+#: A file the wheelhouse build adds to the ``.dist-info`` of a framework wheel
+#: it built from a source rather than took from an index (a git commit, or a
+#: directory for a development export), holding ``{"url": <the source>}``.
+#: Installed with ``pip install --no-index --find-links <wheelhouse>``, such a
+#: wheel leaves no ``direct_url.json`` (PEP 610 writes none for a name and
+#: version requirement), and its version is the static one of the commit it
+#: was built from -- usually the last release's.  This file is what tells it
+#: apart from the index's release of that version (#4490).
+SOURCE_STAMP = "scenario_export_source.json"
 
 _SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
 #: The scp-like form ``git@host:owner/repo.git``, which has no scheme.  A
@@ -287,12 +300,40 @@ def framework_source_root() -> Path:
 
 def _installed_version() -> Optional[str]:
     """Return the installed version of the framework, or ``None``."""
-    from importlib import metadata  # noqa: PLC0415
-
     try:
         return metadata.version(DISTRIBUTION)
     except metadata.PackageNotFoundError:  # pragma: no cover - always installed
         return None
+
+
+def _distribution() -> Optional[metadata.Distribution]:
+    """Return the installed framework's distribution, or ``None``."""
+    try:
+        return metadata.distribution(DISTRIBUTION)
+    except metadata.PackageNotFoundError:  # pragma: no cover - always installed
+        return None
+
+
+def _wheelhouse_source() -> Optional[str]:
+    """Return the source the installed framework wheel was built from, or ``None``.
+
+    That is the URL in its :data:`SOURCE_STAMP`, which only a wheel the
+    wheelhouse build made from a git commit or a directory carries.  A stamp
+    that is not a JSON object with a string ``url`` reads as an empty source,
+    from which no pin is made either.
+    """
+    distribution = _distribution()
+    if distribution is None:  # pragma: no cover - always installed
+        return None
+    text = distribution.read_text(SOURCE_STAMP)
+    if text is None:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return ""
+    url = data.get("url") if isinstance(data, dict) else None
+    return url.strip() if isinstance(url, str) else ""
 
 
 def _installed_from_index() -> bool:
@@ -300,18 +341,80 @@ def _installed_from_index() -> bool:
 
     An installer writes ``direct_url.json`` (PEP 610) into the distribution's
     metadata for everything it did *not* take from an index: a local wheel or
-    directory, a URL, a git source, an editable checkout.  Its absence is the
-    one record that the installed files are the index's release of that
-    version, rather than a wheel built from some other commit under the last
-    release's version.
+    directory, a URL, a git source, an editable checkout.  It writes none for
+    a name and version requirement, though, wherever the wheel came from --
+    ``--find-links <directory>`` included -- so a wheel an export's wheelhouse
+    built from a commit carries a :data:`SOURCE_STAMP` instead, and is not the
+    index's either.  Without both records the installed files are taken to be
+    the index's release of that version, rather than a wheel built from some
+    other commit under the last release's version.
     """
-    from importlib import metadata  # noqa: PLC0415
-
-    try:
-        distribution = metadata.distribution(DISTRIBUTION)
-    except metadata.PackageNotFoundError:  # pragma: no cover - always installed
+    distribution = _distribution()
+    if distribution is None:  # pragma: no cover - always installed
         return False
-    return distribution.read_text("direct_url.json") is None
+    return (
+        distribution.read_text("direct_url.json") is None
+        and distribution.read_text(SOURCE_STAMP) is None
+    )
+
+
+def _git_reference(url: str) -> Optional[tuple[str, str, Optional[str]]]:
+    """Split a ``git+<repository>@<sha>[#subdirectory=<path>]`` reference.
+
+    Returns ``(repository, commit, subdirectory)``, or ``None`` when *url* is
+    not a git reference to a full commit SHA (a branch moves; a directory is
+    no commit at all).
+    """
+    head, _sep, fragment = url.strip().partition("#")
+    if not head.startswith("git+"):
+        return None
+    head, _sep, query = head.partition("?")
+    repository, sep, commit = head[len("git+") :].rpartition("@")
+    if not sep or not repository or not _SHA_PATTERN.fullmatch(commit):
+        return None
+    subdirectory: Optional[str] = None
+    for part in [*query.split("&"), *fragment.split("&")]:
+        key, _sep, value = part.partition("=")
+        if key == "subdirectory" and value.strip("/"):
+            subdirectory = value.strip("/")
+    return repository, commit, subdirectory
+
+
+def _wheelhouse_pin() -> Optional[Pin]:
+    """Return the pin of a framework installed from an export's wheelhouse.
+
+    The wheelhouse of a package pinned to a commit holds a framework wheel
+    built from that commit and stamped with it (:data:`SOURCE_STAMP`), so a
+    package exported from it is pinned to the same commit.  ``None`` when the
+    framework carries no stamp.
+
+    Raises:
+        PinResolutionError: If it carries one whose source is no commit (the
+            directory of a development export): its version is no release,
+            and there is nothing else to pin.
+    """
+    source = _wheelhouse_source()
+    if source is None:
+        return None
+    reference = _git_reference(source)
+    if reference is None:
+        raise PinResolutionError(
+            "Cannot pin autoware-carla-scenario to an exact version or commit: "
+            "it was installed from a wheelhouse whose framework wheel was built "
+            f"from {source or 'an unrecorded source'}, which is not a git "
+            f"commit, so its version is not a release. Set {VERSION_ENV} to a "
+            "released version, run the export from a git checkout of the "
+            "framework, or export in development mode (which produces a "
+            "non-portable package)."
+        )
+    repository, commit, subdirectory = reference
+    return Pin(
+        kind="git",
+        repository=normalize_repository_url(repository),
+        commit=commit,
+        subdirectory=subdirectory,
+        version=_installed_version(),
+    )
 
 
 def _index_release_pin() -> Optional[Pin]:
@@ -467,10 +570,19 @@ def resolve_framework_pin(*, dev_mode: bool = False) -> Pin:
        package should track exactly.  Surrounding whitespace is ignored, and a
        blank value counts as unset.
     2. The framework's own git checkout, pinned to ``HEAD``'s commit SHA.
-    3. The installed version, when the framework was installed from a package
-       index (:func:`_installed_from_index`: no ``direct_url.json``), as
-       ``pip install`` or ``uvx --from autoware-carla-scenario==X.Y.Z`` install
-       it.
+    3. The commit an export's wheelhouse built the installed framework wheel
+       from (:data:`SOURCE_STAMP`), for a framework installed from that
+       wheelhouse (``pip install --no-index --find-links <wheelhouse>``).
+    4. The installed version, when the framework was installed from a package
+       index (:func:`_installed_from_index`: no ``direct_url.json`` and no
+       :data:`SOURCE_STAMP`), as ``pip install`` or ``uvx --from
+       autoware-carla-scenario==X.Y.Z`` install it.
+
+    An installer records no source for a wheel taken from ``--find-links``,
+    so a framework wheel built by hand from an unreleased commit and installed
+    that way cannot be told from the index's release of its version, and is
+    pinned to it.  Install such a wheel as a file (``pip install ./<wheel>``)
+    to have it refused, or export from the checkout to pin its commit.
 
     A commit or a path pin is only made from the framework's own source tree
     (a ``pyproject.toml`` naming ``autoware-carla-scenario``), never from a
@@ -491,7 +603,8 @@ def resolve_framework_pin(*, dev_mode: bool = False) -> Pin:
 
     Raises:
         PinResolutionError: If :data:`VERSION_ENV` is not a valid version, if
-            no immutable pin can be determined and *dev_mode* is not set, or
+            no immutable pin can be determined and *dev_mode* is not set (a
+            framework from the wheelhouse of a development export included), or
             if *dev_mode* is set and the framework is not a source checkout.
     """
     source_root = framework_source_root()
@@ -531,6 +644,10 @@ def resolve_framework_pin(*, dev_mode: bool = False) -> Pin:
     git_pin = _resolve_git_pin(source_root)
     if git_pin is not None:
         return git_pin
+
+    wheelhouse_pin = _wheelhouse_pin()
+    if wheelhouse_pin is not None:
+        return wheelhouse_pin
 
     index_pin = _index_release_pin()
     if index_pin is not None:

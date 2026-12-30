@@ -731,6 +731,252 @@ class TestFrameworkFromAnIndex:
         assert module._installed_from_index() is False
 
 
+_COMMIT = "0123456789abcdef0123456789abcdef01234567"
+_GIT_SOURCE = (
+    f"git+https://github.com/o/r@{_COMMIT}#subdirectory=autoware_carla_scenario"
+)
+
+
+def _framework_wheel(directory: Path, version: str = "37.6.3") -> Path:
+    """Write a minimal framework wheel, as pip builds one, into *directory*."""
+    import base64  # noqa: PLC0415
+    import hashlib  # noqa: PLC0415
+    import zipfile  # noqa: PLC0415
+
+    dist_info = f"autoware_carla_scenario-{version}.dist-info"
+    files = {
+        "autoware_carla_scenario/__init__.py": b"",
+        f"{dist_info}/METADATA": (
+            f"Metadata-Version: 2.1\nName: autoware-carla-scenario\n"
+            f"Version: {version}\n"
+        ).encode(),
+        f"{dist_info}/WHEEL": b"Wheel-Version: 1.0\nRoot-Is-Purelib: true\n",
+    }
+    record = [
+        f"{name},sha256="
+        + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+        + f",{len(data)}"
+        for name, data in files.items()
+    ]
+    record.append(f"{dist_info}/RECORD,,")
+    wheel = directory / f"autoware_carla_scenario-{version}-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+        archive.writestr(f"{dist_info}/RECORD", "\n".join(record) + "\n")
+    return wheel
+
+
+def _install(
+    monkeypatch: pytest.MonkeyPatch, site: Path, wheel: Path, **extra: str
+) -> Any:
+    """Unpack *wheel* into *site*, as ``--find-links`` installs it, and use it.
+
+    *extra* are files the installer adds to the ``.dist-info``
+    (``direct_url.json`` for a wheel installed as a file).  The installed
+    framework is then the one ``importlib.metadata`` finds for the pin.
+    """
+    import zipfile  # noqa: PLC0415
+    from importlib import metadata  # noqa: PLC0415
+
+    import autoware_carla_scenario.authoring.framework_pin as module
+
+    with zipfile.ZipFile(wheel) as archive:
+        archive.extractall(site)
+    (dist_info,) = site.glob("*.dist-info")
+    (dist_info / "INSTALLER").write_text("pip\n", encoding="utf-8")
+    for name, text in extra.items():
+        (dist_info / name).write_text(text, encoding="utf-8")
+    installed = metadata.PathDistribution(dist_info)
+    real = metadata.distribution
+
+    def _distribution(name: str) -> metadata.Distribution:
+        if name == module.DISTRIBUTION:
+            return installed
+        return real(name)
+
+    monkeypatch.setattr(metadata, "distribution", _distribution)
+    monkeypatch.delenv(module.VERSION_ENV, raising=False)
+    monkeypatch.delenv(module.REPOSITORY_ENV, raising=False)
+    # This test environment is a checkout, which would be pinned first.
+    monkeypatch.setattr(module, "_resolve_git_pin", lambda _root: None)
+    return module
+
+
+class TestFrameworkFromAWheelhouse:
+    """``--find-links`` leaves no ``direct_url.json``, an index or not (#4490).
+
+    The installed ``.dist-info`` is real here, not a patched answer, so these
+    check the evidence the pin reads rather than what it does with it.
+    """
+
+    def test_a_find_links_install_of_a_release_is_pinned_to_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """No direct_url.json and no stamp: the index's release, as before."""
+        _install(monkeypatch, tmp_path / "site", _framework_wheel(tmp_path))
+        pin = resolve_framework_pin()
+        assert pin.kind == "version"
+        assert pin.requirement() == f"{DISTRIBUTION}==37.6.3"
+
+    def test_a_wheel_file_install_is_still_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        direct_url = '{"url": "file:///w.whl", "archive_info": {}}'
+        _install(
+            monkeypatch,
+            tmp_path / "site",
+            _framework_wheel(tmp_path),
+            **{"direct_url.json": direct_url},
+        )
+        with pytest.raises(PinResolutionError, match="not installed from a package"):
+            resolve_framework_pin()
+
+    def test_a_stamped_install_pins_the_commit_it_was_built_from(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Not ``==37.6.3`` from the index, which is another framework."""
+        import json  # noqa: PLC0415
+
+        module = _install(
+            monkeypatch,
+            tmp_path / "site",
+            _framework_wheel(tmp_path),
+            **{"scenario_export_source.json": json.dumps({"url": _GIT_SOURCE})},
+        )
+        assert module._installed_from_index() is False
+        pin = resolve_framework_pin()
+        assert pin.kind == "git"
+        assert pin.repository == "https://github.com/o/r"
+        assert pin.commit == _COMMIT
+        assert pin.subdirectory == "autoware_carla_scenario"
+        assert pin.version == "37.6.3"
+
+    @pytest.mark.parametrize(
+        "stamp",
+        [
+            '{"url": "file:///home/me/autoware_carla_scenario"}',
+            '{"url": "git+https://github.com/o/r@master"}',
+            '{"url": 3}',
+            "not json",
+        ],
+    )
+    def test_a_stamp_that_is_no_commit_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stamp: str
+    ) -> None:
+        """A development export's wheelhouse, or a stamp that says nothing."""
+        _install(
+            monkeypatch,
+            tmp_path / "site",
+            _framework_wheel(tmp_path),
+            **{"scenario_export_source.json": stamp},
+        )
+        with pytest.raises(PinResolutionError, match="installed from a wheelhouse"):
+            resolve_framework_pin()
+
+    def test_the_variable_still_comes_first(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        module = _install(
+            monkeypatch,
+            tmp_path / "site",
+            _framework_wheel(tmp_path),
+            **{"scenario_export_source.json": '{"url": "file:///x"}'},
+        )
+        monkeypatch.setenv(module.VERSION_ENV, "9.9.9")
+        assert resolve_framework_pin().requirement() == f"{DISTRIBUTION}==9.9.9"
+
+    @staticmethod
+    def _build(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, requirements: str
+    ) -> Path:
+        """Build a wheelhouse whose pip pass produces a framework wheel."""
+        import autoware_carla_scenario.authoring.wheelhouse as module
+
+        package = tmp_path / "package"
+        package.mkdir()
+        (package / "uv.lock").write_text("", encoding="utf-8")
+        monkeypatch.setattr(
+            module, "_export_requirements", lambda _r: (requirements, "")
+        )
+        monkeypatch.setattr(module, "_build_project_wheel", lambda *_a: "")
+        monkeypatch.setattr(
+            module, "_builder_environment", lambda parent, python: (parent, "")
+        )
+        monkeypatch.setattr(
+            module,
+            "_download_wheels",
+            lambda _venv, _requirements, wheels: (_framework_wheel(wheels), "")[1],
+        )
+        wheelhouse = build_wheelhouse(
+            package,
+            tmp_path / "out",
+            distribution="nothing",
+            version="0.1.0",
+            run_command="scenario scenario=nothing",
+            pythons=("3.10",),
+        )
+        (wheel,) = (
+            wheelhouse.root / name
+            for name in wheelhouse.wheels
+            if name.startswith("autoware_carla_scenario-")
+        )
+        return wheel
+
+    def test_the_wheelhouse_stamps_a_framework_built_from_a_commit(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Built, installed with --find-links, and exported from: same commit."""
+        import base64  # noqa: PLC0415
+        import hashlib  # noqa: PLC0415
+        import zipfile  # noqa: PLC0415
+
+        wheel = self._build(
+            tmp_path,
+            monkeypatch,
+            f"autoware-carla-scenario @ {_GIT_SOURCE} ; python_version >= '3.10'\n"
+            "numpy==2.0.0",
+        )
+        stamp = "autoware_carla_scenario-37.6.3.dist-info/scenario_export_source.json"
+        with zipfile.ZipFile(wheel) as archive:
+            payload = archive.read(stamp)
+            record = archive.read(
+                "autoware_carla_scenario-37.6.3.dist-info/RECORD"
+            ).decode()
+        digest = base64.urlsafe_b64encode(hashlib.sha256(payload).digest())
+        # Listed with its hash, so an installer that checks RECORD keeps it.
+        assert f"{stamp},sha256={digest.rstrip(b'=').decode()},{len(payload)}" in (
+            record.splitlines()
+        )
+        # Requirements still name it by version: the stamp renames nothing.
+        assert "autoware-carla-scenario==37.6.3 ;" in (
+            (wheel.parent / "requirements.txt").read_text()
+        )
+
+        _install(monkeypatch, tmp_path / "site", wheel)
+        pin = resolve_framework_pin()
+        assert pin.kind == "git"
+        assert pin.commit == _COMMIT
+        assert pin.subdirectory == "autoware_carla_scenario"
+
+    def test_a_framework_from_the_index_is_left_as_it_is(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The index's own wheel: installed from the wheelhouse, pinned ==X."""
+        import zipfile  # noqa: PLC0415
+
+        wheel = self._build(
+            tmp_path, monkeypatch, "autoware-carla-scenario==37.6.3\nnumpy==2.0.0"
+        )
+        with zipfile.ZipFile(wheel) as archive:
+            assert not any(
+                name.endswith("scenario_export_source.json")
+                for name in archive.namelist()
+            )
+        _install(monkeypatch, tmp_path / "site", wheel)
+        assert resolve_framework_pin().requirement() == f"{DISTRIBUTION}==37.6.3"
+
+
 class TestGeneratedPackage:
     def test_naming(self) -> None:
         names = package_names(new_document())

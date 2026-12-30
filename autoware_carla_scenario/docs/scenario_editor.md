@@ -356,7 +356,11 @@ uv run scenario-document compile my_cut_in.yaml
 `export` writes `<package>/` and `<package>_wheelhouse/` side by side (or only
 the wheelhouse, zipped, with `-o archive.zip`). The wheelhouse holds every
 wheel the run needs, the framework and the CARLA client included, so the
-scenario installs offline.
+scenario installs offline. A framework wheel it builds from a commit records
+that commit (`scenario_export_source.json` in its `.dist-info`), so an
+`export` or `upgrade` run from a venv installed from the wheelhouse pins the
+same commit rather than the release of the wheel's version
+(`SCENARIO_EXPORT_FRAMEWORK_VERSION` in [Usage](usage.md)).
 
 An output that is taken is refused. `--force` replaces it -- the whole
 `<package>/` directory, nothing under it kept -- which is for writing over
