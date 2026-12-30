@@ -92,6 +92,10 @@ class _Actor:
     def get_transform(self) -> Any:
         return self.transform
 
+    def get_light_state(self) -> int:
+        """Unlit: the TrafficManager lights it, the fake shows nothing."""
+        return 0
+
     def get_location(self) -> Any:
         return self.transform.location
 

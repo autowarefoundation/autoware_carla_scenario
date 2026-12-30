@@ -34,6 +34,8 @@ from ..constants import (
     tick_seconds_or_fixed,
 )
 from ..coordinate.map_manager import run_carla_map
+from ..entity_role import canonical_role_name
+from ..utils.vehicles import traffic_manager_transient_bits
 from ..kinematics.angle import normalize_angle_deg
 from .base import (
     crossing_safe_speed,
@@ -561,6 +563,9 @@ class TrafficManagerBackend(TrafficBackend):
     _paused: dict[int, _Kept]
     _lead_from: dict[int, "carla.Location"]
     _lead_route: dict[int, List["carla.Location"]]
+    _lit: set[int]
+    _own_lights: List[DrivenEntity]
+    _lights_unsupported: bool
 
     def __init__(
         self,
@@ -688,6 +693,17 @@ class TrafficManagerBackend(TrafficBackend):
         #: from when they are put on autopilot (:meth:`_lead_out`).
         self._lead_from = {}
         self._lead_route = {}
+        #: The vehicles whose lights the TrafficManager switches
+        #: (``update_vehicle_lights``), by actor id: each it drives, but the
+        #: ego and one whose lights the scenario took (:meth:`take_lights`).
+        self._lit = set()
+        #: The entities whose lights the scenario took: never lit by the
+        #: TrafficManager again this run, under whatever actor they have
+        #: (one respawned is still the scenario's to light).
+        self._own_lights = []
+        #: The TrafficManager has no ``update_vehicle_lights`` (a stand-in for
+        #: one): not asked again this run.
+        self._lights_unsupported = False
         if vehicles is not None:
             self.set_vehicle_parameters(vehicles)
 
@@ -990,6 +1006,9 @@ class TrafficManagerBackend(TrafficBackend):
         self._paused = {}
         self._lead_from = {}
         self._lead_route = {}
+        self._lit = set()
+        self._own_lights = []
+        self._lights_unsupported = False
         try:
             self._restore_parameters()
         except Exception:  # noqa: BLE001 - the shut-down must still run
@@ -1993,6 +2012,7 @@ class TrafficManagerBackend(TrafficBackend):
             out = _from_here(out, standing)
         kept = self._kept[actor.id]
         actor.set_autopilot(False, self.port)
+        self._clear_held_lights(actor)
         kept.held = True
         approach = FinalApproach(
             actor,
@@ -2028,6 +2048,7 @@ class TrafficManagerBackend(TrafficBackend):
         if kept is None:
             return False
         actor.set_autopilot(False, self.port)
+        self._clear_held_lights(actor)
         kept.held = True
         kept.leading_out = False
         kept.at_goal = True
@@ -2060,6 +2081,12 @@ class TrafficManagerBackend(TrafficBackend):
             del self._kept[actor.id]
         if self._started:
             actor.set_autopilot(False, self.port)
+            # Its lights stay as they are, the scenario's to switch, until it
+            # is resumed: but the brake lights and an indicator the
+            # TrafficManager left on, which nothing would switch off.
+            if int(actor.id) in self._lit:
+                self._manage_lights(actor, False)
+                _clear_lights(actor, traffic_manager_transient_bits())
             logger.info("%s: autopilot released", _actor_name(actor))
 
     def resume(self, entity: DrivenEntity, world: "carla.World") -> None:
@@ -2104,6 +2131,13 @@ class TrafficManagerBackend(TrafficBackend):
         """
         actor.set_autopilot(True, self.port)
         self._autopiloted[actor.id] = actor
+        if not _is_ego(actor) and not self._lights_taken(actor):
+            # Its lights with the weather and the time of day, its brake
+            # lights and its indicators: off unless the TrafficManager is told.
+            # Not the ego's, which are the scenario's or its driver's: its
+            # indicators are measured and read (turn_indicator_changes,
+            # intersection_passing, NADE's prediction).
+            self._manage_lights(actor, True)
         if keep and actor.id not in self._kept:
             kept = _Kept(actor)
             if actor.id in self._paused:
@@ -2155,6 +2189,71 @@ class TrafficManagerBackend(TrafficBackend):
             del self._lead_route[actor.id]
             self._lead_out(actor, start, route, self._kept[actor.id].path)
 
+    def _manage_lights(self, actor: "carla.Actor", on: bool) -> None:
+        """Have the TrafficManager switch *actor*'s lights (*on*) for the
+        time of day and the weather, as it drives it, or leave them as they
+        are; nothing where it cannot (no client, or a TrafficManager with no
+        ``update_vehicle_lights``)."""
+        if self._lights_unsupported or self._client is None:
+            return
+        tm = self._client.get_trafficmanager(self.port)
+        try:
+            update = tm.update_vehicle_lights
+        except AttributeError:
+            self._lights_unsupported = True
+            logger.debug(
+                "TrafficManager: %s cannot switch vehicle lights "
+                "(no update_vehicle_lights); its vehicles' lights stay as set",
+                type(tm).__name__,
+            )
+            return
+        update(_vehicle(actor), on)
+        if on:
+            self._lit.add(int(actor.id))
+        else:
+            self._lit.discard(int(actor.id))
+
+    def _clear_held_lights(self, actor: "carla.Actor") -> None:
+        """Switch off the brake lights and the indicators the TrafficManager
+        left on *actor*, now off autopilot and driven here (a hold, a final
+        approach): it switches them no more until it is handed back."""
+        if int(actor.id) in self._lit:
+            _clear_lights(actor, traffic_manager_transient_bits())
+
+    def _lights_taken(self, actor: "carla.Actor") -> bool:
+        """Whether the scenario took *actor*'s lights (:meth:`take_lights`):
+        an entity whose actor it is now."""
+        actor_id = int(actor.id)
+        for entity in self._own_lights:
+            own = _actor_of(entity)
+            if own is not None and int(own.id) == actor_id:
+                return True
+        return False
+
+    def take_lights(self, entity: DrivenEntity, bits: int = 0) -> None:
+        """Stop the TrafficManager switching *entity*'s vehicle's lights, to
+        the end of the run, whether it drives it now or later, respawned or
+        not (:meth:`TrafficBackend.take_lights`): it would put back the
+        headlights or the indicators the scenario set, every tick.
+
+        The brake lights and the indicators it left on are switched off, but
+        for those of *bits*, which the scenario is about to set itself: they
+        would stay on for good otherwise."""
+        if any(own is entity for own in self._own_lights):
+            return
+        self._own_lights.append(entity)
+        actor = _actor_of(entity)
+        if actor is None:
+            return
+        vehicle: "carla.Actor" = actor
+        if int(vehicle.id) in self._lit:
+            self._manage_lights(vehicle, False)
+            _clear_lights(vehicle, traffic_manager_transient_bits() & ~bits)
+            logger.info(
+                "TrafficManager: %s's lights are the scenario's from now on",
+                _actor_name(vehicle),
+            )
+
     def _lanes_locked(self, actor_id: int) -> bool:
         """Whether a route or a crossing has the vehicle *actor_id*'s own lane
         changes off: its first draw leaves them so."""
@@ -2201,6 +2300,7 @@ class TrafficManagerBackend(TrafficBackend):
         if actor_id in self._own_ignores:
             del self._own_ignores[actor_id]
         self._emergencies.discard(actor_id)
+        self._lit.discard(actor_id)
         self._capped.discard(actor_id)
         self._released.discard(actor_id)
         if actor_id in self._given:
@@ -2714,6 +2814,7 @@ class TrafficManagerBackend(TrafficBackend):
             kept.checked_lookahead = lookahead
             return
         actor.set_autopilot(False, self.port)
+        self._clear_held_lights(actor)
         kept.held = True
         ahead = _ahead_of(kept.path, location, kept.progress)
         if ahead:
@@ -2925,6 +3026,27 @@ def _vehicle(actor: "carla.Actor") -> "carla.Vehicle":
 def _actor_id(actor: "carla.Actor") -> int:
     """*actor*'s id: CARLA hands them out in the order actors are spawned."""
     return int(actor.id)
+
+
+def _is_ego(actor: "carla.Actor") -> bool:
+    """Whether *actor* is the ego (its role name, :func:`canonical_role_name`)."""
+    attributes = actor.attributes
+    if "role_name" not in attributes:
+        return False
+    return canonical_role_name(str(attributes["role_name"])) == "Ego"
+
+
+def _clear_lights(actor: "carla.Actor", bits: int) -> None:
+    """Switch the lights *bits* of vehicle *actor* off, its others as they are."""
+    if bits == 0:
+        return
+    try:
+        vehicle = _vehicle(actor)
+        state = int(vehicle.get_light_state())
+        if state & bits:
+            vehicle.set_light_state(state & ~bits)
+    except RuntimeError:
+        pass  # Destroyed under us: dropped at its next look.
 
 
 def _actor_name(actor: "carla.Actor") -> str:

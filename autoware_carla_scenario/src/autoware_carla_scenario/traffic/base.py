@@ -705,6 +705,22 @@ class TrafficBackend:
                 _entity_name(entity),
             )
 
+    def take_lights(self, entity: DrivenEntity, bits: int = 0) -> None:
+        """The scenario switches *entity*'s vehicle's lights itself from now
+        on, to the end of the run: a backend that lights the vehicles it
+        drives (the TrafficManager's headlights at night) stops lighting this
+        one, so it does not undo what the scenario set.  *bits* are the light
+        state bits the scenario is about to set: a backend that switches off
+        what it left on (a brake light, an indicator) leaves those to it.
+
+        Called as an action takes the vehicle's lighting domain for lights a
+        backend may switch (:func:`~autoware_carla_scenario.utils.vehicles.traffic_manager_light_bits`):
+        a :class:`~autoware_carla_scenario.actions.VehicleLightsAction`, a
+        :class:`~autoware_carla_scenario.actions.TurnIndicatorAction`.  Nothing
+        by default: a backend that does not light its vehicles has nothing to
+        give up.
+        """
+
     def override_pedestrian_parameters(
         self, world: "carla.World", overrides: PedestrianParameters
     ) -> None:

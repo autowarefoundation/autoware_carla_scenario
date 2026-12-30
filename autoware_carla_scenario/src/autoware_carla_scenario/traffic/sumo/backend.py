@@ -923,6 +923,13 @@ class SumoTrafficBackend(TrafficBackend):
         if sumo_id is not None and self._running:
             self._sound_siren(sumo_id, entity, active)
 
+    def take_lights(self, entity: Any, bits: int = 0) -> None:
+        """Leave *entity*'s vehicle's lights to the scenario
+        (:meth:`TrafficBackend.take_lights`): the TrafficManager, when it
+        drives the scenario's vehicles, lights them; SUMO lights none."""
+        if self._tm_drives_scenario:
+            self._tm.take_lights(entity, bits)
+
     def _sound_siren(self, sumo_id: str, entity: Any, active: bool) -> None:
         """Switch the bluelight device of *entity*'s emergency vehicle
         *sumo_id* on (*active*) or off, and have SUMO drive it through red

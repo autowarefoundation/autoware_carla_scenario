@@ -254,6 +254,16 @@ class BackendDriven(DrivenEntity):
             return False
         return True
 
+    def take_lights(self, bits: int = 0) -> None:
+        """The scenario switches this vehicle's lights itself from now on,
+        the light state *bits* first: the backend stops lighting it
+        (:meth:`TrafficBackend.take_lights`).  Nothing for one declared but
+        not spawned yet (``pending``): it has no lights to take."""
+        if getattr(self, "pending", False):
+            return
+        entity: DrivenEntity = self
+        self._resolve_backend().take_lights(entity, bits)
+
     def release_from_traffic(self, world: "carla.World") -> None:
         """Stop the backend driving this vehicle; the caller drives it now.
         Nothing for one declared but not spawned yet (``pending``): no
