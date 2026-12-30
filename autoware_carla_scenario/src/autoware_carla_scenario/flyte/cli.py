@@ -41,7 +41,9 @@ def _flyte_layout(path: str) -> BatchLayout:
 
     Raises:
         FileNotFoundError: *path* holds no batch.
-        ValueError: It holds a SLURM batch, which ``scenario-slurm`` runs.
+        ValueError: It holds a SLURM batch, which ``scenario-slurm`` runs, or
+            one run here in several jobs (``launcher.jobs``), whose cases run
+            again as the batch run again does.
     """
     layout = BatchLayout(Path(path).expanduser().resolve())
     if not is_flyte_batch(layout):
@@ -49,11 +51,27 @@ def _flyte_layout(path: str) -> BatchLayout:
             raise FileNotFoundError(
                 f"{layout.batch_dir} holds no batch (no {layout.manifest})"
             )
+        if _local_batch(layout):
+            raise ValueError(
+                f"{layout.batch_dir} holds a launcher=local batch, not a "
+                "launcher=flyte one: it ran where it was started; collect it "
+                "with scenario-slurm collect, and run its cases again by "
+                "running the batch again into a new hydra.sweep.dir"
+            )
         raise ValueError(
             f"{layout.batch_dir} holds a SLURM batch, not a launcher=flyte one: "
             "see it with scenario-slurm (docs/slurm.md)"
         )
     return layout
+
+
+def _local_batch(layout: BatchLayout) -> bool:
+    """Whether *layout* holds a batch run here in several jobs
+    (``launcher.jobs``); ``False`` when its manifest cannot be read."""
+    try:
+        return layout.read_manifest().is_local()
+    except (OSError, RecursionError, ValueError):
+        return False
 
 
 def _submission(layout: BatchLayout, given: int | None) -> int:

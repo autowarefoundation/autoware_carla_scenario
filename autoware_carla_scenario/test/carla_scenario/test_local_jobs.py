@@ -9,6 +9,7 @@ batch run in one reports.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Generator
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,6 +31,7 @@ from autoware_carla_scenario.local_batch.settings import (
 )
 from autoware_carla_scenario.slurm import cli as slurm_cli
 from autoware_carla_scenario.slurm.manifest import BatchLayout, read_json
+from autoware_carla_scenario.slurm.ports import RosDomains
 
 from ._slurm_ports import RANGE_SLOTS, fake_carlas
 from .test_slurm_launcher import (  # noqa: F401 - port_base: a fixture
@@ -97,6 +100,78 @@ def test_several_jobs_report_what_one_does(
         assert fake_carlas(env.record, port) == []
     # This process's own is left alone.
     assert os.environ["ROS_DOMAIN_ID"] == "7"
+
+
+def _task_domains(batch: Path, jobs: int) -> list[dict[str, int]]:
+    """The ROS domains each job of *batch*'s first submission recorded."""
+    layout = BatchLayout(batch)
+    return [
+        read_json(layout.root / "tasks" / f"0-{job}.json").get("ros_domains", {})
+        for job in range(jobs)
+    ]
+
+
+@contextlib.contextmanager
+def _domain_zero_held(lock_dir: Path) -> Generator[str, None, None]:
+    """ROS domain 0 held, in *lock_dir*, by this process: every job then
+    exports a domain other than the batch's (0, ``ROS_DOMAIN_ID`` unset),
+    whichever starts first.  The ``launcher.port_lock_dir`` override that
+    shares *lock_dir* with the jobs."""
+    held = RosDomains(lock_dir)
+    try:
+        assert held.take(0) == 0
+        yield f"launcher.port_lock_dir={lock_dir}"
+    finally:
+        held.release()
+
+
+def test_each_jobs_autoware_stack_is_in_its_own_domain(
+    env: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """#4470: a job whose cases do not hold the batch's first one composes
+    that one again for the queue's Autoware launcher, after it has exported a
+    ROS domain of its own.  Composed with that, the command launcher's stack
+    took another domain than the job's cases, and the job recorded (and held)
+    it besides theirs."""
+    monkeypatch.delenv("ROS_DOMAIN_ID", raising=False)
+    command = [
+        "ego.entity=autoware",
+        "autoware.launcher.type=command",
+        "autoware.launcher.command=[sleep,1]",
+    ]
+    with _domain_zero_held(tmp_path / "locks") as held:
+        status, batch = _run_batch(env, "several", _local(env, 2, *command, held))
+    assert status in (0, 1)
+    domains = _task_domains(batch, 2)
+    # One domain each, the one the cases and the stack both asked for.
+    assert [list(d) for d in domains] == [["0"], ["0"]], domains
+    assert domains[0]["0"] != domains[1]["0"]
+
+
+def test_a_config_that_reads_ros_domain_id_runs_in_every_job(
+    env: SimpleNamespace,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """#4470: the batch's first case, composed again by a job that does not
+    run it, was composed with the job's own ROS_DOMAIN_ID, not the batch's:
+    a config that reads it differed from the one submitted, and the job's
+    cases all failed."""
+    monkeypatch.delenv("ROS_DOMAIN_ID", raising=False)
+    reads = "ros2.domain_id='${oc.decode:${oc.env:ROS_DOMAIN_ID,0}}'"
+    one_status, one = _run_batch(env, "one", [*_SWEEP, reads])
+    one_out = capsys.readouterr().out
+    with _domain_zero_held(tmp_path / "locks") as held:
+        status, batch = _run_batch(env, "several", _local(env, 2, reads, held))
+    out = capsys.readouterr().out
+    # Each job exported a domain other than the batch's.
+    assert all(d["0"] != 0 for d in _task_domains(batch, 2))
+    assert status == one_status
+    assert _outputs(batch) == _outputs(one)
+    assert _summary(out, batch) == _summary(one_out, one)
 
 
 def test_one_job_runs_in_this_process(env: SimpleNamespace) -> None:
@@ -273,7 +348,10 @@ def test_scenario_slurm_has_nothing_to_do_with_it(
     capsys.readouterr()
     for command in ("status", "resubmit", "cancel"):
         assert slurm_cli.main([command, str(batch)]) == 1
-        assert "holds a launcher=local batch" in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert "holds a launcher=local batch" in err
+        # Not into its own directory, which is not empty.
+        assert "into a new hydra.sweep.dir" in err
     assert slurm_cli.main(["collect", str(batch)]) == status
 
 

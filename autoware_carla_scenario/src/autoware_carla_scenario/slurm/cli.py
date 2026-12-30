@@ -278,8 +278,8 @@ def _main(argv: list[str] | None) -> int:
     if args.command != "collect" and _local_batch(args.batch_dir, args.own_files):
         print(  # noqa: T201
             f"Error: {args.batch_dir} holds a launcher=local batch, which ran "
-            "where it was started and has no SLURM job: run its command again to "
-            "run its cases again",
+            "where it was started and has no SLURM job: run its command again, "
+            "into a new hydra.sweep.dir, to run its cases again",
             file=sys.stderr,
         )
         return 1
