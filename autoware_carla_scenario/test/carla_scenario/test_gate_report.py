@@ -7,6 +7,7 @@ checked ``gate.report`` (#1738), so they pin its output byte for byte.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Optional
 
@@ -370,6 +371,31 @@ class TestCompare:
             "\n"
             "- warning: 2 case(s) the baseline ran did not run"
         )
+
+    def test_a_case_the_candidate_ran_only_invalid_runs_of_is_not_unrun(
+        self,
+    ) -> None:
+        """#4478: a case whose candidate runs were all invalid ran; it is
+        counted apart from the cases the candidate did not run, and the
+        verdicts are as before."""
+        baseline = [_rec(lanelets=(1,)), _rec(lanelets=(2,)), _rec(lanelets=(3,))]
+        candidate = [
+            _rec(lanelets=(1,)),
+            replace(_rec(lanelets=(2,), passed=False), invalid=True),
+            replace(_rec(lanelets=(2,), passed=False), invalid=True),
+        ]
+        result = compare(baseline, candidate)
+        assert result.newly_failing == []
+        assert result.fixed == []
+        assert result.warnings == [
+            "1 case(s) the baseline ran did not run",
+            "1 case(s) the baseline ran had only invalid runs in the candidate",
+        ]
+        # Every missing case was invalid: no "did not run" warning.
+        result = compare(baseline[1:2], candidate[1:])
+        assert result.warnings == [
+            "1 case(s) the baseline ran had only invalid runs in the candidate"
+        ]
 
     def test_without_a_candidate(self) -> None:
         result = compare([_rec(), _rec(lanelets=(3,), passed=False)], [])

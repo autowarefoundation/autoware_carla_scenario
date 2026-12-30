@@ -131,9 +131,11 @@ def _parser(prog: str) -> argparse.ArgumentParser:
 
 def _passed(cases: list[RunCase | None]) -> str:
     """``passed/ran`` of one side's *cases* (``None``: a case it did not
-    run), with how many were invalid after it when any was: an invalid case
-    (an invalid condition held) ran, but is neither a pass nor a failure."""
-    ran = [case for case in cases if case is not None]
+    run; an interrupted batch's pending case is not one it ran either, while
+    a job that left no result ran), with how many were invalid after it when
+    any was: an invalid case (an invalid condition held) ran, but is neither
+    a pass nor a failure."""
+    ran = [case for case in cases if case is not None and not case.pending]
     passed = sum(1 for case in ran if case.outcome == "pass")
     invalid = sum(1 for case in ran if case.outcome == "invalid")
     return f"{passed}/{len(ran)}" + (f" ({invalid} invalid)" if invalid else "")

@@ -98,7 +98,9 @@ other side ran without the override keeps its pair. `seed=0`, `+seed=0` and
 `++seed=0` are the same override. An override no case of the scenario names
 on either side stays out of both sides' keys, whatever its values: two sides
 that ran `seed=0` and `seed=1` pair case by case, and are compared on what
-their runs did (#3749).
+their runs did (#3749). A single run's own overrides count as a sweep of one
+value each: it pairs with the other side's case of its value, and a value the
+other side never ran pairs with none of its cases (#4478).
 
 ## What is compared
 
@@ -150,8 +152,11 @@ tolerance when it was not given and the cases' logs have different ticks
 | 130 | Ctrl-C |
 
 The first line counts the cases and, for each side, how many passed of those
-it ran: `passed: base 2/3, candidate 1/3`. An `invalid` case ran but neither
-passed nor failed, so it is in the count of those run, and the side's
+it ran: `passed: base 2/3, candidate 1/3`. Only a batch's pending cases (an
+interrupted batch's, or a SLURM or `launcher.jobs` batch's not finished yet)
+are left out of those run; a job or a run that left no result (it crashed, or
+was killed) ran, and is counted. An `invalid` case ran but
+neither passed nor failed, so it is in the count of those run, and the side's
 `invalid` cases follow it when there is one (`base 1/3 (1 invalid)`). A side
 none of whose cases passed or failed -- each raised, left no result, or was
 invalid -- tested nothing, and the command warns of it on stderr (`no case

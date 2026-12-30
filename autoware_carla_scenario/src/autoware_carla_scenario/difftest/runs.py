@@ -23,6 +23,7 @@ with the other set's of that value and with no other.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -88,6 +89,8 @@ class RunCase:
     #: as it received them: left out of its key unless the other set sweeps
     #: them (:func:`pair_keys`).
     shared: list[str] = field(default_factory=list)
+    #: An interrupted batch's entry it never ran (``"pending": true``).
+    pending: bool = False
 
     @property
     def trajectory(self) -> Path | None:
@@ -190,6 +193,7 @@ def _batch_cases(directory: Path) -> list[RunCase]:
                 conditions=_conditions(entry.get("condition_statuses")),
                 files=files[index] if index < len(files) else None,
                 scenario=scenario_of(label),
+                pending=pending,
             )
         )
     return cases
@@ -272,6 +276,17 @@ def _result_case(
     )
 
 
+def _shared_overrides(overrides: list[str], shared: Collection[str]) -> list[str]:
+    """Those of a run's *overrides* among *shared* that say what it ran
+    (:func:`own_override`), less its ``scenario=``: what :func:`pair_keys`
+    puts back in its key when the other set sweeps them."""
+    return [
+        o
+        for o in overrides
+        if o in shared and _scenario_override([o]) is None and own_override(o)
+    ]
+
+
 def _multirun_cases(directory: Path) -> list[RunCase]:
     jobs = [(path, _hydra_overrides(path)) for _, path in _job_dirs(directory)]
     shared = session_overrides(directory, [o for _, o in jobs])
@@ -284,11 +299,7 @@ def _multirun_cases(directory: Path) -> list[RunCase]:
         own = [
             o for o in overrides if o not in shared and _scenario_override([o]) is None
         ]
-        common = [
-            o
-            for o in overrides
-            if o in shared and _scenario_override([o]) is None and own_override(o)
-        ]
+        common = _shared_overrides(overrides, shared)
         key = override_key(scenario, own) or scenario
         cases.append(_result_case(files, scenario, own, key, path, common))
     return cases
@@ -300,7 +311,12 @@ def _single_cases(directory: Path) -> list[RunCase]:
     scenario = _scenario_override(overrides) or (
         files.stem if files is not None else directory.name
     )
-    return [_result_case(files, scenario, [], scenario)]
+    # Every override of a single run is its own, and none tells it apart
+    # from another case of its set: each is shared, as a one-job
+    # multirun's would be, so it pairs with the other set's case of the
+    # same value when the other set sweeps it (#4478).
+    shared = _shared_overrides(overrides, overrides)
+    return [_result_case(files, scenario, [], scenario, shared=shared)]
 
 
 def _number_repeated_keys(cases: list[RunCase]) -> None:

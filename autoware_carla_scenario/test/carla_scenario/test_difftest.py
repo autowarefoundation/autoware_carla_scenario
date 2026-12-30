@@ -885,20 +885,108 @@ def test_a_single_job_multirun_pairs_with_the_others_sweep(tmp_path: Path) -> No
     ]
 
 
-def test_a_single_run_is_paired_as_before(tmp_path: Path) -> None:
-    """A single run's key is its scenario, and a multirun beside it keeps
-    its keys: nothing is swept by the single run."""
-    single = tmp_path / "single"
-    _job(tmp_path, 0, 7, _XS)
-    (tmp_path / "0").rename(single)
-    base = load_runs(single)
+def _single(root: Path, seed: int, passed: bool = True) -> Path:
+    """A single run of ``demo/one`` on map ``M`` with *seed*."""
+    root.parent.mkdir(parents=True, exist_ok=True)
+    _job(root.parent, 0, seed, _XS, passed=passed)
+    (root.parent / "0").rename(root)
+    return root
+
+
+def test_a_single_run_keeps_a_value_the_other_side_did_not_run_apart(
+    tmp_path: Path,
+) -> None:
+    """A single run's seed the multirun beside it sweeps is in its key, as a
+    narrowed sweep's is (#4478): a seed the multirun did not run pairs with
+    none of its cases, and the multirun keeps its keys."""
+    base = load_runs(_single(tmp_path / "single", 7))
+    assert [c.key for c in base] == ["demo/one"]
     candidate = load_runs(_multirun(tmp_path / "b", {1: _XS, 2: _XS}))
     report = compare_runs(base, candidate)
     assert [c.key for c in report.cases] == [
-        "demo/one",
+        "demo/one|seed=7",
         "demo/one|seed=1",
         "demo/one|seed=2",
     ]
+
+
+def test_a_single_run_pairs_with_the_others_sweep_case_of_its_value(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#4478: a single run of ``seed=1`` against a ``seed=1,2`` multirun in
+    which seed=1 now fails pairs with that case, and the regression is
+    reported as one, not as cases missing."""
+    base = _single(tmp_path / "single", 1)
+    candidate = tmp_path / "b"
+    candidate.mkdir()
+    _job(candidate, 0, 1, _XS, passed=False)
+    _job(candidate, 1, 2, _XS)
+    code = cli.main([str(base), str(candidate), "--fail-on", "outcome"])
+    out = capsys.readouterr().out
+    assert code == 1, out
+    assert out.splitlines()[0] == (
+        "2 case(s): 0 alike, 2 differ (0 only in base, 1 only in candidate); "
+        "passed: base 1/1, candidate 1/2"
+    )
+    assert "outcome: pass -> fail" in out
+    assert "condition: pass[0](arrived): satisfied -> not satisfied" in out
+    report = compare_runs(load_runs(base), load_runs(candidate))
+    assert [
+        (c.key, c.base is not None, c.candidate is not None) for c in report.cases
+    ] == [
+        ("demo/one|seed=1", True, True),
+        ("demo/one|seed=2", False, True),
+    ]
+
+
+def test_a_single_run_pairs_with_a_batch_case_of_its_value(tmp_path: Path) -> None:
+    base = load_runs(_single(tmp_path / "single", 0))
+    candidate = load_runs(_verdict_batch(tmp_path / "b", ["failed", "passed"]))
+    report = compare_runs(base, candidate)
+    assert [
+        (c.key, c.base is not None, c.candidate is not None) for c in report.cases
+    ] == [
+        ("demo/one|seed=0", True, True),
+        ("demo/one|seed=1", False, True),
+    ]
+    assert report.failing(OUTCOME_KINDS) == report.cases
+    assert [d.kind for d in report.cases[0].differences][0] == "outcome"
+
+
+def test_a_single_run_is_paired_as_before_where_nothing_sweeps_it(
+    tmp_path: Path,
+) -> None:
+    """Against another single run, or a side that sweeps none of its
+    overrides, a single run's key is its scenario, as before #4478."""
+    single = load_runs(_single(tmp_path / "a" / "single", 1))
+    other = load_runs(_single(tmp_path / "b" / "single", 2, passed=False))
+    report = compare_runs(single, other)
+    assert [
+        (c.key, c.base is not None, c.candidate is not None) for c in report.cases
+    ] == [("demo/one", True, True)]
+    assert cli.text_report(report).splitlines()[0] == (
+        "1 case(s): 0 alike, 1 differ (0 only in base, 0 only in candidate); "
+        "passed: base 1/1, candidate 0/1"
+    )
+    # A multirun that sweeps only what the single run does not set.
+    unswept = tmp_path / "c"
+    unswept.mkdir()
+    for index, speed in enumerate((10, 20)):
+        job = unswept / str(index)
+        (job / ".hydra").mkdir(parents=True)
+        (job / ".hydra" / "overrides.yaml").write_text(
+            f"- scenario=demo/one\n- ego.speed={speed}\n"
+        )
+        (job / "Demo_result.json").write_text(json.dumps(_result(True)))
+    swept = load_runs(unswept)
+    for first, second in ((single, swept), (swept, single)):
+        report = compare_runs(first, second)
+        assert sorted(c.key for c in report.cases) == [
+            "demo/one",
+            "demo/one|ego.speed=10",
+            "demo/one|ego.speed=20",
+        ]
+        assert report.counts()["same"] == 0
 
 
 def _route_batch(root: Path, matches: list[tuple[list[int], float]]) -> Path:
@@ -2155,6 +2243,45 @@ def test_the_cli_reports_invalid_cases(
         ("fail", "invalid"),
         ("invalid", "fail"),
     ]
+
+
+def test_a_pending_case_is_not_counted_as_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An interrupted batch's pending case has no verdict (outcome
+    ``none``): it is not one of the cases the side ran (#4478)."""
+    sides = []
+    for name in ("a", "b"):
+        batch = tmp_path / name
+        batch.mkdir()
+        entries = [
+            {"scenario": "demo/one", "overrides": ["seed=0"], **_result(True)},
+            {"scenario": "demo/one", "overrides": ["seed=1"], "pending": True},
+        ]
+        (batch / "batch_results.json").write_text(json.dumps(entries))
+        sides.append(batch)
+    assert [c.outcome for c in load_runs(sides[0])] == ["pass", "none"]
+    cli.main([str(sides[0]), str(sides[1])])
+    assert "passed: base 1/1, candidate 1/1" in capsys.readouterr().out
+
+
+def test_a_job_that_left_no_result_is_counted_as_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A multirun job that crashed before writing its result (outcome
+    ``none``) ran: it stays in the count of those run, unlike a pending
+    batch case, and so does a single run that left no result."""
+    base = _multirun(tmp_path / "a", {1: _XS, 2: _XS})
+    candidate = _multirun(tmp_path / "b", {1: _XS, 2: _XS})
+    (candidate / "1" / "Demo_result.json").unlink()
+    assert [c.outcome for c in load_runs(candidate)] == ["pass", "none"]
+    cli.main([str(base), str(candidate)])
+    assert "passed: base 2/2, candidate 1/2" in capsys.readouterr().out
+    single = _single(tmp_path / "c" / "single", 1)
+    (single / "Demo_result.json").unlink()
+    other = _single(tmp_path / "d" / "single", 1)
+    cli.main([str(single), str(other)])
+    assert "passed: base 0/1, candidate 1/1" in capsys.readouterr().out
 
 
 def test_sides_of_invalid_cases_alone_are_warned_of(
