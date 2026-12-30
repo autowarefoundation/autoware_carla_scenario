@@ -2265,6 +2265,25 @@ def test_a_pending_case_is_not_counted_as_run(
     assert "passed: base 1/1, candidate 1/1" in capsys.readouterr().out
 
 
+def test_a_job_that_left_no_result_is_counted_as_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A multirun job that crashed before writing its result (outcome
+    ``none``) ran: it stays in the count of those run, unlike a pending
+    batch case, and so does a single run that left no result."""
+    base = _multirun(tmp_path / "a", {1: _XS, 2: _XS})
+    candidate = _multirun(tmp_path / "b", {1: _XS, 2: _XS})
+    (candidate / "1" / "Demo_result.json").unlink()
+    assert [c.outcome for c in load_runs(candidate)] == ["pass", "none"]
+    cli.main([str(base), str(candidate)])
+    assert "passed: base 2/2, candidate 1/2" in capsys.readouterr().out
+    single = _single(tmp_path / "c" / "single", 1)
+    (single / "Demo_result.json").unlink()
+    other = _single(tmp_path / "d" / "single", 1)
+    cli.main([str(single), str(other)])
+    assert "passed: base 0/1, candidate 1/1" in capsys.readouterr().out
+
+
 def test_sides_of_invalid_cases_alone_are_warned_of(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

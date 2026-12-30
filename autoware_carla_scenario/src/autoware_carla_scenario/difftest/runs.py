@@ -89,6 +89,8 @@ class RunCase:
     #: as it received them: left out of its key unless the other set sweeps
     #: them (:func:`pair_keys`).
     shared: list[str] = field(default_factory=list)
+    #: An interrupted batch's entry it never ran (``"pending": true``).
+    pending: bool = False
 
     @property
     def trajectory(self) -> Path | None:
@@ -191,6 +193,7 @@ def _batch_cases(directory: Path) -> list[RunCase]:
                 conditions=_conditions(entry.get("condition_statuses")),
                 files=files[index] if index < len(files) else None,
                 scenario=scenario_of(label),
+                pending=pending,
             )
         )
     return cases
