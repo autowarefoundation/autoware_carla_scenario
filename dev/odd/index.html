@@ -5270,7 +5270,8 @@ it whatever the conditions. A <code>sweep.odd_sample</code> draws the quantile f
 case, as it draws the grip -- a parameter of the case,
 <code>quantile(visibility_quantile)</code>, which the flaky search moves -- so the ODD's rainfall rate, fog visibility and
 time of day are what shorten it: a night case's drivers see 50-150 m, a
-thick-fog case's 12-18 m. <code>visibility: false</code> in the <code>odd_sample</code> leaves every
+thick-fog case's (a fog visibility of 15-50 m) 12-60 m -- 12-18 m in a 15 m
+fog, 40-60 m in a 50 m one. <code>visibility: false</code> in the <code>odd_sample</code> leaves every
 case at the median (read as <code>tire_friction</code> is,
 <a href="../usage/#the-switches">strictly</a>). An ODD that names the visibility itself
 (the <code>visibility</code> probe) sets it through its own knob,
@@ -5282,7 +5283,10 @@ starts with none, whatever the last left. So a <code>sweep.odd_sample</code> dra
 quantile only where the case, the sweep or the scenario's config (or the
 run's own overrides) sets a condition the rules' <code>visibility</code> reads -- with the
 bundled rules, <code>rainfall_rate_mm_h</code>, <code>fog_visibility_range_m</code> or
-<code>time_of_day</code>; with <code>environment.rules</code>, whichever its <code>visibility</code> reads.
+<code>time_of_day</code>; with <code>environment.rules</code>, whichever its <code>visibility</code> reads,
+directly or through the quantities it reads: a visibility bounded by
+<code>carla_fog_density</code> follows the fog visibility the density is worked out
+from (#4465).
 An ODD of CARLA's own weather fields alone (<code>rain</code>, <code>illumination</code>) names
 none, so its cases get no visibility quantile and the flaky search no
 <code>quantile(visibility_quantile)</code>: one would be recorded and searched over
@@ -6091,7 +6095,7 @@ target.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 30, 2026 10:59:02 UTC"><span class="timeago" datetime="2026-12-30T10:59:02+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 30, 2026 10:59:02 UTC">2026-12-30</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 30, 2026 11:54:30 UTC"><span class="timeago" datetime="2026-12-30T11:54:30+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 30, 2026 11:54:30 UTC">2026-12-30</span>
   </span>
 
     
