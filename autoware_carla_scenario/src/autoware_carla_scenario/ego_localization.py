@@ -88,7 +88,8 @@ class LocalizationReading:
         position_m: Horizontal distance from the true ``base_link``.
         lateral_m: Its part across the ego's true heading, unsigned.
         longitudinal_m: Its part along the ego's true heading, unsigned.
-        yaw_deg: The heading error, unsigned, in ``[0, 180]`` degrees.
+        yaw_deg: The heading error, unsigned, in ``[0, 180]`` degrees (``inf``
+            for an estimate that is not finite).
         age_s: How old the estimate was in the frame: the frame's simulated
             time less the estimate's stamp.
     """
