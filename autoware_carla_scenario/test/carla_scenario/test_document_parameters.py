@@ -1336,6 +1336,121 @@ def test_a_route_reading_a_drawn_parameter_is_refused() -> None:
         expand_sweep(sweep, rm.crossroads())
 
 
+def _routed_sweep(raw: dict[str, Any]) -> dict[Any, Any]:
+    """The exported sweep of the document *raw*, its exclusions left out."""
+    exported = build_scenario_config(ScenarioDocument.model_validate(raw))["sweep"]
+    exported.pop("exclude", None)
+    sweep = OmegaConf.to_container(OmegaConf.create(exported), resolve=True)
+    assert isinstance(sweep, dict)
+    return sweep
+
+
+def test_a_route_expression_failing_where_the_relations_drop_expands() -> None:
+    # #4482: the validator judges the cells the relations keep, so this
+    # document is valid; the expansion evaluated the route at 10 km/h too
+    # and refused the whole sweep ("divides by zero").
+    from . import _route_maps as rm
+
+    raw = yaml.safe_load(ROUTED)
+    raw["route"]["segments"][0]["length"]["min"] = "${240 / (vut_speed_kmh - 10)}"
+    raw["sweep"]["relations"] = ["vut_speed_kmh > 10"]
+    document = ScenarioDocument.model_validate(raw)
+    assert _issues(document) == []
+    cases = expand_sweep(_routed_sweep(raw), rm.crossroads())
+    # As many cases as the cells it keeps make when each is swept alone.
+    alone = 0
+    for speed in (30, 54, 90):
+        one = copy.deepcopy(raw)
+        one["sweep"]["constraints"]["vut_speed_kmh"][0]["values"] = [speed]
+        alone += len(expand_sweep(_routed_sweep(one), rm.crossroads()))
+    assert alone > 0
+    assert len(cases) == alone
+    assert not any("scenario.params.vut_speed_kmh=10" in case for case in cases)
+    assert all(f"scenario.route.case_count={len(cases)}" in case for case in cases)
+
+
+@pytest.mark.parametrize(
+    "relations",
+    [
+        ["vut_speed_kmh > 10"],
+        # A parameter no case sets, read at its default.
+        ["vut_speed_kmh > run_up_s * 2"],
+        # With a drawn parameter, solved and drawn with it: never early.
+        ["vut_speed_kmh > 10", "gap_m < vut_speed_kmh"],
+    ],
+)
+def test_the_cells_the_relations_drop_are_not_searched(
+    relations: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #4482: dropping the cells a relation of grid-level keys rejects before
+    # the route search changes nothing a sweep expands to, case_count and
+    # the draws included -- only what is searched.
+    import autoware_carla_scenario.sweeper.expand as expand_module
+
+    from . import _route_maps as rm
+
+    raw = yaml.safe_load(ROUTED)
+    raw["parameters"].append({"name": "gap_m", "default": 20, "min": 0, "max": 100})
+    raw["sweep"]["constraints"]["gap_m"] = [{"type": "uniform", "low": 5, "high": 40}]
+    raw["sweep"]["samples"] = 2
+    raw["sweep"]["relations"] = relations
+    raw["entities"][0]["initial_speed_kmh"] = "${vut_speed_kmh + gap_m * 0}"
+    sweep = _routed_sweep(raw)
+    searched: list[Any] = []
+    search = expand_module.expand_route
+
+    def counted(route: Any, *args: Any, **kwargs: Any) -> Any:
+        searched.append(route["segments"][0]["length"]["min"])
+        return search(route, *args, **kwargs)
+
+    monkeypatch.setattr(expand_module, "expand_route", counted)
+    cases = expand_sweep(sweep, rm.crossroads())
+    assert len(searched) == 3, searched
+    searched.clear()
+    # Every cell searched and judged afterwards, as before #4482.
+    monkeypatch.setattr(
+        expand_module, "_grid_relations_keep", lambda combos, *a, **k: combos
+    )
+    assert expand_sweep(sweep, rm.crossroads()) == cases
+    assert len(searched) == 4, searched
+    assert cases
+    assert not any("scenario.params.vut_speed_kmh=10" in case for case in cases)
+
+
+@pytest.mark.parametrize(
+    "relations",
+    [
+        # Every cell dropped before the search.
+        ["vut_speed_kmh > 200"],
+        # The cells the early filter keeps, dropped on their matches.
+        ["vut_speed_kmh > 10", "scenario.route.index < 0"],
+    ],
+)
+def test_relations_holding_for_no_route_case_are_refused_as_before(
+    relations: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #4482: the error counts every route case of the grid, the first
+    # dropped named, as when every cell was searched and judged.
+    import autoware_carla_scenario.sweeper.expand as expand_module
+
+    from . import _route_maps as rm
+
+    sweep = _routed_sweep(yaml.safe_load(ROUTED))
+    sweep["relations"] = [
+        relation.replace("vut_speed_kmh", "scenario.params.vut_speed_kmh")
+        for relation in relations
+    ]
+    with pytest.raises(ValueError, match="hold for none") as early:
+        expand_sweep(sweep, rm.crossroads())
+    monkeypatch.setattr(
+        expand_module, "_grid_relations_keep", lambda combos, *a, **k: combos
+    )
+    with pytest.raises(ValueError, match="hold for none") as searched:
+        expand_sweep(sweep, rm.crossroads())
+    assert str(early.value) == str(searched.value)
+    assert "of the sweep's 11 case(s)" in str(early.value)
+
+
 @pytest.mark.parametrize(
     "override", ["scenario.params.run_up_s=null", "~scenario.params.run_up_s"]
 )

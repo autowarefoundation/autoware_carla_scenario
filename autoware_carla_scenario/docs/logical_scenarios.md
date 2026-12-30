@@ -1914,7 +1914,14 @@ route:
   each name read as `scenario.params.<name>`: the combination's value, else the
   run's override, the config's or `sweep.defaults`' -- and searches the map
   once per distinct route the combinations give (a speed tied route searched
-  once per speed, whatever the impact locations). A document with no `sweep`
+  once per speed, whatever the impact locations). A combination a relation
+  of the parameters alone drops (one reading no drawn parameter, no
+  parameter the config interpolates and no value a match measures) is not
+  searched, as the validator judges only those the relations keep: a route
+  with no value there (`240 / (vut_speed_kmh - 10)` with
+  `vut_speed_kmh > 10`) expands (#4482). Every combination is still searched
+  with `odd_sample`, whose draws go on from case to case, and when the
+  combinations kept give no case at all, to report why. A document with no `sweep`
   (or `sweep: {}`) still has its defaults exported as `sweep.defaults`, so its
   route is searched once, at them (#4459). Each combination then runs
   on each of *its* matches: cases are combinations times their own matches,
