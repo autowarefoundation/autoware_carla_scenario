@@ -4,6 +4,7 @@ y = -3.5 (CARLA's world is left-handed)."""
 
 from __future__ import annotations
 
+import logging
 import math
 from typing import Any, Optional
 
@@ -111,7 +112,8 @@ class _Actors(list):
 class _World:
     def __init__(self, actors: list[_Actor], lane_change: int) -> None:
         self.actors = _Actors(actors)
-        self.map = _Map(lane_change)
+        # A _Map, or a test's own road (_BendMap).
+        self.map: Any = _Map(lane_change)
 
     def get_map(self) -> _Map:
         return self.map
@@ -433,6 +435,176 @@ class TestLength:
         run.ask(100.0, 0.0)
         assert run.tm.offsets[-1] == 0.0
         assert len(run.backend._lane_change_requests) == 1
+
+
+class _BendWaypoint:
+    """A waypoint of a two-lane road bending round a circle: its right vector
+    turns with the road."""
+
+    road_id = 1
+    is_junction = False
+
+    def __init__(self, bend: "_BendMap", angle: float, lane_id: int) -> None:
+        self.bend = bend
+        self.angle = angle
+        self.lane_id = lane_id
+        self.lane_change = bend.lane_change
+        radius = bend.radius(lane_id)
+        ux, uy = math.cos(angle), math.sin(angle)
+        self.transform = _BendTransform(
+            _Vector(bend.centre_x + radius * ux, bend.centre_y + radius * uy),
+            # To the centre on a bend to the right, away from it on one to
+            # the left; forward is right turned back by 90 degrees.
+            _Vector(-bend.turn * ux, -bend.turn * uy),
+        )
+
+    def get_left_lane(self) -> Optional["_BendWaypoint"]:
+        if self.lane_id != -1:
+            return None
+        return _BendWaypoint(self.bend, self.angle, -2)
+
+    def get_right_lane(self) -> Optional["_BendWaypoint"]:
+        if self.lane_id != -2:
+            return None
+        return _BendWaypoint(self.bend, self.angle, -1)
+
+
+class _BendTransform(_Transform):
+    def __init__(self, location: _Vector, right: _Vector) -> None:
+        super().__init__(location)
+        self._right = right
+
+    def get_forward_vector(self) -> _Vector:
+        return _Vector(-self._right.y, self._right.x)
+
+    def get_right_vector(self) -> _Vector:
+        return self._right
+
+
+class _BendMap:
+    """A road from the origin along +x that bends round a circle of *radius_m*:
+    to the right, so that the lane to the left is on its outside, or to the
+    left, so that it is on its inside."""
+
+    def __init__(self, radius_m: float, outside: bool) -> None:
+        self.lane_change = LANE_CHANGE_BOTH
+        self.radius_m = radius_m
+        # CARLA's world is left-handed: a bend to the right curves to +y.
+        self.turn = 1.0 if outside else -1.0
+        self.centre_x = 0.0
+        self.centre_y = self.turn * radius_m
+
+    def radius(self, lane_id: int) -> float:
+        if lane_id == -1:
+            return self.radius_m
+        return self.radius_m + self.turn * LANE_WIDTH_M
+
+    def get_waypoint(
+        self, location: _Vector, project_to_road: bool = True
+    ) -> _BendWaypoint:
+        dx = location.x - self.centre_x
+        dy = location.y - self.centre_y
+        lane_id = (
+            -1 if abs(math.hypot(dx, dy) - self.radius_m) < LANE_WIDTH_M / 2 else -2
+        )
+        return _BendWaypoint(self, math.atan2(dy, dx), lane_id)
+
+    def at(self, along_m: float, left_m: float) -> tuple[float, float]:
+        """Where *along_m* along the vehicle's lane and *left_m* to its left
+        is."""
+        angle = math.atan2(-self.centre_y, -self.centre_x)
+        angle += self.turn * along_m / self.radius_m
+        radius = self.radius_m + self.turn * left_m
+        return (
+            self.centre_x + radius * math.cos(angle),
+            self.centre_y + radius * math.sin(angle),
+        )
+
+
+def _drive_crossing(
+    run: _Run, bend: Optional[_BendMap], length_m: float, refused: bool = False
+) -> float:
+    """Drive *run*'s vehicle along its lane in 0.5 m steps, moved to the left
+    as the requested cosine profile says, or, the TrafficManager having
+    *refused* the lane change, carried away from it by the lane offset while
+    it stays in its own lane; return how far along it was when the request
+    ended."""
+    if bend is not None:
+        run.world.map = bend
+    run.ask(0.0, length_m)
+    along = 0.0
+    while run.backend._lane_change_requests and along < length_m + 10.0:
+        along += 0.5
+        if refused:
+            # Its own lane's centre plus the offset, but no further than its
+            # lane's edge.
+            left = -min(run.tm.offsets[-1], 0.1 * along, 0.75)
+        else:
+            progress = min(along / length_m, 1.0)
+            left = LANE_WIDTH_M * 0.5 * (1.0 - math.cos(math.pi * progress))
+        if bend is None:
+            run.drive_to(along, -left)
+        else:
+            run.drive_to(*bend.at(along, left))
+    return along
+
+
+class TestOnABend:
+    """A stretched crossing on a bend runs its length: the road bending is not
+    the vehicle drifting the wrong way (#4456)."""
+
+    @pytest.mark.parametrize(
+        ("radius_m", "length_m"), [(100.0, 60.0), (60.0, 40.0), (150.0, 100.0)]
+    )
+    def test_toward_the_outside_it_runs_its_length(
+        self, radius_m: float, length_m: float, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        run = _Run()
+        with caplog.at_level(logging.WARNING):
+            ended = _drive_crossing(run, _BendMap(radius_m, outside=True), length_m)
+        assert ended == pytest.approx(length_m, abs=2.0)
+        assert run.tm.offsets[-1] == 0.0
+        assert "refused" not in caplog.text
+
+    @pytest.mark.parametrize(
+        ("radius_m", "length_m"), [(100.0, 60.0), (60.0, 40.0), (30.0, 40.0)]
+    )
+    def test_toward_the_inside_it_runs_its_length(
+        self, radius_m: float, length_m: float, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        run = _Run()
+        with caplog.at_level(logging.WARNING):
+            ended = _drive_crossing(run, _BendMap(radius_m, outside=False), length_m)
+        assert ended == pytest.approx(length_m, abs=3.0)
+        assert "refused" not in caplog.text
+
+    def test_on_a_straight_road_it_runs_its_length(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        run = _Run()
+        with caplog.at_level(logging.WARNING):
+            ended = _drive_crossing(run, None, 60.0)
+        assert ended == pytest.approx(60.0, abs=1.0)
+        assert "refused" not in caplog.text
+
+    @pytest.mark.parametrize(
+        "bend",
+        [None, (60.0, True), (60.0, False), (150.0, True)],
+        ids=["straight", "outside", "inside", "gentle-outside"],
+    )
+    def test_a_refused_one_is_still_given_up(
+        self,
+        bend: Optional[tuple[float, bool]],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        run = _Run()
+        road = None if bend is None else _BendMap(*bend)
+        with caplog.at_level(logging.WARNING):
+            ended = _drive_crossing(run, road, 40.0, refused=True)
+        assert ended <= 15.0
+        assert run.tm.offsets[-1] == 0.0
+        assert run.backend._lane_change_requests == []
+        assert "taken to have refused the lane change" in caplog.text
 
 
 class TestCancel:

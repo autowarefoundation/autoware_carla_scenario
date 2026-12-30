@@ -278,8 +278,10 @@ _LANE_CHANGE_AHEAD_M = 8.0
 _LANE_CHANGE_RIGHT_BIT = 1
 _LANE_CHANGE_LEFT_BIT = 2
 #: How far (m) the vehicle may drift the wrong way at the start of a crossing
-#: before the TrafficManager is taken to have refused it, over how far (m) of
-#: driving that is told apart from the road bending.
+#: before the TrafficManager is taken to have refused it, and over how far (m)
+#: of driving that is looked for.  The drift is measured across the lane, in
+#: the frame of the lane the vehicle is on each tick, not along a fixed
+#: direction, so the road bending is no drift (#4456).
 _CROSSING_REFUSED_M = 0.5
 _CROSSING_REFUSED_WITHIN_M = 15.0
 
@@ -302,8 +304,13 @@ class _LaneChangeRequest:
     #: The lane offset the crossing starts from: where the vehicle was, from
     #: the centre of the lane it goes to, m to the right.
     start_offset_m: float
-    #: Where the crossing started, and the unit vector across, towards the lane.
-    start_location: "carla.Location"
+    #: Driven across the lane, towards the lane it goes to, m, since the
+    #: crossing started: each tick's step across the lane's own frame, which
+    #: turns with the road (:meth:`TrafficManagerBackend._crossing_refused`).
+    across_m: float
+    #: Where :attr:`across_m` was last measured, and the unit vector across,
+    #: towards the lane, there.
+    across_location: "carla.Location"
     across_x: float
     across_y: float
     #: Slowed for something in the way, so to be given its own speed back.
@@ -330,7 +337,8 @@ class _LaneChangeRequest:
         self.travelled_m = 0.0
         self.started = False
         self.start_offset_m = 0.0
-        self.start_location = self.last_location
+        self.across_m = 0.0
+        self.across_location = self.last_location
         self.across_x = 0.0
         self.across_y = 0.0
         self.slowed = False
@@ -1370,12 +1378,18 @@ class TrafficManagerBackend(TrafficBackend):
                 self._start_lane_change_request(request, tm, world)
                 if request not in self._lane_change_requests:
                     continue
-            if self._crossing_refused(request):
+            # One lookup a tick, for the drift and for what is in the way.
+            waypoint = run_carla_map(world).get_waypoint(location, project_to_road=True)
+            if self._crossing_refused(request, location, waypoint):
                 logger.warning(
-                    "%s: the TrafficManager did not start the lane change %s; "
-                    "staying in lane",
+                    "%s: moved %.2f m away from the lane to its %s in the first %.1f m "
+                    "of the crossing, so the TrafficManager is taken to have "
+                    "refused the lane change; its lane offset is taken off and "
+                    "the lane change left to the TrafficManager",
                     _entity_name(request.entity),
+                    -request.across_m,
                     request.direction.value,
+                    request.travelled_m,
                 )
                 self._end_lane_change_request(request, tm)
                 self._lane_change_requests.remove(request)
@@ -1387,7 +1401,7 @@ class TrafficManagerBackend(TrafficBackend):
                 continue
             offset = request.start_offset_m * 0.5 * (1.0 + math.cos(math.pi * progress))
             tm.vehicle_lane_offset(_vehicle(request.actor), offset)
-            self._slow_for_way_ahead(request, tm, world, offset)
+            self._slow_for_way_ahead(request, tm, world, offset, location, waypoint)
 
     def _start_lane_change_request(
         self,
@@ -1417,7 +1431,8 @@ class TrafficManagerBackend(TrafficBackend):
                     location.y - centre.y
                 ) * right.y
                 request.start_offset_m = offset
-                request.start_location = location
+                request.across_m = 0.0
+                request.across_location = location
                 sign = -1.0 if offset > 0.0 else 1.0
                 request.across_x = sign * right.x
                 request.across_y = sign * right.y
@@ -1443,18 +1458,50 @@ class TrafficManagerBackend(TrafficBackend):
             self._end_lane_change_request(request, tm)
             self._lane_change_requests.remove(request)
 
-    def _crossing_refused(self, request: _LaneChangeRequest) -> bool:
-        """Whether a crossing's vehicle is moving away from the lane it goes
-        to: the TrafficManager took no lane change, and the lane offset is
-        carrying it the other way."""
+    def _crossing_refused(
+        self,
+        request: _LaneChangeRequest,
+        location: "carla.Location",
+        waypoint: Optional["carla.Waypoint"],
+    ) -> bool:
+        """Whether a crossing's vehicle, at *location* on the lane of
+        *waypoint*, is moving away from the lane it goes to: the
+        TrafficManager took no lane change, and the lane offset is carrying it
+        the other way.
+
+        The drift is added up a tick at a time across the lane the vehicle is
+        on, whose right vector turns with the road: along a fixed direction,
+        following a bend toward its outside reads as drifting the wrong way,
+        by about d²/2R over d m of a bend of radius R (#4456).  Each step is
+        taken across the mean of the frames at its two ends, which on a
+        circular bend is square to the step along the lane."""
         if request.travelled_m > _CROSSING_REFUSED_WITHIN_M:
             return False
-        location = request.last_location
-        start = request.start_location
-        across = (location.x - start.x) * request.across_x + (
+        across_x = request.across_x
+        across_y = request.across_y
+        if waypoint is not None:
+            lane: "carla.Waypoint" = waypoint
+            # In a junction the waypoint may be another road's.
+            if not lane.is_junction:
+                right = lane.transform.get_right_vector()
+                # Towards the lane it goes to, whichever way the lane runs.
+                sign = 1.0 if right.x * across_x + right.y * across_y >= 0.0 else -1.0
+                across_x = sign * right.x
+                across_y = sign * right.y
+        mean_x = 0.5 * (request.across_x + across_x)
+        mean_y = 0.5 * (request.across_y + across_y)
+        norm = math.hypot(mean_x, mean_y)
+        if norm > 0.0:
+            mean_x /= norm
+            mean_y /= norm
+        start = request.across_location
+        request.across_m += (location.x - start.x) * mean_x + (
             location.y - start.y
-        ) * request.across_y
-        return across < -_CROSSING_REFUSED_M
+        ) * mean_y
+        request.across_location = location
+        request.across_x = across_x
+        request.across_y = across_y
+        return request.across_m < -_CROSSING_REFUSED_M
 
     def _end_lane_change_request(
         self, request: _LaneChangeRequest, tm: "carla.TrafficManager"
@@ -1512,15 +1559,18 @@ class TrafficManagerBackend(TrafficBackend):
         tm: "carla.TrafficManager",
         world: "carla.World",
         offset: float,
+        here: "carla.Location",
+        waypoint: Optional["carla.Waypoint"],
     ) -> None:
-        """Hold a crossing vehicle to the speed it can slow to the speed of
-        what is ahead of it from, anywhere between it and the lane's centre.
+        """Hold a crossing vehicle, at *here* on the lane of *waypoint*, to the
+        speed it can slow to the speed of what is ahead of it from, anywhere
+        between it and the lane's centre.
 
         The TrafficManager's own following looks along the lane the vehicle goes
         to, not along the way it gets there.
         """
         actor = request.actor
-        safe_mps = _crossing_safe_speed(world, actor, offset)
+        safe_mps = _crossing_safe_speed(world, actor, offset, here, waypoint)
         own_kmh = self._own_speed_kmh(actor)
         if safe_mps >= 0.0 and safe_mps * 3.6 < own_kmh:
             tm.set_desired_speed(_vehicle(actor), safe_mps * 3.6)
@@ -3265,15 +3315,18 @@ def _lane_change_allowed(
 
 
 def _crossing_safe_speed(
-    world: "carla.World", actor: "carla.Actor", offset: float
+    world: "carla.World",
+    actor: "carla.Actor",
+    offset: float,
+    here: "carla.Location",
+    waypoint: Optional["carla.Waypoint"],
 ) -> float:
-    """The speed (m/s) *actor* can slow from to the nearest vehicle in the way
-    of its crossing (:func:`~.base.crossing_safe_speed`); negative: none.
+    """The speed (m/s) *actor*, at *here* on the lane of *waypoint*, can slow
+    from to the nearest vehicle in the way of its crossing
+    (:func:`~.base.crossing_safe_speed`); negative: none.
 
     In the lane's frame, as the vehicle's own heading is off it while crossing.
     """
-    here = actor.get_transform().location
-    waypoint = run_carla_map(world).get_waypoint(here, project_to_road=True)
     if waypoint is None:
         return -1.0
     lane: "carla.Waypoint" = waypoint
