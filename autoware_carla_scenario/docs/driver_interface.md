@@ -9,7 +9,7 @@ policy in AlpaSim itself, see
 [Running an ACS Policy in AlpaSim](tutorial_autoe2e_alpasim.md).
 
 The wire contract is alpasim's `egodriver.EgodriverService`. Its policy side is
-[**`carla-driver-interface`**](https://github.com/hakuturu583/carla_driver_interface)
+[**`carla-driver-interface`**](https://github.com/autowarefoundation/carla_driver_interface)
 (2.x), a light package (grpcio, protobuf, numpy, Pillow; Python 3.10+) a policy
 depends on without pulling in the scenario framework. It is versioned on its own: the
 framework requires `carla-driver-interface>=2.12.0,<3`, so a policy and a scenario

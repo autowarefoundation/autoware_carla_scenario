@@ -31,7 +31,7 @@ by copying the files again; do not edit them here.
 
 The alpasim `egodriver` contract (vendored from NVlabs/alpasim) lives with the package
 that implements both of its ends,
-[carla-driver-interface](https://github.com/hakuturu583/carla_driver_interface).
+[carla-driver-interface](https://github.com/autowarefoundation/carla_driver_interface).
 
 Use Python 3.10–3.12 to regenerate the remaining groups. The script runs
 `grpcio-tools==1.62.3` in a separate uv environment to keep protobuf 4
