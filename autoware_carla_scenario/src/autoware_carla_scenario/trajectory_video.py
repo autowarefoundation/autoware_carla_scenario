@@ -614,7 +614,11 @@ def _main(argv: Optional[list[str]]) -> int:
         collision = stem_collision(logs, output_dir)
         if collision is not None:
             parser.error(collision)
-        output_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            output_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            # An existing file, a path under a file, no permission (#4468).
+            parser.error(f"-o {output_dir}: {error.strerror or error}")
     draw = functools.partial(
         _try_video,
         output_dir=output_dir,

@@ -63,6 +63,7 @@ import logging
 import os
 import platform
 import re
+import shlex
 import shutil
 import sys
 import tarfile
@@ -1181,7 +1182,10 @@ def _main(argv: Optional[list[str]]) -> int:
         return 1
     print(f"CARLA launcher: {launcher}")
     if args.dir is not None:
-        print(f"Set CARLA_EXECUTABLE={launcher} for the scenario runner to use it.")
+        print(
+            f"Set CARLA_EXECUTABLE={shlex.quote(str(launcher))} "
+            "for the scenario runner to use it."
+        )
     return 0
 
 

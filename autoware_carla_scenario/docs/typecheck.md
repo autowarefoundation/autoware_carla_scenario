@@ -82,9 +82,12 @@ A scenario package makes the same check in its own tests, with no simulator
 `tests/test_typecheck.py`):
 
 ```python
-from autoware_carla_scenario.typecheck import typecheck_scenario
+import pytest
+from autoware_carla_scenario.typecheck import ty_binary, typecheck_scenario
 
 def test_my_scenario_type_checks() -> None:
+    if ty_binary() is None:  # without ty the result is skipped, and ok
+        pytest.skip("ty is not installed")
     result = typecheck_scenario(MyScenario, MyScenarioConfig, {"timeout_seconds": 10.0})
     assert result.ok, result.format()
 ```
