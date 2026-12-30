@@ -455,11 +455,25 @@ def drive(
     driven.turn_back = turn_back
     _check_snap(walker, driven, location)
     stepped = _stepped(driven, here, location)
-    if stepped and not driven.stepping and driven.running:
+    # At a kerb unless it stands on the road: a stretch is stepped from half
+    # a sample before it, so one that starts within a metre of the road is
+    # stepped from its first tick, before its controller starts -- off the
+    # road all the same, at the kerb (#4454).  Only one set off on the road
+    # has no kerb behind it.  No Lanelet2 map ("") reads as off the road, as
+    # where the controller starts, and has no stretches to step anyway.
+    at_kerb = (
+        stepped
+        and not driven.stepping
+        and (driven.running or _kind_at_or_none(location.x, location.y) != "road")
+    )
+    if at_kerb:
         waiting = _kerb_wait(walker, driven, path, here, location)
         if waiting:
-            # Stands at the kerb on its controller until the way is clear.
-            if driven.speed != 0.0:
+            # Stands at the kerb until the way is clear: on its controller,
+            # or, not yet on it, stepped at a standstill.
+            if not driven.running:
+                walker.apply_control(carla.WalkerControl(speed=0.0))
+            elif driven.speed != 0.0:
                 driven.controller.set_max_speed(0.0)
                 driven.speed = 0.0
             return True
@@ -467,7 +481,7 @@ def drive(
         driven.stepping = True
         # Off the kerb it watches for a threat to turn back from; one that
         # set off on the road has no kerb behind it.
-        driven.kerb_here = here if driven.running else -1.0
+        driven.kerb_here = here if at_kerb else -1.0
         driven.back_from = 0.0
         driven.kerb_waited = 0.0
         driven.kerb_light_read = False
