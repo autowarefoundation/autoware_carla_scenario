@@ -2010,6 +2010,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Weather and the TrafficManager">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-vehicles-lights" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The vehicles' lights
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2936,6 +2953,23 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Weather and the TrafficManager">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-vehicles-lights" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The vehicles' lights
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -4422,6 +4456,34 @@ sight speed above does not read it.</p>
 visibility and the time of day (<a href="../odd/">The weather and the sun</a>) give what
 drivers see, worked out before the run, or its <code>visibility</code> knob names it,
 and the backend -- this one or <code>sumo</code> -- follows.</p>
+<h3 id="the-vehicles-lights">The vehicles' lights<a class="headerlink" href="#the-vehicles-lights" title="Permanent link">&para;</a></h3>
+<p>Each vehicle the TrafficManager drives has its lights switched by it
+(<code>TrafficManager.update_vehicle_lights</code>), so the traffic drives lit at night:
+its headlights follow the weather and the time of day, as CARLA's
+TrafficManager switches them, and its brake lights and turn indicators show
+as it brakes and turns (LibCarla's <code>VehicleLightStage</code>; nothing to set). The
+ego is never lit by it, even on autopilot: its lights are the scenario's or
+its driver's, and its indicators are measured and read
+(<code>turn_indicator_changes</code>, <code>intersection_passing</code>, NADE's prediction).</p>
+<p>A vehicle taken off autopilot (<code>release</code>, or a stretch the backend drives
+itself: out of a junction's mouth, the last metres to a goal, held before a
+dead end) keeps its headlights; the brake lights and the indicator the
+TrafficManager left on go out, since nothing else would switch them off.
+Handed back, it is lit by the TrafficManager again.</p>
+<p>Lights a scenario switches itself are its own for the rest of the run: as a
+<code>VehicleLightsAction</code> or a <code>TurnIndicatorAction</code> fires on a vehicle entity,
+the TrafficManager stops switching that vehicle's lights, which it would
+otherwise put back every tick, and the brake lights and indicators it left on
+go out, but for those the action sets. They stay the scenario's for the
+entity, respawned under a new actor or not. An <code>EmergencyAction</code> takes
+nothing: the TrafficManager leaves the siren lights (<code>Special1</code>) as they are.
+Only an action that claims the lighting domain takes the lights: a custom
+action that calls <code>set_vehicle_lights</code> without claiming it has what it sets
+on a TrafficManager vehicle put back. Nor does one aimed at a background
+vehicle, which no entity stands for. Under <code>sumo</code>, the scenario's vehicles
+the TrafficManager drives (<code>scenario_vehicles: traffic_manager</code>, the
+default) are lit, and taken, as here; SUMO's own vehicles, and those SUMO
+drives, are not lit.</p>
 <h2 id="vehicles-the-trafficmanager-must-not-destroy">Vehicles the TrafficManager must not destroy<a class="headerlink" href="#vehicles-the-trafficmanager-must-not-destroy" title="Permanent link">&para;</a></h2>
 <p>CARLA's TrafficManager destroys a vehicle it drives in two cases, with no
 per-vehicle switch but a <code>role_name</code> of <code>hero</code>:</p>
@@ -5521,7 +5583,7 @@ CARLA co-simulation; its adversarial behaviour generation is left to scenarios.<
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 29, 2026 09:42:07 UTC"><span class="timeago" datetime="2026-12-29T09:42:07+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 29, 2026 09:42:07 UTC">2026-12-29</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 30, 2026 10:59:02 UTC"><span class="timeago" datetime="2026-12-30T10:59:02+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 30, 2026 10:59:02 UTC">2026-12-30</span>
   </span>
 
     
