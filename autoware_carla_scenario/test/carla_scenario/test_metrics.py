@@ -1461,6 +1461,41 @@ def test_weaving_reads_nothing_until_the_ego_is_tracked() -> None:
     reset_ego_motion()
 
 
+def _broken_at(across: Any, broken: float) -> Any:
+    """*across*, but NaN at *broken* s: a frame whose velocity is not
+    finite."""
+    return lambda t: math.nan if abs(t - broken) < 1e-9 else across(t)
+
+
+@pytest.mark.parametrize("seconds", [2.0, 5.0, 10.0])
+def test_a_nan_velocity_frame_holds_the_drift_for_the_frame(seconds: float) -> None:
+    """One NaN velocity frame, at 0.5 s, holds the drift for that frame, as
+    off the lanes, rather than leave it NaN for the rest of the run, which
+    read no wobble and stopped counting reversals (#4486)."""
+    weave = _weave(0.3, 0.5)
+    clean = _drive(weave, seconds)
+    clean_wobble = _read(LATERAL_WOBBLE_M, clean)
+    clean_reversals = _read(LATERAL_REVERSALS, clean)
+    poisoned = _drive(_broken_at(weave, 0.5), seconds)
+
+    assert math.isfinite(metrics._MOTION[0].lateral)  # noqa: SLF001
+    assert clean_wobble is not None
+    assert _read(LATERAL_WOBBLE_M, poisoned) == pytest.approx(clean_wobble, abs=0.02)
+    assert _read(LATERAL_REVERSALS, poisoned) == clean_reversals
+    assert clean_reversals == seconds  # two a cycle, at 0.5 Hz
+    reset_ego_motion()
+
+
+def test_a_broken_signal_turns_nothing_back() -> None:
+    """A NaN or infinite value is passed over: it neither turns the count
+    back nor sticks it at an extreme no finite value comes back from."""
+    for broken in (math.nan, math.inf, -math.inf):
+        reversals = metrics._Reversals(0.1)  # noqa: SLF001
+        for value in (0.0, 0.2, broken, 0.0, 0.2, broken, 0.0):
+            reversals.add(value)
+        assert reversals.count == 3, broken
+
+
 def test_a_tick_seen_twice_adds_nothing() -> None:
     world = _drive(_weave(0.3, 0.5), 2.0)
     before = _read(LATERAL_WOBBLE_M, world)

@@ -188,7 +188,9 @@ The ego's drift is how far it has moved across its lanes since the run began:
 its velocity across the lane under its centre, summed over time. The lane's
 heading is taken anew every frame, so following a bend is not a drift, and
 moving to the next lane is a drift of a lane's width with no jump at the lane
-line. Off the driving lanes the drift holds until the ego is back on one.
+line. Off the driving lanes the drift holds until the ego is back on one, and
+in a frame whose velocity is not finite it holds for that frame: one broken
+reading does not stop the weaving metrics for the rest of the run.
 
 - `lateral_reversals` counts the times the drift turned back by 0.1 m or
   more: it went right, then came back left by 0.1 m or more. This is the
@@ -444,7 +446,11 @@ interpolated at the stamp (the heading the short way round), so a stack
 whose estimate arrives a tick late is not charged the 0.5 m the ego drove
 meanwhile at 36 km/h. How late it is reads apart, as `localization_age_s`. A
 stamp more than 25 ms outside the frames recorded has no ground truth, and
-the errors read nothing there.
+the errors read nothing there. An estimate whose position or heading is NaN
+or infinite -- a localization that diverged -- is broken, not missing: all
+four errors read `inf` for it (written as `null` in the run's results and its
+trajectory log), so a condition such as `localization_error_m > 1.0` is NG
+there and fails the run loudly rather than passing it as clear.
 
 The comparison is at `base_link`, where the stack localizes, and horizontal:
 the ground truth is the ego actor's origin moved along its heading by the

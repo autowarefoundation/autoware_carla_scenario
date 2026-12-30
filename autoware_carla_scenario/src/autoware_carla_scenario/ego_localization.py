@@ -79,8 +79,10 @@ class LocalizationReading:
     """How far a localization estimate was off, as a frame reads it.
 
     Every error is ``None`` when there was no ground truth at the estimate's
-    stamp; :attr:`age_s` is ``None`` when the frame's simulated time is not
-    known.
+    stamp, and ``inf`` when the estimate's position or heading is not finite
+    (a diverged filter), so that it fails a condition on it rather than
+    reading nothing; :attr:`age_s` is ``None`` when the frame's simulated
+    time is not known.
 
     Attributes:
         position_m: Horizontal distance from the true ``base_link``.
@@ -191,6 +193,13 @@ def localization_reading(
         age = known - estimate.stamp_s
     if truth is None:
         return LocalizationReading(None, None, None, None, age)
+    if not (
+        math.isfinite(estimate.x)
+        and math.isfinite(estimate.y)
+        and math.isfinite(estimate.yaw)
+    ):
+        # Broken, not unread: it fails the run loudly (docs/metrics.md).
+        return LocalizationReading(math.inf, math.inf, math.inf, math.inf, age)
     true_x, true_y, true_yaw = truth
     heading = math.radians(true_yaw)
     cos_h = math.cos(heading)
