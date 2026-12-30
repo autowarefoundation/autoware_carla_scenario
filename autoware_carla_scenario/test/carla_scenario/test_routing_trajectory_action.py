@@ -1165,6 +1165,117 @@ class TestFollow:
         assert entity.actor.speed == pytest.approx(5.0, abs=0.5)
 
 
+def _straight(
+    heading: float, step: float = 2.0, count: int = 11
+) -> list[tuple[float, float]]:
+    """*count* points *step* m apart on a straight line from the origin at
+    *heading* (deg, CARLA's yaw)."""
+    ux, uy = math.cos(math.radians(heading)), math.sin(math.radians(heading))
+    return [(step * i * ux, step * i * uy) for i in range(count)]
+
+
+def _resolved(points: list[tuple[float, float]]) -> ResolvedTrajectory:
+    """An untimed resolved path over *points*."""
+    count = len(points)
+    return ResolvedTrajectory(
+        [x for x, _y in points], [y for _x, y in points], [0.0] * count, [None] * count
+    )
+
+
+def _rear_track(points: list[tuple[float, float]]) -> Any:
+    """A FOLLOW run's rear-axle track over *points* (the axle 1.2 m behind,
+    as the MKZ's), with no start heading, as ``_rig_pose`` builds it."""
+    return _trajectory_run.rear_axle_track(_resolved(points), -1.2)
+
+
+class TestFollowPullingAwayFromAStop:
+    """A path whose first point is written twice -- a stop at its start, a
+    recorded car that waits, then pulls away -- is followed as it is
+    without the stop: its tangents look past the segment that does not move
+    rather than take +x for it (#4449)."""
+
+    @pytest.mark.parametrize("heading", [90.0, 135.0, 160.0, -160.0])
+    def test_it_keeps_to_a_straight_path_whatever_its_heading(
+        self, entity: _Entity, heading: float
+    ) -> None:
+        ux, uy = math.cos(math.radians(heading)), math.sin(math.radians(heading))
+        points = _straight(heading)
+        # A 2 s stop at the start, then 4 m/s along the line.
+        vertices = [TrajectoryVertex(CarlaWorldPose(0.0, 0.0, 0.0), _at(0.0))]
+        for x, y in points:
+            along = math.hypot(x, y)
+            vertices.append(
+                TrajectoryVertex(CarlaWorldPose(x, y, 0.0), _at(2.0 + along / 4.0))
+            )
+        entity.actor.yaw = heading
+        action = _route(
+            "npc1",
+            Trajectory("pull away", vertices),
+            TrajectoryTiming(),
+            RoutingMode.FOLLOW,
+        )
+        world: Any = _World()
+        elapsed = 0.0
+        worst = 0.0
+        while elapsed < 15.0 and not action.finished:
+            action.tick(world, elapsed)
+            entity.actor.step(_DT, driven=True)
+            elapsed += _DT
+            x, y = entity.actor.x, entity.actor.y
+            worst = max(worst, abs(-x * uy + y * ux))
+        assert action.finished
+        # It swerved 0.28-0.51 m off the line as it pulled away.
+        assert worst < 0.02
+        # The stop is kept: the track runs over every point, the repeated
+        # one included, and the resolved path keeps its time.
+        resolved = action._resolved
+        track = action._rear_track
+        assert resolved is not None and track is not None
+        assert len(track.points) == len(resolved.xs) == len(vertices)
+        assert resolved.times is not None
+        assert list(resolved.times[:2]) == [0.0, 2.0]
+
+    @pytest.mark.parametrize("heading", [90.0, 135.0, 160.0, -160.0])
+    def test_the_track_starts_on_the_path_s_heading(self, heading: float) -> None:
+        ux, uy = math.cos(math.radians(heading)), math.sin(math.radians(heading))
+        points = _straight(heading)
+        track = _rear_track([points[0], *points])
+        assert track.tangents[0] == pytest.approx((ux, uy))
+        for distance in (0.0, 1.0, 2.0, 10.0):
+            _x, _y, hx, hy = track.body_pose(distance)
+            assert (hx, hy) == pytest.approx((ux, uy), abs=1e-9)
+
+    @pytest.mark.parametrize("where", ["middle", "end"])
+    def test_a_point_written_twice_further_on_keeps_the_heading(
+        self, where: str
+    ) -> None:
+        heading = 135.0
+        ux, uy = math.cos(math.radians(heading)), math.sin(math.radians(heading))
+        points = _straight(heading)
+        repeated = 5 if where == "middle" else len(points) - 1
+        points.insert(repeated, points[repeated])
+        track = _rear_track(points)
+        for tangent in track.tangents:
+            assert tangent == pytest.approx((ux, uy))
+        for k in range(int(track.length / 0.25) + 1):
+            _x, _y, hx, hy = track.body_pose(0.25 * k)
+            assert (hx, hy) == pytest.approx((ux, uy), abs=1e-9)
+
+    def test_a_path_that_never_moves_faces_plus_x(self) -> None:
+        points = [(3.0, 4.0)] * 3
+        track = _rear_track(points)
+        assert track.length == 0.0
+        assert track.tangents == [(1.0, 0.0)] * 3
+        assert track.pose(0.0) == (3.0, 4.0, 1.0, 0.0)
+        assert track.body_pose(0.0) == (3.0, 4.0, 1.0, 0.0)
+        # The controller's pose is the sample's own heading's.
+        sample = _resolved(points).at_distance(0.0)
+        pose = _trajectory_run.rear_axle_pose(track, -1.2, 0.0, sample)
+        yaw = math.radians(sample.yaw)
+        assert float(pose.position[0]) == pytest.approx(3.0 - 1.2 * math.cos(yaw))
+        assert -float(pose.position[1]) == pytest.approx(4.0 - 1.2 * math.sin(yaw))
+
+
 # ---------------------------------------------------------------------------
 # Who: the lookup by kind and what an entity or actor may lack
 # ---------------------------------------------------------------------------
