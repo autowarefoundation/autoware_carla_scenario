@@ -1772,3 +1772,97 @@ class _Before(BaseCondition):
         if elapsed < self._t:
             return ScenarioResult(True, "", elapsed)
         return None
+
+
+# ---------------------------------------------------------------------------
+# FOLLOW mode: timed stops before the end (#4452)
+# ---------------------------------------------------------------------------
+
+
+def _straight(points: list[tuple[float, float]]) -> Trajectory:
+    """A timed path along CARLA +x through ``(x, t)`` *points*."""
+    return Trajectory(
+        "stops",
+        [
+            TrajectoryVertex(CarlaWorldPose(x, 0.0, 0.0, yaw=0.0), _at(t))
+            for x, t in points
+        ],
+    )
+
+
+def _follow(
+    entity: _Entity, trajectory: Trajectory, seconds: float
+) -> tuple[list[tuple[float, float, float, float]], RoutingAction]:
+    """Follow *trajectory* for up to *seconds*, or until it ends: every tick's
+    ``(clock after it, x, speed, brake)``, and the action."""
+    action = _route("npc1", trajectory, TrajectoryTiming(), RoutingMode.FOLLOW)
+    world: Any = _World()
+    elapsed = 0.0
+    ticks = []
+    while elapsed < seconds and not action.finished:
+        action.tick(world, elapsed)
+        entity.actor.step(_DT, driven=True)
+        elapsed += _DT
+        actor = entity.actor
+        ticks.append((elapsed, actor.x, actor.speed, actor.control.brake))
+    return ticks, action
+
+
+class TestFollowTimedStops:
+    def test_a_stop_at_the_start_holds_then_pulls_away(self, entity: _Entity) -> None:
+        # The same point twice, 2 s apart, then 10 m in 2.5 s.  It crept
+        # 2.5 m forward under throttle through the stop, with no brake.
+        ticks, action = _follow(entity, _straight([(0, 0), (0, 2), (10, 4.5)]), 9.0)
+        # The world steps after the tick that drives it, so the last stamp
+        # held is the departure's own.
+        waiting = [tick for tick in ticks if tick[0] <= 2.0 + 1e-9]
+        assert waiting
+        assert max(abs(x) for _, x, _, _ in waiting) < 0.05
+        assert all(brake == 1.0 for *_, brake in waiting)
+        assert any(x > 0.05 for _, x, _, _ in ticks)
+        # Then to the end: late by what the car takes to reach a plan that
+        # starts at 4 m/s from rest, then braked to a stop there (#4326).
+        assert action.finished
+        assert entity.actor.x == pytest.approx(10.0, abs=1.0)
+        assert ticks[-1][0] < 4.5 + 1.5
+
+    def test_a_stop_in_the_middle_is_stood_at(self, entity: _Entity) -> None:
+        # 10 m in 2.5 s, 2 s at x=10, 10 m in 2.5 s.  It drove through the
+        # stop at 2.9 m/s and was 13.6 m on at its departure.
+        ticks, action = _follow(
+            entity, _straight([(0, 0), (10, 2.5), (10, 4.5), (20, 7)]), 11.0
+        )
+        window = [tick for tick in ticks if 2.5 <= tick[0] <= 4.5 + 1e-9]
+        # Not run past it: braked where it comes to rest on the stop.
+        assert max(x for _, x, _, _ in window) < 10.0 + 0.1
+        # A step to 4 m/s from rest, it comes late (about 2.5 m behind at the
+        # arrival time), and stands on the brake by 1.1 s into the window
+        # (3.6 s), within a few centimetres of the stop, until the departure.
+        standing = [tick for tick in window if tick[0] >= 3.6 - 1e-9]
+        assert standing
+        for _, x, speed, brake in standing:
+            assert x == pytest.approx(10.0, abs=0.1)
+            assert speed == 0.0
+            assert brake == 1.0
+        # Pulled away after the departure, and on to the end.
+        assert any(t > 4.5 and x > 10.5 for t, x, _, _ in ticks)
+        assert action.finished
+        assert entity.actor.x == pytest.approx(20.0, abs=1.0)
+
+    def test_a_resampled_recording_s_pauses_are_driven_through(
+        self, entity: _Entity
+    ) -> None:
+        # A recording at 4 m/s resampled onto a tick twice as fast: every
+        # sample written twice, 0.05 s apart.  Pauses that short are not
+        # stops (the model's _STOP_MIN_S): never braked for.
+        points = []
+        for step in range(51):
+            x, t = 0.4 * step, 0.1 * step
+            points += [(x, t), (x, t + 0.05)]
+        entity.actor.vx = entity.actor.speed = 4.0
+        ticks, action = _follow(entity, _straight(points[:-1]), 8.0)
+        before_end = [tick for tick in ticks if tick[1] < 20.0 - 1.5]
+        assert before_end
+        assert all(brake < 1.0 for *_, brake in before_end)
+        assert min(speed for _, _, speed, _ in before_end[10:]) > 3.0
+        assert action.finished
