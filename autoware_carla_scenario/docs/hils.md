@@ -220,9 +220,9 @@ take (at most 15 letters, digits, `_`, `.` or `-`) stops `--setup` with
 status 1 before anything runs. Two cameras on one device in one configuration
 are refused when the file loads, with status 2, as every command refuses
 them. The cameras need nothing more: hilspy's published Linux wheels have
-`v4l2://` (from 0.19.5, the version this package requires). With ansible of
-your own (another inventory, a fleet of HILS PCs), run the playbooks with the
-variables `--setup-vars` prints.
+`v4l2://` (from 0.19.5; this package requires 0.20). With ansible of your own
+(another inventory, a fleet of HILS PCs), run the playbooks with the variables
+`--setup-vars` prints.
 
 ### Keeping it resident
 
