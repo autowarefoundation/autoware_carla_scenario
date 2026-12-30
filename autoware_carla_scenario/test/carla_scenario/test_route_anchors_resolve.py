@@ -22,7 +22,10 @@ from __future__ import annotations
 from typing import Any, Optional
 
 import pytest
+import typesafe_carla.carla as carla
 import yaml
+
+from autoware_carla_scenario import EgoConfig, Lanelet2Pose, SpawnTransform
 
 from autoware_carla_scenario.authoring.compiler import compile_document
 from autoware_carla_scenario.authoring.hydra_config import build_scenario_config
@@ -280,3 +283,115 @@ class TestTheTreesOfACardLeftOut:
         raw["entities"][1]["enabled"] = False
         document = ScenarioDocument.model_validate(raw)
         assert document.route_anchors() == ["junction:0:stop"]
+
+    def test_an_assertion_about_a_disabled_entity_is_read(self) -> None:
+        """An assertion is always compiled, so its anchor is read though the
+        entity it is about is left out."""
+        raw = yaml.safe_load(_TREES_DOCUMENT)
+        raw["entities"][1]["enabled"] = False
+        raw["assertions"]["fail"].append(
+            {
+                "type": "distance",
+                "params": {
+                    "entity": "car",
+                    "route_pose": "lane anchor=junction:0:centre ds=10",
+                    "rule": "less_than",
+                    "value": 2.0,
+                },
+            }
+        )
+        document = ScenarioDocument.model_validate(raw)
+        report = validate_document(document)
+        assert not [i for i in report.errors if "assertions" in i.path], [
+            (i.path, i.message) for i in report.errors
+        ]
+        assert compile_document(document).disabled_entities == ("car",)
+        assert document.route_anchors() == ["junction:0:centre"]
+        config = build_scenario_config(document)
+        assert config["sweep"]["route"]["anchors"] == ["junction:0:centre"]
+
+
+class _Searched(Exception):
+    """Raised by the stand-in search with the spec a run searched with."""
+
+
+def _run_anchors(
+    document: ScenarioDocument,
+    params: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[str]:
+    """The anchors a run that is not expanded searches the map with, at
+    *params*: its search is stopped before it runs."""
+    from autoware_carla_scenario.coordinate.map_manager import (  # noqa: PLC0415
+        MapManager,
+    )
+    from autoware_carla_scenario.declarative import (  # noqa: PLC0415
+        DeclarativeScenario,
+        DeclarativeScenarioConfig,
+    )
+    from autoware_carla_scenario.route import clear_scenario_route  # noqa: PLC0415
+    from autoware_carla_scenario.sweeper import expand  # noqa: PLC0415
+
+    def searched(spec: Any, *args: Any, **kwargs: Any) -> Any:
+        raise _Searched(list(spec.anchors))
+
+    monkeypatch.setattr(expand, "find_placed_route_matches", searched)
+    saved = MapManager._instance
+    MapManager.reset()
+    manager = MapManager.get_instance()
+    manager._lanelet_map, manager._routing_graph = _road()
+    manager._mgrs_offset = (0.0, 0.0)
+    manager._z_offset = 0.0
+    try:
+        scenario = DeclarativeScenario(
+            EgoConfig(
+                spawn_location=SpawnTransform(
+                    carla.Transform(carla.Location(x=0.0, y=0.0, z=0.0))
+                )
+            ),
+            spawn_pose=Lanelet2Pose(lanelet_id=0, s=0.0),
+            config=DeclarativeScenarioConfig(params=params),
+            document=document,
+        )
+        with pytest.raises(_Searched) as searched_with:
+            scenario._prepare_route()
+    finally:
+        clear_scenario_route()
+        MapManager._instance = saved
+    return list(searched_with.value.args[0])
+
+
+class TestARunReadsTheExpansionsAnchors:
+    """A run that is not expanded searches with the anchors of the document
+    as written, the expansion's ``sweep.route.anchors``, whatever its case's
+    ``enabled`` expressions resolve to: the matches skipped agree (#4488)."""
+
+    @staticmethod
+    def _document(where: str, enabled: Any) -> ScenarioDocument:
+        raw = yaml.safe_load(_TREES_DOCUMENT)
+        raw["parameters"] = [{"name": "on", "default": 0, "min": 0, "max": 1}]
+        if where == "action":
+            raw["actions"][0]["enabled"] = enabled
+        else:
+            raw["entities"][1]["enabled"] = enabled
+        document = ScenarioDocument.model_validate(raw)
+        assert validate_document(document).ok
+        return document
+
+    @pytest.mark.parametrize("where", ["action", "entity"])
+    @pytest.mark.parametrize("on", [0, 1])
+    def test_an_enabled_expression_counts_in_every_case(
+        self, where: str, on: int, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        document = self._document(where, "${on}")
+        exported = build_scenario_config(document)["sweep"]["route"]["anchors"]
+        assert exported == ["junction:0:centre", "junction:0:stop"]
+        assert _run_anchors(document, {"on": on}, monkeypatch) == exported
+
+    @pytest.mark.parametrize("where", ["action", "entity"])
+    def test_a_literal_false_is_dropped_by_both(
+        self, where: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        document = self._document(where, False)
+        assert "anchors" not in build_scenario_config(document)["sweep"]["route"]
+        assert _run_anchors(document, {"on": 1}, monkeypatch) == []

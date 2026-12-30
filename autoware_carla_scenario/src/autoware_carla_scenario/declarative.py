@@ -250,6 +250,12 @@ class DeclarativeScenario(BaseScenario):
         self._document_digest = (
             document_digest(self._document) if self._document.gate is not None else ""
         )
+        # The map anchors the route search reads, from the document as
+        # written, as the expansion's sweep.route has them: not from a case's
+        # concrete document, where an ``enabled: ${on}`` false drops a card's
+        # anchors the expansion keeps (#4488).  _prepare_route searches with
+        # them, so the matches skipped agree.
+        self._route_anchors: list[str] = self._document.route_anchors()
         self._route_match: Optional[RouteMatch] = None
         # Filled as the entities spawn (_spawn_npcs): where each one was
         # declared to spawn, by role -- None for one with no spawn of its own
@@ -590,9 +596,11 @@ class DeclarativeScenario(BaseScenario):
 
         manager = MapManager.get_instance()
         lanelet_map, routing_graph = manager.lanelet_map, manager.routing_graph
-        # With the anchors the document reads on its route, as the
-        # expansion's sweep.route has them: the matches skipped agree.
-        spec = parse_route_search(self._document.route_search_dict() or {})
+        # With the anchors the document as written reads on its route, as
+        # the expansion's sweep.route has them: the matches skipped agree.
+        spec = parse_route_search(
+            self._document.route_search_dict(anchors=self._route_anchors) or {}
+        )
         if spec.ego_width_m is not None:
             self._check_ego_width(spec.ego_width_m)
         match = RouteMatch.from_config(self._config.route or {})

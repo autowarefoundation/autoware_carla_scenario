@@ -22,6 +22,7 @@ import yaml
 from autoware_carla_scenario import registry
 from autoware_carla_scenario.authoring import preview
 from autoware_carla_scenario.authoring.persistence import dump_document_yaml
+from autoware_carla_scenario.authoring.road_user_bounds import bounds_of_document
 from autoware_carla_scenario.authoring.compiler import compile_document
 from autoware_carla_scenario.authoring.models import (
     DocumentParameter,
@@ -358,6 +359,35 @@ def test_a_disabled_road_user_asks_for_no_bound() -> None:
     doc.entities[-1].enabled = True
     with pytest.raises(preview.NoRoadUserBounds, match="bound for pedestrian"):
         preview.preview_policy_settings(doc)
+
+
+def test_a_card_left_out_lists_no_longitudinal_value() -> None:
+    """A braking value of an action with ``enabled: false``, or of an
+    action of an entity so, is not listed: neither is compiled."""
+    doc = {
+        "entities": [
+            {"id": "a", "kind": "vehicle"},
+            {"id": "b", "kind": "vehicle", "enabled": False},
+        ],
+        "actions": [
+            {"id": "kept", "actor": "a", "params": {"max_deceleration_mps2": 3}},
+            {
+                "id": "off",
+                "actor": "a",
+                "enabled": False,
+                "params": {"max_deceleration_mps2": 4},
+            },
+            {"id": "of_b", "actor": "b", "params": {"max_deceleration_mps2": 5}},
+            {
+                "id": "maybe",
+                "actor": "a",
+                "enabled": "${on}",
+                "params": {"max_deceleration_mps2": 6},
+            },
+        ],
+    }
+    listed = bounds_of_document(doc)["longitudinal"]
+    assert [entry["action"] for entry in listed] == ["kept", "maybe"]
 
 
 @pytest.mark.parametrize("given", ["no_vehicle", "no_radius", "no_ego"])

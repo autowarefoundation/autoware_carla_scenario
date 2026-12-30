@@ -28,7 +28,7 @@ import functools
 import math
 import re
 import typing
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import (
     Annotated,
@@ -2970,11 +2970,13 @@ class ScenarioDocument(_Node):
         card's along the route, an arrive-together card's, a spawn or zone
         card's, a condition's place), and its route conditions' (route
         progress, route arrival time).  A card left out (``enabled``
-        false, or an action of an entity so) is not read, nor are its
-        trigger and waypoint conditions: what
-        :func:`~.compiler.compile_document` leaves out
-        (:meth:`disabled_action_ids`).  The assertions are always read.  A
-        value that does not parse is left out: the validator reports it.
+        false, or an action of an entity so; :meth:`disabled_action_ids`) is
+        not read, nor are its trigger and waypoint conditions; the
+        assertions are always read.  Read on the document as written, an
+        ``enabled`` expression (``${on}``) is not false: its card is read in
+        every case, as the expansion's ``sweep.route`` and a run that is not
+        expanded read it alike (:meth:`route_search_dict`).  A value that
+        does not parse is left out: the validator reports it.
         """
         from ..route.model import anchor_needs_map  # noqa: PLC0415
         from ..trajectory.authoring import parse_route_vertices  # noqa: PLC0415
@@ -3030,16 +3032,24 @@ class ScenarioDocument(_Node):
                     take(node.params.get("anchor"))
         return found
 
-    def route_search_dict(self) -> Optional[dict[str, Any]]:
+    def route_search_dict(
+        self, anchors: "Optional[Sequence[str]]" = None
+    ) -> Optional[dict[str, Any]]:
         """The ``sweep.route`` mapping of this scenario's route search
         (:meth:`RouteSearch.to_sweep_dict`) with the map anchors the
         scenario reads on it (:meth:`route_anchors`) as its ``anchors``:
         a match on which one does not resolve is skipped, by an expansion
-        and by a run alike.  ``None`` without a route search."""
+        and by a run alike.  ``None`` without a route search.
+
+        *anchors*, when given, replaces :meth:`route_anchors`: a run, whose
+        document is a case's concrete one, passes the anchors of the
+        document as written -- those the expansion's ``sweep.route`` has --
+        so that a card whose ``enabled`` expression is false in the case
+        still counts, and the matches skipped agree."""
         if self.route is None:
             return None
         out = self.route.to_sweep_dict()
-        anchors = self.route_anchors()
+        anchors = list(self.route_anchors() if anchors is None else anchors)
         if anchors:
             out["anchors"] = anchors
         return out

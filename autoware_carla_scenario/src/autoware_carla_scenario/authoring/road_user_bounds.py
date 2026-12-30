@@ -89,13 +89,18 @@ def bounds_of_document(doc: dict[str, Any]) -> dict[str, Any]:
     ``longitudinal`` (the values given for one actor).
 
     An entity whose ``enabled`` is ``false`` is not counted: it never spawns
-    (:func:`~.compiler.compile_document` leaves it out).  A bound whose end
+    (:func:`~.compiler.compile_document` leaves it out); nor is an action so,
+    or an action of such an entity, among ``longitudinal``.  An ``enabled``
+    expression counts.  A bound whose end
     is missing or ``None`` (``max: null``) is absent."""
     parameters = {p["name"]: p for p in doc.get("parameters", []) or []}
     kinds: dict[str, list[str]] = {}
+    disabled: set[Any] = set()
     for entity in doc.get("entities", []) or []:
         if entity.get("enabled") is False:
             # Left out of the run (compile_document): it never spawns.
+            if entity.get("kind") != "ego":
+                disabled.add(entity.get("id"))
             continue
         for kind in entity_kinds(entity):
             road_user = road_user_kind(kind, entity)
@@ -113,6 +118,10 @@ def bounds_of_document(doc: dict[str, Any]) -> dict[str, Any]:
             missing.append(kind)
     longitudinal = []
     for action in doc.get("actions", []) or []:
+        if action.get("enabled") is False or action.get("actor") in disabled:
+            # Not compiled; a braking action is an entity's, never the
+            # environment's, so its actor is whose it is.
+            continue
         decel = (action.get("params") or {}).get("max_deceleration_mps2")
         if decel is not None:
             longitudinal.append(
