@@ -556,7 +556,7 @@ def test_scenario_flyte_refuses_a_local_jobs_batch(
     err = capsys.readouterr().err
     assert "holds a launcher=local batch, not a launcher=flyte one" in err
     assert "SLURM" not in err
-    assert "into a new hydra.sweep.dir" in err
+    assert "into a new output directory" in err
 
 
 def test_scenario_flyte_says_a_directory_holds_no_batch(

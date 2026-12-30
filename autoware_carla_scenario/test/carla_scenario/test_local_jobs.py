@@ -351,7 +351,7 @@ def test_scenario_slurm_has_nothing_to_do_with_it(
         err = capsys.readouterr().err
         assert "holds a launcher=local batch" in err
         # Not into its own directory, which is not empty.
-        assert "into a new hydra.sweep.dir" in err
+        assert "into a new output directory" in err
     assert slurm_cli.main(["collect", str(batch)]) == status
 
 

@@ -56,7 +56,7 @@ def _flyte_layout(path: str) -> BatchLayout:
                 f"{layout.batch_dir} holds a launcher=local batch, not a "
                 "launcher=flyte one: it ran where it was started; collect it "
                 "with scenario-slurm collect, and run its cases again by "
-                "running the batch again into a new hydra.sweep.dir"
+                "running the batch again into a new output directory"
             )
         raise ValueError(
             f"{layout.batch_dir} holds a SLURM batch, not a launcher=flyte one: "

@@ -133,7 +133,7 @@ def _launcher_batch_refusal(directory: Path) -> str:
         return (
             f"{directory}: the directory of a batch run in several jobs "
             "(launcher.jobs); --resume-into resumes a batch run in one "
-            "process (run the batch again, into a new hydra.sweep.dir, to run "
+            "process (run the batch again, into a new output directory, to run "
             "its cases again)"
         )
     if flyte:

@@ -92,7 +92,7 @@ def test_a_slurm_batch_s_directory(tmp_path: Path) -> None:
             "local",
             "the directory of a batch run in several jobs (launcher.jobs); "
             "--resume-into resumes a batch run in one process (run the batch "
-            "again, into a new hydra.sweep.dir, to run its cases again)",
+            "again, into a new output directory, to run its cases again)",
         ),
         (
             "flyte",
