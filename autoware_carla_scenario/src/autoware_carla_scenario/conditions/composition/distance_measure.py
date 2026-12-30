@@ -238,6 +238,17 @@ def _euclidean_gap(
     return math.sqrt(ground * ground + height * height)
 
 
+def _gap_to_point(actor: "carla.Actor", centre: Vector3, point: Vector3) -> float:
+    """Return the ground-plane distance from *actor*'s box, centred at
+    *centre*, to *point*: zero once the point is on or in the box.
+
+    The point has no box, so this is :func:`_euclidean_gap` with the target
+    shrunk to a single corner -- the oriented-box distance, not the box's
+    reach along the line to the point, which under-reads off the box's axes.
+    """
+    return polygon_distance(_ground_corners(actor, centre), [(point.x, point.y)])
+
+
 def separation(
     source: "carla.Actor",
     target: "carla.Actor",
