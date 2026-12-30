@@ -5335,6 +5335,29 @@ over them. A key a relation names is</p>
   enum's name too) or a bool. A key the case and the config hold nothing for
   (null, a list, a mapping, a missing key) is refused, naming the relation.</li>
 </ul>
+<p>A key the config interpolates from another
+(<code>scenario.lead_speed_kmh: ${scenario.ego_speed_kmh}</code>) reads as the case's
+run resolves it: from the case's value of the key it is interpolated from,
+when the case sets that one. This holds for <code>relations</code>, <code>tags</code>, <code>derived</code>
+and a route search's expressions alike. The interpolation is followed
+through other keys and into a resolver's arguments
+(<code>${oc.select:scenario.ego_speed_kmh,0}</code> reads <code>scenario.ego_speed_kmh</code>).
+A key the case sets itself (a grid key, a derived or drawn one, a binding, a
+route match's, the ODD sample's, an override of the run) reads the case's
+value, whatever the config interpolates it from. A key read from the config
+that is interpolated from a key set only after it is read cannot be read so,
+and is refused, naming both keys:</p>
+<ul>
+<li>for <code>relations</code>, <code>derived</code> and a route search, a key a distribution draws;</li>
+<li>for a <code>derived</code> term, its own or a later <code>derived</code> key, or a key the
+  lanelet cases, the route's matches or the ODD sample set.</li>
+</ul>
+<p><code>tags</code> are read last, so they read every key of the case. A key whose
+interpolation names its key by another (<code>${scenario.${scenario.which}}</code>) is
+refused when a case reads it: which key it reads is not known before the run. A key
+interpolated from inside a config group that a case selects (<code>traffic=sumo</code>
+in a case's overrides) reads the composed config's group: the sweep does not
+compose the case's groups.</p>
 <p>An expression is made of keys (<code>a.b.c</code>), numbers, strings, <code>True</code>, <code>False</code>,
 <code>+ - * /</code>, <code>abs()</code>, <code>min()</code>, <code>max()</code>, the comparisons <code>&lt; &lt;= &gt; &gt;= == !=</code>
 (chained too: <code>0 &lt; a.x &lt; b.y</code>), <code>in [...]</code> and <code>not in [...]</code> (a list of
@@ -5431,8 +5454,10 @@ slowest). Beside it, <code>sweep.derived</code>, <code>sweep.defaults</code>, <c
   1 still needs one.</li>
 <li><code>derived</code> sets a key per combination from an expression in the relations'
   grammar (numbers and <code>+ - * /</code>, <code>abs</code>, <code>min</code>, <code>max</code>) over the enumerated
-  keys, earlier derived keys, <code>defaults</code> and the config's own values. It may
-  not read a drawn key (they are drawn after the grid is laid out), nor be a
+  keys, earlier derived keys, <code>defaults</code> and the config's own values (a key
+  the config interpolates from an enumerated or earlier derived key reads the
+  combination's value). It may not read a drawn key (they are drawn after the
+  grid is laid out), or one the config interpolates from it, nor be a
   constraint's key too. To tie one parameter to another -- a target speed to
   the VUT's -- derive it: a relation <code>a == b</code> would be met by a drawn value
   with probability 0.</li>
@@ -5454,7 +5479,7 @@ slowest). Beside it, <code>sweep.derived</code>, <code>sweep.defaults</code>, <c
   the ODD sample (a control's <code>key</code>) also sets is refused, and so is a
   <code>derived</code> term that reads one (the lanelet target, a binding's key, a
   route's <code>ego.spawn_*</code>, <code>ego.goal_*</code> or <code>scenario.route.*</code>, a key an ODD
-  control draws): the grid is laid
+  control draws), or a key the config interpolates from one: the grid is laid
   out before those cases, so the term would read the config's value, not the
   case's. <code>sweep.relations</code> and <code>sweep.tags</code> read the case's own values.</li>
 </ul>
@@ -8238,7 +8263,7 @@ its first case's config, so a later case's would be ignored (#3572, #3573,</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 30, 2026 13:29:55 UTC"><span class="timeago" datetime="2026-12-30T13:29:55+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 30, 2026 13:29:55 UTC">2026-12-30</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 30, 2026 18:16:19 UTC"><span class="timeago" datetime="2026-12-30T18:16:19+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 30, 2026 18:16:19 UTC">2026-12-30</span>
   </span>
 
     
