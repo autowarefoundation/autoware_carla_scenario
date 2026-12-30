@@ -19,13 +19,17 @@ On the synthetic crossroads of :mod:`._route_maps`.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 import pytest
+import typesafe_carla.carla as carla
 import yaml
 
+from autoware_carla_scenario import EgoConfig, Lanelet2Pose, SpawnTransform
+from autoware_carla_scenario.authoring.compiler import compile_document
 from autoware_carla_scenario.authoring.hydra_config import build_scenario_config
 from autoware_carla_scenario.authoring.models import ScenarioDocument
+from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.route.frame import RouteFrame
 from autoware_carla_scenario.route.model import RouteMatch, parse_route_search
 from autoware_carla_scenario.route.positions import route_anchor_s
@@ -194,3 +198,279 @@ class TestTheDocument:
         document = ScenarioDocument.model_validate(raw)
         assert document.route is not None
         assert document.route_search_dict() == document.route.to_sweep_dict()
+
+
+#: A routing card reading two map anchors in its trees alone: its trigger's
+#: and its waypoint condition's (#4488).
+_TREES_DOCUMENT = """
+version: 1
+id: anchors_of_a_card_s_trees
+map: {name: Town01}
+entities:
+  - {id: ego, kind: ego}
+  - {id: car, kind: vehicle, spawn: {hidden: true}}
+route:
+  segments:
+    - {kind: lane, length: {min: 40, max: 200}, stop_line: 'yes'}
+    - {kind: junction, turn: straight}
+    - {kind: lane, length: {max: 50}}
+actions:
+  - id: car_drives
+    type: routing
+    actor: car
+    trigger:
+      type: route_progress
+      params: {value: 0.0, anchor: 'junction:0:centre'}
+    params:
+      path_source: route
+      mode: follow
+      time_domain: none
+      speed_ms: 8.0
+      route_vertices:
+        - {kind: lane, ds: 0}
+        - {kind: lane, ds: 10}
+    advance_conditions:
+      - vertex: 2
+        condition:
+          type: route_progress
+          params: {value: -5, anchor: 'junction:0:stop'}
+assertions:
+  pass:
+    - type: route_progress
+      params: {anchor: end, rule: greater_than_or_equal, value: -2.0}
+  fail:
+    - type: timeout
+      params: {timeout_seconds: 60}
+"""
+
+
+class TestTheTreesOfACardLeftOut:
+    """A card :func:`compile_document` leaves out -- an action with
+    ``enabled: false``, or any action of an entity so -- contributes no
+    anchor from its trigger or its waypoint conditions either (#4488)."""
+
+    @staticmethod
+    def _document(left_out: Optional[str]) -> ScenarioDocument:
+        raw = yaml.safe_load(_TREES_DOCUMENT)
+        if left_out == "action":
+            raw["actions"][0]["enabled"] = False
+        if left_out == "entity":
+            raw["entities"][1]["enabled"] = False
+        document = ScenarioDocument.model_validate(raw)
+        assert validate_document(document).ok
+        return document
+
+    def test_an_enabled_card_s_trees_are_read(self) -> None:
+        document = self._document(None)
+        assert document.route_anchors() == ["junction:0:centre", "junction:0:stop"]
+        config = build_scenario_config(document)
+        assert config["sweep"]["route"]["anchors"] == [
+            "junction:0:centre",
+            "junction:0:stop",
+        ]
+
+    @pytest.mark.parametrize("left_out", ["action", "entity"])
+    def test_a_card_left_out_reads_none(self, left_out: str) -> None:
+        document = self._document(left_out)
+        assert compile_document(document).disabled_actions == ("car_drives",)
+        assert document.route_anchors() == []
+        config = build_scenario_config(document)
+        assert "anchors" not in config["sweep"]["route"]
+
+    def test_an_action_of_a_disabled_entity_reads_no_params(self) -> None:
+        raw = yaml.safe_load(_DOCUMENT)
+        raw["entities"][1]["enabled"] = False
+        document = ScenarioDocument.model_validate(raw)
+        assert document.route_anchors() == ["junction:0:stop"]
+
+    def test_an_assertion_about_a_disabled_entity_is_read(self) -> None:
+        """An assertion is always compiled, so its anchor is read though the
+        entity it is about is left out."""
+        raw = yaml.safe_load(_TREES_DOCUMENT)
+        raw["entities"][1]["enabled"] = False
+        raw["assertions"]["fail"].append(
+            {
+                "type": "distance",
+                "params": {
+                    "entity": "car",
+                    "route_pose": "lane anchor=junction:0:centre ds=10",
+                    "rule": "less_than",
+                    "value": 2.0,
+                },
+            }
+        )
+        document = ScenarioDocument.model_validate(raw)
+        report = validate_document(document)
+        assert not [i for i in report.errors if "assertions" in i.path], [
+            (i.path, i.message) for i in report.errors
+        ]
+        assert compile_document(document).disabled_entities == ("car",)
+        assert document.route_anchors() == ["junction:0:centre"]
+        config = build_scenario_config(document)
+        assert config["sweep"]["route"]["anchors"] == ["junction:0:centre"]
+
+
+class _Searched(Exception):
+    """Raised by the stand-in search with the spec a run searched with."""
+
+
+def _run_anchors(
+    document: ScenarioDocument,
+    params: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[str]:
+    """The anchors a run that is not expanded searches the map with, at
+    *params*: its search is stopped before it runs."""
+    from autoware_carla_scenario.coordinate.map_manager import (  # noqa: PLC0415
+        MapManager,
+    )
+    from autoware_carla_scenario.declarative import (  # noqa: PLC0415
+        DeclarativeScenario,
+        DeclarativeScenarioConfig,
+    )
+    from autoware_carla_scenario.route import clear_scenario_route  # noqa: PLC0415
+    from autoware_carla_scenario.sweeper import expand  # noqa: PLC0415
+
+    def searched(spec: Any, *args: Any, **kwargs: Any) -> Any:
+        raise _Searched(list(spec.anchors))
+
+    monkeypatch.setattr(expand, "find_placed_route_matches", searched)
+    saved = MapManager._instance
+    MapManager.reset()
+    manager = MapManager.get_instance()
+    manager._lanelet_map, manager._routing_graph = _road()
+    manager._mgrs_offset = (0.0, 0.0)
+    manager._z_offset = 0.0
+    try:
+        scenario = DeclarativeScenario(
+            EgoConfig(
+                spawn_location=SpawnTransform(
+                    carla.Transform(carla.Location(x=0.0, y=0.0, z=0.0))
+                )
+            ),
+            spawn_pose=Lanelet2Pose(lanelet_id=0, s=0.0),
+            config=DeclarativeScenarioConfig(params=params),
+            document=document,
+        )
+        with pytest.raises(_Searched) as searched_with:
+            scenario._prepare_route()
+    finally:
+        clear_scenario_route()
+        MapManager._instance = saved
+    return list(searched_with.value.args[0])
+
+
+class TestARunReadsTheExpansionsAnchors:
+    """A run that is not expanded searches with the anchors of the document
+    as written, the expansion's ``sweep.route.anchors``, whatever its case's
+    ``enabled`` expressions resolve to: the matches skipped agree (#4488)."""
+
+    @staticmethod
+    def _document(where: str, enabled: Any) -> ScenarioDocument:
+        raw = yaml.safe_load(_TREES_DOCUMENT)
+        raw["parameters"] = [{"name": "on", "default": 0, "min": 0, "max": 1}]
+        if where == "action":
+            raw["actions"][0]["enabled"] = enabled
+        else:
+            raw["entities"][1]["enabled"] = enabled
+        document = ScenarioDocument.model_validate(raw)
+        assert validate_document(document).ok
+        return document
+
+    @pytest.mark.parametrize("where", ["action", "entity"])
+    @pytest.mark.parametrize("on", [0, 1])
+    def test_an_enabled_expression_counts_in_every_case(
+        self, where: str, on: int, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        document = self._document(where, "${on}")
+        exported = build_scenario_config(document)["sweep"]["route"]["anchors"]
+        assert exported == ["junction:0:centre", "junction:0:stop"]
+        assert _run_anchors(document, {"on": on}, monkeypatch) == exported
+
+    @pytest.mark.parametrize("where", ["action", "entity"])
+    def test_a_literal_false_is_dropped_by_both(
+        self, where: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        document = self._document(where, False)
+        assert "anchors" not in build_scenario_config(document)["sweep"]["route"]
+        assert _run_anchors(document, {"on": 1}, monkeypatch) == []
+
+
+class TestARowWithAnExpression:
+    """A route row with an expression in another field (``ds: ${gap}``)
+    parses only once a case resolves it; its ``anchor`` is read as stated,
+    by the expansion and by a run alike (#4488)."""
+
+    @staticmethod
+    def _document(vertices: Any = None, pose: Optional[str] = None) -> ScenarioDocument:
+        raw = yaml.safe_load(_TREES_DOCUMENT)
+        raw["parameters"] = [
+            {"name": "gap", "default": 10, "min": 0, "max": 20},
+            {"name": "d", "default": 10, "min": 0, "max": 20},
+            {"name": "k", "default": 0, "min": 0, "max": 0},
+        ]
+        action = raw["actions"][0]
+        del action["trigger"]
+        del action["advance_conditions"]
+        if vertices is not None:
+            action["params"]["route_vertices"] = vertices
+        if pose is not None:
+            raw["assertions"]["fail"].append(
+                {
+                    "type": "distance",
+                    "params": {
+                        "entity": "car",
+                        "route_pose": pose,
+                        "rule": "less_than",
+                        "value": 2.0,
+                    },
+                }
+            )
+        document = ScenarioDocument.model_validate(raw)
+        report = validate_document(document)
+        assert report.ok, [(i.path, i.message) for i in report.errors]
+        return document
+
+    def _both(
+        self, document: ScenarioDocument, monkeypatch: pytest.MonkeyPatch
+    ) -> tuple[list[str], list[str]]:
+        exported = build_scenario_config(document)["sweep"]["route"].get("anchors", [])
+        return exported, _run_anchors(document, {}, monkeypatch)
+
+    @pytest.mark.parametrize(
+        "vertices",
+        [
+            [
+                {"kind": "lane", "ds": 0},
+                {"kind": "lane", "anchor": "junction:0:stop", "ds": "${gap}"},
+            ],
+            "lane ds=0\nlane anchor=junction:0:stop ds=${gap}",
+        ],
+        ids=["rows", "text"],
+    )
+    def test_a_waypoint_s_anchor_is_read(
+        self, vertices: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        exported, run = self._both(self._document(vertices=vertices), monkeypatch)
+        assert exported == run == ["junction:0:stop"]
+
+    def test_a_route_pose_s_anchor_is_read(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        document = self._document(pose="lane anchor=junction:0:centre ds=${d}")
+        exported, run = self._both(document, monkeypatch)
+        assert exported == run == ["junction:0:centre"]
+
+    def test_an_anchor_that_is_an_expression_is_left_out_by_both(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``anchor: junction:${k}:stop`` is no anchor as written: neither
+        the expansion nor a run reads it, so the two lists stay one."""
+        document = self._document(
+            vertices=[
+                {"kind": "lane", "ds": 0},
+                {"kind": "lane", "anchor": "junction:${k}:stop", "ds": 5},
+            ]
+        )
+        exported, run = self._both(document, monkeypatch)
+        assert exported == run == []

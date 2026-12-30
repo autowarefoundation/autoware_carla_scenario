@@ -410,14 +410,8 @@ def compile_document(
     props = {
         e.id: e.blueprint for e in document.entities if e.concrete_kind in PROP_KINDS
     }
-    disabled_entities = tuple(
-        e.id for e in document.entities if e.kind != "ego" and e.enabled is False
-    )
-    disabled_actions = tuple(
-        a.id
-        for a in document.actions
-        if a.enabled is False or action_entity(a) in disabled_entities
-    )
+    disabled_entities = document.disabled_entity_ids()
+    disabled_actions = document.disabled_action_ids()
     return CompiledScenario(
         document=document,
         roles=roles,

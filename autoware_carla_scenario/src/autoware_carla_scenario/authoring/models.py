@@ -28,7 +28,7 @@ import functools
 import math
 import re
 import typing
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import (
     Annotated,
@@ -2789,6 +2789,27 @@ class ScenarioDocument(_Node):
                 return False
         return True
 
+    def disabled_entity_ids(self) -> "tuple[str, ...]":
+        """The ids of the non-ego entities whose ``enabled`` is ``false``, in
+        document order: those :func:`~.compiler.compile_document` leaves out
+        (the ego cannot be disabled).  An expression is not ``false``: on a
+        concrete document (:func:`~.parameters.resolve_document`) it is a
+        flag."""
+        return tuple(
+            e.id for e in self.entities if e.kind != "ego" and e.enabled is False
+        )
+
+    def disabled_action_ids(self) -> "tuple[str, ...]":
+        """The ids of the actions :func:`~.compiler.compile_document` leaves
+        out, in document order: those whose ``enabled`` is ``false``, and
+        every action of a disabled entity (:meth:`disabled_entity_ids`)."""
+        entities = self.disabled_entity_ids()
+        return tuple(
+            a.id
+            for a in self.actions
+            if a.enabled is False or action_entity(a) in entities
+        )
+
     @property
     def ego(self) -> Optional[Entity]:
         """Return the ego entity, or ``None`` when the document has none."""
@@ -2949,8 +2970,16 @@ class ScenarioDocument(_Node):
         card's along the route, an arrive-together card's, a spawn or zone
         card's, a condition's place), and its route conditions' (route
         progress, route arrival time).  A card left out (``enabled``
-        false) is not read.  A value that does not parse is left out: the
-        validator reports it.
+        false, or an action of an entity so; :meth:`disabled_action_ids`) is
+        not read, nor are its trigger and waypoint conditions; the
+        assertions are always read.  Read on the document as written, an
+        ``enabled`` expression (``${on}``) is not false: its card is read in
+        every case, as the expansion's ``sweep.route`` and a run that is not
+        expanded read it alike (:meth:`route_search_dict`).  A route row
+        that does not parse as written -- an expression in one of its fields
+        (``ds: ${gap}``) -- gives the ``anchor`` it states; an anchor that is
+        not one is left out: a typo, which the validator reports, or an
+        expression (``junction:${k}:stop``), which no case is searched on.
         """
         from ..route.model import anchor_needs_map  # noqa: PLC0415
         from ..trajectory.authoring import parse_route_vertices  # noqa: PLC0415
@@ -2968,14 +2997,44 @@ class ScenarioDocument(_Node):
             if needs and text not in found:
                 found.append(text)
 
+        def stated_anchor(row: Any) -> Any:
+            # A row that does not parse as written: most often one with an
+            # expression in another field (``ds: ${gap}``), which parses
+            # only once a case resolves it.  Its anchor is read as stated,
+            # so the document as written gives the anchors a case's
+            # concrete one does (an ``anchor`` that is itself an
+            # expression is no anchor, and take() leaves it out).
+            if isinstance(row, Mapping):
+                return row.get("anchor")
+            if isinstance(row, str):
+                stated = [
+                    token.partition("=")[2]
+                    for token in row.replace(",", " ").split()
+                    if token.startswith("anchor=")
+                ]
+                return stated[-1] if stated else None
+            return None
+
         def take_rows(value: Any) -> None:
             if not value:
                 return
-            try:
-                rows = parse_route_vertices(value)
-            except ValueError:
+            if isinstance(value, str):
+                raw_rows: list[Any] = [
+                    line.strip()
+                    for line in value.splitlines()
+                    if line.strip() and not line.strip().startswith("#")
+                ]
+            elif isinstance(value, (list, tuple)):
+                raw_rows = list(value)
+            else:
                 return
-            for row in rows:
+            # Row by row: one that does not parse leaves the others' anchors.
+            for raw_row in raw_rows:
+                try:
+                    (row,) = parse_route_vertices([raw_row])
+                except ValueError:
+                    take(stated_anchor(raw_row))
+                    continue
                 take(row.get("anchor"))
 
         route = self.route
@@ -2986,31 +3045,44 @@ class ScenarioDocument(_Node):
         if route.kerb_pass is not None:
             take(route.kerb_pass.from_anchor)
             take(route.kerb_pass.to_anchor)
-        for action in self.actions:
-            if action.enabled is False:
-                continue
+        left_out = self.disabled_action_ids()
+        kept = [a for a in self.actions if a.id not in left_out]
+        for action in kept:
             params = action.params
             if action.type == "routing":
                 take_rows(params.get("route_vertices"))
             for key in ("position", "partner_position", "route_pose"):
                 take_rows(params.get(key))
-        for root in self.condition_roots():
+        # condition_roots()'s order, without the left-out actions' trees.
+        roots = [a.trigger for a in kept if a.trigger is not None]
+        roots.extend(gate.condition for a in kept for gate in a.advance_conditions)
+        for _verdict, conditions in self.assertions.by_verdict():
+            roots.extend(conditions)
+        for root in roots:
             for node in root.walk():
                 take_rows(node.params.get("route_pose"))
                 if node.type in ("route_progress", "route_arrival_time"):
                     take(node.params.get("anchor"))
         return found
 
-    def route_search_dict(self) -> Optional[dict[str, Any]]:
+    def route_search_dict(
+        self, anchors: "Optional[Sequence[str]]" = None
+    ) -> Optional[dict[str, Any]]:
         """The ``sweep.route`` mapping of this scenario's route search
         (:meth:`RouteSearch.to_sweep_dict`) with the map anchors the
         scenario reads on it (:meth:`route_anchors`) as its ``anchors``:
         a match on which one does not resolve is skipped, by an expansion
-        and by a run alike.  ``None`` without a route search."""
+        and by a run alike.  ``None`` without a route search.
+
+        *anchors*, when given, replaces :meth:`route_anchors`: a run, whose
+        document is a case's concrete one, passes the anchors of the
+        document as written -- those the expansion's ``sweep.route`` has --
+        so that a card whose ``enabled`` expression is false in the case
+        still counts, and the matches skipped agree."""
         if self.route is None:
             return None
         out = self.route.to_sweep_dict()
-        anchors = self.route_anchors()
+        anchors = list(self.route_anchors() if anchors is None else anchors)
         if anchors:
             out["anchors"] = anchors
         return out
