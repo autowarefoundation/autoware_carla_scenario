@@ -1039,7 +1039,7 @@ sets; `street_lights` (and `building_lights`) switch them, `unchanged` by
 default, `on` or `off` for the rest of the run (CARLA's day/night cycle is
 turned off, and a group left `unchanged` then follows the sun as the cycle
 would; a soft world reset after the run loads the map instead). The vehicles
-the TrafficManager drives switch their headlights on themselves
+the TrafficManager drives, but the ego, switch their headlights on themselves
 ([The vehicles' lights](traffic_backends.md#the-vehicles-lights)). A night test
 "without street lights":
 

@@ -61,6 +61,10 @@ class _Actor:
     def set_autopilot(self, enabled: bool, port: int) -> None:
         self.autopilot.append(enabled)
 
+    def get_light_state(self) -> int:
+        """Unlit: the TrafficManager lights it, the fake shows nothing."""
+        return 0
+
 
 class _World:
     def __init__(self, actors: List[_Actor]) -> None:

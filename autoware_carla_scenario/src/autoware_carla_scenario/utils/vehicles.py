@@ -22,6 +22,7 @@ __all__ = [
     "set_siren_lights",
     "set_vehicle_lights",
     "traffic_manager_light_bits",
+    "traffic_manager_transient_bits",
     "vehicle_light_bits",
     "wheel_unit_scale",
     "with_light",
@@ -189,16 +190,19 @@ def vehicle_light_bits() -> tuple[int, int, int, int]:
 def traffic_manager_light_bits() -> int:
     """The bits of CARLA's light state a TrafficManager that manages a
     vehicle's lights (``TrafficManager.update_vehicle_lights``) writes every
-    tick: the position lights, the low and high beams and the fog lights (for
-    the time of day and the weather), the brake lights and the turn
-    indicators (LibCarla's ``VehicleLightStage``).  It leaves the rest -- the
-    siren lights, the interior, ``Reverse`` -- as they are."""
+    tick: the lights it switches with the weather and the time of day, the
+    brake lights and the turn indicators (LibCarla's ``VehicleLightStage``).
+    It leaves the rest -- the siren lights, the interior, ``Reverse`` -- as
+    they are."""
     import typesafe_carla.carla as carla  # noqa: PLC0415
 
     bits = 0
     for light in (
         carla.VehicleLightState.Position,
         carla.VehicleLightState.LowBeam,
+        # Not known for certain to be written by the TrafficManager: kept, so
+        # an action switching the high beams still takes the lights rather
+        # than risk having them put back.
         carla.VehicleLightState.HighBeam,
         carla.VehicleLightState.Fog,
         carla.VehicleLightState.Brake,
@@ -207,6 +211,21 @@ def traffic_manager_light_bits() -> int:
     ):
         bits |= int(light)
     return bits
+
+
+def traffic_manager_transient_bits() -> int:
+    """The bits of :func:`traffic_manager_light_bits` that only show what a
+    vehicle does that moment -- the brake lights and the turn indicators: a
+    TrafficManager that stops switching a vehicle's lights leaves them as they
+    were, so they are switched off then, where the lights it switches with
+    the weather and the time of day are kept."""
+    import typesafe_carla.carla as carla  # noqa: PLC0415
+
+    return (
+        int(carla.VehicleLightState.Brake)
+        | int(carla.VehicleLightState.LeftBlinker)
+        | int(carla.VehicleLightState.RightBlinker)
+    )
 
 
 def with_light(light_state: int, bit: int, setting: str) -> int:

@@ -1178,7 +1178,7 @@ reading them have controls of their own:
 `illumination` probe's `night`; Euro NCAP's night tests are written with
 -30). As the sun sets, CARLA's day/night cycle lights the level's street and
 building lights, and the TrafficManager the headlights of the vehicles it
-drives ([traffic backends](traffic_backends.md#the-vehicles-lights)).
+drives but the ego ([traffic backends](traffic_backends.md#the-vehicles-lights)).
 `environment.street_lights` and `environment.building_lights` (the Set
 Weather card's *Street lights* and *Building lights*, `EnvironmentAction`'s
 `street_lights` and `building_lights`) switch them: `unchanged` (the default)

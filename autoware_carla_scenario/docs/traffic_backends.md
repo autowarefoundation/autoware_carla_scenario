@@ -1243,17 +1243,33 @@ and the backend -- this one or `sumo` -- follows.
 
 Each vehicle the TrafficManager drives has its lights switched by it
 (`TrafficManager.update_vehicle_lights`), so the traffic drives lit at night:
-its position lights and low beams come on with the sun below the horizon, in
-heavy rain and in fog (its fog lights too there), and its brake lights and
-turn indicators show as it brakes and turns (LibCarla's `VehicleLightStage`,
-which reads the world's weather; nothing to set). A vehicle taken off
-autopilot (`release`) keeps the lights it has; resumed, it is lit by the
-TrafficManager again. Lights a scenario switches itself are its own for the
-rest of the run: as a `VehicleLightsAction` or a `TurnIndicatorAction` fires
-on a vehicle, the TrafficManager stops switching that vehicle's lights, which
-it would otherwise put back every tick. An `EmergencyAction` takes nothing:
-the TrafficManager leaves the siren lights (`Special1`) as they are. A vehicle
-the `sumo` backend drives is not lit by SUMO; nor is an ego driven elsewhere.
+its headlights follow the weather and the time of day, as CARLA's
+TrafficManager switches them, and its brake lights and turn indicators show
+as it brakes and turns (LibCarla's `VehicleLightStage`; nothing to set). The
+ego is never lit by it, even on autopilot: its lights are the scenario's or
+its driver's, and its indicators are measured and read
+(`turn_indicator_changes`, `intersection_passing`, NADE's prediction).
+
+A vehicle taken off autopilot (`release`, or a stretch the backend drives
+itself: out of a junction's mouth, the last metres to a goal, held before a
+dead end) keeps its headlights; the brake lights and the indicator the
+TrafficManager left on go out, since nothing else would switch them off.
+Handed back, it is lit by the TrafficManager again.
+
+Lights a scenario switches itself are its own for the rest of the run: as a
+`VehicleLightsAction` or a `TurnIndicatorAction` fires on a vehicle entity,
+the TrafficManager stops switching that vehicle's lights, which it would
+otherwise put back every tick, and the brake lights and indicators it left on
+go out, but for those the action sets. They stay the scenario's for the
+entity, respawned under a new actor or not. An `EmergencyAction` takes
+nothing: the TrafficManager leaves the siren lights (`Special1`) as they are.
+Only an action that claims the lighting domain takes the lights: a custom
+action that calls `set_vehicle_lights` without claiming it has what it sets
+on a TrafficManager vehicle put back. Nor does one aimed at a background
+vehicle, which no entity stands for. Under `sumo`, the scenario's vehicles
+the TrafficManager drives (`scenario_vehicles: traffic_manager`, the
+default) are lit, and taken, as here; SUMO's own vehicles, and those SUMO
+drives, are not lit.
 
 ## Vehicles the TrafficManager must not destroy
 

@@ -366,11 +366,14 @@ class BaseAction(ABC):
                 continue
             if managed == 0:
                 managed = traffic_manager_light_bits()
-            if self._control_bits(domain) & managed == 0:
+            bits = self._control_bits(domain)
+            if bits & managed == 0:
                 continue
-            vehicle = find_vehicle_entity(named)
-            if vehicle is not None:
-                vehicle.take_lights()
+            # Any object may be registered (register_entity): one that is
+            # no BackendDriven has no backend to take its lights from.
+            take = getattr(find_vehicle_entity(named), "take_lights", None)
+            if callable(take):
+                take(bits)
 
     @property
     def _control_name(self) -> str:
