@@ -18,7 +18,6 @@ import {
   type YAMLSeq,
 } from "yaml";
 import { normaliseDocument, type ScenarioDocument } from "./doc";
-import { MODEL_KEY_ORDER } from "./keyOrder";
 import { formatOf, unwrapDocument } from "./migrations";
 import {
   actionSpec,
@@ -112,6 +111,31 @@ function branches(s: JsonSchema | null): { schema: JsonSchema; def?: string }[] 
   return [{ schema: r, def }];
 }
 
+/** The value a branch's property must have (its `const`, or its one `enum`
+ *  value): how a discriminated union's branches tell themselves apart. */
+function fixedValue(s: JsonSchema | undefined): unknown {
+  const { schema: r } = deref(s);
+  if (!r) return undefined;
+  if (r.const !== undefined) return r.const;
+  return Array.isArray(r.enum) && r.enum.length === 1 ? r.enum[0] : undefined;
+}
+
+/** *s*'s branches, the ones *value* is an instance of first: a junction
+ *  segment is a `JunctionSegment`, not the `LaneSegment` listed before it. */
+function branchesFor(
+  s: JsonSchema | null,
+  value: Record<string, unknown> | null,
+): { schema: JsonSchema; def?: string }[] {
+  const all = branches(s);
+  if (!value || all.length < 2) return all;
+  const fits = (b: { schema: JsonSchema }) =>
+    Object.entries(b.schema.properties ?? {}).every(([key, prop]) => {
+      const fixed = fixedValue(prop as JsonSchema);
+      return fixed === undefined || !(key in value) || value[key] === fixed;
+    });
+  return [...all.filter(fits), ...all.filter((b) => !fits(b))];
+}
+
 function typesOf(s: JsonSchema): string[] {
   return Array.isArray(s.type) ? s.type : s.type ? [s.type] : [];
 }
@@ -145,7 +169,7 @@ function childCursor(
     }
     return { mode: "field", field: null };
   }
-  for (const b of branches(c.schema)) {
+  for (const b of branchesFor(c.schema, parent)) {
     const s = b.schema;
     if (typeof key === "string" && key === "params" && b.def && parent) {
       const fields = primitiveFields(b.def, parent.type);
@@ -179,13 +203,16 @@ function primitiveFields(def: string, type: unknown): FieldSpec[] | null {
   return null;
 }
 
-/** The key order of the mapping at `c`: its model's, or its fields'. */
-function keyOrder(c: Cursor): string[] | null {
-  if (c.mode === "fields") return c.fields.map((f) => f.name);
+/** The key order of the mapping at `c`, *value*: its model's field order,
+ *  which is the order of its schema's properties (`editor_schema.py` keeps
+ *  it), as the framework writes a document; null to keep the order it has.
+ *  A primitive's `params` keep theirs: the framework writes them as they were
+ *  read. */
+function keyOrder(c: Cursor, value: Record<string, unknown> | null): string[] | null {
   if (c.mode !== "schema") return null;
-  for (const b of branches(c.schema)) {
-    const name = b.def ?? b.schema.title;
-    if (name && MODEL_KEY_ORDER[name]) return MODEL_KEY_ORDER[name];
+  for (const b of branchesFor(c.schema, value)) {
+    const props = b.schema.properties;
+    if (props && Object.keys(props).length) return Object.keys(props);
   }
   return null;
 }
@@ -208,7 +235,7 @@ export function dumpDocumentYaml(doc: ScenarioDocument): string {
         string,
         unknown
       > | null;
-      const order = keyOrder(cursor);
+      const order = keyOrder(cursor, parent);
       if (order) {
         const rank = (key: unknown) => {
           const i = order.indexOf(String(isScalar(key) ? key.value : key));

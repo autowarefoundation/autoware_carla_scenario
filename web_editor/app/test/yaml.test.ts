@@ -84,4 +84,38 @@ describe("key order", () => {
     expect(keys[keys.length - 1]).toBe("ui");
     expect(text).toMatch(/- id: ego\n {2}kind: ego\n {2}title: Ego/);
   });
+  it("follows the models' fields, the ones the schema lists, newer ones too", () => {
+    const doc = template("starter");
+    const ego = doc.entities[0] as unknown as Record<string, unknown>;
+    // Set last, written where the model has it: after `size`.
+    ego.specified_vehicle = { category: "passenger_car", length_m: 4.9 };
+    expect(dumpDocumentYaml(doc)).toMatch(
+      /\n {2}size: null\n {2}specified_vehicle:\n {4}category: passenger_car\n/,
+    );
+  });
+
+  it("orders a union's value by its own branch: a junction is no lane", () => {
+    const doc = template("starter") as unknown as Record<string, unknown>;
+    doc.route = {
+      segments: [
+        { private: "any", turn: "left", kind: "junction" },
+        { private: "any", shape: "any", kind: "lane" },
+      ],
+    };
+    const text = dumpDocumentYaml(doc as never);
+    const route = text.slice(text.indexOf("\nroute:"));
+    expect(route).toMatch(/- kind: junction\n {4}turn: left\n {4}private: any\n/);
+    expect(route).toMatch(/- kind: lane\n {4}shape: any\n {4}private: any\n/);
+  });
+
+  it("keeps a primitive's params in the order they were read, as the framework does", () => {
+    const doc = template("starter");
+    const node = doc.actions.find((a) => Object.keys(a.params ?? {}).length > 1);
+    if (!node) throw new Error("no action with params");
+    const reversed = Object.fromEntries(Object.entries(node.params).reverse());
+    node.params = reversed;
+    const back = loadDocumentYaml(dumpDocumentYaml(doc));
+    const again = back.actions.find((a) => a.id === node.id);
+    expect(Object.keys(again?.params ?? {})).toEqual(Object.keys(reversed));
+  });
 });
