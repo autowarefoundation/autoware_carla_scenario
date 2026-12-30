@@ -127,10 +127,12 @@ with a `yaw` of its own: they face along the path, a vertex at a stop keeping
 the heading it arrived with, and over the stop the entity turns on the spot to
 the heading it leaves with: at one steady rate over the stop's whole time,
 whether it is written as one pause or as many samples on the same point (a
-recording standing still). In `FOLLOW` mode a vehicle holds its brakes through
-a stop, from the stop's time of arrival to its time of departure, once it is
-within `ARRIVAL_TOLERANCE_M` (1 m) of the point; a shorter pause it drives
-through.
+recording standing still). In `FOLLOW` mode, on a path whose every vertex has
+a time, a vehicle holds its brakes through a stop until the stop's time of
+departure: it starts braking within `ARRIVAL_TOLERANCE_M` (1 m) of the point,
+once full braking would bring it to rest there, and is held wherever that
+braking leaves it (a fast arrival can come to rest past the point). A shorter
+pause it drives through.
 
 Every number of a `MapPose`, a `RelativeLanePose` or a route pose must be
 finite: `nan` and `inf` are refused when the pose is built, a `yaw` or `z`
