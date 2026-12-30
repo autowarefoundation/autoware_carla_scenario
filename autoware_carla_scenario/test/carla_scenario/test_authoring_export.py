@@ -442,6 +442,7 @@ class TestFrameworkPin:
 
         monkeypatch.delenv("SCENARIO_EXPORT_FRAMEWORK_VERSION", raising=False)
         monkeypatch.setattr(module, "_resolve_git_pin", lambda _root: None)
+        monkeypatch.setattr(module, "_installed_from_index", lambda: False)
         with pytest.raises(PinResolutionError):
             resolve_framework_pin()
 
@@ -665,8 +666,69 @@ class TestFrameworkVersionEnv:
 
         monkeypatch.delenv(module.VERSION_ENV, raising=False)
         monkeypatch.setattr(module, "_resolve_git_pin", lambda _root: None)
+        monkeypatch.setattr(module, "_installed_from_index", lambda: False)
         with pytest.raises(PinResolutionError, match="installed from a wheel"):
             resolve_framework_pin()
+
+
+class TestFrameworkFromAnIndex:
+    """A release installed from an index pins itself (``uvx --from ...==X.Y.Z``)."""
+
+    @staticmethod
+    def _installed(
+        monkeypatch: pytest.MonkeyPatch, version: str, *, from_index: bool = True
+    ) -> Any:
+        import autoware_carla_scenario.authoring.framework_pin as module
+
+        monkeypatch.delenv(module.VERSION_ENV, raising=False)
+        monkeypatch.setattr(module, "_resolve_git_pin", lambda _root: None)
+        monkeypatch.setattr(module, "_installed_from_index", lambda: from_index)
+        monkeypatch.setattr(module, "_installed_version", lambda: version)
+        return module
+
+    @pytest.mark.parametrize("version", ["36.6.2", "1.2.3rc1", "1.2.post1"])
+    def test_an_index_release_is_pinned_to_its_version(
+        self, monkeypatch: pytest.MonkeyPatch, version: str
+    ) -> None:
+        self._installed(monkeypatch, version)
+        pin = resolve_framework_pin()
+        assert pin.kind == "version"
+        assert pin.requirement() == f"{DISTRIBUTION}=={version}"
+
+    @pytest.mark.parametrize("version", ["1.2.3.dev0", "1.2.3+local"])
+    def test_a_version_no_release_carries_is_not(
+        self, monkeypatch: pytest.MonkeyPatch, version: str
+    ) -> None:
+        self._installed(monkeypatch, version)
+        with pytest.raises(PinResolutionError, match="Cannot pin"):
+            resolve_framework_pin()
+
+    def test_a_wheel_file_install_is_not(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A wheel built from any commit carries the last release's version."""
+        self._installed(monkeypatch, "36.6.2", from_index=False)
+        with pytest.raises(
+            PinResolutionError, match="not installed from a package index"
+        ):
+            resolve_framework_pin()
+
+    def test_the_variable_and_a_checkout_come_first(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        module = self._installed(monkeypatch, "36.6.2")
+        monkeypatch.setenv(module.VERSION_ENV, "9.9.9")
+        assert resolve_framework_pin().version == "9.9.9"
+        monkeypatch.delenv(module.VERSION_ENV)
+        sentinel = Pin(
+            kind="git", repository="https://example.invalid/r", commit="a" * 40
+        )
+        monkeypatch.setattr(module, "_resolve_git_pin", lambda _root: sentinel)
+        assert resolve_framework_pin() is sentinel
+
+    def test_an_editable_install_records_its_direct_url(self) -> None:
+        """This test environment's framework is an editable checkout: not an index's."""
+        import autoware_carla_scenario.authoring.framework_pin as module
+
+        assert module._installed_from_index() is False
 
 
 class TestGeneratedPackage:
