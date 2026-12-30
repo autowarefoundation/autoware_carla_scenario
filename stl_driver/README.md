@@ -68,7 +68,7 @@ every rule held on 65.8% of steps, and `spec_robustness` said so on the rest.
 
 Built on:
 
-- [`carla_driver_interface`](https://github.com/hakuturu583/carla_driver_interface)
+- [`carla_driver_interface`](https://github.com/autowarefoundation/carla_driver_interface)
   — the policy half of the alpasim-compatible egodriver contract; the CARLA
   half is `autoware_carla_scenario`, next door
 - [`stlcg++`](https://github.com/UW-CTRL/stlcg-plus-plus) — the STL robustness
@@ -431,7 +431,7 @@ The tests worth knowing about:
 Verifying against real CARLA surfaced two bugs in the CARLA runtime that
 `carla_driver_interface` 0.x carried (that runtime now lives in
 autoware_carla_scenario). Both were fixed in
-[PR #3](https://github.com/hakuturu583/carla_driver_interface/pull/3) — before
+[PR #3](https://github.com/autowarefoundation/carla_driver_interface/pull/3) — before
 it, the policy deadlocks at the first red light it stops for:
 
 1. **The traffic-light distance was an unsigned Euclidean distance**, so it

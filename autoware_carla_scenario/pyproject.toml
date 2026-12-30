@@ -145,7 +145,7 @@ dependencies = [
     "pydantic>=2.0.0",
     # Speaks the alpasim `egodriver` gRPC contract to an external driver policy:
     # the contract (vendored protos, geometry, the policy-side server) is
-    # hakuturu583/carla_driver_interface. A range, not a pin: a policy and a
+    # autowarefoundation/carla_driver_interface. A range, not a pin: a policy and a
     # scenario package share an environment whenever the policy accepts this
     # floor or a later 2.x. A policy in another process may be on another
     # major: the contract revision each side declares on the wire

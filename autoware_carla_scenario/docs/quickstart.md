@@ -28,7 +28,7 @@ dependencies = ["autoware-carla-scenario>=28"]
 uv sync
 ```
 
-This also installs [`carla-driver-interface`](https://github.com/hakuturu583/carla_driver_interface)
+This also installs [`carla-driver-interface`](https://github.com/autowarefoundation/carla_driver_interface)
 2.x, the policy side of the gRPC contract (versioned on its own; the framework requires
 `carla-driver-interface>=2.12.0,<3`, so a policy accepting 2.12.0 or a later 2.x shares
 the environment),
