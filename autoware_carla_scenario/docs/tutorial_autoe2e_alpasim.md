@@ -3,7 +3,7 @@
 A policy written for this framework speaks
 [AlpaSim](https://github.com/NVlabs/alpasim)'s own driver contract,
 `egodriver.EgodriverService`, so AlpaSim can drive it too.
-[`carla-driver-interface`](https://github.com/hakuturu583/carla_driver_interface), the
+[`carla-driver-interface`](https://github.com/autowarefoundation/carla_driver_interface), the
 package that serves the policy, has a mode for it, `serve --mode alpasim`, and a command
 that runs the policy in AlpaSim: `alpasim run`.
 
@@ -89,7 +89,8 @@ The first run sets up everything and takes long, 30 minutes on an RTX 3090 with 
 it spent pulling and building images: it clones AlpaSim at the commit
 carla-driver-interface tests with, downloads the nuPlan checkpoint (335 MB), builds the
 policy's image and AlpaSim's, pulls the renderer and downloads the scene, about 2 GB. Later runs reuse
-all of it, from `~/.cache/carla-driver-interface/alpasim` and from Docker.
+all of it, from `~/.cache/carla-driver-interface/alpasim` and from Docker: a second mock
+run took 9 minutes.
 
 It ends by printing the run's directory, `outputs/alpasim/autoe2e_nuplan_alpasim/<time>`.
 The policy's log is in `driver/` there. It should say
@@ -152,7 +153,7 @@ the recorded path. Read what the model does after it has left that path with car
 
 Steps 2 and 3 are also commands of their own, `carla-driver-interface alpasim build-image`
 and `wizard-config`, for an AlpaSim you set up yourself
-([carla-driver-interface's README](https://github.com/hakuturu583/carla_driver_interface#running-a-policy-in-alpasim)).
+([carla-driver-interface's README](https://github.com/autowarefoundation/carla_driver_interface#running-a-policy-in-alpasim)).
 
 ## Running with the HD map
 
