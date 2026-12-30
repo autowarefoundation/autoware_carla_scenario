@@ -1705,3 +1705,195 @@ class TestFollowingReach:
             )
             is None
         )
+
+
+# ---------------------------------------------------------------------------
+# The vehicles' lights (#4462)
+# ---------------------------------------------------------------------------
+
+
+class _LightingTrafficManager(_TrafficManager):
+    """A TrafficManager that records each ``update_vehicle_lights``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        #: (actor id, on) of every call, in order.
+        self.lights: List[Tuple[int, bool]] = []
+
+    def update_vehicle_lights(self, actor: Any, do_update: bool) -> None:
+        self.lights.append((actor.id, do_update))
+
+
+class _LitActor(_Actor):
+    """A vehicle with a role name and a light state, as a lighting action
+    finds and switches it."""
+
+    def __init__(self, actor_id: int, role_name: str) -> None:
+        super().__init__(actor_id)
+        self.attributes = {"role_name": role_name}
+        self.type_id = "vehicle.tesla.model3"
+        self.light_state = 0
+
+    def get_light_state(self) -> int:
+        return self.light_state
+
+    def set_light_state(self, state: int) -> None:
+        self.light_state = int(state)
+
+
+class _DrivenStandIn(BackendDriven):
+    """A vehicle entity the backend drives: its actor, nothing else."""
+
+    def __init__(self, actor: Any) -> None:
+        self.actor = actor
+
+
+def _lit_backend() -> Tuple[TrafficManagerBackend, _LightingTrafficManager]:
+    tm = _LightingTrafficManager()
+    client: Any = _Client(tm)
+    return TrafficManagerBackend(client=client), tm
+
+
+def _lit_world(*actors: _Actor) -> Any:
+    """A world holding *actors*, as the backend reads it."""
+    return _World(list(actors))
+
+
+class TestTrafficManagerLights:
+    """The TrafficManager lights the vehicles it drives, at night, in fog and
+    in heavy rain, unless the scenario switches their lights itself."""
+
+    def test_every_vehicle_handed_over_is_lit_by_it(self) -> None:
+        backend, tm = _lit_backend()
+        backend.start(_lit_world(_Actor(1), _Actor(2)))
+        assert tm.lights == [(1, True), (2, True)]
+
+    def test_a_vehicle_driven_elsewhere_is_not(self) -> None:
+        backend, tm = _lit_backend()
+        backend.start(_lit_world(_Actor(1), _Actor(2)), skip_actor_ids={1})
+        assert tm.lights == [(2, True)]
+
+    def test_released_it_is_left_as_it_is_and_resumed_lit_again(self) -> None:
+        npc = _Actor(2)
+        backend, tm = _lit_backend()
+        backend.start(_lit_world(npc))
+        backend.release(_stand_in(npc), _lit_world())
+        assert tm.lights == [(2, True), (2, False)]
+        assert backend._lit == set()
+        backend.resume(_stand_in(npc), _lit_world())
+        assert tm.lights == [(2, True), (2, False), (2, True)]
+        assert backend._lit == {2}
+
+    def test_released_before_start_it_is_never_lit(self) -> None:
+        npc = _Actor(2)
+        backend, tm = _lit_backend()
+        backend.release(_stand_in(npc), _lit_world())
+        backend.start(_lit_world(npc))
+        assert tm.lights == []
+
+    def test_lights_the_scenario_takes_are_never_lit_by_it_again(self) -> None:
+        npc = _Actor(2)
+        backend, tm = _lit_backend()
+        backend.start(_lit_world(npc))
+        backend.take_lights(_stand_in(npc))
+        assert tm.lights == [(2, True), (2, False)]
+        backend.release(_stand_in(npc), _lit_world())
+        backend.resume(_stand_in(npc), _lit_world())
+        # Taking them twice says nothing more.
+        backend.take_lights(_stand_in(npc))
+        assert tm.lights == [(2, True), (2, False)]
+        assert npc.autopilot[-1] == (True, backend.port)
+
+    def test_lights_taken_before_start_are_never_lit(self) -> None:
+        npc = _Actor(2)
+        backend, tm = _lit_backend()
+        backend.take_lights(_stand_in(npc))
+        backend.start(_lit_world(npc))
+        assert tm.lights == []
+        assert npc.autopilot == [(True, backend.port)]
+
+    def test_a_new_run_forgets_the_lights_taken(self) -> None:
+        npc = _Actor(2)
+        backend, tm = _lit_backend()
+        backend.start(_lit_world(npc))
+        backend.take_lights(_stand_in(npc))
+        backend.close()
+        assert backend._lit == set()
+        assert backend._own_lights == set()
+        backend.start(_lit_world(npc))
+        assert tm.lights[-1] == (2, True)
+
+    def test_a_manager_that_cannot_light_is_asked_once(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A stand-in with no ``update_vehicle_lights``: driven all the same."""
+        actors = [_Actor(1), _Actor(2)]
+        client: Any = _Client()
+        backend = TrafficManagerBackend(client=client)
+        with caplog.at_level(logging.DEBUG):
+            backend.start(_lit_world(*actors))
+        assert [a.autopilot for a in actors] == [[(True, backend.port)]] * 2
+        said = [r for r in caplog.records if "update_vehicle_lights" in r.message]
+        assert len(said) == 1
+        assert said[0].levelno == logging.DEBUG
+        assert backend._lit == set()
+
+    def test_the_base_backend_takes_them_quietly(self) -> None:
+        assert NullTrafficBackend().take_lights(_stand_in(_Actor(2))) is None  # type: ignore[func-returns-value]
+
+
+class TestLightingActionsTakeTheLights:
+    """A lighting action keeps what it set: the TrafficManager stops lighting
+    the vehicle, but for its siren lights, which it never switches."""
+
+    @pytest.fixture
+    def driven(self) -> Iterator[Tuple[_LitActor, _LightingTrafficManager, Any]]:
+        from autoware_carla_scenario.actions.base import reset_control_slots
+        from autoware_carla_scenario.entity.registry import (
+            register_vehicle_entity,
+            unregister_entity,
+        )
+
+        reset_control_slots()
+        actor = _LitActor(2, "npc1")
+        backend, tm = _lit_backend()
+        entity = _DrivenStandIn(actor)
+        entity.set_traffic_backend(backend)
+        register_vehicle_entity("npc1", entity)
+        backend.start(_lit_world(actor))
+        # The world a lighting action looks its vehicle up in.
+        world = SimpleNamespace(get_actors=lambda: [actor])
+        try:
+            yield actor, tm, world
+        finally:
+            unregister_entity("npc1")
+            reset_control_slots()
+
+    def test_the_headlights_switched_are_the_scenario_s(self, driven: Any) -> None:
+        from autoware_carla_scenario import VehicleLightsAction
+
+        actor, tm, world = driven
+        VehicleLightsAction("npc1", low_beam="off").tick(world, 0.0)
+        assert tm.lights == [(2, True), (2, False)]
+
+    def test_so_are_the_indicators(self, driven: Any) -> None:
+        from autoware_carla_scenario import TurnIndicatorAction, TurnIndicatorState
+
+        actor, tm, world = driven
+        TurnIndicatorAction("npc1", TurnIndicatorState.LEFT).tick(world, 0.0)
+        assert tm.lights == [(2, True), (2, False)]
+
+    def test_lights_left_unchanged_take_nothing(self, driven: Any) -> None:
+        from autoware_carla_scenario import VehicleLightsAction
+
+        actor, tm, world = driven
+        VehicleLightsAction("npc1").tick(world, 0.0)
+        assert tm.lights == [(2, True)]
+
+    def test_the_siren_lights_take_nothing(self, driven: Any) -> None:
+        """The TrafficManager never switches them (``Special1``)."""
+        from autoware_carla_scenario import EmergencyAction
+
+        actor, tm, world = driven
+        EmergencyAction("npc1").tick(world, 0.0)
+        assert tm.lights == [(2, True)]

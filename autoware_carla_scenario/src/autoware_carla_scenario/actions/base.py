@@ -346,6 +346,31 @@ class BaseAction(ABC):
         runs = self._until is not None or self.reissues_while_running
         for stopped in _SLOTS.take(self, claims, at, runs):
             stopped._stop_overridden(world, self._control_name)
+        self._take_lights(claims)
+
+    def _take_lights(self, claims: list[tuple[str, ControlDomain]]) -> None:
+        """Tell the traffic backend of each vehicle of *claims* whose lights
+        the action switches -- those a backend may switch too
+        (:func:`~autoware_carla_scenario.utils.vehicles.traffic_manager_light_bits`)
+        -- that they are the scenario's from now on
+        (:meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.take_lights`):
+        the lights a lighting action sets stay so until set again, which a
+        TrafficManager lighting the vehicle would undo the next tick.  The
+        siren lights alone take nothing: no backend switches them."""
+        from ..entity.registry import find_vehicle_entity  # noqa: PLC0415
+        from ..utils.vehicles import traffic_manager_light_bits  # noqa: PLC0415
+
+        managed = 0
+        for named, domain in claims:
+            if domain != ControlDomain.LIGHTING:
+                continue
+            if managed == 0:
+                managed = traffic_manager_light_bits()
+            if self._control_bits(domain) & managed == 0:
+                continue
+            vehicle = find_vehicle_entity(named)
+            if vehicle is not None:
+                vehicle.take_lights()
 
     @property
     def _control_name(self) -> str:

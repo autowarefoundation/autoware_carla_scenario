@@ -30,7 +30,10 @@ class VehicleLightsAction(BaseAction):
     as they are, as :class:`~.turn_indicator.TurnIndicatorAction` leaves the beams: an
     indicator turned on later does not put the beams out.  The lights stay so
     until set again; nothing the framework runs rewrites them, an ego that
-    commands its own indicators (Autoware, ROS 2, a driver policy) included.
+    commands its own indicators (Autoware, ROS 2, a driver policy) included,
+    nor the TrafficManager, which lights the vehicles it drives but stops
+    lighting this one as the action fires
+    (:meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.take_lights`).
     What a camera sees: CARLA renders a light only where the blueprint has it.
     CARLA has one fog light bit, for the front and the rear fog lights
     together.

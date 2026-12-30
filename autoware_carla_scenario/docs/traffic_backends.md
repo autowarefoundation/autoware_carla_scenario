@@ -1239,6 +1239,22 @@ visibility and the time of day ([The weather and the sun](odd.md)) give what
 drivers see, worked out before the run, or its `visibility` knob names it,
 and the backend -- this one or `sumo` -- follows.
 
+### The vehicles' lights
+
+Each vehicle the TrafficManager drives has its lights switched by it
+(`TrafficManager.update_vehicle_lights`), so the traffic drives lit at night:
+its position lights and low beams come on with the sun below the horizon, in
+heavy rain and in fog (its fog lights too there), and its brake lights and
+turn indicators show as it brakes and turns (LibCarla's `VehicleLightStage`,
+which reads the world's weather; nothing to set). A vehicle taken off
+autopilot (`release`) keeps the lights it has; resumed, it is lit by the
+TrafficManager again. Lights a scenario switches itself are its own for the
+rest of the run: as a `VehicleLightsAction` or a `TurnIndicatorAction` fires
+on a vehicle, the TrafficManager stops switching that vehicle's lights, which
+it would otherwise put back every tick. An `EmergencyAction` takes nothing:
+the TrafficManager leaves the siren lights (`Special1`) as they are. A vehicle
+the `sumo` backend drives is not lit by SUMO; nor is an ego driven elsewhere.
+
 ## Vehicles the TrafficManager must not destroy
 
 CARLA's TrafficManager destroys a vehicle it drives in two cases, with no

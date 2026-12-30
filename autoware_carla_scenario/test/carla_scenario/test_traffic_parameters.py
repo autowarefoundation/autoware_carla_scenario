@@ -475,14 +475,18 @@ def test_the_traffic_manager_without_parameters_sets_nothing_more() -> None:
     client = _Client()
     backend = TrafficManagerBackend(client=client)
     backend.prepare(TrafficContext(client=client, random_seed=1))
-    backend.start(_World([_Actor(1)]))
-    # The global percentage is LibCarla's own default (0), set, not assumed.
+    actor = _Actor(1)
+    backend.start(_World([actor]))
+    # The global percentage is LibCarla's own default (0), set, not assumed;
+    # the lights of the vehicle it drives are its to switch (#4462).
     assert {name for name, _ in client.tm.calls} == {
         "set_synchronous_mode",
         "set_random_device_seed",
         "global_percentage_speed_difference",
+        "update_vehicle_lights",
     }
     assert client.tm.called("global_percentage_speed_difference") == [(0.0,)]
+    assert client.tm.called("update_vehicle_lights") == [(actor, True)]
     assert "vehicles" not in backend.describe()
 
 

@@ -21,6 +21,7 @@ __all__ = [
     "release_vehicle",
     "set_siren_lights",
     "set_vehicle_lights",
+    "traffic_manager_light_bits",
     "vehicle_light_bits",
     "wheel_unit_scale",
     "with_light",
@@ -183,6 +184,29 @@ def vehicle_light_bits() -> tuple[int, int, int, int]:
         int(carla.VehicleLightState.Position),
         int(carla.VehicleLightState.Fog),
     )
+
+
+def traffic_manager_light_bits() -> int:
+    """The bits of CARLA's light state a TrafficManager that manages a
+    vehicle's lights (``TrafficManager.update_vehicle_lights``) writes every
+    tick: the position lights, the low and high beams and the fog lights (for
+    the time of day and the weather), the brake lights and the turn
+    indicators (LibCarla's ``VehicleLightStage``).  It leaves the rest -- the
+    siren lights, the interior, ``Reverse`` -- as they are."""
+    import typesafe_carla.carla as carla  # noqa: PLC0415
+
+    bits = 0
+    for light in (
+        carla.VehicleLightState.Position,
+        carla.VehicleLightState.LowBeam,
+        carla.VehicleLightState.HighBeam,
+        carla.VehicleLightState.Fog,
+        carla.VehicleLightState.Brake,
+        carla.VehicleLightState.LeftBlinker,
+        carla.VehicleLightState.RightBlinker,
+    ):
+        bits |= int(light)
+    return bits
 
 
 def with_light(light_state: int, bit: int, setting: str) -> int:

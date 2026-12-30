@@ -837,6 +837,10 @@ in parts, by the bits of CARLA's light state each action writes: two lighting
 actions conflict only where those bits meet, so headlights and an indicator
 switched in the same tick both apply, while two indicator actions, or two
 `VehicleLightsAction`s switching the same light, in one tick conflict (#4441).
+A lighting action that switches lights a TrafficManager switches too (any but
+the siren's) also has the run's traffic backend leave the vehicle's lights to
+the scenario from then on (`TrafficBackend.take_lights`;
+[The vehicles' lights](traffic_backends.md#the-vehicles-lights)).
 
 | Action | Domains of its entity |
 |---|---|
