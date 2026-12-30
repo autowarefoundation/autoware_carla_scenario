@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Optional
 from unittest.mock import MagicMock
 
@@ -152,6 +153,16 @@ class TestProgressDetail:
         assert motion.still_since == 4.0
         _track_progress(motion, 1.0, 6.0, 1.0)
         assert motion.still_since is None
+
+    def test_a_nan_speed_does_not_stop_the_ego_moving(self) -> None:
+        """One NaN speed adds nothing to how far the ego has driven, rather
+        than leave it NaN, which read as never having moved (#4486)."""
+        motion = _Progress()
+        _track_progress(motion, math.nan, 0.05, 0.05)
+        for i in range(1, 20):
+            _track_progress(motion, 10.0, 0.05 * (i + 1), 0.05)
+        assert motion.travelled_m == pytest.approx(9.5)
+        assert motion.moved
 
 
 class TestTheFailureARunRecords:

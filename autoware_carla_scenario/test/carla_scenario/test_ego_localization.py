@@ -27,6 +27,7 @@ from autoware_carla_scenario.autoware_bridge.ros_bridge.client import (
     LocalizationForwarder,
     ScenarioBridgeClient,
 )
+from autoware_carla_scenario.conditions import ComparisonRule, MetricCondition
 from autoware_carla_scenario.constants import EGO_ROLE_NAME
 from autoware_carla_scenario.ego_localization import (
     TRUTH_SLACK_S,
@@ -226,6 +227,78 @@ def test_without_the_world_s_clock_nothing_is_compared() -> None:
 
     for key in LOCALIZATION_METRICS:
         assert series[key].values == [None, None, None]
+
+
+def _off_by(i: int, metres: float) -> LocalizationEstimate:
+    """The estimate in tick *i* of :func:`_drive`, *metres* to the left of
+    the ego's ``base_link`` (1.5 m behind its origin) at its stamp."""
+    return LocalizationEstimate(100.0 + 0.05 * i, 0.5 * i - 1.5, metres, 0.0, 0.0, -1.5)
+
+
+def _judged(key: str, value: float, series: Any) -> Any:
+    condition = MetricCondition(
+        key, ComparisonRule.GREATER_THAN, value, label=f"{key} > {value}"
+    )
+    metric = series[key]
+    return condition.judge(metric.times, metric.values, metric.times[-1])
+
+
+@pytest.mark.parametrize("field", ["x", "y", "yaw"])
+@pytest.mark.parametrize("broken", [math.nan, math.inf])
+def test_a_broken_estimate_fails_the_run_loudly(field: str, broken: float) -> None:
+    """An estimate gone NaN (a diverged EKF) reads ``inf`` off, which fails
+    any ``>`` rule, rather than nothing, which passes it as clear (#4486)."""
+    estimates = {i: _off_by(i, 0.1) for i in range(20)}
+    for i in range(20, 40):
+        good = _off_by(i, 0.1)
+        estimates[i] = LocalizationEstimate(
+            good.stamp_s,
+            broken if field == "x" else good.x,
+            broken if field == "y" else good.y,
+            good.z,
+            broken if field == "yaw" else good.yaw,
+            good.base_link_offset_m,
+        )
+
+    series = evaluate_metrics(_drive(estimates, 40), None, list(LOCALIZATION_METRICS))
+
+    for key in (
+        LOCALIZATION_ERROR_M,
+        LOCALIZATION_LATERAL_ERROR_M,
+        LOCALIZATION_LONGITUDINAL_ERROR_M,
+        LOCALIZATION_YAW_ERROR_DEG,
+    ):
+        assert series[key].values[20:] == [math.inf] * 20
+    assert series[LOCALIZATION_ERROR_M].values[:20] == pytest.approx([0.1] * 20)
+    assert series[LOCALIZATION_AGE_S].values[20:] == pytest.approx([0.0] * 20, abs=1e-9)
+    assert _judged(LOCALIZATION_ERROR_M, 1.0, series) is not None
+    assert _judged(LOCALIZATION_YAW_ERROR_DEG, 5.0, series) is not None
+
+
+def test_a_finite_estimate_reads_as_it_did() -> None:
+    """The guard on a broken estimate leaves a finite one's reading as it
+    was: off by 0.1 m across, 2 degrees, and clear of a 1 m rule."""
+    estimate = LocalizationEstimate(100.0, -1.5, 0.1, 0.0, 2.0, -1.5)
+    reading = localization_reading(estimate, (0.0, 0.0, 0.0), 100.05)
+    assert reading.position_m == pytest.approx(0.1)
+    assert reading.lateral_m == pytest.approx(0.1)
+    assert reading.longitudinal_m == pytest.approx(0.0, abs=1e-12)
+    assert reading.yaw_deg == pytest.approx(2.0)
+    assert reading.age_s == pytest.approx(0.05)
+
+    clean = {i: _off_by(i, 0.1) for i in range(40)}
+    series = evaluate_metrics(_drive(clean, 40), None, list(LOCALIZATION_METRICS))
+    assert series[LOCALIZATION_ERROR_M].values == pytest.approx([0.1] * 40)
+    assert _judged(LOCALIZATION_ERROR_M, 1.0, series) is None
+    assert _judged(LOCALIZATION_YAW_ERROR_DEG, 5.0, series) is None
+
+
+def test_a_broken_estimate_without_a_truth_still_reads_nothing() -> None:
+    """No ground truth at its stamp is no reading, broken estimate or not."""
+    estimate = LocalizationEstimate(100.0, math.nan, 0.0, 0.0, 0.0, -1.5)
+    reading = localization_reading(estimate, None, 100.0)
+    assert reading.position_m is None
+    assert reading.yaw_deg is None
 
 
 def test_the_replay_leaves_no_reading_behind() -> None:

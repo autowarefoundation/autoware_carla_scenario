@@ -1031,6 +1031,8 @@ class _Reversals:
         self.high = -math.inf
 
     def add(self, value: float) -> None:
+        if not math.isfinite(value):
+            return  # A broken reading turns nothing back.
         if self.heading == 0:
             self.low = min(self.low, value)
             self.high = max(self.high, value)
@@ -1179,7 +1181,8 @@ def track_ego_motion(world: "carla.World", elapsed: float) -> None:
     The replay of a run's frames calls it every frame, in order (the live run
     tracks only the ego's progress, :func:`track_ego_progress`); a frame at
     the time of the last one adds nothing.  Off the driving lanes, and in a junction, the ego has no lane
-    to drift across, and its drift holds until it is back on one.  Another ego starts the motion
+    to drift across, and its drift holds until it is back on one; it holds
+    too for a frame whose velocity is not finite.  Another ego starts the motion
     anew.
     """
     ego = _tracked_ego(world)
@@ -1191,7 +1194,7 @@ def track_ego_motion(world: "carla.World", elapsed: float) -> None:
         motion.ego_id = ego.id
         _MOTION[0] = motion
     last = motion.at
-    if last is not None and elapsed <= last:
+    if not math.isfinite(elapsed) or (last is not None and elapsed <= last):
         return
     motion.at = elapsed
     try:
@@ -1229,7 +1232,11 @@ def track_ego_motion(world: "carla.World", elapsed: float) -> None:
             if math.cos(yaw - math.radians(transform.rotation.yaw)) < 0.0:
                 yaw += math.pi
             across = -velocity.x * math.sin(yaw) + velocity.y * math.cos(yaw)
-            motion.lateral += across * (elapsed - last)
+            drift = across * (elapsed - last)
+            # A velocity that is not finite holds the drift for the frame, as
+            # off the lanes, rather than leave it NaN for the rest of the run.
+            if math.isfinite(drift):
+                motion.lateral += drift
     motion.lateral_reversals.add(motion.lateral)
     start = elapsed - _WOBBLE_WINDOW_S
     while motion.window and motion.window[0][0] < start:
@@ -1311,7 +1318,9 @@ def _track_progress(
 ) -> None:
     """Note how far the ego, going at *speed* (m/s) for the *dt* s up to
     *elapsed*, has driven, and since when it has stood still."""
-    progress.travelled_m += speed * dt
+    step = speed * dt
+    if math.isfinite(step):  # A broken speed adds nothing, rather than NaN.
+        progress.travelled_m += step
     if progress.travelled_m >= _MOVED_M:
         progress.moved = True
     if speed >= _STILL_MPS:
