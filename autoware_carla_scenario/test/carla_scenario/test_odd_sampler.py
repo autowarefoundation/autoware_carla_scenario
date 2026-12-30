@@ -3150,6 +3150,105 @@ def test_the_causes_of_the_visibility_follow_the_environment_rules(
     )
 
 
+def _chained_visibility_rules(path: Path) -> Path:
+    """Rules whose visibility reads no cause but the light: the fog bounds it
+    through CARLA's fog density, the rain through the road's wetness, which
+    the precipitation the rainfall rate gives is worked out into."""
+    path.write_text(
+        "version: 3\ntaxonomy: {bundled: default}\nquantities:\n"
+        "  visibility:\n    combine: min\n    parts:\n"
+        "      fog:\n        at: {carla_fog_density: [0, 50, 100]}\n"
+        "        uniform: {low: [250, 80, 10], high: [400, 120, 20]}\n"
+        "      rain:\n        at: {carla_wetness: [0, 100]}\n"
+        "        uniform: {low: [250, 60], high: [400, 90]}\n"
+    )
+    return path
+
+
+# A cause the visibility reads through another quantity -- the fog through
+# CARLA's fog density -- has the run derive a visibility as one it reads
+# itself does (#4465).
+@pytest.mark.parametrize(
+    ("key", "drawn"),
+    [
+        ("environment.fog_visibility_range_m", True),
+        ("environment.rainfall_rate_mm_h", True),
+        ("environment.wind_speed_kmh", False),
+    ],
+)
+def test_a_cause_of_the_visibility_through_a_quantity_draws_its_quantile(
+    tmp_path: Path, key: str, drawn: bool
+) -> None:
+    from openodd import ParameterSpace
+
+    values = {key: 20.0}
+    sampler, _search, _count = search_from_config(
+        {"count": 2, "seed": 1},
+        odd=_weather_odd(),
+        environment_rules=str(_chained_visibility_rules(tmp_path / "chain.yaml")),
+        config_value=values.get,
+    )
+
+    assert ("quantile(visibility_quantile)" in ParameterSpace.of(sampler).names) is (
+        drawn
+    )
+    for case in sampler.sample(2):
+        assert (
+            any(
+                o.startswith("environment.visibility_quantile=") for o in case.overrides
+            )
+            is drawn
+        )
+
+
+def test_a_fog_odd_draws_the_visibility_quantile_through_the_fog_density(
+    tmp_path: Path,
+) -> None:
+    from openodd import ParameterSpace
+
+    from autoware_carla_scenario.odd import probes
+
+    fog = OddDefinition(
+        "fog",
+        [
+            OddAttribute(
+                "environment.fog_visibility_range_m",
+                probes.fog_visibility_range_m,
+                unit="m",
+                buckets=[15, 50, 450],
+            )
+        ],
+    )
+    sampler, _search, _count = search_from_config(
+        {"count": 2, "seed": 1},
+        odd=fog,
+        environment_rules=str(_chained_visibility_rules(tmp_path / "chain.yaml")),
+    )
+
+    assert "quantile(visibility_quantile)" in ParameterSpace.of(sampler).names
+    for case in sampler.sample(2):
+        assert "visibility_quantile" in case.quantities
+
+
+def test_carlas_fields_alone_draw_no_visibility_quantile_through_a_chain(
+    tmp_path: Path,
+) -> None:
+    from openodd import ParameterSpace
+
+    # The ODD's rain and illumination set CARLA's precipitation and sun, which
+    # the chained visibility reads through the wetness: no cause is named, so
+    # no visibility follows, and no quantile is drawn.
+    sampler, _search, _count = search_from_config(
+        {"count": 2, "seed": 1},
+        odd=_weather_odd(),
+        environment_rules=str(_chained_visibility_rules(tmp_path / "chain.yaml")),
+    )
+
+    assert "quantile(visibility_quantile)" not in ParameterSpace.of(sampler).names
+    for case in sampler.sample(2):
+        assert "visibility_quantile" not in case.quantities
+
+
 def test_the_default_odd_draws_the_visibility_quantile() -> None:
     from openodd import ParameterSpace
 

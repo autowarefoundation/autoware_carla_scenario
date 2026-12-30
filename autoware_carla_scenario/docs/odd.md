@@ -1611,7 +1611,8 @@ it whatever the conditions. A `sweep.odd_sample` draws the quantile for every
 case, as it draws the grip -- a parameter of the case,
 `quantile(visibility_quantile)`, which the flaky search moves -- so the ODD's rainfall rate, fog visibility and
 time of day are what shorten it: a night case's drivers see 50-150 m, a
-thick-fog case's 12-18 m. `visibility: false` in the `odd_sample` leaves every
+thick-fog case's (a fog visibility of 15-50 m) 12-60 m -- 12-18 m in a 15 m
+fog, 40-60 m in a 50 m one. `visibility: false` in the `odd_sample` leaves every
 case at the median (read as `tire_friction` is,
 [strictly](usage.md#the-switches)). An ODD that names the visibility itself
 (the `visibility` probe) sets it through its own knob,
@@ -1623,7 +1624,10 @@ starts with none, whatever the last left. So a `sweep.odd_sample` draws the
 quantile only where the case, the sweep or the scenario's config (or the
 run's own overrides) sets a condition the rules' `visibility` reads -- with the
 bundled rules, `rainfall_rate_mm_h`, `fog_visibility_range_m` or
-`time_of_day`; with `environment.rules`, whichever its `visibility` reads.
+`time_of_day`; with `environment.rules`, whichever its `visibility` reads,
+directly or through the quantities it reads: a visibility bounded by
+`carla_fog_density` follows the fog visibility the density is worked out
+from (#4465).
 An ODD of CARLA's own weather fields alone (`rain`, `illumination`) names
 none, so its cases get no visibility quantile and the flaky search no
 `quantile(visibility_quantile)`: one would be recorded and searched over

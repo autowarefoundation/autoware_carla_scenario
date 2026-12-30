@@ -50,7 +50,8 @@ How far drivers see follows the conditions the same way (the weather rules'
 ``visibility``): night, rain and fog shorten it.  Each case is given where in that range its visibility
 is, ``environment.visibility_quantile`` (``quantile(visibility_quantile)``),
 drawn the same way -- but only where the case, the sweep or the config sets a cause
-the rules' ``visibility`` reads (:func:`_visibility_cause_keys`): without one
+the rules' ``visibility`` reads, directly or through the quantities it reads
+(:func:`_visibility_cause_keys`): without one
 the run derives no visibility, and the quantile would place nothing (#3391);
 ``visibility: false`` in the sweep leaves it at the middle.  A
 traffic backend that models drivers' sight (``sumo``) holds its traffic to
@@ -90,6 +91,7 @@ from ..route.model import _whole_number
 from ..seed import DEFAULT_SEED, check_seed
 from ..value_text import shown
 from ..weather_inputs import CAUSE_SETTINGS
+from ..weather_rules import _ancestors
 from openodd import Rules, RulesError
 
 from .backend import (
@@ -926,14 +928,16 @@ QUANTILE_DRAWS = (
 def _visibility_cause_keys(backend: CarlaBackend) -> list[str]:
     """The ``environment`` keys of the causes (:data:`CAUSE_SETTINGS`)
     *backend*'s active rules give the visibility from: those its
-    ``visibility`` reads, which a run's
+    ``visibility`` reads, directly or through the quantities it reads in
+    turn (a custom file's visibility bounded by CARLA's fog density follows
+    the fog, #4465), which a run's
     :func:`~autoware_carla_scenario.weather_rules.resolve_environment`
     derives it from (no visibility follows from any other).  None where the
     rules give no visibility."""
     rules = backend.active_rules
     if rules is None or "visibility" not in rules.order:
         return []
-    reads = set(rules.inputs("visibility"))
+    reads = _ancestors(rules, "visibility")
     return [
         f"environment.{setting}"
         for setting, cause in CAUSE_SETTINGS.items()
