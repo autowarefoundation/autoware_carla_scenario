@@ -516,3 +516,361 @@ def test_a_route_case_is_on_its_spawn_not_a_grid_lanelet_key() -> None:
     assert case_lanelet(["npc.lanelet_id=7", "other.lanelet_id=8"]) == 7
     assert case_lanelet(["npc.lanelet_id=x"]) is None
     assert case_lanelet(["ego.spawn_s=1.0"]) is None
+
+
+# -- a key the config interpolates (#4481) ---------------------------------------
+
+_EGO = "scenario.ego_speed_kmh"
+_LEAD = "scenario.lead_speed_kmh"
+
+
+def _interpolated_config(**sweep: Any) -> Any:
+    """A config whose lead speed is interpolated from the ego speed, which
+    the sweep enumerates (the issue's)."""
+    from omegaconf import OmegaConf
+
+    return OmegaConf.create(
+        {
+            "seed": 1,
+            "scenario": {
+                "name": "s",
+                "case_tags": [],
+                "ego_speed_kmh": 10,
+                "lead_speed_kmh": "${scenario.ego_speed_kmh}",
+            },
+            "sweep": {"constraints": {_EGO: _values(10, 40)}, **sweep},
+        }
+    )
+
+
+def test_a_tag_reads_an_interpolated_key_as_the_case_runs_it() -> None:
+    from autoware_carla_scenario.sweeper.expand import expand_config
+
+    cfg = _interpolated_config(tags={"fast_lead": f"{_LEAD} >= 30"})
+    assert expand_config(cfg) == [
+        [f"{_EGO}=10", "scenario.case_tags=[]"],
+        [f"{_EGO}=40", "scenario.case_tags=[fast_lead]"],
+    ]
+
+
+def test_a_relation_reads_an_interpolated_key_as_the_case_runs_it() -> None:
+    from autoware_carla_scenario.sweeper.expand import expand_config
+
+    cfg = _interpolated_config(relations=[f"{_LEAD} >= 30"])
+    assert expand_config(cfg) == [[f"{_EGO}=40"]]
+
+
+def test_a_derived_term_reads_an_interpolated_key_as_the_case_runs_it() -> None:
+    from autoware_carla_scenario.sweeper.expand import expand_config
+
+    cfg = _interpolated_config(derived={"scenario.gap_m": f"{_LEAD} / 3.6 * 2"})
+    assert expand_config(cfg) == [
+        [f"{_EGO}=10", "scenario.gap_m=5.555555556"],
+        [f"{_EGO}=40", "scenario.gap_m=22.222222222"],
+    ]
+
+
+def test_a_derived_term_reads_one_interpolated_from_an_earlier_derived_key() -> None:
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.sweeper.expand import config_lookup
+
+    cfg = OmegaConf.create({"a": {"lead": "${a.base}", "base": 0}})
+    sweep = {
+        "constraints": {_V: _values(10, 20)},
+        "derived": {"a.base": f"{_V} * 2", "a.gap": "a.lead + 1"},
+    }
+    cases = expand_sweep(sweep, None, config_value=config_lookup(cfg))
+    assert [_value(c, "a.gap") for c in cases] == ["21", "41"]
+    # From a later derived key, its value is not yet the combination's.
+    sweep["derived"] = {"a.gap": "a.lead + 1", "a.base": f"{_V} * 2"}
+    with pytest.raises(
+        ValueError,
+        match=r"sweep\.derived\.a\.gap reads a\.lead, which the config "
+        r"interpolates from a\.base",
+    ):
+        expand_sweep(sweep, None, config_value=config_lookup(cfg))
+
+
+def test_a_tag_reads_an_interpolated_key_a_distribution_draws_for() -> None:
+    from autoware_carla_scenario.sweeper.expand import expand_config
+
+    cfg = _interpolated_config(tags={"fast_lead": f"{_LEAD} >= 30"})
+    cfg.sweep.constraints = {_EGO: [{"type": "uniform", "low": 0, "high": 60}]}
+    cfg.sweep.samples = 20
+    cases = expand_config(cfg)
+    assert cases == expand_config(cfg)  # deterministic
+    for case in cases:
+        fast = float(_value(case, _EGO)) >= 30
+        assert _value(case, "scenario.case_tags") == ("[fast_lead]" if fast else "[]")
+    assert {_value(c, "scenario.case_tags") for c in cases} == {"[]", "[fast_lead]"}
+
+
+@pytest.mark.parametrize(
+    ("section", "reader"),
+    [
+        ({"relations": [f"{_LEAD} >= 30"]}, r"sweep\.relations"),
+        ({"derived": {"scenario.gap_m": f"{_LEAD} * 2"}}, r"sweep\.derived\.\S+"),
+    ],
+)
+def test_reading_a_key_interpolated_from_a_drawn_one_is_refused(
+    section: dict[str, Any], reader: str
+) -> None:
+    """Relations and derived terms are read before the draws: such a key
+    would read the config's value."""
+    from autoware_carla_scenario.sweeper.expand import expand_config
+
+    cfg = _interpolated_config(**section)
+    cfg.sweep.constraints = {_EGO: [{"type": "uniform", "low": 0, "high": 60}]}
+    with pytest.raises(
+        ValueError,
+        match=rf"{reader} reads scenario\.lead_speed_kmh, which the config "
+        r"interpolates from scenario\.ego_speed_kmh",
+    ):
+        expand_config(cfg)
+
+
+def test_a_derived_read_interpolated_from_an_odd_sample_key_is_refused() -> None:
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.measures import VEHICLE_AHEAD_GAP_M
+    from autoware_carla_scenario.odd import (
+        OddAttribute,
+        OddDefinition,
+        scenario_measure,
+    )
+    from autoware_carla_scenario.sweeper.expand import config_lookup
+
+    gap = OddAttribute(
+        "dynamic.lead_gap",
+        scenario_measure(VEHICLE_AHEAD_GAP_M),
+        unit="m",
+        buckets=[0, 10, 20, 30, 50],
+    )
+    odd = OddDefinition("gap", [gap])
+    key = "scenario.npc_gap_m"
+    controls = {VEHICLE_AHEAD_GAP_M: {"key": key, "range": [6.0, 30.0]}}
+    cfg = OmegaConf.create({"scenario": {"npc_gap_m": 0, "gap": "${" + key + "}"}})
+    sweep = {
+        "constraints": {_V: _values(10, 20)},
+        "derived": {_G: f"scenario.gap + {_V}"},
+        "odd_sample": {"count": 2},
+    }
+    with pytest.raises(
+        ValueError,
+        match=r"sweep\.derived reads scenario\.gap, which the config "
+        r"interpolates from scenario\.npc_gap_m, which the ODD sample",
+    ):
+        expand_sweep(
+            sweep, None, odd=odd, controls=controls, config_value=config_lookup(cfg)
+        )
+    # A relation reads the ODD sample's value: it is in the case already.
+    del sweep["derived"]
+    sweep["tags"] = {"near": "scenario.gap < 100"}
+    sweep["relations"] = ["scenario.gap >= 6"]
+    cases = expand_sweep(
+        sweep, None, odd=odd, controls=controls, config_value=config_lookup(cfg)
+    )
+    assert cases and all(_value(c, "scenario.case_tags") == "[near]" for c in cases)
+
+
+def test_a_case_override_is_applied_as_hydra_applies_it() -> None:
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.sweeper.expand import config_lookup
+
+    cfg = OmegaConf.create(
+        {
+            "a": {"x": 1, "y": "${a.x}", "z": "${oc.select:a.new,7}", "s": "v${a.x}"},
+            "g": {"k": 1},
+            "gk": "${g.k}",
+        }
+    )
+    OmegaConf.set_readonly(cfg, True)
+    look = config_lookup(cfg)
+    assert look.interpolated("a.y") and not look.interpolated("a.x")
+    assert look.under(["a.x=5"])("a.y") == 5
+    assert look.under(["a.x=5"])("a.s") == "v5"
+    assert look.under(["++a.new=3"])("a.z") == 3
+    assert look.under(["+a.new=4"])("a.z") == 4
+    assert look.under(["a.x=null"])("a.y") is None
+    assert look.under(["~a.x"])("a.y") is None  # does not resolve
+    # A config group's selection sets none of the group's keys.
+    assert look.under(["g=other"])("gk") == 1
+    # The config itself is left as it was.
+    assert look("a.y") == 1 and cfg.a.x == 1
+
+
+def test_a_sweep_over_no_interpolated_key_expands_as_before() -> None:
+    """The config read as a plain function (as before #4481) and as a
+    lookup give the very same cases, draws included."""
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.sweeper.expand import config_lookup
+
+    cfg = OmegaConf.create(
+        {"scenario": {"lead_speed_kmh": 25, "gap": "${scenario.lead_speed_kmh}"}}
+    )
+    sweep = {
+        "constraints": {
+            _EGO: _values(10, 40),
+            "scenario.npc_speed_kmh": [{"type": "uniform", "low": 0, "high": 60}],
+        },
+        "derived": {"scenario.gap_m": f"{_LEAD} / 3.6 * 2 + {_EGO}"},
+        "relations": [f"scenario.npc_speed_kmh <= {_LEAD} + {_EGO}"],
+        "tags": {"fast_lead": f"{_LEAD} + scenario.npc_speed_kmh >= 50"},
+        "samples": 5,
+    }
+
+    def plain(key: str) -> Any:
+        return OmegaConf.select(cfg, key, default=None)
+
+    expected = expand_sweep(sweep, None, config_value=plain)
+    assert expand_sweep(sweep, None, config_value=config_lookup(cfg)) == expected
+    assert len(expected) == 10
+
+
+def test_a_relation_reads_a_key_the_case_sets_whatever_it_interpolates() -> None:
+    """A key the grid enumerates reads the case's own value, though the
+    config interpolates it from a drawn key: nothing is refused."""
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.sweeper.expand import expand_config
+
+    cfg = OmegaConf.create(
+        {
+            "seed": 1,
+            "scenario": {"name": "s", "a": 0, "b": "${scenario.a}"},
+            "sweep": {
+                "constraints": {
+                    "scenario.a": [{"type": "uniform", "low": 0, "high": 10}],
+                    "scenario.b": _values(1, 2),
+                },
+                "samples": 1,
+                "relations": ["scenario.b >= 2"],
+            },
+        }
+    )
+    cases = expand_config(cfg)
+    assert len(cases) == 1 and cases[0][0] == "scenario.b=2"
+    assert 0 <= float(_value(cases[0], "scenario.a")) <= 10
+
+
+def test_a_derived_read_of_a_grid_key_is_not_refused_for_its_interpolation() -> None:
+    """The grid sets the key a derived term reads: the term reads that, not
+    the config's interpolation of a key the lanelet cases set."""
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.sweeper.expand import (
+        _refuse_case_set_grid_keys,
+        check_constraint_keys,
+        config_lookup,
+    )
+    from autoware_carla_scenario.sweeper.grid import parse_grid as _parse
+
+    def parse_grid(sweep: dict[str, Any]) -> Any:
+        return _parse(sweep, check_constraint_keys(sweep)[1])
+
+    cfg = OmegaConf.create(
+        {"scenario": {"b": "${npc.lanelet_id}", "c": "${npc.lanelet_id}"}}
+    )
+    look = config_lookup(cfg)
+    sweep: dict[str, Any] = {
+        "constraints": {"scenario.b": _values(1, 2)},
+        "derived": {"scenario.g": "scenario.b * 2"},
+    }
+    cases = [["npc.lanelet_id=7"]]
+    _refuse_case_set_grid_keys(parse_grid(sweep), cases, "the lanelet cases", look)
+    # One the grid does not set is read from the config: refused.
+    sweep["derived"] = {"scenario.g": "scenario.c * 2"}
+    with pytest.raises(
+        ValueError, match=r"reads scenario\.c, which the config interpolates from "
+    ):
+        _refuse_case_set_grid_keys(parse_grid(sweep), cases, "the lanelet cases", look)
+    # Nor one an argument sets.
+    _refuse_case_set_grid_keys(
+        parse_grid(sweep), cases, "the lanelet cases", look, ["scenario.c=3"]
+    )
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [
+        "${oc.select:scenario.ego_speed_kmh,0}",
+        "${scenario.via}",  # through another key
+        "v${oc.select:.ego_speed_kmh}",  # relative, in a string
+    ],
+)
+def test_an_interpolation_is_followed_through_resolvers_and_keys(lead: str) -> None:
+    """The keys an interpolation reads, through a resolver's key argument and
+    other keys: a relation reading one from a drawn key is refused, a tag
+    reads the case's draw."""
+    from autoware_carla_scenario.sweeper.expand import expand_config
+
+    cfg = _interpolated_config(relations=[f"{_LEAD} != 'x'"])
+    cfg.scenario.lead_speed_kmh = lead
+    cfg.scenario.via = "${scenario.ego_speed_kmh}"
+    cfg.sweep.constraints = {_EGO: [{"type": "uniform", "low": 0, "high": 60}]}
+    with pytest.raises(
+        ValueError,
+        match=r"sweep\.relations reads scenario\.lead_speed_kmh, which the config "
+        r"interpolates from scenario\.ego_speed_kmh",
+    ):
+        expand_config(cfg)
+    del cfg.sweep.relations
+    cfg.sweep.tags = {"same": f"{_LEAD} == {_EGO}"}
+    if lead.startswith("v"):
+        cfg.sweep.tags = {"same": f"{_LEAD} != ''"}
+    cfg.sweep.samples = 4
+    cases = expand_config(cfg)
+    assert [_value(c, "scenario.case_tags") for c in cases] == ["[same]"] * 4
+
+
+def test_a_dynamic_interpolation_read_for_a_case_is_refused() -> None:
+    from autoware_carla_scenario.sweeper.expand import expand_config
+
+    cfg = _interpolated_config(tags={"fast_lead": f"{_LEAD} >= 30"})
+    cfg.scenario.which = "ego_speed_kmh"
+    cfg.scenario.lead_speed_kmh = "${scenario.${scenario.which}}"
+    with pytest.raises(ValueError, match=r"naming its key by another interpolation"):
+        expand_config(cfg)
+
+
+def test_an_interpolated_key_is_resolved_once_per_value_of_what_it_reads() -> None:
+    """Cases that set the keys an interpolation reads alike share its value,
+    and the config is never copied: a plain ``${key}`` chain reads the
+    case's override itself, any other is resolved on a config of what it
+    reads, once per value of that."""
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.sweeper.expand import config_lookup
+
+    cfg = OmegaConf.create(
+        {
+            "a": {
+                "x": 1,
+                "y": "${a.via}",
+                "via": "${a.x}",
+                "z": "${oc.select:a.x,0}",
+                "big": list(range(1000)),
+            }
+        }
+    )
+    look = config_lookup(cfg)
+    built: list[Any] = []
+    interpolations = look._interpolations
+    original = interpolations._build
+
+    def counted(nodes: Any, overrides: Any) -> Any:
+        built.append(sorted(nodes))
+        return original(nodes, overrides)
+
+    interpolations._build = counted  # type: ignore[method-assign]
+    for other in range(50):
+        assert look.under(["a.x=5", f"b.z={other}"])("a.y") == 5
+        assert look.under(["a.via=4", "a.x=5"])("a.y") == 4
+    assert built == []
+    for other in range(50):
+        assert look.under(["a.x=5", f"b.z={other}"])("a.z") == 5
+    assert look.under(["a.x=6"])("a.z") == 6
+    assert built == [["a.x", "a.z"], ["a.x", "a.z"]]

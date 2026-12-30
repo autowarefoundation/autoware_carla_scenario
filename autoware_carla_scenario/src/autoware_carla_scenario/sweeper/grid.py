@@ -71,8 +71,42 @@ __all__ = [
     "Grid",
     "TAG_PATTERN",
     "case_values",
+    "config_interpolated",
+    "config_sources",
+    "config_under",
     "parse_grid",
 ]
+
+
+def config_under(
+    config_value: Callable[[str], Any] | None, overrides: Sequence[str]
+) -> Callable[[str], Any] | None:
+    """*config_value* as a case with *overrides* reads the config: a key the
+    config interpolates (``B: ${A}``) resolved with the case's overrides
+    applied, as its run resolves it (#4481), when *config_value* can
+    (:class:`~.expand.ConfigLookup`, its ``under``); else *config_value*
+    itself."""
+    under = getattr(config_value, "under", None)
+    return config_value if under is None else under(overrides)
+
+
+def config_interpolated(config_value: Callable[[str], Any] | None, key: str) -> bool:
+    """Whether *config_value* reads *key* through an interpolation (the key
+    or a mapping it lies under is one), which a case's overrides may move
+    (:func:`config_under`); ``False`` when it cannot tell."""
+    interpolated = getattr(config_value, "interpolated", None)
+    return False if interpolated is None else bool(interpolated(key))
+
+
+def config_sources(
+    config_value: Callable[[str], Any] | None, key: str, candidates: Sequence[str]
+) -> list[str]:
+    """The keys of *candidates* the config (*config_value*) interpolates
+    *key* from, directly or through other keys, as its interpolations name
+    them (:meth:`.interpolation.Interpolations.sources`); none when it
+    does not interpolate *key*, or cannot tell."""
+    sources = getattr(config_value, "sources", None)
+    return [] if sources is None else list(sources(key, candidates))
 
 
 @dataclass(frozen=True)
@@ -100,14 +134,21 @@ class Grid:
         return not (self.enumerated or self.derived or self.tags)
 
     def combinations(
-        self, value_of: Callable[[str], Any]
+        self,
+        value_of: Callable[[str], Any],
+        value_in: Callable[[Sequence[tuple[str, float]]], Callable[[str], Any]]
+        | None = None,
     ) -> list[list[tuple[str, float]]]:
         """Every enumerated combination with its derived keys, as the
         ``(key, value)`` pairs a case sets, in order.
 
         *value_of* reads a key neither the combination nor an earlier
         derived key sets (the run's overrides, then the config), ``None``
-        when it holds none; :attr:`defaults` stand in then.
+        when it holds none; :attr:`defaults` stand in then.  With
+        *value_in*, a derived term reads such a key with
+        ``value_in(pairs)`` instead, *pairs* being what the combination has
+        set before it: a key the config interpolates from one of them reads
+        as the case's run resolves it (#4481).
 
         Raises:
             ValueError: If a derived term names a key nothing holds, or does
@@ -118,8 +159,9 @@ class Grid:
             values: dict[str, Any] = dict(combo)
             pairs = list(combo.items())
             for key, term in self.derived.items():
+                reader = value_of if value_in is None else value_in(tuple(pairs))
                 held = {
-                    name: self._held(name, values, value_of, term.label)
+                    name: self._held(name, values, reader, term.label)
                     for name in term.keys
                 }
                 number = term.value(held)
@@ -311,27 +353,27 @@ def case_values(
     """A reader of a case's value at a key: what *overrides* (the case's,
     then the run's; the last setting it wins) set it to, as Hydra reads
     them, else *config_value*'s, else ``None``.  Only *keys* are read out of
-    the overrides.  An override setting a key to null (or deleting it)
+    the overrides; a key the config interpolates is resolved with all of
+    them applied, as the case's run resolves it (:func:`config_under`,
+    #4481).  An override setting a key to null (or deleting it)
     leaves it to the document's default, as a null config value does:
     *defaults*' value (``sweep.defaults``), else ``None``."""
-    from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
-        OverridesParser,
-    )
+    from .interpolation import parsed_override  # noqa: PLC0415
 
     wanted = set(keys)
     found: dict[str, Any] = {}
-    parser = OverridesParser.create()
     for override in overrides:
-        parsed = parser.parse_override(override)
-        key = parsed.key_or_group
-        if key not in wanted or parsed.is_sweep_override():
+        parsed = parsed_override(override)
+        key = parsed.key
+        if key not in wanted or parsed.sweep:
             continue
-        found[key] = None if parsed.is_delete() else parsed.value()
+        found[key] = None if parsed.delete else parsed.value
+    config = config_under(config_value, overrides)
 
     def value(key: str) -> Any:
         if key in found:
             held = found[key]
             return defaults.get(key) if held is None else held
-        return config_value(key) if config_value is not None else None
+        return config(key) if config is not None else None
 
     return value
