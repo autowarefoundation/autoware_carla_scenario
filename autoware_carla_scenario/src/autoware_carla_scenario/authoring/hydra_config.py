@@ -78,7 +78,9 @@ config's (:func:`document_sweep_dict`), each parameter name spelled as its key,
 ``sweep.defaults``: what the sweeper and ``scenario-expand`` read, copied at
 export time like the searches.  A route search written with expressions keeps
 them in ``sweep.route`` as written, escaped (``\\${...}``) so Hydra leaves
-them; the expansion evaluates them per case.
+them; the expansion evaluates them per case, at ``sweep.defaults`` -- written
+beside the route search for a document with no sweep too (#4459) -- where the
+case sets no value.
 
 Map group
 ---------
@@ -398,8 +400,14 @@ def document_sweep_dict(document: ScenarioDocument) -> dict[str, Any]:
         out["samples"] = sweep.samples
     if sweep.seed is not None:
         out["seed"] = sweep.seed
-    out["defaults"] = {_param_key(p.name): p.default for p in document.parameters}
+    out["defaults"] = _sweep_defaults(document)
     return out
+
+
+def _sweep_defaults(document: ScenarioDocument) -> dict[str, Any]:
+    """The parameters' defaults as ``sweep.defaults`` holds them, each under
+    its config key: what a case that sets no value reads (#4459)."""
+    return {_param_key(p.name): p.default for p in document.parameters}
 
 
 def _escaped(tree: Any) -> Any:
@@ -1078,6 +1086,12 @@ def build_scenario_config(
             },
             document_sweep_dict(document),
         )
+        if document.parameters:
+            # The route search may read a parameter (``${gap_m}``) whose
+            # config key is null until a case sets it: without a sweep of the
+            # document's own, nothing else writes the defaults it reads
+            # (#4459).
+            config["sweep"].setdefault("defaults", _sweep_defaults(document))
         return _with_pinned_exclusions(config, document)
 
     slot = swept_slot(document)
