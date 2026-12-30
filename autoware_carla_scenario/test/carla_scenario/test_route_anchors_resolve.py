@@ -26,7 +26,6 @@ import typesafe_carla.carla as carla
 import yaml
 
 from autoware_carla_scenario import EgoConfig, Lanelet2Pose, SpawnTransform
-
 from autoware_carla_scenario.authoring.compiler import compile_document
 from autoware_carla_scenario.authoring.hydra_config import build_scenario_config
 from autoware_carla_scenario.authoring.models import ScenarioDocument
@@ -395,3 +394,83 @@ class TestARunReadsTheExpansionsAnchors:
         document = self._document(where, False)
         assert "anchors" not in build_scenario_config(document)["sweep"]["route"]
         assert _run_anchors(document, {"on": 1}, monkeypatch) == []
+
+
+class TestARowWithAnExpression:
+    """A route row with an expression in another field (``ds: ${gap}``)
+    parses only once a case resolves it; its ``anchor`` is read as stated,
+    by the expansion and by a run alike (#4488)."""
+
+    @staticmethod
+    def _document(vertices: Any = None, pose: Optional[str] = None) -> ScenarioDocument:
+        raw = yaml.safe_load(_TREES_DOCUMENT)
+        raw["parameters"] = [
+            {"name": "gap", "default": 10, "min": 0, "max": 20},
+            {"name": "d", "default": 10, "min": 0, "max": 20},
+            {"name": "k", "default": 0, "min": 0, "max": 0},
+        ]
+        action = raw["actions"][0]
+        del action["trigger"]
+        del action["advance_conditions"]
+        if vertices is not None:
+            action["params"]["route_vertices"] = vertices
+        if pose is not None:
+            raw["assertions"]["fail"].append(
+                {
+                    "type": "distance",
+                    "params": {
+                        "entity": "car",
+                        "route_pose": pose,
+                        "rule": "less_than",
+                        "value": 2.0,
+                    },
+                }
+            )
+        document = ScenarioDocument.model_validate(raw)
+        report = validate_document(document)
+        assert report.ok, [(i.path, i.message) for i in report.errors]
+        return document
+
+    def _both(
+        self, document: ScenarioDocument, monkeypatch: pytest.MonkeyPatch
+    ) -> tuple[list[str], list[str]]:
+        exported = build_scenario_config(document)["sweep"]["route"].get("anchors", [])
+        return exported, _run_anchors(document, {}, monkeypatch)
+
+    @pytest.mark.parametrize(
+        "vertices",
+        [
+            [
+                {"kind": "lane", "ds": 0},
+                {"kind": "lane", "anchor": "junction:0:stop", "ds": "${gap}"},
+            ],
+            "lane ds=0\nlane anchor=junction:0:stop ds=${gap}",
+        ],
+        ids=["rows", "text"],
+    )
+    def test_a_waypoint_s_anchor_is_read(
+        self, vertices: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        exported, run = self._both(self._document(vertices=vertices), monkeypatch)
+        assert exported == run == ["junction:0:stop"]
+
+    def test_a_route_pose_s_anchor_is_read(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        document = self._document(pose="lane anchor=junction:0:centre ds=${d}")
+        exported, run = self._both(document, monkeypatch)
+        assert exported == run == ["junction:0:centre"]
+
+    def test_an_anchor_that_is_an_expression_is_left_out_by_both(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``anchor: junction:${k}:stop`` is no anchor as written: neither
+        the expansion nor a run reads it, so the two lists stay one."""
+        document = self._document(
+            vertices=[
+                {"kind": "lane", "ds": 0},
+                {"kind": "lane", "anchor": "junction:${k}:stop", "ds": 5},
+            ]
+        )
+        exported, run = self._both(document, monkeypatch)
+        assert exported == run == []

@@ -21,15 +21,15 @@ import yaml
 
 from autoware_carla_scenario import registry
 from autoware_carla_scenario.authoring import preview
-from autoware_carla_scenario.authoring.persistence import dump_document_yaml
-from autoware_carla_scenario.authoring.road_user_bounds import bounds_of_document
 from autoware_carla_scenario.authoring.compiler import compile_document
+from autoware_carla_scenario.authoring.persistence import dump_document_yaml
 from autoware_carla_scenario.authoring.models import (
     DocumentParameter,
     Entity,
     ScenarioDocument,
     SpecifiedVehicle,
 )
+from autoware_carla_scenario.authoring.road_user_bounds import bounds_of_document
 from autoware_carla_scenario.authoring.starter import new_document as starter_document
 from autoware_carla_scenario.carla_release import CARLA_REF_ENV, MINI_CARLA_CLIENT_REF
 from autoware_carla_scenario.examples.run import client_environment

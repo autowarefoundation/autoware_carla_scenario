@@ -2975,8 +2975,11 @@ class ScenarioDocument(_Node):
         assertions are always read.  Read on the document as written, an
         ``enabled`` expression (``${on}``) is not false: its card is read in
         every case, as the expansion's ``sweep.route`` and a run that is not
-        expanded read it alike (:meth:`route_search_dict`).  A value that
-        does not parse is left out: the validator reports it.
+        expanded read it alike (:meth:`route_search_dict`).  A route row
+        that does not parse as written -- an expression in one of its fields
+        (``ds: ${gap}``) -- gives the ``anchor`` it states; an anchor that is
+        not one (an expression, a typo) is left out: the validator reports
+        it.
         """
         from ..route.model import anchor_needs_map  # noqa: PLC0415
         from ..trajectory.authoring import parse_route_vertices  # noqa: PLC0415
@@ -2994,14 +2997,44 @@ class ScenarioDocument(_Node):
             if needs and text not in found:
                 found.append(text)
 
+        def stated_anchor(row: Any) -> Any:
+            # A row that does not parse as written: most often one with an
+            # expression in another field (``ds: ${gap}``), which parses
+            # only once a case resolves it.  Its anchor is read as stated,
+            # so the document as written gives the anchors a case's
+            # concrete one does (an ``anchor`` that is itself an
+            # expression is no anchor, and take() leaves it out).
+            if isinstance(row, Mapping):
+                return row.get("anchor")
+            if isinstance(row, str):
+                stated = [
+                    token.partition("=")[2]
+                    for token in row.replace(",", " ").split()
+                    if token.startswith("anchor=")
+                ]
+                return stated[-1] if stated else None
+            return None
+
         def take_rows(value: Any) -> None:
             if not value:
                 return
-            try:
-                rows = parse_route_vertices(value)
-            except ValueError:
+            if isinstance(value, str):
+                raw_rows: list[Any] = [
+                    line.strip()
+                    for line in value.splitlines()
+                    if line.strip() and not line.strip().startswith("#")
+                ]
+            elif isinstance(value, (list, tuple)):
+                raw_rows = list(value)
+            else:
                 return
-            for row in rows:
+            # Row by row: one that does not parse leaves the others' anchors.
+            for raw_row in raw_rows:
+                try:
+                    (row,) = parse_route_vertices([raw_row])
+                except ValueError:
+                    take(stated_anchor(raw_row))
+                    continue
                 take(row.get("anchor"))
 
         route = self.route
