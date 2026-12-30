@@ -37,7 +37,7 @@ import threading
 import time
 import traceback
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -689,6 +689,7 @@ def _batch_configs(
     configs: list[Any],
     slot: PortSlot,
     domains: RosDomains | None = None,
+    batch_environ: Mapping[str, str] | None = None,
 ) -> dict[int, Any]:
     """The configs of the cases *record* (the manifest's ``batch_settings``)
     names, by index: this task's own from *configs* (its cases, *chunk*), the
@@ -699,7 +700,15 @@ def _batch_configs(
     (*domains*): the queue's Autoware launcher is built from it, and is the
     one the task's egos share only when it names the same domains as theirs.
     The Rerun and canvas cases run nothing in a domain, so they take none,
-    which the task would otherwise hold for its whole life (#2601)."""
+    which the task would otherwise hold for its whole life (#2601).
+
+    They are composed, checked and moved with the ``ROS_DOMAIN_ID`` of
+    *batch_environ*, the environment the batch runs with and the task's own
+    cases were composed with (this process's when ``None``): a local job
+    (``launcher.jobs``) exports a domain of its own once those are, which
+    would otherwise move the first case's launcher to another domain than
+    its cases' and make a config that reads the variable differ from the
+    one submitted (#4470)."""
     first = int(record.get("first_case", 0))
     wanted = {
         first,
@@ -714,11 +723,40 @@ def _batch_configs(
             found[index] = own[index]
             continue
         case = manifest["cases"][index]
-        cfg = run._compose_config(case["scenario"], list(case["overrides"]))
-        _check_same_config(case, cfg, manifest.get("cwd"), manifest.get("launcher"))
-        worker_overrides(cfg, slot, domains if index == first else None)
+        with _ros_domain_id_of(batch_environ):
+            cfg = run._compose_config(case["scenario"], list(case["overrides"]))
+            _check_same_config(case, cfg, manifest.get("cwd"), manifest.get("launcher"))
+            worker_overrides(cfg, slot, domains if index == first else None)
         found[index] = cfg
     return found
+
+
+@contextlib.contextmanager
+def _ros_domain_id_of(
+    environ: Mapping[str, str] | None,
+) -> Generator[None, None, None]:
+    """This process's ``ROS_DOMAIN_ID`` as *environ* has it (unset where it
+    has none) for the block, and as it was again after it; left alone when
+    *environ* is ``None``, or has it as this process does."""
+    name = "ROS_DOMAIN_ID"
+    if environ is None or environ.get(name) == os.environ.get(name):
+        yield
+        return
+    own = os.environ.get(name)
+    _set_environ(name, environ.get(name))
+    try:
+        yield
+    finally:
+        _set_environ(name, own)
+
+
+def _set_environ(name: str, value: str | None) -> None:
+    """Set *name* in this process's environment to *value*; unset it for
+    ``None``."""
+    if value is None:
+        os.environ.pop(name, None)
+    else:
+        os.environ[name] = value
 
 
 def repro_overrides(case: dict[str, Any], cfg: Any = None) -> list[str]:
@@ -917,6 +955,10 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
         task.update(state="building", ports=slot.to_dict())
 
         build_fn = _build_fn(manifest.get("build_scenario_fn"))
+        # The environment the batch runs with, which every config of this
+        # task is composed with: a local job changes its ROS_DOMAIN_ID below,
+        # before the batch's first case is composed here (#4470).
+        batch_environ = dict(os.environ)
         configs = []
         timeouts = []
         for case in cases:
@@ -968,7 +1010,7 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
             _apply_metrics(run, configs)
         else:
             chosen = _batch_configs(
-                run, manifest, record, chunk, configs, slot, domains
+                run, manifest, record, chunk, configs, slot, domains, batch_environ
             )
             _record_domains(task, domains)
             first_cfg = chosen[int(record.get("first_case", 0))]

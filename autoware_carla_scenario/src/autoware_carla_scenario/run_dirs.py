@@ -272,7 +272,10 @@ def _batch_output_dir_refusal(output_dir: Path, resume_into: Path | None) -> str
     A batch's directory is its alone, as the one it reserves is
     (``examples.run._make_batch_output_dir``): an existing directory must be empty,
     or the batch would mix its summary and stems with another run's.  A
-    batch resumed into its own directory (``--resume-into``) names no other.
+    batch resumed into its own directory (``--resume-into``) names no other,
+    and is not suggested for the directory of a batch whose cases ran as
+    a launcher's tasks (``slurm/manifest.json``: SLURM, Flyte, or
+    ``launcher.jobs``), which it does not resume.
     """
     if resume_into is not None:
         return (
@@ -282,6 +285,12 @@ def _batch_output_dir_refusal(output_dir: Path, resume_into: Path | None) -> str
     if output_dir.exists() and (
         not output_dir.is_dir() or any(True for _ in output_dir.iterdir())
     ):
+        if (output_dir / "slurm" / "manifest.json").is_file():
+            return (
+                f"{output_dir}: a batch writes to a directory of its own, and "
+                "this one holds another batch's (its slurm/manifest.json); "
+                "name a new directory"
+            )
         return (
             f"{output_dir}: a batch writes to a directory of its own, and this "
             "one is not empty; name a new directory, or resume the batch "

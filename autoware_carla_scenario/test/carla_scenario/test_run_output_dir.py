@@ -335,3 +335,21 @@ def test_a_batch_refuses_a_directory_that_is_not_its_own(
     assert err.startswith("Error: "), err
     assert ("--resume-into" in err) if resume else ("not empty" in err), err
     assert len(err.strip().splitlines()) == 1, err
+
+
+def test_a_launchers_batch_directory_is_not_offered_to_resume_into(
+    tmp_path: Path,
+) -> None:
+    """#4470: --resume-into does not resume a batch whose cases ran as a
+    launcher's tasks (SLURM, Flyte, launcher.jobs): only a new directory is
+    suggested for it."""
+    (tmp_path / "slurm").mkdir()
+    (tmp_path / "slurm" / "manifest.json").write_text("{}")
+    refusal = run._batch_output_dir_refusal(tmp_path, None)
+    assert refusal == (
+        f"{tmp_path}: a batch writes to a directory of its own, and this one "
+        "holds another batch's (its slurm/manifest.json); name a new directory"
+    )
+    (tmp_path / "slurm" / "manifest.json").unlink()
+    refusal = run._batch_output_dir_refusal(tmp_path, None)
+    assert refusal is not None and "--resume-into" in refusal

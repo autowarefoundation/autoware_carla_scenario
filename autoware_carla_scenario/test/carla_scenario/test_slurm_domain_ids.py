@@ -201,3 +201,101 @@ def test_only_the_first_case_outside_the_chunk_takes_domains(
     )
     assert found == {0: "case-0", 1: "case-1", 3: "own-3", 4: "case-4"}
     assert asked == {"case-0": domains, "case-1": None, "case-4": None}
+
+
+def test_the_first_case_is_composed_with_the_batchs_domain(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#4470: two local jobs sharing a lock directory, as ``run_task`` runs
+    them: each moves its own cases to its domains, exports one of its own,
+    then composes the batch's first case again.  Composed with the batch's
+    ``ROS_DOMAIN_ID`` (unset here), job 1's Autoware stack is in its cases'
+    domain, it holds no other, and a config reading the variable is the one
+    submitted; this process's own is the job's again afterwards."""
+    import os
+
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.examples import run
+    from autoware_carla_scenario.slurm.ports import PortSlot
+
+    monkeypatch.delenv("ROS_DOMAIN_ID", raising=False)
+    overrides = [
+        "ego.entity=autoware",
+        "autoware.launcher.type=command",
+        "ros2.domain_id='${oc.decode:${oc.env:ROS_DOMAIN_ID,0}}'",
+    ]
+    scenario = "intersection_passing/straight_3npc"
+
+    def submitted(index: int) -> dict[str, Any]:
+        cfg = run._compose_config(scenario, list(overrides))
+        return {
+            "label": f"case{index}",
+            "scenario": scenario,
+            "overrides": list(overrides),
+            "config": OmegaConf.to_container(cfg, resolve=True),
+        }
+
+    manifest: Any = {
+        "cases": [submitted(0), submitted(1)],
+        "launcher": {"type": "local", "jobs": 2},
+    }
+    record = {"first_case": 0}
+    jobs = [RosDomains(tmp_path), RosDomains(tmp_path)]
+    try:
+        for job, (chunk, domains) in enumerate(zip([[0], [1]], jobs)):
+            monkeypatch.delenv("ROS_DOMAIN_ID", raising=False)
+            slot = PortSlot(index=job, base=20000 + 10 * job)
+            batch_environ = dict(os.environ)
+            configs = []
+            for index in chunk:
+                case = manifest["cases"][index]
+                cfg = run._compose_config(case["scenario"], list(case["overrides"]))
+                worker._check_same_config(case, cfg)
+                worker.worker_overrides(cfg, slot, domains)
+                configs.append(cfg)
+            own = domains.mapping[0]
+            os.environ["ROS_DOMAIN_ID"] = str(worker._take_domain(domains, 0, "k"))
+            chosen = worker._batch_configs(
+                run, manifest, record, chunk, configs, slot, domains, batch_environ
+            )
+            env = chosen[0].autoware.launcher.env
+            assert env["ROS_DOMAIN_ID"] == str(own)
+            assert domains.mapping == {0: own}
+            assert os.environ["ROS_DOMAIN_ID"] == str(own)
+        assert jobs[0].mapping != jobs[1].mapping
+    finally:
+        for domains in jobs:
+            domains.release()
+
+
+def test_the_batchs_environment_leaves_a_slurm_tasks_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A SLURM task changes no ROS_DOMAIN_ID: composed in the environment it
+    has, unset or set, and with none given (``None``), as it always was."""
+    import os
+
+    seen: list[str | None] = []
+
+    class _Run:
+        @staticmethod
+        def _compose_config(scenario: str, overrides: list[str]) -> str:
+            seen.append(os.environ.get("ROS_DOMAIN_ID"))
+            return scenario
+
+    monkeypatch.setattr(worker, "worker_overrides", lambda *a: {})
+    monkeypatch.setattr(worker, "_check_same_config", lambda *a: None)
+    manifest: Any = {"cases": [{"scenario": "case-0", "overrides": []}]}
+    slot: Any = object()
+    for value in (None, "4"):
+        if value is None:
+            monkeypatch.delenv("ROS_DOMAIN_ID", raising=False)
+        else:
+            monkeypatch.setenv("ROS_DOMAIN_ID", value)
+        for environ in (None, dict(os.environ)):
+            worker._batch_configs(
+                _Run(), manifest, {"first_case": 0}, [], [], slot, None, environ
+            )
+            assert seen.pop() == value
+            assert os.environ.get("ROS_DOMAIN_ID") == value

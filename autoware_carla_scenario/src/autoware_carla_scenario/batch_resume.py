@@ -115,6 +115,38 @@ class ResumedBatch:
                 )
 
 
+def _launcher_batch_refusal(directory: Path) -> str:
+    """Why ``--resume-into`` does not resume the batch whose manifest
+    *directory* holds (``slurm/manifest.json``), and what runs its cases
+    again: ``scenario-slurm`` a SLURM batch's, ``scenario-flyte`` a Flyte
+    one's, and the batch run again, into a new directory, the cases of one
+    run here in several jobs (``launcher.jobs``), which neither runs.  A
+    manifest that cannot be read is told of as a SLURM batch's."""
+    from .slurm.manifest import BatchLayout  # noqa: PLC0415
+
+    try:
+        manifest = BatchLayout(directory).read_manifest()
+        local, flyte = manifest.is_local(), manifest.is_flyte()
+    except (OSError, RecursionError, ValueError):
+        local = flyte = False
+    if local:
+        return (
+            f"{directory}: the directory of a batch run in several jobs "
+            "(launcher.jobs); --resume-into resumes a batch run in one "
+            "process (run the batch again, into a new output directory, to run "
+            "its cases again)"
+        )
+    if flyte:
+        return (
+            f"{directory}: a Flyte batch's directory; --resume-into resumes a "
+            "local batch (resubmit a Flyte batch's cases with scenario-flyte)"
+        )
+    return (
+        f"{directory}: a SLURM batch's directory; --resume-into resumes a "
+        "local batch (resubmit a SLURM batch's cases with scenario-slurm)"
+    )
+
+
 def read_resumed_batch(
     directory: Path, labels: Sequence[str], overrides: Sequence[list[str]] | None
 ) -> ResumedBatch:
@@ -123,7 +155,8 @@ def read_resumed_batch(
     ``--multirun`` batch; ``None`` for one without) resumes.
 
     Raises:
-        ResumeIntoError: *directory* is not a directory, is a SLURM batch's,
+        ResumeIntoError: *directory* is not a directory, is a SLURM or
+            Flyte batch's, or that of one run in several jobs,
             holds no summary or one that cannot be read, lists other cases
             or sweep cases, or names no file stem (or an unsafe or repeated
             one) for a case.
@@ -132,10 +165,7 @@ def read_resumed_batch(
     if not directory.is_dir():
         raise ResumeIntoError(f"{shown}: no such directory")
     if (directory / "slurm" / "manifest.json").is_file():
-        raise ResumeIntoError(
-            f"{shown}: a SLURM batch's directory; --resume-into resumes a "
-            "local batch (resubmit a SLURM batch's cases with scenario-slurm)"
-        )
+        raise ResumeIntoError(_launcher_batch_refusal(directory))
     path = directory / BATCH_RESULTS
     if not path.is_file():
         raise ResumeIntoError(

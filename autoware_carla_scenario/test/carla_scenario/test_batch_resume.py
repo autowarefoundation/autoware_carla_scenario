@@ -85,6 +85,34 @@ def test_a_slurm_batch_s_directory(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("scheduler", "said"),
+    [
+        (
+            "local",
+            "the directory of a batch run in several jobs (launcher.jobs); "
+            "--resume-into resumes a batch run in one process (run the batch "
+            "again, into a new output directory, to run its cases again)",
+        ),
+        (
+            "flyte",
+            "a Flyte batch's directory; --resume-into resumes a local batch "
+            "(resubmit a Flyte batch's cases with scenario-flyte)",
+        ),
+    ],
+)
+def test_another_launchers_batch_s_directory(
+    tmp_path: Path, scheduler: str, said: str
+) -> None:
+    """#4470: not called a SLURM batch's, nor pointed at scenario-slurm."""
+    (tmp_path / "slurm").mkdir()
+    (tmp_path / "slurm" / "manifest.json").write_text(
+        json.dumps({"version": 1, "scheduler": scheduler, "cases": []})
+    )
+    _write(tmp_path, "[]")
+    assert _refusal(tmp_path, []) == f"{tmp_path}: {said}"
+
+
 def test_no_summary(tmp_path: Path) -> None:
     assert _refusal(tmp_path, ["a"]) == (
         f"{tmp_path}: holds no batch_results.json, so it is not the directory "

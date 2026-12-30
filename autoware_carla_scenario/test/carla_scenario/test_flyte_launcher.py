@@ -544,6 +544,21 @@ def test_scenario_flyte_refuses_a_slurm_batch(
     assert "holds a SLURM batch, not a launcher=flyte one" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "argv", [["tasks"], ["run-task", "0"], ["collect"], ["resubmit"]]
+)
+def test_scenario_flyte_refuses_a_local_jobs_batch(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], argv: list[str]
+) -> None:
+    """#4470: a batch run in several jobs here is not called a SLURM one."""
+    _batch(tmp_path, scheduler="local", launcher={"type": "local", "jobs": 2})
+    assert flyte_cli.main([argv[0], str(tmp_path), *argv[1:]]) == 1
+    err = capsys.readouterr().err
+    assert "holds a launcher=local batch, not a launcher=flyte one" in err
+    assert "SLURM" not in err
+    assert "into a new output directory" in err
+
+
 def test_scenario_flyte_says_a_directory_holds_no_batch(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
