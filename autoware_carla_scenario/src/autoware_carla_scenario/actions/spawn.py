@@ -370,6 +370,7 @@ class SpawnAction(BaseAction):
     _said_in_scene: bool
     # The actor ids this action brought in this run.
     _brought: set[int]
+    _refused: Optional[str]
 
     def __init__(
         self,
@@ -511,6 +512,7 @@ class SpawnAction(BaseAction):
         self._declared_lane = None
         self._said_in_scene = False
         self._brought = set()
+        self._refused = None
 
     @property
     def entity_name(self) -> str:
@@ -556,6 +558,7 @@ class SpawnAction(BaseAction):
         self._spawned = []
         self._said_in_scene = False
         self._brought = set()
+        self._refused = None
 
     def take_spawns(self) -> list[tuple[str, int]]:
         """The ``(role, actor id)`` brought in since the last call, for the log."""
@@ -571,8 +574,34 @@ class SpawnAction(BaseAction):
         return {self.label: frozenset({self._blueprint})}
 
     def execute(self, world: "carla.World") -> None:
-        """Bring the entity in, or add the prop."""
-        self.apply(world)
+        """Bring the entity in, or add the prop; a once-only spawn that
+        leaves its road user or prop out of the scene is :attr:`refused`."""
+        if self.apply(world) or not self._once or self._in_scene(world):
+            return
+        what = f"prop '{self._name}'" if self._prop_name else f"'{self._entity_name}'"
+        self._refused = f"{self.label}: {what} was not brought into the scene"
+
+    @property
+    def refused(self) -> Optional[str]:
+        """What a once-only spawn that fired could not bring into the scene
+        (its road user, still out of it or parked under the map, or its prop:
+        CARLA refused it, or it had no place), said; ``None`` while nothing
+        is.  The scenario it belongs to was not set up
+        (:class:`~..conditions.spawn_refused.SpawnRefusedCondition`)."""
+        return self._refused
+
+    def _in_scene(self, world: "carla.World") -> bool:
+        """Whether the entity this spawn brings in stands in the scene: a
+        prop it did not add is not."""
+        if self._prop_name:
+            return False
+        from ._trajectory_run import _entity_actor  # noqa: PLC0415
+
+        actor = _entity_actor(self._entity_name)
+        if actor is None:
+            return False
+        found: "carla.Actor" = actor
+        return not self._parked(world, float(found.get_transform().location.z))
 
     def apply(
         self,

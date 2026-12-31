@@ -24,6 +24,7 @@ from typing import Any, Optional
 from unittest import mock
 
 import pytest
+
 import typesafe_carla.carla as carla
 
 from autoware_carla_scenario import declarative
@@ -42,6 +43,7 @@ from autoware_carla_scenario.authoring.models import (
     SValue,
 )
 from autoware_carla_scenario.authoring.validator import validate_document
+from autoware_carla_scenario.conditions.spawn_refused import SpawnRefusedCondition
 from autoware_carla_scenario.coordinate.poses import CarlaWorldPose, Lanelet2Pose
 from autoware_carla_scenario.entity import fit, pedestrian_entity, vehicle_entity
 from autoware_carla_scenario.entity.pedestrian_entity import (
@@ -638,6 +640,40 @@ class TestBroughtInWhereDeclared:
         bring_in["refuse"] = False
         assert action.apply(_World())  # type: ignore[arg-type]
         assert not declared["a"].pending
+
+    def test_a_once_only_spawn_refused_leaves_the_run_invalid(
+        self, maps: None, bring_in: dict[str, Any]
+    ) -> None:
+        # The hazard never appears: the run did not set up the scenario, and
+        # the invalid condition the runner registers says so (#4520).
+        scenario = _scenario(_document(_hidden("a")))
+        _declare(scenario, bring_in)
+        action = _declared(scenario, "a")
+        condition = SpawnRefusedCondition([action], label="spawn_refused")
+        bring_in["refuse"] = True
+        with mock.patch.object(
+            spawn_module.SpawnAction, "_in_scene", return_value=False
+        ):
+            action.execute(_World())  # type: ignore[arg-type]
+        assert (
+            action.refused is not None
+            and "was not brought into the scene" in action.refused
+        )
+        result = condition.check(_World(), 0.0)  # type: ignore[arg-type]
+        assert result is not None and not result.passed
+        assert action.label in result.message
+        action.reset()
+        assert action.refused is None
+        assert condition.check(_World(), 0.0) is None  # type: ignore[arg-type]
+
+    def test_a_spawn_that_brings_it_in_is_not_refused(
+        self, maps: None, bring_in: dict[str, Any]
+    ) -> None:
+        scenario = _scenario(_document(_hidden("a")))
+        _declare(scenario, bring_in)
+        action = _declared(scenario, "a")
+        action.execute(_World())  # type: ignore[arg-type]
+        assert action.refused is None
 
     def test_one_with_no_spawn_of_its_own_is_refused(
         self, maps: None, bring_in: dict[str, Any], caplog: pytest.LogCaptureFixture
