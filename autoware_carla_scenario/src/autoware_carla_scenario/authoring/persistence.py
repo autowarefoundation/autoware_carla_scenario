@@ -28,7 +28,7 @@ except ImportError:  # pragma: no cover -- depends on the installed PyYAML
 
 from ..atomic_file import write_text_atomically
 from ..utils.yaml12 import Yaml12Loader
-from .models import ScenarioDocument, new_object_id
+from .models import ScenarioDocument, new_object_id, read_document
 
 #: The tags PyYAML resolves a plain integer and float scalar to.
 _INT_TAG = "tag:yaml.org,2002:int"
@@ -336,6 +336,8 @@ def load_document(path: str | Path) -> ScenarioDocument:
 
     Raises:
         FileNotFoundError: If *path* does not exist.
+        DocumentFormatError: If the document is in a format this framework
+            cannot read, a newer one (:func:`~.models.read_document`).
         ValueError: If the file is empty or not a mapping.
     """
     file_path = Path(path)
@@ -344,7 +346,7 @@ def load_document(path: str | Path) -> ScenarioDocument:
         raise ValueError(f"{file_path} does not contain a scenario document mapping.")
     if "document" in raw and isinstance(raw["document"], dict):
         raw = raw["document"]
-    return ScenarioDocument.model_validate(raw)
+    return read_document(raw)
 
 
 def save_document(document: ScenarioDocument, path: str | Path) -> Path:
