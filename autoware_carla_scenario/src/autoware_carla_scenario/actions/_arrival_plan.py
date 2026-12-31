@@ -80,7 +80,10 @@ made now at the full rate, and :attr:`ArrivalPlan.reachable` is ``False``
 even where that ramp happens to cover the distance in the time: the entity
 then arrives on time, as near its final speed as its limits allow, but not
 at it (:attr:`ArrivalPlan.final_missed`, by more than the ramp gains in a
-tick and the *overrun*: :data:`FINAL_SPEED_SLACK_TICKS`).
+tick and the *overrun*, :data:`FINAL_SPEED_SLACK_TICKS`, and by more than
+:data:`FINAL_SPEED_SLACK_MPS`).  That is the speed where the plan ends; a
+caller that goes on ramping past it -- through a steady state -- judges the
+speed at its point with :func:`final_missed_after`.
 """
 
 from __future__ import annotations
@@ -90,8 +93,10 @@ from typing import Optional
 
 __all__ = [
     "ARRIVAL_SLACK_M",
+    "FINAL_SPEED_SLACK_MPS",
     "FINAL_SPEED_SLACK_TICKS",
     "ArrivalPlan",
+    "final_missed_after",
     "latest_ramp_delay",
     "plan_arrival",
     "trim_rate",
@@ -110,6 +115,13 @@ ARRIVAL_SLACK_M = 0.5
 #: left, the change still to make is within what the ramp gains in one.  The
 #: speed is then at most ``rate x (tick x this + overrun)`` off.
 FINAL_SPEED_SLACK_TICKS = 1.0
+
+#: The least miss (m/s) of the final speed that counts: 0.1 m/s (0.36 km/h)
+#: is well inside Euro NCAP's +-1 km/h speed tolerance, and below what a
+#: speed read once a tick in a simulator can tell apart, so a gentler limit
+#: or a finer tick than the tick-based slack above allows for is not
+#: flagged for a fraction of that.
+FINAL_SPEED_SLACK_MPS = 0.1
 
 #: Bisection steps: 60 halvings take any speed interval to below 1e-15 m/s.
 _BISECTIONS = 60
@@ -135,11 +147,14 @@ class ArrivalPlan:
         floored: Whether the plan holds the least speed it was given, so
             arrives early (by :attr:`error`, negative).
         final_missed: How far (m/s) below the final speed the plan is at
-            the time (negative: above it), when its ramp to the final speed
-            does not end in time (by more than
-            :data:`FINAL_SPEED_SLACK_TICKS`); 0 when it arrives at it, or
-            has no final speed.  The speed it arrives at is
-            :attr:`target` less this.
+            the time (negative: above it), when not even its ramp to the
+            final speed at the full rate ends in time (by more than
+            :data:`FINAL_SPEED_SLACK_TICKS` and
+            :data:`FINAL_SPEED_SLACK_MPS`); the speed it is at then is
+            :attr:`target` less this.  Only that profile is judged: 0
+            otherwise, and for no final speed -- so 0 does not say that
+            every other plan arrives at its final speed (a floored one, or
+            profile 3 at the limits, may not either).
     """
 
     target: float
@@ -461,6 +476,29 @@ def latest_ramp_delay(
     return found
 
 
+def final_missed_after(
+    missed: float, final_speed: float, rate: float, distance: float
+) -> float:
+    """How far (m/s) below *final_speed* the entity is at its point (negative:
+    above it; 0 once it is there), *missed* below it where a plan ends
+    (:attr:`ArrivalPlan.final_missed`) and its ramp to it at *rate* going on
+    for the *distance* (m) from there to the point (a steady state that
+    follows the plan, which keeps ramping at the limit to the final speed
+    before it holds it).  Judged by the distance, not a time: an entity
+    short of its speed is also late, so ramps for longer than it was due
+    to."""
+    if missed == 0.0 or rate <= 0.0:
+        return missed
+    start = final_speed - missed
+    sign = 1.0 if missed > 0.0 else -1.0
+    # v^2 = v_s^2 +- 2 a d along the ramp.
+    squared = start * start + 2.0 * sign * rate * max(distance, 0.0)
+    left = final_speed - math.sqrt(max(squared, 0.0))
+    if left * sign <= 0.0:
+        return 0.0
+    return left
+
+
 def plan_arrival(
     speed: float,
     distance: float,
@@ -570,7 +608,10 @@ def plan_arrival(
         if has_final:
             # The ramp still has *late* seconds to go at the time.
             late = abs(target - v0) / rate - time
-            if late > FINAL_SPEED_SLACK_TICKS * tick + max(overrun, 0.0):
+            if (
+                late > FINAL_SPEED_SLACK_TICKS * tick + max(overrun, 0.0)
+                and rate * late > FINAL_SPEED_SLACK_MPS
+            ):
                 missed = math.copysign(rate * late, target - v0)
         return ArrivalPlan(
             target, rate, target, distance - covered, final_missed=missed

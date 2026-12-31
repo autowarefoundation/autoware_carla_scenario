@@ -36,6 +36,7 @@ from autoware_carla_scenario import (
 )
 from autoware_carla_scenario.action_state import ActionState
 from autoware_carla_scenario.actions._arrival_plan import (
+    final_missed_after,
     latest_ramp_delay,
     plan_arrival,
     trim_rate,
@@ -249,6 +250,25 @@ class TestPlanArrival:
         late = plan_arrival(5.8, 0.12, 0.02, 6.0, 2.0, 4.0, 15.0, 0.05)
         assert late.final_missed == pytest.approx(0.16)
         assert not late.reachable
+
+    def test_a_final_speed_missed_by_a_hair_is_not_flagged(self) -> None:
+        # At 0.5 m/s², 0.1 s left at 5.9 of 6 m/s: the ramp ends 0.1 s late,
+        # beyond a tick, but only 0.05 m/s short (FINAL_SPEED_SLACK_MPS).
+        plan = plan_arrival(5.9, 0.595, 0.1, 6.0, 0.5, 4.0, 15.0, 0.05)
+        assert plan.target == 6.0 and plan.rate == 0.5
+        assert plan.final_missed == 0.0 and plan.reachable
+
+    def test_the_final_speed_at_the_point_after_a_steady_state(self) -> None:
+        # 4 short of 10 m/s at 2 m/s²: 7 m more is v^2 = 36 + 28, 8 m/s;
+        # 16 m more reaches 10 (0 missed); down from 12 at 2 m/s², 5 m is
+        # v^2 = 144 - 20, and 11 m reaches 10.
+        assert final_missed_after(4.0, 10.0, 2.0, 7.0) == pytest.approx(2.0)
+        assert final_missed_after(4.0, 10.0, 2.0, 16.0) == 0.0
+        assert final_missed_after(-2.0, 10.0, 2.0, 5.0) == pytest.approx(
+            10.0 - math.sqrt(144.0 - 20.0)
+        )
+        assert final_missed_after(-2.0, 10.0, 2.0, 11.0) == 0.0
+        assert final_missed_after(0.0, 10.0, 2.0, 7.0) == 0.0
 
     def test_a_cruise_ramps_at_the_limit_from_the_latest_moment(
         self,
@@ -1014,6 +1034,51 @@ class TestClosedLoop:
             assert "it arrives at about 6." in caplog.text
         else:
             assert "cannot reach its final speed" not in caplog.text
+
+    @pytest.mark.parametrize(
+        ("steady", "point", "start", "missed"),
+        [
+            # The ramp ends 1 s into a 2 s (16 m) steady state: met by the
+            # point, said nothing about.
+            ({"steady_state_time_s": 2.0}, 25.0, -50.0, None),
+            ({"steady_state_distance_m": 16.0}, 25.0, -50.0, None),
+            # 3 s at the limit from rest (9 m) to 6 m/s, then a steady
+            # state of 1 s at 10 m/s (10 m), ramping on through it: late,
+            # at v^2 = 6^2 + 2 x 2 x 10, 8.7 m/s at the point, short of 10.
+            ({"steady_state_time_s": 1.0}, 19.0, -40.0, 8.7),
+            # Or one of 7 m: v^2 = 6^2 + 2 x 2 x 7, 8 m/s at the point.
+            ({"steady_state_distance_m": 7.0}, 16.0, -37.0, 8.0),
+        ],
+    )
+    def test_a_final_speed_is_judged_at_the_point_after_a_steady_state(
+        self,
+        car: _Entity,
+        steady: dict[str, float],
+        point: float,
+        start: float,
+        missed: Optional[float],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        final = 8.0 if missed is None else 10.0
+        sync = _arrive(
+            position=CarlaWorldPose(point, 0.0, 0.0),
+            final_speed_ms=final,
+            max_deceleration_mps2=4.0,
+            max_speed_ms=15.0,
+            **steady,
+        )
+        with caplog.at_level(logging.WARNING):
+            run = _loop(route, sync, car.actor, _partner(start=start), 6.0, point=point)
+        assert run.entity_at is not None
+        arrival = [pace for t, pace in run.paces if t == run.entity_at]
+        if missed is None:
+            assert arrival == [pytest.approx(final, rel=0.02)]
+            assert "cannot reach its final speed" not in caplog.text
+        else:
+            assert arrival == [pytest.approx(missed, abs=0.15)]
+            assert caplog.text.count("cannot reach its final speed 10.0 m/s") == 1
+            assert f"it arrives at about {missed:.1f} m/s" in caplog.text
 
     def test_a_partner_past_its_point_ends_it(
         self, car: _Entity, caplog: pytest.LogCaptureFixture

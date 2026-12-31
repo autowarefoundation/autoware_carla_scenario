@@ -735,10 +735,13 @@ even where the entity still arrives on time: from rest with 9 m to go in
 3 s, `final_speed_ms` 10 and `max_acceleration_mps2` 2, it ramps at the
 limit and arrives on time at 6 m/s, as near the final speed as its limits
 allow, and the warning (`cannot reach its final speed ...`) names the final
-speed and the one it arrives at. A ramp that ends within a tick (plus the
-two ticks it may overrun into a steady state) of the time counts as
-reaching it, so the last tick, with a sliver of the change left, is not
-warned about. An entity no
+speed and the one it arrives at. With a steady state the ramp goes on at
+the limit through it, so the speed is judged at the point, not where the
+steady state begins: one reached within the steady state is not warned
+about. A ramp that ends within a tick (plus the two ticks it may overrun
+into a steady state) of the time counts as reaching it, so the last tick,
+with a sliver of the change left, is not warned about; nor is a miss of
+0.1 m/s or less (or, with a steady state, within its 1 % trim). An entity no
 path run drives yet is waited for (said once); one whose run ends before it
 arrives ends the action, said.
 
