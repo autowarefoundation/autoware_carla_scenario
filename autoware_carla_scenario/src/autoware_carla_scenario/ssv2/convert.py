@@ -154,6 +154,15 @@ _DONE_STATES = ("completeState", "endTransition")
 _NO_OP_COMMANDS = re.compile(r"\s*(?::|true|echo(?:\s.*)?)\s*", re.S)
 
 
+def _walk_straight_command(action: Node) -> bool:
+    """Whether *action* is ssv2's ``WalkStraightAction`` custom command."""
+    command = child(child(action, "UserDefinedAction"), "CustomCommandAction")
+    command_type = attr(command, "type") if command is not None else None
+    return (
+        isinstance(command_type, str) and command_type.strip() == "WalkStraightAction"
+    )
+
+
 def _no_op_command(action: Node) -> bool:
     """Whether *action* is a custom command that does nothing
     (:data:`_NO_OP_COMMANDS`)."""
@@ -2289,6 +2298,16 @@ class _Translation:
                 ):
                     raise Unsupported(f"{actor} is not an entity the document drives")
                 actor_id = entity.id
+                if entity.kind == "pedestrian" and _walk_straight_command(action):
+                    # ssv2's WalkStraightAction has a pedestrian walk ahead,
+                    # off its lane: the way the document walks every one
+                    # (walk_straight, from its SpeedActions).
+                    self.info(
+                        path,
+                        f"WalkStraightAction: {actor} walks straight ahead, as"
+                        " the document walks a pedestrian",
+                    )
+                    return None
             simplified = _simplify(trigger)
             type_, params, gates = self._action(action, actor, path, simplified)
         except Unsupported as why:

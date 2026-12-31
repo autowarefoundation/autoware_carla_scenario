@@ -911,3 +911,46 @@ def test_the_ego_s_turn_indicators_are_the_turn_indicator_condition(
     assert shown.params["state"] == "LEFT"
     nots = [n for n in _by_type(_fail_nodes(c), "not") if shown in n.children]
     assert bool(nots) == negated
+
+
+_PEDESTRIAN_WALK = _BASE.with_name("pedestrian_walk.yaml")
+
+
+def test_a_pedestrian_s_walk_straight_command_is_how_it_walks_already() -> None:
+    tree: dict[str, Any] = yaml.safe_load(_PEDESTRIAN_WALK.read_text())
+    walker = next(
+        o["name"]
+        for o in tree["OpenSCENARIO"]["Entities"]["ScenarioObject"]
+        if "Pedestrian" in o
+    )
+    walk = {
+        "UserDefinedAction": {"CustomCommandAction": {"type": "WalkStraightAction"}}
+    }
+    _story(tree)["Act"].insert(
+        0,
+        _act(
+            "act_walk",
+            walker,
+            [
+                _event(
+                    "walk",
+                    [
+                        _condition(
+                            {
+                                "ByValueCondition": {
+                                    "SimulationTimeCondition": {
+                                        "value": 1,
+                                        "rule": "greaterThan",
+                                    }
+                                }
+                            }
+                        )
+                    ],
+                    walk,
+                )
+            ],
+        ),
+    )
+    c = _convert(tree)
+    assert _errors(c) == []
+    assert any("WalkStraightAction" in str(d) for d in c.diagnostics)

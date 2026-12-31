@@ -66,6 +66,7 @@ document opens as a draft, and a dialog lists what the conversion said of each.
 | a traffic light's way id, where a signal id is expected | the regulatory elements that refer to it |
 | the ego's `AssignControllerAction` with a `maxSpeed` property | `set_speed` on the ego: the velocity limit its driver keeps under, as ssv2 hands Autoware one |
 | `<entity>.currentTurnIndicatorsState` (`ENABLE_LEFT`, `ENABLE_RIGHT`, `DISABLE`) | `turn_indicator` |
+| a pedestrian's `WalkStraightAction` custom command | nothing: the document walks every pedestrian straight ahead (`walk_straight`) |
 
 Where the frameworks differ, the document does what ssv2 does:
 
