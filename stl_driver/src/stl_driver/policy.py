@@ -852,7 +852,12 @@ def _speed_limit_mps(text: str) -> float | None:
     ``None`` when it says no positive, finite speed."""
     value = text.strip().lower().replace(" ", "")
     scale = 1.0 / 3.6
-    for unit, factor in (("km/h", 1.0 / 3.6), ("kmh", 1.0 / 3.6), ("kph", 1.0 / 3.6), ("mph", 0.44704)):
+    for unit, factor in (
+        ("km/h", 1.0 / 3.6),
+        ("kmh", 1.0 / 3.6),
+        ("kph", 1.0 / 3.6),
+        ("mph", 0.44704),
+    ):
         if value.endswith(unit):
             value, scale = value[: -len(unit)], factor
             break
@@ -918,7 +923,10 @@ class _SpeedLimits:
             if not _in_polygon(x, y, outline.points, outline.previous):
                 continue
             distance, along = _nearest_on(self.centres[k], point)
-            if math.degrees(abs(math.remainder(heading - along, math.tau))) > _SPEED_LIMIT_ALONG_DEG:
+            if (
+                math.degrees(abs(math.remainder(heading - along, math.tau)))
+                > _SPEED_LIMIT_ALONG_DEG
+            ):
                 continue
             if best is None or distance < best[0]:
                 best = (distance, self.speeds[k])
@@ -943,7 +951,9 @@ class _SpeedLimits:
                 continue
             start = 0.0 if i == 0 else 0.5 * (stations[i - 1] + stations[i])
             end = (
-                float(stations[-1]) if i == len(limits) - 1 else 0.5 * (stations[i] + stations[i + 1])
+                float(stations[-1])
+                if i == len(limits) - 1
+                else 0.5 * (stations[i] + stations[i + 1])
             )
             if found and found[-1]["speed_mps"] == speed and found[-1]["to_m"] == start:
                 found[-1]["to_m"] = float(end)

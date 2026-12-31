@@ -1997,7 +1997,14 @@ def _posted_osm(path: Path, shift_m: float = 0.0) -> Path:
             f'<tag k="local_x" v="{x + shift_m}"/><tag k="local_y" v="{y}"/></node>'
         )
     for way, refs in {
-        11: (1, 2), 12: (4, 5), 13: (2, 3), 14: (5, 6), 15: (6, 5), 16: (3, 2), 17: (7, 8), 18: (9, 10)
+        11: (1, 2),
+        12: (4, 5),
+        13: (2, 3),
+        14: (5, 6),
+        15: (6, 5),
+        16: (3, 2),
+        17: (7, 8),
+        18: (9, 10),
     }.items():
         xml.append(f'<way id="{way}">' + "".join(f'<nd ref="{r}"/>' for r in refs) + "</way>")
     for rel, (left, right, limit) in {
