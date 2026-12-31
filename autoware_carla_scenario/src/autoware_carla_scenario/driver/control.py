@@ -510,6 +510,12 @@ class ControlConfig:
     """Brake applied with no plan to track (and, ``time_indexed``, when holding
     still), in [0, 1]."""
 
+    hold_speed_mps: float = 0.1
+    """``time_indexed``: below this speed a vehicle asked to stand still is held on
+    :attr:`stop_brake`; faster, it is braked to stop within its plan's reach.  The
+    stop brake takes what is left of the speed in a step or two: from 0.47 m/s it
+    read as 4 m/s² of braking, at the very end of a 1.5 m/s² stop."""
+
     @classmethod
     def from_mapping(cls, mapping: Mapping[str, Any]) -> "ControlConfig":
         """Return gains built from a plain mapping (e.g. a Hydra node).
@@ -1805,15 +1811,18 @@ class TrajectoryFollower:
         self, reach_m: float, current_speed_mps: float, gear: int
     ) -> VehicleCommand:
         """Hold still (:meth:`_hold_still`), or, for a vehicle still moving
-        (:attr:`ControlConfig.standstill_speed_mps` or faster), stop within the
-        *reach_m* its plan has left: ``v² / (2 · reach)`` of braking, never less
-        than :attr:`ControlConfig.stop_brake`, the steering held where it was.
+        (:attr:`ControlConfig.hold_speed_mps` or faster), stop within the
+        *reach_m* its plan has left: ``v² / (2 · reach)`` of braking, the
+        steering held where it was.
 
         The stop brake alone holds a standing vehicle, not a moving one to its
         plan: a plan stopping 0.33 m ahead of a vehicle at 2.1 m/s asks for 6.8 m/s²,
-        and the stop brake gave a truck 3.7.
+        and the stop brake gave a truck 3.7.  Nor is it a floor for one still
+        moving: the last metre of an ordinary stop reaches less than
+        :attr:`ControlConfig.stop_distance_m` (at 1.2 m/s, braking at 1.5 m/s²,
+        0.48 m), and the stop brake there put a 1.5 m/s² stop down at 4 m/s².
         """
-        if current_speed_mps < self._config.standstill_speed_mps:
+        if current_speed_mps < self._config.hold_speed_mps:
             return self._hold_still()
         steer = self._previous_steer
         asked = -(current_speed_mps**2) / (2.0 * max(reach_m, _EPSILON))
@@ -1823,7 +1832,7 @@ class TrajectoryFollower:
         return VehicleCommand(
             throttle=0.0,
             steer=steer,
-            brake=max(brake, self._config.stop_brake),
+            brake=brake,
             acceleration_mps2=asked,
         )
 

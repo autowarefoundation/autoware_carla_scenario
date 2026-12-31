@@ -228,6 +228,9 @@ driver:
     standstill_speed_mps: 0.5
     # Brake with no plan to track.
     stop_brake: 0.6
+    # time_indexed: below this speed a vehicle asked to stand still is held on
+    # stop_brake; faster, it is braked to stop within its plan's reach.
+    hold_speed_mps: 0.1
   # The lateral chain that steers the plan. pure_pursuit: `control`'s pure pursuit.
   # mpc: Autoware's chain behind an end-to-end planner, as tier4/OnePlanner's
   # closed-loop replay runs it on the X2 -- the plan through the
