@@ -182,9 +182,12 @@ def _bounds_the_run(condition: BaseCondition) -> bool:
     never fires at all (around a default NOT of one it fires its window
     after the timeout, and that does not count either: write the NOT alone
     for a pass at the timeout).  An elapsed time that counts does not count
-    under these either: write it alone for a pass at its duration.  The
-    logical NOT of one that holds until its duration, above, is the only
-    case a timeout has no match for.
+    under an AND or a ``holds_when_pending`` NOT either, for the same
+    reasons.  Under a :class:`PersistentCondition` one does fire, its window
+    after its duration, but it is left to the default, for simplicity, as a
+    timeout's is: write it alone for a pass at its duration.  The logical
+    NOT of one that holds until its duration, above, is the only case a
+    timeout has no match for.
 
     A :class:`TimeoutCondition` whose timeout is not finite (NaN, or
     infinity) does not count either: it never fires, so it bounds nothing,
@@ -1468,11 +1471,12 @@ class ScenarioRunner:
             port: CARLA server RPC port.
             tm_port: CARLA TrafficManager port.
             timeout_seconds: Default ``TimeoutCondition`` registered on every
-                scenario that registers no timeout condition (pass or fail) of
-                its own, in **simulated** seconds -- the same clock every other
+                scenario none of whose registered conditions (pass or fail)
+                already bounds the run, in **simulated** seconds -- the same clock every other
                 duration is on, so a scenario given sixty seconds is given
                 sixty of its own however fast the host runs.  A scenario with
-                its own timeout keeps it, longer or shorter than this one, and
+                its own bound (a timeout, or an elapsed-time pass) keeps it,
+                longer or shorter than this one, and
                 this one does not apply to it (see
                 ``_register_default_timeout`` for what counts).
             output_dir: Directory where each run's outputs are saved, CARLA's
@@ -2164,8 +2168,8 @@ class ScenarioRunner:
         6. Bring the ego up (``on_scenario_start``) and wait until it is
            ready, release the vehicles' brakes, start the traffic backend and
            give the vehicles their initial speeds
-        7. Register the default timeout fail condition, unless the scenario
-           registered a timeout of its own
+        7. Register the default timeout fail condition, unless a registered
+           condition already bounds the run (``_register_default_timeout``)
         8. Run the tick loop, then judge the run's metric conditions
         9. Destroy the ego vehicle, then stop the recorder
         10. Close the traffic backend and restore the world
@@ -2174,10 +2178,12 @@ class ScenarioRunner:
             scenario: The scenario to run.
             timeout_seconds: The default timeout for this scenario; the
                 runner's ``timeout_seconds`` when ``None``.  Not registered
-                when the scenario's setup registers a ``TimeoutCondition`` of
-                its own (bare, or inside an ``OrCondition`` or a
-                ``StickyCondition``): such a scenario runs to its own limit,
-                whatever is passed here.
+                when a condition the scenario's setup registers already
+                bounds the run -- a ``TimeoutCondition``, or an
+                ``ElapsedTimeCondition`` that holds from its duration on,
+                bare or wrapped (see ``_register_default_timeout`` for what
+                counts): such a scenario runs to its own limit, whatever is
+                passed here.
             case: The case drawn from the ODD that the scenario runs, and the
                 space it was drawn in: recorded in the coverage file with the
                 run's outcome, so that the merged report can assess its

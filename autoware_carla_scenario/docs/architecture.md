@@ -370,8 +370,12 @@ child has fired, nor one under a `PersistentCondition`, which resets on every
 failure its child reports and so never fires around a bare timeout (around a
 default NOT of one it fires its window later, which does not count either:
 write the NOT alone for a pass at the timeout). An `ElapsedTimeCondition`
-that counts does not count under these either; the logical NOT of one that
-holds until its duration, above, is the only case a timeout has no match for.
+that counts does not count under an `AndCondition` or a `holds_when_pending`
+NOT either, for the same reasons. Under a `PersistentCondition` one does fire,
+its window after its duration, but it is left to the default, for simplicity,
+as a timeout's is: write it alone for a pass at its duration. The logical NOT
+of one that holds until its duration, above, is the only case a timeout has no
+match for.
 
 The run's default — `ScenarioRunner(timeout_seconds=...)`,
 `run_scenario(timeout_seconds=...)`, `ScenarioQueue.add(timeout_seconds=...)`,

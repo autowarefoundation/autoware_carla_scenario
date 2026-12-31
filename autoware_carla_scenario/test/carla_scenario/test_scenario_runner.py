@@ -1617,7 +1617,7 @@ class TestTheDefaultTimeout:
     @staticmethod
     def _run(scenario, until: float = 200.0):
         """The run's end, ticked as the runner does: the pass conditions,
-        then the fail ones, on a summed clock; ``(side, passed, elapsed)``."""
+        then the fail ones, on a summed clock; ``(side, label, elapsed)``."""
         elapsed = 0.0
         while elapsed < until:
             elapsed += FIXED_DELTA_SECONDS
