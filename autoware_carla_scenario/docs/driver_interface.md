@@ -409,14 +409,14 @@ longitudinal speed in m/s (positive forward). When live T4Scenes are enabled,
 the output must match the Scene anchor. Without a Scene, use the request's
 `time_now_us * 1000` in nanoseconds. Stale commands fail the active tick. ACS converts the positive-left target to the server's
 Ackermann convention. UE CARLA takes positive-right steering. The pinned
-mini-carla 1.7.1 takes positive-left steering. Until the server is
+mini-carla 1.8.1 takes positive-left steering. Until the server is
 identified, `server.backend` says which. `ego.entity=ros2` and the HILS
 `ackermann` mode convert their steering the same way. ACS holds the target
 between policy steps. CARLA's Ackermann controller applies
 the targets directly.
 
 Both backends track speed internally. UE CARLA takes the absolute steering
-rate and acceleration as limits. Mini-carla 1.7.1 uses the acceleration
+rate and acceleration as limits. Mini-carla 1.8.1 uses the acceleration
 magnitude to cap positive acceleration and applies its own steering dynamics.
 Neither backend tracks signed acceleration or jerk directly. The trajectory
 log retains the original fields in a separate `control` record for every
