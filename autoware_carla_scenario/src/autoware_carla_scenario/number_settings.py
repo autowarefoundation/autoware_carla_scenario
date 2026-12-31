@@ -18,7 +18,24 @@ from typing import Union
 
 from .value_text import shown
 
-__all__ = ["check_port", "finite_number_setting", "is_port", "number_setting"]
+__all__ = [
+    "check_port",
+    "finite_number_setting",
+    "is_finite",
+    "is_port",
+    "number_setting",
+]
+
+
+def is_finite(value: float) -> bool:
+    """``math.isfinite(value)``, and ``False`` for an int too big for a float
+    (``10**400``), where ``math.isfinite`` raises an ``OverflowError``: so a
+    check that refuses an infinity refuses it with the same ``ValueError``
+    (#4572)."""
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def number_setting(key: str, value: Union[float, str], *, text: bool = False) -> float:

@@ -1467,8 +1467,8 @@ by the wetter of `wetness` and `precipitation_deposits`:
 | Road water | Grip, share of the dry road's | The rainfall that leaves it |
 |---|---|---|
 | 0 (dry) | 0.90-1.10 | none |
-| 50 (wet) | 0.65-0.85 | moderate, about 4 mm/h (standing water about 50) |
-| 100 (flooded) | 0.45-0.65 | heavy, 25 mm/h and above |
+| 50 (wet) | 0.65-0.85 | light rain's edge with moderate, 2.5 mm/h (wetness 30, standing water 50) |
+| 100 (flooded) | 0.45-0.65 | none: rain at its median leaves at most about 95 |
 
 Between the rows the bounds are interpolated (the rules write the
 distribution at these points). Measured tire-road friction
@@ -1476,6 +1476,12 @@ is about 0.8-1.0 on dry asphalt, 0.5-0.7 on wet and 0.3-0.5 under a water
 film; each range spans what tires, their wear and the asphalt make of the
 same water, and a dry road's is centred on CARLA's own grip, so a dry run
 drives as it did before.
+
+Rain alone does not flood the road at its median: from 25 mm/h on it
+leaves a wetness of 95.2 and standing water of 88.1, a grip of 0.47-0.67
+(at 4 mm/h, moderate rain, the water is 54 and the grip 0.63-0.83). A
+flooded road is one an action or the config gives a `wetness` or
+`precipitation_deposits` of 100.
 
 Rain brings the water with it however it is set. An `EnvironmentAction`
 that sets `precipitation` and not `wetness` or `precipitation_deposits` --

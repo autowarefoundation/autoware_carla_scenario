@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import math
 from typing import TYPE_CHECKING, Optional, Sequence, Union
 
 from ..conditions.base import BaseCondition, ScenarioResult, refuse_post_run
@@ -12,6 +11,8 @@ from ..entity.hils_entity import HilsEgoEntity, find_hils_entity
 from ..entity_role import EntityRole
 from ..hils.wire import LINK_DIRECTIONS
 from .base import ActionState, BaseAction, TickTiming
+from ..number_settings import is_finite
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -111,12 +112,10 @@ class CommunicationLossAction(BaseAction):
             # True would read as 1 s (#2273); infinity is the loss without a
             # duration, said by ``duration=None``.
             seconds: float = duration
-            if isinstance(seconds, bool) or not (
-                math.isfinite(seconds) and seconds > 0.0
-            ):
+            if isinstance(seconds, bool) or not (is_finite(seconds) and seconds > 0.0):
                 raise ValueError(
                     "CommunicationLossAction: duration must be positive and "
-                    f"finite (a number), got {seconds!r}"
+                    f"finite (a number), got {shown(seconds)}"
                 )
         if until is not None:
             # Checked here: BaseAction.__init__ sees only the _LossEnds that

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ...entity_role import EntityRole
@@ -11,6 +10,7 @@ from ..comparison import ComparisonRule
 from ..persistent import PersistentCondition
 from .base import CompositionCondition
 from .speed import STANDSTILL_SPEED_MPS, SpeedCondition
+from ...number_settings import is_finite
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -49,9 +49,9 @@ class StandstillCondition(CompositionCondition):
         *,
         label: str,
     ) -> None:
-        if not math.isfinite(duration) or duration <= 0:
+        if not is_finite(duration) or duration <= 0:
             raise ValueError("duration must be positive and finite")
-        if not math.isfinite(speed_threshold) or speed_threshold < 0:
+        if not is_finite(speed_threshold) or speed_threshold < 0:
             raise ValueError("speed_threshold must be non-negative and finite")
 
         speed_cond = SpeedCondition(

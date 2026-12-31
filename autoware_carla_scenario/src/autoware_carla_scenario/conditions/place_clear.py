@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import logging
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional, Union
 
@@ -20,6 +19,7 @@ from ..trajectory.model import (
 )
 from ..trajectory.gap import POINT_BOX, Box
 from .base import BaseCondition, ScenarioResult
+from ..number_settings import is_finite
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -227,11 +227,11 @@ class PlaceClearCondition(BaseCondition):
         label: str,
     ) -> None:
         super().__init__(label=label)
-        if isinstance(length, bool) or not math.isfinite(length) or length <= 0.0:
+        if isinstance(length, bool) or not is_finite(length) or length <= 0.0:
             raise ValueError("length must be positive and finite")
-        if isinstance(width, bool) or not math.isfinite(width) or width <= 0.0:
+        if isinstance(width, bool) or not is_finite(width) or width <= 0.0:
             raise ValueError("width must be positive and finite")
-        if isinstance(margin, bool) or not math.isfinite(margin) or margin < 0.0:
+        if isinstance(margin, bool) or not is_finite(margin) or margin < 0.0:
             raise ValueError("margin must be non-negative and finite")
         self._place = PlacedSpot(
             position, label, Box(float(length) / 2.0, float(width) / 2.0)

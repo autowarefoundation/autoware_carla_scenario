@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import math
 from typing import TYPE_CHECKING, Optional, Union
 
 from ..conditions.base import BaseCondition
@@ -14,6 +13,8 @@ from ..entity_role import EntityRole
 from ..enum_settings import enum_setting
 from ..control_domain import ControlDomain
 from .base import BaseAction, TickTiming
+from ..number_settings import is_finite
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -87,28 +88,28 @@ class TurnAction(BaseAction):
         # read as 0 or 1 m (#2273).
         if (
             isinstance(search_distance, bool)
-            or not math.isfinite(search_distance)
+            or not is_finite(search_distance)
             or search_distance <= 0.0
         ):
             raise ValueError(
-                f"search_distance must be finite and positive, not {search_distance!r}"
+                f"search_distance must be finite and positive, not {shown(search_distance)}"
             )
         if (
             isinstance(waypoint_step, bool)
-            or not math.isfinite(waypoint_step)
+            or not is_finite(waypoint_step)
             or waypoint_step <= 0.0
         ):
             raise ValueError(
-                f"waypoint_step must be finite and positive, not {waypoint_step!r}"
+                f"waypoint_step must be finite and positive, not {shown(waypoint_step)}"
             )
         if (
             isinstance(post_junction_distance, bool)
-            or not math.isfinite(post_junction_distance)
+            or not is_finite(post_junction_distance)
             or post_junction_distance <= 0.0
         ):
             raise ValueError(
                 "post_junction_distance must be finite and positive, "
-                f"not {post_junction_distance!r}"
+                f"not {shown(post_junction_distance)}"
             )
         super().__init__(
             label=label,

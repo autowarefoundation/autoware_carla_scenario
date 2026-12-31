@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
-import math
 from typing import TYPE_CHECKING, Any, Optional
 
 from .base import BaseCondition, ScenarioResult, refuse_post_run, reports_only_failure
 from ..failure import FailureCategory
+from ..number_settings import is_finite
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -82,8 +83,10 @@ class PersistentCondition(BaseCondition):
         self, condition: BaseCondition, duration: float, *, label: str | None = None
     ) -> None:
         # A bool would pass as 0 or 1 (#3183).
-        if isinstance(duration, bool) or not math.isfinite(duration) or duration <= 0:
-            raise ValueError(f"duration must be positive and finite, not {duration!r}")
+        if isinstance(duration, bool) or not is_finite(duration) or duration <= 0:
+            raise ValueError(
+                f"duration must be positive and finite, not {shown(duration)}"
+            )
         refuse_post_run(condition, "PersistentCondition")
         _warn_if_failure_only(condition)
         super().__init__(label=label if label is not None else condition.label)

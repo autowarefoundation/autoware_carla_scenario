@@ -30,6 +30,7 @@ from .entity_lane_position import (
     refuse_unknown_reference_point,
 )
 from .speed import STANDSTILL_SPEED_MPS, SpeedCondition
+from ...number_settings import is_finite
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -121,17 +122,17 @@ class TemporaryStopCondition(CompositionCondition):
     ) -> None:
         if not stop_positions:
             raise ValueError("stop_positions must not be empty")
-        if isinstance(s_margin, bool) or not math.isfinite(s_margin) or s_margin <= 0:
+        if isinstance(s_margin, bool) or not is_finite(s_margin) or s_margin <= 0:
             raise ValueError("s_margin must be positive and finite")
         if (
             isinstance(speed_threshold, bool)
-            or not math.isfinite(speed_threshold)
+            or not is_finite(speed_threshold)
             or speed_threshold < 0
         ):
             raise ValueError("speed_threshold must be non-negative and finite")
         if (
             isinstance(stop_duration, bool)
-            or not math.isfinite(stop_duration)
+            or not is_finite(stop_duration)
             or stop_duration <= 0
         ):
             raise ValueError("stop_duration must be positive and finite")

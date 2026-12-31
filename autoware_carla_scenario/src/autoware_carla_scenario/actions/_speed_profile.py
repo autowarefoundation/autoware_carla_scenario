@@ -22,14 +22,17 @@ from __future__ import annotations
 import math
 from typing import Optional
 
+from ..number_settings import is_finite
+from ..value_text import shown
+
 __all__ = ["SpeedRamp"]
 
 
 def _check(name: str, value: float, *, positive: bool) -> float:
     """*value* as a float, refused if not finite, a boolean, or below 0 (at
     or below 0 where it must be *positive*)."""
-    if isinstance(value, bool) or not math.isfinite(value):
-        raise ValueError(f"{name} must be a finite number, not {value!r}")
+    if isinstance(value, bool) or not is_finite(value):
+        raise ValueError(f"{name} must be a finite number, not {shown(value)}")
     if positive and value <= 0.0:
         raise ValueError(f"{name} must be positive, not {value!r}")
     if value < 0.0:
@@ -65,8 +68,8 @@ class SpeedRamp:
     def __init__(
         self, start: float, initial: float, target: float, rate: float
     ) -> None:
-        if isinstance(start, bool) or not math.isfinite(start):
-            raise ValueError(f"start must be a finite time, not {start!r}")
+        if isinstance(start, bool) or not is_finite(start):
+            raise ValueError(f"start must be a finite time, not {shown(start)}")
         self.start = float(start)
         self.initial = _check("initial speed", initial, positive=False)
         self.target = _check("target speed", target, positive=False)

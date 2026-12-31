@@ -69,6 +69,8 @@ from ._trajectory_run import (
 )
 from ..control_domain import ControlDomain, movement_of
 from .base import TickTiming
+from ..number_settings import is_finite
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -496,39 +498,39 @@ class RoutingAction(TrajectoryRun):
         # be read as 1 m/s (#2532).
         if (
             isinstance(walking_speed, bool)
-            or not math.isfinite(walking_speed)
+            or not is_finite(walking_speed)
             or walking_speed <= 0.0
         ):
             raise ValueError(
-                f"walking_speed must be finite and positive, not {walking_speed!r}"
+                f"walking_speed must be finite and positive, not {shown(walking_speed)}"
             )
         # A boolean turn-back threshold would read as 0 or 1, too (#2597).
         if turn_back_ttc_s is not None and (
             isinstance(turn_back_ttc_s, bool)
-            or not math.isfinite(turn_back_ttc_s)
+            or not is_finite(turn_back_ttc_s)
             or turn_back_ttc_s < 0.0
         ):
             raise ValueError(
                 "turn_back_ttc_s must be finite and not negative, "
-                f"not {turn_back_ttc_s!r}"
+                f"not {shown(turn_back_ttc_s)}"
             )
         if turn_back_distance_m is not None and (
             isinstance(turn_back_distance_m, bool)
-            or not math.isfinite(turn_back_distance_m)
+            or not is_finite(turn_back_distance_m)
             or turn_back_distance_m < 0.0
         ):
             raise ValueError(
                 "turn_back_distance_m must be finite and not negative, "
-                f"not {turn_back_distance_m!r}"
+                f"not {shown(turn_back_distance_m)}"
             )
         if (
             isinstance(turn_back_within_m, bool)
-            or not math.isfinite(turn_back_within_m)
+            or not is_finite(turn_back_within_m)
             or turn_back_within_m < 0.0
         ):
             raise ValueError(
                 "turn_back_within_m must be finite and not negative, "
-                f"not {turn_back_within_m!r}"
+                f"not {shown(turn_back_within_m)}"
             )
         if cross_factor is not None:
             share: float = cross_factor

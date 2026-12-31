@@ -25,6 +25,8 @@ from ..traffic.base import entity_actor_gone
 from ..traffic.driven import BackendDriven
 from ..control_domain import ControlDomain
 from .base import BaseAction, TickTiming
+from ..number_settings import is_finite
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -354,11 +356,11 @@ class SetSpeedAction(BaseAction):
             # read as 1 km/h (#2191).
             absolute: float = target_speed_kmh
             if isinstance(absolute, bool) or not (
-                math.isfinite(absolute) and absolute >= 0
+                is_finite(absolute) and absolute >= 0
             ):
                 raise ValueError(
                     "target_speed_kmh must be finite and not negative, "
-                    f"not {target_speed_kmh!r}"
+                    f"not {shown(target_speed_kmh)}"
                 )
         else:
             if target_speed_kmh is not None:
@@ -369,27 +371,29 @@ class SetSpeedAction(BaseAction):
                 )
             if delta_kmh is not None:
                 delta: float = delta_kmh
-                if isinstance(delta, bool) or not math.isfinite(delta):
-                    raise ValueError(f"delta_kmh must be finite, not {delta_kmh!r}")
+                if isinstance(delta, bool) or not is_finite(delta):
+                    raise ValueError(
+                        f"delta_kmh must be finite, not {shown(delta_kmh)}"
+                    )
             if factor is not None:
                 scale: float = factor
-                if isinstance(scale, bool) or not (math.isfinite(scale) and scale >= 0):
+                if isinstance(scale, bool) or not (is_finite(scale) and scale >= 0):
                     raise ValueError(
-                        f"factor must be finite and not negative, not {factor!r}"
+                        f"factor must be finite and not negative, not {shown(factor)}"
                     )
             for name, bound in (("max_kmh", max_kmh), ("otherwise_kmh", otherwise_kmh)):
                 if bound is not None and (
-                    isinstance(bound, bool) or not (math.isfinite(bound) and bound >= 0)
+                    isinstance(bound, bool) or not (is_finite(bound) and bound >= 0)
                 ):
                     raise ValueError(
-                        f"{name} must be finite and not negative, not {bound!r}"
+                        f"{name} must be finite and not negative, not {shown(bound)}"
                     )
         if rate_kmh_s is not None and (
             isinstance(rate_kmh_s, bool)
-            or not (math.isfinite(rate_kmh_s) and rate_kmh_s > 0)
+            or not (is_finite(rate_kmh_s) and rate_kmh_s > 0)
         ):
             raise ValueError(
-                f"rate_kmh_s must be positive and finite, not {rate_kmh_s!r}"
+                f"rate_kmh_s must be positive and finite, not {shown(rate_kmh_s)}"
             )
         if rate_kmh_s is not None and reissue is False:
             raise ValueError(

@@ -72,6 +72,7 @@ from ..trajectory.resolve import (
 )
 from ..utils.clearance import HIDDEN_BELOW_M
 from .base import BaseAction, TickTiming
+from ..number_settings import is_finite
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -432,26 +433,22 @@ class SpawnAction(BaseAction):
             raise ValueError(f"{label}: adding prop '{prop_name}' needs a position")
         # NaN passes `< 0.0` and would reach the placement and the speed.  A
         # boolean is refused too: True would be read as 1 m or 1 m/s (#2532).
-        if (
-            isinstance(shift_max, bool)
-            or not math.isfinite(shift_max)
-            or shift_max < 0.0
-        ):
+        if isinstance(shift_max, bool) or not is_finite(shift_max) or shift_max < 0.0:
             raise ValueError(
                 f"{label}: shift_max must be finite and not negative, "
-                f"not {shift_max!r}"
+                f"not {shown(shift_max)}"
             )
-        if isinstance(speed, bool) or not math.isfinite(speed) or speed < 0.0:
+        if isinstance(speed, bool) or not is_finite(speed) or speed < 0.0:
             raise ValueError(
-                f"{label}: speed must be finite and not negative, not {speed!r}"
+                f"{label}: speed must be finite and not negative, not {shown(speed)}"
             )
-        if isinstance(length, bool) or not math.isfinite(length) or length < 0.0:
+        if isinstance(length, bool) or not is_finite(length) or length < 0.0:
             raise ValueError(
-                f"{label}: length must be finite and not negative, not {length!r}"
+                f"{label}: length must be finite and not negative, not {shown(length)}"
             )
-        if isinstance(width, bool) or not math.isfinite(width) or width < 0.0:
+        if isinstance(width, bool) or not is_finite(width) or width < 0.0:
             raise ValueError(
-                f"{label}: width must be finite and not negative, not {width!r}"
+                f"{label}: width must be finite and not negative, not {shown(width)}"
             )
         # A prop's blueprint is the one prop it names: as a glob, "*" took
         # whichever blueprint the library listed first, and a vehicle or a

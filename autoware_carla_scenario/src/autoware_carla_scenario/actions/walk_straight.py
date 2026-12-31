@@ -29,6 +29,8 @@ from ._road_threat import (
 )
 from ..control_domain import ControlDomain, movement_of
 from .base import BaseAction, TickTiming
+from ..number_settings import is_finite
+from ..value_text import shown
 
 logger = logging.getLogger(__name__)
 
@@ -175,39 +177,39 @@ class WalkStraightAction(BaseAction):
         # NaN passes `< 0`: a NaN speed would reach WalkerControl, and a NaN
         # threshold would never trigger.  ``None`` is how a threshold is off.
         # A boolean is refused too: True would be read as 1 m/s (#2532).
-        if isinstance(speed_ms, bool) or not math.isfinite(speed_ms) or speed_ms < 0:
+        if isinstance(speed_ms, bool) or not is_finite(speed_ms) or speed_ms < 0:
             raise ValueError(
                 "speed_ms must be finite and not negative (a number), "
-                f"not {speed_ms!r}"
+                f"not {shown(speed_ms)}"
             )
         # A boolean threshold would read as 0 or 1 (s or m), as a boolean
         # speed would (#2273, #2597).
         if turn_back_ttc_s is not None and (
             isinstance(turn_back_ttc_s, bool)
-            or not math.isfinite(turn_back_ttc_s)
+            or not is_finite(turn_back_ttc_s)
             or turn_back_ttc_s < 0
         ):
             raise ValueError(
                 "turn_back_ttc_s must be finite and not negative, "
-                f"not {turn_back_ttc_s!r}"
+                f"not {shown(turn_back_ttc_s)}"
             )
         if turn_back_distance_m is not None and (
             isinstance(turn_back_distance_m, bool)
-            or not math.isfinite(turn_back_distance_m)
+            or not is_finite(turn_back_distance_m)
             or turn_back_distance_m < 0
         ):
             raise ValueError(
                 "turn_back_distance_m must be finite and not negative, "
-                f"not {turn_back_distance_m!r}"
+                f"not {shown(turn_back_distance_m)}"
             )
         if (
             isinstance(turn_back_within_m, bool)
-            or not math.isfinite(turn_back_within_m)
+            or not is_finite(turn_back_within_m)
             or turn_back_within_m < 0
         ):
             raise ValueError(
                 "turn_back_within_m must be finite and not negative, "
-                f"not {turn_back_within_m!r}"
+                f"not {shown(turn_back_within_m)}"
             )
         turns_back = turn_back_ttc_s is not None or turn_back_distance_m is not None
         until: Optional[BaseCondition] = None

@@ -11,13 +11,14 @@ path (Euro NCAP CCRb), a target speeding up when the ego is near.
 from __future__ import annotations
 
 import logging
-import math
 from typing import TYPE_CHECKING, Optional, Union
 
 from ..conditions.base import BaseCondition
 from ..control_domain import ControlDomain
 from ..entity_role import EntityRole
 from .base import BaseAction, TickTiming, control_holding
+from ..number_settings import is_finite
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -85,20 +86,16 @@ class FollowSpeedAction(BaseAction):
     ) -> None:
         if (
             isinstance(target_speed_ms, bool)
-            or not math.isfinite(target_speed_ms)
+            or not is_finite(target_speed_ms)
             or target_speed_ms < 0.0
         ):
             raise ValueError(
                 "target_speed_ms must be finite and not negative, "
-                f"not {target_speed_ms!r}"
+                f"not {shown(target_speed_ms)}"
             )
-        if (
-            isinstance(rate_mps2, bool)
-            or not math.isfinite(rate_mps2)
-            or rate_mps2 <= 0.0
-        ):
+        if isinstance(rate_mps2, bool) or not is_finite(rate_mps2) or rate_mps2 <= 0.0:
             raise ValueError(
-                f"rate_mps2 must be finite and positive, not {rate_mps2!r}"
+                f"rate_mps2 must be finite and positive, not {shown(rate_mps2)}"
             )
         super().__init__(
             label=label,
