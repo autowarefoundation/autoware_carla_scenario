@@ -14,11 +14,11 @@ from __future__ import annotations
 
 import ast
 import math
-import operator
 import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Mapping, Optional
 
+from ..authoring.expression_math import ExpressionError, binary_value, divides_by_zero
 from .tree import Node, attr, child, children
 
 #: OpenSCENARIO's numeric parameter types: the ones a document parameter can be.
@@ -96,14 +96,6 @@ _DOCUMENT_FUNCTIONS = {
     "min": "min",
     "round": "round",
     "sqrt": "sqrt",
-}
-_BINARY: dict[type, Callable[[Any, Any], Any]] = {
-    ast.Add: operator.add,
-    ast.Sub: operator.sub,
-    ast.Mult: operator.mul,
-    ast.Div: operator.truediv,
-    ast.Mod: operator.mod,
-    ast.Pow: operator.pow,
 }
 _SYMBOLS = {
     ast.Add: "+",
@@ -225,14 +217,6 @@ class Values:
         self._pin(value, what)
         return _number(value.value)
 
-    def boolean(self, text: Optional[str]) -> bool:
-        v = self.read(text).value
-        if isinstance(v, bool):
-            return v
-        if str(v).lower() in ("true", "false", "1", "0"):
-            return str(v).lower() in ("true", "1")
-        raise Unsupported(f"{v!r} is not a boolean")
-
     def quantity(
         self, text: Optional[str], *, scale: float = 1.0, offset: float = 0.0
     ) -> Any:
@@ -296,11 +280,21 @@ class Values:
             refs.update(value.refs)
             refs.add(self._lookup(names[node.id]).name)
             return _number(value.value)
-        if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
-            return _BINARY[type(node.op)](
-                self._eval(node.left, names, source, refs),
-                self._eval(node.right, names, source, refs),
+        if isinstance(node, ast.BinOp) and type(node.op) in _SYMBOLS:
+            symbol = _SYMBOLS[type(node.op)]
+            left = self._eval(node.left, names, source, refs)
+            right = self._eval(node.right, names, source, refs)
+            if divides_by_zero(symbol, float(right)):
+                raise Unsupported(f"{source!r} divides by zero")
+            try:
+                result = binary_value(symbol, float(left), float(right), source)
+            except ExpressionError as error:
+                raise Unsupported(str(error)) from None
+            # Whole numbers stay whole, as Python's own operators keep them.
+            whole = all(
+                isinstance(x, int) and not isinstance(x, bool) for x in (left, right)
             )
+            return int(result) if whole and symbol != "/" and right >= 0 else result
         if isinstance(node, ast.UnaryOp) and isinstance(
             node.op, (ast.USub, ast.UAdd, ast.Not)
         ):

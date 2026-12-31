@@ -60,6 +60,9 @@ from typing import (
     Union,
 )
 
+from ..action_state import ActionState
+from ..kinematics.angle import normalize_angle_rad
+from ..lanelet_junction import TURN_DIRECTION_TAG
 from .tree import (
     Axis,
     Catalogs,
@@ -112,13 +115,19 @@ _DISTANCE_TYPES = {
     "cartesianDistance": "EUCLIDEAN",
 }
 
-_ELEMENT_STATES = {
-    "standbyState",
-    "startTransition",
-    "runningState",
-    "endTransition",
-    "completeState",
-}
+_ELEMENT_STATES = {state.value for state in ActionState}
+
+#: set_speed's band for a speed reached (``ARRIVAL_TOLERANCE_KMH`` and
+#: ``ARRIVAL_TOLERANCE_FRACTION`` of actions/set_speed.py, which the
+#: converter does not import: it runs without CARLA).
+_ARRIVAL_MIN_MPS = 0.5 / 3.6
+_ARRIVAL_FRACTION = 0.03
+
+
+def _arrival_band(speed_mps: float) -> float:
+    """How near *speed_mps* set_speed holds a vehicle to have reached it."""
+    return max(_ARRIVAL_MIN_MPS, _ARRIVAL_FRACTION * abs(speed_mps))
+
 
 _VEHICLE_KINDS = {
     "bicycle": "bicycle",
@@ -211,10 +220,6 @@ class _Geometry:
         self._map: Any = None
         self._graph: Any = None
         self._rules: Any = None
-
-    @property
-    def available(self) -> bool:
-        return bool(self.files.lanelet2)
 
     def lanelet_map(self, needed_for: str) -> Any:
         if not self.files.lanelet2:
@@ -311,13 +316,15 @@ class _Geometry:
             centerline = lanelet2.geometry.to2D(lanelet.centerline)
             arc = lanelet2.geometry.toArcCoordinates(centerline, point)
             direction = self._direction(lanelet, arc.length)
-            off = abs(_wrap((yaw if yaw is not None else direction) - direction))
+            off = abs(
+                normalize_angle_rad((yaw if yaw is not None else direction) - direction)
+            )
             if best is None or off < best[0]:
                 best = (off, lanelet, arc)
         assert best is not None
         _, lanelet, arc = best
         direction = self._direction(lanelet, arc.length)
-        heading = _wrap(yaw - direction) if yaw is not None else 0.0
+        heading = normalize_angle_rad(yaw - direction) if yaw is not None else 0.0
         return _Place(
             int(lanelet.id),
             round(float(arc.length), 3),
@@ -334,10 +341,6 @@ class _Geometry:
                 return math.atan2(y1 - y0, x1 - x0)
             travelled += step
         return 0.0
-
-
-def _wrap(angle: float) -> float:
-    return math.atan2(math.sin(angle), math.cos(angle))
 
 
 # ---------------------------------------------------------------- conditions
@@ -502,7 +505,10 @@ class _Translation:
         self._speed_ends: dict[str, tuple[str, Any]] = {}
         self._used_action_ids: set[str] = set()
         self._speeded: set[str] = set()
-        self._lane_walked: set[str] = set()
+        # The source never changes during a translation: read once.
+        self._groups_by_actor: Optional[dict[str, list[Node]]] = None
+        self._commanded: Optional[set[float]] = None
+        self._assigned_parameters: Optional[set[str]] = None
         self.values = Values(self._parameters())
 
     # ---------------------------------------------------------- diagnostics
@@ -1213,40 +1219,31 @@ class _Translation:
             except Unsupported:
                 continue
             seen.add(other)
-        while frontier or later:
-            if not frontier:
-                lanelet = later.pop(0)
-                for side, neighbours in (
-                    ("left", (graph.left(lanelet), graph.adjacentLeft(lanelet))),
-                    ("right", (graph.right(lanelet), graph.adjacentRight(lanelet))),
-                ):
-                    if any(n is not None and n.id == target for n in neighbours):
-                        self.info(
-                            path,
-                            f"lanelet {target} is to the {side} of lanelet "
-                            f"{lanelet.id}, which another lane change of {actor} "
-                            "takes it to",
-                        )
-                        return side
-                continue
+        while frontier:
             lanelet, distance = frontier.pop(0)
-            for side, neighbours in (
-                ("left", (graph.left(lanelet), graph.adjacentLeft(lanelet))),
-                ("right", (graph.right(lanelet), graph.adjacentRight(lanelet))),
-            ):
-                if any(n is not None and n.id == target for n in neighbours):
-                    if lanelet.id != start.id:
-                        self.info(
-                            path,
-                            f"lanelet {target} is to the {side} of lanelet {lanelet.id}, "
-                            f"{distance:.0f} m on from where {actor} spawns",
-                        )
-                    return side
+            side = _side_of(graph, lanelet, target)
+            if side is not None:
+                if lanelet.id != start.id:
+                    self.info(
+                        path,
+                        f"lanelet {target} is to the {side} of lanelet {lanelet.id}, "
+                        f"{distance:.0f} m on from where {actor} spawns",
+                    )
+                return side
             length = self.geometry.length(lanelet)
             for following in graph.following(lanelet, False):
                 if following.id not in seen and distance + length < 300.0:
                     seen.add(following.id)
                     frontier.append((following, distance + length))
+        for lanelet in later:
+            side = _side_of(graph, lanelet, target)
+            if side is not None:
+                self.info(
+                    path,
+                    f"lanelet {target} is to the {side} of lanelet {lanelet.id}, "
+                    f"which another lane change of {actor} takes it to",
+                )
+                return side
         raise Unsupported(
             f"lanelet {target} is beside no lane {actor} drives on from lanelet {start.id}"
         )
@@ -1255,13 +1252,7 @@ class _Translation:
         """The lanelets *actor*'s lane changes with an absolute target send it
         to, in the scenario's order."""
         targets: list[int] = []
-        for group in _walk(child(self.root, "Storyboard"), "ManeuverGroup"):
-            actors = [
-                self._safe_text(attr(e, "entityRef"))
-                for e in children(child(group, "Actors"), "EntityRef")
-            ]
-            if actor not in actors:
-                continue
+        for group in self._groups_of(actor):
             for change in _walk(group, "LaneChangeAction"):
                 kind, target = choice(child(change, "LaneChangeTarget"))
                 if kind != "AbsoluteTargetLane":
@@ -1285,12 +1276,10 @@ class _Translation:
         models = {k: m.model_copy(deep=True) for k, m in self.models.items()}
         # An event waiting on another that waits on a third is only learned
         # once that one is: passes until nothing new is learned.
+        settled = False
         for _ in range(8):
             self.diagnostics = []
-            self._reset()
-            self._init()
-            self._stories()
-            self._added_speeds()
+            self._translate_once()
             learned = (dict(self.action_ids), dict(self.event_ids))
             elements = {
                 k: {n: list(i) for n, i in v.items()}
@@ -1307,15 +1296,25 @@ class _Translation:
                 elements,
                 sets,
             )
-            self.models.update({k: m.model_copy(deep=True) for k, m in models.items()})
             if settled:
+                # Translated from what it learned in the pass before, which
+                # this one learned again: what a further pass would give.
                 break
-        self.diagnostics = said
+            self.models.update({k: m.model_copy(deep=True) for k, m in models.items()})
+        if settled:
+            self.diagnostics = said + self.diagnostics
+        else:
+            self.models.update({k: m.model_copy(deep=True) for k, m in models.items()})
+            self.diagnostics = said
+            self._translate_once()
+        self._stop_trigger()
+
+    def _translate_once(self) -> None:
+        """One pass over the storyboard, from what earlier ones learned."""
         self._reset()
         self._init()
         self._stories()
         self._added_speeds()
-        self._stop_trigger()
 
     def _reset(self) -> None:
         self.actions, self.pass_conditions, self.fail_conditions = [], [], []
@@ -1390,7 +1389,6 @@ class _Translation:
                 phase="init",
             )
         self._speeded = set()
-        self._lane_walked = set()
         for private in children(actions, "Private"):
             name = self.values.text(attr(private, "entityRef"))
             for i, action in enumerate(children(private, "PrivateAction")):
@@ -1495,7 +1493,6 @@ class _Translation:
                     )
                     continue
                 self.actions.append(self._walk_the_lane(name, limit))
-                self._lane_walked.add(name)
                 self.info(
                     path,
                     "not given a speed: walked along its lane at the limit, as ssv2 does",
@@ -1610,7 +1607,7 @@ class _Translation:
             )
         except Unsupported:
             return
-        ids, ahead, branched = [int(lanelet.id)], 0.0, []
+        ahead, branched = 0.0, []
         while ahead < _STRAIGHT_ROUTE_M:
             following = list(graph.following(lanelet, False))
             if not following:
@@ -1618,14 +1615,13 @@ class _Translation:
             straight = [
                 ll
                 for ll in following
-                if "turn_direction" in ll.attributes
-                and ll.attributes["turn_direction"] == "straight"
+                if TURN_DIRECTION_TAG in ll.attributes
+                and ll.attributes[TURN_DIRECTION_TAG] == "straight"
             ]
             # Round a loop again and again, as ssv2 does, as far as it is routed.
             lanelet = straight[0] if straight else following[0]
             if len(following) > 1:
                 branched.append(int(lanelet.id))
-            ids.append(int(lanelet.id))
             ahead += self.geometry.length(lanelet)
         ends = not list(graph.following(lanelet, False))
         if not branched and not ends:
@@ -1694,15 +1690,19 @@ class _Translation:
             phase="init",
         )
 
+    def _groups_of(self, name: str) -> list[Node]:
+        """The maneuver groups *name* is an actor of, in the scenario's order."""
+        if self._groups_by_actor is None:
+            self._groups_by_actor = {}
+            for group in _walk(child(self.root, "Storyboard"), "ManeuverGroup"):
+                for e in children(child(group, "Actors"), "EntityRef"):
+                    actor = self._safe_text(attr(e, "entityRef"))
+                    if actor is not None:
+                        self._groups_by_actor.setdefault(actor, []).append(group)
+        return self._groups_by_actor.get(name, [])
+
     def _moved_later(self, name: str, kinds: tuple[str, ...]) -> bool:
-        for group in _walk(child(self.root, "Storyboard"), "ManeuverGroup"):
-            actors = [
-                self._safe_text(attr(e, "entityRef"))
-                for e in children(child(group, "Actors"), "EntityRef")
-            ]
-            if name in actors and any(_walk(group, k) for k in kinds):
-                return True
-        return False
+        return any(_walk(g, k) for g in self._groups_of(name) for k in kinds)
 
     def _safe_text(self, text: Optional[str]) -> Optional[str]:
         if text is None:
@@ -1812,8 +1812,7 @@ class _Translation:
                 "maneuver", maneuver_name, f"{prefix}::{maneuver_name}"
             )
             if len(events) > 1 and any(
-                (attr(e, "priority") or "parallel") not in ("parallel", "parallel")
-                for e in events
+                (attr(e, "priority") or "parallel") != "parallel" for e in events
             ):
                 self.warn(
                     m_path,
@@ -1918,7 +1917,7 @@ class _Translation:
             command = child(body, "CustomCommandAction")
             command_type = self._safe_text(attr(command, "type")) or ""
             if command_type in ("exitSuccess", "exitFailure"):
-                condition = _simplify(trigger) if trigger is not None else None
+                condition = _simplify(trigger)
                 if condition is None:
                     condition = _node("always_true")
                     self.warn(path, "the run ends as it starts")
@@ -2021,11 +2020,9 @@ class _Translation:
             title=f"{name} ({actor})" if actor else name,
             actor=actor_id,
             params=params,
-            trigger=_simplify(trigger) if trigger is not None else None,
+            trigger=(simplified := _simplify(trigger)),
             advance_conditions=gates,
-            phase="init"
-            if phase == "init" and _simplify(trigger) is None
-            else "pre_tick",
+            phase="init" if phase == "init" and simplified is None else "pre_tick",
             # ssv2: a new speed, lane change or route takes over from the one
             # before it.
             overrides=type_ in OVERRIDING_ACTIONS,
@@ -2291,11 +2288,6 @@ class _Translation:
             self.info(path, "an untimed vertex is passed without waiting")
         if (attr(trajectory, "closed") or "").lower() == "true":
             self.warn(path, "a closed trajectory is followed once")
-        mode_kind, mode = (
-            choice(child(inner, "TrajectoryFollowingMode"))
-            if child(inner, "TrajectoryFollowingMode")
-            else ("", {})
-        )
         following = (
             self._safe_text(
                 attr(child(inner, "TrajectoryFollowingMode"), "followingMode")
@@ -2325,7 +2317,6 @@ class _Translation:
                 attr(inner, "initialDistanceOffset", "0")
             ),
         }
-        del mode_kind, mode
         return "routing", params, gates
 
     def _global(
@@ -2513,13 +2504,16 @@ class _Translation:
             return _node("action_state", action=action_id, state=state)
         actor, target = end
         if isinstance(target, float):
-            band = max(0.5 / 3.6, 0.03 * abs(target))
+            band = _arrival_band(target)
             low: Any = target - band
             high: Any = target + band
         else:
             inner = target[2:-1]
-            low = f"${{({inner}) - max(0.139, 0.03 * abs({inner}))}}"
-            high = f"${{({inner}) + max(0.139, 0.03 * abs({inner}))}}"
+            band_text = (
+                f"max({_ARRIVAL_MIN_MPS:.6g}, {_ARRIVAL_FRACTION:g} * abs({inner}))"
+            )
+            low = f"${{({inner}) - {band_text}}}"
+            high = f"${{({inner}) + {band_text}}}"
         return _node(
             "sticky",
             [
@@ -2616,13 +2610,16 @@ class _Translation:
     def _commanded_speeds(self) -> set[float]:
         """Every absolute speed (m/s) a SpeedAction of the scenario sets,
         that can be read as a number."""
-        speeds: set[float] = set()
-        for target in _walk(self.root, "AbsoluteTargetSpeed"):
-            try:
-                speeds.add(round(self.values.number(attr(target, "value")), 6))
-            except Unsupported:
-                continue
-        return speeds
+        if self._commanded is None:
+            self._commanded = set()
+            for target in _walk(self.root, "AbsoluteTargetSpeed"):
+                try:
+                    self._commanded.add(
+                        round(self.values.number(attr(target, "value")), 6)
+                    )
+                except Unsupported:
+                    continue
+        return self._commanded
 
     def _speed_threshold(self, body: Node, path: str) -> Any:
         """The threshold of a SpeedCondition.  ssv2 holds a commanded speed
@@ -2642,7 +2639,7 @@ class _Translation:
             return value
         if round(float(value), 6) not in self._commanded_speeds():
             return value
-        band = max(0.5 / 3.6, 0.03 * abs(float(value)))
+        band = _arrival_band(float(value))
         moved = float(value) + (band if rule.startswith("greater") else -band)
         self.info(
             path,
@@ -2826,13 +2823,10 @@ class _Translation:
         if kind == "CollisionCondition":
             target = child(body, "EntityRef")
             if target is not None:
-                try:
-                    return _node(
-                        "collision",
-                        target=self._entity_id(attr(target, "entityRef"), props=True),
-                    )
-                except Unsupported:
-                    raise
+                return _node(
+                    "collision",
+                    target=self._entity_id(attr(target, "entityRef"), props=True),
+                )
             by_type = self._safe_text(attr(child(body, "ByType"), "type"))
             target_type = _COLLISION_TYPES.get(by_type or "")
             if target_type is None:
@@ -2981,17 +2975,18 @@ class _Translation:
         v = self.values
         name = attr(body, "parameterRef") or ""
         tail = name.rsplit("::", 1)[-1]
-        assigned = {
-            ref.rsplit("::", 1)[-1]
-            for kind in (
-                "ParameterAction",
-                "ParameterSetAction",
-                "ParameterModifyAction",
-            )
-            for action in _walk(self.root, kind)
-            if (ref := attr(action, "parameterRef"))
-        }
-        if tail in assigned:
+        if self._assigned_parameters is None:
+            self._assigned_parameters = {
+                ref.rsplit("::", 1)[-1]
+                for kind in (
+                    "ParameterAction",
+                    "ParameterSetAction",
+                    "ParameterModifyAction",
+                )
+                for action in _walk(self.root, kind)
+                if (ref := attr(action, "parameterRef"))
+            }
+        if tail in self._assigned_parameters:
             return None
         try:
             parameter = v._lookup(name)
@@ -3014,6 +3009,18 @@ class _Translation:
         return _always(holds)
 
 
+def _side_of(graph: Any, lanelet: Any, target: int) -> Optional[str]:
+    """``left`` or ``right``: the side of *lanelet* lanelet *target* is
+    beside, lane changes allowed or not; ``None`` beside neither."""
+    for side, neighbours in (
+        ("left", (graph.left(lanelet), graph.adjacentLeft(lanelet))),
+        ("right", (graph.right(lanelet), graph.adjacentRight(lanelet))),
+    ):
+        if any(n is not None and n.id == target for n in neighbours):
+            return side
+    return None
+
+
 def _always(holds: bool) -> "ConditionNode":
     """A condition that always holds, or never does."""
     if holds:
@@ -3026,8 +3033,6 @@ def _compare_constants(actual: Any, rule: Optional[str], wanted: Any) -> Optiona
     for a rule or values it does not compare."""
 
     def number(x: Any) -> Optional[float]:
-        if isinstance(x, bool):
-            return float(x)
         try:
             return float(x)
         except (TypeError, ValueError):

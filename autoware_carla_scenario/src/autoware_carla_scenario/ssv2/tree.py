@@ -445,7 +445,6 @@ class SourceScenario:
     root: Node
     axes: list[Axis]
     path: Optional[Path]
-    syntax: str
     #: The text the scenario was read from, for a ``ParameterValueDistribution``
     #: the scenario it names.
     name: str = ""
@@ -488,11 +487,6 @@ def read_text(
     if "OpenSCENARIO" not in tree:
         raise Ssv2Error("not a scenario: it has no OpenSCENARIO element")
     root = tree["OpenSCENARIO"]
-    syntax = (
-        "xosc"
-        if name.lower().endswith(".xosc") or text.lstrip().startswith("<")
-        else "yaml"
-    )
     distribution = child(root, "ParameterValueDistribution")
     if distribution is not None:
         scenario_file = attr(child(distribution, "ScenarioFile"), "filepath") or ""
@@ -519,7 +513,6 @@ def read_text(
             base.root,
             _distribution_axes(distribution),
             base.path,
-            base.syntax,
             name=base.name,
         )
     if child(root, "Catalog") is not None:
@@ -528,7 +521,6 @@ def read_text(
         root,
         _modifier_axes(tree.get("ScenarioModifiers")),
         path,
-        syntax,
         name=name,
     )
 

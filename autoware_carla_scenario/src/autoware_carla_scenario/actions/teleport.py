@@ -19,9 +19,6 @@ logger = logging.getLogger(__name__)
 
 __all__ = ["TeleportAction"]
 
-#: How far above the road surface a prop is stood, as a spawned one is.
-_PROP_LIFT_M = 0.05
-
 
 class TeleportAction(BaseAction):
     """Put an entity in the scene somewhere else, at once (not the ego).
@@ -85,7 +82,7 @@ class TeleportAction(BaseAction):
         from ..coordinate.transform import to_carla_world  # noqa: PLC0415
         from ..trajectory.resolve import road_height  # noqa: PLC0415
         from ._trajectory_run import _entity_actor  # noqa: PLC0415
-        from .spawn import _put, standing_prop  # noqa: PLC0415
+        from .spawn import _LIFT_M, _put, standing_prop  # noqa: PLC0415
 
         try:
             place = to_carla_world(self._position)
@@ -121,7 +118,7 @@ class TeleportAction(BaseAction):
         standing: "carla.Actor" = prop
         standing.set_transform(
             carla.Transform(
-                carla.Location(x=place.x, y=place.y, z=z + _PROP_LIFT_M),
+                carla.Location(x=place.x, y=place.y, z=z + _LIFT_M),
                 carla.Rotation(yaw=place.yaw),
             )
         )

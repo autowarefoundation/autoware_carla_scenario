@@ -60,7 +60,7 @@ def test_the_rule_decides_whether_it_holds(monkeypatch: pytest.MonkeyPatch) -> N
     actor = SimpleNamespace(
         get_transform=lambda: SimpleNamespace(
             location=SimpleNamespace(x=0.0, y=0.0, z=0.0),
-            rotation=SimpleNamespace(yaw=0.0),
+            rotation=SimpleNamespace(roll=0.0, pitch=0.0, yaw=0.0),
         )
     )
     monkeypatch.setattr(module, "find_actor_by_role_name", lambda world, name: actor)

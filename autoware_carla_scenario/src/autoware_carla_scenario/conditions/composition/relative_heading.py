@@ -76,6 +76,8 @@ class RelativeHeadingCondition(CompositionCondition):
         )
         self._lanelet_id = None if lanelet_id is None else int(lanelet_id)
         self._s = float(s)
+        #: The lane's yaw at (lanelet_id, s), read once: it does not move.
+        self._lane_yaw: Optional[float] = None
 
     def get_details(self) -> dict[str, Any]:
         details = super().get_details()
@@ -92,10 +94,13 @@ class RelativeHeadingCondition(CompositionCondition):
         """The angle, in radians in [0, pi], between *pose* and the lane."""
         if self._lanelet_id is None:
             return abs(normalize_angle_rad(to_lanelet2(pose).heading))
-        lane = to_carla_world(Lanelet2Pose(lanelet_id=self._lanelet_id, s=self._s))
+        if self._lane_yaw is None:
+            self._lane_yaw = to_carla_world(
+                Lanelet2Pose(lanelet_id=self._lanelet_id, s=self._s)
+            ).yaw
         # CARLA yaws are in degrees; their difference is the same angle in
         # either handedness, and only its size is read.
-        return abs(normalize_angle_rad(math.radians(pose.yaw - lane.yaw)))
+        return abs(normalize_angle_rad(math.radians(pose.yaw - self._lane_yaw)))
 
     def _check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
         """Return a pass result while the angle satisfies the rule.
@@ -112,13 +117,7 @@ class RelativeHeadingCondition(CompositionCondition):
         entity = find_actor_by_role_name(world, self._entity_name)
         if entity is None:
             return None
-        transform = entity.get_transform()
-        pose = CarlaWorldPose(
-            x=float(transform.location.x),
-            y=float(transform.location.y),
-            z=float(transform.location.z),
-            yaw=float(transform.rotation.yaw),
-        )
+        pose = CarlaWorldPose.from_carla_transform(entity.get_transform())
         angle = self.relative_heading(pose)
         if not self._comparison.satisfied(angle):
             return None
