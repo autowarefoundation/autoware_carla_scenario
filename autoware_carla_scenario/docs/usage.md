@@ -1875,18 +1875,15 @@ With `rerun.enabled=true`:
   the converter refuses: that conversion fails, as any other does (below).
 - A number that was NaN or infinity is written as `null`
   ([trajectory_log.md](trajectory_log.md#what-a-reader-has-to-handle), "A number can be
-  null"). `autoware-carla-scenario-rerun` 0.6 reads a null only in an
-  actor's state (`actors`) and a control input (`control`), drawn as NaN; a
-  null in a vector (`angular_velocity`, an actor's `extent` or `center`, a
-  traffic light's `location`), a traffic light's `boxes` or `stops`, a
-  `collision`'s `impulse`, a `walker_fallen`'s `drop` or `tilt`, or a
-  `markers` polyline's points it refuses (`MalformedLineError: ...: tick:
-  invalid type: null, expected f64`), strict or not. That run gets no `.rrd`
-  (and its `.sensors.rrd` is not merged into one); a null in a traffic
-  light's record, which every log of a map holds, costs every run on that
-  map its recording. The failure is reported as any other (below), and the
-  run's verdict stands; its log is unchanged, and converts once the
-  converter reads these as unknown.
+  null"). The converter reads it as unknown and still draws what is
+  known: an actor's state (`actors`) and a control input (`control`) are
+  drawn as NaN; an actor's box with an unknown `extent` or `center` as that
+  of an actor the log does not describe; a traffic light's head (`boxes`) or
+  stop waypoint (`stops`), or a `markers` polyline's point, is left out; a
+  `collision`'s `impulse` and a `walker_fallen`'s `drop` and `tilt` read
+  `unknown` in the event's text. The conversion warns how many there were
+  (`autoware-carla-scenario-rerun` 0.6.1 or newer, which the `rerun` extra
+  installs; 0.6.0 failed on most of these, `actors` and `control` aside).
 - At the end the run waits for the last conversions and prints how they went:
   `Rerun recordings: N/M written`, and a line per failure naming its case. A
   retried case counts once, by the conversion of its last attempt. A
@@ -1917,7 +1914,7 @@ run is refused before anything starts (exit code 2, as a missing converter
 is), naming `rerun.strict` and the types:
 
 ```text
-rerun.strict is set, but autoware-carla-scenario-rerun 0.6.0 does not know run, sensors, which the framework writes, so every strict conversion would fail: set rerun.strict=false, or upgrade autoware-carla-scenario-rerun to a version that knows them
+rerun.strict is set, but autoware-carla-scenario-rerun 0.6.1 does not know run, sensors, which the framework writes, so every strict conversion would fail: set rerun.strict=false, or upgrade autoware-carla-scenario-rerun to a version that knows them
 ```
 
 The check is of record types only: a converter lists the record types it

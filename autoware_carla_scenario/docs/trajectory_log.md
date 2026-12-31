@@ -232,16 +232,11 @@ SHA-256, so a reader can load the very map the run was on.
   (`ActorState`, `Vector3`, `VehicleControl`, `LightBox`, `StopWaypoint`,
   ...). Read it as unknown, not as 0. An actor's `id`, a control's `gear`
   and a `plan`'s `points` are never null (a point that is not finite is
-  left out). The Rerun converter `autoware-carla-scenario-rerun` 0.6 reads
-  a null only in `ActorState` (`actors`) and `VehicleControl` (`control`),
-  as NaN, and in the numbers it does not draw (a `plan`'s
-  `inference_seconds` and `debug_scalars`, a `metric`'s `values`); anywhere
-  else -- a `Vector3` (`angular_velocity`, `acceleration`, an actor's `extent` or `center`,
-  a traffic light's `location`), a `LightBox` or `StopWaypoint` (a traffic
-  light's `boxes` and `stops`), a `collision`'s `impulse`, a
-  `walker_fallen`'s `drop` and `tilt`, a `markers` polyline's points -- it
-  refuses the line (`MalformedLineError`), so that log's conversion fails
-  and the run gets no `.rrd` ([usage.md](usage.md#seeing-a-run)).
+  left out). The Rerun converter `autoware-carla-scenario-rerun` reads
+  a null as unknown in all of these from 0.6.1 on, the oldest the `rerun`
+  extra installs, and draws what is known
+  ([usage.md](usage.md#seeing-a-run)); 0.6.0 refused a line with one in most of
+  them, `actors` and `control` aside.
 - **Only egos have controls.** `control` carries actors whose `role` is
   `ego` or `hero` (any case). `steer` is normalised to [-1, 1]; it is not a
   wheel angle.
