@@ -70,6 +70,7 @@ fn context(route: &[[f64; 3]], speed_mps: f64, time_now_us: i64) -> StepInput {
         junction_exit_m: None,
         junction_turn: None,
         stop_lines: Vec::new(),
+        speed_limits: Vec::new(),
         crosswalks: Vec::new(),
         actor_lanes: Vec::new(),
         driving_side: None,

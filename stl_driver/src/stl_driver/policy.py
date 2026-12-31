@@ -841,6 +841,176 @@ def _crosswalks_ahead(
     return crosswalks.crossings(_route_local(route, anchor), half_width_m)
 
 
+#: How far, in degrees, the route may run off the way a lanelet runs and
+#: still be on it, for its speed limit: as for a stop line's lanelets.
+_SPEED_LIMIT_ALONG_DEG = _ALONG_LANELET_DEG
+
+
+def _speed_limit_mps(text: str) -> float | None:
+    """A Lanelet2 ``speed_limit`` tag in m/s: km/h, the convention, with or
+    without its unit (``40``, ``40km/h``, ``40 kmh``) or in mph (``25mph``);
+    ``None`` when it says no positive, finite speed."""
+    value = text.strip().lower().replace(" ", "")
+    scale = 1.0 / 3.6
+    for unit, factor in (("km/h", 1.0 / 3.6), ("kmh", 1.0 / 3.6), ("kph", 1.0 / 3.6), ("mph", 0.44704)):
+        if value.endswith(unit):
+            value, scale = value[: -len(unit)], factor
+            break
+    try:
+        speed = float(value) * scale
+    except ValueError:
+        return None
+    return speed if math.isfinite(speed) and speed > 0.0 else None
+
+
+class _SpeedLimits:
+    """A Lanelet2 map's posted speeds: each lanelet with a ``speed_limit``
+    tag, its outline and its centreline (the way it runs), in the map's
+    ``local`` frame.
+
+    The limit a vehicle keeps to is the lanelet it drives along: where
+    lanelets overlap -- through a junction, each with its own limit -- the
+    one the route runs along (within :data:`_SPEED_LIMIT_ALONG_DEG` of its
+    centreline's way), the nearest centreline of those.
+    """
+
+    def __init__(self, osm: Osm) -> None:
+        xy, ways = osm.xy, osm.ways
+        outlines: list[_Outline] = []
+        centres: list[np.ndarray] = []
+        speeds: list[float] = []
+        for relation in osm.relations:
+            tags = relation.tags
+            if tags.get("type") != "lanelet" or "speed_limit" not in tags:
+                continue
+            speed = _speed_limit_mps(tags["speed_limit"])
+            if speed is None:
+                continue
+            members = {role: ref for _, ref, role in relation.members}
+            try:
+                left = [xy[n] for n in ways[members["left"]][0]]
+                right = [xy[n] for n in ways[members["right"]][0]]
+            except KeyError:
+                continue  # a lanelet without both bounds, or off the local frame
+            if len(left) < 2 or len(right) < 2:
+                continue
+            if math.dist(left[-1], right[-1]) > math.dist(left[-1], right[0]):
+                right = right[::-1]
+            outlines.append(_Outline.of(np.array(left + right[::-1], dtype=np.float64)))
+            centres.append(_centreline(np.array(left), np.array(right)))
+            speeds.append(speed)
+        self.outlines = outlines
+        self.centres = centres
+        self.speeds = speeds
+        self.boxes = np.array(
+            [[*o.points.min(axis=0), *o.points.max(axis=0)] for o in outlines], dtype=np.float64
+        ).reshape(-1, 4)
+
+    def limit_at(self, point: np.ndarray, heading: float) -> float | None:
+        """The posted speed (m/s) at ``point`` driving at ``heading`` (rad):
+        the lanelet's it lies in and runs along; ``None`` where none says."""
+        x, y = float(point[0]), float(point[1])
+        b = self.boxes
+        near = np.flatnonzero((b[:, 0] <= x) & (x <= b[:, 2]) & (b[:, 1] <= y) & (y <= b[:, 3]))
+        best: tuple[float, float] | None = None
+        for k in near:
+            outline = self.outlines[k]
+            if not _in_polygon(x, y, outline.points, outline.previous):
+                continue
+            distance, along = _nearest_on(self.centres[k], point)
+            if math.degrees(abs(math.remainder(heading - along, math.tau))) > _SPEED_LIMIT_ALONG_DEG:
+                continue
+            if best is None or distance < best[0]:
+                best = (distance, self.speeds[k])
+        return None if best is None else best[1]
+
+    def spans(self, route_local: np.ndarray) -> list[dict[str, float]]:
+        """The posted speeds along ``route_local`` (``(N, 2)``): one span per
+        stretch under one limit, ``{"from_m", "to_m", "speed_mps"}`` m from
+        its first point, as the core's ``speed_limits`` reads them. A point
+        on no lanelet that says leaves its stretch out; a change of limit
+        between two points falls halfway."""
+        if len(route_local) < 2 or not self.speeds:
+            return []
+        stations = polyline.arc_lengths(route_local)
+        d = np.diff(route_local, axis=0)
+        headings = np.arctan2(d[:, 1], d[:, 0])
+        headings = np.append(headings, headings[-1])
+        limits = [self.limit_at(p, float(h)) for p, h in zip(route_local, headings, strict=True)]
+        found: list[dict[str, float]] = []
+        for i, speed in enumerate(limits):
+            if speed is None:
+                continue
+            start = 0.0 if i == 0 else 0.5 * (stations[i - 1] + stations[i])
+            end = (
+                float(stations[-1]) if i == len(limits) - 1 else 0.5 * (stations[i] + stations[i + 1])
+            )
+            if found and found[-1]["speed_mps"] == speed and found[-1]["to_m"] == start:
+                found[-1]["to_m"] = float(end)
+            else:
+                found.append({"from_m": float(start), "to_m": float(end), "speed_mps": speed})
+        return found
+
+
+def _centreline(left: np.ndarray, right: np.ndarray, n: int = 16) -> np.ndarray:
+    """The midline of a lanelet's bounds, each resampled to ``n`` points
+    evenly along it."""
+
+    def resample(line: np.ndarray) -> np.ndarray:
+        s = polyline.arc_lengths(line)
+        if s[-1] <= 0.0:
+            return np.repeat(line[:1], n, axis=0)
+        at = np.linspace(0.0, s[-1], n)
+        return np.column_stack([np.interp(at, s, line[:, 0]), np.interp(at, s, line[:, 1])])
+
+    return 0.5 * (resample(left) + resample(right))
+
+
+def _nearest_on(line: np.ndarray, point: np.ndarray) -> tuple[float, float]:
+    """How far ``point`` is from the polyline ``line``, and the way (rad) the
+    line runs where it is nearest."""
+    p, e = line[:-1], np.diff(line, axis=0)
+    length2 = np.einsum("ij,ij->i", e, e)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        s = np.clip(np.einsum("ij,ij->i", point - p, e) / length2, 0.0, 1.0)
+    s = np.where(length2 > 0.0, s, 0.0)
+    distances = np.linalg.norm(p + s[:, None] * e - point, axis=1)
+    k = int(np.argmin(distances))
+    return float(distances[k]), math.atan2(float(e[k, 1]), float(e[k, 0]))
+
+
+@lru_cache(maxsize=4)
+def _speed_limits_of(path: str) -> _SpeedLimits:
+    """The posted speeds of the Lanelet2 map at ``path``, read once."""
+    return _SpeedLimits(read_osm(path))
+
+
+def _speed_limits_ahead(
+    ctx: DriveContext, route: np.ndarray, anchor: Pose | None
+) -> list[dict[str, float]]:
+    """The posted speeds along the route (:meth:`_SpeedLimits.spans`), when
+    ``ctx.map`` is a Lanelet2 map that can say; empty otherwise.
+
+    A map that cannot be read is logged once and then left alone: the ego
+    keeps to the runtime's speed limit alone.
+    """
+    road = ctx.map
+    path = getattr(road, "path", None)
+    if road is None or anchor is None or path is None or route.size == 0:
+        return []
+    if getattr(road, "format", "lanelet2") != "lanelet2":
+        return []
+    try:
+        limits = _speed_limits_of(str(path))
+    except (OSError, ET.ParseError, ValueError):
+        key = f"{path} speed limits"
+        if key not in _UNREADABLE_MAPS:
+            _UNREADABLE_MAPS.add(key)
+            logger.warning("cannot read the speed limits of %s", path, exc_info=True)
+        return []
+    return limits.spans(_route_local(route, anchor))
+
+
 @lru_cache(maxsize=4)
 def _lane_paths_of(path: str) -> LanePaths:
     """The lanes of the Lanelet2 map at ``path``, read once."""
@@ -1290,6 +1460,9 @@ class EgoPolicy(BaseDriver):
         stop_lines = _stop_lines_ahead(ctx, route, anchor)
         if stop_lines:
             step_input["stop_lines"] = stop_lines
+        speed_limits = _speed_limits_ahead(ctx, route, anchor)
+        if speed_limits:
+            step_input["speed_limits"] = speed_limits
         half_width_m = 0.5 * (
             self.config.limits.ego_width_m
             if session.bounding_box is None

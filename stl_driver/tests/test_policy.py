@@ -1978,3 +1978,92 @@ def test_a_bus_stops_for_a_crosswalk_with_its_front_short_of_it(tmp_path):
     assert result.debug_scalars["stl_rule_yield_at_crosswalk"] >= 0.0
     reach = float(result.trajectory_in_rig.positions[:, 0].max())
     assert reach + front <= 10.0 + 1e-6
+
+
+def _posted_osm(path: Path, shift_m: float = 0.0) -> Path:
+    """Two lanes in a row along y = 0, 4 m wide: x = 0..40 m posted 40 km/h,
+    then x = 40..80 m posted ``10`` km/h; over the second, a lane the other
+    way posted 60 km/h, and one across it posted 30 km/h (a junction's).
+    Everything ``shift_m`` along x."""
+    nodes = {
+        1: (0.0, 2.0), 2: (40.0, 2.0), 3: (80.0, 2.0),
+        4: (0.0, -2.0), 5: (40.0, -2.0), 6: (80.0, -2.0),
+        7: (60.0, -20.0), 8: (60.0, 20.0), 9: (64.0, -20.0), 10: (64.0, 20.0),
+    }  # fmt: skip
+    xml = ['<?xml version="1.0"?>', '<osm version="0.6">']
+    for i, (x, y) in nodes.items():
+        xml.append(
+            f'<node id="{i}" lat="0" lon="0">'
+            f'<tag k="local_x" v="{x + shift_m}"/><tag k="local_y" v="{y}"/></node>'
+        )
+    for way, refs in {
+        11: (1, 2), 12: (4, 5), 13: (2, 3), 14: (5, 6), 15: (6, 5), 16: (3, 2), 17: (7, 8), 18: (9, 10)
+    }.items():
+        xml.append(f'<way id="{way}">' + "".join(f'<nd ref="{r}"/>' for r in refs) + "</way>")
+    for rel, (left, right, limit) in {
+        21: (11, 12, "40"),
+        22: (13, 14, "10km/h"),
+        23: (15, 16, "60"),  # the other way: its left bound is y = -2 running -x
+        24: (17, 18, "30"),  # across, running +y: its left bound is x = 60
+    }.items():
+        xml.append(
+            f'<relation id="{rel}"><member type="way" ref="{left}" role="left"/>'
+            f'<member type="way" ref="{right}" role="right"/>'
+            '<tag k="type" v="lanelet"/><tag k="subtype" v="road"/>'
+            f'<tag k="speed_limit" v="{limit}"/></relation>'
+        )
+    xml.append("</osm>")
+    path.write_text("\n".join(xml))
+    return path
+
+
+@pytest.mark.parametrize(
+    ("text", "mps"),
+    [("36", 10.0), ("36km/h", 10.0), ("36 kmh", 10.0), ("10mph", 4.4704), ("0", None), ("x", None)],
+)
+def test_a_posted_speed_is_read_in_km_h_unless_it_says(text, mps):
+    from stl_driver.policy import _speed_limit_mps
+
+    assert _speed_limit_mps(text) == (None if mps is None else pytest.approx(mps))
+
+
+def test_the_posted_speeds_are_read_off_the_lanes_the_route_runs_along(tmp_path):
+    from stl_driver.policy import _speed_limits_of
+
+    limits = _speed_limits_of(str(_posted_osm(tmp_path / "map.osm")))
+    route = np.column_stack([np.arange(0.0, 101.0, 2.0), np.zeros(51)])
+    spans = limits.spans(route)
+    # Neither the lane the other way nor the one across counts; past x = 80
+    # no lane says.
+    assert [s["speed_mps"] for s in spans] == pytest.approx([40 / 3.6, 10 / 3.6])
+    # A change between two route points (2 m apart) falls halfway.
+    assert spans[0]["from_m"] == 0.0
+    assert spans[0]["to_m"] == pytest.approx(40.0, abs=1.0)
+    assert spans[1]["from_m"] == spans[0]["to_m"]
+    assert spans[1]["to_m"] == pytest.approx(80.0, abs=1.0)
+    # From the route's first point: the ego's, wherever it is.
+    ahead = limits.spans(route[25:])
+    assert ahead[0]["from_m"] == 0.0
+    assert ahead[0]["speed_mps"] == pytest.approx(10 / 3.6)
+    assert ahead[0]["to_m"] == pytest.approx(30.0, abs=1.0)
+
+
+@pytest.mark.parametrize("velocity_limit_mps", [None, 11.0], ids=["posted", "velocity_limit"])
+def test_a_lower_posted_speed_ahead_is_slowed_for(tmp_path, velocity_limit_mps):
+    """Under the runtime's limit or a velocity limit it sets, a lane posted
+    lower ahead caps the plan, braked into at the pace."""
+    # The ego at x = 30 m: 10 m short of the lane posted 10 km/h.
+    road = _JunctionMap(_posted_osm(tmp_path / "map.osm", shift_m=-30.0))
+    data = CarlaRendererData(
+        ego_traffic_light=TrafficLightState.TRAFFIC_LIGHT_STATE_NONE,
+        ego_traffic_light_distance_m=-1.0,
+        speed_limit_mps=20.0,
+    )
+    if velocity_limit_mps is not None:
+        data.velocity_limit_mps = velocity_limit_mps
+    ctx = dataclasses.replace(
+        context(route=straight_route(), speed_mps=9.0, renderer_data=data, uuid="posted"), map=road
+    )
+    drive = EgoPolicy().drive(ctx)
+    assert drive.debug_scalars["zone_speed_limit_mps"] < drive.debug_scalars["target_speed_mps"]
+    assert plan_speeds(drive)[-1] < 9.0
