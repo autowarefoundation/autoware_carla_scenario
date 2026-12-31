@@ -15,6 +15,8 @@ longer.
 
 from __future__ import annotations
 
+import logging
+
 import math
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Optional
@@ -1892,6 +1894,47 @@ class TestSpeedCap:
 
         assert vehicle.speed_kmh == pytest.approx(17.2)
         assert speed.state is ActionState.RUNNING
+
+    def test_an_ego_its_own_stack_drives_is_left_alone(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Autoware or the STL driver set the ego's speed, and take none from
+        the traffic backend: the cap sends it nothing (one info line)."""
+        from autoware_carla_scenario.actions import speed_cap as speed_cap_module
+        from autoware_carla_scenario.actions.speed_cap import SpeedCapAction
+        from autoware_carla_scenario.entity.commanded_speed import (
+            clear_commanded,
+            command_speed,
+        )
+        from autoware_carla_scenario.entity.externally_driven import (
+            ExternallyDrivenEgo,
+        )
+
+        class _Stack(ExternallyDrivenEgo):
+            sent: list[float]
+
+            def __init__(self) -> None:
+                self.sent = []
+
+            def set_desired_speed(self, world: object, speed_kmh: float) -> None:
+                self.sent.append(speed_kmh)
+
+        ego = _Stack()
+        monkeypatch.setattr(speed_cap_module, "find_vehicle_entity", lambda _: ego)
+        monkeypatch.setattr(speed_cap_module, "entity_actor_gone", lambda _: False)
+        world = _FakeWorld(_reference(5.0))
+        cap = SpeedCapAction(entity_name="me", relative_to="ego")
+        try:
+            command_speed(ego, world, "me", 40.0)
+            with caplog.at_level(logging.INFO):
+                self._tick(world, cap, at=0.0)
+                self._tick(world, cap, at=0.1)
+        finally:
+            clear_commanded()
+
+        assert ego.sent == [40.0]  # the speed card's own, not a cap
+        told = [r for r in caplog.records if "its own stack" in r.getMessage()]
+        assert len(told) == 1
 
     def test_it_takes_no_control(self) -> None:
         from autoware_carla_scenario.actions.speed_cap import SpeedCapAction

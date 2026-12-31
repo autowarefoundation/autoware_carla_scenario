@@ -115,7 +115,8 @@ Where the frameworks differ, the document does what ssv2 does:
   does; one taken over before then is dropped.
 * Every vehicle but the ego follows the vehicle ahead of it as ssv2's do
   (`FollowFrontEntityAction`): an entity selector `ahead_of_<id>` picks the
-  nearest vehicle ahead in its lane within ssv2's look-ahead (within 20 m, or
+  nearest vehicle or object (a prop: a cone, a barricade; ssv2's front entity
+  is any on its way) ahead in its lane within ssv2's look-ahead (within 20 m, or
   within 5 s at its speed and 50 m), and a `speed_cap` keeps it no faster than
   that one plus 2 m/s (ssv2's `speed_step`). The cap caps whatever speed the
   `SpeedAction`s command, so those convert as before: an immediate one
