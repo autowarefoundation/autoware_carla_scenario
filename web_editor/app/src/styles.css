@@ -1178,3 +1178,26 @@ pre.script {
 .dialog input[type="password"] {
   width: 100%;
 }
+/* The scenario_simulator_v2 import (ui/Ssv2Report.tsx). */
+.toast.ssv2-status {
+  bottom: 56px;
+}
+.ssv2-report {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 12px;
+  max-height: 40vh;
+  overflow: auto;
+}
+.ssv2-report li {
+  padding: 4px 6px;
+  border-left: 3px solid var(--border);
+  margin-bottom: 4px;
+  font-size: 0.9em;
+}
+.ssv2-report li.error {
+  border-left-color: var(--bad);
+}
+.ssv2-report li.warning {
+  border-left-color: var(--warn);
+}

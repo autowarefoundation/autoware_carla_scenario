@@ -19,6 +19,7 @@ import shutil
 import sys
 import traceback
 from pathlib import Path
+from typing import Any
 
 ROOT = Path("/preview")
 RUN_DIR = ROOT / "run"
@@ -162,3 +163,64 @@ def compare(before_dir: str, after_dir: str) -> str:
     from autoware_carla_scenario.authoring.run_comparison import compare_runs
 
     return compare_runs(before_dir, after_dir).to_json()
+
+
+def import_ssv2(
+    scenario_path: str,
+    lanelet2_path: str,
+    xodr_path: str,
+    map_json: str,
+    catalog_dir: str,
+) -> str:
+    """Convert the scenario_simulator_v2 scenario at *scenario_path*
+    (``autoware_carla_scenario.ssv2``) on the map files given; the documents,
+    as the Scenario IR's YAML, and what the conversion said, as JSON.
+
+    *map_json* is the document's map block (``group`` / ``name``, or the
+    file names the editor knows the map by); *catalog_dir* holds the files
+    the scenario may name besides itself: its catalogs, and a distribution's
+    scenario."""
+    from autoware_carla_scenario.authoring.persistence import dump_document_yaml
+    from autoware_carla_scenario.ssv2 import MapFiles, convert_text
+
+    named = json.loads(map_json)
+    others = sorted(Path(catalog_dir).iterdir()) if Path(catalog_dir).is_dir() else []
+    referenced = {p.name: p.read_text(encoding="utf-8") for p in others}
+    path = Path(scenario_path)
+    conversions = convert_text(
+        path.read_text(encoding="utf-8"),
+        path.name,
+        referenced=referenced,
+        map_files=MapFiles(
+            group=named.get("group"),
+            name=named.get("name"),
+            lanelet2=lanelet2_path,
+            xodr=xodr_path,
+            write_paths=False,
+        ),
+        catalog_files=[
+            str(p) for p in others if p.suffix in (".xosc", ".yaml", ".yml")
+        ],
+    )
+    # A map of the user's own is named by its files, as the editor writes it.
+    paths = {k: named[k] for k in ("lanelet2_path", "xodr_path") if named.get(k)}
+
+    def named_map(document: Any) -> Any:
+        if not paths:
+            return document
+        return document.model_copy(
+            update={"map": document.map.model_copy(update=paths)}
+        )
+
+    return json.dumps(
+        [
+            {
+                "document": dump_document_yaml(named_map(c.document)),
+                "diagnostics": [
+                    {"severity": d.severity, "path": d.path, "message": d.message}
+                    for d in c.diagnostics
+                ],
+            }
+            for c in conversions
+        ]
+    )

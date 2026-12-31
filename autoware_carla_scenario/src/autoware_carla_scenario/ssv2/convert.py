@@ -1,0 +1,3371 @@
+"""A scenario_simulator_v2 scenario as a :class:`ScenarioDocument`.
+
+The document is the one the Scenario Editor edits and ``scenario-document``
+exports (``authoring.models``): entities with a spawn (and, for the ego, a
+goal and a driver), a flat list of actions each gated by its own condition
+tree, and pass / fail assertions.  OpenSCENARIO's storyboard is flattened:
+
+* an event's action becomes one action per actor, triggered by its event's
+  start trigger once its act has started (``all(sticky(act), event)``);
+* ssv2's ``exitSuccess`` / ``exitFailure`` custom commands are not actions but
+  assertions: their trigger passes or fails the run;
+* the init phase becomes the entities' spawns, initial speeds and the ego's
+  goal, and init-phase actions.
+
+What scenario_simulator_v2 does that the scenario does not say is carried
+over too, so that the document behaves as the scenario does there:
+
+* a road user no ``SpeedAction`` gives a speed is driven along its lane at the
+  lane's speed limit (ssv2's behaviour tree's default target speed);
+* a speed or lane change takes over from the one before it (``overrides``);
+* a condition's edge (``rising``, ``falling``) is the change ssv2 sees, and
+  its delay is a duration it has held for;
+* ssv2's global timeout, 180 s by default, fails a run nothing ended.
+
+Parameters: a numeric ``ParameterDeclaration`` that no action changes becomes
+a document parameter where a value reads it, so the document stays written in
+it (``${npc_speed * 3.6}``); ``ScenarioModifiers`` and a deterministic
+``ParameterValueDistribution`` become the document's sweep over them, unless a
+value the document cannot write as an expression (a lanelet id, ...) reads
+one, when :func:`convert` writes one document per case instead.
+
+What the document cannot say is reported, never guessed at: a diagnostic each
+(:class:`Diagnostic`).  A condition with no equivalent leaves out the
+condition group it is in (the group could otherwise hold earlier than
+written); a trigger left with no group, and an action with no equivalent,
+leave out the action.
+
+Lane positions carry over as they are -- ssv2's ``laneId`` is a Lanelet2 id,
+which is what the document names lanelets by -- so the document runs on the
+same Lanelet2 map with its OpenDRIVE counterpart.  World and relative
+positions, an absolute lane change and the speed limits need that map
+(:class:`MapFiles`).
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Iterable,
+    Literal,
+    Mapping,
+    Optional,
+    Sequence,
+    Union,
+)
+
+from ..action_state import ActionState
+from ..kinematics.angle import normalize_angle_rad
+from ..lanelet_junction import TURN_DIRECTION_TAG
+from .tree import (
+    Axis,
+    Catalogs,
+    Node,
+    Packages,
+    SourceScenario,
+    Ssv2Error,
+    attr,
+    cases,
+    child,
+    children,
+    choice,
+    package_names,
+    read_file,
+    read_text,
+)
+from .values import NUMERIC_TYPES, Parameter, Unsupported, Values, declarations
+
+if TYPE_CHECKING:
+    from ..authoring.models import ConditionNode, Entity, ScenarioDocument
+
+#: ssv2's default ``global_timeout`` (s): a run nothing has ended by then fails.
+DEFAULT_TIMEOUT_S = 180.0
+
+#: How far ahead of a pedestrian's spawn ssv2's default walk along its lane is
+#: routed (m).
+_WALK_AHEAD_M = 300.0
+#: How far on ssv2's way straight on a vehicle with no route is routed.
+_STRAIGHT_ROUTE_M = 2000.0
+
+_RULES = {
+    "lessThan": "less_than",
+    "lessOrEqual": "less_than_or_equal",
+    "greaterThan": "greater_than",
+    "greaterOrEqual": "greater_than_or_equal",
+    "equalTo": "equal_to",
+}
+
+_COLLISION_TYPES = {
+    "vehicle": "VEHICLE",
+    "pedestrian": "PEDESTRIAN",
+    "miscellaneous": "STATIC",
+}
+
+_DISTANCE_TYPES = {
+    "longitudinal": "LONGITUDINAL",
+    "lateral": "LATERAL",
+    "euclidianDistance": "EUCLIDEAN",
+    "euclideanDistance": "EUCLIDEAN",
+    "cartesianDistance": "EUCLIDEAN",
+}
+
+_ELEMENT_STATES = {state.value for state in ActionState}
+
+#: set_speed's band for a speed reached (``ARRIVAL_TOLERANCE_KMH`` and
+#: ``ARRIVAL_TOLERANCE_FRACTION`` of actions/set_speed.py, which the
+#: converter does not import: it runs without CARLA).
+_ARRIVAL_MIN_MPS = 0.5 / 3.6
+_ARRIVAL_FRACTION = 0.03
+
+
+def _arrival_band(speed_mps: float) -> float:
+    """How near *speed_mps* set_speed holds a vehicle to have reached it."""
+    return max(_ARRIVAL_MIN_MPS, _ARRIVAL_FRACTION * abs(speed_mps))
+
+
+_VEHICLE_KINDS = {
+    "bicycle": "bicycle",
+    "motorbike": "motorcycle",
+}
+
+_GREATER = ("greater_than", "greater_than_or_equal")
+
+#: The elements a ScenarioObject's entity may be (its other child is its
+#: ObjectController).
+_ENTITY_OBJECTS = (
+    "Vehicle",
+    "Pedestrian",
+    "MiscObject",
+    "CatalogReference",
+    "EntitySelection",
+    "ExternalObjectReference",
+)
+
+Severity = Literal["info", "warning", "error"]
+
+
+@dataclass(frozen=True)
+class Diagnostic:
+    """Something the conversion says about the scenario: ``info`` (carried
+    over, but differently written), ``warning`` (the document may not do
+    what the scenario does) or ``error`` (left out)."""
+
+    severity: Severity
+    path: str
+    message: str
+
+    def __str__(self) -> str:
+        return f"{self.severity}: {self.path}: {self.message}"
+
+
+@dataclass(frozen=True)
+class MapFiles:
+    """The map a converted document runs on.
+
+    ``group`` / ``name`` name a built-in map group of the framework
+    (``nishishinjuku``, ``town10hd_opt``); ``lanelet2`` / ``xodr`` are its
+    files on this machine, read for the geometry the conversion needs (world
+    positions, neighbouring lanes, speed limits) and, without a group,
+    written into the document as its map.  ``directory`` and ``source`` are
+    the framework's ``map.directory`` / ``map.source``.
+    """
+
+    group: Optional[str] = None
+    name: Optional[str] = None
+    lanelet2: Optional[str] = None
+    xodr: Optional[str] = None
+    directory: Optional[str] = None
+    source: Optional[str] = None
+    #: Whether to write ``lanelet2`` / ``xodr`` into the document's map block.
+    write_paths: bool = True
+
+
+@dataclass
+class Conversion:
+    """One document a scenario converted to, and what was said about it."""
+
+    document: "ScenarioDocument"
+    diagnostics: list[Diagnostic]
+    #: The case of a scenario expanded into one document per case: the
+    #: modifier and parameter values by name (empty for an unexpanded one).
+    case: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def errors(self) -> list[Diagnostic]:
+        return [d for d in self.diagnostics if d.severity == "error"]
+
+
+# ---------------------------------------------------------------- the map
+
+
+@dataclass
+class _Place:
+    lanelet_id: int
+    s: Any = 0.0
+    t: float = 0.0
+    heading: float = 0.0
+
+
+class _Geometry:
+    """The Lanelet2 map's geometry, loaded once when first asked for."""
+
+    def __init__(self, files: MapFiles) -> None:
+        self.files = files
+        self._map: Any = None
+        self._graph: Any = None
+        self._rules: Any = None
+
+    def lanelet_map(self, needed_for: str) -> Any:
+        if not self.files.lanelet2:
+            raise Unsupported(f"{needed_for}, with no Lanelet2 map to work it out on")
+        if self._map is None:
+            from ..sweeper.map_loader import load_lanelet2_map  # noqa: PLC0415
+
+            self._map = load_lanelet2_map(self.files.lanelet2, self.files.xodr)
+        return self._map
+
+    def lanelet(self, lanelet_id: int, needed_for: str) -> Any:
+        layer = self.lanelet_map(needed_for).laneletLayer
+        if lanelet_id not in layer:
+            raise Unsupported(f"lanelet {lanelet_id} is not on the map")
+        return layer[lanelet_id]
+
+    def rules(self) -> Any:
+        import lanelet2  # noqa: PLC0415
+
+        if self._rules is None:
+            # ssv2's hdmap_utils reads the map with these rules.
+            self._rules = lanelet2.traffic_rules.create(
+                lanelet2.traffic_rules.Locations.Germany,
+                lanelet2.traffic_rules.Participants.Vehicle,
+            )
+        return self._rules
+
+    def graph(self, needed_for: str) -> Any:
+        import lanelet2  # noqa: PLC0415
+
+        lanelet_map = self.lanelet_map(needed_for)
+        if self._graph is None:
+            self._graph = lanelet2.routing.RoutingGraph(lanelet_map, self.rules())
+        return self._graph
+
+    def signal_elements(self, signal_id: int) -> list[int]:
+        """The regulatory elements ssv2's traffic signal id *signal_id*
+        names: itself, if it is one; else every traffic light element that
+        refers to it (it is a traffic light's linestring, as ssv2 takes)."""
+        if not self.files.lanelet2:
+            return [signal_id]
+        layer = self.lanelet_map("a traffic signal").regulatoryElementLayer
+        if signal_id in layer:
+            return [signal_id]
+        found = []
+        for element in layer:
+            parameters = element.parameters
+            refers = parameters["refers"] if "refers" in parameters else []
+            if any(getattr(r, "id", None) == signal_id for r in refers):
+                found.append(int(element.id))
+        if not found:
+            raise Unsupported(f"traffic signal {signal_id} is not on the map")
+        return sorted(found)
+
+    def length(self, lanelet: Any) -> float:
+        import lanelet2  # noqa: PLC0415
+
+        return float(lanelet2.geometry.length2d(lanelet))
+
+    def speed_limit_kmh(self, lanelet_id: int) -> float:
+        lanelet = self.lanelet(lanelet_id, "the speed limit of its lane")
+        return float(self.rules().speedLimit(lanelet).speedLimit)
+
+    def pose(self, place: _Place) -> tuple[float, float, float]:
+        """The map-frame pose (x, y, yaw) of a lanelet pose."""
+        lanelet = self.lanelet(place.lanelet_id, "a lane pose")
+        points = [(p.x, p.y) for p in lanelet.centerline]
+        s = float(place.s) if not isinstance(place.s, str) else 0.0
+        travelled = 0.0
+        for (x0, y0), (x1, y1) in zip(points, points[1:]):
+            step = math.hypot(x1 - x0, y1 - y0)
+            if step > 1e-9 and (travelled + step >= s or (x1, y1) == points[-1]):
+                along = min(max(s - travelled, 0.0), step) / step
+                direction = math.atan2(y1 - y0, x1 - x0)
+                x = x0 + (x1 - x0) * along - math.sin(direction) * place.t
+                y = y0 + (y1 - y0) * along + math.cos(direction) * place.t
+                return x, y, direction + place.heading
+            travelled += step
+        raise Unsupported(f"lanelet {place.lanelet_id} has no centreline")
+
+    def locate(self, x: float, y: float, yaw: Optional[float]) -> _Place:
+        """The lanelet pose of a map-frame pose: on the lanelet it lies in
+        whose direction is nearest its heading, or the nearest lanelet."""
+        import lanelet2  # noqa: PLC0415
+
+        lanelet_map = self.lanelet_map("a world position")
+        point = lanelet2.core.BasicPoint2d(x, y)
+        nearest = lanelet2.geometry.findNearest(lanelet_map.laneletLayer, point, 8)
+        if not nearest:
+            raise Unsupported("a world position on no lanelet")
+        inside = [ll for d, ll in nearest if d <= 1e-6] or [nearest[0][1]]
+        best: Optional[tuple[float, Any, Any]] = None
+        for lanelet in inside:
+            centerline = lanelet2.geometry.to2D(lanelet.centerline)
+            arc = lanelet2.geometry.toArcCoordinates(centerline, point)
+            direction = self._direction(lanelet, arc.length)
+            off = abs(
+                normalize_angle_rad((yaw if yaw is not None else direction) - direction)
+            )
+            if best is None or off < best[0]:
+                best = (off, lanelet, arc)
+        assert best is not None
+        _, lanelet, arc = best
+        direction = self._direction(lanelet, arc.length)
+        heading = normalize_angle_rad(yaw - direction) if yaw is not None else 0.0
+        return _Place(
+            int(lanelet.id),
+            round(float(arc.length), 3),
+            round(float(arc.distance), 3),
+            round(heading, 4),
+        )
+
+    def _direction(self, lanelet: Any, s: float) -> float:
+        points = [(p.x, p.y) for p in lanelet.centerline]
+        travelled = 0.0
+        for (x0, y0), (x1, y1) in zip(points, points[1:]):
+            step = math.hypot(x1 - x0, y1 - y0)
+            if travelled + step >= s or (x1, y1) == points[-1]:
+                return math.atan2(y1 - y0, x1 - x0)
+            travelled += step
+        return 0.0
+
+
+# ---------------------------------------------------------------- conditions
+
+
+def _node(
+    type_: str, children_: Sequence["ConditionNode"] = (), **params: Any
+) -> "ConditionNode":
+    from ..authoring.models import ConditionNode  # noqa: PLC0415
+
+    return ConditionNode(type=type_, params=params, children=list(children_))
+
+
+def _on_edge(node: "ConditionNode", edge: str) -> "ConditionNode":
+    """*node* on its rising and/or falling edge, as ssv2 evaluates one.
+
+    ssv2 fires an edge only on a change it has seen: a condition already true
+    when the run starts never rises.  The framework evaluates a condition by
+    its value, so the edge is the value now against one seen before: risen,
+    once it has been false (``sticky(not c)``) and is true; fallen, once it
+    has been true and is false."""
+
+    def negated(c: "ConditionNode") -> "ConditionNode":
+        # Whether the child holds, not its verdict: a condition that does not
+        # hold has no verdict yet (NotCondition's holds_when_pending).
+        return _node("not", [c.model_copy(deep=True)], holds_when_pending=True)
+
+    def sticky(c: "ConditionNode") -> "ConditionNode":
+        return _node("sticky", [c])
+
+    rising = _node("all", [sticky(negated(node)), node.model_copy(deep=True)])
+    falling = _node("all", [sticky(node.model_copy(deep=True)), negated(node)])
+    if edge == "rising":
+        return rising
+    if edge == "falling":
+        return falling
+    return _node("any", [rising, falling])
+
+
+def _simplify(node: Optional["ConditionNode"]) -> Optional["ConditionNode"]:
+    """*node* without what always holds once the run has started; ``None``
+    when nothing is left (the trigger holds at once).
+
+    ssv2 starts most acts on ``SimulationTime > 0``: true from the first tick,
+    and a zero duration the framework refuses.  So ``elapsed_time`` past 0 is
+    dropped, an ``all`` drops what is dropped, an ``any`` with a dropped child
+    holds at once, and a ``sticky`` of nothing is nothing."""
+    if node is None:
+        return None
+    node = node.model_copy(deep=True)
+    t = node.type
+    if t == "elapsed_time":
+        duration = node.params.get("duration_seconds", 0.0)
+        trivial = (
+            node.params.get("rule") in _GREATER
+            and not isinstance(duration, str)
+            and duration <= 0.0
+        )
+        return None if trivial else node
+    if t == "always_true":
+        return None
+    if t in ("all", "any", "sticky"):
+        kids = [_simplify(c) for c in node.children]
+        if t == "any" and any(c is None for c in kids):
+            return None
+        kept = [c for c in kids if c is not None]
+        if not kept:
+            return None
+        if len(kept) == 1 and t != "sticky":
+            return kept[0]
+        node.children = kept
+        return node
+    node.children = [
+        c if (c := _simplify(k)) is not None else _node("always_true")
+        for k in node.children
+    ]
+    return node
+
+
+class _Never:
+    """A trigger none of whose condition groups the document can say."""
+
+
+_NEVER = _Never()
+_Trigger = Union["ConditionNode", None, _Never]
+
+
+# ---------------------------------------------------------------- the translation
+
+
+def _snake(name: str, used: set[str], fallback: str) -> str:
+    """A lower_snake_case id for *name*, unique among *used*."""
+    base = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name)
+    base = re.sub(r"[^a-z0-9]+", "_", base.lower()).strip("_") or fallback
+    if not base[0].isalpha():
+        base = f"{fallback}_{base}"
+    candidate, n = base, 2
+    while candidate in used:
+        candidate, n = f"{base}_{n}", n + 1
+    used.add(candidate)
+    return candidate
+
+
+def _signal_colour(state: str) -> str:
+    """The colour of an ssv2 signal state (``red solidOn circle``, ``green``)."""
+    words = state.lower().replace(";", " ").replace(",", " ").split()
+    for colour in ("red", "amber", "yellow", "green"):
+        if colour in words:
+            return "yellow" if colour == "amber" else colour
+    raise Unsupported(f"the signal state {state!r}")
+
+
+@dataclass
+class _Entity:
+    name: str
+    id: str
+    kind: str  # the document kind
+    node: Node  # the object element (Vehicle, Pedestrian, MiscObject)
+    values: Values  # scoped to the catalog entry it came from
+    autoware: bool = False
+
+
+class _Translation:
+    def __init__(
+        self,
+        root: Node,
+        *,
+        source: SourceScenario,
+        geometry: _Geometry,
+        catalogs: Catalogs,
+        packages: Packages,
+        options: Mapping[str, Any],
+        variations: Sequence[Axis],
+    ) -> None:
+        self.root = root
+        self.source = source
+        self.geometry = geometry
+        self.catalogs = catalogs
+        self.packages = packages
+        self.options = options
+        self.variations = variations
+        self.diagnostics: list[Diagnostic] = []
+        self.entities: dict[str, _Entity] = {}
+        #: Entities (by source name) whose document driver is Autoware.
+        self._autoware_driven: set[str] = set()
+        self.models: dict[str, "Entity"] = {}
+        self.actions: list[Any] = []
+        self.pass_conditions: list["ConditionNode"] = []
+        self.fail_conditions: list["ConditionNode"] = []
+        self.action_ids: dict[str, list[str]] = {}
+        self.event_ids: dict[str, list[str]] = {}
+        #: Storyboard element type -> name -> the document action ids it became.
+        self.element_ids: dict[str, dict[str, list[str]]] = {}
+        self._open_scopes: list[list[str]] = []
+        self._learned: tuple[dict[str, list[str]], dict[str, list[str]]] = ({}, {})
+        self._learned_elements: dict[str, dict[str, list[str]]] = {}
+        self.parameter_sets: dict[str, list[tuple[str, Any]]] = {}
+        self._learned_sets: dict[str, list[tuple[str, Any]]] = {}
+        #: The SpeedActions ssv2 holds done once their actor is at a speed
+        #: (:meth:`_speed_end`): action id -> (actor, m/s).  Kept from pass
+        #: to pass, as the ids are.
+        self._speed_ends: dict[str, tuple[str, Any]] = {}
+        self._used_action_ids: set[str] = set()
+        self._speeded: set[str] = set()
+        # The source never changes during a translation: read once.
+        self._groups_by_actor: Optional[dict[str, list[Node]]] = None
+        self._commanded: Optional[set[float]] = None
+        self._assigned_parameters: Optional[set[str]] = None
+        self.values = Values(self._parameters())
+
+    # ---------------------------------------------------------- diagnostics
+
+    def say(self, severity: Severity, path: str, message: str) -> None:
+        self.diagnostics.append(Diagnostic(severity, path, message))
+
+    def info(self, path: str, message: str) -> None:
+        self.say("info", path, message)
+
+    def warn(self, path: str, message: str) -> None:
+        self.say("warning", path, message)
+
+    def error(self, path: str, message: str) -> None:
+        self.say("error", path, message)
+
+    # ---------------------------------------------------------- parameters
+
+    def _parameters(self) -> dict[str, Parameter]:
+        out: dict[str, Parameter] = {}
+        for name, type_, value in declarations(self.root):
+            out[name] = Parameter(name, type_, value)
+        storyboard = child(self.root, "Storyboard")
+        for story in children(storyboard, "Story"):
+            for name, type_, value in declarations(story):
+                out.setdefault(name, Parameter(name, type_, value))
+                out[f"{attr(story, 'name')}::{name}"] = Parameter(name, type_, value)
+        # Parameters actions set change during the run.
+        for action in _walk(self.root, "ParameterAction"):
+            ref = attr(action, "parameterRef")
+            if ref and ref in out:
+                out[ref].changes = True
+        for action in _walk(self.root, "ParameterSetAction") + _walk(
+            self.root, "ParameterModifyAction"
+        ):
+            ref = attr(action, "parameterRef")
+            if ref and ref in out:
+                out[ref].changes = True
+        # Variations: a parameter a distribution varies, a modifier read as one.
+        for axis in self.variations:
+            for i, name in enumerate(axis.names):
+                values = []
+                for row in axis.rows:
+                    try:
+                        values.append(float(row[i]))
+                    except ValueError:
+                        values = []
+                        break
+                if axis.binding == "parameter" and name in out:
+                    out[name].varied = True
+                    out[name].sweep_values = values
+                elif axis.binding == "modifier":
+                    out[name] = Parameter(
+                        name,
+                        "double",
+                        axis.rows[0][i] if axis.rows else "0",
+                        varied=True,
+                        sweep_values=values,
+                    )
+        return out
+
+    # ---------------------------------------------------------- the document
+
+    def document(self) -> "ScenarioDocument":
+        from ..authoring.models import (  # noqa: PLC0415
+            Assertions,
+            DocumentParameter,
+            DocumentSweep,
+            MapRef,
+            ScenarioDocument,
+        )
+
+        header = child(self.root, "FileHeader")
+        self._entities()
+        self._storyboard()
+        entities = list(self.models.values())
+        if not self.pass_conditions:
+            self.warn(
+                "Storyboard",
+                "nothing ends the run with success: it passes only by not failing "
+                "before the timeout",
+            )
+        parameters = []
+        sweep: dict[str, list[dict[str, Any]]] = {}
+        for source_name, name in self.values.exposed.items():
+            p = self.values.parameters[source_name]
+            parameters.append(
+                DocumentParameter(
+                    name=name,
+                    default=float(self.values.read(p.value).value),
+                    description=f"ssv2 parameter {source_name}"
+                    if not p.varied
+                    or p.type != "double"
+                    or source_name in self._declared()
+                    else f"ssv2 ScenarioModifier {source_name}",
+                )
+            )
+            if p.varied and p.sweep_values:
+                sweep[name] = [{"type": "values", "values": p.sweep_values}]
+        parameters += self._road_user_bounds({p.name for p in parameters})
+        stem = self.source.name.rsplit("/", 1)[-1]
+        stem = re.sub(r"\.[^.]*$", "", stem) if stem else ""
+        timeout = float(self.options.get("timeout") or DEFAULT_TIMEOUT_S)
+        from ..authoring.package_names import framework_name_problem  # noqa: PLC0415
+
+        scenario_id = self.options.get("scenario_id") or _snake(stem, set(), "scenario")
+        if not self.options.get("scenario_id") and framework_name_problem(scenario_id):
+            scenario_id = f"{scenario_id}_ssv2"
+        document = ScenarioDocument(
+            id=scenario_id,
+            title=self.options.get("title") or stem or "scenario",
+            description=self._description(header),
+            timeout_seconds=timeout,
+            map=MapRef(**self._map()),
+            entities=entities,
+            actions=self.actions,
+            assertions=Assertions.model_validate(
+                {"pass": self.pass_conditions, "fail": self.fail_conditions}
+            ),
+            parameters=parameters,
+            sweep=DocumentSweep(constraints=sweep) if sweep else None,
+        )
+        # A condition is copied where an edge or an act's trigger repeats it:
+        # read again without condition ids, each gets the one its place
+        # derives -- unique, and the same every time the scenario converts.
+        data = _without_condition_ids(
+            document.model_dump(mode="json", by_alias=True, exclude_none=True)
+        )
+        return ScenarioDocument.model_validate(data)
+
+    def _road_user_bounds(self, taken: set[str]) -> list[Any]:
+        """What other road users may do, as the framework's ego driver keeps
+        clear of it (``authoring.road_user_bounds``): a lateral and a braking
+        bound for each kind of road user the scenario places.
+
+        The braking bound is the scenario's own where it gives one -- the
+        hardest ``Performance.maxDeceleration`` of that kind, which ssv2 holds
+        each vehicle to -- and otherwise, as the lateral bound, the published
+        figure the editor's starter uses (JAMA Ver 4.0); a pedestrian's is
+        the fastest the scenario walks one, and ssv2's default deceleration
+        limit."""
+        from ..authoring.models import DocumentParameter  # noqa: PLC0415
+        from ..authoring.starter import _vehicle_bounds  # noqa: PLC0415
+
+        published = {p.name.replace("vehicle_", "", 1): p for p in _vehicle_bounds()}
+        out = []
+        kinds: dict[str, list[_Entity]] = {}
+        for e in self.entities.values():
+            if e.kind not in ("ego", "prop"):
+                kinds.setdefault(e.kind, []).append(e)
+        for kind, members in kinds.items():
+            if kind == "pedestrian":
+                walking = [1.4] + [
+                    float(self.values.read(_absolute_speed(a)).value)
+                    for a in _walk(child(self.root, "Storyboard"), "PrivateAction")
+                    if _absolute_speed(a) is not None
+                    and _is_float(str(self.values.read(_absolute_speed(a)).value))
+                ]
+                bounds = [
+                    (
+                        "lateral_speed_max_mps",
+                        max(walking),
+                        "m/s",
+                        "The fastest the scenario walks a pedestrian",
+                    ),
+                    (
+                        "decel_max_mps2",
+                        10.0,
+                        "m/s^2",
+                        "ssv2's default deceleration limit",
+                    ),
+                ]
+            else:
+                decels = []
+                for e in members:
+                    performance = child(e.node, "Performance")
+                    try:
+                        decel_of = e.values.number(attr(performance, "maxDeceleration"))
+                    except Unsupported:
+                        continue
+                    # An unbounded one (INF, which ssv2 allows) bounds nothing.
+                    if math.isfinite(decel_of):
+                        decels.append(decel_of)
+                lateral = published["lateral_speed_max_mps"]
+                decel = (
+                    (
+                        max(decels),
+                        "m/s^2",
+                        "The hardest Performance.maxDeceleration the scenario gives",
+                    )
+                    if decels
+                    else (
+                        published["decel_max_mps2"].default,
+                        "m/s^2",
+                        published["decel_max_mps2"].description,
+                    )
+                )
+                bounds = [
+                    (
+                        "lateral_speed_max_mps",
+                        lateral.default,
+                        lateral.unit,
+                        lateral.description,
+                    ),
+                    ("decel_max_mps2", *decel),
+                ]
+            for field_name, value, unit, description in bounds:
+                name = f"{kind}_{field_name}"
+                if name in taken:
+                    continue
+                out.append(
+                    DocumentParameter(
+                        name=name,
+                        default=value,
+                        unit=unit,
+                        description=description,
+                        min=0.0,
+                        max=value,
+                    )
+                )
+        return out
+
+    def _declared(self) -> set[str]:
+        return {name for name, _, _ in declarations(self.root)}
+
+    def _description(self, header: Optional[Node]) -> str:
+        text = attr(header, "description") or ""
+        try:
+            text = self.values.text(text) if text else ""
+        except Unsupported:
+            pass
+        origin = (
+            f"Converted from scenario_simulator_v2 ({self.source.name or 'scenario'})."
+        )
+        return f"{text}\n\n{origin}".strip() if text else origin
+
+    def _map(self) -> dict[str, Any]:
+        files = self.geometry.files
+        out: dict[str, Any] = {}
+        if files.group:
+            out["group"] = files.group
+        if files.name:
+            out["name"] = files.name
+        if files.directory:
+            out["directory"] = files.directory
+        if files.source:
+            out["source"] = files.source
+        if files.write_paths and not files.group:
+            # A map of no group is the directory it is in, as the framework
+            # reads one (its .osm, map_projector_info.yaml and .xodr): the
+            # paths alone would be taken for the default group's.
+            if not (files.directory or files.source) and files.lanelet2:
+                out["directory"] = str(Path(files.lanelet2).parent)
+                out["name"] = files.name or Path(files.lanelet2).parent.name
+            elif not (files.directory or files.source):
+                if files.xodr:
+                    out["xodr_path"] = files.xodr
+        if not (files.group or files.directory or files.source or files.lanelet2):
+            logic = attr(
+                child(child(self.root, "RoadNetwork"), "LogicFile"), "filepath"
+            )
+            self.warn(
+                "RoadNetwork",
+                f"the scenario's map ({logic!r}) is not given: the document runs on "
+                "the framework's default map, which its lanelet ids may not be on",
+            )
+        out["traffic_signal_controllers"] = self._signal_controllers()
+        return out
+
+    def _signal_controllers(self) -> list[Any]:
+        from ..authoring.models import (  # noqa: PLC0415
+            SignalControllerRef,
+            SignalPhaseRef,
+            SignalStateRef,
+        )
+
+        out = []
+        signals = child(child(self.root, "RoadNetwork"), "TrafficSignals")
+        for c in children(signals, "TrafficSignalController"):
+            name = attr(c, "name") or ""
+            path = f"RoadNetwork/TrafficSignals/{name}"
+            if not children(c, "Phase"):
+                self.info(
+                    path, "left out: a controller with no phases drives no signal"
+                )
+                continue
+            try:
+                phases = [
+                    SignalPhaseRef(
+                        name=self.values.text(attr(p, "name")),
+                        duration_seconds=self.values.number(attr(p, "duration")),
+                        states=[
+                            SignalStateRef(
+                                lanelet2_regulatory_element_id=element,
+                                state=_signal_colour(
+                                    self.values.text(attr(st, "state"))
+                                ),
+                            )
+                            for st in children(p, "TrafficSignalState")
+                            for element in self.geometry.signal_elements(
+                                int(self.values.number(attr(st, "trafficSignalId")))
+                            )
+                        ],
+                    )
+                    for p in children(c, "Phase")
+                ]
+                out.append(
+                    SignalControllerRef(
+                        name=name,
+                        phases=phases,
+                        delay_seconds=self.values.number(attr(c, "delay", "0")),
+                        reference=attr(c, "reference"),
+                    )
+                )
+            except (Unsupported, ValueError) as why:
+                self.warn(path, f"left out: {why}")
+        return out
+
+    # ---------------------------------------------------------- entities
+
+    def _controller(self, scenario_object: Node) -> Optional[Node]:
+        controller = child(scenario_object, "ObjectController")
+        if controller is None:
+            return None
+        kind, body = choice(controller)
+        if kind == "CatalogReference":
+            entry = self._catalog_entry(body, "ObjectController")
+            return entry[0] if entry else None
+        return body if kind == "Controller" else None
+
+    def _is_autoware(self, scenario_object: Node) -> bool:
+        """ssv2's ``Controller::isAutoware``: a controller named ``Autoware``,
+        or with the property ``isEgo``."""
+        controller = self._controller(scenario_object)
+        if controller is None:
+            return False
+        if attr(controller, "name") == "Autoware":
+            return True
+        for p in children(child(controller, "Properties"), "Property"):
+            if (
+                attr(p, "name") == "isEgo"
+                and (attr(p, "value") or "").lower() == "true"
+            ):
+                return True
+        return False
+
+    def _catalog_entry(
+        self, reference: Node, path: str
+    ) -> Optional[tuple[Node, Values]]:
+        catalog = self.values.text(attr(reference, "catalogName"))
+        entry = self.values.text(attr(reference, "entryName"))
+        found = self.catalogs.find(catalog, entry)
+        if found is None:
+            self.warn(path, f"catalog entry {catalog}/{entry} is not found")
+            return None
+        assigned = {
+            attr(a, "parameterRef") or "": attr(a, "value") or ""
+            for a in children(
+                child(reference, "ParameterAssignments"), "ParameterAssignment"
+            )
+        }
+        declared = declarations(found.node)
+        names = {name for name, _, _ in declared}
+        # ssv2 also takes an assignment the entry does not declare.
+        inner = self.values.scoped(
+            [
+                (name, type_, assigned.get(name, value))
+                for name, type_, value in declared
+            ]
+            + [
+                (name, "string", value)
+                for name, value in assigned.items()
+                if name and name not in names
+            ]
+        )
+        return found.node, inner
+
+    def _entities(self) -> None:
+        from ..authoring.models import Entity, EntitySize  # noqa: PLC0415
+
+        objects = children(child(self.root, "Entities"), "ScenarioObject")
+        egos = [attr(o, "name") or "" for o in objects if self._is_autoware(o)]
+        names = [attr(o, "name") or "" for o in objects]
+        ego = egos[0] if egos else ("ego" if "ego" in names else None)
+        if len(egos) > 1:
+            self.warn(
+                "Entities", f"{len(egos)} entities are Autoware's: {egos[0]} is the ego"
+            )
+        if ego is None:
+            self.error(
+                "Entities", "no ego: no entity is driven by Autoware or named ego"
+            )
+        if ego is not None and not egos:
+            self.info(
+                f"Entities/{ego}",
+                "no entity is driven by Autoware: the one named ego is the ego, driven "
+                "as ssv2 drives a vehicle with no controller",
+            )
+        used: set[str] = set()
+        for o in objects:
+            name = attr(o, "name") or ""
+            path = f"Entities/{name}"
+            kind, body = next(
+                ((k, o[k]) for k in _ENTITY_OBJECTS if isinstance(o.get(k), dict)),
+                ("", {}),
+            )
+            values = self.values
+            if kind == "CatalogReference":
+                entry = self._catalog_entry(body, path)
+                catalog_kind = ""
+                if entry is not None:
+                    found = self.catalogs.find(
+                        self.values.text(attr(body, "catalogName")),
+                        self.values.text(attr(body, "entryName")),
+                    )
+                    catalog_kind = found.kind if found else ""
+                    body, values = entry
+                    kind = catalog_kind
+                else:
+                    kind = self._guess_kind(body, path)
+                    body = {}
+            if kind not in ("Vehicle", "Pedestrian", "MiscObject"):
+                self.error(
+                    path, f"a {kind or 'missing'} entity has no equivalent; left out"
+                )
+                continue
+            document_kind = {
+                "Vehicle": "vehicle",
+                "Pedestrian": "pedestrian",
+                "MiscObject": "prop",
+            }[kind]
+            if kind == "Vehicle":
+                category = (attr(body, "vehicleCategory") or "car").strip()
+                document_kind = _VEHICLE_KINDS.get(category, "vehicle")
+            is_ego = name == ego
+            if is_ego and document_kind not in ("vehicle",):
+                self.error(
+                    path,
+                    f"the ego is a {document_kind}, which the document's ego is not",
+                )
+                continue
+            entity_id = _snake(name, used, "entity")
+            fields: dict[str, Any] = {"id": entity_id, "title": name}
+            autoware = is_ego and bool(egos)
+            if is_ego:
+                fields["kind"] = "ego"
+                driver = self.options.get("ego_driver")
+                fields["driven_by"] = driver or (
+                    "autoware" if autoware else "autopilot"
+                )
+                if fields["driven_by"] == "autoware":
+                    self._autoware_driven.add(name)
+            else:
+                fields["kind"] = document_kind
+            box = child(body, "BoundingBox")
+            dimensions = child(box, "Dimensions")
+            if is_ego and kind == "Vehicle":
+                specified = self._specified_vehicle(body, values, path)
+                if specified is not None:
+                    fields["specified_vehicle"] = specified
+            if (
+                not is_ego
+                and document_kind in ("vehicle", "motorcycle", "bicycle")
+                and dimensions
+            ):
+                chosen = self.options.get("vehicle_type")
+                if chosen:
+                    fields["vehicle_type"] = chosen
+                else:
+                    try:
+                        fields["size"] = EntitySize(
+                            length=values.number(attr(dimensions, "length")),
+                            width=values.number(attr(dimensions, "width")),
+                        )
+                        fields["vehicle_type"] = "auto"
+                    except Unsupported as why:
+                        self.warn(path, f"its size is left to the default model: {why}")
+            elif document_kind == "pedestrian" and self.options.get("pedestrian_type"):
+                fields["vehicle_type"] = self.options["pedestrian_type"]
+            elif document_kind == "prop":
+                fields["vehicle_type"] = self.options.get(
+                    "prop_type", "static.prop.constructioncone"
+                )
+                self.info(path, "a misc object is a prop: placed, never moved")
+            model = Entity(**fields)
+            self.entities[name] = _Entity(
+                name, entity_id, str(model.kind), body, values, autoware
+            )
+            self.models[entity_id] = model
+
+    def _specified_vehicle(self, vehicle: Node, values: Values, path: str) -> Any:
+        """The ego's vehicle as the scenario specifies it: its box, its axles
+        and how tight it turns (the front axle's ``maxSteering``)."""
+        from ..authoring.models import SpecifiedVehicle  # noqa: PLC0415
+
+        try:
+            dimensions = child(child(vehicle, "BoundingBox"), "Dimensions")
+            fields: dict[str, Any] = {
+                "category": values.text(attr(vehicle, "vehicleCategory", "car")),
+                "length_m": values.number(attr(dimensions, "length")),
+                "width_m": values.number(attr(dimensions, "width")),
+                "height_m": values.number(attr(dimensions, "height")),
+            }
+            axles = child(vehicle, "Axles")
+            front, rear = child(axles, "FrontAxle"), child(axles, "RearAxle")
+            if front is not None and rear is not None:
+                wheelbase = values.number(attr(front, "positionX")) - values.number(
+                    attr(rear, "positionX")
+                )
+                if wheelbase > 0:
+                    fields["wheelbase_m"] = wheelbase
+                    fields["wheel_tread_m"] = values.number(attr(front, "trackWidth"))
+                    steering = values.number(attr(front, "maxSteering"))
+                    if 0 < steering < math.pi / 2:
+                        # The outer front wheel's centre, at full lock.
+                        fields["minimum_turning_radius_m"] = round(
+                            wheelbase / math.sin(steering), 3
+                        )
+            return SpecifiedVehicle(**fields)
+        except (Unsupported, ValueError) as why:
+            self.warn(path, f"the ego's specification is not carried over: {why}")
+            return None
+
+    def _guess_kind(self, reference: Node, path: str) -> str:
+        words = f"{attr(reference, 'catalogName', '')} {attr(reference, 'entryName', '')}".lower()
+        guess = (
+            "Pedestrian"
+            if "pedestrian" in words or "walker" in words
+            else "MiscObject"
+            if "misc" in words or "obstacle" in words
+            else "Vehicle"
+        )
+        self.info(path, f"taken for a {guess} by its catalog entry's name")
+        return guess
+
+    def _ego_id(self) -> Optional[str]:
+        for e in self.entities.values():
+            if e.kind == "ego":
+                return e.id
+        return None
+
+    def _entity_id(self, text: Optional[str], *, props: bool = False) -> str:
+        name = self.values.text(text)
+        entity = self.entities.get(name)
+        if entity is None or (entity.kind == "prop" and not props):
+            raise Unsupported(f"{name} is not an entity the document drives")
+        return entity.id
+
+    # ---------------------------------------------------------- positions
+
+    def place(
+        self, position: Optional[Node], path: str, *, expr: bool = False
+    ) -> _Place:
+        kind, body = choice(position)
+        v = self.values
+        if kind == "LanePosition":
+            heading = 0.0
+            orientation = child(body, "Orientation")
+            if orientation is not None and attr(orientation, "h") is not None:
+                if (attr(orientation, "type") or "relative") == "absolute":
+                    x, y, _ = self._lane_pose(body)
+                    return self.geometry.locate(x, y, v.number(attr(orientation, "h")))
+                heading = v.number(attr(orientation, "h"))
+            try:
+                lanelet = int(v.number(attr(body, "laneId"), what="a lanelet id"))
+            except Unsupported:
+                raise Unsupported(
+                    f"lane id {attr(body, 'laneId')!r} is not a Lanelet2 id"
+                ) from None
+            s = (
+                v.quantity(attr(body, "s"))
+                if expr
+                else v.number(attr(body, "s"), what="an s")
+            )
+            return _Place(lanelet, s, v.number(attr(body, "offset", "0")), heading)
+        if kind == "WorldPosition":
+            yaw = attr(body, "h")
+            return self._located(
+                v.number(attr(body, "x")),
+                v.number(attr(body, "y")),
+                v.number(yaw) if yaw is not None else None,
+                path,
+            )
+        if kind in (
+            "RelativeWorldPosition",
+            "RelativeObjectPosition",
+            "RelativeLanePosition",
+        ):
+            return self._relative(kind, body, path)
+        raise Unsupported(f"a {kind or 'missing'} position")
+
+    def _lane_pose(self, lane: Node) -> tuple[float, float, float]:
+        v = self.values
+        return self.geometry.pose(
+            _Place(
+                int(v.number(attr(lane, "laneId"))),
+                v.number(attr(lane, "s")),
+                v.number(attr(lane, "offset", "0")),
+            )
+        )
+
+    def _located(self, x: float, y: float, yaw: Optional[float], path: str) -> _Place:
+        placed = self.geometry.locate(x, y, yaw)
+        self.info(path, f"a world position placed on lanelet {placed.lanelet_id}")
+        return placed
+
+    def _spawn_place(self, name: str) -> _Place:
+        entity = self.entities.get(name)
+        model = self.models.get(entity.id) if entity else None
+        if model is None or not model.spawn.lanelet_id:
+            raise Unsupported(
+                f"a position relative to {name}, whose place is not known"
+            )
+        s = model.spawn.s.value
+        return _Place(
+            model.spawn.lanelet_id,
+            float(self.values.read(s).value) if isinstance(s, str) else s,
+            model.spawn.t,
+            model.spawn.heading,
+        )
+
+    def _relative(self, kind: str, body: Node, path: str) -> _Place:
+        """A position relative to an entity, from where that entity spawns
+        (ssv2 resolves it when the action runs: in the init phase, that is
+        where the entity spawned)."""
+        v = self.values
+        reference = v.text(attr(body, "entityRef"))
+        base = self._spawn_place(reference)
+        if kind == "RelativeLanePosition":
+            return self._along_lanes(base, body)
+        x, y, yaw = self.geometry.pose(base)
+        dx, dy = v.number(attr(body, "dx", "0")), v.number(attr(body, "dy", "0"))
+        if kind == "RelativeObjectPosition":
+            dx, dy = (
+                dx * math.cos(yaw) - dy * math.sin(yaw),
+                dx * math.sin(yaw) + dy * math.cos(yaw),
+            )
+        heading = yaw
+        orientation = child(body, "Orientation")
+        if orientation is not None and attr(orientation, "h") is not None:
+            h = v.number(attr(orientation, "h"))
+            heading = (
+                yaw + h
+                if (attr(orientation, "type") or "relative") == "relative"
+                else h
+            )
+        self.info(path, f"placed {dx:+.1f}, {dy:+.1f} m from where {reference} spawns")
+        return self._located(x + dx, y + dy, heading, path)
+
+    def _along_lanes(self, base: _Place, body: Node) -> _Place:
+        """``ds`` on along the lane, ``dLane`` lanes across (+ left)."""
+        v = self.values
+        if attr(body, "dsLane") is not None and attr(body, "ds") is None:
+            raise Unsupported("a relative lane position by dsLane")
+        graph = self.geometry.graph("a relative lane position")
+        lanelet = self.geometry.lanelet(base.lanelet_id, "a relative lane position")
+        d_lane = int(v.number(attr(body, "dLane", "0")))
+        for _ in range(abs(d_lane)):
+            step = (
+                graph.left(lanelet) or graph.adjacentLeft(lanelet)
+                if d_lane > 0
+                else graph.right(lanelet) or graph.adjacentRight(lanelet)
+            )
+            if step is None:
+                raise Unsupported(f"no lane {d_lane:+d} beside lanelet {lanelet.id}")
+            lanelet = step
+        s = float(base.s) + v.number(attr(body, "ds", "0"))
+        while s < 0:
+            previous = graph.previous(lanelet)
+            if not previous:
+                raise Unsupported(f"the lane ends behind lanelet {lanelet.id}")
+            lanelet = previous[0]
+            s += self.geometry.length(lanelet)
+        while s > (length := self.geometry.length(lanelet)):
+            following = graph.following(lanelet, False)
+            if not following:
+                raise Unsupported(f"the lane ends ahead of lanelet {lanelet.id}")
+            s -= length
+            lanelet = following[0]
+        heading = 0.0
+        orientation = child(body, "Orientation")
+        if orientation is not None and attr(orientation, "h") is not None:
+            heading = v.number(attr(orientation, "h"))
+        return _Place(
+            int(lanelet.id), round(s, 3), v.number(attr(body, "offset", "0")), heading
+        )
+
+    def _direction_to(self, actor: Optional[str], target: int, path: str) -> str:
+        """``left`` or ``right``: the side lanelet *target* is on, beside the
+        lane the actor spawned on or one it drives on to (within 300 m)."""
+        entity = self.entities.get(actor or "")
+        model = self.models.get(entity.id) if entity else None
+        if model is None or not model.spawn.lanelet_id:
+            raise Unsupported(
+                f"a lane change to lanelet {target} by {actor}, whose lane is unknown"
+            )
+        graph = self.geometry.graph(f"a lane change to lanelet {target}")
+        start = self.geometry.lanelet(model.spawn.lanelet_id, "a lane change")
+        frontier, seen = [(start, 0.0)], {start.id}
+        # The lanes its other lane changes send it to: a lane change may
+        # take it back from one of them.
+        later = []
+        for other in self._lane_change_targets(actor or ""):
+            if other == target or other in seen:
+                continue
+            try:
+                later.append(self.geometry.lanelet(other, "a lane change"))
+            except Unsupported:
+                continue
+            seen.add(other)
+        while frontier:
+            lanelet, distance = frontier.pop(0)
+            side = _side_of(graph, lanelet, target)
+            if side is not None:
+                if lanelet.id != start.id:
+                    self.info(
+                        path,
+                        f"lanelet {target} is to the {side} of lanelet {lanelet.id}, "
+                        f"{distance:.0f} m on from where {actor} spawns",
+                    )
+                return side
+            length = self.geometry.length(lanelet)
+            for following in graph.following(lanelet, False):
+                if following.id not in seen and distance + length < 300.0:
+                    seen.add(following.id)
+                    frontier.append((following, distance + length))
+        for lanelet in later:
+            side = _side_of(graph, lanelet, target)
+            if side is not None:
+                self.info(
+                    path,
+                    f"lanelet {target} is to the {side} of lanelet {lanelet.id}, "
+                    f"which another lane change of {actor} takes it to",
+                )
+                return side
+        raise Unsupported(
+            f"lanelet {target} is beside no lane {actor} drives on from lanelet {start.id}"
+        )
+
+    def _lane_change_targets(self, actor: str) -> list[int]:
+        """The lanelets *actor*'s lane changes with an absolute target send it
+        to, in the scenario's order."""
+        targets: list[int] = []
+        for group in self._groups_of(actor):
+            for change in _walk(group, "LaneChangeAction"):
+                kind, target = choice(child(change, "LaneChangeTarget"))
+                if kind != "AbsoluteTargetLane":
+                    continue
+                try:
+                    targets.append(int(self.values.number(attr(target, "value"))))
+                except (Unsupported, TypeError, ValueError):
+                    continue
+        return targets
+
+    # ---------------------------------------------------------- the storyboard
+
+    def _storyboard(self) -> None:
+        """Init and stories into actions and assertions.
+
+        Twice: a storyboard element state condition may name an action the
+        storyboard only comes to later, so the first pass learns every
+        action's id (ids are made from names, the same each pass) and is then
+        thrown away with what it said."""
+        said = self.diagnostics
+        models = {k: m.model_copy(deep=True) for k, m in self.models.items()}
+        # An event waiting on another that waits on a third is only learned
+        # once that one is: passes until nothing new is learned.
+        settled = False
+        for _ in range(8):
+            self.diagnostics = []
+            self._translate_once()
+            learned = (dict(self.action_ids), dict(self.event_ids))
+            elements = {
+                k: {n: list(i) for n, i in v.items()}
+                for k, v in self.element_ids.items()
+            }
+            sets = dict(self.parameter_sets)
+            settled = (
+                learned == self._learned
+                and elements == self._learned_elements
+                and set(sets) == set(self._learned_sets)
+            )
+            self._learned, self._learned_elements, self._learned_sets = (
+                learned,
+                elements,
+                sets,
+            )
+            if settled:
+                # Translated from what it learned in the pass before, which
+                # this one learned again: what a further pass would give.
+                break
+            self.models.update({k: m.model_copy(deep=True) for k, m in models.items()})
+        if settled:
+            self.diagnostics = said + self.diagnostics
+        else:
+            self.models.update({k: m.model_copy(deep=True) for k, m in models.items()})
+            self.diagnostics = said
+            self._translate_once()
+        self._stop_trigger()
+
+    def _translate_once(self) -> None:
+        """One pass over the storyboard, from what earlier ones learned."""
+        self._reset()
+        self._init()
+        self._stories()
+        self._added_speeds()
+
+    def _reset(self) -> None:
+        self.actions, self.pass_conditions, self.fail_conditions = [], [], []
+        self._used_action_ids = set()
+        self.action_ids, self.event_ids = {}, {}
+        self.element_ids = {}
+        self._open_scopes = []
+        self.parameter_sets = {}
+
+    def _unlit_signals(self) -> None:
+        """ssv2's traffic signals show nothing until the scenario sets them,
+        and nothing stops for a signal that shows nothing.  CARLA's cycle on
+        their own, so they are all set green, and held, before anything else
+        (a signal the scenario sets is set after)."""
+        from ..authoring.models import ActionNode  # noqa: PLC0415
+
+        if self.options.get("keep_signals"):
+            return
+        self.actions.append(
+            ActionNode(
+                id=self._action_id("ssv2_unlit_signals"),
+                type="traffic_signal",
+                title="ssv2's signals: unlit until set",
+                params={"state": "Green", "target": "all", "freeze": True},
+                phase="init",
+            )
+        )
+
+    def _own_lane(self) -> None:
+        """ssv2's vehicles keep to their lane: one changes lanes when the
+        scenario says, never of its own accord to pass a slower one, as the
+        TrafficManager's do.  Their driver is told so before anything else."""
+        from ..authoring.models import ActionNode  # noqa: PLC0415
+
+        if not any(
+            e.kind in ("vehicle", "motorcycle", "bicycle")
+            for e in self.entities.values()
+        ):
+            return
+        self.actions.append(
+            ActionNode(
+                id=self._action_id("ssv2_own_lane"),
+                type="traffic_parameters",
+                title="ssv2's vehicles: no lane change of their own",
+                params={"lane_changes": False},
+                phase="init",
+            )
+        )
+
+    def _init(self) -> None:
+        self._unlit_signals()
+        self._own_lane()
+        init = child(child(self.root, "Storyboard"), "Init")
+        actions = child(init, "Actions")
+        for i, g in enumerate(children(actions, "GlobalAction")):
+            path = f"Storyboard/Init/GlobalAction[{i}]"
+            set_action = _parameter_set(g)
+            if set_action is not None:
+                # Set before anything reads it: the value it starts with.
+                ref, value = set_action
+                if ref in self.values.parameters and value is not None:
+                    self.values.parameters[ref].value = value
+                continue
+            self._add({"GlobalAction": g}, None, None, path, f"init_{i}", phase="init")
+        for i, u in enumerate(children(actions, "UserDefinedAction")):
+            self._add(
+                {"UserDefinedAction": u},
+                None,
+                None,
+                f"Storyboard/Init/UserDefinedAction[{i}]",
+                f"init_user_{i}",
+                phase="init",
+            )
+        self._speeded = set()
+        for private in children(actions, "Private"):
+            name = self.values.text(attr(private, "entityRef"))
+            for i, action in enumerate(children(private, "PrivateAction")):
+                path = f"Storyboard/Init/Private[{name}]/PrivateAction[{i}]"
+                try:
+                    self._init_private(name, action, path)
+                except Unsupported as why:
+                    self.warn(path, f"left out: {why}")
+        self._default_speeds()
+        for name in list(self.entities):
+            self._straight_route(name, None)
+
+    def _init_private(self, name: str, action: Node, path: str) -> None:
+        from ..authoring.models import GoalSpec, SpawnSpec, SValue  # noqa: PLC0415
+
+        entity = self.entities.get(name)
+        if entity is None:
+            raise Unsupported(f"{name} is not an entity of the document")
+        model = self.models[entity.id]
+        kind, body = choice(action)
+        inner_kind, inner = choice(body)
+        if kind == "TeleportAction":
+            place = self.place(child(body, "Position"), path, expr=True)
+            model.spawn = SpawnSpec(
+                lanelet_id=place.lanelet_id,
+                s=SValue(value=place.s),
+                t=place.t,
+                heading=place.heading,
+            )
+            return
+        if entity.kind == "prop":
+            raise Unsupported(f"a {kind} of a prop")
+        if kind == "LongitudinalAction" and inner_kind == "SpeedAction":
+            target_kind, target = choice(child(inner, "SpeedActionTarget"))
+            if target_kind != "AbsoluteTargetSpeed":
+                raise Unsupported("an initial speed relative to another entity")
+            if entity.kind == "pedestrian":
+                model.initial_speed_kmh = 0.0
+            else:
+                model.initial_speed_kmh = self.values.quantity(
+                    attr(target, "value"), scale=3.6
+                )
+            self._speeded.add(name)
+            if not (entity.kind == "ego" and entity.autoware):
+                # ssv2 holds the speed after the init phase too; spawned at it,
+                # a vehicle would be driven at its driver's own speed after.
+                self._add(action, name, None, path, "initial speed", phase="init")
+            return
+        if (
+            kind == "RoutingAction"
+            and inner_kind == "AcquirePositionAction"
+            and entity.kind == "ego"
+            and model.driven_by == "autoware"
+        ):
+            place = self.place(child(inner, "Position"), path)
+            model.goal = GoalSpec(lanelet_id=place.lanelet_id, s=float(place.s))
+            return
+        self._add(action, name, None, path, "init", phase="init")
+
+    def _default_speeds(self) -> None:
+        """What ssv2 does with a road user no init SpeedAction gives a speed:
+        its behaviour takes it along its lane at the lane's speed limit.
+
+        The limit is the Lanelet2 map's, as ssv2 reads it.  A vehicle's driver
+        is told that speed (``set_speed``) -- the ego only when no Autoware
+        drives it, which keeps to its own -- and a pedestrian, which no driver
+        moves, is walked along the lanes ahead of where it spawns, at the
+        limit, as far off their centre as it stands."""
+        from ..authoring.models import ActionNode  # noqa: PLC0415
+
+        for name, entity in self.entities.items():
+            model = self.models[entity.id]
+            if name in self._speeded or entity.kind == "prop":
+                continue
+            if entity.kind == "ego" and model.driven_by == "autoware":
+                continue
+            path = f"Storyboard/Init/{name}"
+            if not model.spawn.lanelet_id:
+                continue
+            try:
+                limit = self.geometry.speed_limit_kmh(model.spawn.lanelet_id)
+            except Unsupported as why:
+                self.warn(
+                    path,
+                    "not given a speed, so ssv2 takes it along its lane at the speed "
+                    f"limit; left to its driver's speed: {why}",
+                )
+                continue
+            if entity.kind == "pedestrian":
+                if self._moved_later(
+                    name,
+                    (
+                        "AcquirePositionAction",
+                        "AssignRouteAction",
+                        "FollowTrajectoryAction",
+                    ),
+                ):
+                    self.warn(
+                        path,
+                        "not given a speed until a route moves it: ssv2 walks it along "
+                        "its lane at the speed limit before then",
+                    )
+                    continue
+                self.actions.append(self._walk_the_lane(name, limit))
+                self.info(
+                    path,
+                    "not given a speed: walked along its lane at the limit, as ssv2 does",
+                )
+                continue
+            self.actions.append(
+                ActionNode(
+                    id=self._action_id(f"{name}_default_speed"),
+                    type="set_speed",
+                    title=f"ssv2's default speed ({name})",
+                    actor=entity.id,
+                    params={"target_speed_kmh": limit},
+                    phase="init",
+                )
+            )
+            self.info(
+                path,
+                f"not given a speed: driven at the speed limit, {limit:g} km/h, as ssv2 does",
+            )
+
+    def _added_speeds(self) -> None:
+        """A vehicle the scenario adds during the run (``AddEntityAction``)
+        is driven at its lane's speed limit from then, as ssv2 drives one no
+        SpeedAction has given a speed (:meth:`_default_speeds`): the framework
+        brings it in standing, off its driver, until it is given one.  Its
+        speed is set once it is spawned; a SpeedAction later takes over."""
+        from ..authoring.models import ActionNode  # noqa: PLC0415
+
+        names = {e.id: name for name, e in self.entities.items()}
+        for spawn in [a for a in self.actions if a.type == "spawn"]:
+            name = names.get(spawn.actor or "")
+            if name is None:
+                continue
+            entity = self.entities[name]
+            if entity.kind not in ("vehicle", "motorcycle", "bicycle"):
+                continue
+            path = f"Storyboard/{name}/AddEntityAction"
+            try:
+                limit = self.geometry.speed_limit_kmh(int(spawn.params["lanelet_id"]))
+            except Unsupported as why:
+                self.warn(
+                    path,
+                    "not given a speed, so ssv2 takes it along its lane at the speed "
+                    f"limit; it stands where it is added: {why}",
+                )
+                continue
+            self.actions.append(
+                ActionNode(
+                    id=self._action_id(f"{name}_added_speed"),
+                    type="set_speed",
+                    title=f"ssv2's default speed once added ({name})",
+                    actor=entity.id,
+                    params={"target_speed_kmh": limit},
+                    trigger=_node(
+                        "action_state", action=spawn.id, state="completeState"
+                    ),
+                    phase="pre_tick",
+                )
+            )
+            self.info(
+                path,
+                f"added during the run: driven at the speed limit, {limit:g} km/h, "
+                "once it is in, as ssv2 does",
+            )
+            self._straight_route(name, spawn.id)
+
+    def _straight_route(self, name: str, spawned_by: Optional[str]) -> None:
+        """Route a vehicle no route of the scenario's moves the way ssv2 drives
+        one: straight on at each junction -- the lanelet tagged
+        ``turn_direction: straight``, else the first after its own
+        (``HdMapUtils::getFollowingLanelets``) -- to where its lanes end, or
+        :data:`_STRAIGHT_ROUTE_M` on.  The TrafficManager would pick a way at
+        random, and stop short of a dead end; on a route it drives to its
+        end and stops there, as ssv2's vehicle does at a dead end.
+
+        Left alone: the ego Autoware drives, a vehicle a route, trajectory or
+        lane change of the scenario's moves (a fixed route would pull it back
+        from a lane change), and one whose lanes do not branch or end within
+        reach.  *spawned_by*: the spawn action that brings it in during the
+        run, after which it is routed."""
+        from ..authoring.models import ActionNode  # noqa: PLC0415
+
+        entity = self.entities[name]
+        model = self.models[entity.id]
+        if entity.kind not in ("ego", "vehicle", "motorcycle", "bicycle"):
+            return
+        if entity.kind == "ego" and model.driven_by == "autoware":
+            return
+        if not model.spawn.lanelet_id or model.goal is not None:
+            return
+        if any(a.type == "routing" and a.actor == entity.id for a in self.actions):
+            return  # routed by the scenario from the start
+        if spawned_by is None and model.spawn.hidden:
+            return  # routed once it is brought in
+        path = f"Storyboard/{name}"
+        if self._moved_later(
+            name,
+            ("AcquirePositionAction", "AssignRouteAction", "FollowTrajectoryAction"),
+        ):
+            return
+        if self._moved_later(name, ("LaneChangeAction",)):
+            self.info(
+                path,
+                "ssv2 drives it straight on at junctions; it changes lanes, so it "
+                "is given no route, and its driver picks its way at a junction",
+            )
+            return
+        try:
+            graph = self.geometry.graph("ssv2's way straight on")
+            lanelet = self.geometry.lanelet(
+                model.spawn.lanelet_id, "ssv2's way straight on"
+            )
+        except Unsupported:
+            return
+        ahead, branched = 0.0, []
+        while ahead < _STRAIGHT_ROUTE_M:
+            following = list(graph.following(lanelet, False))
+            if not following:
+                break
+            straight = [
+                ll
+                for ll in following
+                if TURN_DIRECTION_TAG in ll.attributes
+                and ll.attributes[TURN_DIRECTION_TAG] == "straight"
+            ]
+            # Round a loop again and again, as ssv2 does, as far as it is routed.
+            lanelet = straight[0] if straight else following[0]
+            if len(following) > 1:
+                branched.append(int(lanelet.id))
+            ahead += self.geometry.length(lanelet)
+        ends = not list(graph.following(lanelet, False))
+        if not branched and not ends:
+            return
+        goal_s = max(0.0, self.geometry.length(lanelet) - 1.0)
+        self.actions.append(
+            ActionNode(
+                id=self._action_id(f"{name}_straight_on"),
+                type="routing",
+                title=f"ssv2's way straight on ({name})",
+                actor=entity.id,
+                params={
+                    "path_source": "goal",
+                    "goal_lanelet_id": int(lanelet.id),
+                    "goal_s": round(goal_s, 3),
+                    "waypoint_lanelet_ids": branched,
+                    "mode": "driver",
+                },
+                trigger=(
+                    None
+                    if spawned_by is None
+                    else _node("action_state", action=spawned_by, state="completeState")
+                ),
+                phase="init" if spawned_by is None else "pre_tick",
+            )
+        )
+        self.info(
+            path,
+            "no route of its own: routed straight on at junctions, as ssv2 drives it, "
+            + (
+                f"to where its lane ends on lanelet {lanelet.id}"
+                if ends
+                else f"{ahead:.0f} m on, to lanelet {lanelet.id}"
+            ),
+        )
+
+    def _walk_the_lane(self, name: str, limit_kmh: float) -> Any:
+        from ..authoring.models import ActionNode  # noqa: PLC0415
+
+        entity = self.entities[name]
+        model = self.models[entity.id]
+        graph = self.geometry.graph("a lane to walk along")
+        lanelet = self.geometry.lanelet(model.spawn.lanelet_id, "a lane to walk along")
+        ids, ahead = [int(lanelet.id)], 0.0
+        while ahead < _WALK_AHEAD_M:
+            following = graph.following(lanelet)
+            if not following:
+                break
+            lanelet = following[0]
+            if int(lanelet.id) in ids:
+                break
+            ids.append(int(lanelet.id))
+            ahead += self.geometry.length(lanelet)
+        return ActionNode(
+            id=self._action_id(f"{name}_default_walk"),
+            type="routing",
+            title=f"ssv2's default walk ({name})",
+            actor=entity.id,
+            params={
+                "path_source": "lanelets",
+                "lanelet_ids": ids,
+                "mode": "follow",
+                "speed_ms": limit_kmh / 3.6,
+                "lateral_offset_m": model.spawn.t,
+            },
+            phase="init",
+        )
+
+    def _groups_of(self, name: str) -> list[Node]:
+        """The maneuver groups *name* is an actor of, in the scenario's order."""
+        if self._groups_by_actor is None:
+            self._groups_by_actor = {}
+            for group in _walk(child(self.root, "Storyboard"), "ManeuverGroup"):
+                for e in children(child(group, "Actors"), "EntityRef"):
+                    actor = self._safe_text(attr(e, "entityRef"))
+                    if actor is not None:
+                        self._groups_by_actor.setdefault(actor, []).append(group)
+        return self._groups_by_actor.get(name, [])
+
+    def _moved_later(self, name: str, kinds: tuple[str, ...]) -> bool:
+        return any(_walk(g, k) for g in self._groups_of(name) for k in kinds)
+
+    def _safe_text(self, text: Optional[str]) -> Optional[str]:
+        if text is None:
+            return None
+        try:
+            return self.values.text(text)
+        except Unsupported:
+            return None
+
+    def _stories(self) -> None:
+        storyboard = child(self.root, "Storyboard")
+        for story in children(storyboard, "Story"):
+            story_name = attr(story, "name") or ""
+            saved = self.values
+            self.values = self.values.scoped(declarations(story))
+            story_scope = self._scope("story", story_name)
+            try:
+                for act in children(story, "Act"):
+                    act_name = attr(act, "name") or ""
+                    act_scope = self._scope(
+                        "act", act_name, f"{story_name}::{act_name}"
+                    )
+                    path = f"Storyboard/Story[{story_name}]/Act[{act_name}]"
+                    if child(act, "StopTrigger") and children(
+                        child(act, "StopTrigger"), "ConditionGroup"
+                    ):
+                        self.warn(
+                            path, "an act's stop trigger has no equivalent; ignored"
+                        )
+                    act_trigger = self._trigger(
+                        child(act, "StartTrigger"), f"{path}/StartTrigger"
+                    )
+                    if isinstance(act_trigger, _Never):
+                        self.error(
+                            path, "the act cannot start in the document; left out"
+                        )
+                        continue
+                    for group in children(act, "ManeuverGroup"):
+                        group_name = attr(group, "name") or ""
+                        group_scope = self._scope(
+                            "maneuverGroup",
+                            group_name,
+                            f"{story_name}::{act_name}::{group_name}",
+                        )
+                        self._group(
+                            group,
+                            act_trigger,
+                            f"{path}/ManeuverGroup[{group_name}]",
+                            f"{story_name}::{act_name}::{group_name}",
+                        )
+                        self._close(group_scope)
+                    self._close(act_scope)
+            finally:
+                self.values = saved
+                self._open_scopes = [
+                    x for x in self._open_scopes if x is not story_scope
+                ]
+
+    def _close(self, scope: list[str]) -> None:
+        self._open_scopes = [x for x in self._open_scopes if x is not scope]
+
+    def _scope(self, element_type: str, *names: str) -> list[str]:
+        """Open a storyboard element that the action ids made inside it
+        belong to, under each of its *names* (its own, its path)."""
+        ids: list[str] = []
+        table = self.element_ids.setdefault(element_type, {})
+        for name in names:
+            table.setdefault(name, ids)
+        self._open_scopes.append(ids)
+        return ids
+
+    def _group(
+        self,
+        group: Node,
+        act_trigger: Optional["ConditionNode"],
+        path: str,
+        prefix: str = "",
+    ) -> None:
+        if self._count(attr(group, "maximumExecutionCount")) > 1:
+            self.warn(path, "a maneuver group runs once in the document")
+        actors_node = child(group, "Actors")
+        if (attr(actors_node, "selectTriggeringEntities") or "").lower() == "true":
+            self.warn(path, "triggering entities as actors have no equivalent")
+        actors = [
+            self._safe_text(attr(e, "entityRef")) or ""
+            for e in children(actors_node, "EntityRef")
+        ]
+        # A maneuver is written in the group, or taken from a catalog, read
+        # with the reference's parameter assignments.
+        maneuvers: list[tuple[Node, Values]] = [
+            (m, self.values) for m in children(group, "Maneuver")
+        ]
+        for reference in children(group, "CatalogReference"):
+            found = self._catalog_entry(reference, path)
+            if found is None:
+                self.error(
+                    path,
+                    f"a maneuver from a catalog ({attr(reference, 'entryName')}) is not found; left out",
+                )
+                continue
+            maneuvers.append(found)
+        for maneuver, outer in maneuvers:
+            events = children(maneuver, "Event")
+            maneuver_name = attr(maneuver, "name") or ""
+            m_path = f"{path}/Maneuver[{maneuver_name}]"
+            maneuver_scope = self._scope(
+                "maneuver", maneuver_name, f"{prefix}::{maneuver_name}"
+            )
+            if len(events) > 1 and any(
+                (attr(e, "priority") or "parallel") != "parallel" for e in events
+            ):
+                self.warn(
+                    m_path,
+                    "event priorities (override / skip) have no equivalent: every event runs in parallel",
+                )
+            saved = self.values
+            self.values = outer.scoped(declarations(maneuver))
+            try:
+                for event in events:
+                    event_name = attr(event, "name") or ""
+                    self._event(
+                        event,
+                        actors,
+                        act_trigger,
+                        f"{m_path}/Event[{event_name}]",
+                        f"{prefix}::{maneuver_name}::{event_name}",
+                    )
+            finally:
+                self.values = saved
+            self._close(maneuver_scope)
+
+    def _event(
+        self,
+        event: Node,
+        actors: list[str],
+        act_trigger: Optional["ConditionNode"],
+        path: str,
+        full_name: str = "",
+    ) -> None:
+        if self._count(attr(event, "maximumExecutionCount")) > 1:
+            self.warn(path, "an event runs once in the document")
+        own = self._trigger(child(event, "StartTrigger"), f"{path}/StartTrigger")
+        if isinstance(own, _Never):
+            self.error(path, "the event cannot start in the document; left out")
+            return
+        if act_trigger is not None and own is not None:
+            trigger: Optional["ConditionNode"] = _node(
+                "all", [_node("sticky", [act_trigger.model_copy(deep=True)]), own]
+            )
+        else:
+            trigger = own if own is not None else act_trigger
+        event_name = attr(event, "name") or ""
+        ids: list[str] = []
+        for named in self._fold_walking_speed(children(event, "Action"), actors, path):
+            label = attr(named, "name") or event_name or "event"
+            made = self._event_action(
+                named,
+                actors,
+                trigger,
+                f"{path}/Action[{attr(named, 'name') or ''}]",
+                label,
+            )
+            ids += made
+            if attr(named, "name"):
+                self.action_ids.setdefault(attr(named, "name") or "", []).extend(made)
+        self.event_ids.setdefault(event_name, []).extend(ids)
+        if full_name:
+            self.event_ids.setdefault(full_name, []).extend(ids)
+        for scope in self._open_scopes:
+            scope.extend(ids)
+
+    def _fold_walking_speed(
+        self, actions: list[Node], actors: list[str], path: str
+    ) -> list[Node]:
+        """A pedestrian has no speed action: its walking speed is its route's.
+        A speed in an event that also routes the (pedestrian) actors becomes
+        that route's ``walking_speed``."""
+        if not actors or any(
+            (e := self.entities.get(a)) is None or e.kind != "pedestrian"
+            for a in actors
+        ):
+            return actions
+        speeds = [a for a in actions if _absolute_speed(a) is not None]
+        routes = [
+            a
+            for a in actions
+            if _walk(a, "AcquirePositionAction") or _walk(a, "AssignRouteAction")
+        ]
+        if len(speeds) != 1 or not routes:
+            return actions
+        speed = _absolute_speed(speeds[0])
+        out = []
+        for a in actions:
+            if a is speeds[0]:
+                continue
+            if any(a is r for r in routes):
+                a = {**a, "__walking_speed": speed}
+            out.append(a)
+        self.info(path, "the pedestrian's speed is its route's walking speed")
+        return out
+
+    def _event_action(
+        self,
+        named: Node,
+        actors: list[str],
+        trigger: Optional["ConditionNode"],
+        path: str,
+        label: str,
+    ) -> list[str]:
+        kind, body = choice({k: v for k, v in named.items() if not k.startswith("__")})
+        if kind == "UserDefinedAction":
+            command = child(body, "CustomCommandAction")
+            command_type = self._safe_text(attr(command, "type")) or ""
+            if command_type in ("exitSuccess", "exitFailure"):
+                condition = _simplify(trigger)
+                if condition is None:
+                    condition = _node("always_true")
+                    self.warn(path, "the run ends as it starts")
+                target = (
+                    self.pass_conditions
+                    if command_type == "exitSuccess"
+                    else self.fail_conditions
+                )
+                target.append(condition.model_copy(deep=True))
+                return []
+        if kind == "GlobalAction":
+            set_action = _parameter_set(body)
+            if set_action is not None:
+                ref, value = set_action
+                self.parameter_sets.setdefault(ref, []).append(
+                    ((self._safe_text(value) or "").lower(), trigger)
+                )
+                self.info(
+                    path, f"setting ${ref} is carried by the conditions that read it"
+                )
+                return []
+            entity_action = child(body, "EntityAction")
+            if entity_action is not None:
+                entity = self._safe_text(attr(entity_action, "entityRef"))
+                made = self._add(named, entity, trigger, path, label)
+                return [made] if made else []
+            made = self._add(named, None, trigger, path, label)
+            return [made] if made else []
+        made_ids = []
+        targets: list[Optional[str]] = list(actors) or [None]
+        for actor in targets:
+            made = self._add(named, actor, trigger, path, label)
+            if made:
+                made_ids.append(made)
+        return made_ids
+
+    def _stop_trigger(self) -> None:
+        stop = child(child(self.root, "Storyboard"), "StopTrigger")
+        if stop is not None and children(stop, "ConditionGroup"):
+            trigger = self._trigger(stop, "Storyboard/StopTrigger")
+            if isinstance(trigger, _Never) or trigger is None:
+                self.warn(
+                    "Storyboard/StopTrigger",
+                    "the storyboard's stop trigger has no equivalent",
+                )
+                return
+            # ssv2 ends a run its stop trigger stops without a verdict: as a
+            # failure, since no exitSuccess passed it.
+            self.fail_conditions.append(trigger)
+            self.info(
+                "Storyboard/StopTrigger",
+                "the storyboard's stop trigger fails the run, as it ends it in ssv2 with no success",
+            )
+
+    def _count(self, text: Optional[str]) -> float:
+        try:
+            return self.values.number(text) if text is not None else 1.0
+        except Unsupported:
+            return 1.0
+
+    # ---------------------------------------------------------- actions
+
+    def _action_id(self, name: str) -> str:
+        return _snake(name, self._used_action_ids, "action")
+
+    def _add(
+        self,
+        action: Node,
+        actor: Optional[str],
+        trigger: Optional["ConditionNode"],
+        path: str,
+        name: str,
+        *,
+        phase: str = "pre_tick",
+    ) -> Optional[str]:
+        from ..authoring._builders_generated import OVERRIDING_ACTIONS  # noqa: PLC0415
+        from ..authoring.models import ActionNode  # noqa: PLC0415
+
+        try:
+            actor_id = None
+            if actor is not None:
+                entity = self.entities.get(actor)
+                if (
+                    entity is None
+                    or entity.kind == "prop"
+                    and not _walk(action, "DeleteEntityAction")
+                    and not _walk(action, "TeleportAction")
+                ):
+                    raise Unsupported(f"{actor} is not an entity the document drives")
+                actor_id = entity.id
+            type_, params, gates = self._action(action, actor, path)
+        except Unsupported as why:
+            self.error(path, f"left out: {why}")
+            return None
+        if trigger is None and phase == "pre_tick":
+            phase = "init"
+        node = ActionNode(
+            id=self._action_id(f"{actor}_{name}" if actor else name),
+            type=type_,
+            title=f"{name} ({actor})" if actor else name,
+            actor=actor_id,
+            params=params,
+            trigger=(simplified := _simplify(trigger)),
+            advance_conditions=gates,
+            phase="init" if phase == "init" and simplified is None else "pre_tick",
+            # ssv2: a new speed, lane change or route takes over from the one
+            # before it.
+            overrides=type_ in OVERRIDING_ACTIONS,
+        )
+        self.actions.append(node)
+        if type_ == "set_speed" and actor_id is not None:
+            end = self._speed_end(action)
+            if end is not None:
+                self._speed_ends[node.id] = (actor_id, end)
+        return node.id
+
+    def _speed_end(self, action: Node) -> Optional[Any]:
+        """The speed (m/s) at which ssv2 holds the SpeedAction *action* done,
+        when that is all it waits for: an absolute target reached by a ramp.
+
+        ssv2 has no overriding: a SpeedAction another one takes over from
+        stays running until its actor reaches *its* target, however that
+        happens -- never, if the newer one holds it elsewhere -- where the
+        framework, as OpenSCENARIO, completes the action it stops."""
+        for found in _walk(action, "SpeedAction"):
+            target_kind, target = choice(child(found, "SpeedActionTarget"))
+            shape = (
+                self._safe_text(
+                    attr(child(found, "SpeedActionDynamics"), "dynamicsShape")
+                )
+                or "step"
+            )
+            if target_kind != "AbsoluteTargetSpeed" or shape == "step":
+                return None
+            try:
+                return self.values.quantity(attr(target, "value"))
+            except Unsupported:
+                return None
+        return None
+
+    def _action(
+        self, action: Node, actor: Optional[str], path: str
+    ) -> tuple[str, dict[str, Any], list[Any]]:
+        v = self.values
+        walking_speed = action.get("__walking_speed")
+        kind, body = choice({k: x for k, x in action.items() if not k.startswith("__")})
+        if kind == "PrivateAction":
+            kind, body = choice(body)
+        entity = self.entities.get(actor or "")
+        if kind == "LongitudinalAction":
+            inner_kind, inner = choice(body)
+            if inner_kind == "SpeedAction":
+                return self._speed(inner, entity, path)
+            raise Unsupported(f"a {inner_kind}")
+        if kind == "LateralAction":
+            inner_kind, inner = choice(body)
+            if inner_kind == "LaneChangeAction":
+                return self._lane_change(inner, actor, path)
+            raise Unsupported(f"a {inner_kind}")
+        if kind == "RoutingAction":
+            inner_kind, inner = choice(body)
+            if inner_kind == "AcquirePositionAction":
+                place = self.place(child(inner, "Position"), path)
+                params: dict[str, Any] = {
+                    "path_source": "goal",
+                    "goal_lanelet_id": place.lanelet_id,
+                    "goal_s": float(place.s),
+                    "mode": "driver",
+                }
+                if walking_speed is not None:
+                    params["walking_speed"] = v.quantity(walking_speed)
+                return "routing", params, []
+            if inner_kind == "AssignRouteAction":
+                route = child(inner, "Route")
+                if route is None:
+                    raise Unsupported("a route from a catalog")
+                places = [
+                    self.place(child(w, "Position"), path)
+                    for w in children(route, "Waypoint")
+                ]
+                if not places:
+                    raise Unsupported("a route with no waypoint")
+                if (attr(route, "closed") or "").lower() == "true":
+                    self.warn(path, "a closed route is driven once")
+                params = {
+                    "path_source": "goal",
+                    "goal_lanelet_id": places[-1].lanelet_id,
+                    "goal_s": float(places[-1].s),
+                    "waypoint_lanelet_ids": [p.lanelet_id for p in places[:-1]],
+                    "mode": "driver",
+                }
+                if walking_speed is not None:
+                    params["walking_speed"] = v.quantity(walking_speed)
+                return "routing", params, []
+            if inner_kind == "FollowTrajectoryAction":
+                return self._follow_trajectory(inner, entity, path)
+            raise Unsupported(f"a {inner_kind}")
+        if kind == "TeleportAction":
+            if entity is None:
+                raise Unsupported("a teleport of no entity")
+            if entity.kind == "ego":
+                raise Unsupported("a teleport of the ego during the run")
+            place = self.place(child(body, "Position"), path, expr=True)
+            return (
+                "teleport",
+                {
+                    "lanelet_id": place.lanelet_id,
+                    "s": place.s,
+                    "t": place.t,
+                    "heading": place.heading,
+                },
+                [],
+            )
+        if kind == "GlobalAction":
+            return self._global(body, actor, path)
+        if kind == "UserDefinedAction":
+            command = child(body, "CustomCommandAction")
+            raise Unsupported(
+                f"the custom command {self._safe_text(attr(command, 'type'))!r}"
+            )
+        if kind == "ControllerAction":
+            raise Unsupported(
+                "a controller action (the document's drivers are not assigned)"
+            )
+        raise Unsupported(f"a {kind or 'missing'} action")
+
+    def _speed(
+        self, inner: Node, entity: Optional[_Entity], path: str
+    ) -> tuple[str, dict[str, Any], list[Any]]:
+        v = self.values
+        target_kind, target = choice(child(inner, "SpeedActionTarget"))
+        dynamics = child(inner, "SpeedActionDynamics")
+        shape = self._safe_text(attr(dynamics, "dynamicsShape")) or "step"
+        dimension = self._safe_text(attr(dynamics, "dynamicsDimension")) or "time"
+        rate: Optional[Any] = None
+        if shape != "step" and dimension == "rate":
+            rate = v.quantity(attr(dynamics, "value"), scale=3.6)
+            if isinstance(rate, float):
+                rate = abs(rate)
+        elif shape != "step" and v.number(attr(dynamics, "value", "0")) != 0:
+            self.warn(
+                path,
+                f"a speed change over a {dimension} is commanded at once: the "
+                "vehicle's driver takes it there at its own rate",
+            )
+        if target_kind == "AbsoluteTargetSpeed":
+            if entity is not None and entity.kind == "pedestrian":
+                return (
+                    "walk_straight",
+                    {"speed_ms": v.quantity(attr(target, "value"))},
+                    [],
+                )
+            params: dict[str, Any] = {
+                "target_speed_kmh": v.quantity(attr(target, "value"), scale=3.6)
+            }
+            if rate is not None:
+                params["rate_kmh_s"] = rate
+            return "set_speed", params, []
+        if target_kind == "RelativeTargetSpeed":
+            if entity is not None and entity.kind == "pedestrian":
+                raise Unsupported("a pedestrian's speed relative to another entity's")
+            value_type = (
+                self._safe_text(attr(target, "speedTargetValueType")) or "delta"
+            )
+            params = {"relative_to": self._entity_id(attr(target, "entityRef"))}
+            if value_type == "factor":
+                params["factor"] = v.quantity(attr(target, "value"))
+                params["delta_kmh"] = 0.0
+            else:
+                params["delta_kmh"] = v.quantity(attr(target, "value"), scale=3.6)
+            params["continuous"] = (
+                self._safe_text(attr(target, "continuous")) or "false"
+            ).lower() == "true"
+            if rate is not None:
+                params["rate_kmh_s"] = rate
+            return "set_relative_speed", params, []
+        raise Unsupported(f"a {target_kind or 'missing'} speed target")
+
+    def _lane_change(
+        self, inner: Node, actor: Optional[str], path: str
+    ) -> tuple[str, dict[str, Any], list[Any]]:
+        v = self.values
+        target_kind, target = choice(child(inner, "LaneChangeTarget"))
+        params: dict[str, Any] = {}
+        if target_kind == "AbsoluteTargetLane":
+            params["direction"] = self._direction_to(
+                actor, int(v.number(attr(target, "value"))), path
+            )
+        elif target_kind == "RelativeTargetLane":
+            if (self._safe_text(attr(target, "entityRef")) or "") != actor:
+                raise Unsupported("a lane change relative to another entity's lane")
+            lanes = v.number(attr(target, "value"))
+            if abs(lanes) != 1:
+                raise Unsupported(f"a lane change across {lanes:g} lanes")
+            params["direction"] = "left" if lanes > 0 else "right"
+        else:
+            raise Unsupported(f"a {target_kind or 'missing'} lane change target")
+        offset = attr(inner, "targetLaneOffset")
+        if offset is not None and v.number(offset) != 0:
+            self.warn(path, "the target lane offset is not carried over")
+        dynamics = child(inner, "LaneChangeActionDynamics")
+        dimension = self._safe_text(attr(dynamics, "dynamicsDimension")) or "distance"
+        if dimension == "distance" and attr(dynamics, "value") is not None:
+            length = v.quantity(attr(dynamics, "value"))
+            if not (isinstance(length, float) and length <= 0):
+                params["lane_change_length_m"] = length
+        elif dimension == "time":
+            self.info(
+                path, "a lane change over a time takes the length the backend takes"
+            )
+        return "lane_change", params, []
+
+    def _follow_trajectory(
+        self, inner: Node, entity: Optional[_Entity], path: str
+    ) -> tuple[str, dict[str, Any], list[Any]]:
+        from ..authoring.models import VertexCondition  # noqa: PLC0415
+
+        v = self.values
+        trajectory = child(child(inner, "TrajectoryRef"), "Trajectory") or child(
+            inner, "Trajectory"
+        )
+        if trajectory is None:
+            raise Unsupported("a trajectory from a catalog")
+        shape_kind, shape = choice(child(trajectory, "Shape"))
+        if shape_kind != "Polyline":
+            raise Unsupported(f"a {shape_kind or 'missing'} trajectory")
+        vertices: list[list[Optional[float]]] = []
+        gates = []
+        timing = child(inner, "TimeReference")
+        timing_kind, timing_body = choice(timing)
+        timed = timing_kind == "Timing"
+        for i, vertex in enumerate(children(shape, "Vertex"), start=1):
+            position = child(vertex, "Position")
+            kind, body = choice(position)
+            if kind == "WorldPosition":
+                yaw = attr(body, "h")
+                vertices.append(
+                    [
+                        v.number(attr(body, "x")),
+                        v.number(attr(body, "y")),
+                        v.number(yaw) if yaw is not None else None,
+                    ]
+                )
+            else:
+                place = self.place(position, path)
+                x, y, heading = self.geometry.pose(place)
+                oriented = attr(child(body, "Orientation"), "h") is not None
+                vertices.append([x, y, heading if oriented else None])
+            if timed and attr(vertex, "time") is not None:
+                gates.append(
+                    VertexCondition(
+                        vertex=i,
+                        condition=_node(
+                            "trajectory_time", time=v.quantity(attr(vertex, "time"))
+                        ),
+                    )
+                )
+        if not vertices:
+            raise Unsupported("a trajectory with no vertex")
+        if gates and len(gates) < len(vertices):
+            timed_vertices = {g.vertex for g in gates}
+            for i in range(1, len(vertices) + 1):
+                if i not in timed_vertices:
+                    gates.append(
+                        VertexCondition(vertex=i, condition=_node("always_true"))
+                    )
+            gates.sort(key=lambda g: g.vertex)
+            self.info(path, "an untimed vertex is passed without waiting")
+        if (attr(trajectory, "closed") or "").lower() == "true":
+            self.warn(path, "a closed trajectory is followed once")
+        following = (
+            self._safe_text(
+                attr(child(inner, "TrajectoryFollowingMode"), "followingMode")
+            )
+            or "position"
+        )
+        if timed and not gates:
+            self.info(path, "a time reference with no vertex timed: untimed")
+            timed = False
+        params: dict[str, Any] = {
+            "path_source": "vertices",
+            "vertices": vertices,
+            # ssv2's "follow" is a controller tracking the path; "position"
+            # places the entity on it.
+            "mode": "follow" if following == "follow" else "position",
+            "time_domain": (
+                self._safe_text(attr(timing_body, "domainAbsoluteRelative"))
+                or "absolute"
+            )
+            if timed
+            else "none",
+            "time_scale": v.quantity(attr(timing_body, "scale", "1")) if timed else 1.0,
+            "time_offset": v.quantity(attr(timing_body, "offset", "0"))
+            if timed
+            else 0.0,
+            "initial_distance_offset": v.quantity(
+                attr(inner, "initialDistanceOffset", "0")
+            ),
+        }
+        return "routing", params, gates
+
+    def _global(
+        self, body: Node, actor: Optional[str], path: str
+    ) -> tuple[str, dict[str, Any], list[Any]]:
+        from ..authoring.models import SpawnSpec, SValue  # noqa: PLC0415
+
+        v = self.values
+        kind, inner = choice(body)
+        if kind == "EntityAction":
+            action_kind, action = choice(inner)
+            name = self._safe_text(attr(inner, "entityRef")) or ""
+            entity = self.entities.get(name)
+            if entity is None:
+                raise Unsupported(f"{name} is not an entity of the document")
+            if action_kind == "AddEntityAction":
+                place = self.place(child(action, "Position"), path)
+                model = self.models[entity.id]
+                if model.kind == "ego":
+                    raise Unsupported("adding the ego during the run")
+                model.spawn = SpawnSpec(
+                    lanelet_id=place.lanelet_id,
+                    s=SValue(value=place.s),
+                    t=place.t,
+                    heading=place.heading,
+                    hidden=True,
+                )
+                return (
+                    "spawn",
+                    {
+                        "lanelet_id": place.lanelet_id,
+                        "s": float(place.s),
+                        "t": place.t,
+                        "heading": place.heading,
+                    },
+                    [],
+                )
+            if action_kind == "DeleteEntityAction":
+                return "despawn", {}, []
+            raise Unsupported(f"a {action_kind or 'missing'} entity action")
+        if kind == "InfrastructureAction":
+            signal_kind, signal = choice(child(inner, "TrafficSignalAction"))
+            if signal_kind == "TrafficSignalStateAction":
+                return (
+                    "traffic_signal",
+                    {
+                        "state": _signal_colour(
+                            v.text(attr(signal, "state"))
+                        ).capitalize(),
+                        "target": "ids",
+                        "lanelet2_traffic_light_ids": self.geometry.signal_elements(
+                            int(v.number(attr(signal, "name")))
+                        ),
+                        "freeze": True,
+                    },
+                    [],
+                )
+            if signal_kind == "TrafficSignalControllerAction":
+                return (
+                    "traffic_signal_controller",
+                    {
+                        "controller": v.text(
+                            attr(signal, "trafficSignalControllerRef")
+                        ),
+                        "signal_phase": v.text(attr(signal, "phase")),
+                    },
+                    [],
+                )
+            raise Unsupported(f"a {signal_kind or 'missing'} traffic signal action")
+        if kind == "EnvironmentAction":
+            raise Unsupported("an environment action (ssv2 does not simulate weather)")
+        if kind == "ParameterAction":
+            raise Unsupported("a parameter modified during the run")
+        raise Unsupported(f"a {kind or 'missing'} global action")
+
+    # ---------------------------------------------------------- conditions
+
+    def _trigger(self, trigger: Optional[Node], path: str) -> _Trigger:
+        """The trigger as one condition: ``None`` for none (it holds at once),
+        ``_NEVER`` when none of its groups can be said."""
+        if trigger is None:
+            return None
+        groups_ = children(trigger, "ConditionGroup")
+        if not groups_:
+            return None
+        groups = []
+        for g, group in enumerate(groups_):
+            try:
+                conditions = [
+                    self._condition(
+                        c,
+                        f"{path}/ConditionGroup[{g}]/Condition[{attr(c, 'name') or ''}]",
+                    )
+                    for c in children(group, "Condition")
+                ]
+            except Unsupported as why:
+                self.error(
+                    f"{path}/ConditionGroup[{g}]", f"condition group left out: {why}"
+                )
+                continue
+            if not conditions:
+                continue
+            groups.append(
+                conditions[0] if len(conditions) == 1 else _node("all", conditions)
+            )
+        if not groups:
+            return _NEVER
+        return groups[0] if len(groups) == 1 else _node("any", groups)
+
+    def _condition(self, condition: Node, path: str) -> "ConditionNode":
+        v = self.values
+        delay = v.number(attr(condition, "delay", "0"))
+        edge = self._safe_text(attr(condition, "conditionEdge")) or "none"
+        if edge not in ("none", "rising", "falling", "risingOrFalling", "sticky"):
+            raise Unsupported(f"a condition on its {edge} edge")
+        by_entity = child(condition, "ByEntityCondition")
+        if by_entity is not None:
+            triggering = child(by_entity, "TriggeringEntities")
+            entities = [
+                v.text(attr(e, "entityRef")) for e in children(triggering, "EntityRef")
+            ]
+            kind, body = choice(child(by_entity, "EntityCondition"))
+            nodes = [self._entity_condition(kind, body, e, path) for e in entities]
+            if not nodes:
+                raise Unsupported("an entity condition with no entity")
+            rule = self._safe_text(attr(triggering, "triggeringEntitiesRule")) or "any"
+            node = (
+                nodes[0]
+                if len(nodes) == 1
+                else _node("all" if rule == "all" else "any", nodes)
+            )
+        else:
+            kind, body = choice(child(condition, "ByValueCondition"))
+            node = self._value_condition(kind, body, path)
+        if delay:
+            node = self._delayed(node, delay, path)
+        if edge == "sticky":
+            node = _node("sticky", [node])
+        elif edge != "none":
+            node = _on_edge(node, edge)
+        return node
+
+    def _delayed(
+        self, node: "ConditionNode", delay: float, path: str
+    ) -> "ConditionNode":
+        """*node* as ssv2 reads it *delay* seconds late.
+
+        On elapsed time that is exact: the threshold moves by the delay.
+        Otherwise ``persistent``: the condition has held for the delay -- the
+        same for one that stays true once true."""
+        if node.type == "elapsed_time" and str(node.params.get("rule", "")).startswith(
+            "greater"
+        ):
+            duration = node.params["duration_seconds"]
+            node.params["duration_seconds"] = (
+                f"${{{duration[2:-1]} + {delay:g}}}"
+                if isinstance(duration, str)
+                else duration + delay
+            )
+            return node
+        self.warn(
+            path,
+            f"delayed {delay:g} s: read as having held for {delay:g} s, which is the "
+            "same only for a condition that stays true once true",
+        )
+        return _node("persistent", [node], duration=delay)
+
+    def _rule(
+        self, rule: Optional[str], build: Callable[[str], "ConditionNode"]
+    ) -> "ConditionNode":
+        name = self.values.text(rule)
+        if name == "notEqualTo":
+            return _node("not", [build("equal_to")], holds_when_pending=True)
+        if name not in _RULES:
+            raise Unsupported(f"the rule {name!r}")
+        return build(_RULES[name])
+
+    def _element_state(self, action_id: str, state: str) -> "ConditionNode":
+        """Action *action_id* in *state*, as ssv2 holds it: a SpeedAction
+        ramping to an absolute target is complete from when its actor first
+        reaches that speed after it started (:meth:`_speed_end`) -- within
+        the framework's own band for a speed reached (``set_speed``'s)."""
+        end = self._speed_ends.get(action_id)
+        if state != "completeState" or end is None:
+            return _node("action_state", action=action_id, state=state)
+        actor, target = end
+        if isinstance(target, float):
+            band = _arrival_band(target)
+            low: Any = target - band
+            high: Any = target + band
+        else:
+            inner = target[2:-1]
+            band_text = (
+                f"max({_ARRIVAL_MIN_MPS:.6g}, {_ARRIVAL_FRACTION:g} * abs({inner}))"
+            )
+            low = f"${{({inner}) - {band_text}}}"
+            high = f"${{({inner}) + {band_text}}}"
+        return _node(
+            "sticky",
+            [
+                _node(
+                    "all",
+                    [
+                        _node(
+                            "not",
+                            [
+                                _node(
+                                    "action_state",
+                                    action=action_id,
+                                    state="standbyState",
+                                )
+                            ],
+                            holds_when_pending=True,
+                        ),
+                        _node(
+                            "speed",
+                            entity=actor,
+                            rule="greater_than_or_equal",
+                            value=low,
+                            direction="MAGNITUDE",
+                        ),
+                        _node(
+                            "speed",
+                            entity=actor,
+                            rule="less_than_or_equal",
+                            value=high,
+                            direction="MAGNITUDE",
+                        ),
+                    ],
+                )
+            ],
+        )
+
+    def _value_condition(self, kind: str, body: Node, path: str) -> "ConditionNode":
+        v = self.values
+        if kind == "SimulationTimeCondition":
+            return self._rule(
+                attr(body, "rule"),
+                lambda r: _node(
+                    "elapsed_time",
+                    rule=r,
+                    duration_seconds=v.quantity(attr(body, "value")),
+                ),
+            )
+        if kind == "StoryboardElementStateCondition":
+            element = v.text(attr(body, "storyboardElementRef"))
+            element_type = v.text(attr(body, "storyboardElementType"))
+            state = v.text(attr(body, "state"))
+            if state not in _ELEMENT_STATES:
+                raise Unsupported(f"the storyboard element state {state!r}")
+            learned_actions, learned_events = self._learned
+            table = {
+                "action": learned_actions,
+                "event": learned_events,
+                **self._learned_elements,
+            }.get(element_type)
+            if table is None:
+                raise Unsupported(f"the state of a {element_type}")
+            ids = table.get(element) or table.get(element.rsplit("::", 1)[-1])
+            if not ids:
+                raise Unsupported(
+                    f"the state of {element_type} {element!r}, which the document has no action for"
+                )
+            nodes = [self._element_state(i, state) for i in ids]
+            return nodes[0] if len(nodes) == 1 else _node("all", nodes)
+        if kind == "TrafficSignalCondition":
+            colour = _signal_colour(v.text(attr(body, "state"))).capitalize()
+            nodes = [
+                _node(
+                    "traffic_signal",
+                    lanelet2_regulatory_element_id=element,
+                    state=colour,
+                )
+                for element in self.geometry.signal_elements(
+                    int(v.number(attr(body, "name")))
+                )
+            ]
+            return nodes[0] if len(nodes) == 1 else _node("all", nodes)
+        if kind == "TrafficSignalControllerCondition":
+            return _node(
+                "traffic_signal_controller",
+                controller=v.text(attr(body, "trafficSignalControllerRef")),
+                signal_phase=v.text(attr(body, "phase")),
+            )
+        if kind == "ParameterCondition":
+            return self._parameter_condition(body, path)
+        if kind == "UserDefinedValueCondition":
+            return self._user_defined_value(body, path)
+        raise Unsupported(f"a {kind or 'missing'} condition")
+
+    def _commanded_speeds(self) -> set[float]:
+        """Every absolute speed (m/s) a SpeedAction of the scenario sets,
+        that can be read as a number."""
+        if self._commanded is None:
+            self._commanded = set()
+            for target in _walk(self.root, "AbsoluteTargetSpeed"):
+                try:
+                    self._commanded.add(
+                        round(self.values.number(attr(target, "value")), 6)
+                    )
+                except Unsupported:
+                    continue
+        return self._commanded
+
+    def _speed_threshold(self, body: Node, path: str) -> Any:
+        """The threshold of a SpeedCondition.  ssv2 holds a commanded speed
+        exactly; a driven vehicle only comes within set_speed's arrival band
+        of it.  A strict threshold at a speed the scenario commands --
+        "faster than the 10 m/s it is told to keep" -- moves out by that
+        band, so the vehicle holding its speed does not cross it."""
+        v = self.values
+        value = v.quantity(attr(body, "value"))
+        rule = v.text(attr(body, "rule"))
+        if isinstance(value, str) or rule not in (
+            "greaterThan",
+            "greaterOrEqual",
+            "lessThan",
+            "lessOrEqual",
+        ):
+            return value
+        if round(float(value), 6) not in self._commanded_speeds():
+            return value
+        band = _arrival_band(float(value))
+        moved = float(value) + (band if rule.startswith("greater") else -band)
+        self.info(
+            path,
+            f"{rule} {float(value):g} m/s, a speed the scenario commands, read as"
+            f" {rule} {moved:.3f} m/s: a driven vehicle holds a speed within"
+            f" {band:.3f} m/s, where ssv2 holds it exactly",
+        )
+        return moved
+
+    def _user_defined_value(self, body: Node, path: str) -> "ConditionNode":
+        """The values ssv2's interpreter computes itself, where the document
+        has a condition that reads the same."""
+        v = self.values
+        name = (v.text(attr(body, "name")) or "").strip()
+        call = re.fullmatch(r"RelativeHeadingCondition\((.*)\)", name)
+        if call:
+            args = [a.strip() for a in call.group(1).split(",")]
+            if len(args) not in (1, 3):
+                raise Unsupported(f"the user-defined value {name!r}")
+            entity = self._entity_id(args[0])
+            where: dict[str, Any] = {}
+            if len(args) == 3:
+                # ssv2 reads them as a LanePosition: lane id (a lanelet), s.
+                where = {
+                    "lanelet_id": int(v.number(args[1])),
+                    "s": v.number(args[2]),
+                }
+            return self._rule(
+                attr(body, "rule"),
+                lambda r: _node(
+                    "relative_heading",
+                    entity=entity,
+                    rule=r,
+                    value=v.quantity(attr(body, "value")),
+                    **where,
+                ),
+            )
+        state = re.fullmatch(r"([^.]+)\.currentMinimumRiskManeuverState\.state", name)
+        if state and state.group(1) not in self._autoware_driven:
+            # A minimum risk maneuver is Autoware's: an ego the document does
+            # not drive by Autoware never starts one, and stays NORMAL.
+            self._entity_id(state.group(1))
+            normal = (v.text(attr(body, "value")) or "") == "NORMAL"
+            rule = v.text(attr(body, "rule"))
+            if rule in ("equalTo", "notEqualTo"):
+                holds = normal == (rule == "equalTo")
+                self.info(
+                    path,
+                    f"{name} is NORMAL: {state.group(1)} is not driven by Autoware,"
+                    " which alone starts a minimum risk maneuver",
+                )
+                return _always(holds)
+        raise Unsupported(f"the user-defined value {name!r}")
+
+    def _entity_at(self, position: Optional[Node]) -> Optional[str]:
+        """The document id of the entity *position* is exactly at, if it is
+        one (a relative position with no offset)."""
+        kind, body = choice(position)
+        offsets = {
+            "RelativeWorldPosition": ("dx", "dy", "dz"),
+            "RelativeObjectPosition": ("dx", "dy", "dz"),
+            "RelativeLanePosition": ("dLane", "ds", "offset"),
+        }.get(kind)
+        if offsets is None:
+            return None
+        try:
+            if any(self.values.number(attr(body, k, "0")) != 0 for k in offsets):
+                return None
+            return self._entity_id(attr(body, "entityRef"))
+        except Unsupported:
+            return None
+
+    def _measure(self, coordinate_system: Optional[str]) -> str:
+        system = self._safe_text(coordinate_system) or "entity"
+        return "lane" if system in ("lane", "road", "trajectory") else "entity"
+
+    def _entity_condition(
+        self, kind: str, body: Node, entity: str, path: str
+    ) -> "ConditionNode":
+        v = self.values
+        subject = self._entity_id(entity)
+        other = self._entity_at(child(body, "Position"))
+        if (
+            kind in ("ReachPositionCondition", "DistanceCondition")
+            and other is not None
+        ):
+            if kind == "ReachPositionCondition":
+                return _node(
+                    "entity_distance",
+                    source=subject,
+                    target=other,
+                    rule="less_than",
+                    distance=v.quantity(attr(body, "tolerance")),
+                    measure="entity",
+                    distance_type="EUCLIDEAN",
+                )
+            return self._relative_distance(body, subject, other, path)
+        if kind == "ReachPositionCondition":
+            place = self.place(child(body, "Position"), path, expr=True)
+            if place.t:
+                if isinstance(place.s, str):
+                    place = self.place(child(body, "Position"), path)
+                tolerance = v.number(attr(body, "tolerance"))
+                return self._reached_off_centre(subject, place, tolerance, path)
+            return _node(
+                "distance",
+                entity=subject,
+                lanelet_id=place.lanelet_id,
+                s=place.s,
+                rule="less_than",
+                distance=v.quantity(attr(body, "tolerance")),
+            )
+        if kind == "DistanceCondition":
+            place = self.place(child(body, "Position"), path, expr=True)
+            if (self._safe_text(attr(body, "freespace")) or "false") == "true":
+                self.warn(
+                    path,
+                    "a free-space distance to a position is measured from the entity's centre",
+                )
+            return self._rule(
+                attr(body, "rule"),
+                lambda r: _node(
+                    "distance",
+                    entity=subject,
+                    lanelet_id=place.lanelet_id,
+                    s=place.s,
+                    rule=r,
+                    distance=v.quantity(attr(body, "value")),
+                ),
+            )
+        if kind == "RelativeDistanceCondition":
+            return self._relative_distance(
+                body, subject, self._entity_id(attr(body, "entityRef")), path
+            )
+        if kind == "SpeedCondition":
+            direction = self._safe_text(attr(body, "direction"))
+            value = self._speed_threshold(body, path)
+            return self._rule(
+                attr(body, "rule"),
+                lambda r: _node(
+                    "speed",
+                    entity=subject,
+                    rule=r,
+                    value=value,
+                    direction=direction.upper() if direction else "MAGNITUDE",
+                ),
+            )
+        if kind == "RelativeSpeedCondition":
+            direction = self._safe_text(attr(body, "direction"))
+            return self._rule(
+                attr(body, "rule"),
+                lambda r: _node(
+                    "relative_speed",
+                    entity=subject,
+                    reference=self._entity_id(attr(body, "entityRef")),
+                    rule=r,
+                    value=v.quantity(attr(body, "value")),
+                    direction=direction.upper() if direction else "MAGNITUDE",
+                ),
+            )
+        if kind == "AccelerationCondition":
+            # With no direction ssv2 reads the signed acceleration along the
+            # entity's heading (its accel.linear.x): the longitudinal one.
+            direction = self._safe_text(attr(body, "direction")) or "longitudinal"
+            return self._rule(
+                attr(body, "rule"),
+                lambda r: _node(
+                    "acceleration",
+                    entity=subject,
+                    rule=r,
+                    value=v.quantity(attr(body, "value")),
+                    direction=direction.upper(),
+                ),
+            )
+        if kind == "StandStillCondition":
+            return _node(
+                "standstill",
+                entity=subject,
+                duration=v.quantity(attr(body, "duration")),
+            )
+        if kind == "CollisionCondition":
+            target = child(body, "EntityRef")
+            if target is not None:
+                return _node(
+                    "collision",
+                    target=self._entity_id(attr(target, "entityRef"), props=True),
+                )
+            by_type = self._safe_text(attr(child(body, "ByType"), "type"))
+            target_type = _COLLISION_TYPES.get(by_type or "")
+            if target_type is None:
+                raise Unsupported(f"a collision with any {by_type}")
+            if subject != self._ego_id():
+                raise Unsupported(
+                    "a collision of an entity other than the ego, by type"
+                )
+            return _node("collision", target_type=target_type)
+        if kind == "TimeHeadwayCondition":
+            return self._rule(
+                attr(body, "rule"),
+                lambda r: _node(
+                    "time_headway",
+                    entity=subject,
+                    target=self._entity_id(attr(body, "entityRef")),
+                    rule=r,
+                    seconds=v.quantity(attr(body, "value")),
+                    measure=self._measure(attr(body, "coordinateSystem")),
+                ),
+            )
+        if kind == "TimeToCollisionCondition":
+            target_kind, target = choice(child(body, "TimeToCollisionConditionTarget"))
+            freespace = (self._safe_text(attr(body, "freespace")) or "false") == "true"
+            if target_kind == "EntityRef":
+                return self._rule(
+                    attr(body, "rule"),
+                    lambda r: _node(
+                        "ttc",
+                        source=subject,
+                        target=self._entity_id(attr(target, "entityRef")),
+                        rule=r,
+                        seconds=v.quantity(attr(body, "value")),
+                        measure=self._measure(attr(body, "coordinateSystem")),
+                        edge_to_edge=freespace,
+                    ),
+                )
+            place = self.place(target, path)
+            return self._rule(
+                attr(body, "rule"),
+                lambda r: _node(
+                    "ttc_to_position",
+                    entity=subject,
+                    lanelet_id=place.lanelet_id,
+                    s=float(place.s),
+                    rule=r,
+                    seconds=v.quantity(attr(body, "value")),
+                    edge_to_edge=freespace,
+                ),
+            )
+        raise Unsupported(f"a {kind or 'missing'} condition")
+
+    def _relative_distance(
+        self, body: Node, subject: str, target: str, path: str
+    ) -> "ConditionNode":
+        v = self.values
+        type_text = (
+            self._safe_text(attr(body, "relativeDistanceType")) or "euclidianDistance"
+        )
+        distance_type = _DISTANCE_TYPES.get(type_text)
+        if distance_type is None:
+            raise Unsupported(f"the relative distance type {type_text!r}")
+        lane = self._measure(attr(body, "coordinateSystem")) == "lane"
+        params: dict[str, Any] = {
+            "source": subject,
+            "target": target,
+            "distance": v.quantity(attr(body, "value")),
+            "measure": "lane" if lane else "entity",
+            "edge_to_edge": (self._safe_text(attr(body, "freespace")) or "false")
+            == "true",
+        }
+        if not lane:
+            params["distance_type"] = distance_type
+        elif distance_type == "LATERAL":
+            raise Unsupported("a lateral distance along the lane")
+        return self._rule(
+            attr(body, "rule"), lambda r: _node("entity_distance", rule=r, **params)
+        )
+
+    def _reached_off_centre(
+        self, subject: str, place: _Place, tolerance: float, path: str
+    ) -> "ConditionNode":
+        """An entity within *tolerance* of a place off its lane's centre: the
+        framework's ``distance`` measures to the centreline, so the place is
+        located on the map, and the entity must be on the lanelet it lies on
+        within a square inside the tolerance's circle."""
+        x, y, yaw = self.geometry.pose(place)
+        placed = self.geometry.locate(x, y, yaw)
+        half = tolerance / math.sqrt(2.0)
+        return _node(
+            "entity_lane_position",
+            entity=subject,
+            lanelet_id=placed.lanelet_id,
+            s_min=float(placed.s) - half,
+            s_max=float(placed.s) + half,
+            t_min=placed.t - half,
+            t_max=placed.t + half,
+        )
+
+    def _parameter_condition(self, body: Node, path: str) -> "ConditionNode":
+        """A parameter used as a flag: set to one value, only by
+        ``ParameterSetAction``s, and compared for equality with it.  Then it
+        holds once any of the events that set it has fired -- exactly what
+        ``any(sticky(trigger))`` says."""
+        v = self.values
+        name = attr(body, "parameterRef") or ""
+        constant = self._constant_parameter_condition(body, path)
+        if constant is not None:
+            return constant
+        if v.text(attr(body, "rule")) != "equalTo":
+            raise Unsupported(f"a parameter condition on ${name} other than equal to")
+        wanted = v.text(attr(body, "value")).lower()
+        sets = self._learned_sets.get(name)
+        if sets is None:
+            raise Unsupported(
+                f"a parameter condition on ${name}, which is not set as a flag"
+            )
+        p = self.values.parameters.get(name)
+        initial = (p.value if p else "").lower()
+        set_values = {value for value, _ in sets}
+        if len(set_values) != 1 or initial in set_values:
+            raise Unsupported(
+                f"a parameter condition on ${name}, which is set to more than one value"
+            )
+        if wanted not in set_values | {initial}:
+            raise Unsupported(f"${name} == {wanted}, which it never is")
+        nodes = [
+            _node(
+                "sticky",
+                [t.model_copy(deep=True) if t is not None else _node("always_true")],
+            )
+            for _, t in sets
+        ]
+        fired = nodes[0] if len(nodes) == 1 else _node("any", nodes)
+        if wanted == initial:
+            self.info(path, f"${name} == {wanted}: until an event that sets it fires")
+            return _node("not", [fired], holds_when_pending=True)
+        self.info(path, f"${name} == {wanted}: once an event that sets it has fired")
+        return fired
+
+    def _constant_parameter_condition(
+        self, body: Node, path: str
+    ) -> Optional["ConditionNode"]:
+        """A parameter no action sets and no sweep varies, compared with a
+        value: the comparison is decided before the run, true or false."""
+        v = self.values
+        name = attr(body, "parameterRef") or ""
+        tail = name.rsplit("::", 1)[-1]
+        if self._assigned_parameters is None:
+            self._assigned_parameters = {
+                ref.rsplit("::", 1)[-1]
+                for kind in (
+                    "ParameterAction",
+                    "ParameterSetAction",
+                    "ParameterModifyAction",
+                )
+                for action in _walk(self.root, kind)
+                if (ref := attr(action, "parameterRef"))
+            }
+        if tail in self._assigned_parameters:
+            return None
+        try:
+            parameter = v._lookup(name)
+            actual = v.read(f"${name}")
+            wanted = v.read(attr(body, "value"))
+        except Unsupported:
+            return None
+        sources = {parameter.name} | actual.refs | wanted.refs
+        if any((p := v.parameters.get(n)) is not None and p.varied for n in sources):
+            return None
+        rule = v.text(attr(body, "rule"))
+        holds = _compare_constants(actual.value, rule, wanted.value)
+        if holds is None:
+            return None
+        self.info(
+            path,
+            f"${name} {rule} {wanted.value}: {'always' if holds else 'never'} true, as"
+            f" ${name} is {actual.value} throughout",
+        )
+        return _always(holds)
+
+
+def _side_of(graph: Any, lanelet: Any, target: int) -> Optional[str]:
+    """``left`` or ``right``: the side of *lanelet* lanelet *target* is
+    beside, lane changes allowed or not; ``None`` beside neither."""
+    for side, neighbours in (
+        ("left", (graph.left(lanelet), graph.adjacentLeft(lanelet))),
+        ("right", (graph.right(lanelet), graph.adjacentRight(lanelet))),
+    ):
+        if any(n is not None and n.id == target for n in neighbours):
+            return side
+    return None
+
+
+def _always(holds: bool) -> "ConditionNode":
+    """A condition that always holds, or never does."""
+    if holds:
+        return _node("always_true")
+    return _node("not", [_node("always_true")], holds_when_pending=True)
+
+
+def _compare_constants(actual: Any, rule: Optional[str], wanted: Any) -> Optional[bool]:
+    """``actual <rule> wanted`` as ssv2 compares two values, or ``None``
+    for a rule or values it does not compare."""
+
+    def number(x: Any) -> Optional[float]:
+        try:
+            return float(x)
+        except (TypeError, ValueError):
+            text = str(x).strip().lower()
+            return {"true": 1.0, "false": 0.0}.get(text)
+
+    a, b = number(actual), number(wanted)
+    if a is None or b is None:
+        if rule == "equalTo":
+            return str(actual) == str(wanted)
+        if rule == "notEqualTo":
+            return str(actual) != str(wanted)
+        return None
+    close = math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9)
+    return {
+        "equalTo": close,
+        "notEqualTo": not close,
+        "lessThan": a < b and not close,
+        "lessOrEqual": a < b or close,
+        "greaterThan": a > b and not close,
+        "greaterOrEqual": a > b or close,
+    }.get(rule or "")
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def _walk(node: Any, name: str) -> list[Node]:
+    """Every element *name* anywhere under *node*."""
+    found: list[Node] = []
+
+    def visit(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, sub in value.items():
+                if key == name:
+                    for each in sub if isinstance(sub, list) else [sub]:
+                        if isinstance(each, dict):
+                            found.append(each)
+                visit(sub)
+        elif isinstance(value, list):
+            for sub in value:
+                visit(sub)
+
+    visit(node)
+    return found
+
+
+def _without_condition_ids(value: Any, inside: bool = False) -> Any:
+    """*value* (a dumped document) with no condition node's ``id``."""
+    if isinstance(value, dict):
+        is_condition = inside and "type" in value and "children" in value
+        out = {}
+        for key, sub in value.items():
+            if key == "id" and is_condition:
+                continue
+            out[key] = _without_condition_ids(
+                sub,
+                inside
+                or key in ("trigger", "assertions", "condition", "advance_conditions"),
+            )
+        return out
+    if isinstance(value, list):
+        return [_without_condition_ids(v, inside) for v in value]
+    return value
+
+
+def _parameter_set(
+    global_action: Optional[Node],
+) -> Optional[tuple[str, Optional[str]]]:
+    """``(parameter, value)`` of a ParameterSetAction (1.0's
+    ``ParameterAction/SetAction`` or 1.1's ``ParameterSetAction``)."""
+    action = child(global_action, "ParameterAction")
+    if action is not None and child(action, "SetAction") is not None:
+        return attr(action, "parameterRef") or "", attr(
+            child(action, "SetAction"), "value"
+        )
+    action = child(global_action, "ParameterSetAction")
+    if action is not None:
+        return attr(action, "parameterRef") or "", attr(action, "value")
+    return None
+
+
+def _absolute_speed(action: Node) -> Optional[str]:
+    for speed in _walk(action, "SpeedAction"):
+        kind, target = choice(child(speed, "SpeedActionTarget"))
+        if kind == "AbsoluteTargetSpeed":
+            return attr(target, "value")
+    return None
+
+
+# ---------------------------------------------------------------- the entry point
+
+
+def _catalogs(
+    root: Node,
+    source: SourceScenario,
+    packages: Packages,
+    extra: Iterable[Union[str, Path]],
+    said: list[Diagnostic],
+) -> Catalogs:
+    catalogs = Catalogs()
+    for path in extra:
+        catalogs.add_file(Path(path))
+    base = source.path.parent if source.path else None
+    for location in (child(root, "CatalogLocations") or {}).values():
+        for loc in location if isinstance(location, list) else [location]:
+            directory = (
+                attr(child(loc, "Directory"), "path") if isinstance(loc, dict) else None
+            )
+            if not directory:
+                continue
+            resolved, missing = packages.resolve(directory, base)
+            if resolved is None:
+                if not catalogs.entries:
+                    said.append(
+                        Diagnostic(
+                            "warning",
+                            "CatalogLocations",
+                            f"{directory}: the package {', '.join(missing)} is not found "
+                            "(give its share directory, or the catalog files)",
+                        )
+                    )
+                continue
+            catalogs.add_directory(resolved)
+    return catalogs
+
+
+def map_from_logic_file(
+    root: Node, packages: Packages, base: Optional[Path]
+) -> Optional[MapFiles]:
+    """The map files the scenario's ``RoadNetwork/LogicFile`` names, when its
+    directory is on this machine: ``lanelet2_map.osm`` and an OpenDRIVE file
+    beside it."""
+    logic = attr(child(child(root, "RoadNetwork"), "LogicFile"), "filepath")
+    if not logic:
+        return None
+    resolved, _ = packages.resolve(logic, base)
+    if resolved is None:
+        return None
+    directory = resolved if resolved.is_dir() else resolved.parent
+    osm = resolved if resolved.suffix == ".osm" else directory / "lanelet2_map.osm"
+    if not osm.is_file():
+        return None
+    xodrs = sorted(directory.glob("*.xodr"))
+    return MapFiles(lanelet2=str(osm), xodr=str(xodrs[0]) if xodrs else None)
+
+
+def convert_source(
+    source: SourceScenario,
+    *,
+    map_files: Optional[MapFiles] = None,
+    packages: Optional[Packages] = None,
+    catalog_files: Sequence[Union[str, Path]] = (),
+    expand: Optional[bool] = None,
+    **options: Any,
+) -> list[Conversion]:
+    """Convert a scenario read with :func:`~.tree.read_file` /
+    :func:`~.tree.read_text`; one :class:`Conversion` per document.
+
+    The scenario's variations become the document's sweep where the document
+    can carry them, else one document per case; *expand* ``True`` asks for one
+    document per case whatever they are, ``False`` for one document (the
+    first case where they cannot be swept).
+
+    Options: ``scenario_id``, ``title``, ``timeout`` (s), ``ego_driver``
+    (``autoware`` / ``autopilot``: who drives the ego, by default Autoware
+    where the scenario's ego is Autoware's), ``vehicle_type`` /
+    ``pedestrian_type`` / ``prop_type`` (every non-ego vehicle's /
+    pedestrian's / prop's blueprint; a vehicle with a size is ``auto`` by
+    default).
+    """
+    packages = packages or Packages()
+    said: list[Diagnostic] = []
+    files = (
+        map_files
+        or map_from_logic_file(
+            source.root, packages, source.path.parent if source.path else None
+        )
+        or MapFiles()
+    )
+    geometry = _Geometry(files)
+    catalogs = _catalogs(source.root, source, packages, catalog_files, said)
+
+    def one(
+        root: Node, variations: Sequence[Axis], case: dict[str, str]
+    ) -> tuple[Conversion, dict[str, list[str]]]:
+        t = _Translation(
+            root,
+            source=source,
+            geometry=geometry,
+            catalogs=catalogs,
+            packages=packages,
+            options=options,
+            variations=variations,
+        )
+        document = t.document()
+        diagnostics = list(said) + t.diagnostics
+        from ..authoring.validator import validate_document  # noqa: PLC0415
+
+        for issue in validate_document(document).issues:
+            diagnostics.append(
+                Diagnostic(
+                    "error" if issue.severity == "error" else "warning",
+                    f"document/{issue.path}",
+                    issue.message,
+                )
+            )
+        return Conversion(document, diagnostics, case), t.values.pinned
+
+    axes = source.axes
+    sweepable = all(
+        len(a.names) == 1 and all(_is_float(row[0]) for row in a.rows) for a in axes
+    )
+    if axes and expand is not True and sweepable:
+        # Modifiers substituted only where they are not read as parameters.
+        conversion, pinned = one(_modifiers_as_parameters(source, axes), axes, {})
+        if not pinned:
+            return [conversion]
+        if expand is False:
+            for name, uses in pinned.items():
+                conversion.diagnostics.append(
+                    Diagnostic(
+                        "warning",
+                        "variations",
+                        f"{name} is swept, but {', '.join(sorted(set(uses)))} reading it is not",
+                    )
+                )
+            return [conversion]
+        said.append(
+            Diagnostic(
+                "info",
+                "variations",
+                f"{', '.join(sorted(pinned))} is read where the document writes no "
+                "expression: one document per case",
+            )
+        )
+    if not axes:
+        return [one(source.root, (), {})[0]]
+    all_cases = cases(axes)
+    if expand is False:
+        all_cases = all_cases[:1]
+    out = []
+    for index, (modifiers, parameters) in enumerate(all_cases):
+        root = source.case(modifiers, parameters)
+        conversion, _ = one(root, (), {**modifiers, **parameters})
+        if len(all_cases) > 1:
+            conversion.document.id = f"{conversion.document.id}_{index}"
+            conversion.document.title = f"{conversion.document.title} [{index}]"
+        out.append(conversion)
+    return out
+
+
+def _is_float(text: str) -> bool:
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _modifiers_as_parameters(source: SourceScenario, axes: Sequence[Axis]) -> Node:
+    """The scenario with each modifier name standing alone in a value made a
+    reference to the parameter of that name (which :class:`_Translation`
+    declares from the axes), and substituted with its first value wherever it
+    is part of a longer text."""
+    names = [n for a in axes if a.binding == "modifier" for n in a.names]
+    first = {
+        n: a.rows[0][a.names.index(n)]
+        for a in axes
+        if a.binding == "modifier"
+        for n in a.names
+    }
+    if not names:
+        return source.root
+    order = sorted(names, key=len, reverse=True)
+
+    def walk(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: walk(x) for k, x in value.items()}
+        if isinstance(value, list):
+            return [walk(x) for x in value]
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped in first:
+                return f"${stripped}"
+            for name in order:
+                if name in value:
+                    # Inside an expression the modifier is the parameter.
+                    if stripped.startswith("${"):
+                        value = re.sub(
+                            rf"(?<![$\w]){re.escape(name)}(?!\w)", f"${name}", value
+                        )
+                    else:
+                        value = value.replace(name, first[name])
+            return value
+        return value
+
+    return walk(source.root)
+
+
+def convert(
+    path: Union[str, Path],
+    **kwargs: Any,
+) -> list[Conversion]:
+    """Convert the scenario file at *path* (TIER IV YAML or ``.xosc``); see
+    :func:`convert_source` for the options."""
+    return convert_source(read_file(path), **kwargs)
+
+
+def convert_text(
+    text: str,
+    name: str = "scenario.yaml",
+    *,
+    referenced: Optional[Mapping[str, str]] = None,
+    **kwargs: Any,
+) -> list[Conversion]:
+    """Convert a scenario from its text (as the Scenario Editor has it): *name*
+    is its file name, *referenced* the other files it may name (a
+    distribution's scenario), by file name."""
+    return convert_source(read_text(text, name, referenced=referenced), **kwargs)
+
+
+__all__ = [
+    "DEFAULT_TIMEOUT_S",
+    "Conversion",
+    "Diagnostic",
+    "MapFiles",
+    "Packages",
+    "Ssv2Error",
+    "convert",
+    "convert_source",
+    "convert_text",
+    "map_from_logic_file",
+    "package_names",
+    "NUMERIC_TYPES",
+]

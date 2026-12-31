@@ -54,6 +54,24 @@ export type WorkerRequest =
       before: Record<string, string>;
     }
   | {
+      /** Convert a scenario_simulator_v2 scenario into documents
+       *  (boot.import_ssv2), on the map given. */
+      type: "import_ssv2";
+      id: number;
+      wheels: string;
+      /** The scenario's file name and text. */
+      name: string;
+      scenario: string;
+      /** The files it may name besides itself (catalogs, a distribution's
+       *  scenario), by file name. */
+      others: Record<string, string>;
+      osm: ArrayBuffer;
+      xodr: string;
+      projector: string | null;
+      /** The documents' map block: its group and name, or file names. */
+      map: Record<string, string>;
+    }
+  | {
       /** Convert the last run's log again, its lights' labels shown or not. */
       type: "relabel";
       id: number;
@@ -82,6 +100,12 @@ export type WorkerResponse =
       files: Record<string, Uint8Array>;
     }
   | { type: "compared"; id: number; comparison: string }
+  | {
+      type: "imported";
+      id: number;
+      /** boot.import_ssv2's JSON: the documents and what was said of each. */
+      conversions: string;
+    }
   | { type: "recording"; id: number; recording: Uint8Array }
   | { type: "error"; id: number; message: string };
 
@@ -260,6 +284,42 @@ async function compare(req: Extract<WorkerRequest, { type: "compare" }>) {
   return callBoot(py, boot, "compare", dir, "/preview/run");
 }
 
+const IMPORT_DIR = "/import";
+
+async function importSsv2(
+  req: Extract<WorkerRequest, { type: "import_ssv2" }>,
+  progress: (m: string) => void,
+) {
+  const { py } = await ensure(req.wheels, progress, true);
+  const boot = (await ready)?.boot as PyProxyModule;
+  clearDir(py, IMPORT_DIR);
+  py.FS.mkdirTree(`${IMPORT_DIR}/others`);
+  py.FS.mkdirTree(`${IMPORT_DIR}/maps`);
+  for (const name of [req.name, ...Object.keys(req.others)]) {
+    if (name.includes("/")) throw new Error(`not a file name: ${name}`);
+  }
+  for (const [name, text] of Object.entries(req.others)) {
+    py.FS.writeFile(`${IMPORT_DIR}/others/${name}`, text);
+  }
+  py.FS.writeFile(`${IMPORT_DIR}/${req.name}`, req.scenario);
+  py.FS.writeFile(`${IMPORT_DIR}/maps/map.osm`, await inflate(req.osm));
+  py.FS.writeFile(`${IMPORT_DIR}/maps/map.xodr`, req.xodr);
+  if (req.projector !== null)
+    py.FS.writeFile(`${IMPORT_DIR}/maps/${PROJECTOR_FILE}`, req.projector);
+  progress("Converting the scenario…");
+  log = [];
+  return callBoot(
+    py,
+    boot,
+    "import_ssv2",
+    `${IMPORT_DIR}/${req.name}`,
+    `${IMPORT_DIR}/maps/map.osm`,
+    `${IMPORT_DIR}/maps/map.xodr`,
+    JSON.stringify(req.map),
+    `${IMPORT_DIR}/others`,
+  );
+}
+
 function message(e: unknown): string {
   if (e instanceof Error) return e.message;
   return typeof e === "string" ? e : JSON.stringify(e);
@@ -281,6 +341,10 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
     }
     if (req.type === "compare") {
       post({ type: "compared", id: req.id, comparison: await compare(req) });
+      return;
+    }
+    if (req.type === "import_ssv2") {
+      post({ type: "imported", id: req.id, conversions: await importSsv2(req, progress) });
       return;
     }
     if (req.type === "relabel") {

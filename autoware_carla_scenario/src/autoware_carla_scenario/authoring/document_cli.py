@@ -516,8 +516,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="scenario-document",
         description="Validate, export, migrate or compile a Scenario IR document "
-        "(the web Scenario Editor's YAML), upgrade an exported package, or "
-        "write the editor's schema "
+        "(the web Scenario Editor's YAML), upgrade an exported package, "
+        "import a scenario_simulator_v2 scenario, or write the editor's schema "
         "(docs/scenario_editor.md).",
     )
     commands = parser.add_subparsers(dest="command", required=True)
@@ -727,6 +727,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="the file to write (default: standard output)",
     )
     schema.set_defaults(handler=_schema)
+
+    from ..ssv2.cli import add_parser as add_import_ssv2  # noqa: PLC0415
+
+    add_import_ssv2(commands)
     return parser
 
 

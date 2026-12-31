@@ -40,6 +40,21 @@ export interface RunComparison {
   max_drift_m: Record<string, number>;
 }
 
+/** What the conversion of a scenario_simulator_v2 scenario said. */
+export interface Ssv2Diagnostic {
+  severity: "info" | "warning" | "error";
+  /** Where in the scenario (or `document/...`, the validator's). */
+  path: string;
+  message: string;
+}
+
+/** One document a scenario_simulator_v2 scenario converted to. */
+export interface Ssv2Conversion {
+  /** The document, as the Scenario IR's YAML. */
+  document: string;
+  diagnostics: Ssv2Diagnostic[];
+}
+
 export class PreviewClient {
   private worker: Worker;
   private nextId = 1;
@@ -147,6 +162,37 @@ export class PreviewClient {
     const m = await this.ask({ type: "compare", before });
     if (m.type !== "compared") throw new Error(`unexpected answer ${m.type}`);
     return JSON.parse(m.comparison) as RunComparison;
+  }
+
+  /** Convert the scenario_simulator_v2 scenario *scenario* (its file *name*)
+   *  into documents on *map*, whose block in them is *mapBlock*; *others* are
+   *  the files it may name besides itself, by file name. */
+  async importSsv2(
+    name: string,
+    scenario: string,
+    others: Record<string, string>,
+    map: PreviewMap,
+    mapBlock: Record<string, string>,
+    progress: (message: string) => void = () => {},
+  ): Promise<Ssv2Conversion[]> {
+    const osm = map.osm.slice(0);
+    const m = await this.ask(
+      {
+        type: "import_ssv2",
+        wheels: this.wheels,
+        name,
+        scenario,
+        others,
+        osm,
+        xodr: map.xodr,
+        projector: map.projector,
+        map: mapBlock,
+      },
+      [osm],
+      progress,
+    );
+    if (m.type !== "imported") throw new Error(`unexpected answer ${m.type}`);
+    return JSON.parse(m.conversions) as Ssv2Conversion[];
   }
 
   dispose(): void {

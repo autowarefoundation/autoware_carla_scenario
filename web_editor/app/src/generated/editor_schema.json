@@ -7923,6 +7923,100 @@
       "actor_required": false
     },
     {
+      "type_id": "teleport",
+      "title": "Teleport",
+      "category": "Vehicle / Motion",
+      "fields": [
+        {
+          "name": "lanelet_id",
+          "label": "Lanelet",
+          "kind": "lanelet",
+          "default": 0,
+          "options": [],
+          "unit": "",
+          "help": "The lanelet the entity is put on.",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "s",
+          "label": "s",
+          "kind": "number",
+          "default": 0.0,
+          "options": [],
+          "unit": "m",
+          "help": "",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "t",
+          "label": "t",
+          "kind": "number",
+          "default": 0.0,
+          "options": [],
+          "unit": "m",
+          "help": "",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "heading",
+          "label": "Heading",
+          "kind": "number",
+          "default": 0.0,
+          "options": [],
+          "unit": "rad",
+          "help": "Turned from the lane's direction.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "keep_speed",
+          "label": "Keep speed",
+          "kind": "bool",
+          "default": true,
+          "options": [],
+          "unit": "",
+          "help": "A road user keeps its speed along its new heading.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        }
+      ],
+      "scope": "actor",
+      "actor_kinds": [
+        "vehicle",
+        "pedestrian",
+        "prop"
+      ],
+      "visual_kind": "instant",
+      "actor_optional": false,
+      "default_phase": "pre_tick",
+      "vertex_conditions": false,
+      "description": "Move a vehicle, pedestrian or prop in the scene to another place at once: OpenSCENARIO's TeleportAction during a run.  Whatever drives it drives it on from there.",
+      "actor_required": true
+    },
+    {
       "type_id": "turn",
       "title": "Turn at Junction",
       "category": "Vehicle / Motion",
@@ -9367,6 +9461,140 @@
       "min_children": 0,
       "max_children": 0,
       "description": "The entity is on an OpenDRIVE road, optionally on one of its lanes and only over a stretch of it.  Road and lane together are what address a lane uniquely.",
+      "accepts_children": false
+    },
+    {
+      "type_id": "relative_heading",
+      "title": "Relative Heading",
+      "category": "Entity",
+      "visual": {
+        "metric": "Heading off lane",
+        "subject": "entity",
+        "target": null,
+        "target_prefix": "",
+        "rule": "rule",
+        "value": "value",
+        "value_label": "",
+        "unit": "rad",
+        "details": []
+      },
+      "fields": [
+        {
+          "name": "entity",
+          "label": "Subject",
+          "kind": "entity",
+          "default": null,
+          "options": [],
+          "unit": "",
+          "help": "",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "rule",
+          "label": "Predicate",
+          "kind": "select",
+          "default": "less_than",
+          "options": [
+            {
+              "value": "less_than",
+              "label": "<"
+            },
+            {
+              "value": "less_than_or_equal",
+              "label": "≤"
+            },
+            {
+              "value": "greater_than",
+              "label": ">"
+            },
+            {
+              "value": "greater_than_or_equal",
+              "label": "≥"
+            },
+            {
+              "value": "equal_to",
+              "label": "="
+            }
+          ],
+          "unit": "",
+          "help": "",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "value",
+          "label": "Angle",
+          "kind": "number",
+          "default": 0.1,
+          "options": [],
+          "unit": "rad",
+          "help": "",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "lanelet_id",
+          "label": "Lanelet",
+          "kind": "lanelet",
+          "default": null,
+          "options": [],
+          "unit": "",
+          "help": "The lanelet whose direction the entity's heading is compared with.  Blank: the lane the entity is on.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "s",
+          "label": "s",
+          "kind": "number",
+          "default": 0.0,
+          "options": [],
+          "unit": "m",
+          "help": "Where along the lanelet its direction is read.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "tolerance",
+          "label": "Tolerance (=)",
+          "kind": "number",
+          "default": 1e-06,
+          "options": [],
+          "unit": "rad",
+          "help": "Only read by the \"=\" predicate, which holds while the measured value is within this much of the threshold, either side.  A measured value almost never lands exactly on a threshold, so give a margin such as 0.01 rad; the other predicates ignore it.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        }
+      ],
+      "kind": "leaf",
+      "min_children": 0,
+      "max_children": 0,
+      "description": "How far the entity points away from a lane's direction, from 0 (along it) to pi (against it), either side alike: scenario_simulator_v2's RelativeHeadingCondition.",
       "accepts_children": false
     },
     {

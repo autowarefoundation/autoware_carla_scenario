@@ -1,0 +1,159 @@
+# Importing scenario_simulator_v2 scenarios
+
+`autoware_carla_scenario.ssv2` converts a
+[scenario_simulator_v2](https://github.com/tier4/scenario_simulator_v2) (ssv2)
+scenario into scenario documents, the format the
+[Scenario Editor](scenario_editor.md) edits and `scenario-document export`
+packages. It reads TIER IV's YAML and OpenSCENARIO XML (`.xosc`), including a
+`ParameterValueDistribution` over a scenario.
+
+The converter aims for a document that runs the scenario as intended, not
+one that reproduces ssv2's simulator tick for tick. Where the two frameworks
+do something differently, the conversion says so (see
+[What the conversion says](#what-the-conversion-says)).
+
+## From the command line
+
+```bash
+uv run scenario-document import-ssv2 scenario.yaml -o document.yaml \
+    --map-group nishishinjuku \
+    --lanelet2 data/nishishinjuku.osm --xodr data/nishishinjuku_carla.xodr
+```
+
+* The map: the conversion reads the Lanelet2 map that the scenario's lane ids
+  are on. It reads it for world positions, neighbouring lanes and speed limits.
+  `--map-group` names a built-in map group. Without one, the files given are
+  written into the document's map block. Without any of them, the scenario's
+  `RoadNetwork/LogicFile` is used when its directory can be found.
+* `$(find-pkg-share NAME)` and `$(ros2 pkg prefix --share NAME)`: give each
+  package as `--package NAME=DIR` (its share directory). Others are looked up
+  on `AMENT_PREFIX_PATH`. `--catalog FILE` adds a catalog file.
+* Variations (`ScenarioModifiers`, a deterministic distribution) become the
+  document's parameters and sweep where it can carry them. `--expand` writes
+  one document per case into the directory `-o` names, in ssv2's order.
+* `--export DIR` also exports each document as a scenario package into
+  `DIR/<id>`.
+* `--ego-driver autoware|autopilot`, `--id`, `--title`, `--timeout`,
+  `--vehicle-type`, `--pedestrian-type`: what the scenario does not say.
+
+The command exits 1 when the framework's validator refuses a document it wrote.
+With `--strict`, it also exits 1 when anything was left out.
+
+## In the Scenario Editor
+
+Load the map the scenario is on. Then choose **Drafts → Import ssv2 scenario…**,
+or drop the scenario with its catalogs (and, if you like, the map's `.osm` and
+`.xodr`) on the editor. The converter runs in the preview's Python worker. Each
+document opens as a draft, and a dialog lists what the conversion said of each.
+
+## What it converts
+
+| ssv2 | document |
+| --- | --- |
+| `ScenarioObject` (inline or from a catalog, with parameter assignments) | entity: the ego when its controller is Autoware's (or `isEgo`), else a vehicle, motorcycle, bicycle, pedestrian or prop; `BoundingBox`, `Axles` and `Performance` as its size and its driver's bounds |
+| `TeleportAction` (lane, world, relative positions) | the entity's spawn |
+| `SpeedAction` (absolute, relative; step or rate) | `set_speed` / `set_relative_speed` / `walk_straight` |
+| `LaneChangeAction` | `lane_change` over the distance it gives |
+| `AcquirePositionAction`, `AssignRouteAction`, `FollowTrajectoryAction` | `routing` (an Autoware ego's goal) |
+| `AddEntityAction`, `DeleteEntityAction` | `spawn`, `despawn` |
+| traffic signal state and controller actions | `traffic_signal`, `traffic_signal_controller` |
+| `exitSuccess` / `exitFailure`, the storyboard's stop trigger | pass and fail assertions |
+| conditions (time, reach, distance, relative distance, speed, relative speed, acceleration, standstill, collision, headway, TTC, storyboard element state, signals, parameters), with `delay` and `conditionEdge` | the framework's conditions; an edge as a change it has seen |
+| numeric parameters and `${...}` expressions | document parameters and expressions |
+| `TeleportAction` during the run | `teleport` (a vehicle, pedestrian or prop; not the ego) |
+| `ManeuverGroup` `CatalogReference` | its maneuvers, with the parameters it assigns, declared by the entry or not |
+| `RelativeHeadingCondition(entity[, lane, s])` | `relative_heading`, in radians |
+| a traffic light's way id, where a signal id is expected | the regulatory elements that refer to it |
+
+Where the frameworks differ, the document does what ssv2 does:
+
+* A `SpeedAction` that a later one takes over from stays running in ssv2 until
+  its actor reaches *its* target. A condition on its completion therefore waits
+  for that speed, not for the framework's override, which would complete it.
+* ssv2's vehicles keep to their lane. The document turns off the
+  TrafficManager's own lane changes (`traffic_parameters`, `lane_changes: false`).
+* ssv2's traffic signals show nothing until the scenario sets them. The
+  document sets CARLA's signals green and freezes them before anything else.
+* The preview's driver needs bounds on what other road users may do. The
+  document gives them as parameters: the hardest
+  `Performance.maxDeceleration` for braking, and the editor starter's
+  published lateral bound.
+* A scenario id the framework reserves (`lane_change`, `cut_in`, …) gets a
+  `_ssv2` suffix.
+* A `SpeedCondition` whose threshold is a speed the scenario commands (`speed
+  > 10` with a target of 10 m/s) is moved out by 3 % (at least 0.5 km/h).
+  ssv2's driver settles on its target; the framework's overshoots a little.
+* An `AccelerationCondition` with no direction is the longitudinal one, signed.
+* A vehicle with no route of the scenario's is routed the way ssv2 drives one:
+  straight on at each junction (the lanelet tagged `turn_direction: straight`,
+  else the first after its own), to where its lanes end or 2 km on. The
+  TrafficManager would pick a way at random. A vehicle that changes lanes is
+  given no such route, which would pull it back from the lane change.
+* A vehicle added during the run (`AddEntityAction`) is driven at its lane's
+  speed limit once it is in, as ssv2 drives one no `SpeedAction` gives a speed.
+* An absolute lane change target may be beside a lane another lane change of
+  the same vehicle takes it to (a change back).
+* A `ParameterCondition` on a parameter that nothing in the scenario sets, and
+  no variation changes, is compared once, when the document is made.
+* `<entity>.currentMinimumRiskManeuverState.state` of an entity Autoware does
+  not drive is `NORMAL`.
+
+## What the conversion says
+
+Each document comes with diagnostics. Each one names a place in the scenario:
+
+* **error**: a part left out, because the framework has no equivalent
+  (`LaneOffsetAction`, `UserDefinedValueCondition`, a stochastic
+  distribution, …);
+* **warning**: something carried over differently (for example, a speed change
+  over a time is commanded at once);
+* **info**: a choice the conversion made.
+
+## How close the runs are
+
+`test/data/ssv2/parity` holds scenarios written for ssv2 on the Nishishinjuku
+map, with no Autoware, so every entity is an ssv2 NPC. `reference/` holds what
+ssv2 22.0.0 did with each one. `test_ssv2_parity.py` (marked `slow`) converts
+each scenario, runs it on the mini-carla with the ego on the TrafficManager
+(`ego.entity=autopilot`), and compares the two runs. It checks the verdict,
+and the ego's position up to the first junction.
+
+The verdicts agree in 9 of the 10 cases. Before the first junction, the ego
+is within 0.3–5 m of its position in ssv2: the largest gaps are its start
+and where it stops behind a vehicle. Each run's driver accounts for the
+remaining differences, not the conversion:
+
+* CARLA's TrafficManager slows to about 15 km/h at the yield signs in a
+  junction, which come from the map's `right_of_way` elements in the OpenDRIVE.
+  ssv2's driver does not slow there, so the runs part after the first junction.
+* The TrafficManager accelerates at about 2 m/s², while ssv2 uses the entity's
+  `Performance.maxAcceleration`.
+* The TrafficManager refuses a lane change into a lane the ego occupies. ssv2
+  carries it out, and in `cut_in_sweep_0` the NPC hits the ego.
+
+### Kashiwanoha
+
+The same comparison by hand on Kashiwanoha, with ssv2's own example
+scenarios and an OpenDRIVE made from the Lanelet2 map with roadgen. The ego
+is an ssv2 NPC where the scenario has Autoware drive it.
+
+| scenario | ssv2 | framework |
+| --- | --- | --- |
+| `RoutingAction.FollowTrajectoryAction-straight` | passes | passes |
+| `all-in-one` | passes | fails |
+| `cut_in`, 4 cases | pass | time out |
+
+In `cut_in` the NPC's lane is a dead end on this map. ssv2 drives it to the
+lane's end; the TrafficManager holds a vehicle about 45 m before a dead end,
+so the cut-in starts earlier. The NPC then changes lanes from a standstill:
+ssv2 counts the change complete because it never starts, while the
+framework waits for it, so the end condition is never met.
+
+`all-in-one` is ssv2's own self-test; its counters, priorities, custom
+commands and Autoware's maneuver state are left out (with errors), and the
+rest converts. Every entity takes the way it takes in ssv2, and `vehicle-2`
+and the ego keep within a few metres of their ssv2 positions. `vehicle-1`
+starts a lane change into a lane that ends, and a second lane change, which
+overrides the first while it is under way, takes it back: ssv2 turns back,
+while the TrafficManager carries the first one out. The vehicle stops before
+the dead end, and the scenario's standstill check fails it.

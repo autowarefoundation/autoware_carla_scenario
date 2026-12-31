@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OpenSCENARIO>
+  <FileHeader author="scene_to_scenario_transpiler tests" date="2026-11-03T10:00:00+09:00" description="npc_offset varied by two distributions" revMajor="1" revMinor="2"/>
+  <ParameterValueDistribution>
+    <ScenarioFile filepath="cut_in.xosc"/>
+    <Deterministic>
+      <DeterministicMultiParameterDistribution>
+        <ValueSetDistribution>
+          <ParameterValueSet>
+            <ParameterAssignment parameterRef="npc_offset" value="10"/>
+            <ParameterAssignment parameterRef="ego_start_s" value="5"/>
+          </ParameterValueSet>
+          <ParameterValueSet>
+            <ParameterAssignment parameterRef="npc_offset" value="30"/>
+            <ParameterAssignment parameterRef="ego_start_s" value="15"/>
+          </ParameterValueSet>
+        </ValueSetDistribution>
+      </DeterministicMultiParameterDistribution>
+      <DeterministicSingleParameterDistribution parameterName="npc_offset">
+        <DistributionRange stepWidth="5">
+          <Range lowerLimit="10" upperLimit="20"/>
+        </DistributionRange>
+      </DeterministicSingleParameterDistribution>
+    </Deterministic>
+  </ParameterValueDistribution>
+</OpenSCENARIO>
