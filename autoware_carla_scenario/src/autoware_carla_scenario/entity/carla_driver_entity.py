@@ -341,6 +341,10 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: policy is shown the road ending there, and stops at its end, rather
         #: than walked on past it.  ``None`` for a goal to drive on from.
         self._route_stop_s: Optional[float] = None
+        #: How far off the lane's centreline that place is, m, positive to the
+        #: left (the stop's ``offset``): the road ahead eases over to it
+        #: (:func:`_road_ahead_line`).  ``0.0`` for a goal to drive on from.
+        self._route_stop_offset_m: float = 0.0
         #: That route as the run records it (:meth:`mission_route`): made with
         #: its centre line, one object per route.
         self._mission_route: Optional[EgoRoute] = None
@@ -422,7 +426,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         if start is not None:
             from ..route.active import is_ego_stop  # noqa: PLC0415
 
-            self._route_stop_s = float(goal.s) if is_ego_stop(goal) else None
+            stop = is_ego_stop(goal)
+            self._route_stop_s = float(goal.s) if stop else None
+            self._route_stop_offset_m = float(goal.t) if stop else 0.0
             lanelet_ids = _route_lanelets(start, [*waypoints, goal])
             self._route_roads = None if lanelet_ids is None else _roads_of(lanelet_ids)
             self._route_lanelet_ids = lanelet_ids
@@ -1235,15 +1241,16 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             and not self._route_line_tried
             and self._route_lanelet_ids
         ):
-            self._route_line = _route_line(
+            centre = _route_line(
                 self._map, self._route_lanelet_ids, stop_s=self._route_stop_s
             )
             # Made once a run: a route the map cannot draw is not tried again
             # each step.  The lanelets are kept for the next run's map.
             self._route_line_tried = True
-            self._mission_route = _mission_route(
-                self._route_lanelet_ids, self._route_line
-            )
+            # The run records the route's lanes, their centre line; the
+            # policy is shown the road to the stop, off it (#3564).
+            self._mission_route = _mission_route(self._route_lanelet_ids, centre)
+            self._route_line = _road_ahead_line(centre, self._route_stop_offset_m)
         waypoints = route_waypoints_in_rig(
             self._map,
             actor,
@@ -1913,6 +1920,26 @@ def _across_at_once(
 #: is walked on from: at its very end CARLA may find the ego on the next road
 #: already, a junction's mouth where its lanes overlap.
 _ROUTE_END_BACK_M = 0.5
+
+
+#: How far (metres) before a place to stop off the lane's centreline
+#: (``route.ego_stops``' ``offset``) the road ahead starts easing over to it:
+#: a metre over, as a bus pulls in to its stop, in about the length of three
+#: buses.
+_STOP_LEAD_IN_M = 20.0
+
+
+def _road_ahead_line(
+    centre: Optional[RouteLine], stop_offset_m: float
+) -> Optional[RouteLine]:
+    """The line the road ahead runs along: *centre*, the route's lanes' centre
+    line, eased over to *stop_offset_m* off it (positive to the left) along
+    the :data:`_STOP_LEAD_IN_M` before its end, where the route ends at a
+    place to stop off the centreline (``route.ego_stops``, #3564).  *centre*
+    itself without an offset."""
+    if centre is None or stop_offset_m == 0.0:
+        return centre
+    return centre.eased_off(stop_offset_m, _STOP_LEAD_IN_M)
 
 
 def _route_line(

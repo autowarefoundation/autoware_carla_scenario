@@ -2658,6 +2658,97 @@ def test_the_mission_route_is_the_route_line_in_carlas_frame_made_anew_per_route
     assert entity.mission_route() is None
 
 
+@pytest.mark.parametrize("offset", [1.0, 0.0])
+def test_the_road_ahead_to_a_stop_off_the_centreline_ends_at_its_offset(
+    monkeypatch: pytest.MonkeyPatch, offset: float
+) -> None:
+    """Routed to an ego stop ``offset`` m off the centreline, the policy is
+    shown the road ahead ending there, not on the centreline (#3564); the run
+    still records the route's lanes' centre line.  Without an offset the
+    road ahead is the centre line itself."""
+    from autoware_carla_scenario.coordinate import Lanelet2Pose
+    from autoware_carla_scenario.driver.observation import RouteLine
+    from autoware_carla_scenario.entity import carla_driver_entity as module
+    from autoware_carla_scenario.route import active
+
+    stop = Lanelet2Pose(lanelet_id=11, s=40.0, t=offset)
+    monkeypatch.setattr(active, "_EGO_STOPS", (stop,))
+    monkeypatch.setattr(module, "_route_lanelets", lambda start, stops: [10, 11])
+    monkeypatch.setattr(module, "_roads_of", lambda ids: {f"r{i}" for i in ids})
+    centre = RouteLine([(float(x), 0.0, 0.0) for x in range(0, 61, 10)])
+    stops: list = []
+
+    def route_line(carla_map: Any, ids: list, *, stop_s: Optional[float]) -> Any:
+        stops.append(stop_s)
+        return centre
+
+    sent: list = []
+
+    def road_ahead(*args: Any, **kwargs: Any) -> np.ndarray:
+        sent.append(kwargs["route_line"])
+        return np.zeros((0, 3))
+
+    monkeypatch.setattr(module, "_route_line", route_line)
+    monkeypatch.setattr(module, "route_waypoints_in_rig", road_ahead)
+    entity, _ = _entity()
+    world = _world_with_route()
+    entity.route_to(world, stop)
+    entity.on_scenario_start(world)
+    entity._submit_route(entity.actor, MagicMock())  # noqa: SLF001
+
+    assert stops == [40.0]
+    line = sent[-1]
+    if offset == 0.0:
+        assert line is centre
+    else:
+        # The local frame's y is to the left.
+        assert line.points[-1] == pytest.approx((60.0, offset, 0.0))
+        assert line.at(30.0) == pytest.approx((30.0, 0.0, 0.0))
+    route = entity.mission_route()
+    assert route is not None
+    assert route.points == tuple((x, -y, z) for x, y, z in centre.points)
+
+
+def test_the_road_ahead_to_an_offset_stop_on_the_fixture_map_ends_at_it() -> None:
+    """On the fixture map the road ahead to a stop 1 m off its lanelet's
+    centreline ends where the stop's lane pose is in CARLA's world (#3564)."""
+    from autoware_carla_scenario.coordinate import Lanelet2Pose, to_carla_location
+    from autoware_carla_scenario.coordinate.map_manager import MapManager
+    from autoware_carla_scenario.entity import carla_driver_entity as module
+
+    data = Path(__file__).resolve().parents[3] / "data"
+    MapManager._instance = None  # put back by _map_manager_left_as_found
+    mm = MapManager()
+    mm.initialize(data / "nishishinjuku_carla.xodr", data / "nishishinjuku.osm")
+    graph = mm.routing_graph
+    checked = 0
+    for first in sorted(mm.lanelet_map.laneletLayer, key=lambda la: la.id):
+        nxt = graph.following(first)
+        if not nxt:
+            continue
+        last = sorted(nxt, key=lambda la: la.id)[0]
+        length = module._lanelet_length(last)  # noqa: SLF001
+        if length < 30.0:
+            continue
+        ids = [int(first.id), int(last.id)]
+        stop_s = length / 2
+        centre = module._route_line(MagicMock(), ids, stop_s=stop_s)  # noqa: SLF001
+        assert centre is not None
+        for offset in (1.0, -1.0):
+            line = module._road_ahead_line(centre, offset)  # noqa: SLF001
+            assert line is not None
+            at = to_carla_location(Lanelet2Pose(ids[-1], stop_s, t=offset))
+            x, y, _z = line.points[-1]
+            assert math.hypot(x - at.x, -y - at.y) < 0.1
+            # A good way back, before the lead-in, still the centre line.
+            back = centre.length_m - 30.0
+            assert line.at(back) == pytest.approx(centre.at(back))
+        checked += 1
+        if checked == 5:
+            break
+    assert checked == 5
+
+
 def test_the_road_aheads_far_end_heads_along_its_last_half_metre() -> None:
     from autoware_carla_scenario.entity.carla_driver_entity import _far_end
 
