@@ -22,6 +22,9 @@ class ElapsedTimeCondition(BaseCondition):
     Unlike :class:`TimeoutCondition` (which returns a *failure*), this condition
     returns a *success* result, making it suitable for scenarios that should pass
     after a certain amount of time (e.g. "drive for 30 seconds without issues").
+    With ``GREATER_THAN`` or ``GREATER_THAN_OR_EQUAL`` it holds from its
+    duration on, so, like a timeout of the scenario's own, it bounds the run:
+    the runner's default timeout is not added next to it (#4494).
 
     *elapsed* is a running sum of the simulator tick, so a duration that is a
     whole number of ticks often reads a hair short of (or past) its exact value

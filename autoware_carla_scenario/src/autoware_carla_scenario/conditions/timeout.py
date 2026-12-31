@@ -24,7 +24,8 @@ class TimeoutCondition(BaseCondition):
     ``timeout_seconds`` there.  A scenario that registers one, as a pass or a
     fail condition (bare, or inside an :class:`OrCondition` or a
     :class:`StickyCondition`), runs for as long as it says, and the run's
-    default timeout does not apply to it.
+    default timeout does not apply to it, nor to one that registers an
+    :class:`ElapsedTimeCondition` that holds from its duration on (#4494).
     """
 
     #: It only ever reports a failure (``passed=False``): a
