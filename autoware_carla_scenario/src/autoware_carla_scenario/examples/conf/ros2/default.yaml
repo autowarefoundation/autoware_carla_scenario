@@ -172,3 +172,6 @@ ros2:
     standstill_speed_mps: 0.5
     # Brake with no plan to track.
     stop_brake: 0.6
+    # time_indexed: below this speed a vehicle asked to stand still is held on
+    # stop_brake; faster, it is braked to stop within its plan's reach.
+    hold_speed_mps: 0.1
