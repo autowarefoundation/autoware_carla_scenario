@@ -78,6 +78,13 @@ __all__ = [
     "evaluate_commonroad",
 ]
 
+#: The most steps a horizon (``round(horizon_s / dt)``) may have.  A worker
+#: predicts every road user, and computes the reachable set, at each step of
+#: it on every frame, so a horizon far past this one would leave it working
+#: (or out of memory) on the first frame rather than refusing (#3011); the
+#: default is 30 steps, and 1000 s at the default 0.1 s step is still taken.
+MAX_HORIZON_STEPS = 10_000
+
 logger = logging.getLogger(__name__)
 
 
@@ -249,7 +256,8 @@ class CommonRoadSettings:
             positive and finite.
         horizon_s: How far ahead the road users' trajectories run on, and the
             reachable set is computed (s); positive and finite, and
-            ``horizon_s / dt`` (the horizon's steps) finite too.
+            ``horizon_s / dt`` (the horizon's steps) finite too, and its
+            steps (rounded) at most :data:`MAX_HORIZON_STEPS`.
         radius_m: How far from the ego road users and lanelets are taken in;
             positive and finite.
         reach_settings: Overrides of CommonRoad-Reach's configuration, by
@@ -332,6 +340,15 @@ class CommonRoadSettings:
             raise ValueError(
                 f"horizon_s / dt must be finite, got horizon_s={self.horizon_s!r} "
                 f"and dt={self.dt!r}"
+            )
+        # ... and one that fits a float can still be a horizon no worker gets
+        # through: it has no cap of its own (#3011).
+        steps = round(self.horizon_s / self.dt)
+        if steps > MAX_HORIZON_STEPS:
+            raise ValueError(
+                f"horizon_s / dt must be at most {MAX_HORIZON_STEPS} steps, got "
+                f"{self.horizon_s / self.dt:g} (horizon_s={self.horizon_s!r} "
+                f"and dt={self.dt!r})"
             )
         object.__setattr__(
             self, "reach_settings", _check_reach_settings(self.reach_settings)

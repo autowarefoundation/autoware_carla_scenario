@@ -71,7 +71,8 @@ def _join_chained_connections(text: str) -> str:
     given the road before as its incoming road, its lane links that road's
     lanes the connecting road's lanes continue (a lane that links to none, or
     a road without a lane section, keeps no lane link), and the one-way link
-    is dropped, the connection carrying it.
+    is dropped, the connection carrying it -- its lanes' links at that end
+    too, which named the lanes of a road the road no longer links to (#3011).
 
     Text that is not a document with such a connection or a one-way link
     between two connecting roads of a junction is given back as it is, not
@@ -137,6 +138,7 @@ def _join_chained_connections(text: str) -> str:
             if back is not None and back.get("elementId") == road.get("id"):
                 continue
             link.remove(linked)
+            _drop_lane_links(road, end)
             changed = True
     if not changed:
         return text
@@ -152,6 +154,25 @@ def _linked_road(
     if linked is None or linked.get("elementType") != "road":
         return None
     return roads.get(str(linked.get("elementId")))
+
+
+def _drop_lane_links(road: ElementTree.Element, end: str) -> None:
+    """Drop the links at *end* (``predecessor`` or ``successor``) of *road*'s
+    lanes there: of its first lane section's lanes, or its last's.  A lane's
+    ``<link>`` left empty goes too."""
+    sections = road.findall("lanes/laneSection")
+    if not sections:
+        return
+    section = sections[0] if end == "predecessor" else sections[-1]
+    for side in ("left", "center", "right"):
+        for lane in section.findall(f"{side}/lane"):
+            link = lane.find("link")
+            if link is None:
+                continue
+            for linked in link.findall(end):
+                link.remove(linked)
+            if len(link) == 0:
+                lane.remove(link)
 
 
 def _linked_lane(section: ElementTree.Element, lane_id: str, end: str) -> str | None:
