@@ -192,7 +192,7 @@ dependencies = [
     # plain distribution, and the ROS 2 package that declares it runs the
     # bridge with the hilspy this release is tested against. Not on Pyodide
     # (#3570): there is no wasm wheel; the bridge imports it when it starts.
-    "hilspy>=0.22,<0.23; sys_platform != 'emscripten'",
+    "hilspy>=0.24,<0.25; sys_platform != 'emscripten'",
 ]
 
 [project.urls]
@@ -268,7 +268,7 @@ t4 = [
 # written before hilspy became a core dependency (above) request: it repeats
 # the core requirement, so it adds nothing and still resolves.
 hils = [
-    "hilspy>=0.22,<0.23; sys_platform != 'emscripten'",
+    "hilspy>=0.24,<0.25; sys_platform != 'emscripten'",
 ]
 # `scenario-hils --setup` (docs/hils.md, "Setting up the HILS PC"): the
 # configuration's virtual devices -- vcan interfaces, v4l2loopback cameras --
@@ -276,7 +276,7 @@ hils = [
 # runs through ansible-runner.
 hils-setup = [
     "autoware-carla-scenario[hils]",
-    "hilspy>=0.22,<0.23",
+    "hilspy>=0.24,<0.25",
     "ansible-runner>=2.4",
     "ansible-core>=2.15",
 ]
@@ -285,7 +285,7 @@ hils-setup = [
 # is no other. An FMU that carries its binary needs none.
 virtual-ecu = [
     "autoware-carla-scenario[hils]",
-    "hilspy[ecu]>=0.22,<0.23",
+    "hilspy[ecu]>=0.24,<0.25",
 ]
 # CARLA maps cooked as content packs (`map.pack`, docs/content_packs.md):
 # carla-pack-registry (autowarefoundation/carla_content_pack_registry, a Rust
