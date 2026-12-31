@@ -795,6 +795,11 @@ class SumoBackendConfig:
         )
         # prepare() checks divisibility against the actual world tick.
         self.warmup_s = _check_not_negative("traffic.options.warmup_s", self.warmup_s)
+        if not math.isfinite(self.warmup_s * 1e3):  # _warm_up's ticks, >= 1 ms
+            raise ValueError(
+                "traffic.options.warmup_s must be a finite number of 1 ms ticks "
+                f"(got {shown(self.warmup_s)})"
+            )
         self.spawn_radius_m = _check_positive_or_null(
             "traffic.options.spawn_radius_m", self.spawn_radius_m
         )

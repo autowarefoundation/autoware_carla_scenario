@@ -178,13 +178,144 @@ def test_the_solver_finds_a_target_between_the_last_read_and_where_it_stops(
 
 def test_the_solver_takes_an_edge_within_its_loose_tolerance() -> None:
     # Stops reading at s = 5.1, where it reads 0.104: as near 0.1 as a
-    # bisection's end may read, and as near as the measure comes.
+    # bisection's end may read, and as near as the measure comes.  It is
+    # taken 2 mm short of the edge, which reads 0.106 (#3860).
     def stops_short(s: float) -> float | None:
         return None if s > 5.1 else 5.204 - s
 
     s = solve_along(stops_short, 0.1, 0.0, 10.0)
 
-    assert s == pytest.approx(5.1, abs=1e-3)
+    assert s == pytest.approx(5.098, abs=1e-6)
+
+
+def _assert_clear_of(s: float, edge: float, value: float | None) -> None:
+    """*s* reads within the solver's loose tolerance of the target, *value*
+    off it, and lies 2 mm off *edge*, not on it, where float error in the
+    run would read past it (#3860)."""
+    assert value is not None
+    assert abs(value) <= 10 * placement.TOLERANCE
+    assert abs(s - edge) == pytest.approx(2e-3, abs=1e-6)
+
+
+def _stops_short(s: float) -> float | None:
+    return None if s > 5.1 else 5.204 - s
+
+
+def _starts_short(s: float) -> float | None:
+    return None if s < 4.9 else s - 4.796
+
+
+def _jumps_away_short(s: float) -> float:
+    # Nears 0.1 to 0.104 at s = 5.1, then jumps to the next stop line.
+    return 5.204 - s if s <= 5.1 else 63.4 - s
+
+
+def _jumps_over_short(s: float) -> float:
+    # Nears 0.1 to 0.105 at s = 5.1, then jumps to -1 past it: the reads at
+    # 5.0 and 5.5 straddle 0.1, and the bisection ends on the jump.
+    return 5.205 - s if s < 5.1 else 4.1 - s
+
+
+@pytest.mark.parametrize(
+    ("measure", "edge"),
+    [
+        (_stops_short, 5.1),
+        (_starts_short, 4.9),
+        (_jumps_away_short, 5.1),
+        (_jumps_over_short, 5.1),
+    ],
+)
+def test_a_placement_taken_at_an_edge_keeps_off_it(measure: Any, edge: float) -> None:
+    """Where it stops reading, starts reading or jumps by more than
+    max_step, the edge itself is not taken (#3860)."""
+    s = solve_along(measure, 0.1, 0.0, 10.0, max_step=0.1)
+
+    value = measure(s)
+    _assert_clear_of(s, edge, None if value is None else value - 0.1)
+
+
+@pytest.mark.parametrize(
+    ("at_edge", "expected"),
+    [
+        # 2 mm and 1 mm off read 0.1115 and 0.1105: 0.2 mm off is taken.
+        (0.1095, 5.1 - 2e-4),
+        # 0.2 mm off reads 0.1101 too: the edge is all there is.
+        (0.1099, 5.1),
+    ],
+)
+def test_a_placement_keeps_the_largest_margin_that_still_reads(
+    at_edge: float, expected: float
+) -> None:
+    s = solve_along(lambda s: None if s > 5.1 else at_edge + 5.1 - s, 0.1, 0.0, 10.0)
+
+    assert s == pytest.approx(expected, abs=1e-6)
+
+
+def test_a_jump_right_after_the_window_s_first_read_is_found() -> None:
+    """Read at 5.0 (0.203) and 5.5 (57.9): with no read before 5.0 to say
+    the measure nears 0.1 there, the jump between was not looked for, and
+    0.1, at 5.103, was refused, though found from low = 4.6 (#3860)."""
+
+    def jumps_away(s: float) -> float:
+        return 5.203 - s if s <= 5.2 else 63.4 - s
+
+    s = solve_along(jumps_away, 0.1, 5.0, 10.0, max_step=0.1)
+
+    assert s == pytest.approx(5.103, abs=1e-3)
+    assert jumps_away(s) == pytest.approx(0.1, abs=1e-3)
+    assert solve_along(jumps_away, 0.1, 4.6, 10.0, max_step=0.1) == pytest.approx(
+        s, abs=1e-6
+    )
+
+
+def test_a_jump_is_found_where_drift_outweighs_it() -> None:
+    """Falls 1 per metre to 0.3 at s = 0.7, jumps up to 0.5 and rises 1 per
+    metre after: reads 0.5 at 0.5, 0.55 at 0.75 and 0.8 at 1.0.  The later
+    half changes more, by drift alone; the jump, with 0.4 before it at 0.6,
+    is in the earlier one (#3860)."""
+
+    def drifts(s: float) -> float:
+        return 1.0 - s if s < 0.7 else s - 0.2
+
+    s = solve_along(drifts, 0.4, 0.0, 2.0)
+
+    assert s == pytest.approx(0.6, abs=1e-3)
+    assert drifts(s) == pytest.approx(0.4, abs=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "step"),
+    [
+        # high - low overflows to inf.
+        (-1e308, 1e308, 0.5),
+        # (high - low) / step does.
+        (0.0, 1e300, 1e-300),
+        (0.0, math.inf, 0.5),
+        (-math.inf, 0.0, 0.5),
+    ],
+)
+def test_a_span_too_large_to_read_across_is_refused(
+    low: float, high: float, step: float
+) -> None:
+    """A ValueError saying why, not a bare OverflowError from int() (#3005)."""
+    with pytest.raises(ValueError, match="finite number of reads"):
+        solve_along(lambda s: s, 0.5, low, high, step=step)
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "step", "match"),
+    [
+        (0.0, math.nan, 0.5, "empty interval"),
+        (math.nan, 1.0, 0.5, "empty interval"),
+        (0.0, 1.0, math.nan, "step must be positive"),
+    ],
+)
+def test_a_nan_bound_or_step_is_refused(
+    low: float, high: float, step: float, match: str
+) -> None:
+    """Not int()'s "cannot convert float NaN to integer"."""
+    with pytest.raises(ValueError, match=match):
+        solve_along(lambda s: s, 0.5, low, high, step=step)
 
 
 @pytest.mark.parametrize(("target", "expected"), [(0.1, 5.103), (0.05, 5.153)])
@@ -271,6 +402,35 @@ def test_the_fixture_map_s_stop_line_is_reached_close_to_the_line(
     # Within solve_along's loose tolerance: the measure steps by a few
     # centimetres where the lane's heading changes.
     assert value == pytest.approx(distance, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("spawn", "distance"),
+    [
+        # It reads 0.041 m, then nothing, 1e-6 m further on.
+        (Lanelet2Pose(lanelet_id=242, s=0.0), 0.04),
+        # It reads 0.107 m, then the next stop line, 58.7 m.
+        (Lanelet2Pose(lanelet_id=439, s=0.0), 0.1),
+    ],
+)
+def test_a_stop_line_placement_near_where_the_measure_jumps_keeps_off_it(
+    monkeypatch: pytest.MonkeyPatch, spawn: Lanelet2Pose, distance: float
+) -> None:
+    """Where the measure comes only within the loose tolerance of the
+    distance, it was taken on the edge: an ego 1 mm further on, as float
+    error may put it, read no stop line or the next one (#3860)."""
+    from autoware_carla_scenario.placement import place_at_stop_line_distance
+
+    _fixture_map(monkeypatch)
+    bumpers = Bumpers(front=2.4, rear=2.4)
+
+    pose = place_at_stop_line_distance(spawn, distance, ego_bumpers=bumpers)
+
+    for nudge in (-1e-3, 0.0, 1e-3):
+        nudged = Lanelet2Pose(lanelet_id=pose.lanelet_id, s=pose.s + nudge)
+        value = _stop_line_distance_at(nudged, bumpers)
+        assert value is not None
+        assert value == pytest.approx(distance, abs=0.01)
 
 
 @pytest.mark.parametrize("distance", [0.0, math.nan])

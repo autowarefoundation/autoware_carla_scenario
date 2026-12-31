@@ -1115,7 +1115,10 @@ vertex of the lane, #2931; where the measure starts or stops reading between
 two reads, or jumps away from *v* after nearing it -- past the line
 `stop_line_distance_m` reads nothing, or the next stop line -- it narrows
 that edge down too, so a *v* reached only between the last read and the
-edge is found, #3857). It solves
+edge is found, #3857, wherever the jump lies in the window; a point taken
+at such an edge, or at a jump larger than `max_step`, is moved up to 2 mm
+off it while it still reads within the solver's loose tolerance, so float
+error once spawned does not read past it, #3860). It solves
 on the NPC's own lanelet and projects the NPC onto the ego's lane, so it does
 not matter where the lanelets beside each other start or how long they are.
 A gap the lanelet cannot reach -- too short, turning away, or out of the
