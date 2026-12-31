@@ -120,7 +120,9 @@ def _check(
     client: str,
 ) -> None:
     far = []
-    for (node, x, y, lat, lon), (latitude, longitude) in zip(cases, geolocations):
+    for (node, x, y, lat, lon), (latitude, longitude) in zip(
+        cases, geolocations, strict=True
+    ):
         north, east = _error_m(latitude, longitude, (lat, lon))
         if math.hypot(north, east) > _TOLERANCE_M:
             far.append(
