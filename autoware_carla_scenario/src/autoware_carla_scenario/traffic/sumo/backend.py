@@ -2194,18 +2194,26 @@ class SumoTrafficBackend(TrafficBackend):
             self._abandon_lane_change_request(sumo_id)
             return False
 
-    def _abandon_lane_change_request(self, sumo_id: str) -> None:
+    def _abandon_lane_change_request(self, sumo_id: str) -> bool:
         """Drop *sumo_id*'s pending lane change, if any, giving the vehicle its
-        own lane changes, lateral limits and speed back as far as SUMO lets."""
+        own lane changes, lateral limits and speed back as far as SUMO lets.
+
+        Returns:
+            Whether there was one and SUMO gave all of that back; one SUMO
+            could not give it back for (gone, or TraCI refused) is warned of
+            and still dropped.
+        """
         pending = self._lane_change_requests.pop(sumo_id, None)
         if pending is None:
-            return
+            return False
         try:
             self._end_lane_change_request(pending)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - one must not end the run
             logger.warning(
                 "SUMO could not give %s its own lane changes back: %s", sumo_id, exc
             )
+            return False
+        return True
 
     def cancel_lane_change(self, entity: Any, world: Any) -> None:
         """Drop *entity*'s lane change still waiting for its ``start_after_m``
@@ -2220,15 +2228,8 @@ class SumoTrafficBackend(TrafficBackend):
             if self._tm_drives_scenario:
                 self._tm.cancel_lane_change(entity, world)
             return
-        pending = self._lane_change_requests.pop(sumo_id, None)
-        if pending is None:
-            return
-        try:
-            self._end_lane_change_request(pending)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "SUMO could not cancel the lane change of %s: %s", sumo_id, exc
-            )
+        pending = self._lane_change_requests.get(sumo_id)
+        if pending is None or not self._abandon_lane_change_request(sumo_id):
             return
         logger.info(
             "SUMO: the %s lane change asked of %s was cancelled",
@@ -2368,7 +2369,10 @@ class SumoTrafficBackend(TrafficBackend):
                 self._carry_out_lane_change(request, on_the_road)
             except Exception as exc:  # noqa: BLE001 - one must not end the run
                 logger.warning("SUMO could not change lane for %s: %s", sumo_id, exc)
-                self._lane_change_requests.pop(sumo_id, None)
+                # Dropped, the vehicle gets its own lane changes, lateral
+                # limits and speed back: left in the crossing's, it would keep
+                # SUMO's lane changes off for the rest of the run.
+                self._abandon_lane_change_request(sumo_id)
 
     def _drop_lane_change_request(self, request: "_LaneChangeRequest") -> None:
         """Drop the lane change of *request*'s vehicle, off SUMO's road: gone

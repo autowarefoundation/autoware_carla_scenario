@@ -1405,6 +1405,78 @@ class TestSumoAnswers:
         # Its own lane changes were given back.
         assert backend._traci.vehicle.setLaneChangeMode.call_args.args == ("v0", 0)
 
+    @pytest.mark.parametrize("restore_fails", [False, True])
+    def test_a_traci_error_mid_crossing_gives_its_own_lane_changes_back(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        restore_fails: bool,
+    ) -> None:
+        """Refused on a later tick: the request is dropped, and the vehicle
+        gets its own lane changes and lateral limits back, not the crossing's
+        for the rest of the run.  If SUMO refuses those too (the vehicle gone),
+        that is warned of, and the run goes on."""
+        backend = self._backend(monkeypatch)
+        entity = SimpleNamespace(actor=None)
+        backend._driven["v0"] = entity
+        vehicle = backend._traci.vehicle
+        vehicle.getLaneChangeMode.return_value = 1621
+        vehicle.getMaxSpeedLat.return_value = 1.0
+        vehicle.getParameter.return_value = "4.5"
+        vehicle.getLateralLanePosition.return_value = 0.0
+        backend._traci.lane.getWidth.return_value = 3.5
+        assert (
+            backend.change_lane(entity, None, LaneChangeDirection.LEFT, 0.0, 30.0)
+            is True
+        )
+        assert "v0" in backend._lane_change_requests
+        vehicle.getIDList.return_value = ["v0"]
+        vehicle.getLateralLanePosition.side_effect = RuntimeError("refused")
+        if restore_fails:
+            vehicle.setLaneChangeMode.side_effect = RuntimeError("gone")
+        vehicle.setLaneChangeMode.reset_mock()
+        vehicle.setMaxSpeedLat.reset_mock()
+        vehicle.setParameter.reset_mock()
+        with caplog.at_level(logging.WARNING):
+            backend._carry_out_lane_changes()
+        assert "could not change lane" in caplog.text
+        assert backend._lane_change_requests == {}
+        assert vehicle.setLaneChangeMode.call_args.args == ("v0", 1621)
+        if restore_fails:
+            assert "its own lane changes back" in caplog.text
+            return
+        assert vehicle.setMaxSpeedLat.call_args.args == ("v0", 1.0)
+        assert vehicle.setParameter.call_args.args == (
+            "v0",
+            "laneChangeModel.lcAccelLat",
+            "4.5",
+        )
+
+    @pytest.mark.parametrize("restore_fails", [False, True])
+    def test_a_cancelled_crossing_gives_its_own_lane_changes_back(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        restore_fails: bool,
+    ) -> None:
+        backend = self._backend(monkeypatch)
+        entity = SimpleNamespace(actor=None)
+        backend._driven["v0"] = entity
+        vehicle = backend._traci.vehicle
+        vehicle.getLaneChangeMode.return_value = 1621
+        assert (
+            backend.change_lane(entity, None, LaneChangeDirection.LEFT, 10.0, 30.0)
+            is True
+        )
+        if restore_fails:
+            vehicle.setLaneChangeMode.side_effect = RuntimeError("gone")
+        with caplog.at_level(logging.INFO):
+            backend.cancel_lane_change(entity, None)
+        assert backend._lane_change_requests == {}
+        assert vehicle.setLaneChangeMode.call_args.args == ("v0", 1621)
+        assert ("its own lane changes back" in caplog.text) is restore_fails
+        assert ("was cancelled" in caplog.text) is not restore_fails
+
     def test_a_stretched_crossing_the_marking_forbids_is_refused(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
