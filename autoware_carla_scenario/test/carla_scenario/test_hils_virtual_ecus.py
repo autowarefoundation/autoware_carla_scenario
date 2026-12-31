@@ -461,3 +461,52 @@ def test_an_ecu_whose_fmu_failed_runs_no_more(caplog: pytest.LogCaptureFixture) 
     assert not trace.running("VCU")
     assert trace.values("VCU") == {"brake": 0.5}
     assert "VCU stopped: fmi2DoStep: error" in caplog.text
+
+
+def test_a_real_ecu_beside_virtual_ones_does_not_seem_silent(
+    monkeypatch: pytest.MonkeyPatch, files: Path, tmp_path: Path
+) -> None:
+    """A run faster than real time, and one that ticks several times before it
+    serves the bridge: an ECU sending every 20 ms by the wall clock is heard."""
+    import hilspy
+
+    import autoware_carla_scenario.hils.embedded as embedded
+
+    # A bus in memory stands for a real one: its ECU keeps to the wall clock.
+    monkeypatch.setattr(embedded, "is_simulated", lambda device: False)
+    url = _mem()
+    system = json.loads((files / "system.json").read_text())
+    system["buses"]["can0"]["url"] = url
+    del system["ecus"]["ADAS"]
+    (files / "system.json").write_text(json.dumps(system))
+    document = _document(files)
+    document["lifecycle"] = {
+        "scenario_start": [
+            {"send": "ecus", "name": "VCU", "fields": {"ignition": True}},
+            {"wait": "ecus", "name": "VCU", "fields": {"state.On": "Drive"}},
+        ]
+    }
+    adas = hilspy.open(url, f"dbc:{files / 'network.dbc'}")
+    stop = threading.Event()
+
+    def send() -> None:
+        while not stop.wait(0.02):
+            adas.send("DriveRequest", {"Enable": 1, "TargetSpeed": 30})
+
+    thread = threading.Thread(target=send, daemon=True)
+    thread.start()
+    try:
+        run = _Run(monkeypatch, _write(files, document), tmp_path / "S")
+        run.tick()
+        run.world.frame += 4  # Ticks the run did not serve.
+        run.tick(20)
+        stop.set()
+        thread.join()
+        assert "Drive -> SafeStop" not in (tmp_path / "S.ecus.jsonl").read_text()
+        # Truly silent, it is noticed.
+        run.tick(5)
+        run.end()
+        assert "Drive -> SafeStop" in (tmp_path / "S.ecus.jsonl").read_text()
+    finally:
+        stop.set()
+        adas.close()

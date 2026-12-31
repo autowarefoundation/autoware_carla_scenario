@@ -17,6 +17,7 @@ import contextlib
 import dataclasses
 import json
 import logging
+import math
 import time
 from collections import deque
 from pathlib import Path
@@ -49,6 +50,11 @@ __all__ = ["EmbeddedBridge", "EmbeddedLink", "load_embedded_config"]
 
 #: How far a waiting step moves the simulated clock at a time, seconds.
 _WAIT_STEP_S = 0.01
+
+#: How much simulated time may pass at once where a device is on a real bus: a
+#: tick's.  What the ECUs there send meanwhile is received before it, so to a
+#: virtual ECU more of it is a time they were silent.
+_AT_ONCE_S = 0.05
 
 
 def load_embedded_config(path: Union[str, Path]) -> HilsConfig:
@@ -94,6 +100,8 @@ class EmbeddedBridge(HilsBridge):
         #: When the warmup step waiting began (the clock's time).
         self._warmup_at: Optional[float] = None
         self._warmup_since = 0.0
+        #: Up to when (``time.monotonic()``) the simulated time passed is due.
+        self._due = -math.inf
         self._record: Any = None
         super().__init__(config, carla_module)
         if record is not None and any(d.is_ecus for d in config.devices):
@@ -190,6 +198,24 @@ class EmbeddedBridge(HilsBridge):
     def _clock_start(self) -> float:
         # Virtual ECUs alone see, and log, the same times in every run.
         return 0.0 if self._simulated else super()._clock_start()
+
+    def _move_clock(self, dt: float) -> None:
+        """With a device on a real bus the clock does not outrun the wall
+        clock its ECUs live by: they would seem to have gone silent.  Nor does
+        it take more than a tick at once, as when the world ticked several
+        times before the run served it.  This holds the run back."""
+        if self._simulated:
+            super()._move_clock(dt)
+            return
+        assert self.clock is not None
+        due = max(self._due, time.monotonic() - _AT_ONCE_S)
+        end = self.now + dt
+        while (left := end - self.now) > 1e-9:
+            step = min(_WAIT_STEP_S, left)
+            due += step
+            time.sleep(max(0.0, due - time.monotonic()))
+            self.clock.advance(step)
+        self._due = due
 
     @contextlib.contextmanager
     def _clock_follows_wall(self) -> Iterator[None]:
