@@ -66,7 +66,9 @@ def _lanelet_path(
     Each lanelet must start within 8 m of where the one before it ends
     (:func:`~..coordinate.transform.check_lanelet_follows`, #4363):
     the path runs on from where one ends, so the lane beside it, starting
-    back where it started, would make it jump back.
+    back where it started, would make it jump back.  Across a gap between
+    one's end and the next one's start the path runs straight on, and the
+    gap (in plan, as the lengths are) is timed at *speed_kmh* too.
 
     Raises:
         ValueError: No lanelets, a lanelet the loaded map does not have, or
@@ -82,6 +84,7 @@ def _lanelet_path(
     from ..coordinate.poses import Lanelet2Pose  # noqa: PLC0415
     from ..coordinate.transform import (  # noqa: PLC0415
         check_lanelet_follows,
+        lanelet_join_gap,
         lanelet_length,
     )
 
@@ -90,11 +93,18 @@ def _lanelet_path(
     travelled = 0.0
     for position, lanelet_id in enumerate(lanelet_ids):
         length = lanelet_length(int(lanelet_id))
+        first = 0
         if position > 0:
-            check_lanelet_follows(int(lanelet_ids[position - 1]), int(lanelet_id))
+            previous_id = int(lanelet_ids[position - 1])
+            check_lanelet_follows(previous_id, int(lanelet_id))
+            gap = lanelet_join_gap(previous_id, int(lanelet_id))
+            if gap > 0.0:
+                # Straight across the gap to this one's start, in its time.
+                travelled += gap
+            else:
+                # This one's start is the previous one's end: taken once.
+                first = 1
         steps = max(1, math.ceil(length / LANELET_PATH_STEP_M))
-        # A lanelet's start is the previous one's end: taken once.
-        first = 0 if position == 0 else 1
         for step in range(first, steps + 1):
             s = length * step / steps
             pose = Lanelet2Pose(lanelet_id=int(lanelet_id), s=s, t=lateral_offset_m)

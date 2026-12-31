@@ -1185,7 +1185,9 @@ Position). Its route comes from one of five sources:
   centrelines at a lateral offset and timed at a constant speed. Each one
   must start within 8 m of where the one before it ends (a crosswalk in two
   pieces or round a corner, a connector of a metre left out, or a step to the
-  side onto a lane beside, joins). A lane beside more than 8 m long that
+  side onto a lane beside, joins). Across such a gap the path runs straight
+  on from one's end to the next one's start, timed at the same speed. A lane
+  beside more than 8 m long that
   starts back where the previous one started is a jump, refused when the card
   is built
   (`lanelet 243 does not start where lanelet 242 ends (30.2 m away, more than

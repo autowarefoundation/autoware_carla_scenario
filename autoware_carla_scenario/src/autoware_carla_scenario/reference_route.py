@@ -195,10 +195,12 @@ class MapRoute:
             beside, starting back where it started, does not): the route
             runs along their centrelines (moved by
             :attr:`lateral_offset_m`), from the first one's start to the
-            last one's end.
+            last one's end, straight on across a gap from one's end to the
+            next one's start.
         speed_kmh: For :attr:`lanelet_ids`: the speed the route is timed
-            at, the ego expected at the first lanelet's start at
-            :attr:`start_s`; ``0`` leaves it untimed.
+            at, across a gap between lanelets too, the ego expected at the
+            first lanelet's start at :attr:`start_s`; ``0`` leaves it
+            untimed.
         start_s: For a timed route: when, in the run's seconds, the ego is
             expected at its start.
         lateral_offset_m: For :attr:`lanelet_ids`: how far from the
