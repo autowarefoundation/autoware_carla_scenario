@@ -745,12 +745,11 @@ is where the partner's path -- the ego's: the scenario route's reference line
 from where the ego is; another entity's: the path its own path run drives
 it along; else the straight line ahead of it -- **first crosses the entity's
 path**, ahead of both (paths that never cross meet where they come closest,
-warned about with the gap: the closest approach of the two polylines, wherever
-it falls on either -- a partner's path ending a metre short of a pedestrian's
-crossing meets it square to its end -- and, where a stretch of them runs side
-by side, the first point of it along the partner's path). That is the conflict point of a turn across a junction, which
-no route pose names on every map: the ego's path through the junction is a
-curve. Three offsets place the points about `C`:
+anywhere along either -- a partner's path ending 1 m short of the entity's
+meets it at the entity's point nearest that end -- with the gap warned about).
+That is the conflict point of a turn across a junction, which no route pose
+names on every map: the ego's path through the junction is a curve. Three
+offsets place the points about `C`:
 
 | Field | Meaning |
 |---|---|
