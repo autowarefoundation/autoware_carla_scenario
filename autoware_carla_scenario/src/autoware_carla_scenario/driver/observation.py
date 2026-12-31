@@ -85,6 +85,10 @@ _ROUTE_LINE_BACK_M: float = 5.0
 #: ends, the next begins.
 _ROUTE_LINE_SAME_M: float = 1e-3
 
+#: Spacing (metres) of the points a route line is eased off its lanes'
+#: centre line at (:meth:`RouteLine.eased_off`).
+_ROUTE_LINE_EASE_STEP_M: float = 1.0
+
 #: Spacing (metres) of the points a junction lane is searched at for the ego.
 _JUNCTION_LANE_STEP_M: float = 1.0
 
@@ -869,6 +873,43 @@ class RouteLine:
         cut = self.at(station)
         self.points = [self.points[i] for i in keep] + [cut]
         self.stations = [self.stations[i] for i in keep] + [station]
+
+    def eased_off(self, offset_m: float, lead_in_m: float) -> "RouteLine":
+        """A copy of the line that ends *offset_m* to its left (negative: to
+        its right), eased over to it along the last *lead_in_m* (all of the
+        line, when it is shorter): a place to stop off the lane's centreline
+        (``route.ego_stops``' ``offset``).
+
+        The line is unchanged before the lead-in.  Along it the shift rises
+        as a half cosine, so the line leaves the centreline and comes to the
+        stop running parallel to it, sampled every
+        :data:`_ROUTE_LINE_EASE_STEP_M` and at each of the line's own points.
+        ``end`` is kept; *offset_m* of zero is the line itself.
+        """
+        length = self.length_m
+        if offset_m == 0.0 or length <= _ROUTE_LINE_SAME_M:
+            return self
+        start = max(length - max(lead_in_m, 0.0), 0.0)
+        span = length - start
+        stations = {start, length}
+        count = int(span / _ROUTE_LINE_EASE_STEP_M)
+        stations.update(start + k * _ROUTE_LINE_EASE_STEP_M for k in range(count + 1))
+        stations.update(s for s in self.stations if start < s < length)
+        points = [p for p, s in zip(self.points, self.stations) if s < start]
+        half = _ROUTE_LINE_EASE_STEP_M / 2
+        for station in sorted(stations):
+            x, y, z = self.at(station)
+            ahead = self.at(min(station + half, length))
+            behind = self.at(max(station - half, 0.0))
+            dx, dy = ahead[0] - behind[0], ahead[1] - behind[1]
+            norm = math.hypot(dx, dy)
+            if norm <= 0.0:
+                continue
+            fraction = 1.0 if span <= 0.0 else (station - start) / span
+            shift = offset_m * (0.5 - 0.5 * math.cos(math.pi * fraction))
+            # The local frame is right-handed: (-dy, dx) is the line's left.
+            points.append((x - dy / norm * shift, y + dx / norm * shift, z))
+        return RouteLine(points, self.end)
 
     def locate(self, x: float, y: float) -> float:
         """How far along the line the point nearest local ``(x, y)`` is, no

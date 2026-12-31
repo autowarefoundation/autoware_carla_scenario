@@ -392,7 +392,12 @@ warned about.
 * A driver shown the road ahead rather than a goal (`carla_driver`) is
   shown it ending at the stop while it is routed there, and the road on past
   it once it is sent on: the STL driver stops at a route's end
-  (`stop_at_route_end`, `stl_driver/docs/RULES.md`).
+  (`stop_at_route_end`, `stl_driver/docs/RULES.md`). A stop off the
+  centreline (`offset`) is where that road ends: over the last 20 m before
+  the stop it eases off the lane's centreline to the offset, as a half
+  cosine, so the ego pulls over and stands there, parallel to the lane
+  (#3564). The run's recorded route (the trajectory log's) is still the
+  lanes' centre line.
 * Few Lanelet2 maps mark bus stops, so the stop is placed against the route,
   like every other route pose, and the scenario runs on any map. Ask for a
   lane segment long enough to hold it, with the kerb on the side `offset`

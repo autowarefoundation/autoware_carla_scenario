@@ -1359,6 +1359,51 @@ def test_a_route_line_cut_at_a_stop_ends_there() -> None:
     assert line.at(60.0)[0] == pytest.approx(42.0)
 
 
+@pytest.mark.parametrize("offset", [1.0, -0.8])
+def test_a_route_line_eased_off_ends_at_the_offset_running_parallel(
+    offset: float,
+) -> None:
+    """`RouteLine.eased_off`: a stop off the centreline (``route.ego_stops``'
+    ``offset``, #3564) moves the line's end that far to its left (negative:
+    right), eased in over the lead-in, the line unchanged before it."""
+    line = RouteLine([(float(x), 0.0, 0.5) for x in range(0, 101, 10)])
+    line.cut_at(65.0)
+    eased = line.eased_off(offset, 20.0)
+    assert eased is not line and line.points[-1] == (65.0, 0.0, 0.5)
+    assert eased.points[-1] == pytest.approx((65.0, offset, 0.5))
+    # Before the lead-in: the centre line itself, point for point.
+    assert [p for p in eased.points if p[0] < 45.0] == line.points[:5]
+    ys = [p[1] for p in eased.points if p[0] >= 45.0]
+    assert ys[0] == pytest.approx(0.0)
+    assert all(abs(b) >= abs(a) - 1e-12 for a, b in zip(ys, ys[1:]))
+    # Halfway along it, halfway over; and at either end it runs parallel.
+    assert eased.at(eased.length_m - 10.0)[1] == pytest.approx(offset / 2, abs=0.02)
+    assert abs(ys[1] - ys[0]) < 0.01 and abs(ys[-1] - ys[-2]) < 0.01
+    # The road ahead of an ego level with the stop ends there.
+    route = route_waypoints_in_rig(
+        MagicMock(),
+        None,
+        Pose.from_xyz_yaw(64.0, offset, 0.0, 0.0),
+        horizon_m=80.0,
+        resolution_m=2.0,
+        route_line=eased,
+    )
+    assert route[-1] == pytest.approx([1.0, 0.0, 0.5], abs=0.05)
+
+
+def test_a_route_line_eased_off_follows_a_bend_and_a_short_line() -> None:
+    """Off a bend the offset is across the line, not along a fixed axis; a
+    line shorter than the lead-in eases over along all of it; no offset is
+    the line itself."""
+    bend = RouteLine([(0.0, 0.0, 0.0), (30.0, 0.0, 0.0), (30.0, 30.0, 0.0)])
+    eased = bend.eased_off(1.0, 20.0)
+    assert eased.points[-1] == pytest.approx((29.0, 30.0, 0.0))
+    short = RouteLine([(0.0, 0.0, 0.0), (8.0, 0.0, 0.0)]).eased_off(-1.0, 20.0)
+    assert short.points[0] == pytest.approx((0.0, 0.0, 0.0))
+    assert short.points[-1] == pytest.approx((8.0, -1.0, 0.0))
+    assert bend.eased_off(0.0, 20.0) is bend
+
+
 @pytest.mark.parametrize("ego_x", [10.0, 30.0, 39.0, 41.0])
 def test_a_route_line_with_nowhere_to_walk_on_ends_where_it_ends(ego_x: float) -> None:
     """A route line ending at a place to stop (``route.ego_stops``) has no lane

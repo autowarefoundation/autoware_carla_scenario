@@ -1396,7 +1396,11 @@ route's end the road ahead is a rolling window: the lane is walked on from the
 route's end to level with the rig -- at a fork, the branch nearest the rig -- and on
 from there for `route_horizon_m`, as above. It is made again only when the goal is
 routed to again, from the ego's pose then; without a route the map can draw, the
-route follows the ego's lane, taking the route's way at a fork.
+route follows the ego's lane, taking the route's way at a fork. A goal that is one
+of the route's `ego_stops` ends the route there, with nothing walked on past it;
+one off the centreline (its `offset`) has the route's last 20 m eased over to that
+offset, so the road ahead ends where the ego is to stand
+([bus stops](logical_scenarios.md#an-ego-that-stops-on-the-way-bus-stops)).
 
 ## Early termination
 
