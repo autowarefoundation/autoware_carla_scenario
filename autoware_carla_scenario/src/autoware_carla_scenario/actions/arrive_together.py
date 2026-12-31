@@ -43,6 +43,7 @@ from ..trajectory.model import (
 )
 from ._arrival_plan import (
     ARRIVAL_SLACK_M,
+    FINAL_SPEED_SLACK_MPS,
     ArrivalPlan,
     plan_arrival,
     trim_rate,
@@ -344,7 +345,16 @@ class ArriveTogetherAction(BaseAction):
     entity's run cannot be retimed.  A plan the limits cannot meet --
     too far for the time, too near, ramps that do not fit -- is flown at the
     limits, best effort, warned about once it has been short for a
-    second.
+    second; so is a final speed the ramp to it at the full rate does not
+    reach by its point, even where the entity still arrives on time (the
+    warning names the final speed and the speed it arrives at instead).
+    It is judged by the distance left: the ramp runs at the limit to the
+    point (on through a steady state, too), so only a final speed it does
+    not reach by the point -- not merely by the due time, or where the
+    steady state begins -- is warned about; a steady state begun still
+    short of it is checked as it begins.  Only such a ramp is checked: one
+    that fits in the time but leaves the entity within the arrival slack of
+    its point, and a plan floored at *min_speed_ms*, are not (#4513).
 
     **Least speed.**  With *min_speed_ms* the pace planned never drops below
     it: an entity that would be due late still speeds up (to *max_speed_ms*),
@@ -886,7 +896,7 @@ class ArriveTogetherAction(BaseAction):
             )
             return
         self._committed = SpeedRamp(at + plan.delay, pace, plan.target, plan.rate)
-        self._watch_reach(plan, at, left, eta)
+        self._watch_reach(plan, at, left, eta, pace)
 
     def _average_speed(self, at: float, measured: float, left: float) -> float:
         """The partner's speed (m/s) over the last
@@ -958,9 +968,11 @@ class ArriveTogetherAction(BaseAction):
         return abs(_time_to_cover(ramp, at, distance) - at - time) <= band
 
     def _watch_reach(
-        self, plan: ArrivalPlan, at: float, left: float, eta: float
+        self, plan: ArrivalPlan, at: float, left: float, eta: float, pace: float
     ) -> None:
-        """Warn, once, about a plan short of the point for
+        """Warn, once, about a plan short of the point -- or of its final
+        speed there (:attr:`~._arrival_plan.ArrivalPlan.final_missed`, then
+        judged by :meth:`_warn_final_speed`) -- for
         :data:`UNREACHABLE_WARN_S`; say, once, that one held at the least
         speed arrives early."""
         if plan.floored:
@@ -983,13 +995,52 @@ class ArriveTogetherAction(BaseAction):
         since: float = self._short_since
         if at - since + 1e-9 < UNREACHABLE_WARN_S:
             return
+        if abs(plan.error) > ARRIVAL_SLACK_M:
+            self._say(
+                "unreachable",
+                f"'{self._entity_name}' cannot reach its point ({left:.1f} m on) "
+                f"in the {eta:.2f} s it is given within its limits "
+                f"(max_acceleration {self._max_acceleration} m/s², max_deceleration "
+                f"{self._max_deceleration} m/s², max_speed {self._max_speed} m/s): "
+                f"it goes as near as they allow, {plan.error:.1f} m off",
+            )
+        if plan.final_missed != 0.0:
+            self._warn_final_speed(pace, plan.target, plan.rate, left, eta)
+
+    def _warn_final_speed(
+        self, pace: float, final: float, rate: float, left: float, eta: float
+    ) -> None:
+        """Warn, once, that the entity at *pace*, ramping at the full *rate*
+        to *final* from here to its point *left* metres on, is still short
+        of it there (by more than :data:`~._arrival_plan.FINAL_SPEED_SLACK_MPS`,
+        or with a steady state the :data:`STEADY_TRIM_FRACTION` its speed
+        may be trimmed by).
+
+        Judged by the distance, not the time: the ramp runs at the limit to
+        the point -- re-planned to it every tick, and on through a steady
+        state, which :meth:`_begin_steady` enters at the limit rate -- so it
+        is there at ``sqrt(pace^2 +- 2 rate left)``, whenever it gets
+        there."""
+        if rate <= 0.0:
+            return
+        sign = 1.0 if final > pace else -1.0
+        squared = pace * pace + 2.0 * sign * rate * max(left, 0.0)
+        reached = math.sqrt(max(squared, 0.0))
+        if (final - reached) * sign <= 0.0:
+            return
+        slack = FINAL_SPEED_SLACK_MPS
+        if self._steady_time is not None or self._steady_distance is not None:
+            slack = max(slack, STEADY_TRIM_FRACTION * final)
+        if abs(final - reached) <= slack:
+            return
         self._say(
-            "unreachable",
-            f"'{self._entity_name}' cannot reach its point ({left:.1f} m on) "
-            f"in the {eta:.2f} s it is given within its limits "
-            f"(max_acceleration {self._max_acceleration} m/s², max_deceleration "
-            f"{self._max_deceleration} m/s², max_speed {self._max_speed} m/s): "
-            f"it goes as near as they allow, {plan.error:.1f} m off",
+            "final_speed",
+            f"'{self._entity_name}' cannot reach its final speed "
+            f"{final:.1f} m/s by its point ({left:.1f} m on, due in "
+            f"{eta:.2f} s) within its limits (max_acceleration "
+            f"{self._max_acceleration} m/s², max_deceleration "
+            f"{self._max_deceleration} m/s²): it arrives at about "
+            f"{reached:.1f} m/s",
         )
 
     def _begin_steady(
@@ -1045,6 +1096,13 @@ class ArriveTogetherAction(BaseAction):
         self._steady = True
         self._committed = None
         self._kept_final = kept
+        if settle <= 0.0:
+            # Still ramping at the limit to the final speed: said if it is
+            # not there by the point (a steady state begun before a plan
+            # was short for long enough to be warned about).
+            self._warn_final_speed(
+                pace, min(max(final, 0.0), self._max_speed), rate, left, eta
+            )
         logger.info(
             "%s: steady state from t=%.2f s: '%s' holds %.4f m/s for its last "
             "%.3f m, due there in %.4f s",

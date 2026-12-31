@@ -729,7 +729,27 @@ not arrive together; with a negative `lead_time_s`, once the entity is due
 too, `-lead_time_s` later -- and when the run cannot be retimed (a timed
 run). A point the limits cannot meet (too far for the time, too near even
 waiting at a standstill, a ramp that does not fit) is flown at the limits,
-best effort, and warned about once the plan has been short for a second. An entity no
+best effort, and warned about once the plan has been short for a second.
+So is a final speed the full-rate ramp to it does not reach by the point,
+even where the entity still arrives on time: from rest with 9 m to go in
+3 s, `final_speed_ms` 10 and `max_acceleration_mps2` 2, it ramps at the
+limit and arrives on time at 6 m/s, as near the final speed as its limits
+allow, and the warning (`cannot reach its final speed ...`) names the final
+speed and the one it arrives at. The speed is judged by the distance left,
+`sqrt(v^2 +- 2 a d)`: the ramp runs at the limit right to the point, on
+through a steady state too, whenever the entity gets there -- so a final
+speed reached within the steady state, or by an entity a little early or
+late, is not warned about. A steady state begun still ramping to its final
+speed is checked as it begins, so one that begins at once is warned about
+too. Not warned about either: a ramp that ends within a tick of the time
+(with `steady_state_time_s`, plus the two ticks it may overrun into the
+steady state), so the last tick, with a sliver of the change left; a miss of
+0.1 m/s or less; and, with a steady state, one within its 1 % trim. Only a
+ramp that does not fit in the time is checked, once it has been short for a
+second or as a steady state begins: a run shorter than that, a ramp that fits
+but leaves the entity within the 0.5 m arrival slack of its point (still a
+little fast on a final speed of 0, say), and a plan held up by `min_speed_ms`
+(said, as early) are not (#4513). An entity no
 path run drives yet is waited for (said once); one whose run ends before it
 arrives ends the action, said.
 
