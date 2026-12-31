@@ -152,16 +152,20 @@ class ExternallyDrivenEgo(EgoVehicle):
         direction: "LaneChangeDirection",
         start_after_m: float = 0.0,
         lane_change_length_m: float = 0.0,
-    ) -> None:
+    ) -> bool:
         """Refuse a TrafficManager manoeuvre: nothing here is driven by it.
 
         The stack driving this ego plans its own manoeuvres; one forced through
         the TrafficManager would do nothing, or be overwritten by the next
         control the stack applies.
+
+        Returns:
+            ``False``: refused (:meth:`TrafficBackend.change_lane`).
         """
         self._refuse(
             "a lane change was asked for", "forcing one there would do nothing"
         )
+        return False
 
     def set_desired_speed(self, world: "carla.World", speed_kmh: float) -> None:
         """Refuse a TrafficManager speed: nothing here is driven by it.

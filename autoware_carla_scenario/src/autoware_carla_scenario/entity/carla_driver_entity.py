@@ -792,7 +792,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         direction: "LaneChangeDirection",
         start_after_m: float = 0.0,
         lane_change_length_m: float = 0.0,
-    ) -> None:
+    ) -> bool:
         """Ask the policy to drive one lane width off its route in *direction*.
 
         The policy is not steered: it is told how far off its route to drive
@@ -806,6 +806,10 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         moves it at once, and leaves the pace to the policy.  The route itself
         is not changed: a second change moves the offset on from where the
         first left it, and the offset stays until another moves it.
+
+        Returns:
+            ``True``: the policy is always asked
+            (:meth:`~autoware_carla_scenario.traffic.TrafficBackend.change_lane`).
         """
         actor = self.actor
         width = _LANE_WIDTH_M
@@ -823,6 +827,7 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             from_m=self._lateral_offset_m,
             to_m=self._lateral_offset_m + sign * width,
         )
+        return True
 
     def lane_change_finished(self, world: "carla.World") -> bool:
         """Whether the offset asked for has been ramped all the way in.

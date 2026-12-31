@@ -1501,8 +1501,9 @@ class _Recording(TrafficBackend):
         direction: Any,
         start_after_m: float = 0.0,
         lane_change_length_m: float = 0.0,
-    ) -> None:
+    ) -> bool:
         self.calls.append(("change_lane", direction))
+        return True
 
     def lane_change_finished(self, entity: Any, world: Any) -> bool:
         self.calls.append(("lane_change_finished", None))

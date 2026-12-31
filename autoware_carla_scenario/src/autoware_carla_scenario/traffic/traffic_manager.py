@@ -1255,7 +1255,7 @@ class TrafficManagerBackend(TrafficBackend):
         direction: LaneChangeDirection,
         start_after_m: float = 0.0,
         lane_change_length_m: float = 0.0,
-    ) -> None:
+    ) -> bool:
         """Move *entity* one lane in *direction*.
 
         Records the lane aimed at on the entity so :meth:`lane_change_finished`
@@ -1282,13 +1282,21 @@ class TrafficManagerBackend(TrafficBackend):
         it goes to, so a stretched crossing also slows for one ahead anywhere
         between where the vehicle is and that lane's centre, and stops crossing
         while it stands.  Vehicles beside and behind it are not looked at.
+
+        Returns:
+            Whether the request was taken up
+            (:meth:`TrafficBackend.change_lane`): ``False`` with no actor or
+            TrafficManager, and for one started at once with no lane that way
+            to change into (warned of), which :meth:`lane_change_finished`
+            never sees settled (#2898).  One asked for after some driving is
+            taken up.
         """
         actor = _require_actor(entity, "change_lane")
         if actor is None:
-            return
+            return False
         tm = self._require_tm("change_lane")
         if tm is None:
-            return
+            return False
         if self._go_on_from_goal(actor, "asked to change lanes"):
             self._warn_standing(actor)
         else:
@@ -1315,14 +1323,15 @@ class TrafficManagerBackend(TrafficBackend):
                 request.locked_lanes = True
             self._lane_change_requests.append(request)
             if start_after_m > 0.0:
-                return
+                return True
             self._start_lane_change_request(request, tm, world)
-            return
-        self._aim_lane_change(entity, actor, world, direction)
+            return entity._lane_change_target is not None
+        aimed = self._aim_lane_change(entity, actor, world, direction)
         tm.force_lane_change(_vehicle(actor), direction.to_carla_bool())
         logger.info(
             "%s: forced a %s lane change", _entity_name(entity), direction.value
         )
+        return aimed is not None
 
     def cancel_lane_change(self, entity: DrivenEntity, world: "carla.World") -> None:
         """Drop *entity*'s lane change still waiting for its ``start_after_m``

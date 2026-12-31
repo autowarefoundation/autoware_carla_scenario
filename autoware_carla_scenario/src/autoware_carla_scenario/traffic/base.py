@@ -305,8 +305,9 @@ class LaneChanging(Protocol):
         direction: "LaneChangeDirection",
         start_after_m: float = 0.0,
         lane_change_length_m: float = 0.0,
-    ) -> None:
-        """Move one lane in *direction*."""
+    ) -> bool:
+        """Move one lane in *direction*; whether the request was taken up
+        (:meth:`TrafficBackend.change_lane`)."""
         ...
 
     def lane_change_finished(self, world: "carla.World") -> bool:
@@ -868,8 +869,19 @@ class TrafficBackend:
         direction: LaneChangeDirection,
         start_after_m: float = 0.0,
         lane_change_length_m: float = 0.0,
-    ) -> None:
+    ) -> bool:
         """Move *entity* one lane in *direction*.
+
+        Returns ``False`` when the request is refused: nothing was asked of
+        the vehicle, or what was asked will not happen (it has no lane that
+        way), so no lane change will ever settle and
+        :class:`~autoware_carla_scenario.actions.lane_change.LaneChangeAction`
+        ends its run rather than hold the vehicle's lateral domain for the
+        rest of the run (#2898).  ``True`` means the request was taken up,
+        not that the lane change will be carried out: a backend may still
+        not carry it out, and one asked for after some driving
+        (*start_after_m*) is taken up before it is known whether there is a
+        lane to change into then.
 
         Args:
             entity: The entity asking for the manoeuvre.
@@ -881,6 +893,7 @@ class TrafficBackend:
                 as far as the backend takes.
         """
         self._unavailable("change_lane", entity)
+        return False
 
     def lane_change_finished(self, entity: DrivenEntity, world: "carla.World") -> bool:
         """Whether *entity*'s lane change has settled.

@@ -2987,3 +2987,12 @@ def test_the_route_line_moves_across_a_lane_change_rather_than_jumping_back() ->
     assert 0.0 < ys[len(ys) // 2] < 3.5
     # A lanelet on its own is its centreline.
     assert _across([3], lanelet_map) == [(40.0 + 5.0 * k, 3.5, 0.0) for k in range(9)]
+
+
+def test_a_lane_change_is_always_taken_up() -> None:
+    """The policy is asked for an offset, so the request is never refused
+    (``change_lane`` answers ``True``) and the action waits on it (#2898)."""
+    from autoware_carla_scenario.traffic import LaneChangeDirection
+
+    entity, _client = _entity()
+    assert entity.change_lane(None, LaneChangeDirection.LEFT) is True  # type: ignore[arg-type]
