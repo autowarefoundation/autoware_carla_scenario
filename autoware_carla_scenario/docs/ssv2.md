@@ -84,6 +84,15 @@ Where the frameworks differ, the document does what ssv2 does:
   > 10` with a target of 10 m/s) is moved out by 3 % (at least 0.5 km/h).
   ssv2's driver settles on its target; the framework's overshoots a little.
 * An `AccelerationCondition` with no direction is the longitudinal one, signed.
+* A vehicle with no route of the scenario's is routed the way ssv2 drives one:
+  straight on at each junction (the lanelet tagged `turn_direction: straight`,
+  else the first after its own), to where its lanes end or 2 km on. The
+  TrafficManager would pick a way at random. A vehicle that changes lanes is
+  given no such route, which would pull it back from the lane change.
+* A vehicle added during the run (`AddEntityAction`) is driven at its lane's
+  speed limit once it is in, as ssv2 drives one no `SpeedAction` gives a speed.
+* An absolute lane change target may be beside a lane another lane change of
+  the same vehicle takes it to (a change back).
 * A `ParameterCondition` on a parameter that nothing in the scenario sets, and
   no variation changes, is compared once, when the document is made.
 * `<entity>.currentMinimumRiskManeuverState.state` of an entity Autoware does
@@ -131,7 +140,7 @@ is an ssv2 NPC where the scenario has Autoware drive it.
 | scenario | ssv2 | framework |
 | --- | --- | --- |
 | `RoutingAction.FollowTrajectoryAction-straight` | passes | passes |
-| `all-in-one` | passes | passes |
+| `all-in-one` | passes | fails |
 | `cut_in`, 4 cases | pass | time out |
 
 In `cut_in` the NPC's lane is a dead end on this map. ssv2 drives it to the
@@ -142,4 +151,9 @@ framework waits for it, so the end condition is never met.
 
 `all-in-one` is ssv2's own self-test; its counters, priorities, custom
 commands and Autoware's maneuver state are left out (with errors), and the
-rest converts.
+rest converts. Every entity takes the way it takes in ssv2, and `vehicle-2`
+and the ego keep within a few metres of their ssv2 positions. `vehicle-1`
+starts a lane change into a lane that ends, and a second lane change, which
+overrides the first while it is under way, takes it back: ssv2 turns back,
+while the TrafficManager carries the first one out. The vehicle stops before
+the dead end, and the scenario's standstill check fails it.

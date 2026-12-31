@@ -87,6 +87,8 @@ DEFAULT_TIMEOUT_S = 180.0
 #: How far ahead of a pedestrian's spawn ssv2's default walk along its lane is
 #: routed (m).
 _WALK_AHEAD_M = 300.0
+#: How far on ssv2's way straight on a vehicle with no route is routed.
+_STRAIGHT_ROUTE_M = 2000.0
 
 _RULES = {
     "lessThan": "less_than",
@@ -1200,7 +1202,33 @@ class _Translation:
         graph = self.geometry.graph(f"a lane change to lanelet {target}")
         start = self.geometry.lanelet(model.spawn.lanelet_id, "a lane change")
         frontier, seen = [(start, 0.0)], {start.id}
-        while frontier:
+        # The lanes its other lane changes send it to: a lane change may
+        # take it back from one of them.
+        later = []
+        for other in self._lane_change_targets(actor or ""):
+            if other == target or other in seen:
+                continue
+            try:
+                later.append(self.geometry.lanelet(other, "a lane change"))
+            except Unsupported:
+                continue
+            seen.add(other)
+        while frontier or later:
+            if not frontier:
+                lanelet = later.pop(0)
+                for side, neighbours in (
+                    ("left", (graph.left(lanelet), graph.adjacentLeft(lanelet))),
+                    ("right", (graph.right(lanelet), graph.adjacentRight(lanelet))),
+                ):
+                    if any(n is not None and n.id == target for n in neighbours):
+                        self.info(
+                            path,
+                            f"lanelet {target} is to the {side} of lanelet "
+                            f"{lanelet.id}, which another lane change of {actor} "
+                            "takes it to",
+                        )
+                        return side
+                continue
             lanelet, distance = frontier.pop(0)
             for side, neighbours in (
                 ("left", (graph.left(lanelet), graph.adjacentLeft(lanelet))),
@@ -1223,6 +1251,27 @@ class _Translation:
             f"lanelet {target} is beside no lane {actor} drives on from lanelet {start.id}"
         )
 
+    def _lane_change_targets(self, actor: str) -> list[int]:
+        """The lanelets *actor*'s lane changes with an absolute target send it
+        to, in the scenario's order."""
+        targets: list[int] = []
+        for group in _walk(child(self.root, "Storyboard"), "ManeuverGroup"):
+            actors = [
+                self._safe_text(attr(e, "entityRef"))
+                for e in children(child(group, "Actors"), "EntityRef")
+            ]
+            if actor not in actors:
+                continue
+            for change in _walk(group, "LaneChangeAction"):
+                kind, target = choice(child(change, "LaneChangeTarget"))
+                if kind != "AbsoluteTargetLane":
+                    continue
+                try:
+                    targets.append(int(self.values.number(attr(target, "value"))))
+                except (Unsupported, TypeError, ValueError):
+                    continue
+        return targets
+
     # ---------------------------------------------------------- the storyboard
 
     def _storyboard(self) -> None:
@@ -1241,6 +1290,7 @@ class _Translation:
             self._reset()
             self._init()
             self._stories()
+            self._added_speeds()
             learned = (dict(self.action_ids), dict(self.event_ids))
             elements = {
                 k: {n: list(i) for n, i in v.items()}
@@ -1264,6 +1314,7 @@ class _Translation:
         self._reset()
         self._init()
         self._stories()
+        self._added_speeds()
         self._stop_trigger()
 
     def _reset(self) -> None:
@@ -1349,6 +1400,8 @@ class _Translation:
                 except Unsupported as why:
                     self.warn(path, f"left out: {why}")
         self._default_speeds()
+        for name in list(self.entities):
+            self._straight_route(name, None)
 
     def _init_private(self, name: str, action: Node, path: str) -> None:
         from ..authoring.models import GoalSpec, SpawnSpec, SValue  # noqa: PLC0415
@@ -1462,6 +1515,152 @@ class _Translation:
                 path,
                 f"not given a speed: driven at the speed limit, {limit:g} km/h, as ssv2 does",
             )
+
+    def _added_speeds(self) -> None:
+        """A vehicle the scenario adds during the run (``AddEntityAction``)
+        is driven at its lane's speed limit from then, as ssv2 drives one no
+        SpeedAction has given a speed (:meth:`_default_speeds`): the framework
+        brings it in standing, off its driver, until it is given one.  Its
+        speed is set once it is spawned; a SpeedAction later takes over."""
+        from ..authoring.models import ActionNode  # noqa: PLC0415
+
+        names = {e.id: name for name, e in self.entities.items()}
+        for spawn in [a for a in self.actions if a.type == "spawn"]:
+            name = names.get(spawn.actor or "")
+            if name is None:
+                continue
+            entity = self.entities[name]
+            if entity.kind not in ("vehicle", "motorcycle", "bicycle"):
+                continue
+            path = f"Storyboard/{name}/AddEntityAction"
+            try:
+                limit = self.geometry.speed_limit_kmh(int(spawn.params["lanelet_id"]))
+            except Unsupported as why:
+                self.warn(
+                    path,
+                    "not given a speed, so ssv2 takes it along its lane at the speed "
+                    f"limit; it stands where it is added: {why}",
+                )
+                continue
+            self.actions.append(
+                ActionNode(
+                    id=self._action_id(f"{name}_added_speed"),
+                    type="set_speed",
+                    title=f"ssv2's default speed once added ({name})",
+                    actor=entity.id,
+                    params={"target_speed_kmh": limit},
+                    trigger=_node(
+                        "action_state", action=spawn.id, state="completeState"
+                    ),
+                    phase="pre_tick",
+                )
+            )
+            self.info(
+                path,
+                f"added during the run: driven at the speed limit, {limit:g} km/h, "
+                "once it is in, as ssv2 does",
+            )
+            self._straight_route(name, spawn.id)
+
+    def _straight_route(self, name: str, spawned_by: Optional[str]) -> None:
+        """Route a vehicle no route of the scenario's moves the way ssv2 drives
+        one: straight on at each junction -- the lanelet tagged
+        ``turn_direction: straight``, else the first after its own
+        (``HdMapUtils::getFollowingLanelets``) -- to where its lanes end, or
+        :data:`_STRAIGHT_ROUTE_M` on.  The TrafficManager would pick a way at
+        random, and stop short of a dead end; on a route it drives to its
+        end and stops there, as ssv2's vehicle does at a dead end.
+
+        Left alone: the ego Autoware drives, a vehicle a route, trajectory or
+        lane change of the scenario's moves (a fixed route would pull it back
+        from a lane change), and one whose lanes do not branch or end within
+        reach.  *spawned_by*: the spawn action that brings it in during the
+        run, after which it is routed."""
+        from ..authoring.models import ActionNode  # noqa: PLC0415
+
+        entity = self.entities[name]
+        model = self.models[entity.id]
+        if entity.kind not in ("ego", "vehicle", "motorcycle", "bicycle"):
+            return
+        if entity.kind == "ego" and model.driven_by == "autoware":
+            return
+        if not model.spawn.lanelet_id or model.goal is not None:
+            return
+        if any(a.type == "routing" and a.actor == entity.id for a in self.actions):
+            return  # routed by the scenario from the start
+        if spawned_by is None and model.spawn.hidden:
+            return  # routed once it is brought in
+        path = f"Storyboard/{name}"
+        if self._moved_later(
+            name,
+            ("AcquirePositionAction", "AssignRouteAction", "FollowTrajectoryAction"),
+        ):
+            return
+        if self._moved_later(name, ("LaneChangeAction",)):
+            self.info(
+                path,
+                "ssv2 drives it straight on at junctions; it changes lanes, so it "
+                "is given no route, and its driver picks its way at a junction",
+            )
+            return
+        try:
+            graph = self.geometry.graph("ssv2's way straight on")
+            lanelet = self.geometry.lanelet(
+                model.spawn.lanelet_id, "ssv2's way straight on"
+            )
+        except Unsupported:
+            return
+        ids, ahead, branched = [int(lanelet.id)], 0.0, []
+        while ahead < _STRAIGHT_ROUTE_M:
+            following = list(graph.following(lanelet, False))
+            if not following:
+                break
+            straight = [
+                ll
+                for ll in following
+                if "turn_direction" in ll.attributes
+                and ll.attributes["turn_direction"] == "straight"
+            ]
+            # Round a loop again and again, as ssv2 does, as far as it is routed.
+            lanelet = straight[0] if straight else following[0]
+            if len(following) > 1:
+                branched.append(int(lanelet.id))
+            ids.append(int(lanelet.id))
+            ahead += self.geometry.length(lanelet)
+        ends = not list(graph.following(lanelet, False))
+        if not branched and not ends:
+            return
+        goal_s = max(0.0, self.geometry.length(lanelet) - 1.0)
+        self.actions.append(
+            ActionNode(
+                id=self._action_id(f"{name}_straight_on"),
+                type="routing",
+                title=f"ssv2's way straight on ({name})",
+                actor=entity.id,
+                params={
+                    "path_source": "goal",
+                    "goal_lanelet_id": int(lanelet.id),
+                    "goal_s": round(goal_s, 3),
+                    "waypoint_lanelet_ids": branched,
+                    "mode": "driver",
+                },
+                trigger=(
+                    None
+                    if spawned_by is None
+                    else _node("action_state", action=spawned_by, state="completeState")
+                ),
+                phase="init" if spawned_by is None else "pre_tick",
+            )
+        )
+        self.info(
+            path,
+            "no route of its own: routed straight on at junctions, as ssv2 drives it, "
+            + (
+                f"to where its lane ends on lanelet {lanelet.id}"
+                if ends
+                else f"{ahead:.0f} m on, to lanelet {lanelet.id}"
+            ),
+        )
 
     def _walk_the_lane(self, name: str, limit_kmh: float) -> Any:
         from ..authoring.models import ActionNode  # noqa: PLC0415

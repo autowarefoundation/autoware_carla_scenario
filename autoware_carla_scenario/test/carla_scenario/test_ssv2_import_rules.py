@@ -390,3 +390,156 @@ def test_a_boolean_parameter_reads_in_an_expression() -> None:
         ]
     )
     assert values.read("$e").value is False
+
+
+def test_a_vehicle_with_no_route_is_routed_straight_on_as_ssv2_drives() -> None:
+    c = _convert(_base())
+    assert _errors(c) == []
+    routes = {
+        a.actor: dict(a.params) for a in c.document.actions if a.type == "routing"
+    }
+    # On Nishishinjuku lanelet 183 leads, straight on at the junction after
+    # it (371), to a lane that ends (105).
+    for actor in ("ego", "npc"):
+        assert routes[actor]["goal_lanelet_id"] == 105
+        assert routes[actor]["waypoint_lanelet_ids"] == [371]
+    assert validate_document(c.document).errors == ()
+
+
+def test_a_vehicle_that_changes_lanes_is_given_no_route() -> None:
+    tree = _base()
+    change = {
+        "PrivateAction": {
+            "LateralAction": {
+                "LaneChangeAction": {
+                    "LaneChangeActionDynamics": {
+                        "dynamicsDimension": "distance",
+                        "dynamicsShape": "cubic",
+                        "value": 20,
+                    },
+                    "LaneChangeTarget": {
+                        "RelativeTargetLane": {"entityRef": "npc", "value": 1}
+                    },
+                }
+            }
+        }
+    }
+    when = _condition(
+        {
+            "ByValueCondition": {
+                "SimulationTimeCondition": {"value": 3, "rule": "greaterThan"}
+            }
+        }
+    )
+    _story(tree)["Act"].append(
+        _act("change", "npc", [_event("change", [when], change)])
+    )
+    c = _convert(tree)
+    routed = {a.actor for a in c.document.actions if a.type == "routing"}
+    assert "npc" not in routed and "ego" in routed
+
+
+def test_a_vehicle_added_during_the_run_drives_at_the_limit_once_in() -> None:
+    tree = _base()
+    privates = tree["OpenSCENARIO"]["Storyboard"]["Init"]["Actions"]["Private"]
+    tree["OpenSCENARIO"]["Storyboard"]["Init"]["Actions"]["Private"] = [
+        p for p in privates if p["entityRef"] != "npc"
+    ]
+    add = {
+        "GlobalAction": {
+            "EntityAction": {
+                "entityRef": "npc",
+                "AddEntityAction": {
+                    "Position": {
+                        "LanePosition": {
+                            "roadId": "",
+                            "laneId": "183",
+                            "s": 70,
+                            "offset": 0,
+                        }
+                    }
+                },
+            }
+        }
+    }
+    when = _condition(
+        {
+            "ByValueCondition": {
+                "SimulationTimeCondition": {"value": 5, "rule": "greaterThan"}
+            }
+        }
+    )
+    _story(tree)["Act"].append(_act("add", "npc", [_event("add", [when], add)]))
+    c = _convert(tree)
+    assert _errors(c) == []
+    (spawn,) = [a for a in c.document.actions if a.type == "spawn"]
+    after = [
+        a
+        for a in c.document.actions
+        if a.actor == "npc"
+        and a.trigger is not None
+        and a.trigger.type == "action_state"
+    ]
+    assert {a.type for a in after} == {"set_speed", "routing"}
+    for a in after:
+        assert a.trigger is not None
+        assert a.trigger.params == {"action": spawn.id, "state": "completeState"}
+    (speed,) = [a for a in after if a.type == "set_speed"]
+    assert speed.params["target_speed_kmh"] > 0
+    assert validate_document(c.document).errors == ()
+
+
+def test_a_lane_change_back_is_beside_the_lane_another_one_goes_to() -> None:
+    from autoware_carla_scenario.ssv2.convert import _Geometry
+
+    geometry = _Geometry(NISHISHINJUKU)
+    graph = geometry.graph("a test")
+    right = graph.right(geometry.lanelet(183, "a test")) or graph.left(
+        geometry.lanelet(183, "a test")
+    )
+    assert right is not None
+    side_there = "right" if graph.right(geometry.lanelet(183, "a test")) else "left"
+    back = "left" if side_there == "right" else "right"
+
+    def change(lane: int, s: float) -> dict[str, Any]:
+        return {
+            "PrivateAction": {
+                "LateralAction": {
+                    "LaneChangeAction": {
+                        "LaneChangeActionDynamics": {
+                            "dynamicsDimension": "distance",
+                            "dynamicsShape": "cubic",
+                            "value": 10,
+                        },
+                        "LaneChangeTarget": {"AbsoluteTargetLane": {"value": lane}},
+                    }
+                }
+            }
+        }
+
+    def at(s: float) -> dict[str, Any]:
+        return _condition(
+            {
+                "ByValueCondition": {
+                    "SimulationTimeCondition": {"value": s, "rule": "greaterThan"}
+                }
+            }
+        )
+
+    tree = _base()
+    _story(tree)["Act"].append(
+        _act(
+            "changes",
+            "npc",
+            [
+                _event("there", [at(2)], change(int(right.id), 2)),
+                _event("back", [at(4)], change(183, 4)),
+            ],
+        )
+    )
+    c = _convert(tree)
+    assert _errors(c) == []
+    directions = [
+        a.params["direction"] for a in c.document.actions if a.type == "lane_change"
+    ]
+    assert directions == [side_there, back]
