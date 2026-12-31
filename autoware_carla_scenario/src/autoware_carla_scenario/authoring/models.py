@@ -2271,6 +2271,10 @@ class RouteSearch(_Node):
             from the route's centreline over the route's first segment, from
             the ego's spawn to the segment's end, as
             ``scenario.route.kerb_offset_m``, for ``sweep.relations`` to read.
+            Each case is also given where each of its route's segments ends,
+            ``scenario.route.segment_ends``, whose elements
+            (``scenario.route.segment_ends[0]``) a relation may read to keep
+            a drawn distance within the road the case's route found.
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)

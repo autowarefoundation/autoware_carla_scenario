@@ -49,6 +49,7 @@ __all__ = [
     "JunctionPathSpec",
     "JunctionSegmentSpec",
     "KERB_OFFSET_KEY",
+    "SEGMENT_ENDS_KEY",
     "KERB_PASS",
     "KERB_SIDE",
     "PASS_SIDES",
@@ -1084,6 +1085,11 @@ KERB_PASS = "kerb_pass"
 #: match the kerb's largest distance from the route's centreline under
 #: (:attr:`RouteSearchSpec.kerb_offset`).
 KERB_OFFSET_KEY = "scenario.route.kerb_offset_m"
+
+#: The case key a route match gives each case where each of its segments
+#: ends, metres from the route's start (:meth:`RouteMatch.to_config`): a
+#: relation reads one element, ``scenario.route.segment_ends[i]`` (#4551).
+SEGMENT_ENDS_KEY = "scenario.route.segment_ends"
 
 
 @dataclass(frozen=True)
