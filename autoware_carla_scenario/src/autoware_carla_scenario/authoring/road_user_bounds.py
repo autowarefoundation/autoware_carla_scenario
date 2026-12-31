@@ -32,6 +32,8 @@ __all__ = [
     "BOUND_PARAMETERS",
     "EGO_DECEL_PARAMETER",
     "EGO_PACE_DECEL_PARAMETER",
+    "EGO_ACCEL_PARAMETER",
+    "EGO_PACE_ACCEL_PARAMETER",
     "KINDS",
     "LATERAL",
     "bounds_of_document",
@@ -62,9 +64,21 @@ EGO_DECEL_PARAMETER = "ego_decel_max_mps2"
 #: slow-down (to a stop, a lower limit ahead): the driver's
 #: ``limits.pace_decel_mps2``, where a document gives one.
 EGO_PACE_DECEL_PARAMETER = "ego_pace_decel_mps2"
+#: The parameter whose max is the hardest the ego plans to accelerate: the
+#: driver's ``limits.max_accel_mps2``, where a document gives one.
+EGO_ACCEL_PARAMETER = "ego_accel_max_mps2"
+#: The parameter whose value is how hard the ego accelerates to its pace
+#: (pulling away, back up to a limit): the driver's
+#: ``limits.pace_accel_mps2``, where a document gives one.
+EGO_PACE_ACCEL_PARAMETER = "ego_pace_accel_mps2"
 BOUND_PARAMETERS = frozenset(
     {f"{kind}_{field}" for kind in KINDS for field, _ in BOUNDS}
-    | {EGO_DECEL_PARAMETER, EGO_PACE_DECEL_PARAMETER}
+    | {
+        EGO_DECEL_PARAMETER,
+        EGO_PACE_DECEL_PARAMETER,
+        EGO_ACCEL_PARAMETER,
+        EGO_PACE_ACCEL_PARAMETER,
+    }
 )
 
 

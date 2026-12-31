@@ -65,7 +65,9 @@ from ..hydra_override import (
 )
 from .models import ScenarioDocument
 from .road_user_bounds import (
+    EGO_ACCEL_PARAMETER,
     EGO_DECEL_PARAMETER,
+    EGO_PACE_ACCEL_PARAMETER,
     EGO_PACE_DECEL_PARAMETER,
     bounds_of_document,
 )
@@ -132,7 +134,10 @@ def preview_policy_settings(document: ScenarioDocument) -> dict[str, Any]:
     document gives it: the max of its ``ego_decel_max_mps2`` parameter (an
     ego standing in for a stack that brakes no harder); else the driver's own.
     And how hard it brakes for an ordinary slow-down, ``limits.pace_decel_mps2``:
-    the value of its ``ego_pace_decel_mps2`` parameter, where given.
+    the value of its ``ego_pace_decel_mps2`` parameter, where given. Likewise
+    up: ``limits.max_accel_mps2`` from the max of ``ego_accel_max_mps2``, and
+    ``limits.pace_accel_mps2`` (how hard it pulls away to its pace) from the
+    value of ``ego_pace_accel_mps2``.
 
     And what other road users may do, ``road_users``: the bounds the
     document's parameters give, by kind (:mod:`.road_user_bounds`).
@@ -189,6 +194,8 @@ def preview_policy_settings(document: ScenarioDocument) -> dict[str, Any]:
     for name, setting, end in (
         (EGO_DECEL_PARAMETER, "max_decel_mps2", "max"),
         (EGO_PACE_DECEL_PARAMETER, "pace_decel_mps2", "default"),
+        (EGO_ACCEL_PARAMETER, "max_accel_mps2", "max"),
+        (EGO_PACE_ACCEL_PARAMETER, "pace_accel_mps2", "default"),
     ):
         parameter = given.get(name)
         if parameter is None:

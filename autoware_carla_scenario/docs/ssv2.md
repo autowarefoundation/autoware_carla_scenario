@@ -137,6 +137,10 @@ Where the frameworks differ, the document does what ssv2 does:
   driver takes as `limits.max_decel_mps2` and `limits.pace_decel_mps2`. The
   driver's own (4.0 and 1.5) braked 1.5 m/s² for a stopped car ahead where
   Autoware brakes under 1.
+* Acceleration likewise: a document may give `ego_accel_max_mps2` (its max is
+  the driver's `limits.max_accel_mps2`) and `ego_pace_accel_mps2` (its value is
+  `limits.pace_accel_mps2`, how hard the ego pulls away to its pace). The
+  conversion leaves them out; the driver's own are 2.0 and 1.5.
 
 ## What the conversion says
 

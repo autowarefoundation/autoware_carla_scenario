@@ -1004,3 +1004,25 @@ def test_the_ego_brakes_no_harder_than_the_document_s_bound() -> None:
     )
     limits = preview.preview_policy_settings(doc)["config"]["limits"]
     assert limits["pace_decel_mps2"] == 1.0
+
+
+def test_the_ego_accelerates_no_harder_than_the_document_s_bound() -> None:
+    """``ego_accel_max_mps2``'s max and ``ego_pace_accel_mps2``'s value are the
+    driver's acceleration bound and pace; without them the driver keeps its own."""
+    from autoware_carla_scenario.authoring.models import DocumentParameter
+
+    doc = new_document()
+    limits = preview.preview_policy_settings(doc)["config"]["limits"]
+    assert "max_accel_mps2" not in limits
+    assert "pace_accel_mps2" not in limits
+    doc.parameters += [
+        DocumentParameter(
+            name="ego_accel_max_mps2", default=1.0, min=0.0, max=1.5, unit="m/s^2"
+        ),
+        DocumentParameter(
+            name="ego_pace_accel_mps2", default=1.0, min=0.0, max=1.5, unit="m/s^2"
+        ),
+    ]
+    limits = preview.preview_policy_settings(doc)["config"]["limits"]
+    assert limits["max_accel_mps2"] == 1.5
+    assert limits["pace_accel_mps2"] == 1.0
