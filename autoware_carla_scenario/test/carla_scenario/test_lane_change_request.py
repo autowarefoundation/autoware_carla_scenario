@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import math
+from types import SimpleNamespace
 from typing import Any, Optional
 
 import pytest
@@ -1146,3 +1147,241 @@ def test_a_vehicle_not_ticked_yet_is_adopted_and_released() -> None:
     assert 42 in backend._emergencies
     assert 42 in backend._released
     assert tm.lights and tm.signs
+
+
+class TestRefusedLaneChange:
+    """A lane change the vehicle refuses -- ``change_lane`` answers ``False``
+    -- is never settled: the run ends on the next tick, holding the vehicle's
+    lateral domain for its trigger's tick alone, so a later lateral action on
+    it does not conflict (#2898)."""
+
+    def test_the_traffic_manager_answers_whether_it_took_the_request(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        run = _Run()
+        assert (
+            run.backend.change_lane(run.entity, run.world, LaneChangeDirection.LEFT)
+            is True
+        )
+        # Asked for after some driving: taken up, whatever is there then.
+        assert (
+            run.backend.change_lane(
+                run.entity, run.world, LaneChangeDirection.RIGHT, 10.0, 0.0
+            )
+            is True
+        )
+        run = _Run()
+        assert (
+            run.backend.change_lane(run.entity, run.world, LaneChangeDirection.RIGHT)
+            is False
+        )
+        run = _Run()
+        monkeypatch.setattr(
+            run.world.map,
+            "get_waypoint",
+            lambda location, **kwargs: _OncomingWaypoint(
+                location.y, location.x, run.world.map.lane_change
+            ),
+        )
+        assert (
+            run.backend.change_lane(
+                run.entity, run.world, LaneChangeDirection.LEFT, 0.0, 40.0
+            )
+            is False
+        )
+
+    def test_no_actor_or_no_traffic_manager_is_refused(self) -> None:
+        run = _Run()
+        assert (
+            run.backend.change_lane(
+                _Vehicle(None),  # type: ignore[arg-type]
+                run.world,
+                LaneChangeDirection.LEFT,
+            )
+            is False
+        )
+        assert (
+            TrafficManagerBackend().change_lane(
+                run.entity, run.world, LaneChangeDirection.LEFT
+            )
+            is False
+        )
+
+    def test_the_none_backend_refuses(self) -> None:
+        run = _Run()
+        assert (
+            NullTrafficBackend().change_lane(
+                run.entity, run.world, LaneChangeDirection.LEFT
+            )
+            is False
+        )
+
+    def test_a_driven_vehicle_passes_its_backends_answer_on(self) -> None:
+        run = _Run()
+        entity = _Driven(run.actor, run.backend)
+        assert entity.change_lane(run.world, LaneChangeDirection.LEFT) is True
+        assert entity.change_lane(run.world, LaneChangeDirection.RIGHT) is False
+
+    def test_an_ego_driven_by_its_own_stack_refuses(self) -> None:
+        from autoware_carla_scenario.entity.externally_driven import (
+            ExternallyDrivenEgo,
+        )
+
+        assert (
+            ExternallyDrivenEgo().change_lane(None, LaneChangeDirection.LEFT)  # type: ignore[arg-type]
+            is False
+        )
+
+    @pytest.mark.parametrize("backend", ["none", "no_lane", "external"])
+    def test_a_refused_lane_change_ends_and_frees_the_lane(
+        self, backend: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from autoware_carla_scenario import LaneChoice
+        from autoware_carla_scenario.actions.base import control_holder
+        from autoware_carla_scenario.entity.externally_driven import (
+            ExternallyDrivenEgo,
+        )
+
+        run = _Run()
+        entity: Any
+        if backend == "external":
+            entity = ExternallyDrivenEgo()
+        else:
+            entity = _Driven(
+                run.actor,
+                NullTrafficBackend() if backend == "none" else run.backend,  # type: ignore[arg-type]
+            )
+        direction = (
+            LaneChangeDirection.RIGHT
+            if backend == "no_lane"
+            else LaneChangeDirection.LEFT
+        )
+        register_entity("npc", entity)
+        try:
+            action = LaneChangeAction("npc", direction)
+            with caplog.at_level(logging.WARNING):
+                action.tick(run.world, 0.0)
+            assert caplog.text  # the refusal is warned of where it is made
+            assert control_holder("npc", ControlDomain.LATERAL, 0.0) is not None
+            assert control_holder("npc", ControlDomain.LATERAL, 0.05) is None
+            action.tick(run.world, 0.05)
+            assert action.state is ActionState.COMPLETE
+            # A later lateral action takes the lane without a conflict.
+            later = LaneChangeAction("npc", LaneChoice.KEEP)
+            later.tick(run.world, 0.2)
+            assert later.state is ActionState.START_TRANSITION
+        finally:
+            unregister_entity("npc")
+
+    def test_an_accepted_lane_change_still_holds_the_lane(self) -> None:
+        from autoware_carla_scenario.actions.base import control_holder
+
+        run = _Run()
+        register_entity("npc", _Driven(run.actor, run.backend))
+        try:
+            action = LaneChangeAction(
+                "npc", LaneChangeDirection.LEFT, start_after_m=40.0
+            )
+            for tick in range(5):
+                action.tick(run.world, 0.05 * tick)
+            assert len(run.backend._lane_change_requests) == 1
+            assert action.state is ActionState.RUNNING
+            assert control_holder("npc", ControlDomain.LATERAL, 0.25) is not None
+        finally:
+            unregister_entity("npc")
+
+    def test_an_entity_that_answers_nothing_is_waited_on(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only ``False`` is a refusal: an entity whose ``change_lane`` returns
+        nothing is waited on, as before."""
+        from autoware_carla_scenario.actions import lane_change as lane_change_module
+
+        class _Silent:
+            def change_lane(self, *args: Any) -> None:
+                return None
+
+        silent = _Silent()
+        monkeypatch.setattr(lane_change_module, "find_vehicle_entity", lambda _: silent)
+        action = LaneChangeAction("npc", LaneChangeDirection.LEFT)
+        awaits = action._until
+        action.execute(None)  # type: ignore[arg-type]
+        assert action._until is awaits
+
+    def test_a_given_until_is_kept_when_refused(self) -> None:
+        run = _Run()
+        register_entity("npc", _Driven(run.actor, NullTrafficBackend()))  # type: ignore[arg-type]
+        try:
+            until = _Never()
+            action = LaneChangeAction("npc", LaneChangeDirection.LEFT, until=until)
+            action.tick(run.world, 0.0)
+            assert action._until is until
+        finally:
+            unregister_entity("npc")
+
+
+class TestSumoAnswers:
+    """The SUMO backend answers whether it took a lane change up (#2898),
+    without a SUMO: its TraCI is a stand-in."""
+
+    @staticmethod
+    def _backend(monkeypatch: pytest.MonkeyPatch, *, lane: bool = True) -> Any:
+        from unittest.mock import MagicMock
+
+        from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+        from autoware_carla_scenario.traffic.sumo.config import SumoBackendConfig
+
+        backend = SumoTrafficBackend(SumoBackendConfig(scenario_vehicles="sumo"))
+        backend._running = True
+        backend._traci = MagicMock()
+        vehicle = backend._traci.vehicle
+        vehicle.getLaneIndex.return_value = 0
+        vehicle.getDistance.return_value = 0.0
+        vehicle.getLaneChangeMode.return_value = 0
+        vehicle.getRoadID.return_value = "e0"
+        vehicle.getLaneID.return_value = "e0_0"
+        monkeypatch.setattr(backend, "_lane_exists", lambda *args, **kwargs: lane)
+        monkeypatch.setattr(backend, "_lane_change_allowed", lambda *args: True)
+        return backend
+
+    def test_a_vehicle_it_drives_with_a_lane_that_way_is_taken_up(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        backend = self._backend(monkeypatch)
+        entity = SimpleNamespace(actor=None)
+        backend._driven["v0"] = entity
+        assert backend.change_lane(entity, None, LaneChangeDirection.LEFT) is True
+        backend._traci.vehicle.changeLane.assert_called_once()
+        # After some driving: taken up, whatever is there then.
+        assert (
+            backend.change_lane(entity, None, LaneChangeDirection.LEFT, 10.0, 0.0)
+            is True
+        )
+
+    def test_no_lane_that_way_is_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        backend = self._backend(monkeypatch, lane=False)
+        entity = SimpleNamespace(actor=None)
+        backend._driven["v0"] = entity
+        assert backend.change_lane(entity, None, LaneChangeDirection.LEFT) is False
+        backend._traci.vehicle.changeLane.assert_not_called()
+        # Stretched from now on: dropped at once.
+        assert (
+            backend.change_lane(entity, None, LaneChangeDirection.LEFT, 0.0, 30.0)
+            is False
+        )
+        assert backend._lane_change_requests == {}
+
+    def test_a_mesoscopic_vehicle_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        backend = self._backend(monkeypatch)
+        entity = SimpleNamespace(actor=None)
+        backend._meso_entities["m0"] = entity
+        assert backend.change_lane(entity, None, LaneChangeDirection.LEFT) is False
+
+    def test_a_vehicle_it_does_not_drive_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        backend = self._backend(monkeypatch)
+        entity = SimpleNamespace(actor=None)
+        assert backend.change_lane(entity, None, LaneChangeDirection.LEFT) is False

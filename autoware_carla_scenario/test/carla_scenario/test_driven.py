@@ -585,8 +585,9 @@ class TestTheActionDelegates:
         class _Recording(_Vehicle):
             def change_lane(  # noqa: ANN001
                 self, world, direction, start_after_m=0.0, lane_change_length_m=0.0
-            ) -> None:
+            ) -> bool:
                 asked.append(direction)
+                return True
 
             def lane_change_finished(self, world) -> bool:  # noqa: ANN001
                 return True

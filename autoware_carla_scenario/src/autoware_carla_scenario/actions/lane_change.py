@@ -61,6 +61,10 @@ class LaneChangeAction(BaseAction):
       * a backend that cannot change lane (the ``none`` backend, or SUMO for a
         vehicle it does not drive) logs a warning and does nothing.
 
+      Each answers whether it took the request up
+      (:meth:`~autoware_carla_scenario.traffic.TrafficBackend.change_lane`);
+      one refused ends the run on its trigger's tick (below).
+
     * An ego driven by a stack of its own (an
       :class:`~autoware_carla_scenario.entity.externally_driven.ExternallyDrivenEgo`:
       Autoware, an external driver policy, ROS 2 nodes) refuses: the stack
@@ -73,7 +77,11 @@ class LaneChangeAction(BaseAction):
     actor can react to; ``done`` would fire while the car is still straddling
     the line.  With no such vehicle in the world there is nothing to settle:
     a run on the default *until* ends, holding the vehicle's lateral domain
-    for its trigger's tick alone, not for the rest of the run (#2898).  A
+    for its trigger's tick alone, not for the rest of the run (#2898).  So
+    does a lane change the vehicle refuses (``change_lane`` answers
+    ``False``: an ego driven by its own stack, a backend that cannot change
+    lane, a vehicle SUMO simulates mesoscopically, one with no lane that way
+    when it is to cross at once), which nothing would settle either.  A
     vehicle whose actor was destroyed (a traffic backend removed it) is gone,
     and the same: one warning and no command when it fires, and a run on the
     default *until* that it is destroyed during ends on the next tick (#4405).
@@ -307,9 +315,15 @@ class LaneChangeAction(BaseAction):
         if start_after_m > 0.0 and self._lane_ends_before(world, start_after_m):
             self._no_lane_change()
             return
-        entity.change_lane(
+        accepted = entity.change_lane(
             world, self._direction, start_after_m, self._lane_change_length_m
         )
+        if accepted is False:
+            # Refused (warned of where it was refused): an ego driven by its
+            # own stack, a backend that cannot change lane, a vehicle with no
+            # lane that way.  Nothing will settle, as with no vehicle (#2898).
+            # Anything but False (an entity that reports nothing) waits.
+            self._no_lane_change()
 
     def _no_lane_change(self) -> None:
         """No lane change to settle: the run ends rather than wait for ever,

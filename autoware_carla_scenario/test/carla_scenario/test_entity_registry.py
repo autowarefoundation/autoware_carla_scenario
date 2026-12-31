@@ -355,8 +355,8 @@ class _Despawnable(BackendDriven):
         self.speeds: list[float] = []
         self.turns = 0
 
-    def change_lane(self, world: object, *args: object, **kwargs: object) -> None:
-        pass
+    def change_lane(self, world: object, *args: object, **kwargs: object) -> bool:
+        return True
 
     def lane_change_finished(self, world: object) -> bool:
         return False

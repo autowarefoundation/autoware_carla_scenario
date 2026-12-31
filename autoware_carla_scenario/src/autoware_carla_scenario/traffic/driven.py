@@ -145,10 +145,11 @@ class BackendDriven(DrivenEntity):
         direction: LaneChangeDirection,
         start_after_m: float = 0.0,
         lane_change_length_m: float = 0.0,
-    ) -> None:
-        """Move one lane in *direction*."""
+    ) -> bool:
+        """Move one lane in *direction*; whether the backend took the request
+        up (:meth:`TrafficBackend.change_lane`)."""
         entity: DrivenEntity = self
-        self._resolve_backend().change_lane(
+        return self._resolve_backend().change_lane(
             entity, world, direction, start_after_m, lane_change_length_m
         )
 
