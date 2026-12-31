@@ -86,6 +86,23 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
   `partitions`, `authoring.registry.is_checked`, `web_guard`, `web_origin` and
   `serve_cli.add_bind_arguments` -- is removed with them.
 
+## Scenario documents read dates, `=` and `<<` as text
+
+A scenario document reads an unquoted date or date and time, such as
+`2026-01-01`, `2026-12-31 10:00:00` or `2026-12-31T10:00:00Z`, as the string
+as written, as YAML 1.2 does (#4587,
+[Save Draft vs Export Wheelhouse](scenario_editor.md#save-draft-vs-export-wheelhouse)).
+YAML 1.1 read it as a date, which a text field such as `title` refused. So is
+an unquoted `=`, and a `<<` that is a value or an item rather than a merge
+key; YAML 1.1 refused both. A `<<` key still merges, and `!!timestamp` still
+makes a date.
+
+No field holds a date, but two things now load differently. A date in a
+free-form `params` value used to load as a date and is now the text. An
+impossible date such as `2026-13-45`, which used to be refused as a YAML
+error, now loads as the text too; only `!!timestamp 2026-13-45` is still
+refused. Nothing needs quoting: what the framework writes reads as before.
+
 ## T4Scenes can hold sensor data
 
 Off by default, so nothing changes unless it is asked for: a run's LiDAR sweeps
@@ -231,13 +248,6 @@ as text, and a sweep's `values` refused it as not a number. A text value
 spelled that way, such as an id `1e3`, must now be quoted (`'1e3'`). The editor
 quotes such text from this release on, but drafts saved before it may hold it
 unquoted; quote it.
-
-Dates are text as in YAML 1.2 (#4587): an unquoted `2026-01-01`,
-`2026-12-31 10:00:00` or `2026-12-31T10:00:00Z` is the string as written,
-where YAML 1.1 read it as a date that a text field such as `title` refused.
-So is an unquoted `=`, and a `<<` that is a value or an item rather than a
-merge key; YAML 1.1 refused both. A `<<` key still merges, and `!!timestamp`
-still makes a date. No field holds a date, so there is nothing to change.
 
 A mapping that gives a key twice -- a second `trigger:` or `fail:`, which
 YAML 1.1 readers let replace the first without a word -- is now refused with

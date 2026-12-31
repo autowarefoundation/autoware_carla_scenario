@@ -214,6 +214,9 @@ class DocumentDumper(_SafeDumper):  # type: ignore[misc,valid-type]
     ``09``, ``0o17`` and ``1e3``.  Written plain, they would come back as 9,
     15 and 1000.0.  A float is written as PyYAML writes it, with a dot before
     any exponent (``1.0e-07``), which both rule sets read as a float.
+    Dates, ``=`` and ``<<`` are quoted by the YAML 1.1 resolvers it inherits,
+    which :class:`DocumentLoader` drops (#4587); that keeps what it writes
+    reading as text in PyYAML's own loader, OmegaConf and releases before it.
     """
 
 
