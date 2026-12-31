@@ -431,16 +431,28 @@ Septentrio receiver streams SBF:
 gnss:
   url: tcp://0.0.0.0:28784?listen
   codec: sbf
+  options: {epoch: 0.1}        # date each block with its epoch's time of week
   messages:
     - name: PVTGeodetic
       period: 0.1
       fields: {mode: 4, latitude: $latitude_rad, longitude: $longitude_rad,
                height: $altitude, vn: $velocity_north, ve: $velocity_east,
                vu: $velocity_up}
+    - name: PosCovGeodetic
+      period: 0.1
+      fields: {mode: 4, cov_latlat: 0.0025, cov_lonlon: 0.0025, cov_hgthgt: 0.01}
     - name: AttEuler
       period: 0.1
       fields: {heading: $heading, pitch: $pitch, roll: $roll}
 ```
+
+`septentrio_gnss_driver` publishes a `NavSatFix` only from a `PVTGeodetic`
+and a `PosCovGeodetic` of the same time of week (`tow`), so stream both at
+the same period. The sbf codec's `epoch` option (seconds) rounds each block's
+defaulted `tow` down to a multiple of it, as a receiver dates the blocks of
+one epoch; without it the two blocks, sent a moment apart, carry different
+times and the driver pairs none. The covariances are in m² (here a 5 cm
+horizontal, 10 cm vertical standard deviation).
 
 or NMEA on a serial port:
 
