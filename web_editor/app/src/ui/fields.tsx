@@ -263,15 +263,27 @@ export function FieldControl(props: {
       const entities = env.doc.entities.filter(
         (e) => !env.entityKinds || actsAs(env.entityKinds, e.kind),
       );
+      const selectors = env.doc.selectors ?? [];
       return (
         <select value={v} onChange={(e) => onChange((e.target as HTMLSelectElement).value || null)}>
           <option value="">— none —</option>
-          {v && !entities.some((e) => e.id === v) ? <option value={v}>{v} (missing)</option> : null}
+          {v && !entities.some((e) => e.id === v) && !selectors.some((s) => s.id === v) ? (
+            <option value={v}>{v} (missing)</option>
+          ) : null}
           {entities.map((e) => (
             <option value={e.id} key={e.id}>
               {e.title ? `${e.title} (${e.id})` : e.id}
             </option>
           ))}
+          {selectors.length ? (
+            <optgroup label="Picked each tick (selectors)">
+              {selectors.map((s) => (
+                <option value={s.id} key={s.id}>
+                  {s.title ? `${s.title} (${s.id})` : s.id}
+                </option>
+              ))}
+            </optgroup>
+          ) : null}
         </select>
       );
     }

@@ -1708,6 +1708,61 @@ straight ahead of it).
   - {id: box, kind: prop, vehicle_type: static.prop.creasedbox01, spawn: {hidden: true}}
   ```
 
+### Entities chosen while it runs: `selectors`
+
+A field of a card or a condition that names an entity (`relative_to`,
+`target`, `entity`, ...) may name a **selector** instead: an entity picked
+again every tick of the run, from the entities a condition leaves. A logical
+scenario then says "the vehicle ahead of the NPC" without fixing which one it
+is -- which a sweep that moves the scenario could not keep.
+
+```yaml
+selectors:
+  - id: ahead_of_npc
+    kinds: [ego, vehicle]            # who it chooses from (default: these)
+    where:                           # a condition tree; $candidate is each one
+      type: any
+      children:
+        - {type: entity_distance, params: {source: npc, target: $candidate, rule: less_than, distance: 20}}
+        - type: all
+          children:
+            - {type: time_headway, params: {entity: npc, target: $candidate, rule: less_than, seconds: 5}}
+            - {type: entity_distance, params: {source: npc, target: $candidate, rule: less_than, distance: 50}}
+    pick: {type: nearest_ahead, of: npc}
+
+actions:
+  - id: npc_follows
+    type: set_relative_speed
+    actor: npc
+    params: {relative_to: ahead_of_npc, delta_kmh: 7.2, continuous: true, max_kmh: 36, otherwise_kmh: 36}
+```
+
+Here the NPC closes on whichever vehicle is ahead of it in its lane, within
+20 m or 5 s (and 50 m), at 2 m/s more than that one, never faster than
+36 km/h, and drives at 36 km/h with none: scenario_simulator_v2's following,
+written out.
+
+* **Candidates**: every entity of `kinds` the case spawns, other than the
+  pick's `of`. Each tick, before any card acts, `where` is checked for each
+  of them -- whether or not it is in the scene, so a condition counting time
+  counts every tick -- and the ones in the scene it holds for are kept.
+* **`pick`**: `nearest_ahead` (the default) takes the one nearest ahead of
+  `of`, bumper to bumper along its lane: the vehicle-ahead measure
+  (`vehicle_ahead_gap_m`) read from `of` rather than the ego. `same_lane:
+  false` counts one in a lane beside it too. `nearest` takes the one nearest
+  `of`, centre to centre; `first` the first in the document's order.
+  `within_m` leaves out one farther than that. A tie goes to the earlier.
+* **None picked** (none left, or `of` not in the scene): the field names an
+  entity not in the scene that tick, and the card or the condition does what
+  it does then. `set_relative_speed`'s `otherwise_kmh` is the target
+  meanwhile; without it nothing is commanded.
+* A selector's id is not an entity's, nor another selector's; `pick.of`
+  names an entity. `$candidate` stands only in a selector's `where`, and an
+  action's `actor` is always an entity. An initialization-phase card cannot
+  read a selector: nothing has been picked before the first tick.
+* The run's log says what each picked, and for how many ticks; each change
+  is in the debug log.
+
 ## Parameters and the grid
 
 A test protocol is a matrix of cases, not one scenario: Euro NCAP's CCRs runs

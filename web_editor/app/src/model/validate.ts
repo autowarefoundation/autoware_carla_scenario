@@ -11,6 +11,7 @@ import {
   type ConditionNode,
   conditionRoots,
   egoStopDepartureIds,
+  entityFieldIds,
   type ScenarioDocument,
   VERDICTS,
   walkConditions,
@@ -373,7 +374,8 @@ function checkAction(
 export function validateDocument(doc: ScenarioDocument, map: LaneletMap | null): Issue[] {
   const out: Issue[] = [];
   if (schema.document_schema) checkSchema(schema.document_schema, doc, "", out);
-  const entityIds = new Set(doc.entities.map((e) => e.id));
+  // A selector stands where an entity may (doc.ts entityFieldIds).
+  const entityIds = entityFieldIds(doc);
   const departures = egoStopDepartureIds(doc);
   const actionIds = new Set([...doc.actions.map((a) => a.id), ...departures]);
   const controllers = new Set<string>(

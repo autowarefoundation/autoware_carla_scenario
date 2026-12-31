@@ -35,7 +35,12 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional, Union
 
-from ..entity_role import EntityRole, canonical_role_name
+from ..entity_role import (
+    EntityRole,
+    canonical_role_name,
+    clear_selected,
+    resolve_selected,
+)
 from ..traffic.driven import BackendDriven
 from .pedestrian_entity import PedestrianEntity
 
@@ -53,7 +58,7 @@ def _key(role_name: Union[EntityRole, str]) -> str:
     :func:`~autoware_carla_scenario.entity_role.canonical_role_name` reads it,
     so ``"ego"`` and ``"hero"`` (in any case) find the ego registered as
     ``"Ego"``, as the actor lookups do (#2271)."""
-    return canonical_role_name(str(role_name))
+    return canonical_role_name(resolve_selected(str(role_name)))
 
 
 def register_entity(role_name: Union[EntityRole, str], entity: Any) -> None:
@@ -196,3 +201,4 @@ def clear_entities() -> None:
     """Drop every registration.  Called by the runner before each scenario."""
     _VEHICLES.clear()
     _PEDESTRIANS.clear()
+    clear_selected()

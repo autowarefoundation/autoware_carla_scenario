@@ -1702,3 +1702,96 @@ class TestClosingRoundABend:
 def _forward(vehicle: _InLane) -> Vector3:
     forward = vehicle.actor.get_transform().get_forward_vector()
     return Vector3(forward.x, forward.y, 0.0)
+
+
+class TestCapAndFallback:
+    """``max_kmh`` caps a relative target; ``otherwise_kmh`` is the target
+    while the reference is not in the scene."""
+
+    def test_the_target_is_capped(self, vehicle: _RecordingVehicle) -> None:
+        action = SetSpeedAction(
+            entity_name="npc1", relative_to="ego", delta_kmh=20.0, max_kmh=45.0
+        )
+
+        _drive(action, _FakeWorld(vehicle, _reference(40.0)), ticks=1)
+
+        assert vehicle.commanded == pytest.approx([45.0])
+
+    def test_without_the_reference_the_fallback_is_commanded(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        action = SetSpeedAction(
+            entity_name="npc1",
+            relative_to="ego",
+            delta_kmh=7.2,
+            continuous=True,
+            otherwise_kmh=36.0,
+        )
+
+        _drive(action, _FakeWorld(vehicle), ticks=2)
+
+        assert vehicle.commanded == pytest.approx([36.0, 36.0])
+
+    def test_a_continuous_one_follows_the_reference_once_it_is_there(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        action = SetSpeedAction(
+            entity_name="npc1",
+            relative_to="ego",
+            delta_kmh=7.2,
+            continuous=True,
+            max_kmh=36.0,
+            otherwise_kmh=36.0,
+        )
+        world_without = _FakeWorld(vehicle)
+        world_with = _FakeWorld(vehicle, _reference(10.0))
+
+        action.tick(world_without, 0.0)
+        action.tick(world_with, 0.1)
+        action.tick(world_with, 0.2)
+
+        assert vehicle.commanded == pytest.approx([36.0, 17.2, 17.2])
+
+    @pytest.mark.parametrize("name", ["max_kmh", "otherwise_kmh"])
+    def test_they_are_relative_only(self, name: str) -> None:
+        with pytest.raises(ValueError, match=f"{name} is relative"):
+            if name == "max_kmh":
+                SetSpeedAction(entity_name="npc1", target_speed_kmh=10.0, max_kmh=5.0)
+            else:
+                SetSpeedAction(
+                    entity_name="npc1", target_speed_kmh=10.0, otherwise_kmh=5.0
+                )
+
+    @pytest.mark.parametrize("value", [-1.0, math.inf, True])
+    def test_a_bound_out_of_range_is_refused(self, value: float) -> None:
+        with pytest.raises(ValueError, match="max_kmh must be finite"):
+            SetSpeedAction(entity_name="npc1", relative_to="ego", max_kmh=value)
+
+
+class TestRelativeToASelector:
+    """*relative_to* naming an entity selector reads whichever entity it
+    picked this tick (``autoware_carla_scenario.actions.entity_selection``)."""
+
+    def test_it_follows_the_entity_picked(self, vehicle: _RecordingVehicle) -> None:
+        from autoware_carla_scenario.entity_role import (
+            clear_selected,
+            set_selected,
+        )
+
+        action = SetSpeedAction(
+            entity_name="npc1",
+            relative_to="selector:ahead",
+            continuous=True,
+            otherwise_kmh=30.0,
+        )
+        world = _FakeWorld(vehicle, _reference(20.0))
+        try:
+            action.tick(world, 0.0)
+            set_selected("selector:ahead", "ego")
+            action.tick(world, 0.1)
+            set_selected("selector:ahead", None)
+            action.tick(world, 0.2)
+        finally:
+            clear_selected()
+
+        assert vehicle.commanded == pytest.approx([30.0, 20.0, 30.0])

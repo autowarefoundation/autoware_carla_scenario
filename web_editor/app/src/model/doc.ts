@@ -76,6 +76,21 @@ export interface Entity {
   [key: string]: any;
 }
 
+/** A selector: of `kinds`' entities, those its `where` holds for
+ *  (`$candidate` standing for each), one picked each tick by `pick`. */
+export interface EntitySelector {
+  id: string;
+  title?: string;
+  kinds?: string[];
+  where?: ConditionNode | null;
+  pick?: { type?: string; of?: string | null; within_m?: number | null; same_lane?: boolean };
+}
+
+/** The ids an entity field may name: the entities', then the selectors'. */
+export function entityFieldIds(doc: ScenarioDocument): Set<string> {
+  return new Set([...doc.entities.map((e) => e.id), ...(doc.selectors ?? []).map((s) => s.id)]);
+}
+
 export interface ScenarioDocument {
   version?: number;
   id: string;
@@ -92,6 +107,10 @@ export interface ScenarioDocument {
     invalid?: ConditionNode[];
     [key: string]: any;
   };
+  /** Entities picked while the scenario runs, which an entity field may
+   *  name as it names an entity (the framework's `EntitySelector`). Edited
+   *  in the YAML; the inspector lists them beside the entities. */
+  selectors?: EntitySelector[];
   parameters?: any[];
   sweep?: any;
   route?: any;

@@ -1186,6 +1186,75 @@ def condition_refs(node: "ConditionNode", kind: str) -> list[str]:
     return found
 
 
+#: What stands for each candidate in an entity selector's ``where`` tree
+#: (:class:`EntitySelector`): an entity field of a condition there that holds
+#: it is read with the candidate's id.
+SELECTOR_CANDIDATE = "$candidate"
+
+#: How an entity selector picks one of the candidates its ``where`` leaves
+#: (:class:`SelectorPick`).
+SelectorPickType = Literal["nearest_ahead", "nearest", "first"]
+
+
+class SelectorPick(_Node):
+    """How an :class:`EntitySelector` picks one candidate.
+
+    * ``nearest_ahead``: the one ahead of :attr:`of` nearest it, bumper to
+      bumper along its lane (along its heading without a lane): the
+      vehicle-ahead measure's reading (:mod:`autoware_carla_scenario.measures`),
+      measured from :attr:`of` rather than the ego.  With :attr:`same_lane`
+      only one in its lane counts; else one in a lane beside it as well.
+    * ``nearest``: the one nearest :attr:`of`, centre to centre.
+    * ``first``: the first in the document's order.
+
+    :attr:`within_m` leaves out a candidate farther than that (the gap, or
+    the centre distance).
+    """
+
+    type: SelectorPickType = "nearest_ahead"
+    #: The entity measured from: needed by ``nearest_ahead`` and ``nearest``.
+    of: Optional[str] = None
+    within_m: Optional[float] = None
+    same_lane: bool = True
+
+
+def _default_selector_kinds() -> list[EntityKind]:
+    """What a selector chooses from unless told: the road's vehicles."""
+    return ["ego", "vehicle"]
+
+
+class EntitySelector(_Node):
+    """An entity chosen while the scenario runs: a field of an action or a
+    condition that names an entity may name a selector instead, and reads
+    the entity it has picked at that tick.
+
+    Every tick, before any action, each of :attr:`kinds`' entities in the
+    scene (other than :attr:`pick`'s ``of``) is a candidate; those for which
+    :attr:`where` holds -- a condition tree in which ``$candidate``
+    (:data:`SELECTOR_CANDIDATE`) stands for the candidate, checked for each of
+    them every tick -- are kept, and :attr:`pick` chooses one.  With none
+    kept the selector names no entity that tick: what a field reading it does
+    then is the action's or the condition's, as for an entity not in the
+    scene.
+    """
+
+    id: str
+    title: str = ""
+    kinds: list[EntityKind] = Field(default_factory=_default_selector_kinds)
+    where: Optional[ConditionNode] = None
+    pick: SelectorPick = Field(default_factory=SelectorPick)
+
+    @field_validator("id")
+    @classmethod
+    def _check_id(cls, value: str) -> str:
+        if not _ID_PATTERN.fullmatch(value):
+            raise ValueError(
+                f"Selector id {value!r} must be lower_snake_case starting with a "
+                "letter."
+            )
+        return value
+
+
 class Assertions(_Node):
     """The scenario's verdict: what makes it pass, what makes it fail, and
     what makes the run *invalid* -- one that did not test the scenario.
@@ -2666,6 +2735,9 @@ class ScenarioDocument(_Node):
     timeout_seconds: NumberOrExpression = 30.0
     map: MapRef = Field(default_factory=MapRef)
     entities: list[Entity] = Field(default_factory=list)
+    #: Entities chosen while the scenario runs, which entity fields may name
+    #: (:class:`EntitySelector`); empty for a document with none.
+    selectors: list[EntitySelector] = Field(default_factory=list)
     actions: list[ActionNode] = Field(default_factory=list)
     assertions: Assertions = Field(default_factory=Assertions)
     #: A logical scenario's route search; ``None`` for a scenario whose ego
@@ -3334,6 +3406,10 @@ class ScenarioDocument(_Node):
             out["assertions"].pop("invalid", None)
         if not self.parameters:
             out.pop("parameters", None)
+        if not self.selectors:
+            # Written only when there is one, as the parameters: a document
+            # from before selectors existed dumps (and digests) as it did.
+            out.pop("selectors", None)
         if self.sweep is None:
             out.pop("sweep", None)
         else:

@@ -2298,6 +2298,8 @@ def build_set_relative_speed_action(
         delta_kmh=params["delta_kmh"],
         factor=params["factor"],
         continuous=params["continuous"],
+        max_kmh=params["max_kmh"],
+        otherwise_kmh=params["otherwise_kmh"],
     )
 
 

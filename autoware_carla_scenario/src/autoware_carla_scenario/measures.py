@@ -1191,11 +1191,15 @@ class _FrameMemo:
 
 
 _FRAME_MEMO = _FrameMemo()
+#: Each other vehicle's own lane frame, by actor id, for :func:`gap_ahead_m`.
+_FRAMES_OF: dict[int, _FrameMemo] = {}
 #: How many lane frames were built: what a test reads to see one kept.
 _FRAMES_BUILT: dict[str, int] = {"count": 0}
 
 
-def _lane_frame(ego: _Vehicle) -> Optional[_LaneFrame]:
+def _lane_frame(
+    ego: _Vehicle, memo: Optional[_FrameMemo] = None
+) -> Optional[_LaneFrame]:
     """The ego's lane; ``None`` with no Lanelet2 map, or the ego on no lanelet
     that runs its way.
 
@@ -1211,23 +1215,26 @@ def _lane_frame(ego: _Vehicle) -> Optional[_LaneFrame]:
     except RuntimeError:
         return None
     _forget_other_maps(lanelet_map)
+    # Another vehicle's frame is kept apart (gap_ahead_m): reading it must
+    # not cost the ego its own.  The fresh reads are the run's, for both.
     fresh = _FRAME_MEMO.fresh
-    kept = _FRAME_MEMO.frame
+    m = _FRAME_MEMO if memo is None else memo
+    kept = m.frame
     if (
         not fresh
         and kept is not None
-        and _FRAME_MEMO.generation == _LINES.generation
-        and _FRAME_MEMO.front == ego.front
-        and abs(ego.z - _FRAME_MEMO.z) <= STACKED_HEIGHT_TOLERANCE_M
+        and m.generation == _LINES.generation
+        and m.front == ego.front
+        and abs(ego.z - m.z) <= STACKED_HEIGHT_TOLERANCE_M
         and kept.still_the_egos(ego)
     ):
         return kept
-    nowhere = _FRAME_MEMO.nowhere
+    nowhere = m.nowhere
     if (
         not fresh
         and kept is None
         and nowhere is not None
-        and _FRAME_MEMO.generation == _LINES.generation
+        and m.generation == _LINES.generation
         and math.hypot(ego.x - nowhere[0], ego.y - nowhere[1]) < _NOWHERE_M
         and _angle_between(ego.yaw, nowhere[2]) < math.radians(_NOWHERE_DEG)
         and abs(ego.z - nowhere[3]) <= STACKED_HEIGHT_TOLERANCE_M
@@ -1242,10 +1249,10 @@ def _lane_frame(ego: _Vehicle) -> Optional[_LaneFrame]:
         _FRAMES_BUILT["count"] += 1
     if fresh:
         return frame
-    _FRAME_MEMO.frame, _FRAME_MEMO.front = frame, ego.front
-    _FRAME_MEMO.z = ego.z
-    _FRAME_MEMO.generation = _LINES.generation
-    _FRAME_MEMO.nowhere = (ego.x, ego.y, ego.yaw, ego.z) if frame is None else None
+    m.frame, m.front = frame, ego.front
+    m.z = ego.z
+    m.generation = _LINES.generation
+    m.nowhere = (ego.x, ego.y, ego.yaw, ego.z) if frame is None else None
     return frame
 
 
@@ -1256,6 +1263,7 @@ def _forget_lane_frame() -> None:
     _FRAME_MEMO.z, _FRAME_MEMO.generation = 0.0, -1
     _FRAME_MEMO.nowhere = None
     _STOP_LINES.frame, _STOP_LINES.at = None, []
+    _FRAMES_OF.clear()
 
 
 @contextmanager
@@ -1446,6 +1454,55 @@ def vehicle_ahead_gap_between(
     if lead is None:
         return None
     return lead.gap
+
+
+def gap_ahead_m(
+    of: "carla.Actor", other: "carla.Actor", *, same_lane: bool = True
+) -> Optional[float]:
+    """How far *other* is ahead of *of*, bumper to bumper: the vehicle-ahead
+    measure's reading (:data:`VEHICLE_AHEAD_GAP_M`, the module docstring)
+    taken from *of* rather than the ego -- along *of*'s lane, else along its
+    heading.
+
+    ``None`` when that measure would not count *other* as ahead of *of*:
+    behind it, beside it, farther than :data:`AHEAD_RANGE_M`, off its lane
+    and the lanes beside it, or on another level of road.  With
+    *same_lane*, one in a lane beside *of*'s lane is not ahead either
+    (along its heading: more than :data:`LANE_HALF_WIDTH_M` across it).
+    Each vehicle's lane frame is kept as the ego's is, while it stays on its
+    lanelet."""
+    ahead = _moving(of)
+    them = _moving(other)
+    placed, there = of.get_transform(), other.get_transform()
+    planar = math.hypot(them.x - ahead.x, them.y - ahead.y)
+    if planar > AHEAD_RANGE_M + 2 * _REACH_MARGIN_M:
+        return None
+    if _off_the_ego_s_level(
+        ahead.z,
+        actor_vertical_span(of, placed),
+        them.z,
+        actor_vertical_span(other, there),
+        planar,
+    ):
+        return None
+    memo = _FRAMES_OF.setdefault(int(of.id), _FrameMemo())
+    frame = _lane_frame(ahead, memo)
+    if frame is None:
+        lead = _ahead_geometrically(ahead, them)
+        if lead is None:
+            return None
+        if same_lane:
+            forward_x, forward_y = math.cos(ahead.yaw), math.sin(ahead.yaw)
+            dx, dy = them.x - ahead.x, them.y - ahead.y
+            if abs(-dx * forward_y + dy * forward_x) > LANE_HALF_WIDTH_M:
+                return None
+        return lead.gap
+    if same_lane:
+        _found, beside = frame.reference(them.x, them.y)
+        if beside:
+            return None
+    lead = _ahead_along_lane(frame, ahead, _EgoOnLane(frame, ahead), them)
+    return None if lead is None else lead.gap
 
 
 def _vehicle_ahead(world: "carla.World") -> Optional[_Lead]:
