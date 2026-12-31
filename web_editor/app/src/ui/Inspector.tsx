@@ -1097,7 +1097,7 @@ function ConditionInspector({ doc, id }: { doc: ScenarioDocument; id: string }) 
     >
       <p class="muted small">
         {owner === "pass"
-          ? "The run passes once every PASS condition holds."
+          ? "The run passes as soon as any PASS condition holds (put them under an ALL to require every one)."
           : "The run fails as soon as any FAIL condition holds."}
       </p>
       <ConditionEditor
