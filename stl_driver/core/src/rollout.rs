@@ -1214,7 +1214,9 @@ const PACE_TOLERANCE_M: f64 = 1e-9;
 
 /// [`plan_xy`]'s path, paced: each point placed where the path's own length
 /// equals the route length the rollout covers by then, so the speed along
-/// the path is the plan's, which the plan envelope bounds. The rules judge
+/// the path is the plan's, which the plan envelope bounds; for a plan that
+/// stops on a path shorter than its route, that length scaled to the path
+/// ([`rest_scale`]), so it stops on the plan's row. The rules judge
 /// [`plan_xy`]. Pacing only a path that would be driven outside the plan
 /// envelope (`bounds`), from the speed the vehicle sets out at on
 /// ([`outpaces`]), keeps every other plan's output as it was:
@@ -1258,11 +1260,12 @@ pub fn plan_xy_paced(
     // acceleration strays from it by up to that error: a path walked faster
     // than the envelope but within the comfort limits is driven past them.
     let pace = outpaces(&path_m, &route_m, dt, (bounds.lowest, bounds.highest));
+    let scale = rest_scale(&path_m, &route_m);
     let mut positions = Vec::with_capacity(n);
     let mut directions = Vec::with_capacity(n);
     let mut k = 0;
     for i in 1..=n {
-        let wanted = route_m[i];
+        let wanted = route_m[i] * scale;
         // Unpaced, or where the path has run no longer than the route so far
         // (the lengths are cumulative: up to the first point that differs).
         if !pace || (path_m[i] - wanted).abs() <= PACE_TOLERANCE_M {
@@ -1290,6 +1293,38 @@ pub fn plan_xy_paced(
     }
     let headings = headings_along(&positions, &directions, dt);
     (positions, headings)
+}
+
+/// What [`plan_xy_paced`] scales the route's lengths by before it looks them
+/// up along the path, `path_m` and `route_m` cumulative from the plan's
+/// start: the path's length over the route's for a plan that comes to rest
+/// within the horizon on a path shorter than its route (inside a bend), 1
+/// for any other.
+///
+/// Paced by the route's own lengths, such a path ran out before the plan's
+/// stop row: every point from there sat on the rest point, so it was walked
+/// at the route's speed and stopped in one step (from 1.9 m/s to 0, 2 m
+/// inside a 10 m bend), three to six rows before the plan (#3936). Scaled,
+/// the stop row lands on the path's end, and the path is walked at the
+/// plan's speed times the one ratio: its deceleration is the plan's times
+/// that ratio, and what the shorter path takes off the vehicle's speed is
+/// taken from the first step on rather than at the stop: over a second,
+/// at about the envelope's deceleration. A plan still moving at the
+/// horizon has path beyond its last point to run on, and a path no shorter
+/// than its route (on it, outside a bend) has room for the route's
+/// lengths: both are paced by them as before, the scale exactly 1.
+fn rest_scale(path_m: &[f64], route_m: &[f64]) -> f64 {
+    let n = route_m.len();
+    if n < 2 {
+        return 1.0;
+    }
+    let (path, route) = (path_m[n - 1], route_m[n - 1]);
+    let at_rest = route - route_m[n - 2] <= PACE_TOLERANCE_M;
+    if at_rest && path < route - PACE_TOLERANCE_M {
+        path / route
+    } else {
+        1.0
+    }
 }
 
 /// Over how long a path's change of speed is read, s: a vehicle keeping to
