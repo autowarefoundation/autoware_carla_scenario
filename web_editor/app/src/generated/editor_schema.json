@@ -7057,14 +7057,33 @@
             {
               "value": "right",
               "label": "Right"
+            },
+            {
+              "value": "keep",
+              "label": "Keep lane"
             }
           ],
           "unit": "",
-          "help": "",
+          "help": "Keep lane: no lane change; overriding, one under way is dropped.",
           "required": true,
           "place": "watched",
           "item_fields": [],
           "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "lanelets_ahead",
+          "label": "Lanelets ahead",
+          "kind": "int",
+          "default": 0,
+          "options": [],
+          "unit": "",
+          "help": "Cross beside the lanelet this many on from the one it is on, straight on at forks; Start after counts from there. 0: beside the one it is on.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": 0,
           "exclusive_minimum": null,
           "maximum": null
         },
@@ -14318,6 +14337,7 @@
           "actor": "npc1",
           "params": {
             "direction": "left",
+            "lanelets_ahead": 0,
             "start_after_m": 0.0,
             "lane_change_length_m": 0.0
           },

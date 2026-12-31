@@ -53,7 +53,7 @@ document opens as a draft, and a dialog lists what the conversion said of each.
 | `ScenarioObject` (inline or from a catalog, with parameter assignments) | entity: the ego when its controller is Autoware's (or `isEgo`), else a vehicle, motorcycle, bicycle, pedestrian or prop; `BoundingBox`, `Axles` and `Performance` as its size and its driver's bounds |
 | `TeleportAction` (lane, world, relative positions) | the entity's spawn |
 | `SpeedAction` (absolute, relative; step or rate) | `set_speed` / `set_relative_speed` / `walk_straight` |
-| `LaneChangeAction` | `lane_change` over the distance it gives |
+| `LaneChangeAction` | `lane_change`: a side, crossing from halfway along the distance it gives; to the lane it is on, `keep` |
 | `AcquirePositionAction`, `AssignRouteAction`, `FollowTrajectoryAction` | `routing` (an Autoware ego's goal) |
 | `AddEntityAction`, `DeleteEntityAction` | `spawn`, `despawn` |
 | traffic signal state and controller actions | `traffic_signal`, `traffic_signal_controller` |
@@ -91,8 +91,19 @@ Where the frameworks differ, the document does what ssv2 does:
   given no such route, which would pull it back from the lane change.
 * A vehicle added during the run (`AddEntityAction`) is driven at its lane's
   speed limit once it is in, as ssv2 drives one no `SpeedAction` gives a speed.
-* An absolute lane change target may be beside a lane another lane change of
-  the same vehicle takes it to (a change back).
+* An absolute lane change target is read relative to the vehicle's lane, so a
+  sweep that moves the scenario keeps its meaning: the side of the lanelet the
+  target is beside, straight on from where the vehicle is when the change
+  fires (the place its trigger has it reach, else where it spawns), and how
+  far on that lanelet begins, as `start_after_m`. A target the vehicle is on
+  then is `keep`: no lane change, and one under way is taken over and dropped,
+  as ssv2 turns a vehicle back. A target beside a lane another lane change of
+  the same vehicle takes it to is a change back from there.
+* ssv2 crosses the lane line halfway along a lane change's distance, and turns
+  back from one taken over before then. A TrafficManager crossing, once
+  started, is not taken back, so the lane change starts there
+  (`start_after_m`, half the distance) and the TrafficManager crosses as it
+  does; one taken over before then is dropped.
 * A `ParameterCondition` on a parameter that nothing in the scenario sets, and
   no variation changes, is compared once, when the document is made.
 * `<entity>.currentMinimumRiskManeuverState.state` of an entity Autoware does
@@ -140,7 +151,7 @@ is an ssv2 NPC where the scenario has Autoware drive it.
 | scenario | ssv2 | framework |
 | --- | --- | --- |
 | `RoutingAction.FollowTrajectoryAction-straight` | passes | passes |
-| `all-in-one` | passes | fails |
+| `all-in-one` | passes | passes |
 | `cut_in`, 4 cases | pass | time out |
 
 In `cut_in` the NPC's lane is a dead end on this map. ssv2 drives it to the
@@ -153,7 +164,8 @@ framework waits for it, so the end condition is never met.
 commands and Autoware's maneuver state are left out (with errors), and the
 rest converts. Every entity takes the way it takes in ssv2, and `vehicle-2`
 and the ego keep within a few metres of their ssv2 positions. `vehicle-1`
-starts a lane change into a lane that ends, and a second lane change, which
-overrides the first while it is under way, takes it back: ssv2 turns back,
-while the TrafficManager carries the first one out. The vehicle stops before
-the dead end, and the scenario's standstill check fails it.
+starts a lane change into a lane that ends, and a second one, 8 m on, takes
+it back to its lane. ssv2 crosses into the lane that ends for about a second
+and turns back; the framework's lane change, waiting to cross halfway along
+its 20 m, is dropped by the second (`keep`), and the vehicle stays in its
+lane. From there it drives the lanes it drives in ssv2.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import enum
 import logging
 import math
 from typing import TYPE_CHECKING, Optional, Union
@@ -21,6 +22,17 @@ if TYPE_CHECKING:
     import typesafe_carla.carla as carla
 
 logger = logging.getLogger(__name__)
+
+
+class LaneChoice(enum.Enum):
+    """Which lane a :class:`LaneChangeAction` takes the vehicle to: one of
+    the sides, as :class:`~autoware_carla_scenario.traffic.LaneChangeDirection`
+    names them, or ``KEEP`` -- the lane it is on, a lane change under way
+    that the action takes over dropped (#4523)."""
+
+    LEFT = "left"
+    RIGHT = "right"
+    KEEP = "keep"
 
 
 class LaneChangeAction(BaseAction):
@@ -83,7 +95,11 @@ class LaneChangeAction(BaseAction):
 
     Args:
         entity_name: ``role_name`` of the vehicle actor to control.
-        direction: :class:`LaneChangeDirection` — ``LEFT`` or ``RIGHT``.
+        direction: :class:`LaneChangeDirection` — ``LEFT`` or ``RIGHT`` --
+            or :class:`LaneChoice`, which can also be ``KEEP``: no lane
+            change, the vehicle's lateral domain taken (overriding, a lane
+            change under way is stopped: :meth:`_stopped`) and given back as
+            the run ends, on its trigger's tick.
         condition: Trigger condition (see :class:`BaseCondition`).
         timing: Tick phase (``PRE_TICK`` or ``POST_TICK``).
         label: Human-readable identifier.
@@ -98,15 +114,24 @@ class LaneChangeAction(BaseAction):
             cross, m.  ``0.0`` (default): at once.
         lane_change_length_m: How far to drive while crossing, m.  ``0.0``
             (default): as far as the backend takes.
+        lanelets_ahead: Cross onto the lane beside the lanelet this many
+            lanelets on from the one the vehicle is on when the action fires
+            (straight on at each fork,
+            :func:`~autoware_carla_scenario.trajectory.relative_lane.lanelet_ahead`):
+            *start_after_m* is then counted from that lanelet's start.  ``0``
+            (default): beside the lanelet it is on.  Where the lane ends
+            first, there is no lane change (warned of).
 
     Raises:
         ValueError: *start_after_m* or *lane_change_length_m* is a boolean,
-            negative or not finite.
+            negative or not finite; *lanelets_ahead* is a boolean, negative or
+            not whole, or not ``0`` with ``KEEP``.
     """
 
     # Declared for the static check (docs/typecheck.md).
     _entity_name: str
-    _direction: LaneChangeDirection
+    _direction: Optional[LaneChangeDirection]
+    _lanelets_ahead: int
     _start_after_m: float
     _lane_change_length_m: float
     _settled: LaneChangeSettledCondition
@@ -115,7 +140,7 @@ class LaneChangeAction(BaseAction):
     def __init__(
         self,
         entity_name: Union[EntityRole, str],
-        direction: LaneChangeDirection,
+        direction: Union[LaneChangeDirection, LaneChoice],
         condition: Optional[BaseCondition] = None,
         timing: TickTiming = TickTiming.PRE_TICK,
         *,
@@ -125,6 +150,7 @@ class LaneChangeAction(BaseAction):
         until: Optional[BaseCondition] = None,
         start_after_m: float = 0.0,
         lane_change_length_m: float = 0.0,
+        lanelets_ahead: int = 0,
     ) -> None:
         # #2077: NaN passed `< 0` and changed lanes at once; infinity held
         # the vehicle (and its lateral domain) for the rest of the run.
@@ -146,6 +172,15 @@ class LaneChangeAction(BaseAction):
                 "lane_change_length_m must be finite and not negative, "
                 f"not {lane_change_length_m!r}"
             )
+        if (
+            isinstance(lanelets_ahead, bool)
+            or not isinstance(lanelets_ahead, int)
+            or lanelets_ahead < 0
+        ):
+            raise ValueError(
+                "lanelets_ahead must be a whole number not negative, not "
+                f"{lanelets_ahead!r}"
+            )
         # The default *until*, the vehicle settling, which a run that commands
         # no lane change drops (:meth:`execute`); a given one is kept.
         awaits: Optional[BaseCondition] = None
@@ -164,7 +199,23 @@ class LaneChangeAction(BaseAction):
             until=until,
         )
         self._entity_name = str(entity_name)
-        self._direction = enum_setting("direction", LaneChangeDirection, direction)
+        choice = (
+            direction
+            if isinstance(direction, (LaneChoice, LaneChangeDirection))
+            else enum_setting("direction", LaneChoice, direction)
+        )
+        if choice is LaneChoice.KEEP:
+            if lanelets_ahead:
+                raise ValueError(
+                    "lanelets_ahead must be 0 when the lane is kept, not "
+                    f"{lanelets_ahead!r}"
+                )
+            self._direction = None
+        else:
+            self._direction = enum_setting(
+                "direction", LaneChangeDirection, choice.name
+            )
+        self._lanelets_ahead = lanelets_ahead
         self._start_after_m = start_after_m
         self._lane_change_length_m = lane_change_length_m
         # Whether the vehicle has settled, asked as a run ends: one its
@@ -238,17 +289,64 @@ class LaneChangeAction(BaseAction):
                     str(self._entity_name),
                     "is gone" if gone else "not found",
                 )
-            if self._awaits is not None:
-                # No lane change to settle: the run ends rather than wait for
-                # ever, and holds the lane for its trigger's tick alone, not
-                # for the rest of the run (#2898).
-                self._until = None
-                self._hold_for_the_trigger_tick()
+            self._no_lane_change()
             return
-
+        if self._direction is None:
+            # KEEP: taking the lateral domain over was the point; a lane change
+            # under way was stopped as it was overridden.
+            logger.info("LaneChangeAction: '%s' keeps its lane", self._entity_name)
+            self._no_lane_change()
+            return
+        start_after_m = self._start_after_m
+        if self._lanelets_ahead:
+            ahead_m = self._ahead_m(world)
+            if ahead_m is None:
+                self._no_lane_change()
+                return
+            start_after_m += ahead_m
         entity.change_lane(
-            world, self._direction, self._start_after_m, self._lane_change_length_m
+            world, self._direction, start_after_m, self._lane_change_length_m
         )
+
+    def _no_lane_change(self) -> None:
+        """No lane change to settle: the run ends rather than wait for ever,
+        and holds the lane for its trigger's tick alone, not for the rest of
+        the run (#2898)."""
+        if self._awaits is not None:
+            self._until = None
+            self._hold_for_the_trigger_tick()
+
+    def _ahead_m(self, world: "carla.World") -> Optional[float]:
+        """How far the vehicle drives to the lanelet *lanelets_ahead* on, m;
+        ``None`` (warned of) where its lane ends first."""
+        from ..conditions.base import find_actor_by_role_name  # noqa: PLC0415
+        from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+        from ..coordinate.poses import CarlaWorldPose  # noqa: PLC0415
+        from ..trajectory.relative_lane import (  # noqa: PLC0415
+            lanelet_ahead,
+            reference_lane_pose_of,
+        )
+
+        actor = find_actor_by_role_name(world, self._entity_name)
+        if actor is None:
+            return None
+        at = reference_lane_pose_of(
+            CarlaWorldPose.from_carla_transform(actor.get_transform())
+        )
+        manager = MapManager.get_instance()
+        found = lanelet_ahead(
+            manager.lanelet_map, manager.routing_graph, at, self._lanelets_ahead
+        )
+        if found is None:
+            logger.warning(
+                "LaneChangeAction: the lane of '%s' ends within %d lanelets of "
+                "lanelet %d; no lane change",
+                self._entity_name,
+                self._lanelets_ahead,
+                at.lanelet_id,
+            )
+            return None
+        return found[1]
 
     def _take_control(self, world: "carla.World", at: float) -> None:
         """:meth:`BaseAction._take_control`, as a run begins with its *until*
