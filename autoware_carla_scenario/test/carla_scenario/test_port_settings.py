@@ -155,3 +155,76 @@ def test_a_null_traffic_manager_port_is_the_default(traffic: str) -> None:
     if traffic == "traffic_manager":
         assert getattr(run.build_traffic_backend(cfg), "port") == DEFAULT_TM_PORT  # noqa: B009
     assert run._traffic_manager_port(_shipped(["traffic_manager.port=8200"])) == 8200
+
+
+@pytest.fixture
+def held_slots(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """``server.port=auto``'s slots, locked in a directory of the test's own
+    and let go after it."""
+    from autoware_carla_scenario.examples import run
+    from autoware_carla_scenario.slurm import ports
+
+    monkeypatch.setattr(ports, "default_lock_dir", lambda: tmp_path)
+    yield run._HELD_SLOTS
+    for slot in run._HELD_SLOTS.values():
+        slot.release()
+    run._HELD_SLOTS.clear()
+
+
+def test_an_auto_server_port_passes_the_check() -> None:
+    from autoware_carla_scenario.examples import run
+
+    run.check_run_config(_shipped(["server.port=auto"]))
+
+
+@pytest.mark.parametrize("traffic", ["traffic_manager", "sumo"])
+def test_an_auto_server_port_takes_a_slot_of_the_run_s_own(
+    held_slots: Any, traffic: str
+) -> None:
+    """Two runs at once on the default ports shared one server and one
+    TrafficManager port, and both failed: with ``auto`` each takes a slot no
+    other run holds, its server, TrafficManager and bridges on it."""
+    from autoware_carla_scenario.examples import run
+    from autoware_carla_scenario.traffic.registry import tm_port_option
+
+    first = _shipped(["server.port=auto", f"traffic={traffic}"])
+    second = _shipped(["server.port=auto", f"traffic={traffic}"])
+    run.take_local_ports(first)
+    run.take_local_ports(second)
+
+    a, b = (held_slots[c.server.port] for c in (first, second))
+    assert a.base != b.base
+    for cfg, slot in ((first, a), (second, b)):
+        assert cfg.server.port == slot.rpc
+        assert run._traffic_manager_port(cfg) == slot.traffic_manager
+        # And the traffic backend's own TrafficManager port setting.
+        option = tm_port_option(traffic)
+        assert option is not None
+        assert cfg.traffic.options[option] == slot.traffic_manager
+        assert run.server_extra_args(cfg) == [
+            f"-carla-streaming-port={slot.streaming}",
+            f"-carla-secondary-port={slot.secondary}",
+        ]
+        run.check_run_config(cfg)
+
+
+def test_a_batch_s_cases_share_its_slot(held_slots: Any) -> None:
+    from autoware_carla_scenario.examples import run
+
+    cases = [_shipped(["server.port=auto"]) for _ in range(3)]
+    run.take_local_ports(*cases)
+
+    assert len(held_slots) == 1
+    assert len({c.server.port for c in cases}) == 1
+    run.check_batch_shared(cases, ["a", "b", "c"])
+
+
+def test_a_fixed_server_port_takes_no_slot(held_slots: Any) -> None:
+    from autoware_carla_scenario.examples import run
+
+    cfg = _shipped([])
+    run.take_local_ports(cfg)
+
+    assert not held_slots
+    assert cfg.server.port == 2000
+    assert run.server_extra_args(cfg) == []
