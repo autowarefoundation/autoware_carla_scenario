@@ -145,7 +145,7 @@ uv run scenario ego.entity=hils hils.host=hils-pc
 | `host`, `port` | `localhost`, `7700` | the bridge's `runner.listen`; an IPv6 host without brackets (`hils.host=::1`); with brackets, quote it (`'hils.host="[::1]"'`), or Hydra reads `[::1]` as a list; the port is a whole number from 1 to 65535 |
 | `connect_timeout_s` | `10.0` | reaching the bridge; at most `1e6` |
 | `ready_timeout_s` | `60.0` | its `scenario_start` and `warmup` steps together (wall clock): raise it to cover the steps' timeouts when they add up to more; at most `1e6` |
-| `end_timeout_s` | `30.0` | its `scenario_end` steps (wall clock); at most `1e6` |
+| `end_timeout_s` | `30.0` | its `scenario_end` steps (wall clock): past it the run warns and goes on, and the bridge runs the rest of them on its own; with `config`, which runs them inside the run, the waits left are skipped and their sends still go; at most `1e6` |
 | `stale_s` | `0.5` | a command older than this (wall clock) is stale |
 | `on_stale` | `brake` | `brake`, or `hold` the last command, once stale; before any command the ego brakes |
 
