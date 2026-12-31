@@ -219,23 +219,21 @@ def _jump_edge(
     high: float,
     high_value: float,
     least_jump: float,
-    max_step: float,
+    drift_proof: bool,
 ) -> Optional[tuple[float, float, Optional[float]]]:
     """Bisect ``[low, high]`` for where ``read_at``, nearing *target* at
     *low*, jumps away from it before *high*, and return the point before the
     jump, what it reads there and what it reads past it.
 
-    While the bracket's low end is still on *low*'s side of *target*, a half
-    across which the measure moves back -- against the way it neared
-    *target* -- by more than *max_step* is kept: the jump is there, however
-    far it drifts on in the other half, which may change more by drift alone
-    (#3860).  One across which it moves on is not kept.  Otherwise -- it
-    moves back by no more than *max_step*, as at a lane's vertex (#2931), or
-    the low end has passed *target* -- the half it changes more across is
-    kept.  Where it reads nothing inside, the point is
-    :func:`_readable_edge`'s and nothing is read past it.  ``None`` when the
-    half it ends on changes by *least_jump* or less: it does not jump there,
-    it turns."""
+    The half kept is the one the measure changes more across.  That may be
+    drift alone, the jump being in the other half (#3860): *drift_proof*
+    keeps instead, while the bracket's low end is still on *low*'s side of
+    *target*, the half across which the measure moves back at all, against
+    the way it neared *target* -- a lane vertex's small step included, which
+    is why it is only :func:`solve_along`'s second try.  Where it reads
+    nothing inside, the point is :func:`_readable_edge`'s and nothing is
+    read past it.  ``None`` when the half it ends on changes by *least_jump*
+    or less: it does not jump there, it turns."""
     # The way the measure nears the target at *low*: up from below it, or
     # down from above.
     rising = low_value < target
@@ -244,14 +242,8 @@ def _jump_edge(
         value = read_at(mid)
         if value is None:
             return (*_readable_edge(read_at, low, low_value, mid), None)
-        back = low_value - value if rising else value - low_value
-        if (low_value < target) != rising:
-            # Past the target already: the caller narrows the crossing.
-            back_half = abs(value - low_value) >= abs(high_value - value)
-        elif back > max_step:
-            back_half = True
-        elif back <= 0.0:
-            back_half = False
+        if drift_proof and (low_value < target) == rising:
+            back_half = (value < low_value) == rising and value != low_value
         else:
             back_half = abs(value - low_value) >= abs(high_value - value)
         if back_half:
@@ -261,6 +253,34 @@ def _jump_edge(
     if abs(high_value - low_value) <= least_jump:
         return None
     return low, low_value, high_value
+
+
+class _Reach:
+    """What a scan of :func:`solve_along`'s window read, for its error."""
+
+    lowest: float
+    highest: float
+    jumped: bool
+    jump_low: float
+    jump_high: float
+
+    def __init__(self) -> None:
+        self.lowest = float("inf")
+        self.highest = float("-inf")
+        # The first pair of reads that straddle the target with no crossing
+        # between them: "reads 5 to 50" alone does not say why 20 was not
+        # found.
+        self.jumped = False
+        self.jump_low = 0.0
+        self.jump_high = 0.0
+
+    def read(self, value: float) -> None:
+        self.lowest = min(self.lowest, value)
+        self.highest = max(self.highest, value)
+
+    def jump(self, low: float, high: float) -> None:
+        if not self.jumped:
+            self.jumped, self.jump_low, self.jump_high = True, low, high
 
 
 def solve_along(
@@ -279,11 +299,12 @@ def solve_along(
     ``read_at`` reads the measure for a road user placed at ``s`` -- along a
     lanelet, say -- and ``None`` where the measure would not see it.  It is
     read every *step* from *low* to *high*; the first two neighbouring reads
-    on either side of *target* are narrowed down by bisection until it reads
-    within *tolerance* of it.  The measure needs only to be continuous in
-    ``s`` and to cross *target*, not to be monotonic: on a curve the first
-    crossing is the one nearest *low*.  A measure that only touches *target*
-    between two reads, without crossing it, is not found.
+    on either side of *target* are narrowed down by bisection to a point
+    that reads within *tolerance* of it (or the loose tolerance, or the
+    *max_step* below, at a step).  The measure needs only to be continuous
+    in ``s`` and to cross *target*, not to be monotonic: on a curve the
+    first crossing is the one nearest *low*.  A measure that only touches
+    *target* between two reads, without crossing it, is not found.
 
     Where the measure steps over *target* rather than crossing it, it is a
     jump, and the scan goes on -- unless the step is no larger than
@@ -299,13 +320,23 @@ def solve_along(
     and the stretch from the read beside it to the edge is searched like any
     other: a *target* reached only there, between the last read and the
     edge, is found, and so is one the edge itself reads within the loose
-    tolerance of (#3857) -- a jump right after the window's first read
-    included (#3860).  A point taken at such an edge, or at a jump larger
-    than *max_step*, is moved off it by up to 2 mm
-    (:data:`_EDGE_MARGINS_M`) while it still reads within the loose
-    tolerance, so that float error once spawned does not read past it
-    (#3860).  With the default *max_step* of 0, every step of the measure
-    counts as such a jump.
+    tolerance of (#3857).
+
+    A point taken at such an edge, or at a jump larger than *max_step* --
+    with the default *max_step* of 0, at any step of the measure -- is moved
+    off it by up to 2 mm (:data:`_EDGE_MARGINS_M`) while it still reads
+    within the loose tolerance, so that float error once spawned does not
+    read past it (#3860).  That point may then read up to the loose
+    tolerance off *target*, not *tolerance*.
+
+    Where that scan finds no ``s``, the window is scanned once more, harder
+    (#3860): a jump away right after the window's first read, or the first
+    since the measure started reading, is looked for too, and the bisection
+    for a jump keeps the half the measure moves back across, against the
+    way it was nearing *target*, rather than the half it changes more
+    across, which may be drift alone.  This does not depend on *max_step*.
+    So an ``s`` the first scan finds is never changed by the second, and a
+    refusal costs at most twice the reads.
 
     Raises:
         ValueError: When no ``s`` in ``[low, high]`` reads *target*.  The
@@ -326,6 +357,54 @@ def solve_along(
             f"solve_along(): cannot read [{low:g}, {high:g}] every {step:g}: "
             "the bounds and the step must give a finite number of reads"
         )
+    reach = _Reach()
+    for thorough in (False, True):
+        found = _scan(
+            read_at,
+            target,
+            low,
+            high,
+            step,
+            int(reads),
+            tolerance,
+            max_step,
+            thorough,
+            reach if not thorough else _Reach(),
+        )
+        if found is not None:
+            return found
+    if reach.lowest > reach.highest:
+        raise ValueError(
+            f"{what} cannot read {target:g}: it reads nothing for s in "
+            f"[{low:g}, {high:g}]"
+        )
+    passes = ""
+    if reach.jumped:
+        passes = (
+            f", passing {target:g} only where it jumps or reads nothing "
+            f"(first between s = {reach.jump_low:.2f} and {reach.jump_high:.2f})"
+        )
+    raise ValueError(
+        f"{what} cannot read {target:g}: for s in [{low:g}, {high:g}] it reads "
+        f"{reach.lowest:.2f} to {reach.highest:.2f}{passes}"
+    )
+
+
+def _scan(
+    read_at: Callable[[float], Optional[float]],
+    target: float,
+    low: float,
+    high: float,
+    step: float,
+    count: int,
+    tolerance: float,
+    max_step: float,
+    thorough: bool,
+    reach: _Reach,
+) -> Optional[float]:
+    """One scan of :func:`solve_along`'s window: the ``s`` it finds, or
+    ``None``, with what it read kept in *reach*.  *thorough* is the second
+    scan's (see there)."""
     previous_s = low
     previous: Optional[float] = None
     # The read before *previous*, to tell a measure nearing the target from
@@ -333,15 +412,6 @@ def solve_along(
     before_previous: Optional[float] = None
     # How near the target an edge, like the end of a bisection, may read.
     loose = _LOOSE_TOLERANCE_FACTOR * tolerance
-    lowest = float("inf")
-    highest = float("-inf")
-    # The first pair of reads that straddle the target with no crossing
-    # between them, for the error: "reads 5 to 50" alone does not say why 20
-    # was not found.
-    jumped = False
-    jump_low = 0.0
-    jump_high = 0.0
-    count = int(reads)
     for i in range(count + 2):
         s = min(low + i * step, high)
         if i > 0 and s <= previous_s:
@@ -367,25 +437,25 @@ def solve_along(
         elif (
             previous is not None
             and value is not None
-            # Nearing the target at *previous*: the window's first read (or
+            # Nearing the target at *previous*.  The window's first read (or
             # the first since it started reading) has no read before it to
-            # tell, and a jump right after it is looked for too (#3860).
+            # tell: the thorough scan looks for a jump right after it too.
             and (
-                before_previous is None
-                or abs(previous - target) < abs(before_previous - target)
+                abs(previous - target) < abs(before_previous - target)
+                if before_previous is not None
+                else thorough
             )
             and abs(value - target) > abs(previous - target)
             and (previous < target) == (value < target)
         ):
             jump = _jump_edge(
-                read_at, target, previous_s, previous, s, value, loose, max_step
+                read_at, target, previous_s, previous, s, value, loose, thorough
             )
             if jump is not None:
                 edge = (previous_s, previous, *jump)
         if edge is not None:
             near, near_value, edge_s, edge_value, beyond = edge
-            lowest = min(lowest, edge_value)
-            highest = max(highest, edge_value)
+            reach.read(edge_value)
             # Past an edge it reads nothing, or jumps by more than a placement
             # may take: a point taken right on it is moved off it (#3860).
             hard = beyond is None or abs(beyond - edge_value) > max_step
@@ -415,15 +485,13 @@ def solve_along(
                     if hard:
                         return _off_edge(read_at, target, found, edge_s, near, loose)
                     return found
-                if not jumped:
-                    jumped, jump_low, jump_high = True, low_s, high_s
+                reach.jump(low_s, high_s)
             if near < edge_s and abs(edge_value - target) <= loose:
                 if hard:
                     return _off_edge(read_at, target, edge_s, edge_s, near, loose)
                 return edge_s
         if value is not None:
-            lowest = min(lowest, value)
-            highest = max(highest, value)
+            reach.read(value)
             if abs(value - target) <= tolerance:
                 return s
             if previous is not None and (previous < target) != (value < target):
@@ -439,25 +507,10 @@ def solve_along(
                 )
                 if found is not None:
                     return found
-                if not jumped:
-                    jumped, jump_low, jump_high = True, previous_s, s
+                reach.jump(previous_s, s)
         before_previous = previous
         previous_s, previous = s, value
-    if lowest > highest:
-        raise ValueError(
-            f"{what} cannot read {target:g}: it reads nothing for s in "
-            f"[{low:g}, {high:g}]"
-        )
-    passes = ""
-    if jumped:
-        passes = (
-            f", passing {target:g} only where it jumps or reads nothing "
-            f"(first between s = {jump_low:.2f} and {jump_high:.2f})"
-        )
-    raise ValueError(
-        f"{what} cannot read {target:g}: for s in [{low:g}, {high:g}] it reads "
-        f"{lowest:.2f} to {highest:.2f}{passes}"
-    )
+    return None
 
 
 #: Where :func:`vehicle_bumpers` spawns it: this high above the map's origin,

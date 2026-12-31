@@ -268,16 +268,18 @@ def test_a_jump_right_after_the_window_s_first_read_is_found() -> None:
     )
 
 
-def test_a_jump_is_found_where_drift_outweighs_it() -> None:
+@pytest.mark.parametrize("max_step", [0.0, 0.1])
+def test_a_jump_is_found_where_drift_outweighs_it(max_step: float) -> None:
     """Falls 1 per metre to 0.3 at s = 0.7, jumps up to 0.5 and rises 1 per
     metre after: reads 0.5 at 0.5, 0.55 at 0.75 and 0.8 at 1.0.  The later
     half changes more, by drift alone; the jump, with 0.4 before it at 0.6,
-    is in the earlier one (#3860)."""
+    is in the earlier one, which the second scan keeps, whatever max_step
+    (#3860)."""
 
     def drifts(s: float) -> float:
         return 1.0 - s if s < 0.7 else s - 0.2
 
-    s = solve_along(drifts, 0.4, 0.0, 2.0)
+    s = solve_along(drifts, 0.4, 0.0, 2.0, max_step=max_step)
 
     assert s == pytest.approx(0.6, abs=1e-3)
     assert drifts(s) == pytest.approx(0.4, abs=1e-3)
@@ -297,21 +299,44 @@ def test_a_jump_right_after_the_first_read_since_it_started_reading_is_found() -
     assert s == pytest.approx(5.103, abs=1e-3)
 
 
-def test_a_vertex_step_before_the_jump_is_not_taken_for_it() -> None:
-    """Falls 1 per metre, steps up 4 cm at a vertex at 4.94 -- no more than
-    max_step -- and jumps to the next stop line at 5.0.  Moving back across
-    the step alone does not make the bisection keep the half it is in: 0.05,
-    at 4.99, between the vertex and the line, is found."""
+@pytest.mark.parametrize("max_step", [0.0, 0.1])
+def test_a_vertex_step_before_the_jump_is_not_taken_for_it(max_step: float) -> None:
+    """Falls 1 per metre, steps up 4 cm at a vertex at 4.94 and jumps to the
+    next stop line at 5.0.  Moving back across the step alone does not make
+    the first scan keep the half it is in: 0.05, at 4.99, between the vertex
+    and the line, is found, where master finds it, whatever max_step."""
 
     def vertex_then_line(s: float) -> float:
         if s >= 5.0:
             return 65.0 - s
         return 5.0 - s + (0.04 if s >= 4.94 else 0.0)
 
-    s = solve_along(vertex_then_line, 0.05, 1.0, 11.0, max_step=0.1)
+    s = solve_along(vertex_then_line, 0.05, 1.0, 11.0, max_step=max_step)
 
-    assert s == pytest.approx(4.99, abs=1e-3)
+    assert s == 4.990234316559508
     assert vertex_then_line(s) == pytest.approx(0.05, abs=1e-3)
+
+
+def test_a_crossing_bracketed_past_the_target_is_kept() -> None:
+    """A measure that rises, falls past -0.138, turns, falls and rises
+    again: the first scan's answer, master's, stands -- the second scan's
+    bisection is only tried where the first finds nothing."""
+
+    def zigzag(s: float) -> float:
+        if s < 0.19:
+            return 1.03 + s
+        if s < 1.526:
+            return 1.18 - (s - 0.19)
+        if s < 1.749:
+            return -0.27 + (s - 1.526)
+        if s < 1.869:
+            return -0.047 - (s - 1.749)
+        return 0.517 + (s - 1.869)
+
+    s = solve_along(zigzag, -0.138, 0.0, 2.99)
+
+    assert s == 1.8401718363165855
+    assert zigzag(s) == pytest.approx(-0.138, abs=1e-3)
 
 
 def test_a_bisection_ending_on_a_jump_keeps_off_it_on_its_high_side() -> None:
