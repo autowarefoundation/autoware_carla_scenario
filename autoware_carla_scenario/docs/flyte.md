@@ -238,7 +238,7 @@ scenario-flyte resubmit /mnt/acs/run-1         # a new submission: the cases wit
 |---|---|---|
 | `tasks`, `run-task` | `--submission K` | the submission, by its index (`slurm/submissions/<K>.json`; `0` is the first); default: the latest when the command starts. A workflow passes `run-task` the `submission` that `tasks` (or `resubmit`) printed |
 | `resubmit` | `--failed` | also the cases that ran and failed (not the invalid ones) |
-| `resubmit` | `--cases a,b` | these cases instead, by label or index; a case named twice runs once |
+| `resubmit` | `--cases a,b` | these cases instead, by label (`name`, or `name#k` for a scenario with several cases) or by the case's position in the batch, counted from 0 (labels count per scenario, from 1); a case named twice runs once |
 | `resubmit` | `--cases-per-task N` | cases a task runs (at least 1); default: the batch's `launcher.cases_per_task` |
 | `resubmit` | `--force` | record it even while a task of the latest submission has not ended |
 | `resubmit` | `--dry-run` | print the cases it would run again, recording nothing; it still exits 1 where `resubmit` would refuse |

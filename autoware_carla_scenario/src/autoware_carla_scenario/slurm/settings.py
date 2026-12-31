@@ -439,8 +439,10 @@ class SlurmSettings:
     gres: str | None = None
     #: At most this many tasks at once (``--array=...%K``); ``None``: no cap.
     array_parallelism: int | None = None
-    #: Cases one task runs on its CARLA; ``None``: spread the cases evenly over
-    #: ``array_parallelism`` tasks, or one case a task without a cap.
+    #: Cases one task runs on its CARLA; ``None``: with ``array_parallelism``
+    #: K, chunks of ``ceil(n/K)`` of the n cases (:meth:`chunk_size`), so there
+    #: may be fewer than K tasks and the last may hold fewer cases; one case a
+    #: task without a cap.
     cases_per_task: int | None = None
     job_name: str | None = None
     extra_sbatch_args: tuple[str, ...] = ()

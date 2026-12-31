@@ -173,7 +173,10 @@ def _parser() -> argparse.ArgumentParser:
         help="also the cases that ran and failed",
     )
     resubmit.add_argument(
-        "--cases", default=None, help="these cases instead (labels or indices, a,b)"
+        "--cases",
+        default=None,
+        help="these cases instead, a,b (labels, or positions in the batch "
+        "counted from 0; labels count per scenario, from 1)",
     )
     resubmit.add_argument(
         "--array-parallelism",

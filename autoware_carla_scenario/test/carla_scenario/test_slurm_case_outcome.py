@@ -808,6 +808,36 @@ def test_the_batch_s_cases(tmp_path: Path, name: str, content: bytes) -> None:
     _same(entries[1], entry)
 
 
+@pytest.mark.parametrize(
+    ("scheduler", "message"),
+    [
+        (None, "No result yet (running under SLURM)"),
+        ("flyte", "No result yet (running under Flyte)"),
+        ("local", "No result yet (running in a local job)"),
+        ("other", "No result yet (still running)"),
+        (3, "No result yet (still running)"),
+    ],
+)
+def test_a_pending_case_says_what_runs_the_batch(
+    tmp_path: Path, scheduler: Any, message: str
+) -> None:
+    """A case without an outcome yet names what runs its batch -- SLURM, Flyte
+    or local jobs, by the manifest's ``scheduler`` -- not SLURM for all
+    (#4503)."""
+    from autoware_carla_scenario.run_results.cases import _slurm_entries
+
+    layout = _batch(tmp_path, b"")
+    layout.result(1).unlink()
+    if scheduler is not None:
+        manifest = json.loads(layout.manifest.read_text(encoding="utf-8"))
+        manifest["scheduler"] = scheduler
+        write_json(layout.manifest, manifest)
+    entries = _slurm_entries(layout.batch_dir)
+    assert entries is not None
+    assert entries[1]["message"] == message
+    assert entries[1]["pending"] is True
+
+
 def test_nan_and_negative_zero_are_compared_as_json_writes_them() -> None:
     _same([math.nan, -0.0], [math.nan, -0.0])
     with pytest.raises(AssertionError):

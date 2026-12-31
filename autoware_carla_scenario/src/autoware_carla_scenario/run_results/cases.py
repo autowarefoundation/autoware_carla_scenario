@@ -345,6 +345,20 @@ def match_batch_stems(
     return out
 
 
+def _pending_message(manifest: dict[str, Any]) -> str:
+    """The message of a case of *manifest*'s batch that has no outcome yet,
+    by what runs the batch: its ``scheduler`` (none for a SLURM batch's;
+    ``slurm.manifest.Manifest.is_flyte``, ``is_local``)."""
+    scheduler = manifest.get("scheduler")
+    if scheduler is None:
+        return "No result yet (running under SLURM)"
+    if scheduler == "flyte":
+        return "No result yet (running under Flyte)"
+    if scheduler == "local":
+        return "No result yet (running in a local job)"
+    return "No result yet (still running)"
+
+
 def _manifest_cases(directory: Path) -> list[dict[str, Any]] | None:
     """A SLURM batch's manifest cases, by index; ``None`` when it has no
     manifest or one that is not what the launcher writes: ``cases`` not a
@@ -352,7 +366,11 @@ def _manifest_cases(directory: Path) -> list[dict[str, Any]] | None:
     its own (0 to :data:`~.case_paths.MAX_INDEX`: a larger one makes its
     outcome's file name longer than NAME_MAX, #2767).  One bad file must not
     break the session list (#1726, #1964)."""
-    manifest = _member_json(directory, "slurm", "manifest.json")
+    return _cases_of(_member_json(directory, "slurm", "manifest.json"))
+
+
+def _cases_of(manifest: Any) -> list[dict[str, Any]] | None:
+    """*manifest*'s cases, by index, as :func:`_manifest_cases` gives them."""
     if not isinstance(manifest, dict):
         return None
     cases = manifest.get("cases")
@@ -407,9 +425,11 @@ def _slurm_entries(directory: Path) -> list[dict[str, Any]] | None:
     case stopped before replacing (``slurm.collect.stale_reason``, #2247),
     is not the case's: it is pending too, with a message saying why, as
     ``status`` and the SLURM panel count it, never its old verdict (#2285)."""
-    cases = _manifest_cases(directory)
+    manifest = _member_json(directory, "slurm", "manifest.json")
+    cases = _cases_of(manifest)
     if cases is None:
         return None
+    pending = _pending_message(manifest)
     # Read as the records above are: none through a link (#2549).
     layout = BatchLayout(directory, own_files=True)
     entries: list[dict[str, Any]] = []
@@ -448,7 +468,7 @@ def _slurm_entries(directory: Path) -> list[dict[str, Any]] | None:
         else:
             entry.update(
                 passed=None,
-                message="No result yet (running under SLURM)",
+                message=pending,
                 elapsed_seconds=None,
                 pending=True,
             )
