@@ -282,6 +282,27 @@ def test_the_result_is_compared_to_the_last_bits(
     assert compare.compare(native, pyodide)
 
 
+def test_the_traffic_port_is_not_compared(compare: ModuleType, tmp_path: Path) -> None:
+    """A native preview's TrafficManager is on a port slot of its own
+    (``server.port=auto``); the rest of the traffic block is compared."""
+    native = _run(tmp_path / "native", [_actor(1, "ego")])
+    pyodide = _run(tmp_path / "pyodide", [_actor(1, "ego")])
+    traffic = {"backend": "traffic_manager", "random_seed": 0}
+    (native / "x_result.json").write_text(
+        json.dumps({"passed": True, "traffic": {**traffic, "port": 21113}})
+    )
+    (pyodide / "x_result.json").write_text(
+        json.dumps({"passed": True, "traffic": {**traffic, "port": 8100}})
+    )
+    assert compare.compare(native, pyodide) == []
+    (pyodide / "x_result.json").write_text(
+        json.dumps({"passed": True, "traffic": {**traffic, "random_seed": 1}})
+    )
+    assert compare.compare(native, pyodide) == [
+        "result.traffic.random_seed: 0 natively, 1 in Pyodide"
+    ]
+
+
 def test_an_egos_acceleration_is_keyed_by_its_role(
     compare: ModuleType, tmp_path: Path
 ) -> None:

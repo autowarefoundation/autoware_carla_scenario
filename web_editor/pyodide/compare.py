@@ -61,6 +61,10 @@ LOG_ABS_TOL = LOG_QUANTUM * (1.0 + 1e-9)
 
 #: Result fields that name the machine or the file system.
 RESULT_IGNORED = {"environment", "rerun_recording"}
+#: Result fields, by their dotted path below a top-level one, that name the
+#: ports the run took: a native preview takes a slot of its own
+#: (``server.port=auto``), an in-process one listens on none.
+RESULT_PATHS_IGNORED = {("traffic", "port")}
 
 #: (record type, dotted path) of trajectory fields that name the machine or
 #: the moment.
@@ -313,7 +317,11 @@ def compare(native: Path, pyodide: Path) -> list[str]:
     results = []
     for directory in (native, pyodide):
         result = json.loads(_one(directory, "*_result.json").read_text())
-        results.append({k: v for k, v in result.items() if k not in RESULT_IGNORED})
+        kept = {k: v for k, v in result.items() if k not in RESULT_IGNORED}
+        for top, key in RESULT_PATHS_IGNORED:
+            if isinstance(kept.get(top), dict):
+                kept[top] = {k: v for k, v in kept[top].items() if k != key}
+        results.append(kept)
     _differences(results[0], results[1], "result", out)
     raw = []
     for directory in (native, pyodide):
