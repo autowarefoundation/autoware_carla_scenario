@@ -5175,12 +5175,12 @@ by the wetter of <code>wetness</code> and <code>precipitation_deposits</code>:</
 <tr>
 <td>50 (wet)</td>
 <td>0.65-0.85</td>
-<td>moderate, about 4 mm/h (standing water about 50)</td>
+<td>light rain's edge with moderate, 2.5 mm/h (wetness 30, standing water 50)</td>
 </tr>
 <tr>
 <td>100 (flooded)</td>
 <td>0.45-0.65</td>
-<td>heavy, 25 mm/h and above</td>
+<td>none: rain at its median leaves at most about 95</td>
 </tr>
 </tbody>
 </table>
@@ -5190,6 +5190,11 @@ is about 0.8-1.0 on dry asphalt, 0.5-0.7 on wet and 0.3-0.5 under a water
 film; each range spans what tires, their wear and the asphalt make of the
 same water, and a dry road's is centred on CARLA's own grip, so a dry run
 drives as it did before.</p>
+<p>Rain alone does not flood the road at its median: from 25 mm/h on it
+leaves a wetness of 95.2 and standing water of 88.1, a grip of 0.47-0.67
+(at 4 mm/h, moderate rain, the water is 54 and the grip 0.63-0.83). A
+flooded road is one an action or the config gives a <code>wetness</code> or
+<code>precipitation_deposits</code> of 100.</p>
 <p>Rain brings the water with it however it is set. An <code>EnvironmentAction</code>
 that sets <code>precipitation</code> and not <code>wetness</code> or <code>precipitation_deposits</code> --
 a scenario's own, or the editor's "Set Weather" card -- sets those to what
@@ -6203,7 +6208,7 @@ target.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 12:25:52 UTC"><span class="timeago" datetime="2026-12-31T12:25:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 12:25:52 UTC">2026-12-31</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 18:00:46 UTC"><span class="timeago" datetime="2026-12-31T18:00:46+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 18:00:46 UTC">2026-12-31</span>
   </span>
 
     
