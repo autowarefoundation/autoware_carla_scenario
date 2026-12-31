@@ -954,7 +954,9 @@ class _SpeedLimits:
 
 def _centreline(left: np.ndarray, right: np.ndarray, n: int = 16) -> np.ndarray:
     """The midline of a lanelet's bounds, each resampled to ``n`` points
-    evenly along it."""
+    evenly along it, running the way traffic does: with the left bound on
+    its left. A map may draw both bounds against the traffic (Lanelet2
+    reads the lanelet the way that puts its left bound on the left)."""
 
     def resample(line: np.ndarray) -> np.ndarray:
         s = polyline.arc_lengths(line)
@@ -963,7 +965,13 @@ def _centreline(left: np.ndarray, right: np.ndarray, n: int = 16) -> np.ndarray:
         at = np.linspace(0.0, s[-1], n)
         return np.column_stack([np.interp(at, s, line[:, 0]), np.interp(at, s, line[:, 1])])
 
-    return 0.5 * (resample(left) + resample(right))
+    left_n, right_n = resample(left), resample(right)
+    centre = 0.5 * (left_n + right_n)
+    way = centre[-1] - centre[0]
+    across = (left_n - right_n).mean(axis=0)
+    if way[0] * across[1] - way[1] * across[0] < 0.0:
+        return centre[::-1].copy()
+    return centre
 
 
 def _nearest_on(line: np.ndarray, point: np.ndarray) -> tuple[float, float]:

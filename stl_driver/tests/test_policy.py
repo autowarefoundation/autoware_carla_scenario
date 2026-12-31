@@ -2067,3 +2067,31 @@ def test_a_lower_posted_speed_ahead_is_slowed_for(tmp_path, velocity_limit_mps):
     drive = EgoPolicy().drive(ctx)
     assert drive.debug_scalars["zone_speed_limit_mps"] < drive.debug_scalars["target_speed_mps"]
     assert plan_speeds(drive)[-1] < 9.0
+
+
+def test_a_lane_drawn_against_the_traffic_posts_its_speed_the_way_it_is_driven(tmp_path):
+    """Both bounds drawn from x = 40 m back to 0, the left one at y = +2: the
+    lane is driven +x, as Lanelet2 reads it, with its left bound on the left."""
+    from stl_driver.policy import _speed_limits_of
+
+    nodes = {1: (40.0, 2.0), 2: (0.0, 2.0), 3: (40.0, -2.0), 4: (0.0, -2.0)}
+    xml = ['<?xml version="1.0"?>', '<osm version="0.6">']
+    for i, (x, y) in nodes.items():
+        xml.append(
+            f'<node id="{i}" lat="0" lon="0">'
+            f'<tag k="local_x" v="{x}"/><tag k="local_y" v="{y}"/></node>'
+        )
+    xml.append('<way id="11"><nd ref="1"/><nd ref="2"/></way>')
+    xml.append('<way id="12"><nd ref="3"/><nd ref="4"/></way>')
+    xml.append(
+        '<relation id="21"><member type="way" ref="11" role="left"/>'
+        '<member type="way" ref="12" role="right"/>'
+        '<tag k="type" v="lanelet"/><tag k="subtype" v="road"/>'
+        '<tag k="speed_limit" v="36"/></relation></osm>'
+    )
+    path = tmp_path / "map.osm"
+    path.write_text("\n".join(xml))
+    limits = _speed_limits_of(str(path))
+    forwards = np.column_stack([np.arange(1.0, 40.0, 2.0), np.zeros(20)])
+    assert [s["speed_mps"] for s in limits.spans(forwards)] == pytest.approx([10.0])
+    assert limits.spans(forwards[::-1]) == []
