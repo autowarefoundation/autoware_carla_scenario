@@ -858,7 +858,7 @@ or in the scenario's YAML:
 ```yaml
 sweep:
   odd_sample:
-    count: 20              # cases, a whole number >= 1; one per lanelet case when left out
+    count: 20              # cases, a whole number in 1..100000; one per lanelet case when left out
     seed: null             # a whole number in 0..2147483647 (2**31 - 1); the run's (`seed`) when null, `DEFAULT_SEED` (0) when the run has none either; same seed, ODD, knobs and coverage: same cases
     strategy: coverage     # uniform | coverage | weighted (weighted when `weights` is given)
     coverage_from: [outputs]   # earlier runs' *_coverage.json (files or directories)
@@ -871,7 +871,7 @@ sweep:
 ```
 
 `count` and `seed` are whole numbers (`20` or `20.0`, not `2.7` or a
-boolean), `count` at least 1 and `seed` from 0 to 2147483647 (`2**31 - 1`); any other value is
+boolean), `count` from 1 to 100000 and `seed` from 0 to 2147483647 (`2**31 - 1`); any other value is
 refused, naming the key, before the map is read or anything starts. So are
 an `odd` or `strategy` that is not a name (`false`, `0`, `""`) and `knobs`
 that are not a mapping (`false`, a list): a field left out or null takes its
@@ -1050,8 +1050,9 @@ of the composed config), a `target` that is neither `setting` nor `measure`,
 `scale`/`offset`/`integer`/`values` under `target: measure`, a `range` or
 `limits` that is not `[low, high]` with `low <= high`, a `quantity` that is
 not a name, an `integer` that is not `true` or `false` (`"false"` and `0`
-are refused, not read as true and false), `values` that are not a mapping,
-a `scale` or `offset` that is not a number. A field given `null` is one not
+are refused, not read as true and false), `values` that are not a mapping
+(or with a bucket label, a value or an end of a range that is an integer too
+large for a float), a `scale` or `offset` that is not a number. A field given `null` is one not
 given: its default.
 
 The knobs of `sweep.odd_sample.knobs` are checked the same way, before the
