@@ -1190,10 +1190,9 @@ Position). Its route comes from one of five sources:
   under 1 m, half the 2 m between the path's vertices, is no vertex of its
   own: the step after it takes it in). The speed is the centreline's: at a
   lateral offset the path is longer or shorter round a bend or across a gap,
-  so it runs that much faster or slower there. A lane
-  beside more than 8 m long that
-  starts back where the previous one started is a jump, refused when the card
-  is built
+  so it runs that much faster or slower there. A lane beside more than 8 m
+  long that starts back where the previous one started is a jump, refused
+  when the card is built
   (`lanelet 243 does not start where lanelet 242 ends (30.2 m away, more than
   8 m)`), as a lanelet the map does not have is.
 - **Along the scenario's route** -- route vertices, see

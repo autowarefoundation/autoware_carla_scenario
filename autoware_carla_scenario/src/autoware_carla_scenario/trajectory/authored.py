@@ -62,7 +62,7 @@ LANELET_PATH_STEP_M = 2.0
 #: across the gap, at any angle -- the entity would swing to and back in an
 #: instant.  Below it the start is left out, as where lanelets share it, and
 #: the gap is still timed: the segment from the previous end to the next
-#: vertex is at most the gap and a step long, never shorter than a step.
+#: vertex is at most the gap and a step long, and at least half a step.
 LANELET_PATH_JOIN_VERTEX_M = LANELET_PATH_STEP_M / 2.0
 
 
