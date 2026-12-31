@@ -591,6 +591,18 @@ class DeclarativeScenario(BaseScenario):
         self._ego_stop_actions = {}
         search = self._document.route
         if search is None:
+            ego = self._document.ego
+            if (
+                ego is not None
+                and ego.driven_by == "autoware"
+                and self.goal_pose is not None
+            ):
+                # Autoware stops at its goal: a driver standing in for it
+                # (carla_driver) is shown the road ending there, rather than
+                # driving on past it.
+                from .route.active import set_ego_stops  # noqa: PLC0415
+
+                set_ego_stops([self.goal_pose])
             return
         from .route.frame import RouteFrame  # noqa: PLC0415
 
