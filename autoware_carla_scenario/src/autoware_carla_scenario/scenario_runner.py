@@ -32,6 +32,8 @@ from .entity.registry import (
     register_vehicle_entity,
 )
 from .conditions import (
+    ComparisonRule,
+    ElapsedTimeCondition,
     EntityExistenceCondition,
     MetricCondition,
     NotCondition,
@@ -126,6 +128,21 @@ logger = logging.getLogger(__name__)
 _CONDITION_LOG_INTERVAL: int = 20
 
 
+#: The rules under which an :class:`ElapsedTimeCondition` holds from its
+#: duration on, and so fires on every tick from then (#4494).
+_FROM_THE_DURATION_ON: tuple[ComparisonRule, ...] = (
+    ComparisonRule.GREATER_THAN,
+    ComparisonRule.GREATER_THAN_OR_EQUAL,
+)
+
+#: The rules under which one holds only *until* its duration: a NOT with
+#: ``holds_when_pending`` around one holds from the duration on (#4494).
+_UNTIL_THE_DURATION: tuple[ComparisonRule, ...] = (
+    ComparisonRule.LESS_THAN,
+    ComparisonRule.LESS_THAN_OR_EQUAL,
+)
+
+
 def _bounds_the_run(condition: BaseCondition) -> bool:
     """Whether *condition*, as a pass or a fail condition, ends the run by a
     timeout.
@@ -136,6 +153,12 @@ def _bounds_the_run(condition: BaseCondition) -> bool:
     count:
 
     - a bare :class:`TimeoutCondition`;
+    - a bare :class:`ElapsedTimeCondition` whose rule is ``GREATER_THAN`` or
+      ``GREATER_THAN_OR_EQUAL`` -- it fires on every tick from its duration
+      on, as a timeout does, only as a pass ("drive for 90 s", #4494).  Under
+      ``LESS_THAN`` or ``LESS_THAN_OR_EQUAL`` it holds from the first tick
+      and stops at its duration, and under ``EQUAL_TO`` only around it, so
+      neither counts;
     - an :class:`OrCondition` with a child that counts -- an OR fires as soon
       as any child does;
     - a :class:`StickyCondition` whose child counts -- it hands on the
@@ -143,32 +166,49 @@ def _bounds_the_run(condition: BaseCondition) -> bool:
     - a :class:`NotCondition` whose child counts, unless it is
       ``holds_when_pending`` -- the default NOT fires on the tick its child
       does, turning a timeout's failure into a pass, which is what its
-      docstring recommends it for (#2685).
+      docstring recommends it for (#2685), and an elapsed time's pass into a
+      failure;
+    - a ``holds_when_pending`` :class:`NotCondition` of a bare
+      :class:`ElapsedTimeCondition` whose rule is ``LESS_THAN`` or
+      ``LESS_THAN_OR_EQUAL`` -- the child fires until its duration and is
+      pending from then on, so the NOT holds from the duration on.
 
     Nothing else does, on purpose.  An AND holding a timeout fires only on
     some *other* state of the world, which is a condition on the timeout,
     not a limit on the run; a ``holds_when_pending`` NOT is pending once its
-    child has fired, so around a timeout it stops firing when the timeout
-    runs out; a :class:`PersistentCondition` resets on every failure its
-    child reports, so around a bare timeout it never fires at all (around a
-    default NOT of one it fires its window after the timeout, and that does
-    not count either: write the NOT alone for a pass at the timeout).
+    child has fired, so around a timeout (or an elapsed time that counts) it
+    stops firing when the timeout runs out; a :class:`PersistentCondition`
+    resets on every failure its child reports, so around a bare timeout it
+    never fires at all (around a default NOT of one it fires its window
+    after the timeout, and that does not count either: write the NOT alone
+    for a pass at the timeout).  An elapsed time that counts does not count
+    under these either: write it alone for a pass at its duration.  The
+    logical NOT of one that holds until its duration, above, is the only
+    case a timeout has no match for.
 
     A :class:`TimeoutCondition` whose timeout is not finite (NaN, or
     infinity) does not count either: it never fires, so it bounds nothing,
     and the default timeout is still added.  Its constructor refuses one;
-    this guards a timeout changed after construction.
+    this guards a timeout changed after construction.  An
+    :class:`ElapsedTimeCondition`'s duration cannot be changed so: its
+    comparison is frozen and refuses one too.
     """
     if isinstance(condition, TimeoutCondition):
         return math.isfinite(condition.timeout_seconds)
+    if isinstance(condition, ElapsedTimeCondition):
+        return condition._comparison.rule in _FROM_THE_DURATION_ON
     if isinstance(condition, OrCondition):
         return any(_bounds_the_run(child) for child in condition._conditions)
     if isinstance(condition, StickyCondition):
         return _bounds_the_run(condition._condition)
     if isinstance(condition, NotCondition):
+        child = condition._condition
         if condition._holds_when_pending:
-            return False
-        return _bounds_the_run(condition._condition)
+            return (
+                isinstance(child, ElapsedTimeCondition)
+                and child._comparison.rule in _UNTIL_THE_DURATION
+            )
+        return _bounds_the_run(child)
     return False
 
 
@@ -185,7 +225,9 @@ def _register_default_timeout(
     ``lane_change`` example expecting no lane change) ends there, and a
     default fail timeout could only fail it first.  A scenario that registers
     none is given the default, so that no run goes on forever.  What counts
-    as a timeout of its own, on either side, is :func:`_bounds_the_run`.
+    as a timeout of its own, on either side, is :func:`_bounds_the_run`: an
+    :class:`ElapsedTimeCondition` pass that holds from its duration on ("drive
+    for 90 s") counts as one too (#4494).
 
     So the runner's ``timeout_seconds``, ``run_scenario(timeout_seconds=...)``
     and ``ScenarioQueue.add(timeout_seconds=...)`` -- the run's

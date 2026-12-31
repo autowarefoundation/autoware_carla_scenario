@@ -1614,6 +1614,173 @@ class TestTheDefaultTimeout:
         assert _register_default_timeout(scenario, 12.0, "S") is True
         assert scenario._fail_conditions[-1].label == "default_timeout"
 
+    @staticmethod
+    def _run(scenario, until: float = 200.0):
+        """The run's end, ticked as the runner does: the pass conditions,
+        then the fail ones, on a summed clock; ``(side, passed, elapsed)``."""
+        elapsed = 0.0
+        while elapsed < until:
+            elapsed += FIXED_DELTA_SECONDS
+            for side, conditions in (
+                ("pass", scenario._pass_conditions),
+                ("fail", scenario._fail_conditions),
+            ):
+                for condition in conditions:
+                    if condition.check(MagicMock(), elapsed) is not None:
+                        return side, condition.label, elapsed
+        return None
+
+    @pytest.mark.parametrize("rule", ["GREATER_THAN_OR_EQUAL", "GREATER_THAN"])
+    def test_an_elapsed_time_pass_bounds_the_run(self, rule):
+        """ "Drive for 90 s" passes at 90 s: the runner's 60 s default would
+        fail it at 60 s first (#4494)."""
+        from autoware_carla_scenario import ComparisonRule, ElapsedTimeCondition
+        from autoware_carla_scenario.scenario_runner import _register_default_timeout
+
+        scenario = self._scenario(
+            passes=[ElapsedTimeCondition(90.0, ComparisonRule[rule], label="drove_90s")]
+        )
+        assert _register_default_timeout(scenario, 60.0, "S") is False
+        assert scenario._fail_conditions == []
+        side, label, elapsed = self._run(scenario)
+        assert (side, label) == ("pass", "drove_90s")
+        assert elapsed == pytest.approx(90.0, abs=2 * FIXED_DELTA_SECONDS)
+
+    def test_the_default_still_ends_an_unbounded_run(self):
+        """What the elapsed-time pass is measured against: without one the
+        default fails the run at 60 s."""
+        from autoware_carla_scenario.scenario_runner import _register_default_timeout
+
+        scenario = self._scenario(passes=[_never("other")])
+        assert _register_default_timeout(scenario, 60.0, "S") is True
+        side, label, elapsed = self._run(scenario)
+        assert (side, label) == ("fail", "default_timeout")
+        assert elapsed == pytest.approx(60.0, abs=FIXED_DELTA_SECONDS)
+
+    def test_an_elapsed_time_fail_bounds_the_run_as_a_timeout_does(self):
+        from autoware_carla_scenario import ElapsedTimeCondition
+        from autoware_carla_scenario.scenario_runner import _register_default_timeout
+
+        scenario = self._scenario(ElapsedTimeCondition(90.0, label="t"))
+        assert _register_default_timeout(scenario, 60.0, "S") is False
+        assert all(c.label != "default_timeout" for c in scenario._fail_conditions)
+
+    @pytest.mark.parametrize("rule", ["LESS_THAN", "LESS_THAN_OR_EQUAL", "EQUAL_TO"])
+    @pytest.mark.parametrize("side", ["pass", "fail"])
+    def test_an_elapsed_time_that_does_not_hold_from_its_duration_on_does_not_count(
+        self, rule, side
+    ):
+        """``<`` and ``<=`` hold until the duration, ``==`` only around it:
+        neither is a limit on the run."""
+        from autoware_carla_scenario import ComparisonRule, ElapsedTimeCondition
+        from autoware_carla_scenario.scenario_runner import (
+            _bounds_the_run,
+            _register_default_timeout,
+        )
+
+        condition = ElapsedTimeCondition(90.0, ComparisonRule[rule], label="t")
+        assert _bounds_the_run(condition) is False
+        scenario = (
+            self._scenario(passes=[condition])
+            if side == "pass"
+            else self._scenario(condition)
+        )
+        assert _register_default_timeout(scenario, 60.0, "S") is True
+        assert scenario._fail_conditions[-1].label == "default_timeout"
+
+    @pytest.mark.parametrize("wrapper", ["or", "sticky", "not"])
+    @pytest.mark.parametrize("kind", ["timeout", "elapsed_time"])
+    def test_an_elapsed_time_counts_inside_a_wrapper_as_a_timeout_does(
+        self, wrapper, kind
+    ):
+        from autoware_carla_scenario import (
+            ElapsedTimeCondition,
+            NotCondition,
+            OrCondition,
+            StickyCondition,
+            TimeoutCondition,
+        )
+        from autoware_carla_scenario.scenario_runner import _register_default_timeout
+
+        child = (
+            TimeoutCondition(90.0, label="t")
+            if kind == "timeout"
+            else ElapsedTimeCondition(90.0, label="t")
+        )
+        condition = {
+            "or": lambda: OrCondition([_never("other"), child]),
+            "sticky": lambda: StickyCondition(child),
+            "not": lambda: NotCondition(child),
+        }[wrapper]()
+        scenario = self._scenario(passes=[condition])
+        assert _register_default_timeout(scenario, 60.0, "S") is False
+        assert scenario._fail_conditions == []
+        _side, _label, elapsed = self._run(scenario)
+        assert elapsed == pytest.approx(90.0, abs=FIXED_DELTA_SECONDS)
+
+    @pytest.mark.parametrize("wrapper", ["and", "not_holds_when_pending", "persistent"])
+    @pytest.mark.parametrize("kind", ["timeout", "elapsed_time"])
+    def test_an_elapsed_time_does_not_count_where_a_timeout_does_not(
+        self, wrapper, kind
+    ):
+        from autoware_carla_scenario import (
+            AndCondition,
+            ElapsedTimeCondition,
+            NotCondition,
+            PersistentCondition,
+            TimeoutCondition,
+        )
+        from autoware_carla_scenario.scenario_runner import _register_default_timeout
+
+        child = (
+            TimeoutCondition(90.0, label="t")
+            if kind == "timeout"
+            else ElapsedTimeCondition(90.0, label="t")
+        )
+        condition = {
+            "and": lambda: AndCondition([_never("other"), child]),
+            "not_holds_when_pending": lambda: NotCondition(
+                child, holds_when_pending=True
+            ),
+            "persistent": lambda: PersistentCondition(child, duration=0.1),
+        }[wrapper]()
+        scenario = self._scenario(passes=[condition])
+        assert _register_default_timeout(scenario, 60.0, "S") is True
+        assert scenario._fail_conditions[-1].label == "default_timeout"
+
+    @pytest.mark.parametrize("rule", ["LESS_THAN", "LESS_THAN_OR_EQUAL"])
+    def test_a_logical_not_of_an_elapsed_time_until_its_duration_counts(self, rule):
+        """``NOT(elapsed < 90, holds_when_pending=True)`` is ``elapsed >= 90``:
+        its child fires until 90 s and is pending from then on."""
+        from autoware_carla_scenario import (
+            ComparisonRule,
+            ElapsedTimeCondition,
+            NotCondition,
+        )
+        from autoware_carla_scenario.scenario_runner import _register_default_timeout
+
+        condition = NotCondition(
+            ElapsedTimeCondition(90.0, ComparisonRule[rule], label="t"),
+            holds_when_pending=True,
+        )
+        scenario = self._scenario(passes=[condition])
+        assert _register_default_timeout(scenario, 60.0, "S") is False
+        assert scenario._fail_conditions == []
+        _side, _label, elapsed = self._run(scenario)
+        assert elapsed == pytest.approx(90.0, abs=FIXED_DELTA_SECONDS)
+
+    @pytest.mark.parametrize("rule", ["LESS_THAN", "EQUAL_TO"])
+    def test_a_default_not_of_an_elapsed_time_that_does_not_count_does_not(self, rule):
+        from autoware_carla_scenario import (
+            ComparisonRule,
+            ElapsedTimeCondition,
+            NotCondition,
+        )
+        from autoware_carla_scenario.scenario_runner import _bounds_the_run
+
+        child = ElapsedTimeCondition(90.0, ComparisonRule[rule], label="t")
+        assert _bounds_the_run(NotCondition(child)) is False
+
     def test_a_persistent_timeout_never_fires(self):
         """Why a PersistentCondition does not count: it resets on a failure."""
         from autoware_carla_scenario import PersistentCondition, TimeoutCondition

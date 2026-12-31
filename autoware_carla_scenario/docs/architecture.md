@@ -343,6 +343,13 @@ default fail timeout could only fail such a run first. Exactly these pass or
 fail conditions count as its own:
 
 - a bare `TimeoutCondition`;
+- a bare `ElapsedTimeCondition` whose rule is `GREATER_THAN` or
+  `GREATER_THAN_OR_EQUAL` (the default): it fires on every tick from its
+  duration on, as a timeout does, only as a pass, so
+  `register_pass_condition(ElapsedTimeCondition(90.0, label="drove_90s"))`
+  passes at 90 s (#4494). Under `LESS_THAN` or `LESS_THAN_OR_EQUAL` it holds
+  from the first tick and stops at its duration, and under `EQUAL_TO` only
+  around it, so neither counts;
 - an `OrCondition` with a child that counts (an OR fires as soon as any child
   does);
 - a `StickyCondition` whose child counts (it hands on the child's failure as it
@@ -350,7 +357,11 @@ fail conditions count as its own:
 - a default `NotCondition` whose child counts (it fires on the tick its child
   does, turning a timeout's failure into a pass:
   `register_pass_condition(NotCondition(TimeoutCondition(20.0)))` passes at
-  20 s, #2685).
+  20 s, #2685, and an elapsed time's pass into a failure);
+- a `NotCondition(..., holds_when_pending=True)` of a bare
+  `ElapsedTimeCondition` whose rule is `LESS_THAN` or `LESS_THAN_OR_EQUAL`
+  (its child fires until the duration and is pending from then on, so the NOT
+  holds from the duration on).
 
 A timeout under an `AndCondition` does not count — it fires only on some other
 state of the world, so it does not bound the run — nor does one under a
@@ -358,7 +369,9 @@ state of the world, so it does not bound the run — nor does one under a
 child has fired, nor one under a `PersistentCondition`, which resets on every
 failure its child reports and so never fires around a bare timeout (around a
 default NOT of one it fires its window later, which does not count either:
-write the NOT alone for a pass at the timeout).
+write the NOT alone for a pass at the timeout). An `ElapsedTimeCondition`
+that counts does not count under these either; the logical NOT of one that
+holds until its duration, above, is the only case a timeout has no match for.
 
 The run's default — `ScenarioRunner(timeout_seconds=...)`,
 `run_scenario(timeout_seconds=...)`, `ScenarioQueue.add(timeout_seconds=...)`,
