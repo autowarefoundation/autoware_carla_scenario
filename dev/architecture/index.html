@@ -3550,6 +3550,13 @@ default fail timeout could only fail such a run first. Exactly these pass or
 fail conditions count as its own:</p>
 <ul>
 <li>a bare <code>TimeoutCondition</code>;</li>
+<li>a bare <code>ElapsedTimeCondition</code> whose rule is <code>GREATER_THAN</code> or
+  <code>GREATER_THAN_OR_EQUAL</code> (the default): it fires on every tick from its
+  duration on, as a timeout does, only as a pass, so
+  <code>register_pass_condition(ElapsedTimeCondition(90.0, label="drove_90s"))</code>
+  passes at 90 s (#4494). Under <code>LESS_THAN</code> or <code>LESS_THAN_OR_EQUAL</code> it holds
+  from the first tick and stops at its duration, and under <code>EQUAL_TO</code> only
+  around it, so neither counts;</li>
 <li>an <code>OrCondition</code> with a child that counts (an OR fires as soon as any child
   does);</li>
 <li>a <code>StickyCondition</code> whose child counts (it hands on the child's failure as it
@@ -3557,7 +3564,11 @@ fail conditions count as its own:</p>
 <li>a default <code>NotCondition</code> whose child counts (it fires on the tick its child
   does, turning a timeout's failure into a pass:
   <code>register_pass_condition(NotCondition(TimeoutCondition(20.0)))</code> passes at
-  20 s, #2685).</li>
+  20 s, #2685, and an elapsed time's pass into a failure);</li>
+<li>a <code>NotCondition(..., holds_when_pending=True)</code> of a bare
+  <code>ElapsedTimeCondition</code> whose rule is <code>LESS_THAN</code> or <code>LESS_THAN_OR_EQUAL</code>
+  (its child fires until the duration and is pending from then on, so the NOT
+  holds from the duration on).</li>
 </ul>
 <p>A timeout under an <code>AndCondition</code> does not count — it fires only on some other
 state of the world, so it does not bound the run — nor does one under a
@@ -3565,7 +3576,13 @@ state of the world, so it does not bound the run — nor does one under a
 child has fired, nor one under a <code>PersistentCondition</code>, which resets on every
 failure its child reports and so never fires around a bare timeout (around a
 default NOT of one it fires its window later, which does not count either:
-write the NOT alone for a pass at the timeout).</p>
+write the NOT alone for a pass at the timeout). An <code>ElapsedTimeCondition</code>
+that counts does not count under an <code>AndCondition</code> or a <code>holds_when_pending</code>
+NOT either, for the same reasons. Under a <code>PersistentCondition</code> one does fire,
+its window after its duration, but it is left to the default, for simplicity,
+as a timeout's is: write it alone for a pass at its duration. The logical NOT
+of one that holds until its duration, above, is the only case a timeout has no
+match for.</p>
 <p>The run's default — <code>ScenarioRunner(timeout_seconds=...)</code>,
 <code>run_scenario(timeout_seconds=...)</code>, <code>ScenarioQueue.add(timeout_seconds=...)</code>,
 and with them a <code>scenario.timeout_seconds=</code> override — therefore does not apply
@@ -4860,7 +4877,7 @@ CARLA map name using <code>map_asset_env_var()</code> (<code>maps/opendrive.py</
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 30, 2026 10:59:02 UTC"><span class="timeago" datetime="2026-12-30T10:59:02+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 30, 2026 10:59:02 UTC">2026-12-30</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 01:20:44 UTC"><span class="timeago" datetime="2026-12-31T01:20:44+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 01:20:44 UTC">2026-12-31</span>
   </span>
 
     
