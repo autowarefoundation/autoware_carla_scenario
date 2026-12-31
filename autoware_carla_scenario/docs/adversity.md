@@ -441,6 +441,10 @@ of the lane in left- and in right-hand traffic (see
 [Sides named by the traffic](logical_scenarios.md#sides-named-by-the-traffic)).
 A map that cannot tell (no two-way road on it) leaves the zone unplaced, with
 a warning. `construction_layout` itself takes only `right` or `left`.
+The lane's width, which the edge offsets and the tapers are laid out for, is
+read there too: on the lanelet `start_s` lands on, along the lane as the props
+are (#4512). The whole zone is laid out for that width, so on a lane that
+narrows within the zone its edge cones keep the start's offsets.
 
 A zone shorter than `taper_length_in + buffer_zone_length + taper_length_out`
 (100 m by default) has no work zone. The two tapers and the buffer are then
