@@ -436,10 +436,10 @@ def _rate(gap_at: Callable[[float], float]) -> float:
     return (gap_at(-dt) - gap_at(dt)) / (2.0 * dt)
 
 
-#: How closely gap / closing must match gap / the gap's own rate.  Over 200
-#: seeds of each test the worst seen was 2.9e-5, a closest point a corner
-#: rather than the foot on its edge a nanometre nearer.
-_RATE_REL_TOL = 2e-4
+#: How closely gap / closing must match gap / the gap's own rate.  Over 100
+#: seeds of each test the worst seen was about 7e-9; a normal read from the
+#: wrong closest pair was 3e-5 off.
+_RATE_REL_TOL = 1e-6
 
 
 class TestFreespaceClosingIsTheGapRate:
