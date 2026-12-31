@@ -283,15 +283,12 @@ def _closest_points(
                 q = _foot(p, theirs[j], theirs[(j + 1) % count])
                 length = math.hypot(q[0] - p[0], q[1] - p[1])
                 pairs.append((length, q, p) if flipped else (length, p, q))
-    best = min(pair[0] for pair in pairs)
+    best, near, far = min(pairs, key=lambda pair: pair[0])
     if best < _NORMAL_EPSILON:
         return None
-    found: Optional[tuple[tuple[float, float], tuple[float, float]]] = None
+    found = (near, far)  # the shortest itself, the ties checked against it
     for length, p, q in pairs:
         if length > best + _TIE_TOLERANCE_M:
-            continue
-        if found is None:
-            found = (p, q)
             continue
         fx, fy = found[1][0] - found[0][0], found[1][1] - found[0][1]
         nx, ny = q[0] - p[0], q[1] - p[1]
