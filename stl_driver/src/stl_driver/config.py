@@ -1028,6 +1028,12 @@ class Passing:
     #: passes, m: the shift keeps more where ``collision_free`` needs more
     #: (`Limits.clearance_m`). 0, the default, is no requirement.
     side_margin_m: float = _default("passing", "side_margin_m")
+    #: How near the band a pass sweeps a road user coming the other way
+    #: keeps it from setting out, edge to edge, m: about a lane's width, so
+    #: that one in the lane the pass moves into holds it up however much
+    #: room it would leave abreast. 0 holds it up only for one forecast
+    #: within the clearance of the band.
+    oncoming_gap_m: float = _default("passing", "oncoming_gap_m")
     #: Magnitude of the gate columns.
     gate: float = _default("passing", "gate")
 

@@ -61,6 +61,14 @@ pub struct Passing {
     /// [`PassClearance::centre_gap_m`]). 0, the default, is no requirement.
     #[serde(with = "crate::jsonf::num")]
     pub side_margin_m: f64,
+    /// How near the band a pass sweeps a road user coming the other way
+    /// keeps it from setting out, edge to edge, m: about a lane's width, so
+    /// that one in the lane the pass moves into holds it up however much
+    /// room it would leave abreast -- as a stack that goes round only into
+    /// a lane clear of oncoming traffic does. 0 holds the pass up only for
+    /// one forecast within `collision_margin_m` of the band.
+    #[serde(with = "crate::jsonf::num")]
+    pub oncoming_gap_m: f64,
     /// Magnitude of the gate columns.
     #[serde(with = "crate::jsonf::num")]
     pub gate: f64,
@@ -76,6 +84,7 @@ impl Default for Passing {
             aside_m: 0.3,
             aligned_deg: 30.0,
             side_margin_m: 0.0,
+            oncoming_gap_m: 3.0,
             gate: 10.0,
         }
     }
@@ -112,6 +121,12 @@ impl Passing {
             return Err(Error::new(format!(
                 "side_margin_m must not be negative, got {}",
                 crate::config::py_float(self.side_margin_m)
+            )));
+        }
+        if !self.oncoming_gap_m.is_finite() || self.oncoming_gap_m < 0.0 {
+            return Err(Error::new(format!(
+                "oncoming_gap_m must be non-negative, got {}",
+                crate::config::py_float(self.oncoming_gap_m)
             )));
         }
         if self.aligned_deg > 90.0 {
@@ -1119,6 +1134,9 @@ struct WayRound {
     /// How far from the rig a point in the band can be, its own extent
     /// aside, m.
     reach_m: f64,
+    /// How much further off the band a road user coming the other way is
+    /// still in it, m ([`Passing::oncoming_gap_m`]).
+    oncoming_gap_m: f64,
 }
 
 impl WayRound {
@@ -1165,7 +1183,17 @@ impl WayRound {
             steps,
             trail_mps,
             reach_m: along + 2.0 * across + rig[0].hypot(rig[1]),
+            oncoming_gap_m: 0.0,
         }
+    }
+
+    /// The band, a road user coming the other way in it within `gap_m`
+    /// further of it.
+    fn with_oncoming_gap(mut self, gap_m: f64) -> WayRound {
+        let gap = gap_m.max(0.0);
+        self.reach_m += 2.0 * (gap - self.oncoming_gap_m);
+        self.oncoming_gap_m = gap;
+        self
     }
 
     /// `actor`, moving at `velocity`, cannot get near enough the band to
@@ -1180,13 +1208,23 @@ impl WayRound {
     /// `actor`, moving at `velocity`, is forecast in the band.
     fn holds(&self, actor: &VehicleBox, velocity: P2, table: &RouteTable) -> bool {
         let (half_length, half_width) = (actor.length_m / 2.0, actor.width_m / 2.0);
+        // Coming the other way: moving against the route where it is.
+        let oncoming = self.oncoming_gap_m > 0.0 && {
+            let tangent = table.lookup(table.project(actor.centre).0).1;
+            velocity[0] * tangent[0] + velocity[1] * tangent[1] < 0.0
+        };
+        let margin_m = if oncoming {
+            self.margin_m + self.oncoming_gap_m
+        } else {
+            self.margin_m
+        };
         self.steps.iter().any(|&(t, to)| {
             let (s, d) = table.project([
                 actor.centre[0] + velocity[0] * t,
                 actor.centre[1] + velocity[1] * t,
             ]);
             let across = self.side * (d - self.here_m);
-            let in_band = across > self.ego_m && across - half_width - self.margin_m < self.swept_m;
+            let in_band = across > self.ego_m && across - half_width - margin_m < self.swept_m;
             let from = self.from_m + self.trail_mps * t;
             let alongside =
                 s + half_length + self.margin_m > from && s - half_length - self.margin_m < to;
@@ -1202,7 +1240,8 @@ impl WayRound {
 /// `sweep.horizon_s`, to be on the ego's side of where it is now and within
 /// `collision_margin_m` of the band the ego sweeps moving `shift_m` across
 /// from `here_m`, anywhere from beside the ego to as far as it can have got
-/// by then ([`PassSweep::reach_m`]). `velocities` are the actors' velocities
+/// by then ([`PassSweep::reach_m`]) -- or, coming the other way, within
+/// `passing.oncoming_gap_m` further of it. `velocities` are the actors' velocities
 /// in the rig frame, in `actors`' order; `gone_round`, the obstacle a pass
 /// goes round, is not traffic.
 #[allow(clippy::too_many_arguments)]
@@ -1217,7 +1256,8 @@ pub fn way_round_is_clear(
     geometry: &PassGeometry,
     passing: &Passing,
 ) -> bool {
-    let band = WayRound::new(table, here_m, shift_m, sweep, geometry, 0.0);
+    let band = WayRound::new(table, here_m, shift_m, sweep, geometry, 0.0)
+        .with_oncoming_gap(passing.oncoming_gap_m);
     actors.iter().zip(velocities).all(|(a, v)| {
         a.speed_mps <= passing.stopped_speed_mps
             || gone_round.is_some_and(|o| on_any_box(&o.boxes, a.centre))
