@@ -124,6 +124,8 @@ from .relations import (
     RelationSolver,
     RelationsUnsatisfiable,
     constant_value,
+    element_value,
+    indexed_key,
     parse_relations,
     type_of,
 )
@@ -1214,15 +1216,26 @@ def _held_values(
     override setting a key to null (or deleting it) leaves it to *defaults*
     (``sweep.defaults``), as a null config value does."""
     wanted = set(keys)
+    # An element key (``scenario.route.segment_ends[0]``) reads its list's key.
+    elements: dict[str, list[tuple[str, int]]] = {}
+    for key in wanted:
+        at = indexed_key(key)
+        if at is not None:
+            elements.setdefault(at[0], []).append((key, at[1]))
     values: dict[str, Any] = {}
     for override in overrides:
-        if _override_key(override) not in wanted:
+        name = _override_key(override)
+        if name not in wanted and name not in elements:
             continue
         parsed = parsed_override(override)
         if not parsed.sweep:
-            key = _override_key(override)
             raw = None if parsed.delete else parsed.value
-            values[key] = constant_value(defaults.get(key) if raw is None else raw)
+            if name in wanted:
+                values[name] = constant_value(
+                    defaults.get(name) if raw is None else raw
+                )
+            for key, index in elements.get(name, ()):
+                values[key] = None if raw is None else element_value(raw, index)
     # The others, from the config: one it interpolates reads as the case's
     # run resolves it -- unless from a key drawn after the relations judge
     # the case, which no case holds yet (#4481).
@@ -1236,7 +1249,11 @@ def _held_values(
     )
     config = config_under(config_value, overrides)
     for key in unset:
-        values[key] = constant_value(config(key)) if config else None
+        at = indexed_key(key)
+        if at is not None:
+            values[key] = element_value(config(at[0]), at[1]) if config else None
+        else:
+            values[key] = constant_value(config(key)) if config else None
     # In the order the keys were always given in.
     return {key: values[key] for key in wanted}
 

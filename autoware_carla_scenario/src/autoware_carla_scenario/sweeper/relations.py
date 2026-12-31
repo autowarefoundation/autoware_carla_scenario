@@ -37,7 +37,12 @@ An expression is made of keys (``a.b.c``), numbers, strings, ``True`` and
 ``False``, ``+ - * /``, ``abs()``, ``min()``, ``max()``, the comparisons
 ``< <= > >= == !=`` (chained too: ``0 < a < b``), ``in [...]`` and ``not in
 [...]`` (a list of literals), and ``and``, ``or``, ``not``; a bool key is a
-condition of its own.  ``< <= > >=`` and arithmetic take numbers; ``==``,
+condition of its own.  ``key[i]`` (a whole number ``i`` from 0) is the
+``i``-th element of a list the case holds -- ``scenario.route.segment_ends[0]``,
+where a route match's first segment ends, so a relation can keep a distance
+the case draws within the road its route found -- a constant of that case,
+and the relation is refused for a case whose list is shorter or holds no
+number there.  ``< <= > >=`` and arithmetic take numbers; ``==``,
 ``!=`` and ``in`` take two values of one type.  It is parsed, never run.  A
 division by zero fails the relation, and ``and`` and ``or`` short-circuit,
 as in Python.
@@ -95,11 +100,13 @@ from .distributions import NormalDistribution
 
 __all__ = [
     "MAX_REJECTIONS",
+    "indexed_key",
     "Relation",
     "RelationSolver",
     "RelationsUnsatisfiable",
     "Term",
     "constant_value",
+    "element_value",
     "parse_relation",
     "parse_relations",
     "parse_term",
@@ -128,6 +135,28 @@ NUM, STR, BOOL = "number", "string", "bool"
 
 class RelationsUnsatisfiable(ValueError):
     """The relations have no solution for a case."""
+
+
+def indexed_key(key: str) -> tuple[str, int] | None:
+    """``(list key, index)`` of an element key ``a.b[i]`` (:func:`parse_relation`
+    spells ``a.b[i]`` so); ``None`` for a plain key."""
+    if not key.endswith("]") or "[" not in key:
+        return None
+    base, _, index = key[:-1].rpartition("[")
+    return (base, int(index)) if index.isdigit() else None
+
+
+def element_value(value: Any, index: int) -> Any:
+    """The *index*-th element of *value* (a list a case holds, or an OmegaConf
+    ListConfig) as a relation's constant (:func:`constant_value`); ``None`` if
+    *value* is no list or is shorter."""
+    if isinstance(value, (str, bytes, Mapping)):
+        return None
+    try:
+        items = list(value)
+    except TypeError:
+        return None
+    return constant_value(items[index]) if index < len(items) else None
 
 
 def constant_value(value: Any) -> Any:
@@ -294,6 +323,22 @@ def _node(node: ast.AST, label: str) -> Any:
         if key is None:
             raise ValueError(f"{label}: {ast.unparse(node)!r} is not a key")
         return _Key(key)
+    if isinstance(node, ast.Subscript):
+        # An element of a list the case holds: ``key[i]``, a whole number i.
+        key = _dotted(node.value)
+        index = node.slice
+        if (
+            key is None
+            or not isinstance(index, ast.Constant)
+            or isinstance(index.value, bool)
+            or not isinstance(index.value, int)
+            or index.value < 0
+        ):
+            raise ValueError(
+                f"{label}: {ast.unparse(node)!r} is not an element of a key "
+                "(key[i], a whole number i from 0)"
+            )
+        return _Key(f"{key}[{index.value}]")
     if isinstance(node, ast.UnaryOp):
         operand = _node(node.operand, label)
         if isinstance(node.op, ast.Not):
