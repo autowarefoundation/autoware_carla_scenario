@@ -480,7 +480,7 @@ def test_a_vehicle_added_during_the_run_drives_at_the_limit_once_in() -> None:
         and a.trigger is not None
         and a.trigger.type == "action_state"
     ]
-    assert {a.type for a in after} == {"set_speed", "routing"}
+    assert {a.type for a in after} == {"set_speed", "routing", "vehicle_parameters"}
     for a in after:
         assert a.trigger is not None
         assert a.trigger.params == {"action": spawn.id, "state": "completeState"}
@@ -543,6 +543,21 @@ def test_a_lane_change_back_is_beside_the_lane_another_one_goes_to() -> None:
         a.params["direction"] for a in c.document.actions if a.type == "lane_change"
     ]
     assert directions == [side_there, back]
+
+
+def _follow_gaps(c: Conversion) -> list[Any]:
+    return [a for a in c.document.actions if a.type == "vehicle_parameters"]
+
+
+def test_every_vehicle_keeps_ssv2_s_distance_to_the_vehicle_ahead() -> None:
+    from autoware_carla_scenario.ssv2.convert import SSV2_FOLLOW_GAP_M
+
+    c = _convert(_base())
+    (gap,) = _follow_gaps(c)
+    assert gap.actor == "npc"
+    assert gap.params == {"min_gap_m_mean": SSV2_FOLLOW_GAP_M}
+    assert gap.phase == "init" and gap.trigger is None and not gap.overrides
+    assert validate_document(c.document).errors == ()
 
 
 def _lane_change_on_reaching(

@@ -91,6 +91,15 @@ Where the frameworks differ, the document does what ssv2 does:
   given no such route, which would pull it back from the lane change.
 * A vehicle added during the run (`AddEntityAction`) is driven at its lane's
   speed limit once it is in, as ssv2 drives one no `SpeedAction` gives a speed.
+* Every vehicle but the ego keeps 5 m to the vehicle ahead (`vehicle_parameters`
+  `min_gap_m`; one added during the run, once it is in): ssv2's
+  `front_entity_margin`, the margin its vehicles keep behind one they follow on
+  top of their stop distance. The TrafficManager's own gap is shorter: on
+  Kashiwanoha's `all-in-one` vehicle-1 closed to 8.4 m centre to centre behind
+  the ego and stopped and started (spread 2.1 m); with the margin it follows at
+  10.5 m, spread 0.9 m, as in ssv2 (10.5 m, 0.8 m). ssv2's speed term, its stop
+  distance at the speed it drives, is not carried over: the TrafficManager adds
+  its own.
 * An absolute lane change target is read relative to the vehicle's lane, so a
   sweep that moves the scenario keeps its meaning: the side of the lanelet the
   target is beside, straight on from where the vehicle is when the change
