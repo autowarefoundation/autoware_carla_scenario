@@ -5580,11 +5580,15 @@ written out.</p>
   (<code>vehicle_ahead_gap_m</code>) read from <code>of</code> rather than the ego. <code>same_lane:
   false</code> counts one in a lane beside it too. <code>nearest</code> takes the one nearest
   <code>of</code>, centre to centre; <code>first</code> the first in the document's order.
-  <code>within_m</code> leaves out one farther than that. A tie goes to the earlier.</li>
+  <code>within_m</code> leaves out one farther than that from <code>of</code>, so it is
+  <code>nearest_ahead</code>'s and <code>nearest</code>'s: <code>first</code>, measured from nothing, refuses
+  it. A tie goes to the earlier.</li>
 <li><strong>None picked</strong> (none left, or <code>of</code> not in the scene): the field names an
   entity not in the scene that tick, and the card or the condition does what
   it does then. <code>set_relative_speed</code>'s <code>otherwise_kmh</code> is the target
-  meanwhile; without it nothing is commanded.</li>
+  meanwhile; without it nothing is commanded. A walker picked, in the scene,
+  is waited for until its speed is measured (its first read gives none),
+  <code>otherwise_kmh</code> or not.</li>
 <li>A selector's id is not an entity's, nor another selector's; <code>pick.of</code>
   names an entity. <code>$candidate</code> stands only in a selector's <code>where</code>, and an
   action's <code>actor</code> is always an entity. An initialization-phase card cannot
@@ -6861,7 +6865,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 11:54:21 UTC"><span class="timeago" datetime="2026-12-31T11:54:21+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 11:54:21 UTC">2026-12-31</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 16:25:25 UTC"><span class="timeago" datetime="2026-12-31T16:25:25+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 16:25:25 UTC">2026-12-31</span>
   </span>
 
     
