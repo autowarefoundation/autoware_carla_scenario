@@ -421,6 +421,33 @@ class TestComponent:
         assert result is not None
         assert "0.75 m from the position [longitudinal]" in result.message
 
+    @pytest.mark.parametrize(("y", "ahead"), [(49.25, 0.75), (52.0, -2.0)])
+    def test_signed_along_is_ahead_positive_and_past_negative(
+        self, y: float, ahead: float
+    ) -> None:
+        condition = EntityPositionDistanceCondition(
+            entity_name="Ego",
+            position=self._ON_A_LANE,
+            value=-1000.0,
+            rule=ComparisonRule.GREATER_THAN,
+            distance_type=RelativeDistanceType.LONGITUDINAL,
+            signed=True,
+            label="not_past",
+        )
+        result = condition.check(_world(_actor("Ego", (10.3, y, 0.0))), 0.0)
+        assert result is not None
+        assert f"{ahead:.2f} m from the position [longitudinal]" in result.message
+
+    def test_signed_is_only_along_the_lane(self) -> None:
+        with pytest.raises(ValueError, match="signed"):
+            EntityPositionDistanceCondition(
+                entity_name="Ego",
+                position=self._ON_A_LANE,
+                value=0.0,
+                signed=True,
+                label="signed_straight",
+            )
+
     def test_the_straight_line_is_the_default(self) -> None:
         condition = EntityPositionDistanceCondition(
             entity_name="Ego",

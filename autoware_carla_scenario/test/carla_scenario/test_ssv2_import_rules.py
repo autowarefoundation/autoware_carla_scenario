@@ -4,6 +4,7 @@ that the parity scenarios do not use: each is added to a copy of
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -954,3 +955,131 @@ def test_a_pedestrian_s_walk_straight_command_is_how_it_walks_already() -> None:
     c = _convert(tree)
     assert _errors(c) == []
     assert any("WalkStraightAction" in str(d) for d in c.diagnostics)
+
+
+_VEHICLE_INFO = {
+    "/**": {
+        "ros__parameters": {
+            "wheel_base": 4.0,
+            "wheel_tread": 1.8,
+            "max_steer_angle": 0.5,
+            "front_overhang": 1.0,
+        }
+    }
+}
+
+
+def test_an_autoware_ego_turns_as_the_vehicle_info_given(tmp_path: Path) -> None:
+    tree = _base()
+    ego = tree["OpenSCENARIO"]["Entities"]["ScenarioObject"][0]
+    ego["ObjectController"] = {
+        "Controller": {
+            "name": "",
+            "Properties": {"Property": [{"name": "isEgo", "value": "true"}]},
+        }
+    }
+    info = tmp_path / "vehicle_info.param.yaml"
+    info.write_text(yaml.safe_dump(_VEHICLE_INFO))
+    c = _convert(tree, vehicle_info=str(info))
+    assert c.document.ego is not None
+    vehicle = c.document.ego.specified_vehicle
+    assert vehicle is not None
+    assert vehicle.wheelbase_m == 4.0
+    assert vehicle.wheel_tread_m == 1.8
+    assert vehicle.minimum_turning_radius_m == pytest.approx(
+        4.0 / math.sin(0.5), abs=1e-3
+    )
+    # The box stays the scenario's.
+    assert vehicle.length_m == 4.5
+
+
+def test_without_a_vehicle_info_the_ego_turns_as_its_axles() -> None:
+    tree = _base()
+    ego = tree["OpenSCENARIO"]["Entities"]["ScenarioObject"][0]
+    ego["ObjectController"] = {
+        "Controller": {
+            "name": "",
+            "Properties": {"Property": [{"name": "isEgo", "value": "true"}]},
+        }
+    }
+    c = _convert(tree)
+    assert c.document.ego is not None
+    vehicle = c.document.ego.specified_vehicle
+    assert vehicle is not None
+    assert vehicle.wheelbase_m == pytest.approx(2.8)
+
+
+def test_a_lane_distance_along_to_a_position_is_signed() -> None:
+    c = _convert(
+        _with_failure(
+            _entity_condition(
+                "npc",
+                {
+                    "DistanceCondition": {
+                        "Position": {
+                            "LanePosition": {
+                                "roadId": "",
+                                "laneId": "183",
+                                "s": 30,
+                                "offset": 0,
+                            }
+                        },
+                        "coordinateSystem": "lane",
+                        "relativeDistanceType": "longitudinal",
+                        "freespace": False,
+                        "rule": "greaterThan",
+                        "value": 0,
+                    }
+                },
+            )
+        )
+    )
+    assert _errors(c) == []
+    (node,) = _by_type(_fail_nodes(c), "distance")
+    assert node.params["distance_type"] == "LONGITUDINAL"
+    assert node.params["signed"] is True
+
+
+def test_a_sticky_edge_in_an_event_latches_only_once_its_act_started() -> None:
+    # A check that the ego stood still, in an act that starts at 3 s: the
+    # standstill before then (the ego starts at rest) is not it.
+    tree = _base()
+    stopped = _condition(
+        _entity_condition(
+            "ego", {"SpeedCondition": {"rule": "lessThan", "value": 0.0001}}
+        )
+    )
+    stopped["conditionEdge"] = "sticky"
+    check = _act(
+        "act_stop",
+        "ego",
+        [
+            _event(
+                "stop",
+                [stopped],
+                {"UserDefinedAction": {"CustomCommandAction": {"type": ":"}}},
+            )
+        ],
+    )
+    check["StartTrigger"]["ConditionGroup"][0]["Condition"][0]["ByValueCondition"][
+        "SimulationTimeCondition"
+    ]["value"] = 3
+    _story(tree)["Act"].insert(0, check)
+    end = _story(tree)["Act"][-1]["ManeuverGroup"][0]["Maneuver"][0]["Event"]
+    end.append(
+        _event(
+            "stopped",
+            [_condition(_element_state("act_stop"))],
+            {"UserDefinedAction": {"CustomCommandAction": {"type": "exitSuccess"}}},
+        )
+    )
+    c = _convert(tree)
+    assert _errors(c) == []
+    latches = [
+        s
+        for s in _by_type(_pass_nodes(c), "sticky")
+        if any(n.type == "speed" for n in _walk(s))
+        and not any(n.type == "elapsed_time" for n in _walk(s))
+    ]
+    # Every sticky over the standstill also waits for the act's 3 s.
+    assert latches == []

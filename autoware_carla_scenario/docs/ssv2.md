@@ -144,6 +144,25 @@ Where the frameworks differ, the document does what ssv2 does:
 * A traffic signal phase of `duration: INF`, which ssv2 holds until an action
   moves the controller on, lasts 10^7 s: the framework holds a phase by its
   being long enough.
+* A `DistanceCondition` to a position in the `lane` coordinate system is
+  measured along or across the position's lane (`distance`, `distance_type`).
+  Along it, it is signed, as ssv2 reads the position's lane position relative
+  to the entity's: positive while the position is ahead, negative once the
+  entity is past it (`signed`). A `greaterThan 0` is "not there yet", which
+  measured unsigned held after the entity had passed the place. Its
+  `freespace` is not carried over: it is measured from the entity's centre.
+* An event's start trigger is evaluated in ssv2 only while its act runs, so a
+  `conditionEdge: sticky` there latches on what happens after the act
+  started. The document latches it there too: a standstill at the start of
+  the run does not satisfy a check, in an act that starts later, that the
+  ego stood still.
+* Who drives an Autoware ego, ssv2 drives with Autoware's vehicle model: the
+  scenario's `Axles` are often ssv2's defaults. `--vehicle-info` (the
+  `vehicle_info` option) takes Autoware's `vehicle_info.param.yaml`: its
+  `wheel_base`, `wheel_tread` and `max_steer_angle` are the ego's
+  `specified_vehicle` wheelbase, track and turning radius, which the preview's
+  driver turns no tighter than. The box stays the scenario's, which ssv2 sizes
+  from the same file.
 * A `SpeedAction` at a `rate` is driven at the rate's size: ssv2 takes the
   absolute value as the vehicle's acceleration and deceleration limit, and a
   deceleration is often written negative.

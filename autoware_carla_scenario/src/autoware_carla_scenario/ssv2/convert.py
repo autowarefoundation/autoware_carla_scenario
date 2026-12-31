@@ -60,6 +60,8 @@ from typing import (
     Union,
 )
 
+import yaml
+
 from ..action_state import ActionState
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG
@@ -152,6 +154,59 @@ _HELD_PHASE_S = 1.0e7
 _DONE_STATES = ("completeState", "endTransition")
 #: The shell commands that do nothing: a check's only action.
 _NO_OP_COMMANDS = re.compile(r"\s*(?::|true|echo(?:\s.*)?)\s*", re.S)
+
+
+def _vehicle_info_axles(info: Union[str, Path, Mapping[str, Any]]) -> dict[str, float]:
+    """The wheelbase, track and turning radius an Autoware ``vehicle_info``
+    (a ``vehicle_info.param.yaml``, or its parameters) gives, as
+    :class:`~..authoring.models.SpecifiedVehicle` fields.
+
+    Raises:
+        ValueError: It lacks ``wheel_base``, ``wheel_tread`` or
+            ``max_steer_angle``, or one is out of range.
+    """
+    if not isinstance(info, Mapping):
+        loaded = yaml.safe_load(Path(info).read_text(encoding="utf-8"))
+        info = loaded if isinstance(loaded, Mapping) else {}
+    params: Mapping[str, Any] = info
+    # A ROS 2 parameter file nests them under a node pattern.
+    for node in info.values() if "wheel_base" not in info else ():
+        if isinstance(node, Mapping) and isinstance(
+            node.get("ros__parameters"), Mapping
+        ):
+            params = node["ros__parameters"]
+            break
+    try:
+        wheelbase = float(params["wheel_base"])
+        tread = float(params["wheel_tread"])
+        steering = float(params["max_steer_angle"])
+    except (KeyError, TypeError, ValueError) as why:
+        raise ValueError(
+            f"the vehicle_info has no usable wheel_base, wheel_tread and max_steer_angle: {why}"
+        ) from None
+    if not (wheelbase > 0 and tread > 0 and 0 < steering < math.pi / 2):
+        raise ValueError(
+            "the vehicle_info's wheel_base, wheel_tread or max_steer_angle is out of range"
+        )
+    return {
+        "wheelbase_m": wheelbase,
+        "wheel_tread_m": tread,
+        # The outer front wheel's centre, at full lock, as from the axles.
+        "minimum_turning_radius_m": round(wheelbase / math.sin(steering), 3),
+    }
+
+
+def _latched_after(node: "ConditionNode", started: "ConditionNode") -> "ConditionNode":
+    """*node* with each ``sticky`` in it latching only once *started* holds.
+
+    ssv2 evaluates an event's start trigger only while its act runs, so a
+    ``conditionEdge: sticky`` there latches on what happens after the act
+    started -- not on a standstill at the scenario's start, say, before the
+    act it guards began."""
+    children = [_latched_after(c, started) for c in node.children]
+    if node.type == "sticky":
+        children = [_node("all", [started.model_copy(deep=True), *children])]
+    return node.model_copy(update={"children": children})
 
 
 def _walk_straight_command(action: Node) -> bool:
@@ -1082,7 +1137,9 @@ class _Translation:
             box = child(body, "BoundingBox")
             dimensions = child(box, "Dimensions")
             if is_ego and kind == "Vehicle":
-                specified = self._specified_vehicle(body, values, path)
+                specified = self._specified_vehicle(
+                    body, values, path, autoware=fields.get("driven_by") == "autoware"
+                )
                 if specified is not None:
                     fields["specified_vehicle"] = specified
             if (
@@ -1115,9 +1172,18 @@ class _Translation:
             )
             self.models[entity_id] = model
 
-    def _specified_vehicle(self, vehicle: Node, values: Values, path: str) -> Any:
+    def _specified_vehicle(
+        self, vehicle: Node, values: Values, path: str, *, autoware: bool = False
+    ) -> Any:
         """The ego's vehicle as the scenario specifies it: its box, its axles
-        and how tight it turns (the front axle's ``maxSteering``)."""
+        and how tight it turns (the front axle's ``maxSteering``).
+
+        An ego Autoware drives turns as Autoware's ``vehicle_info`` says, not
+        as the scenario's axles do: ssv2 drives Autoware's vehicle model, and
+        a scenario's axles are often its defaults. Given one (the
+        ``vehicle_info`` option), its wheelbase, track and steering stand in
+        for the axles'; the box stays the scenario's, which ssv2 sizes from
+        the same ``vehicle_info``."""
         from ..authoring.models import SpecifiedVehicle  # noqa: PLC0415
 
         try:
@@ -1143,6 +1209,15 @@ class _Translation:
                         fields["minimum_turning_radius_m"] = round(
                             wheelbase / math.sin(steering), 3
                         )
+            info = self.options.get("vehicle_info")
+            if autoware and info is not None:
+                axles = _vehicle_info_axles(info)
+                fields.update(axles)
+                self.info(
+                    path,
+                    "the ego turns as the vehicle_info given: "
+                    + ", ".join(f"{k} {v}" for k, v in axles.items()),
+                )
             return SpecifiedVehicle(**fields)
         except (Unsupported, ValueError) as why:
             self.warn(path, f"the ego's specification is not carried over: {why}")
@@ -2104,8 +2179,9 @@ class _Translation:
             self.error(path, "the event cannot start in the document; left out")
             return
         if act_trigger is not None and own is not None:
+            started = _node("sticky", [act_trigger.model_copy(deep=True)])
             trigger: Optional["ConditionNode"] = _node(
-                "all", [_node("sticky", [act_trigger.model_copy(deep=True)]), own]
+                "all", [started, _latched_after(own, started)]
             )
         else:
             trigger = own if own is not None else act_trigger
@@ -3163,6 +3239,20 @@ class _Translation:
                     path,
                     "a free-space distance to a position is measured from the entity's centre",
                 )
+            component: dict[str, Any] = {}
+            along = self._safe_text(attr(body, "relativeDistanceType"))
+            if self._measure(attr(body, "coordinateSystem")) == "lane" and along in (
+                "longitudinal",
+                "lateral",
+            ):
+                # ssv2 reads the lane position of the place relative to the
+                # entity's: along the lane it is signed, ahead positive and
+                # negative once past (a "> 0" is "not there yet").
+                component = (
+                    {"distance_type": "LONGITUDINAL", "signed": True}
+                    if along == "longitudinal"
+                    else {"distance_type": "LATERAL"}
+                )
             return self._rule(
                 attr(body, "rule"),
                 lambda r: _node(
@@ -3172,6 +3262,7 @@ class _Translation:
                     s=place.s,
                     rule=r,
                     distance=v.quantity(attr(body, "value")),
+                    **component,
                 ),
             )
         if kind == "RelativeDistanceCondition":
@@ -3641,7 +3732,9 @@ def convert_source(
     where the scenario's ego is Autoware's), ``vehicle_type`` /
     ``pedestrian_type`` / ``prop_type`` (every non-ego vehicle's /
     pedestrian's / prop's blueprint; a vehicle with a size is ``auto`` by
-    default).
+    default), ``vehicle_info`` (an Autoware ``vehicle_info.param.yaml``, or
+    its parameters: how an Autoware-driven ego turns, in place of the
+    scenario's axles).
     """
     packages = packages or Packages()
     said: list[Diagnostic] = []
