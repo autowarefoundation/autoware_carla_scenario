@@ -2496,6 +2496,8 @@ class ScenarioRunner:
             # replaced, which reads what its own reader reads.
             prepare_measures(self.odd, scenario)
             logger.info("[%s] Spawning ego vehicle ...", scenario_name)
+            if isinstance(ego, EgoVehicle):
+                ego.set_output_stem(self.output_dir / file_stem)
             ego_actor = ego.spawn(world, scenario.ego_config)
             logger.info(
                 "[%s] Ego spawned: id=%d blueprint=%s",

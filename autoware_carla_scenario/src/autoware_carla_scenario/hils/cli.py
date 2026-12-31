@@ -136,7 +136,12 @@ def _describe(config: HilsConfig) -> str:
         if device.sensor is not None:
             lines.append(f"    {device.sensor.blueprint} on the ego")
         for message in device.messages:
-            period = "cycle time" if message.period is None else f"{message.period} s"
+            if device.is_ecus:
+                period = "tick"
+            elif message.period is None:
+                period = "cycle time"
+            else:
+                period = f"{message.period} s"
             lines.append(
                 f"    {message.name} every {period}: {', '.join(message.fields)}"
             )

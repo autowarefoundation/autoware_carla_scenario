@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, FrozenSet, List, Mapping, Optional, Sequence
 
 if TYPE_CHECKING:
@@ -231,6 +232,12 @@ class EgoVehicle(BackendDriven):
             color=config.color,
         )
         return self._vehicle
+
+    def set_output_stem(self, stem: Path) -> None:
+        """Told before :meth:`spawn` what the run's files are named after
+        (``DIR/STEM``), for an entity that writes one of its own
+        (:mod:`~autoware_carla_scenario.run_outputs` lists them).  The default
+        implementation does nothing."""
 
     def _ros2_autoware_role_name(self) -> Optional[str]:
         """The role name to register the ego with CARLA's native Autoware

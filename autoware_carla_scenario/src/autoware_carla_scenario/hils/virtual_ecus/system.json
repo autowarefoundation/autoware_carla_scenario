@@ -1,0 +1,8 @@
+{
+  "description": "ADAS asks for a speed, VCU works the pedals.",
+  "buses": {"can0": {"url": "mem://vehicle-can", "codec": "dbc:network.dbc"}},
+  "ecus": {
+    "ADAS": {"model": "adas.chart.json", "node": "ADAS"},
+    "VCU": {"model": "vcu.chart.json", "node": "VCU"}
+  }
+}

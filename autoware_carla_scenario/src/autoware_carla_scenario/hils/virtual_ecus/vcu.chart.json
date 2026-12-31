@@ -1,0 +1,179 @@
+{
+ "name": "Vcu",
+ "description": "Vehicle control: works the pedals to hold the speed asked for, and stops when nobody asks any more.",
+ "step": 0.01,
+ "initial": "Off",
+ "variables": [
+  {
+   "name": "ignition",
+   "causality": "input",
+   "type": "Boolean",
+   "description": "The start button"
+  },
+  {
+   "name": "speed",
+   "causality": "input",
+   "type": "Float64",
+   "unit": "km/h",
+   "description": "The vehicle's speed, from the simulation"
+  },
+  {
+   "name": "DriveRequest.Enable",
+   "causality": "input",
+   "type": "Boolean"
+  },
+  {
+   "name": "DriveRequest.TargetSpeed",
+   "causality": "input",
+   "type": "Float64",
+   "unit": "km/h"
+  },
+  {
+   "name": "DriveRequest.rx_age",
+   "causality": "input",
+   "type": "Float64",
+   "unit": "s",
+   "description": "Time since the last DriveRequest"
+  },
+  {
+   "name": "VehicleState.Speed",
+   "causality": "output",
+   "type": "Float64",
+   "unit": "km/h"
+  },
+  {
+   "name": "VehicleState.Mode",
+   "causality": "output",
+   "type": "Enumeration",
+   "items": [
+    {
+     "name": "Off",
+     "value": 0
+    },
+    {
+     "name": "Standby",
+     "value": 1
+    },
+    {
+     "name": "Drive",
+     "value": 2
+    },
+    {
+     "name": "SafeStop",
+     "value": 3
+    }
+   ]
+  },
+  {
+   "name": "throttle",
+   "causality": "output",
+   "type": "Float64",
+   "description": "[0, 1]"
+  },
+  {
+   "name": "brake",
+   "causality": "output",
+   "type": "Float64",
+   "description": "[0, 1]"
+  },
+  {
+   "name": "demand",
+   "causality": "local",
+   "type": "Float64",
+   "description": "Positive drives, negative brakes"
+  },
+  {
+   "name": "gain",
+   "causality": "parameter",
+   "type": "Float64",
+   "start": 0.08,
+   "unit": "1/(km/h)"
+  },
+  {
+   "name": "request_timeout",
+   "causality": "parameter",
+   "type": "Float64",
+   "start": 0.1,
+   "unit": "s"
+  }
+ ],
+ "states": [
+  {
+   "id": "Off",
+   "x": 30,
+   "y": 60,
+   "w": 170,
+   "h": 90,
+   "entry": "VehicleState.Mode = \"Off\"; throttle = 0.0; brake = 1.0"
+  },
+  {
+   "id": "On",
+   "x": 280,
+   "y": 40,
+   "w": 640,
+   "h": 350,
+   "initial": "Standby",
+   "during": "VehicleState.Speed = clamp(speed, 0.0, 650.0)"
+  },
+  {
+   "id": "Standby",
+   "x": 310,
+   "y": 110,
+   "w": 200,
+   "h": 90,
+   "parent": "On",
+   "entry": "VehicleState.Mode = \"Standby\"; throttle = 0.0; brake = 0.3"
+  },
+  {
+   "id": "Drive",
+   "x": 680,
+   "y": 110,
+   "w": 210,
+   "h": 90,
+   "parent": "On",
+   "entry": "VehicleState.Mode = \"Drive\"",
+   "during": "demand = clamp(gain * (DriveRequest.TargetSpeed - speed), -1.0, 1.0);\nthrottle = max(demand, 0.0);\nbrake = max(-demand, 0.0)"
+  },
+  {
+   "id": "SafeStop",
+   "x": 680,
+   "y": 280,
+   "w": 210,
+   "h": 80,
+   "parent": "On",
+   "entry": "VehicleState.Mode = \"SafeStop\"; throttle = 0.0; brake = 0.6"
+  }
+ ],
+ "transitions": [
+  {
+   "from": "Off",
+   "to": "On",
+   "guard": "ignition"
+  },
+  {
+   "from": "On",
+   "to": "Off",
+   "guard": "!ignition && speed < 0.1"
+  },
+  {
+   "from": "Standby",
+   "to": "Drive",
+   "guard": "DriveRequest.Enable && DriveRequest.rx_age < request_timeout"
+  },
+  {
+   "from": "Drive",
+   "to": "SafeStop",
+   "guard": "DriveRequest.rx_age > request_timeout"
+  },
+  {
+   "from": "Drive",
+   "to": "Standby",
+   "guard": "!DriveRequest.Enable"
+  },
+  {
+   "from": "SafeStop",
+   "to": "Standby",
+   "guard": "speed < 0.1 && DriveRequest.rx_age < request_timeout"
+  }
+ ]
+}

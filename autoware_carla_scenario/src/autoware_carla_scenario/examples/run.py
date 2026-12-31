@@ -1265,9 +1265,13 @@ def _hils_config(cfg: DictConfig) -> "HilsEgoConfig":
     )
 
     hils_cfg = cfg.get("hils")
-    return HilsEgoConfig.from_mapping(
+    config = HilsEgoConfig.from_mapping(
         _to_dict(hils_cfg) if hils_cfg is not None else {}
     )
+    if config.config is None:
+        return config
+    path = Path(config.config).expanduser().resolve()
+    return dataclasses.replace(config, config=str(path))
 
 
 def _check_autoware_liveness(
@@ -5141,7 +5145,17 @@ def _check_hils_settings(cfg: DictConfig) -> None:
         ValueError: naming the key.
     """
     if _ego_entity_setting(cfg) == "hils":
-        _hils_config(cfg)
+        config = _hils_config(cfg).config
+        if config is not None:
+            # The devices the run serves itself: read, none opened.
+            from autoware_carla_scenario.hils.embedded import (  # noqa: PLC0415
+                load_embedded_config,
+            )
+
+            try:
+                load_embedded_config(config)
+            except ValueError as exc:
+                raise ValueError(f"hils.config: {exc}") from None
 
 
 def _check_backend_settings(cfg: DictConfig) -> None:

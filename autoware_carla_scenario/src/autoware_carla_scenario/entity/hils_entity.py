@@ -23,6 +23,10 @@
 
 The link needs nothing beyond the standard library: hilspy, the ECUs and their
 buses are the bridge's.
+
+With ``hils.config`` the run serves the bridge's configuration itself, tick by
+tick (:mod:`~autoware_carla_scenario.hils.embedded`): virtual ECUs need no
+HILS PC and no second process.
 """
 
 from __future__ import annotations
@@ -32,10 +36,12 @@ import math
 import socket
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import (
     TYPE_CHECKING,
     Any,
     Dict,
+    FrozenSet,
     List,
     Mapping,
     Optional,
@@ -47,6 +53,7 @@ from typing import (
 from ..carla_release import server_is_mini_carla
 from ..driver.control_output import server_ackermann_steer
 from ..hils.protocol import (
+    BRIDGE_FEATURES,
     COMMAND_FIELDS,
     DEFAULT_PORT,
     PROTOCOL_VERSION,
@@ -58,6 +65,7 @@ from ..hils.protocol import (
 )
 from ..entity_role import EntityRole
 from ..number_settings import check_port
+from ..run_outputs import ECUS_SUFFIX
 from ..server import (
     BACKEND_CARLA,
     BACKEND_IN_PROCESS,
@@ -70,6 +78,8 @@ from .registry import find_vehicle_entity
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
+
+    from ..hils.embedded import EmbeddedLink
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +107,10 @@ class HilsEgoConfig:
     """Where the bridge is, and how long to wait for it (the ``hils`` group).
 
     Attributes:
+        config: The bridge's configuration file, for a run that serves its
+            devices itself (virtual ECUs, docs/hils.md); ``None`` reaches a
+            resident bridge at *host* and *port*, which it leaves unused
+            otherwise.  Every time below is then simulated time.
         host, port: The bridge's ``runner.listen`` address; an IPv6 host is
             written with or without brackets (``::1`` or ``[::1]``).
         connect_timeout_s: For the connection and the bridge's greeting.
@@ -109,6 +123,7 @@ class HilsEgoConfig:
             any command the ego brakes either way.
     """
 
+    config: Optional[str] = None
     host: str = "localhost"
     port: int = DEFAULT_PORT
     connect_timeout_s: float = 10.0
@@ -118,6 +133,10 @@ class HilsEgoConfig:
     on_stale: str = "brake"
 
     def __post_init__(self) -> None:
+        if self.config is not None and (
+            not isinstance(self.config, str) or not self.config.strip()
+        ):
+            raise ValueError(f"hils.config must be a file path, got {self.config!r}")
         host = self.host
         if not isinstance(host, str):
             # Hydra reads an unquoted ``hils.host=[::1]`` as a list.
@@ -214,8 +233,16 @@ class HilsEgoEntity(ExternallyDrivenEgo):
     #: Whether ``server.backend`` is mini-carla's, in a process or in this
     #: interpreter: its Ackermann steering is positive left.
     _configured_mini_carla: bool
-    _sock: Optional[socket.socket]
-    _reader: Optional[LineReader]
+    _sock: Union[socket.socket, "EmbeddedLink", None]
+    _reader: Union[LineReader, "EmbeddedLink", None]
+    #: The bridge the run serves itself (``hils.config``), while it is open.
+    _embedded: Optional["EmbeddedLink"]
+    _output_stem: Optional[Path]
+    #: What the bridge serves beyond protocol 1's first messages.
+    _features: FrozenSet[str]
+    #: What :meth:`received` watches, and what came of it, by watch id.
+    _watches: Dict[Tuple[Optional[str], str], str]
+    _received: Dict[str, Dict[str, Any]]
     #: Why the link opened at :meth:`spawn` could not be, until
     #: :meth:`on_scenario_start` ends the run with it.
     _link_error: Optional[str]
@@ -248,6 +275,11 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         self._episode_name = episode_name
         self._sock = None
         self._reader = None
+        self._embedded = None
+        self._output_stem = None
+        self._features = frozenset()
+        self._watches = {}
+        self._received = {}
         self._link_error = None
         self._greeting = []
         self._started = False
@@ -279,6 +311,15 @@ class HilsEgoEntity(ExternallyDrivenEgo):
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
+
+    def set_output_stem(self, stem: Path) -> None:
+        self._output_stem = stem
+
+    def _now(self) -> float:
+        """Now, seconds, for the timeouts and a command's age: simulated time
+        when the run serves the bridge itself, else the wall clock's."""
+        embedded = self._embedded
+        return time.monotonic() if embedded is None else embedded.bridge.now
 
     def spawn(self, world: "carla.World", config: EgoConfig) -> "carla.Actor":
         """Reach the bridge, then spawn the ego vehicle.
@@ -331,6 +372,8 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         self._stale = False
         # The bridge restores every cut at the scenario's end: number afresh.
         self._cuts = 0
+        self._watches = {}
+        self._received = {}
         self._dropped = 0
         self._started = False
         error, self._link_error = self._link_error, None
@@ -339,6 +382,8 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         if error is not None:
             self._terminate(error)
             return
+        if self._embedded is not None:
+            self._embedded.bridge.set_world(world)
         greeting, self._greeting = self._greeting, []
         self._handle(greeting)
         if self.termination_requested:
@@ -348,12 +393,15 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         ):
             return
         self._started = True
-        self._start_sent = time.monotonic()
+        self._start_sent = self._now()
+        logger.info("Waiting for %s to initialize the ECUs", self._bridge_name)
+
+    @property
+    def _bridge_name(self) -> str:
         cfg = self._config
-        logger.info(
-            "Waiting for the HILS bridge at %s to initialize the ECUs",
-            format_address(cfg.host, cfg.port),
-        )
+        if cfg.config is not None:
+            return f"the run's own HILS bridge ({cfg.config})"
+        return f"the HILS bridge at {format_address(cfg.host, cfg.port)}"
 
     def _open_link(self) -> Optional[str]:
         """Connect to the bridge and read its greeting
@@ -364,6 +412,8 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         """
         cfg = self._config
         self._greeting = []
+        if cfg.config is not None:
+            return self._open_embedded(cfg.config)
         try:
             sock = socket.create_connection(
                 (cfg.host, cfg.port), timeout=cfg.connect_timeout_s
@@ -396,7 +446,43 @@ class HilsEgoEntity(ExternallyDrivenEgo):
                 f"The HILS bridge speaks protocol {protocol}, this run "
                 f"{PROTOCOL_VERSION}: update one of them"
             )
+        self._features = frozenset(map(str, hello[0].get("features") or ()))
         self._greeting = list(hello[1:])
+        return None
+
+    def _open_embedded(self, path: str) -> Optional[str]:
+        """Open the bridge the run serves itself; why that failed, else
+        ``None``."""
+        from ..canvas import CanvasUnavailableError  # noqa: PLC0415
+        from ..hils.bridge import (  # noqa: PLC0415
+            HilsOpenError,
+            HilsStepError,
+            HilsUnavailableError,
+        )
+        from ..hils.config import HilsConfigError  # noqa: PLC0415
+        from ..hils.embedded import (  # noqa: PLC0415
+            EmbeddedLink,
+            load_embedded_config,
+        )
+
+        stem = self._output_stem
+        try:
+            link = EmbeddedLink(
+                load_embedded_config(path),
+                None if stem is None else stem.with_name(stem.name + ECUS_SUFFIX),
+            )
+        except (
+            CanvasUnavailableError,
+            HilsConfigError,
+            HilsOpenError,
+            HilsStepError,
+            HilsUnavailableError,
+            OSError,
+        ) as exc:
+            return f"The HILS devices of {path} cannot be served ({exc})"
+        self._sock = self._reader = self._embedded = link
+        self._features = frozenset(BRIDGE_FEATURES)
+        self._greeting = link.read()[1:]
         return None
 
     def destroy(self) -> None:
@@ -412,10 +498,12 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         actor = self.actor
         if actor is None or self._reader is None or self.termination_requested:
             return
+        if self._embedded is not None:
+            self._embedded.serve()
         if not self._drain():
             return
         if not self._ready:
-            waited = time.monotonic() - self._start_sent
+            waited = self._now() - self._start_sent
             if waited > self._config.ready_timeout_s:
                 self._fail(
                     "The HILS bridge did not initialize the ECUs within "
@@ -523,6 +611,64 @@ class HilsEgoEntity(ExternallyDrivenEgo):
             and self._send({"type": "reconnect", "id": cut_id})
         )
 
+    def send_message(
+        self, message: str, fields: Mapping[str, Any], device: Optional[str] = None
+    ) -> bool:
+        """Have the bridge send an ECU *message* with *fields* once.
+
+        :class:`~autoware_carla_scenario.actions.EcuSendAction` is the way a
+        scenario says so.  A message, field or device there is none of ends
+        the run, as the bridge's other errors do.
+
+        Args:
+            message: The message's name in the device's codec; on a device of
+                virtual ECUs, the ECU, whose inputs and parameters *fields* set.
+            fields: The fields' values: numbers, booleans or text.
+            device: The bridge's device; ``None`` for the one whose virtual
+                ECU *message* is.
+
+        Returns:
+            Whether the request went to the bridge (never before the
+            scenario's ``start``).
+        """
+        return self._request(
+            "send", {"device": device, "name": message, "fields": dict(fields)}
+        )
+
+    def received(
+        self, message: str, device: Optional[str] = None
+    ) -> Optional[Mapping[str, Any]]:
+        """The newest fields of an ECU's *message* this scenario, or every
+        variable of the virtual ECU *message*; *device* as
+        :meth:`send_message`'s.
+
+        The first call asks the bridge to report it, which it then does on
+        every tick: ``None`` until it has.
+        """
+        key = (device, message)
+        watch_id = self._watches.get(key)
+        if watch_id is None:
+            watch_id = str(len(self._watches) + 1)
+            if not self._request(
+                "watch", {"id": watch_id, "device": device, "name": message}
+            ):
+                return None
+            self._watches[key] = watch_id
+        return self._received.get(watch_id)
+
+    def _request(self, kind: str, message: Mapping[str, Any]) -> bool:
+        """Send a *kind* of message a bridge may be too old for; whether it
+        went."""
+        if self._sock is None or not self._started or self.termination_requested:
+            return False
+        if kind not in self._features:
+            self._fail(
+                f"The HILS bridge is too old to serve a {kind!r} request: update "
+                "autoware-carla-scenario where scenario-hils runs"
+            )
+            return False
+        return self._send({"type": kind, **message})
+
     # ------------------------------------------------------------------
     # The link
     # ------------------------------------------------------------------
@@ -550,7 +696,7 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         except (OSError, ValueError) as exc:
             self._fail(f"The HILS bridge's link failed ({exc})")
             return False
-        self._handle(messages, time.monotonic())
+        self._handle(messages, self._now())
         if self.termination_requested:
             return False
         if reader.closed:
@@ -559,7 +705,7 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         return True
 
     def _handle(self, messages: Any, read_at: Optional[float] = None) -> None:
-        """The bridge's *messages*, read at *read_at* (``time.monotonic()``;
+        """The bridge's *messages*, read at *read_at* (:meth:`_now`;
         now when ``None``), which dates the commands among them."""
         for message in messages:
             kind = message.get("type")
@@ -577,7 +723,11 @@ class HilsEgoEntity(ExternallyDrivenEgo):
                     logger.warning("The HILS bridge sent a %r command; ignored", mode)
                     continue
                 self._command = (mode, self._command_fields(message, fields))
-                self._command_at = time.monotonic() if read_at is None else read_at
+                self._command_at = self._now() if read_at is None else read_at
+            elif kind == "message":
+                fields_seen = message.get("fields")
+                if isinstance(fields_seen, dict):
+                    self._received[str(message.get("id"))] = fields_seen
             elif kind == "ended":
                 pass
             else:
@@ -634,6 +784,7 @@ class HilsEgoEntity(ExternallyDrivenEgo):
     def _close(self) -> None:
         self._greeting = []
         sock, self._sock, self._reader = self._sock, None, None
+        self._embedded = None
         if sock is not None:
             try:
                 sock.close()
@@ -650,7 +801,7 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         command = self._command
         fresh = (
             command is not None
-            and time.monotonic() - self._command_at <= self._config.stale_s
+            and self._now() - self._command_at <= self._config.stale_s
         )
         if command is not None and fresh != (not self._stale):
             self._stale = not fresh

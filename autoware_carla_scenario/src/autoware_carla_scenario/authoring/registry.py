@@ -765,6 +765,21 @@ def _rule_field(default: str = "less_than") -> FieldSpec:
 EQUAL_TO_DEFAULT_TOLERANCE = 1e-6
 
 
+def _ecu_device_field() -> FieldSpec:
+    """The HILS configuration's device a card talks to an ECU on."""
+    return FieldSpec(
+        name="device",
+        label="Device",
+        kind="text",
+        default=None,
+        required=False,
+        help=(
+            "The HILS configuration's device. Leave empty for the one that has "
+            "the virtual ECU."
+        ),
+    )
+
+
 def _tolerance_field(unit: str, example: str) -> FieldSpec:
     """Return the tolerance an ``=`` rule compares within, in *unit*.
 
@@ -1520,6 +1535,45 @@ register_action_spec(
             "(ego.entity=hils) while the card runs, as a break in the "
             "communication path would: a CAN frame, a LiDAR's or a camera's "
             "packets.  No effect on any other ego."
+        ),
+    )
+)
+
+register_action_spec(
+    ActionSpec(
+        type_id="ecu_send",
+        title="Send to ECU",
+        category="Vehicle / HILS",
+        builder="build_ecu_send_action",
+        target="..actions:EcuSendAction",
+        actor_kinds=("ego",),
+        visual_kind="instant",
+        fields=(
+            FieldSpec(
+                name="message",
+                label="ECU / message",
+                kind="text",
+                default="",
+                help=(
+                    "The virtual ECU whose inputs are set, or, with a device, "
+                    "the message sent to it, by the name its codec gives it."
+                ),
+            ),
+            FieldSpec(
+                name="fields",
+                label="Fields",
+                kind="text",
+                default="",
+                help=(
+                    "Comma-separated name=value: ignition=true, set_speed=40. "
+                    "A virtual ECU keeps them until they are set again."
+                ),
+            ),
+            _ecu_device_field(),
+        ),
+        description=(
+            "Set the inputs of a virtual ECU of the ego (ego.entity=hils), or "
+            "send an ECU under test one message.  No effect on any other ego."
         ),
     )
 )
@@ -5318,6 +5372,68 @@ register_condition_spec(
             _tolerance_field("m/s", "0.1 m/s"),
         ),
         description="Speed of a single entity.",
+    )
+)
+
+register_condition_spec(
+    ConditionSpec(
+        type_id="ecu_value",
+        title="ECU value",
+        category="Entity",
+        builder="build_ecu_value_condition",
+        target="..conditions:EcuValueCondition",
+        visual=ConditionVisual(
+            metric="ECU value",
+            target="message",
+            target_prefix="ECU",
+            rule="rule",
+            value="value",
+            details=("field",),
+        ),
+        fields=(
+            FieldSpec(
+                name="message",
+                label="ECU / message",
+                kind="text",
+                default="",
+                help=(
+                    "The virtual ECU read, or, with a device, the message the "
+                    "ECU under test sends, by the name its codec gives it."
+                ),
+            ),
+            FieldSpec(
+                name="field",
+                label="Variable",
+                kind="text",
+                default="state",
+                help=(
+                    "A variable of the virtual ECU (state is its active state), "
+                    "or a field of the message."
+                ),
+            ),
+            _rule_field("equal_to"),
+            FieldSpec(
+                name="value",
+                label="Value",
+                kind="text",
+                default="",
+                help='A number, true, false, or text (a state), which only "=" compares.',
+            ),
+            _ecu_device_field(),
+            FieldSpec(
+                name="tolerance",
+                label="Tolerance (=)",
+                kind="number",
+                default=EQUAL_TO_DEFAULT_TOLERANCE,
+                required=False,
+                help='Only read by the "=" predicate, comparing numbers.',
+            ),
+        ),
+        description=(
+            "Holds while a variable of a virtual ECU of the ego "
+            "(ego.entity=hils), or a field an ECU under test sends, meets the "
+            "rule.  Never holds on any other ego."
+        ),
     )
 )
 

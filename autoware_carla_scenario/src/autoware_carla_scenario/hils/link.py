@@ -32,6 +32,7 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 
 from ..serve_bind import warn_if_exposed
 from .protocol import (
+    BRIDGE_FEATURES,
     PROTOCOL_VERSION,
     RUNNER_MESSAGES,
     LineReader,
@@ -207,7 +208,14 @@ class RunnerLink:
             conn.settimeout(SEND_TIMEOUT_S)
             with self._lock:
                 self._conn = conn
-            self.send({"type": "hello", "protocol": PROTOCOL_VERSION}, number)
+            self.send(
+                {
+                    "type": "hello",
+                    "protocol": PROTOCOL_VERSION,
+                    "features": BRIDGE_FEATURES,
+                },
+                number,
+            )
             self._events.put(("connect", {}, number))
             self._read(conn, number)
         finally:

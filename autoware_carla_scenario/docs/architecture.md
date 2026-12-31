@@ -531,6 +531,7 @@ classDiagram
     class TrafficSignalCondition
     class TrafficSignalControllerCondition
     class RouteProgressCondition
+    class EcuValueCondition
     class ActionStateCondition
     class TrajectoryTimeCondition
     class LaneChangeSettledCondition
@@ -576,6 +577,7 @@ classDiagram
     BaseCondition <|-- TrafficSignalCondition
     BaseCondition <|-- TrafficSignalControllerCondition
     BaseCondition <|-- RouteProgressCondition
+    BaseCondition <|-- EcuValueCondition
     BaseCondition <|-- ActionStateCondition
     BaseCondition <|-- TrajectoryTimeCondition
     BaseCondition <|-- LaneChangeSettledCondition
@@ -621,6 +623,7 @@ classDiagram
 | **Traffic** | `TrafficSignalCondition`, `TrafficSignalControllerCondition` | One light's state, or a whole junction's phase |
 | **Actions** | `ActionStateCondition`, `TrajectoryTimeCondition`, `LaneChangeSettledCondition` | Another action's lifecycle state, a trajectory's clock, a lane change settled |
 | **Adversity** | `AdversityFeasibleCondition`, `AdversityActiveCondition` | Whether an adversity can be carried out here, and whether one is in progress |
+| **ECU** | `EcuValueCondition` | A variable of a virtual ECU, or a field an ECU under test sends |
 | **Metric** | `MetricCondition` | A metric NG for longer than allowed |
 | **Composition** | `AndCondition`, `OrCondition`, `NotCondition` | Logical combinators |
 | **Stateful** | `StickyCondition`, `PersistentCondition` | Latch once satisfied / persist across ticks (a persistent condition counts only passing ticks, so it never fires around a condition that only reports a failure -- the collision, off-road, existence and timeout ones -- and warns when built around one: [Usage](usage.md#output-files)) |
@@ -1132,6 +1135,7 @@ base_path/
 │           ├── ScenarioName_result.json
 │           ├── ScenarioName_coverage.json  # Coverage hits (docs/coverage.md)
 │           ├── ScenarioName.trajectory.jsonl  # Actor motion (docs/trajectory_log.md)
+│           ├── ScenarioName.ecus.jsonl  # Its virtual ECUs (hils.config, docs/hils.md)
 │           ├── ScenarioName.log        # CARLA native recording
 │           ├── batch_results.json      # Batch summary (batch mode only)
 │           └── .hydra/

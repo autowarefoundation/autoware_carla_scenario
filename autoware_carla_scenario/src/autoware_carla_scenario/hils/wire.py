@@ -13,6 +13,7 @@ import math
 from typing import Any, Dict, Mapping, Optional, Tuple
 
 __all__ = [
+    "BRIDGE_FEATURES",
     "COMMAND_FIELDS",
     "COMMAND_MODES",
     "COMMAND_VALUE_LIMIT",
@@ -81,7 +82,18 @@ def command_value(value: float) -> Optional[float]:
 
 
 #: The messages a run sends the bridge (the table of :mod:`.protocol`).
-RUNNER_MESSAGES: Tuple[str, ...] = ("start", "end", "disconnect", "reconnect")
+RUNNER_MESSAGES: Tuple[str, ...] = (
+    "start",
+    "end",
+    "disconnect",
+    "reconnect",
+    "send",
+    "watch",
+)
+
+#: What a bridge says in its ``hello`` that it serves beyond protocol 1's
+#: first messages (``features``): a run asks an older bridge for none of them.
+BRIDGE_FEATURES: Tuple[str, ...] = ("send", "watch")
 
 #: Which way of a device's link a ``disconnect`` stops: what the simulation
 #: sends the ECU, what the ECU sends back, or both.

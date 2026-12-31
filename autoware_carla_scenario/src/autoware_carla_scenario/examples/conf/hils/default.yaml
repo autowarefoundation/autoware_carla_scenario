@@ -6,6 +6,10 @@
 # (its `scenario_start` steps), applies the ECUs' command every tick, and lets
 # it finalize them (its `scenario_end` steps) when the scenario ends.
 hils:
+  # A bridge configuration file the run serves itself, tick by tick, instead of
+  # connecting to a scenario-hils: virtual ECUs (docs/hils.md, "Virtual ECUs").
+  # host and port are then unused, and the times below are simulated time.
+  config: null
   # The bridge's `runner.listen` address.
   host: localhost
   port: 7700

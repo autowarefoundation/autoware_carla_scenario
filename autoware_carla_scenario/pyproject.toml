@@ -279,6 +279,13 @@ hils-setup = [
     "ansible-runner>=2.4",
     "ansible-core>=2.15",
 ]
+# Virtual ECUs (`hils.config` with an `ecu://` device, docs/hils.md): the C
+# compiler (Zig) hilspy builds state charts and source FMUs with, where there
+# is no other. An FMU that carries its binary needs none.
+virtual-ecu = [
+    "autoware-carla-scenario[hils]",
+    "hilspy[ecu]>=0.20,<0.21",
+]
 # CARLA maps cooked as content packs (`map.pack`, docs/content_packs.md):
 # carla-pack-registry (autowarefoundation/carla_content_pack_registry, a Rust
 # core in one abi3 wheel) finds the pack in a GitHub repository the user can

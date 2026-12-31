@@ -141,6 +141,7 @@ uv run scenario ego.entity=hils hils.host=hils-pc
 
 | `hils.` setting | Default | |
 | --- | --- | --- |
+| `config` | `null` | a bridge configuration the run serves itself, with no `scenario-hils`: for [virtual ECUs](#virtual-ecus). `host` and `port` are then unused, and the times below are simulated time |
 | `host`, `port` | `localhost`, `7700` | the bridge's `runner.listen`; an IPv6 host without brackets (`hils.host=::1`); with brackets, quote it (`'hils.host="[::1]"'`), or Hydra reads `[::1]` as a list; the port is a whole number from 1 to 65535 |
 | `connect_timeout_s` | `10.0` | reaching the bridge; at most `1e6` |
 | `ready_timeout_s` | `60.0` | its `scenario_start` and `warmup` steps together (wall clock): raise it to cover the steps' timeouts when they add up to more; at most `1e6` |
@@ -808,6 +809,104 @@ with it cut. A device the bridge
 does not have ends the run with an error; on any ego but `ego.entity=hils` the
 action only logs a warning, so one scenario serves HILS and simulation runs
 alike.
+
+### Virtual ECUs
+
+An ECU can be simulated: its logic is an FMU (FMI 2.0 / 3.0), or a state chart
+drawn in hilspy's studio, and hilspy runs several of them together on the
+buses of a *system file* (its README, "Virtual ECUs"). With `hils.config` the
+run serves such a configuration **itself** -- no HILS PC and no
+`scenario-hils`:
+
+```bash
+pip install 'autoware-carla-scenario[virtual-ecu]'   # brings a C compiler (Zig)
+scenario ego.entity=hils hils.config=hils.yaml scenario=...
+```
+
+The ECUs advance with the run's ticks, each by the time it lasts, so
+they take as long as the simulation says they do and act the same in every
+run. The `virtual-ecu` extra is needed where charts, or FMUs that carry only
+sources, are run and no C compiler is installed.
+
+The package holds a complete example in `autoware_carla_scenario/hils/virtual_ecus`:
+a driver assistance ECU (`ADAS`) asks a vehicle control ECU (`VCU`) for a speed
+over a simulated CAN bus, and the VCU works the pedals. Its `hils.yaml`:
+
+```yaml
+clock: simulation
+devices:
+  ecus:
+    url: ecu://system.json       # relative to this file
+    messages:
+      - name: VCU
+        fields: {speed: $speed_kmh}
+    inputs:
+      - name: VCU
+        command: {throttle: throttle, brake: brake}
+lifecycle:
+  scenario_start:
+    - {send: ecus, name: VCU, fields: {ignition: true}}
+    - {wait: ecus, name: VCU, fields: {state.On: Standby}, timeout: 2.0}
+    - {send: ecus, name: ADAS, fields: {cruise: true, set_speed: 30.0}}
+```
+
+On an `ecu://` device **a message is an ECU and its fields are the ECU's
+variables**: `messages` set its inputs from the ego's signals on every tick
+(they take no `period`), `inputs` read the command from its variables, and a
+`send` or `wait` step does either once. `state` is the active state of a chart,
+`state.On` the one inside `On`. The codec is `json`, the default. An ECU or
+variable `messages`, `inputs` or a `wait` name that is not there fails the run
+at its start.
+
+A scenario works the ECUs, and judges them, with an action and a condition
+(cards *Send to ECU* and *ECU value* in the scenario editor):
+
+```python
+from autoware_carla_scenario import EcuSendAction, EcuValueCondition, ElapsedTimeCondition
+
+# The ADAS ECU goes silent 5 s in; the VCU has to notice and stop the car.
+self.register_pre_tick(
+    EcuSendAction(
+        "ADAS", {"silent": True}, condition=ElapsedTimeCondition(5.0, label="at_5s")
+    )
+)
+self.register_pass_condition(
+    EcuValueCondition("VCU", "state.On", "SafeStop", label="stops_safely")
+)
+```
+
+Both take a `device` as well. Without one, the name is looked for among the
+virtual ECUs; with one, they also serve a real ECU, on `scenario-hils` too: a
+`dbc:` device's message is sent once, or its newest one of this scenario is
+compared. On any ego but `ego.entity=hils` the action only logs a warning and
+the condition never holds.
+
+**Seeing what the ECUs did**: the log says every state transition
+(`VCU: t=0.03 transition 2: Standby -> Drive [...]`), and the run records all
+the ECUs did next to its other files, in `{Scenario}.ecus.jsonl`. Open it in
+the studio with *Open log…* for the states and signals over time:
+
+```bash
+python -m hilspy.studio system.json
+```
+
+Notes:
+
+- An FMU that fails ends its ECU: the error is logged, its command goes stale
+  after `hils.stale_s` and the ego brakes or holds (`hils.on_stale`).
+- [Communication loss](#communication-loss) on such a device names ECUs:
+  `messages=["VCU"], direction="from_ecu"` keeps the VCU's command from the
+  ego. The buses *between* the virtual ECUs are not cut; have an ECU stop
+  sending instead (the example's `silent`).
+- `ecu://` devices can sit beside others, and a system file's bus can be a real
+  one (`can://can0`), in `hils.config` and under `scenario-hils` alike. With
+  real ECUs use `scenario-hils`: they run in real time, and stay up between runs.
+- `hils.config` needs `clock: simulation` and takes no `canvas:` (the run's own
+  `canvas.config` renders the sensors); `carla`, `ego` and `runner` in the file
+  are the run's own and are ignored. `startup` and `shutdown` steps run at each
+  run's start and end.
+- The signals are the ego's own ([Message devices](#message-devices)): there is
+  none for the vehicle ahead.
 
 ### Time
 

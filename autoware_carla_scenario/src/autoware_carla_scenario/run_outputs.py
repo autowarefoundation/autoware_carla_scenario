@@ -53,6 +53,7 @@ from .gate.record import GATE_RECORD_SUFFIX
 
 __all__ = [
     "COVERAGE_SUFFIX",
+    "ECUS_SUFFIX",
     "ENVIRONMENT_SUFFIX",
     "EXTRACTING_SUFFIX",
     "LOCK_SUFFIX",
@@ -92,6 +93,9 @@ __all__ = [
 RESULT_SUFFIX = "_result.json"
 #: Its ODD coverage file: ``{stem}_coverage.json``.
 COVERAGE_SUFFIX = "_coverage.json"
+#: What its virtual ECUs did (``hils.config``, docs/hils.md), which hilspy's
+#: studio opens: ``{stem}.ecus.jsonl``.
+ECUS_SUFFIX = ".ecus.jsonl"
 #: A run's trajectory log: ``{stem}.trajectory.jsonl``.
 TRAJECTORY_SUFFIX = ".trajectory.jsonl"
 #: The bird's-eye video drawn from it (``scenario-video``): ``{stem}.mp4``.
@@ -140,6 +144,7 @@ RUN_FILE_SUFFIXES: tuple[str, ...] = (
     RESULT_SUFFIX,
     TRAJECTORY_SUFFIX,
     COVERAGE_SUFFIX,
+    ECUS_SUFFIX,
     # A logical scenario's gate record (docs/gate.md).
     GATE_RECORD_SUFFIX,
     ODD_ARCHIVE_SUFFIX,
