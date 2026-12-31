@@ -1,0 +1,79 @@
+# Written for these tests: a parameter used as a flag (set once, read as
+# true and as false), and a delayed simulation-time condition.
+OpenSCENARIO:
+  FileHeader: {author: t, date: '2026-11-03T00:00:00', description: flag, revMajor: 1, revMinor: 2}
+  ParameterDeclarations:
+    ParameterDeclaration:
+      - {name: done, parameterType: boolean, value: false}
+  CatalogLocations: {}
+  RoadNetwork: {LogicFile: {filepath: map}}
+  Entities:
+    ScenarioObject:
+      - name: ego
+        Vehicle:
+          name: car
+          vehicleCategory: car
+          BoundingBox: {Center: {x: 1, y: 0, z: 1}, Dimensions: {width: 2, length: 4, height: 1.5}}
+          Performance: {maxSpeed: 30, maxAcceleration: 3, maxDeceleration: 6}
+          Axles:
+            FrontAxle: {maxSteering: 0.5, wheelDiameter: 0.6, trackWidth: 1.6, positionX: 2.8, positionZ: 0.3}
+            RearAxle: {maxSteering: 0, wheelDiameter: 0.6, trackWidth: 1.6, positionX: 0, positionZ: 0.3}
+          Properties: {Property: []}
+        ObjectController: {Controller: {name: Autoware, Properties: {Property: []}}}
+  Storyboard:
+    Init:
+      Actions:
+        Private:
+          - entityRef: ego
+            PrivateAction:
+              - TeleportAction: {Position: {LanePosition: {roadId: '', laneId: '1', s: 0, offset: 0}}}
+              - RoutingAction: {AcquirePositionAction: {Position: {LanePosition: {roadId: '', laneId: '2', s: 5, offset: 0}}}}
+    Story:
+      - name: s
+        Act:
+          - name: a
+            StartTrigger:
+              ConditionGroup:
+                - Condition:
+                    - {name: '', delay: 0, conditionEdge: none, ByValueCondition: {SimulationTimeCondition: {value: 0, rule: greaterThan}}}
+            ManeuverGroup:
+              - maximumExecutionCount: 1
+                name: g
+                Actors: {selectTriggeringEntities: false, EntityRef: [{entityRef: ego}]}
+                Maneuver:
+                  - name: m
+                    Event:
+                      - name: set_flag
+                        priority: parallel
+                        StartTrigger:
+                          ConditionGroup:
+                            - Condition:
+                                - name: ''
+                                  delay: 1.5
+                                  conditionEdge: none
+                                  ByValueCondition: {SimulationTimeCondition: {value: 10, rule: greaterThan}}
+                        Action:
+                          - name: ''
+                            GlobalAction: {ParameterAction: {parameterRef: done, SetAction: {value: true}}}
+                      - name: pass
+                        priority: parallel
+                        StartTrigger:
+                          ConditionGroup:
+                            - Condition:
+                                - {name: '', delay: 0, conditionEdge: none, ByValueCondition: {ParameterCondition: {parameterRef: done, rule: equalTo, value: true}}}
+                        Action:
+                          - {name: '', UserDefinedAction: {CustomCommandAction: {type: exitSuccess}}}
+                      - name: fail
+                        priority: parallel
+                        StartTrigger:
+                          ConditionGroup:
+                            - Condition:
+                                - {name: '', delay: 0, conditionEdge: none, ByValueCondition: {ParameterCondition: {parameterRef: done, rule: equalTo, value: false}}}
+                                - name: ''
+                                  delay: 0
+                                  conditionEdge: none
+                                  ByEntityCondition:
+                                    TriggeringEntities: {triggeringEntitiesRule: any, EntityRef: [{entityRef: ego}]}
+                                    EntityCondition: {StandStillCondition: {duration: 30}}
+                        Action:
+                          - {name: '', UserDefinedAction: {CustomCommandAction: {type: exitFailure}}}

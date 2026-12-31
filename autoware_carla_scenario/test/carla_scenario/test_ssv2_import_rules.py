@@ -1,0 +1,392 @@
+"""What the scenario_simulator_v2 importer makes of conditions and actions
+that the parity scenarios do not use: each is added to a copy of
+``stop_behind`` and converted on the Nishishinjuku map."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Iterator
+
+import pytest
+import yaml
+
+from autoware_carla_scenario.authoring.validator import validate_document
+from autoware_carla_scenario.ssv2 import Conversion, MapFiles, convert_text
+from autoware_carla_scenario.ssv2.values import Values
+
+_TEST = Path(__file__).resolve().parents[1]
+_DATA = _TEST.parents[1] / "data"
+_BASE = _TEST / "data" / "ssv2" / "parity" / "scenarios" / "stop_behind.yaml"
+
+NISHISHINJUKU = MapFiles(
+    group="nishishinjuku",
+    name="NishishinjukuMap",
+    lanelet2=str(_DATA / "nishishinjuku.osm"),
+    xodr=str(_DATA / "nishishinjuku_carla.xodr"),
+)
+
+
+def _base() -> dict[str, Any]:
+    loaded: dict[str, Any] = yaml.safe_load(_BASE.read_text())
+    return loaded
+
+
+def _story(tree: dict[str, Any]) -> dict[str, Any]:
+    story: dict[str, Any] = tree["OpenSCENARIO"]["Storyboard"]["Story"][0]
+    return story
+
+
+def _condition(body: dict[str, Any]) -> dict[str, Any]:
+    return {"name": "", "delay": 0, "conditionEdge": "none", **body}
+
+
+def _event(
+    name: str, conditions: list[dict[str, Any]], action: dict[str, Any]
+) -> dict[str, Any]:
+    return {
+        "name": name,
+        "priority": "parallel",
+        "maximumExecutionCount": 1,
+        "StartTrigger": {"ConditionGroup": [{"Condition": conditions}]},
+        "Action": [{"name": "", **action}],
+    }
+
+
+def _act(name: str, actor: str, events: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "name": name,
+        "ManeuverGroup": [
+            {
+                "maximumExecutionCount": 1,
+                "name": name,
+                "Actors": {
+                    "selectTriggeringEntities": False,
+                    "EntityRef": [{"entityRef": actor}],
+                },
+                "Maneuver": [{"name": name, "Event": events}],
+            }
+        ],
+        "StartTrigger": {
+            "ConditionGroup": [
+                {
+                    "Condition": [
+                        _condition(
+                            {
+                                "ByValueCondition": {
+                                    "SimulationTimeCondition": {
+                                        "value": 0,
+                                        "rule": "greaterThan",
+                                    }
+                                }
+                            }
+                        )
+                    ]
+                }
+            ]
+        },
+    }
+
+
+_FAIL = {"UserDefinedAction": {"CustomCommandAction": {"type": "exitFailure"}}}
+
+
+def _with_failure(condition: dict[str, Any]) -> dict[str, Any]:
+    """The base scenario, failing also when *condition* holds."""
+    tree = _base()
+    end = _story(tree)["Act"][0]["ManeuverGroup"][0]["Maneuver"][0]["Event"]
+    end.append(_event("extra", [_condition(condition)], _FAIL))
+    return tree
+
+
+def _convert(tree: dict[str, Any], **kwargs: Any) -> Conversion:
+    conversions = convert_text(
+        yaml.safe_dump(tree), "scenario.yaml", map_files=NISHISHINJUKU, **kwargs
+    )
+    assert len(conversions) == 1
+    return conversions[0]
+
+
+def _errors(c: Conversion) -> list[str]:
+    return [str(d) for d in c.diagnostics if d.severity == "error"]
+
+
+def _walk(node: Any) -> Iterator[Any]:
+    yield node
+    for child in node.children:
+        yield from _walk(child)
+
+
+def _fail_nodes(c: Conversion) -> list[Any]:
+    return [n for root in c.document.assertions.fail_conditions for n in _walk(root)]
+
+
+def _by_type(nodes: list[Any], type_: str) -> list[Any]:
+    return [n for n in nodes if n.type == type_]
+
+
+def _entity_condition(entity: str, condition: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "ByEntityCondition": {
+            "TriggeringEntities": {
+                "triggeringEntitiesRule": "any",
+                "EntityRef": [{"entityRef": entity}],
+            },
+            "EntityCondition": condition,
+        }
+    }
+
+
+def _user_value(name: str, rule: str, value: Any) -> dict[str, Any]:
+    return {
+        "ByValueCondition": {
+            "UserDefinedValueCondition": {"name": name, "rule": rule, "value": value}
+        }
+    }
+
+
+def test_relative_heading_reads_the_entity_s_lane_or_a_lane_position() -> None:
+    tree = _with_failure(_user_value("RelativeHeadingCondition(ego)", "greaterThan", 1))
+    end = _story(tree)["Act"][0]["ManeuverGroup"][0]["Maneuver"][0]["Event"]
+    end.append(
+        _event(
+            "extra2",
+            [
+                _condition(
+                    _user_value(
+                        "RelativeHeadingCondition(npc, 183, 20)", "lessThan", 0.1
+                    )
+                )
+            ],
+            _FAIL,
+        )
+    )
+    c = _convert(tree)
+    assert _errors(c) == []
+    headings = _by_type(_fail_nodes(c), "relative_heading")
+    params = sorted((dict(n.params) for n in headings), key=lambda p: p["entity"])
+    assert params == [
+        {"entity": "ego", "rule": "greater_than", "value": 1.0},
+        {
+            "entity": "npc",
+            "rule": "less_than",
+            "value": 0.1,
+            "lanelet_id": 183,
+            "s": 20.0,
+        },
+    ]
+    assert validate_document(c.document).errors == ()
+
+
+def test_the_maneuver_state_of_an_ego_autoware_does_not_drive_is_normal() -> None:
+    tree = _with_failure(
+        _user_value("ego.currentMinimumRiskManeuverState.state", "notEqualTo", "NORMAL")
+    )
+    c = _convert(tree)
+    assert _errors(c) == []
+    # Never true: the extra failure is "not always".
+    nots = [
+        n
+        for n in _by_type(_fail_nodes(c), "not")
+        if [k.type for k in n.children] == ["always_true"]
+    ]
+    assert len(nots) == 1
+
+
+def test_an_acceleration_with_no_direction_is_the_signed_longitudinal_one() -> None:
+    c = _convert(
+        _with_failure(
+            _entity_condition(
+                "ego", {"AccelerationCondition": {"rule": "lessThan", "value": -8}}
+            )
+        )
+    )
+    assert _errors(c) == []
+    (node,) = _by_type(_fail_nodes(c), "acceleration")
+    assert node.params["direction"] == "LONGITUDINAL"
+
+
+@pytest.mark.parametrize(
+    ("rule", "value", "holds"),
+    [
+        ("equalTo", 3, True),
+        ("notEqualTo", 3, False),
+        ("greaterThan", 2, True),
+        ("lessThan", 2, False),
+    ],
+)
+def test_a_parameter_nothing_sets_is_compared_before_the_run(
+    rule: str, value: Any, holds: bool
+) -> None:
+    tree = _with_failure(
+        {
+            "ByValueCondition": {
+                "ParameterCondition": {
+                    "parameterRef": "fixed",
+                    "rule": rule,
+                    "value": value,
+                }
+            }
+        }
+    )
+    tree["OpenSCENARIO"]["ParameterDeclarations"]["ParameterDeclaration"] = [
+        {"name": "fixed", "parameterType": "integer", "value": "${1 + 2}"}
+    ]
+    c = _convert(tree)
+    assert _errors(c) == []
+    nodes = _fail_nodes(c)
+    extra = [
+        n
+        for n in nodes
+        if n.type == "not" and [k.type for k in n.children] == ["always_true"]
+    ]
+    if holds:
+        assert extra == [] and _by_type(nodes, "always_true")
+    else:
+        assert len(extra) == 1
+
+
+def test_a_speed_threshold_at_a_commanded_speed_gets_the_arrival_band() -> None:
+    c = _convert(
+        _with_failure(
+            _entity_condition(
+                "npc", {"SpeedCondition": {"rule": "greaterThan", "value": 10}}
+            )
+        )
+    )
+    speeds = [
+        n for n in _by_type(_fail_nodes(c), "speed") if n.params["entity"] == "npc"
+    ]
+    # npc is told 10 m/s in the init phase: 10 + 3 %.
+    assert [round(n.params["value"], 3) for n in speeds] == [10.3]
+
+
+def test_a_teleport_during_the_run_moves_the_entity() -> None:
+    tree = _base()
+    teleport = {
+        "PrivateAction": {
+            "TeleportAction": {
+                "Position": {
+                    "LanePosition": {
+                        "roadId": "",
+                        "laneId": "183",
+                        "s": 90,
+                        "offset": 0,
+                    }
+                }
+            }
+        }
+    }
+    when = _condition(
+        {
+            "ByValueCondition": {
+                "SimulationTimeCondition": {"value": 3, "rule": "greaterThan"}
+            }
+        }
+    )
+    _story(tree)["Act"].append(_act("warp", "npc", [_event("warp", [when], teleport)]))
+    c = _convert(tree)
+    assert _errors(c) == []
+    (action,) = [a for a in c.document.actions if a.type == "teleport"]
+    assert action.actor == "npc"
+    assert (action.params["lanelet_id"], float(action.params["s"])) == (183, 90.0)
+    assert validate_document(c.document).errors == ()
+
+
+def test_a_maneuver_from_a_catalog_is_read_with_its_assignments(tmp_path: Path) -> None:
+    catalog = tmp_path / "maneuvers"
+    catalog.mkdir()
+    slow = {
+        "LongitudinalAction": {
+            "SpeedAction": {
+                "SpeedActionDynamics": {
+                    "dynamicsDimension": "time",
+                    "dynamicsShape": "step",
+                    "value": 0,
+                },
+                "SpeedActionTarget": {"AbsoluteTargetSpeed": {"value": "$target"}},
+            }
+        }
+    }
+    when = _condition(
+        {
+            "ByValueCondition": {
+                "SimulationTimeCondition": {"value": 2, "rule": "greaterThan"}
+            }
+        }
+    )
+    (catalog / "maneuvers.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "OpenSCENARIO": {
+                    "FileHeader": {
+                        "revMajor": 1,
+                        "revMinor": 1,
+                        "date": "",
+                        "description": "",
+                        "author": "",
+                    },
+                    "Catalog": {
+                        "name": "maneuvers",
+                        "Maneuver": [
+                            {
+                                "name": "slow",
+                                "Event": [
+                                    _event("slow", [when], {"PrivateAction": slow})
+                                ],
+                            }
+                        ],
+                    },
+                }
+            }
+        )
+    )
+    tree = _base()
+    tree["OpenSCENARIO"]["CatalogLocations"] = {
+        "ManeuverCatalog": {"Directory": {"path": str(catalog)}}
+    }
+    act = _act("slow", "npc", [])
+    group = act["ManeuverGroup"][0]
+    del group["Maneuver"]
+    group["CatalogReference"] = {
+        "catalogName": "maneuvers",
+        "entryName": "slow",
+        # Not declared by the entry: ssv2 takes it all the same.
+        "ParameterAssignments": {
+            "ParameterAssignment": [{"parameterRef": "target", "value": 2}]
+        },
+    }
+    _story(tree)["Act"].append(act)
+    c = _convert(tree)
+    assert _errors(c) == []
+    speeds = [
+        a
+        for a in c.document.actions
+        if a.type == "set_speed" and a.actor == "npc" and a.phase != "init"
+    ]
+    assert [a.params["target_speed_kmh"] for a in speeds] == [pytest.approx(7.2)]
+
+
+def test_a_signal_controller_with_no_phases_is_left_out() -> None:
+    tree = _base()
+    tree["OpenSCENARIO"]["RoadNetwork"]["TrafficSignals"] = {
+        "TrafficSignalController": [{"name": "empty", "Phase": []}]
+    }
+    c = _convert(tree)
+    assert _errors(c) == []
+    assert c.document.map.traffic_signal_controllers == []
+
+
+def test_an_expression_may_be_spaced_inside_its_braces() -> None:
+    values = Values({}).scoped([("a", "double", "1.5"), ("b", "double", "2")])
+    assert values.read("${ $a + $b }").value == pytest.approx(3.5)
+
+
+def test_a_boolean_parameter_reads_in_an_expression() -> None:
+    values = Values({}).scoped(
+        [
+            ("A", "boolean", "true"),
+            ("B", "boolean", "false"),
+            ("e", "boolean", "${not $A and $B}"),
+        ]
+    )
+    assert values.read("$e").value is False

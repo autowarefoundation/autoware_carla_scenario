@@ -11,10 +11,17 @@ import type { PreviewOutcome } from "./types";
 import { shownTime } from "./viewerTime";
 
 class Controller {
-  private client: PreviewClient | null = null;
+  private client_: PreviewClient | null = null;
   private ranDoc: ScenarioDocument | null = null;
   private ranMap: string | null = null;
   private generation = 0;
+
+  /** The worker's client, started if it is not yet: the scenario_simulator_v2
+   *  import (ssv2/import.ts) converts in the same Python. */
+  client(): PreviewClient {
+    this.client_ ??= new PreviewClient();
+    return this.client_;
+  }
 
   /** Open: run the document unless the outcome shown is of it already. */
   async open(): Promise<void> {
@@ -48,8 +55,7 @@ class Controller {
     const gen = ++this.generation;
     previewStore.set({ status: "running", message: "Starting the preview…", stale: false });
     try {
-      this.client ??= new PreviewClient();
-      const outcome = await this.client.run(
+      const outcome = await this.client().run(
         dumpDocumentYaml(doc),
         { osm: map.osm, xodr: map.xodr, projector: map.projector },
         (message) => {
@@ -91,8 +97,8 @@ class Controller {
   /** Replace *outcome*'s recording with its log converted again, the lights'
    *  labels shown (*on*) or hidden. */
   private async withLabels(outcome: PreviewOutcome, on: boolean): Promise<void> {
-    if (!outcome.trajectory || !this.client) return;
-    outcome.recording = await this.client.relabel(outcome.trajectory, on);
+    if (!outcome.trajectory || !this.client_) return;
+    outcome.recording = await this.client_.relabel(outcome.trajectory, on);
   }
 
   /** The document changed: the outcome shown is of an older one. */

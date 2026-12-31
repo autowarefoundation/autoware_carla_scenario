@@ -5,6 +5,7 @@ from .base import BaseAction, TickTiming
 from .communication_loss import CommunicationLossAction
 from .despawn import DespawnAction
 from .ecu_send import EcuSendAction
+from .teleport import TeleportAction
 from .emergency import EmergencyAction
 from .follow_speed import FollowSpeedAction
 from .spawn import SpawnAction
@@ -36,6 +37,7 @@ __all__ = [
     "CommunicationLossAction",
     "DespawnAction",
     "EcuSendAction",
+    "TeleportAction",
     "EmergencyAction",
     "FollowSpeedAction",
     "SpawnAction",

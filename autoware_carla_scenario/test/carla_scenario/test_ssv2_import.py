@@ -1,0 +1,333 @@
+"""The scenario_simulator_v2 importer (:mod:`autoware_carla_scenario.ssv2`):
+what each part of a scenario becomes, on the Nishishinjuku map.
+
+The behaviour of the documents it writes against scenario_simulator_v2's own
+runs is :mod:`test_ssv2_parity`'s.
+"""
+
+from __future__ import annotations
+
+import importlib
+from pathlib import Path
+from typing import Any, Iterator
+
+import pytest
+import yaml
+
+from autoware_carla_scenario.authoring.persistence import dump_document_yaml
+from autoware_carla_scenario.authoring.validator import validate_document
+from autoware_carla_scenario.ssv2 import (
+    Conversion,
+    MapFiles,
+    Packages,
+    convert,
+    convert_text,
+    read_text,
+)
+
+_TEST = Path(__file__).resolve().parents[1]
+_REPO = _TEST.parents[1]
+_DATA = _REPO / "data"
+FIXTURES = _TEST / "data" / "ssv2" / "fixtures"
+PARITY = _TEST / "data" / "ssv2" / "parity" / "scenarios"
+
+NISHISHINJUKU = MapFiles(
+    group="nishishinjuku",
+    name="NishishinjukuMap",
+    lanelet2=str(_DATA / "nishishinjuku.osm"),
+    xodr=str(_DATA / "nishishinjuku_carla.xodr"),
+)
+
+
+def _one(path: Path, **kwargs: Any) -> Conversion:
+    conversions = convert(path, map_files=NISHISHINJUKU, **kwargs)
+    assert len(conversions) == 1
+    return conversions[0]
+
+
+def _errors(c: Conversion) -> list[str]:
+    return [str(d) for d in c.diagnostics if d.severity == "error"]
+
+
+def _walk(node: Any) -> Iterator[Any]:
+    yield node
+    for child in node.children:
+        yield from _walk(child)
+
+
+def _conditions(c: Conversion) -> Iterator[Any]:
+    doc = c.document
+    roots = [a.trigger for a in doc.actions if a.trigger is not None]
+    roots += list(doc.assertions.pass_conditions) + list(doc.assertions.fail_conditions)
+    for root in roots:
+        yield from _walk(root)
+
+
+def _action(c: Conversion, action_id: str) -> Any:
+    return next(a for a in c.document.actions if a.id == action_id)
+
+
+@pytest.mark.parametrize("path", sorted(PARITY.glob("*.yaml")), ids=lambda p: p.stem)
+def test_each_parity_scenario_converts_whole_into_a_valid_document(path: Path) -> None:
+    c = _one(path)
+    assert _errors(c) == []
+    assert validate_document(c.document).errors == ()
+    assert len(c.document.assertions.pass_conditions) == 1
+
+
+@pytest.mark.parametrize("path", sorted(PARITY.glob("*.yaml")), ids=lambda p: p.stem)
+def test_a_conversion_is_the_same_every_time(path: Path) -> None:
+    first = dump_document_yaml(_one(path).document)
+    assert dump_document_yaml(_one(path).document) == first
+
+
+def test_the_ego_is_spawned_where_the_scenario_teleports_it_at_its_speed() -> None:
+    doc = _one(PARITY / "cut_in.yaml").document
+    ego = doc.ego
+    assert ego is not None
+    assert ego.spawn.lanelet_id == 183
+    assert float(ego.spawn.s.value) == pytest.approx(10.0)
+    assert ego.initial_speed_kmh == pytest.approx(8 * 3.6)
+    # Its BoundingBox and Axles: what the preview's STL driver needs.
+    vehicle = ego.specified_vehicle
+    assert vehicle is not None
+    assert vehicle.wheelbase_m == pytest.approx(2.8)
+    assert vehicle.minimum_turning_radius_m is not None
+
+
+def test_a_lane_change_is_one_by_its_target_lane_over_its_distance() -> None:
+    c = _one(PARITY / "cut_in.yaml")
+    change = next(a for a in c.document.actions if a.type == "lane_change")
+    assert change.actor == "npc"
+    assert change.params["direction"] == "left"
+    assert change.params["lane_change_length_m"] == pytest.approx(20.0)
+    # ssv2 has no overriding: a new lateral or speed command takes over.
+    assert change.overrides is True
+
+
+def test_the_scenario_s_variations_become_the_document_s_sweep() -> None:
+    c = _one(PARITY / "cut_in_sweep.yaml")
+    sweep = c.document.sweep
+    assert sweep is not None
+    values = {name: rule[0]["values"] for name, rule in sweep.constraints.items()}
+    assert values == {"npc_speed": [11.0, 14.0], "cut_at": [40.0, 55.0]}
+    names = {p.name for p in c.document.parameters}
+    assert {"npc_speed", "cut_at"} <= names
+
+
+def test_expanding_the_variations_gives_one_document_per_case_in_ssv2_s_order() -> None:
+    conversions = convert(
+        PARITY / "cut_in_sweep.yaml", map_files=NISHISHINJUKU, expand=True
+    )
+    assert [c.document.id for c in conversions] == [
+        f"cut_in_sweep_{i}" for i in range(4)
+    ]
+    assert [c.case for c in conversions] == [
+        {"NPC_SPEED": "11", "CUT_AT": "40"},
+        {"NPC_SPEED": "11", "CUT_AT": "55"},
+        {"NPC_SPEED": "14", "CUT_AT": "40"},
+        {"NPC_SPEED": "14", "CUT_AT": "55"},
+    ]
+
+
+def test_numeric_parameters_and_expressions_stay_parameters() -> None:
+    doc = _one(PARITY / "parameters.yaml").document
+    names = {p.name for p in doc.parameters}
+    assert {"ego_s", "gap", "ego_speed", "brake_gap"} <= names
+    ego = doc.ego
+    assert ego is not None
+    assert "${" in str(ego.spawn.s.value)
+
+
+def test_a_speed_action_is_complete_when_its_actor_reaches_its_target() -> None:
+    """ssv2 has no overriding: a SpeedAction a later one takes over from
+    stays running until its actor reaches its target, which the framework's
+    action, stopped by the newer one, would not."""
+    c = _one(PARITY / "speed_chain.yaml")
+    slow_down = _action(c, "npc_slow_down")
+    sticky = [n for n in _walk(slow_down.trigger) if n.type == "sticky"]
+    bands = [
+        n
+        for s in sticky
+        for n in _walk(s)
+        if n.type == "speed" and n.params.get("entity") == "npc"
+    ]
+    assert sorted(n.params["rule"] for n in bands) == [
+        "greater_than_or_equal",
+        "less_than_or_equal",
+    ]
+    low, high = sorted(float(n.params["value"]) for n in bands)
+    assert low < 14.0 < high
+
+
+def test_every_negation_is_a_logical_one() -> None:
+    """The framework's ``not`` flips a verdict; ssv2's is a logical NOT."""
+    for path in sorted(PARITY.glob("*.yaml")):
+        for node in _conditions(_one(path)):
+            if node.type == "not":
+                assert node.params.get("holds_when_pending") is True, path.name
+
+
+def test_the_document_keeps_vehicles_in_their_lane_and_lights_unlit() -> None:
+    c = _one(PARITY / "stop_behind.yaml")
+    own_lane = _action(c, "ssv2_own_lane")
+    assert own_lane.type == "traffic_parameters"
+    assert own_lane.params == {"lane_changes": False}
+    signals = _action(c, "ssv2_unlit_signals")
+    assert signals.type == "traffic_signal"
+    assert signals.phase == "init"
+
+
+@pytest.mark.parametrize(
+    ("scenario", "kind"),
+    [("stop_behind", "vehicle"), ("pedestrian_walk", "pedestrian")],
+)
+def test_each_road_user_kind_gets_the_bounds_the_preview_driver_needs(
+    scenario: str, kind: str
+) -> None:
+    doc = _one(PARITY / f"{scenario}.yaml").document
+    params = {p.name: p for p in doc.parameters}
+    assert f"{kind}_lateral_speed_max_mps" in params
+    assert f"{kind}_decel_max_mps2" in params
+    if kind == "vehicle":
+        # The vehicles' Performance.maxDeceleration.
+        assert params["vehicle_decel_max_mps2"].default == pytest.approx(6.0)
+
+
+def test_a_reserved_id_gets_a_suffix() -> None:
+    c = _one(PARITY / "cut_in.yaml")
+    assert c.document.id == "cut_in_ssv2"
+
+
+def test_the_yaml_and_its_xml_convert_alike() -> None:
+    from_yaml = convert(
+        FIXTURES / "RoutingAction.FollowTrajectoryAction-straight.yaml",
+        map_files=MapFiles(),
+    )
+    from_xml = convert(
+        FIXTURES / "RoutingAction.FollowTrajectoryAction-straight.xosc",
+        map_files=MapFiles(),
+    )
+    strip = lambda c: dump_document_yaml(c.document).replace(".xosc", ".yaml")  # noqa: E731
+    assert [strip(c) for c in from_xml] == [strip(c) for c in from_yaml]
+
+
+def test_text_converts_as_its_file_does() -> None:
+    path = PARITY / "stop_behind.yaml"
+    from_text = convert_text(path.read_text(), path.name, map_files=NISHISHINJUKU)
+    assert dump_document_yaml(from_text[0].document) == dump_document_yaml(
+        _one(path).document
+    )
+
+
+def test_a_catalog_reference_is_read_from_the_package_it_names() -> None:
+    packages = Packages(
+        {
+            "openscenario_experimental_catalog": FIXTURES
+            / "packages"
+            / "openscenario_experimental_catalog"
+        }
+    )
+    source = read_text(
+        (FIXTURES / "sample.yaml").read_text(),
+        "sample.yaml",
+        path=FIXTURES / "sample.yaml",
+    )
+    assert source.root is not None
+    conversions = convert(FIXTURES / "sample.yaml", packages=packages)
+    assert conversions
+    assert not any("not found" in d.message for c in conversions for d in c.diagnostics)
+
+
+@pytest.mark.parametrize(
+    "path",
+    sorted(p for p in FIXTURES.iterdir() if p.suffix in (".yaml", ".xosc")),
+    ids=lambda p: p.name,
+)
+def test_every_fixture_converts_or_says_why_not(path: Path) -> None:
+    conversions = convert(path, packages=Packages({}))
+    assert conversions
+    for c in conversions:
+        # Whatever it left out it says, at a place in the scenario.
+        assert all(d.path for d in c.diagnostics)
+
+
+def test_the_command_writes_the_document(tmp_path: Path) -> None:
+    from autoware_carla_scenario.authoring.document_cli import main
+
+    out = tmp_path / "doc.yaml"
+    status = main(
+        [
+            "import-ssv2",
+            str(PARITY / "stop_behind.yaml"),
+            "--map-group",
+            "nishishinjuku",
+            "--lanelet2",
+            str(_DATA / "nishishinjuku.osm"),
+            "--xodr",
+            str(_DATA / "nishishinjuku_carla.xodr"),
+            "-q",
+            "-o",
+            str(out),
+        ]
+    )
+    assert status == 0
+    written = yaml.safe_load(out.read_text())
+    assert written["id"] == "stop_behind"
+
+
+def test_the_command_writes_one_file_a_case_into_a_directory(tmp_path: Path) -> None:
+    from autoware_carla_scenario.authoring.document_cli import main
+
+    status = main(
+        [
+            "import-ssv2",
+            str(PARITY / "cut_in_sweep.yaml"),
+            "--map-group",
+            "nishishinjuku",
+            "--lanelet2",
+            str(_DATA / "nishishinjuku.osm"),
+            "--expand",
+            "-q",
+            "-o",
+            str(tmp_path),
+        ]
+    )
+    assert status == 0
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        f"cut_in_sweep_{i}.yaml" for i in range(4)
+    ]
+
+
+def test_the_editor_s_boot_imports_through_the_converter(tmp_path: Path) -> None:
+    """``web_editor``'s worker calls ``boot.import_ssv2``: the documents, and
+    what was said of them, as JSON."""
+    import json
+    import sys
+
+    boot_dir = _REPO / "web_editor" / "app" / "src" / "preview" / "python"
+    sys.path.insert(0, str(boot_dir))
+    try:
+        boot = importlib.import_module("boot")
+    finally:
+        sys.path.remove(str(boot_dir))
+    scenario = tmp_path / "stop_behind.yaml"
+    scenario.write_text((PARITY / "stop_behind.yaml").read_text())
+    others = tmp_path / "others"
+    others.mkdir()
+    answer = json.loads(
+        boot.import_ssv2(
+            str(scenario),
+            str(_DATA / "nishishinjuku.osm"),
+            str(_DATA / "nishishinjuku_carla.xodr"),
+            json.dumps({"group": "nishishinjuku"}),
+            str(others),
+        )
+    )
+    assert len(answer) == 1
+    doc = yaml.safe_load(answer[0]["document"])
+    assert doc["id"] == "stop_behind"
+    assert doc["map"]["group"] == "nishishinjuku"
+    assert all(
+        {"severity", "path", "message"} <= set(d) for d in answer[0]["diagnostics"]
+    )

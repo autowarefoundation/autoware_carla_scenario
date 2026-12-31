@@ -1,0 +1,198 @@
+# Written for these tests: an NPC ahead in the right lane cuts in front of
+# the ego on tools/synthetic_t4/samples/maps/grid3x2_signal, a map with an
+# OpenDRIVE twin, so it runs in CARLA (tools/carla_run). Lanelet 1001639 is
+# left of 1001641; both run 144 m to a junction.
+OpenSCENARIO:
+  FileHeader:
+    author: 'scene_to_scenario_transpiler tests'
+    date: '2026-11-03T12:00:00+09:00'
+    description: 'An NPC in the right lane cuts in ahead of the ego'
+    revMajor: 1
+    revMinor: 2
+  ParameterDeclarations:
+    ParameterDeclaration:
+      - {name: npc_speed, parameterType: double, value: 6}
+      - {name: trigger_distance, parameterType: double, value: 15}
+  CatalogLocations: {}
+  RoadNetwork:
+    LogicFile:
+      filepath: grid3x2_signal
+  Entities:
+    ScenarioObject:
+      - name: ego
+        Vehicle:
+          name: ego_car
+          vehicleCategory: car
+          BoundingBox:
+            Center: {x: 1.4, y: 0, z: 0.8}
+            Dimensions: {width: 1.8, length: 4.5, height: 1.5}
+          Performance: {maxSpeed: 20, maxAcceleration: 3, maxDeceleration: 6}
+          Axles:
+            FrontAxle: {maxSteering: 0.5, wheelDiameter: 0.6, trackWidth: 1.6, positionX: 2.8, positionZ: 0.3}
+            RearAxle: {maxSteering: 0, wheelDiameter: 0.6, trackWidth: 1.6, positionX: 0, positionZ: 0.3}
+          Properties:
+            Property: []
+      - name: npc
+        Vehicle:
+          name: npc_car
+          vehicleCategory: car
+          BoundingBox:
+            Center: {x: 1.4, y: 0, z: 0.8}
+            Dimensions: {width: 1.8, length: 4.5, height: 1.5}
+          Performance: {maxSpeed: 20, maxAcceleration: 3, maxDeceleration: 6}
+          Axles:
+            FrontAxle: {maxSteering: 0.5, wheelDiameter: 0.6, trackWidth: 1.6, positionX: 2.8, positionZ: 0.3}
+            RearAxle: {maxSteering: 0, wheelDiameter: 0.6, trackWidth: 1.6, positionX: 0, positionZ: 0.3}
+          Properties:
+            Property: []
+  Storyboard:
+    Init:
+      Actions:
+        Private:
+          - entityRef: ego
+            PrivateAction:
+              - TeleportAction:
+                  Position:
+                    LanePosition: {roadId: '', laneId: '1001639', s: 10, offset: 0}
+              - RoutingAction:
+                  AcquirePositionAction:
+                    Position:
+                      LanePosition: {roadId: '', laneId: '1001639', s: 125, offset: 0}
+          - entityRef: npc
+            PrivateAction:
+              - TeleportAction:
+                  Position:
+                    LanePosition: {roadId: '', laneId: '1001641', s: 40, offset: 0}
+              - LongitudinalAction:
+                  SpeedAction:
+                    SpeedActionDynamics: {dynamicsDimension: time, dynamicsShape: step, value: 0}
+                    SpeedActionTarget:
+                      AbsoluteTargetSpeed: {value: $npc_speed}
+    Story:
+      - name: cut_in
+        Act:
+          - name: npc_cuts_in
+            ManeuverGroup:
+              - maximumExecutionCount: 1
+                name: npc
+                Actors:
+                  selectTriggeringEntities: false
+                  EntityRef:
+                    - entityRef: npc
+                Maneuver:
+                  - name: cut_in
+                    Event:
+                      - name: cut_in_event
+                        priority: parallel
+                        StartTrigger:
+                          ConditionGroup:
+                            - Condition:
+                                - name: ego_close
+                                  delay: 0
+                                  conditionEdge: rising
+                                  ByEntityCondition:
+                                    TriggeringEntities:
+                                      triggeringEntitiesRule: any
+                                      EntityRef:
+                                        - entityRef: npc
+                                    EntityCondition:
+                                      RelativeDistanceCondition:
+                                        entityRef: ego
+                                        relativeDistanceType: longitudinal
+                                        value: $trigger_distance
+                                        freespace: false
+                                        rule: lessThan
+                                        coordinateSystem: entity
+                        Action:
+                          - name: change_into_ego_lane
+                            PrivateAction:
+                              LateralAction:
+                                LaneChangeAction:
+                                  LaneChangeActionDynamics: {dynamicsDimension: time, dynamicsShape: sinusoidal, value: 3}
+                                  LaneChangeTarget:
+                                    RelativeTargetLane: {entityRef: npc, value: 1}
+            StartTrigger:
+              ConditionGroup:
+                - Condition:
+                    - name: ''
+                      delay: 0
+                      conditionEdge: none
+                      ByValueCondition:
+                        SimulationTimeCondition: {value: 0, rule: greaterThan}
+          - name: _EndCondition
+            ManeuverGroup:
+              - maximumExecutionCount: 1
+                name: ''
+                Actors:
+                  selectTriggeringEntities: false
+                  EntityRef:
+                    - entityRef: ego
+                Maneuver:
+                  - name: ''
+                    Event:
+                      - name: goal
+                        priority: parallel
+                        StartTrigger:
+                          ConditionGroup:
+                            - Condition:
+                                - name: ''
+                                  delay: 0
+                                  conditionEdge: none
+                                  ByValueCondition:
+                                    StoryboardElementStateCondition:
+                                      storyboardElementType: action
+                                      storyboardElementRef: change_into_ego_lane
+                                      state: completeState
+                                - name: ''
+                                  delay: 0
+                                  conditionEdge: none
+                                  ByEntityCondition:
+                                    TriggeringEntities:
+                                      triggeringEntitiesRule: any
+                                      EntityRef:
+                                        - entityRef: ego
+                                    EntityCondition:
+                                      ReachPositionCondition:
+                                        Position:
+                                          LanePosition: {roadId: '', laneId: '1001639', s: 125, offset: 0}
+                                        tolerance: 3
+                        Action:
+                          - name: ''
+                            UserDefinedAction:
+                              CustomCommandAction: {type: exitSuccess}
+                      - name: collision_or_timeout
+                        priority: parallel
+                        StartTrigger:
+                          ConditionGroup:
+                            - Condition:
+                                - name: ''
+                                  delay: 0
+                                  conditionEdge: none
+                                  ByEntityCondition:
+                                    TriggeringEntities:
+                                      triggeringEntitiesRule: any
+                                      EntityRef:
+                                        - entityRef: ego
+                                    EntityCondition:
+                                      CollisionCondition:
+                                        EntityRef: {entityRef: npc}
+                            - Condition:
+                                - name: ''
+                                  delay: 0
+                                  conditionEdge: none
+                                  ByValueCondition:
+                                    SimulationTimeCondition: {value: 60, rule: greaterThan}
+                        Action:
+                          - name: ''
+                            UserDefinedAction:
+                              CustomCommandAction: {type: exitFailure}
+            StartTrigger:
+              ConditionGroup:
+                - Condition:
+                    - name: ''
+                      delay: 0
+                      conditionEdge: none
+                      ByValueCondition:
+                        SimulationTimeCondition: {value: 0, rule: greaterThan}
+    StopTrigger:
+      ConditionGroup: []

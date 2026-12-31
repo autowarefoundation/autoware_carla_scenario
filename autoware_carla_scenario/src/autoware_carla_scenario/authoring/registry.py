@@ -2082,6 +2082,74 @@ register_action_spec(
 
 register_action_spec(
     ActionSpec(
+        type_id="teleport",
+        title="Teleport",
+        category="Vehicle / Motion",
+        builder="build_teleport_action",
+        target="..actions:TeleportAction",
+        actor_kinds=("vehicle", "pedestrian", "prop"),
+        visual_kind="instant",
+        builds=(
+            BuiltArgument(
+                kwarg="position",
+                target="..coordinate:Lanelet2Pose",
+                parts=(
+                    BuiltPart(
+                        args=(
+                            ("lanelet_id", "lanelet_id"),
+                            ("s", "s"),
+                            ("t", "t"),
+                            ("heading", "heading"),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        fields=(
+            FieldSpec(
+                name="lanelet_id",
+                label="Lanelet",
+                kind="lanelet",
+                default=0,
+                help="The lanelet the entity is put on.",
+            ),
+            FieldSpec(name="s", label="s", kind="number", default=0.0, unit="m"),
+            FieldSpec(
+                name="t",
+                label="t",
+                kind="number",
+                default=0.0,
+                unit="m",
+                required=False,
+            ),
+            FieldSpec(
+                name="heading",
+                label="Heading",
+                kind="number",
+                default=0.0,
+                unit="rad",
+                required=False,
+                help="Turned from the lane's direction.",
+            ),
+            FieldSpec(
+                name="keep_speed",
+                label="Keep speed",
+                kind="bool",
+                default=True,
+                required=False,
+                help="A road user keeps its speed along its new heading.",
+            ),
+        ),
+        description=(
+            "Move a vehicle, pedestrian or prop in the scene to another place "
+            "at once: OpenSCENARIO's TeleportAction during a run.  Whatever "
+            "drives it drives it on from there."
+        ),
+    )
+)
+
+register_action_spec(
+    ActionSpec(
         type_id="spawn",
         title="Spawn",
         category="Vehicle / Motion",
@@ -5433,6 +5501,58 @@ register_condition_spec(
             "Holds while a variable of a virtual ECU of the ego "
             "(ego.entity=hils), or a field an ECU under test sends, meets the "
             "rule.  Never holds on any other ego."
+        ),
+    )
+)
+
+
+register_condition_spec(
+    ConditionSpec(
+        type_id="relative_heading",
+        title="Relative Heading",
+        category="Entity",
+        builder="build_relative_heading_condition",
+        target="..conditions:RelativeHeadingCondition",
+        argmap=(("entity", "entity_name"),),
+        visual=ConditionVisual(
+            metric="Heading off lane",
+            subject="entity",
+            rule="rule",
+            value="value",
+            unit="rad",
+        ),
+        fields=(
+            _entity_field("entity", "Subject"),
+            _rule_field("less_than"),
+            FieldSpec(
+                name="value", label="Angle", kind="number", default=0.1, unit="rad"
+            ),
+            FieldSpec(
+                name="lanelet_id",
+                label="Lanelet",
+                kind="lanelet",
+                default=None,
+                required=False,
+                help=(
+                    "The lanelet whose direction the entity's heading is "
+                    "compared with.  Blank: the lane the entity is on."
+                ),
+            ),
+            FieldSpec(
+                name="s",
+                label="s",
+                kind="number",
+                default=0.0,
+                unit="m",
+                required=False,
+                help="Where along the lanelet its direction is read.",
+            ),
+            _tolerance_field("rad", "0.01 rad"),
+        ),
+        description=(
+            "How far the entity points away from a lane's direction, from 0 "
+            "(along it) to pi (against it), either side alike: "
+            "scenario_simulator_v2's RelativeHeadingCondition."
         ),
     )
 )

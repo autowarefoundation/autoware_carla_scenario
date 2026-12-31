@@ -75,6 +75,7 @@ nav:
   - Writing Scenarios with a Coding Agent: coding_agents.md
   - Usage: usage.md
   - Scenario Editor: scenario_editor.md
+  - Importing scenario_simulator_v2 Scenarios: ssv2.md
   - Example Scenarios:
       - Overview: scenarios/index.md
       - Traffic Light Compliance: scenarios/traffic_light_compliance.md

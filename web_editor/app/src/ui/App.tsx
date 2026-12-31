@@ -5,6 +5,8 @@ import { githubStore } from "../github/session";
 import { PROJECTOR_FILE } from "../map/coords";
 import { BUILTIN_MAPS, deleteUserMap, listUserMaps, saveUserMap } from "../map/maps";
 import { preview } from "../preview/controller";
+import { isOpenScenario } from "../ssv2/files";
+import { importSsv2 } from "../ssv2/import";
 import {
   app,
   duplicateDraft,
@@ -29,6 +31,7 @@ import { GitHubButton, GitHubDialog } from "./GitHub";
 import { Inspector } from "./Inspector";
 import { MapPanel } from "./MapPanel";
 import { PreviewStage, PreviewStatus } from "./Preview";
+import { Ssv2ReportDialog, Ssv2Status } from "./Ssv2Report";
 import { Timeline } from "./Timeline";
 import { chooseUpgradeFolder, UpgradeDialog } from "./Upgrade";
 
@@ -53,11 +56,26 @@ function pickFiles(accept: string, multiple: boolean): Promise<File[]> {
 }
 
 async function importFiles(files: File[]) {
-  const yaml = files.filter((f) => /\.ya?ml$/i.test(f.name) && f.name !== PROJECTOR_FILE);
-  for (const f of yaml) importYaml(await f.text(), f.name);
-  if (await applyMapFiles(files)) return;
-  if (files.length && !yaml.length)
+  // A map dropped with a scenario_simulator_v2 scenario is the one it converts on.
+  const mapped = await applyMapFiles(files);
+  if (mapped) await waitForMap();
+  const texts = await Promise.all(
+    files
+      .filter((f) => /\.(ya?ml|xosc)$/i.test(f.name) && f.name !== PROJECTOR_FILE)
+      .map(async (f) => ({ name: f.name, text: await f.text() })),
+  );
+  const ssv2 = texts.filter(isOpenScenario);
+  if (ssv2.length) await importSsv2(ssv2);
+  const yaml = texts.filter((f) => !isOpenScenario(f));
+  for (const f of yaml) importYaml(f.text, f.name);
+  if (mapped) return;
+  if (files.length && !texts.length)
     toast("Drop a map's .osm together with its other files", "error");
+}
+
+/** Resolve once the map being loaded is loaded (or failed to). */
+async function waitForMap(): Promise<void> {
+  while (app.get().mapStatus) await new Promise((r) => setTimeout(r, 100));
 }
 
 /** Use the map among *files*: its .osm, with the .xodr and the
@@ -212,6 +230,16 @@ function DraftsDialog() {
           }}
         >
           Import YAML…
+        </button>
+        <button
+          type="button"
+          onClick={async () => {
+            const files = await pickFiles(".yaml,.yml,.xosc", true);
+            await importFiles(files);
+          }}
+          title="Convert a scenario_simulator_v2 scenario (TIER IV YAML or .xosc, with its catalogs) on the open draft's map"
+        >
+          Import ssv2 scenario…
         </button>
         <button
           type="button"
@@ -531,7 +559,14 @@ export function App() {
       {githubOpen ? <GitHubDialog /> : null}
       {agentDialogOpen ? <AgentDialog /> : null}
       {changesOpen ? <ChangesDialog /> : null}
-      {dragging ? <div class="dropzone">Drop a scenario .yaml, or a map's .osm + .xodr</div> : null}
+      {dragging ? (
+        <div class="dropzone">
+          Drop a scenario .yaml, a scenario_simulator_v2 scenario (.yaml / .xosc), or a map's .osm +
+          .xodr
+        </div>
+      ) : null}
+      <Ssv2Status />
+      <Ssv2ReportDialog />
       <Toast />
     </div>
   );

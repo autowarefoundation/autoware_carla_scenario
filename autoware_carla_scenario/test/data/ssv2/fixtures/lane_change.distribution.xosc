@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Written for these tests: lane_change.xosc from two lanes, at three speeds. -->
+<OpenSCENARIO>
+  <FileHeader revMajor="1" revMinor="2" date="2026-11-03T00:00:00" description="lane_change.xosc, varied" author="scene_to_scenario_transpiler"/>
+  <ParameterValueDistribution>
+    <ScenarioFile filepath="lane_change.xosc"/>
+    <Deterministic>
+      <DeterministicSingleParameterDistribution parameterName="initial-lane-id">
+        <DistributionSet>
+          <Element value="178"/>
+          <Element value="179"/>
+        </DistributionSet>
+      </DeterministicSingleParameterDistribution>
+      <DeterministicSingleParameterDistribution parameterName="unknown-parameter">
+        <DistributionRange stepWidth="5">
+          <Range lowerLimit="10" upperLimit="20"/>
+        </DistributionRange>
+      </DeterministicSingleParameterDistribution>
+    </Deterministic>
+  </ParameterValueDistribution>
+</OpenSCENARIO>

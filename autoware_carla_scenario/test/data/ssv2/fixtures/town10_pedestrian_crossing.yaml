@@ -1,0 +1,263 @@
+OpenSCENARIO:
+  FileHeader:
+    author: 'scene_to_scenario_transpiler tests'
+    date: '2026-11-03T10:00:00+09:00'
+    description: 'On Town10HD_Opt: the ego waits at a red light while a pedestrian crosses, then drives on'
+    revMajor: 1
+    revMinor: 2
+  ParameterDeclarations:
+    ParameterDeclaration:
+      - name: walk_speed
+        parameterType: double
+        value: 1.4
+  CatalogLocations:
+    VehicleCatalog:
+      Directory:
+        path: $(ros2 pkg prefix --share openscenario_experimental_catalog)/vehicle
+  RoadNetwork:
+    LogicFile:
+      filepath: Town10HD_Opt
+  Entities:
+    ScenarioObject:
+      - name: ego
+        CatalogReference:
+          catalogName: sample_vehicle
+          entryName: sample_vehicle
+        ObjectController:
+          Controller:
+            name: 'Autoware'
+            Properties:
+              Property: []
+      - name: walker
+        Pedestrian:
+          name: 'walker'
+          pedestrianCategory: pedestrian
+          mass: 70
+          model: ''
+          BoundingBox:
+            Center:
+              x: 0
+              y: 0
+              z: 0.9
+            Dimensions:
+              width: 0.6
+              length: 0.5
+              height: 1.8
+          Properties:
+            Property: []
+  Storyboard:
+    Init:
+      Actions:
+        GlobalAction:
+          - InfrastructureAction:
+              TrafficSignalAction:
+                TrafficSignalStateAction:
+                  name: '9920'
+                  state: 'red solidOn circle'
+        Private:
+          - entityRef: ego
+            PrivateAction:
+              - TeleportAction:
+                  Position:
+                    LanePosition:
+                      roadId: ''
+                      laneId: '1676'
+                      s: 15
+                      offset: 0
+              - RoutingAction:
+                  AcquirePositionAction:
+                    Position:
+                      LanePosition:
+                        roadId: ''
+                        laneId: '1991'
+                        s: 15
+                        offset: 0
+          - entityRef: walker
+            PrivateAction:
+              - TeleportAction:
+                  Position:
+                    LanePosition:
+                      roadId: ''
+                      laneId: '1676'
+                      s: 68
+                      offset: -3
+                      Orientation:
+                        type: relative
+                        h: 1.5708
+                        p: 0
+                        r: 0
+    Story:
+      - name: 'crossing'
+        Act:
+          - name: 'walk'
+            ManeuverGroup:
+              - maximumExecutionCount: 1
+                name: 'walker'
+                Actors:
+                  selectTriggeringEntities: false
+                  EntityRef:
+                    - entityRef: walker
+                Maneuver:
+                  - name: 'cross'
+                    Event:
+                      - name: 'start_walking'
+                        priority: parallel
+                        StartTrigger:
+                          ConditionGroup:
+                            - Condition:
+                                - name: 'ego_near'
+                                  delay: 0
+                                  conditionEdge: rising
+                                  ByEntityCondition:
+                                    TriggeringEntities:
+                                      triggeringEntitiesRule: any
+                                      EntityRef:
+                                        - entityRef: ego
+                                    EntityCondition:
+                                      RelativeDistanceCondition:
+                                        entityRef: walker
+                                        relativeDistanceType: euclidianDistance
+                                        coordinateSystem: entity
+                                        freespace: false
+                                        rule: lessThan
+                                        value: 30
+                        Action:
+                          - name: 'walk_across'
+                            PrivateAction:
+                              LongitudinalAction:
+                                SpeedAction:
+                                  SpeedActionDynamics:
+                                    dynamicsDimension: time
+                                    dynamicsShape: step
+                                    value: 0
+                                  SpeedActionTarget:
+                                    AbsoluteTargetSpeed:
+                                      value: $walk_speed
+                      - name: 'lights_green'
+                        priority: parallel
+                        StartTrigger:
+                          ConditionGroup:
+                            - Condition:
+                                - name: 'walker_across'
+                                  delay: 0
+                                  conditionEdge: none
+                                  ByEntityCondition:
+                                    TriggeringEntities:
+                                      triggeringEntitiesRule: any
+                                      EntityRef:
+                                        - entityRef: walker
+                                    EntityCondition:
+                                      ReachPositionCondition:
+                                        Position:
+                                          LanePosition:
+                                            roadId: ''
+                                            laneId: '1676'
+                                            s: 68
+                                            offset: 4
+                                        tolerance: 1
+                        Action:
+                          - name: 'green'
+                            GlobalAction:
+                              InfrastructureAction:
+                                TrafficSignalAction:
+                                  TrafficSignalStateAction:
+                                    name: '9920'
+                                    state: 'green solidOn circle'
+            StartTrigger:
+              ConditionGroup:
+                - Condition:
+                    - name: ''
+                      delay: 0
+                      conditionEdge: none
+                      ByValueCondition:
+                        SimulationTimeCondition:
+                          value: 0
+                          rule: greaterThan
+          - name: _EndCondition
+            ManeuverGroup:
+              - maximumExecutionCount: 1
+                name: ''
+                Actors:
+                  selectTriggeringEntities: false
+                  EntityRef:
+                    - entityRef: ego
+                Maneuver:
+                  - name: ''
+                    Event:
+                      - name: 'through_on_green'
+                        priority: parallel
+                        StartTrigger:
+                          ConditionGroup:
+                            - Condition:
+                                - name: ''
+                                  delay: 0
+                                  conditionEdge: none
+                                  ByEntityCondition:
+                                    TriggeringEntities:
+                                      triggeringEntitiesRule: any
+                                      EntityRef:
+                                        - entityRef: ego
+                                    EntityCondition:
+                                      ReachPositionCondition:
+                                        Position:
+                                          LanePosition:
+                                            roadId: ''
+                                            laneId: '1991'
+                                            s: 15
+                                            offset: 0
+                                        tolerance: 3
+                                - name: ''
+                                  delay: 0
+                                  conditionEdge: none
+                                  ByValueCondition:
+                                    StoryboardElementStateCondition:
+                                      storyboardElementType: event
+                                      storyboardElementRef: crossing::walk::walker::cross::lights_green
+                                      state: completeState
+                        Action:
+                          - name: ''
+                            UserDefinedAction:
+                              CustomCommandAction:
+                                type: exitSuccess
+                      - name: 'hit_or_late'
+                        priority: parallel
+                        StartTrigger:
+                          ConditionGroup:
+                            - Condition:
+                                - name: ''
+                                  delay: 0
+                                  conditionEdge: none
+                                  ByEntityCondition:
+                                    TriggeringEntities:
+                                      triggeringEntitiesRule: any
+                                      EntityRef:
+                                        - entityRef: ego
+                                    EntityCondition:
+                                      CollisionCondition:
+                                        EntityRef:
+                                          entityRef: walker
+                            - Condition:
+                                - name: ''
+                                  delay: 0
+                                  conditionEdge: none
+                                  ByValueCondition:
+                                    SimulationTimeCondition:
+                                      value: 90
+                                      rule: greaterThan
+                        Action:
+                          - name: ''
+                            UserDefinedAction:
+                              CustomCommandAction:
+                                type: exitFailure
+            StartTrigger:
+              ConditionGroup:
+                - Condition:
+                    - name: ''
+                      delay: 0
+                      conditionEdge: none
+                      ByValueCondition:
+                        SimulationTimeCondition:
+                          value: 0
+                          rule: greaterThan
+    StopTrigger:
+      ConditionGroup: []

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OpenSCENARIO>
+  <FileHeader author="scene_to_scenario_transpiler tests" date="2026-11-03T10:00:00+09:00" description="Where the NPC starts and where the ego starts, varied together, and how far the NPC takes to change lanes" revMajor="1" revMinor="2"/>
+  <ParameterValueDistribution>
+    <ScenarioFile filepath="cut_in.xosc"/>
+    <Deterministic>
+      <DeterministicMultiParameterDistribution>
+        <ValueSetDistribution>
+          <ParameterValueSet>
+            <ParameterAssignment parameterRef="npc_offset" value="10"/>
+            <ParameterAssignment parameterRef="ego_start_s" value="5"/>
+          </ParameterValueSet>
+          <ParameterValueSet>
+            <ParameterAssignment parameterRef="npc_offset" value="30"/>
+            <ParameterAssignment parameterRef="ego_start_s" value="15"/>
+          </ParameterValueSet>
+        </ValueSetDistribution>
+      </DeterministicMultiParameterDistribution>
+      <DeterministicSingleParameterDistribution parameterName="lane_change_distance">
+        <DistributionRange stepWidth="10">
+          <Range lowerLimit="10" upperLimit="30"/>
+        </DistributionRange>
+      </DeterministicSingleParameterDistribution>
+    </Deterministic>
+  </ParameterValueDistribution>
+</OpenSCENARIO>

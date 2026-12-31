@@ -17,7 +17,7 @@ const ANSWER_FILE = "/preview/answer.txt";
 export function callBoot(
   py: { FS: TextFS },
   boot: BootModule,
-  name: "run" | "relabel" | "upgrade" | "compare" | "prune_derived",
+  name: "run" | "relabel" | "upgrade" | "compare" | "prune_derived" | "import_ssv2",
   ...args: unknown[]
 ): string {
   const returned = boot.call(ANSWER_FILE, name, ...args);

@@ -1,0 +1,303 @@
+OpenSCENARIO:
+  CatalogLocations: {}
+  Entities:
+    ScenarioObject:
+    - ObjectController:
+        Controller:
+          Properties:
+            Property: []
+          name: ''
+      Vehicle:
+        Axles:
+          FrontAxle:
+            maxSteering: 0.52
+            positionX: 2.8
+            positionZ: 0.3
+            trackWidth: 1.6
+            wheelDiameter: 0.6
+          RearAxle:
+            maxSteering: 0
+            positionX: 0
+            positionZ: 0.3
+            trackWidth: 1.6
+            wheelDiameter: 0.6
+        BoundingBox:
+          Center:
+            x: 1.4
+            y: 0
+            z: 0.75
+          Dimensions:
+            height: 1.5
+            length: 4.5
+            width: 1.8
+        Performance:
+          maxAcceleration: 3
+          maxDeceleration: 6
+          maxSpeed: 40
+        Properties:
+          Property: []
+        name: ego
+        vehicleCategory: car
+      name: ego
+    - ObjectController:
+        Controller:
+          Properties:
+            Property: []
+          name: ''
+      Vehicle:
+        Axles:
+          FrontAxle:
+            maxSteering: 0.52
+            positionX: 2.8
+            positionZ: 0.3
+            trackWidth: 1.6
+            wheelDiameter: 0.6
+          RearAxle:
+            maxSteering: 0
+            positionX: 0
+            positionZ: 0.3
+            trackWidth: 1.6
+            wheelDiameter: 0.6
+        BoundingBox:
+          Center:
+            x: 1.4
+            y: 0
+            z: 0.75
+          Dimensions:
+            height: 1.5
+            length: 4.5
+            width: 1.8
+        Performance:
+          maxAcceleration: 3
+          maxDeceleration: 6
+          maxSpeed: 40
+        Properties:
+          Property: []
+        name: npc
+        vehicleCategory: car
+      name: npc
+  FileHeader:
+    author: ssv2 parity
+    date: '2026-12-31T00:00:00+09:00'
+    description: The cut-in, swept over the NPC's speed and where it cuts in
+    revMajor: 1
+    revMinor: 1
+  ParameterDeclarations:
+    ParameterDeclaration: []
+  RoadNetwork:
+    LogicFile:
+      filepath: $(find-pkg-share nishishinjuku_map)/map
+    SceneGraphFile:
+      filepath: ''
+  Storyboard:
+    Init:
+      Actions:
+        Private:
+        - PrivateAction:
+          - TeleportAction:
+              Position:
+                LanePosition:
+                  Orientation:
+                    h: 0
+                    p: 0
+                    r: 0
+                    type: relative
+                  laneId: '183'
+                  offset: 0
+                  roadId: ''
+                  s: 10
+          - LongitudinalAction:
+              SpeedAction:
+                SpeedActionDynamics:
+                  dynamicsDimension: time
+                  dynamicsShape: step
+                  value: 0
+                SpeedActionTarget:
+                  AbsoluteTargetSpeed:
+                    value: 8
+          entityRef: ego
+        - PrivateAction:
+          - TeleportAction:
+              Position:
+                LanePosition:
+                  Orientation:
+                    h: 0
+                    p: 0
+                    r: 0
+                    type: relative
+                  laneId: '184'
+                  offset: 0
+                  roadId: ''
+                  s: 0
+          - LongitudinalAction:
+              SpeedAction:
+                SpeedActionDynamics:
+                  dynamicsDimension: time
+                  dynamicsShape: step
+                  value: 0
+                SpeedActionTarget:
+                  AbsoluteTargetSpeed:
+                    value: NPC_SPEED
+          entityRef: npc
+    StopTrigger:
+      ConditionGroup: []
+    Story:
+    - Act:
+      - ManeuverGroup:
+        - Actors:
+            EntityRef:
+            - entityRef: npc
+            selectTriggeringEntities: false
+          Maneuver:
+          - Event:
+            - Action:
+              - PrivateAction:
+                  LateralAction:
+                    LaneChangeAction:
+                      LaneChangeActionDynamics:
+                        dynamicsDimension: distance
+                        dynamicsShape: cubic
+                        value: 20
+                      LaneChangeTarget:
+                        RelativeTargetLane:
+                          entityRef: npc
+                          value: 1
+                name: lane_change
+              StartTrigger:
+                ConditionGroup:
+                - Condition:
+                  - ByEntityCondition:
+                      EntityCondition:
+                        ReachPositionCondition:
+                          Position:
+                            LanePosition:
+                              Orientation:
+                                h: 0
+                                p: 0
+                                r: 0
+                                type: relative
+                              laneId: '184'
+                              offset: 0
+                              roadId: ''
+                              s: CUT_AT
+                          tolerance: 3
+                      TriggeringEntities:
+                        EntityRef:
+                        - entityRef: npc
+                        triggeringEntitiesRule: any
+                    conditionEdge: none
+                    delay: 0
+                    name: ''
+              maximumExecutionCount: 1
+              name: cut_in
+              priority: parallel
+            name: cut_in
+          maximumExecutionCount: 1
+          name: cut_in
+        StartTrigger:
+          ConditionGroup:
+          - Condition:
+            - ByValueCondition:
+                SimulationTimeCondition:
+                  rule: greaterThan
+                  value: 0
+              conditionEdge: none
+              delay: 0
+              name: ''
+        name: cut_in
+      - ManeuverGroup:
+        - Actors:
+            EntityRef:
+            - entityRef: ego
+            selectTriggeringEntities: false
+          Maneuver:
+          - Event:
+            - Action:
+              - UserDefinedAction:
+                  CustomCommandAction:
+                    type: exitSuccess
+                name: ''
+              StartTrigger:
+                ConditionGroup:
+                - Condition:
+                  - ByEntityCondition:
+                      EntityCondition:
+                        ReachPositionCondition:
+                          Position:
+                            LanePosition:
+                              Orientation:
+                                h: 0
+                                p: 0
+                                r: 0
+                                type: relative
+                              laneId: '141'
+                              offset: 0
+                              roadId: ''
+                              s: 20
+                          tolerance: 3
+                      TriggeringEntities:
+                        EntityRef:
+                        - entityRef: ego
+                        triggeringEntitiesRule: any
+                    conditionEdge: none
+                    delay: 0
+                    name: ''
+              maximumExecutionCount: 1
+              name: success
+              priority: parallel
+            - Action:
+              - UserDefinedAction:
+                  CustomCommandAction:
+                    type: exitFailure
+                name: ''
+              StartTrigger:
+                ConditionGroup:
+                - Condition:
+                  - ByEntityCondition:
+                      EntityCondition:
+                        CollisionCondition:
+                          EntityRef:
+                            entityRef: npc
+                      TriggeringEntities:
+                        EntityRef:
+                        - entityRef: ego
+                        triggeringEntitiesRule: any
+                    conditionEdge: none
+                    delay: 0
+                    name: ''
+                - Condition:
+                  - ByValueCondition:
+                      SimulationTimeCondition:
+                        rule: greaterThan
+                        value: 55
+                    conditionEdge: none
+                    delay: 0
+                    name: ''
+              maximumExecutionCount: 1
+              name: failure
+              priority: parallel
+            name: _EndCondition
+          maximumExecutionCount: 1
+          name: _EndCondition
+        StartTrigger:
+          ConditionGroup:
+          - Condition:
+            - ByValueCondition:
+                SimulationTimeCondition:
+                  rule: greaterThan
+                  value: 0
+              conditionEdge: none
+              delay: 0
+              name: ''
+        name: _EndCondition
+      name: parity
+ScenarioModifiers:
+  ScenarioModifier:
+  - name: NPC_SPEED
+    list:
+    - 11
+    - 14
+  - name: CUT_AT
+    list:
+    - 40
+    - 55
