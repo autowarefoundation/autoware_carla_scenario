@@ -979,3 +979,28 @@ def test_an_unwritable_conf_directory_is_named(
         "Not a directory\n"
     )
     assert (out / "conf").read_text() == "mine"
+
+
+def test_the_ego_brakes_no_harder_than_the_document_s_bound() -> None:
+    """``ego_decel_max_mps2``'s max is the driver's comfort bound; without it the
+    driver keeps its own."""
+    from autoware_carla_scenario.authoring.models import DocumentParameter
+
+    doc = new_document()
+    assert (
+        "max_decel_mps2" not in preview.preview_policy_settings(doc)["config"]["limits"]
+    )
+    doc.parameters.append(
+        DocumentParameter(
+            name="ego_decel_max_mps2", default=2.0, min=0.0, max=2.5, unit="m/s^2"
+        )
+    )
+    limits = preview.preview_policy_settings(doc)["config"]["limits"]
+    assert limits["max_decel_mps2"] == 2.5
+    doc.parameters.append(
+        DocumentParameter(
+            name="ego_pace_decel_mps2", default=1.0, min=0.0, max=2.5, unit="m/s^2"
+        )
+    )
+    limits = preview.preview_policy_settings(doc)["config"]["limits"]
+    assert limits["pace_decel_mps2"] == 1.0

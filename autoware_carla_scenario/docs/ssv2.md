@@ -131,6 +131,12 @@ Where the frameworks differ, the document does what ssv2 does:
   no variation changes, is compared once, when the document is made.
 * `<entity>.currentMinimumRiskManeuverState.state` of an entity Autoware does
   not drive is `NORMAL`.
+* An ego Autoware drives brakes as Autoware does: the document gives
+  `ego_decel_max_mps2` (max 2.5 m/s², Autoware's `limit.min_acc`) and
+  `ego_pace_decel_mps2` (1.0 m/s², its `normal.min_acc`), which the preview's
+  driver takes as `limits.max_decel_mps2` and `limits.pace_decel_mps2`. The
+  driver's own (4.0 and 1.5) braked 1.5 m/s² for a stopped car ahead where
+  Autoware brakes under 1.
 
 ## What the conversion says
 

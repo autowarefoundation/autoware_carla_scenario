@@ -709,3 +709,19 @@ def test_every_vehicle_follows_the_vehicle_ahead_as_ssv2_s_do() -> None:
 def test_the_following_converts_the_same_every_time() -> None:
     first = _convert(_base()).document.to_yaml_dict()
     assert _convert(_base()).document.to_yaml_dict() == first
+
+
+def test_an_autoware_ego_brakes_no_harder_than_autoware_s_limit() -> None:
+    tree = _base()
+    ego = tree["OpenSCENARIO"]["Entities"]["ScenarioObject"][0]
+    ego["ObjectController"] = {
+        "Controller": {
+            "name": "",
+            "Properties": {"Property": [{"name": "isEgo", "value": "true"}]},
+        }
+    }
+    autoware = {p.name: p for p in _convert(tree).document.parameters}
+    assert autoware["ego_decel_max_mps2"].max == 2.5
+    assert autoware["ego_pace_decel_mps2"].default == 1.0
+    autopilot = {p.name for p in _convert(_base()).document.parameters}
+    assert not {"ego_decel_max_mps2", "ego_pace_decel_mps2"} & autopilot
