@@ -983,6 +983,10 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
             # Its backends' logs are its own, beside the other jobs' in the
             # batch's directory, as its log is (#4502).
             os.environ[LOCAL_JOB_ENV] = f"{submission_index}_{task_index}"
+        else:
+            # Not one a SLURM task inherits from the shell it was submitted
+            # from (``AUTOWARE_*`` is passed through): its own name stands.
+            os.environ.pop(LOCAL_JOB_ENV, None)
         _record_domains(task, domains)
         # A declarative case on another map than its document names, as the
         # submitting process refused it (#1424); refused again, beside

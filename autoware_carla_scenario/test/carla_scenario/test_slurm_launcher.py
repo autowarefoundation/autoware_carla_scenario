@@ -332,6 +332,26 @@ def test_a_slurm_batch_reports_what_the_same_local_batch_does(
     )
 
 
+def test_a_slurm_task_does_not_take_a_local_job_id_from_its_shell(
+    fake_slurm: SimpleNamespace,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``AUTOWARE_*`` is passed to the tasks: one submitted from a local job's
+    shell still names its backend's log after its own task (#4502)."""
+    from autoware_carla_scenario.prepare.docker import LOCAL_JOB_ENV
+
+    monkeypatch.setenv(LOCAL_JOB_ENV, "9_9")
+    _, batch = _run_batch(fake_slurm, "slurm", _slurm(fake_slurm))
+    capsys.readouterr()
+    job = _record_json(BatchLayout(batch), 0)["job_id"]
+    queues = [json.loads(line) for line in (fake_slurm.record / "queues.jsonl").open()]
+    assert sorted(q["backend_log"] for q in queues) == [
+        f"backend_fake-{job}_0.log",
+        f"backend_fake-{job}_1.log",
+    ]
+
+
 def test_each_slurm_task_makes_the_recordings_a_local_batch_makes(
     fake_slurm: SimpleNamespace, capsys: pytest.CaptureFixture[str]
 ) -> None:
