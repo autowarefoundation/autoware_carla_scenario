@@ -64,6 +64,8 @@ document opens as a draft, and a dialog lists what the conversion said of each.
 | `ManeuverGroup` `CatalogReference` | its maneuvers, with the parameters it assigns, declared by the entry or not |
 | `RelativeHeadingCondition(entity[, lane, s])` | `relative_heading`, in radians |
 | a traffic light's way id, where a signal id is expected | the regulatory elements that refer to it |
+| the ego's `AssignControllerAction` with a `maxSpeed` property | `set_speed` on the ego: the velocity limit its driver keeps under, as ssv2 hands Autoware one |
+| `<entity>.currentTurnIndicatorsState` (`ENABLE_LEFT`, `ENABLE_RIGHT`, `DISABLE`) | `turn_indicator` |
 
 Where the frameworks differ, the document does what ssv2 does:
 
@@ -131,6 +133,19 @@ Where the frameworks differ, the document does what ssv2 does:
   no variation changes, is compared once, when the document is made.
 * `<entity>.currentMinimumRiskManeuverState.state` of an entity Autoware does
   not drive is `NORMAL`.
+* An event whose every action is a shell command that does nothing (`:`,
+  `true`, `echo ...`) is a check: a scenario waits for it by the state of its
+  event, maneuver or act. It has no action in the document; a
+  `completeState` (or `endTransition`) condition on it, or on what holds it,
+  is `sticky` of the event's trigger after its act started -- done once that
+  holds, and staying done, as ssv2's instant command completes. Any other
+  state of such a check is not converted.
+* A traffic signal phase of `duration: INF`, which ssv2 holds until an action
+  moves the controller on, lasts 10^7 s: the framework holds a phase by its
+  being long enough.
+* A `SpeedAction` at a `rate` is driven at the rate's size: ssv2 takes the
+  absolute value as the vehicle's acceleration and deceleration limit, and a
+  deceleration is often written negative.
 
 ## What the conversion says
 
