@@ -38,6 +38,7 @@ from autoware_carla_scenario.odd.probes import (
 )
 from autoware_carla_scenario.odd.controls import validate_controls
 from autoware_carla_scenario.odd.sampler import (
+    MAX_SAMPLE_COUNT,
     controls_from_mapping,
     check_sample_settings,
     decode_case,
@@ -2081,6 +2082,88 @@ def test_a_huge_count_is_refused_through_the_sweep() -> None:
     config = OmegaConf.create({"sweep": {"odd_sample": {"count": 10**400}}})
     with pytest.raises(ValueError, match=r"sweep\.odd_sample\.count must be at most"):
         expand_config(config, [])
+
+
+@pytest.mark.parametrize("count", [MAX_SAMPLE_COUNT + 1, 2**32, 2**61, 2**63 - 1])
+def test_a_count_too_large_to_draw_is_refused(count: int) -> None:
+    """openodd's sampler reserves room for every case: ``2**32`` aborted the
+    process and ``2**61`` raised a ``PanicException`` past ``except
+    Exception`` (#2975).  Refused naming the key, before anything is drawn."""
+    message = (
+        rf"^sweep\.odd_sample\.count must be at most {MAX_SAMPLE_COUNT}, got {count}$"
+    )
+    with pytest.raises(ValueError, match=message):
+        sample_count({"count": count})
+    with pytest.raises(ValueError, match=message):
+        check_sample_settings({"count": count})
+    with pytest.raises(ValueError, match=message):
+        search_from_config({"count": count}, odd=_weather_odd())
+    config = OmegaConf.create({"sweep": {"odd_sample": {"count": count}}})
+    with pytest.raises(ValueError, match=r"sweep\.odd_sample\.count must be at most"):
+        expand_config(config, [])
+
+
+def test_the_largest_count_is_taken() -> None:
+    assert sample_count({"count": MAX_SAMPLE_COUNT}) == MAX_SAMPLE_COUNT
+    assert sample_count({"count": float(MAX_SAMPLE_COUNT)}) == MAX_SAMPLE_COUNT
+
+
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        (
+            {"b": 2**1100},
+            r"knobs\.a\.values\.b: expected a value a float can hold, got 1358\d+$",
+        ),
+        (
+            {"b": -(2**1100)},
+            r"knobs\.a\.values\.b: expected a value a float can hold",
+        ),
+        (
+            {"b": [0, 2**1100]},
+            r"knobs\.a\.values\.b: expected a value a float can hold",
+        ),
+        (
+            {"b": (2**1100, 1)},
+            r"knobs\.a\.values\.b: expected a value a float can hold",
+        ),
+        (
+            {2**1100: 1},
+            r"knobs\.a\.values\.\d+: expected a bucket label a float can hold",
+        ),
+        (
+            {16**5000: 1},
+            r"knobs\.a\.values\.an integer of about 10\*\*6020: expected a bucket label",
+        ),
+    ],
+)
+def test_a_knob_value_too_large_for_a_float_is_refused(
+    values: dict[Any, Any], message: str
+) -> None:
+    """openodd reads a knob's values (and numeric labels) with ``float()``: an
+    integer too large for one was a bare ``OverflowError`` (#2975)."""
+    raw = {"knobs": {"a": {"key": "x", "values": values}}}
+    with pytest.raises(ValueError, match=message):
+        check_sample_settings(raw)
+    with pytest.raises(ValueError, match=message):
+        controls_from_mapping(raw["knobs"], "sweep.odd_sample.knobs")
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"b": 2**60},
+        {"b": [0, 2**60]},
+        {"b": "x"},
+        {"b": True},
+        {"b": 1.5},
+        {"b": {"c": 2**1100}},
+        {5: 1},
+    ],
+)
+def test_a_knob_value_a_float_can_hold_is_taken(values: dict[Any, Any]) -> None:
+    knobs = controls_from_mapping({"a": {"key": "x", "values": values}}, "knobs")
+    assert set(knobs) == {"a"}
 
 
 def test_a_key_too_long_to_show_is_named_through_the_sweep() -> None:

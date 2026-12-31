@@ -115,6 +115,7 @@ from .traffic_ranges import PARAMETER_RANGES, knob_key, probe_name
 
 __all__ = [
     "DEFAULT_KNOBS",
+    "MAX_SAMPLE_COUNT",
     "ODD_CASE_KEY",
     "OddDraws",
     "OddCase",
@@ -480,6 +481,16 @@ def sample_seed(raw: Mapping[str, Any]) -> int:
     return DEFAULT_SEED if seed is None else seed
 
 
+#: The most cases ``sweep.odd_sample.count`` may draw.  openodd's sampler
+#: reserves room for every case up front, so a count of about 2**32 aborts the
+#: process (a failed allocation) and one near ``sys.maxsize`` raises a
+#: ``PanicException``, which no ``except Exception`` catches (#2975).  Each
+#: case drawn holds some 10 kB and takes a fraction of a millisecond to draw
+#: (about 1 GB and half a minute for this many), and is a run of its own: a
+#: million cases of a minute each would take two years.
+MAX_SAMPLE_COUNT = 100_000
+
+
 def sample_count(raw: Mapping[str, Any]) -> Optional[int]:
     """How many cases a ``sweep.odd_sample`` mapping draws: its ``count``, or
     ``None`` (one per base case) when it is not given or null.
@@ -491,8 +502,7 @@ def sample_count(raw: Mapping[str, Any]) -> Optional[int]:
 
     Raises:
         ValueError: naming ``sweep.odd_sample.count``, when it is not a whole
-            number of at least 1, or is above ``sys.maxsize`` (which openodd's
-            sampler cannot take).
+            number of at least 1, or is above :data:`MAX_SAMPLE_COUNT`.
     """
     value = raw.get("count")
     if value is None:
@@ -505,11 +515,13 @@ def sample_count(raw: Mapping[str, Any]) -> Optional[int]:
         raise ValueError(
             f"sweep.odd_sample.count must be a whole number of at least 1, got {shown(value)}"
         )
-    if count > sys.maxsize:
-        # openodd's sampler takes the count as a machine integer: a bare
-        # OverflowError from expand_config() (#2974).
+    if count > MAX_SAMPLE_COUNT:
+        # openodd's sampler takes the count as a machine integer (a bare
+        # OverflowError above sys.maxsize, #2974) and reserves room for that
+        # many cases: a panic or an aborted process below it (#2975).
         raise ValueError(
-            f"sweep.odd_sample.count must be at most {sys.maxsize}, got {shown(value)}"
+            f"sweep.odd_sample.count must be at most {MAX_SAMPLE_COUNT}, "
+            f"got {shown(value)}"
         )
     return count
 
