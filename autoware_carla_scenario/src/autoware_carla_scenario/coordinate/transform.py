@@ -318,10 +318,16 @@ def lanelet_length(lanelet_id: int) -> float:
 LANELET_JOIN_MAX_GAP_M = 8.0
 
 
-def check_lanelet_follows(previous_id: int, lanelet_id: int) -> None:
+def check_lanelet_follows(previous_id: int, lanelet_id: int) -> float:
     """Refuse lanelet *lanelet_id* as the next one after *previous_id* on a
     route of lanelets where the path would jump: unless it starts within
     :data:`LANELET_JOIN_MAX_GAP_M` of where that one ends (#4363).
+
+    Returns the gap: how far (m) its centreline starts from where
+    *previous_id*'s ends, in plan in the Lanelet2 frame, as
+    :func:`lanelet_length` measures a centreline -- ``0`` for lanelets that
+    follow.  A path along the route runs straight on across it, and is timed
+    with it (``trajectory.authored._lanelet_path``, #4594).
 
     A path along their centrelines runs straight on from the previous one's
     end to the next one's start.  Lanelets that share the points where one
@@ -346,7 +352,7 @@ def check_lanelet_follows(previous_id: int, lanelet_id: int) -> None:
     previous = layer[previous_id]
     lanelet = layer[lanelet_id]
     if lanelet2.geometry.follows(previous, lanelet):
-        return
+        return 0.0
     end = previous.centerline[len(previous.centerline) - 1]
     start = lanelet.centerline[0]
     gap = math.hypot(float(start.x) - float(end.x), float(start.y) - float(end.y))
@@ -356,6 +362,7 @@ def check_lanelet_follows(previous_id: int, lanelet_id: int) -> None:
             f"lanelet {lanelet_id} does not start where lanelet {previous_id} "
             f"ends ({gap:.1f} m away, more than {LANELET_JOIN_MAX_GAP_M:g} m)"
         )
+    return gap
 
 
 def route_road_ids(lanelet_ids: list[int]) -> list[str]:
