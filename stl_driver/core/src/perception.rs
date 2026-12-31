@@ -204,12 +204,29 @@ impl TrafficLight {
     }
 }
 
-/// Whether a red or amber light governs us with its stop line still ahead
-/// (`light_requires_stop`): once past the line, the thing to do is clear
-/// the intersection, not stop dead inside it.
-pub fn light_requires_stop(light: Option<&LightObservation>) -> bool {
+/// Whether the light ahead stops us (`light_requires_stop`): a red one
+/// with its stop line still ahead, and an amber one only while the vehicle
+/// can still stop short of the line within its limits: `distance_m` (to the
+/// rear axle) no less than `Limits::stop_room_m` from this state, the room
+/// `stop_short_of` lets the margin give way to. An amber light forbids
+/// going past the line unless the vehicle is too near it to stop safely
+/// when the light shows (Japan's Road Traffic Act Enforcement Order,
+/// Article 2), so one that comes on too late to stop for is driven through.
+/// Once past the line, the thing to do is clear the intersection, not stop
+/// dead inside it.
+pub fn light_requires_stop(
+    light: Option<&LightObservation>,
+    limits: &Limits,
+    speed_mps: f64,
+    accel_mps2: f64,
+) -> bool {
     light.is_some_and(|l| {
-        matches!(l.state, LightState::Red | LightState::Yellow) && l.distance_m >= 0.0
+        l.distance_m >= 0.0
+            && match l.state {
+                LightState::Red => true,
+                LightState::Yellow => l.distance_m >= limits.stop_room_m(speed_mps, accel_mps2),
+                _ => false,
+            }
     })
 }
 
@@ -228,7 +245,9 @@ pub fn read_traffic_light(
     anchor: Option<&Pose>,
     previous: Option<&TrafficLight>,
 ) -> TrafficLight {
-    let Some(observed) = light.filter(|l| light_requires_stop(Some(l))) else {
+    let Some(observed) =
+        light.filter(|l| light_requires_stop(Some(l), &config.limits, speed_mps, accel_mps2))
+    else {
         return TrafficLight::inactive();
     };
     let distance = observed.distance_m;
@@ -1084,21 +1103,56 @@ mod tests {
 
     #[test]
     fn light_needs_a_stopping_state_and_a_line_ahead() {
+        let limits = StlDriverConfig::default().limits;
+        let stops =
+            |light: Option<&LightObservation>| light_requires_stop(light, &limits, 0.0, 0.0);
         let red = LightObservation {
             state: LightState::Red,
             distance_m: 10.0,
         };
-        assert!(light_requires_stop(Some(&red)));
+        assert!(stops(Some(&red)));
         let crossed = LightObservation {
             distance_m: -1.0,
             ..red
         };
-        assert!(!light_requires_stop(Some(&crossed)));
+        assert!(!stops(Some(&crossed)));
         let green = LightObservation {
             state: LightState::Green,
             ..red
         };
-        assert!(!light_requires_stop(Some(&green)));
-        assert!(!light_requires_stop(None));
+        assert!(!stops(Some(&green)));
+        assert!(!stops(None));
+    }
+
+    #[test]
+    fn an_amber_light_too_near_to_stop_for_is_driven_through() {
+        let limits = StlDriverConfig::default().limits;
+        let speed = 8.0;
+        // Exactly the room to stop short of the line, and a step nearer.
+        let room = limits.stop_room_m(speed, 0.0);
+        let amber = |distance_m| LightObservation {
+            state: LightState::Yellow,
+            distance_m,
+        };
+        assert!(light_requires_stop(Some(&amber(room)), &limits, speed, 0.0));
+        assert!(!light_requires_stop(
+            Some(&amber(room - 0.1)),
+            &limits,
+            speed,
+            0.0
+        ));
+        // A red light stops us however near it is.
+        let red = LightObservation {
+            state: LightState::Red,
+            ..amber(room - 0.1)
+        };
+        assert!(light_requires_stop(Some(&red), &limits, speed, 0.0));
+        // Too near at speed, but not once slow enough to stop.
+        assert!(light_requires_stop(
+            Some(&amber(room - 0.1)),
+            &limits,
+            0.0,
+            0.0
+        ));
     }
 }

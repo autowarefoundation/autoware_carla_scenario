@@ -317,7 +317,13 @@ from the box and rear axle the session declares).  So the margin stops the
 front at the line, whatever the vehicle; nothing else is added.  (It was a
 fixed `stop_line_margin_m`, 4 m, which kept a car's front 0.25 m short and a
 bus's 1.8 m over a crosswalk, #4337.)  `gate_magnitude_m` must exceed it.
-Amber is treated as red.
+Amber is treated as red while the line can still be stopped short of, that
+is while the distance to it is no less than `Limits.stop_room_m` (below).
+Past that, an amber light does not govern us and is driven through: it
+forbids passing the stop position except where the vehicle is too close to
+it to stop safely when the light shows (Japan's Road Traffic Act
+Enforcement Order, Article 2), and a stop there is one no plan within the
+limits can make.  A red light governs us however close it is.
 
 The margin gives way only to what can no longer be stopped short of: it is
 never more than the distance less `Limits.stop_room_m`, the most room this

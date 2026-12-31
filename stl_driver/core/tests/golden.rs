@@ -1430,7 +1430,12 @@ fn forecasts_are_pythons() {
             de(&serde_json::json!({"state": case["state"], "distance_m": case["distance_m"]}));
         let anchor: Option<Pose> = (!case["anchor"].is_null()).then(|| de(&case["anchor"]));
         assert_eq!(
-            light_requires_stop(Some(&observation)),
+            light_requires_stop(
+                Some(&observation),
+                &config.limits,
+                num(&case["speed_mps"]),
+                num(&case["accel_mps2"]),
+            ),
             case["requires_stop"].as_bool().unwrap(),
             "light {k}"
         );

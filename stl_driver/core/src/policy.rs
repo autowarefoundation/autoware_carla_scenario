@@ -29,8 +29,8 @@ use crate::passing::{
     PassingHistory, SetOut, ShiftRoom, STALL_WAIT_S, STALL_WIDEN_MPS,
 };
 use crate::perception::{
-    actors_in_rig, coming_from_behind, forecast_actors, light_requires_stop, pad_actors,
-    read_traffic_light, standing_aside, Actor, LightObservation, TrafficLight,
+    actors_in_rig, coming_from_behind, forecast_actors, pad_actors, read_traffic_light,
+    standing_aside, Actor, LightObservation, TrafficLight,
 };
 use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
 use crate::rollout::{
@@ -1084,7 +1084,9 @@ impl StlDriver {
         memory.pass_widen_room_m = obstacle.as_ref().map_or(f64::INFINITY, |o| {
             (o.max_shift_m - pass_shift(o, geometry, 0.0, passing).abs()).max(0.0)
         });
-        let red = light_requires_stop(input.traffic_light.as_ref());
+        // The light the last plan stopped for (`read_traffic_light`): an
+        // amber one counts only where it could still be stopped for.
+        let red = memory.light.is_some_and(|light| light.active);
         // Judged without the widening: a stall must not turn the obstacle
         // into one too far out to go round.
         let parked = obstacle
@@ -1316,6 +1318,8 @@ impl StlDriver {
         let passing = &self.config.passing;
         let stopped = passing.stopped_speed_mps;
         let memory = &mut self.memory;
+        // The light this step's plan stops for (`read_traffic_light`).
+        let light_holds = memory.light.is_some_and(|light| light.active);
         if inputs.speed0_mps >= stopped {
             memory.pass_stalled_since = None;
             return;
@@ -1327,7 +1331,7 @@ impl StlDriver {
             .any(|role| *role == ActorRole::Obstacle);
         let stalled = (solution.needs_fallback || plan_mean_speed(&solution.signal) < stopped)
             && !traffic
-            && !light_requires_stop(input.traffic_light.as_ref());
+            && !light_holds;
         if !stalled {
             memory.pass_stalled_since = None;
             return;
