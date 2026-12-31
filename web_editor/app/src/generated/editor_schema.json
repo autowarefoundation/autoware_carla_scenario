@@ -6183,6 +6183,68 @@
       "actor_required": true
     },
     {
+      "type_id": "ecu_send",
+      "title": "Send to ECU",
+      "category": "Vehicle / HILS",
+      "fields": [
+        {
+          "name": "message",
+          "label": "ECU / message",
+          "kind": "text",
+          "default": "",
+          "options": [],
+          "unit": "",
+          "help": "The virtual ECU whose inputs are set, or, with a device, the message sent to it, by the name its codec gives it.",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "fields",
+          "label": "Fields",
+          "kind": "text",
+          "default": "",
+          "options": [],
+          "unit": "",
+          "help": "Comma-separated name=value: ignition=true, set_speed=40. A virtual ECU keeps them until they are set again.",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "device",
+          "label": "Device",
+          "kind": "text",
+          "default": null,
+          "options": [],
+          "unit": "",
+          "help": "The HILS configuration's device. Leave empty for the one that has the virtual ECU.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        }
+      ],
+      "scope": "actor",
+      "actor_kinds": [
+        "ego"
+      ],
+      "visual_kind": "instant",
+      "actor_optional": false,
+      "default_phase": "pre_tick",
+      "vertex_conditions": false,
+      "description": "Set the inputs of a virtual ECU of the ego (ego.entity=hils), or send an ECU under test one message.  No effect on any other ego.",
+      "actor_required": true
+    },
+    {
       "type_id": "emergency",
       "title": "Emergency",
       "category": "Vehicle / Lights",
@@ -8632,6 +8694,142 @@
       "min_children": 0,
       "max_children": 0,
       "description": "Acceleration of a single entity.  Read from CARLA directly, not differentiated from speed -- except a walker's, which CARLA reads as 0: it is the change of its measured velocity.",
+      "accepts_children": false
+    },
+    {
+      "type_id": "ecu_value",
+      "title": "ECU value",
+      "category": "Entity",
+      "visual": {
+        "metric": "ECU value",
+        "subject": null,
+        "target": "message",
+        "target_prefix": "ECU",
+        "rule": "rule",
+        "value": "value",
+        "value_label": "",
+        "unit": "",
+        "details": [
+          "field"
+        ]
+      },
+      "fields": [
+        {
+          "name": "message",
+          "label": "ECU / message",
+          "kind": "text",
+          "default": "",
+          "options": [],
+          "unit": "",
+          "help": "The virtual ECU read, or, with a device, the message the ECU under test sends, by the name its codec gives it.",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "field",
+          "label": "Variable",
+          "kind": "text",
+          "default": "state",
+          "options": [],
+          "unit": "",
+          "help": "A variable of the virtual ECU (state is its active state), or a field of the message.",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "rule",
+          "label": "Predicate",
+          "kind": "select",
+          "default": "equal_to",
+          "options": [
+            {
+              "value": "less_than",
+              "label": "<"
+            },
+            {
+              "value": "less_than_or_equal",
+              "label": "≤"
+            },
+            {
+              "value": "greater_than",
+              "label": ">"
+            },
+            {
+              "value": "greater_than_or_equal",
+              "label": "≥"
+            },
+            {
+              "value": "equal_to",
+              "label": "="
+            }
+          ],
+          "unit": "",
+          "help": "",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "value",
+          "label": "Value",
+          "kind": "text",
+          "default": "",
+          "options": [],
+          "unit": "",
+          "help": "A number, true, false, or text (a state), which only \"=\" compares.",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "device",
+          "label": "Device",
+          "kind": "text",
+          "default": null,
+          "options": [],
+          "unit": "",
+          "help": "The HILS configuration's device. Leave empty for the one that has the virtual ECU.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "tolerance",
+          "label": "Tolerance (=)",
+          "kind": "number",
+          "default": 1e-06,
+          "options": [],
+          "unit": "",
+          "help": "Only read by the \"=\" predicate, comparing numbers.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        }
+      ],
+      "kind": "leaf",
+      "min_children": 0,
+      "max_children": 0,
+      "description": "Holds while a variable of a virtual ECU of the ego (ego.entity=hils), or a field an ECU under test sends, meets the rule.  Never holds on any other ego.",
       "accepts_children": false
     },
     {

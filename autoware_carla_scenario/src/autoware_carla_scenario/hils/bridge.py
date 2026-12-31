@@ -69,6 +69,7 @@ from typing import (
     Iterator,
     List,
     Mapping,
+    NamedTuple,
     Optional,
     Sequence,
     Set,
@@ -101,6 +102,7 @@ from .cuts import _SIDES as _SIDES
 from .cuts import Side as Side
 from .cuts import _Cut as _Cut
 from .cuts import cut_refusal, messages_refusal, stopped_messages
+from .ecus import EcuTrace
 from .measurements import (
     LidarRevolution,
     camera_frame,
@@ -630,6 +632,13 @@ class _Failures:
         self._count += 1
 
 
+class _Received(NamedTuple):
+    """A named message a :class:`_Receiver` hands on."""
+
+    name: str
+    fields: Mapping[str, Any]
+
+
 class _Receiver:
     """Receives what an ECU sends on a device, on a thread of its own.
 
@@ -639,6 +648,11 @@ class _Receiver:
     message last matched it, so that a matching message counts however many
     messages of its name follow it; and, for any other name and fields asked
     about, the newest :data:`_HISTORY` messages of each name (#2277).
+
+    On a device of virtual ECUs, *ecus*, a message is an ECU and its fields
+    every variable of it (:mod:`.ecus`), taken whenever one changes.
+
+    Without *threaded*, nothing is received but by :meth:`drain`.
     """
 
     def __init__(
@@ -647,8 +661,17 @@ class _Receiver:
         channel: "hilspy.Channel",
         on_message: Callable[[DeviceSpec, Any], None],
         patterns: Sequence[Tuple[str, Mapping[str, Any]]] = (),
+        ecus: Optional[EcuTrace] = None,
+        threaded: bool = True,
     ) -> None:
         self.spec = spec
+        self.ecus = ecus
+        #: The ECUs whose variables do not reach the command (a cut from the
+        #: virtual ECUs): these, or every one (``None``).  hilspy's channel is
+        #: not cut: it reports changes only, and a change lost would leave
+        #: the values wrong once the cut is over.
+        self.cut: Optional[FrozenSet[str]] = frozenset()
+        self._threaded = threaded
         self._channel = channel
         self._on_message = on_message
         #: Each pattern, and when a message last matched it (``None``: never).
@@ -663,7 +686,11 @@ class _Receiver:
         self._thread = threading.Thread(
             target=self._receive, name=f"hils-rx-{spec.name}", daemon=True
         )
-        self._thread.start()
+        if ecus is not None:
+            # What the ECUs are and their first values, reported as they open.
+            self.drain()
+        if threaded:
+            self._thread.start()
 
     def _receive(self) -> None:
         while not self._stop.is_set():
@@ -673,16 +700,48 @@ class _Receiver:
                 if not self._stop.is_set():
                     logger.warning("%s: receiving stopped: %s", self.spec.name, exc)
                 return
-            if message is None or message.name is None:
-                continue
+            if message is not None:
+                self._take(message)
+
+    def drain(self) -> None:
+        """Take what has been received, without waiting."""
+        while True:
+            message = self._channel.recv(0)
+            if message is None:
+                return
+            self._take(message)
+
+    def _take(self, message: Any) -> None:
+        if self.ecus is None:
+            name = message.name
+            if name is None:
+                return
             fields = dict(message.fields)
-            self._remember(str(message.name), fields, time.monotonic())
-            try:
-                self._on_message(self.spec, message)
-            except Exception:  # noqa: BLE001 - a receiving thread must not die
-                logger.exception(
-                    "%s: failed to handle %s", self.spec.name, message.name
-                )
+        else:
+            name = self.ecus.take(message)
+            if name is None:
+                return
+            fields = self.ecus.values(name) or {}
+        self._remember(str(name), fields, time.monotonic())
+        self._deliver(str(name), fields)
+
+    def _deliver(self, name: str, fields: Mapping[str, Any]) -> None:
+        if self.cut is None or name in self.cut:
+            return
+        try:
+            self._on_message(self.spec, _Received(name, fields))
+        except Exception:  # noqa: BLE001 - a receiving thread must not die
+            logger.exception("%s: failed to handle %s", self.spec.name, name)
+
+    def refresh(self) -> None:
+        """Hand on the inputs of the virtual ECUs that run again: hilspy
+        reports a variable when it changes, but an ECU whose output stays the
+        same still drives the ego (its command is not stale)."""
+        if self.ecus is None:
+            return
+        for name in dict.fromkeys(i.name for i in self.spec.inputs):
+            if self.ecus.running(name):
+                self._deliver(name, self.ecus.values(name) or {})
 
     def _remember(self, name: str, fields: Dict[str, Any], now: float) -> None:
         with self._lock:
@@ -698,6 +757,11 @@ class _Receiver:
         """Whether a message *name* with the *match*ing fields came at or after
         *since* (any such message, not only the newest of its name)."""
         wanted = dict(match)
+        if self.ecus is not None:
+            # A variable has its value until it changes, whenever it took it.
+            values = self.ecus.values(name)
+            if values is not None and _matches(values, wanted):
+                return True
         with self._lock:
             for pattern, expected, last in self._patterns:
                 if pattern == name and expected == wanted:
@@ -708,13 +772,23 @@ class _Receiver:
     def latest(self, name: str) -> Optional[Dict[str, Any]]:
         """The fields of the newest message *name* received (``None``: none
         was)."""
+        return self.latest_since(name, -math.inf)
+
+    def latest_since(self, name: str, since: float) -> Optional[Dict[str, Any]]:
+        """:meth:`latest`, if it was received at or after *since*
+        (``time.monotonic()``); a virtual ECU's values are always current."""
+        if self.ecus is not None:
+            return self.ecus.values(name)
         with self._lock:
             history = self._history.get(name)
-            return dict(history[-1][1]) if history else None
+            if not history or history[-1][0] < since:
+                return None
+            return dict(history[-1][1])
 
     def close(self) -> None:
         self._stop.set()
-        self._thread.join(timeout=2.0)
+        if self._threaded:
+            self._thread.join(timeout=2.0)
 
 
 class _MessageDevice:
@@ -774,6 +848,24 @@ class _MessageDevice:
         for _, periodic in self._periodics:
             periodic.stop()
         self._periodics.clear()
+
+
+class _EcuDevice(_MessageDevice):
+    """Virtual ECUs whose inputs are filled from the ego's signals: a message
+    is an ECU, set on every tick rather than sent periodically."""
+
+    def start(self, signals: Mapping[str, float]) -> None:
+        for message in self.spec.messages:
+            try:
+                self.channel.send(message.name, message.values(signals))
+            except (self._error, TypeError, ValueError) as exc:
+                raise HilsStepError(
+                    f"{self.spec.name}: {message.name} cannot be set ({exc})"
+                ) from exc
+
+    def update(self, signals: Mapping[str, float]) -> None:
+        for message in self.spec.messages:
+            self.channel.send(message.name, message.values(signals))
 
 
 class _SensorDevice:
@@ -1274,7 +1366,7 @@ class HilsBridge:
         self._carla: Any = carla_module
         self._open: OpenChannel = open_channel or self._hilspy.open
         self.clock: Optional["hilspy.Clock"] = (
-            self._hilspy.Clock(start=time.time())
+            self._hilspy.Clock(start=self._clock_start())
             if config.clock == "simulation"
             else None
         )
@@ -1352,9 +1444,41 @@ class HilsBridge:
         #: The channel sides whose last change failed: what they stop is not
         #: known, so :meth:`_apply_cuts` sets them again.
         self._unsettled: Set[Tuple[str, Side]] = set()
+        #: What the run watches (:meth:`watch`): each watch's device and
+        #: message, and the fields it was last sent.
+        self._watches: Dict[str, Tuple[str, str]] = {}
+        self._reported: Dict[str, Dict[str, Any]] = {}
+        #: When the scenario started: older messages are not its own.
+        self._begun = -math.inf
         self._stop = threading.Event()
 
     # -- set-up and shut-down ------------------------------------------------
+
+    #: Whether each receiver has a thread (:class:`_Receiver`).
+    _threaded = True
+
+    def _clock_start(self) -> float:
+        """Where the simulated clock starts: now, for plausible time stamps."""
+        return time.time()
+
+    def _ecu_trace(self, spec: DeviceSpec) -> Optional[EcuTrace]:
+        """What follows the virtual ECUs of *spec*; ``None`` for other devices."""
+        return EcuTrace(spec.name) if spec.is_ecus else None
+
+    def _receive_on(
+        self,
+        spec: DeviceSpec,
+        patterns: Sequence[Tuple[str, Mapping[str, Any]]] = (),
+    ) -> _Receiver:
+        receiver = self._receivers[spec.name] = _Receiver(
+            spec,
+            self._channels[spec.name],
+            self._on_input,
+            patterns,
+            self._ecu_trace(spec),
+            self._threaded,
+        )
+        return receiver
 
     def open_devices(self) -> None:
         """Open every device's channel, and receive on those that need it.
@@ -1395,11 +1519,35 @@ class HilsBridge:
                 )
                 continue
             if spec.messages:
-                self._messages.append(_MessageDevice(spec, channel, self._hilspy.Error))
-            if spec.inputs or spec.name in waited:
-                self._receivers[spec.name] = _Receiver(
-                    spec, channel, self._on_input, waited.get(spec.name, ())
-                )
+                kind = _EcuDevice if spec.is_ecus else _MessageDevice
+                self._messages.append(kind(spec, channel, self._hilspy.Error))
+            if spec.inputs or spec.name in waited or spec.is_ecus:
+                receiver = self._receive_on(spec, waited.get(spec.name, ()))
+                self._check_ecus(receiver, waited.get(spec.name, ()))
+
+    def _check_ecus(
+        self,
+        receiver: _Receiver,
+        waited: Sequence[Tuple[str, Mapping[str, Any]]],
+    ) -> None:
+        """That the variables of virtual ECUs the configuration reads are there:
+        one that is not would leave the ego without its command, or a step
+        waiting for its timeout.
+
+        Raises:
+            HilsOpenError: One is not.
+        """
+        if receiver.ecus is None:
+            return
+        spec = receiver.spec
+        read = [
+            (f"inputs[{i}]", x.name, [s.field for s in x.command.values() if s.field])
+            for i, x in enumerate(spec.inputs)
+        ] + [("a wait", name, list(match)) for name, match in waited]
+        for where, ecu, variables in read:
+            refusal = receiver.ecus.refusal(ecu, variables)
+            if refusal is not None:
+                raise HilsOpenError(f"{spec.name}: {where}: {refusal}")
 
     def startup(self) -> None:
         """Listen for runs, open the devices and run the ``startup`` steps,
@@ -1554,17 +1702,14 @@ class HilsBridge:
                 raise HilsStepError(f"{step.describe()}: {step.device} is not open")
             assert step.name is not None
             name: str = step.name
+            seen = receiver.seen
             if not self._pump(
-                lambda: receiver.seen(name, step.match, since),
+                lambda: seen(name, step.match, since),
                 step.seconds,
                 live,
                 stoppable,
             ):
-                expected = f" with {dict(step.match)}" if step.match else ""
-                raise HilsStepError(
-                    f"{step.device} sent no {step.name}{expected} within "
-                    f"{step.seconds} s{_last_seen(receiver.latest(name), step.match)}"
-                )
+                raise self._timed_out(step)
             return
         channel = self._channels.get(step.device)
         if channel is None:
@@ -1577,6 +1722,15 @@ class HilsBridge:
                 channel.send(step.name, values)
         except Exception as exc:  # noqa: BLE001 - hilspy.Error, or a missing signal
             raise HilsStepError(f"{step.describe()} failed: {exc}") from exc
+
+    def _timed_out(self, step: StepSpec) -> HilsStepError:
+        """The failure of a ``wait`` *step* nothing satisfied in time."""
+        receiver = self._receivers[step.device]
+        expected = f" with {dict(step.match)}" if step.match else ""
+        return HilsStepError(
+            f"{step.device} sent no {step.name}{expected} within "
+            f"{step.seconds} s{_last_seen(receiver.latest(str(step.name)), step.match)}"
+        )
 
     def _pump(
         self,
@@ -1725,6 +1879,7 @@ class HilsBridge:
                 running, and ends as any other).
         """
         assert self._world is not None
+        self._begun = time.monotonic()
         with self._command_lock:
             self._command = {}
             self._command_version += 1
@@ -1815,6 +1970,8 @@ class HilsBridge:
             self._forwarding = False
             self._run_conn = None
         self._run_scenario = False
+        self._watches.clear()
+        self._reported.clear()
         for sensor_device in self._sensors:
             try:
                 sensor_device.detach()
@@ -1917,6 +2074,97 @@ class HilsBridge:
             logger.info("cut %r restored", cut_id)
             self._apply_cuts()
 
+    def _device_of(self, device: Optional[str], name: str) -> str:
+        """The device a run means by *device*, sending or watching the message
+        *name*; ``None`` is the one whose virtual ECU *name* is.
+
+        Raises:
+            ValueError: There is none, more than one, or it carries no named
+                messages.
+        """
+        if device is None:
+            found = [
+                spec.name
+                for spec in self.config.devices
+                if (receiver := self._receivers.get(spec.name)) is not None
+                and receiver.ecus is not None
+                and name in receiver.ecus.names
+            ]
+            if len(found) == 1:
+                return found[0]
+            raise ValueError(
+                f"{name!r} is an ECU of {', '.join(found)}; name the device"
+                if found
+                else f"no virtual ECU {name!r}; name the device for a message"
+            )
+        refusal = cut_refusal("both", device, list(self._channels))
+        if refusal is not None:
+            raise ValueError(refusal)
+        spec = next(s for s in self.config.devices if s.name == device)
+        if spec.sensor is not None or spec.codec.partition(":")[0].lower() == "raw":
+            raise ValueError(f"device {device!r} carries no named messages")
+        return device
+
+    def send_message(
+        self, device: Optional[str], name: str, fields: Mapping[str, Any]
+    ) -> None:
+        """Send the message *name* with *fields* to *device* once (a virtual
+        ECU's inputs and parameters, which it keeps), for a run.
+
+        Raises:
+            ValueError: No scenario runs, no such device, or hilspy refused
+                the message.
+        """
+        if not self._active:
+            raise ValueError("no scenario runs")
+        target = self._device_of(device, name)
+        try:
+            self._channels[target].send(name, dict(fields))
+        except (self._hilspy.Error, TypeError, ValueError) as exc:
+            raise ValueError(f"{target}: {name}: {exc}") from exc
+        logger.info("%s: %s <- %s", target, name, dict(fields))
+
+    def watch(self, watch_id: str, device: Optional[str], name: str) -> None:
+        """Report the newest *name* received from *device* to the run, as
+        *watch_id*, on every tick it changed, until the scenario ends.
+
+        Raises:
+            ValueError: No scenario runs, or no such device or virtual ECU.
+        """
+        if not self._active:
+            raise ValueError("no scenario runs")
+        target = self._device_of(device, name)
+        receiver = self._receivers.get(target)
+        if receiver is None:
+            spec = next(s for s in self.config.devices if s.name == target)
+            receiver = self._receive_on(spec)
+        if receiver.ecus is not None:
+            refusal = receiver.ecus.refusal(name)
+            if refusal is not None:
+                raise ValueError(f"{target}: {refusal}")
+        self._watches[watch_id] = (target, name)
+        self._report()
+
+    def _report(self) -> None:
+        """Send the run what it watches that changed."""
+        link = self._link
+        if link is None:
+            return
+        for watch_id, (device, name) in self._watches.items():
+            fields = self._receivers[device].latest_since(name, self._begun)
+            if fields is None:
+                continue
+            fields = {
+                k: v for k, v in fields.items() if isinstance(v, (int, float, str))
+            }
+            if self._reported.get(watch_id) != fields:
+                self._reported[watch_id] = fields
+                _reply(
+                    link,
+                    self._run_conn,
+                    {"type": "message", "id": watch_id, "fields": fields},
+                )
+
     def _apply_cuts(self) -> None:
         """Set every device's channel to stop what its cuts stop together,
         changing only the sides whose combined cut changed -- or whose last
@@ -1939,6 +2187,11 @@ class HilsBridge:
                 if (name, side) not in self._unsettled and self._applied.get(
                     (name, side), frozenset()
                 ) == stopped:
+                    continue
+                receiver = self._receivers.get(name)
+                if side == "recv" and receiver is not None and receiver.ecus:
+                    receiver.cut = stopped
+                    self._applied[(name, side)] = stopped
                     continue
                 try:
                     if stopped is None:
@@ -2084,6 +2337,18 @@ class HilsBridge:
         if kind == "reconnect":
             self.reconnect(str(message.get("id", "")))
             return
+        if kind in ("send", "watch"):
+            device = message.get("device")
+            device = None if device is None else str(device)
+            name = str(message.get("name"))
+            try:
+                if kind == "send":
+                    self.send_message(device, name, message.get("fields") or {})
+                else:
+                    self.watch(str(message.get("id", "")), device, name)
+            except ValueError as exc:
+                _reply(link, conn, {"type": "error", "message": f"{kind}: {exc}"})
+            return
         # start
         if conn is not None and not link.current(conn):
             # The run gave up (its ready timeout) before its start came up:
@@ -2140,7 +2405,11 @@ class HilsBridge:
             )
             _reply(link, conn, {"type": "error", "message": str(exc)})
             return
-        _reply(link, conn, {"type": "ready"})
+        self._answer_ready(conn)
+
+    def _answer_ready(self, conn: Optional[int]) -> None:
+        """Tell the run its scenario may start, and forward its commands."""
+        _reply(self._link, conn, {"type": "ready"})
         # Through _forward, so that this command does not overtake a newer
         # one a receiving thread forwards as soon as forwarding starts.
         self._forward(start=True)
@@ -2280,6 +2549,12 @@ class HilsBridge:
             self._check_ego_wait()
             return False
         self._last_tick = time.monotonic()
+        self._serve(snapshot)
+        self._check_ego_wait()
+        return True
+
+    def _serve(self, snapshot: "carla.WorldSnapshot") -> None:
+        """Serve the tick *snapshot* is of."""
         self._serving = snapshot
         try:
             stale = False
@@ -2315,8 +2590,11 @@ class HilsBridge:
             # A step that failed partway: its snapshot is never applied later
             # (the next tick's difference from the last anchor covers its time).
             self._serving = None
-        self._check_ego_wait()
-        return True
+        for receiver in self._receivers.values():
+            if not self._threaded:
+                receiver.drain()
+            receiver.refresh()
+        self._report()
 
     def _refresh_world(self) -> bool:
         """After a quiet period, take the server's world anew (the runner may

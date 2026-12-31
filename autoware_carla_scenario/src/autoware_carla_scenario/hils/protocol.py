@@ -20,14 +20,24 @@ runner -> bridge
                           the ``id`` or the scenario's end.  The bridge
                           answers ``error`` for a device it does not have.
 ``reconnect``             ``id``: carry what that cut stopped again.
+``send``                  send a message now: ``device`` (its name; ``null``
+                          for the virtual ECUs' that has the ECU ``name``),
+                          ``name`` and ``fields``.
+``watch``                 report a message an ECU sends, or a virtual ECU's
+                          variables, until the scenario ends: ``id``,
+                          ``device`` (as ``send``'s) and ``name``.
 bridge -> runner
-``hello``                 on connecting: ``protocol`` (:data:`PROTOCOL_VERSION`).
+``hello``                 on connecting: ``protocol`` (:data:`PROTOCOL_VERSION`)
+                          and ``features`` (:data:`BRIDGE_FEATURES`: the
+                          messages above a bridge may lack).
 ``ready``                 the ECUs are initialized; the scenario may start.
 ``error``                 ``message``: initialization failed, or the bridge
                           refused the request.
 ``command``               the ECUs' latest command: ``mode`` (one of
                           :data:`COMMAND_MODES`) and its fields
                           (:data:`COMMAND_FIELDS`), whenever an ECU sends one.
+``message``               a ``watch``'s ``id`` and the message's newest
+                          ``fields``, at most once a tick, when they changed.
 ``ended``                 the ECUs are finalized.
 ========================  ===================================================
 
@@ -46,6 +56,7 @@ from typing import Any, Dict, List, NoReturn, Optional
 
 from ..nesting import loads_json
 from .wire import (
+    BRIDGE_FEATURES,
     COMMAND_FIELDS,
     COMMAND_MODES,
     COMMAND_VALUE_LIMIT,
@@ -62,6 +73,7 @@ from .wire import _PREVIEW_BYTES as _PREVIEW_BYTES
 from .wire import _preview as _preview
 
 __all__ = [
+    "BRIDGE_FEATURES",
     "COMMAND_FIELDS",
     "COMMAND_MODES",
     "COMMAND_VALUE_LIMIT",

@@ -1,0 +1,22 @@
+# Two virtual ECUs drive the ego: the driver assistance (ADAS) asks the vehicle
+# control (VCU) for a speed over a simulated CAN bus, and the VCU works the
+# pedals (docs/hils.md, "Virtual ECUs"). Nothing steers: use a straight road.
+#
+#   uv run scenario ego.entity=hils hils.config=hils.yaml scenario=...
+#   python -m hilspy.studio system.json    # see and edit the state charts
+clock: simulation
+devices:
+  ecus:
+    url: ecu://system.json
+    # On this device a message is an ECU and its fields are its variables.
+    messages:
+      - name: VCU
+        fields: {speed: $speed_kmh}
+    inputs:
+      - name: VCU
+        command: {throttle: throttle, brake: brake}
+lifecycle:
+  scenario_start:
+    - {send: ecus, name: VCU, fields: {ignition: true}}
+    - {wait: ecus, name: VCU, fields: {state.On: Standby}, timeout: 2.0}
+    - {send: ecus, name: ADAS, fields: {cruise: true, set_speed: 30.0}}

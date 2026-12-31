@@ -39,6 +39,7 @@ __all__ = [
     "build_persistent_condition",
     "build_sticky_condition",
     "build_acceleration_condition",
+    "build_ecu_value_condition",
     "build_entity_existence_condition",
     "build_lane_change_settled_condition",
     "build_waypoint_condition",
@@ -100,6 +101,7 @@ __all__ = [
     "build_perception_fault_injection_action",
     "build_traffic_parameters_action",
     "build_communication_loss_action",
+    "build_ecu_send_action",
     "build_emergency_action",
     "build_turn_indicator_action",
     "build_vehicle_lights_action",
@@ -170,6 +172,7 @@ ONCE_ACTIONS: frozenset[str] = frozenset(
         "perception_fault_injection",
         "traffic_parameters",
         "communication_loss",
+        "ecu_send",
         "emergency",
         "turn_indicator",
         "vehicle_lights",
@@ -300,6 +303,27 @@ def build_acceleration_condition(
         value=params["value"],
         rule=ComparisonRule[str(params["rule"]).upper()],
         direction=AccelerationDirection[str(params["direction"])],
+        tolerance=params["tolerance"],
+        label=compiled.label,
+    )
+
+
+def build_ecu_value_condition(
+    compiled: "CompiledCondition",
+    children: "list[BaseCondition]",
+    ctx: "BuildContext",
+) -> "BaseCondition":
+    """Build an :class:`EcuValueCondition`."""
+    from ..conditions import EcuValueCondition  # noqa: PLC0415
+    from ..conditions import ComparisonRule  # noqa: PLC0415
+
+    params = compiled.params
+    return EcuValueCondition(
+        message=str(params["message"]),
+        field=str(params["field"]),
+        value=str(params["value"]),
+        rule=ComparisonRule[str(params["rule"]).upper()],
+        device=(str(params["device"]) if params["device"] is not None else None),
         tolerance=params["tolerance"],
         label=compiled.label,
     )
@@ -1927,6 +1951,29 @@ def build_communication_loss_action(
         messages=(str(params["messages"]) if params["messages"] is not None else None),
         direction=str(params["direction"]),
         duration=params["duration"],
+        entity_name=compiled.actor_role,
+        condition=condition,
+        timing=timing,
+        label=compiled.label,
+        once=compiled.node.once,
+    )
+
+
+def build_ecu_send_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build an :class:`EcuSendAction`."""
+    from ..actions import EcuSendAction  # noqa: PLC0415
+
+    assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
+    params = compiled.params
+    return EcuSendAction(
+        message=str(params["message"]),
+        fields=str(params["fields"]),
+        device=(str(params["device"]) if params["device"] is not None else None),
         entity_name=compiled.actor_role,
         condition=condition,
         timing=timing,

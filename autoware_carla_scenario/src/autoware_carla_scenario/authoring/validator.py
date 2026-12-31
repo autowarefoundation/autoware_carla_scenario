@@ -70,6 +70,7 @@ from ..trajectory.authoring import (
 )
 from ..action_state import ActionState
 from ..metrics import ROUTE_METRICS, TIMED_ROUTE_METRICS
+from ..hils.values import ecu_fields, ecu_value
 from ..constants import FIXED_DELTA_SECONDS, MIN_BACKGROUND_SPEED_KMH
 from ..scaffold.names import SCENARIO_NAME_PATTERN
 from .field_bounds import bounds_text, within_bounds
@@ -761,6 +762,8 @@ def _check_condition(
     _check_map_area(out, path, node)
     _check_condition_frame(out, path, node)
     _check_equal_tolerance(out, path, spec, node)
+    if node.type == "ecu_value":
+        _check_ecu_value(out, path, node)
 
     for index, child in enumerate(node.children):
         _check_condition(out, f"{path}.children[{index}]", child, refs, owner)
@@ -1246,6 +1249,8 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
     _check_unknown_params(out, path, spec.fields, node.params, node.id)
     _check_searches(out, path, spec, node)
     _check_choices(out, path, spec, node.params, node.id)
+    if node.type == "ecu_send":
+        _check_ecu_send(out, path, node)
     if node.type == "routing":
         _check_routing(out, path, node)
     if node.type == "spawn":
@@ -1824,6 +1829,34 @@ def _check_traffic_constraints(out: _Collector, path: str, node: ActionNode) -> 
         out.error(
             f"{path}.constraints",
             f"The constraints do not parse: {exc}",
+            node.id,
+        )
+
+
+def _check_ecu_send(out: _Collector, path: str, node: ActionNode) -> None:
+    """The fields sent to an ECU are ``name=value``, as the action reads them."""
+    fields = node.params.get("fields")
+    if isinstance(fields, str) and fields.strip():
+        try:
+            ecu_fields(fields, "Fields")
+        except ValueError as exc:
+            out.error(f"{path}.fields", f"{exc}.", node.id)
+
+
+def _check_ecu_value(out: _Collector, path: str, node: ConditionNode) -> None:
+    """Text, such as an ECU's state, is only equal or not."""
+    value = _value(node, "value")
+    if _is_blank(value) or not isinstance(value, (str, int, float)):
+        return
+    try:
+        text = isinstance(ecu_value(value, "Value"), str)
+    except ValueError as exc:
+        out.error(f"{path}.value", f"{exc}.", node.id)
+        return
+    if text and str(_value(node, "rule")) != "equal_to":
+        out.error(
+            f"{path}.rule",
+            f'{value!r} is text, which only the "=" predicate compares.',
             node.id,
         )
 

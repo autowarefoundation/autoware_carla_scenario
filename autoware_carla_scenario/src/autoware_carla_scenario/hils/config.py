@@ -108,6 +108,19 @@ _NON_FINITE_LOG_EVERY = 100
 #: ``decode_choices`` option (#4020).
 VALUE_TABLE_CODECS: Tuple[str, ...] = ("dbc", "fibex", "someip")
 
+#: The transport of virtual ECUs: hilspy's ``ecu://SYSTEM.json`` (:mod:`.ecus`).
+_ECU_SCHEME = "ecu://"
+
+
+def is_ecu_url(url: str) -> bool:
+    """Whether *url* runs virtual ECUs."""
+    return url.lower().startswith(_ECU_SCHEME)
+
+
+def ecu_system_path(url: str) -> str:
+    """The system file an ``ecu://`` *url* names."""
+    return url[len(_ECU_SCHEME) :].partition("?")[0]
+
 
 def channel_options(codec: str, options: Mapping[str, Any]) -> Dict[str, Any]:
     """The options the bridge opens a device's channel with: *options*, and,
@@ -388,6 +401,11 @@ class DeviceSpec:
     messages: Tuple[MessageSpec, ...] = ()
     sensor: Optional[SensorSpec] = None
     inputs: Tuple[InputSpec, ...] = ()
+
+    @property
+    def is_ecus(self) -> bool:
+        """Whether the device is virtual ECUs (``ecu://``, :mod:`.ecus`)."""
+        return is_ecu_url(self.url)
 
 
 @dataclass(frozen=True)
@@ -815,6 +833,24 @@ def _codec(value: Any, base: Path, where: str) -> str:
     return codec
 
 
+def _ecu_url(url: str, base: Path, where: str) -> str:
+    """An ``ecu://`` *url* with its system file relative to *base*."""
+    name = ecu_system_path(url)
+    if not name.strip():
+        raise HilsConfigError(
+            f"{where}: ecu:// names a system file (ecu://system.json)"
+        )
+    path = (base / _expanded(name, where)).resolve()
+    if not path.is_file():
+        raise HilsConfigError(f"{where}: the system file {path} is not a file")
+    query = url.partition("?")[2]
+    if any(p.partition("=")[0] == "trace" for p in query.split("&")):
+        raise HilsConfigError(
+            f"{where}: leave trace out: the bridge reads the ECUs through it"
+        )
+    return f"{_ECU_SCHEME}{path}" + (f"?{query}" if query else "")
+
+
 def _is_raw(codec: str) -> bool:
     """Whether *codec* is hilspy's ``raw`` (whose names it reads in any
     case): its messages are bytes with no name, which a ``wait`` or an input
@@ -938,6 +974,11 @@ def _step(
             f"{where}: a send has either a name (and fields) or raw data"
         )
     if raw:
+        if devices[device].is_ecus:
+            raise HilsConfigError(
+                f"{where}: {device} is virtual ECUs, which take no raw data; send "
+                "an ECU (its name) and fields (its variables)"
+            )
         data = _data(section["data"], f"{where}.data")
         frame_id = section.get("id")
         if frame_id is not None and (
@@ -1031,7 +1072,17 @@ def _device(name: str, value: Any, base: Path, mode: str) -> DeviceSpec:
     url = _text(section["url"], f"{where}.url")
     if not url.strip():
         raise HilsConfigError(f"{where}.url: a device has a url, got {_shown(url)}")
-    codec = _codec(_get(section, "codec", "raw"), base, f"{where}.codec")
+    ecus = is_ecu_url(url)
+    if ecus:
+        url = _ecu_url(url, base, f"{where}.url")
+    codec = _codec(
+        _get(section, "codec", "json" if ecus else "raw"), base, f"{where}.codec"
+    )
+    if ecus and codec.lower() != "json":
+        raise HilsConfigError(
+            f"{where}.codec: virtual ECUs (ecu://) take the json codec, their "
+            f"default, not {codec!r}"
+        )
     options = {
         name: _relative_file(v, base)
         if k in _FILE_OPTIONS and isinstance(v, str)
@@ -1050,6 +1101,13 @@ def _device(name: str, value: Any, base: Path, mode: str) -> DeviceSpec:
     messages = tuple(
         _message(m, f"{where}.messages[{i}]") for i, m in enumerate(messages_value)
     )
+    if ecus:
+        for i, message in enumerate(messages):
+            if message.period is not None:
+                raise HilsConfigError(
+                    f"{where}.messages[{i}].period: a virtual ECU's variables are "
+                    "set on every tick; leave period out"
+                )
     sensor = (
         _sensor(section["sensor"], codec, f"{where}.sensor")
         if section.get("sensor") is not None

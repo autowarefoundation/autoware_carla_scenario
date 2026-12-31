@@ -4,6 +4,7 @@ from .arrive_together import ArrivalStart, ArriveTogetherAction, MeetingPoint
 from .base import BaseAction, TickTiming
 from .communication_loss import CommunicationLossAction
 from .despawn import DespawnAction
+from .ecu_send import EcuSendAction
 from .emergency import EmergencyAction
 from .follow_speed import FollowSpeedAction
 from .spawn import SpawnAction
@@ -34,6 +35,7 @@ __all__ = [
     "ArrivalStart",
     "CommunicationLossAction",
     "DespawnAction",
+    "EcuSendAction",
     "EmergencyAction",
     "FollowSpeedAction",
     "SpawnAction",

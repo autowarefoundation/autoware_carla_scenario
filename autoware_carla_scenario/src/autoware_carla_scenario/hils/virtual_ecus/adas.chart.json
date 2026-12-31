@@ -1,0 +1,105 @@
+{
+ "name": "Adas",
+ "description": "Driver assistance: cruises at the speed set while the vehicle is on.",
+ "step": 0.02,
+ "initial": "Idle",
+ "variables": [
+  {
+   "name": "cruise",
+   "causality": "input",
+   "type": "Boolean",
+   "description": "The cruise switch"
+  },
+  {
+   "name": "set_speed",
+   "causality": "input",
+   "type": "Float64",
+   "start": 30.0,
+   "unit": "km/h"
+  },
+  {
+   "name": "silent",
+   "causality": "input",
+   "type": "Boolean",
+   "description": "Fault: stop sending, as if the ECU had died"
+  },
+  {
+   "name": "VehicleState.Mode",
+   "causality": "input",
+   "type": "Enumeration",
+   "items": [
+    {
+     "name": "Off",
+     "value": 0
+    },
+    {
+     "name": "Standby",
+     "value": 1
+    },
+    {
+     "name": "Drive",
+     "value": 2
+    },
+    {
+     "name": "SafeStop",
+     "value": 3
+    }
+   ]
+  },
+  {
+   "name": "VehicleState.rx_age",
+   "causality": "input",
+   "type": "Float64",
+   "unit": "s"
+  },
+  {
+   "name": "DriveRequest.Enable",
+   "causality": "output",
+   "type": "Boolean"
+  },
+  {
+   "name": "DriveRequest.TargetSpeed",
+   "causality": "output",
+   "type": "Float64",
+   "unit": "km/h"
+  },
+  {
+   "name": "DriveRequest.tx_enable",
+   "causality": "output",
+   "type": "Boolean",
+   "start": true
+  }
+ ],
+ "states": [
+  {
+   "id": "Idle",
+   "x": 30,
+   "y": 60,
+   "w": 200,
+   "h": 90,
+   "entry": "DriveRequest.Enable = false;\nDriveRequest.TargetSpeed = 0.0",
+   "during": "DriveRequest.tx_enable = !silent"
+  },
+  {
+   "id": "Cruise",
+   "x": 480,
+   "y": 60,
+   "w": 240,
+   "h": 110,
+   "entry": "DriveRequest.Enable = true",
+   "during": "DriveRequest.TargetSpeed = clamp(set_speed, 0.0, 130.0);\nDriveRequest.tx_enable = !silent"
+  }
+ ],
+ "transitions": [
+  {
+   "from": "Idle",
+   "to": "Cruise",
+   "guard": "cruise && VehicleState.Mode != \"Off\" && VehicleState.rx_age < 0.1"
+  },
+  {
+   "from": "Cruise",
+   "to": "Idle",
+   "guard": "!cruise || VehicleState.Mode == \"Off\" || VehicleState.rx_age > 0.1"
+  }
+ ]
+}

@@ -61,6 +61,7 @@ NEEDED_PARAMS: dict[str, dict[str, Any]] = {
     "traffic_signal_controller": {"controller": "crossing", "signal_phase": "ns_green"},
     "play_motion": {"motion_path": "wave.npz"},
     "replay_traffic": {"path": "Run.t4scene.pb"},
+    "ecu_send": {"message": "VCU", "fields": "ignition=true"},
     "smart_pedestrian": {
         "prompts": [{"time_s": 0.0, "text": "walk"}],
         "waypoints": [{"x": 1.0, "y": 2.0}],
