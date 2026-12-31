@@ -97,7 +97,7 @@ _DOCUMENT_FUNCTIONS = {
     "round": "round",
     "sqrt": "sqrt",
 }
-_SYMBOLS = {
+_SYMBOLS: dict[type, str] = {
     ast.Add: "+",
     ast.Sub: "-",
     ast.Mult: "*",

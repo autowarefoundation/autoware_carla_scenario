@@ -75,6 +75,7 @@ NEEDED_PARAMS: dict[str, dict[str, Any]] = {
     "construction_zone": {"lanelet_id": 243},
     "urban_construction_zone": {"lanelet_id": 243},
     "stalled_object": {"lanelet_id": 243},
+    "teleport": {"lanelet_id": 243},
     # Its points found where the paths cross: none to give.
     "arrive_together": {"meet": "paths_cross"},
 }
