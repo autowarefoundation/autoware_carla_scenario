@@ -32,7 +32,6 @@ HILS PC and no second process.
 from __future__ import annotations
 
 import logging
-import math
 import socket
 import time
 from dataclasses import dataclass
@@ -64,8 +63,9 @@ from ..hils.protocol import (
     format_address,
 )
 from ..entity_role import EntityRole
-from ..number_settings import check_port
+from ..number_settings import check_port, is_finite
 from ..run_outputs import ECUS_SUFFIX
+from ..value_text import shown
 from ..server import (
     BACKEND_CARLA,
     BACKEND_IN_PROCESS,
@@ -174,16 +174,17 @@ class HilsEgoConfig:
             ("stale_s", self.stale_s),
         ):
             # A bool is an int to Python (``stale_s: true`` was 1 s) and
-            # math.isfinite() of a str or None names no key (#2170).
+            # math.isfinite() of a str or None names no key (#2170), nor of an
+            # int too large for a float (10**400, #4574).
             if (
                 isinstance(seconds, bool)
                 or not isinstance(seconds, (int, float))
-                or not math.isfinite(seconds)
+                or not is_finite(seconds)
                 or seconds <= 0.0
             ):
                 raise ValueError(
                     f"hils.{key} must be a positive, finite number of seconds, "
-                    f"got {seconds!r}"
+                    f"got {shown(seconds)}"
                 )
             if key != "stale_s" and seconds > MAX_TIMEOUT_S:
                 # The connection's and the link reader's select take no

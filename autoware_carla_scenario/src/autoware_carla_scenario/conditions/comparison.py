@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from enum import Enum, auto
 from typing import Any
 
 from ..enum_settings import enum_setting
+from ..number_settings import is_finite
+from ..value_text import shown
 
 
 class ComparisonRule(Enum):
@@ -95,10 +96,17 @@ class ScalarComparisonRule:
             raise ValueError(
                 f"{self.field}: value and tolerance must be numbers, not bools"
             )
-        if not math.isfinite(self.value):
-            raise ValueError(f"{self.field}: value must be finite")
-        if not math.isfinite(self.tolerance) or self.tolerance < 0:
-            raise ValueError(f"{self.field}: tolerance must be non-negative and finite")
+        # An int too large for a float (10**400) is not finite either: it is
+        # refused as an infinity is, not with an OverflowError (#4574).
+        if not is_finite(self.value):
+            raise ValueError(
+                f"{self.field}: value must be finite, got {shown(self.value)}"
+            )
+        if not is_finite(self.tolerance) or self.tolerance < 0:
+            raise ValueError(
+                f"{self.field}: tolerance must be non-negative and finite, "
+                f"got {shown(self.tolerance)}"
+            )
 
     def satisfied(self, actual: float) -> bool:
         """Return True if *actual* satisfies this rule."""
