@@ -17,6 +17,7 @@ before and after, held at the pose, stopped, in between.
 
 from __future__ import annotations
 
+import math
 from typing import Optional, Union
 
 from ..conditions.base import BaseCondition
@@ -104,7 +105,12 @@ class StalledObjectAction(TrajectoryRun):
         start = float(start_time)
         end = FOREVER_S
         if end_time is not None:
-            end = float(end_time)
+            try:
+                end = float(end_time)
+            except OverflowError:
+                # An int too large for a float (10**400): refused below as an
+                # infinity is, not with a bare OverflowError (#4574).
+                end = math.inf if end_time > 0 else -math.inf
         if start < 0.0:
             raise ValueError(f"{label}: start_time must not be negative")
         if not start < end <= FOREVER_S:

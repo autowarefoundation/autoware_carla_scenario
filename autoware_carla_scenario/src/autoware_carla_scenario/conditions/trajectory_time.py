@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
+from ..value_text import shown
 from .base import BaseCondition, ScenarioResult
 
 if TYPE_CHECKING:
@@ -57,9 +58,16 @@ class TrajectoryTimeCondition(BaseCondition):
             raise ValueError(
                 "TrajectoryTimeCondition.time must be a number, not a bool"
             )
-        if not math.isfinite(float(time)):
-            raise ValueError("TrajectoryTimeCondition.time must be finite")
-        self._time = float(time)
+        finite = f"TrajectoryTimeCondition.time must be finite, got {shown(time)}"
+        try:
+            number = float(time)
+        except OverflowError:
+            # An int too large for a float (10**400): refused as an infinity
+            # is, not with a bare OverflowError (#4574).
+            raise ValueError(finite) from None
+        if not math.isfinite(number):
+            raise ValueError(finite)
+        self._time = number
 
     @property
     def time(self) -> float:

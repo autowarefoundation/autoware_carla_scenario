@@ -1,6 +1,6 @@
 """An action's or a condition's number argument refuses an int too large for a
-float (``10**400``) with the ``ValueError`` it gives an infinity (#4572):
-``math.isfinite`` raised a bare ``OverflowError``, naming no argument.
+float (``10**400``) with the ``ValueError`` it gives an infinity (#4572,
+#4574): ``math.isfinite`` raised a bare ``OverflowError``, naming no argument.
 """
 
 from __future__ import annotations
@@ -46,12 +46,26 @@ from autoware_carla_scenario.conditions import (
     TimeoutCondition,
     WaypointCondition,
 )
+from autoware_carla_scenario.conditions.comparison import ScalarComparisonRule
+from autoware_carla_scenario.conditions.composition.time_to_collision import (
+    TimeToCollisionCondition,
+)
 from autoware_carla_scenario.conditions.ecu_value import EcuValueCondition
+from autoware_carla_scenario.conditions.map_area import (
+    AreaGround,
+    MapArea,
+    map_area_from_fields,
+)
+from autoware_carla_scenario.conditions.off_road_fraction import (
+    OffRoadFractionCondition,
+)
+from autoware_carla_scenario.conditions.trajectory_time import TrajectoryTimeCondition
 from autoware_carla_scenario.coordinate.poses import (
     CarlaWorldPose,
     Lanelet2Pose,
     OpenDrivePose,
 )
+from autoware_carla_scenario.entity.hils_entity import HilsEgoConfig
 from autoware_carla_scenario.number_settings import is_finite
 from autoware_carla_scenario.traffic.base import LaneChangeDirection, TurnDirection
 from autoware_carla_scenario.trajectory.model import Trajectory, TrajectoryVertex
@@ -220,6 +234,40 @@ _BUILDS: dict[str, Callable[[Any], object]] = {
         "ego", stop_positions=[_STOP], stop_duration=v, label="t"
     ),
     "waypoint.distance": lambda v: WaypointCondition("ego", v, label="t"),
+    # The ones #4574 found: the comparison every scalar condition builds,
+    # and the numbers it, or float(), still read unguarded.
+    "comparison.value": lambda v: ScalarComparisonRule(
+        "speed", ComparisonRule.LESS_THAN, v
+    ),
+    "comparison.tolerance": lambda v: ScalarComparisonRule(
+        "speed", ComparisonRule.EQUAL_TO, 1.0, tolerance=v
+    ),
+    "elapsed_time.tolerance": lambda v: ElapsedTimeCondition(
+        1.0, ComparisonRule.EQUAL_TO, tolerance=v, label="t"
+    ),
+    "metric.value": lambda v: MetricCondition(
+        _METRIC, ComparisonRule.LESS_THAN, v, label="t"
+    ),
+    "metric.tolerance": lambda v: MetricCondition(
+        _METRIC, ComparisonRule.EQUAL_TO, 1.0, v, label="t"
+    ),
+    "time_to_collision.value": lambda v: TimeToCollisionCondition(
+        "ego", "npc1", value=v, label="t"
+    ),
+    "trajectory_time.time": lambda v: TrajectoryTimeCondition(v),
+    "map_area.relief_m": lambda v: MapArea(
+        AreaGround.SURFACE_RAISED, relief_m=v
+    ).validate(),
+    "map_area_from_fields.relief_m": lambda v: map_area_from_fields(
+        "SURFACE_RAISED", relief_m=v
+    ),
+    "off_road_fraction.fraction": lambda v: OffRoadFractionCondition(v, label="t"),
+    "stalled_object.end_time": lambda v: StalledObjectAction("stalled1", _AT, 0.0, v),
+    # The HILS ego's config.
+    "hils.connect_timeout_s": lambda v: HilsEgoConfig(connect_timeout_s=v),
+    "hils.ready_timeout_s": lambda v: HilsEgoConfig(ready_timeout_s=v),
+    "hils.end_timeout_s": lambda v: HilsEgoConfig(end_timeout_s=v),
+    "hils.stale_s": lambda v: HilsEgoConfig(stale_s=v),
 }
 
 
