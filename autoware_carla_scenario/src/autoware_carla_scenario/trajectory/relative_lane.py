@@ -545,6 +545,28 @@ def lanelet_ahead(
     return int(lanelet.id), max(0.0, ahead)
 
 
+def lane_end_ahead_m(
+    lanelet_map: LaneletMap,
+    routing_graph: RoutingGraph,
+    at: Lanelet2Pose,
+    within: float,
+) -> Optional[float]:
+    """How far on from *at* its lane ends, m -- straight on at each fork, as
+    :func:`lanelet_ahead` goes -- where it ends within *within* metres: a
+    lanelet with no successor; ``None`` where it goes on further."""
+    lanelet = lanelet_map.laneletLayer[at.lanelet_id]
+    ahead = _length(lanelet) - float(at.s)
+    while ahead <= within:
+        following = _straightest(
+            routing_graph.following(lanelet, False), _end_heading(lanelet), ahead=True
+        )
+        if following is None:
+            return max(0.0, ahead)
+        lanelet = following
+        ahead += _length(lanelet)
+    return None
+
+
 #: The most lanelets :func:`lane_between` walks from one pose to the next.
 LANE_PATH_MAX_LANELETS = 16
 #: How much longer than the straight line between them (a factor, plus

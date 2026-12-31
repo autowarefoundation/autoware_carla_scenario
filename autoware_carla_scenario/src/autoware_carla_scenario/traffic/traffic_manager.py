@@ -2832,6 +2832,34 @@ class TrafficManagerBackend(TrafficBackend):
                 approach.length,
             )
             return
+        way = _short_of_end(
+            location,
+            _way_to_dead_end(start, lookahead + _DEAD_END_STEP_M),
+            _half_length(actor),
+        )
+        if way:
+            # Driven on to where its road ends, and stopped there, as a
+            # driver would (and scenario_simulator_v2 does), rather than
+            # stopped at once a TrafficManager horizon short of it (#4531).
+            approach = FinalApproach(
+                actor,
+                location,
+                way,
+                stop=True,
+                speed=self._desired_mps.get(
+                    int(actor.id), max(speed, APPROACH_SPEED_MPS)
+                ),
+            )
+            kept.approach = approach
+            logger.info(
+                "%s: its road ends within %.0f m, where the TrafficManager would "
+                "destroy it; off autopilot, it drives the last %.0f m to the end "
+                "itself and stops there until it is given a new route",
+                _actor_name(actor),
+                lookahead,
+                approach.length,
+            )
+            return
         _hold_braking(actor)
         logger.info(
             "%s: its road ends within %.0f m, where the TrafficManager would "
@@ -3326,6 +3354,83 @@ def _dead_end_within(start: "carla.Waypoint", distance: float) -> bool:
         for following in ahead:
             frontier.append((following, travelled + _DEAD_END_STEP_M))
     return False
+
+
+def _half_length(actor: "carla.Actor") -> float:
+    """Half of *actor*'s length, m; 0 where its box cannot be read."""
+    try:
+        return max(0.0, float(actor.bounding_box.extent.x))
+    except (AttributeError, RuntimeError):
+        return 0.0
+
+
+def _short_of_end(
+    start: "carla.Location", points: List["carla.Location"], short_m: float
+) -> List["carla.Location"]:
+    """*points* (a way from *start*) ending *short_m* metres sooner along it:
+    a vehicle driven to the end stops with its front there, not its middle.
+    Empty where the way is no longer than that."""
+    if not points or short_m <= 0.0:
+        return points
+    chain = [start, *points]
+    left = short_m
+    while len(chain) > 1:
+        last, before = chain[-1], chain[-2]
+        step = math.hypot(last.x - before.x, last.y - before.y)
+        if step > left:
+            f = (step - left) / step
+            end = type(last)(
+                before.x + (last.x - before.x) * f,
+                before.y + (last.y - before.y) * f,
+                before.z + (last.z - before.z) * f,
+            )
+            return [*chain[1:-1], end]
+        left -= step
+        chain.pop()
+    return []
+
+
+def _way_to_dead_end(
+    start: "carla.Waypoint", distance: float
+) -> List["carla.Location"]:
+    """The points from *start* to the nearest end of its lane with no
+    successor within *distance* metres, its end last; empty with none.
+
+    Walked as :func:`_dead_end_within` walks, breadth first in
+    :data:`_DEAD_END_STEP_M` steps, so the end is the nearest one; the last
+    point is the lane's own end (``next_until_lane_end``'s last waypoint),
+    not the step before it.
+    """
+    frontier: List[Tuple["carla.Waypoint", float, int]] = [(start, 0.0, -1)]
+    index = 0
+    seen: set[Tuple[int, int, int, int]] = set()
+    while index < len(frontier) and len(seen) < _DEAD_END_MAX_WAYPOINTS:
+        waypoint, travelled, parent = frontier[index]
+        here = index
+        index += 1
+        key = (waypoint.road_id, waypoint.section_id, waypoint.lane_id, int(waypoint.s))
+        if travelled >= distance or key in seen:
+            continue
+        seen.add(key)
+        ahead = waypoint.next(_DEAD_END_STEP_M)
+        if ahead:
+            for following in ahead:
+                frontier.append((following, travelled + _DEAD_END_STEP_M, here))
+            continue
+        chain: List["carla.Location"] = []
+        at = here
+        while at > 0:
+            chain.append(frontier[at][0].transform.location)
+            at = frontier[at][2]
+        chain.reverse()
+        # The lane's last metres, shorter than a step.
+        tail = waypoint.next_until_lane_end(_DEAD_END_STEP_M)
+        if tail:
+            end = tail[-1].transform.location
+            if not chain or chain[-1].distance(end) > 0.1:
+                chain.append(end)
+        return chain
+    return []
 
 
 def _background_lane(

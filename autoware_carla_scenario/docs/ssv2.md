@@ -174,13 +174,16 @@ is an ssv2 NPC where the scenario has Autoware drive it.
 | --- | --- | --- |
 | `RoutingAction.FollowTrajectoryAction-straight` | passes | passes |
 | `all-in-one` | passes | passes |
-| `cut_in`, 4 cases | pass | time out |
+| `cut_in`, 4 cases | pass (35.6 s) | pass (35.6 s) |
 
-In `cut_in` the NPC's lane is a dead end on this map. ssv2 drives it to the
-lane's end; the TrafficManager holds a vehicle about 45 m before a dead end,
-so the cut-in starts earlier. The NPC then changes lanes from a standstill:
-ssv2 counts the change complete because it never starts, while the
-framework waits for it, so the end condition is never met.
+In `cut_in` the NPC's lane is a dead end on this map. Both drive it to the
+lane's end and stop it there (ssv2 80 m on at 10.9 s, the framework 84 m on
+at 14.0 s, slowing onto the end sooner). When the ego comes up, the lane
+change fires on a vehicle standing at its lane's end: ssv2 finds no way into
+the next lane and its lane change ends at once, and the framework's, whose
+lane ends before the 10 m after which it would start, is no lane change and
+ends too (#4531). The end condition, the ego at its goal and the lane change
+complete, is met at the same time in both.
 
 `all-in-one` is ssv2's own self-test; its counters, priorities, custom
 commands and Autoware's maneuver state are left out (with errors), and the

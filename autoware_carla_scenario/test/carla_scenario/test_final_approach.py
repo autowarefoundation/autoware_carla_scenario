@@ -58,7 +58,9 @@ class _Approach:
 
     made: List["_Approach"] = []
 
-    def __init__(self, actor: Any, start: Any, points: List[Any]) -> None:
+    def __init__(
+        self, actor: Any, start: Any, points: List[Any], **kwargs: Any
+    ) -> None:
         self.points = points
         self.steps = 0
         self.length = 10.0
@@ -94,7 +96,11 @@ def test_a_vehicle_on_a_path_ending_before_a_dead_end_drives_on_to_it(
     assert len(said) == 1 and said[0].getMessage().startswith("Ego:")
 
 
-def test_a_roaming_vehicle_is_still_held(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_roaming_vehicle_drives_to_its_lane_s_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no path of its own, it is driven down its lane to where the lane
+    ends and stopped there (#4531), not braked where it was taken off."""
     import autoware_carla_scenario.traffic.traffic_manager as tm_module
 
     _Approach.made = []
@@ -103,10 +109,10 @@ def test_a_roaming_vehicle_is_still_held(monkeypatch: pytest.MonkeyPatch) -> Non
     npc = _Actor(2)
     backend, _ = _on_autopilot(npc)
     _stand(backend, 5.0)
-    assert _Approach.made == []
-    # Braked where it is, on every tick it is held.
-    assert npc.controls
-    assert {(c.throttle, c.brake) for c in npc.controls} == {(0.0, 1.0)}
+    (approach,) = _Approach.made
+    assert approach.points[-1].x == 1000.0
+    assert approach.steps > 0
+    assert npc.controls == []
 
 
 def test_a_path_given_before_the_vehicle_is_kept_counts(
@@ -1058,3 +1064,17 @@ def test_a_point_either_way_would_do_for_moves_the_way_the_last_one_did() -> Non
     moved = clearance.off_the_kerb(kerb, points, 1.0, 1.0, 0.0, 0.0)
     assert moved[0][1] == pytest.approx(0.25)
     assert moved[-1][1] == pytest.approx(0.25)
+
+
+def test_a_way_to_a_dead_end_stops_its_front_at_the_end() -> None:
+    """Driven to its lane's end, a vehicle stops with its front there: the
+    way ends half its length sooner."""
+    from autoware_carla_scenario.traffic.traffic_manager import _short_of_end
+
+    start = carla.Location(0.0, 0.0, 0.0)
+    way = [carla.Location(float(x), 0.0, 0.0) for x in (5, 10, 12)]
+    short = _short_of_end(start, way, 2.5)
+    assert [(p.x, p.y) for p in short] == [(5.0, 0.0), (9.5, 0.0)]
+    assert _short_of_end(start, way, 0.0) == way
+    # No longer than that: nothing left to drive.
+    assert _short_of_end(start, way, 12.0) == []
