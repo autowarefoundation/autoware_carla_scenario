@@ -185,7 +185,12 @@ class SetSpeedAction(BaseAction):
     tick, so the vehicle keeps following the other's speed; such an action
     never arrives, and runs until the scenario ends (or its *until* holds).
     A reference that is not in the scene (not spawned yet, or parked out of
-    sight) gives no target: nothing is commanded until it is.  On the tick
+    sight) gives no target: nothing is commanded until it is -- or, given
+    *otherwise_kmh*, that is the target meanwhile.  *max_kmh* caps the
+    target.  *relative_to* may name an entity selector
+    (:mod:`~autoware_carla_scenario.actions.entity_selection`): a continuous
+    one then follows whichever entity it picks each tick, and *otherwise_kmh*
+    holds while it picks none.  On the tick
     loop an immediate relative change (no *rate_kmh_s*, not *continuous*, no
     *until*) is therefore held
     :attr:`~autoware_carla_scenario.action_state.ActionState.RUNNING`, and
@@ -259,6 +264,15 @@ class SetSpeedAction(BaseAction):
             *delta_kmh* is added.  Only with *relative_to*.
         continuous: Follow the reference's speed every tick rather than
             take it once when the action starts.  Only with *relative_to*.
+        max_kmh: The relative target is never faster than this, in km/h:
+            ``relative_to=<the vehicle ahead>, delta_kmh=7.2,
+            max_kmh=40`` closes on it at 2 m/s more, but no faster than
+            40 km/h.  Only with *relative_to*.
+        otherwise_kmh: The target while the reference is not in the scene,
+            in km/h (capped by *max_kmh*): one that is not there yet, or
+            gone, or an entity selector that picked none this tick.  Without
+            it nothing is commanded meanwhile (below).  Only with
+            *relative_to*.
 
     Raises:
         ValueError: If the target is given neither or both ways, or a
@@ -279,6 +293,8 @@ class SetSpeedAction(BaseAction):
     _delta_kmh: float
     _factor: float
     _continuous: bool
+    _max_kmh: Optional[float]
+    _otherwise_kmh: Optional[float]
     _resolved: _ResolvedTarget
     _commanded_kmh: Optional[float]
     _reference_last: Optional[tuple[float, float]]
@@ -303,6 +319,8 @@ class SetSpeedAction(BaseAction):
         delta_kmh: Optional[float] = None,
         factor: Optional[float] = None,
         continuous: Optional[bool] = None,
+        max_kmh: Optional[float] = None,
+        otherwise_kmh: Optional[float] = None,
     ) -> None:
         # None is "not given"; "true" would read as true (#3468).
         follows = continuous is not None and bool_setting("continuous", continuous)
@@ -315,6 +333,8 @@ class SetSpeedAction(BaseAction):
             for name, given in (
                 ("delta_kmh", delta_kmh is not None),
                 ("factor", factor is not None),
+                ("max_kmh", max_kmh is not None),
+                ("otherwise_kmh", otherwise_kmh is not None),
                 # False is the default an editor's checkbox sends.
                 ("continuous", follows),
             ):
@@ -353,6 +373,13 @@ class SetSpeedAction(BaseAction):
                 if isinstance(scale, bool) or not (math.isfinite(scale) and scale >= 0):
                     raise ValueError(
                         f"factor must be finite and not negative, not {factor!r}"
+                    )
+            for name, bound in (("max_kmh", max_kmh), ("otherwise_kmh", otherwise_kmh)):
+                if bound is not None and (
+                    isinstance(bound, bool) or not (math.isfinite(bound) and bound >= 0)
+                ):
+                    raise ValueError(
+                        f"{name} must be finite and not negative, not {bound!r}"
                     )
         if rate_kmh_s is not None and (
             isinstance(rate_kmh_s, bool)
@@ -429,6 +456,8 @@ class SetSpeedAction(BaseAction):
         self._delta_kmh = delta_kmh if delta_kmh is not None else 0.0
         self._factor = factor if factor is not None else 1.0
         self._continuous = follows
+        self._max_kmh = max_kmh
+        self._otherwise_kmh = otherwise_kmh
         self._resolved = resolved
         # Where a rate-limited run's walk has got to, else ``None``.
         self._commanded_kmh = None
@@ -519,17 +548,28 @@ class SetSpeedAction(BaseAction):
         if not self._continuous and self._resolved.kmh is not None:
             return self._resolved.kmh
         reference = find_present_actor_by_role_name(world, self._relative_to)
-        if reference is None:
-            return None
-        read = self._velocities.velocity(reference, simulated_seconds(world))
+        read = (
+            None
+            if reference is None
+            else self._velocities.velocity(reference, simulated_seconds(world))
+        )
         if read is None:
-            return None
-        velocity: Vector3 = read
-        speed_kmh = velocity.magnitude() * _KMH_PER_MS
-        target = max(0.0, speed_kmh * self._factor + self._delta_kmh)
+            # No reference to read (*otherwise_kmh*): the target is that,
+            # capped, and a run that is not continuous keeps it.
+            if self._otherwise_kmh is None:
+                return None
+            target = self._capped(self._otherwise_kmh)
+        else:
+            velocity: Vector3 = read
+            speed_kmh = velocity.magnitude() * _KMH_PER_MS
+            target = self._capped(max(0.0, speed_kmh * self._factor + self._delta_kmh))
         if not self._continuous:
             self._resolved.kmh = target
         return target
+
+    def _capped(self, kmh: float) -> float:
+        """*kmh*, no faster than *max_kmh*."""
+        return kmh if self._max_kmh is None else min(kmh, self._max_kmh)
 
     def _control_claims(self) -> list[tuple[str, ControlDomain]]:
         """The vehicle's speed: its longitudinal domain."""

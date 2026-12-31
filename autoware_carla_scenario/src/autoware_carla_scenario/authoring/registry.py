@@ -3669,13 +3669,38 @@ register_action_spec(
                     "never completes); off reads it once, when the card starts."
                 ),
             ),
+            FieldSpec(
+                name="max_kmh",
+                label="At most",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                required=False,
+                unit="km/h",
+                help="The target is never faster than this; empty for no cap.",
+            ),
+            FieldSpec(
+                name="otherwise_kmh",
+                label="Without it",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                required=False,
+                unit="km/h",
+                help=(
+                    "The target while the entity is not in the scene (or a "
+                    "selector picks none); empty commands nothing meanwhile."
+                ),
+            ),
             _SPEED_RATE_FIELD,
         ),
         description=(
             "Command a vehicle to drive at another entity's speed, times a "
             "factor, plus a delta (OpenSCENARIO's RelativeTargetSpeed).  Read "
             "once when the card starts -- given a rate, it stays running until "
-            "the vehicle has reached that speed -- or followed every tick."
+            "the vehicle has reached that speed -- or followed every tick.  "
+            "The entity may be a selector: followed continuously, whichever "
+            "entity it picks each tick."
         ),
     )
 )

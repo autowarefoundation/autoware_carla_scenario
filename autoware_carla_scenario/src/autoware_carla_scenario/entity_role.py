@@ -37,6 +37,45 @@ EGO_ROLE_ALIASES: tuple[str, str] = ("ego", "hero")
 NATIVE_AUTOWARE_EGO_ROLE_NAME: str = "ego"
 
 
+#: What an entity selector's role name starts with: no entity's can
+#: (:class:`EntityRole`'s pattern has no ``:``).  A field that names a
+#: selector holds ``selector:<id>``, and the lookups read it as the entity the
+#: selector has picked (:func:`resolve_selected`).
+SELECTOR_ROLE_PREFIX = "selector:"
+
+#: Selector role name -> the role name of the entity it picked this tick;
+#: ``None`` when it picked none.  Set by the selectors' update each tick
+#: (``autoware_carla_scenario.entity.selection``), cleared between runs.
+_SELECTED: dict[str, Optional[str]] = {}
+
+
+def resolve_selected(role_name: str) -> str:
+    """*role_name*, or the role name of the entity the selector it names has
+    picked (:data:`SELECTOR_ROLE_PREFIX`).  A selector that picked none --
+    or has not been updated yet -- reads as itself: a role no actor has, so
+    a lookup finds nothing, as for an entity not in the scene."""
+    if role_name.startswith(SELECTOR_ROLE_PREFIX):
+        picked = _SELECTED.get(role_name)
+        if picked is not None:
+            return picked
+    return role_name
+
+
+def set_selected(selector_role: str, picked: Optional[str]) -> None:
+    """Make *selector_role* read as *picked* (``None``: as nothing)."""
+    _SELECTED[selector_role] = picked
+
+
+def selected(selector_role: str) -> Optional[str]:
+    """The role name *selector_role* picked this tick, else ``None``."""
+    return _SELECTED.get(selector_role)
+
+
+def clear_selected() -> None:
+    """Forget every pick: a run starts with none."""
+    _SELECTED.clear()
+
+
 def canonical_role_name(role_name: str) -> str:
     """*role_name* as the framework names it: ``"Ego"`` for the ego.
 
@@ -284,7 +323,7 @@ def find_actor_in_world(
     Returns:
         The matching actor, or ``None`` if no actor with that role name exists.
     """
-    name = canonical_role_name(str(role_name))
+    name = canonical_role_name(resolve_selected(str(role_name)))
     key = (world.id, name)
     if key in _ACTOR_IDS:
         # get_actor() can still return an actor destroyed in this episode

@@ -36,9 +36,13 @@ from .models import (
     ConditionNode,
     Entity,
     KindChoice,
+    SELECTOR_CANDIDATE,
+    EntitySelector,
     ScenarioDocument,
+    SelectorPick,
     action_entity,
 )
+from ..entity_role import SELECTOR_ROLE_PREFIX
 from .registry import (
     INT_KINDS,
     INT_LIST_KINDS,
@@ -203,6 +207,35 @@ class CompiledAction:
 
 
 @dataclass(frozen=True)
+class CompiledCandidate:
+    """One entity an :class:`~.models.EntitySelector` may pick, with its
+    ``where`` tree compiled for it (``$candidate`` read as its id); ``None``
+    with no tree."""
+
+    entity_id: str
+    role: str
+    where: Optional[CompiledCondition] = None
+
+
+@dataclass(frozen=True)
+class CompiledSelector:
+    """An entity selector, resolved: the role name the fields that name it
+    hold (:func:`selector_role`), its candidates and its pick, whose ``of``
+    is a role name."""
+
+    id: str
+    role: str
+    candidates: "tuple[CompiledCandidate, ...]"
+    pick: SelectorPick
+    of_role: Optional[str] = None
+
+
+def selector_role(selector_id: str) -> str:
+    """The role name the fields naming selector *selector_id* hold."""
+    return f"{SELECTOR_ROLE_PREFIX}{selector_id}"
+
+
+@dataclass(frozen=True)
 class CompiledScenario:
     """The document, resolved and type-checked, ready to be instantiated.
 
@@ -235,6 +268,8 @@ class CompiledScenario:
     warnings: "tuple[Issue, ...]" = field(default=())
     disabled_entities: "tuple[str, ...]" = ()
     disabled_actions: "tuple[str, ...]" = ()
+    #: The document's entity selectors, in document order.
+    selectors: "tuple[CompiledSelector, ...]" = ()
 
     # -- entity helpers -------------------------------------------------
 
@@ -407,14 +442,25 @@ def compile_document(
         document = resolve_document(document)
 
     roles = _assign_roles(document)
+    disabled_entities = document.disabled_entity_ids()
+    # What an entity field may name: an entity, or a selector.  The entities'
+    # map stays what CompiledScenario.roles says it is.
+    named = dict(roles)
+    named.update({s.id: selector_role(s.id) for s in document.selectors})
+    selectors = tuple(
+        _compile_selector(s, document, roles, named, disabled_entities)
+        for s in document.selectors
+    )
+    roles_for_entities = roles
+    roles = named
     props = {
         e.id: e.blueprint for e in document.entities if e.concrete_kind in PROP_KINDS
     }
-    disabled_entities = document.disabled_entity_ids()
     disabled_actions = document.disabled_action_ids()
     return CompiledScenario(
         document=document,
-        roles=roles,
+        roles=roles_for_entities,
+        selectors=selectors,
         actions=tuple(
             _compile_action(a, roles, props)
             for a in document.actions
@@ -432,6 +478,59 @@ def compile_document(
         warnings=report.warnings,
         disabled_entities=disabled_entities,
         disabled_actions=disabled_actions,
+    )
+
+
+def _with_candidate(node: ConditionNode, entity_id: str) -> ConditionNode:
+    """*node* with every parameter holding ``$candidate`` holding
+    *entity_id*, its children too: the ``where`` tree for one candidate."""
+
+    def swap(value: Any) -> Any:
+        if value == SELECTOR_CANDIDATE:
+            return entity_id
+        if isinstance(value, dict):
+            return {k: swap(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [swap(v) for v in value]
+        return value
+
+    return node.model_copy(
+        update={
+            "id": f"{node.id}_{entity_id}",
+            "params": swap(dict(node.params)),
+            "children": [_with_candidate(c, entity_id) for c in node.children],
+        }
+    )
+
+
+def _compile_selector(
+    selector: EntitySelector,
+    document: ScenarioDocument,
+    roles: dict[str, str],
+    named: dict[str, str],
+    disabled: "tuple[str, ...]",
+) -> CompiledSelector:
+    """*selector* resolved: a candidate for each entity of its kinds this
+    case spawns, the one its pick measures from aside."""
+    of = selector.pick.of
+    candidates = []
+    for entity in document.entities:
+        if entity.id in disabled or entity.id == of:
+            continue
+        if entity.concrete_kind not in selector.kinds:
+            continue
+        where = (
+            _compile_condition(_with_candidate(selector.where, entity.id), named)
+            if selector.where is not None
+            else None
+        )
+        candidates.append(CompiledCandidate(entity.id, roles[entity.id], where))
+    return CompiledSelector(
+        id=selector.id,
+        role=selector_role(selector.id),
+        candidates=tuple(candidates),
+        pick=selector.pick,
+        of_role=roles[of] if of is not None else None,
     )
 
 
