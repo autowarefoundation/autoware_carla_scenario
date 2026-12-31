@@ -6,6 +6,7 @@ import math
 from typing import TYPE_CHECKING, Any, Optional
 
 from ..enum_settings import enum_setting
+from ..value_text import shown
 from .base import BaseCondition, ScenarioResult
 from .comparison import ComparisonRule, compare
 from .entity_filter import EntityFilter, SelectedEntity
@@ -62,7 +63,12 @@ class EntityCountCondition(BaseCondition):
         # and against True as 1, and fail on NaN with its own message.
         if isinstance(count, (bool, str)):
             raise ValueError(f"count must be a whole number, got {count!r}")
-        number = float(count)
+        try:
+            number = float(count)
+        except OverflowError:
+            # An int too large for a float (10**400): refused as infinity
+            # is, not with a bare OverflowError (#4572).
+            raise ValueError(f"count must be finite, got {shown(count)}") from None
         if not math.isfinite(number):
             raise ValueError(f"count must be finite, got {count!r}")
         if math.floor(number) != number:

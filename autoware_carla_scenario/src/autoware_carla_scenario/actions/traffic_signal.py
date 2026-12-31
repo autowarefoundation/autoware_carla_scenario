@@ -15,6 +15,7 @@ from ..utils.traffic_light import (
     traffic_light_state_name,
     traffic_light_state_setting,
 )
+from ..value_text import shown
 from .base import BaseAction, TickTiming
 
 if TYPE_CHECKING:
@@ -142,7 +143,15 @@ class TrafficSignalAction(BaseAction):
                 f"{label}: route_junction must be a whole number, "
                 f"got {route_junction!r}"
             )
-        junction = float(route_junction)
+        try:
+            junction = float(route_junction)
+        except OverflowError:
+            # An int too large for a float (10**400): refused as infinity
+            # is, not with a bare OverflowError (#4572).
+            raise ValueError(
+                f"{label}: route_junction must be a whole number, "
+                f"got {shown(route_junction)}"
+            ) from None
         if not math.isfinite(junction) or math.floor(junction) != junction:
             raise ValueError(
                 f"{label}: route_junction must be a whole number, "

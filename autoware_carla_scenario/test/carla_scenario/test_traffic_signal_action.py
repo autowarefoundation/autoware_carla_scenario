@@ -476,6 +476,21 @@ class TestTrafficSignalActionRouteJunction:
                 route_junction=junction,
             )
 
+    @pytest.mark.parametrize(
+        "junction", [10**400, -(10**400), 10**5000], ids=["huge", "-huge", "unshowable"]
+    )
+    def test_a_junction_too_large_for_a_float_is_refused(self, junction: int) -> None:
+        # float() raised a bare OverflowError (#4572); infinity is refused.
+        with pytest.raises(
+            ValueError, match="traffic_signal: route_junction must be a whole number"
+        ):
+            TrafficSignalAction(
+                state=carla.TrafficLightState.Green,
+                lanelet2_traffic_light_ids=TrafficLightTarget.ROUTE,
+                label="traffic_signal",
+                route_junction=junction,
+            )
+
     def test_a_negative_junction_is_refused(self) -> None:
         with pytest.raises(ValueError, match="route_junction counts from 0"):
             TrafficSignalAction(
