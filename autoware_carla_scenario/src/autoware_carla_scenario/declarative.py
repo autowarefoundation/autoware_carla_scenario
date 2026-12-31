@@ -1129,6 +1129,8 @@ class DeclarativeScenario(BaseScenario):
                 phase,
             )
 
+        self._register_selectors(ctx)
+
         for compiled_condition in self._compiled.pass_conditions:
             self.register_pass_condition(instantiate_condition(compiled_condition, ctx))
         for compiled_condition in self._compiled.fail_conditions:
@@ -1153,6 +1155,48 @@ class DeclarativeScenario(BaseScenario):
             len(self._compiled.pass_conditions),
             len(self._compiled.fail_conditions),
             len(self._compiled.invalid_conditions),
+        )
+
+    def _register_selectors(self, ctx: BuildContext) -> None:
+        """The document's entity selectors (:mod:`.actions.entity_selection`),
+        picked by one action registered first among the pre-tick actions:
+        every tick picks before any action reads a pick."""
+        from .actions.entity_selection import (  # noqa: PLC0415
+            EntitySelectionAction,
+            Selector,
+            SelectorCandidate,
+        )
+
+        if not self._compiled.selectors:
+            return
+        built = tuple(
+            Selector(
+                role=s.role,
+                candidates=tuple(
+                    SelectorCandidate(
+                        role=c.role,
+                        where=None
+                        if c.where is None
+                        else instantiate_condition(c.where, ctx),
+                    )
+                    for c in s.candidates
+                ),
+                pick=s.pick.type,
+                of=s.of_role,
+                within_m=s.pick.within_m,
+                same_lane=s.pick.same_lane,
+            )
+            for s in self._compiled.selectors
+        )
+        action = EntitySelectionAction(built)
+        self.register_pre_tick(action)
+        # First: an action registered before it would read last tick's picks.
+        self._pre_tick_actions.remove(action)
+        self._pre_tick_actions.insert(0, action)
+        logger.info(
+            "DeclarativeScenario '%s': %d entity selector(s), picked each tick",
+            self._document.id,
+            len(built),
         )
 
     def is_done(self) -> bool:

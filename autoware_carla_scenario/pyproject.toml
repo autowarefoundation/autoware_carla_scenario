@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "37.9.4"
+version = "37.14.0"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -37,7 +37,7 @@ dependencies = [
     # typesafe-carla under the same version and tested against that client
     # alone, so the two pins move together (test_mini_carla.py checks they
     # agree, and the run refuses a mismatch: server.py).
-    "typesafe-carla==1.7.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "typesafe-carla==1.8.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     # mini-carla (hakuturu583/typesafe_carla's simulator/): a CARLA-compatible
     # traffic simulator without rendering, selected with
     # `server.backend=mini_carla` (docs/mini_carla.md). It speaks LibCarla
@@ -46,7 +46,7 @@ dependencies = [
     # distribution, no extras, and a 1-2 MB wheel with no dependencies of its
     # own is cheap enough that `server.backend=mini_carla` should work out of
     # the box. Same version and platforms as typesafe-carla, above.
-    "mini-carla==1.7.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "mini-carla==1.8.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     # roadgen (hakuturu583/hdmap_generator): converts the world's OpenDRIVE into
     # the map files a driver policy reads (`driver.map_dir`, written by default
     # since #3621 so a policy always sees the junctions and the lights), and
@@ -185,13 +185,14 @@ dependencies = [
     # Rust core in one abi3 wheel with no dependencies of its own, from 0.19
     # for a Septentrio receiver's PosCovGeodetic and the SBF codec's `epoch`,
     # and from 0.19.5 for `v4l2://` cameras in the published Linux wheels; 0.20
-    # adds virtual ECUs (`ecu://`), and is what this release is tested with.
+    # adds virtual ECUs (`ecu://`), and from 0.22 the code in their charts is
+    # C, as in this package's: the version this release is tested with.
     # A core dependency rather than only the `hils` extra's, as mini-carla
     # is: rosdep's `python3-autoware-carla-scenario-pip` key installs the
     # plain distribution, and the ROS 2 package that declares it runs the
     # bridge with the hilspy this release is tested against. Not on Pyodide
     # (#3570): there is no wasm wheel; the bridge imports it when it starts.
-    "hilspy>=0.20,<0.21; sys_platform != 'emscripten'",
+    "hilspy>=0.22,<0.23; sys_platform != 'emscripten'",
 ]
 
 [project.urls]
@@ -267,7 +268,7 @@ t4 = [
 # written before hilspy became a core dependency (above) request: it repeats
 # the core requirement, so it adds nothing and still resolves.
 hils = [
-    "hilspy>=0.20,<0.21; sys_platform != 'emscripten'",
+    "hilspy>=0.22,<0.23; sys_platform != 'emscripten'",
 ]
 # `scenario-hils --setup` (docs/hils.md, "Setting up the HILS PC"): the
 # configuration's virtual devices -- vcan interfaces, v4l2loopback cameras --
@@ -275,7 +276,7 @@ hils = [
 # runs through ansible-runner.
 hils-setup = [
     "autoware-carla-scenario[hils]",
-    "hilspy>=0.20,<0.21",
+    "hilspy>=0.22,<0.23",
     "ansible-runner>=2.4",
     "ansible-core>=2.15",
 ]
@@ -284,7 +285,7 @@ hils-setup = [
 # is no other. An FMU that carries its binary needs none.
 virtual-ecu = [
     "autoware-carla-scenario[hils]",
-    "hilspy[ecu]>=0.20,<0.21",
+    "hilspy[ecu]>=0.22,<0.23",
 ]
 # CARLA maps cooked as content packs (`map.pack`, docs/content_packs.md):
 # carla-pack-registry (autowarefoundation/carla_content_pack_registry, a Rust
@@ -319,7 +320,7 @@ viewer = [
 # docs written before mini-carla became a core dependency (above) request: it
 # repeats the core requirement, so it adds nothing and still resolves.
 mini-carla = [
-    "mini-carla==1.7.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "mini-carla==1.8.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
 ]
 
 [build-system]

@@ -154,7 +154,9 @@ class ArrivalPlan:
             :attr:`target` less this.  Only that profile is judged: 0
             otherwise, and for no final speed -- so 0 does not say that
             every other plan arrives at its final speed (a floored one, or
-            profile 3 at the limits, may not either).
+            profile 3 at the limits, may not either; an
+            :class:`~.arrive_together.ArriveTogetherAction` judges every
+            plan by the speed at its point as its run ends instead).
     """
 
     target: float

@@ -674,6 +674,11 @@ _DIRECTIONS: tuple[SelectOption, ...] = (
     SelectOption("left", "Left"),
     SelectOption("right", "Right"),
 )
+#: A lane change's choices: a side, or the lane the vehicle is on.
+_LANE_CHOICES: tuple[SelectOption, ...] = (
+    *_DIRECTIONS,
+    SelectOption("keep", "Keep lane"),
+)
 
 #: How the editor labels each of ``route.model.PLACEMENT_SIDES``.
 _SIDE_LABELS: dict[str, str] = {
@@ -1277,7 +1282,24 @@ register_action_spec(
                 label="Direction",
                 kind="select",
                 default="left",
-                options=_DIRECTIONS,
+                options=_LANE_CHOICES,
+                help=(
+                    "Keep lane: no lane change; overriding, one under way is "
+                    "dropped."
+                ),
+            ),
+            FieldSpec(
+                name="lanelets_ahead",
+                label="Lanelets ahead",
+                kind="int",
+                minimum=0,
+                default=0,
+                required=False,
+                help=(
+                    "Cross beside the lanelet this many on from the one it is "
+                    "on, straight on at forks; Start after counts from there. "
+                    "0: beside the one it is on."
+                ),
             ),
             FieldSpec(
                 name="start_after_m",
@@ -3669,13 +3691,38 @@ register_action_spec(
                     "never completes); off reads it once, when the card starts."
                 ),
             ),
+            FieldSpec(
+                name="max_kmh",
+                label="At most",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                required=False,
+                unit="km/h",
+                help="The target is never faster than this; empty for no cap.",
+            ),
+            FieldSpec(
+                name="otherwise_kmh",
+                label="Without it",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                required=False,
+                unit="km/h",
+                help=(
+                    "The target while the entity is not in the scene (or a "
+                    "selector picks none); empty commands nothing meanwhile."
+                ),
+            ),
             _SPEED_RATE_FIELD,
         ),
         description=(
             "Command a vehicle to drive at another entity's speed, times a "
             "factor, plus a delta (OpenSCENARIO's RelativeTargetSpeed).  Read "
             "once when the card starts -- given a rate, it stays running until "
-            "the vehicle has reached that speed -- or followed every tick."
+            "the vehicle has reached that speed -- or followed every tick.  "
+            "The entity may be a selector: followed continuously, whichever "
+            "entity it picks each tick."
         ),
     )
 )

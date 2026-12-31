@@ -1598,3 +1598,17 @@ def test_a_huge_finite_std_never_draws_an_infinity() -> None:
     rng = random.Random(0)
     draws = [spread.draw(rng, (0.0, math.inf)) for _ in range(200)]
     assert all(math.isfinite(value) for value in draws)
+
+
+@pytest.mark.parametrize("value", [1e306, 1e308])
+def test_a_sumo_warm_up_too_long_to_count_in_ticks_is_refused(value: float) -> None:
+    """A finite warmup_s whose tick count overflows a float is refused as the
+    config is read, not with an OverflowError from round() when the warm-up
+    starts (#3005)."""
+    from autoware_carla_scenario.traffic.sumo.config import SumoBackendConfig
+
+    with pytest.raises(
+        ValueError, match=r"^traffic\.options\.warmup_s must be a finite number"
+    ):
+        SumoBackendConfig.from_mapping({"warmup_s": value})
+    assert SumoBackendConfig.from_mapping({"warmup_s": 1e300}).warmup_s == 1e300

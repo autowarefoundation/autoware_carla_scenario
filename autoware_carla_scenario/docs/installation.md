@@ -137,7 +137,7 @@ check `server.host` and `server.port` when the message appears.
 
 The Python client is
 [typesafe_carla](https://github.com/hakuturu583/typesafe_carla), a plain
-dependency of the package (`typesafe-carla==1.7.1`, from PyPI, Linux
+dependency of the package (`typesafe-carla==1.8.1`, from PyPI, Linux
 x86_64 and aarch64), imported as `import typesafe_carla.carla as carla`. It
 is a fully annotated Python package (`py.typed`) over a native library (a C
 ABI over LibCarla) that the wheel carries, one wheel for every Python 3.10+:
@@ -262,10 +262,10 @@ requires a CARLA server: a live one, or one to launch (`scenario-setup`, or
 
 The package's runtime dependencies (declared in `pyproject.toml`):
 
-- `typesafe-carla==1.7.1` (Linux x86_64 and aarch64) — the CARLA client, a
+- `typesafe-carla==1.8.1` (Linux x86_64 and aarch64) — the CARLA client, a
   typed Python package over its native library. Pinned to one release, the
   version of `mini-carla`, below
-- `mini-carla==1.7.1` (Linux x86_64 and aarch64) — the rendering-free
+- `mini-carla==1.8.1` (Linux x86_64 and aarch64) — the rendering-free
   simulator `server.backend=mini_carla` starts ([mini_carla.md](mini_carla.md)),
   released with typesafe-carla under the same version. A dependency rather
   than an extra, so an installation that requests no extras (rosdep's
@@ -306,7 +306,7 @@ The package's runtime dependencies (declared in `pyproject.toml`):
   to files; nothing is sent unless `SCENARIO_CRASH_REPORT_DSN` is set
 - `detect-secrets` — searches the outline of a crash report for tokens and keys
   before it is [sent](crash_reports.md#what-is-sent)
-- `hilspy>=0.20,<0.21` (not on Pyodide) — the [HILS bridge](hils.md)'s
+- `hilspy>=0.22,<0.23` (not on Pyodide) — the [HILS bridge](hils.md)'s
   channels (`scenario-hils`). A dependency rather than only an extra, as
   `mini-carla` is, so an installation that requests no extras (rosdep's
   `python3-autoware-carla-scenario-pip` key) has it; the `hils` extra is
