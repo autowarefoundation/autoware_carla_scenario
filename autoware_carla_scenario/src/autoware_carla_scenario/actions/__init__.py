@@ -10,7 +10,7 @@ from .emergency import EmergencyAction
 from .follow_speed import FollowSpeedAction
 from .spawn import SpawnAction
 from .environment import EnvironmentAction
-from .lane_change import LaneChangeAction, LaneChangeDirection
+from .lane_change import LaneChangeAction, LaneChangeDirection, LaneChoice
 from .perception_fault import PerceptionFaultInjectionAction
 from .play_motion import PlayMotionAction
 from .routing import RoutingAction, RoutingMode
@@ -45,6 +45,7 @@ __all__ = [
     "LaneChangeAction",
     "MeetingPoint",
     "LaneChangeDirection",
+    "LaneChoice",
     "PerceptionFaultInjectionAction",
     "PlayMotionAction",
     "ReplayTrafficAction",

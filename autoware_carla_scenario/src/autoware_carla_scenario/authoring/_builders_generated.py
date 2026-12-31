@@ -2189,13 +2189,13 @@ def build_lane_change_action(
 ) -> "BaseAction":
     """Build a :class:`LaneChangeAction`."""
     from ..actions import LaneChangeAction  # noqa: PLC0415
-    from ..traffic import LaneChangeDirection  # noqa: PLC0415
+    from ..actions import LaneChoice  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params
     return LaneChangeAction(
         entity_name=compiled.actor_role,
-        direction=LaneChangeDirection[str(params["direction"]).upper()],
+        direction=LaneChoice[str(params["direction"]).upper()],
         condition=condition,
         timing=timing,
         label=compiled.label,
@@ -2203,6 +2203,7 @@ def build_lane_change_action(
         overrides=compiled.node.overrides,
         start_after_m=params["start_after_m"],
         lane_change_length_m=params["lane_change_length_m"],
+        lanelets_ahead=params["lanelets_ahead"],
     )
 
 

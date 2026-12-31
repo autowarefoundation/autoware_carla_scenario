@@ -425,6 +425,9 @@ class TestSelectFieldDefaults:
             # which is worse than a text box.
             ("traffic_signal", "lanelet2_regulatory_element_id"),
             ("traffic_signal", "lanelet2_traffic_light_ids"),
+            # A count of lanelets on (straight on at forks), not an id: which
+            # lanelet it comes to depends on where the vehicle is as it fires.
+            ("lane_change", "lanelets_ahead"),
         }
 
         offenders = []
