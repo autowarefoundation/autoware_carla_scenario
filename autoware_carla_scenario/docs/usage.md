@@ -1230,6 +1230,14 @@ fails, as in Python, and `and` and `or` stop at the operand that decides:
 `speed == 0 or gap / speed > 2` holds at speed 0, `gap / speed > 2` and
 `not (gap / speed > 2)` do not.
 
+`key[i]` (a whole number `i` from 0) is the `i`-th element of a list the case
+holds, a value of that case: `scenario.route.segment_ends[0]` is where the
+route match's first segment ends, so
+`scenario.gap_m + 10 <= scenario.route.segment_ends[0]` keeps a drawn gap
+within the road the case's route found, case by case, instead of a route
+condition that every draw must fit. A case whose list is shorter, or holds no
+number, string or bool there, is refused naming the relation.
+
 For each case:
 
 1. Z3 checks that the relations can hold with the case's values and within

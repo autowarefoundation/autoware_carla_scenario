@@ -988,3 +988,72 @@ def test_relations_draw_what_they_drew_before_4416(
     sweep: dict[str, Any], expected: list[list[str]]
 ) -> None:
     assert expand_sweep(sweep, None, scenario="s") == expected
+
+
+# -- An element of a list the case holds ---------------------------------------
+
+
+def test_a_relation_reads_an_element_of_a_list_the_case_holds() -> None:
+    """``key[i]``: a route match's first segment end (#4551)."""
+    relation = parse_relation(
+        "scenario.gap_m + 10 <= scenario.route.segment_ends[0]", "r"
+    )
+    assert relation.keys == {_GAP, "scenario.route.segment_ends[0]"}
+    assert relation.holds({_GAP: 30.0, "scenario.route.segment_ends[0]": 42.2})
+    assert not relation.holds({_GAP: 35.0, "scenario.route.segment_ends[0]": 42.2})
+
+
+@pytest.mark.parametrize("index", ["-1", "1.5", "True", "b.y", "'a'"])
+def test_an_element_is_a_whole_number_from_zero(index: str) -> None:
+    with pytest.raises(ValueError, match="is not an element of a key"):
+        parse_relation(f"a.x[{index}] > 0", "r")
+
+
+def test_a_case_holds_the_element_of_its_list() -> None:
+    """The case's override of the list (a route match's) and the config's
+    list give the element; a shorter list or a non-number holds none."""
+    from autoware_carla_scenario.sweeper.expand import _held_values
+
+    key, other = "scenario.route.segment_ends[1]", "scenario.route.segment_ends[3]"
+    config = {"scenario.route.segment_ends": OmegaConf.create([1.0, 2.0])}
+    held = _held_values(
+        [key, other],
+        [],
+        ["scenario.route.segment_ends=[40.5,60.25,80.0]"],
+        config.get,
+        {},
+    )
+    assert held == {key: 60.25, other: None}
+    assert _held_values([key], [], [], config.get, {}) == {key: 2.0}
+    assert _held_values(
+        [key], [], ["scenario.route.segment_ends=[1,x]"], config.get, {}
+    ) == {key: "x"}
+
+
+def test_a_drawn_parameter_is_kept_within_the_case_s_road() -> None:
+    solver = RelationSolver(
+        parse_relations(["scenario.gap_m + 10 <= scenario.route.segment_ends[0]"]),
+        {_GAP: UniformDistribution(5.0, 50.0)},
+    )
+    rng = random.Random(1)
+    for _ in range(50):
+        drawn = solver.draw({"scenario.route.segment_ends[0]": 42.2}, rng)
+        assert 5.0 <= drawn[_GAP] <= 32.2
+    with pytest.raises(RelationsUnsatisfiable):
+        solver.draw({"scenario.route.segment_ends[0]": 12.0}, rng)
+
+
+def test_a_sweep_keeps_its_draws_within_the_road_its_case_holds() -> None:
+    sweep = {
+        "constraints": {_GAP: _uniform(5.0, 50.0)},
+        "relations": [f"{_GAP} + 10 <= scenario.route.segment_ends[0]"],
+        "samples": 30,
+    }
+    cases = expand_sweep(
+        sweep, None, ["scenario.route.segment_ends=[42.2,60.0]"], scenario="s"
+    )
+    assert len(cases) == 30
+    gaps = [
+        float(o.split("=", 1)[1]) for c in cases for o in c if o.startswith(f"{_GAP}=")
+    ]
+    assert len(gaps) == 30 and all(5.0 <= g <= 32.2 for g in gaps)
