@@ -2312,6 +2312,9 @@ class TestABackendDrivenEgoFollowsTheRoute:
 class _StandingActor:
     """An NPC's actor where the route starts, read when no initial pose is given."""
 
+    #: In the world: not taken for a destroyed actor (#4498).
+    is_alive = True
+
     def __init__(self, transform: Any) -> None:
         self._transform = transform
         self.id = 2

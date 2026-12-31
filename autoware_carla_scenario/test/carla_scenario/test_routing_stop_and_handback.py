@@ -87,6 +87,8 @@ class _Car:
         self.ended = 0
         self.actor = SimpleNamespace(
             id=7,
+            # In the world: not taken for a destroyed actor (#4498).
+            is_alive=True,
             get_transform=lambda: SimpleNamespace(
                 location=self.location, rotation=self.rotation
             ),
@@ -241,6 +243,8 @@ def autoware_ego(
         ego = AutowareEgoEntity(None, bridge=FakeAutowareBridge())
     ego._vehicle = SimpleNamespace(  # type: ignore[assignment]
         id=9,
+        # In the world: not taken for a destroyed actor (#4498).
+        is_alive=True,
         get_transform=lambda: SimpleNamespace(location=location, rotation=rotation),
         get_velocity=lambda: SimpleNamespace(x=0.0, y=0.0, z=0.0),
         get_speed_limit=lambda: 50.0,

@@ -560,6 +560,39 @@ class TestTheEmergencyAction:
         EmergencyAction("nobody").execute(_World())  # type: ignore[arg-type]
         assert "entity 'nobody' not found" in caplog.text
 
+    @pytest.mark.parametrize("active", [True, False], ids=["on_duty", "off_duty"])
+    def test_a_vehicle_whose_actor_was_destroyed_is_left_alone(
+        self,
+        spawned: List[Tuple[str, str]],
+        caplog: pytest.LogCaptureFixture,
+        active: bool,
+    ) -> None:
+        """Its actor was destroyed (a traffic backend removed it): no vehicle
+        to command, as when there is no entity at all, rather than a crash on
+        reading its lights (#4498)."""
+        from autoware_carla_scenario.action_state import ActionState
+        from autoware_carla_scenario.actions.base import control_holder
+
+        ambulance = self._registered(spawned)
+        ambulance.set_emergency(not active)
+        actor: Any = ambulance.actor
+        actor.is_alive = False
+        error = RuntimeError("trying to operate on a destroyed actor")
+        for read in ("get_light_state", "set_light_state", "get_transform"):
+            setattr(actor, read, MagicMock(side_effect=error))
+        action = EmergencyAction("ambulance", active=active)
+        world: Any = _World()
+        with caplog.at_level("WARNING"):
+            for n in range(3):
+                action.tick(world, n * 0.05)
+        gone = [r for r in caplog.records if "is gone" in r.getMessage()]
+        assert len(gone) == 1
+        assert "entity 'ambulance' is gone" in gone[0].getMessage()
+        actor.set_light_state.assert_not_called()
+        assert ambulance.in_emergency is (not active)
+        assert action.state is ActionState.COMPLETE
+        assert control_holder("ambulance", ControlDomain.LIGHTING, 0.05) is None
+
     def test_the_package_exports_it(self) -> None:
         assert acs.EmergencyAction is EmergencyAction
 

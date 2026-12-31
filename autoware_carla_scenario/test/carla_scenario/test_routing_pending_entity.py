@@ -56,7 +56,8 @@ def _actor() -> SimpleNamespace:
         location=SimpleNamespace(x=1.0, y=2.0, z=0.0),
         rotation=SimpleNamespace(yaw=0.0, pitch=0.0, roll=0.0),
     )
-    return SimpleNamespace(id=7, get_transform=lambda: transform)
+    # In the world: not taken for a destroyed actor (#4498).
+    return SimpleNamespace(id=7, is_alive=True, get_transform=lambda: transform)
 
 
 class _Vehicle:

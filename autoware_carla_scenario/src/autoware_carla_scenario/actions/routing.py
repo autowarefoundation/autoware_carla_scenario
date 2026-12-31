@@ -47,6 +47,7 @@ from ..entity.pedestrian_entity import DEFAULT_WALKING_SPEED_MPS, PedestrianEnti
 from ..entity.registry import find_pedestrian_entity, find_vehicle_entity
 from ..entity_role import EntityRole
 from ..enum_settings import bool_setting, enum_setting
+from ..traffic.base import entity_actor_gone
 from ..traffic.driven import BackendDriven
 from ..traffic.final_approach import lane_changes
 from ..trajectory.model import (
@@ -988,6 +989,20 @@ class RoutingAction(TrajectoryRun):
                 # An external stack's ego with no actor left is gone for good
                 # (none waits out of the world): nothing left to watch.
                 self._vehicle_gone()
+            return
+        if entity_actor_gone(entity):
+            # Its actor was destroyed before the run began (a traffic backend
+            # removed it): no vehicle to route, so the run ends with no route
+            # handed over, as one gone mid-run does (_vehicle_gone), rather
+            # than read the destroyed actor (#4498).
+            self._finished = True
+            self._stepping = False
+            if self._report_missing():
+                logger.warning(
+                    "%s: '%s' is gone; its route ends here",
+                    self.label,
+                    str(self._entity_name),
+                )
             return
         external = hasattr(entity, "use_autopilot") and entity.use_autopilot is False
         self._external = external
