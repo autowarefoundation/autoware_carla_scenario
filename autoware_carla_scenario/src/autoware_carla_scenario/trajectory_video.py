@@ -226,6 +226,12 @@ class Scene:
             self.light_stops[str(record["id"])] = record["stops"]
         elif kind == "route":
             self.route = _finite(record["points"])
+        elif kind == "markers":
+            # The recorder writes a plan right after its markers, on the same
+            # tick; markers that no plan follows say the ego has none any more
+            # (an entity that stopped tracking one).  A log whose plans come
+            # without markers keeps each until the next.
+            self.plan = []
         elif kind == "plan":
             self.plan = _finite([point[1:3] for point in record["points"]])
         elif kind == "collision":
