@@ -130,6 +130,43 @@ def test_the_picture(write_log):
     assert picture.getpixel((300, 130)) == tv.BACKGROUND
 
 
+def _markers(i, polylines=()):
+    return {
+        "type": "markers",
+        "frame": i,
+        "t": i * 0.05,
+        "actor": 1,
+        "polylines": list(polylines),
+    }
+
+
+def _plan(i, x):
+    return {
+        "type": "plan",
+        "frame": i,
+        "t": i * 0.05,
+        "actor": 1,
+        "points": [[0.0, x, 0.0, 0.0, 0.0], [1.0, x + 10.0, 0.0, 0.0, 0.0]],
+    }
+
+
+def test_empty_markers_that_no_plan_follows_clear_the_plan(write_log):
+    line = {"points": [[0.0, 0.0, 0.3], [5.0, 0.0, 0.3]], "color": [0, 255, 0]}
+    # The fixture's plan comes after tick 0 without markers; tick 1's markers
+    # are empty; tick 3's draw a line but carry no plan, which keeps tick 2's.
+    ticks = [_tick(0), _tick(1), _markers(1), _tick(2), _markers(2), _plan(2, 5.0)]
+    ticks += [_tick(3), _markers(3, [line]), _tick(4)]
+    log = write_log(ticks, RESULT)
+    drawn = [(round(scene.t, 2), list(scene.plan)) for scene, _ in tv.scenes(log, 20.0)]
+    assert drawn == [
+        (0.0, [(0.0, 0.0), (10.0, 0.0)]),
+        (0.05, []),
+        (0.1, [(5.0, 0.0), (15.0, 0.0)]),
+        (0.15, [(5.0, 0.0), (15.0, 0.0)]),
+        (0.2, [(5.0, 0.0), (15.0, 0.0)]),
+    ]
+
+
 def _status(role, satisfied):
     return {
         "label": f"{role}[0](c)",

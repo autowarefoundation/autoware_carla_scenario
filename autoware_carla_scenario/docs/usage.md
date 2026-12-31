@@ -2138,8 +2138,11 @@ It reads nothing but the log and the Lanelet2 map the log names, so it needs no
 CARLA and no GPU, but it does need the `ffmpeg` command. The map's nodes need
 `local_x`/`local_y`; without them, or without a Lanelet2 map, the traffic is
 drawn alone, with a warning if there was a map. A killed run's log is drawn as
-far as it goes. It exits 0 when every video was written, 1 when a log could not
-be drawn (the others still are), and 2 when no path holds a log.
+far as it goes. The ego's plan is drawn until its next one, or until an empty
+`markers` line (it tracks no trajectory any more;
+[trajectory_log.md](trajectory_log.md)). It exits 0 when every video was
+written, 1 when a log could not be drawn (the others still are), and 2 when no
+path holds a log.
 
 #### Map Configuration
 

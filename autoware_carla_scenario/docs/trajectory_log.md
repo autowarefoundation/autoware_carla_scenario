@@ -71,8 +71,8 @@ lines, and last a `condition` line for each condition that changed. A run judged
 {"type":"rear_axle","id":1,"offset":-1.4}
 {"type":"tick","frame":100,"t":0.0,"actors":[[1,0.0,1.0,0.0,0.0,0.0,90.0,0.0,0.0,0.0]],"control":{"1":[0.5,0.0,0.0,1]},"lights":{"9":"Red"}}
 {"type":"markers","frame":100,"t":0.0,"actor":1,"polylines":[{"points":[[0.0,1.0,0.3],[5.0,1.0,0.3]],"color":[0,255,0],"thickness":0.1,"point_size":0.1}]}
-{"type":"route","frame":100,"t":0.0,"actor":1,"lanelet_ids":[54,1011,362],"points":[[0.0,1.0,0.0],[30.0,1.0,0.0],[42.0,13.0,0.0]]}
 {"type":"plan","frame":100,"t":0.0,"actor":1,"step":1,"planned_at_us":3050000,"policy":"resworld","inference_seconds":0.031,"turn_indicator":1,"debug_scalars":{},"points":[[0.1,0.0,1.0,0.0,90.0],[0.2,5.0,1.0,0.0,90.0]]}
+{"type":"route","frame":100,"t":0.0,"actor":1,"lanelet_ids":[54,1011,362],"points":[[0.0,1.0,0.0],[30.0,1.0,0.0],[42.0,13.0,0.0]]}
 {"type":"action","frame":101,"t":0.05,"phase":"post_tick","index":0,"label":"cut_in","action_type":"LaneChangeAction","state":"startTransition"}
 {"type":"condition","frame":101,"t":0.05,"role":"pass","index":0,"label":"arrived","satisfied":false}
 {"type":"prop","frame":120,"t":1.0,"id":12,"type_id":"static.prop.constructioncone","name":"zone#1/0/0","extent":[0.2,0.2,0.4],"center":[0.0,0.0,0.4],"pose":[30.0,1.5,0.05,0.0,0.0,90.0]}
@@ -185,8 +185,12 @@ SHA-256, so a reader can load the very map the run was on.
   drawing the scene at a tick draws each prop at the pose of its last `prop`
   line by then, until its `prop_gone` line.
 - **Markers, conditions and actions are deltas too.** A `markers` line holds
-  until the next one, and a `plan` line until the next `plan` line (markers
-  that carry no plan clear the drawing, not the plan); a `route` line until the
+  until the next one, and a `plan` line until the next `plan` line or the next
+  empty `markers` line (`polylines` is `[]`: the ego draws nothing, as it does
+  when it tracks no trajectory), which ends the plan for a viewer --
+  `scenario-video` and the
+  Rerun converter draw no plan from then on; markers that carry polylines but
+  no plan replace only the drawing, not the plan; a `route` line until the
   next `route` line; a `condition` line until the next of the same `role` and
   `index`; an `action` line until the next of the same `phase` and `index`
   (`startTransition` and `endTransition` hold for one tick; an action with no
