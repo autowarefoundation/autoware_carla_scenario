@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
+from ..nesting import loads_json
 from ..serve_bind import check_port
 
 __all__ = [
@@ -252,7 +253,7 @@ class EditorLink:
             await socket.close(4403, "origin not allowed")
             return
         try:
-            hello = json.loads(await asyncio.wait_for(socket.recv(), timeout=10))
+            hello = _loads(await asyncio.wait_for(socket.recv(), timeout=10))
         except (asyncio.TimeoutError, ValueError):
             await socket.close(4400, "expected a hello message")
             return
@@ -286,7 +287,7 @@ class EditorLink:
     def _receive(self, socket: Any, raw: str | bytes) -> None:
         """Settle the call *raw* answers, if *socket*'s page was sent it."""
         try:
-            message = json.loads(raw)
+            message = _loads(raw)
         except ValueError:
             return
         if not isinstance(message, dict):
@@ -343,6 +344,21 @@ class EditorLink:
             return await asyncio.wait_for(future, timeout)
         finally:
             self._pending.pop(call_id, None)
+
+
+def _loads(text: str | bytes) -> Any:
+    """The JSON *text*, from the page or the agent.
+
+    Raises:
+        ValueError: It is not JSON, or it nests too deep to read: a
+            ``RecursionError`` from the parser too, so one deeply nested
+            message is skipped as invalid JSON is, and does not end the
+            page's connection or the process (#4588).
+    """
+    try:
+        return loads_json(text)
+    except RecursionError as error:
+        raise ValueError(f"nested too deep to read: {error}") from None
 
 
 class McpServer:
@@ -504,7 +520,7 @@ async def _serve_lines(server: McpServer, lines: asyncio.Queue[Any]) -> None:
         if not line:
             continue
         try:
-            message = json.loads(line)
+            message = _loads(line)
         except ValueError:
             continue
         # Each request in its own task: a preview run must not hold up a ping.

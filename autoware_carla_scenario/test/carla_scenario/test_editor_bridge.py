@@ -487,6 +487,77 @@ def test_a_message_with_a_stray_id_is_ignored(stray_id: Any) -> None:
     assert result == "ok"
 
 
+#: A line nested too deep for ``json.loads``: a RecursionError, not a
+#: ValueError (#4588).
+_TOO_DEEP = "[" * 100_000 + "]" * 100_000
+
+
+def test_a_hello_nested_too_deep_is_refused_as_no_hello() -> None:
+    """Read as a hello that is not JSON: the page is closed, the link lives."""
+
+    async def go() -> tuple[tuple[int, str] | None, bool]:
+        link = EditorLink(TOKEN)
+        page = _FakePage()
+        page._inbox = asyncio.Queue()
+        page._inbox.put_nowait(_TOO_DEEP)
+        await asyncio.wait_for(link.serve(page), timeout=30)
+        return page.closed, link.connected
+
+    closed, connected = asyncio.run(go())
+    assert closed == (4400, "expected a hello message")
+    assert not connected
+
+
+def test_a_message_nested_too_deep_is_ignored() -> None:
+    """Skipped as invalid JSON is: the page stays connected and its answer to
+    the waiting call still settles it."""
+
+    async def go() -> tuple[bool, Any]:
+        link = EditorLink(TOKEN)
+        page = _FakePage()
+        task = await _paired(link, page)
+        call = asyncio.create_task(link.call("validate", {}, timeout=30))
+        request = await _sent(page, 2)
+        page._inbox.put_nowait(_TOO_DEEP)
+        page.say({"id": request["id"], "result": "ok"})
+        result = await call
+        connected = link.connected
+        await page.close()
+        await task
+        return connected, result
+
+    connected, result = asyncio.run(go())
+    assert connected
+    assert result == "ok"
+
+
+def test_a_stdio_line_nested_too_deep_is_skipped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bridge does not exit on it: the ping after it is answered."""
+    import io  # noqa: PLC0415
+
+    stdout = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", stdout)
+
+    async def go() -> None:
+        lines: asyncio.Queue[Any] = asyncio.Queue()
+        lines.put_nowait(_TOO_DEEP)
+        lines.put_nowait(json.dumps({"jsonrpc": "2.0", "id": 7, "method": "ping"}))
+        lines.put_nowait(None)  # EOF
+        await asyncio.wait_for(
+            editor_bridge._serve_lines(McpServer(EditorLink(TOKEN)), lines),
+            timeout=30,
+        )
+        await asyncio.gather(
+            *(t for t in asyncio.all_tasks() if t is not asyncio.current_task())
+        )
+
+    asyncio.run(go())
+    answers = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    assert answers == [{"jsonrpc": "2.0", "id": 7, "result": {}}]
+
+
 def test_a_tool_call_runs_in_the_page() -> None:
     async def go() -> tuple[Any, Any, list[Any]]:
         seen: list[Any] = []
