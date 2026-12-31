@@ -1186,7 +1186,11 @@ Position). Its route comes from one of five sources:
   must start within 8 m of where the one before it ends (a crosswalk in two
   pieces or round a corner, a connector of a metre left out, or a step to the
   side onto a lane beside, joins). Across such a gap the path runs straight
-  on from one's end to the next one's start, timed at the same speed. A lane
+  on from one's end to the next one's start, timed at the same speed (a gap
+  under 1 m, half the 2 m between the path's vertices, is no vertex of its
+  own: the step after it takes it in). The speed is the centreline's: at a
+  lateral offset the path is longer or shorter round a bend or across a gap,
+  so it runs that much faster or slower there. A lane
   beside more than 8 m long that
   starts back where the previous one started is a jump, refused when the card
   is built

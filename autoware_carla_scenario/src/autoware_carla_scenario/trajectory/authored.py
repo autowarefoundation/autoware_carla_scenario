@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from ..coordinate.poses import Lanelet2Pose
 
 __all__ = [
+    "LANELET_PATH_JOIN_VERTEX_M",
     "LANELET_PATH_STEP_M",
     "PATH_SOURCES",
     "TIME_DOMAINS",
@@ -54,6 +55,16 @@ TIME_DOMAINS: tuple[str, ...] = ("none", "relative", "absolute")
 #: How far apart (m) the vertices of a lanelet path are.
 LANELET_PATH_STEP_M = 2.0
 
+#: How long (m) a gap between one lanelet's end and the next one's start
+#: must be for a lanelet path to keep the next one's start as a vertex:
+#: half a step.  A shorter gap (a few centimetres between lanelets drawn
+#: apart) kept would be a segment of its own that short, whose heading --
+#: across the gap, at any angle -- the entity would swing to and back in an
+#: instant.  Below it the start is left out, as where lanelets share it, and
+#: the gap is still timed: the segment from the previous end to the next
+#: vertex is at most the gap and a step long, never shorter than a step.
+LANELET_PATH_JOIN_VERTEX_M = LANELET_PATH_STEP_M / 2.0
+
 
 def _lanelet_path(
     name: str,
@@ -68,7 +79,9 @@ def _lanelet_path(
     the path runs on from where one ends, so the lane beside it, starting
     back where it started, would make it jump back.  Across a gap between
     one's end and the next one's start the path runs straight on, and the
-    gap (in plan, as the lengths are) is timed at *speed_kmh* too.
+    gap (in plan, as the lengths are) is timed at *speed_kmh* too; the next
+    one's start is a vertex only where the gap is
+    :data:`LANELET_PATH_JOIN_VERTEX_M` or more (#4594).
 
     Raises:
         ValueError: No lanelets, a lanelet the loaded map does not have, or
@@ -84,7 +97,6 @@ def _lanelet_path(
     from ..coordinate.poses import Lanelet2Pose  # noqa: PLC0415
     from ..coordinate.transform import (  # noqa: PLC0415
         check_lanelet_follows,
-        lanelet_join_gap,
         lanelet_length,
     )
 
@@ -95,14 +107,12 @@ def _lanelet_path(
         length = lanelet_length(int(lanelet_id))
         first = 0
         if position > 0:
-            previous_id = int(lanelet_ids[position - 1])
-            check_lanelet_follows(previous_id, int(lanelet_id))
-            gap = lanelet_join_gap(previous_id, int(lanelet_id))
-            if gap > 0.0:
-                # Straight across the gap to this one's start, in its time.
-                travelled += gap
-            else:
-                # This one's start is the previous one's end: taken once.
+            # Straight on across the gap to this one, in its time.
+            gap = check_lanelet_follows(int(lanelet_ids[position - 1]), int(lanelet_id))
+            travelled += gap
+            if gap < LANELET_PATH_JOIN_VERTEX_M:
+                # This one's start is the previous one's end, or too near it
+                # for a segment of its own: left out.
                 first = 1
         steps = max(1, math.ceil(length / LANELET_PATH_STEP_M))
         for step in range(first, steps + 1):
