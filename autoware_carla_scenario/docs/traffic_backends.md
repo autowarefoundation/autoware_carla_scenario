@@ -708,7 +708,17 @@ to cross at once -- is a lane change that will never settle: the
 `LaneChangeAction` ends its run on its trigger's tick rather than hold the
 vehicle's lateral domain for the rest of the run (#2898). `True` is no promise
 the lane change happens: one asked for after some driving (`start_after_m`) is
-taken up before it is known whether there is a lane to change into then.
+taken up before it is known whether there is a lane to change into then, and
+SUMO takes up one asked of it at once across a solid line, which it keeps
+trying for the change's duration and may not make. Such a lane change that
+does not happen never settles either, and its `LaneChangeAction` waits for its
+`until` or the timeout.
+
+The answer is read as `False` or not: a backend or entity of a package's own
+whose `change_lane` is still annotated `-> None` works at run time as before
+-- its lane change is waited on, never taken for refused -- but should return
+a `bool`, so a refusal frees the vehicle's lane and a type checker accepts the
+override.
 
 `following_reach_m(entity, speed_mps)` says how far ahead of the vehicle's front
 its driver takes over from the speed it was given, to follow a slower vehicle in

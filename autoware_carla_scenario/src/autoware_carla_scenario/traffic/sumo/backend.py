@@ -2126,9 +2126,12 @@ class SumoTrafficBackend(TrafficBackend):
             at its goal, one SUMO simulates mesoscopically or does not drive,
             one started at once with no lane that way (warned of), a stretched
             one the marking forbids, and one SUMO could not be asked for
-            (#2898).  One asked for after some driving is taken up, and so is
-            one asked of SUMO at once (``changeLane``) across a marking that
-            forbids it: SUMO keeps trying for the change's duration.
+            (#2898); one SUMO could not be asked for partway through starting
+            a stretched crossing is dropped too, so nothing goes on steering
+            the vehicle across.  One asked for after some driving is taken up,
+            and so is one asked of SUMO at once (``changeLane``) across a
+            marking that forbids it: SUMO keeps trying for the change's
+            duration, and may not cross.
         """
         if self._held_at_goal(entity, f"a lane change to the {direction.value}"):
             return False
@@ -2186,7 +2189,23 @@ class SumoTrafficBackend(TrafficBackend):
             return True
         except Exception as exc:  # noqa: BLE001
             logger.warning("SUMO could not change lane for %s: %s", sumo_id, exc)
+            # Refused: a request left behind would keep steering the vehicle
+            # across (changeSublane) under whatever takes its lane next.
+            self._abandon_lane_change_request(sumo_id)
             return False
+
+    def _abandon_lane_change_request(self, sumo_id: str) -> None:
+        """Drop *sumo_id*'s pending lane change, if any, giving the vehicle its
+        own lane changes, lateral limits and speed back as far as SUMO lets."""
+        pending = self._lane_change_requests.pop(sumo_id, None)
+        if pending is None:
+            return
+        try:
+            self._end_lane_change_request(pending)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "SUMO could not give %s its own lane changes back: %s", sumo_id, exc
+            )
 
     def cancel_lane_change(self, entity: Any, world: Any) -> None:
         """Drop *entity*'s lane change still waiting for its ``start_after_m``
@@ -2219,7 +2238,9 @@ class SumoTrafficBackend(TrafficBackend):
 
     def _ask_lane_change(self, sumo_id: str, direction: LaneChangeDirection) -> bool:
         """Ask SUMO for a lane change of its own one lane to *direction*;
-        whether it was asked: not where there is no lane that way."""
+        whether it was asked: not where there is no lane that way.  Across a
+        marking that forbids it, it is asked all the same (warned of): SUMO
+        keeps trying for the change's duration, and may not cross."""
         tc = self._traci
         lane = tc.vehicle.getLaneIndex(sumo_id)
         step = _lane_step(direction, self._lefthand)
@@ -2232,8 +2253,8 @@ class SumoTrafficBackend(TrafficBackend):
             # SUMO obeys the line (a solid one, as roadgen reads the map),
             # where CARLA's TrafficManager would cross it.
             logger.warning(
-                "SUMO: the marking on %s forbids %s a lane change %s; it will "
-                "not happen",
+                "SUMO: the marking on %s forbids %s a lane change %s; SUMO "
+                "keeps trying for the change's duration and may not cross",
                 tc.vehicle.getLaneID(sumo_id),
                 sumo_id,
                 direction.value,

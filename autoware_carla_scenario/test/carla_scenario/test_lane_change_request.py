@@ -1385,3 +1385,70 @@ class TestSumoAnswers:
         backend = self._backend(monkeypatch)
         entity = SimpleNamespace(actor=None)
         assert backend.change_lane(entity, None, LaneChangeDirection.LEFT) is False
+
+    def test_a_traci_error_starting_a_stretched_crossing_drops_it(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Refused partway through starting: no request is left to keep
+        steering the vehicle across under a later lateral action."""
+        backend = self._backend(monkeypatch)
+        entity = SimpleNamespace(actor=None)
+        backend._driven["v0"] = entity
+        backend._traci.lane.getWidth.side_effect = RuntimeError("connection lost")
+        with caplog.at_level(logging.WARNING):
+            assert (
+                backend.change_lane(entity, None, LaneChangeDirection.LEFT, 0.0, 30.0)
+                is False
+            )
+        assert "could not change lane" in caplog.text
+        assert backend._lane_change_requests == {}
+        # Its own lane changes were given back.
+        assert backend._traci.vehicle.setLaneChangeMode.call_args.args == ("v0", 0)
+
+    def test_a_stretched_crossing_the_marking_forbids_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        backend = self._backend(monkeypatch)
+        monkeypatch.setattr(backend, "_lane_change_allowed", lambda *args: False)
+        entity = SimpleNamespace(actor=None)
+        backend._driven["v0"] = entity
+        assert (
+            backend.change_lane(entity, None, LaneChangeDirection.LEFT, 0.0, 30.0)
+            is False
+        )
+        assert backend._lane_change_requests == {}
+
+    def test_one_asked_of_sumo_across_a_solid_line_is_taken_up(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """SUMO keeps trying for the change's duration, and may not cross."""
+        backend = self._backend(monkeypatch)
+        monkeypatch.setattr(backend, "_lane_change_allowed", lambda *args: False)
+        entity = SimpleNamespace(actor=None)
+        backend._driven["v0"] = entity
+        with caplog.at_level(logging.WARNING):
+            assert backend.change_lane(entity, None, LaneChangeDirection.LEFT) is True
+        backend._traci.vehicle.changeLane.assert_called_once()
+        assert "may not cross" in caplog.text
+
+    @pytest.mark.parametrize("answer", [True, False])
+    def test_a_vehicle_left_to_the_traffic_manager_gets_its_answer(
+        self, monkeypatch: pytest.MonkeyPatch, answer: bool
+    ) -> None:
+        from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+        from autoware_carla_scenario.traffic.sumo.config import SumoBackendConfig
+
+        backend = SumoTrafficBackend(
+            SumoBackendConfig(scenario_vehicles="traffic_manager")
+        )
+        backend._running = True
+        asked: list[Any] = []
+
+        def change_lane(*args: Any) -> bool:
+            asked.append(args)
+            return answer
+
+        monkeypatch.setattr(backend._tm, "change_lane", change_lane)
+        entity = SimpleNamespace(actor=None)
+        assert backend.change_lane(entity, None, LaneChangeDirection.LEFT) is answer
+        assert len(asked) == 1
