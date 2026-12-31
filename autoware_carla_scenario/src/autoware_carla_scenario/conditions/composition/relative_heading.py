@@ -12,6 +12,7 @@ from ...kinematics.angle import normalize_angle_rad
 from ..base import ScenarioResult, find_actor_by_role_name
 from ..comparison import ComparisonRule, ScalarComparisonRule
 from .base import CompositionCondition
+from ...number_settings import is_finite
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -68,7 +69,7 @@ class RelativeHeadingCondition(CompositionCondition):
         *,
         label: str,
     ) -> None:
-        if not math.isfinite(s):
+        if not is_finite(s):
             raise ValueError("s must be finite")
         super().__init__(entity_name=entity_name, label=label)
         self._comparison = ScalarComparisonRule(

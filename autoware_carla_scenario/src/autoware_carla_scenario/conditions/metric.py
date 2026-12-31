@@ -15,6 +15,7 @@ from ..metrics import (
 from ..reference_route import RouteInput
 from .base import BaseCondition, ScenarioResult
 from .comparison import ComparisonRule, ScalarComparisonRule
+from ..number_settings import is_finite
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -136,7 +137,7 @@ class MetricCondition(BaseCondition):
             )
         if (
             isinstance(max_ng_seconds, bool)
-            or not math.isfinite(max_ng_seconds)
+            or not is_finite(max_ng_seconds)
             or max_ng_seconds < 0
         ):
             raise ValueError("max_ng_seconds must be non-negative and finite")

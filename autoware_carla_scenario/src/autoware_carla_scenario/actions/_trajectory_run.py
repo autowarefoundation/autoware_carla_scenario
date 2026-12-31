@@ -44,6 +44,8 @@ from ._speed_profile import SpeedRamp
 from ..utils.vehicles import as_vehicle
 from ..control_domain import ControlDomain, movement_of
 from .base import PATH_AHEAD_STEP_M, BaseAction, TickTiming
+from ..number_settings import is_finite
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -419,12 +421,12 @@ class TrajectoryRun(BaseAction):
         # as 1 m or 1 m/s (#2532).
         if (
             isinstance(initial_distance_offset, bool)
-            or not math.isfinite(initial_distance_offset)
+            or not is_finite(initial_distance_offset)
             or initial_distance_offset < 0.0
         ):
             raise ValueError(
                 "initial_distance_offset must be finite and not negative, "
-                f"not {initial_distance_offset!r}"
+                f"not {shown(initial_distance_offset)}"
             )
         # An infinite speed makes the run's distance infinite after one tick
         # (#1333); ``None`` is how the entity keeps its own speed.
@@ -432,11 +434,11 @@ class TrajectoryRun(BaseAction):
             given_speed: float = speed
             if (
                 isinstance(given_speed, bool)
-                or not math.isfinite(given_speed)
+                or not is_finite(given_speed)
                 or given_speed < 0.0
             ):
                 raise ValueError(
-                    f"speed must be finite and not negative, not {given_speed!r}"
+                    f"speed must be finite and not negative, not {shown(given_speed)}"
                 )
         _check_profile(
             initial_speed,
@@ -2432,9 +2434,9 @@ def _check_profile(
     """
     if initial_speed is not None:
         start: float = initial_speed
-        if isinstance(start, bool) or not math.isfinite(start) or start < 0.0:
+        if isinstance(start, bool) or not is_finite(start) or start < 0.0:
             raise ValueError(
-                f"initial_speed must be finite and not negative, not {start!r}"
+                f"initial_speed must be finite and not negative, not {shown(start)}"
             )
     if acceleration is None:
         if initial_speed is not None:
@@ -2444,8 +2446,8 @@ def _check_profile(
             )
         return
     rate: float = acceleration
-    if isinstance(rate, bool) or not math.isfinite(rate) or rate <= 0.0:
-        raise ValueError(f"acceleration must be finite and positive, not {rate!r}")
+    if isinstance(rate, bool) or not is_finite(rate) or rate <= 0.0:
+        raise ValueError(f"acceleration must be finite and positive, not {shown(rate)}")
     if timed:
         raise ValueError(
             f"{name!r} is paced by its vertex times (a time reference); an "

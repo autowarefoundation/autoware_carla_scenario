@@ -38,6 +38,7 @@ from ..entity_role import _raw_role_name_in, _role_name_in, canonical_role_name
 from ..seed import check_whole_numbers
 from ..utils.clearance import HIDDEN_BELOW_M
 from ..value_text import shown
+from ..number_settings import is_finite
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -464,9 +465,9 @@ def _check_range(what: str, low: Optional[float], high: Optional[float]) -> None
         raise ValueError(f"min_{what}_m must be a number, not {low!r}")
     if isinstance(high, bool):
         raise ValueError(f"max_{what}_m must be a number, not {high!r}")
-    if low is not None and not math.isfinite(low):
+    if low is not None and not is_finite(low):
         raise ValueError(f"min_{what}_m must be finite")
-    if high is not None and not math.isfinite(high):
+    if high is not None and not is_finite(high):
         raise ValueError(f"max_{what}_m must be finite")
     if low is not None and high is not None and low > high:
         raise ValueError(f"min_{what}_m ({low}) is above max_{what}_m ({high})")

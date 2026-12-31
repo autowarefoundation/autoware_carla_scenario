@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
 from .base import BaseCondition, ScenarioResult
 from ..failure import FailureCategory
+from ..number_settings import is_finite
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -52,11 +53,11 @@ class TimeoutCondition(BaseCondition):
         # A bool would pass as 0 or 1 (#3183).
         if (
             isinstance(timeout_seconds, bool)
-            or not math.isfinite(timeout_seconds)
+            or not is_finite(timeout_seconds)
             or timeout_seconds <= 0
         ):
             raise ValueError(
-                f"timeout_seconds must be positive and finite, not {timeout_seconds!r}"
+                f"timeout_seconds must be positive and finite, not {shown(timeout_seconds)}"
             )
         self.timeout_seconds = timeout_seconds
 

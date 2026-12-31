@@ -24,6 +24,7 @@ from ..impact import (
     sweep_to_contact,
 )
 from ..utils.polygon import Box, box_centre, ground_box
+from ..number_settings import is_finite
 
 __all__ = ["CollisionCondition", "CollisionTargetType"]
 
@@ -377,14 +378,14 @@ class CollisionCondition(BaseCondition):
         # either way the condition never fires (#1501).
         if (
             isinstance(min_impulse, bool)
-            or not math.isfinite(min_impulse)
+            or not is_finite(min_impulse)
             or min_impulse < 0.0
         ):
             raise ValueError("min_impulse must be non-negative and finite")
         self._min_impulse = float(min_impulse)
         if (
             isinstance(min_relative_speed_kmh, bool)
-            or not math.isfinite(min_relative_speed_kmh)
+            or not is_finite(min_relative_speed_kmh)
             or min_relative_speed_kmh < 0.0
         ):
             raise ValueError("min_relative_speed_kmh must be non-negative and finite")
