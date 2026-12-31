@@ -149,6 +149,7 @@ class TestSwitchNull:
             ("rerun", "strict"),
             ("rerun", "lidar"),
             ("rerun", "cameras"),
+            ("rerun", "traffic_light_labels"),
             ("t4", "enabled"),
             ("t4scene", "enabled"),
             ("background_traffic", "enabled"),
