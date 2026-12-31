@@ -281,7 +281,10 @@ same on every supported Python version.
 - A CARLA server the batch started that dies mid-batch is restarted before the
   next attempt (a retry, or the next case), with the map loaded again, so the
   cases after the crash run rather than spend their attempts on a server that
-  is gone. A restart that fails is that attempt's failure. A server the batch
+  is gone. The run the server died in is torn down in seconds, not a minute a
+  call: once a tick times out, the runner pings the server, and when it is
+  gone waits at most 2 s on each call the teardown still makes (#3459). A
+  restart that fails is that attempt's failure. A server the batch
   reused (already running when it started) is never restarted
 - A scenario with a `sweep:` section runs once, as configured; add `--multirun`
   to run every case of it (see [Running every sweep case in a batch](#running-every-sweep-case-in-a-batch))

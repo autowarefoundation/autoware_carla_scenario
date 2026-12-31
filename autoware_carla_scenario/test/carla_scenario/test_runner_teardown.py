@@ -1052,19 +1052,34 @@ def _stand_in_run(
     scenario_out: list[Any] | None = None,
     timeout_seconds: float | None = None,
     output_dir: Path | None = None,
+    server: Any = None,
+    carla_out: list[Any] | None = None,
 ) -> tuple[ScenarioRunner, MagicMock, MagicMock, Any]:
     """Run a scenario of one tick through run_scenario on stand-ins, with
     ``reset_world`` replaced by a mock: the runner, its world, the scenario's
     result writer, and the result.  An error of the run propagates: the runner
     is then in *runner_out*.  The runner writes to *output_dir*, *tmp_path* by
-    default."""
+    default, and is given *server* (a mock by default).  With *carla_out*, a
+    :class:`_DyingCarla` given there plays the server: the world's ticks and
+    the client's calls go through it."""
     with patch("autoware_carla_scenario.scenario_runner.carla.Client"):
         runner = ScenarioRunner(
-            MagicMock(), output_dir=tmp_path if output_dir is None else output_dir
+            MagicMock() if server is None else server,
+            output_dir=tmp_path if output_dir is None else output_dir,
         )
     world = MagicMock()
     frame = {"n": 0}
-    world.tick.side_effect = lambda: frame.__setitem__("n", frame["n"] + 1)
+
+    def tick() -> None:
+        for carla in carla_out or ():
+            carla.call()
+        frame["n"] += 1
+
+    world.tick.side_effect = tick
+    for carla in carla_out or ():
+        client = cast(MagicMock, runner._client)
+        client.set_timeout.side_effect = carla.set_timeout
+        client.stop_recorder.side_effect = carla.call
     world.get_snapshot.side_effect = lambda: SimpleNamespace(frame=frame["n"])
     runner._world = world
     runner._pace_tick = lambda: None  # type: ignore[method-assign]
@@ -1610,3 +1625,149 @@ def test_an_action_needing_blueprints_the_server_lacks_is_refused_at_setup(
     ego.spawn.assert_not_called()
     world: Any = runners[0]._world
     assert world.tick.call_count == ticks[0]
+
+
+# -- A server that dies mid-run (#3459)
+
+
+class _DyingCarla:
+    """A CARLA server that dies when :meth:`kill` is called: from then on each
+    call to it waits out the client's timeout (recorded in :attr:`waits`,
+    nothing slept) and raises, as LibCarla's does."""
+
+    def __init__(self) -> None:
+        self.timeout = 60.0
+        self.dead = False
+        self.waits: list[float] = []
+
+    def set_timeout(self, seconds: float) -> None:
+        self.timeout = seconds
+
+    def kill(self, *_: Any) -> None:
+        self.dead = True
+
+    def call(self, *_: Any, **__: Any) -> None:
+        if self.dead:
+            self.waits.append(self.timeout)
+            raise RuntimeError(f"time-out of {self.timeout * 1000:.0f}ms")
+
+
+def _dying_run(
+    tmp_path: Path,
+    *,
+    alive: bool,
+    kill_at: str = "on_scenario_start",
+    reset_world: bool = False,
+) -> tuple[_DyingCarla, Any, Any, list[ScenarioRunner], Any]:
+    """Run a scenario whose server dies at the ego's *kill_at* (its
+    ``on_scenario_start``: the next tick times out; or its ``destroy``, in the
+    teardown), every
+    teardown step a call to the server: the server, its manager (whose
+    is_alive() says *alive*), the ego, the runner and the run's backend.  The
+    run's error, if any, is caught."""
+    carla = _DyingCarla()
+    server = SimpleNamespace(is_alive=MagicMock(return_value=alive))
+    ego: Any = _Ego()
+    ego.on_scenario_end.side_effect = carla.call
+    ego.destroy.side_effect = carla.call
+    if kill_at == "destroy":
+
+        def die() -> None:
+            carla.kill()
+            carla.call()
+
+        ego.destroy.side_effect = die
+    else:
+        # The tick after it is the first call to time out.
+        ego.on_scenario_start.side_effect = carla.kill
+
+    def setup() -> None:
+        scenarios[0].close_conditions.side_effect = carla.call
+        cast(MagicMock, runners[0]._traffic_backend).close.side_effect = carla.call
+
+    runners: list[ScenarioRunner] = []
+    scenarios: list[Any] = []
+    try:
+        _stand_in_run(
+            tmp_path,
+            ego=ego,
+            server=server,
+            carla_out=[carla],
+            setup=setup,
+            runner_out=runners,
+            scenario_out=scenarios,
+            reset_world=reset_world,
+        )
+    except RuntimeError as error:
+        assert "time-out of 60000ms" in str(error)
+    return carla, server, ego, runners, scenarios[0]
+
+
+def test_a_dead_server_costs_one_timeout_not_one_per_teardown_call(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#3459: a tick that times out on a server that died is followed by one
+    check that it is there; it is not, and the teardown's calls to it wait at
+    most a ping's 2 s each rather than the client's 60 s, the recorder (the
+    server's alone) is not stopped, and the queue gets to restart it."""
+    with caplog.at_level(logging.WARNING, logger="autoware_carla_scenario"):
+        carla, server, ego, runners, scenario = _dying_run(tmp_path, alive=False)
+    server.is_alive.assert_called_once_with()
+    # The tick, then each teardown step that talks to the server.
+    assert carla.waits[0] == 60.0
+    assert carla.waits[1:] == [2.0] * 4
+    # Every step still ran, letting go of what it holds on this side.
+    ego.on_scenario_end.assert_called_once()
+    scenario.close_conditions.assert_called_once_with()
+    ego.destroy.assert_called_once_with()
+    cast(MagicMock, runners[0]._traffic_backend).close.assert_called_once_with()
+    runners[0]._client.stop_recorder.assert_not_called()
+    # The client's own timeout again, for what the runner asks next.
+    assert carla.timeout == 60.0
+    assert "The CARLA server does not answer" in caplog.text
+
+
+def test_a_dead_server_is_not_reset_after_the_run(tmp_path: Path) -> None:
+    """A run that resets the world itself does not on a server it found gone:
+    the map load would wait out the client's timeout."""
+    _carla, _server, _ego, runners, _scenario = _dying_run(
+        tmp_path, alive=False, reset_world=True
+    )
+    cast(MagicMock, runners[0].reset_world).assert_not_called()
+
+
+def test_a_server_that_answers_after_a_failed_tick_is_torn_down_as_ever(
+    tmp_path: Path,
+) -> None:
+    """A tick that failed on a server that still answers changes nothing: the
+    teardown keeps the client's timeout and stops the recorder."""
+    carla, server, _ego, runners, _scenario = _dying_run(tmp_path, alive=True)
+    # Asked after each call that failed: the run's, the ego's teardown and
+    # its destroy (close_conditions and the backend log their own).
+    assert server.is_alive.call_count == 3
+    assert carla.waits == [60.0] * 6
+    runners[0]._client.stop_recorder.assert_called_once_with()
+    assert 2.0 not in [c.args[0] for c in runners[0]._client.set_timeout.call_args_list]
+
+
+def test_a_server_that_dies_in_the_teardown_is_checked_once(tmp_path: Path) -> None:
+    """A teardown call that fails on a server gone meanwhile has the rest of the
+    teardown wait at most 2 s a call, and skip the recorder."""
+    carla, server, _ego, runners, _scenario = _dying_run(
+        tmp_path, alive=False, kill_at="destroy"
+    )
+    server.is_alive.assert_called_once_with()
+    # The ego's destroy, then the backend's close.
+    assert carla.waits == [60.0, 2.0]
+    runners[0]._client.stop_recorder.assert_not_called()
+    assert carla.timeout == 60.0
+
+
+def test_a_run_that_passes_does_not_ask_whether_the_server_is_there(
+    tmp_path: Path,
+) -> None:
+    server = SimpleNamespace(is_alive=MagicMock(return_value=False))
+    runner, _world, _write, result = _stand_in_run(tmp_path, server=server)
+    assert result is not None and result.passed
+    server.is_alive.assert_not_called()
+    runner._client.stop_recorder.assert_called_once_with()  # type: ignore[attr-defined]
