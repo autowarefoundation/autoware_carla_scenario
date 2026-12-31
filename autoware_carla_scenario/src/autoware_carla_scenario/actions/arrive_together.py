@@ -344,7 +344,9 @@ class ArriveTogetherAction(BaseAction):
     entity's run cannot be retimed.  A plan the limits cannot meet --
     too far for the time, too near, ramps that do not fit -- is flown at the
     limits, best effort, warned about once it has been short for a
-    second.
+    second; so is a final speed the ramp to it at the full rate does not
+    reach by the time, even where the entity still arrives on time (the
+    warning names the final speed and the speed it arrives at instead).
 
     **Least speed.**  With *min_speed_ms* the pace planned never drops below
     it: an entity that would be due late still speeds up (to *max_speed_ms*),
@@ -960,9 +962,10 @@ class ArriveTogetherAction(BaseAction):
     def _watch_reach(
         self, plan: ArrivalPlan, at: float, left: float, eta: float
     ) -> None:
-        """Warn, once, about a plan short of the point for
-        :data:`UNREACHABLE_WARN_S`; say, once, that one held at the least
-        speed arrives early."""
+        """Warn, once, about a plan short of the point -- or of its final
+        speed there (:attr:`~._arrival_plan.ArrivalPlan.final_missed`) --
+        for :data:`UNREACHABLE_WARN_S`; say, once, that one held at the
+        least speed arrives early."""
         if plan.floored:
             self._short_since = None
             self._say(
@@ -983,14 +986,25 @@ class ArriveTogetherAction(BaseAction):
         since: float = self._short_since
         if at - since + 1e-9 < UNREACHABLE_WARN_S:
             return
-        self._say(
-            "unreachable",
-            f"'{self._entity_name}' cannot reach its point ({left:.1f} m on) "
-            f"in the {eta:.2f} s it is given within its limits "
-            f"(max_acceleration {self._max_acceleration} m/s², max_deceleration "
-            f"{self._max_deceleration} m/s², max_speed {self._max_speed} m/s): "
-            f"it goes as near as they allow, {plan.error:.1f} m off",
-        )
+        if abs(plan.error) > ARRIVAL_SLACK_M:
+            self._say(
+                "unreachable",
+                f"'{self._entity_name}' cannot reach its point ({left:.1f} m on) "
+                f"in the {eta:.2f} s it is given within its limits "
+                f"(max_acceleration {self._max_acceleration} m/s², max_deceleration "
+                f"{self._max_deceleration} m/s², max_speed {self._max_speed} m/s): "
+                f"it goes as near as they allow, {plan.error:.1f} m off",
+            )
+        if plan.final_missed != 0.0:
+            self._say(
+                "final_speed",
+                f"'{self._entity_name}' cannot reach its final speed "
+                f"{plan.target:.1f} m/s by its point ({left:.1f} m on, due in "
+                f"{eta:.2f} s) within its limits (max_acceleration "
+                f"{self._max_acceleration} m/s², max_deceleration "
+                f"{self._max_deceleration} m/s²): it arrives at about "
+                f"{plan.target - plan.final_missed:.1f} m/s",
+            )
 
     def _begin_steady(
         self,

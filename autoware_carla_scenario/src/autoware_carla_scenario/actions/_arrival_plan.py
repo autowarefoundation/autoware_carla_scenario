@@ -75,7 +75,12 @@ A distance no cruise speed within ``[min_speed, max_speed]`` covers -- too far f
 time, or too near (the entity would have to wait at a standstill longer than
 it has) -- or ramps that do not fit in the time are planned at the nearest
 limit instead (:attr:`ArrivalPlan.reachable` is then ``False``, by more than
-:data:`ARRIVAL_SLACK_M`).
+:data:`ARRIVAL_SLACK_M`).  A ramp to the final speed that does not fit is
+made now at the full rate, and :attr:`ArrivalPlan.reachable` is ``False``
+even where that ramp happens to cover the distance in the time: the entity
+then arrives on time, as near its final speed as its limits allow, but not
+at it (:attr:`ArrivalPlan.final_missed`, by more than the ramp gains in a
+tick and the *overrun*: :data:`FINAL_SPEED_SLACK_TICKS`).
 """
 
 from __future__ import annotations
@@ -85,6 +90,7 @@ from typing import Optional
 
 __all__ = [
     "ARRIVAL_SLACK_M",
+    "FINAL_SPEED_SLACK_TICKS",
     "ArrivalPlan",
     "latest_ramp_delay",
     "plan_arrival",
@@ -96,6 +102,14 @@ __all__ = [
 #: ramp's start falls on a tick, so the profile's distance can be off by the
 #: fraction of a tick it starts late.
 ARRIVAL_SLACK_M = 0.5
+
+#: How many ticks (beyond the *overrun* it is allowed) the ramp to the final
+#: speed may end after the time and the plan still count as arriving at that
+#: speed: a ramp's start falls on a tick, so a plan that ramps at the limit
+#: may end up to a tick late, and on the last tick, with a fraction of a tick
+#: left, the change still to make is within what the ramp gains in one.  The
+#: speed is then at most ``rate x (tick x this + overrun)`` off.
+FINAL_SPEED_SLACK_TICKS = 1.0
 
 #: Bisection steps: 60 halvings take any speed interval to below 1e-15 m/s.
 _BISECTIONS = 60
@@ -111,14 +125,21 @@ class ArrivalPlan:
         cruise: The speed (m/s) the plan holds before arriving (the final
             speed, for a single ramp to it).
         reachable: Whether the plan covers the distance in the time, to
-            within :data:`ARRIVAL_SLACK_M`; ``False`` means it is the best
-            the limits allow.
+            within :data:`ARRIVAL_SLACK_M`, and arrives at the final speed
+            (:attr:`final_missed` is 0); ``False`` means it is the best the
+            limits allow.
         error: How far (m) short of the point the plan arrives at the time
             (negative: past it).
         delay: How long (s) from now the ramp starts; the speed is held
             until then (0: at once).
         floored: Whether the plan holds the least speed it was given, so
             arrives early (by :attr:`error`, negative).
+        final_missed: How far (m/s) below the final speed the plan is at
+            the time (negative: above it), when its ramp to the final speed
+            does not end in time (by more than
+            :data:`FINAL_SPEED_SLACK_TICKS`); 0 when it arrives at it, or
+            has no final speed.  The speed it arrives at is
+            :attr:`target` less this.
     """
 
     target: float
@@ -128,6 +149,7 @@ class ArrivalPlan:
     error: float
     delay: float
     floored: bool
+    final_missed: float
 
     def __init__(
         self,
@@ -137,13 +159,15 @@ class ArrivalPlan:
         error: float,
         delay: float = 0.0,
         floored: bool = False,
+        final_missed: float = 0.0,
     ) -> None:
         self.target = float(target)
         self.rate = float(rate)
         self.cruise = float(cruise)
         self.error = float(error)
         self.delay = max(0.0, float(delay))
-        self.reachable = abs(error) <= ARRIVAL_SLACK_M
+        self.final_missed = float(final_missed)
+        self.reachable = abs(error) <= ARRIVAL_SLACK_M and self.final_missed == 0.0
         self.floored = bool(floored) and error < -ARRIVAL_SLACK_M
 
     def __repr__(self) -> str:
@@ -536,11 +560,21 @@ def plan_arrival(
         best = vf
     if profile.busy(best) > 0.0:
         # Not even the change to the final speed fits in the time: made at
-        # full rate, late.
+        # full rate, late.  Covering the distance in the time or not, it
+        # misses the final speed (unless only by the slack: a ramp at the
+        # limit started on a tick, or the last tick's remainder).
         target = vf if has_final else best
         rate = _rate(v0, target, up, down)
         covered = _ramp_then_hold(v0, target, rate, time)
-        return ArrivalPlan(target, rate, target, distance - covered)
+        missed = 0.0
+        if has_final:
+            # The ramp still has *late* seconds to go at the time.
+            late = abs(target - v0) / rate - time
+            if late > FINAL_SPEED_SLACK_TICKS * tick + max(overrun, 0.0):
+                missed = math.copysign(rate * late, target - v0)
+        return ArrivalPlan(
+            target, rate, target, distance - covered, final_missed=missed
+        )
     high = cap if profile.busy(cap) <= 0.0 else _edge(profile, best, cap)
     low = 0.0 if profile.busy(0.0) <= 0.0 else _edge(profile, best, 0.0)
     if floor > low:

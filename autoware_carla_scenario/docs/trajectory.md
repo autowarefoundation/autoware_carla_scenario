@@ -729,7 +729,16 @@ not arrive together; with a negative `lead_time_s`, once the entity is due
 too, `-lead_time_s` later -- and when the run cannot be retimed (a timed
 run). A point the limits cannot meet (too far for the time, too near even
 waiting at a standstill, a ramp that does not fit) is flown at the limits,
-best effort, and warned about once the plan has been short for a second. An entity no
+best effort, and warned about once the plan has been short for a second.
+So is a final speed the full-rate ramp to it does not reach by the time,
+even where the entity still arrives on time: from rest with 9 m to go in
+3 s, `final_speed_ms` 10 and `max_acceleration_mps2` 2, it ramps at the
+limit and arrives on time at 6 m/s, as near the final speed as its limits
+allow, and the warning (`cannot reach its final speed ...`) names the final
+speed and the one it arrives at. A ramp that ends within a tick (plus the
+two ticks it may overrun into a steady state) of the time counts as
+reaching it, so the last tick, with a sliver of the change left, is not
+warned about. An entity no
 path run drives yet is waited for (said once); one whose run ends before it
 arrives ends the action, said.
 

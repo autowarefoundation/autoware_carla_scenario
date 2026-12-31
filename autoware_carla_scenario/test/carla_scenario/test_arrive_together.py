@@ -232,6 +232,24 @@ class TestPlanArrival:
         assert plan.target == 20.0 and plan.rate == 2.0
         assert not plan.reachable
 
+    def test_a_final_speed_missed_on_time_is_not_reachable(self) -> None:
+        # From rest, 9 m in 3 s, to 10 m/s at 2 m/s²: the ramp at the limit
+        # covers the 9 m on time, but is at 6 m/s then, 4 short (#4510).
+        plan = plan_arrival(0.0, 9.0, 3.0, 10.0, 2.0, 4.0, 15.0, 0.05)
+        assert plan.target == 10.0 and plan.rate == 2.0
+        assert plan.error == pytest.approx(0.0)
+        assert plan.final_missed == pytest.approx(4.0)
+        assert not plan.reachable
+
+    def test_a_final_speed_met_within_a_tick_is_reachable(self) -> None:
+        # The last tick: 0.02 s and 0.12 m left, at 5.97 of 6 m/s -- the
+        # ramp ends 0.015 s late, inside a tick (and one, beyond it, not).
+        plan = plan_arrival(5.95, 0.12, 0.02, 6.0, 2.0, 4.0, 15.0, 0.05)
+        assert plan.final_missed == 0.0 and plan.reachable
+        late = plan_arrival(5.8, 0.12, 0.02, 6.0, 2.0, 4.0, 15.0, 0.05)
+        assert late.final_missed == pytest.approx(0.16)
+        assert not late.reachable
+
     def test_a_cruise_ramps_at_the_limit_from_the_latest_moment(
         self,
     ) -> None:
@@ -969,6 +987,33 @@ class TestClosedLoop:
         # The partner arrived first: over, said.
         assert sync.state is ActionState.COMPLETE
         assert "did not arrive together" in caplog.text
+
+    @pytest.mark.parametrize("final", [10.0, 6.0])
+    def test_a_final_speed_the_limits_cannot_ramp_to_is_warned_about(
+        self, car: _Entity, final: float, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # From rest, 9 m to go in 3 s at 2 m/s²: the ramp at the limit is on
+        # time at 6 m/s, so a final speed of 10 is missed (warned, #4510);
+        # one of 6 is met, on the last tick too.
+        route = RoutingAction("npc1", trajectory=_line(), mode=RoutingMode.POSITION)
+        sync = _arrive(
+            position=CarlaWorldPose(9.0, 0.0, 0.0),
+            final_speed_ms=final,
+            max_deceleration_mps2=4.0,
+            max_speed_ms=15.0,
+        )
+        with caplog.at_level(logging.WARNING):
+            run = _loop(route, sync, car.actor, _partner(start=-30.0), 3.5, point=9.0)
+        assert run.entity_at == pytest.approx(3.0, abs=1.5 * _DT)
+        arrival = [pace for t, pace in run.paces if t == run.entity_at]
+        assert arrival == [pytest.approx(6.0, abs=0.15)]
+        assert sync.state is ActionState.COMPLETE
+        assert "cannot reach its point" not in caplog.text
+        if final == 10.0:
+            assert caplog.text.count("cannot reach its final speed 10.0 m/s") == 1
+            assert "it arrives at about 6." in caplog.text
+        else:
+            assert "cannot reach its final speed" not in caplog.text
 
     def test_a_partner_past_its_point_ends_it(
         self, car: _Entity, caplog: pytest.LogCaptureFixture
