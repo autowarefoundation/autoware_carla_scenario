@@ -286,7 +286,9 @@ lines' names) start hidden in the 3D view, where at a junction they cover
 the scene: **Light labels** shows them, or hides them again, keeping the
 viewer at its time (the run's log converted again,
 `autoware_carla_scenario_rerun.convert(..., traffic_light_labels=...)`; in
-the desktop viewer, their eyes in the blueprint panel do the same).
+the desktop viewer, their eyes in the blueprint panel do the same; a run's
+own recordings show them with
+[`rerun.traffic_light_labels=true`](usage.md#seeing-a-run)).
 **Download .rrd** saves the recording for the desktop viewer
 (`rerun file.rrd`). Editing the document marks the shown run *edited since
 this run*; run it again to see the change.

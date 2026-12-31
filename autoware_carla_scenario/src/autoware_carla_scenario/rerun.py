@@ -192,6 +192,7 @@ class RerunConverter:
     _done: list[RerunConversion]
     _lidar_max_points: Optional[int]
     _cameras: bool
+    _labels: dict[str, bool]
     _lidar_sdk: Any
     _lidar: Any
 
@@ -204,6 +205,7 @@ class RerunConverter:
         lidar_sdk: Any = None,
         cameras: bool = False,
         draw_radius_m: Optional[float] = None,
+        traffic_light_labels: bool = False,
     ) -> None:
         """Args:
         strict: Refuse a log with a record type or a field the converter
@@ -224,6 +226,10 @@ class RerunConverter:
         cameras: Also record each run's camera frames (``rerun.cameras``).
         draw_radius_m: Write only what comes this near the ego's trajectory, m
             (``rerun.draw_radius_m``); ``None`` writes all of it.
+        traffic_light_labels: Show the traffic lights' labels (each light's
+            id and state, and its stop lines' names) in the 3D view when a
+            recording opens (``rerun.traffic_light_labels``); they start
+            hidden otherwise, as the converter draws them by default.
 
         Raises:
             RerunUnavailableError: *converter* is ``None`` and the package
@@ -238,6 +244,7 @@ class RerunConverter:
         if strict:
             check_strict_coverage(self._module)
         self._draw_radius = _draw_radius_argument(draw_radius_m)
+        self._labels = _labels_argument(traffic_light_labels)
         self._lidar_max_points = lidar_max_points
         self._cameras = bool(cameras)
         self._lidar_sdk = None
@@ -327,7 +334,11 @@ class RerunConverter:
         self, trajectory: Path, recording: Path, lidar: Optional[Path] = None
     ) -> Any:
         stats = self._module.convert(
-            str(trajectory), str(recording), strict=self._strict, **self._draw_radius
+            str(trajectory),
+            str(recording),
+            strict=self._strict,
+            **self._draw_radius,
+            **self._labels,
         )
         if lidar is not None and lidar.is_file():
             from .rerun_lidar import merge_into  # noqa: PLC0415
@@ -399,6 +410,16 @@ class RerunConverter:
 
     def __exit__(self, *args: object) -> None:
         self.close()
+
+
+def _labels_argument(traffic_light_labels: bool) -> dict[str, bool]:
+    """The converter's keyword for *traffic_light_labels*; none when they stay
+    hidden, the converter's default (``autoware-carla-scenario-rerun`` 0.5),
+    so that what does not ask for them goes on as it did."""
+    argument: dict[str, bool] = {}
+    if traffic_light_labels:
+        argument["traffic_light_labels"] = True
+    return argument
 
 
 class _InlineExecutor(Executor):
@@ -533,6 +554,7 @@ def convert_outputs(
     jobs: Optional[int] = None,
     overwrite: bool = False,
     draw_radius_m: Optional[float] = None,
+    traffic_light_labels: bool = False,
 ) -> list[RerunConversion]:
     """Convert every trajectory log under *output_dir* (recursively) into a
     recording beside it, *jobs* at a time (all cores when ``None``; never
@@ -549,7 +571,8 @@ def convert_outputs(
     removed, and the sensors in a recording that is replaced are carried over
     into the new one (with the Rerun SDK).  When they cannot be, the
     recording is left as it was and its conversion is ``skipped``, unless
-    *overwrite*.
+    *overwrite*.  The traffic lights' labels start hidden in the recordings'
+    3D view unless *traffic_light_labels* (:class:`RerunConverter`).
 
     Raises:
         RerunUnavailableError: The converter is not installed.
@@ -582,6 +605,7 @@ def convert_outputs(
                     str(converted),
                     strict=strict,
                     **_draw_radius_argument(draw_radius_m),
+                    **_labels_argument(traffic_light_labels),
                 )
             except Exception as exc:  # noqa: BLE001 - reported, not raised
                 conversions.append(_failed(label, path, f"{type(exc).__name__}: {exc}"))
@@ -602,6 +626,7 @@ def convert_outputs(
             strict=strict,
             out_dir=str(scratch),
             **_draw_radius_argument(draw_radius_m),
+            **_labels_argument(traffic_light_labels),
         )
         for entry in entries:
             trajectory = Path(entry["input"])
@@ -672,6 +697,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         help="write only what comes this near the ego's trajectory (all by default)",
     )
     parser.add_argument(
+        "--traffic-light-labels",
+        action="store_true",
+        help="show the traffic lights' labels (ids, states, stop lines' names) "
+        "in the 3D view when a recording opens (hidden by default)",
+    )
+    parser.add_argument(
         "--overwrite",
         action="store_true",
         help="replace a recording holding sensor data (LiDAR, cameras) even "
@@ -714,6 +745,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                         jobs=args.jobs,
                         overwrite=args.overwrite,
                         draw_radius_m=args.draw_radius_m,
+                        traffic_light_labels=args.traffic_light_labels,
                     )
                 )
             except unconvertible as exc:  # reported with the PATH, not raised
