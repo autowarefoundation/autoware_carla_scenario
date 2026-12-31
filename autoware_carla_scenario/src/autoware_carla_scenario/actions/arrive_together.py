@@ -833,7 +833,9 @@ class ArriveTogetherAction(BaseAction):
                 )
                 # Its run goes on at the pace it was left at: judged at the
                 # point all the same.
-                self._judge_arrival(pace, at, left, tick_seconds_or_fixed(world))
+                self._judge_arrival(
+                    pace, at, left, tick_seconds_or_fixed(world), arrived=False
+                )
                 return
         final = self._final(partner_speed)
         if partner_speed < PARTNER_STANDSTILL_MPS:
@@ -1067,11 +1069,14 @@ class ArriveTogetherAction(BaseAction):
             f"{reached:.1f} m/s",
         )
 
-    def _judge_arrival(self, pace: float, at: float, left: float, tick: float) -> None:
+    def _judge_arrival(
+        self, pace: float, at: float, left: float, tick: float, arrived: bool = True
+    ) -> None:
         """Warn, once a run (unless :meth:`_warn_final_speed` has), that the
         entity, at *pace* with *left* metres to its point as its run ends --
-        arrived, or its partner there first -- passes the point off the final
-        speed it was last planned to: by more than
+        *arrived*, or not, its partner there first and the entity due -- passes
+        the point off the final speed it was last planned to, or stops short
+        of it: by more than
         :data:`~._arrival_plan.FINAL_SPEED_SLACK_MPS`, what its ramp at the
         limit gains in a *tick*
         (:data:`~._arrival_plan.FINAL_SPEED_SLACK_TICKS`) and, with a steady
@@ -1084,13 +1089,18 @@ class ArriveTogetherAction(BaseAction):
         within the arrival slack past the point, one held at *min_speed_ms*
         and early, a run shorter than :data:`UNREACHABLE_WARN_S`.  In
         ``FOLLOW`` mode that is the paced profile's speed, not the vehicle's
-        measured one.  Not judged without a final speed, nor once something
-        else has retimed the run.
+        measured one, so only approximately the speed it passes its point
+        at.  A ramp to a standstill that ends short of the point stops the
+        entity there: said, with how far short.  Not judged without a final
+        speed, nor once something else has retimed the run.
 
         The warning says why: a ramp to the final speed not over yet, or --
         where the ramp in force aims elsewhere (a plan braking because it is
         early, a cruise, a partner there first) -- the speed the run was
-        left ramping to, or holding, as the action ended."""
+        left ramping to, or holding, or held at before a launch not begun
+        yet, as the action ended; and that it was held at *min_speed_ms*,
+        early, when it arrived so (not once found due with its point still
+        ahead)."""
         if "final_speed" in self._said:
             return
         aimed = self._aimed
@@ -1109,31 +1119,40 @@ class ArriveTogetherAction(BaseAction):
             slack = max(slack, STEADY_TRIM_FRACTION * final)
         if abs(final - reached) <= slack:
             return
-        if abs(ramp.target - final) <= slack:
+        # How far short of the point a ramp to a standstill stops it.
+        short = 0.0
+        if ramp.stops:
+            short = ramp.distance_at(at) + left - ramp.ramp_distance
+        if ramp.start > at + 1e-9:
+            why = (
+                f"the action left its run held at {ramp.initial:.1f} m/s, its "
+                f"ramp to {ramp.target:.1f} m/s not begun yet, as it ended"
+            )
+        elif abs(ramp.target - final) <= slack:
             why = (
                 f"its ramp to it (max_acceleration {self._max_acceleration} "
                 f"m/s², max_deceleration {self._max_deceleration} m/s²) not "
                 "over yet"
             )
         elif abs(pace - ramp.target) <= 1e-6:
-            why = (
-                f"the action left its run holding {ramp.target:.1f} m/s as it " "ended"
-            )
+            why = f"the action left its run holding {ramp.target:.1f} m/s as it ended"
         else:
             why = (
                 f"the action left its run ramping to {ramp.target:.1f} m/s as "
                 "it ended"
             )
-        if self._held_least:
+        if self._held_least and arrived:
             why = (
                 f"held at min_speed_ms {self._min_speed:g} m/s, it arrives "
                 f"early, {why}"
             )
+        there = f"it arrives at about {reached:.1f} m/s"
+        if short > 0.01:
+            there = f"it stops about {short:.1f} m short of it"
         self._say(
             "final_speed",
             f"'{self._entity_name}' did not reach its final speed "
-            f"{final:.1f} m/s by its point: it arrives at about "
-            f"{reached:.1f} m/s, {why}",
+            f"{final:.1f} m/s by its point: {there}, {why}",
         )
 
     def _begin_steady(

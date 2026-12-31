@@ -1451,6 +1451,75 @@ class TestClosedLoop:
         assert f"left its run ramping to {target:.1f} m/s as it ended" in caplog.text
         assert "not over yet" not in caplog.text
 
+    def test_an_entity_due_with_its_partner_there_first_is_not_said_early(
+        self, car: _Entity, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Floored at min_speed_ms and early at first, but its partner is
+        # within its tolerance with the entity still 33.9 m short and due:
+        # on at 5.7 m/s it passes its point late, so is not said early.
+        route = RoutingAction(
+            "npc1", trajectory=_line(), mode=RoutingMode.POSITION, speed=12.228
+        )
+        sync = _arrive(
+            position=CarlaWorldPose(38.474, 0.0, 0.0),
+            final_speed_ms=10.284,
+            min_speed_ms=5.748,
+            max_acceleration_mps2=2.5,
+            max_deceleration_mps2=3.695,
+            max_speed_ms=15.0,
+            partner_tolerance_m=25.352,
+            lead_time_s=1.064,
+        )
+        with caplog.at_level(logging.WARNING):
+            _loop(
+                route,
+                sync,
+                car.actor,
+                _partner(speed=4.41, start=-4.41 * 6.143),
+                1.0,
+                lambda t: 4.41,
+                point=38.474,
+            )
+        assert "did not arrive together" in caplog.text
+        assert caplog.text.count("did not reach its final speed 10.3 m/s") == 1
+        assert "it arrives at about 5.7 m/s" in caplog.text
+        assert "arrives early" not in caplog.text
+
+    def test_an_entity_left_stopping_short_of_its_point_is_said_to(
+        self, car: _Entity, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Its partner there first (within 32.3 m), the entity 13.2 m short
+        # and braking to a stop: it stops 12.8 m short of its point, which it
+        # never reaches, so does not arrive at 0 m/s.
+        route = RoutingAction(
+            "npc1", trajectory=_line(), mode=RoutingMode.POSITION, speed=6.373
+        )
+        sync = _arrive(
+            position=CarlaWorldPose(23.505, 0.0, 0.0),
+            final_speed_delta_ms=3.289,
+            max_acceleration_mps2=2.088,
+            max_deceleration_mps2=1.897,
+            max_speed_ms=15.0,
+            partner_tolerance_m=32.338,
+            start=ArrivalStart.HOLD,
+        )
+        with caplog.at_level(logging.WARNING):
+            run = _loop(
+                route,
+                sync,
+                car.actor,
+                _partner(speed=5.932, start=-5.932 * 8.201),
+                8.0,
+                lambda t: 5.932,
+                point=23.505,
+            )
+        assert run.entity_at is None
+        assert route._distance == pytest.approx(23.505 - 12.8, abs=0.05)
+        assert "did not arrive together" in caplog.text
+        assert caplog.text.count("did not reach its final speed 9.2 m/s") == 1
+        assert "it stops about 12.8 m short of it" in caplog.text
+        assert "arrives at about" not in caplog.text
+
     @pytest.mark.parametrize(
         ("pace", "point", "eta", "card"),
         [
