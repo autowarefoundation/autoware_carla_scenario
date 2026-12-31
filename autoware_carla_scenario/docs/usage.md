@@ -1564,7 +1564,11 @@ used to fail every case once CARLA had started (#1560).
 (`autoware_carla_scenario.odd.sampler.MAX_SAMPLE_COUNT`): openodd's sampler
 reserves room for every case up front, so a count near `2**32` aborted the
 process and a larger one panicked past `except Exception`, and each case is a
-run of its own (#2975). Any other value is
+run of its own (#2975). `sweep.odd_sample.flaky`'s `perturbations`,
+`draws` and `directions` are capped likewise, at 4096, 1000000 and 100000
+(`autoware_carla_scenario.odd.sampler.FLAKY_LIMITS`): openodd allocates
+(`perturbations` + 1)² doubles per case it assesses, so 100000 aborted the
+process asking for 80 GB (#4541, [ODD](odd.md)). Any other value is
 refused before anything starts, naming the key, on every path: a single run,
 a batch (local or SLURM), a lanelet sweep and `scenario-expand` (which reads
 only `seed` and `sweep.odd_sample`). The driver's and its LiDARs' seeds are

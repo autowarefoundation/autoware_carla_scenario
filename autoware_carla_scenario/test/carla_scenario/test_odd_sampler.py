@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,6 +39,7 @@ from autoware_carla_scenario.odd.probes import (
 )
 from autoware_carla_scenario.odd.controls import validate_controls
 from autoware_carla_scenario.odd.sampler import (
+    FLAKY_LIMITS,
     MAX_SAMPLE_COUNT,
     controls_from_mapping,
     check_sample_settings,
@@ -4152,6 +4154,58 @@ def test_flaky_numeric_strings_are_normalized() -> None:
         "pool": 4,
         "threshold": 0.5,
     }
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("perturbations", 100_000),
+        ("perturbations", 4097),
+        ("perturbations", "100000"),
+        ("perturbations", 1e5),
+        ("draws", 1_000_001),
+        ("draws", 2**62),
+        ("directions", 100_001),
+        ("directions", 10**9),
+    ],
+)
+def test_a_flaky_option_too_large_to_assess_is_refused(field: str, value: Any) -> None:
+    """openodd allocates (perturbations + 1)**2 doubles per assessment, so
+    ``perturbations: 100000`` aborted the process asking for 80 GB (#4541).
+    Refused naming the key, before openodd is handed it."""
+    limit = FLAKY_LIMITS[field]
+    message = (
+        rf"^sweep\.odd_sample\.flaky\.{field} must be a whole number between 0 "
+        rf"and {limit}, got "
+    )
+    raw = {"count": 1, "flaky": {field: value}}
+    with pytest.raises(ValueError, match=message):
+        sample_flaky(raw)
+    with pytest.raises(ValueError, match=message):
+        check_sample_settings(raw)
+    with pytest.raises(ValueError, match=message):
+        search_from_config(raw, odd=_weather_odd())
+    config = OmegaConf.create({"sweep": {"odd_sample": raw}})
+    with pytest.raises(ValueError, match=message):
+        expand_config(config, [])
+
+
+def test_the_flaky_limits() -> None:
+    """Far above openodd's defaults (32 perturbations, 256 draws, 16
+    directions) and each taken; ``pool`` and ``coverage_depth`` cost no
+    memory held at once and keep the machine integer's range (#4541)."""
+    assert FLAKY_LIMITS == {
+        "pool": sys.maxsize,
+        "coverage_depth": sys.maxsize,
+        "draws": 1_000_000,
+        "directions": 100_000,
+        "perturbations": 4096,
+    }
+    taken = {
+        field: float(limit) if limit < 2**53 else limit
+        for field, limit in FLAKY_LIMITS.items()
+    }
+    assert sample_flaky({"flaky": taken}) == FLAKY_LIMITS
 
 
 def test_huge_sweep_key_is_reported_as_an_unknown_setting() -> None:

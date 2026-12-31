@@ -2111,7 +2111,15 @@ flaky search. A switch is read as `tire_friction`'s is, so `"true"`, `1`,
 `"false"` and `0` mean what they say, and anything else that is not a
 mapping is refused. The mapping's other fields are `FlakySearch`'s:
 `pool`, `coverage_depth`, `threshold`, `epsilon`, `perturbations`, `draws`
-and `directions`. The space holds every parameter of a case: the attributes
+and `directions`. The whole-number ones are refused, naming the key, before
+anything is drawn, above what openodd can assess a case with
+(`autoware_carla_scenario.odd.sampler.FLAKY_LIMITS`; openodd's default in
+brackets): `perturbations` at most 4096 (32), `draws` at most 1000000 (256),
+`directions` at most 100000 (16), `pool` and `coverage_depth` at most
+`sys.maxsize`. openodd allocates (`perturbations` + 1)² doubles per case it
+assesses, so `perturbations: 100000` asked for 80 GB and aborted the process
+(#4541); 4096 is some 0.4 GB and ten seconds an assessment, and a search
+makes `pool` of them per case it explores. The space holds every parameter of a case: the attributes
 drawn, the weather effects' quantiles, and where in its range the grip and
 the visibility are (`quantile(tire_friction_quantile)`,
 `quantile(visibility_quantile)`), so two cases alike but for their grip are
