@@ -177,7 +177,7 @@ says how to collect it by hand.
 | `wait` | `--submission K` | the submission to follow, by its index (`slurm/submissions/<K>.json`; `0` is the first); default: the latest |
 | `wait` | `--poll-seconds S` | seconds between two polls of `squeue`; default: the batch's `launcher.poll_seconds`. Below 0.1 is taken as 0.1, a negative number is refused |
 | `resubmit` | `--failed` | also the cases that ran and failed (not the invalid ones) |
-| `resubmit` | `--cases a,b` | these cases instead, by label (`name#k`) or by 0-based manifest index (`0` is `name#1`, unlike the 1-based labels and `--resume-from`); a case named twice runs once |
+| `resubmit` | `--cases a,b` | these cases instead, by label (`name`, or `name#k` for a scenario with several cases) or by the case's position in the batch, counted from 0 (labels count per scenario, from 1); a case named twice runs once |
 | `resubmit` | `--array-parallelism K` | at most this many tasks at once (at least 1); default: the batch's `launcher.array_parallelism` |
 | `resubmit` | `--cases-per-task N` | cases a task runs (at least 1); default: the batch's `launcher.cases_per_task` |
 | `resubmit` | `--wait`, `--no-wait` | follow the new submission until it ends and collect, or submit and exit; default: the batch's `launcher.wait`. With nothing to resubmit, it collects at once, but only with an explicit `--wait` (and not with `--dry-run`) |
@@ -255,7 +255,7 @@ unrecorded whatever gate record is at its stem (#2418, [gate](gate.md)).
 one and those that raised on every attempt (`ERROR`); `--failed` adds the ones that ran and
 failed, but not the invalid ones (`INVALID`: an invalid condition ended them,
 so they neither passed nor failed, and the sweeper never retries one either,
-#4446); `--cases a,b` names them (labels, or 0-based manifest indices; a case named twice runs
+#4446); `--cases a,b` names them (labels, or positions in the batch counted from 0; a case named twice runs
 once, and an invalid one runs again so), and `--array-parallelism`/`--cases-per-task` change how they are
 spread. A case run again replaces its earlier files: before it runs, the task
 removes every output of its stem (`run_outputs`), its T4 dataset directory

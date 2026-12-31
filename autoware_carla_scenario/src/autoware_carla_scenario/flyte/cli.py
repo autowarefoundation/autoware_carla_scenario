@@ -306,8 +306,8 @@ def _parser() -> argparse.ArgumentParser:
     resubmit.add_argument(
         "--cases",
         default=None,
-        help="these cases instead, a,b (labels, or 0-based manifest indices: "
-        "0 is name#1)",
+        help="these cases instead, a,b (labels, or positions in the batch "
+        "counted from 0; labels count per scenario, from 1)",
     )
     resubmit.add_argument(
         "--cases-per-task",
