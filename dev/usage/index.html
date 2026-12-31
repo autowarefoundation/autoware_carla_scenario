@@ -5662,6 +5662,21 @@ TCP ports, integers within 1-65535; any other value (<code>0</code>, <code>70000
 is refused before anything starts. <code>server.port</code> has no default to fall back
 on, so <code>server.port=null</code> is refused too; <code>traffic_manager.port=null</code> (and
 <code>traffic.options.port=null</code>) is the TrafficManager's default port, <code>8100</code>.</p>
+<p><code>server.port=auto</code> gives the run ports of its own, for runs side by side on
+one machine. A run on a fixed port starts a server there only when none
+answers, and otherwise runs on the one that does: two runs at once on the
+defaults share one simulator and one TrafficManager port, and both fail.
+With <code>auto</code> the run takes a slot of consecutive ports from 20000 that no
+other run of yours holds and none of whose ports is in use, as a <a href="../slurm/#ports">SLURM
+task</a> does, and holds it until it ends. Its server (and
+CARLA's streaming and secondary ports), its TrafficManager
+(<code>traffic_manager.port</code> and the traffic backend's) and the bridges it hosts
+(<code>autoware.address</code>, <code>driver.bridge.address</code>) move there, and a server of its
+own starts on the slot. A batch's cases share one slot. The run's log names
+the ports (<code>server.port=auto: this run's ports are ...</code>). A document's
+preview on mini-carla (<code>autoware_carla_scenario.authoring.preview --backend
+mini_carla</code>) runs so; one in-process, as the editor's Run, listens on no
+port.</p>
 <p>A key that a block does not take is refused before anything starts, naming
 it, the closest key it takes and the keys it does take
 (<code>Error: server.cooldown_second is no server setting, got 0 (did you mean
@@ -8314,7 +8329,7 @@ its first case's config, so a later case's would be ignored (#3572, #3573,</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 10:17:04 UTC"><span class="timeago" datetime="2026-12-31T10:17:04+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 10:17:04 UTC">2026-12-31</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 10:51:06 UTC"><span class="timeago" datetime="2026-12-31T10:51:06+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 10:51:06 UTC">2026-12-31</span>
   </span>
 
     
