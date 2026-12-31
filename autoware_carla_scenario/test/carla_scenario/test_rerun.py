@@ -1535,6 +1535,123 @@ def test_the_converter_gets_the_radius_only_when_there_is_one(tmp_path: Path) ->
     assert calls == [{"strict": False}, {"strict": False, "draw_radius_m": 100.0}]
 
 
+def test_the_traffic_light_labels_are_asked_for_only_when_shown(
+    tmp_path: Path,
+) -> None:
+    """#3614: the labels start hidden, the converter's default, so a
+    converter is asked to show them only by ``traffic_light_labels``."""
+    calls: list[dict] = []
+
+    class _Module:
+        @staticmethod
+        def convert(jsonl: str, out: str, **kwargs: object) -> dict:
+            calls.append(kwargs)
+            Path(out).write_bytes(b"rrd")
+            return {}
+
+    log = tmp_path / "Case.trajectory.jsonl"
+    log.write_text("")
+    for labels in (False, True):
+        with RerunConverter(
+            converter=_Module(), traffic_light_labels=labels
+        ) as converter:
+            converter.submit(log, "Case")
+    assert calls == [{"strict": False}, {"strict": False, "traffic_light_labels": True}]
+
+
+def test_traffic_light_labels_are_shown_when_a_case_asking_for_recordings_sets_it() -> (
+    None
+):
+    from autoware_carla_scenario.examples import run
+
+    from .test_video_removed import _shipped
+
+    plain = _shipped(["rerun.enabled=true"])
+    shown = _shipped(["rerun.enabled=true", "rerun.traffic_light_labels=true"])
+    off = _shipped(["rerun.enabled=false", "rerun.traffic_light_labels=true"])
+    assert plain.rerun.traffic_light_labels is False
+    with patch.object(run, "RerunConverter") as converter:
+        run.build_rerun_converter(plain)
+        converter.assert_called_once_with(strict=False)
+        converter.reset_mock()
+        # One converter serves the batch: one case asking shows them.
+        run.build_rerun_converter(plain, shown)
+        converter.assert_called_once_with(strict=False, traffic_light_labels=True)
+        converter.reset_mock()
+        # A case asking for no recording asks for no labels either.
+        run.build_rerun_converter(plain, off)
+        converter.assert_called_once_with(strict=False)
+
+
+def test_traffic_light_labels_that_are_no_switch_are_refused_before_anything_runs() -> (
+    None
+):
+    from autoware_carla_scenario.examples import run
+
+    from .test_video_removed import _shipped
+
+    bad = _shipped(["rerun.enabled=true", "rerun.traffic_light_labels=shown"])
+    with pytest.raises(ValueError, match=r"rerun\.traffic_light_labels"):
+        run._check_batch_writer_settings([bad])
+    with (
+        patch.object(run, "RerunConverter"),
+        pytest.raises(ValueError, match=r"rerun\.traffic_light_labels"),
+    ):
+        run.build_rerun_converter(bad)
+
+
+class _LabelsModule:
+    """A converter recording the keywords of each call."""
+
+    class ConversionError(RuntimeError):
+        pass
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def convert(self, jsonl: str, out: str, **kwargs: object) -> dict:
+        self.calls.append(kwargs)
+        Path(out).write_bytes(b"rrd")
+        return {}
+
+    def convert_dir(self, output_dir: str, **kwargs: Any) -> list[dict]:
+        self.calls.append({k: v for k, v in kwargs.items() if k != "out_dir"})
+        entries = []
+        for log in sorted(Path(output_dir).rglob("*.trajectory.jsonl")):
+            out = Path(kwargs["out_dir"]) / (
+                log.name[: -len(".trajectory.jsonl")] + ".rrd"
+            )
+            out.write_bytes(b"rrd")
+            entries.append({"ok": True, "input": str(log), "output": str(out)})
+        return entries
+
+
+def test_converting_a_finished_run_again_shows_the_labels_when_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _LabelsModule()
+    monkeypatch.setitem(sys.modules, "autoware_carla_scenario_rerun", fake)
+    log = tmp_path / "A.trajectory.jsonl"
+    log.write_text("{}\n")
+    # Each converted afresh: no recording to carry sensors over from.
+    for labels in (False, True):
+        [conversion] = convert_outputs(log, traffic_light_labels=labels)
+        assert conversion.ok
+        recording_path(log).unlink()
+    assert fake.calls == [
+        {"strict": False},
+        {"strict": False, "traffic_light_labels": True},
+    ]
+    fake.calls.clear()
+    convert_outputs(tmp_path, jobs=1)
+    recording_path(log).unlink()
+    assert main([str(tmp_path), "--jobs", "1", "--traffic-light-labels"]) == 0
+    assert fake.calls == [
+        {"jobs": 1, "strict": False},
+        {"jobs": 1, "strict": False, "traffic_light_labels": True},
+    ]
+
+
 # ---------------------------------------------------------------------------
 # The strict-coverage decision and the failed recordings of a batch's cases,
 # moved into the checked rerun_report (#2364)

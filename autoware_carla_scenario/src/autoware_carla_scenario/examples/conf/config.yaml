@@ -55,6 +55,11 @@ rerun:
   # traffic lights and other actors. A large map makes a recording heavy and its
   # 3D view crowded. null writes all of it.
   draw_radius_m: null
+  # Show the traffic lights' labels (each light's id and state, and its stop
+  # lines' names) in the 3D view when a recording opens. They start hidden, as
+  # near a junction they cover the vehicles; their eyes in the viewer's
+  # blueprint panel turn them on either way.
+  traffic_light_labels: false
   # Also record the LiDAR sweeps the ego's driver policy gets, in the world
   # frame, into {Scenario}.rrd (written to {Scenario}.sensors.rrd during the run
   # and merged in once the log is converted). Needs the Rerun SDK:

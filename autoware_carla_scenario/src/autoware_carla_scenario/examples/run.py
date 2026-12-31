@@ -2221,6 +2221,8 @@ def build_rerun_converter(*cfgs: DictConfig) -> RerunConverter | None:
     those asking, 0 being all), and with ``rerun.cameras`` its camera frames.
     ``rerun.draw_radius_m`` is the largest of those asking for recordings; one
     of them without it means no limit, since one converter serves the batch.
+    The traffic lights' labels are shown when any of those sets
+    ``rerun.traffic_light_labels``, and start hidden otherwise.
 
     Called before anything runs, so a run asking for recordings without the
     ``rerun`` extra installed, or with a ``rerun.lidar_max_points`` that is not
@@ -2257,6 +2259,11 @@ def build_rerun_converter(*cfgs: DictConfig) -> RerunConverter | None:
         sensors["lidar_max_points"] = 0 if 0 in lidar else max(lidar)
     if cameras:
         sensors["cameras"] = True
+    if any(
+        enabled and _switch(cfg, "rerun", "traffic_light_labels")
+        for cfg, (enabled, _) in zip(cfgs, settings)
+    ):
+        sensors["traffic_light_labels"] = True
     radii = [
         _rerun_draw_radius(cfg) for cfg, (enabled, _) in zip(cfgs, settings) if enabled
     ]
@@ -3316,7 +3323,8 @@ def _check_batch_writer_settings(configs: list[DictConfig]) -> None:
     are ignored, :func:`warn_if_later_writers`, #2791) -- without the extras
     those need, which
     :func:`check_run_extras` asks for.  And every case's switches
-    (``rerun.enabled``, ``.strict``, ``.lidar`` and ``.cameras``,
+    (``rerun.enabled``, ``.strict``, ``.lidar``, ``.cameras`` and
+    ``.traffic_light_labels``,
     ``t4.enabled``, ``t4scene.enabled``): true or false, or a spelling of
     either (:func:`_switch`), so that ``rerun.enabled=ture`` is refused in
     one line before anything runs, whichever case of the batch sets it
@@ -3331,6 +3339,7 @@ def _check_batch_writer_settings(configs: list[DictConfig]) -> None:
             _rerun_draw_radius(cfg)
         _switch(cfg, "rerun", "lidar")
         _switch(cfg, "rerun", "cameras")
+        _switch(cfg, "rerun", "traffic_light_labels")
         _switch(cfg, "t4", "enabled")
         for key in ("enabled", "lidar", "cameras"):
             _switch(cfg, "t4scene", key)
@@ -5286,7 +5295,15 @@ CONFIG_BLOCK_KEYS: dict[str, frozenset[str]] = {
     ),
     "background_traffic.sink": frozenset({"constraints", "stop_after_seconds"}),
     "rerun": frozenset(
-        {"enabled", "strict", "draw_radius_m", "lidar", "lidar_max_points", "cameras"}
+        {
+            "enabled",
+            "strict",
+            "draw_radius_m",
+            "traffic_light_labels",
+            "lidar",
+            "lidar_max_points",
+            "cameras",
+        }
     ),
     "t4": frozenset({"enabled", "max_distance_m", "workers", "mcap"}),
     "t4scene": frozenset(
