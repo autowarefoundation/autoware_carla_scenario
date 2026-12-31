@@ -1795,3 +1795,122 @@ class TestRelativeToASelector:
             clear_selected()
 
         assert vehicle.commanded == pytest.approx([30.0, 20.0, 30.0])
+
+
+class TestSpeedCap:
+    """A speed cap (``SpeedCapAction``) keeps the vehicle no faster than the
+    reference's speed plus its delta, capping the target the speed cards
+    commanded, after them each tick."""
+
+    @staticmethod
+    def _tick(world: object, *actions: object, at: float) -> None:
+        for action in actions:
+            action.tick(world, at)  # type: ignore[attr-defined]
+
+    def test_it_caps_the_target_and_gives_it_back(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        from autoware_carla_scenario.actions.speed_cap import SpeedCapAction
+        from autoware_carla_scenario.entity.commanded_speed import clear_commanded
+
+        lead = _reference(10.0)
+        world = _FakeWorld(vehicle, lead)
+        speed = SetSpeedAction(entity_name="npc1", target_speed_kmh=40.0)
+        cap = SpeedCapAction(entity_name="npc1", relative_to="ego", delta_kmh=7.2)
+        try:
+            self._tick(world, speed, cap, at=0.0)
+            self._tick(world, speed, cap, at=0.1)
+            lead.speed_kmh = 50.0
+            self._tick(world, speed, cap, at=0.2)
+            self._tick(world, speed, cap, at=0.3)
+        finally:
+            clear_commanded()
+
+        # 40 commanded, capped at 17.2 while the lead drives 10; the lead
+        # faster than the target: 40 again, once.
+        assert vehicle.commanded == pytest.approx([40.0, 17.2, 17.2, 40.0])
+        # The speed card completed as an immediate change does.
+        assert speed.state is ActionState.COMPLETE
+
+    def test_a_later_speed_card_sets_the_target_it_caps(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        from autoware_carla_scenario.actions.speed_cap import SpeedCapAction
+        from autoware_carla_scenario.entity.commanded_speed import clear_commanded
+
+        world = _FakeWorld(vehicle, _reference(30.0))
+        first = SetSpeedAction(entity_name="npc1", target_speed_kmh=20.0)
+        cap = SpeedCapAction(entity_name="npc1", relative_to="ego")
+        try:
+            self._tick(world, first, cap, at=0.0)
+            second = SetSpeedAction(
+                entity_name="npc1", target_speed_kmh=60.0, overrides=True
+            )
+            self._tick(world, second, cap, at=0.1)
+        finally:
+            clear_commanded()
+
+        assert vehicle.commanded == pytest.approx([20.0, 60.0, 30.0])
+
+    def test_nothing_is_capped_without_a_reference_or_a_target(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        from autoware_carla_scenario.actions.speed_cap import SpeedCapAction
+        from autoware_carla_scenario.entity.commanded_speed import clear_commanded
+
+        cap = SpeedCapAction(entity_name="npc1", relative_to="ego")
+        try:
+            # No target commanded: the driver's own speed is left alone.
+            self._tick(_FakeWorld(vehicle, _reference(5.0)), cap, at=0.0)
+            # A target, and no reference in the scene.
+            speed = SetSpeedAction(entity_name="npc1", target_speed_kmh=40.0)
+            self._tick(_FakeWorld(vehicle), speed, cap, at=0.1)
+        finally:
+            clear_commanded()
+
+        assert vehicle.commanded == pytest.approx([40.0])
+
+    def test_it_holds_a_rate_limited_change_short_of_arriving(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        """Held below its target, the change does not arrive: as a vehicle
+        held up by traffic."""
+        from autoware_carla_scenario.actions.speed_cap import SpeedCapAction
+        from autoware_carla_scenario.entity.commanded_speed import clear_commanded
+
+        world = _FakeWorld(vehicle, _reference(10.0))
+        speed = SetSpeedAction(
+            entity_name="npc1", target_speed_kmh=40.0, rate_kmh_s=100.0
+        )
+        cap = SpeedCapAction(entity_name="npc1", relative_to="ego", delta_kmh=7.2)
+        try:
+            for tick in range(20):
+                self._tick(world, speed, cap, at=tick * 0.1)
+                vehicle.speed_kmh = vehicle.commanded[-1]
+        finally:
+            clear_commanded()
+
+        assert vehicle.speed_kmh == pytest.approx(17.2)
+        assert speed.state is ActionState.RUNNING
+
+    def test_it_takes_no_control(self) -> None:
+        from autoware_carla_scenario.actions.speed_cap import SpeedCapAction
+
+        assert (
+            SpeedCapAction(entity_name="npc1", relative_to="ego")._control_claims()
+            == []
+        )
+
+    @pytest.mark.parametrize(
+        ("kwargs", "message"),
+        [
+            ({"delta_kmh": math.nan}, "delta_kmh must be finite"),
+            ({"factor": -1.0}, "factor must be finite"),
+            ({"factor": True}, "factor must be finite"),
+        ],
+    )
+    def test_bad_numbers_are_refused(self, kwargs: dict, message: str) -> None:
+        from autoware_carla_scenario.actions.speed_cap import SpeedCapAction
+
+        with pytest.raises(ValueError, match=message):
+            SpeedCapAction(entity_name="npc1", relative_to="ego", **kwargs)

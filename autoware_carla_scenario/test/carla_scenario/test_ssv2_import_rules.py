@@ -480,7 +480,12 @@ def test_a_vehicle_added_during_the_run_drives_at_the_limit_once_in() -> None:
         and a.trigger is not None
         and a.trigger.type == "action_state"
     ]
-    assert {a.type for a in after} == {"set_speed", "routing", "vehicle_parameters"}
+    assert {a.type for a in after} == {
+        "set_speed",
+        "routing",
+        "vehicle_parameters",
+        "speed_cap",
+    }
     for a in after:
         assert a.trigger is not None
         assert a.trigger.params == {"action": spawn.id, "state": "completeState"}
@@ -671,3 +676,34 @@ def test_a_lane_change_beside_a_lanelet_ahead_crosses_that_far_on() -> None:
         geometry.length(lanelet) - s + 10.0, abs=1e-3
     )
     assert "lane_change_length_m" not in action.params
+
+
+def test_every_vehicle_follows_the_vehicle_ahead_as_ssv2_s_do() -> None:
+    from autoware_carla_scenario.ssv2.convert import (
+        SSV2_CLOSING_KMH,
+        SSV2_LOOK_AHEAD_M,
+        SSV2_LOOK_AHEAD_S,
+    )
+
+    c = _convert(_base())
+    (selector,) = c.document.selectors
+    assert selector.id == "ahead_of_npc"
+    assert selector.pick.type == "nearest_ahead" and selector.pick.of == "npc"
+    assert selector.where is not None
+    leaves = [n for n in selector.where.walk() if not n.children]
+    assert {n.type for n in leaves} == {"entity_distance", "time_headway"}
+    assert sorted(
+        n.params["distance"] for n in leaves if n.type == "entity_distance"
+    ) == list(SSV2_LOOK_AHEAD_M)
+    assert [n.params["seconds"] for n in leaves if n.type == "time_headway"] == [
+        SSV2_LOOK_AHEAD_S
+    ]
+    (cap,) = [a for a in c.document.actions if a.type == "speed_cap"]
+    assert cap.actor == "npc" and cap.trigger is None
+    assert cap.params == {"relative_to": "ahead_of_npc", "delta_kmh": SSV2_CLOSING_KMH}
+    assert validate_document(c.document).errors == ()
+
+
+def test_the_following_converts_the_same_every_time() -> None:
+    first = _convert(_base()).document.to_yaml_dict()
+    assert _convert(_base()).document.to_yaml_dict() == first

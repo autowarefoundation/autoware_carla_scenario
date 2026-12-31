@@ -41,6 +41,7 @@ from ..entity_role import (
     clear_selected,
     resolve_selected,
 )
+from .commanded_speed import clear_commanded
 from ..traffic.driven import BackendDriven
 from .pedestrian_entity import PedestrianEntity
 
@@ -202,3 +203,4 @@ def clear_entities() -> None:
     _VEHICLES.clear()
     _PEDESTRIANS.clear()
     clear_selected()
+    clear_commanded()

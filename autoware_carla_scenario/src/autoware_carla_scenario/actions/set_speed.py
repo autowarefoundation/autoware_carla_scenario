@@ -16,6 +16,7 @@ from ..conditions.composition.base import CompositionCondition, entity_axes
 from ..conditions.composition.distance_measure import _box_centre, half_extent_along
 from ..conditions.composition.speed import SpeedCondition
 from ..conditions.entity_existence import find_present_actor_by_role_name
+from ..entity.commanded_speed import command_speed
 from ..entity.registry import fail_if_pedestrian, find_vehicle_entity
 from ..entity_role import EntityRole
 from ..kinematics import Vector3
@@ -642,7 +643,7 @@ class SetSpeedAction(BaseAction):
         target_kmh: float = found
 
         if self._rate_kmh_s is None:
-            entity.set_desired_speed(world, target_kmh)
+            command_speed(entity, world, self._entity_name, target_kmh)
             if self._awaits is not None:
                 # Commanded: nothing more to wait for, so the run ends on this
                 # tick's check (or the next, from the trigger) as an absolute
@@ -682,7 +683,7 @@ class SetSpeedAction(BaseAction):
             # would leave an intermediate target in force forever whenever
             # `rate_kmh_s * delta_seconds` is smaller than the band -- a brake
             # to a stop would complete while still commanding a crawl.
-            entity.set_desired_speed(world, target_kmh)
+            command_speed(entity, world, self._entity_name, target_kmh)
             self._commanded_kmh = target_kmh
             return
 
@@ -699,7 +700,7 @@ class SetSpeedAction(BaseAction):
         lead = step + max(_LEAD_MIN_KMH, _LEAD_FRACTION * now_kmh)
         walked = min(max(walked, now_kmh - lead), now_kmh + lead)
         self._commanded_kmh = walked
-        entity.set_desired_speed(world, walked)
+        command_speed(entity, world, self._entity_name, walked)
 
     def _closing_cap_kmh(
         self, world: "carla.World", entity: BackendDriven, now_kmh: float

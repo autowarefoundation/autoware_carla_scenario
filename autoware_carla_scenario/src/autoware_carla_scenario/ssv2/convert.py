@@ -100,6 +100,14 @@ _WALK_AHEAD_M = 300.0
 #: backend's own gap closes to 8.4 m, spread 2.1 m.
 SSV2_FOLLOW_GAP_M = 5.0
 
+#: How much faster than the vehicle ahead an ssv2 vehicle closes on it, km/h:
+#: behavior_tree_plugin's FollowFrontEntityAction ``speed_step``, 2 m/s.
+SSV2_CLOSING_KMH = 7.2
+#: How far ahead an ssv2 vehicle looks for one to follow: its speed times
+#: this, s, within :data:`SSV2_LOOK_AHEAD_M` (``ActionNode::getHorizon``).
+SSV2_LOOK_AHEAD_S = 5.0
+SSV2_LOOK_AHEAD_M = (20.0, 50.0)
+
 #: How far on ssv2's way straight on a vehicle with no route is routed.
 _STRAIGHT_ROUTE_M = 2000.0
 
@@ -441,6 +449,45 @@ _Trigger = Union["ConditionNode", None, _Never]
 # ---------------------------------------------------------------- the translation
 
 
+def _look_ahead(entity_id: str) -> dict[str, Any]:
+    """The condition a vehicle *entity_id* is ahead within ssv2's look-ahead
+    of: within the short distance, or within the time and the long one."""
+    near, far = SSV2_LOOK_AHEAD_M
+
+    def within(metres: float) -> dict[str, Any]:
+        return {
+            "type": "entity_distance",
+            "params": {
+                "source": entity_id,
+                "target": "$candidate",
+                "rule": "less_than",
+                "distance": metres,
+            },
+        }
+
+    return {
+        "type": "any",
+        "children": [
+            within(near),
+            {
+                "type": "all",
+                "children": [
+                    {
+                        "type": "time_headway",
+                        "params": {
+                            "entity": entity_id,
+                            "target": "$candidate",
+                            "rule": "less_than",
+                            "seconds": SSV2_LOOK_AHEAD_S,
+                        },
+                    },
+                    within(far),
+                ],
+            },
+        ],
+    }
+
+
 def _snake(name: str, used: set[str], fallback: str) -> str:
     """A lower_snake_case id for *name*, unique among *used*."""
     base = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name)
@@ -498,6 +545,8 @@ class _Translation:
         self._autoware_driven: set[str] = set()
         self.models: dict[str, "Entity"] = {}
         self.actions: list[Any] = []
+        #: The document's entity selectors (:meth:`_following`).
+        self.selectors: list[Any] = []
         self.pass_conditions: list["ConditionNode"] = []
         self.fail_conditions: list["ConditionNode"] = []
         self.action_ids: dict[str, list[str]] = {}
@@ -634,6 +683,7 @@ class _Translation:
             timeout_seconds=timeout,
             map=MapRef(**self._map()),
             entities=entities,
+            selectors=self.selectors,
             actions=self.actions,
             assertions=Assertions.model_validate(
                 {"pass": self.pass_conditions, "fail": self.fail_conditions}
@@ -1357,9 +1407,11 @@ class _Translation:
         self._stories()
         self._added_speeds()
         self._follow_gaps()
+        self._following()
 
     def _reset(self) -> None:
         self.actions, self.pass_conditions, self.fail_conditions = [], [], []
+        self.selectors = []
         self._used_action_ids = set()
         self.action_ids, self.event_ids = {}, {}
         self.element_ids = {}
@@ -1591,6 +1643,66 @@ class _Translation:
                 "Storyboard",
                 f"vehicles keep {SSV2_FOLLOW_GAP_M:g} m to the vehicle ahead, "
                 "ssv2's margin behind a vehicle it follows",
+            )
+
+    def _following(self) -> None:
+        """Every vehicle follows the vehicle ahead of it as ssv2's do
+        (behavior_tree_plugin's FollowFrontEntityAction): within its
+        look-ahead -- :data:`SSV2_LOOK_AHEAD_S` at its speed, between
+        :data:`SSV2_LOOK_AHEAD_M` -- it closes on the nearest vehicle ahead in
+        its lane at :data:`SSV2_CLOSING_KMH` more than that one, and drives
+        at its own speed with none.  Written as an entity selector of that
+        vehicle (``ahead_of_<id>``) and a ``speed_cap`` at it, which caps
+        whatever speed the scenario commands; the margin it keeps is
+        :meth:`_follow_gaps`'.  A vehicle added during the run follows once
+        it is in."""
+        from ..authoring.models import ActionNode, EntitySelector  # noqa: PLC0415
+
+        spawned = {a.actor: a for a in self.actions if a.type == "spawn"}
+        taken = {e.id for e in self.entities.values()}
+        given = False
+        for name, entity in self.entities.items():
+            model = self.models.get(entity.id)
+            if entity.kind != "vehicle" or model is None:
+                continue
+            spawn = spawned.get(entity.id) if model.spawn.hidden else None
+            if model.spawn.hidden and spawn is None:
+                continue
+            selector_id = _snake(f"ahead_of_{entity.id}", taken, "ahead")
+            self.selectors.append(
+                EntitySelector.model_validate(
+                    {
+                        "id": selector_id,
+                        "title": f"the vehicle ahead of {name}, as ssv2 sees it",
+                        "kinds": ["ego", "vehicle", "motorcycle", "bicycle"],
+                        "where": _look_ahead(entity.id),
+                        "pick": {"type": "nearest_ahead", "of": entity.id},
+                    }
+                )
+            )
+            self.actions.append(
+                ActionNode(
+                    id=self._action_id(f"{name}_follows"),
+                    type="speed_cap",
+                    title=f"ssv2's following ({name})",
+                    actor=entity.id,
+                    params={
+                        "relative_to": selector_id,
+                        "delta_kmh": SSV2_CLOSING_KMH,
+                    },
+                    trigger=None
+                    if spawn is None
+                    else _node("action_state", action=spawn.id, state="completeState"),
+                )
+            )
+            given = True
+        if given:
+            self.info(
+                "Storyboard",
+                "vehicles follow the vehicle ahead as ssv2's do: within "
+                f"{SSV2_LOOK_AHEAD_S:g} s ({SSV2_LOOK_AHEAD_M[0]:g}-"
+                f"{SSV2_LOOK_AHEAD_M[1]:g} m) they close on it at "
+                f"{SSV2_CLOSING_KMH:g} km/h more than it (a speed cap)",
             )
 
     def _added_speeds(self) -> None:
@@ -3233,7 +3345,14 @@ def _without_condition_ids(value: Any, inside: bool = False) -> Any:
             out[key] = _without_condition_ids(
                 sub,
                 inside
-                or key in ("trigger", "assertions", "condition", "advance_conditions"),
+                or key
+                in (
+                    "trigger",
+                    "assertions",
+                    "condition",
+                    "advance_conditions",
+                    "where",
+                ),
             )
         return out
     if isinstance(value, list):

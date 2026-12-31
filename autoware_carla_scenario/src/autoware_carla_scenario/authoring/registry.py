@@ -3648,6 +3648,55 @@ register_action_spec(
 
 register_action_spec(
     ActionSpec(
+        type_id="speed_cap",
+        title="Speed Cap",
+        category="Vehicle / Motion",
+        builder="build_speed_cap_action",
+        target="..actions:SpeedCapAction",
+        visual_kind="continuous",
+        fields=(
+            FieldSpec(
+                name="relative_to",
+                label="Relative to",
+                kind="entity",
+                default=None,
+                help=(
+                    "The entity whose speed caps the vehicle's: a selector "
+                    "follows whichever it picks each tick."
+                ),
+            ),
+            FieldSpec(
+                name="delta_kmh",
+                label="Delta",
+                kind="number",
+                default=0.0,
+                required=False,
+                unit="km/h",
+                help="Added to its speed (times the factor); the cap.",
+            ),
+            FieldSpec(
+                name="factor",
+                label="Factor",
+                kind="number",
+                minimum=0.0,
+                default=1.0,
+                required=False,
+                help="Its speed is multiplied by this before the delta is added.",
+            ),
+        ),
+        description=(
+            "Keep a vehicle no faster than another entity's speed, times a "
+            "factor, plus a delta, from when the card fires until the end: "
+            "it caps whatever speed the speed cards command, and takes no "
+            "control of its own.  With a selector of the vehicle ahead, the "
+            "vehicle closes on it at the delta more and keeps its own speed "
+            "with none ahead."
+        ),
+    )
+)
+
+register_action_spec(
+    ActionSpec(
         type_id="set_relative_speed",
         title="Set Relative Speed",
         category="Vehicle / Motion",
