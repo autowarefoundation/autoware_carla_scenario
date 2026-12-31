@@ -7,7 +7,7 @@ their real sensors and buses would deliver: CAN frames, a GNSS receiver's
 output, a LiDAR's UDP packets, camera frames. It initializes and finalizes the
 ECUs around each scenario, and hands what they command back to the run, which
 drives the ego with it. The ECU traffic goes through
-[hilspy](https://github.com/hakuturu583/hilspy) (a Rust core with a thin
+[hilspy](https://github.com/autowarefoundation/hilspy) (a Rust core with a thin
 Python layer).
 
 ```mermaid
@@ -157,7 +157,7 @@ The virtual devices the bridge writes to must exist before it opens them: a
 `can://vcan0` device needs the interface `vcan0`, a `v4l2:///dev/video10`
 camera the v4l2loopback device `/dev/video10`. `--setup` creates them from the
 configuration: it derives the variables of
-[hilspy](https://github.com/hakuturu583/hilspy)'s ansible playbooks (shipped in
+[hilspy](https://github.com/autowarefoundation/hilspy)'s ansible playbooks (shipped in
 the hilspy wheel, `hilspy/ansible/`, from hilspy 0.17) from the `devices`, and
 runs them on this PC through
 [ansible-runner](https://docs.ansible.com/projects/runner/en/latest/). They need a
@@ -431,16 +431,30 @@ Septentrio receiver streams SBF:
 gnss:
   url: tcp://0.0.0.0:28784?listen
   codec: sbf
+  options: {epoch: 0.1}        # date each block with its epoch's time of week
   messages:
     - name: PVTGeodetic
       period: 0.1
       fields: {mode: 4, latitude: $latitude_rad, longitude: $longitude_rad,
                height: $altitude, vn: $velocity_north, ve: $velocity_east,
                vu: $velocity_up}
+    - name: PosCovGeodetic
+      period: 0.1
+      fields: {mode: 4, cov_latlat: 0.0025, cov_lonlon: 0.0025, cov_hgthgt: 0.01}
     - name: AttEuler
       period: 0.1
       fields: {heading: $heading, pitch: $pitch, roll: $roll}
 ```
+
+`septentrio_gnss_driver` publishes a `NavSatFix` only from a `PVTGeodetic`
+and a `PosCovGeodetic` of the same time of week (`tow`), so stream both at
+the same period. The sbf codec's `epoch` option (seconds) rounds each block's
+defaulted `tow` down to a multiple of it, as a receiver dates the blocks of
+one epoch; without it, blocks sent a moment apart can carry `tow`s a
+millisecond apart (likeliest on the wall clock), and the driver publishes no
+fix for those epochs. It pairs them only with `septentrio_receiver_type: gnss`
+and `publish.navsatfix` on. The covariances are in m² (here a 5 cm
+horizontal, 10 cm vertical standard deviation).
 
 or NMEA on a serial port:
 
@@ -532,7 +546,7 @@ front_camera:
   the HTTP command API the Seyond SDK and ROS driver ask a sensor before they
   read packets (versions, frame rate, UDP ports, the angle table), so they
   read the bridge's stream as a live sensor ([hilspy's
-  README](https://github.com/hakuturu583/hilspy#lidar-hesai-velodyne-seyond-cepton)):
+  README](https://github.com/autowarefoundation/hilspy#lidar-hesai-velodyne-seyond-cepton)):
 
   ```yaml
   lidar_front:
@@ -998,7 +1012,7 @@ follows the period from the last revolution sent.
 ### Sensors rendered by carla_canvas
 
 `canvas: canvas.yaml` has
-[carla_canvas](https://github.com/hakuturu583/carla_canvas) render the
+[carla_canvas](https://github.com/autowarefoundation/carla_canvas) render the
 bridge's cameras and LiDARs (3D Gaussian splatting, or any renderer behind its
 gRPC protocol) instead of the CARLA server. The bridge points typesafe_carla's
 sensor plugin at carla_canvas before anything listens, as `canvas.config`

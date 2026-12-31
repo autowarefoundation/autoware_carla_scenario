@@ -1544,7 +1544,11 @@ route search's counts are ([Logical Scenarios](logical_scenarios.md)). The
 upper bound is what the simulators take: CARLA's pedestrian seed is a 32-bit
 unsigned integer and SUMO's `--seed` a 32-bit signed one, so a larger seed
 used to fail every case once CARLA had started (#1560).
-`sweep.odd_sample.count` is a whole number of at least 1. Any other value is
+`sweep.odd_sample.count` is a whole number from 1 to 100000
+(`autoware_carla_scenario.odd.sampler.MAX_SAMPLE_COUNT`): openodd's sampler
+reserves room for every case up front, so a count near `2**32` aborted the
+process and a larger one panicked past `except Exception`, and each case is a
+run of its own (#2975). Any other value is
 refused before anything starts, naming the key, on every path: a single run,
 a batch (local or SLURM), a lanelet sweep and `scenario-expand` (which reads
 only `seed` and `sweep.odd_sample`). The driver's and its LiDARs' seeds are
@@ -2811,7 +2815,7 @@ See [External Driver Interface](driver_interface.md) for the full reference.
 
 ### Rendering sensors with carla_canvas
 
-[carla_canvas](https://github.com/hakuturu583/carla_canvas) renders cameras and
+[carla_canvas](https://github.com/autowarefoundation/carla_canvas) renders cameras and
 LiDARs behind the CARLA API instead of the CARLA server: a configuration file
 names a renderer service (3D Gaussian splatting, a LiDAR world model such as
 [LidarVerse](https://github.com/hakuturu583/lidarverse), ...) and the sensor

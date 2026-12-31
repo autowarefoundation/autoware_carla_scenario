@@ -100,7 +100,9 @@ def test_a_lane_change_is_one_by_its_target_lane_over_its_distance() -> None:
     change = next(a for a in c.document.actions if a.type == "lane_change")
     assert change.actor == "npc"
     assert change.params["direction"] == "left"
-    assert change.params["lane_change_length_m"] == pytest.approx(20.0)
+    # Crossing from halfway along ssv2's 20 m, where ssv2 crosses the line.
+    assert change.params["start_after_m"] == pytest.approx(10.0)
+    assert "lane_change_length_m" not in change.params
     # ssv2 has no overriding: a new lateral or speed command takes over.
     assert change.overrides is True
 

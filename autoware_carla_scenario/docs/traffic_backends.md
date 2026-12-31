@@ -1578,7 +1578,7 @@ so a batch can tell such runs apart.
 **The network** is the world's own road network. The backend takes the
 OpenDRIVE the world runs (the file the run installed, or
 `world.get_map().to_opendrive()`), converts it with
-[roadgen](https://github.com/hakuturu583/hdmap_generator) into netconvert's
+[roadgen](https://github.com/autowarefoundation/roadgen) into netconvert's
 plain-XML input and builds it with netconvert. The result is cached under
 `$XDG_CACHE_HOME/autoware_carla_scenario/sumo/` (`~/.cache/autoware_carla_scenario/sumo/`
 when `XDG_CACHE_HOME` is unset), keyed by the OpenDRIVE as roadgen is given it

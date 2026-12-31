@@ -565,6 +565,119 @@ def test_every_vehicle_keeps_ssv2_s_distance_to_the_vehicle_ahead() -> None:
     assert validate_document(c.document).errors == ()
 
 
+def _lane_change_on_reaching(
+    lane: int, s: float, target: int, distance: float = 20.0
+) -> dict[str, Any]:
+    """A scenario where npc changes to lanelet *target* over *distance* as
+    it reaches lanelet *lane* at *s*."""
+    change = {
+        "PrivateAction": {
+            "LateralAction": {
+                "LaneChangeAction": {
+                    "LaneChangeActionDynamics": {
+                        "dynamicsDimension": "distance",
+                        "dynamicsShape": "cubic",
+                        "value": distance,
+                    },
+                    "LaneChangeTarget": {"AbsoluteTargetLane": {"value": str(target)}},
+                }
+            }
+        }
+    }
+    reach = _condition(
+        {
+            "ByEntityCondition": {
+                "TriggeringEntities": {
+                    "triggeringEntitiesRule": "any",
+                    "EntityRef": [{"entityRef": "npc"}],
+                },
+                "EntityCondition": {
+                    "ReachPositionCondition": {
+                        "Position": {
+                            "LanePosition": {
+                                "roadId": "",
+                                "laneId": str(lane),
+                                "s": s,
+                                "offset": 0,
+                            }
+                        },
+                        "tolerance": 1,
+                    }
+                },
+            }
+        }
+    )
+    tree = _base()
+    _story(tree)["Act"].append(
+        _act("change", "npc", [_event("change", [reach], change)])
+    )
+    return tree
+
+
+def _lane_change_of(c: Conversion) -> Any:
+    (action,) = [a for a in c.document.actions if a.type == "lane_change"]
+    return action
+
+
+def test_a_lane_change_to_the_lanelet_reached_keeps_it() -> None:
+    c = _convert(_lane_change_on_reaching(183, 20.0, 183))
+    assert _errors(c) == []
+    action = _lane_change_of(c)
+    # On it as it fires: no lane change, one under way taken over.
+    assert action.params == {"direction": "keep"}
+    assert action.overrides is True
+    assert validate_document(c.document).errors == ()
+
+
+def test_a_lane_change_beside_a_lanelet_ahead_crosses_that_far_on() -> None:
+    from autoware_carla_scenario.ssv2.convert import _Geometry, _side_of
+
+    geometry = _Geometry(NISHISHINJUKU)
+    graph = geometry.graph("a test")
+    for lanelet in geometry.lanelet_map("a test").laneletLayer:
+        following = list(graph.following(lanelet, False))
+        beside_here = {
+            int(n.id)
+            for n in (
+                graph.left(lanelet),
+                graph.adjacentLeft(lanelet),
+                graph.right(lanelet),
+                graph.adjacentRight(lanelet),
+            )
+            if n is not None
+        }
+        if len(following) != 1 or beside_here:
+            continue
+        nxt = following[0]
+        side = next(
+            (
+                (name, n)
+                for name, n in (
+                    ("left", graph.left(nxt) or graph.adjacentLeft(nxt)),
+                    ("right", graph.right(nxt) or graph.adjacentRight(nxt)),
+                )
+                if n is not None
+            ),
+            None,
+        )
+        if side is not None:
+            break
+    else:
+        raise AssertionError("no lanelet with a lane beside the next one only")
+    name, target = side
+    assert _side_of(graph, nxt, int(target.id)) == name
+    s = min(2.0, geometry.length(lanelet) / 2)
+    c = _convert(_lane_change_on_reaching(int(lanelet.id), s, int(target.id)))
+    assert _errors(c) == []
+    action = _lane_change_of(c)
+    assert action.params["direction"] == name
+    # To the next lanelet's start, then half ssv2's 20 m.
+    assert action.params["start_after_m"] == pytest.approx(
+        geometry.length(lanelet) - s + 10.0, abs=1e-3
+    )
+    assert "lane_change_length_m" not in action.params
+
+
 def test_every_vehicle_follows_the_vehicle_ahead_as_ssv2_s_do() -> None:
     from autoware_carla_scenario.ssv2.convert import (
         SSV2_CLOSING_KMH,

@@ -251,6 +251,40 @@ def _check_control(
                     f"expected a mapping of bucket label -> value, got {shown(spec['values'])}",
                 )
             )
+        else:
+            out.extend(_huge_values(spec["values"], f"{base}.values"))
+    return out
+
+
+def _too_large_for_float(value: Any) -> bool:
+    """Whether *value* is an integer (not a boolean) a float cannot hold."""
+    return isinstance(value, int) and not isinstance(value, bool) and not _finite(value)
+
+
+def _huge_values(values: Mapping[Any, Any], path: str) -> list[ControlDiagnostic]:
+    """The entries of a knob's ``values`` that openodd reads with ``float()``
+    but a float cannot hold: a bucket label (a numeric label is read as a
+    number), a value, or an end of a ``[low, high]`` range that is an integer
+    too large for a float, which openodd refuses with a bare
+    ``OverflowError`` (#2975)."""
+    out: list[ControlDiagnostic] = []
+    for label, value in values.items():
+        if _too_large_for_float(label):
+            out.append(
+                ControlDiagnostic(
+                    f"{path}.{_name(label)}",
+                    f"expected a bucket label a float can hold, got {shown(label)}",
+                )
+            )
+            continue
+        ends = list(value) if isinstance(value, (list, tuple)) else [value]
+        if any(_too_large_for_float(v) for v in ends):
+            out.append(
+                ControlDiagnostic(
+                    f"{path}.{_name(label)}",
+                    f"expected a value a float can hold, got {shown(value)}",
+                )
+            )
     return out
 
 

@@ -522,6 +522,29 @@ def reference_lane_pose_of(pose: CarlaWorldPose) -> Lanelet2Pose:
     )
 
 
+def lanelet_ahead(
+    lanelet_map: LaneletMap,
+    routing_graph: RoutingGraph,
+    at: Lanelet2Pose,
+    count: int,
+) -> Optional[tuple[int, float]]:
+    """The lanelet *count* lanelets on from the one at *at*, and how far it
+    is to its start, m: straight on at each fork (the turn least, as
+    :func:`advance_along_lane` goes); ``None`` where the lane ends first.
+    ``count`` 0 is the lanelet at *at*, 0 m on."""
+    lanelet = lanelet_map.laneletLayer[at.lanelet_id]
+    ahead = -float(at.s)
+    for _step in range(count):
+        ahead += _length(lanelet)
+        following = _straightest(
+            routing_graph.following(lanelet, False), _end_heading(lanelet), ahead=True
+        )
+        if following is None:
+            return None
+        lanelet = following
+    return int(lanelet.id), max(0.0, ahead)
+
+
 #: The most lanelets :func:`lane_between` walks from one pose to the next.
 LANE_PATH_MAX_LANELETS = 16
 #: How much longer than the straight line between them (a factor, plus

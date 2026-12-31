@@ -674,6 +674,11 @@ _DIRECTIONS: tuple[SelectOption, ...] = (
     SelectOption("left", "Left"),
     SelectOption("right", "Right"),
 )
+#: A lane change's choices: a side, or the lane the vehicle is on.
+_LANE_CHOICES: tuple[SelectOption, ...] = (
+    *_DIRECTIONS,
+    SelectOption("keep", "Keep lane"),
+)
 
 #: How the editor labels each of ``route.model.PLACEMENT_SIDES``.
 _SIDE_LABELS: dict[str, str] = {
@@ -1277,7 +1282,24 @@ register_action_spec(
                 label="Direction",
                 kind="select",
                 default="left",
-                options=_DIRECTIONS,
+                options=_LANE_CHOICES,
+                help=(
+                    "Keep lane: no lane change; overriding, one under way is "
+                    "dropped."
+                ),
+            ),
+            FieldSpec(
+                name="lanelets_ahead",
+                label="Lanelets ahead",
+                kind="int",
+                minimum=0,
+                default=0,
+                required=False,
+                help=(
+                    "Cross beside the lanelet this many on from the one it is "
+                    "on, straight on at forks; Start after counts from there. "
+                    "0: beside the one it is on."
+                ),
             ),
             FieldSpec(
                 name="start_after_m",

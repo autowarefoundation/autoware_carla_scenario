@@ -1256,56 +1256,87 @@ class _Translation:
             int(lanelet.id), round(s, 3), v.number(attr(body, "offset", "0")), heading
         )
 
-    def _direction_to(self, actor: Optional[str], target: int, path: str) -> str:
-        """``left`` or ``right``: the side lanelet *target* is on, beside the
-        lane the actor spawned on or one it drives on to (within 300 m)."""
+    def _lane_change_to(
+        self,
+        actor: Optional[str],
+        target: int,
+        base: Optional[tuple[int, float]],
+        path: str,
+    ) -> tuple[str, float]:
+        """How a lane change to lanelet *target* reads relative to the lane:
+        ``(side, ahead_m)`` -- the side of the lanelet whose start is that far
+        on, straight on at each fork, from where the actor is when it fires --
+        or ``("keep", 0.0)`` on *target* already.
+
+        Where it is when it fires is *base*, read off a trigger of reaching a
+        place on its lane (:func:`_place_reached`); otherwise where it spawns.
+        Relative, it keeps its meaning wherever a sweep puts the scenario."""
         entity = self.entities.get(actor or "")
         model = self.models.get(entity.id) if entity else None
-        if model is None or not model.spawn.lanelet_id:
+        # Where it fires is known only from the place its trigger has it reach;
+        # from where it spawns, it may have changed lanes since.
+        placed = base is not None
+        if base is None and model is not None and model.spawn.lanelet_id:
+            s = model.spawn.s.value
+            base = (
+                int(model.spawn.lanelet_id),
+                float(s) if isinstance(s, (int, float)) else 0.0,
+            )
+        if base is None:
             raise Unsupported(
                 f"a lane change to lanelet {target} by {actor}, whose lane is unknown"
             )
+        others = [t for t in self._lane_change_targets(actor or "") if t != target]
+        if base[0] == target and (placed or not others):
+            self.info(path, f"{actor} is on lanelet {target} as it fires: it keeps it")
+            return "keep", 0.0
         graph = self.geometry.graph(f"a lane change to lanelet {target}")
-        start = self.geometry.lanelet(model.spawn.lanelet_id, "a lane change")
-        frontier, seen = [(start, 0.0)], {start.id}
-        # The lanes its other lane changes send it to: a lane change may
-        # take it back from one of them.
-        later = []
-        for other in self._lane_change_targets(actor or ""):
-            if other == target or other in seen:
-                continue
-            try:
-                later.append(self.geometry.lanelet(other, "a lane change"))
-            except Unsupported:
-                continue
-            seen.add(other)
-        while frontier:
-            lanelet, distance = frontier.pop(0)
+        lanelet = self.geometry.lanelet(base[0], "a lane change")
+        ahead, count, seen = -base[1], 0, {int(lanelet.id)}
+        while True:
             side = _side_of(graph, lanelet, target)
             if side is not None:
-                if lanelet.id != start.id:
+                if count:
                     self.info(
                         path,
                         f"lanelet {target} is to the {side} of lanelet {lanelet.id}, "
-                        f"{distance:.0f} m on from where {actor} spawns",
+                        f"which begins {max(0.0, ahead):.1f} m on: it crosses from "
+                        "there",
                     )
-                return side
-            length = self.geometry.length(lanelet)
-            for following in graph.following(lanelet, False):
-                if following.id not in seen and distance + length < 300.0:
-                    seen.add(following.id)
-                    frontier.append((following, distance + length))
-        for lanelet in later:
-            side = _side_of(graph, lanelet, target)
+                return side, max(0.0, ahead)
+            ahead += self.geometry.length(lanelet)
+            following = list(graph.following(lanelet, False))
+            if not following or ahead > _LANE_CHANGE_REACH_M:
+                break
+            straight = [
+                ll
+                for ll in following
+                if TURN_DIRECTION_TAG in ll.attributes
+                and ll.attributes[TURN_DIRECTION_TAG] == "straight"
+            ]
+            lanelet = (straight or following)[0]
+            if int(lanelet.id) in seen:
+                break
+            seen.add(int(lanelet.id))
+            count += 1
+        # The lanes its other lane changes send it to: one may take it back
+        # from there, the lane it is on by then.
+        for other in others:
+            try:
+                beside = self.geometry.lanelet(other, "a lane change")
+            except Unsupported:
+                continue
+            side = _side_of(graph, beside, target)
             if side is not None:
                 self.info(
                     path,
-                    f"lanelet {target} is to the {side} of lanelet {lanelet.id}, "
+                    f"lanelet {target} is to the {side} of lanelet {other}, "
                     f"which another lane change of {actor} takes it to",
                 )
-                return side
+                return side, 0.0
         raise Unsupported(
-            f"lanelet {target} is beside no lane {actor} drives on from lanelet {start.id}"
+            f"lanelet {target} is beside no lane {actor} drives on straight from "
+            f"lanelet {base[0]}"
         )
 
     def _lane_change_targets(self, actor: str) -> list[int]:
@@ -2169,7 +2200,8 @@ class _Translation:
                 ):
                     raise Unsupported(f"{actor} is not an entity the document drives")
                 actor_id = entity.id
-            type_, params, gates = self._action(action, actor, path)
+            simplified = _simplify(trigger)
+            type_, params, gates = self._action(action, actor, path, simplified)
         except Unsupported as why:
             self.error(path, f"left out: {why}")
             return None
@@ -2181,7 +2213,7 @@ class _Translation:
             title=f"{name} ({actor})" if actor else name,
             actor=actor_id,
             params=params,
-            trigger=(simplified := _simplify(trigger)),
+            trigger=simplified,
             advance_conditions=gates,
             phase="init" if phase == "init" and simplified is None else "pre_tick",
             # ssv2: a new speed, lane change or route takes over from the one
@@ -2220,7 +2252,11 @@ class _Translation:
         return None
 
     def _action(
-        self, action: Node, actor: Optional[str], path: str
+        self,
+        action: Node,
+        actor: Optional[str],
+        path: str,
+        trigger: Optional["ConditionNode"] = None,
     ) -> tuple[str, dict[str, Any], list[Any]]:
         v = self.values
         walking_speed = action.get("__walking_speed")
@@ -2236,7 +2272,7 @@ class _Translation:
         if kind == "LateralAction":
             inner_kind, inner = choice(body)
             if inner_kind == "LaneChangeAction":
-                return self._lane_change(inner, actor, path)
+                return self._lane_change(inner, actor, trigger, path)
             raise Unsupported(f"a {inner_kind}")
         if kind == "RoutingAction":
             inner_kind, inner = choice(body)
@@ -2358,15 +2394,28 @@ class _Translation:
         raise Unsupported(f"a {target_kind or 'missing'} speed target")
 
     def _lane_change(
-        self, inner: Node, actor: Optional[str], path: str
+        self,
+        inner: Node,
+        actor: Optional[str],
+        trigger: Optional["ConditionNode"],
+        path: str,
     ) -> tuple[str, dict[str, Any], list[Any]]:
         v = self.values
         target_kind, target = choice(child(inner, "LaneChangeTarget"))
         params: dict[str, Any] = {}
         if target_kind == "AbsoluteTargetLane":
-            params["direction"] = self._direction_to(
-                actor, int(v.number(attr(target, "value"))), path
+            entity = self.entities.get(actor or "")
+            side, ahead = self._lane_change_to(
+                actor,
+                int(v.number(attr(target, "value"))),
+                _place_reached(trigger, entity.id if entity else None),
+                path,
             )
+            params["direction"] = side
+            if side == "keep":
+                return "lane_change", params, []
+            if ahead:
+                params["start_after_m"] = round(ahead, 3)
         elif target_kind == "RelativeTargetLane":
             if (self._safe_text(attr(target, "entityRef")) or "") != actor:
                 raise Unsupported("a lane change relative to another entity's lane")
@@ -2384,7 +2433,23 @@ class _Translation:
         if dimension == "distance" and attr(dynamics, "value") is not None:
             length = v.quantity(attr(dynamics, "value"))
             if not (isinstance(length, float) and length <= 0):
-                params["lane_change_length_m"] = length
+                # ssv2 crosses the lane line halfway along its lane change,
+                # and turns back one taken over before then.  The traffic
+                # backend's crossing, once started, is not taken back: it
+                # starts there instead, so one taken over before is dropped.
+                before = float(params.get("start_after_m", 0.0))
+                params["start_after_m"] = (
+                    round(before + length / 2, 3)
+                    if isinstance(length, float)
+                    else f"${{{before:g} + ({length[2:-1]}) / 2}}"
+                    if before
+                    else f"${{({length[2:-1]}) / 2}}"
+                )
+                self.info(
+                    path,
+                    "the lane change crosses from halfway along its distance, "
+                    "where ssv2's crosses the lane line",
+                )
         elif dimension == "time":
             self.info(
                 path, "a lane change over a time takes the length the backend takes"
@@ -3168,6 +3233,34 @@ class _Translation:
             f" ${name} is {actual.value} throughout",
         )
         return _always(holds)
+
+
+#: How far straight on a lane change's target is looked for, m.
+_LANE_CHANGE_REACH_M = 300.0
+
+
+def _place_reached(
+    trigger: Optional["ConditionNode"], entity_id: Optional[str]
+) -> Optional[tuple[int, float]]:
+    """``(lanelet_id, s)`` of a place on its lane *entity_id* reaches as
+    *trigger* fires -- a ``distance`` to it, alone, in an ``all`` or held by
+    a ``sticky`` -- or ``None``."""
+    if trigger is None or entity_id is None:
+        return None
+    if trigger.type == "distance":
+        p = trigger.params
+        if p.get("entity") == entity_id and isinstance(p.get("lanelet_id"), int):
+            s = p.get("s", 0.0)
+            return int(p["lanelet_id"]), float(s) if isinstance(
+                s, (int, float)
+            ) else 0.0
+        return None
+    if trigger.type in ("all", "sticky"):
+        for each in trigger.children:
+            found = _place_reached(each, entity_id)
+            if found is not None:
+                return found
+    return None
 
 
 def _side_of(graph: Any, lanelet: Any, target: int) -> Optional[str]:

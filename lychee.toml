@@ -59,6 +59,11 @@ exclude_path = [
     "commonroad_metrics/tests/",
     "stl_driver/tests/",
     "examples/scenario_package_template/tests/",
+    # maps.source's comments spell out the URL shapes its redaction handles
+    # (``https://u:p/q@h``, ``https://h:https://g/o@v``, ``https://TOKEN@g``):
+    # placeholders, not links. Some do not parse as URLs, and lychee reports
+    # those before any URL exclude applies, so the file is excluded here.
+    "autoware_carla_scenario/src/autoware_carla_scenario/maps/source\\.py$",
 ]
 
 # GitHub token (set via environment variable GITHUB_TOKEN)
