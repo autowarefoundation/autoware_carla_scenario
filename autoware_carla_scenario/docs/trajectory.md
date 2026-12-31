@@ -756,7 +756,13 @@ there first -- so it is exact whatever the plan: a ramp that fits but leaves
 the entity within the 0.5 m arrival slack of its point (on a final speed of 0,
 passing it still moving at up to about `sqrt(2 a 0.5)`), a plan held up by
 `min_speed_ms` that arrives early and above its final speed (said as early
-too, and the warning says it was held), a run shorter than a second. The
+too, and the warning says it was held, in a steady state as well), a run
+shorter than a second. In `follow` mode it is the speed of the paced profile,
+not the vehicle's measured speed. The warning says why: a ramp to the final
+speed not over yet, or, where the ramp the run was left on aims elsewhere (a
+plan braking because the entity is early, say, or one cut short as the
+partner arrives first), the speed the run was left ramping to or holding as
+the action ended. The
 same misses are let pass: what the ramp at the limit gains in a tick, 0.1
 m/s, and with a steady state its 1 % trim. A run something else retimes is
 not judged. An entity no

@@ -487,6 +487,9 @@ class ArriveTogetherAction(BaseAction):
     # point is judged by on arrival.
     _flown: Optional[SpeedRamp]
     _aimed: Optional[float]
+    # Whether that pace was held at min_speed_ms, early (a floored plan, or
+    # a steady state begun early).
+    _held_least: bool
     _speeds: list[tuple[float, float, float]]
     _said: set[str]
 
@@ -699,6 +702,7 @@ class ArriveTogetherAction(BaseAction):
         self._committed = None
         self._flown = None
         self._aimed = None
+        self._held_least = False
         self._speeds = []
         self._said = set()
         self._velocities.clear()
@@ -915,6 +919,7 @@ class ArriveTogetherAction(BaseAction):
         self._committed = SpeedRamp(at + plan.delay, pace, plan.target, plan.rate)
         self._flown = self._committed
         self._aimed = None if final is None else min(max(final, 0.0), self._max_speed)
+        self._held_least = plan.floored
         self._watch_reach(plan, at, left, eta, pace)
 
     def _average_speed(self, at: float, measured: float, left: float) -> float:
@@ -1075,10 +1080,17 @@ class ArriveTogetherAction(BaseAction):
         The speed is the one this action last paced the run at (its plan's,
         or its steady state's, ramp), *left* metres on (back, once past the
         point; on, within *tolerance_m* of it or short of it, as the run goes
-        on at that pace) -- exact, whatever plan it was: one whose ramp ends within the
-        arrival slack past the point, one held at *min_speed_ms* and early,
-        a run shorter than :data:`UNREACHABLE_WARN_S`.  Not judged without a
-        final speed, nor once something else has retimed the run."""
+        on at that pace) -- exact, whatever plan it was: one whose ramp ends
+        within the arrival slack past the point, one held at *min_speed_ms*
+        and early, a run shorter than :data:`UNREACHABLE_WARN_S`.  In
+        ``FOLLOW`` mode that is the paced profile's speed, not the vehicle's
+        measured one.  Not judged without a final speed, nor once something
+        else has retimed the run.
+
+        The warning says why: a ramp to the final speed not over yet, or --
+        where the ramp in force aims elsewhere (a plan braking because it is
+        early, a cruise, a partner there first) -- the speed the run was
+        left ramping to, or holding, as the action ended."""
         if "final_speed" in self._said:
             return
         aimed = self._aimed
@@ -1097,18 +1109,26 @@ class ArriveTogetherAction(BaseAction):
             slack = max(slack, STEADY_TRIM_FRACTION * final)
         if abs(final - reached) <= slack:
             return
-        plan = self._plan
-        why = (
-            f"its ramp to it (max_acceleration {self._max_acceleration} m/s², "
-            f"max_deceleration {self._max_deceleration} m/s²) not over yet"
-        )
-        if not self._steady and plan is not None:
-            last: ArrivalPlan = plan
-            if last.floored:
-                why = (
-                    f"held at min_speed_ms {self._min_speed:g} m/s, it arrives "
-                    f"early, {why}"
-                )
+        if abs(ramp.target - final) <= slack:
+            why = (
+                f"its ramp to it (max_acceleration {self._max_acceleration} "
+                f"m/s², max_deceleration {self._max_deceleration} m/s²) not "
+                "over yet"
+            )
+        elif abs(pace - ramp.target) <= 1e-6:
+            why = (
+                f"the action left its run holding {ramp.target:.1f} m/s as it " "ended"
+            )
+        else:
+            why = (
+                f"the action left its run ramping to {ramp.target:.1f} m/s as "
+                "it ended"
+            )
+        if self._held_least:
+            why = (
+                f"held at min_speed_ms {self._min_speed:g} m/s, it arrives "
+                f"early, {why}"
+            )
         self._say(
             "final_speed",
             f"'{self._entity_name}' did not reach its final speed "
@@ -1170,6 +1190,7 @@ class ArriveTogetherAction(BaseAction):
         self._committed = None
         self._flown = SpeedRamp(at, pace, kept, rate)
         self._aimed = min(max(final, 0.0), self._max_speed)
+        self._held_least = early
         self._kept_final = kept
         if settle <= 0.0:
             # Still ramping at the limit to the final speed: said if it is
