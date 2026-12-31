@@ -181,6 +181,47 @@ def test_a_goal_route_stops_its_vehicle_at_the_goal(
     assert action.state is ActionState.COMPLETE
 
 
+def test_a_route_whose_vehicle_is_destroyed_mid_run_ends(
+    car: tuple[_Car, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The TrafficManager destroyed the vehicle under the run: its handle
+    raises nothing, but reads a default snapshot at the origin, and only
+    ``is_alive`` says it is gone.  The run ends there, once, rather than
+    pace a vehicle that is not there (#4498)."""
+    from autoware_carla_scenario.actions.base import control_holder
+    from autoware_carla_scenario.control_domain import ControlDomain
+
+    vehicle, to_carla_world = car
+    action = RoutingAction(
+        "npc1", Lanelet2Pose(_LANELET, 60.0), speed=10.0, stop_at_goal=True
+    )
+    world: Any = SimpleNamespace(
+        get_snapshot=lambda: SimpleNamespace(
+            timestamp=SimpleNamespace(delta_seconds=_DT)
+        )
+    )
+    elapsed = 0.0
+    for s in (10, 15, 20):
+        point = to_carla_world(Lanelet2Pose(_LANELET, float(s)))
+        vehicle.location.x, vehicle.location.y = point.x, point.y
+        action.tick(world, elapsed)
+        elapsed += _DT
+    assert action.state is ActionState.RUNNING
+    vehicle.actor.is_alive = False
+    vehicle.location.x, vehicle.location.y, vehicle.location.z = 0.0, 0.0, 0.0
+    sent = len(vehicle.speeds)
+    with caplog.at_level("WARNING"):
+        for _ in range(3):
+            action.tick(world, elapsed)
+            elapsed += _DT
+    gone = [r for r in caplog.records if "is gone" in r.getMessage()]
+    assert len(gone) == 1
+    assert len(vehicle.speeds) == sent
+    assert action.state is ActionState.COMPLETE
+    for domain in (ControlDomain.LONGITUDINAL, ControlDomain.LATERAL):
+        assert control_holder("npc1", domain, elapsed) is None
+
+
 def test_a_goal_route_not_to_stop_at_ends_at_once(car: tuple[_Car, Any]) -> None:
     """Without stop_at_goal, as before: the route is handed over and the run
     ends, with no path planned."""

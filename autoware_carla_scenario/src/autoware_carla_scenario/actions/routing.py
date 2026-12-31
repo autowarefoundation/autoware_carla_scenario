@@ -47,7 +47,7 @@ from ..entity.pedestrian_entity import DEFAULT_WALKING_SPEED_MPS, PedestrianEnti
 from ..entity.registry import find_pedestrian_entity, find_vehicle_entity
 from ..entity_role import EntityRole
 from ..enum_settings import bool_setting, enum_setting
-from ..traffic.base import entity_actor_gone
+from ..traffic.base import actor_destroyed, entity_actor_gone
 from ..traffic.driven import BackendDriven
 from ..traffic.final_approach import lane_changes
 from ..trajectory.model import (
@@ -1160,6 +1160,12 @@ class RoutingAction(TrajectoryRun):
             return
         planned: ResolvedTrajectory = path
         paced: RoutePacer = pacer
+        if actor_destroyed(actor):
+            # Destroyed by the TrafficManager: its handle raises nothing but
+            # reads a default snapshot at the origin, so only is_alive says
+            # it is gone (#4498).
+            self._vehicle_gone()
+            return
         try:
             location = actor.get_transform().location
         except RuntimeError:

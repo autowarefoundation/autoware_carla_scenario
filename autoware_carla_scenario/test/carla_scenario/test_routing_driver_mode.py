@@ -2653,6 +2653,7 @@ def test_a_driven_vehicle_at_its_route_end_stops_if_asked(
     action._pacer = RoutePacer("npc1", "driver", [], 1.0, 0.0)
     vehicle.finish_at = lambda world, points: True  # type: ignore[attr-defined]
     at_end = SimpleNamespace(
+        is_alive=True,
         get_transform=lambda: SimpleNamespace(location=SimpleNamespace(x=20.0, y=0.0)),
         get_speed_limit=lambda: 50.0,
     )
@@ -2678,6 +2679,7 @@ def _standing_at(x: float):  # noqa: ANN202
     from types import SimpleNamespace
 
     return SimpleNamespace(
+        is_alive=True,
         get_transform=lambda: SimpleNamespace(location=SimpleNamespace(x=x, y=0.0)),
         get_speed_limit=lambda: 50.0,
         get_world=lambda: _WORLD,
@@ -2756,6 +2758,7 @@ def test_a_vehicle_stopping_at_its_goal_is_driven_there_exactly(
 
     def at(x: float):
         return SimpleNamespace(
+            is_alive=True,
             get_transform=lambda: SimpleNamespace(location=SimpleNamespace(x=x, y=0.0)),
             get_speed_limit=lambda: 50.0,
         )
