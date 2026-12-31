@@ -162,9 +162,10 @@ class RendererDataBuilder:
         self._walker_ids: set[int] = set()
         # Whether unseen_actor_ids has warned that CARLA failed it.
         self._warned_unseen = False
-        # The road users already warned of for a heading that is not finite,
-        # which are left out (#4584): logged once each.
-        self._warned_heading: set[int] = set()
+        # The road users already warned of for a pose that is not finite -- a
+        # yaw (#4584) or a location (#4586) -- which are left out: logged once
+        # each.
+        self._warned_pose: set[int] = set()
         # What hides road users besides one another: the map's static
         # background, where it has one.
         self._background = (
@@ -182,7 +183,7 @@ class RendererDataBuilder:
         velocity is measured across runs."""
         self._walkers.clear()
         self._walker_ids.clear()
-        self._warned_heading.clear()
+        self._warned_pose.clear()
 
     def build(
         self,
@@ -411,9 +412,10 @@ class RendererDataBuilder:
 
         Poses carry yaw only.  A policy reads this quaternion to orient the
         actor's bounding box in the ground plane, which roll and pitch do not
-        affect for a road user on a road.  One whose yaw is not finite has no
-        pose and is left out, with a warning once per road user (#4584); the
-        rest of the ground truth is sent as usual.
+        affect for a road user on a road.  One whose yaw (#4584) or location --
+        its x, y or z (#4586) -- is not finite has no pose and is left out,
+        with a warning once per road user; the rest of the ground truth is
+        sent as usual.
 
         The position is the centre of the bounding box, as the field's name
         says and a policy reads it (stl_driver's ``forecast_actors`` takes it
@@ -492,9 +494,10 @@ class RendererDataBuilder:
         from another point of the ego to another of the road user; one ruled
         unseen beyond the scene's reach is not in the scene anyway.
 
-        A road user whose yaw is not finite is left out here as :meth:`build`
-        leaves it out: it is no candidate, so neither seen nor unseen (the
-        T4Scene leaves its row out too, its rotation not being finite).
+        A road user whose yaw or location is not finite is left out here as
+        :meth:`build` leaves it out: it is no candidate, so neither seen nor
+        unseen (the T4Scene leaves its row out too, its rotation or position
+        not being finite).
 
         Walkers' velocities are not measured: :meth:`build` measures them,
         between its own calls.  If CARLA fails to answer, every road user
@@ -515,11 +518,9 @@ class RendererDataBuilder:
             within = [
                 candidate
                 for candidate in candidates
-                # As _candidates bounds them (NaN is within).
-                if not float(
-                    np.linalg.norm(candidate.pose.position - ego_pose.position)
-                )
-                > horizon
+                # As _candidates bounds them.
+                if float(np.linalg.norm(candidate.pose.position - ego_pose.position))
+                <= horizon
             ]
             seen = {int(candidate.actor.id) for candidate in self._seen(within)}
             if len(within) < len(candidates):
@@ -578,9 +579,18 @@ class RendererDataBuilder:
                 walker_velocity = self._walkers.walker(
                     actor, elapsed, transform.location
                 )
+            # No pose has a location that is not finite: that road user alone
+            # is left out, with a warning, before the height and distance
+            # checks below -- NaN passes both, and an infinity would be
+            # dropped by them without a word (#4586).
+            location = transform.location
+            x, y, z = float(location.x), float(location.y), float(location.z)
+            if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                self._warn_pose(int(actor.id), f"location ({x}, {y}, {z})")
+                continue
             # Parked under the map until brought in: not on the road (#1248).
             # Compared in CARLA's world frame, as every other consumer does.
-            if float(transform.location.z) < HIDDEN_BELOW_M:
+            if z < HIDDEN_BELOW_M:
                 continue
             box = actor.bounding_box
             centre = box.location
@@ -589,12 +599,11 @@ class RendererDataBuilder:
             # local origin (CARLA x, -y, z) plus the box offset rotated by yaw
             # alone, which keeps the offset's length |box.location|, so its 3D
             # distance from the ego is at least the planar distance of the
-            # origin minus that length.  The margin is for rounding; NaN is
-            # never skipped here.
-            location = transform.location
+            # origin minus that length.  The margin is for rounding.  The
+            # location is finite by now, so the reach is a number.
             reach = math.hypot(
-                float(location.x) - float(ego_position[0]),
-                -float(location.y) - float(ego_position[1]),
+                x - float(ego_position[0]),
+                -y - float(ego_position[1]),
             ) - math.sqrt(
                 float(centre.x) ** 2 + float(centre.y) ** 2 + float(centre.z) ** 2
             )
@@ -606,7 +615,7 @@ class RendererDataBuilder:
             # a pitch or a roll that is not finite does not matter.
             yaw = float(transform.rotation.yaw)
             if not math.isfinite(yaw):
-                self._warn_heading(int(actor.id), yaw)
+                self._warn_pose(int(actor.id), f"yaw ({yaw})")
                 continue
             # The offset is in the actor's own CARLA frame (y right): its y
             # flips into the right-handed local frame, like the pose's.
@@ -625,17 +634,18 @@ class RendererDataBuilder:
             self._walker_ids = walker_ids
         return candidates
 
-    def _warn_heading(self, actor_id: int, yaw: float) -> None:
-        """Log, once per road user, that *actor_id* is left out for its
-        heading *yaw* (degrees), which is not finite."""
-        if actor_id in self._warned_heading:
+    def _warn_pose(self, actor_id: int, what: str) -> None:
+        """Log, once per road user, that *actor_id* is left out for *what* of
+        its pose -- its yaw or its location, with the value read -- which is
+        not finite (#4584, #4586)."""
+        if actor_id in self._warned_pose:
             return
-        self._warned_heading.add(actor_id)
+        self._warned_pose.add(actor_id)
         logger.warning(
-            "Leaving actor %d out of the driver's ground truth: its yaw (%s) is "
-            "not finite (logged once per actor)",
+            "Leaving actor %d out of the driver's ground truth: its %s is not "
+            "finite (logged once per actor)",
             actor_id,
-            yaw,
+            what,
         )
 
     def _seen(self, candidates: List[_Candidate]) -> List[_Candidate]:
