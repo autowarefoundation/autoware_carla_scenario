@@ -174,6 +174,31 @@ def test_a_config_that_reads_ros_domain_id_runs_in_every_job(
     assert _summary(out, batch) == _summary(one_out, one)
 
 
+@pytest.mark.parametrize("in_slurm_task", [False, True])
+def test_each_job_follows_its_backends_into_a_log_of_its_own(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, in_slurm_task: bool
+) -> None:
+    """#4502: the jobs set no SLURM variables (or share their SLURM task's),
+    so every job's containerised backend appended to one
+    ``backend_<name>.log`` in the batch's directory.  Each job's is named
+    after it, as its ``local-<submission>_<job>.log`` is."""
+    if in_slurm_task:
+        monkeypatch.setenv("SLURM_ARRAY_JOB_ID", "4242")
+        monkeypatch.setenv("SLURM_ARRAY_TASK_ID", "3")
+    else:
+        monkeypatch.delenv("SLURM_ARRAY_JOB_ID", raising=False)
+        monkeypatch.delenv("SLURM_ARRAY_TASK_ID", raising=False)
+    status, _batch = _run_batch(env, "several", _local(env, 2))
+    assert status in (0, 1)
+    queues = [json.loads(line) for line in (env.record / "queues.jsonl").open()]
+    assert sorted(q["backend_log"] for q in queues) == [
+        "backend_fake-local-0_0.log",
+        "backend_fake-local-0_1.log",
+    ]
+    # This process's own name is left alone.
+    assert "AUTOWARE_CARLA_SCENARIO_LOCAL_JOB" not in os.environ
+
+
 def test_one_job_runs_in_this_process(env: SimpleNamespace) -> None:
     """``launcher=local`` alone is the batch it always was."""
     _, batch = _run_batch(env, "one", _local(env, 1))

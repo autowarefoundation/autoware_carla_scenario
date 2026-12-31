@@ -41,6 +41,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from autoware_carla_scenario.conditions import ConditionStatus, ScenarioResult
+from autoware_carla_scenario.prepare.docker import backend_log_name
 from autoware_carla_scenario.rerun import recording_path
 from autoware_carla_scenario.scenario_runner import _run_file_stem
 
@@ -277,6 +278,9 @@ def _record_queue(kwargs: dict[str, Any]) -> None:
                     "pid": os.getpid(),
                     "task": os.environ.get("SLURM_ARRAY_TASK_ID"),
                     "settings": queue_settings(kwargs),
+                    # What a containerised backend's log is named in this
+                    # process (#4502).
+                    "backend_log": backend_log_name("fake"),
                 }
             )
             + "\n"

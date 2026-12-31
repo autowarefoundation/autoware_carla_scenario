@@ -848,6 +848,7 @@ def _select_task_client(cases: list[dict[str, Any]], launcher_env: Any) -> None:
 def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int:
     """Run task *task_index* of submission *submission_index*; its exit status."""
     from ..local_batch.settings import is_local_launcher  # noqa: PLC0415
+    from ..prepare.docker import LOCAL_JOB_ENV  # noqa: PLC0415
 
     layout = BatchLayout(manifest_path.resolve().parent.parent)
     manifest = layout.read_manifest()
@@ -979,6 +980,13 @@ def run_task(manifest_path: Path, submission_index: int, task_index: int) -> int
             os.environ["ROS_DOMAIN_ID"] = str(
                 _take_domain(domains, domain, "ROS_DOMAIN_ID")
             )
+            # Its backends' logs are its own, beside the other jobs' in the
+            # batch's directory, as its log is (#4502).
+            os.environ[LOCAL_JOB_ENV] = f"{submission_index}_{task_index}"
+        else:
+            # Not one a SLURM task inherits from the shell it was submitted
+            # from (``AUTOWARE_*`` is passed through): its own name stands.
+            os.environ.pop(LOCAL_JOB_ENV, None)
         _record_domains(task, domains)
         # A declarative case on another map than its document names, as the
         # submitting process refused it (#1424); refused again, beside

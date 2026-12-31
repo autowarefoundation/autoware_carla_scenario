@@ -104,7 +104,9 @@ Each task, on its node:
    named after its case's stem (`autoware-<stem>.log`), as a local batch
    names it, and a containerised backend's log after the task
    (`backend_<name>-<array job id>_<task>.log`), so tasks never append to
-   one file (#2247). What a local batch decides once
+   one file (#2247) -- a job of a batch run here in several, which sets no
+   SLURM variables, names it after the job instead
+   (`backend_<name>-local-<submission>_<job>.log`, #4502). What a local batch decides once
    for all its cases, every task decides the same, however the cases are
    split into tasks (`cases_per_task`): the queue's settings (server, the
    traffic backend, `t4`, `t4scene`, world reset, backends) are the batch's

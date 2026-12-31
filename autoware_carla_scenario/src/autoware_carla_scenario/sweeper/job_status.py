@@ -214,7 +214,8 @@ def owned_dirs(
 #: The logs that services a run starts write into its directory under names
 #: of their own, which :func:`..run_outputs.run_output_stems` reads as the
 #: CARLA recorder log of a run (``X.log``): a containerised backend's
-#: (``backend_<name>.log``, appended to), Autoware's (``autoware-<n>-<name>.log``
+#: (``backend_<name>.log``, appended to, or a SLURM task's or a local job's
+#: ``backend_<name>-<id>.log``), Autoware's (``autoware-<n>-<name>.log``
 #: or, in a batch, ``autoware-<stem>.log``, ``autoware-build-<host>_<pid>.log``,
 #: ``autoware-deps-<host>_<pid>.log``) and the viewer runner's.
 #: An earlier sweep's are not a run of the job, and stay.
