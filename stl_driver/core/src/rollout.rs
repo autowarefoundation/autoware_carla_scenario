@@ -1222,7 +1222,9 @@ const PACE_TOLERANCE_M: f64 = 1e-9;
 /// ([`outpaces`]), keeps every other plan's output as it was:
 /// always on, it changes closed-loop driving for any offset or curved plan,
 /// and a gate on the envelope's inset flipped chaotically. Flipping the
-/// gate moves the points along the path by no more than its extra length.
+/// gate moves the points along the path by no more than its extra length,
+/// or, for a plan that stops on a shorter path, by the length the scale
+/// takes off the route (`route_m[i] * (1 - scale)`).
 pub fn plan_xy_paced(
     params: &Params,
     inputs: &RolloutInputs,
