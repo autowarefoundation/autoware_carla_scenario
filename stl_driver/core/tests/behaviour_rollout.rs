@@ -1770,3 +1770,119 @@ fn a_plan_at_walking_pace_turns_where_its_route_bends_not_at_once() {
         .atan2(positions[n - 1][0] - positions[n - 11][0]);
     assert!((headings[n - 1] - last).abs() < 0.5f64.to_radians());
 }
+
+/// A straight of 6 m into a left bend of `radius_m`, sampled every metre
+/// of the straight and 80 times along the bend (40 m of it, or 3 rad).
+fn six_metres_into_a_bend(radius_m: f64) -> Vec<[f64; 2]> {
+    let sweep = (40.0 / radius_m).min(3.0);
+    let mut route: Vec<[f64; 2]> = (0..6).map(|i| [i as f64, 0.0]).collect();
+    route.extend((0..80).map(|i| {
+        let a = sweep * i as f64 / 79.0;
+        [6.0 + radius_m * a.sin(), radius_m * (1.0 - a.cos())]
+    }));
+    route
+}
+
+/// How a path held `offset_m` to the left of [`six_metres_into_a_bend`]
+/// is walked while the plan brakes at the envelope's lowest from `speed0`,
+/// stepped and paced: the speed between consecutive points, the first step
+/// that does not move, the hardest single-step and 1 s mean deceleration.
+struct Braking {
+    speeds: Vec<f64>,
+    stop: Option<usize>,
+    worst_step: f64,
+    worst_mean: f64,
+}
+
+fn brake_along_a_bend(radius_m: f64, offset_m: f64, speed0: f64) -> (Braking, Braking, f64) {
+    let config = config();
+    let dt = config.horizon.step_s;
+    let bounds = Envelope::Comfort.bounds(&config);
+    let inputs = Scenario {
+        route: six_metres_into_a_bend(radius_m),
+        offset0_m: Some(offset_m),
+        accel0_mps2: bounds.lowest,
+        ..Scenario::at(speed0)
+    }
+    .inputs(&config);
+    let mut params = constant_accel(bounds.lowest, bounds.lowest);
+    params[4..].copy_from_slice(&rollout::offset_params(offset_m, &bounds));
+    // The plan itself comes to rest within the horizon.
+    let speed = rollout(&params, &inputs, &config).column(col::SPEED);
+    assert!(speed.last().is_some_and(|v| *v == 0.0), "{speed:?}");
+    let span = (1.0 / dt).round() as usize;
+    let walk = |positions: &[[f64; 2]]| {
+        let (speeds, accels) = path_speeds([0.0, offset_m], positions, dt);
+        Braking {
+            stop: speeds.iter().position(|v| *v < 1e-6),
+            worst_step: accels.iter().copied().fold(f64::MAX, f64::min),
+            worst_mean: accels
+                .windows(span)
+                .map(|w| w.iter().sum::<f64>() / span as f64)
+                .fold(f64::MAX, f64::min),
+            speeds,
+        }
+    };
+    (
+        walk(&plan_xy(&params, &inputs, &config).0),
+        walk(&plan_xy_paced(&params, &inputs, &config).0),
+        bounds.lowest,
+    )
+}
+
+#[test]
+fn a_path_inside_a_bend_is_paced_to_stop_where_the_plan_does() {
+    // Braking at the envelope into a bend at an inside offset, the path is
+    // shorter than the route. Paced by the route's lengths it ran out rows
+    // before the plan's stop and stopped in one step (#3936): at a 20 m
+    // radius and 0.5 m inside, at row 23 for 26, -9.4 m/s² in a step and
+    // -4.7 over a second. Paced by the path's share of the route, it stops
+    // on the plan's row, braking no harder than the stepped path, and over
+    // a second no harder than the envelope.
+    for (radius, offset, speed0) in [(20.0, 0.5, 10.0), (15.0, 1.0, 10.0), (10.0, 0.5, 10.0)] {
+        let (stepped, paced, lowest) = brake_along_a_bend(radius, offset, speed0);
+        let case = format!("r = {radius} m, d = {offset} m");
+        assert!(stepped.stop.is_some(), "{case}");
+        assert_eq!(paced.stop, stepped.stop, "{case}");
+        assert!(
+            paced.worst_step >= stepped.worst_step && paced.worst_step > lowest - 0.2,
+            "{case}: {} against {}",
+            paced.worst_step,
+            stepped.worst_step
+        );
+        assert!(
+            paced.worst_mean >= lowest - 0.01,
+            "{case}: {}",
+            paced.worst_mean
+        );
+    }
+}
+
+#[test]
+fn a_path_inside_a_bend_slows_to_its_stop_as_the_plan_does() {
+    // 2 m inside a 10 m bend from 9 m/s: paced by the route's lengths the
+    // last steps read 1.94, 0.90, 0, the plan's 1.94, 1.55, 1.16, 0.77,
+    // 0.38. Scaled to the path, its speed falls by the plan's steps to the
+    // plan's stop.
+    let (stepped, paced, lowest) = brake_along_a_bend(10.0, 2.0, 9.0);
+    let stop = paced.stop.expect("a stop");
+    assert_eq!(Some(stop), stepped.stop);
+    let tail = &paced.speeds[stop - 6..stop];
+    for w in tail.windows(2) {
+        let step = (w[1] - w[0]) / 0.1;
+        assert!(step < 0.0 && step > lowest - 0.1, "{tail:?}");
+    }
+    assert!(paced.worst_mean >= lowest - 0.01, "{}", paced.worst_mean);
+}
+
+#[test]
+fn a_path_outside_a_bend_brakes_as_it_was_paced() {
+    // Outside the bend the path is longer than its route: paced by the
+    // route's lengths as before, to the plan's stop at the plan's pace.
+    for (radius, offset) in [(12.0, -2.0), (20.0, -1.0)] {
+        let (stepped, paced, lowest) = brake_along_a_bend(radius, offset, 10.0);
+        assert_eq!(paced.stop, stepped.stop);
+        assert!(paced.worst_mean >= lowest - 0.05, "{}", paced.worst_mean);
+        assert!(paced.worst_step >= stepped.worst_step);
+    }
+}
