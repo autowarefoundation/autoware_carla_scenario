@@ -335,8 +335,10 @@ def solve_along(
     for a jump keeps the half the measure moves back across, against the
     way it was nearing *target*, rather than the half it changes more
     across, which may be drift alone.  This does not depend on *max_step*.
-    So an ``s`` the first scan finds is never changed by the second, and a
-    refusal costs at most twice the reads.
+    So an ``s`` the first scan finds is never changed by the second.  A
+    refusal costs the first scan's reads, as many again, and a bisection
+    of about 23 reads after the window's first read and after each read
+    where the measure starts reading again.
 
     Raises:
         ValueError: When no ``s`` in ``[low, high]`` reads *target*.  The
@@ -347,7 +349,9 @@ def solve_along(
     if not step > 0.0:
         raise ValueError(f"solve_along(): step must be positive, got {step}")
     if not high >= low:
-        raise ValueError(f"solve_along(): empty interval [{low}, {high}]")
+        raise ValueError(
+            f"solve_along(): no interval [{low}, {high}]: the bounds must be numbers with low <= high"
+        )
     # A span or step so extreme the number of reads overflows -- an infinite
     # bound, or bounds of opposite signs near the float limit -- is refused,
     # not left to int() to raise a bare OverflowError (#3005).

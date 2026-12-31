@@ -374,8 +374,8 @@ def test_a_span_too_large_to_read_across_is_refused(
 @pytest.mark.parametrize(
     ("low", "high", "step", "match"),
     [
-        (0.0, math.nan, 0.5, "empty interval"),
-        (math.nan, 1.0, 0.5, "empty interval"),
+        (0.0, math.nan, 0.5, "no interval"),
+        (math.nan, 1.0, 0.5, "no interval"),
         (0.0, 1.0, math.nan, "step must be positive"),
     ],
 )
