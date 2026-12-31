@@ -2996,3 +2996,23 @@ def test_a_lane_change_is_always_taken_up() -> None:
 
     entity, _client = _entity()
     assert entity.change_lane(None, LaneChangeDirection.LEFT) is True  # type: ignore[arg-type]
+
+
+def test_a_velocity_limit_set_in_the_init_phase_reaches_the_session() -> None:
+    # The runner runs the init actions before on_scenario_start: a set_speed
+    # there is the limit the policy drives under from its first step.
+    entity, _ = _entity()
+    world = _world_with_route()
+    entity.set_desired_speed(world, 36.0)
+    entity.on_scenario_start(world)
+    assert entity._velocity_limit_mps == pytest.approx(10.0)
+
+
+def test_a_retry_drops_the_last_attempt_s_velocity_limit() -> None:
+    entity, _ = _entity()
+    world = _world_with_route()
+    entity.on_scenario_start(world)
+    entity.set_desired_speed(world, 36.0)
+    entity.on_scenario_end(world)
+    entity.on_scenario_start(world)
+    assert entity._velocity_limit_mps is None
