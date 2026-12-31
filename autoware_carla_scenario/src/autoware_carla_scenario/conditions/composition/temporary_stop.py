@@ -632,10 +632,10 @@ class TemporaryStopCondition(CompositionCondition):
         name *road_id* is taken when *road_id* is its connection's
         ``incomingRoad`` and the connection's ``contactPoint`` end of it lies
         at the *leaves_at* end of *road_id*
-        (:data:`~...maps.road_network.LINK_CONTACT_TOLERANCE_M`): a map converted from Lanelet2 lists
-        every piece of a chain of connecting roads under the approach road,
-        though only the first touches it, and a piece deep in the junction
-        must not take a stop's margin there.
+        (:data:`~...maps.road_network.LINK_CONTACT_TOLERANCE_M`): a map
+        converted from Lanelet2 lists every piece of a chain of connecting
+        roads under the approach road, though only the first touches it, and
+        a piece deep in the junction must not take a stop's margin there.
         """
         mm = MapManager.get_instance()
         network = mm.road_network

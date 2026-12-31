@@ -42,11 +42,11 @@ if TYPE_CHECKING:
     from lxml import etree
 
 __all__ = [
+    "LINK_CONTACT_TOLERANCE_M",
     "OpenDriveLane",
     "OpenDriveLaneSection",
     "OpenDriveNetwork",
     "OpenDriveRoad",
-    "LINK_CONTACT_TOLERANCE_M",
     "ReferenceLine",
     "RoadLink",
     "open_road_network",
@@ -444,6 +444,10 @@ class OpenDriveNetwork:
     def linked_end(self, road_id: str, link: RoadLink) -> str:
         """The end (``"start"`` or ``"end"``) of the road *link* names that
         joins road *road_id*, *link* being one of *road_id*'s road links.
+
+        *link* must be a road link (``element_type == "road"``): a junction
+        link names no road and has no contact point by design, so leaving
+        those out is the caller's job.
 
         Its ``contactPoint`` where it has one.  Without one (the spec requires
         it on a road link, but a hand-written map may leave it out), the end

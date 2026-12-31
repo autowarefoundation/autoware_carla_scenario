@@ -366,6 +366,12 @@ class TestTheEndALinkJoins:
             == "end"
         )
 
+    def test_where_both_ends_touch_the_convention_holds(self) -> None:
+        # Road 2 is 0.5 m long: both its ends lie within 1 m of road 1's end.
+        link = '<successor elementType="road" elementId="2"/>'
+        assert self._linked_end(10.0, 10.5, link) == "start"
+        assert self._linked_end(10.5, 10.0, link) == "start"
+
     def test_a_road_not_in_the_network_gets_the_convention(self) -> None:
         link = '<predecessor elementType="road" elementId="99"/>'
         assert self._linked_end(10.0, 20.0, link) == "end"
