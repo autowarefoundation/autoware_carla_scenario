@@ -415,10 +415,22 @@ class ConstructionZoneAction(_BackendAction):
 
         features = map_features()
         start: ConstLanelet = features.map.laneletLayer[lanelet_id]
-        width = _lane_width(start, start_s)
+        # The lane's width and a kerb or opposite side are the map's where
+        # the zone starts: on the lanelet start_s lands on, along the lane as
+        # the props are, not at the end of lanelet_id it runs past (#4512).
+        # The whole zone is laid out for that width.
         try:
-            # A kerb or opposite side is the map's, where the zone starts.
-            side = features.placement_side(self._settings.side, start, start_s)
+            at_id, at_s = advance_along_lane(
+                features.map, features.graph, lanelet_id, 0.0, start_s
+            )
+        except ValueError:
+            # The walk leaves the lane (past its last lanelet, or too many
+            # hops): read on lanelet_id, as before.
+            at_id, at_s = lanelet_id, start_s
+        at: ConstLanelet = features.map.laneletLayer[at_id]
+        width = _lane_width(at, at_s)
+        try:
+            side = features.placement_side(self._settings.side, at, at_s)
         except ValueError as exc:
             logger.warning("%s: not placed -- %s", self.label, exc)
             self._cleared = True

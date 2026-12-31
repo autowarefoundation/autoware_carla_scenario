@@ -903,6 +903,61 @@ def test_a_zone_closes_from_the_side_the_traffic_names(traffic: str, side: str) 
     assert placed[0][2] == pytest.approx((-90.0, -(lane_y + edge)), abs=0.05)
 
 
+def _narrowing_lane() -> Any:
+    """A lane east along y = 0: lanelet 1 (x 0..10), 3.5 m wide, then lanelet
+    2 (x 10..300), narrowing to 2.8 m by x = 20 and that wide on."""
+    from lanelet2.core import AttributeMap, Lanelet, LaneletMap, LineString3d, Point3d
+
+    ids = iter(range(100, 1000))
+
+    def bound(y_wide: float, y_narrow: float) -> tuple[Any, Any]:
+        """Lanelet 1's bound at *y_wide* and lanelet 2's, from its end point
+        (shared, so the graph links them) to *y_narrow*."""
+        points = [Point3d(next(ids), x, y_wide, 0.0) for x in (0.0, 10.0)]
+        points += [Point3d(next(ids), 20.0 * k, y_narrow, 0.0) for k in range(1, 16)]
+        attributes = {"type": "line_thin", "subtype": "dashed"}
+        return (
+            LineString3d(next(ids), points[:2], AttributeMap(attributes)),
+            LineString3d(next(ids), points[1:], AttributeMap(attributes)),
+        )
+
+    road = {"type": "lanelet", "subtype": "road", "location": "urban"}
+    (left_a, left_b), (right_a, right_b) = bound(1.75, 1.4), bound(-1.75, -1.4)
+    lanelet_map = LaneletMap()
+    lanelet_map.add(Lanelet(1, left_a, right_a, AttributeMap(road)))
+    lanelet_map.add(Lanelet(2, left_b, right_b, AttributeMap(road)))
+    return lanelet_map
+
+
+@pytest.mark.parametrize("narrowing", [True, False])
+def test_a_zone_is_laid_out_for_the_lane_where_it_stands(narrowing: bool) -> None:
+    """The lane's width is read where the zone starts, on the lanelet its
+    start lands on, not at the end of the lanelet it is measured from (#4512):
+    on a lane that narrows from 3.5 to 2.8 m past that lanelet, the edge
+    cones stand 0.3 m inside the narrow lane's edge, all within its bounds.
+    On a lane of one width (the crossroads' W_IN1, W_IN2), a zone starting
+    past its first lanelet is laid out as one starting on it."""
+    manager = MapManager.get_instance()
+    if narrowing:
+        manager._lanelet_map = _narrowing_lane()
+        manager._routing_graph = rm.routing_graph(manager._lanelet_map)
+        lanelet, start, half, centre = 1, 150.0, 1.4, 0.0
+    else:
+        lanelet, start, half, centre = rm.W_IN1, 60.0, 1.75, 1.75
+    world = _World()
+    action = ConstructionZoneAction(lanelet, start, start + 30.0, SHORT)
+    _run(action, world, [0.0])
+    cones = [
+        abs(p.transform.location.y - centre)
+        for p in world.spawned
+        if p.blueprint == DEFAULT_PROP_BLUEPRINTS[CONE]
+    ]
+    assert cones and action.prop_count == len(world.spawned)
+    # The entry taper's first cone at the closed side's edge, 0.3 m inside.
+    assert max(cones) == pytest.approx(half - 0.3, abs=0.01)
+    assert all(t < half for t in cones)
+
+
 def test_the_zone_leaves_a_vehicle_an_adversity_drives_alone() -> None:
     """A background vehicle NADE drives is the adversity's: taking it off the
     road would leave it driving a destroyed actor (#3419)."""
