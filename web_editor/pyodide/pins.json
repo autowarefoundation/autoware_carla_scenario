@@ -50,9 +50,9 @@
   "version": "1.1.0"
  },
  "typesafe-carla": {
-  "file": "typesafe_carla-1.6.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
-  "sha256": "b4dd2854f7502d6acd7b897c27a579828c5cd4199431427783154abf405b97ec",
-  "version": "1.6.0"
+  "file": "typesafe_carla-1.7.1-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+  "sha256": "4c848f662586b2709be91bbae1c71197b3c3fdc32dc797bf8b61c6b2ab55f901",
+  "version": "1.7.1"
  },
  "z3-solver": {
   "file": "z3_solver-5.3.3.0-py3-none-pyemscripten_2026_0_wasm32.whl",

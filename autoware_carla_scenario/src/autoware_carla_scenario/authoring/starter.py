@@ -40,7 +40,7 @@ _DEFAULT_GOAL_LANELET_ID = 141
 def _starter_ego_vehicle() -> SpecifiedVehicle:
     """The vehicle the starter's ego is: the one it runs as,
     ``vehicle.mini.cooper`` (``ego.vehicle_type``'s default), as mini-carla
-    1.6.0's vehicle table gives it.
+    1.7.1's vehicle table gives it.
 
     Its box is 4.552 x 2.096 x 1.772 m (``extent`` 2.276, 1.048, 0.886); its
     front wheels are 1.37 m ahead of the centre and the rear 1.626 m behind

@@ -21,9 +21,9 @@ Where the OpenDRIVE file says which lanes a light stops (its ``<signal>`` and
 ``<signalReference>``s: road, ``s`` and ``<validity>``), the light is looked
 up from there (:func:`signal_stops`), as CARLA builds the trigger boxes the
 traffic stops at -- not from the simulator's stop waypoints, which need not
-lie on those lanes: mini-carla puts a far-side head's on the lane nearest the
-head (a roadgen map's ``<positionInertial>``), so a light the traffic obeys
-went unset and stayed red (#4260).
+lie on those lanes: mini-carla before 1.7.1 put a far-side head's on the
+lane nearest the head (a roadgen map's ``<positionInertial>``), so a light
+the traffic obeys went unset and stayed red (#4260).
 """
 
 from __future__ import annotations
