@@ -69,9 +69,14 @@ devices:
           steer: {field: SteeringCmd, scale: -1.0}     # left-positive -> CARLA's right
 
   # GNSS receiver: Septentrio SBF over TCP (the ECU connects to it).
+  # septentrio_gnss_driver publishes a NavSatFix only from a PVTGeodetic and a
+  # PosCovGeodetic of the same time of week: `epoch` dates the blocks of one
+  # epoch alike.
   gnss:
     url: tcp://0.0.0.0:28784?listen
     codec: sbf
+    options:
+      epoch: 0.1                   # seconds
     messages:
       - name: PVTGeodetic
         period: 0.1
@@ -83,6 +88,13 @@ devices:
           vn: $velocity_north
           ve: $velocity_east
           vu: $velocity_up
+      - name: PosCovGeodetic       # m^2: 5 cm horizontal, 10 cm vertical
+        period: 0.1
+        fields:
+          mode: 4
+          cov_latlat: 0.0025
+          cov_lonlon: 0.0025
+          cov_hgthgt: 0.01
       - name: AttEuler
         period: 0.1
         fields:
