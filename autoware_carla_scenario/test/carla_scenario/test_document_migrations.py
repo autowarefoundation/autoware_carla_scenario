@@ -26,10 +26,20 @@ from autoware_carla_scenario.authoring.document_migrations import (
 from autoware_carla_scenario.authoring.models import (
     DOCUMENT_FORMAT_VERSION,
     ScenarioDocument,
+    read_document,
 )
 from autoware_carla_scenario.authoring.persistence import load_document, load_yaml
 
 _CASES = Path(__file__).resolve().parents[1] / "data" / "document_migrations"
+
+#: The format after this framework's, and what a reader says of a document
+#: written in it.
+_NEWER = DOCUMENT_FORMAT_VERSION + 1
+_NEWER_MESSAGE = (
+    f"the document is in format {_NEWER}, written by a newer "
+    "autoware-carla-scenario; this one reads formats up to "
+    f"{DOCUMENT_FORMAT_VERSION}: upgrade autoware-carla-scenario to read it"
+)
 
 
 def _cases() -> list[str]:
@@ -158,6 +168,26 @@ def test_the_model_refuses_a_newer_format() -> None:
         ScenarioDocument.model_validate({"version": DOCUMENT_FORMAT_VERSION + 1})
 
 
+def test_read_document_raises_the_format_error_itself() -> None:
+    """Not wrapped into a ValidationError, as the model's validator is
+    (#4589)."""
+    with pytest.raises(DocumentFormatError) as caught:
+        read_document({"version": _NEWER, "id": "a"})
+    assert str(caught.value) == _NEWER_MESSAGE
+
+
+def test_read_document_reads_a_current_document() -> None:
+    assert read_document({"id": "a"}) == ScenarioDocument.model_validate({"id": "a"})
+
+
+def test_load_document_raises_the_format_error_itself(tmp_path: Path) -> None:
+    source = tmp_path / "doc.yaml"
+    source.write_text(f"document:\n  version: {_NEWER}\n  id: a\n", encoding="utf-8")
+    with pytest.raises(DocumentFormatError) as caught:
+        load_document(source)
+    assert str(caught.value) == _NEWER_MESSAGE
+
+
 def test_the_model_reads_an_older_format_through_the_migrations(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -222,7 +252,22 @@ def test_migrate_refuses_a_newer_format(
         f"version: {DOCUMENT_FORMAT_VERSION + 1}\nid: a\n", encoding="utf-8"
     )
     assert document_cli.main(["migrate", str(source), "-i"]) == 1
-    assert "written by a newer autoware-carla-scenario" in capsys.readouterr().err
+    # The dedicated message, not a pydantic dump (#4589).
+    assert capsys.readouterr().err == f"Error: {source}: {_NEWER_MESSAGE}\n"
     assert source.read_text(encoding="utf-8").startswith(
         f"version: {DOCUMENT_FORMAT_VERSION + 1}"
     )
+
+
+@pytest.mark.parametrize("command", ["validate", "compile"])
+def test_reading_commands_refuse_a_newer_format(
+    command: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Every command that reads a document says what a newer format is, with
+    no pydantic dump (#4589)."""
+    source = tmp_path / "doc.yaml"
+    source.write_text(f"version: {_NEWER}\nid: a\n", encoding="utf-8")
+    assert document_cli.main([command, str(source)]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == f"Error: {source}: {_NEWER_MESSAGE}\n"
+    assert captured.out == ""

@@ -45,6 +45,7 @@ __all__ = [
     "Migration",
     "document_format",
     "migrate_document",
+    "readable_format",
 ]
 
 #: A migration: a document's data in format *n* to the same document in
@@ -94,6 +95,24 @@ def document_format(data: Mapping[str, Any]) -> int:
     return version
 
 
+def readable_format(data: Mapping[str, Any], target: int) -> int:
+    """The format *data* is written in (:func:`document_format`), refused
+    when it is newer than *target*, the newest a reader reads.
+
+    Raises:
+        DocumentFormatError: The document is in a format newer than *target*
+            (written by a newer release), or its ``version`` is no format.
+    """
+    version = document_format(data)
+    if version > target:
+        raise DocumentFormatError(
+            f"the document is in format {version}, written by a newer "
+            "autoware-carla-scenario; this one reads formats up to "
+            f"{target}: upgrade autoware-carla-scenario to read it"
+        )
+    return version
+
+
 def migrate_document(
     data: Mapping[str, Any],
     target: int,
@@ -109,13 +128,7 @@ def migrate_document(
             (written by a newer release), its ``version`` is no format, or a
             migration on the way is missing.
     """
-    version = document_format(data)
-    if version > target:
-        raise DocumentFormatError(
-            f"the document is in format {version}, written by a newer "
-            "autoware-carla-scenario; this one reads formats up to "
-            f"{target}: upgrade autoware-carla-scenario to read it"
-        )
+    version = readable_format(data, target)
     migrated = copy.deepcopy(dict(data))
     while version < target:
         step = migrations.get(version)

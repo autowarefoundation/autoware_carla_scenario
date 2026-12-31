@@ -50,7 +50,7 @@ from pydantic import ValidationError
 
 from ..atomic_file import _scratch as _new_scratch
 from .document_migrations import DocumentFormatError, document_format
-from .models import DOCUMENT_FORMAT_VERSION, ScenarioDocument
+from .models import DOCUMENT_FORMAT_VERSION, ScenarioDocument, read_document
 from .package_export import MANIFEST_PATH, PackageExportError, export_package
 from .persistence import load_yaml
 from .scenario_table import detect_repository, nested_scenarios, table_of
@@ -205,7 +205,7 @@ def _load_document(path: Path) -> tuple[ScenarioDocument, int, bytes]:
         raise PackageUpgradeError(f"{path} is not a scenario document mapping")
     try:
         found = document_format(raw)
-        return ScenarioDocument.model_validate(raw), found, written
+        return read_document(raw), found, written
     except DocumentFormatError as exc:
         raise PackageUpgradeError(f"{path}: {exc}") from exc
     except ValidationError as exc:
