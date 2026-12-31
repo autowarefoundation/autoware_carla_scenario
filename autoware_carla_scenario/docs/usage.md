@@ -1496,6 +1496,22 @@ is refused before anything starts. `server.port` has no default to fall back
 on, so `server.port=null` is refused too; `traffic_manager.port=null` (and
 `traffic.options.port=null`) is the TrafficManager's default port, `8100`.
 
+`server.port=auto` gives the run ports of its own, for runs side by side on
+one machine. A run on a fixed port starts a server there only when none
+answers, and otherwise runs on the one that does: two runs at once on the
+defaults share one simulator and one TrafficManager port, and both fail.
+With `auto` the run takes a slot of consecutive ports from 20000 that no
+other run of yours holds and none of whose ports is in use, as a [SLURM
+task](slurm.md#ports) does, and holds it until it ends. Its server (and
+CARLA's streaming and secondary ports), its TrafficManager
+(`traffic_manager.port` and the traffic backend's) and the bridges it hosts
+(`autoware.address`, `driver.bridge.address`) move there, and a server of its
+own starts on the slot. A batch's cases share one slot. The run's log names
+the ports (`server.port=auto: this run's ports are ...`). A document's
+preview on mini-carla (`autoware_carla_scenario.authoring.preview --backend
+mini_carla`) runs so; one in-process, as the editor's Run, listens on no
+port.
+
 A key that a block does not take is refused before anything starts, naming
 it, the closest key it takes and the keys it does take
 (`Error: server.cooldown_second is no server setting, got 0 (did you mean

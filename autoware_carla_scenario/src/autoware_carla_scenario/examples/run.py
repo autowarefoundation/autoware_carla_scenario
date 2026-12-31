@@ -1959,6 +1959,15 @@ def server_extra_args(cfg: DictConfig) -> list[str]:
             ``quality_level`` that is out of range.
     """
     args: list[str] = []
+    slot = _HELD_SLOTS.get((cfg.get("server") or {}).get("port"))  # type: ignore[arg-type]
+    if slot is not None:
+        # CARLA's other ports, the slot's too (take_local_ports).
+        args.extend(
+            [
+                f"-carla-streaming-port={slot.streaming}",
+                f"-carla-secondary-port={slot.secondary}",
+            ]
+        )
     scale = _fog_density_scale(cfg)
     if scale is not None:
         args.extend(fog_density_scale_args(scale))
@@ -3166,7 +3175,56 @@ def _check_port_setting(
     port: Any = node.get("port")
     if port is None and null_is_default:
         return
+    if section == "server" and port == AUTO_PORT:
+        return  # a slot of this run's own (take_local_ports)
     check_port(f"{section}.port", port)
+
+
+#: ``server.port: auto``: the run takes ports of its own (:func:`take_local_ports`).
+AUTO_PORT = "auto"
+
+#: The port slots this process holds, by their CARLA RPC port: held (their
+#: locks) until the process ends, and read by :func:`server_extra_args`.
+_HELD_SLOTS: dict[int, Any] = {}
+
+
+def take_local_ports(*configs: DictConfig) -> None:
+    """Give the configs whose ``server.port`` is ``auto`` ports of this run's
+    own, as a SLURM task's are (:mod:`..slurm.ports`): a slot of consecutive
+    ports from ``launcher.port_base`` (20000) that no other run of this user
+    holds -- an exclusive lock, released when this process ends -- and none
+    of whose ports is bound.  The CARLA server (``server.port`` and its
+    streaming and secondary ports), the TrafficManager (``traffic_manager.port``
+    and the traffic backend's) and the bridges the run hosts move there
+    (:func:`~..slurm.worker.worker_overrides`).
+
+    A run on a fixed port starts a server there only when none answers, and
+    otherwise runs on the one that does: two runs at once on the defaults
+    share one simulator and one TrafficManager port, and both fail.  With
+    ``auto`` nothing answers on a slot's port, so the run starts a server of
+    its own.  All of the configs get the same slot: a batch runs on one
+    server.
+    """
+    wanted = [
+        cfg for cfg in configs if (cfg.get("server") or {}).get("port") == AUTO_PORT
+    ]
+    if not wanted:
+        return
+    from ..slurm.ports import acquire_slot  # noqa: PLC0415
+    from ..slurm.settings import SlurmSettings  # noqa: PLC0415
+    from ..slurm.worker import worker_overrides  # noqa: PLC0415
+
+    settings = SlurmSettings()
+    # Started from the process id: runs started together try different slots.
+    slot = acquire_slot(
+        settings.port_base,
+        settings.port_slots,
+        start=os.getpid() % settings.port_slots,
+    )
+    _HELD_SLOTS[slot.rpc] = slot
+    for cfg in wanted:
+        worker_overrides(cfg, slot)
+    logger.info("server.port=auto: this run's ports are %s", slot.to_dict())
 
 
 def _traffic_manager_port(cfg: DictConfig) -> int:
@@ -4626,6 +4684,9 @@ def run_batch(
     # crash report goes to the batch's directory, and runs that case again
     # (_CaseCrashReports).
     crash_report.set_output_dir(output_dir)
+    # A local batch's ports, once it is not submitted: a SLURM task takes
+    # its own (worker_overrides).
+    take_local_ports(*configs)
     case_reports = _CaseCrashReports(
         output_dir,
         [[f"scenario={name}", *case] for name, case in cases],
@@ -6069,6 +6130,8 @@ def run_scenario(
     (e.g. ``outputs/YYYY-MM-DD/HH-MM-SS/``) before this function is
     called, so all relative paths resolve inside that directory.
     """
+    # Ports first: every check and every part below reads the run's own.
+    take_local_ports(cfg)
     logger.info("Resolved config:\n%s", OmegaConf.to_yaml(cfg))
     warn_if_video_set(cfg)
     # Before anything is built: a config value the run would refuse later

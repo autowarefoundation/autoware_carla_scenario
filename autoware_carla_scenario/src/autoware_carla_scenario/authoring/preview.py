@@ -267,6 +267,12 @@ def preview_overrides(
         overrides.append(f"map.lanelet2_path={quote_value(str(lanelet2_path))}")
     if policy_settings is not None:
         overrides.append(f"driver.policy_settings={quote_value(str(policy_settings))}")
+    if backend == "mini_carla":
+        # Ports of its own: previews side by side (a test suite's, several
+        # documents') would otherwise share one server on the default port
+        # and its TrafficManager's, and fail.  An in-process simulator
+        # listens on none (and Pyodide binds no socket).
+        overrides.append("server.port=auto")
     overrides.extend(extra)
     return overrides
 
