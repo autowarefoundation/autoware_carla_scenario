@@ -4321,7 +4321,7 @@ compiled and exported anywhere.</p>
 </tr>
 <tr>
 <td><code>authoring.document_migrations.migrate_document</code>, <code>DocumentFormatError</code></td>
-<td>Bring a document written in an older format (<code>version</code>, <code>DOCUMENT_FORMAT_VERSION</code>) to the current one; <code>ScenarioDocument</code> reads every document through it and refuses a newer format (<a href="../scenario_editor/#document-formats">Document formats</a>).</td>
+<td>Bring a document written in an older format (<code>version</code>, <code>DOCUMENT_FORMAT_VERSION</code>) to the current one; <code>ScenarioDocument</code> reads every document through it and refuses a newer format (<a href="../scenario_editor/#document-formats">Document formats</a>). <code>authoring.models.read_document</code> validates a document as <code>ScenarioDocument.model_validate</code> does, but raises the <code>DocumentFormatError</code> of a newer format itself, where pydantic would wrap it into a <code>ValidationError</code>; <code>load_document</code> reads through it.</td>
 </tr>
 <tr>
 <td><code>authoring.package_upgrade.upgrade_package</code>, <code>PackageUpgradeError</code></td>
@@ -4553,7 +4553,7 @@ packages, in <code>autoware_carla_scenario.examples.run</code> unless noted:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 13:27:31 UTC"><span class="timeago" datetime="2026-12-31T13:27:31+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 13:27:31 UTC">2026-12-31</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 22:46:02 UTC"><span class="timeago" datetime="2026-12-31T22:46:02+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 22:46:02 UTC">2026-12-31</span>
   </span>
 
     
