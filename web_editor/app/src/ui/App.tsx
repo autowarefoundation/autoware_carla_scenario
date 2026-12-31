@@ -3,12 +3,7 @@ import { agentStore, restorePairing } from "../agent/bridge";
 import { changeStore } from "../agent/changes";
 import { githubStore } from "../github/session";
 import { PROJECTOR_FILE } from "../map/coords";
-import {
-  BUILTIN_MAPS,
-  deleteUserMap,
-  listUserMaps,
-  saveUserMap,
-} from "../map/maps";
+import { BUILTIN_MAPS, deleteUserMap, listUserMaps, saveUserMap } from "../map/maps";
 import { preview } from "../preview/controller";
 import { isOpenScenario } from "../ssv2/files";
 import { importSsv2 } from "../ssv2/import";
@@ -30,12 +25,7 @@ import {
   undo,
 } from "../state/app";
 import { useSelector } from "../state/createStore";
-import {
-  AgentButton,
-  AgentDialog,
-  ChangesButton,
-  ChangesDialog,
-} from "./Agent";
+import { AgentButton, AgentDialog, ChangesButton, ChangesDialog } from "./Agent";
 import { Dialog } from "./Dialog";
 import { GitHubButton, GitHubDialog } from "./GitHub";
 import { Inspector } from "./Inspector";
@@ -46,9 +36,7 @@ import { Timeline } from "./Timeline";
 import { chooseUpgradeFolder, UpgradeDialog } from "./Upgrade";
 
 function download(name: string, text: string) {
-  const url = URL.createObjectURL(
-    new Blob([text], { type: "application/yaml" }),
-  );
+  const url = URL.createObjectURL(new Blob([text], { type: "application/yaml" }));
   const a = document.createElement("a");
   a.href = url;
   a.download = name;
@@ -73,9 +61,7 @@ async function importFiles(files: File[]) {
     applyMapFiles(files),
     Promise.all(
       files
-        .filter(
-          (f) => /\.(ya?ml|xosc)$/i.test(f.name) && f.name !== PROJECTOR_FILE,
-        )
+        .filter((f) => /\.(ya?ml|xosc)$/i.test(f.name) && f.name !== PROJECTOR_FILE)
         .map(async (f) => ({ name: f.name, text: await f.text() })),
     ),
   ]);
@@ -115,10 +101,7 @@ async function applyMapFiles(files: File[]): Promise<boolean> {
       projector ? await projector.text() : null,
     );
   } catch (e) {
-    toast(
-      `${osm.name} could not be stored: ${e instanceof Error ? e.message : e}`,
-      "error",
-    );
+    toast(`${osm.name} could not be stored: ${e instanceof Error ? e.message : e}`, "error");
     return true;
   }
   setDraftMap({ kind: "user", key });
@@ -149,17 +132,10 @@ function Header() {
         onClick={() => app.set({ draftsOpen: true })}
         title="Drafts"
       >
-        {doc?.title || doc?.id || draft?.name || "—"}{" "}
-        <span class="muted">▾</span>
+        {doc?.title || doc?.id || draft?.name || "—"} <span class="muted">▾</span>
       </button>
       <div class="group">
-        <button
-          type="button"
-          class="icon"
-          disabled={!past}
-          onClick={undo}
-          title="Undo (Ctrl+Z)"
-        >
+        <button type="button" class="icon" disabled={!past} onClick={undo} title="Undo (Ctrl+Z)">
           ↶
         </button>
         <button
@@ -179,9 +155,7 @@ function Header() {
         onClick={() => {
           const found = runValidation();
           if (found.length === 0)
-            toast(
-              "No problems found in the browser. The authority: scenario-document validate",
-            );
+            toast("No problems found in the browser. The authority: scenario-document validate");
         }}
         title="Check the document in the browser"
       >
@@ -245,15 +219,10 @@ function DraftsDialog() {
   return (
     <Dialog title="Drafts" onClose={() => app.set({ draftsOpen: false })}>
       <p class="muted small">
-        Drafts are kept in this browser only. Download the YAML to keep or share
-        a scenario.
+        Drafts are kept in this browser only. Download the YAML to keep or share a scenario.
       </p>
       <div class="inline wrap">
-        <button
-          type="button"
-          class="primary"
-          onClick={() => newFromTemplate("starter")}
-        >
+        <button type="button" class="primary" onClick={() => newFromTemplate("starter")}>
           New from the cut-in starter
         </button>
         <button type="button" onClick={() => newFromTemplate("blank")}>
@@ -299,11 +268,7 @@ function DraftsDialog() {
       <ul class="draft-list">
         {drafts.map((d) => (
           <li key={d.id} class={d.id === current ? "current" : ""}>
-            <button
-              type="button"
-              class="link grow"
-              onClick={() => openDraft(d.id)}
-            >
+            <button type="button" class="link grow" onClick={() => openDraft(d.id)}>
               <b>{d.name}</b>
               <span class="muted small">
                 {" "}
@@ -331,9 +296,7 @@ function DraftsDialog() {
 }
 
 function MapDialog() {
-  const [users, setUsers] = useState<
-    { key: string; name: string; savedAt: string }[]
-  >([]);
+  const [users, setUsers] = useState<{ key: string; name: string; savedAt: string }[]>([]);
   const [osmUrl, setOsmUrl] = useState("");
   const [xodrUrl, setXodrUrl] = useState("");
   const refresh = () => listUserMaps().then(setUsers);
@@ -344,11 +307,10 @@ function MapDialog() {
   return (
     <Dialog title="Map" onClose={close}>
       <p class="muted small">
-        The map is the Lanelet2 <code>.osm</code>, drawn in CARLA coordinates;
-        its OpenDRIVE <code>.xodr</code> gives the geo offset and runs the
-        preview. Load its <code>map_projector_info.yaml</code> with them if it
-        has one. The document's <code>map</code> paths are what a run uses; set
-        them in the Scenario inspector.
+        The map is the Lanelet2 <code>.osm</code>, drawn in CARLA coordinates; its OpenDRIVE{" "}
+        <code>.xodr</code> gives the geo offset and runs the preview. Load its{" "}
+        <code>map_projector_info.yaml</code> with them if it has one. The document's{" "}
+        <code>map</code> paths are what a run uses; set them in the Scenario inspector.
       </p>
       <h4>Shipped with the site</h4>
       {BUILTIN_MAPS.map((m) => (
@@ -389,16 +351,9 @@ function MapDialog() {
                 close();
               }}
             >
-              {u.name}{" "}
-              <span class="muted small">
-                · {new Date(u.savedAt).toLocaleString()}
-              </span>
+              {u.name} <span class="muted small">· {new Date(u.savedAt).toLocaleString()}</span>
             </button>
-            <button
-              type="button"
-              class="danger"
-              onClick={() => deleteUserMap(u.key).then(refresh)}
-            >
+            <button type="button" class="danger" onClick={() => deleteUserMap(u.key).then(refresh)}>
               Forget
             </button>
           </li>
@@ -443,10 +398,8 @@ function IssuesPanel() {
   if (!issues || !doc) return null;
   const pick = (target?: string) => {
     if (!target) return;
-    if (doc.entities.some((e) => e.id === target))
-      select({ kind: "entity", id: target });
-    else if (doc.actions.some((a) => a.id === target))
-      select({ kind: "action", id: target });
+    if (doc.entities.some((e) => e.id === target)) select({ kind: "entity", id: target });
+    else if (doc.actions.some((a) => a.id === target)) select({ kind: "action", id: target });
     else select({ kind: "condition", id: target });
   };
   return (
@@ -458,12 +411,7 @@ function IssuesPanel() {
             : "No problems the browser can see"}
         </h4>
         <span class="spacer" />
-        <button
-          type="button"
-          class="icon"
-          onClick={() => app.set({ issues: null })}
-          title="Close"
-        >
+        <button type="button" class="icon" onClick={() => app.set({ issues: null })} title="Close">
           ×
         </button>
       </header>
@@ -471,9 +419,7 @@ function IssuesPanel() {
         {issues.map((i, n) => (
           <li key={n} class={i.level}>
             <button type="button" class="link" onClick={() => pick(i.target)}>
-              <span class={`badge ${i.level === "error" ? "bad" : "warn"}`}>
-                {i.level}
-              </span>{" "}
+              <span class={`badge ${i.level === "error" ? "bad" : "warn"}`}>{i.level}</span>{" "}
               {i.message}
               <span class="muted small"> {i.path}</span>
             </button>
@@ -482,8 +428,8 @@ function IssuesPanel() {
       </ul>
       <p class="muted small">
         The framework's validator is the authority: download the YAML and run{" "}
-        <code>uv run scenario-document validate draft.yaml</code>; build the
-        package with <code>uv run scenario-document export draft.yaml</code>.
+        <code>uv run scenario-document validate draft.yaml</code>; build the package with{" "}
+        <code>uv run scenario-document export draft.yaml</code>.
       </p>
     </div>
   );
@@ -507,18 +453,14 @@ export function App() {
   // Undone back to before the agent's edit: nothing of it to mark any more.
   useEffect(() => {
     const edit = changeStore.get().edit;
-    if (edit && doc === edit.before)
-      changeStore.set({ edit: null, open: false });
+    if (edit && doc === edit.before) changeStore.set({ edit: null, open: false });
   }, [doc]);
   const [dragging, setDragging] = useState(false);
   // A pairing this tab made before a reload: the agent may still be there.
   useEffect(restorePairing, []);
   // The preview opens below the timeline: bring it into view.
   useEffect(() => {
-    if (previewOpen)
-      document
-        .querySelector(".preview-pane")
-        ?.scrollIntoView({ block: "start" });
+    if (previewOpen) document.querySelector(".preview-pane")?.scrollIntoView({ block: "start" });
   }, [previewOpen]);
   const depth = useRef(0);
 
@@ -614,9 +556,7 @@ export function App() {
             <IssuesPanel />
             <Inspector />
           </div>
-          <div class="pane map-pane">
-            {previewOpen ? <PreviewStatus /> : <MapPanel />}
-          </div>
+          <div class="pane map-pane">{previewOpen ? <PreviewStatus /> : <MapPanel />}</div>
         </div>
       </main>
       {draftsOpen ? <DraftsDialog /> : null}
@@ -627,8 +567,8 @@ export function App() {
       {changesOpen ? <ChangesDialog /> : null}
       {dragging ? (
         <div class="dropzone">
-          Drop a scenario .yaml, a scenario_simulator_v2 scenario (.yaml /
-          .xosc), or a map's .osm + .xodr
+          Drop a scenario .yaml, a scenario_simulator_v2 scenario (.yaml / .xosc), or a map's .osm +
+          .xodr
         </div>
       ) : null}
       <Ssv2Status />
