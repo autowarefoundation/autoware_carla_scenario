@@ -432,6 +432,62 @@ def _other(actor_id: int, type_id: str, x: float = 10.0) -> MagicMock:
     return _vehicle(actor_id, x, type_id=type_id)
 
 
+_ROAD_USER_TYPES = (
+    "vehicle.audi.tt",
+    "walker.pedestrian.0015",
+    "static.prop.trafficcone01",
+)
+
+
+@pytest.mark.parametrize("type_id", _ROAD_USER_TYPES)
+def test_a_road_user_with_a_heading_not_finite_alone_is_left_out(
+    type_id: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#4584: a NaN or infinite yaw has no pose; that road user is left out,
+    warned of once each, and the light, the other road users and the map are
+    still sent -- not the whole ground truth dropped with it."""
+    light = _light("Red", stop_x=30.0)
+    good = _vehicle(10, 20.0)
+    actors = [
+        light,
+        good,
+        _vehicle(11, 50.0, yaw=math.nan, type_id=type_id),
+        _vehicle(12, 15.0, y=3.0, yaw=-math.inf, type_id=type_id),
+    ]
+    builder = RendererDataBuilder(
+        _world(actors=actors, junction_at=35.0), _ego(), DriverClientConfig(), "m"
+    )
+    with caplog.at_level("WARNING"):
+        blobs = [builder.build(1_000 * n, Pose.identity()) for n in (1, 2)]
+    for blob in blobs:
+        message = carla_driver_pb2.CarlaRendererData()
+        message.ParseFromString(blob)
+        assert [a.track_id for a in message.actors] == ["10"]
+        assert message.ego_traffic_light == carla_driver_pb2.TRAFFIC_LIGHT_STATE_RED
+        assert [t.opendrive_id for t in message.traffic_lights] == [
+            str(light.get_opendrive_id())
+        ]
+        assert message.frame_id == 4242
+        assert message.map_name == "Town10HD_Opt"
+        assert message.map_id == "m"
+    messages = [r.getMessage() for r in caplog.records]
+    assert not [m for m in messages if "Failed to collect" in m]
+    warned = [m for m in messages if "yaw" in m and "not finite" in m]
+    assert len(warned) == 2
+    assert any("actor 11" in m and "nan" in m for m in warned)
+    assert any("actor 12" in m and "-inf" in m for m in warned)
+
+
+def test_a_pitch_or_roll_not_finite_does_not_matter() -> None:
+    """The pose keeps the yaw only (#4584)."""
+    actor = _vehicle(2, x=10.0)
+    actor.get_transform.return_value.rotation = SimpleNamespace(
+        roll=math.nan, pitch=math.inf, yaw=0.0
+    )
+    message = _build(_world(actors=[actor]), _ego())
+    assert [a.track_id for a in message.actors] == ["2"]
+
+
 def test_pedestrians_are_reported_with_their_box() -> None:
     """#1244: a policy that never sees a walker plans straight through it."""
     walker = _walker(2, x=10.0, y=1.0, yaw=-90.0, box_location=(0.0, 0.0, 0.9))
