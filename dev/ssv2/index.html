@@ -2775,7 +2775,7 @@ document opens as a draft, and a dialog lists what the conversion said of each.<
 </tr>
 <tr>
 <td><code>LaneChangeAction</code></td>
-<td><code>lane_change</code> over the distance it gives</td>
+<td><code>lane_change</code>: a side, crossing from halfway along the distance it gives; to the lane it is on, <code>keep</code></td>
 </tr>
 <tr>
 <td><code>AcquirePositionAction</code>, <code>AssignRouteAction</code>, <code>FollowTrajectoryAction</code></td>
@@ -2847,8 +2847,19 @@ document opens as a draft, and a dialog lists what the conversion said of each.<
   given no such route, which would pull it back from the lane change.</li>
 <li>A vehicle added during the run (<code>AddEntityAction</code>) is driven at its lane's
   speed limit once it is in, as ssv2 drives one no <code>SpeedAction</code> gives a speed.</li>
-<li>An absolute lane change target may be beside a lane another lane change of
-  the same vehicle takes it to (a change back).</li>
+<li>An absolute lane change target is read relative to the vehicle's lane, so a
+  sweep that moves the scenario keeps its meaning: the side of the lanelet the
+  target is beside, straight on from where the vehicle is when the change
+  fires (the place its trigger has it reach, else where it spawns), and how
+  far on that lanelet begins, as <code>start_after_m</code>. A target the vehicle is on
+  then is <code>keep</code>: no lane change, and one under way is taken over and dropped,
+  as ssv2 turns a vehicle back. A target beside a lane another lane change of
+  the same vehicle takes it to is a change back from there.</li>
+<li>ssv2 crosses the lane line halfway along a lane change's distance, and turns
+  back from one taken over before then. A TrafficManager crossing, once
+  started, is not taken back, so the lane change starts there
+  (<code>start_after_m</code>, half the distance) and the TrafficManager crosses as it
+  does; one taken over before then is dropped.</li>
 <li>A <code>ParameterCondition</code> on a parameter that nothing in the scenario sets, and
   no variation changes, is compared once, when the document is made.</li>
 <li><code>&lt;entity&gt;.currentMinimumRiskManeuverState.state</code> of an entity Autoware does
@@ -2905,7 +2916,7 @@ is an ssv2 NPC where the scenario has Autoware drive it.</p>
 <tr>
 <td><code>all-in-one</code></td>
 <td>passes</td>
-<td>fails</td>
+<td>passes</td>
 </tr>
 <tr>
 <td><code>cut_in</code>, 4 cases</td>
@@ -2923,10 +2934,11 @@ framework waits for it, so the end condition is never met.</p>
 commands and Autoware's maneuver state are left out (with errors), and the
 rest converts. Every entity takes the way it takes in ssv2, and <code>vehicle-2</code>
 and the ego keep within a few metres of their ssv2 positions. <code>vehicle-1</code>
-starts a lane change into a lane that ends, and a second lane change, which
-overrides the first while it is under way, takes it back: ssv2 turns back,
-while the TrafficManager carries the first one out. The vehicle stops before
-the dead end, and the scenario's standstill check fails it.</p>
+starts a lane change into a lane that ends, and a second one, 8 m on, takes
+it back to its lane. ssv2 crosses into the lane that ends for about a second
+and turns back; the framework's lane change, waiting to cross halfway along
+its 20 m, is dropped by the second (<code>keep</code>), and the vehicle stays in its
+lane. From there it drives the lanes it drives in ssv2.</p>
 
 
 
@@ -2949,7 +2961,7 @@ the dead end, and the scenario's standstill check fails it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 06:33:16 UTC"><span class="timeago" datetime="2026-12-31T06:33:16+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 06:33:16 UTC">2026-12-31</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 09:28:06 UTC"><span class="timeago" datetime="2026-12-31T09:28:06+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 09:28:06 UTC">2026-12-31</span>
   </span>
 
     
