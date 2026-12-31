@@ -90,6 +90,16 @@ DEFAULT_TIMEOUT_S = 180.0
 #: How far ahead of a pedestrian's spawn ssv2's default walk along its lane is
 #: routed (m).
 _WALK_AHEAD_M = 300.0
+#: The gap every vehicle keeps to the vehicle ahead (``min_gap_m``): ssv2's
+#: ``front_entity_margin`` (behavior_tree_plugin's FollowFrontEntityAction).
+#: ssv2 matches the speed of a vehicle it follows within its stop distance
+#: plus its length plus this margin, and closes on one farther away; the
+#: TrafficManager keeps ``min_gap_m`` plus its own speed term.  On
+#: Kashiwanoha's ``all-in-one`` vehicle-1 then follows the ego as ssv2's does
+#: (10.5 m centre to centre, spread 0.9 m; ssv2 10.5 m, 0.8 m), where the
+#: backend's own gap closes to 8.4 m, spread 2.1 m.
+SSV2_FOLLOW_GAP_M = 5.0
+
 #: How far on ssv2's way straight on a vehicle with no route is routed.
 _STRAIGHT_ROUTE_M = 2000.0
 
@@ -1315,6 +1325,7 @@ class _Translation:
         self._init()
         self._stories()
         self._added_speeds()
+        self._follow_gaps()
 
     def _reset(self) -> None:
         self.actions, self.pass_conditions, self.fail_conditions = [], [], []
@@ -1511,6 +1522,44 @@ class _Translation:
             self.info(
                 path,
                 f"not given a speed: driven at the speed limit, {limit:g} km/h, as ssv2 does",
+            )
+
+    def _follow_gaps(self) -> None:
+        """Every vehicle keeps ssv2's margin to the vehicle ahead
+        (``vehicle_parameters``' ``min_gap_m``, :data:`SSV2_FOLLOW_GAP_M`):
+        the traffic backend's own is shorter, and a vehicle following another
+        closes up and stops and starts where ssv2's holds its distance.  A
+        vehicle added during the run is given it once it is in."""
+        from ..authoring.models import ActionNode  # noqa: PLC0415
+
+        spawned = {a.actor: a for a in self.actions if a.type == "spawn"}
+        given = False
+        for name, entity in self.entities.items():
+            model = self.models.get(entity.id)
+            if entity.kind != "vehicle" or model is None:
+                continue
+            spawn = spawned.get(entity.id) if model.spawn.hidden else None
+            if model.spawn.hidden and spawn is None:
+                continue
+            self.actions.append(
+                ActionNode(
+                    id=self._action_id(f"{name}_follow_gap"),
+                    type="vehicle_parameters",
+                    title=f"ssv2's following distance ({name})",
+                    actor=entity.id,
+                    params={"min_gap_m_mean": SSV2_FOLLOW_GAP_M},
+                    trigger=None
+                    if spawn is None
+                    else _node("action_state", action=spawn.id, state="completeState"),
+                    phase="init" if spawn is None else "pre_tick",
+                )
+            )
+            given = True
+        if given:
+            self.info(
+                "Storyboard",
+                f"vehicles keep {SSV2_FOLLOW_GAP_M:g} m to the vehicle ahead, "
+                "ssv2's margin behind a vehicle it follows",
             )
 
     def _added_speeds(self) -> None:
