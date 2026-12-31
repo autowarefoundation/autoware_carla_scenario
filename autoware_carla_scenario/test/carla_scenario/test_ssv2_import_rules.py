@@ -689,6 +689,8 @@ def test_every_vehicle_follows_the_vehicle_ahead_as_ssv2_s_do() -> None:
     (selector,) = c.document.selectors
     assert selector.id == "ahead_of_npc"
     assert selector.pick.type == "nearest_ahead" and selector.pick.of == "npc"
+    # ssv2's front entity is any on its way: an object as much as a vehicle.
+    assert "prop" in selector.kinds and "vehicle" in selector.kinds
     assert selector.where is not None
     leaves = [n for n in selector.where.walk() if not n.children]
     assert {n.type for n in leaves} == {"entity_distance", "time_headway"}

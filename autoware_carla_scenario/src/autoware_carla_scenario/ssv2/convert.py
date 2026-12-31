@@ -107,6 +107,9 @@ SSV2_CLOSING_KMH = 7.2
 #: this, s, within :data:`SSV2_LOOK_AHEAD_M` (``ActionNode::getHorizon``).
 SSV2_LOOK_AHEAD_S = 5.0
 SSV2_LOOK_AHEAD_M = (20.0, 50.0)
+#: What it follows: ssv2's front entity is any entity on its way, an object
+#: (a cone, a barricade) as much as a vehicle.
+_AHEAD_KINDS = ("ego", "vehicle", "motorcycle", "bicycle", "prop")
 
 #: How far on ssv2's way straight on a vehicle with no route is routed.
 _STRAIGHT_ROUTE_M = 2000.0
@@ -1674,7 +1677,7 @@ class _Translation:
                     {
                         "id": selector_id,
                         "title": f"the vehicle ahead of {name}, as ssv2 sees it",
-                        "kinds": ["ego", "vehicle", "motorcycle", "bicycle"],
+                        "kinds": list(_AHEAD_KINDS),
                         "where": _look_ahead(entity.id),
                         "pick": {"type": "nearest_ahead", "of": entity.id},
                     }

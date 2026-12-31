@@ -11,6 +11,7 @@ from ..conditions.base import BaseCondition
 from ..conditions.entity_existence import find_present_actor_by_role_name
 from ..control_domain import ControlDomain
 from ..entity.commanded_speed import commanded_kmh
+from ..entity.externally_driven import ExternallyDrivenEgo
 from ..entity.registry import find_vehicle_entity
 from ..entity_role import EntityRole
 from ..kinematics.walker_motion import WalkerVelocities, simulated_seconds
@@ -45,7 +46,9 @@ class SpeedCapAction(BaseAction):
     (:mod:`~autoware_carla_scenario.actions.entity_selection`): the cap is
     then whichever entity it picked this tick, and none while it picks none.
     With no reference in the scene, or no target commanded yet (the driver's
-    own speed), nothing is capped.  A walker's speed is measured from where
+    own speed), nothing is capped; nor is an ego its own stack drives
+    (:class:`~..entity.externally_driven.ExternallyDrivenEgo`: Autoware, a
+    driver policy), which takes no speed from the traffic backend.  A walker's speed is measured from where
     it moved, as :class:`~.set_speed.SetSpeedAction` measures one.
 
     Args:
@@ -67,6 +70,7 @@ class SpeedCapAction(BaseAction):
     _delta_kmh: float
     _factor: float
     _capping: bool
+    _told_own_stack: bool
     _velocities: WalkerVelocities
 
     def __init__(
@@ -100,6 +104,7 @@ class SpeedCapAction(BaseAction):
         self._delta_kmh = float(delta_kmh)
         self._factor = float(factor)
         self._capping = False
+        self._told_own_stack = False
         self._velocities = WalkerVelocities()
 
     @property
@@ -133,6 +138,16 @@ class SpeedCapAction(BaseAction):
         entity = find_vehicle_entity(self._entity_name)
         if entity is None or entity_actor_gone(entity):
             self._capping = False
+            return
+        if isinstance(entity, ExternallyDrivenEgo):
+            # Autoware, a driver policy, ROS 2 nodes: its stack sets its own
+            # speed, and takes none from a traffic backend (one info line).
+            if not self._told_own_stack:
+                logger.info(
+                    "SpeedCapAction: '%s' is driven by its own stack: nothing to cap",
+                    self._entity_name,
+                )
+                self._told_own_stack = True
             return
         target = commanded_kmh(self._entity_name)
         if target is None:
