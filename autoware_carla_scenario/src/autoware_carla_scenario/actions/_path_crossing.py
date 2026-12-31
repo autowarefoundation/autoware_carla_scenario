@@ -168,6 +168,12 @@ def _closest_on_segment(
     return (f, math.hypot(a[0] + f * dx - px, a[1] + f * dy - py))
 
 
+#: How much closer (m) a point must be than another to be the closer one, in
+#: :func:`find_crossing`'s closest approach: within it, the tie is broken by
+#: where the points are along the paths.
+_TIE_M = 1e-9
+
+
 def find_crossing(
     path: list[tuple[float, float]], partner_path: list[tuple[float, float]]
 ) -> PathCrossing:
@@ -214,31 +220,81 @@ def find_crossing(
             return PathCrossing(
                 x, y, along, partner_along, _unit(path, i), _unit(partner_path, j), 0.0
             )
-    # No crossing: the point of the entity's path nearest the partner's.
+    return _closest_approach(path, partner_path, arcs, partner_arcs)
+
+
+def _closest_approach(
+    path: list[tuple[float, float]],
+    partner_path: list[tuple[float, float]],
+    arcs: list[float],
+    partner_arcs: list[float],
+) -> PathCrossing:
+    """Where *path* and *partner_path*, which never cross, come closest: the
+    point of the entity's path nearest the partner's, with the partner's
+    point nearest it.
+
+    Two segments that do not cross are closest at an end of one of them, so
+    each pair of segments is measured both ways: each end of the entity's
+    segment against the partner's segment, and each end of the partner's
+    against the entity's -- the closest approach of the polylines, wherever
+    it falls on either, not only at the entity's vertices (#4511).  Where
+    several points are as close (parallel stretches side by side), the first
+    along the partner's path is taken, as a crossing is, then the first along
+    the entity's.  A point on a vertex takes its heading from the segment
+    leaving it (the last segment's at the path's end)."""
     gap = math.inf
-    at_i = 0
-    at_j = 0
-    at_f = 0.0
-    for i in range(len(path)):
-        px, py = path[i]
+    best = (0, 0.0, 0, 0.0)
+    best_key = (math.inf, math.inf)
+    for i in range(len(path) - 1):
+        a = path[i]
+        b = path[i + 1]
         for j in range(len(partner_path) - 1):
-            f, distance = _closest_on_segment(
-                px, py, partner_path[j], partner_path[j + 1]
+            c = partner_path[j]
+            d = partner_path[j + 1]
+            f_a, d_a = _closest_on_segment(a[0], a[1], c, d)
+            f_b, d_b = _closest_on_segment(b[0], b[1], c, d)
+            f_c, d_c = _closest_on_segment(c[0], c[1], a, b)
+            f_d, d_d = _closest_on_segment(d[0], d[1], a, b)
+            # (distance, fraction along the entity's segment, along the
+            # partner's) of each end against the other segment.
+            candidates = (
+                (d_a, 0.0, f_a),
+                (d_b, 1.0, f_b),
+                (d_c, f_c, 0.0),
+                (d_d, f_d, 1.0),
             )
-            if distance < gap:
-                gap, at_i, at_j, at_f = distance, i, j, f
-    x, y = path[at_i]
-    k = min(at_i, len(path) - 2)
-    partner_along = partner_arcs[at_j] + at_f * (
-        partner_arcs[at_j + 1] - partner_arcs[at_j]
-    )
+            for distance, t, u in candidates:
+                if distance > gap + _TIE_M:
+                    continue
+                along = arcs[i] + t * (arcs[i + 1] - arcs[i])
+                partner_along = partner_arcs[j] + u * (
+                    partner_arcs[j + 1] - partner_arcs[j]
+                )
+                key = (partner_along, along)
+                if distance < gap - _TIE_M or key < best_key:
+                    # Closer, or as close and first along the paths.
+                    gap = min(gap, distance)
+                    best = (i, t, j, u)
+                    best_key = key
+    i, t, j, u = best
+    # On a vertex, the segment leaving it.
+    if t >= 1.0 and i < len(path) - 2:
+        i, t = i + 1, 0.0
+    if u >= 1.0 and j < len(partner_path) - 2:
+        j, u = j + 1, 0.0
+    a = path[i]
+    b = path[i + 1]
+    x = a[0] + t * (b[0] - a[0])
+    y = a[1] + t * (b[1] - a[1])
+    along = arcs[i] + t * (arcs[i + 1] - arcs[i])
+    partner_along = partner_arcs[j] + u * (partner_arcs[j + 1] - partner_arcs[j])
     return PathCrossing(
         x,
         y,
-        arcs[at_i],
+        along,
         partner_along,
-        _unit(path, k),
-        _unit(partner_path, at_j),
+        _unit(path, i),
+        _unit(partner_path, j),
         gap,
     )
 
