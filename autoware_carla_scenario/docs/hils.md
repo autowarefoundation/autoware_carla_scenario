@@ -899,8 +899,13 @@ Notes:
   ego. The buses *between* the virtual ECUs are not cut; have an ECU stop
   sending instead (the example's `silent`).
 - `ecu://` devices can sit beside others, and a system file's bus can be a real
-  one (`can://can0`), in `hils.config` and under `scenario-hils` alike. With
-  real ECUs use `scenario-hils`: they run in real time, and stay up between runs.
+  one (`can://can0`), in `hils.config` and under `scenario-hils` alike. Real
+  ECUs live by the wall clock, so with one there `hils.config` holds the run to
+  real time at most; under `scenario-hils`, which cannot, set
+  `server.max_tick_rate_hz=20` (one over the tick's length), or a virtual ECU
+  takes a real one for silent as the simulation outruns it. A simulation slower
+  than real time makes the virtual ECUs' messages that much rarer for the real
+  ones. `scenario-hils` also keeps the bus up between runs.
 - `hils.config` needs `clock: simulation` and takes no `canvas:` (the run's own
   `canvas.config` renders the sensors); `carla`, `ego` and `runner` in the file
   are the run's own and are ignored. `startup` and `shutdown` steps run at each

@@ -2621,7 +2621,12 @@ class HilsBridge:
         if dt <= 0.0:  # a new episode restarted the world's clock
             dt = float(snapshot.delta_seconds)
         if dt > 0.0:
-            self.clock.advance(dt)
+            self._move_clock(dt)
+
+    def _move_clock(self, dt: float) -> None:
+        """Move the simulated clock on by the *dt* seconds a tick took."""
+        assert self.clock is not None
+        self.clock.advance(dt)
 
     def run(self) -> None:
         """Start up, connect, and serve runs and ticks until :meth:`stop`.
