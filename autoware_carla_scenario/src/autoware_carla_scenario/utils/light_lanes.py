@@ -265,7 +265,7 @@ def _out_of_junction(
     lane_link = lane.xml.find(f"link/{which}")
     if before is None or lane_link is None or before.xml.get("junction", "-1") != "-1":
         return road_id, lane_id, s
-    at = 0.0 if link.contact_point == "start" else before.length
+    at = 0.0 if network.linked_end(road_id, link) == "start" else before.length
     return str(link.element_id), int(lane_link.get("id")), at
 
 
