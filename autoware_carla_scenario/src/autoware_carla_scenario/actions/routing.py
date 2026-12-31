@@ -39,6 +39,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Optional, Sequence, Union, cast
 
+from ..entity.commanded_speed import command_speed
 from ..carla_release import walker_max_speed_mps
 from ..conditions.base import BaseCondition
 from ..constants import tick_seconds
@@ -1068,7 +1069,7 @@ class RoutingAction(TrajectoryRun):
             return
         if self._pacer is None and self._given_speed is not None:
             cruise: float = self._given_speed
-            entity.set_desired_speed(world, cruise * 3.6)
+            command_speed(entity, world, self._entity_name, cruise * 3.6)
         if self._pacer is None:
             self._finished = True
             return
@@ -1218,13 +1219,13 @@ class RoutingAction(TrajectoryRun):
             )
             if self._stop_at_goal:
                 # Stopped where it arrived, and held there.
-                entity.set_desired_speed(world, 0.0)
+                command_speed(entity, world, self._entity_name, 0.0)
             elif paced.paced or self._given_speed is not None:
                 # Arrived: sent the cruise speed (the speed limit here, or
                 # *speed* if lower) in place of the last paced one.  Not the
                 # driver's own speed: a TrafficManager keeps this target as
                 # it is through later speed zones.
-                entity.set_desired_speed(world, cruise * 3.6)
+                command_speed(entity, world, self._entity_name, cruise * 3.6)
             self._end_route(world)
             self._finished = True
             self._stepping = False
@@ -1243,7 +1244,7 @@ class RoutingAction(TrajectoryRun):
         if abs(speed - self._sent) >= _SPEED_RESEND_MPS or (
             speed == 0.0 and self._sent != 0.0
         ):
-            entity.set_desired_speed(world, speed * 3.6)
+            command_speed(entity, world, self._entity_name, speed * 3.6)
             self._sent = speed
 
     def _vehicle_gone(self) -> None:

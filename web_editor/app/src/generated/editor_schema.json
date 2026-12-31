@@ -8056,6 +8056,69 @@
       "actor_required": false
     },
     {
+      "type_id": "speed_cap",
+      "title": "Speed Cap",
+      "category": "Vehicle / Motion",
+      "fields": [
+        {
+          "name": "relative_to",
+          "label": "Relative to",
+          "kind": "entity",
+          "default": null,
+          "options": [],
+          "unit": "",
+          "help": "The entity whose speed caps the vehicle's: a selector follows whichever it picks each tick.",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "delta_kmh",
+          "label": "Delta",
+          "kind": "number",
+          "default": 0.0,
+          "options": [],
+          "unit": "km/h",
+          "help": "Added to its speed (times the factor); the cap.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "factor",
+          "label": "Factor",
+          "kind": "number",
+          "default": 1.0,
+          "options": [],
+          "unit": "",
+          "help": "Its speed is multiplied by this before the delta is added.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": 0.0,
+          "exclusive_minimum": null,
+          "maximum": null
+        }
+      ],
+      "scope": "actor",
+      "actor_kinds": [
+        "ego",
+        "vehicle"
+      ],
+      "visual_kind": "continuous",
+      "actor_optional": false,
+      "default_phase": "pre_tick",
+      "vertex_conditions": false,
+      "description": "Keep a vehicle no faster than another entity's speed, times a factor, plus a delta, from when the card fires until the end: it caps whatever speed the speed cards command, and takes no control of its own.  With a selector of the vehicle ahead, the vehicle closes on it at the delta more and keeps its own speed with none ahead.",
+      "actor_required": true
+    },
+    {
       "type_id": "teleport",
       "title": "Teleport",
       "category": "Vehicle / Motion",

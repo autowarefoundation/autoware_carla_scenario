@@ -114,6 +114,7 @@ __all__ = [
     "build_set_relative_speed_action",
     "build_set_speed_action",
     "build_spawn_action",
+    "build_speed_cap_action",
     "build_teleport_action",
     "build_turn_action",
     "build_vehicle_parameters_action",
@@ -144,6 +145,7 @@ OVERRIDING_ACTIONS: frozenset[str] = frozenset(
         "routing",
         "set_relative_speed",
         "set_speed",
+        "speed_cap",
         "turn",
     }
 )
@@ -186,6 +188,7 @@ ONCE_ACTIONS: frozenset[str] = frozenset(
         "set_relative_speed",
         "set_speed",
         "spawn",
+        "speed_cap",
         "teleport",
         "turn",
         "vehicle_parameters",
@@ -2359,6 +2362,30 @@ def build_spawn_action(
         length=params["length"],
         width=params["width"],
         actor_prop=compiled.actor_prop,
+    )
+
+
+def build_speed_cap_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build a :class:`SpeedCapAction`."""
+    from ..actions import SpeedCapAction  # noqa: PLC0415
+
+    assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
+    params = compiled.params
+    return SpeedCapAction(
+        entity_name=compiled.actor_role,
+        relative_to=str(params["relative_to"]),
+        delta_kmh=params["delta_kmh"],
+        factor=params["factor"],
+        condition=condition,
+        timing=timing,
+        label=compiled.label,
+        once=compiled.node.once,
+        overrides=compiled.node.overrides,
     )
 
 

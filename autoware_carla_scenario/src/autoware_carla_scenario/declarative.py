@@ -1130,6 +1130,7 @@ class DeclarativeScenario(BaseScenario):
             )
 
         self._register_selectors(ctx)
+        self._run_speed_caps_last()
 
         for compiled_condition in self._compiled.pass_conditions:
             self.register_pass_condition(instantiate_condition(compiled_condition, ctx))
@@ -1198,6 +1199,17 @@ class DeclarativeScenario(BaseScenario):
             self._document.id,
             len(built),
         )
+
+    def _run_speed_caps_last(self) -> None:
+        """Move the speed caps (:class:`~.actions.speed_cap.SpeedCapAction`)
+        to the end of the pre-tick actions, in their order: each caps the
+        target the speed cards commanded, so it acts after all of them."""
+        from .actions.speed_cap import SpeedCapAction  # noqa: PLC0415
+
+        caps = [a for a in self._pre_tick_actions if isinstance(a, SpeedCapAction)]
+        for cap in caps:
+            self._pre_tick_actions.remove(cap)
+        self._pre_tick_actions.extend(caps)
 
     def is_done(self) -> bool:
         """Always ``False`` -- termination is driven by the pass/fail conditions."""

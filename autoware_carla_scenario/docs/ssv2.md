@@ -100,6 +100,19 @@ Where the frameworks differ, the document does what ssv2 does:
   10.5 m, spread 0.9 m, as in ssv2 (10.5 m, 0.8 m). ssv2's speed term, its stop
   distance at the speed it drives, is not carried over: the TrafficManager adds
   its own.
+* Every vehicle but the ego follows the vehicle ahead of it as ssv2's do
+  (`FollowFrontEntityAction`): an entity selector `ahead_of_<id>` picks the
+  nearest vehicle ahead in its lane within ssv2's look-ahead (within 20 m, or
+  within 5 s at its speed and 50 m), and a `speed_cap` keeps it no faster than
+  that one plus 2 m/s (ssv2's `speed_step`). The cap caps whatever speed the
+  `SpeedAction`s command, so those convert as before: an immediate one
+  completes at once, and one at a rate does not arrive while the vehicle is
+  held behind a slower one -- in ssv2 neither. On Kashiwanoha's `all-in-one`
+  vehicle-1 then follows the ego at 10.6 m (spread 1.1 m; ssv2 10.6 m, 0.9 m),
+  1.49 m/s of speed change a second (ssv2 0.81) and no stop, where with the
+  margin alone it changed speed by 1.82 m/s a second and stopped twice. It
+  comes up behind the ego later than in ssv2 (13 s, ssv2 5 s): it starts
+  slower.
 * An absolute lane change target may be beside a lane another lane change of
   the same vehicle takes it to (a change back).
 * A `ParameterCondition` on a parameter that nothing in the scenario sets, and

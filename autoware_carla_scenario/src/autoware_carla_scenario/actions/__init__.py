@@ -15,6 +15,7 @@ from .perception_fault import PerceptionFaultInjectionAction
 from .play_motion import PlayMotionAction
 from .routing import RoutingAction, RoutingMode
 from .set_speed import SetSpeedAction
+from .speed_cap import SpeedCapAction
 from .smart_pedestrian import (
     SmartPedestrianControllerAction,
     TimedPrompt,
@@ -51,6 +52,7 @@ __all__ = [
     "RoutingAction",
     "RoutingMode",
     "SetSpeedAction",
+    "SpeedCapAction",
     "SmartPedestrianControllerAction",
     "TimedPrompt",
     "WalkWaypoint",
