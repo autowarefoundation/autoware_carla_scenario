@@ -30,6 +30,7 @@ from ..entity.registry import find_pedestrian_entity, find_vehicle_entity
 from ..entity_role import EntityRole
 from ..kinematics.vector import Vector3
 from ..kinematics.walker_motion import WalkerVelocities, is_walker, simulated_seconds
+from ..traffic.base import actor_destroyed
 from ..trajectory.model import (
     ReferenceContext,
     ResolvedTrajectory,
@@ -711,6 +712,18 @@ class TrajectoryRun(BaseAction):
                 )
             return
         actor: carla.Actor = maybe_actor
+        if not self._begun and actor_destroyed(actor):
+            # Its actor was destroyed before the run began (a traffic backend
+            # removed it): nothing to move, so the run ends, rather than read
+            # the destroyed actor (#4498).
+            if self._report_missing():
+                logger.warning(
+                    "%s: entity '%s' is gone; nothing to move",
+                    self.label,
+                    str(self._entity_name),
+                )
+            self._finished = True
+            return
         if hasattr(entity, "use_autopilot") and entity.use_autopilot is False:
             # Refused, once: the run ends, and moves nothing.
             if not self._refused:

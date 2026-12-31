@@ -10,6 +10,7 @@ from ..control_domain import ControlDomain
 from ..entity.registry import fail_if_pedestrian, find_vehicle_entity
 from ..entity_role import EntityRole
 from ..enum_settings import bool_setting
+from ..traffic.base import entity_actor_gone
 from ..utils.vehicles import with_siren_lights
 from .base import BaseAction, TickTiming
 
@@ -87,12 +88,21 @@ class EmergencyAction(BaseAction):
     def execute(self, world: "carla.World") -> None:
         """Put the named emergency vehicle on a call, or take it off one."""
         entity = find_vehicle_entity(self._entity_name)
+        gone = entity is not None and entity_actor_gone(entity)
+        if gone:
+            # Its actor was destroyed (a traffic backend removed it): no
+            # vehicle to command, as when there is no entity at all, rather
+            # than read a destroyed actor's lights (#4498).
+            entity = None
         if entity is None:
-            # A pedestrian is not a vehicle that is missing (#2273).
-            fail_if_pedestrian(self._entity_name, "set_emergency")
+            if not gone:
+                # A pedestrian is not a vehicle that is missing (#2273).
+                fail_if_pedestrian(self._entity_name, "set_emergency")
             if self._report_missing():
                 logger.warning(
-                    "EmergencyAction: entity '%s' not found", self._entity_name
+                    "EmergencyAction: entity '%s' %s",
+                    self._entity_name,
+                    "is gone" if gone else "not found",
                 )
             return
         # Logged only when it took: a vehicle that is not an emergency vehicle

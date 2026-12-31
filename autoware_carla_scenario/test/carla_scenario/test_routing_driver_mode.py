@@ -12,6 +12,7 @@ import logging
 import math
 from types import SimpleNamespace
 from typing import Any, Optional
+from unittest.mock import MagicMock
 
 import jsonschema
 import pytest
@@ -345,7 +346,7 @@ class _Vehicle:
         self.routes: list[tuple[Lanelet2Pose, tuple[Lanelet2Pose, ...]]] = []
         self.speeds: list[float] = []
         self.ended: int = 0
-        self.actor = None
+        self.actor: Any = None
 
     def end_route(self, world):  # noqa: ANN001, ANN201
         self.ended += 1
@@ -561,6 +562,90 @@ class TestARouteGivenAnUntil:
         action.tick(_WORLD, 0.1)
         action.tick(_WORLD, 0.15)
         assert action.state is ActionState.COMPLETE
+
+
+def _destroyed(vehicle: _Vehicle) -> MagicMock:
+    """Destroy *vehicle*'s actor as CARLA does: the handle stays, and says it
+    is no longer alive, and reading it fails."""
+    error = RuntimeError("trying to operate on a destroyed actor")
+    actor = MagicMock()
+    actor.is_alive = False
+    for read in ("get_transform", "get_location", "get_velocity"):
+        getattr(actor, read).side_effect = error
+    vehicle.actor = actor
+    return actor
+
+
+class TestARouteOnAVehicleGoneBeforeItStarts:
+    """The vehicle's actor was destroyed before the run began (a traffic
+    backend removed it): the run ends with nothing handed over, as one whose
+    vehicle goes mid-run does, rather than crash on reading it (#4498)."""
+
+    @staticmethod
+    def _run(
+        action: RoutingAction, caplog: pytest.LogCaptureFixture, world: Any = _WORLD
+    ) -> list[ActionState]:
+        states = []
+        with caplog.at_level(logging.WARNING):
+            for n in range(3):
+                action.tick(world, n * 0.05)
+                states.append(action.state)
+        return states
+
+    def test_a_driver_route_is_not_handed_over(
+        self, vehicle: _Vehicle, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        _destroyed(vehicle)
+        action = RoutingAction("npc1", Lanelet2Pose(3, 7.0), speed=10.0)
+        states = self._run(action, caplog)
+        assert vehicle.routes == []
+        assert vehicle.speeds == []
+        gone = [r for r in caplog.records if "is gone" in r.getMessage()]
+        assert len(gone) == 1
+        assert states[-1] is ActionState.COMPLETE
+        for domain in (ControlDomain.LONGITUDINAL, ControlDomain.LATERAL):
+            assert control_holder("npc1", domain, 0.05) is None
+
+    @pytest.mark.parametrize("mode", [RoutingMode.FOLLOW, RoutingMode.POSITION])
+    def test_a_follow_or_position_run_moves_nothing(
+        self,
+        vehicle: _Vehicle,
+        caplog: pytest.LogCaptureFixture,
+        mode: RoutingMode,
+    ) -> None:
+        from autoware_carla_scenario import CarlaWorldPose
+        from autoware_carla_scenario.trajectory.model import (
+            Trajectory,
+            TrajectoryVertex,
+        )
+
+        actor = _destroyed(vehicle)
+        action = RoutingAction(
+            "npc1",
+            trajectory=Trajectory(
+                name="world",
+                vertices=[
+                    TrajectoryVertex(CarlaWorldPose(0.0, 0.0, 0.0, yaw=0.0)),
+                    TrajectoryVertex(CarlaWorldPose(10.0, 0.0, 0.0, yaw=0.0)),
+                ],
+            ),
+            mode=mode,
+        )
+        # Its world-coordinate path is placed on a road with no waypoints.
+        world = SimpleNamespace(
+            get_map=lambda: SimpleNamespace(get_waypoint=lambda *a, **k: None),
+            get_snapshot=_WORLD.get_snapshot,
+        )
+        states = self._run(action, caplog, world)
+        assert vehicle.routes == []
+        assert vehicle.speeds == []
+        moved = [c for c in actor.mock_calls if not c[0].startswith("get_")]
+        assert moved == []
+        gone = [r for r in caplog.records if "is gone" in r.getMessage()]
+        assert len(gone) == 1
+        assert states[-1] is ActionState.COMPLETE
+        for domain in (ControlDomain.LONGITUDINAL, ControlDomain.LATERAL):
+            assert control_holder("npc1", domain, 0.05) is None
 
 
 class TestTheCardIsGone:
@@ -2568,6 +2653,7 @@ def test_a_driven_vehicle_at_its_route_end_stops_if_asked(
     action._pacer = RoutePacer("npc1", "driver", [], 1.0, 0.0)
     vehicle.finish_at = lambda world, points: True  # type: ignore[attr-defined]
     at_end = SimpleNamespace(
+        is_alive=True,
         get_transform=lambda: SimpleNamespace(location=SimpleNamespace(x=20.0, y=0.0)),
         get_speed_limit=lambda: 50.0,
     )
@@ -2593,6 +2679,7 @@ def _standing_at(x: float):  # noqa: ANN202
     from types import SimpleNamespace
 
     return SimpleNamespace(
+        is_alive=True,
         get_transform=lambda: SimpleNamespace(location=SimpleNamespace(x=x, y=0.0)),
         get_speed_limit=lambda: 50.0,
         get_world=lambda: _WORLD,
@@ -2671,6 +2758,7 @@ def test_a_vehicle_stopping_at_its_goal_is_driven_there_exactly(
 
     def at(x: float):
         return SimpleNamespace(
+            is_alive=True,
             get_transform=lambda: SimpleNamespace(location=SimpleNamespace(x=x, y=0.0)),
             get_speed_limit=lambda: 50.0,
         )
