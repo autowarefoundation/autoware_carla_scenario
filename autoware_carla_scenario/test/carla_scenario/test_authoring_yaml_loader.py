@@ -205,6 +205,57 @@ def _indent(text: str) -> str:
     return "".join(f"  {line}\n" for line in text.splitlines())
 
 
+class TestYaml12Strings:
+    """What the web editor writes plain reads back as that text (#4587).
+
+    The editor writes YAML 1.2, which quotes neither a date nor ``=`` nor
+    ``<<``; YAML 1.1 read the first as a date a ``str`` field refuses and the
+    others as tags nothing builds.
+    """
+
+    _PLAIN = (
+        "2026-01-01",
+        "2026-12-31 10:00:00",
+        "2026-12-31T10:00:00Z",
+        "2026-12-31t10:00:00.5+09:00",
+        "=",
+        "<<",
+    )
+
+    @pytest.mark.parametrize("title", _PLAIN)
+    def test_a_plain_title_reads_back_as_written(
+        self, title: str, tmp_path: Path
+    ) -> None:
+        document = new_document()
+        text = dump_document_yaml(document)
+        line = f"title: {document.title}\n"
+        assert line in text
+        text = text.replace(line, f"title: {title}\n", 1)
+        path = tmp_path / "document.yaml"
+        path.write_text(text, encoding="utf-8")
+        assert load_document(path).title == title
+
+    @pytest.mark.parametrize("written", _PLAIN)
+    def test_a_plain_value_or_item_is_text(self, written: str) -> None:
+        assert load_yaml(f"a: {written}\nb: [{written}]\n") == {
+            "a": written,
+            "b": [written],
+        }
+
+    @pytest.mark.parametrize("written", _PLAIN)
+    def test_the_python_writer_still_round_trips(self, written: str) -> None:
+        assert load_yaml(dump_yaml({"a": written})) == {"a": written}
+
+    def test_an_explicit_timestamp_tag_still_makes_a_date(self) -> None:
+        assert load_yaml("a: !!timestamp 2026-01-01\n") == {
+            "a": datetime.date(2026, 1, 1)
+        }
+
+    def test_a_merge_key_still_merges(self) -> None:
+        text = "base: &b {k: 1}\nm: {<<: *b, j: <<}\n"
+        assert load_yaml(text) == {"base": {"k": 1}, "m": {"k": 1, "j": "<<"}}
+
+
 class TestYaml12Integers:
     @pytest.mark.parametrize(
         ("written", "read"),
@@ -224,7 +275,7 @@ class TestYaml12Integers:
             ("-2.0e+3", -2000.0),
             (".5", 0.5),
             ("1e3", 1000.0),
-            ("2001-12-14", datetime.date(2001, 12, 14)),
+            ("2001-12-14", "2001-12-14"),
             ("~", None),
         ],
     )
