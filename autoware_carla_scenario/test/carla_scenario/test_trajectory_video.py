@@ -150,10 +150,10 @@ def _plan(i, x):
     }
 
 
-def test_markers_that_no_plan_follows_clear_the_plan(write_log):
+def test_empty_markers_that_no_plan_follows_clear_the_plan(write_log):
     line = {"points": [[0.0, 0.0, 0.3], [5.0, 0.0, 0.3]], "color": [0, 255, 0]}
     # The fixture's plan comes after tick 0 without markers; tick 1's markers
-    # carry none, tick 3's draw a line but carry no plan either.
+    # are empty; tick 3's draw a line but carry no plan, which keeps tick 2's.
     ticks = [_tick(0), _tick(1), _markers(1), _tick(2), _markers(2), _plan(2, 5.0)]
     ticks += [_tick(3), _markers(3, [line]), _tick(4)]
     log = write_log(ticks, RESULT)
@@ -162,8 +162,8 @@ def test_markers_that_no_plan_follows_clear_the_plan(write_log):
         (0.0, [(0.0, 0.0), (10.0, 0.0)]),
         (0.05, []),
         (0.1, [(5.0, 0.0), (15.0, 0.0)]),
-        (0.15, []),
-        (0.2, []),
+        (0.15, [(5.0, 0.0), (15.0, 0.0)]),
+        (0.2, [(5.0, 0.0), (15.0, 0.0)]),
     ]
 
 
