@@ -114,7 +114,8 @@ class HilsEgoConfig:
         host, port: The bridge's ``runner.listen`` address; an IPv6 host is
             written with or without brackets (``::1`` or ``[::1]``).
         connect_timeout_s: For the connection and the bridge's greeting.
-        ready_timeout_s: For the ``scenario_start`` steps (wall clock).
+        ready_timeout_s: For the ``scenario_start`` and ``warmup`` steps
+            (wall clock).
         end_timeout_s: For the ``scenario_end`` steps (wall clock).
             The three timeouts are at most
             :data:`~autoware_carla_scenario.hils.protocol.MAX_TIMEOUT_S` (1e6 s).
@@ -389,12 +390,15 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         self._handle(greeting)
         if self.termination_requested:
             return
+        # Taken before the send: a bridge the run serves itself runs the
+        # scenario_start steps inside it, on the clock ready_timeout_s counts.
+        sent_at = self._now()
         if not self._send(
             {"type": "start", "scenario": self._episode_name, "ego_id": int(actor.id)}
         ):
             return
         self._started = True
-        self._start_sent = self._now()
+        self._start_sent = sent_at
         logger.info("Waiting for %s to initialize the ECUs", self._bridge_name)
 
     @property
@@ -527,17 +531,29 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         started, self._started = self._started, False
         if not started and reader is not None and not reader.closed:
             return
-        if (
-            started
-            and reader is not None
-            and not reader.closed
-            and self._send({"type": "end"})
-        ):
+        # A bridge the run serves itself runs the scenario_end steps inside
+        # the send: end_timeout_s stops them there, in simulated time.
+        embedded = self._embedded if started else None
+        if embedded is not None:
+            embedded.bridge.deadline = self._now() + self._config.end_timeout_s
+            embedded.bridge.overran = False
+        try:
+            sent = (
+                started
+                and reader is not None
+                and not reader.closed
+                and self._send({"type": "end"})
+            )
+        finally:
+            if embedded is not None:
+                embedded.bridge.deadline = None
+        if sent and reader is not None:
+            overran = embedded is not None and embedded.bridge.overran
             deadline = time.monotonic() + self._config.end_timeout_s
             ended = False
             while not ended and not reader.closed:
                 remaining = deadline - time.monotonic()
-                if remaining <= 0.0:
+                if remaining <= 0.0 or overran:
                     logger.warning(
                         "The HILS bridge did not finalize the ECUs within %.0f s",
                         self._config.end_timeout_s,

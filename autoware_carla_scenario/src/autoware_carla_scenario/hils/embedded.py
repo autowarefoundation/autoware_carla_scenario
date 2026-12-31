@@ -35,7 +35,7 @@ from typing import (
     cast,
 )
 
-from .bridge import HilsBridge, HilsStepError
+from .bridge import HilsBridge, HilsStepError, _Stopping
 from .config import DeviceSpec, HilsConfig, HilsConfigError, StepSpec, load_config
 from .ecus import EcuTrace, is_simulated
 from .link import RunnerLink
@@ -85,6 +85,11 @@ class EmbeddedBridge(HilsBridge):
     (``startup``, ``scenario_start``) and after them move the clock on at
     once, unless a device runs in real time (a real bus); the ``warmup``
     steps go by the run's ticks.
+
+    The run's own wait for them is bounded where it is in a resident
+    bridge's link: they run inside the run's send (:class:`EmbeddedLink`),
+    so the run sets :attr:`deadline` (``hils.end_timeout_s``) and a step that
+    waits stops there.
     """
 
     _threaded = False
@@ -103,6 +108,11 @@ class EmbeddedBridge(HilsBridge):
         #: Up to when (``time.monotonic()``) the simulated time passed is due.
         self._due = -math.inf
         self._record: Any = None
+        #: Where (:attr:`now`) the steps that wait stop, if anywhere: the run
+        #: gives up on them there, as on a resident bridge's ``ended``.
+        self.deadline: Optional[float] = None
+        #: Whether a step that waits was stopped at :attr:`deadline`.
+        self.overran = False
         super().__init__(config, carla_module)
         if record is not None and any(d.is_ecus for d in config.devices):
             self._record = open(record, "w", encoding="utf-8")  # noqa: SIM115
@@ -183,9 +193,18 @@ class EmbeddedBridge(HilsBridge):
     ) -> bool:
         assert self.clock is not None
         end = self.now + seconds
+        # The run's deadline cuts the steps it waits for short; not the
+        # shutdown steps (not stoppable), which it does not wait for.
+        deadline = self.deadline
+        cut = False
+        if stoppable and deadline is not None and deadline < end:
+            end, cut = deadline, True
         while not done():
             left = end - self.now
             if left <= 1e-9:
+                if cut:
+                    self.overran = True
+                    raise _Stopping("the run stopped waiting for it")
                 return False
             pause = min(_WAIT_STEP_S, left)
             if not self._simulated:

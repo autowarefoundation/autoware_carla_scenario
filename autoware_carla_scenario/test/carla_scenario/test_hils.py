@@ -5,6 +5,7 @@ in-process ``mem://`` bus."""
 from __future__ import annotations
 
 import itertools
+import json
 import logging
 import math
 import os
@@ -6725,6 +6726,112 @@ def test_a_bridge_error_or_silence_ends_the_run() -> None:
     silent = _entity(_ScriptedBridge([]).port, ready_timeout_s=0.05)
     assert _ticked(silent, lambda: silent.termination_requested)
     assert "did not initialize the ECUs within" in silent.termination_reason
+
+
+def _embedded_entity(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    lifecycle: Dict[str, Any],
+    **config: Any,
+) -> Tuple[Any, _World]:
+    """An entity whose run serves a bridge of its own (``hils.config``) on a
+    ``mem://`` device, started on a fake world."""
+    import autoware_carla_scenario.hils.embedded as embedded
+    from autoware_carla_scenario.entity.hils_entity import HilsEgoConfig, HilsEgoEntity
+
+    path = tmp_path / "hils.yaml"
+    document = {
+        "devices": {"dev": {"url": _mem(), "codec": "raw"}},
+        "lifecycle": lifecycle,
+    }
+    path.write_text(json.dumps(document))  # JSON is YAML.
+    world = _World()
+    ego = _Ego(7)
+    world.actors.append(ego)
+    module = _carla(world)
+    link = embedded.EmbeddedLink
+    monkeypatch.setattr(
+        embedded, "EmbeddedLink", lambda c, record=None: link(c, record, module)
+    )
+    entity = HilsEgoEntity(HilsEgoConfig(config=str(path), **config), "t")
+    entity._vehicle = ego  # type: ignore[assignment]
+    entity.on_scenario_start(world)  # type: ignore[arg-type]
+    return entity, world
+
+
+@pytest.mark.parametrize(("ready_timeout_s", "ready"), [(6.0, False), (11.0, True)])
+def test_the_embedded_ready_timeout_counts_the_scenario_start_steps(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    ready_timeout_s: float,
+    ready: bool,
+) -> None:
+    """With ``hils.config`` the scenario_start steps run inside the run's
+    ``start``: ready_timeout_s counts them, with the warmup's (#4582)."""
+    entity, world = _embedded_entity(
+        monkeypatch,
+        tmp_path,
+        {"scenario_start": [{"sleep": 5.0}], "warmup": [{"sleep": 5.0}]},
+        ready_timeout_s=ready_timeout_s,
+    )
+    try:
+        for _ in range(400):
+            world.tick()
+            entity.on_tick(world, 0.0)
+            if entity.is_initialized or entity.termination_requested:
+                break
+        assert entity.is_initialized is ready
+        if not ready:
+            assert entity.termination_reason == (
+                "The HILS bridge did not initialize the ECUs within 6 s"
+            )
+    finally:
+        entity.on_scenario_end(world)
+        entity._close()
+
+
+@pytest.mark.parametrize(("end_timeout_s", "overran"), [(1.0, True), (30.0, False)])
+def test_the_embedded_end_timeout_bounds_the_scenario_end_steps(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    end_timeout_s: float,
+    overran: bool,
+) -> None:
+    """With ``hils.config`` the scenario_end steps run inside the run's
+    ``end``: end_timeout_s stops them, in simulated time, and the run warns as
+    it does when a resident bridge does not answer ``ended`` in time; a send
+    after it still goes (#4582)."""
+    entity, world = _embedded_entity(
+        monkeypatch,
+        tmp_path,
+        {
+            "scenario_end": [
+                {"sleep": 10.0},
+                {"send": "dev", "data": "01", "id": 5},
+                {"sleep": 1.0},
+            ]
+        },
+        end_timeout_s=end_timeout_s,
+    )
+    world.tick()
+    entity.on_tick(world, 0.0)
+    assert entity.is_initialized
+    bridge = entity._embedded.bridge
+    receiver = hilspy.open(bridge.config.devices[0].url, "raw")
+    try:
+        began = bridge.now
+        with caplog.at_level(logging.INFO):
+            entity.on_scenario_end(world)
+        took = bridge.now - began
+        assert [m.id for m in _drain(receiver)] == [5]
+    finally:
+        entity._close()
+        receiver.close()
+    warned = "The HILS bridge did not finalize the ECUs within 1 s" in caplog.text
+    assert warned is overran
+    assert ("The HILS bridge finalized the ECUs" in caplog.text) is not overran
+    assert took == pytest.approx(end_timeout_s if overran else 11.0, abs=0.02)
 
 
 @pytest.mark.parametrize("on_stale", ["brake", "hold"])
