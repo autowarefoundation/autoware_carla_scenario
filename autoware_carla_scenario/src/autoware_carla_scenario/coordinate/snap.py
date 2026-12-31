@@ -19,6 +19,8 @@ from typing import Union, overload
 
 import typesafe_carla.carla as carla
 
+from ..number_settings import is_finite
+from ..value_text import shown
 from .poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
 
 logger = logging.getLogger(__name__)
@@ -95,10 +97,16 @@ def check_ray_distances(
     Raises:
         ValueError: naming the value refused.
     """
-    if not math.isfinite(upper) or upper < 0.0:
-        raise ValueError(f"{upper_name} must be non-negative and finite, got {upper}")
-    if not math.isfinite(lower) or lower < 0.0:
-        raise ValueError(f"{lower_name} must be non-negative and finite, got {lower}")
+    # is_finite, not math.isfinite: an int too big for a float (10**400) is
+    # refused as an infinity is, not with a bare OverflowError (#4576).
+    if not is_finite(upper) or upper < 0.0:
+        raise ValueError(
+            f"{upper_name} must be non-negative and finite, got {shown(upper)}"
+        )
+    if not is_finite(lower) or lower < 0.0:
+        raise ValueError(
+            f"{lower_name} must be non-negative and finite, got {shown(lower)}"
+        )
     if upper + lower <= 0.0:
         raise ValueError(
             f"{upper_name} + {lower_name} must be positive (the ray's length), "

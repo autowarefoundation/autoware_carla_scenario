@@ -111,6 +111,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Optional, Union
 
 from ..config_flags import check_flag
+from ..number_settings import is_finite
 from ..value_text import shown
 
 __all__ = [
@@ -305,10 +306,11 @@ class Spread:
                 f"(got mean {self.mean!r}, std {self.std!r})"
             )
         # Finite: an infinite std draws infinite values, which an
-        # unbounded parameter's bounds would let through.
-        if not (math.isfinite(self.std) and self.std >= 0.0):
+        # unbounded parameter's bounds would let through; and an int too big
+        # for a float (10**400) is refused as an infinity is (#4576).
+        if not (is_finite(self.std) and self.std >= 0.0):
             raise ValueError(
-                f"a spread's std must be finite and not negative (got {self.std!r})"
+                f"a spread's std must be finite and not negative (got {shown(self.std)})"
             )
 
     def draw(self, rng: random.Random, bounds: tuple[float, float]) -> float:
