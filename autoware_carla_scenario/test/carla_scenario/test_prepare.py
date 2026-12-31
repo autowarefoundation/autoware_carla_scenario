@@ -1362,11 +1362,15 @@ def _silent_backend(docker: str, startup_timeout_s: float) -> _Silent:
 
 
 @pytest.mark.parametrize(
-    ("job", "task", "expected"),
+    ("job", "task", "local", "expected"),
     [
-        (None, None, "backend_silent.log"),
-        ("4242", None, "backend_silent.log"),
-        ("4242", "7", "backend_silent-4242_7.log"),
+        (None, None, None, "backend_silent.log"),
+        ("4242", None, None, "backend_silent.log"),
+        ("4242", "7", None, "backend_silent-4242_7.log"),
+        ("4242", "7", "", "backend_silent-4242_7.log"),
+        # #4502: a job of a batch run here in several, inside a SLURM task or not.
+        (None, None, "0_1", "backend_silent-local-0_1.log"),
+        ("4242", "7", "2_0", "backend_silent-local-2_0.log"),
     ],
 )
 def test_a_backend_log_is_named_after_its_slurm_task(
@@ -1374,12 +1378,18 @@ def test_a_backend_log_is_named_after_its_slurm_task(
     monkeypatch: pytest.MonkeyPatch,
     job: Optional[str],
     task: Optional[str],
+    local: Optional[str],
     expected: str,
 ) -> None:
     """#2247: every task of a SLURM batch starts its own container and
     follows its log into the batch's directory: an array task's is its own,
-    named as its ``<array job id>_<task id>.out`` is."""
-    for name, value in (("SLURM_ARRAY_JOB_ID", job), ("SLURM_ARRAY_TASK_ID", task)):
+    named as its ``<array job id>_<task id>.out`` is.  #4502: so is a local
+    job's, named as its ``local-<submission>_<job>.log`` is."""
+    for name, value in (
+        ("SLURM_ARRAY_JOB_ID", job),
+        ("SLURM_ARRAY_TASK_ID", task),
+        (docker_module.LOCAL_JOB_ENV, local),
+    ):
         if value is None:
             monkeypatch.delenv(name, raising=False)
         else:

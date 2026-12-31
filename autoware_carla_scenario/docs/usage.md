@@ -388,7 +388,8 @@ other job on the machine holds.
   its sweep. A single run whose scenario's config sets `launcher.jobs` is refused.
 - **Logs.** The run says how each case ended as it does; a job's own output is in
   `slurm/logs/local-0_<job>.log` in the batch's directory, and the end of it is
-  shown when the job fails. A case whose job died before running it is an
+  shown when the job fails. A containerised backend's log is the job's own too,
+  `backend_<name>-local-0_<job>.log` in the batch's directory. A case whose job died before running it is an
   `ERROR`.
 - **Stopping it** (Ctrl-C, `SIGTERM`) stops every job and its CARLA. They also
   stop when the run is killed.

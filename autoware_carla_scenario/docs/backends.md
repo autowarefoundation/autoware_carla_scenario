@@ -134,7 +134,9 @@ what others are about to take:
   free port;
 - follows the container's log into the run's output directory
   (`backend_<name>.log`; `backend_<name>-<array job id>_<task>.log` in a
-  SLURM array task, each task starting its own);
+  SLURM array task, each task starting its own, and
+  `backend_<name>-local-<submission>_<job>.log` in a job of a batch run here
+  in several, `launcher.jobs`);
 - waits until the service answers, for up to `startup_timeout_s`.
 
 A container that exits while starting is kept until its logs are read into the

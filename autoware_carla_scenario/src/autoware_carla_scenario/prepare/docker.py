@@ -40,6 +40,7 @@ __all__ = [
     "PULL_POLICIES",
     "DockerBackend",
     "DockerSettings",
+    "LOCAL_JOB_ENV",
     "backend_log_name",
     "positive_seconds",
     "read_docker_settings",
@@ -353,14 +354,26 @@ def read_docker_settings(
     )
 
 
+#: The job of a batch run here in several (``launcher=local launcher.jobs=N``)
+#: this process is, as ``<submission>_<job>``: the worker exports it, and
+#: :func:`backend_log_name` names the job's backend logs after it (#4502).
+LOCAL_JOB_ENV = "AUTOWARE_CARLA_SCENARIO_LOCAL_JOB"
+
+
 def backend_log_name(name: str) -> str:
     """The file backend *name*'s container log is followed into.
 
     ``backend_<name>.log``; in a SLURM array task,
     ``backend_<name>-<array job id>_<task id>.log``, the task's own as its
     ``<array job id>_<task id>.out`` is: every task of a batch starts its own
-    container and writes into the batch's directory (#2247).
+    container and writes into the batch's directory (#2247).  In a job of a
+    batch run here in several (:data:`LOCAL_JOB_ENV`),
+    ``backend_<name>-local-<submission>_<job>.log``, the job's own as its
+    ``local-<submission>_<job>.log`` is, even inside a SLURM task (#4502).
     """
+    local = os.environ.get(LOCAL_JOB_ENV, "")
+    if local:
+        return f"backend_{name}-local-{local}.log"
     job = os.environ.get("SLURM_ARRAY_JOB_ID", "")
     task = os.environ.get("SLURM_ARRAY_TASK_ID", "")
     if job and task:

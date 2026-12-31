@@ -322,6 +322,14 @@ def test_a_slurm_batch_reports_what_the_same_local_batch_does(
         assert not layout.task_port(0, task).exists()
     for port in ports:
         assert fake_carlas(fake_slurm.record, port) == []
+    # A containerised backend's log is the task's own, named as its
+    # ``<array job id>_<task>.out`` is (#2247); the local batch's is the
+    # batch's (#4502 keeps both).
+    job = submission["job_id"]
+    queues = [json.loads(line) for line in (fake_slurm.record / "queues.jsonl").open()]
+    assert sorted(q["backend_log"] for q in queues) == sorted(
+        ["backend_fake.log", f"backend_fake-{job}_0.log", f"backend_fake-{job}_1.log"]
+    )
 
 
 def test_each_slurm_task_makes_the_recordings_a_local_batch_makes(
