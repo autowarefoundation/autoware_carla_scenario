@@ -221,8 +221,9 @@ below.
 - A track's **+ action** menu offers only what its entity's kind may perform
   (`ActionSpec.actor_kinds`); the Environment track offers the environment's
   actions and the props' *Spawn* / *Despawn*.
-- The run **passes** once every PASS condition holds and **fails** as soon as
-  any FAIL condition does. It is **invalid** as soon as any INVALID condition
+- The run **passes** as soon as any PASS condition holds (put them under an
+  *All* to require every one) and **fails** as soon as any FAIL condition
+  does. It is **invalid** as soon as any INVALID condition
   holds: a precondition of the scenario did not, so the run did not test it
   (`assertions.invalid`, [Usage](usage.md#why-a-run-was-invalid)). A batch and a
   gate leave an invalid run out of what they count, and the preview shows
