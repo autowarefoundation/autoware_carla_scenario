@@ -871,7 +871,7 @@ sweep:
 ```
 
 `count` and `seed` are whole numbers (`20` or `20.0`, not `2.7` or a
-boolean), `count` at least 1 and `seed` from 0 to 2147483647 (`2**31 - 1`); any other value is
+boolean), `count` from 1 to 100000 and `seed` from 0 to 2147483647 (`2**31 - 1`); any other value is
 refused, naming the key, before the map is read or anything starts. So are
 an `odd` or `strategy` that is not a name (`false`, `0`, `""`) and `knobs`
 that are not a mapping (`false`, a list): a field left out or null takes its
