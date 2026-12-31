@@ -45,7 +45,6 @@ from ._arrival_plan import (
     ARRIVAL_SLACK_M,
     FINAL_SPEED_SLACK_MPS,
     ArrivalPlan,
-    final_missed_after,
     plan_arrival,
     trim_rate,
     trimmed_steady_speed,
@@ -349,9 +348,11 @@ class ArriveTogetherAction(BaseAction):
     second; so is a final speed the ramp to it at the full rate does not
     reach by its point, even where the entity still arrives on time (the
     warning names the final speed and the speed it arrives at instead).
-    With a steady state that ramp goes on through it, so only a final speed
-    not reached by the point -- not merely by where the steady state
-    begins -- is warned about.
+    It is judged by the distance left: the ramp runs at the limit to the
+    point (on through a steady state, too), so only a final speed it does
+    not reach by the point -- not merely by the due time, or where the
+    steady state begins -- is warned about; a steady state begun still
+    short of it is checked as it begins.
 
     **Least speed.**  With *min_speed_ms* the pace planned never drops below
     it: an entity that would be due late still speeds up (to *max_speed_ms*),
@@ -893,7 +894,7 @@ class ArriveTogetherAction(BaseAction):
             )
             return
         self._committed = SpeedRamp(at + plan.delay, pace, plan.target, plan.rate)
-        self._watch_reach(plan, at, left, eta)
+        self._watch_reach(plan, at, left, eta, pace)
 
     def _average_speed(self, at: float, measured: float, left: float) -> float:
         """The partner's speed (m/s) over the last
@@ -965,12 +966,13 @@ class ArriveTogetherAction(BaseAction):
         return abs(_time_to_cover(ramp, at, distance) - at - time) <= band
 
     def _watch_reach(
-        self, plan: ArrivalPlan, at: float, left: float, eta: float
+        self, plan: ArrivalPlan, at: float, left: float, eta: float, pace: float
     ) -> None:
         """Warn, once, about a plan short of the point -- or of its final
-        speed there (:attr:`~._arrival_plan.ArrivalPlan.final_missed`) --
-        for :data:`UNREACHABLE_WARN_S`; say, once, that one held at the
-        least speed arrives early."""
+        speed there (:attr:`~._arrival_plan.ArrivalPlan.final_missed`, then
+        judged by :meth:`_warn_final_speed`) -- for
+        :data:`UNREACHABLE_WARN_S`; say, once, that one held at the least
+        speed arrives early."""
         if plan.floored:
             self._short_since = None
             self._say(
@@ -1000,44 +1002,44 @@ class ArriveTogetherAction(BaseAction):
                 f"{self._max_deceleration} m/s², max_speed {self._max_speed} m/s): "
                 f"it goes as near as they allow, {plan.error:.1f} m off",
             )
-        missed = self._final_missed_at_point(plan)
-        if missed != 0.0:
-            self._say(
-                "final_speed",
-                f"'{self._entity_name}' cannot reach its final speed "
-                f"{plan.target:.1f} m/s by its point ({left:.1f} m on, due in "
-                f"{eta:.2f} s) within its limits (max_acceleration "
-                f"{self._max_acceleration} m/s², max_deceleration "
-                f"{self._max_deceleration} m/s²): it arrives at about "
-                f"{plan.target - missed:.1f} m/s",
-            )
+        if plan.final_missed != 0.0:
+            self._warn_final_speed(pace, plan.target, plan.rate, left, eta)
 
-    def _final_missed_at_point(self, plan: ArrivalPlan) -> float:
-        """How far (m/s) below its final speed *plan* leaves the entity at its
-        point, 0 when within the slack.  With a steady state the plan ends
-        where the steady state begins, and :meth:`_begin_steady` keeps
-        ramping at the limit to the final speed (trimmed by at most
-        :data:`STEADY_TRIM_FRACTION`) over the steady state's distance --
-        the final speed held for the steady state's time, which is what the
-        plan leaves -- (:func:`~._arrival_plan.final_missed_after`); the
-        trim is then part of the slack, as the speed held may be that far
-        off."""
-        missed = plan.final_missed
-        if missed == 0.0:
-            return 0.0
-        vf = plan.target
-        if self._steady_time is not None:
-            hold_time: float = self._steady_time
-            steady = vf * hold_time
-        elif self._steady_distance is not None:
-            hold_distance: float = self._steady_distance
-            steady = hold_distance
-        else:
-            return missed
-        missed = final_missed_after(missed, vf, plan.rate, steady)
-        if abs(missed) <= max(FINAL_SPEED_SLACK_MPS, STEADY_TRIM_FRACTION * vf):
-            return 0.0
-        return missed
+    def _warn_final_speed(
+        self, pace: float, final: float, rate: float, left: float, eta: float
+    ) -> None:
+        """Warn, once, that the entity at *pace*, ramping at the full *rate*
+        to *final* from here to its point *left* metres on, is still short
+        of it there (by more than :data:`~._arrival_plan.FINAL_SPEED_SLACK_MPS`,
+        or with a steady state the :data:`STEADY_TRIM_FRACTION` its speed
+        may be trimmed by).
+
+        Judged by the distance, not the time: the ramp runs at the limit to
+        the point -- re-planned to it every tick, and on through a steady
+        state, which :meth:`_begin_steady` enters at the limit rate -- so it
+        is there at ``sqrt(pace^2 +- 2 rate left)``, whenever it gets
+        there."""
+        if rate <= 0.0:
+            return
+        sign = 1.0 if final > pace else -1.0
+        squared = pace * pace + 2.0 * sign * rate * max(left, 0.0)
+        reached = math.sqrt(max(squared, 0.0))
+        if (final - reached) * sign <= 0.0:
+            return
+        slack = FINAL_SPEED_SLACK_MPS
+        if self._steady_time is not None or self._steady_distance is not None:
+            slack = max(slack, STEADY_TRIM_FRACTION * final)
+        if abs(final - reached) <= slack:
+            return
+        self._say(
+            "final_speed",
+            f"'{self._entity_name}' cannot reach its final speed "
+            f"{final:.1f} m/s by its point ({left:.1f} m on, due in "
+            f"{eta:.2f} s) within its limits (max_acceleration "
+            f"{self._max_acceleration} m/s², max_deceleration "
+            f"{self._max_deceleration} m/s²): it arrives at about "
+            f"{reached:.1f} m/s",
+        )
 
     def _begin_steady(
         self,
@@ -1092,6 +1094,13 @@ class ArriveTogetherAction(BaseAction):
         self._steady = True
         self._committed = None
         self._kept_final = kept
+        if settle <= 0.0:
+            # Still ramping at the limit to the final speed: said if it is
+            # not there by the point (a steady state begun before a plan
+            # was short for long enough to be warned about).
+            self._warn_final_speed(
+                pace, min(max(final, 0.0), self._max_speed), rate, left, eta
+            )
         logger.info(
             "%s: steady state from t=%.2f s: '%s' holds %.4f m/s for its last "
             "%.3f m, due there in %.4f s",

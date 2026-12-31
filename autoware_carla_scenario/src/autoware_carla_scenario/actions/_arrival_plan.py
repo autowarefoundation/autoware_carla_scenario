@@ -81,9 +81,10 @@ even where that ramp happens to cover the distance in the time: the entity
 then arrives on time, as near its final speed as its limits allow, but not
 at it (:attr:`ArrivalPlan.final_missed`, by more than the ramp gains in a
 tick and the *overrun*, :data:`FINAL_SPEED_SLACK_TICKS`, and by more than
-:data:`FINAL_SPEED_SLACK_MPS`).  That is the speed where the plan ends; a
-caller that goes on ramping past it -- through a steady state -- judges the
-speed at its point with :func:`final_missed_after`.
+:data:`FINAL_SPEED_SLACK_MPS`).  That is the speed at the time; a caller
+that arrives at another time (the plan's error) or ramps on past it,
+through a steady state, judges the speed at its point by the distance
+left instead.
 """
 
 from __future__ import annotations
@@ -96,7 +97,6 @@ __all__ = [
     "FINAL_SPEED_SLACK_MPS",
     "FINAL_SPEED_SLACK_TICKS",
     "ArrivalPlan",
-    "final_missed_after",
     "latest_ramp_delay",
     "plan_arrival",
     "trim_rate",
@@ -474,29 +474,6 @@ def latest_ramp_delay(
         return missing
     found: float = min(max(wait, 0.0), max(time - took + late, 0.0))
     return found
-
-
-def final_missed_after(
-    missed: float, final_speed: float, rate: float, distance: float
-) -> float:
-    """How far (m/s) below *final_speed* the entity is at its point (negative:
-    above it; 0 once it is there), *missed* below it where a plan ends
-    (:attr:`ArrivalPlan.final_missed`) and its ramp to it at *rate* going on
-    for the *distance* (m) from there to the point (a steady state that
-    follows the plan, which keeps ramping at the limit to the final speed
-    before it holds it).  Judged by the distance, not a time: an entity
-    short of its speed is also late, so ramps for longer than it was due
-    to."""
-    if missed == 0.0 or rate <= 0.0:
-        return missed
-    start = final_speed - missed
-    sign = 1.0 if missed > 0.0 else -1.0
-    # v^2 = v_s^2 +- 2 a d along the ramp.
-    squared = start * start + 2.0 * sign * rate * max(distance, 0.0)
-    left = final_speed - math.sqrt(max(squared, 0.0))
-    if left * sign <= 0.0:
-        return 0.0
-    return left
 
 
 def plan_arrival(
