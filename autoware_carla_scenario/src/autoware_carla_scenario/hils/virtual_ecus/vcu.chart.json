@@ -104,7 +104,7 @@
    "y": 60,
    "w": 170,
    "h": 90,
-   "entry": "VehicleState.Mode = \"Off\"; throttle = 0.0; brake = 1.0"
+   "entry": "VehicleState.Mode = VehicleState_Mode_Off; throttle = 0.0; brake = 1.0;"
   },
   {
    "id": "On",
@@ -113,7 +113,7 @@
    "w": 640,
    "h": 350,
    "initial": "Standby",
-   "during": "VehicleState.Speed = clamp(speed, 0.0, 650.0)"
+   "during": "VehicleState.Speed = fmin(fmax(speed, 0.0), 650.0);"
   },
   {
    "id": "Standby",
@@ -122,7 +122,7 @@
    "w": 200,
    "h": 90,
    "parent": "On",
-   "entry": "VehicleState.Mode = \"Standby\"; throttle = 0.0; brake = 0.3"
+   "entry": "VehicleState.Mode = VehicleState_Mode_Standby; throttle = 0.0; brake = 0.3;"
   },
   {
    "id": "Drive",
@@ -131,8 +131,8 @@
    "w": 210,
    "h": 90,
    "parent": "On",
-   "entry": "VehicleState.Mode = \"Drive\"",
-   "during": "demand = clamp(gain * (DriveRequest.TargetSpeed - speed), -1.0, 1.0);\nthrottle = max(demand, 0.0);\nbrake = max(-demand, 0.0)"
+   "entry": "VehicleState.Mode = VehicleState_Mode_Drive;",
+   "during": "demand = fmin(fmax(gain * (DriveRequest.TargetSpeed - speed), -1.0), 1.0);\nthrottle = fmax(demand, 0.0);\nbrake = fmax(-demand, 0.0);"
   },
   {
    "id": "SafeStop",
@@ -141,7 +141,7 @@
    "w": 210,
    "h": 80,
    "parent": "On",
-   "entry": "VehicleState.Mode = \"SafeStop\"; throttle = 0.0; brake = 0.6"
+   "entry": "VehicleState.Mode = VehicleState_Mode_SafeStop; throttle = 0.0; brake = 0.6;"
   }
  ],
  "transitions": [

@@ -77,8 +77,8 @@
    "y": 60,
    "w": 200,
    "h": 90,
-   "entry": "DriveRequest.Enable = false;\nDriveRequest.TargetSpeed = 0.0",
-   "during": "DriveRequest.tx_enable = !silent"
+   "entry": "DriveRequest.Enable = false;\nDriveRequest.TargetSpeed = 0.0;",
+   "during": "DriveRequest.tx_enable = !silent;"
   },
   {
    "id": "Cruise",
@@ -86,20 +86,20 @@
    "y": 60,
    "w": 240,
    "h": 110,
-   "entry": "DriveRequest.Enable = true",
-   "during": "DriveRequest.TargetSpeed = clamp(set_speed, 0.0, 130.0);\nDriveRequest.tx_enable = !silent"
+   "entry": "DriveRequest.Enable = true;",
+   "during": "DriveRequest.TargetSpeed = fmin(fmax(set_speed, 0.0), 130.0);\nDriveRequest.tx_enable = !silent;"
   }
  ],
  "transitions": [
   {
    "from": "Idle",
    "to": "Cruise",
-   "guard": "cruise && VehicleState.Mode != \"Off\" && VehicleState.rx_age < 0.1"
+   "guard": "cruise && VehicleState.Mode != VehicleState_Mode_Off && VehicleState.rx_age < 0.1"
   },
   {
    "from": "Cruise",
    "to": "Idle",
-   "guard": "!cruise || VehicleState.Mode == \"Off\" || VehicleState.rx_age > 0.1"
+   "guard": "!cruise || VehicleState.Mode == VehicleState_Mode_Off || VehicleState.rx_age > 0.1"
   }
  ]
 }

@@ -221,7 +221,7 @@ take (at most 15 letters, digits, `_`, `.` or `-`) stops `--setup` with
 status 1 before anything runs. Two cameras on one device in one configuration
 are refused when the file loads, with status 2, as every command refuses
 them. The cameras need nothing more: hilspy's published Linux wheels have
-`v4l2://` (from 0.19.5; this package requires 0.20). With ansible of your own
+`v4l2://` (from 0.19.5; this package requires 0.22). With ansible of your own
 (another inventory, a fleet of HILS PCs), run the playbooks with the variables
 `--setup-vars` prints.
 
@@ -814,7 +814,10 @@ alike.
 
 An ECU can be simulated: its logic is an FMU (FMI 2.0 / 3.0), or a state chart
 drawn in hilspy's studio, and hilspy runs several of them together on the
-buses of a *system file* (its README, "Virtual ECUs"). With `hils.config` the
+buses of a *system file* (its README, "Virtual ECUs"). The conditions and
+actions in a chart are C from hilspy 0.22 on, which this package requires: a
+chart written for an older one has to be
+[changed](https://github.com/autowarefoundation/hilspy/pull/44). With `hils.config` the
 run serves such a configuration **itself** -- no HILS PC and no
 `scenario-hils`:
 

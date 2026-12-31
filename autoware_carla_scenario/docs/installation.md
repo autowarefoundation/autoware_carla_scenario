@@ -306,7 +306,7 @@ The package's runtime dependencies (declared in `pyproject.toml`):
   to files; nothing is sent unless `SCENARIO_CRASH_REPORT_DSN` is set
 - `detect-secrets` — searches the outline of a crash report for tokens and keys
   before it is [sent](crash_reports.md#what-is-sent)
-- `hilspy>=0.20,<0.21` (not on Pyodide) — the [HILS bridge](hils.md)'s
+- `hilspy>=0.22,<0.23` (not on Pyodide) — the [HILS bridge](hils.md)'s
   channels (`scenario-hils`). A dependency rather than only an extra, as
   `mini-carla` is, so an installation that requests no extras (rosdep's
   `python3-autoware-carla-scenario-pip` key) has it; the `hils` extra is
