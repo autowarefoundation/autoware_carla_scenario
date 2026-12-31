@@ -3643,12 +3643,34 @@ speed is checked as it begins, so one that begins at once is warned about
 too. Not warned about either: a ramp that ends within a tick of the time
 (with <code>steady_state_time_s</code>, plus the two ticks it may overrun into the
 steady state), so the last tick, with a sliver of the change left; a miss of
-0.1 m/s or less; and, with a steady state, one within its 1 % trim. Only a
-ramp that does not fit in the time is checked, once it has been short for a
-second or as a steady state begins: a run shorter than that, a ramp that fits
-but leaves the entity within the 0.5 m arrival slack of its point (still a
-little fast on a final speed of 0, say), and a plan held up by <code>min_speed_ms</code>
-(said, as early) are not (#4513). An entity no
+0.1 m/s or less; and, with a steady state, one within its 1 % trim. That
+check runs on a ramp that does not fit in the time, once it has been short for
+a second or as a steady state begins; every other final speed missed is
+warned about as the run ends (<code>did not reach its final speed ...</code>, naming the
+final speed and the one it arrives at, #4513). That speed is the one the run
+is paced at as it passes its point, from the pace the action last gave it --
+back from where the entity is once it has passed the point, on to the point
+from within <code>tolerance_m</code> of it or from where it is when its partner gets
+there first -- so it is exact whatever the plan: a ramp that fits but leaves
+the entity within the 0.5 m arrival slack of its point (on a final speed of 0,
+passing it still moving at up to about <code>sqrt(2 a 0.5)</code>), a plan held up by
+<code>min_speed_ms</code> that arrives early and above its final speed (said as early
+too, and the warning says it was held, in a steady state as well), a run
+shorter than a second. The one exception is a run left on a ramp to a
+standstill that ends short of the point: the entity stops there, and the
+warning says how far short (<code>it stops about N m short of it</code>) instead. In
+<code>follow</code> mode it is the speed of the paced profile, not the vehicle's
+measured speed, so only approximately the speed the vehicle passes its point
+at. The warning says why: a ramp to the final speed not over yet, or, where
+the ramp the run was left on aims elsewhere (a plan braking because the
+entity is early, say, or one cut short as the partner arrives first), the
+speed the run was left ramping to or holding as the action ended, or held at
+before a <code>HOLD</code> launch not begun yet. "Held at <code>min_speed_ms</code>, it arrives
+early" is said only of an entity that arrives, not of one found due with its
+partner there first. The
+same misses are let pass: what the ramp at the limit gains in a tick, 0.1
+m/s, and with a steady state its 1 % trim. A run something else retimes is
+not judged. An entity no
 path run drives yet is waited for (said once); one whose run ends before it
 arrives ends the action, said.</p>
 <p><strong>The points.</strong> <code>meet=MeetingPoint.POSITIONS</code> (default): <code>position</code> (the
@@ -4329,7 +4351,7 @@ built, naming the file and the row or object (#4157).</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 04:41:52 UTC"><span class="timeago" datetime="2026-12-31T04:41:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 04:41:52 UTC">2026-12-31</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 06:51:52 UTC"><span class="timeago" datetime="2026-12-31T06:51:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 06:51:52 UTC">2026-12-31</span>
   </span>
 
     
