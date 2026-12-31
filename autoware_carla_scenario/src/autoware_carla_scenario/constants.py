@@ -4,6 +4,8 @@ import math
 from typing import TYPE_CHECKING
 
 from .entity_role import EntityRole
+from .number_settings import is_finite
+from .value_text import shown
 
 # For annotations only: the authoring side, the WOSAC package and the scaffold
 # check import this module without loading CARLA.
@@ -62,8 +64,8 @@ def tick_multiple(seconds: float, key: str, tick_s: float = FIXED_DELTA_SECONDS)
     goes through this one check, so a value between two ticks is refused when
     the config is read instead of being rounded to the next tick at run time.
     A value within 1e-9 s of a multiple counts as one (0.15 is not exact in
-    binary).  NaN, infinity and a value too large to count in ticks are
-    refused the same way, naming *key*.
+    binary).  NaN, infinity, an int too large for a float (``10**400``) and a
+    value too large to count in ticks are refused the same way, naming *key*.
 
     Args:
         seconds: The interval.
@@ -72,18 +74,24 @@ def tick_multiple(seconds: float, key: str, tick_s: float = FIXED_DELTA_SECONDS)
     Raises:
         ValueError: If *seconds* is not a positive multiple of the tick.
     """
-    if not math.isfinite(tick_s) or tick_s <= 0.0:
+    # An int too big for a float (10**400) is refused as an infinity is, here
+    # and in *seconds* below, not with a bare OverflowError (#4576); and shown
+    # through shown(), as str() raises for one of more than 4300 digits.
+    if not is_finite(tick_s) or tick_s <= 0.0:
         raise ValueError(
-            f"the simulation tick must be positive and finite, got {tick_s}"
+            f"the simulation tick must be positive and finite, got {shown(tick_s)}"
         )
     error = ValueError(
-        f"{key}={seconds} is not a positive multiple of the " f"{tick_s} s tick"
+        f"{key}={shown(seconds)} is not a positive multiple of the {tick_s} s tick"
     )
     # Before round(): it raises OverflowError for infinity and ValueError
     # without the key for NaN.  The quotient, not *seconds*: a finite value
     # above about 9e306 (the float maximum times the tick) overflows to infinity
-    # when divided by the tick.
-    quotient = seconds / tick_s
+    # when divided by the tick, and an int too big for a float raises.
+    try:
+        quotient = seconds / tick_s
+    except OverflowError:
+        raise error from None
     if not math.isfinite(quotient):
         raise error
     ticks = int(round(quotient))

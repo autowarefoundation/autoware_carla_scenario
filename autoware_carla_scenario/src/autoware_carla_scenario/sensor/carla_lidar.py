@@ -33,8 +33,9 @@ import numpy as np
 import numpy.typing as npt
 
 from ..constants import FIXED_DELTA_SECONDS, tick_multiple
-from ..number_settings import finite_number_setting
+from ..number_settings import finite_number_setting, is_finite
 from ..seed import check_seed, check_whole_number, resolve_seed
+from ..value_text import shown
 from .base import FrameSchedule, drain, put_dropping_oldest, sensor_tick_s
 from .lidar_weather import CARLA_FOG_DENSITY_SCALE, LidarWeather, apply_weather
 
@@ -175,6 +176,13 @@ class CarlaLidarSensorConfig:
             # A whole number, not negative: not 1.9 or True, which int()
             # would seed as 1.  Kept as an int, as the counts above are.
             object.__setattr__(self, "noise_seed", check_seed("LiDAR noise_seed", seed))
+        # A whole number too big for a float (10**400) is refused as an
+        # infinity is: min_points_per_second divides it by the tick, which
+        # raised a bare OverflowError (#4576).
+        if not is_finite(self.channels):
+            raise ValueError(
+                f"LiDAR channels must be finite, got {shown(self.channels)}"
+            )
         if self.channels < 1:
             raise ValueError("LiDAR channels must be positive")
         if self.range_m <= 0.0 or self.points_per_second <= 0:

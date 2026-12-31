@@ -35,6 +35,7 @@ from functools import cached_property
 from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 from ..config_flags import check_flag
+from ..number_settings import is_finite
 from ..value_text import shown
 from .sight import SIGHT_MAX_M, SIGHT_SIDES
 
@@ -362,7 +363,8 @@ class Range:
 
     def __post_init__(self) -> None:
         for bound in (self.min, self.max):
-            if bound is not None and not math.isfinite(bound):
+            # is_finite: an int too big for a float (10**400) too (#4576).
+            if bound is not None and not is_finite(bound):
                 raise ValueError("a range bound must be finite")
         if self.min is not None and self.max is not None and self.min > self.max:
             raise ValueError(f"range min {self.min:g} is above its max {self.max:g}")
