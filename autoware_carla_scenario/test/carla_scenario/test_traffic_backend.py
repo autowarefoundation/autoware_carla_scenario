@@ -1170,13 +1170,20 @@ class _Waypoint:
     road_id, section_id, lane_id = 1, 0, -1
 
     def __init__(self, left: float, dead: bool) -> None:
+        import typesafe_carla.carla as carla  # noqa: PLC0415
+
         self.left, self.dead = left, dead
         self.s = 1000.0 - left
+        # Along x, the lane's end at x = 1000.
+        self.transform = carla.Transform(carla.Location(self.s, 0.0, 0.0))
 
     def next(self, step: float) -> List["_Waypoint"]:
         if step <= self.left:
             return [_Waypoint(self.left - step, self.dead)]
         return [] if self.dead else [_Waypoint(1000.0, False)]
+
+    def next_until_lane_end(self, step: float) -> List["_Waypoint"]:
+        return [_Waypoint(0.0, self.dead)]
 
 
 def _road(monkeypatch: pytest.MonkeyPatch, left: float, dead: bool) -> List[Any]:
@@ -1278,9 +1285,44 @@ class TestTheTrafficManagerKeepsScenarioVehicles:
         assert car.autopilot == [(True, 8123)]
         assert car.controls == []
 
-    def test_a_vehicle_is_held_before_a_dead_end(
+    def test_a_vehicle_before_a_dead_end_drives_on_to_it(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
+        """Taken off autopilot a TrafficManager horizon before its road ends,
+        it drives the rest of its lane itself and stops on its end, as
+        scenario_simulator_v2 drives one (#4531), rather than stopping there."""
+        import autoware_carla_scenario.traffic.traffic_manager as tm_module
+
+        made: List[Any] = []
+
+        def approach(actor: Any, start: Any, points: List[Any], **kwargs: Any) -> Any:
+            made.append((points, kwargs))
+            return SimpleNamespace(length=20.0, done=False, step=lambda dt, at: None)
+
+        monkeypatch.setattr(tm_module, "FinalApproach", approach)
+        _road(monkeypatch, 20.0, dead=True)
+        npc = _Actor(2)
+        npc.attributes = {"role_name": "npc14"}
+        backend, _ = _on_autopilot(npc)
+        with caplog.at_level(logging.INFO):
+            _stand(backend, 200.0)
+        assert npc.autopilot == [(True, 8123), (False, 8123)]
+        ((points, kwargs),) = made
+        # Every step down its lane, and the lane's own end last.
+        assert [p.x for p in points][-1] == 1000.0
+        assert kwargs["stop"] is True
+        assert backend._kept[2].held
+        assert npc.controls == []
+        held = [r for r in caplog.records if "its road ends" in r.getMessage()]
+        assert len(held) == 1 and held[0].getMessage().startswith("npc14:")
+        assert "drives the last" in held[0].getMessage()
+
+    def test_a_vehicle_is_held_before_a_dead_end_with_no_way_to_it(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import autoware_carla_scenario.traffic.traffic_manager as tm_module
+
+        monkeypatch.setattr(tm_module, "_way_to_dead_end", lambda start, distance: [])
         _road(monkeypatch, 20.0, dead=True)
         npc = _Actor(2)
         npc.attributes = {"role_name": "npc14"}
@@ -1305,6 +1347,9 @@ class TestTheTrafficManagerKeepsScenarioVehicles:
         tick brakes it again, straight and in forward gear."""
         import typesafe_carla.carla as carla  # noqa: PLC0415
 
+        import autoware_carla_scenario.traffic.traffic_manager as tm_module
+
+        monkeypatch.setattr(tm_module, "_way_to_dead_end", lambda start, distance: [])
         _road(monkeypatch, 20.0, dead=True)
         npc = _Actor(2)
         backend, _ = _on_autopilot(npc)
@@ -1336,14 +1381,27 @@ class TestTheTrafficManagerKeepsScenarioVehicles:
     ) -> None:
         import typesafe_carla.carla as carla  # noqa: PLC0415
 
+        import autoware_carla_scenario.traffic.traffic_manager as tm_module
+
+        monkeypatch.setattr(
+            tm_module,
+            "FinalApproach",
+            lambda *a, **k: SimpleNamespace(
+                length=20.0, done=False, step=lambda dt, at: None
+            ),
+        )
         _road(monkeypatch, 20.0, dead=True)
         npc = _Actor(2)
         backend, _ = _on_autopilot(npc)
         _stand(backend, 1.0)
+        # On its way to the end of its road.
+        assert backend._kept[2].approach is not None
         backend._remember_path(npc, [carla.Location(300.0, 0.0, 0.0)])  # type: ignore[arg-type]
         backend._drive_on(npc)  # type: ignore[arg-type]
         _stand(backend, 3.0, since=1.5)
-        # Back on autopilot, and not held again while far from the route's end.
+        # Back on autopilot, its drive to the end dropped, and not held again
+        # while far from the route's end.
+        assert backend._kept[2].approach is None
         assert npc.autopilot == [(True, 8123), (False, 8123), (True, 8123)]
 
     def test_a_released_vehicle_is_the_scenarios(

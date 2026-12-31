@@ -72,6 +72,35 @@ def test_n_lanelets_ahead_is_as_far_as_the_lanelets_before_it(
     assert found[1] == pytest.approx(sum(lengths) - 1.0, abs=1e-6)
 
 
+def test_where_the_lane_ends_is_how_far_on_its_last_lanelet_ends(
+    nishishinjuku: Any,
+) -> None:
+    import lanelet2.geometry
+
+    from autoware_carla_scenario.trajectory.relative_lane import lane_end_ahead_m
+
+    lanelet_map, graph = nishishinjuku
+    dead_end = next(
+        ll for ll in lanelet_map.laneletLayer if not list(graph.following(ll, False))
+    )
+    length = float(lanelet2.geometry.length2d(dead_end))
+    at = Lanelet2Pose(lanelet_id=int(dead_end.id), s=1.0)
+    assert lane_end_ahead_m(lanelet_map, graph, at, length) == pytest.approx(
+        length - 1.0, abs=1e-6
+    )
+    # Beyond what was asked about: not told.
+    assert lane_end_ahead_m(lanelet_map, graph, at, length - 2.0) is None
+
+
+def test_a_lane_going_on_has_no_end_ahead(nishishinjuku: Any) -> None:
+    from autoware_carla_scenario.trajectory.relative_lane import lane_end_ahead_m
+
+    lanelet_map, graph = nishishinjuku
+    first, _second, _third = _single_successor_chain(lanelet_map, graph)
+    at = Lanelet2Pose(lanelet_id=int(first.id), s=0.0)
+    assert lane_end_ahead_m(lanelet_map, graph, at, 1.0) is None
+
+
 def test_past_the_end_of_the_lane_is_none(nishishinjuku: Any) -> None:
     from autoware_carla_scenario.trajectory.relative_lane import lanelet_ahead
 
@@ -97,12 +126,21 @@ def _action(
     monkeypatch: pytest.MonkeyPatch,
     direction: Any,
     ahead_m: Optional[float] = None,
+    lane_end_m: Optional[float] = None,
     **kwargs: Any,
 ) -> tuple[LaneChangeAction, _Vehicle]:
+    """The action on a vehicle *ahead_m* from the lanelets ahead's, whose
+    lane ends *lane_end_m* on (``None``: it goes on)."""
     vehicle = _Vehicle()
     monkeypatch.setattr(lane_change_module, "find_vehicle_entity", lambda _: vehicle)
     action = LaneChangeAction("npc", direction, **kwargs)
     monkeypatch.setattr(action, "_ahead_m", lambda world: ahead_m)
+    monkeypatch.setattr(
+        action,
+        "_lane_ends_before",
+        lambda world, start_after_m: lane_end_m is not None
+        and lane_end_m < start_after_m,
+    )
     return action, vehicle
 
 
@@ -164,3 +202,42 @@ def test_lanelets_ahead_must_be_a_count(bad: Any) -> None:
 def test_keep_has_no_lanelets_ahead() -> None:
     with pytest.raises(ValueError, match="lanelets_ahead"):
         LaneChangeAction("npc", LaneChoice.KEEP, lanelets_ahead=1)
+
+
+def test_a_lane_ending_before_the_lane_change_starts_is_no_lane_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A vehicle that stops at its lane's end before it has driven its
+    start_after_m never gets there: as scenario_simulator_v2's lane change
+    from there, it ends at once (#4531)."""
+    action, vehicle = _action(
+        monkeypatch, LaneChoice.LEFT, lane_end_m=3.0, start_after_m=10.0
+    )
+    action.execute(object())  # type: ignore[arg-type]
+    assert vehicle.asked == []
+    assert action._until is None
+
+
+def test_a_lane_ending_past_where_it_starts_is_asked_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    action, vehicle = _action(
+        monkeypatch, LaneChoice.LEFT, lane_end_m=30.0, start_after_m=10.0
+    )
+    action.execute(object())  # type: ignore[arg-type]
+    assert vehicle.asked == [(LaneChangeDirection.LEFT, 10.0, 0.0)]
+
+
+def test_without_a_lanelet_map_the_lane_change_is_asked_for() -> None:
+    """No Lanelet2 map loaded: nothing tells where the lane ends."""
+    from autoware_carla_scenario.coordinate.map_manager import MapManager
+
+    manager = MapManager.get_instance()
+    try:
+        manager.lanelet_map
+    except RuntimeError:
+        pass
+    else:
+        pytest.skip("a map is loaded in this process")
+    action = LaneChangeAction("npc", LaneChoice.LEFT, start_after_m=10.0)
+    assert action._lane_ends_before(object(), 10.0) is False  # type: ignore[arg-type]

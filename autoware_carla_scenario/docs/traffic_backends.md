@@ -1309,8 +1309,13 @@ spawn point then.
 - **A dead end:** every 0.5 s the road ahead of a kept vehicle is walked down
   every branch (the TrafficManager picks one at random) a little past the
   TrafficManager's horizon, on the run's cached map. Where some branch ends,
-  the vehicle is taken off autopilot and held braking where it is, logged once,
-  until it is given a new route or an action takes it over. It is braked on
+  the vehicle is taken off autopilot and drives the rest of its lane, to the
+  nearest end down that walk, itself (`FinalApproach`, below, at the speed it
+  was given), and stops with its front on the lane's end, held there until it
+  is given a new route or an action takes it over, logged once: a driver drives
+  on to where the road ends, as scenario_simulator_v2 drives one, rather than
+  stopping a TrafficManager horizon (some 45 m at 8 m/s) short of it (#4531).
+  Where no way to the end is found, it is held braking where it is, braked on
   every tick it is held: off autopilot a vehicle keeps the last control it was
   given, which on the tick it is taken off can be the TrafficManager's own (in
   reverse, its wheel turned over, backing away from the dead end). On a path it was

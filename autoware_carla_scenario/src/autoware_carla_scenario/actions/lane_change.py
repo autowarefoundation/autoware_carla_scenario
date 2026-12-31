@@ -304,6 +304,9 @@ class LaneChangeAction(BaseAction):
                 self._no_lane_change()
                 return
             start_after_m += ahead_m
+        if start_after_m > 0.0 and self._lane_ends_before(world, start_after_m):
+            self._no_lane_change()
+            return
         entity.change_lane(
             world, self._direction, start_after_m, self._lane_change_length_m
         )
@@ -347,6 +350,50 @@ class LaneChangeAction(BaseAction):
             )
             return None
         return found[1]
+
+    def _lane_ends_before(self, world: "carla.World", start_after_m: float) -> bool:
+        """Whether the vehicle's lane ends (straight on, a lanelet with no
+        successor) before it has driven *start_after_m*, where the lane change
+        would start: it never gets there, as a vehicle stopped at its road's
+        end does not (warned of).  scenario_simulator_v2 has no way into the
+        next lane from there either, and its lane change ends at once."""
+        from ..conditions.base import find_actor_by_role_name  # noqa: PLC0415
+        from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+        from ..coordinate.poses import CarlaWorldPose  # noqa: PLC0415
+        from ..trajectory.relative_lane import (  # noqa: PLC0415
+            lane_end_ahead_m,
+            reference_lane_pose_of,
+        )
+
+        manager = MapManager.get_instance()
+        try:
+            manager.lanelet_map
+        except RuntimeError:
+            return False  # no Lanelet2 map: nothing tells where the lane ends
+        actor = find_actor_by_role_name(world, self._entity_name)
+        if actor is None:
+            return False
+        try:
+            at = reference_lane_pose_of(
+                CarlaWorldPose.from_carla_transform(actor.get_transform())
+            )
+            end = lane_end_ahead_m(
+                manager.lanelet_map, manager.routing_graph, at, start_after_m
+            )
+        except (RuntimeError, ValueError):
+            # No Lanelet2 map loaded, or none of its lanelets: nothing tells
+            # where the lane ends, and the lane change is asked for as given.
+            return False
+        if end is None or end >= start_after_m:
+            return False
+        logger.warning(
+            "LaneChangeAction: the lane of '%s' ends %.1f m on, before the "
+            "%.1f m after which its lane change starts; no lane change",
+            self._entity_name,
+            end,
+            start_after_m,
+        )
+        return True
 
     def _take_control(self, world: "carla.World", at: float) -> None:
         """:meth:`BaseAction._take_control`, as a run begins with its *until*
