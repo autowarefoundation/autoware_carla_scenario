@@ -283,6 +283,50 @@ def test_a_jump_is_found_where_drift_outweighs_it() -> None:
     assert drifts(s) == pytest.approx(0.4, abs=1e-3)
 
 
+def test_a_jump_right_after_the_first_read_since_it_started_reading_is_found() -> None:
+    """Reads nothing before 4.75, then 0.203 at 5.0 and 57.9 at 5.5: no read
+    before 5.0 says the measure nears 0.1 there either (#3860)."""
+
+    def starts_then_jumps(s: float) -> float | None:
+        if s < 4.75:
+            return None
+        return 5.203 - s if s <= 5.2 else 63.4 - s
+
+    s = solve_along(starts_then_jumps, 0.1, 0.0, 10.0, max_step=0.1)
+
+    assert s == pytest.approx(5.103, abs=1e-3)
+
+
+def test_a_vertex_step_before_the_jump_is_not_taken_for_it() -> None:
+    """Falls 1 per metre, steps up 4 cm at a vertex at 4.94 -- no more than
+    max_step -- and jumps to the next stop line at 5.0.  Moving back across
+    the step alone does not make the bisection keep the half it is in: 0.05,
+    at 4.99, between the vertex and the line, is found."""
+
+    def vertex_then_line(s: float) -> float:
+        if s >= 5.0:
+            return 65.0 - s
+        return 5.0 - s + (0.04 if s >= 4.94 else 0.0)
+
+    s = solve_along(vertex_then_line, 0.05, 1.0, 11.0, max_step=0.1)
+
+    assert s == pytest.approx(4.99, abs=1e-3)
+    assert vertex_then_line(s) == pytest.approx(0.05, abs=1e-3)
+
+
+def test_a_bisection_ending_on_a_jump_keeps_off_it_on_its_high_side() -> None:
+    """Falls to 0.2 at 5.1 and jumps down to 0.095 there, across 0.1: the
+    high side reads nearer, and is taken 2 mm past the jump (#3860)."""
+
+    def jumps_down(s: float) -> float:
+        return 5.3 - s if s < 5.1 else 5.195 - s
+
+    s = solve_along(jumps_down, 0.1, 0.0, 10.0, max_step=0.1)
+
+    assert s == pytest.approx(5.102, abs=1e-6)
+    _assert_clear_of(s, 5.1, jumps_down(s) - 0.1)
+
+
 @pytest.mark.parametrize(
     ("low", "high", "step"),
     [

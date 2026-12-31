@@ -219,15 +219,20 @@ def _jump_edge(
     high: float,
     high_value: float,
     least_jump: float,
+    max_step: float,
 ) -> Optional[tuple[float, float, Optional[float]]]:
     """Bisect ``[low, high]`` for where ``read_at``, nearing *target* at
     *low*, jumps away from it before *high*, and return the point before the
     jump, what it reads there and what it reads past it.
 
-    The half kept is the one across which the measure moves back, against
-    the way it neared *target* at *low*: the jump is there, however far it
-    drifts on in the other half -- the half it changes more across may be
-    only drift (#3860).  Where it reads nothing inside, the point is
+    While the bracket's low end is still on *low*'s side of *target*, a half
+    across which the measure moves back -- against the way it neared
+    *target* -- by more than *max_step* is kept: the jump is there, however
+    far it drifts on in the other half, which may change more by drift alone
+    (#3860).  One across which it moves on is not kept.  Otherwise -- it
+    moves back by no more than *max_step*, as at a lane's vertex (#2931), or
+    the low end has passed *target* -- the half it changes more across is
+    kept.  Where it reads nothing inside, the point is
     :func:`_readable_edge`'s and nothing is read past it.  ``None`` when the
     half it ends on changes by *least_jump* or less: it does not jump there,
     it turns."""
@@ -239,7 +244,17 @@ def _jump_edge(
         value = read_at(mid)
         if value is None:
             return (*_readable_edge(read_at, low, low_value, mid), None)
-        if value != low_value and (value < low_value) == rising:
+        back = low_value - value if rising else value - low_value
+        if (low_value < target) != rising:
+            # Past the target already: the caller narrows the crossing.
+            back_half = abs(value - low_value) >= abs(high_value - value)
+        elif back > max_step:
+            back_half = True
+        elif back <= 0.0:
+            back_half = False
+        else:
+            back_half = abs(value - low_value) >= abs(high_value - value)
+        if back_half:
             high, high_value = mid, value
         else:
             low, low_value = mid, value
@@ -289,7 +304,8 @@ def solve_along(
     than *max_step*, is moved off it by up to 2 mm
     (:data:`_EDGE_MARGINS_M`) while it still reads within the loose
     tolerance, so that float error once spawned does not read past it
-    (#3860).
+    (#3860).  With the default *max_step* of 0, every step of the measure
+    counts as such a jump.
 
     Raises:
         ValueError: When no ``s`` in ``[low, high]`` reads *target*.  The
@@ -361,7 +377,9 @@ def solve_along(
             and abs(value - target) > abs(previous - target)
             and (previous < target) == (value < target)
         ):
-            jump = _jump_edge(read_at, target, previous_s, previous, s, value, loose)
+            jump = _jump_edge(
+                read_at, target, previous_s, previous, s, value, loose, max_step
+            )
             if jump is not None:
                 edge = (previous_s, previous, *jump)
         if edge is not None:
