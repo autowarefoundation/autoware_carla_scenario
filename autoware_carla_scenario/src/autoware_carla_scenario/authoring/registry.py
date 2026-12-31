@@ -5022,6 +5022,18 @@ register_condition_spec(
                     "do not run alike."
                 ),
             ),
+            FieldSpec(
+                name="signed",
+                label="Ahead (+) or past (-)",
+                kind="bool",
+                default=False,
+                required=False,
+                help=(
+                    "Along the place's lane only: how far the place is ahead "
+                    "of the subject, negative once the subject is past it -- "
+                    "so more than 0 reads not yet there."
+                ),
+            ),
             _tolerance_field("m", "0.5 m"),
         ),
         description=(

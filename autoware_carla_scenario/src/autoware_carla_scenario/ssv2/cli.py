@@ -108,6 +108,12 @@ def add_parser(commands: Any) -> None:
         help="who drives the ego (default: Autoware where the scenario's ego is Autoware's)",
     )
     how.add_argument(
+        "--vehicle-info",
+        default=None,
+        help="an Autoware vehicle_info.param.yaml: how an Autoware-driven ego turns "
+        "(default: the scenario's axles)",
+    )
+    how.add_argument(
         "--vehicle-type",
         default=None,
         help="every other vehicle's blueprint (default: the one nearest its size)",
@@ -182,6 +188,7 @@ def run(args: argparse.Namespace) -> int:
             ("title", args.title),
             ("timeout", args.timeout),
             ("ego_driver", args.ego_driver),
+            ("vehicle_info", args.vehicle_info),
             ("vehicle_type", args.vehicle_type),
             ("pedestrian_type", args.pedestrian_type),
         )

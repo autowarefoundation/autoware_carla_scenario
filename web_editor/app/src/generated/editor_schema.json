@@ -11280,6 +11280,21 @@
           "maximum": null
         },
         {
+          "name": "signed",
+          "label": "Ahead (+) or past (-)",
+          "kind": "bool",
+          "default": false,
+          "options": [],
+          "unit": "",
+          "help": "Along the place's lane only: how far the place is ahead of the subject, negative once the subject is past it -- so more than 0 reads not yet there.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
           "name": "tolerance",
           "label": "Tolerance (=)",
           "kind": "number",
