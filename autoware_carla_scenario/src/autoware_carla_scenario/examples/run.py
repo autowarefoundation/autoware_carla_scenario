@@ -3325,8 +3325,8 @@ def _check_batch_writer_settings(configs: list[DictConfig]) -> None:
     :func:`check_run_extras` asks for.  And every case's switches
     (``rerun.enabled``, ``.strict``, ``.lidar``, ``.cameras`` and
     ``.traffic_light_labels``,
-    ``t4.enabled``, ``t4scene.enabled``): true or false, or a spelling of
-    either (:func:`_switch`), so that ``rerun.enabled=ture`` is refused in
+    ``t4.enabled``, ``t4.mcap``, ``t4scene.enabled``): true or false, or a
+    spelling of either (:func:`_switch`), so that ``rerun.enabled=ture`` is refused in
     one line before anything runs, whichever case of the batch sets it
     (#1753).
 
@@ -3341,6 +3341,7 @@ def _check_batch_writer_settings(configs: list[DictConfig]) -> None:
         _switch(cfg, "rerun", "cameras")
         _switch(cfg, "rerun", "traffic_light_labels")
         _switch(cfg, "t4", "enabled")
+        _switch(cfg, "t4", "mcap")
         for key in ("enabled", "lidar", "cameras"):
             _switch(cfg, "t4scene", key)
     # The first case's, as the queue reads them (none with no case).
