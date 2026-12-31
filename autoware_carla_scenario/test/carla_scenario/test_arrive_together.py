@@ -1263,6 +1263,201 @@ class TestClosedLoop:
             assert said == []
             assert arrival == pytest.approx(card["final_speed_ms"], rel=0.02)
 
+    @pytest.mark.parametrize(
+        ("pace", "point", "eta", "card", "final", "arrival", "held"),
+        [
+            # A ramp to a stop that fits, its plan 0.40 m past the point at
+            # the time (within the arrival slack): it passes the point at
+            # 1.26 m/s instead of stopping there (#4513).
+            (
+                10.0,
+                24.6,
+                6.0,
+                {"final_speed_ms": 0.0, "max_deceleration_mps2": 2.0},
+                0.0,
+                1.26,
+                False,
+            ),
+            (
+                14.037,
+                31.127,
+                5.146,
+                {"final_speed_ms": 0.0, "max_deceleration_mps2": 3.13},
+                0.0,
+                1.48,
+                False,
+            ),
+            # The same through a steady state of 2.447 s, a run shorter than
+            # the second a plan is short for before it is warned about.
+            (
+                7.316,
+                6.998,
+                5.21,
+                {
+                    "final_speed_ms": 0.0,
+                    "max_deceleration_mps2": 3.658,
+                    "steady_state_time_s": 2.447,
+                },
+                0.0,
+                1.53,
+                False,
+            ),
+            # Held at min_speed_ms, about 3.5 s early and down at the limit
+            # from 14.4 m/s over 21 m: 10.81 at the point, not 5.12.
+            (
+                14.387,
+                20.985,
+                5.171,
+                {
+                    "final_speed_ms": 5.123,
+                    "min_speed_ms": 4.036,
+                    "max_deceleration_mps2": 2.148,
+                },
+                5.1,
+                10.81,
+                True,
+            ),
+        ],
+    )
+    def test_a_final_speed_missed_at_the_point_is_warned_about(
+        self,
+        car: _Entity,
+        pace: float,
+        point: float,
+        eta: float,
+        card: dict[str, float],
+        final: float,
+        arrival: float,
+        held: bool,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        route = RoutingAction(
+            "npc1", trajectory=_line(), mode=RoutingMode.POSITION, speed=pace
+        )
+        sync = _arrive(
+            position=CarlaWorldPose(point, 0.0, 0.0), max_speed_ms=15.0, **card
+        )
+        with caplog.at_level(logging.WARNING):
+            run = _loop(
+                route, sync, car.actor, _partner(start=-10.0 * eta), eta, point=point
+            )
+        assert run.entity_at is not None and sync.state is ActionState.COMPLETE
+        said = re.findall(
+            r"did not reach its final speed ([0-9.]+) m/s by its point: it "
+            r"arrives at about ([0-9.]+) m/s",
+            caplog.text,
+        )
+        assert len(said) == 1
+        assert float(said[0][0]) == pytest.approx(final)
+        assert float(said[0][1]) == pytest.approx(arrival, abs=0.06)
+        assert ("held at min_speed_ms" in caplog.text) is held
+        assert "cannot reach its final speed" not in caplog.text
+
+    def test_a_final_speed_is_judged_at_the_point_once_the_partner_is_there(
+        self, car: _Entity, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Due in 1.85 s, 45 m on at 13.6 m/s: the partner gets there first,
+        # with the entity still 21.9 m short, braking at the limit through
+        # its 20.6 m steady state -- on at that pace, it passes its point at
+        # 7.8 m/s, not stopped.
+        route = RoutingAction(
+            "npc1", trajectory=_line(), mode=RoutingMode.POSITION, speed=13.567
+        )
+        sync = _arrive(
+            position=CarlaWorldPose(45.153, 0.0, 0.0),
+            final_speed_ms=0.0,
+            max_acceleration_mps2=1.858,
+            max_deceleration_mps2=1.369,
+            max_speed_ms=15.0,
+            steady_state_distance_m=20.603,
+        )
+        with caplog.at_level(logging.WARNING):
+            _loop(route, sync, car.actor, _partner(start=-18.54), 2.5, point=45.153)
+        assert "did not arrive together" in caplog.text
+        assert caplog.text.count("did not reach its final speed 0.0 m/s") == 1
+        assert "it arrives at about 7.8 m/s" in caplog.text
+
+    @pytest.mark.parametrize(
+        ("pace", "point", "eta", "card"),
+        [
+            # Stopped at its point: met exactly.
+            (
+                10.441,
+                48.456,
+                6.781,
+                {
+                    "final_speed_ms": 0.0,
+                    "max_acceleration_mps2": 3.278,
+                    "max_deceleration_mps2": 4.627,
+                },
+            ),
+            # Launched at the latest moment, its ramp up ending within a
+            # tick after the point: 0.16 m/s short, inside the 0.19 its
+            # 3.71 m/s² gains in a tick.
+            (
+                10.313,
+                26.091,
+                3.316,
+                {
+                    "final_speed_ms": 10.905,
+                    "max_acceleration_mps2": 3.713,
+                    "max_deceleration_mps2": 2.736,
+                    "start": ArrivalStart.HOLD,
+                },
+            ),
+            # A steady state's trim: 0.11 m/s (1 %) above its final speed.
+            (
+                8.913,
+                27.459,
+                1.118,
+                {
+                    "final_speed_ms": 11.111,
+                    "max_acceleration_mps2": 3.25,
+                    "max_deceleration_mps2": 3.491,
+                    "steady_state_time_s": 0.356,
+                },
+            ),
+            # Held at min_speed_ms and early, but at its final speed by the
+            # point.
+            (
+                12.0,
+                60.0,
+                8.0,
+                {
+                    "final_speed_ms": 8.0,
+                    "min_speed_ms": 8.0,
+                    "max_deceleration_mps2": 2.0,
+                },
+            ),
+        ],
+    )
+    def test_a_final_speed_met_at_the_point_is_not_warned_about(
+        self,
+        car: _Entity,
+        pace: float,
+        point: float,
+        eta: float,
+        card: dict[str, Any],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        route = RoutingAction(
+            "npc1", trajectory=_line(), mode=RoutingMode.POSITION, speed=pace
+        )
+        sync = _arrive(
+            position=CarlaWorldPose(point, 0.0, 0.0), max_speed_ms=15.0, **card
+        )
+        with caplog.at_level(logging.WARNING):
+            run = _loop(
+                route,
+                sync,
+                car.actor,
+                _partner(start=-10.0 * eta),
+                eta + 2.0,
+                point=point,
+            )
+        assert run.entity_at is not None and sync.state is ActionState.COMPLETE
+        assert "final speed" not in caplog.text
+
     def test_a_partner_past_its_point_ends_it(
         self, car: _Entity, caplog: pytest.LogCaptureFixture
     ) -> None:

@@ -744,12 +744,22 @@ speed is checked as it begins, so one that begins at once is warned about
 too. Not warned about either: a ramp that ends within a tick of the time
 (with `steady_state_time_s`, plus the two ticks it may overrun into the
 steady state), so the last tick, with a sliver of the change left; a miss of
-0.1 m/s or less; and, with a steady state, one within its 1 % trim. Only a
-ramp that does not fit in the time is checked, once it has been short for a
-second or as a steady state begins: a run shorter than that, a ramp that fits
-but leaves the entity within the 0.5 m arrival slack of its point (still a
-little fast on a final speed of 0, say), and a plan held up by `min_speed_ms`
-(said, as early) are not (#4513). An entity no
+0.1 m/s or less; and, with a steady state, one within its 1 % trim. That
+check runs on a ramp that does not fit in the time, once it has been short for
+a second or as a steady state begins; every other final speed missed is
+warned about as the run ends (`did not reach its final speed ...`, naming the
+final speed and the one it arrives at, #4513). That speed is the one the run
+is paced at as it passes its point, from the pace the action last gave it --
+back from where the entity is once it has passed the point, on to the point
+from within `tolerance_m` of it or from where it is when its partner gets
+there first -- so it is exact whatever the plan: a ramp that fits but leaves
+the entity within the 0.5 m arrival slack of its point (on a final speed of 0,
+passing it still moving at up to about `sqrt(2 a 0.5)`), a plan held up by
+`min_speed_ms` that arrives early and above its final speed (said as early
+too, and the warning says it was held), a run shorter than a second. The
+same misses are let pass: what the ramp at the limit gains in a tick, 0.1
+m/s, and with a steady state its 1 % trim. A run something else retimes is
+not judged. An entity no
 path run drives yet is waited for (said once); one whose run ends before it
 arrives ends the action, said.
 
