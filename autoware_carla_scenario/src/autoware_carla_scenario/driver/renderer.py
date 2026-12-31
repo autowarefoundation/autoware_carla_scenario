@@ -162,6 +162,9 @@ class RendererDataBuilder:
         self._walker_ids: set[int] = set()
         # Whether unseen_actor_ids has warned that CARLA failed it.
         self._warned_unseen = False
+        # The road users already warned of for a heading that is not finite,
+        # which are left out (#4584): logged once each.
+        self._warned_heading: set[int] = set()
         # What hides road users besides one another: the map's static
         # background, where it has one.
         self._background = (
@@ -179,6 +182,7 @@ class RendererDataBuilder:
         velocity is measured across runs."""
         self._walkers.clear()
         self._walker_ids.clear()
+        self._warned_heading.clear()
 
     def build(
         self,
@@ -407,7 +411,9 @@ class RendererDataBuilder:
 
         Poses carry yaw only.  A policy reads this quaternion to orient the
         actor's bounding box in the ground plane, which roll and pitch do not
-        affect for a road user on a road.
+        affect for a road user on a road.  One whose yaw is not finite has no
+        pose and is left out, with a warning once per road user (#4584); the
+        rest of the ground truth is sent as usual.
 
         The position is the centre of the bounding box, as the field's name
         says and a policy reads it (stl_driver's ``forecast_actors`` takes it
@@ -485,6 +491,10 @@ class RendererDataBuilder:
         widened by :data:`_SCENE_REACH_MARGIN_M`, as the scene measures it
         from another point of the ego to another of the road user; one ruled
         unseen beyond the scene's reach is not in the scene anyway.
+
+        A road user whose yaw is not finite is left out here as :meth:`build`
+        leaves it out: it is no candidate, so neither seen nor unseen (the
+        T4Scene leaves its row out too, its rotation not being finite).
 
         Walkers' velocities are not measured: :meth:`build` measures them,
         between its own calls.  If CARLA fails to answer, every road user
@@ -590,6 +600,14 @@ class RendererDataBuilder:
             )
             if reach > horizon + _HORIZON_MARGIN_M:
                 continue
+            # No pose has a heading that is not finite (the quaternion is
+            # refused): that road user alone is left out, not the whole
+            # ground truth with it (#4584).  The pose keeps the yaw only, so
+            # a pitch or a roll that is not finite does not matter.
+            yaw = float(transform.rotation.yaw)
+            if not math.isfinite(yaw):
+                self._warn_heading(int(actor.id), yaw)
+                continue
             # The offset is in the actor's own CARLA frame (y right): its y
             # flips into the right-handed local frame, like the pose's.
             pose = to_local_pose(transform) @ Pose.from_xyz_yaw(
@@ -606,6 +624,19 @@ class RendererDataBuilder:
                 self._walkers.forget(gone)
             self._walker_ids = walker_ids
         return candidates
+
+    def _warn_heading(self, actor_id: int, yaw: float) -> None:
+        """Log, once per road user, that *actor_id* is left out for its
+        heading *yaw* (degrees), which is not finite."""
+        if actor_id in self._warned_heading:
+            return
+        self._warned_heading.add(actor_id)
+        logger.warning(
+            "Leaving actor %d out of the driver's ground truth: its yaw (%s) is "
+            "not finite (logged once per actor)",
+            actor_id,
+            yaw,
+        )
 
     def _seen(self, candidates: List[_Candidate]) -> List[_Candidate]:
         """The *candidates* one of ``driver.actor_sensors`` sees; every one
