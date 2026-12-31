@@ -444,7 +444,7 @@ a warning. `construction_layout` itself takes only `right` or `left`.
 The lane's width, which the edge offsets and the tapers are laid out for, is
 read there too: on the lanelet `start_s` lands on, along the lane as the props
 are (#4512). The whole zone is laid out for that width, so on a lane that
-narrows within the zone its edge cones keep the start's offsets.
+narrows or widens within the zone its edge cones keep the start's offsets.
 
 A zone shorter than `taper_length_in + buffer_zone_length + taper_length_out`
 (100 m by default) has no work zone. The two tapers and the buffer are then

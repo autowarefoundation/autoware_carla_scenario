@@ -424,8 +424,8 @@ class ConstructionZoneAction(_BackendAction):
                 features.map, features.graph, lanelet_id, 0.0, start_s
             )
         except ValueError:
-            # Past the lane's last lanelet: only the warning signs before it
-            # can stand, read as before at lanelet_id's end.
+            # The walk leaves the lane (past its last lanelet, or too many
+            # hops): read on lanelet_id, as before.
             at_id, at_s = lanelet_id, start_s
         at: ConstLanelet = features.map.laneletLayer[at_id]
         width = _lane_width(at, at_s)
