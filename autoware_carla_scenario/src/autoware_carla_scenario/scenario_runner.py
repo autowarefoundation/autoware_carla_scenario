@@ -22,7 +22,8 @@ import typesafe_carla.carla as carla
 from .actions._trajectory_run import forget_walkers
 from .actions.environment import forget_tire_friction, forget_weather_conditions
 from .actions.replay_traffic import forget_replay_roles
-from .actions.spawn import clear_props
+from .actions.spawn import SpawnAction, clear_props
+from .conditions.spawn_refused import SpawnRefusedCondition
 from .entity.ego import EgoVehicle
 from .entity._walker_ai import forget_all, seed_navigation
 from .adversity_activity import clear_adversities
@@ -2514,6 +2515,18 @@ class ScenarioRunner:
             scenario.register_fail_condition(
                 EntityExistenceCondition(EGO_ROLE_NAME, label="ego_existence")
             )
+            # A run whose spawn left its road user or prop out of the scene
+            # (CARLA refused it, or it had no place) did not set up the
+            # scenario: invalid, not a pass of a hazard that never appeared.
+            spawns = [
+                action
+                for action in scenario._pre_tick_actions + scenario._post_tick_actions
+                if isinstance(action, SpawnAction)
+            ]
+            if spawns:
+                scenario.register_invalid_condition(
+                    SpawnRefusedCondition(spawns, label="spawn_refused")
+                )
 
             # Start the native CARLA recorder now that the ego exists, so a
             # replay of it (CARLA's own replayer) shows the warm-up below too;
