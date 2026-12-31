@@ -1072,7 +1072,7 @@ class TestClosedLoop:
         ("pace", "point", "eta", "card", "warned"),
         [
             # Off the plan's time (its error -0.43 m, in the slack): judged
-            # at the point, where it is at about 1.8 m/s, not at the 1.1 the
+            # at the point, where it is at about 1.7 m/s, not at the 1.1 the
             # plan has at its time.
             (
                 3.713,

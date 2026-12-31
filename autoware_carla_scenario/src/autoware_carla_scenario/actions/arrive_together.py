@@ -352,7 +352,9 @@ class ArriveTogetherAction(BaseAction):
     point (on through a steady state, too), so only a final speed it does
     not reach by the point -- not merely by the due time, or where the
     steady state begins -- is warned about; a steady state begun still
-    short of it is checked as it begins.
+    short of it is checked as it begins.  Only such a ramp is checked: one
+    that fits in the time but leaves the entity within the arrival slack of
+    its point, and a plan floored at *min_speed_ms*, are not (#4513).
 
     **Least speed.**  With *min_speed_ms* the pace planned never drops below
     it: an entity that would be due late still speeds up (to *max_speed_ms*),

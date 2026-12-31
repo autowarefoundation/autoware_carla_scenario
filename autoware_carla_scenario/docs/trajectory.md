@@ -744,7 +744,12 @@ speed is checked as it begins, so one that begins at once is warned about
 too. Not warned about either: a ramp that ends within a tick of the time
 (with `steady_state_time_s`, plus the two ticks it may overrun into the
 steady state), so the last tick, with a sliver of the change left; a miss of
-0.1 m/s or less; and, with a steady state, one within its 1 % trim. An entity no
+0.1 m/s or less; and, with a steady state, one within its 1 % trim. Only a
+ramp that does not fit in the time is checked, once it has been short for a
+second or as a steady state begins: a run shorter than that, a ramp that fits
+but leaves the entity within the 0.5 m arrival slack of its point (still a
+little fast on a final speed of 0, say), and a plan held up by `min_speed_ms`
+(said, as early) are not (#4513). An entity no
 path run drives yet is waited for (said once); one whose run ends before it
 arrives ends the action, said.
 
