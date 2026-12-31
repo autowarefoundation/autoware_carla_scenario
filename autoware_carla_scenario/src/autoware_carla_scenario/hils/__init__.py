@@ -4,7 +4,7 @@ A separate process, ``scenario-hils CONFIG`` (:mod:`.cli`), runs on the HILS
 PC beside the ECUs. It connects to the run's CARLA server through
 typesafe_carla as a client of its own, follows the ego the runner spawns
 (:mod:`.bridge`), and sends what the ECUs would see through
-[hilspy](https://github.com/hakuturu583/hilspy) channels: periodic messages
+[hilspy](https://github.com/autowarefoundation/hilspy) channels: periodic messages
 filled from the ego's signals (:mod:`.signals`: CAN frames from a DBC, a
 GNSS receiver's SBF / NMEA / UBX), and what sensors on the ego measure
 (:mod:`.measurements`: LiDAR packets of a real sensor model, camera frames

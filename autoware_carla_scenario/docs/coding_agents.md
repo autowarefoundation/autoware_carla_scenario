@@ -14,7 +14,7 @@ alike. This page is the procedure, from setup to editing the skills.
 |---|---|
 | The skills: one directory per skill (`SKILL.md`, plus `references/` for `scenario-writing`), written for any agent | In the package: `autoware_carla_scenario/agent/skills/` (in this checkout, `autoware_carla_scenario/src/autoware_carla_scenario/agent/skills/`) |
 | `scenario-agent`: installs every skill into one agent, then starts that agent | Console script of the package |
-| [agent-skill-installer](https://github.com/omry/agent-skill-installer), which `scenario-agent` installs with | The `agent` extra |
+| [agent-skill-installer](https://github.com/omry/asi), which `scenario-agent` installs with | The `agent` extra |
 
 | Skill | Use it to |
 |---|---|

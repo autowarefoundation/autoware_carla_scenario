@@ -47,7 +47,7 @@ dependencies = [
     # own is cheap enough that `server.backend=mini_carla` should work out of
     # the box. Same version and platforms as typesafe-carla, above.
     "mini-carla==1.8.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
-    # roadgen (hakuturu583/hdmap_generator): converts the world's OpenDRIVE into
+    # roadgen (autowarefoundation/roadgen): converts the world's OpenDRIVE into
     # the map files a driver policy reads (`driver.map_dir`, written by default
     # since #3621 so a policy always sees the junctions and the lights), and
     # into the derived Lanelet2 map, CommonRoad and SUMO networks. With the stop
@@ -205,7 +205,7 @@ Changelog = "https://github.com/autowarefoundation/autoware_carla_scenario/relea
 [project.optional-dependencies]
 # The SUMO traffic backend (`traffic=sumo`): SUMO itself (the
 # simulator, netconvert and randomTrips), driven in-process through libsumo,
-# and roadgen (hakuturu583/hdmap_generator), which converts the OpenDRIVE the
+# and roadgen (autowarefoundation/roadgen), which converts the OpenDRIVE the
 # CARLA world runs into the network netconvert builds -- with bicycles on the
 # sidewalks both ways, changing between sidewalk and road and with every
 # bicycle link traced to its light (`cycle_on_sidewalks`, 0.41.1).
@@ -300,7 +300,7 @@ pack = [
     "carla-pack-registry>=0.6,<0.7",
 ]
 # `scenario-agent` (docs/coding_agents.md): agent-skill-installer
-# (omry/agent-skill-installer), which installs the scenario-writing skills
+# (omry/asi), which installs the scenario-writing skills
 # shipped in `agent/skills/` into Claude Code or Codex, each skill and its
 # discoverability block in the agent's own layout. 0.x, so the range stops at
 # the next minor. websockets: `scenario-agent --editor`'s bridge to the web
