@@ -450,8 +450,10 @@ gnss:
 and a `PosCovGeodetic` of the same time of week (`tow`), so stream both at
 the same period. The sbf codec's `epoch` option (seconds) rounds each block's
 defaulted `tow` down to a multiple of it, as a receiver dates the blocks of
-one epoch; without it the two blocks, sent a moment apart, carry different
-times and the driver pairs none. The covariances are in m² (here a 5 cm
+one epoch; without it, blocks sent a moment apart can carry `tow`s a
+millisecond apart (likeliest on the wall clock), and the driver publishes no
+fix for those epochs. It pairs them only with `septentrio_receiver_type: gnss`
+and `publish.navsatfix` on. The covariances are in m² (here a 5 cm
 horizontal, 10 cm vertical standard deviation).
 
 or NMEA on a serial port:
