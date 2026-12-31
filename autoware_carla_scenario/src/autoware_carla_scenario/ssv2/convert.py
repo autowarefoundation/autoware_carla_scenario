@@ -3067,14 +3067,14 @@ class _Translation:
             # Autoware's TurnIndicatorsReport: what the vehicle shows, as the
             # framework's turn_indicator condition reads it, a driver
             # policy's command included.
-            state = _TURN_INDICATORS.get((v.text(attr(body, "value")) or "").strip())
+            shows = _TURN_INDICATORS.get((v.text(attr(body, "value")) or "").strip())
             rule = v.text(attr(body, "rule"))
-            if state is None or rule not in ("equalTo", "notEqualTo"):
+            if shows is None or rule not in ("equalTo", "notEqualTo"):
                 raise Unsupported(f"the user-defined value {name!r}")
             shown = _node(
                 "turn_indicator",
                 entity=self._entity_id(indicators.group(1)),
-                state=state,
+                state=shows,
             )
             return shown if rule == "equalTo" else _node("not", [shown])
         raise Unsupported(f"the user-defined value {name!r}")
