@@ -2,7 +2,7 @@
 
 The OpenDRIVE comes from the world itself (``world.get_map().to_opendrive()``),
 or from the file the run installed, and is converted by roadgen
-(https://github.com/hakuturu583/hdmap_generator) into netconvert's plain-XML
+(https://github.com/autowarefoundation/roadgen) into netconvert's plain-XML
 input, which netconvert then builds into a ``.net.xml``.  roadgen writes the
 network without offset normalisation, so its x/y are OpenDRIVE's.
 

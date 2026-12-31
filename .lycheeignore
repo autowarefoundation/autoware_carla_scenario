@@ -60,3 +60,15 @@ file://.*
 # NIGHTLY_DIR_URL): a bucket path with no listing, so it answers 404 while
 # every <YYYYMMDD>_<commit>.tar.gz under it downloads (#2648).
 ^https://downloads\.carlasim\.com/Linux/Dev/$
+# f-string URL templates, read literally: carla_install.release_url's
+# package of a CARLA release, and web_editor/pyodide/bundle.py's Pyodide
+# release and CDN (lychee reports the braces percent-encoded).
+^https://downloads\.carlasim\.com/Linux/CARLA_(\{|%7B)version(\}|%7D)\.tar\.gz$
+^https://github\.com/pyodide/pyodide/releases/download/(\{|%7B)PYODIDE_VERSION(\}|%7D)$
+^https://cdn\.jsdelivr\.net/pyodide/v(\{|%7B)PYODIDE_VERSION(\}|%7D)/full/$
+# The package index web_editor/pyodide/bundle.py fetches project pages under
+# (PYPI_SIMPLE + "/<name>/"): a runtime prefix, not a link, which redirects to
+# its slash-terminated spelling.
+^https://pypi\.org/simple$
+# Ansible's documentation answers link checkers with 429 Too Many Requests.
+^https://docs\.ansible\.com/

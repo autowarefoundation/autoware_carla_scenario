@@ -1,6 +1,6 @@
 """Sensors rendered by carla_canvas instead of the CARLA server (``canvas.config``).
 
-[carla_canvas](https://github.com/hakuturu583/carla_canvas) swaps how CARLA
+[carla_canvas](https://github.com/autowarefoundation/carla_canvas) swaps how CARLA
 renders cameras and LiDARs behind the CARLA API: a configuration file names a
 renderer service (3D Gaussian splatting, a LiDAR world model such as
 LidarVerse, ...) and the sensor types it renders, and typesafe_carla's sensor

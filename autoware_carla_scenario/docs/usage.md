@@ -2811,7 +2811,7 @@ See [External Driver Interface](driver_interface.md) for the full reference.
 
 ### Rendering sensors with carla_canvas
 
-[carla_canvas](https://github.com/hakuturu583/carla_canvas) renders cameras and
+[carla_canvas](https://github.com/autowarefoundation/carla_canvas) renders cameras and
 LiDARs behind the CARLA API instead of the CARLA server: a configuration file
 names a renderer service (3D Gaussian splatting, a LiDAR world model such as
 [LidarVerse](https://github.com/hakuturu583/lidarverse), ...) and the sensor

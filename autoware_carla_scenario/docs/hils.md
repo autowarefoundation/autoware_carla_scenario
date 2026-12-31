@@ -7,7 +7,7 @@ their real sensors and buses would deliver: CAN frames, a GNSS receiver's
 output, a LiDAR's UDP packets, camera frames. It initializes and finalizes the
 ECUs around each scenario, and hands what they command back to the run, which
 drives the ego with it. The ECU traffic goes through
-[hilspy](https://github.com/hakuturu583/hilspy) (a Rust core with a thin
+[hilspy](https://github.com/autowarefoundation/hilspy) (a Rust core with a thin
 Python layer).
 
 ```mermaid
@@ -157,7 +157,7 @@ The virtual devices the bridge writes to must exist before it opens them: a
 `can://vcan0` device needs the interface `vcan0`, a `v4l2:///dev/video10`
 camera the v4l2loopback device `/dev/video10`. `--setup` creates them from the
 configuration: it derives the variables of
-[hilspy](https://github.com/hakuturu583/hilspy)'s ansible playbooks (shipped in
+[hilspy](https://github.com/autowarefoundation/hilspy)'s ansible playbooks (shipped in
 the hilspy wheel, `hilspy/ansible/`, from hilspy 0.17) from the `devices`, and
 runs them on this PC through
 [ansible-runner](https://docs.ansible.com/projects/runner/en/latest/). They need a
@@ -532,7 +532,7 @@ front_camera:
   the HTTP command API the Seyond SDK and ROS driver ask a sensor before they
   read packets (versions, frame rate, UDP ports, the angle table), so they
   read the bridge's stream as a live sensor ([hilspy's
-  README](https://github.com/hakuturu583/hilspy#lidar-hesai-velodyne-seyond-cepton)):
+  README](https://github.com/autowarefoundation/hilspy#lidar-hesai-velodyne-seyond-cepton)):
 
   ```yaml
   lidar_front:
@@ -998,7 +998,7 @@ follows the period from the last revolution sent.
 ### Sensors rendered by carla_canvas
 
 `canvas: canvas.yaml` has
-[carla_canvas](https://github.com/hakuturu583/carla_canvas) render the
+[carla_canvas](https://github.com/autowarefoundation/carla_canvas) render the
 bridge's cameras and LiDARs (3D Gaussian splatting, or any renderer behind its
 gRPC protocol) instead of the CARLA server. The bridge points typesafe_carla's
 sensor plugin at carla_canvas before anything listens, as `canvas.config`

@@ -1,7 +1,7 @@
 # @package _global_
 traffic:
   # SUMO, co-simulated on the world's own road network: the world's OpenDRIVE
-  # is converted with roadgen (hakuturu583/hdmap_generator) and netconvert, and
+  # is converted with roadgen (autowarefoundation/roadgen) and netconvert, and
   # SUMO steps once per CARLA tick.  Needs the `sumo` extra.  By default the
   # scenario's vehicles stay with the TrafficManager and its pedestrians with
   # CARLA, and like an Autoware ego they are published into SUMO so its traffic
