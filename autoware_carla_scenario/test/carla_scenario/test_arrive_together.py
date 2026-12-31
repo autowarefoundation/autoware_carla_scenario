@@ -594,6 +594,102 @@ class TestPathCrossing:
         crossing = find_crossing(_ray(0.0, 5.0, 0.0, 50.0), _ray(60.0, 0.0, 0.0, 50.0))
         assert not crossing.crosses
         assert crossing.gap == pytest.approx(math.hypot(10.0, 5.0), abs=1e-6)
+        # The entity's end, (50, 5), and the partner's start, (60, 0).
+        assert (crossing.x, crossing.y) == pytest.approx((50.0, 5.0), abs=1e-6)
+        assert crossing.along == pytest.approx(50.0)
+        assert crossing.partner_along == pytest.approx(0.0)
+
+    def test_paths_that_never_cross_meet_at_the_partners_end(self) -> None:
+        # The partner stops 1 m short of a sparse entity path (#4511): they
+        # are closest where the partner's end projects onto the entity's
+        # segment, not at either of the entity's vertices.
+        entity = [(0.0, -10.0), (0.0, 10.0)]
+        partner = [(-50.0, 0.0), (-1.0, 0.0)]
+        crossing = find_crossing(entity, partner)
+        assert not crossing.crosses
+        assert (crossing.x, crossing.y) == pytest.approx((0.0, 0.0), abs=1e-9)
+        assert crossing.along == pytest.approx(10.0)
+        assert crossing.partner_along == pytest.approx(49.0)
+        assert crossing.gap == pytest.approx(1.0)
+        # Mid-segment on both paths: the segments' own headings.
+        assert (crossing.heading_x, crossing.heading_y) == pytest.approx((0.0, 1.0))
+        assert (crossing.partner_heading_x, crossing.partner_heading_y) == (
+            pytest.approx((1.0, 0.0))
+        )
+        assert crossing.sine == pytest.approx(-1.0)
+        # The same gap with the roles swapped.
+        swapped = find_crossing(partner, entity)
+        assert swapped.gap == pytest.approx(1.0)
+        assert (swapped.x, swapped.y) == pytest.approx((-1.0, 0.0))
+
+    def test_paths_side_by_side_meet_where_they_first_come_alongside(
+        self,
+    ) -> None:
+        # The partner runs 0.3 m beside a straight two-vertex entity path
+        # from x = 50 to 80 (#4511): every point of that stretch is as
+        # close; the first along the partner's path is taken.
+        entity = [(0.0, 0.0), (100.0, 0.0)]
+        partner = [(50.0, 0.3), (65.0, 0.3), (80.0, 0.3)]
+        crossing = find_crossing(entity, partner)
+        assert not crossing.crosses
+        assert crossing.gap == pytest.approx(0.3)
+        assert (crossing.x, crossing.y) == pytest.approx((50.0, 0.0))
+        assert crossing.along == pytest.approx(50.0)
+        assert crossing.partner_along == pytest.approx(0.0)
+        # The partner heading the other way, from x = 80: it first comes
+        # alongside there.
+        reverse = find_crossing(entity, partner[::-1])
+        assert reverse.gap == pytest.approx(0.3)
+        assert reverse.along == pytest.approx(80.0)
+        assert reverse.partner_along == pytest.approx(0.0)
+
+    def test_a_vertex_heads_along_the_segment_arriving_at_it(self) -> None:
+        # The partner's path turns back at (0, 0).  Crossed there, the
+        # crossing takes the segment arriving at the vertex; passed 5 m off,
+        # the closest approach must take the same one, not the segment
+        # leaving it, which would flip the sine.
+        partner = [(-10.0, -5.0), (0.0, 0.0), (-10.0, 5.0)]
+        arriving = (10.0 / math.hypot(10.0, 5.0), 5.0 / math.hypot(10.0, 5.0))
+        crossed = find_crossing([(0.0, -10.0), (0.0, 10.0)], partner)
+        passed = find_crossing([(5.0, -10.0), (5.0, 10.0)], partner)
+        assert crossed.crosses
+        assert not passed.crosses
+        assert passed.gap == pytest.approx(5.0)
+        for crossing in (crossed, passed):
+            assert crossing.partner_along == pytest.approx(math.hypot(10.0, 5.0))
+            assert (crossing.partner_heading_x, crossing.partner_heading_y) == (
+                pytest.approx(arriving)
+            )
+            assert crossing.sine == pytest.approx(-arriving[0])
+        # At an entity's vertex too: its path turns at (0, 0), 1 m past the
+        # partner's end; the segment arriving there heads +y.
+        entity = [(0.0, -10.0), (0.0, 0.0), (10.0, 10.0)]
+        crossing = find_crossing(entity, [(-50.0, 0.0), (-1.0, 0.0)])
+        assert crossing.along == pytest.approx(10.0)
+        assert (crossing.heading_x, crossing.heading_y) == pytest.approx((0.0, 1.0))
+
+    def test_a_segment_of_no_length_lends_no_heading(self) -> None:
+        # The partner's path ends on a repeated point, 1 m short of the
+        # entity's: its heading is the segment before, +y -- not the +x of
+        # a segment with no direction, which reads as no crossing angle.
+        crossing = find_crossing(
+            [(-10.0, 0.0), (10.0, 0.0)], [(0.0, -50.0), (0.0, -1.0), (0.0, -1.0)]
+        )
+        assert crossing.gap == pytest.approx(1.0)
+        assert (crossing.partner_heading_x, crossing.partner_heading_y) == (
+            pytest.approx((0.0, 1.0))
+        )
+        assert abs(crossing.sine) == pytest.approx(1.0)
+        # A repeated point on the entity's path, where it comes closest or
+        # is crossed.
+        entity = [(0.0, -10.0), (0.0, 0.0), (0.0, 0.0), (0.0, 10.0)]
+        for partner_end in (-1.0, 1.0):
+            crossing = find_crossing(entity, [(-50.0, 0.0), (partner_end, 0.0)])
+            assert crossing.along == pytest.approx(10.0)
+            assert (crossing.heading_x, crossing.heading_y) == (
+                pytest.approx((0.0, 1.0))
+            )
+            assert crossing.sine == pytest.approx(-1.0)
 
     def test_the_first_crossing_along_the_partners_path(self) -> None:
         # The entity's path zig-zags across the partner's line twice.

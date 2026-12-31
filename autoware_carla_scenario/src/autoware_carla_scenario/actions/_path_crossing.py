@@ -168,6 +168,12 @@ def _closest_on_segment(
     return (f, math.hypot(a[0] + f * dx - px, a[1] + f * dy - py))
 
 
+#: How much closer (m) a point must be than another to be the closer one, in
+#: :func:`find_crossing`'s closest approach: within it, the tie is broken by
+#: where the points are along the paths.
+_TIE_M = 1e-9
+
+
 def find_crossing(
     path: list[tuple[float, float]], partner_path: list[tuple[float, float]]
 ) -> PathCrossing:
@@ -212,35 +218,145 @@ def find_crossing(
                 partner_arcs[j + 1] - partner_arcs[j]
             )
             return PathCrossing(
-                x, y, along, partner_along, _unit(path, i), _unit(partner_path, j), 0.0
+                x,
+                y,
+                along,
+                partner_along,
+                _heading_at(path, i, best_t),
+                _heading_at(partner_path, j, best_u),
+                0.0,
             )
-    # No crossing: the point of the entity's path nearest the partner's.
+    return _closest_approach(path, partner_path, arcs, partner_arcs)
+
+
+def _closest_approach(
+    path: list[tuple[float, float]],
+    partner_path: list[tuple[float, float]],
+    arcs: list[float],
+    partner_arcs: list[float],
+) -> PathCrossing:
+    """Where *path* and *partner_path*, which never cross, come closest: the
+    point of the entity's path nearest the partner's, with the partner's
+    point nearest it.
+
+    Two segments that do not cross are closest at an end of one of them, so
+    each pair of segments is measured both ways: each end of the entity's
+    segment against the partner's segment, and each end of the partner's
+    against the entity's -- the closest approach of the polylines, wherever
+    it falls on either, not only at the entity's vertices (#4511).  A pair
+    whose bounding boxes are further apart than the closest yet is skipped:
+    no point of it is nearer.  Where several points are as close (parallel
+    stretches side by side), the first along the partner's path is taken, as
+    a crossing is, then the first along the entity's.  The headings are
+    :func:`_heading_at`'s, as a crossing's are."""
     gap = math.inf
-    at_i = 0
-    at_j = 0
-    at_f = 0.0
-    for i in range(len(path)):
-        px, py = path[i]
+    best = (0, 0.0, 0, 0.0)
+    best_key = (math.inf, math.inf)
+    # Each of the partner's segments' bounding box: (min x, max x, min y,
+    # max y).
+    boxes = [
+        (
+            min(c[0], d[0]),
+            max(c[0], d[0]),
+            min(c[1], d[1]),
+            max(c[1], d[1]),
+        )
+        for c, d in zip(partner_path[:-1], partner_path[1:])
+    ]
+    for i in range(len(path) - 1):
+        a = path[i]
+        b = path[i + 1]
+        x_low = min(a[0], b[0])
+        x_high = max(a[0], b[0])
+        y_low = min(a[1], b[1])
+        y_high = max(a[1], b[1])
         for j in range(len(partner_path) - 1):
-            f, distance = _closest_on_segment(
-                px, py, partner_path[j], partner_path[j + 1]
+            box = boxes[j]
+            apart_x = max(x_low - box[1], box[0] - x_high, 0.0)
+            apart_y = max(y_low - box[3], box[2] - y_high, 0.0)
+            reach = gap + _TIE_M
+            if apart_x * apart_x + apart_y * apart_y > reach * reach:
+                continue
+            c = partner_path[j]
+            d = partner_path[j + 1]
+            f_a, d_a = _closest_on_segment(a[0], a[1], c, d)
+            f_b, d_b = _closest_on_segment(b[0], b[1], c, d)
+            f_c, d_c = _closest_on_segment(c[0], c[1], a, b)
+            f_d, d_d = _closest_on_segment(d[0], d[1], a, b)
+            # (distance, fraction along the entity's segment, along the
+            # partner's) of each end against the other segment.
+            candidates = (
+                (d_a, 0.0, f_a),
+                (d_b, 1.0, f_b),
+                (d_c, f_c, 0.0),
+                (d_d, f_d, 1.0),
             )
-            if distance < gap:
-                gap, at_i, at_j, at_f = distance, i, j, f
-    x, y = path[at_i]
-    k = min(at_i, len(path) - 2)
-    partner_along = partner_arcs[at_j] + at_f * (
-        partner_arcs[at_j + 1] - partner_arcs[at_j]
-    )
+            for distance, t, u in candidates:
+                if distance > gap + _TIE_M:
+                    continue
+                key = (_along(partner_arcs, j, u), _along(arcs, i, t))
+                if distance < gap - _TIE_M or key < best_key:
+                    # Closer, or as close and first along the paths.
+                    gap = min(gap, distance)
+                    best = (i, t, j, u)
+                    best_key = key
+    i, t, j, u = best
+    a = path[i]
+    b = path[i + 1]
+    x = a[0] + t * (b[0] - a[0])
+    y = a[1] + t * (b[1] - a[1])
     return PathCrossing(
         x,
         y,
-        arcs[at_i],
-        partner_along,
-        _unit(path, k),
-        _unit(partner_path, at_j),
+        best_key[1],
+        best_key[0],
+        _heading_at(path, i, t),
+        _heading_at(partner_path, j, u),
         gap,
     )
+
+
+def _along(arcs: list[float], k: int, f: float) -> float:
+    """How far (m) along a path whose :func:`_arcs` are *arcs* the point
+    fraction *f* along its segment *k* is (exactly a vertex's at its ends)."""
+    if f <= 0.0:
+        return arcs[k]
+    if f >= 1.0:
+        return arcs[k + 1]
+    return arcs[k] + f * (arcs[k + 1] - arcs[k])
+
+
+#: How near (as a fraction of a segment) its end a point is on it, for
+#: :func:`_heading_at`.
+_VERTEX_FRACTION = 1e-9
+
+
+def _heading_at(
+    points: list[tuple[float, float]], k: int, f: float
+) -> tuple[float, float]:
+    """The direction (unit) of *points* at the point fraction *f* along its
+    segment *k*: that segment's, between its ends; on a vertex, the segment
+    arriving at it, or, at the path's start, the one leaving it -- segments
+    of no length passed over, having no direction (+x if all are).
+
+    Both of :func:`find_crossing`'s answers take their headings here."""
+    segments = len(points) - 1
+
+    def has_length(m: int) -> bool:
+        x0, y0 = points[m]
+        x1, y1 = points[m + 1]
+        return math.hypot(x1 - x0, y1 - y0) > 1e-12
+
+    if _VERTEX_FRACTION < f < 1.0 - _VERTEX_FRACTION and has_length(k):
+        return _unit(points, k)
+    vertex = k + 1 if f >= 0.5 else k
+    for m in range(vertex - 1, -1, -1):
+        if has_length(m):
+            return _unit(points, m)
+    for m in range(vertex, segments):
+        if has_length(m):
+            return _unit(points, m)
+    return (1.0, 0.0)
 
 
 def meeting_offset(crossing: PathCrossing, across_partner: float) -> float:
