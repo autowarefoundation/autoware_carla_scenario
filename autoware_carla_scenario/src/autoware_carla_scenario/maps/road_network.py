@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from lxml import etree
 
 __all__ = [
+    "LINK_CONTACT_TOLERANCE_M",
     "OpenDriveLane",
     "OpenDriveLaneSection",
     "OpenDriveNetwork",
@@ -50,6 +51,11 @@ __all__ = [
     "RoadLink",
     "open_road_network",
 ]
+
+#: How near (m, on the ground plane) two roads' ends must lie to be taken as
+#: touching, where their links do not say which ends meet
+#: (:meth:`OpenDriveNetwork.ends_meet`, :meth:`OpenDriveNetwork.linked_end`).
+LINK_CONTACT_TOLERANCE_M = 1.0
 
 #: Arc length (m) below which a stretch of reference line has no direction to
 #: turn through (:meth:`ReferenceLine.curvature_at`).
@@ -422,6 +428,52 @@ class OpenDriveNetwork:
         """Every road by its OpenDRIVE id, in the document's order."""
         roads = self._roads
         return roads if isinstance(roads, Mapping) else roads()
+
+    def ends_meet(self, road_id: str, end: str, other_id: str, other_end: str) -> bool:
+        """Whether the *end* (``"start"`` or ``"end"``) of road *road_id*'s
+        reference line lies within :data:`LINK_CONTACT_TOLERANCE_M` of the
+        *other_end* of road *other_id*'s."""
+        line = self.roads[road_id].reference_line.xy
+        other_line = self.roads[other_id].reference_line.xy
+        index = 0 if end == "start" else len(line) - 1
+        other_index = 0 if other_end == "start" else len(other_line) - 1
+        dx = float(line[index, 0]) - float(other_line[other_index, 0])
+        dy = float(line[index, 1]) - float(other_line[other_index, 1])
+        return math.hypot(dx, dy) <= LINK_CONTACT_TOLERANCE_M
+
+    def linked_end(self, road_id: str, link: RoadLink) -> str:
+        """The end (``"start"`` or ``"end"``) of the road *link* names that
+        joins road *road_id*, *link* being one of *road_id*'s road links.
+
+        *link* must be a road link (``element_type == "road"``): a junction
+        link names no road and has no contact point by design, so leaving
+        those out is the caller's job.
+
+        Its ``contactPoint`` where it has one.  Without one (the spec requires
+        it on a road link, but a hand-written map may leave it out), the end
+        of the far road that lies at the linked end of *road_id* -- its start
+        for a predecessor, its end for a successor (:meth:`ends_meet`) --
+        and, where geometry does not single one out (neither end or both lie
+        there, or a road is missing), the usual convention: a predecessor is
+        joined at its end, a successor at its start (#4595).  Reading a
+        missing ``contactPoint`` as ``"start"`` either way joined a
+        predecessor start to start, so along-road distances across it had the
+        wrong sign.
+        """
+        if link.contact_point is not None:
+            return link.contact_point
+        predecessor = link.direction == "predecessor"
+        conventional = "end" if predecessor else "start"
+        other_id = link.element_id
+        if other_id is None or road_id not in self.roads or other_id not in self.roads:
+            return conventional
+        own_end = "start" if predecessor else "end"
+        meeting = [
+            other_end
+            for other_end in ("start", "end")
+            if self.ends_meet(road_id, own_end, other_id, other_end)
+        ]
+        return meeting[0] if len(meeting) == 1 else conventional
 
     def __repr__(self) -> str:
         if "roads" not in vars(self):
