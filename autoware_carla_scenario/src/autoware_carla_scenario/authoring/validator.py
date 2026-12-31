@@ -3463,7 +3463,7 @@ def _check_document_sweep(
         parse_relation,
         parse_term,
     )
-    from ..route.model import KERB_OFFSET_KEY  # noqa: PLC0415
+    from ..route.model import KERB_OFFSET_KEY, SEGMENT_ENDS_KEY  # noqa: PLC0415
 
     sweep = document.sweep
     defaults = parameter_values(document)
@@ -3558,6 +3558,13 @@ def _check_document_sweep(
         if document.route is not None and document.route.kerb_offset
         else set()
     )
+    # Where each of the match's segments ends (scenario.route.segment_ends,
+    # an element per segment, #4551): a relation keeps a drawn distance
+    # within the road the case's route found.
+    if document.route is not None:
+        matched |= {
+            f"{SEGMENT_ENDS_KEY}[{i}]" for i in range(len(document.route.segments))
+        }
     relations: list[Relation] = []
     for index, text in enumerate(sweep.relations):
         path = f"sweep.relations[{index}]"
