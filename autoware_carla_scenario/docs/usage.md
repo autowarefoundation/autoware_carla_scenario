@@ -1240,7 +1240,10 @@ route match's first segment ends, so
 `scenario.gap_m + 10 <= scenario.route.segment_ends[0]` keeps a drawn gap
 within the road the case's route found, case by case, instead of a route
 condition that every draw must fit. A case whose list is shorter, or holds no
-number, string or bool there, is refused naming the relation.
+number, string or bool there, is refused naming the relation. An element the
+config interpolates (`ends: [${scenario.road_m}, 500]`), or one of a list it
+interpolates, reads as a key the config interpolates does (above): the case's
+resolved value, and refused when interpolated from a key a distribution draws.
 
 For each case:
 

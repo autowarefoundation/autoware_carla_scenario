@@ -116,6 +116,7 @@ from .interpolation import (
     DynamicInterpolation,
     Interpolations,
     parsed_override,
+    dotted_key,
     reads_interpolation,
 )
 from .overridden import overridden_message as _overridden_message
@@ -1104,10 +1105,11 @@ class ConfigLookup:
         self._interpolated: dict[str, bool] = {}
 
     def __call__(self, key: str) -> Any:
-        return _select(self._cfg, key)
+        return _select(self._cfg, dotted_key(key))
 
     def interpolated(self, key: str) -> bool:
-        """Whether the config reads *key* through an interpolation."""
+        """Whether the config reads *key* through an interpolation (an
+        element key, ``a.b[0]``, through its list's or the element's own)."""
         held = self._interpolated.get(key)
         if held is None:
             held = self._interpolated[key] = reads_interpolation(self._cfg, key)
@@ -1123,7 +1125,7 @@ class ConfigLookup:
         """
         if not candidates or not self.interpolated(key):
             return []
-        return self._interpolations.sources(key, candidates)
+        return self._interpolations.sources(dotted_key(key), candidates)
 
     def under(self, overrides: Sequence[str]) -> Callable[[str], Any]:
         """A reader of a case's value at a key the case's *overrides* do not
@@ -1140,7 +1142,7 @@ class ConfigLookup:
             if not self.interpolated(key):
                 return self(key)
             try:
-                return self._interpolations.resolve(key, overrides)
+                return self._interpolations.resolve(dotted_key(key), overrides)
             except DynamicInterpolation as exc:
                 raise DynamicInterpolation(
                     f"the sweep reads {key}, which the config interpolates "
@@ -1250,7 +1252,11 @@ def _held_values(
     config = config_under(config_value, overrides)
     for key in unset:
         at = indexed_key(key)
-        if at is not None:
+        if at is not None and config_interpolated(config_value, key):
+            # An element the config interpolates (or its list), read as the
+            # case's run resolves it, as a scalar key is (#4567).
+            values[key] = constant_value(config(key)) if config else None
+        elif at is not None:
             values[key] = element_value(config(at[0]), at[1]) if config else None
         else:
             values[key] = constant_value(config(key)) if config else None
