@@ -283,7 +283,8 @@ same on every supported Python version.
   cases after the crash run rather than spend their attempts on a server that
   is gone. The run the server died in is torn down in seconds, not a minute a
   call: once a tick times out, the runner pings the server, and when it is
-  gone waits at most 2 s on each call the teardown still makes (#3459). A
+  gone waits at most 2 s on each call the teardown still makes, until the
+  run ends (#3459). A
   restart that fails is that attempt's failure. A server the batch
   reused (already running when it started) is never restarted
 - A scenario with a `sweep:` section runs once, as configured; add `--multirun`

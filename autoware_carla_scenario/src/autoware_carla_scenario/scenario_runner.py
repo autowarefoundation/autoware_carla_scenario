@@ -2246,9 +2246,16 @@ class ScenarioRunner:
         seed = check_seed("random_seed", scenario.random_seed)
         timeout_seconds = check_run_timeout(timeout_seconds, key="timeout_seconds")
         try:
-            result = self._run_scenario(
-                scenario, scenario_name, seed, timeout_seconds, case, file_stem
-            )
+            try:
+                result = self._run_scenario(
+                    scenario, scenario_name, seed, timeout_seconds, case, file_stem
+                )
+            finally:
+                # On every way out of the run -- a step of its cleanup that
+                # raised, a Ctrl-C among them -- not only at the cleanup's
+                # end: a client left at the dead server's timeout would cut
+                # every later call of this runner short (#3459).
+                self._restore_client_timeout(scenario_name)
         except Exception:
             # The world the run left (synchronous, its NPCs, weather and frozen
             # lights) is put back on this path too, best effort: a reset that
@@ -2265,7 +2272,14 @@ class ScenarioRunner:
             elif reset_world:
                 self._reset_world_after_error(scenario_name)
             raise
-        if reset_world:
+        if reset_world and self._server_lost:
+            # A run whose teardown found the server gone, its verdict decided
+            # before (#3459).
+            logger.warning(
+                "[%s] The world is not reset: the CARLA server is gone",
+                scenario_name,
+            )
+        elif reset_world:
             self.reset_world(scenario_name)
         else:
             logger.info("[%s] World left as it is (not reset here)", scenario_name)
@@ -2274,11 +2288,15 @@ class ScenarioRunner:
     def _server_gone(self, scenario_name: str) -> bool:
         """After a call to the server failed: whether the server is gone,
         asked in a few seconds (:meth:`CarlaServerManager.is_alive`, whose
-        ping waits 2 s), once a run (#3459).
+        ping waits 2 s) (#3459).  Called when the run raises, and when the
+        ego's ``on_scenario_end`` or ``destroy`` raises in its teardown: a
+        server that answers is asked again on each such failure, one found
+        gone is not asked again in that run.
 
         A server found gone is so for the rest of the run
         (:attr:`_server_lost`), and the client's timeout is cut to
-        :data:`_DEAD_SERVER_TIMEOUT_S` until its teardown ends: every step of
+        :data:`_DEAD_SERVER_TIMEOUT_S` until the run ends
+        (:meth:`_restore_client_timeout`): every step of
         the teardown still runs, each letting go of what it holds on this
         side (an entity forgets its actor before the call that destroys it,
         #3119; a sensor's stream is unsubscribed through its own handle), but
@@ -2311,6 +2329,22 @@ class ScenarioRunner:
             )
         return True
 
+    def _restore_client_timeout(self, scenario_name: str) -> None:
+        """Give the client its own timeout (:data:`_CLIENT_TIMEOUT_S`) back
+        after a run that found its server gone (:meth:`_server_gone`), for
+        whatever this runner asks next: a server that only missed the ping
+        answers it.  Nothing for a run that did not; a failure is logged."""
+        if not self._server_lost:
+            return
+        try:
+            self._client.set_timeout(_CLIENT_TIMEOUT_S)
+        except Exception:  # noqa: BLE001 - the run's error matters more
+            logger.warning(
+                "[%s] Restoring the client's timeout failed",
+                scenario_name,
+                exc_info=True,
+            )
+
     def _reset_world_after_error(self, scenario_name: str) -> None:
         """Reset the world after a run that raised (:meth:`reset_world`),
         logging a reset that raises too rather than letting it replace the
@@ -2336,7 +2370,10 @@ class ScenarioRunner:
     ) -> ScenarioResult:
         """:meth:`run_scenario` from setup to the result written, without the
         world reset at the end; *seed* is the scenario's, checked."""
-        # Whether this run finds its server gone: not yet.
+        # The client's own timeout, should the last run have left it at the
+        # dead server's (run_scenario restores it on its way out); then
+        # whether this run finds its server gone: not yet.
+        self._restore_client_timeout(scenario_name)
         self._server_lost = False
         world = self._world_for_next_run(scenario_name)
         if file_stem is None:
@@ -3236,7 +3273,12 @@ class ScenarioRunner:
 
             # Not on a server that is gone: the recorder is the server's alone
             # (#3459).
-            if recording_started and not self._server_lost:
+            if recording_started and self._server_lost:
+                logger.warning(
+                    "[%s] The CARLA recorder is not stopped: the server is gone",
+                    scenario_name,
+                )
+            elif recording_started:
                 try:
                     self._client.stop_recorder()
                     logger.info("[%s] Recorder stopped", scenario_name)
@@ -3310,17 +3352,6 @@ class ScenarioRunner:
                     scenario_name,
                     exc_info=True,
                 )
-            if self._server_lost:
-                # The client's own timeout again, for whatever this runner
-                # asks next: a server that only missed the ping answers it.
-                try:
-                    self._client.set_timeout(_CLIENT_TIMEOUT_S)
-                except Exception:  # noqa: BLE001 - the run's error matters more
-                    logger.warning(
-                        "[%s] Restoring the client's timeout failed",
-                        scenario_name,
-                        exc_info=True,
-                    )
             logger.info("[%s] === Cleanup done ===", scenario_name)
 
         if result is not None:

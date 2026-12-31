@@ -1771,3 +1771,35 @@ def test_a_run_that_passes_does_not_ask_whether_the_server_is_there(
     assert result is not None and result.passed
     server.is_alive.assert_not_called()
     runner._client.stop_recorder.assert_called_once_with()  # type: ignore[attr-defined]
+
+
+def test_the_client_gets_its_timeout_back_when_the_cleanup_raises(
+    tmp_path: Path,
+) -> None:
+    """A step of the cleanup that raises after the server was found gone (the
+    run's second clear_signal_controllers()) still leaves the client at its
+    own 60 s, not the dead server's 2 s, for the runner's later runs."""
+    carla = _DyingCarla()
+    server = SimpleNamespace(is_alive=MagicMock(return_value=False))
+    ego: Any = _Ego()
+    ego.on_scenario_start.side_effect = carla.kill
+    runners: list[ScenarioRunner] = []
+    with (
+        patch(
+            "autoware_carla_scenario.scenario_runner.clear_signal_controllers",
+            side_effect=[None, ValueError("controllers broke")],
+        ),
+        pytest.raises(ValueError, match="controllers broke"),
+    ):
+        _stand_in_run(
+            tmp_path,
+            ego=ego,
+            server=server,
+            carla_out=[carla],
+            runner_out=runners,
+            reset_world=False,
+        )
+    server.is_alive.assert_called_once_with()
+    timeouts = [c.args[0] for c in runners[0]._client.set_timeout.call_args_list]  # type: ignore[attr-defined]
+    assert timeouts[-2:] == [2.0, 60.0]
+    assert carla.timeout == 60.0
