@@ -186,10 +186,11 @@ SHA-256, so a reader can load the very map the run was on.
   line by then, until its `prop_gone` line.
 - **Markers, conditions and actions are deltas too.** A `markers` line holds
   until the next one, and a `plan` line until the next `plan` line or the next
-  empty `markers` line (`[]`: the ego draws nothing, as it does when it tracks
-  no trajectory), which ends the plan for a viewer -- `scenario-video` and the
+  empty `markers` line (`polylines` is `[]`: the ego draws nothing, as it does
+  when it tracks no trajectory), which ends the plan for a viewer --
+  `scenario-video` and the
   Rerun converter draw no plan from then on; markers that carry polylines but
-  no plan clear only the drawing, not the plan; a `route` line until the
+  no plan replace only the drawing, not the plan; a `route` line until the
   next `route` line; a `condition` line until the next of the same `role` and
   `index`; an `action` line until the next of the same `phase` and `index`
   (`startTransition` and `endTransition` hold for one tick; an action with no
