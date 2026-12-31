@@ -6327,18 +6327,15 @@ beside the log, and open that in the Rerun viewer. The conversion is the
   the converter refuses: that conversion fails, as any other does (below).</li>
 <li>A number that was NaN or infinity is written as <code>null</code>
   (<a href="../trajectory_log/#what-a-reader-has-to-handle">trajectory_log.md</a>, "A number can be
-  null"). <code>autoware-carla-scenario-rerun</code> 0.6 reads a null only in an
-  actor's state (<code>actors</code>) and a control input (<code>control</code>), drawn as NaN; a
-  null in a vector (<code>angular_velocity</code>, an actor's <code>extent</code> or <code>center</code>, a
-  traffic light's <code>location</code>), a traffic light's <code>boxes</code> or <code>stops</code>, a
-  <code>collision</code>'s <code>impulse</code>, a <code>walker_fallen</code>'s <code>drop</code> or <code>tilt</code>, or a
-  <code>markers</code> polyline's points it refuses (<code>MalformedLineError: ...: tick:
-  invalid type: null, expected f64</code>), strict or not. That run gets no <code>.rrd</code>
-  (and its <code>.sensors.rrd</code> is not merged into one); a null in a traffic
-  light's record, which every log of a map holds, costs every run on that
-  map its recording. The failure is reported as any other (below), and the
-  run's verdict stands; its log is unchanged, and converts once the
-  converter reads these as unknown.</li>
+  null"). The converter reads it as unknown and still draws what is
+  known: an actor's state (<code>actors</code>) and a control input (<code>control</code>) are
+  drawn as NaN; an actor's box with an unknown <code>extent</code> or <code>center</code> as that
+  of an actor the log does not describe; a traffic light's head (<code>boxes</code>) or
+  stop waypoint (<code>stops</code>), or a <code>markers</code> polyline's point, is left out; a
+  <code>collision</code>'s <code>impulse</code> and a <code>walker_fallen</code>'s <code>drop</code> and <code>tilt</code> read
+  <code>unknown</code> in the event's text. The conversion warns how many there were
+  (<code>autoware-carla-scenario-rerun</code> 0.6.1 or newer, which the <code>rerun</code> extra
+  installs; 0.6.0 failed on most of these, <code>actors</code> and <code>control</code> aside).</li>
 <li>At the end the run waits for the last conversions and prints how they went:
   <code>Rerun recordings: N/M written</code>, and a line per failure naming its case. A
   retried case counts once, by the conversion of its last attempt. A
@@ -6366,7 +6363,7 @@ converter that does not know one of those would fail every log. A run asking for
 up front: when its <code>RECORD_TYPES</code> leave out a record type the schema has, the
 run is refused before anything starts (exit code 2, as a missing converter
 is), naming <code>rerun.strict</code> and the types:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a>rerun.strict is set, but autoware-carla-scenario-rerun 0.6.0 does not know run, sensors, which the framework writes, so every strict conversion would fail: set rerun.strict=false, or upgrade autoware-carla-scenario-rerun to a version that knows them
+<div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a>rerun.strict is set, but autoware-carla-scenario-rerun 0.6.1 does not know run, sensors, which the framework writes, so every strict conversion would fail: set rerun.strict=false, or upgrade autoware-carla-scenario-rerun to a version that knows them
 </code></pre></div>
 <p>The check is of record types only: a converter lists the record types it
 knows, not the fields. So a converter that knows every record type but not a
@@ -8356,7 +8353,7 @@ its first case's config, so a later case's would be ignored (#3572, #3573,</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 19:40:08 UTC"><span class="timeago" datetime="2026-12-31T19:40:08+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 19:40:08 UTC">2026-12-31</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 23:51:05 UTC"><span class="timeago" datetime="2026-12-31T23:51:05+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 23:51:05 UTC">2026-12-31</span>
   </span>
 
     

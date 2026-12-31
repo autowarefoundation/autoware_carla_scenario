@@ -2817,6 +2817,18 @@ document opens as a draft, and a dialog lists what the conversion said of each.<
 <td>a traffic light's way id, where a signal id is expected</td>
 <td>the regulatory elements that refer to it</td>
 </tr>
+<tr>
+<td>the ego's <code>AssignControllerAction</code> with a <code>maxSpeed</code> property</td>
+<td><code>set_speed</code> on the ego: the velocity limit its driver keeps under, as ssv2 hands Autoware one</td>
+</tr>
+<tr>
+<td><code>&lt;entity&gt;.currentTurnIndicatorsState</code> (<code>ENABLE_LEFT</code>, <code>ENABLE_RIGHT</code>, <code>DISABLE</code>)</td>
+<td><code>turn_indicator</code></td>
+</tr>
+<tr>
+<td>a pedestrian's <code>WalkStraightAction</code> custom command</td>
+<td>nothing: the document walks every pedestrian straight ahead (<code>walk_straight</code>)</td>
+</tr>
 </tbody>
 </table>
 <p>Where the frameworks differ, the document does what ssv2 does:</p>
@@ -2887,6 +2899,38 @@ document opens as a draft, and a dialog lists what the conversion said of each.<
   no variation changes, is compared once, when the document is made.</li>
 <li><code>&lt;entity&gt;.currentMinimumRiskManeuverState.state</code> of an entity Autoware does
   not drive is <code>NORMAL</code>.</li>
+<li>An event whose every action is a shell command that does nothing (<code>:</code>,
+  <code>true</code>, <code>echo ...</code>) is a check: a scenario waits for it by the state of its
+  event, maneuver or act. It has no action in the document; a
+  <code>completeState</code> (or <code>endTransition</code>) condition on it, or on what holds it,
+  is <code>sticky</code> of the event's trigger after its act started -- done once that
+  holds, and staying done, as ssv2's instant command completes. Any other
+  state of such a check is not converted.</li>
+<li>A traffic signal phase of <code>duration: INF</code>, which ssv2 holds until an action
+  moves the controller on, lasts 10^7 s: the framework holds a phase by its
+  being long enough.</li>
+<li>A <code>DistanceCondition</code> to a position in the <code>lane</code> coordinate system is
+  measured along or across the position's lane (<code>distance</code>, <code>distance_type</code>).
+  Along it, it is signed, as ssv2 reads the position's lane position relative
+  to the entity's: positive while the position is ahead, negative once the
+  entity is past it (<code>signed</code>). A <code>greaterThan 0</code> is "not there yet", which
+  measured unsigned held after the entity had passed the place. Its
+  <code>freespace</code> is not carried over: it is measured from the entity's centre.</li>
+<li>An event's start trigger is evaluated in ssv2 only while its act runs, so a
+  <code>conditionEdge: sticky</code> there latches on what happens after the act
+  started. The document latches it there too: a standstill at the start of
+  the run does not satisfy a check, in an act that starts later, that the
+  ego stood still.</li>
+<li>Who drives an Autoware ego, ssv2 drives with Autoware's vehicle model: the
+  scenario's <code>Axles</code> are often ssv2's defaults. <code>--vehicle-info</code> (the
+  <code>vehicle_info</code> option) takes Autoware's <code>vehicle_info.param.yaml</code>: its
+  <code>wheel_base</code>, <code>wheel_tread</code> and <code>max_steer_angle</code> are the ego's
+  <code>specified_vehicle</code> wheelbase, track and turning radius, which the preview's
+  driver turns no tighter than. The box stays the scenario's, which ssv2 sizes
+  from the same file.</li>
+<li>A <code>SpeedAction</code> at a <code>rate</code> is driven at the rate's size: ssv2 takes the
+  absolute value as the vehicle's acceleration and deceleration limit, and a
+  deceleration is often written negative.</li>
 </ul>
 <h2 id="what-the-conversion-says">What the conversion says<a class="headerlink" href="#what-the-conversion-says" title="Permanent link">&para;</a></h2>
 <p>Each document comes with diagnostics. Each one names a place in the scenario:</p>
@@ -2987,7 +3031,7 @@ lane. From there it drives the lanes it drives in ssv2.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 12:33:06 UTC"><span class="timeago" datetime="2026-12-31T12:33:06+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 12:33:06 UTC">2026-12-31</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 23:53:21 UTC"><span class="timeago" datetime="2026-12-31T23:53:21+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 23:53:21 UTC">2026-12-31</span>
   </span>
 
     
