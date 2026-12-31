@@ -1916,7 +1916,7 @@
       },
       "SelectorPick": {
         "additionalProperties": false,
-        "description": "How an :class:`EntitySelector` picks one candidate.\n\n* ``nearest_ahead``: the one ahead of :attr:`of` nearest it, bumper to\n  bumper along its lane (along its heading without a lane): the\n  vehicle-ahead measure's reading (:mod:`autoware_carla_scenario.measures`),\n  measured from :attr:`of` rather than the ego.  With :attr:`same_lane`\n  only one in its lane counts; else one in a lane beside it as well.\n* ``nearest``: the one nearest :attr:`of`, centre to centre.\n* ``first``: the first in the document's order.\n\n:attr:`within_m` leaves out a candidate farther than that (the gap, or\nthe centre distance).",
+        "description": "How an :class:`EntitySelector` picks one candidate.\n\n* ``nearest_ahead``: the one ahead of :attr:`of` nearest it, bumper to\n  bumper along its lane (along its heading without a lane): the\n  vehicle-ahead measure's reading (:mod:`autoware_carla_scenario.measures`),\n  measured from :attr:`of` rather than the ego.  With :attr:`same_lane`\n  only one in its lane counts; else one in a lane beside it as well.\n* ``nearest``: the one nearest :attr:`of`, centre to centre.\n* ``first``: the first in the document's order.\n\n:attr:`within_m` leaves out a candidate farther than that (the gap, or\nthe centre distance): ``nearest_ahead``'s and ``nearest``'s, which\nmeasure from :attr:`of`; ``first`` measures nothing.",
         "properties": {
           "type": {
             "default": "nearest_ahead",

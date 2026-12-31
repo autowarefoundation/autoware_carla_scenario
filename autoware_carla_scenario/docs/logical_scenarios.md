@@ -1756,7 +1756,9 @@ written out.
   (`vehicle_ahead_gap_m`) read from `of` rather than the ego. `same_lane:
   false` counts one in a lane beside it too. `nearest` takes the one nearest
   `of`, centre to centre; `first` the first in the document's order.
-  `within_m` leaves out one farther than that. A tie goes to the earlier.
+  `within_m` leaves out one farther than that from `of`, so it is
+  `nearest_ahead`'s and `nearest`'s: `first`, measured from nothing, refuses
+  it. A tie goes to the earlier.
 * **None picked** (none left, or `of` not in the scene): the field names an
   entity not in the scene that tick, and the card or the condition does what
   it does then. `set_relative_speed`'s `otherwise_kmh` is the target

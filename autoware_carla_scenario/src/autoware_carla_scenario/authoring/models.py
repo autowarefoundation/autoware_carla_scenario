@@ -1208,7 +1208,8 @@ class SelectorPick(_Node):
     * ``first``: the first in the document's order.
 
     :attr:`within_m` leaves out a candidate farther than that (the gap, or
-    the centre distance).
+    the centre distance): ``nearest_ahead``'s and ``nearest``'s, which
+    measure from :attr:`of`; ``first`` measures nothing.
     """
 
     type: SelectorPickType = "nearest_ahead"
