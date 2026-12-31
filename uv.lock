@@ -147,7 +147,7 @@ wheels = [
 
 [[package]]
 name = "ansible-core"
-version = "2.21.6"
+version = "2.21.7"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
@@ -163,14 +163,14 @@ dependencies = [
     { name = "pyyaml" },
     { name = "resolvelib", version = "1.2.1", source = { registry = "https://pypi.org/simple" } },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ed/9f/c3f578633cd374db6ed981f8abc401885819e94e3d6a8548a1bd0095c575/ansible_core-2.21.6.tar.gz", hash = "sha256:3fa05b4b1af69f2fa19b49dde8edd5a23e693c2c1c3bda2d85fce73bd6cfc36d", size = 3399162, upload-time = "2026-11-02T17:33:27.104Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fa/20/53fea2e485ba90826c7bae400ce764a88c94fda06b756c599250e8d2e9d7/ansible_core-2.21.7.tar.gz", hash = "sha256:59befcde2782d45f69a47bee3d4451aa4d919be3fc83e97a4c4a334db62c6337", size = 3408375, upload-time = "2026-11-30T18:57:23.339Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/20/5a/9e6cc7686b40bec066211200b6c393a7a333dfcfa91aa67a07c031df87c8/ansible_core-2.21.6-py3-none-any.whl", hash = "sha256:c1fc3cbe821176ba4227b1cae8c748e1d28d42dde605e807d23c58f71b6d1a74", size = 2457874, upload-time = "2026-11-02T17:33:24.88Z" },
+    { url = "https://files.pythonhosted.org/packages/37/37/e4b8da68b1527620da53d53f5b7ce07b2fd694429a5a6aecd76b8ed95dde/ansible_core-2.21.7-py3-none-any.whl", hash = "sha256:82ceaded82b8a4de1b7a76c3eb04014b99c009bb85c5f07c0288ab58fbdb719e", size = 2448553, upload-time = "2026-11-30T18:57:21.545Z" },
 ]
 
 [[package]]
 name = "ansible-core"
-version = "2.22.0"
+version = "2.22.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.13' and sys_platform == 'emscripten'",
@@ -186,9 +186,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "resolvelib", version = "1.2.1", source = { registry = "https://pypi.org/simple" } },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9d/9c/320090b2f1542122259cd759d5148678fd98945913837ee05718920f73ea/ansible_core-2.22.0.tar.gz", hash = "sha256:bf50b4a0cfa985e30585c7ba301897ea7050d224ca49d2816cab10e33a160e1c", size = 3476434, upload-time = "2026-11-02T17:35:11.837Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a0/ab/738458619153c2bd32a8d1c6da68530c1092151a3016f0879ea34998644a/ansible_core-2.22.1.tar.gz", hash = "sha256:6e6d1a811f23e811b3279ffc18d856a885647402f60d342276885ba9d5e70475", size = 3484760, upload-time = "2026-11-30T18:59:32.856Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/87/98/3dc2d37181dc6a4b39d7badffaa0ef6e95be638d618372a11c316a2f8983/ansible_core-2.22.0-py3-none-any.whl", hash = "sha256:8285d4cc81c3e3eb2d954e75531724fe0ae154d228475638123451f034a74657", size = 2488530, upload-time = "2026-11-02T17:35:09.491Z" },
+    { url = "https://files.pythonhosted.org/packages/75/51/ec2ef298431b275eb26f206f71a2b8cb1bb43e83649cdbc1f6ef7ad3f459/ansible_core-2.22.1-py3-none-any.whl", hash = "sha256:12faa3d9d61e4334bc8b38be6bb896196feafd240778c119f31e901329a79b59", size = 2478965, upload-time = "2026-11-30T18:59:31.362Z" },
 ]
 
 [[package]]
@@ -336,8 +336,8 @@ hils = [
 hils-setup = [
     { name = "ansible-core", version = "2.17.14", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "ansible-core", version = "2.19.15", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
-    { name = "ansible-core", version = "2.21.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.12.*'" },
-    { name = "ansible-core", version = "2.22.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+    { name = "ansible-core", version = "2.21.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.12.*'" },
+    { name = "ansible-core", version = "2.22.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
     { name = "ansible-runner" },
     { name = "hilspy" },
 ]
@@ -394,9 +394,9 @@ requires-dist = [
     { name = "detect-secrets", marker = "sys_platform != 'emscripten'", specifier = ">=1.5" },
     { name = "eclipse-sumo", marker = "extra == 'sumo'", specifier = ">=1.23" },
     { name = "grpcio", marker = "sys_platform != 'emscripten'", specifier = ">=1.60" },
-    { name = "hilspy", marker = "sys_platform != 'emscripten'", specifier = ">=0.19.5,<0.20" },
-    { name = "hilspy", marker = "sys_platform != 'emscripten' and extra == 'hils'", specifier = ">=0.19.5,<0.20" },
-    { name = "hilspy", marker = "extra == 'hils-setup'", specifier = ">=0.19.5,<0.20" },
+    { name = "hilspy", marker = "sys_platform != 'emscripten'", specifier = ">=0.20,<0.21" },
+    { name = "hilspy", marker = "sys_platform != 'emscripten' and extra == 'hils'", specifier = ">=0.20,<0.21" },
+    { name = "hilspy", marker = "extra == 'hils-setup'", specifier = ">=0.20,<0.21" },
     { name = "hydra-core", specifier = ">=1.3.2" },
     { name = "jinja2", specifier = ">=3.1.0" },
     { name = "libsumo", marker = "extra == 'sumo'", specifier = ">=1.23" },
@@ -1603,15 +1603,15 @@ wheels = [
 
 [[package]]
 name = "hilspy"
-version = "0.19.5"
+version = "0.20.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/50/47/fd40f0bb4d7d36b26c20f5ea26d899f6917c0392532a86686247ca221375/hilspy-0.19.5.tar.gz", hash = "sha256:6e347632ecdbbada9e9ad0c2c203c691f878bf6b1b9a44c53354518a7b42a22f", size = 360211, upload-time = "2026-12-25T20:44:04.69Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/51/de/349f94ce589eb099991e54af50033f22700d0fdd83f30ae0314ebb7d3c21/hilspy-0.20.0.tar.gz", hash = "sha256:a3a11e976cfbd5a6c4a1c8a48177024ec9819b35bcaa9d1a36f894b763e28435", size = 1021253, upload-time = "2026-12-30T16:00:32.181Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5c/fe/439046429aa6a01c35c0891a1ee7e9e3fa42764b8ca3ddc5a0264d32579b/hilspy-0.19.5-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:0a67b00475ec800a4d11e78b2ebb90cca524676b1b93ca6083250b37689b0056", size = 3571956, upload-time = "2026-12-25T20:43:54.227Z" },
-    { url = "https://files.pythonhosted.org/packages/d3/6f/06cee187c18baf84402d47d97fd486fcb009c72b87ad0752efd79bf6661e/hilspy-0.19.5-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:f3e2a3fdb6439161b1b50fd658d20e7a1d999aa2865733dbb480e1d3680a7916", size = 3413157, upload-time = "2026-12-25T20:43:56.651Z" },
-    { url = "https://files.pythonhosted.org/packages/fd/17/01e823f6e4491c6ed52b647087cb629342d5423c9e202d0fadec6b4cd130/hilspy-0.19.5-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:a03fe497902be760a07cbc237e0054bc307cdfe56a42c85c1bad7fcd5d6491f7", size = 4005487, upload-time = "2026-12-25T20:43:58.75Z" },
-    { url = "https://files.pythonhosted.org/packages/ac/cc/211ab9b999dbc6b08d4709b242cdbb077915e2f3437ee2f29586b899e43e/hilspy-0.19.5-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:38d2f63f03aefc211046b24a5ac5115d9dddef41f9cc89edd4e4bdf26f541a27", size = 4122074, upload-time = "2026-12-25T20:44:01.042Z" },
-    { url = "https://files.pythonhosted.org/packages/d8/18/db5b2e04a46c4d407b17b7999b944d4e09b7d86394960defef02204f3a38/hilspy-0.19.5-cp310-abi3-win_amd64.whl", hash = "sha256:1c92ad7170d977f98cb5149b9e82b1660961c62964b534093e2a367d74545812", size = 3672941, upload-time = "2026-12-25T20:44:03.108Z" },
+    { url = "https://files.pythonhosted.org/packages/60/5c/3400095bdd59d485a213fe4e49e6174d1510df107e7576ce4575c4bacd16/hilspy-0.20.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:699b9952fb5c4c305af52171ada530786d299a1d070df1e0c7bcbaeda99481c5", size = 5615070, upload-time = "2026-12-30T16:00:23.748Z" },
+    { url = "https://files.pythonhosted.org/packages/3d/5e/b7906e7ebeefd9b53a06cd2e1b72aed0e92d08877ed946251190a5171878/hilspy-0.20.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:2974317ea261dcb393d3727059f633979313284e66bf18c50703d4f164eedad9", size = 5311669, upload-time = "2026-12-30T16:00:25.762Z" },
+    { url = "https://files.pythonhosted.org/packages/65/20/536b9391a5318993b5891b849eb01852fa512a35447ddd1b8dab278cc315/hilspy-0.20.0-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:9a430a9eff0629aa6413d9b942984c1edc5aa8bc30d4d1b293699b2185cb8f76", size = 6046936, upload-time = "2026-12-30T16:00:27.426Z" },
+    { url = "https://files.pythonhosted.org/packages/ff/5b/30d2ffcea9fe8ddd6fc8c1970c944fc53516b58fd45b1c2e1b6a2381d456/hilspy-0.20.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:8ca41ec780060588aba5ce46bf5a7d22f26dae1637619c8ac3ee3fdc5f2c0652", size = 6231028, upload-time = "2026-12-30T16:00:29.189Z" },
+    { url = "https://files.pythonhosted.org/packages/b5/e0/fff7d59fe2599d12dd279865b8456032c8fe5ec750c474483cffdbf10a52/hilspy-0.20.0-cp310-abi3-win_amd64.whl", hash = "sha256:ab90ac2ec1012f4639a6327211bba0305e610c1325d4672f82c1569648a2c031", size = 5721595, upload-time = "2026-12-30T16:00:30.739Z" },
 ]
 
 [[package]]
