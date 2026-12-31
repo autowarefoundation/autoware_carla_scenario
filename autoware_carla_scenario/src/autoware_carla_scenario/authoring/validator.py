@@ -4126,6 +4126,13 @@ def _check_selectors(out: _Collector, document: ScenarioDocument, refs: _Refs) -
                 f"within_m must be positive and finite, not {pick.within_m!r}.",
                 selector.id,
             )
+        elif pick.type == "first" and pick.within_m is not None:
+            out.error(
+                f"{path}.pick.within_m",
+                "within_m is nearest_ahead's and nearest's: first is measured "
+                "from nothing.",
+                selector.id,
+            )
         if pick.type != "nearest_ahead" and not pick.same_lane:
             out.error(
                 f"{path}.pick.same_lane",

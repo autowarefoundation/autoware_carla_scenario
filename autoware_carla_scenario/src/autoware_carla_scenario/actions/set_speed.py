@@ -272,8 +272,10 @@ class SetSpeedAction(BaseAction):
         otherwise_kmh: The target while the reference is not in the scene,
             in km/h (capped by *max_kmh*): one that is not there yet, or
             gone, or an entity selector that picked none this tick.  Without
-            it nothing is commanded meanwhile (below).  Only with
-            *relative_to*.
+            it nothing is commanded meanwhile (below).  A walker in the scene
+            whose speed is not measured yet (its first read) is no absent
+            reference: the action waits for its next read, as without it.
+            Only with *relative_to*.
 
     Raises:
         ValueError: If the target is given neither or both ways, or a
@@ -549,18 +551,19 @@ class SetSpeedAction(BaseAction):
         if not self._continuous and self._resolved.kmh is not None:
             return self._resolved.kmh
         reference = find_present_actor_by_role_name(world, self._relative_to)
-        read = (
-            None
-            if reference is None
-            else self._velocities.velocity(reference, simulated_seconds(world))
-        )
-        if read is None:
-            # No reference to read (*otherwise_kmh*): the target is that,
+        if reference is None:
+            # No reference in the scene (*otherwise_kmh*): the target is that,
             # capped, and a run that is not continuous keeps it.
             if self._otherwise_kmh is None:
                 return None
             target = self._capped(self._otherwise_kmh)
         else:
+            read = self._velocities.velocity(reference, simulated_seconds(world))
+            if read is None:
+                # A walker present but not measured yet: it is in the scene,
+                # so *otherwise_kmh* is not its target; it waits for the
+                # next read, as without *otherwise_kmh* (#4568).
+                return None
             velocity: Vector3 = read
             speed_kmh = velocity.magnitude() * _KMH_PER_MS
             target = self._capped(max(0.0, speed_kmh * self._factor + self._delta_kmh))

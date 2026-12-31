@@ -1754,6 +1754,32 @@ class TestCapAndFallback:
 
         assert vehicle.commanded == pytest.approx([36.0, 17.2, 17.2])
 
+    @pytest.mark.parametrize("continuous", [False, True])
+    def test_a_present_walker_not_measured_yet_is_waited_for(
+        self, vehicle: _RecordingVehicle, continuous: bool
+    ) -> None:
+        """A walker in the scene is no absent reference: its first read
+        gives no speed, and the action waits for the next rather than take
+        (and, not continuous, keep) *otherwise_kmh* (#4568)."""
+        position = {"x": 0.0}
+        walker = TestAnImmediateRelativeChangeWaitsForItsTarget._walker(position)
+        world = _TimedWorld(vehicle, walker)
+        action = SetSpeedAction(
+            entity_name="npc1",
+            relative_to="ego",
+            factor=1.0,
+            continuous=continuous,
+            otherwise_kmh=30.0,
+        )
+
+        for tick in range(3):
+            world.seconds = float(tick)
+            position["x"] = 5.0 / 3.6 * tick  # 5 km/h
+            action.tick(world, float(tick))
+
+        expected = [5.0, 5.0] if continuous else [5.0]
+        assert vehicle.commanded == pytest.approx(expected)
+
     @pytest.mark.parametrize("name", ["max_kmh", "otherwise_kmh"])
     def test_they_are_relative_only(self, name: str) -> None:
         with pytest.raises(ValueError, match=f"{name} is relative"):
