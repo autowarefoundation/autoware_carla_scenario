@@ -15,7 +15,7 @@ from ..base import ScenarioResult, find_actor_by_role_name
 from ..entity_existence import find_present_actor_by_role_name
 from ..comparison import ComparisonRule, ScalarComparisonRule
 from .base import CompositionCondition, DistanceCoordinateSystem
-from .distance_measure import _box_centre, half_extent_along
+from .distance_measure import _box_centre, _gap_and_normal
 from ...failure import FailureCategory
 
 if TYPE_CHECKING:
@@ -36,6 +36,16 @@ class TimeToCollisionCondition(CompositionCondition):
         closing      = (v_source - v_target) . unit(p_target - p_source)
         ttc          = range / closing
 
+    With *edge_to_edge* both halves are taken between the bounding boxes
+    instead, from the closest point of the source's box (``q_source``) to that
+    of the target's box (``q_target``; for a place, the place itself)::
+
+        range        = gap between the two oriented boxes
+        closing      = (v_source - v_target) . unit(q_target - q_source)
+        ttc          = range / closing
+
+    so ``closing`` is the rate the gap shrinks at, ``-d(range)/dt``.
+
     When the pair is not closing (``closing <= 0``) the TTC is unbounded and
     the condition never fires -- a receding vehicle has no time-to-collision.
     Both positions and velocities are evaluated in the horizontal plane, the
@@ -50,23 +60,34 @@ class TimeToCollisionCondition(CompositionCondition):
     By default the range runs between the two actors' locations (their
     origins), as :func:`~.distance_measure.separation` measures centre to
     centre.  *edge_to_edge* measures between the bounding boxes instead: the
-    range and its direction are taken between the box centres -- a CARLA box
-    sits at an offset from its actor's origin, a vehicle's about a metre
-    forward -- and each box's reach along that line is subtracted.  Those are
-    the centres :func:`~.distance_measure.separation` measures between, and
-    for a pair lined up along an axis of both boxes -- one following the other
-    in a lane, on a road turned any way on the map -- the two ranges agree.
-    Off that axis ``separation``'s Euclidean gap is the distance between the
-    two oriented boxes, and the reach subtracted here, being the gap between
-    the boxes' shadows on the line of sight, is never more than that: this
-    range can read shorter, never longer.  The velocities are the actors' own (``get_velocity``; a
-    walker's measured from where it stood when last checked, for CARLA's
-    walker controller places its walker and ``get_velocity`` reads 0), not
-    their box centres': a turning actor's box centre moves a little faster or
-    slower than its origin, which is ignored.  A place has no box, so only the
-    source's offset and reach apply to it.  It matters more here than
-    anywhere else: TTC is compared against a handful of seconds, so a vehicle
-    length in the numerator is a large fraction of the answer.
+    range is the ground-plane distance between the two oriented boxes, the
+    Euclidean gap :func:`~.distance_measure.separation` reports with
+    ``edge_to_edge=True`` -- each box placed at its own centre, for a CARLA
+    box sits at an offset from its actor's origin, a vehicle's about a metre
+    forward -- and ``0`` once they touch or overlap.  The closing speed is
+    taken along the normal between the boxes' closest points, the direction
+    that gap closes along, so the two halves measure one thing: a car
+    overtaking another one lane over, on a parallel course, has no time to
+    collision, and one cutting in closes at its lateral speed (#4493).
+    Subtracting each box's reach along the centre line instead would leave
+    the gap between the boxes' shadows on it, which collapses to 0 m for a
+    car alongside in the next lane.  Where the boxes overlap there is no such
+    normal, and the closing speed falls back to the line between the box
+    centres: closing along it, the TTC is 0, a collision; and so it does
+    where the closest points single out no normal.  For a pair lined up
+    along an axis of both boxes -- one following the other in a lane, head
+    on, on a road turned any way on the map -- the normal is the centre line
+    and the range the centre distance less the two half lengths.  The
+    velocities are the actors' own (``get_velocity``; a walker's measured
+    from where it stood when last checked, for CARLA's walker controller
+    places its walker and ``get_velocity`` reads 0), not their box centres':
+    a turning actor's box centre moves a little faster or slower than its
+    origin, which is ignored.  A place has no box, so the range to it is the
+    distance from the source's oriented box to the point, and the normal runs
+    from the box's closest point to it.  Measuring between
+    the boxes matters more here than anywhere else: TTC is compared against a
+    handful of seconds, so a vehicle length in the numerator is a large
+    fraction of the answer.
 
     It reads as ``source -> target | TTC | <rule> <value> s``.
 
@@ -78,8 +99,13 @@ class TimeToCollisionCondition(CompositionCondition):
             CARLA world pose.  Resolved once, in this constructor.
         value: Threshold time in seconds.
         rule: Comparison operator applied to ``ttc`` vs *value*.
-        edge_to_edge: Measure between the bounding boxes, from their centres,
-            rather than between the actors' locations.  This is OpenSCENARIO's
+        edge_to_edge: Measure between the bounding boxes rather than
+            between the actors' locations.  The range is then the gap
+            between the two oriented boxes (to a place: from the source's
+            box to it), and the closing speed is the relative velocity along
+            the normal from the source box's closest point to the target's,
+            falling back to the line between the box centres where the boxes
+            overlap.  This is OpenSCENARIO's
             ``freespace``, and it is not available in the lane frame.
         tolerance: Tolerance for :attr:`ComparisonRule.EQUAL_TO`.
         coordinate_system: :attr:`~DistanceCoordinateSystem.ENTITY` (default)
@@ -277,14 +303,25 @@ class TimeToCollisionCondition(CompositionCondition):
         direction = offset / distance
 
         if self._edge_to_edge:
-            distance = max(0.0, distance - half_extent_along(source, direction))
-            if target is not None:
-                distance = max(0.0, distance - half_extent_along(target, direction))
+            # The gap between the two oriented boxes, as `separation` measures
+            # it (#4493): subtracting each box's reach along the line of sight
+            # leaves the gap between their shadows on it, which reads 0 m for
+            # a car alongside in the next lane.  A place is a point, not a
+            # box.  The gap closes along the normal between the closest
+            # points, so that is where the closing speed is read: along the
+            # centre line a parallel overtake would close, and a cut-in close
+            # slower than its gap does.  Overlapping boxes read 0 m, a
+            # collision, and have no such normal; they, and closest points
+            # that single out no normal, keep the centre line.
+            distance, normal = _gap_and_normal(source, target, src, tgt)
+            if normal is not None:
+                direction = normal
 
         # A place does not move, so the closing speed is the source's own
-        # speed along the line of sight.  Written as a zero velocity rather
-        # than as a separate branch: the two are the same expression, and a
-        # second one would be a second place for the sign to go wrong.
+        # speed along the line of sight (edge to edge, along the normal).
+        # Written as a zero velocity rather than as a separate branch: the
+        # two are the same expression, and a second one would be a second
+        # place for the sign to go wrong.
         moving = self._velocities_of(source, target, elapsed)
         if moving is None:
             return None  # a walker not measured yet

@@ -238,6 +238,99 @@ def _euclidean_gap(
     return math.sqrt(ground * ground + height * height)
 
 
+#: Two closest-point pairs this close in length are the same distance.
+_TIE_TOLERANCE_M = 1e-9
+
+#: Below this gap, or between normals this close to parallel, the normal
+#: from one closest point to the other is not well defined.
+_NORMAL_EPSILON = 1e-9
+
+
+def _foot(
+    p: tuple[float, float], a: tuple[float, float], b: tuple[float, float]
+) -> tuple[float, float]:
+    """Return the point of segment *ab* nearest *p* (*a* when the ends meet)."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length2 = dx * dx + dy * dy
+    t = 0.0
+    if length2 > 0.0:
+        t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2))
+    return (a[0] + t * dx, a[1] + t * dy)
+
+
+def _closest_points(
+    one: list[tuple[float, float]], other: list[tuple[float, float]]
+) -> Optional[tuple[tuple[float, float], tuple[float, float]]]:
+    """Return the closest points ``(on one, on other)`` of two convex polygons
+    that do not meet, or ``None`` when they are not one pair.
+
+    Two convex polygons apart are closest between a corner of one and an edge
+    of the other, so every corner is footed on every edge of the other
+    polygon, both ways round.  A polygon of one corner is a point, its single
+    edge that point twice.  The pairs that tie for the shortest are kept: on
+    parallel edges facing each other there are many, all along the same
+    normal, and those are one answer; pairs along different normals, which
+    convex polygons apart cannot have but rounding can, give ``None``, as
+    does no polygon or a gap too small for a normal.
+    """
+    if not one or not other:
+        return None
+    pairs: list[tuple[float, tuple[float, float], tuple[float, float]]] = []
+    for mine, theirs, flipped in ((one, other, False), (other, one, True)):
+        count = len(theirs)
+        for p in mine:
+            for j in range(count):
+                q = _foot(p, theirs[j], theirs[(j + 1) % count])
+                length = math.hypot(q[0] - p[0], q[1] - p[1])
+                pairs.append((length, q, p) if flipped else (length, p, q))
+    best, near, far = min(pairs, key=lambda pair: pair[0])
+    if best < _NORMAL_EPSILON:
+        return None
+    found = (near, far)  # the shortest itself, the ties checked against it
+    for length, p, q in pairs:
+        if length > best + _TIE_TOLERANCE_M:
+            continue
+        fx, fy = found[1][0] - found[0][0], found[1][1] - found[0][1]
+        nx, ny = q[0] - p[0], q[1] - p[1]
+        if (fx * nx + fy * ny) < (1.0 - _NORMAL_EPSILON) * math.hypot(
+            fx, fy
+        ) * math.hypot(nx, ny):
+            return None  # a tie along two normals
+    return found
+
+
+def _gap_and_normal(
+    source: "carla.Actor",
+    target: "Optional[carla.Actor]",
+    src: Vector3,
+    tgt: Vector3,
+) -> tuple[float, Optional[Vector3]]:
+    """Return the ground-plane gap from *source*'s box at *src* to *target*'s
+    at *tgt* -- or, with no *target*, to the point *tgt* -- and the unit
+    normal from the closest point of the first to that of the second.
+
+    The gap is :func:`_euclidean_gap`'s (on the ground), zero once the two
+    touch or overlap; to a point it is the oriented box's distance to it.
+    The normal is the direction the gap shrinks fastest along when either
+    moves, so ``-d(gap)/dt`` is the relative velocity on it.  It is ``None``
+    when the gap is zero or the closest points do not single one out.
+    """
+    corners = _ground_corners(source, src)
+    others = _ground_corners(target, tgt) if target is not None else [(tgt.x, tgt.y)]
+    gap = polygon_distance(corners, others)
+    if not gap > 0.0 or math.isinf(gap):
+        return gap, None
+    closest = _closest_points(corners, others)
+    if closest is None:
+        return gap, None
+    p, q = closest
+    nx, ny = q[0] - p[0], q[1] - p[1]
+    length = math.hypot(nx, ny)
+    if length < _NORMAL_EPSILON:
+        return gap, None
+    return gap, Vector3(nx / length, ny / length, 0.0)
+
+
 def separation(
     source: "carla.Actor",
     target: "carla.Actor",
