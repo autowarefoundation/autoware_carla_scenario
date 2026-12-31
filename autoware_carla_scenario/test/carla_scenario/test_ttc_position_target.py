@@ -23,8 +23,12 @@ from autoware_carla_scenario import (
 )
 from autoware_carla_scenario.conditions.composition.distance_measure import (
     RelativeDistanceType,
+    _box_centre,
+    _ground_corners,
     separation,
 )
+from autoware_carla_scenario.kinematics import Vector3
+from autoware_carla_scenario.utils.polygon import polygon_distance
 
 
 def _actor(
@@ -401,63 +405,71 @@ class TestFreespaceAlongTheGapNormal:
         assert _measure(_to_stop_line(edge_to_edge=True), world) == 0.0
 
 
-def _random_actor(rng: random.Random, role: str) -> Callable[[float], MagicMock]:
-    """A random box, pose and constant velocity: the actor at time *t*."""
-    position = (rng.uniform(-15.0, 15.0), rng.uniform(-15.0, 15.0))
-    velocity = (rng.uniform(-15.0, 15.0), rng.uniform(-15.0, 15.0))
+def _random_actor(rng: random.Random, role: str) -> MagicMock:
+    """A random box, pose and constant velocity."""
+    position = (rng.uniform(-15.0, 15.0), rng.uniform(-15.0, 15.0), 0.0)
+    velocity = (rng.uniform(-15.0, 15.0), rng.uniform(-15.0, 15.0), 0.0)
     angle = rng.uniform(-math.pi, math.pi)
-    heading = (math.cos(angle), math.sin(angle))
-    extent = (rng.uniform(0.3, 3.0), rng.uniform(0.3, 1.5), 0.75)
-    offset = (rng.uniform(-1.5, 1.5), rng.uniform(-0.5, 0.5), 0.0)
+    return _actor(
+        role,
+        position,
+        velocity=velocity,
+        extent=(rng.uniform(0.3, 3.0), rng.uniform(0.3, 1.5), 0.75),
+        heading=(math.cos(angle), math.sin(angle)),
+        box_offset=(rng.uniform(-1.5, 1.5), rng.uniform(-0.5, 0.5), 0.0),
+    )
 
-    def at(t: float) -> MagicMock:
-        return _actor(
-            role,
-            (position[0] + velocity[0] * t, position[1] + velocity[1] * t, 0.0),
-            velocity=(*velocity, 0.0),
-            extent=extent,
-            heading=heading,
-            box_offset=offset,
-        )
 
-    return at
+def _corners_at(actor: MagicMock, t: float) -> list[tuple[float, float]]:
+    """*actor*'s ground corners *t* s on at its constant velocity, in double
+    precision: its box centre now, moved on as a float rather than through a
+    single-precision ``carla.Location``, whose rounding a finite difference
+    would read as speed."""
+    velocity = actor.get_velocity()
+    centre = _box_centre(actor) + Vector3(velocity.x * t, velocity.y * t, 0.0)
+    return _ground_corners(actor, centre)
+
+
+def _rate(gap_at: Callable[[float], float]) -> float:
+    """How fast *gap_at* shrinks at 0: a central difference over 1 us."""
+    dt = 1e-6
+    return (gap_at(-dt) - gap_at(dt)) / (2.0 * dt)
+
+
+#: How closely gap / closing must match gap / the gap's own rate.  Over 200
+#: seeds of each test the worst seen was 2.9e-5, a closest point a corner
+#: rather than the foot on its edge a nanometre nearer.
+_RATE_REL_TOL = 2e-4
 
 
 class TestFreespaceClosingIsTheGapRate:
     """For any poses and constant velocities the closing speed is the rate
     the box gap shrinks at, so gap / closing is the TTC the gap itself
-    predicts.  The step is 0.2 ms: a CARLA location is single precision,
-    which a much smaller one would difference away, and a much larger one
-    straddles the corner where the closest feature changes."""
-
-    _DT = 2e-4
-
-    def _rate(self, gap_at: Callable[[float], float]) -> float:
-        return (gap_at(-self._DT) - gap_at(self._DT)) / (2.0 * self._DT)
+    predicts.  The reference rate is a finite difference of the same box
+    geometry, moved on in double precision (:func:`_corners_at`)."""
 
     def test_between_two_boxes(self) -> None:
         rng = random.Random(4493)
         checked = 0
         for _ in range(400):
-            ego_at = _random_actor(rng, "Ego")
-            npc_at = _random_actor(rng, "npc1")
+            ego = _random_actor(rng, "Ego")
+            npc = _random_actor(rng, "npc1")
 
             def gap_at(t: float) -> float:
-                gap = separation(ego_at(t), npc_at(t), edge_to_edge=True)
-                assert gap is not None
-                return gap
+                return polygon_distance(_corners_at(ego, t), _corners_at(npc, t))
 
             gap = gap_at(0.0)
+            separated = separation(ego, npc, edge_to_edge=True)
+            assert separated is not None and math.isclose(gap, separated)
             if gap < 0.5:
                 continue
-            rate = self._rate(gap_at)
-            ego, npc = ego_at(0.0), npc_at(0.0)
+            rate = _rate(gap_at)
             ttc = _measure(
                 _between(ego, npc, value=1e9, edge_to_edge=True), _world(ego, npc)
             )
             if rate > 0.5:
                 assert ttc is not None
-                assert math.isclose(ttc, gap / rate, rel_tol=5e-3)
+                assert math.isclose(ttc, gap / rate, rel_tol=_RATE_REL_TOL)
                 checked += 1
             elif rate < -0.5:
                 assert ttc is None
@@ -467,7 +479,7 @@ class TestFreespaceClosingIsTheGapRate:
         rng = random.Random(44930)
         checked = 0
         for _ in range(400):
-            ego_at = _random_actor(rng, "Ego")
+            ego = _random_actor(rng, "Ego")
             px, py = rng.uniform(-15.0, 15.0), rng.uniform(-15.0, 15.0)
             condition = TimeToCollisionCondition(
                 source="Ego",
@@ -476,21 +488,25 @@ class TestFreespaceClosingIsTheGapRate:
                 edge_to_edge=True,
                 label="ttc",
             )
-            point = _actor("place", (px, py, 0.0), extent=None)
+
+            # Where the condition resolved the place to: single precision,
+            # like any location, which across a gap of half a metre turns the
+            # normal enough to show.
+            place = condition._place
+            assert place is not None
+            point = [(place.x, place.y)]
 
             def gap_at(t: float) -> float:
-                gap = separation(ego_at(t), point, edge_to_edge=True)
-                assert gap is not None
-                return gap
+                return polygon_distance(_corners_at(ego, t), point)
 
             gap = gap_at(0.0)
             if gap < 0.5:
                 continue
-            rate = self._rate(gap_at)
-            ttc = _measure(condition, _world(ego_at(0.0)))
+            rate = _rate(gap_at)
+            ttc = _measure(condition, _world(ego))
             if rate > 0.5:
                 assert ttc is not None
-                assert math.isclose(ttc, gap / rate, rel_tol=5e-3)
+                assert math.isclose(ttc, gap / rate, rel_tol=_RATE_REL_TOL)
                 checked += 1
             elif rate < -0.5:
                 assert ttc is None

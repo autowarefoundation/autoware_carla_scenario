@@ -318,9 +318,10 @@ class TimeToCollisionCondition(CompositionCondition):
                 direction = normal
 
         # A place does not move, so the closing speed is the source's own
-        # speed along the line of sight (edge to edge, along the normal).  Written as a zero velocity rather
-        # than as a separate branch: the two are the same expression, and a
-        # second one would be a second place for the sign to go wrong.
+        # speed along the line of sight (edge to edge, along the normal).
+        # Written as a zero velocity rather than as a separate branch: the
+        # two are the same expression, and a second one would be a second
+        # place for the sign to go wrong.
         moving = self._velocities_of(source, target, elapsed)
         if moving is None:
             return None  # a walker not measured yet
