@@ -26,10 +26,12 @@ gres: null
 # At most this many tasks at once (--array=0-N%K); null: as many as SLURM runs.
 array_parallelism: null
 # Cases one task runs, one after another on its CARLA (which takes ~50 s to
-# start, and a policy as long to load); null: the cases spread evenly over
-# array_parallelism tasks, or one case a task without a cap.
+# start, and a policy as long to load); null: with array_parallelism K,
+# chunks of ceil(n/K) of the n cases, so there may be fewer than K tasks and
+# the last may hold fewer cases; one case a task without a cap.
 cases_per_task: null
-# The job's name; null: acs-<date>-<time> of the batch's output directory.
+# The job's name; null: acs-<parent>-<name> of the batch's output directory
+# (acs-<date>-<time> for the default outputs/<date>/<time>).
 job_name: null
 # Further sbatch arguments, as they are given to it.
 extra_sbatch_args: []

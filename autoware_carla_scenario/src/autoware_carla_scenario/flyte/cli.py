@@ -304,7 +304,10 @@ def _parser() -> argparse.ArgumentParser:
         "--failed", action="store_true", help="also the cases that ran and failed"
     )
     resubmit.add_argument(
-        "--cases", default=None, help="these cases instead (labels or indices, a,b)"
+        "--cases",
+        default=None,
+        help="these cases instead, a,b (labels, or 0-based manifest indices: "
+        "0 is name#1)",
     )
     resubmit.add_argument(
         "--cases-per-task",

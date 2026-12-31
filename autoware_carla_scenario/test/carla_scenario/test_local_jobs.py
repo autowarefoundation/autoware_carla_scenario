@@ -208,7 +208,10 @@ def test_a_job_that_dies_leaves_its_cases_in_error(
     ]
     assert "Job 1 exited with 1" in caplog.text and "no more memory" in caplog.text
     out = capsys.readouterr().out
-    assert "Run them again with: the batch's own command line" in out
+    assert (
+        "Run them again with: the batch's own command, into a new output "
+        "directory (which runs all of the batch's cases again)" in out
+    )
     assert "squeue" not in out and "scenario-slurm" not in out
 
 

@@ -120,8 +120,13 @@ class RecordedResult(_Result):
 _SLURM_TOOL = "scenario-slurm"
 _FLYTE_TOOL = "scenario-flyte"
 #: What the hints name instead for a batch run here in several jobs
-#: (``launcher.jobs``), which no command runs part of again.
-_LOCAL_AGAIN = "the batch's own command line"
+#: (``launcher.jobs``), which no command runs part of again: its own command,
+#: into a new output directory (as ``scenario-slurm`` says of it), since one
+#: holding the batch is refused (#4473), and that runs every case again.
+_LOCAL_AGAIN = (
+    "the batch's own command, into a new output directory (which runs all "
+    "of the batch's cases again)"
+)
 
 
 def _last_submission_of(
