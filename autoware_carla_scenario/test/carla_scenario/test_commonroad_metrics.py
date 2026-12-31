@@ -744,10 +744,32 @@ def test_the_settings_refuse_a_horizon_of_too_many_steps(
     assert cr_session.commonroad_settings() is before
 
 
-def test_the_settings_keep_a_large_finite_horizon() -> None:
-    """Issue #3005: a large horizon whose steps still fit a float is kept."""
-    settings = cr_session.CommonRoadSettings(horizon_s=1e200, dt=1e-10)
-    assert settings.worker_settings()["horizon_steps"] > 1e200
+@pytest.mark.parametrize(
+    ("horizon_s", "dt"),
+    [
+        pytest.param(1e200, 1e-10, id="issue-3011"),
+        pytest.param(1000.1, 0.1, id="one-step-past-the-cap"),
+    ],
+)
+def test_the_settings_refuse_a_horizon_no_worker_gets_through(
+    horizon_s: float, dt: float
+) -> None:
+    """Issue #3011: a horizon whose steps fit a float but are past
+    MAX_HORIZON_STEPS is refused when the settings are built, not sent to a
+    worker that would loop over every step of it."""
+    message = f"horizon_s / dt must be at most {cr_session.MAX_HORIZON_STEPS} steps"
+    with pytest.raises(ValueError, match=re.escape(message)):
+        cr_session.CommonRoadSettings(horizon_s=horizon_s, dt=dt)
+    before = cr_session.commonroad_settings()
+    with pytest.raises(ValueError, match=re.escape(message)):
+        cr_session.configure_commonroad_metrics(horizon_s=horizon_s, dt=dt)
+    assert cr_session.commonroad_settings() is before
+
+
+def test_the_settings_keep_a_horizon_of_the_most_steps() -> None:
+    """Issue #3011: a horizon of MAX_HORIZON_STEPS steps is still taken."""
+    settings = cr_session.CommonRoadSettings(horizon_s=1000.0, dt=0.1)
+    assert settings.worker_settings()["horizon_steps"] == cr_session.MAX_HORIZON_STEPS
 
 
 def test_numpy_settings_reach_the_worker_as_json() -> None:

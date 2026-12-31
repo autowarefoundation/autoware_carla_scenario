@@ -179,6 +179,75 @@ def test_a_link_the_road_before_does_not_return_is_left_to_the_junction() -> Non
     assert _predecessor(sanitized, "22") is None
 
 
+def _lane_links(text: str, road_id: str, end: str) -> list[str | None]:
+    import xml.etree.ElementTree as ElementTree
+
+    root = ElementTree.fromstring(text)
+    road = root.find(f"road[@id='{road_id}']")
+    assert road is not None
+    return [
+        linked.get("id")
+        for linked in road.findall(f"lanes/laneSection/*/lane/link/{end}")
+    ]
+
+
+def test_a_dropped_link_takes_its_lane_links_with_it() -> None:
+    """#3011: road 22's lane named lane 1 of road 20 as its predecessor, a
+    road road 22 no longer links to once the one-way link is dropped; the
+    connection carries the lane link instead.  Road 21, still linked, keeps
+    its lane's."""
+    sanitized = sanitize_opendrive(_CHAINED)
+
+    assert _lane_links(sanitized, "22", "predecessor") == []
+    # Nor is the lane's ``<link>`` left behind, empty.
+    assert '<lane id="1" type="driving" />' in sanitized.split('<road id="22"')[1]
+    assert _lane_links(sanitized, "21", "predecessor") == ["1"]
+    assert _connections(sanitized)["22"] == ("20", [("1", "1")])
+
+
+def test_a_dropped_link_keeps_the_lane_links_at_the_other_end() -> None:
+    """Only the lane links at the dropped end go: a lane's successor stays,
+    and the links between lane sections stay."""
+    two_sections = _CHAINED.replace(
+        """  <road id="22" junction="1" length="5">
+    <link><predecessor elementType="road" elementId="20" contactPoint="end"/></link>
+    <lanes><laneSection s="0"><left>
+      <lane id="1" type="driving"><link><predecessor id="1"/></link></lane>
+    </left></laneSection></lanes>""",
+        """  <road id="22" junction="1" length="5">
+    <link><predecessor elementType="road" elementId="20" contactPoint="end"/></link>
+    <lanes><laneSection s="0"><left>
+      <lane id="1" type="driving"><link><predecessor id="1"/><successor id="3"/></link></lane>
+    </left></laneSection><laneSection s="2"><left>
+      <lane id="3" type="driving"><link><predecessor id="1"/></link></lane>
+    </left></laneSection></lanes>""",
+    )
+    assert two_sections != _CHAINED
+
+    sanitized = sanitize_opendrive(two_sections)
+
+    assert _predecessor(sanitized, "22") is None
+    assert _lane_links(sanitized, "22", "predecessor") == ["1"]
+    assert _lane_links(sanitized, "22", "successor") == ["3"]
+
+
+def test_no_lane_of_the_fixture_map_links_past_its_road() -> None:
+    """#3011: four connecting roads of this map lose a one-way predecessor
+    link; none of their lanes keeps a predecessor link to a road its road no
+    longer names."""
+    import xml.etree.ElementTree as ElementTree
+
+    root = ElementTree.fromstring(sanitize_opendrive(_XODR.read_text(encoding="utf-8")))
+    for road in root.findall("road"):
+        sections = road.findall("lanes/laneSection")
+        if not sections:
+            continue
+        for end, section in (("predecessor", sections[0]), ("successor", sections[-1])):
+            if road.find(f"link/{end}") is not None:
+                continue
+            assert section.findall(f"*/lane/link/{end}") == [], (road.get("id"), end)
+
+
 #: Road 21 as ``_CHAINED`` has it, lane link and all.
 _ROAD_21 = """  <road id="21" junction="1" length="5">
     <link><predecessor elementType="road" elementId="20" contactPoint="end"/></link>

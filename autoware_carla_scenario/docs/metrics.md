@@ -971,7 +971,8 @@ least 1), the time step (`dt`), the horizon (`horizon_s`), the radius
 (`request_timeout_s`, `start_timeout_s`). The periods, `dt`, `horizon_s`,
 `radius_m` and the timeouts (unless `None`) must be positive, finite
 numbers -- a bool or a string is refused --, `horizon_s / dt` (the steps of
-the horizon) must be finite too, `heavy_metrics` is a bool (a
+the horizon) must be finite too and, rounded, at most 10 000 (a horizon
+of more steps would leave a worker on its first frame), `heavy_metrics` is a bool (a
 NumPy one too; `None` is the default) -- not the string `"false"`, which
 would leave the heavy metrics on --, `cache_dir` is `None` or a
 path (a `str` is taken as one), `metric_periods_s` is `None` (the default
