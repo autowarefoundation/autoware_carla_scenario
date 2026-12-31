@@ -776,7 +776,7 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         metavar="SPEC",
         help="hold a package of the closure to SPEC (repeatable), e.g. "
-        "typesafe-carla==1.6.0 to match a native run's",
+        "typesafe-carla==1.7.1 to match a native run's",
     )
     parser.add_argument(
         "--remote",
