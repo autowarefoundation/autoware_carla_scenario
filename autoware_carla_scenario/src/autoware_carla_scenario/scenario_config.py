@@ -710,6 +710,7 @@ class DriverControlSpec:
     throttle_deadband: float = 0.3
     standstill_speed_mps: float = 0.5
     stop_brake: float = 0.6
+    hold_speed_mps: float = 0.1
 
 
 @dataclass
