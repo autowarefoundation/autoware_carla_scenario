@@ -1031,10 +1031,11 @@ The path is laid when the card fires:
   opposite lane's centreline abreast of it, facing the way that lane goes:
   two arcs of one radius towards the opposite lane, with a straight leg
   across between them (Dubins' LSL path, RSR in left-hand traffic). Its
-  curvature is never more than `1 / radius`. With `radius_m` left out the
-  radius is the largest that fits: on a straight road, a half circle whose
-  diameter is the distance between the two centrelines (1.75 m between
-  3.5 m lanes). That default is kinematic: a real car turns no tighter than
+  curvature is never more than `1 / radius` (up to its last vertex,
+  snapped onto the end point). With `radius_m` left out the radius is the
+  largest that fits: on a straight road, a half circle whose diameter is
+  the distance from the vehicle to the opposite lane's centreline (1.75 m
+  from the middle of one 3.5 m lane to the other's). That default is kinematic: a real car turns no tighter than
   about 5 m, so it could not make a 1.75 m turn round -- it would need a
   three-point turn, which this card does not make. A smaller `radius_m`
   adds the straight leg; a larger one does not fit, since turning round at
@@ -1048,6 +1049,8 @@ The path is laid when the card fires:
 
 When the card fires it is an error, saying why, for a vehicle
 
+- on a lanelet that is no road (a crosswalk, a walkway, a bicycle lane, a
+  shoulder or a parking space);
 - in a junction: this card turns round mid-block (a junction path's
   `turn: u_turn` is not supported yet);
 - not running along its lane: its heading more than 45 degrees
@@ -1060,11 +1063,19 @@ When the card fires it is an error, saying why, for a vehicle
   0.5 m (`MAX_OPPOSITE_GAP_M`) that no lanelet crosses;
 - whose opposite lanelet overlaps its own -- a two-way car-park aisle or
   driveway mapped as two lanelets over one another, one each way, as the
-  fixture map has them -- or whose road leaves no room to turn round: the
-  two centrelines (measured from the point of the vehicle's own lane's
-  centreline abreast of it) less than the vehicle's width apart (its
-  bounding box's, else 2 m, `DEFAULT_VEHICLE_WIDTH_M`) or than twice
-  `MIN_RADIUS_M`;
+  fixture map has them: the opposite lane's centreline, abreast of the
+  vehicle, lies inside the vehicle's own lanelet -- or whose road leaves no
+  room to turn round: the opposite lane's centreline less than the
+  vehicle's width (its bounding box's, else 2 m,
+  `DEFAULT_VEHICLE_WIDTH_M`) or twice `MIN_RADIUS_M` from the vehicle;
+- whose turn would leave the road: the road ends, narrows, or its median
+  opens, within the turn. The lane, gap and barrier checks above are made
+  abreast of the vehicle only; the path is checked for the rest. Every
+  vertex of the turn (its arcs and its straight leg) is to lie within
+  0.3 m (`OFF_ROAD_TOLERANCE_M`) of a lanelet of the road: the lanes across
+  it abreast of the vehicle, both ways, and the lanelets before and after
+  them as far as the turn reaches. The message says how far off, and how
+  far ahead;
 - already facing about the way the opposite lane goes (within 90 degrees);
 - whose `radius_m` does not fit, or whose opposite lane ends before
   `distance_after_m`.
@@ -1076,7 +1087,9 @@ indicator towards the turn (the left one in right-hand traffic) is on while
 the card runs, and at the end shows what it showed before; the card holds
 the vehicle's blinker bits as a **Turn Indicator** card does, so such a
 card firing on the same vehicle while it turns conflicts with it unless it
-overrides. At the end the vehicle stands there with its velocity zeroed, on
+overrides -- and one that overrides ends the whole turn: the vehicle is
+stopped where it is, and handed back to its traffic backend, as any
+override stops the card. At the end the vehicle stands there with its velocity zeroed, on
 the brake, as a **Reverse** card's does. An `until` condition (Python) or
 another card overriding it ends the run sooner, and the vehicle is stopped
 and handed back to its traffic backend, as a route's is. It is for another

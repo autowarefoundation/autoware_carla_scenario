@@ -1779,8 +1779,9 @@ register_action_spec(
                     "takes twice it across, so one wider than half the "
                     "distance to the opposite lane's centre is refused (no "
                     "three-point turn).  Leave empty for the largest that "
-                    "fits: a half circle between the two centrelines "
-                    "(kinematic: tighter than a real car turns)."
+                    "fits: a half circle from where it stands to the "
+                    "opposite lane's centre (kinematic: tighter than a real "
+                    "car turns)."
                 ),
             ),
             FieldSpec(
@@ -1804,7 +1805,9 @@ register_action_spec(
             "at a speed, its indicator on, then on along that lane for a "
             "distance, where it stops.  Placed along the path (as a "
             "Position route is).  Refused on a one-way road, in a junction, "
-            "and where a barrier or a median parts the two directions."
+            "where a barrier or a median parts the two directions, where "
+            "there is no room to turn round, and where the turn would leave "
+            "the road."
         ),
     )
 )

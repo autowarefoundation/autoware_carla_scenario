@@ -1221,10 +1221,11 @@ class MapFeatures:
         barrier parts them there.
 
         Measured, and a barrier looked for, as :meth:`opposite_gap` says,
-        which asks this at *lanelet*'s middle.  With *shared_barrier*, a
-        bound the two share (no gap) that is a barrier
-        (:data:`_BARRIER_TYPES`: a kerb down the middle of the road) parts
-        them too: what a vehicle crossing into the opposite lane asks.
+        which asks this at *lanelet*'s middle.  With *shared_barrier*, two
+        lanes that touch (no gap) are parted too when either bound where
+        they touch is a barrier (:data:`_BARRIER_TYPES`: a kerb down the
+        middle of the road): what a vehicle crossing into the opposite lane
+        asks.
         """
         other, side = opposite
         edge = self.abreast(self.outermost(lanelet, side, x, y), x, y)
@@ -1237,7 +1238,7 @@ class MapFeatures:
         )
         if gap > 0.0 and self._barred(bound, other, (bx, by)):
             return None
-        if shared_barrier and gap <= 0.0 and _is_barrier(bound):
+        if shared_barrier and gap <= 0.0 and self._barred(bound, other, (bx, by)):
             return None
         return gap
 
