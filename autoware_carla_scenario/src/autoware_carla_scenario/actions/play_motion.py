@@ -289,9 +289,11 @@ class _Standing(BaseCondition):
     Read as the other conditions read an entity, present only: a pedestrian
     parked under the map (below
     :data:`~..utils.clearance.HIDDEN_BELOW_M`) does not stand, and
-    nor does one whose speed is not known yet -- the first read, or the first
-    after it is brought in -- since CARLA reports a walker on its controller
-    standing even while it walks.
+    nor does one whose speed is not known yet -- the first read, the first
+    after it is brought in, or the first after ticks it was not checked on (a
+    repeating action's runs, which check no trigger, or the pedestrian not
+    there) -- since CARLA reports a walker on its controller standing even
+    while it walks, and its move over the gap is not its speed now (#4600).
     """
 
     _entity_name: str
@@ -301,8 +303,9 @@ class _Standing(BaseCondition):
         super().__init__(label=f"{label}_standing")
         self._entity_name = entity_name
         # The pedestrian's velocity, measured from where it stood when last
-        # checked.
-        self._velocities = WalkerVelocities()
+        # checked -- on the tick before: not across ticks the trigger was not
+        # checked on, such as a repeating action's runs (#4600).
+        self._velocities = WalkerVelocities(consecutive=True)
 
     def close(self) -> None:
         """Forget the pedestrian measured (the run is over)."""
