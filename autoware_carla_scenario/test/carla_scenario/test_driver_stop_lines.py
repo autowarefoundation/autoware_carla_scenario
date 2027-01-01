@@ -784,16 +784,66 @@ def test_the_distance_is_to_the_stop_line_on_the_ego_s_own_lane() -> None:
     assert lines.light_distance(light, ego_pose, [(1, -1)]) == pytest.approx(30.0)
 
 
-def test_with_no_stop_line_on_the_ego_s_lanes_every_one_counts() -> None:
-    """No walk (a zero sight distance, before any lookup), or a light that
-    governs none of the lanes walked: the nearest of its lines, as before."""
+def test_with_no_walk_every_stop_line_counts() -> None:
+    """No walk (a zero sight distance, before any lookup): the nearest of the
+    light's lines, as before."""
     light = _skewed_light()
     lines = _lines(_LaneWaypoint(0.0, junction_at=30.0), 0.0)
     ego_pose = Pose.identity()
     assert lines.light_distance(light, ego_pose) == pytest.approx(25.0)
     assert lines.governing_light(ego_pose) == (False, None)
     assert lines.light_distance(light, ego_pose) == pytest.approx(25.0)
-    assert lines.light_distance(light, ego_pose, [(9, -1)]) == pytest.approx(25.0)
+    assert lines.stops_walked_lanes(light)  # type: ignore[arg-type]
+
+
+def test_a_light_that_stops_none_of_the_lanes_given_has_no_distance() -> None:
+    """Not the nearest of the lines of lanes the ego is not on."""
+    light = _skewed_light()
+    lines = _lines(_LaneWaypoint(0.0, junction_at=30.0), 0.0)
+    ego_pose = Pose.identity()
+    assert lines.light_distance(light, ego_pose, [(9, -1)]) == stop_lines.NO_STOP_LINE_M
+
+
+def _far_side_head() -> SimpleNamespace:
+    """A far-side head on the ego's exit road: it stops the oncoming lane
+    (+1, heading -x, CARLA y -3.5) 1 m ahead of the ego, which has left the
+    junction it governs on lane -1."""
+    stop = _LaneWaypoint(1.0, y=-3.5, lane_id=1)
+    stop.transform = _transform(1.0, -3.5, 180.0)
+    return SimpleNamespace(id=11, get_stop_waypoints=lambda: [stop])
+
+
+@pytest.mark.parametrize("junction_at", [None, 30.0])
+def test_a_far_side_head_on_the_exit_lane_stops_none_of_the_lanes_walked(
+    junction_at: Optional[float],
+) -> None:
+    """The walk from the exit lane finds no light; the head whose trigger
+    volume the ego stands in stops the oncoming approach, so it neither
+    stops the lanes walked nor has a line for the ego -- with the next
+    junction in sight or not."""
+    light = _far_side_head()
+    lines = _lines(_LaneWaypoint(0.0, junction_at=junction_at), 60.0)
+    lines._stop_lines = {(1, 1): [light]}  # type: ignore[dict-item]
+    ego_pose = Pose.identity()
+
+    assert lines.governing_light(ego_pose) == (False, None)
+    assert not lines.stops_walked_lanes(light)  # type: ignore[arg-type]
+    assert lines.light_distance(light, ego_pose) == stop_lines.NO_STOP_LINE_M
+
+
+def test_a_light_whose_line_the_ego_has_just_crossed_stops_the_lanes_walked() -> None:
+    """The trigger volume's light with its line on the ego's lane, behind it:
+    still the ego's, measured behind as before."""
+    light = SimpleNamespace(
+        id=12, get_stop_waypoints=lambda: [_LaneWaypoint(-3.0, junction_at=30.0)]
+    )
+    lines = _lines(_LaneWaypoint(0.0, junction_at=30.0), 60.0)
+    lines._stop_lines = {(1, -1): [light]}  # type: ignore[dict-item]
+    ego_pose = Pose.identity()
+
+    assert lines.governing_light(ego_pose) == (False, None)
+    assert lines.stops_walked_lanes(light)  # type: ignore[arg-type]
+    assert lines.light_distance(light, ego_pose) == pytest.approx(-3.0)
 
 
 def test_a_light_from_the_trigger_volume_is_measured_on_the_lanes_walked() -> None:

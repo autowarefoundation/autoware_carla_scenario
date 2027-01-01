@@ -400,6 +400,12 @@ class Catalogs:
                 return matches[0]
         return found
 
+    def kinds(self, catalog: str) -> set[str]:
+        """The kinds of entry (``Vehicle``, ``Pedestrian``, ...) that the
+        catalog named *catalog* holds, from whichever file or directory it
+        was read; empty when no catalog of that name was read."""
+        return {e.kind for (c, _), e in self.entries.items() if c == catalog}
+
 
 # ---------------------------------------------------------------- files
 

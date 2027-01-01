@@ -336,29 +336,34 @@ class StopLines:
         keeps out the junction's other approaches, whose mouths can be as
         close at a small junction.
         """
-        at_mouth = to_local_pose(mouth.transform).inverse()
-        yaw = math.radians(mouth.transform.rotation.yaw)
         lights = {
             int(light.id): light
             for bucket in self.stop_lines_by_lane().values()
             for light in bucket
         }
-        found: List["carla.TrafficLight"] = []
-        for key, light in lights.items():
-            points = self.stop_line_points(light)
-            if not points:
-                continue
-            # Along and across the mouth's heading, in its own frame.
-            offsets = at_mouth.transform_points(np.stack(points))[:, :2]
-            for (along, across), stop_yaw in zip(
-                offsets.tolist(), self._stop_line_yaws.get(key, [])
-            ):
-                turn = math.degrees(abs(normalize_angle_rad(stop_yaw - yaw)))
-                near = abs(along) <= _MOUTH_MATCH_M and abs(across) <= _MOUTH_LATERAL_M
-                if near and turn <= _MOUTH_MATCH_DEG:
-                    found.append(light)
-                    break
-        return found
+        return [light for light in lights.values() if self._at_mouth(light, mouth)]
+
+    def _at_mouth(
+        self, light: "carla.TrafficLight", mouth: "carla.Waypoint"
+    ) -> List[npt.NDArray[np.float64]]:
+        """Those of *light*'s stop points that meet the junction at *mouth*
+        (:meth:`lights_at_mouth`'s match)."""
+        points = self.stop_line_points(light)
+        if not points:
+            return []
+        at_mouth = to_local_pose(mouth.transform).inverse()
+        yaw = math.radians(mouth.transform.rotation.yaw)
+        # Along and across the mouth's heading, in its own frame.
+        offsets = at_mouth.transform_points(np.stack(points))[:, :2]
+        matched: List[npt.NDArray[np.float64]] = []
+        for point, (along, across), stop_yaw in zip(
+            points, offsets.tolist(), self._stop_line_yaws.get(int(light.id), [])
+        ):
+            turn = math.degrees(abs(normalize_angle_rad(stop_yaw - yaw)))
+            near = abs(along) <= _MOUTH_MATCH_M and abs(across) <= _MOUTH_LATERAL_M
+            if near and turn <= _MOUTH_MATCH_DEG:
+                matched.append(point)
+        return matched
 
     def light_stops(self, light: "carla.TrafficLight") -> List["carla.Waypoint"]:
         """Where *light* stops the traffic: one waypoint on each lane it stops.
@@ -453,22 +458,20 @@ class StopLines:
         ``(road_id, lane_id)`` is among *lanes* -- by default the lanes the
         last :meth:`governing_light` walked.  A light governs every lane of
         its approach, and at a skewed junction a neighbouring lane's mouth can
-        be metres nearer than the ego's.  Only when none of the light's stop
-        lines lies on those lanes, or no walk ran (a zero sight distance, the
-        ego inside a junction), are all of them taken.
+        be metres nearer than the ego's.  When none of the light's stop lines
+        lies on those lanes, the ones that meet the junction the walk reached
+        are taken (a light found there, #3510); when none does either, the
+        light has no stop line for the ego and the answer is
+        :data:`NO_STOP_LINE_M`, not the nearest of another approach's lines
+        (:meth:`stops_walked_lanes`).  Only when no walk ran (a zero sight distance, the ego inside a junction or
+        off the road), or the light's stop points name no lane (its own
+        position, for want of stop waypoints), are all of them taken.
         """
         if light is None:
             return NO_STOP_LINE_M
-
-        points = self.stop_line_points(light)
+        points = self._points_for_walk(light, lanes)
         if not points:
             return NO_STOP_LINE_M
-        on_lanes = lanes if lanes is not None else self._lanes
-        if on_lanes:
-            stop_lanes = self._stop_line_lanes.get(int(light.id), [])
-            own = [point for point, lane in zip(points, stop_lanes) if lane in on_lanes]
-            if own:
-                points = own
 
         # +x in the rig frame is straight ahead.
         longitudinal = ego_pose.inverse().transform_points(np.stack(points))[:, 0]
@@ -478,6 +481,43 @@ class StopLines:
         # All behind: report the nearest of those, so the value stays continuous
         # as the ego crosses the line.
         return float(longitudinal.max())
+
+    def stops_walked_lanes(self, light: "carla.TrafficLight") -> bool:
+        """Whether *light* stops the ego on the lanes the last walk visited.
+
+        True when one of its stop lines lies on those lanes or meets the
+        junction the walk reached (:meth:`lights_at_mouth`), and whenever
+        there is nothing to judge by: no walk ran, or the light's stop points
+        name no lane.  The renderer asks this of the light CARLA's trigger
+        volume gives it after a walk that found none.  A far-side head can
+        have its trigger volume on the lane *leaving* its junction, past which
+        the ego drives on green -- its OpenDRIVE signal stops the oncoming
+        approach, not the ego -- and a walk from there finds no line of it
+        ahead: obeying it holds the ego at a line it has already crossed, for
+        good.
+        """
+        return bool(self._points_for_walk(light, None))
+
+    def _points_for_walk(
+        self,
+        light: "carla.TrafficLight",
+        lanes: Optional[List[Tuple[int, int]]],
+    ) -> List[npt.NDArray[np.float64]]:
+        """The stop points of *light* the ego is measured to: see
+        :meth:`light_distance`.  Empty when none stops the ego."""
+        points = self.stop_line_points(light)
+        if not points:
+            return []
+        on_lanes = lanes if lanes is not None else self._lanes
+        stop_lanes = self._stop_line_lanes.get(int(light.id), [])
+        if not on_lanes or not stop_lanes:
+            return points
+        own = [point for point, lane in zip(points, stop_lanes) if lane in on_lanes]
+        if own:
+            return own
+        if self._mouth is not None:
+            return self._at_mouth(light, self._mouth)
+        return []
 
     def stop_line_points(
         self, light: "carla.TrafficLight"

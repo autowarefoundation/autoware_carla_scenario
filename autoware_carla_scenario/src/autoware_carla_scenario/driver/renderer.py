@@ -296,17 +296,27 @@ class RendererDataBuilder:
         when it arrives at it, and inside a junction nothing governs us.
 
         Falls back to ``is_at_traffic_light()`` when the sight distance is zero,
-        and, outside a junction, whenever the walk finds nothing.
+        and, outside a junction, whenever the walk finds nothing -- but after a
+        walk, only to a light that stops the lanes walked
+        (:meth:`StopLines.stops_walked_lanes
+        <autoware_carla_scenario.driver.stop_lines.StopLines.stops_walked_lanes>`).
+        A trigger volume can lie on a lane the light does not stop: a far-side
+        head's, on the lane leaving the junction it governs for the oncoming
+        approach, would otherwise hold the ego there for good.
         """
         decided, light = self._stop_lines.governing_light(ego_pose)
         if decided:
             return light
         try:
-            if self._ego.is_at_traffic_light():
-                return self._ego.get_traffic_light()
+            if not self._ego.is_at_traffic_light():
+                return None
+            light = self._ego.get_traffic_light()
         except (RuntimeError, AttributeError):
             logger.debug("is_at_traffic_light() unavailable", exc_info=True)
-        return None
+            return None
+        if light is None or not self._stop_lines.stops_walked_lanes(light):
+            return None
+        return light
 
     def _traffic_lights(self) -> List[carla_driver_pb2.TrafficLight]:
         """Every light in the world with its state now -- the map's dynamic layer.

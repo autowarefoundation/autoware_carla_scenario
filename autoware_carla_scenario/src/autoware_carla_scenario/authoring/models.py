@@ -58,6 +58,11 @@ from pydantic import (
 )
 
 from ..scaffold.names import SCENARIO_NAME_PATTERN
+
+# A placement's side: ``route.model.PLACEMENT_SIDES``, a ``Literal`` read by
+# the static check, kept with the sides named by the traffic
+# (``traffic_side``; test_route_traffic_names holds the two together).
+from ..traffic_side import PlacementSide as PlacementSide
 from .document_migrations import document_format, migrate_document, readable_format
 from .parameters import is_expression
 
@@ -2142,12 +2147,6 @@ RouteSegment = Annotated[
 ]
 
 
-#: A placement's side: ``route.model.PLACEMENT_SIDES``, spelled out because a
-#: ``Literal`` is read by the static check (test_route_traffic_names holds
-#: the two together).
-PlacementSide = Literal["left", "right", "kerb", "opposite"]
-
-
 def _validate_placement_side(value: Any) -> str:
     """A placement's side as the route search reads it
     (``route.model.parse_placement_side``: ``offside`` is ``opposite``)."""
@@ -3113,10 +3112,11 @@ class ScenarioDocument(_Node):
         and kerb pass's, its route vertices' and route poses' (a routing
         card's along the route, an arrive-together card's, a spawn or zone
         card's, a condition's place), and its route conditions' (route
-        progress, route arrival time).  A card left out (``enabled``
-        false, or an action of an entity so; :meth:`disabled_action_ids`) is
-        not read, nor are its trigger and waypoint conditions; the
-        assertions are always read.  Read on the document as written, an
+        progress, route arrival time), a selector's ``where`` too.  A card
+        left out (``enabled`` false, or an action of an entity so;
+        :meth:`disabled_action_ids`) is not read, nor are its trigger and
+        waypoint conditions; the assertions and the selectors are always
+        read.  Read on the document as written, an
         ``enabled`` expression (``${on}``) is not false: its card is read in
         every case, as the expansion's ``sweep.route`` and a run that is not
         expanded read it alike (:meth:`route_search_dict`).  A route row
@@ -3202,6 +3202,8 @@ class ScenarioDocument(_Node):
         roots.extend(gate.condition for a in kept for gate in a.advance_conditions)
         for _verdict, conditions in self.assertions.by_verdict():
             roots.extend(conditions)
+        # The selectors' where trees are checked every tick of every run.
+        roots.extend(s.where for s in self.selectors if s.where is not None)
         for root in roots:
             for node in root.walk():
                 take_rows(node.params.get("route_pose"))

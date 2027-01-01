@@ -1,5 +1,61 @@
 # Migrating
 
+## An ssv2 import reads a walker's limits, a catalog's kind and a whole delay
+
+Three kinds of ssv2 scenario import differently (#4528):
+
+- A pedestrian's bounds are the limits ssv2 holds the walker to, its
+  controller's `maxDeceleration`, `maxAcceleration` and `maxSpeed`
+  properties (a catalog controller's with its entry's parameters and the
+  reference's assignments). `pedestrian_decel_max_mps2` used to be ssv2's
+  default, 10 m/s², whatever the controller said; it is now the hardest
+  `maxDeceleration` (10 m/s² for a walker that gives none, or gives `INF` or
+  a negative one). A `pedestrian_accel_max_mps2` is added where a controller
+  gives `maxAcceleration`, and `pedestrian_lateral_speed_max_mps` is held to
+  the largest `maxSpeed`. A scenario whose walkers' controllers give none of
+  these imports as before. A `ScenarioModifier` or distribution that varies
+  one of these properties now makes one document per case, as a variation
+  read where the document writes no expression does.
+- An entity from a catalog entry that is not found used to be taken for a
+  pedestrian, prop or vehicle by words in the catalog's and the entry's
+  names, with a note. Where a catalog of that name was read, it now has the
+  kind of that catalog's other entries; otherwise it is still guessed by the
+  names, now with a warning.
+- A delay on a `SimulationTimeCondition` whose threshold is a parameter or
+  an expression is added to it as written: it used to be rounded to six
+  significant digits (`delay: 0.1234567` on `$t0` was `${t0 + 0.123457}`,
+  now `${t0 + 0.1234567}`).
+- An ego whose controller names Autoware or sets `isEgo` through a
+  parameter (inline, or a catalog entry's, with the reference's
+  assignments) is now driven by Autoware (`driven_by`): the parameter used
+  to be compared as written, so such an ego was not.
+
+What to do:
+
+- **Re-import** an ssv2 scenario whose walkers' controllers give those
+  properties, whose catalog entries were not found, or whose time
+  conditions are delayed by such a delay, to get the new bounds, kinds and
+  times; one imported before keeps the old ones.
+- **Give the catalog** (`--package`, `--catalog`) where an import warns
+  `taken for a ... by its catalog entry's name`, to have the kind read from
+  it. The warning, a note before, is printed with `-q`; `--strict` does not
+  count it.
+
+## A time to collision along the road can be measured between the boxes
+
+`ttc` with `measure: lane` and `edge_to_edge: true`
+(`TimeToCollisionCondition(coordinate_system=LANE, edge_to_edge=True)`) used to
+be refused, by the validator and when the condition was built. It is now
+measured: the distance along the road less each box's reach along the way the
+subject faces, zero while the two overlap, as an `entity_distance` measures it
+there, over the closing speed along the road, which is unchanged. Overlapping
+boxes that are closing read 0 s. An ssv2 free-space
+`TimeToCollisionCondition` in the `lane` coordinate system, which imported as
+a card that did not validate, now imports as one that runs (#4665).
+
+- **Nothing to change** in a document that validated before: the combination
+  was never accepted.
+
 ## An ssv2 import places relative lane positions as the framework does
 
 scenario_simulator_v2 does not implement `RelativeLanePosition`; the importer
@@ -79,8 +135,7 @@ subject faces, zero while the two overlap, keeping its side with `signed`, as
 a card that did not validate, now imports as one that runs (#4661).
 
 - **Nothing to change** in a document that validated before: the combination
-  was never accepted. A `ttc` along the road is still measured between the
-  centres, and `edge_to_edge` with it is still refused.
+  was never accepted.
 
 ## To 37.0.0: a crash report is sent as an outline
 

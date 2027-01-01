@@ -2291,9 +2291,9 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
     one looks at one (a route pose or a lanelet: lanelet 0 is the empty field); an Entity Distance's signed
     distance is ahead or behind along the road, so it is measured in the lane
     frame.  Along the road, a distance is one-dimensional (no lateral
-    component), and a TTC cannot be taken between bounding boxes (#1097; an
-    Entity Distance can, #4661).  All are refused when the condition is
-    built, at setup."""
+    component); it, and a TTC, can be taken between the bounding boxes there
+    (#4661, #4665).  All are refused when the condition is built, at
+    setup."""
     if node.type == "temporary_stop" and _value(node, "stop_lanelets") in (
         None,
         [],
@@ -2350,18 +2350,6 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
             "Along the road a distance is one-dimensional, so it has no "
             "lateral component: measure the lateral offset in a straight "
             "line, or choose another component.",
-            node.id,
-        )
-    if (
-        node.type == "ttc"
-        and in_lane
-        and read_bool(_value(node, "edge_to_edge")) is True
-    ):
-        out.error(
-            f"{path}.edge_to_edge",
-            "A time to collision between bounding boxes cannot be measured "
-            "along the road: measure in a straight line, or clear Between "
-            "bounding boxes.",
             node.id,
         )
 
@@ -4438,9 +4426,10 @@ def _reference_sites(
     """Every place that names an action or an entity, as ``(path, owner,
     kind, id)``: *kind* ``"action"`` or ``"entity"``, *owner* the action
     whose trigger, waypoint condition or parameter it is (``None`` in an
-    assertion).  A condition is reported at its own node's path.  A route
-    vertex's ``ref=`` (the entity a ``gap`` is measured from, #4411) names an
-    entity too, in a card's ``route_trajectory`` field or a condition's."""
+    assertion or a selector's ``where``).  A condition is reported at its
+    own node's path.  A route vertex's ``ref=`` (the entity a ``gap`` is
+    measured from, #4411) names an entity too, in a card's
+    ``route_trajectory`` field or a condition's."""
     found: list[tuple[str, Optional[ActionNode], str, str]] = []
 
     def walk(path: str, owner: Optional[ActionNode], node: ConditionNode) -> None:
@@ -4487,6 +4476,11 @@ def _reference_sites(
     for verdict, nodes in document.assertions.by_verdict():
         for index, node in enumerate(nodes):
             walk(f"assertions.{verdict}[{index}]", None, node)
+    # A selector's where is checked every tick, whatever reads the pick: it
+    # belongs to no action (#4664).
+    for index, selector in enumerate(document.selectors):
+        if selector.where is not None:
+            walk(f"selectors[{index}].where", None, selector.where)
     # A condition naming an entity in a field and in its place's ref= is one
     # site, warned of once.
     seen: set[tuple[str, str, str]] = set()
@@ -4827,6 +4821,7 @@ def _gap_problem(
     gap_for: Optional[str],
     kinds: dict[str, Any],
     built: bool = True,
+    candidate: Optional[str] = None,
 ) -> Optional[str]:
     """What is wrong with route vertex *row*'s ``gap`` and ``ref``
     (:mod:`~..trajectory.gap`), or ``None``.  *gap_for* is the entity whose
@@ -4835,7 +4830,13 @@ def _gap_problem(
     by its id.  *built* is false for a card this case leaves out
     (``enabled`` false): for an entity whose kind each case chooses, a card
     only the cases of another kind have is written for that kind, so this
-    case's kind (a prop, say) does not refuse its gap."""
+    case's kind (a prop, say) does not refuse its gap.
+
+    *candidate* says how the row is written in a selector's ``where``
+    (``None``: it is not in one): ``"mapping"``, whose ``ref`` may be
+    ``$candidate``, which the compiler replaces with each candidate
+    (``compiler._with_candidate``), or ``"text"``, a ``kind key=value``
+    line, which it does not replace (#4664)."""
     if row.get("gap") is None:
         return None
     if gap_for is None:
@@ -4852,6 +4853,19 @@ def _gap_problem(
     ref = row.get("ref")
     if ref is None:
         return None
+    if ref == SELECTOR_CANDIDATE:
+        if candidate == "mapping":
+            return None
+        if candidate == "text":
+            return (
+                f"ref={SELECTOR_CANDIDATE} is replaced with each candidate only "
+                "in a vertex written as a mapping ({kind: lane, ..., ref: "
+                f"{SELECTOR_CANDIDATE}}}): write this one as a mapping"
+            )
+        return (
+            f"ref {SELECTOR_CANDIDATE} stands for a selector's candidate, only "
+            "in a selector's where"
+        )
     if ref not in kinds:
         return f"ref {ref!r} names no entity of this scenario"
     if gap_for and ref == gap_for:
@@ -4941,12 +4955,15 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
         what: str,
         gap_for: Optional[str] = "",
         built: bool = True,
+        in_where: bool = False,
     ) -> None:
         """Check route vertices *value* against the route search: there is
         one, and it has the anchors and junctions they name.  A vertex's
         ``gap`` is measured to the box of what is put there (*gap_for*: the
         entity a spawn or a routing card places, ``""`` a condition's
-        place); ``None``: the card takes no gap."""
+        place); ``None``: the card takes no gap.  *in_where*: the rows are
+        a condition's in a selector's ``where``, whose mapping rows may take
+        ``ref: $candidate``."""
         if route is None:
             out.error(
                 where,
@@ -4959,6 +4976,17 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
             rows = parse_route_vertices(value)
         except ValueError:
             return  # already reported against the field
+        # How each row is written, for a ref=$candidate in a where: text
+        # rows, one per line, or a list whose items are mappings or lines.
+        forms: "list[Optional[str]]" = [None] * len(rows)
+        if in_where:
+            forms = (
+                ["text"] * len(rows)
+                if isinstance(value, str)
+                else [
+                    "mapping" if isinstance(item, Mapping) else "text" for item in value
+                ]
+            )
         for number, row in enumerate(rows, start=1):
             problem = anchor_problem(row.get("anchor"), segments, junctions, kinds)
             lane_segment = row.get("segment")
@@ -4993,7 +5021,9 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                         "side"
                     )
             if problem is None:
-                problem = _gap_problem(row, gap_for, entity_kinds, built)
+                problem = _gap_problem(
+                    row, gap_for, entity_kinds, built, forms[number - 1]
+                )
             if (
                 problem is None
                 and what != "Route vertices are"
@@ -5090,6 +5120,7 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 node.id,
                 node.params.get("route_pose"),
                 "A route pose is",
+                in_where=path.startswith("selectors["),
             )
         # Along the route, an entity distance projects both onto the route's
         # reference line, which a run without a route search has none of: it
@@ -5145,7 +5176,9 @@ def _condition_nodes(
     action's trigger and waypoint conditions, then the assertions -- walked
     as :func:`_node_ids` walks them, so an issue about a condition is
     reported at the path the rest of the validator uses for it
-    (``assertions.fail[2]``), its id going in ``object_id``.
+    (``assertions.fail[2]``), its id going in ``object_id``; then the
+    selectors' ``where`` trees (``selectors[0].where``), which a run checks
+    every tick as it checks a trigger (#4664).
     """
     found: "list[tuple[str, ConditionNode]]" = []
 
@@ -5163,6 +5196,9 @@ def _condition_nodes(
     for verdict, conditions in document.assertions.by_verdict():
         for index, condition in enumerate(conditions):
             walk(f"assertions.{verdict}[{index}]", condition)
+    for index, selector in enumerate(document.selectors):
+        if selector.where is not None:
+            walk(f"selectors[{index}].where", selector.where)
     return found
 
 
@@ -5535,7 +5571,8 @@ def signal_controller_nodes(
     """Every action and condition in *document* of the controller type.
 
     Conditions are reached wherever they are written -- a trigger, a nested
-    composition, an assertion -- because a phase name is just as wrong in each.
+    composition, an assertion, a selector's ``where`` -- because a phase
+    name is just as wrong in each.
     """
     found: "list[tuple[str, Any]]" = []
 
@@ -5559,5 +5596,8 @@ def signal_controller_nodes(
     for verdict, conditions in document.assertions.by_verdict():
         for index, condition in enumerate(conditions):
             walk_condition(f"assertions.{verdict}[{index}]", condition)
+    for index, selector in enumerate(document.selectors):
+        if selector.where is not None:
+            walk_condition(f"selectors[{index}].where", selector.where)
 
     return found
