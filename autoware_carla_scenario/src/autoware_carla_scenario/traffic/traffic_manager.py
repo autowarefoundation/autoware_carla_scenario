@@ -1289,7 +1289,8 @@ class TrafficManagerBackend(TrafficBackend):
             TrafficManager, and for one started at once with no lane that way
             to change into (warned of), which :meth:`lane_change_finished`
             never sees settled (#2898).  One asked for after some driving is
-            taken up.
+            taken up; with no lane that way when it is to start, it is
+            dropped (:meth:`lane_change_dropped`).
         """
         actor = _require_actor(entity, "change_lane")
         if actor is None:
@@ -1310,6 +1311,7 @@ class TrafficManagerBackend(TrafficBackend):
                 break
         if start_after_m > 0.0 or lane_change_length_m > 0.0:
             entity._lane_change_target = None
+            entity._lane_change_dropped = False
             request = _LaneChangeRequest(
                 entity, actor, direction, start_after_m, lane_change_length_m
             )
@@ -1332,6 +1334,13 @@ class TrafficManagerBackend(TrafficBackend):
             "%s: forced a %s lane change", _entity_name(entity), direction.value
         )
         return aimed is not None
+
+    def lane_change_dropped(self, entity: DrivenEntity, world: "carla.World") -> bool:
+        """Whether *entity*'s lane change, taken up to start after some
+        driving, found no lane that way to change into when it was to start
+        (warned of, :meth:`_aim_lane_change`): it is never carried out
+        (:meth:`TrafficBackend.lane_change_dropped`, #2898)."""
+        return bool(getattr(entity, "_lane_change_dropped", False))
 
     def cancel_lane_change(self, entity: DrivenEntity, world: "carla.World") -> None:
         """Drop *entity*'s lane change still waiting for its ``start_after_m``
@@ -1383,6 +1392,9 @@ class TrafficManagerBackend(TrafficBackend):
         entity._lane_change_origin = here
         entity._lane_change_origin_ahead = None
         entity._lane_change_crossed = False
+        # Nothing to change into: the request is dropped, whether it was to
+        # start at once (refused, change_lane) or after some driving.
+        entity._lane_change_dropped = neighbour is None
         if neighbour is not None:
             lane: "carla.Waypoint" = neighbour
             entity._lane_change_target = _lane_key_of(lane)

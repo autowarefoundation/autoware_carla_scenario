@@ -695,6 +695,7 @@ own bookkeeping on the vehicle rather than in a table of its own:
 ```python
     def change_lane(self, entity, world, direction) -> bool: ...
     def lane_change_finished(self, entity, world) -> bool: ...
+    def lane_change_dropped(self, entity, world) -> bool: ...
     def cancel_lane_change(self, entity, world) -> None: ...
     def turn_at_junction(self, entity, world, direction, **kwargs) -> None: ...
     def follow_route(self, entity, world, stops) -> None: ...
@@ -710,9 +711,17 @@ vehicle's lateral domain for the rest of the run (#2898). `True` is no promise
 the lane change happens: one asked for after some driving (`start_after_m`) is
 taken up before it is known whether there is a lane to change into then, and
 SUMO takes up one asked of it at once across a solid line, which it keeps
-trying for the change's duration and may not make. Such a lane change that
-does not happen never settles either, and its `LaneChangeAction` waits for its
-`until` or the timeout.
+trying for the change's duration and may not make. A lane change taken up
+that the backend then drops is one `lane_change_dropped` answers `True` for,
+until the vehicle's next `change_lane` (the base answers `False`): the
+TrafficManager's, asked for after some driving, with no lane that way when
+it is to start; SUMO's with no lane that way, or one the marking forbids, when
+a stretched or later one is to start, or whose vehicle jumps in a jam teleport
+or leaves SUMO's road. The `LaneChangeAction` asks each tick, and a run on its
+default `until` ends there, as a refused one does (#2898). A lane change that
+does not happen and is never reported dropped -- SUMO's `changeLane` across a
+solid line, which SUMO does not say it gave up -- never settles, and its
+`LaneChangeAction` waits for its `until` or the timeout.
 
 The answer is read as `False` or not: a backend or entity of a package's own
 whose `change_lane` is still annotated `-> None` works at run time as before
@@ -1684,8 +1693,9 @@ no position): a source's `max_vehicles` and `min_gap_m` count it, a sink or a
 construction zone removes it, and it is tracked again once it lands. A lane
 change asked of a vehicle SUMO drives, stretched or still waiting to start, is
 dropped when the vehicle jumps, which lands it off the lane it crossed from: it
-gets its own lane changes back, and the `LaneChangeAction` never settles, so it
-waits for its `until` or the timeout.
+gets its own lane changes back, and the `LaneChangeAction` on its default
+`until` ends on its next tick rather than hold the vehicle's lane
+(`lane_change_dropped`, #2898).
 
 **How much of SUMO's traffic reaches CARLA**: an ambient vehicle is mirrored
 into CARLA while it is within `spawn_radius_m` of the ego, at most

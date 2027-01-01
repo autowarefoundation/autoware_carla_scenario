@@ -29,7 +29,11 @@ class LaneChangeSettledCondition(BaseCondition):
     on this stays :attr:`~autoware_carla_scenario.action_state.ActionState.RUNNING`.
     That is OpenSCENARIO's behaviour, and it keeps ``completeState`` from being
     reached by a lane change that did not happen; ending the run on a timer is
-    the scenario timeout's job, not this condition's.
+    the scenario timeout's job, not this condition's.  A lane change the
+    entity's backend took up and then dropped (:meth:`dropped`) does not
+    settle either: :class:`~autoware_carla_scenario.actions.lane_change.LaneChangeAction`
+    asks that each tick and ends the run waiting on its default *until*
+    (#2898).
 
     Args:
         entity_name: ``role_name`` of the vehicle whose manoeuvre is watched.
@@ -50,6 +54,21 @@ class LaneChangeSettledCondition(BaseCondition):
 
     def get_details(self) -> dict[str, Any]:
         return {"entity_name": str(self._entity_name)}
+
+    def dropped(self, world: "carla.World") -> bool:
+        """Whether the entity's backend dropped the lane change it took up,
+        which then never settles
+        (:meth:`~autoware_carla_scenario.traffic.TrafficBackend.lane_change_dropped`):
+        ``False`` for an entity that is absent, or that cannot tell."""
+        from ..entity.registry import find_vehicle_entity  # noqa: PLC0415
+
+        entity = find_vehicle_entity(self._entity_name)
+        if entity is None:
+            return False
+        vehicle: BackendDriven = entity
+        if not hasattr(vehicle, "lane_change_dropped"):
+            return False
+        return vehicle.lane_change_dropped(world) is True
 
     def check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
         """Return a passing result once the entity reports the change settled.
