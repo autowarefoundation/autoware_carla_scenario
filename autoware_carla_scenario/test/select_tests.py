@@ -15,7 +15,9 @@ record (``.github/workflows/ci.yml``):
   code that uses them instead.  Following whole modules would select nearly
   every test, as the package's ``__init__`` imports most of it.
 
-A test the record does not know runs.  A change whose reach is not known (a
+A test the record does not know runs, if its file changed since the record or has
+another test to run: a file with neither is not even collected, as collecting the
+whole suite takes longer than most selections take to run.  A change whose reach is not known (a
 configuration or data file, the lock, a ``conftest.py``) runs every test, and
 so does a missing record.  What the selection still misses, the nightly run,
 which runs everything, catches.
@@ -31,6 +33,7 @@ import ast
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -267,10 +270,13 @@ class Record:
                 self.durations[name] = duration or 0.0
                 if failed or duration is None:
                     self.failed.add(name)
+            #: The Git blob each file was.
+            self.blobs: dict[str, str] = {}
             prints: dict[int, tuple[str, frozenset[int]]] = {}
-            for key, filename, blob in connection.execute(
-                "SELECT id, filename, method_checksums FROM file_fp"
+            for key, filename, blob, name in connection.execute(
+                "SELECT id, filename, method_checksums, fsha FROM file_fp"
             ):
+                self.blobs[filename] = name
                 checksums = array("i")
                 checksums.frombytes(blob)
                 prints[key] = (filename, frozenset(checksums))
@@ -438,9 +444,9 @@ class _Module:
 
 
 def _trace(
-    changed: dict[str, set[str]], modules: dict[str, _Module]
+    changed: dict[str, set[str]], sources: dict[str, str]
 ) -> dict[str, set[int]]:
-    """The lines, by file, that use the *changed* names (by defining file).
+    """The lines of *sources* that use the *changed* names (by defining file).
 
     A definition evaluated from one is changed as well: a dataclass that holds
     a changed one, a table of them, a subclass.  Line 0 is the module itself.
@@ -448,6 +454,12 @@ def _trace(
     lines: defaultdict[str, set[int]] = defaultdict(set)
     seen = {(file, name) for file, names in changed.items() for name in names}
     pending = list(seen)
+    # Parsing them all takes half a minute in CI: only those with the name are.
+    files_with: defaultdict[str, list[str]] = defaultdict(list)
+    for file, source in sources.items():
+        for word in set(re.findall(r"\w+", source)):
+            files_with[word].append(file)
+    modules: dict[str, _Module] = {}
 
     def add(file: str, name: str) -> None:
         if (file, name) not in seen:
@@ -456,7 +468,10 @@ def _trace(
 
     while pending:
         origin, name = pending.pop()
-        for file, module in modules.items():
+        for file in files_with.get(name, ()):
+            if file not in modules:
+                modules[file] = _Module(sources[file])
+            module = modules[file]
             spellings = {f".{name}"}
             # Bare, it is this module's only where it is defined or imported:
             # elsewhere it is another of the same name.
@@ -557,13 +572,11 @@ def affected_tests(root: Path, record: Record, base: str) -> set[str] | str:
             changed_names[file] = names
 
     if changed_names:
-        modules: dict[str, _Module] = {}
         sources: dict[str, str] = {}
         for file in _git(root, "ls-files", "-z", "*.py").split("\0"):
             if file.startswith((_PACKAGE, _TESTS)) and (root / file).is_file():
                 sources[file] = (root / file).read_text()
-                modules[file] = _Module(sources[file])
-        for file, lines in _trace(changed_names, modules).items():
+        for file, lines in _trace(changed_names, sources).items():
             known, blocks = _checksums(sources[file])
             using = {_innermost(blocks, line) for line in lines if line}
             for test, executed in record.executed[file].items():
@@ -574,9 +587,25 @@ def affected_tests(root: Path, record: Record, base: str) -> set[str] | str:
     return selected
 
 
+def _files_to_ignore(root: Path, record: Record, left_out: set[str]) -> list[str]:
+    """The test files with nothing to run: no recorded test that is not left
+    out, and none added since the record."""
+    blobs = {}
+    for entry in _git(root, "ls-files", "-s", "-z", _TESTS).split("\0")[:-1]:
+        details, file = entry.split("\t", 1)
+        blobs[file] = details.split()[1]
+    kept = {_file_of(test) for test in record.durations.keys() - left_out}
+    return sorted(
+        file
+        for file in {_file_of(test) for test in left_out} - kept
+        if blobs.get(file) == record.blobs.get(file, "")
+    )
+
+
 def write_selection(root: Path, directory: Path, base: str, output: Path) -> str:
     """Write the tests to leave out to *output*; return a summary of the choice."""
-    left_out: list[str] = []
+    left_out: set[str] = set()
+    ignored: list[str] = []
     try:
         record = Record(directory)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
@@ -586,25 +615,38 @@ def write_selection(root: Path, directory: Path, base: str, output: Path) -> str
         if isinstance(affected, str):
             summary = f"Running every test: {affected}."
         else:
-            left_out = sorted(record.durations.keys() - affected)
+            left_out = record.durations.keys() - affected
+            ignored = _files_to_ignore(root, record, left_out)
             total = sum(record.durations.values()) or 1.0
             kept = 1 - sum(record.durations[test] for test in left_out) / total
             summary = (
                 f"Running {len(record.durations) - len(left_out)} of the "
                 f"{len(record.durations)} recorded tests, {kept:.0%} of their "
-                "time, and those the record does not know."
+                "time, and those the record does not know; not collecting "
+                f"{len(ignored)} test files."
             )
-    output.write_text(json.dumps(left_out))
+    output.write_text(json.dumps({"tests": sorted(left_out), "files": ignored}))
     return summary
 
 
-def leave_out(config: pytest.Config, items: list[pytest.Item], selection: Path) -> None:
-    """Deselect the tests *selection* names."""
-    names = set(json.loads(selection.read_text()))
-    dropped = [item for item in items if item.nodeid in names]
-    if dropped:
-        config.hook.pytest_deselected(items=dropped)
-        items[:] = [item for item in items if item.nodeid not in names]
+class Selection:
+    """The pytest plugin that leaves out what the file at *path* names."""
+
+    def __init__(self, root: Path, path: Path) -> None:
+        content = json.loads(path.read_text())
+        self._tests = set(content["tests"])
+        self._files = {root / file for file in content["files"]}
+
+    def pytest_ignore_collect(self, collection_path: Path) -> bool | None:
+        return True if collection_path in self._files else None
+
+    def pytest_collection_modifyitems(
+        self, config: pytest.Config, items: list[pytest.Item]
+    ) -> None:
+        dropped = [item for item in items if item.nodeid in self._tests]
+        if dropped:
+            config.hook.pytest_deselected(items=dropped)
+            items[:] = [item for item in items if item.nodeid not in self._tests]
 
 
 if __name__ == "__main__":
