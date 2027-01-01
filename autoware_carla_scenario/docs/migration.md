@@ -1,5 +1,35 @@
 # Migrating
 
+## An ssv2 import reads a walker's limits, a catalog's kind and a whole delay
+
+Three kinds of ssv2 scenario import differently (#4528):
+
+- A pedestrian's bounds are the limits ssv2 holds the walker to, its
+  controller's `maxDeceleration`, `maxAcceleration` and `maxSpeed`
+  properties. `pedestrian_decel_max_mps2` used to be ssv2's default, 10
+  m/s², whatever the controller said; it is now the hardest
+  `maxDeceleration` (10 m/s² for a walker that gives none). A
+  `pedestrian_accel_max_mps2` is added where a controller gives
+  `maxAcceleration`, and `pedestrian_lateral_speed_max_mps` is held to the
+  largest `maxSpeed`. A scenario whose walkers' controllers give none of
+  these imports as before.
+- An entity from a catalog entry that is not found used to be taken for a
+  pedestrian, prop or vehicle by words in the catalog's and the entry's
+  names, with a note. Where a catalog of that name was read, it now has the
+  kind of that catalog's other entries; otherwise it is still guessed by the
+  names, now with a warning.
+- A delay on a `SimulationTimeCondition` whose threshold is a parameter or
+  an expression is added to it as written: it used to be rounded to six
+  significant digits (`delay: 0.1234567` on `$t0` was `${t0 + 0.123457}`,
+  now `${t0 + 0.1234567}`).
+
+- **Re-import** an ssv2 scenario whose walkers' controllers give those
+  properties, whose catalog entries were not found, or whose time conditions
+  are delayed by such a delay, to get the new bounds, kinds and times; one
+  imported before keeps the old ones. A kind guessed by the names (`taken for a ... by its catalog entry's name`) is now a
+  warning, which `-q` prints and `--strict` does not count: give the catalog
+  (`--package`, `--catalog`) to have the kind read from it.
+
 ## An ssv2 import's Axles turn the ego as the front axle steers
 
 Without a `vehicle_info`, the ssv2 import used to give the ego's

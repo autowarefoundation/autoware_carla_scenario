@@ -85,7 +85,14 @@ from .tree import (
     read_file,
     read_text,
 )
-from .values import NUMERIC_TYPES, Parameter, Unsupported, Values, declarations
+from .values import (
+    NUMERIC_TYPES,
+    Parameter,
+    Unsupported,
+    Values,
+    declarations,
+    shifted,
+)
 
 if TYPE_CHECKING:
     from ..authoring.models import ConditionNode, Entity, ScenarioDocument
@@ -257,6 +264,10 @@ _GREATER = ("greater_than", "greater_than_or_equal")
 
 #: The elements a ScenarioObject's entity may be (its other child is its
 #: ObjectController).
+#: The limits ssv2 holds a walker to, by its controller's property, and the
+#: default of each (``SimulatorCore::applyAssignControllerAction``;
+#: ``DynamicConstraints.msg``).
+_WALKER_LIMITS = {"maxSpeed": 50.0, "maxAcceleration": 10.0, "maxDeceleration": 10.0}
 _ENTITY_OBJECTS = (
     "Vehicle",
     "Pedestrian",
@@ -622,6 +633,18 @@ class _Entity:
     node: Node  # the object element (Vehicle, Pedestrian, MiscObject)
     values: Values  # scoped to the catalog entry it came from
     autoware: bool = False
+    #: Its ``ObjectController``'s controller, inline or from a catalog.
+    controller: Optional[Node] = None
+
+
+@dataclass(frozen=True)
+class _EventAction:
+    """An event's ``Action`` as the document makes it: the source's node,
+    and the speed a pedestrian walks the route it gives at, where the event
+    also sets one (:meth:`_Translation._fold_walking_speed`)."""
+
+    node: Node
+    walking_speed: Optional[str] = None
 
 
 #: The parameter of each action type that gives its road user a lane offset
@@ -840,9 +863,8 @@ class _Translation:
         The braking bound is the scenario's own where it gives one -- the
         hardest ``Performance.maxDeceleration`` of that kind, which ssv2 holds
         each vehicle to -- and otherwise, as the lateral bound, the published
-        figure the editor's starter uses (JAMA Ver 4.0); a pedestrian's is
-        the fastest the scenario walks one, and ssv2's default deceleration
-        limit."""
+        figure the editor's starter uses (JAMA Ver 4.0); a pedestrian's are
+        :meth:`_pedestrian_bounds`."""
         from ..authoring.models import DocumentParameter  # noqa: PLC0415
         from ..authoring.starter import _vehicle_bounds  # noqa: PLC0415
 
@@ -854,26 +876,7 @@ class _Translation:
                 kinds.setdefault(e.kind, []).append(e)
         for kind, members in kinds.items():
             if kind == "pedestrian":
-                walking = [1.4] + [
-                    float(self.values.read(_absolute_speed(a)).value)
-                    for a in _walk(child(self.root, "Storyboard"), "PrivateAction")
-                    if _absolute_speed(a) is not None
-                    and _is_float(str(self.values.read(_absolute_speed(a)).value))
-                ]
-                bounds = [
-                    (
-                        "lateral_speed_max_mps",
-                        max(walking),
-                        "m/s",
-                        "The fastest the scenario walks a pedestrian",
-                    ),
-                    (
-                        "decel_max_mps2",
-                        10.0,
-                        "m/s^2",
-                        "ssv2's default deceleration limit",
-                    ),
-                ]
+                bounds = self._pedestrian_bounds(members)
             else:
                 decels = []
                 for e in members:
@@ -954,6 +957,94 @@ class _Translation:
                 )
             )
         return out
+
+    def _pedestrian_bounds(
+        self, walkers: Sequence[_Entity]
+    ) -> list[tuple[str, float, str, str]]:
+        """The pedestrians' bounds, as ``(setting, value, unit, description)``:
+        the limits ssv2 holds each walker to, which its controller's
+        ``maxSpeed``, ``maxAcceleration`` and ``maxDeceleration`` properties
+        give (``AssignControllerAction``, as ssv2 assigns the
+        ``ObjectController`` when it adds the walker), else ssv2's defaults
+        (50 m/s, 10 m/s^2, 10 m/s^2).
+
+        The lateral bound is the fastest the scenario walks one (1.4 m/s,
+        the framework's walking speed, where it gives none faster) held to
+        the largest ``maxSpeed``; the braking bound the hardest
+        ``maxDeceleration``; an acceleration bound is given only where a
+        controller gives ``maxAcceleration``. An unbounded limit (``INF``)
+        or one that cannot be read bounds nothing, as a vehicle's
+        ``Performance`` does not."""
+        walking = [1.4] + [
+            float(self.values.read(_absolute_speed(a)).value)
+            for a in _walk(child(self.root, "Storyboard"), "PrivateAction")
+            if _absolute_speed(a) is not None
+            and _is_float(str(self.values.read(_absolute_speed(a)).value))
+        ]
+        #: Each walker's limits, by property; the properties a controller gives.
+        limits: dict[str, list[float]] = {name: [] for name in _WALKER_LIMITS}
+        given: set[str] = set()
+        for e in walkers:
+            properties = {
+                self._safe_text(attr(p, "name")) or "": attr(p, "value")
+                for p in children(child(e.controller, "Properties"), "Property")
+            }
+            for name, default in _WALKER_LIMITS.items():
+                limit = default
+                if name in properties:
+                    try:
+                        read = self.values.number(properties[name])
+                    except (Unsupported, ValueError) as why:
+                        self.warn(
+                            f"Entities/{e.name}",
+                            f"its controller's {name} bounds nothing: {why}",
+                        )
+                    else:
+                        if math.isfinite(read) and read >= 0:
+                            limit = read
+                            given.add(name)
+                limits[name].append(limit)
+
+        def hardest(name: str) -> float:
+            return max(limits[name])
+
+        fastest = max(walking)
+        lateral = (
+            "lateral_speed_max_mps",
+            fastest,
+            "m/s",
+            "The fastest the scenario walks a pedestrian",
+        )
+        if "maxSpeed" in given and hardest("maxSpeed") < fastest:
+            lateral = (
+                "lateral_speed_max_mps",
+                hardest("maxSpeed"),
+                "m/s",
+                "The largest maxSpeed the scenario's pedestrian controllers give",
+            )
+        decel = (
+            ("decel_max_mps2", 10.0, "m/s^2", "ssv2's default deceleration limit")
+            if "maxDeceleration" not in given
+            else (
+                "decel_max_mps2",
+                hardest("maxDeceleration"),
+                "m/s^2",
+                "The hardest maxDeceleration the scenario's pedestrian controllers "
+                "give (ssv2's default 10 where one gives none)",
+            )
+        )
+        bounds = [lateral, decel]
+        if "maxAcceleration" in given:
+            bounds.append(
+                (
+                    "accel_max_mps2",
+                    hardest("maxAcceleration"),
+                    "m/s^2",
+                    "The hardest maxAcceleration the scenario's pedestrian "
+                    "controllers give (ssv2's default 10 where one gives none)",
+                )
+            )
+        return bounds
 
     def _declared(self) -> set[str]:
         return {name for name, _, _ in declarations(self.root)}
@@ -1078,10 +1169,9 @@ class _Translation:
             return entry[0] if entry else None
         return body if kind == "Controller" else None
 
-    def _is_autoware(self, scenario_object: Node) -> bool:
+    def _is_autoware(self, controller: Optional[Node]) -> bool:
         """ssv2's ``Controller::isAutoware``: a controller named ``Autoware``,
         or with the property ``isEgo``."""
-        controller = self._controller(scenario_object)
         if controller is None:
             return False
         if attr(controller, "name") == "Autoware":
@@ -1129,7 +1219,14 @@ class _Translation:
         from ..authoring.models import Entity, EntitySize  # noqa: PLC0415
 
         objects = children(child(self.root, "Entities"), "ScenarioObject")
-        egos = [attr(o, "name") or "" for o in objects if self._is_autoware(o)]
+        # Each object's controller, read once: one from a catalog that is not
+        # found is warned of once.
+        controllers = {id(o): self._controller(o) for o in objects}
+        egos = [
+            attr(o, "name") or ""
+            for o in objects
+            if self._is_autoware(controllers[id(o)])
+        ]
         names = [attr(o, "name") or "" for o in objects]
         ego = egos[0] if egos else ("ego" if "ego" in names else None)
         if len(egos) > 1:
@@ -1167,7 +1264,7 @@ class _Translation:
                     body, values = entry
                     kind = catalog_kind
                 else:
-                    kind = self._guess_kind(body, path)
+                    kind = self._catalog_kind(body, path)
                     body = {}
             if kind not in ("Vehicle", "Pedestrian", "MiscObject"):
                 self.error(
@@ -1236,7 +1333,13 @@ class _Translation:
                 self.info(path, "a misc object is a prop: placed, never moved")
             model = Entity(**fields)
             self.entities[name] = _Entity(
-                name, entity_id, str(model.kind), body, values, autoware
+                name,
+                entity_id,
+                str(model.kind),
+                body,
+                values,
+                autoware,
+                controllers[id(o)],
             )
             self.models[entity_id] = model
 
@@ -1318,8 +1421,20 @@ class _Translation:
             )
         return fields
 
-    def _guess_kind(self, reference: Node, path: str) -> str:
-        words = f"{attr(reference, 'catalogName', '')} {attr(reference, 'entryName', '')}".lower()
+    def _catalog_kind(self, reference: Node, path: str) -> str:
+        """The kind of the entity a catalog reference whose entry is not
+        found places: that of its catalog's other entries, where the catalog
+        was read (from any of the scenario's catalog locations or the
+        catalog files given), else a guess by the names, warned of."""
+        catalog = self.values.text(attr(reference, "catalogName"))
+        kinds = self.catalogs.kinds(catalog) & set(_ENTITY_OBJECTS)
+        if len(kinds) == 1:
+            (kind,) = kinds
+            self.info(
+                path, f"taken for a {kind}: the kind of catalog {catalog}'s entries"
+            )
+            return kind
+        words = f"{catalog} {self.values.text(attr(reference, 'entryName'))}".lower()
         guess = (
             "Pedestrian"
             if "pedestrian" in words or "walker" in words
@@ -1327,7 +1442,12 @@ class _Translation:
             if "misc" in words or "obstacle" in words
             else "Vehicle"
         )
-        self.info(path, f"taken for a {guess} by its catalog entry's name")
+        why = (
+            f"catalog {catalog} holds {' and '.join(sorted(kinds))} entries"
+            if kinds
+            else f"catalog {catalog} is not read"
+        )
+        self.warn(path, f"{why}: taken for a {guess} by its catalog entry's name")
         return guess
 
     def _ego_id(self) -> Optional[str]:
@@ -2440,18 +2560,19 @@ class _Translation:
         if self._no_op_event(event, trigger, path, event_name, full_name):
             return
         ids: list[str] = []
-        for named in self._fold_walking_speed(children(event, "Action"), actors, path):
-            label = attr(named, "name") or event_name or "event"
+        for action in self._fold_walking_speed(children(event, "Action"), actors, path):
+            name = attr(action.node, "name")
+            label = name or event_name or "event"
             made = self._event_action(
-                named,
+                action,
                 actors,
                 trigger,
-                f"{path}/Action[{attr(named, 'name') or ''}]",
+                f"{path}/Action[{name or ''}]",
                 label,
             )
             ids += made
-            if attr(named, "name"):
-                self.action_ids.setdefault(attr(named, "name") or "", []).extend(made)
+            if name:
+                self.action_ids.setdefault(name, []).extend(made)
         self.event_ids.setdefault(event_name, []).extend(ids)
         if full_name:
             self.event_ids.setdefault(full_name, []).extend(ids)
@@ -2493,7 +2614,7 @@ class _Translation:
 
     def _fold_walking_speed(
         self, actions: list[Node], actors: list[str], path: str
-    ) -> list[Node]:
+    ) -> list[_EventAction]:
         """A pedestrian has no speed action: its walking speed is its route's.
         A speed in an event that also routes the (pedestrian) actors becomes
         that route's ``walking_speed``."""
@@ -2501,7 +2622,7 @@ class _Translation:
             (e := self.entities.get(a)) is None or e.kind != "pedestrian"
             for a in actors
         ):
-            return actions
+            return [_EventAction(a) for a in actions]
         speeds = [a for a in actions if _absolute_speed(a) is not None]
         routes = [
             a
@@ -2509,27 +2630,27 @@ class _Translation:
             if _walk(a, "AcquirePositionAction") or _walk(a, "AssignRouteAction")
         ]
         if len(speeds) != 1 or not routes:
-            return actions
+            return [_EventAction(a) for a in actions]
         speed = _absolute_speed(speeds[0])
-        out = []
-        for a in actions:
-            if a is speeds[0]:
-                continue
-            if any(a is r for r in routes):
-                a = {**a, "__walking_speed": speed}
-            out.append(a)
+        out = [
+            _EventAction(a, speed if any(a is r for r in routes) else None)
+            for a in actions
+            if a is not speeds[0]
+        ]
         self.info(path, "the pedestrian's speed is its route's walking speed")
         return out
 
     def _event_action(
         self,
-        named: Node,
+        action: _EventAction,
         actors: list[str],
         trigger: Optional["ConditionNode"],
         path: str,
         label: str,
     ) -> list[str]:
-        kind, body = choice({k: v for k, v in named.items() if not k.startswith("__")})
+        named = action.node
+        walking = action.walking_speed
+        kind, body = choice(named)
         if kind == "UserDefinedAction":
             command = child(body, "CustomCommandAction")
             command_type = self._safe_text(attr(command, "type")) or ""
@@ -2559,14 +2680,16 @@ class _Translation:
             entity_action = child(body, "EntityAction")
             if entity_action is not None:
                 entity = self._safe_text(attr(entity_action, "entityRef"))
-                made = self._add(named, entity, trigger, path, label)
+                made = self._add(
+                    named, entity, trigger, path, label, walking_speed=walking
+                )
                 return [made] if made else []
-            made = self._add(named, None, trigger, path, label)
+            made = self._add(named, None, trigger, path, label, walking_speed=walking)
             return [made] if made else []
         made_ids = []
         targets: list[Optional[str]] = list(actors) or [None]
         for actor in targets:
-            made = self._add(named, actor, trigger, path, label)
+            made = self._add(named, actor, trigger, path, label, walking_speed=walking)
             if made:
                 made_ids.append(made)
         return made_ids
@@ -2609,6 +2732,7 @@ class _Translation:
         name: str,
         *,
         phase: str = "pre_tick",
+        walking_speed: Optional[str] = None,
     ) -> Optional[str]:
         from ..authoring._builders_generated import OVERRIDING_ACTIONS  # noqa: PLC0415
         from ..authoring.models import ActionNode  # noqa: PLC0415
@@ -2636,7 +2760,9 @@ class _Translation:
                     )
                     return None
             simplified = _simplify(trigger)
-            type_, params, gates = self._action(action, actor, path, simplified)
+            type_, params, gates = self._action(
+                action, actor, path, simplified, walking_speed=walking_speed
+            )
         except Unsupported as why:
             self.error(path, f"left out: {why}")
             return None
@@ -2692,10 +2818,14 @@ class _Translation:
         actor: Optional[str],
         path: str,
         trigger: Optional["ConditionNode"] = None,
+        *,
+        walking_speed: Optional[str] = None,
     ) -> tuple[str, dict[str, Any], list[Any]]:
+        """The document action *action* is: its type, parameters and the
+        conditions it advances on. *walking_speed* is the speed a pedestrian
+        walks a route at (:class:`_EventAction`)."""
         v = self.values
-        walking_speed = action.get("__walking_speed")
-        kind, body = choice({k: x for k, x in action.items() if not k.startswith("__")})
+        kind, body = choice(action)
         if kind == "PrivateAction":
             kind, body = choice(body)
         entity = self.entities.get(actor or "")
@@ -3181,11 +3311,8 @@ class _Translation:
         if node.type == "elapsed_time" and str(node.params.get("rule", "")).startswith(
             "greater"
         ):
-            duration = node.params["duration_seconds"]
-            node.params["duration_seconds"] = (
-                f"${{{duration[2:-1]} + {delay:g}}}"
-                if isinstance(duration, str)
-                else duration + delay
+            node.params["duration_seconds"] = shifted(
+                node.params["duration_seconds"], delay
             )
             return node
         self.warn(
