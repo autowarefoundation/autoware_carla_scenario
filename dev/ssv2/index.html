@@ -2826,6 +2826,10 @@ document opens as a draft, and a dialog lists what the conversion said of each.<
 <td><code>turn_indicator</code></td>
 </tr>
 <tr>
+<td><code>RelativeDistanceCondition</code></td>
+<td><code>entity_distance</code>: in the <code>lane</code> coordinate system along the road (<code>measure: lane</code>), between the boxes with <code>freespace</code> (<code>edge_to_edge</code>: each box's reach along the way the triggering entity faces comes off, as for a <code>RelativeClearanceCondition</code>)</td>
+</tr>
+<tr>
 <td><code>RelativeClearanceCondition</code> without a <code>RelativeLaneRange</code></td>
 <td><code>relative_clearance</code>: its <code>EntityRef</code>s, or without them every entity but the triggering ones, props too (with none, it holds), kept clear <code>distanceForward</code> ahead and <code>distanceBackward</code> behind along the road (<code>INF</code>: all the way), between the boxes with <code>freeSpace</code></td>
 </tr>
@@ -2877,8 +2881,11 @@ document opens as a draft, and a dialog lists what the conversion said of each.<
   ssv2 keeps it. A lane change ends at its <code>targetLaneOffset</code>
   (<code>target_lane_offset_m</code>; 0, the new lane's centre, for one that kept an
   offset and gives none), and a <code>TeleportAction</code> during the run at the place's
-  offset (<code>lane_offset_m</code>). An ego no Autoware drives keeps one only along a
-  route; an ego Autoware drives and pedestrians are given none.</li>
+  offset (<code>lane_offset_m</code>; 0 for one that kept an offset). A road user keeps
+  an offset from its spawn, and from any action that gives it one: a lane
+  change's <code>targetLaneOffset</code> or a teleport off the centre, which the
+  TrafficManager keeps until it is given another. An ego no Autoware drives
+  keeps one only along a route; an ego Autoware drives and pedestrians are given none.</li>
 <li>A <code>ReachPositionCondition</code> at a <code>LanePosition</code> off the centreline (<code>offset</code>)
   is a <code>distance</code> to that point (its <code>t</code>), the straight-line distance ssv2
   measures: not whether the entity is on that lanelet near it, which an entity
@@ -3106,7 +3113,7 @@ lane. From there it drives the lanes it drives in ssv2.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 12:45:15 UTC"><span class="timeago" datetime="2027-01-01T12:45:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 12:45:15 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 14:19:17 UTC"><span class="timeago" datetime="2027-01-01T14:19:17+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 14:19:17 UTC">2027-01-01</span>
   </span>
 
     
