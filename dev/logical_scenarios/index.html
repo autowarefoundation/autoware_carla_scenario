@@ -3945,6 +3945,12 @@ A full example, using every feature this page describes:</p>
 <td>Give each case of a match the kerb's largest distance from the route's centreline (m), over the route's first segment from the ego's spawn to the segment's end, outside junctions, as <code>scenario.route.kerb_offset_m</code>: the kerb a <code>roadside</code> pose finds, measured at each point of the map's centrelines there. <code>sweep.relations</code> can read it, as <a href="#sweep">below</a>: how far across the ego has to move to pass a vehicle stopped at the kerb, say. A match with no kerb to measure there is skipped. The key is left out of the case's draws' seed and of the scenario hash.</td>
 </tr>
 <tr>
+<td><code>speed_limit</code></td>
+<td>bool</td>
+<td><code>false</code></td>
+<td>Give each case of a match the lowest posted speed limit (km/h) of the road the ego starts on, as <code>scenario.route.speed_limit_kmh</code>, so <code>sweep.relations</code> can bound the ego's initial speed case by case: <code>ve_ms * 3.6 &lt;= scenario.route.speed_limit_kmh</code>. This takes the place of a first segment's <code>speed_limit: {min: ...}</code>, which drops every slower road, such as the quiet streets where the unsignalised crossroads are. The stretch runs from the ego's spawn along the route's first segment. It stops at the first junction lanelet past the spawn, or else at the segment's end. It takes every route lanelet it overlaps, including the one the ego spawns on (a junction lanelet too), plus the lanelet the ego spawns on when <code>ego_spawn_d_lane</code> puts it beside the route. Why only this stretch: an ego that starts faster than the limit where it starts has to brake hard at once, and fails its deceleration requirement whatever it does. A lower limit further on (a junction's turn, the street after it) it reaches with room to slow down. A limit is read as a segment's <code>speed_limit</code> range reads it: Lanelet2's <code>speed_limit</code> tag, a number with or without <code>km/h</code>. A lanelet with no tag sets no bound. A match with no tagged lanelet on the stretch is skipped. A relation can read no unbounded value, and a run there falls back to the simulator's own limit, which the search cannot see. The key is left out of the case's draws' seed and of the scenario hash.</td>
+</tr>
+<tr>
 <td><code>anchors</code></td>
 <td>list or null</td>
 <td><code>null</code></td>
@@ -4032,7 +4038,7 @@ approach lanes, as the flare into a pocket does,
 <tr>
 <td><code>speed_limit</code></td>
 <td><code>{min, max}</code> (km/h)</td>
-<td>The speed limit (Lanelet2's <code>speed_limit</code>) of every lanelet of the segment that has one; a lanelet without one holds any range. An ego that starts at a speed (<code>initial_speed_kmh</code>) needs a first segment with <code>speed_limit: {min: &lt;that speed&gt;}</code>: put on a slower road, it must brake to the limit at once.</td>
+<td>The speed limit (Lanelet2's <code>speed_limit</code>) of every lanelet of the segment that has one; a lanelet without one holds any range. An ego that starts at a speed (<code>initial_speed_kmh</code>) must not start on a slower road, or it has to brake to the limit at once. A first segment with <code>speed_limit: {min: &lt;that speed&gt;}</code> avoids that, but drops every slower road. To keep them, set the search's own <code>speed_limit: true</code> instead and bound the speed per case by a relation (<code>ve_ms * 3.6 &lt;= scenario.route.speed_limit_kmh</code>).</td>
 </tr>
 </tbody>
 </table>
@@ -7216,7 +7222,7 @@ hand-written scenario using them is checked by the <a href="../typecheck/">stati
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 16:48:51 UTC"><span class="timeago" datetime="2027-01-01T16:48:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 16:48:51 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 18:57:10 UTC"><span class="timeago" datetime="2027-01-01T18:57:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 18:57:10 UTC">2027-01-01</span>
   </span>
 
     
