@@ -208,7 +208,7 @@ postures:
   lying_supine:
     description: Lying on its back, face up ...
     bones:
-      crl_spine__C: [0, 180]   # the spine lies back along the ground
+      crl_spine__C: [-15, 180] # the spine lies back, pitched down onto the ground
       crl_thigh__L: [0, 0]     # the legs forward
       crl_thigh__R: [0, 0]
 ```
@@ -256,7 +256,16 @@ A posture is a motion of one frame, and `HoldPostureAction` is a
     never lies down), handed back to its animation, and does what the card
     says. The validator does not catch this: which control domains a card
     takes is known only to the runtime action, not to the card's spec, so it
-    is reported when the run reaches it.
+    is reported when the run reaches it. In a Python scenario the order the
+    actions are registered in still counts: an overriding walk registered
+    before the pedestrian ticks first on the first tick, and conflicts.
+
+    A card that sets the pedestrian walking and hands its control back before
+    the first tick -- an init-phase Walk Straight, or a spawn that brings it
+    in at a speed -- does not conflict: the posture takes the pedestrian on
+    the first tick and waits for it to stand, which a walker left walking
+    never does, so the posture never shows (and no warning is given). Bring a
+    pedestrian that holds a posture in standing.
 
 !!! warning "Its bounding box stays a standing one"
     Only the mesh is posed: the walker actor, its capsule and its bounding
