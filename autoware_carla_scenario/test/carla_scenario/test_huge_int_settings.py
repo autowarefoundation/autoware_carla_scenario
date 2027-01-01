@@ -1,8 +1,9 @@
 """A setting outside the actions, the conditions and the entities -- a ray's
 range, a LiDAR's, the HILS LiDAR's revolution, a route's range, a road user's
-spread, a tick multiple, the trajectory follower's pursuit origin -- refuses an int too large for a float (``10**400``)
-with the ``ValueError`` it gives an infinity (#4576): ``math.isfinite`` or a
-division raised a bare ``OverflowError``, naming no setting.
+spread, a tick multiple, the trajectory follower's pursuit origin -- refuses an
+int too large for a float (``10**400``) with the ``ValueError`` it gives an
+infinity (#4576): ``math.isfinite`` or a division raised a bare
+``OverflowError``, naming no setting.
 """
 
 from __future__ import annotations
