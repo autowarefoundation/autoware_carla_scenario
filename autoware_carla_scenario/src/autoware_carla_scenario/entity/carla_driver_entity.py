@@ -1836,6 +1836,12 @@ def _route_lanelets(
         mm = MapManager.get_instance()
         origin = to_lanelet2(start)
         try:
+            origin = _on_a_road(origin, mm)
+        except Exception:  # noqa: BLE001 -- routed from where it is, as before
+            logger.debug(
+                "Could not find the road beside the ego's start", exc_info=True
+            )
+        try:
             across = _across_at_once(origin, via[0] if via else goal, mm)
         except Exception:  # noqa: BLE001 -- routed as before, the change made later
             logger.debug("Could not route the ego across at once", exc_info=True)
@@ -1881,6 +1887,62 @@ def _roads_of(lanelet_ids: List[int]) -> Optional[Set[str]]:
 #: How far ahead of the ego (metres) the route lanelet beside it is routed
 #: through, for an ego spawned beside its route (:func:`_across_at_once`).
 _ACROSS_AHEAD_M = 1.0
+
+
+def _on_a_road(origin: "Lanelet2Pose", mm: Any) -> "Lanelet2Pose":
+    """*origin*, or, where the routing graph has no way on from its lanelet
+    -- a road shoulder, which the traffic rules give no vehicle passage
+    along -- the point abreast of it on the road lanelet beside it, which
+    the route then starts from.
+
+    An ego that starts parked on a shoulder had no lane route to its goal
+    at all: the road ahead took the first way at every fork, never ending
+    at the goal. From the lane beside it the route is one it is a lane off,
+    as a mission planner plans it, and the policy signals and pulls out
+    onto it (:func:`_from_the_route_lane`). The lanelet beside is the one
+    sharing the shoulder's left or right bound, else the nearest within
+    :data:`_ONTO_THE_ROAD_M`; *origin* itself when there is none.
+    """
+    import lanelet2  # noqa: PLC0415
+
+    from ..coordinate import Lanelet2Pose  # noqa: PLC0415
+
+    layer = mm.lanelet_map.laneletLayer
+    passable = mm.routing_graph.passableLaneletSubmap().laneletLayer
+    if passable.exists(int(origin.lanelet_id)):
+        return origin
+    here = layer[origin.lanelet_id]
+    geometry = lanelet2.geometry
+    point = geometry.interpolatedPointAtDistance(
+        geometry.to2D(here.centerline), float(origin.s)
+    )
+    bounds = {abs(int(here.leftBound.id)), abs(int(here.rightBound.id))}
+    beside = [
+        lanelet
+        for lanelet in passable
+        if bounds & {abs(int(lanelet.leftBound.id)), abs(int(lanelet.rightBound.id))}
+    ]
+    if not beside:
+        beside = [
+            lanelet
+            for distance, lanelet in geometry.findNearest(passable, point, 1)
+            if distance <= _ONTO_THE_ROAD_M
+        ]
+    if not beside:
+        return origin
+    road = min(
+        beside, key=lambda lanelet: geometry.distance(geometry.to2D(lanelet), point)
+    )
+    line = geometry.to2D(road.centerline)
+    s = min(
+        max(geometry.toArcCoordinates(line, point).length, 0.0), geometry.length(line)
+    )
+    return Lanelet2Pose(lanelet_id=int(road.id), s=s)
+
+
+#: How far (metres) off a shoulder the road lanelet its route starts from
+#: may be, when none shares a bound with it (:func:`_on_a_road`).
+_ONTO_THE_ROAD_M = 5.0
 
 
 def _across_at_once(

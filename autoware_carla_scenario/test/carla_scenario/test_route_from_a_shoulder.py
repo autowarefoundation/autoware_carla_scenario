@@ -1,0 +1,91 @@
+"""An ego that starts on a road shoulder is routed from the road beside it."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from autoware_carla_scenario.coordinate import Lanelet2Pose
+from autoware_carla_scenario.coordinate.map_manager import create_routing_graph
+from autoware_carla_scenario.entity.carla_driver_entity import _on_a_road
+from autoware_carla_scenario.odd.route_plan import (
+    PlannedRoute,
+    RouteError,
+    route_lanelets,
+)
+
+
+def _map(shoulder_gap: float) -> tuple[Any, dict[str, int]]:
+    """A road along x in two lanelets (x 0-30, 30-60) and a shoulder left of
+    the first, 2.5 m wide: sharing its left bound, or *shoulder_gap* metres
+    off it; and a shoulder far off (y 40)."""
+    import lanelet2
+    from lanelet2.core import Lanelet, LineString3d, Point3d, getId
+
+    def bound(y: float, x0: float, x1: float) -> LineString3d:
+        return LineString3d(
+            getId(), [Point3d(getId(), x0, y, 0.0), Point3d(getId(), x1, y, 0.0)]
+        )
+
+    left, right = bound(1.5, 0.0, 30.0), bound(-1.5, 0.0, 30.0)
+    first = Lanelet(getId(), left, right)
+    second = Lanelet(
+        getId(),
+        LineString3d(getId(), [left[-1], Point3d(getId(), 60.0, 1.5, 0.0)]),
+        LineString3d(getId(), [right[-1], Point3d(getId(), 60.0, -1.5, 0.0)]),
+    )
+    inner = left if shoulder_gap == 0.0 else bound(1.5 + shoulder_gap, 0.0, 30.0)
+    shoulder = Lanelet(getId(), bound(4.0 + shoulder_gap, 0.0, 30.0), inner)
+    far = Lanelet(getId(), bound(42.5, 0.0, 30.0), bound(40.0, 0.0, 30.0))
+    for lanelet, subtype in (
+        (first, "road"),
+        (second, "road"),
+        (shoulder, "road_shoulder"),
+        (far, "road_shoulder"),
+    ):
+        lanelet.attributes["subtype"] = subtype
+        lanelet.attributes["one_way"] = "yes"
+        lanelet.attributes["location"] = "urban"
+    lanelets = [first, second, shoulder, far]
+    return lanelet2.core.createMapFromLanelets(lanelets), {
+        name: int(lanelet.id)
+        for name, lanelet in zip(("first", "second", "shoulder", "far"), lanelets)
+    }
+
+
+def _mm(lanelet_map: Any) -> Any:
+    return SimpleNamespace(
+        lanelet_map=lanelet_map, routing_graph=create_routing_graph(lanelet_map)
+    )
+
+
+@pytest.mark.parametrize("gap", [0.0, 1.0])
+def test_an_ego_on_a_shoulder_is_routed_from_the_road_beside_it(gap: float) -> None:
+    lanelet_map, ids = _map(gap)
+    mm = _mm(lanelet_map)
+    start = Lanelet2Pose(lanelet_id=ids["shoulder"], s=12.0)
+    goal = Lanelet2Pose(lanelet_id=ids["second"], s=10.0)
+    # From the shoulder itself, which no vehicle is routed along, there is
+    # no route at all.
+    with pytest.raises(RouteError):
+        route_lanelets(
+            PlannedRoute(start=start, goal=goal, via=[]), lanelet_map, mm.routing_graph
+        )
+    road = _on_a_road(start, mm)
+    assert road.lanelet_id == ids["first"]
+    assert road.s == pytest.approx(12.0)
+    route = route_lanelets(
+        PlannedRoute(start=road, goal=goal, via=[]), lanelet_map, mm.routing_graph
+    )
+    assert [int(lanelet.id) for lanelet in route] == [ids["first"], ids["second"]]
+
+
+def test_an_ego_on_a_road_or_on_a_shoulder_off_any_road_keeps_its_start() -> None:
+    lanelet_map, ids = _map(0.0)
+    mm = _mm(lanelet_map)
+    on_road = Lanelet2Pose(lanelet_id=ids["first"], s=5.0)
+    assert _on_a_road(on_road, mm) is on_road
+    far = Lanelet2Pose(lanelet_id=ids["far"], s=5.0)
+    assert _on_a_road(far, mm) is far
