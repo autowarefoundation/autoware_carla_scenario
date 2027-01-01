@@ -1245,6 +1245,13 @@ config interpolates (`ends: [${scenario.road_m}, 500]`), or one of a list it
 interpolates, reads as a key the config interpolates does (above): the case's
 resolved value, and refused when interpolated from a key a distribution draws.
 
+The case's timeout, `scenario.timeout_seconds`, is a value of the case too:
+the route search's `timeout` for the match where it sets one, else the
+document's own `timeout_seconds` (the export writes it in `sweep.defaults`
+when a relation reads it). A road user too slow to clear within the run --
+the ego waits for it, rightly, and the run times out -- is kept out by a
+relation over it: `40 / scenario.params.vr_ms <= scenario.timeout_seconds`.
+
 For each case:
 
 1. Z3 checks that the relations can hold with the case's values and within
