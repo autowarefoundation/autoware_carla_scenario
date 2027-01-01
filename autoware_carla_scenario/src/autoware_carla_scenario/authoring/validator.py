@@ -3723,7 +3723,11 @@ def _check_document_sweep(
         parse_relation,
         parse_term,
     )
-    from ..route.model import KERB_OFFSET_KEY, SEGMENT_ENDS_KEY  # noqa: PLC0415
+    from ..route.model import (  # noqa: PLC0415
+        KERB_OFFSET_KEY,
+        SEGMENT_ENDS_KEY,
+        SPEED_LIMIT_KEY,
+    )
     from ..sweeper.expand import TIMEOUT_KEY  # noqa: PLC0415
 
     sweep = document.sweep
@@ -3814,11 +3818,11 @@ def _check_document_sweep(
     # a tag may read beside the parameters: measured on the map, so the
     # points below, laid out without one, leave the relations that read
     # them unjudged (the expansion judges them on each match's cases).
-    matched = (
-        {KERB_OFFSET_KEY}
-        if document.route is not None and document.route.kerb_offset
-        else set()
-    )
+    matched: set[str] = set()
+    if document.route is not None and document.route.kerb_offset:
+        matched.add(KERB_OFFSET_KEY)
+    if document.route is not None and document.route.speed_limit:
+        matched.add(SPEED_LIMIT_KEY)
     # Where each of the match's segments ends (scenario.route.segment_ends,
     # an element per segment, #4551): a relation keeps a drawn distance
     # within the road the case's route found.

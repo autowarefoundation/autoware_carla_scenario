@@ -59,6 +59,7 @@ __all__ = [
     "JunctionSegmentSpec",
     "KERB_OFFSET_KEY",
     "SEGMENT_ENDS_KEY",
+    "SPEED_LIMIT_KEY",
     "KERB_PASS",
     "KERB_SIDE",
     "PASS_SIDES",
@@ -1147,6 +1148,11 @@ KERB_PASS = "kerb_pass"
 #: (:attr:`RouteSearchSpec.kerb_offset`).
 KERB_OFFSET_KEY = "scenario.route.kerb_offset_m"
 
+#: The case key a route search with ``speed_limit`` gives each case of a
+#: match the lowest posted speed limit (km/h) of the road the ego starts on
+#: under (:attr:`RouteSearchSpec.speed_limit`).
+SPEED_LIMIT_KEY = "scenario.route.speed_limit_kmh"
+
 #: The case key a route match gives each case where each of its segments
 #: ends, metres from the route's start (:meth:`RouteMatch.to_config`): a
 #: relation reads one element, ``scenario.route.segment_ends[i]`` (#4551).
@@ -1386,6 +1392,15 @@ class RouteSearchSpec:
             ``scenario.route.kerb_offset_m`` (:data:`KERB_OFFSET_KEY`): a
             value ``sweep.relations`` can read, such as how far across the
             ego has to move to pass a vehicle stopped at the kerb.
+        speed_limit: Whether each case of a match is given the lowest
+            posted speed limit (km/h) of the road the ego starts on, from its
+            spawn along the route's first segment to the first junction or
+            the segment's end (:func:`~.positions.start_speed_limit_kmh`),
+            as ``scenario.route.speed_limit_kmh`` (:data:`SPEED_LIMIT_KEY`):
+            what ``sweep.relations`` bound the ego's initial speed by, in
+            place of a first segment's ``speed_limit`` range that drops
+            every slower road.  A match with no posted limit there is
+            skipped.
         anchors: The anchors whose route s needs the map
             (:func:`anchor_needs_map`) that the scenario's actions,
             conditions and assertions read
@@ -1415,6 +1430,7 @@ class RouteSearchSpec:
     ego_wheelbase_m: Optional[float] = None
     ego_wheel_tread_m: Optional[float] = None
     kerb_offset: bool = False
+    speed_limit: bool = False
     anchors: tuple[str, ...] = ()
 
     @property
@@ -1499,6 +1515,7 @@ _SEARCH_KEYS = {
     "ego_wheelbase_m",
     "ego_wheel_tread_m",
     "kerb_offset",
+    "speed_limit",
     "anchors",
 }
 
@@ -1540,6 +1557,7 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
     ego_width = _ego_width(raw.get("ego_width_m"))
     turning = _ego_turning(raw)
     kerb_offset = raw.get("kerb_offset")
+    speed_limit = raw.get("speed_limit")
     return RouteSearchSpec(
         segments=segments,
         ego_spawn_s=spawn_s,
@@ -1564,6 +1582,9 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
         kerb_offset=False
         if kerb_offset is None
         else check_flag("kerb_offset", kerb_offset),
+        speed_limit=False
+        if speed_limit is None
+        else check_flag("speed_limit", speed_limit),
         anchors=_parse_search_anchors(raw.get("anchors")),
     )
 

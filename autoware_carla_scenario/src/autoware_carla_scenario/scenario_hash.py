@@ -48,9 +48,10 @@ concrete case's picks are already resolved into its config, so
 nothing simulated, and leaves the hash as it was (#2676).
 
 Nor is :data:`SCENARIO_RECORD_SETTINGS` -- ``scenario.case_tags``,
-``scenario.route.case_count``, ``scenario.route.drawn_params`` and
-``scenario.route.kerb_offset_m`` (what a route search measured on the match
-for its relations, which the match pins) -- which a
+``scenario.route.case_count``, ``scenario.route.drawn_params``,
+``scenario.route.kerb_offset_m`` and ``scenario.route.speed_limit_kmh``
+(what a route search measured on the match for its relations, which the
+match pins) -- which a
 declarative run only logs and records beside its gate case: an expansion
 rewrites ``case_count`` (how many cases it found) into every case, so a
 sweep's grid grown by a value leaves its cases' hashes as they were, and
@@ -215,6 +216,10 @@ SCENARIO_RECORD_SETTINGS: tuple[tuple[str, ...], ...] = (
     # sweep's relations (route.model.KERB_OFFSET_KEY): the match, which the
     # route's other keys pin, says it, and a run never reads it.
     ("route", "kerb_offset_m"),
+    # The speed limit a route search reads off the road the ego starts on,
+    # for its sweep's relations (route.model.SPEED_LIMIT_KEY): the match
+    # says it too, and a run never reads it.
+    ("route", "speed_limit_kmh"),
 )
 
 #: The ``scenario`` settings that, like :data:`MAP_SWEEP_SETTINGS`, hold the
