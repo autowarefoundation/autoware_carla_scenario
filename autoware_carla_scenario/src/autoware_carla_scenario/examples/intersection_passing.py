@@ -101,15 +101,17 @@ def _is_junction_lanelet(lanelet_id: int) -> bool:
 
 
 def _junction_turn(lanelet_id: int) -> Optional[str]:
-    """The lanelet's ``turn_direction`` tag as the map has it (``"left"``,
-    ``"right"``, ``"straight"``), or ``None`` for an untagged lanelet
-    (:func:`~autoware_carla_scenario.lanelet_junction.is_junction_lanelet`
-    reads a tagged one as in a junction)."""
+    """A junction lanelet's ``turn_direction`` tag as the map has it
+    (``"left"``, ``"right"``, ``"straight"``), or ``None`` for a lanelet in
+    no junction (:func:`_is_junction_lanelet`): an untagged one, or a turn
+    pocket or its flare before the junction, tagged for the blinker (#3083)
+    -- so the run the turn is checked on starts where the indicator checks
+    measure from."""
+    if not _is_junction_lanelet(lanelet_id):
+        return None
     attributes = (
         MapManager.get_instance().lanelet_map.laneletLayer[lanelet_id].attributes
     )
-    if TURN_DIRECTION_TAG not in attributes:
-        return None
     return str(attributes[TURN_DIRECTION_TAG])
 
 
@@ -133,8 +135,9 @@ def check_turn_matches_route(
     The ego drives ``expected_route_lanelet_ids`` (#4617), so
     ``turn_direction`` -- what the indicator checks judge the turn by -- has
     to be the movement of the junction it takes first: the route's first run
-    of consecutive tagged lanelets (*junction_tag* reads a lanelet's
-    ``turn_direction`` tag, ``None`` for an untagged one), the one those
+    of consecutive junction lanelets (*junction_tag* reads a junction
+    lanelet's ``turn_direction`` tag, ``None`` for a lanelet in no junction:
+    an untagged one, or a turn pocket tagged for the blinker), the one those
     checks measure from.  A junction may be drawn as a chain of tagged
     lanelets -- a short ``straight`` one into the ``right`` one that turns,
     say -- so the run's movement is what *run_movement* reads off the whole
@@ -146,7 +149,7 @@ def check_turn_matches_route(
     indicator check off.  A ``mixed`` run, turning both ways, is no movement
     ``turn_direction`` can name, and is refused.  ``None`` names no movement,
     and no check judges one, so it is never refused; nor is a route with no
-    tagged lanelet, which names no movement to compare against (logged).
+    junction lanelet, which names no movement to compare against (logged).
 
     Raises:
         ValueError: If *turn_direction* is not the run's movement, or the run
@@ -165,9 +168,8 @@ def check_turn_matches_route(
             break
     if not run:
         logger.info(
-            "scenario.expected_route_lanelet_ids %s has no lanelet with a "
-            "turn_direction tag: turn_direction %r is not checked against the "
-            "map",
+            "scenario.expected_route_lanelet_ids %s has no junction lanelet: "
+            "turn_direction %r is not checked against the map",
             ids,
             turn_direction,
         )

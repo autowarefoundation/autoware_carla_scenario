@@ -2270,48 +2270,6 @@ each other but not always lane for lane (two lane-change neighbours on the
 Lanelet2 map can be the single lanes of two OpenDRIVE roads), so there the
 route check and the run can disagree.
 
-### Turn pockets
-
-Autoware tags a turn pocket or turn-only lane before an intersection with
-`turn_direction` too, for the blinker, as it tags the lanelets inside the
-intersection. So a tagged lanelet is an **approach lane**, before the
-junction, when
-
-- it runs abreast of an untagged lane: one of its neighbours (`left`/`right`,
-  else `adjacentLeft`/`adjacentRight`) lacks the tag -- a pocket; or
-- it leads only into approach lanes: every lanelet following it (one at
-  least) is one -- the flare a pocket forks off its lane through, which
-  shares no bound with a lane and so has no neighbour.
-
-The second is applied upstream, along the predecessors, to the least fixed
-point: every way on from the lanelet must reach a pocket, so a tagged
-lanelet that leads into a junction lanelet too, or into a loop of tagged
-lanelets, stays in the junction. It reads at most 64 tagged lanelets on
-(`lanelet_junction.MAX_APPROACH_LANELETS`), in id order; those beyond count
-as junction lanelets, and the answer is the same whatever order lanelets are
-asked in. Every other tagged lanelet is a **junction lanelet** (#3083).
-
-On an approach lane `in_junction` reads false, `junction_type` nothing, and
-`lane_count` counts it with the lanes beside it, as they count it (a flare,
-beside none, counts 1). The neighbour rule looks one lane to either side and
-no further: a second pocket abreast of the first, beside no untagged lane,
-stays a junction lanelet unless it leads only into approach lanes, and the
-lane count of the lanes beside it stops at it. The rule reads the lanelet
-and what follows it, not what precedes it: an approach lane between two
-junction lanelets -- one a short junction lanelet leads into, with a lane of
-the road beside it -- reads as road between two junctions, and so does a
-tagged lanelet between two untagged ones.
-
-On the nishishinjuku fixture map, 14 of the 387 tagged lanelets are approach
-lanes: 11 pockets (554, 124229, 3002095, 3002108, 3002114, 3002116, 3002118,
-3002131, 3002133, 3002137, 3002161) and 3 flares -- 3002122, which forks off
-3002113 into the pocket 3002118; 3002162, off 3002156 into 3002161; and
-3002021, between the pockets 3002131 and 3002133. 3002133 (4.1 m), before
-the junction lanelet 3002083, is a pocket beside an untagged lane; 124229
-lies between the untagged 474 and 124214 and is road between them. On the
-way 3002113, 3002122, 3002118, 425, `in_junction` reads false until the
-junction lanelet 425.
-
 The report also gives the **expected coverage**: the metres the route spends
 in each bucket of each attribute (`<undecided>` and `<missing>` collect the
 metres where the map cannot or does not say). The start lanelet counts from
@@ -2361,6 +2319,61 @@ route the same way and logs a warning when it leaves the ODD. It is a
 warning only. It is skipped for an ODD with no modules, and anything that
 keeps the route from being planned is logged at debug level; the run goes
 on regardless.
+
+### Turn pockets
+
+Autoware tags a turn pocket or turn-only lane before an intersection with
+`turn_direction` too, for the blinker, as it tags the lanelets inside the
+intersection. So a tagged lanelet is an **approach lane**, before the
+junction, when
+
+- it runs abreast of an untagged lane: one of its neighbours (`left`/`right`,
+  else `adjacentLeft`/`adjacentRight`) lacks the tag -- a pocket; or
+- it is a flare: the lanelet a pocket forks off its lane through, which
+  shares no bound with a lane and so has no neighbour. Every lanelet
+  following it (one at least) is an approach lane, and every lanelet before
+  it (one at least) is one too, or an untagged lane that goes on untagged --
+  the lane it forks off.
+
+The flare rule is worked out over the tagged lanelets beside no untagged
+lane joined to the lanelet, along their following and previous lanelets.
+Each must reach a pocket through them ahead and a fork behind (both least
+fixed points), and one that leads into, or comes from, a lanelet that is no
+flare then is none either. So a tagged lanelet that leads into a junction
+lanelet too, or into a loop of tagged lanelets, stays in the junction, and
+so does a junction lanelet a pocket follows (road, junction lanelet, pocket):
+the road before it goes on untagged nowhere, so it is no fork. It reads at
+most 64 such lanelets (`lanelet_junction.MAX_APPROACH_LANELETS`), in id
+order; those beyond count as junction lanelets, and within that the answer
+is the same whatever order lanelets are asked in. Every other tagged lanelet
+is a **junction lanelet** (#3083).
+
+On an approach lane `in_junction` reads false, `junction_type` nothing, and
+`lane_count` counts it with the lanes beside it, as they count it (a flare,
+beside none, counts 1). The neighbour rule looks one lane to either side and
+no further: a second pocket abreast of the first, beside no untagged lane,
+stays a junction lanelet unless it is a flare, and the lane count of the
+lanes beside it stops at it. A pocket is one whatever precedes it: a pocket
+between two junction lanelets -- one a short junction lanelet leads into,
+with a lane of the road beside it -- reads as road between two junctions,
+and so does a tagged lanelet between two untagged ones.
+
+On the nishishinjuku fixture map, 14 of the 387 tagged lanelets are approach
+lanes: 11 pockets (554, 124229, 3002095, 3002108, 3002114, 3002116, 3002118,
+3002131, 3002133, 3002137, 3002161) and 3 flares -- 3002122, which forks off
+3002113 into the pocket 3002118; 3002162, off 3002156 into 3002161; and
+3002021, between the pockets 3002131 and 3002133. 3002133 (4.1 m), before
+the junction lanelet 3002083, is a pocket beside an untagged lane; 124229
+lies between the untagged 474 and 124214 and is road between them. On the
+way 3002113, 3002122, 3002118, 425, `in_junction` reads false until the
+junction lanelet 425.
+
+Without a Lanelet2 map, a run falls back to CARLA's `waypoint.is_junction`,
+which still reads these approach lanes as in the junction: the OpenDRIVE map
+(the nishishinjuku fixture's `.xodr` too) was converted with the tag alone as
+the junction, so its junctions' connecting roads cover the pockets and their
+flares. For the same reason `coordinate.route_road_ids`, the OpenDRIVE roads
+of a route, still leaves out every tagged lanelet.
 
 ## What the report says
 

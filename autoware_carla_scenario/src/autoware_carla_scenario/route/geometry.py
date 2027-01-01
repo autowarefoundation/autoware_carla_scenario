@@ -65,7 +65,7 @@ import lanelet2.geometry
 
 from ..coordinate.stacked import STACKED_HEIGHT_TOLERANCE_M, height_at
 from ..kinematics.angle import normalize_angle_rad
-from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet
+from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet, lanelet_key
 from .model import PLACEMENT_SIDES, SIDES, by_traffic, side_by_traffic, side_sign
 from ..trajectory.relative_lane import (
     _arc,
@@ -620,10 +620,11 @@ def _in_junction(features: Optional[MapFeatures], lanelet: ConstLanelet) -> bool
     routing graph of *features*, else of the loaded map."""
     if features is None:
         return is_junction_lanelet(lanelet)
-    found = features._junction.get(int(lanelet.id))
+    key = lanelet_key(lanelet)
+    found = features._junction.get(key)
     if found is None:
         found = is_junction_lanelet(lanelet, features.graph)
-        features._junction[int(lanelet.id)] = found
+        features._junction[key] = found
     return found
 
 
@@ -666,7 +667,9 @@ class MapFeatures:
     background: Optional[Background]
     _traffic_side: Optional[str]
     _traffic_side_known: bool
-    _junction: dict[int, bool]
+    #: By :func:`~..lanelet_junction.lanelet_key`: a lanelet passable both
+    #: ways is judged each way round.
+    _junction: dict[tuple[int, bool], bool]
 
     def __init__(
         self,

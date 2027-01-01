@@ -764,7 +764,7 @@ def _interiors_intersect(a: Sequence[Point2], b: Sequence[Point2]) -> bool:
 # -- the routing graph -----------------------------------------------------------
 
 #: ``lanelet_junction.MAX_APPROACH_LANELETS`` of autoware_carla_scenario: how
-#: many tagged lanelets on the "leads only into approach lanes" rule reads.
+#: many tagged lanelets the flare rule reads.
 MAX_APPROACH_LANELETS = 64
 
 
@@ -887,9 +887,9 @@ class _Graph:
     def is_junction(self, view: _View) -> bool:
         """``lanelet_junction.is_junction_lanelet`` of autoware_carla_scenario:
         a ``turn_direction`` tag on a lanelet that is no approach lane -- one
-        abreast of an untagged lane (a turn pocket), or one leading only into
-        approach lanes, read as far as :data:`MAX_APPROACH_LANELETS` tagged
-        lanelets on (#3083)."""
+        abreast of an untagged lane (a turn pocket), or a flare forking off a
+        lane into approach lanes, read as far as
+        :data:`MAX_APPROACH_LANELETS` tagged lanelets (#3083)."""
         if "turn_direction" not in view.tags:
             return False
         i = self._find(view)
@@ -913,41 +913,43 @@ class _Graph:
         if settled is not None:
             self._approach[i] = settled
             return settled
+        # The unsettled lanelets joined to it along the following and the
+        # previous lanelets, in id order, as the framework walks them.
         key = self._key
         order = [i]
         reached = {i}
-        settled_at: dict[int, bool] = {}
+        into: dict[int, bool] = {}
+        out_of: dict[int, bool] = {}
         truncated = False
         for current in order:  # grows as it is walked
-            for after in sorted(self._successors[current], key=key):
-                if after in reached or after in settled_at:
-                    continue
-                answer = self._settled(after)
-                if answer is not None:
-                    settled_at[after] = answer
-                elif len(order) < MAX_APPROACH_LANELETS:
-                    reached.add(after)
-                    order.append(after)
-                else:
-                    truncated = True
-                    settled_at[after] = False
-        # The least fixed point, as the framework's.
-        approach = dict.fromkeys(order, False)
-        changed = True
-        while changed:
-            changed = False
-            for current in order:
-                ahead = self._successors[current]
-                if approach[current] or not ahead:
-                    continue
-                if all(approach[a] if a in approach else settled_at[a] for a in ahead):
-                    approach[current] = True
-                    changed = True
+            for links, outside, forward in (
+                (self._successors[current], into, True),
+                (self._predecessors[current], out_of, False),
+            ):
+                for other in sorted(links, key=key):
+                    if other in reached or other in outside:
+                        continue
+                    answer = self._settled(other)
+                    if answer is None and len(order) < MAX_APPROACH_LANELETS:
+                        reached.add(other)
+                        order.append(other)
+                    elif answer is None:
+                        truncated = True
+                        outside[other] = False
+                    elif forward or answer:
+                        outside[other] = answer
+                    else:
+                        # The lane a flare forks off goes on untagged.
+                        outside[other] = any(
+                            "turn_direction" not in self.vertices[j].tags
+                            for j in self._successors[other]
+                        )
+        flare = _flares(order, self._successors, self._predecessors, into, out_of)
         if truncated:
-            self._approach_cut[i] = approach[i]
+            self._approach_cut[i] = flare[i]
         else:
-            self._approach.update(approach)
-        return approach[i]
+            self._approach.update(flare)
+        return flare[i]
 
     def _key(self, i: int) -> tuple[int, bool]:
         return self.vertices[i].id, self.vertices[i].inverted
@@ -994,6 +996,46 @@ class _Record(NamedTuple):
     s: float
     inside_junction: bool
     points: tuple[Point2, ...]
+
+
+def _least(order: list[int], links: list[list[int]], outside: dict[int, bool]) -> dict[int, bool]:
+    """``lanelet_junction._least`` of autoware_carla_scenario."""
+    holds = dict.fromkeys(order, False)
+    changed = True
+    while changed:
+        changed = False
+        for current in order:
+            if holds[current] or not links[current]:
+                continue
+            if all(holds[o] if o in holds else outside[o] for o in links[current]):
+                holds[current] = True
+                changed = True
+    return holds
+
+
+def _flares(
+    order: list[int],
+    ahead: list[list[int]],
+    behind: list[list[int]],
+    into: dict[int, bool],
+    out_of: dict[int, bool],
+) -> dict[int, bool]:
+    """``lanelet_junction._flares`` of autoware_carla_scenario: leading only
+    into approach lanes, and coming only from them or the lane they fork off."""
+    downstream = _least(order, ahead, into)
+    upstream = _least(order, behind, out_of)
+    flare = {k: downstream[k] and upstream[k] for k in order}
+    changed = True
+    while changed:
+        changed = False
+        for current in order:
+            if flare[current] and not (
+                all(flare[o] if o in flare else into[o] for o in ahead[current])
+                and all(flare[o] if o in flare else out_of[o] for o in behind[current])
+            ):
+                flare[current] = False
+                changed = True
+    return flare
 
 
 def _is_junction(graph: _Graph, view: _View) -> bool:

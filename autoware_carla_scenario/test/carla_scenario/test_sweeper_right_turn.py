@@ -39,6 +39,13 @@ class _Graph:
     def following(self, lanelet: SimpleNamespace) -> list[SimpleNamespace]:
         return [self._layer[i] for i in self._edges.get(lanelet.id, [])]
 
+    def previous(self, lanelet: SimpleNamespace) -> list[SimpleNamespace]:
+        return [
+            self._layer[i]
+            for i, following in sorted(self._edges.items())
+            if lanelet.id in following
+        ]
+
     # One lane wide: no lanelet has a neighbour, so a tagged one is a junction
     # lanelet (lanelet_junction.is_junction_lanelet).
     def left(self, lanelet: SimpleNamespace) -> None:

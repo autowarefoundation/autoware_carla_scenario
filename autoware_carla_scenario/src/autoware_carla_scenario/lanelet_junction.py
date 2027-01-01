@@ -9,20 +9,27 @@ before the junction, when
 * it runs abreast of an untagged lane: one of its left and right neighbours
   (:func:`neighbour`, lane-changeable or not, one lane to either side only)
   has no tag -- a pocket beside the road's ordinary lane; or
-* it leads only into approach lanes: every lanelet following it (at least
-  one) is one -- the flare a pocket forks off its lane through, tagged and
-  beside no lane of its own, upstream of the pocket.
+* it is a flare: the lanelet a pocket forks off its lane through, tagged and
+  beside no lane of its own.  Every lanelet following it (at least one) is
+  an approach lane, and every lanelet before it (at least one) is one too,
+  or an untagged lane that goes on untagged beside it -- the lane it forks
+  off.
 
-The second is applied along the predecessors to a fixed point, the least one:
-a lanelet is an approach lane only when every way on through its following
-tagged lanelets reaches one abreast of an untagged lane, so a loop of tagged
-lanelets stays in the junction.  It reads at most
-:data:`MAX_APPROACH_LANELETS` tagged lanelets past a lanelet, in id order,
-and the answer is the same whatever order lanelets are asked in.  Every
-other tagged lanelet is a **junction lanelet**.  An approach
-lane between two junction lanelets -- one a short junction lanelet leads
-into, with a lane of the road beside it -- reads as the road between two
-junctions, and so does a tagged one between untagged lanes.
+The second is worked out over the tagged lanelets beside no untagged lane
+that are joined to the lanelet along their following and previous lanelets:
+each must reach a pocket through them ahead and a fork behind, both least
+fixed points, so a loop of tagged lanelets stays in the junction; and one
+leading into, or coming from, a lanelet that is then no flare is none either.
+So a junction lanelet a pocket follows (road, junction lanelet, pocket)
+stays in the junction: the road before it turns into it alone, or into other
+junction lanelets, and goes on untagged nowhere.  It reads at most
+:data:`MAX_APPROACH_LANELETS` such lanelets, in id order -- those beyond
+count as in the junction -- and, within that, the answer is the same
+whatever order lanelets are asked in.  Every other tagged lanelet is a
+**junction lanelet**.  A pocket between two junction lanelets -- one a short
+junction lanelet leads into, with a lane of the road beside it -- reads as
+the road between two junctions, and so does a tagged lanelet between
+untagged lanes.
 
 Where the framework asks whether a lanelet is in a junction -- the ODD's
 measure of the junction the ego is in (``odd.probes``), a sweep's
@@ -43,6 +50,7 @@ __all__ = [
     "TURN_DIRECTION_TAG",
     "is_approach_lanelet",
     "is_junction_lanelet",
+    "lanelet_key",
     "neighbour",
 ]
 
@@ -50,9 +58,9 @@ __all__ = [
 #: before a junction that are tagged for the blinker).
 TURN_DIRECTION_TAG = "turn_direction"
 
-#: How many tagged lanelets the "leads only into approach lanes" rule reads
-#: past a lanelet: where the tagged lanelets reached through their following
-#: lanelets are more, those left unread count as in the junction.
+#: How many tagged lanelets beside no untagged lane the flare rule reads,
+#: joined to a lanelet along the following and previous lanelets: those
+#: beyond count as in the junction.
 MAX_APPROACH_LANELETS = 64
 
 #: The routing graph the approach lanes were last worked out for, and them:
@@ -117,11 +125,86 @@ def _settled(routing_graph: RoutingGraph, lanelet: ConstLanelet) -> Optional[boo
     return None
 
 
-def _key(lanelet: ConstLanelet) -> tuple[int, bool]:
+def lanelet_key(lanelet: ConstLanelet) -> tuple[int, bool]:
     """A lanelet's id, and whether it is the inverted view of it: a lanelet
-    passable both ways leads on either way round."""
+    passable both ways leads on either way round, and is judged each way."""
     inverted = getattr(lanelet, "inverted", None)
     return int(lanelet.id), bool(inverted()) if callable(inverted) else False
+
+
+_key = lanelet_key
+
+
+def _goes_on_beside(routing_graph: RoutingGraph, lanelet: ConstLanelet) -> bool:
+    """Whether untagged *lanelet* goes on into an untagged lanelet: the lane a
+    flare forks off."""
+    return any(
+        TURN_DIRECTION_TAG not in after.attributes
+        for after in routing_graph.following(lanelet)
+    )
+
+
+_Key = tuple[int, bool]
+
+
+def _least(
+    order: list[_Key],
+    links: dict[_Key, list[_Key]],
+    outside: dict[_Key, bool],
+) -> dict[_Key, bool]:
+    """The least fixed point of "every lanelet it is linked to (one at least)
+    holds": from none holding, each pass settles one more or stops, so it
+    ends within ``len(order)`` passes, and a loop never holds."""
+    holds = dict.fromkeys(order, False)
+    changed = True
+    while changed:
+        changed = False
+        for current in order:
+            if holds[current] or not links[current]:
+                continue
+            if all(
+                holds[other] if other in holds else outside[other]
+                for other in links[current]
+            ):
+                holds[current] = True
+                changed = True
+    return holds
+
+
+def _flares(
+    order: list[_Key],
+    ahead: dict[_Key, list[_Key]],
+    behind: dict[_Key, list[_Key]],
+    into: dict[_Key, bool],
+    out_of: dict[_Key, bool],
+) -> dict[_Key, bool]:
+    """Which of the walked lanelets are flares: leading only into approach
+    lanes, and coming only from approach lanes or the lane they fork off.
+
+    Each half is a least fixed point on its own -- reaching a pocket ahead,
+    and a fork behind, through such lanelets -- and a lanelet is a candidate
+    when both hold.  Then a candidate one of whose lanelets, ahead or behind,
+    is no longer one is dropped, until none is: so no flare leads into, or
+    comes from, a junction lanelet."""
+    downstream = _least(order, ahead, into)
+    upstream = _least(order, behind, out_of)
+    flare = {k: downstream[k] and upstream[k] for k in order}
+    changed = True
+    while changed:
+        changed = False
+        for current in order:
+            if not flare[current]:
+                continue
+            if not all(
+                flare[other] if other in flare else into[other]
+                for other in ahead[current]
+            ) or not all(
+                flare[other] if other in flare else out_of[other]
+                for other in behind[current]
+            ):
+                flare[current] = False
+                changed = True
+    return flare
 
 
 def _approach(routing_graph: RoutingGraph, lanelet: ConstLanelet) -> bool:
@@ -135,45 +218,47 @@ def _approach(routing_graph: RoutingGraph, lanelet: ConstLanelet) -> bool:
     if settled is not None:
         exact[key] = settled
         return settled
-    # The unsettled tagged lanelets the answer depends on, through the
-    # following lanelets in id order, and what each leads into.
+    # The unsettled tagged lanelets joined to it, along the following and the
+    # previous lanelets, in id order; and what each leads into and comes from.
     reached: dict[tuple[int, bool], Any] = {key: lanelet}
     order: list[tuple[int, bool]] = [key]
-    following: dict[tuple[int, bool], list[tuple[int, bool]]] = {}
-    settled_keys: dict[tuple[int, bool], bool] = {}
+    ahead: dict[tuple[int, bool], list[tuple[int, bool]]] = {}
+    behind: dict[tuple[int, bool], list[tuple[int, bool]]] = {}
+    #: Lanelets outside the walk: as a following lanelet, whether it is an
+    #: approach lane; as a previous one, whether a flare may come from it.
+    into: dict[tuple[int, bool], bool] = {}
+    out_of: dict[tuple[int, bool], bool] = {}
     truncated = False
+
+    def reach(other: Any, outside: dict[tuple[int, bool], bool], forward: bool) -> None:
+        nonlocal truncated
+        other_key = _key(other)
+        if other_key in reached or other_key in outside:
+            return
+        answer = _settled(routing_graph, other)
+        if answer is None and len(order) < MAX_APPROACH_LANELETS:
+            reached[other_key] = other
+            order.append(other_key)
+            return
+        if answer is None:
+            truncated = True
+            outside[other_key] = False
+        elif forward or answer:
+            outside[other_key] = answer
+        else:
+            outside[other_key] = _goes_on_beside(routing_graph, other)
+
     for current in order:  # grows as it is walked
-        ahead = sorted(routing_graph.following(reached[current]), key=_key)
-        following[current] = [_key(ll) for ll in ahead]
-        for after in ahead:
-            after_key = _key(after)
-            if after_key in reached or after_key in settled_keys:
-                continue
-            answer = _settled(routing_graph, after)
-            if answer is not None:
-                settled_keys[after_key] = answer
-            elif len(order) < MAX_APPROACH_LANELETS:
-                reached[after_key] = after
-                order.append(after_key)
-            else:
-                truncated = True
-                settled_keys[after_key] = False
-    # The least fixed point: an unsettled lanelet is an approach lane once
-    # every lanelet it leads into (one at least) is.  Each pass settles one
-    # more or stops, so it ends within len(order) passes.
-    approach = dict.fromkeys(order, False)
-    changed = True
-    while changed:
-        changed = False
-        for current in order:
-            if approach[current] or not following[current]:
-                continue
-            if all(
-                approach[after] if after in approach else settled_keys[after]
-                for after in following[current]
-            ):
-                approach[current] = True
-                changed = True
+        here = reached[current]
+        following = sorted(routing_graph.following(here), key=_key)
+        previous = sorted(routing_graph.previous(here), key=_key)
+        ahead[current] = [_key(ll) for ll in following]
+        behind[current] = [_key(ll) for ll in previous]
+        for after in following:
+            reach(after, into, True)
+        for before in previous:
+            reach(before, out_of, False)
+    approach = _flares(order, ahead, behind, into, out_of)
     if truncated:
         cut[key] = approach[key]
     else:
@@ -186,8 +271,8 @@ def is_approach_lanelet(
 ) -> bool:
     """Whether *lanelet* is a ``turn_direction``-tagged approach lane before a
     junction, by *routing_graph* -- by default the loaded map's
-    (``MapManager.routing_graph``): abreast of an untagged lane, or leading
-    only into approach lanes (the module's rule, #3083)."""
+    (``MapManager.routing_graph``): abreast of an untagged lane, or a flare
+    forking off a lane into approach lanes (the module's rule, #3083)."""
     graph = _loaded_graph() if routing_graph is None else routing_graph
     return _approach(graph, lanelet)
 
@@ -200,7 +285,7 @@ def is_junction_lanelet(
 
     It has a ``turn_direction`` tag and is no approach lane
     (:func:`is_approach_lanelet`): neither abreast of an untagged lane, nor
-    leading only into approach lanes (#3083).
+    a flare forking off a lane into approach lanes (#3083).
     """
     if TURN_DIRECTION_TAG not in lanelet.attributes:
         return False

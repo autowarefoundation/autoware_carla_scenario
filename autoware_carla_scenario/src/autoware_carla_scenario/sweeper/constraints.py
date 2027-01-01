@@ -60,7 +60,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Optional, cast
 
-from ..lanelet_junction import is_junction_lanelet
+from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet
 from ..value_text import shown
 
 if TYPE_CHECKING:
@@ -394,6 +394,11 @@ class _JunctionConstraint(Constraint):
         """Whether *lanelet* matches, on the map of *features*."""
         raise NotImplementedError
 
+    def _may_match(self, lanelet: ConstLanelet) -> bool:
+        """Whether *lanelet* has the tag a match needs, which no map is asked
+        for: one without it never matches."""
+        return TURN_DIRECTION_TAG in lanelet.attributes
+
     def find_matching_ids(
         self, lanelet_map: LaneletMap, routing_graph: Optional[RoutingGraph] = None
     ) -> set[int]:
@@ -414,7 +419,11 @@ class _JunctionConstraint(Constraint):
 
     def evaluate(self, lanelet: ConstLanelet) -> bool:
         """Whether *lanelet* matches, on the map the constraint is bound to:
-        unbound, the loaded map (``MapManager``), which it is bound to then."""
+        unbound, the loaded map (``MapManager``), which it is bound to then.
+        A lanelet without the tag it needs matches on no map, so it is
+        answered without one."""
+        if not self._may_match(lanelet):
+            return False
         try:
             matched: set[int] = object.__getattribute__(self, "_cached_ids")
         except AttributeError:
@@ -504,6 +513,13 @@ class TurnDirectionConstraint(_JunctionConstraint):
 
     def _matches(self, features: Any, lanelet: ConstLanelet) -> bool:
         return bool(features.turn(lanelet) == self.value)
+
+    def _may_match(self, lanelet: ConstLanelet) -> bool:
+        attributes = lanelet.attributes
+        return (
+            TURN_DIRECTION_TAG in attributes
+            and str(attributes[TURN_DIRECTION_TAG]) == self.value
+        )
 
 
 @dataclass(frozen=True)

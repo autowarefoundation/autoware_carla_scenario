@@ -47,6 +47,7 @@ import lanelet2.core
 import lanelet2.geometry
 
 from ..kinematics.angle import normalize_angle_rad
+from ..lanelet_junction import TURN_DIRECTION_TAG
 from .map_manager import MapManager
 from .poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
 from ..utils.polyline import arc_lengths_2d as _compute_arc_lengths_2d
@@ -374,14 +375,19 @@ def route_road_ids(lanelet_ids: list[int]) -> list[str]:
     reads as another -- a left turn's as the road straight on.  The roads
     before and after it say which way it is crossed.  A route of junction
     lanelets alone is read as it is.
-    """
-    # Imported here: the ODD's probes import the coordinate package.
-    from ..odd.probes import lanelet_in_junction  # noqa: PLC0415
 
+    Left out here is every lanelet tagged ``turn_direction``, the turn
+    pockets and their flares before a junction too, though they are no
+    junction lanelets (:func:`~..lanelet_junction.is_junction_lanelet`,
+    #3083): the OpenDRIVE map was converted with the tag alone as the
+    junction, so it draws them as the junction's overlapping connecting roads
+    (a pocket's midpoint reads as one of them), and the road before them is
+    the one they are driven from.
+    """
     mm = MapManager.get_instance()
-    layer, graph = mm.lanelet_map.laneletLayer, mm.routing_graph
+    layer = mm.lanelet_map.laneletLayer
     plain = [
-        i for i in lanelet_ids if not lanelet_in_junction(layer[i], graph)
+        i for i in lanelet_ids if TURN_DIRECTION_TAG not in layer[i].attributes
     ] or lanelet_ids
     roads: list[str] = []
     for lanelet_id in plain:

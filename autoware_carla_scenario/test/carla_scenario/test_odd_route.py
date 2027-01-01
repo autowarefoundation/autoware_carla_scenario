@@ -233,6 +233,9 @@ class _Graph:
     def following(self, lanelet: Any) -> list[Any]:
         return []
 
+    def previous(self, lanelet: Any) -> list[Any]:
+        return []
+
 
 class TestOnLanelet:
     def test_location_and_subtype_are_the_tags(self) -> None:

@@ -15,6 +15,7 @@ signatures the fix kept.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Optional, cast
 
@@ -210,3 +211,42 @@ def test_the_way_through_a_flare_enters_the_junction_once(
         False,
         True,
     ]
+
+
+@pytest.fixture
+def loaded_nishishinjuku() -> Iterator[Any]:
+    """The fixture map in the MapManager, as a run loads it."""
+    from autoware_carla_scenario.coordinate.map_manager import MapManager
+
+    saved = MapManager._instance
+    MapManager.reset()
+    manager = MapManager.get_instance()
+    manager.initialize(_DATA / "nishishinjuku_carla.xodr", _DATA / "nishishinjuku.osm")
+    yield manager
+    manager._lanelet_map = None
+    manager._routing_graph = None
+    manager._road_network = None
+    MapManager._instance = saved
+
+
+@pytest.mark.parametrize(
+    ("route", "roads"),
+    [
+        # A flare and its pocket, then the junction lanelet 425: the
+        # OpenDRIVE map draws the flare as the junction's road 235 and the
+        # pocket as 591, which no route drives.
+        ([3002113, 3002122, 3002118, 425, 46], ["234", "22"]),
+        ([584, 554, 3001220, 579], ["192", "156"]),
+        ([474, 124229, 124214, 544, 317, 34], ["157", "133", "14"]),
+        ([3002105, 3002108, 3002061], ["230"]),
+    ],
+)
+def test_a_route_s_roads_leave_out_the_pockets_the_opendrive_map_joins(
+    loaded_nishishinjuku: Any, route: list[int], roads: list[str]
+) -> None:
+    """The OpenDRIVE map was converted with the tag alone as the junction, so
+    its junction's roads cover the pockets: a route's roads leave every
+    tagged lanelet out, as before #3083."""
+    from autoware_carla_scenario.coordinate import route_road_ids
+
+    assert route_road_ids(route) == roads

@@ -90,9 +90,9 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
 
 Autoware tags a turn pocket or turn-only lane before an intersection with
 `turn_direction`, for the blinker, as it tags the lanelets inside it. A
-tagged lanelet that runs abreast of an untagged lane, or that leads only into
-such approach lanes (the flare a pocket forks off through), is now an
-approach lane, not a junction lanelet
+tagged lanelet that runs abreast of an untagged lane, or the flare a pocket
+forks off its lane through (leading only into approach lanes, off the lane),
+is now an approach lane, not a junction lanelet
 ([Turn pockets](odd.md#turn-pockets), #3083): 14 of the 387 tagged lanelets
 of the nishishinjuku map, 11 pockets and 3 flares.
 
@@ -106,6 +106,14 @@ of the nishishinjuku map, 11 pockets and 3 flares.
   indices and the `junction:K:*` anchors can change.
 - **The STL driver** reads the same junctions: its stop lines and the
   junctions it lights the indicator before.
+- **`intersection_passing`**: `turn_direction` is checked against the
+  route's first run of junction lanelets, so a route through a pocket
+  (`584, 554, 3001220, 579`) is checked against the junction after it
+  (`straight`), not the pocket's `left`.
+- **Unchanged**: the OpenDRIVE side. CARLA's `waypoint.is_junction`, which a
+  run without a Lanelet2 map reads, and `coordinate.route_road_ids` still
+  take the pockets as in the junction, as the `.xodr` was converted with the
+  tag alone.
 - **The API**: `is_junction_lanelet(lanelet, routing_graph=None)` and
   `lanelet_in_junction(lanelet, routing_graph=None)` now also accept the
   routing graph to judge by (by default the loaded map's, `MapManager`);
