@@ -248,7 +248,9 @@ export function FieldControl(props: {
       return (
         <select value={v} onChange={(e) => onChange((e.target as HTMLSelectElement).value || null)}>
           {f.default == null || !known ? (
-            <option value="">{v && !known ? `${v} (unknown)` : "— choose —"}</option>
+            <option value="">
+              {v && !known ? `${v} (unknown)` : f.required ? "— choose —" : "— none —"}
+            </option>
           ) : null}
           {f.options.map((o) => (
             <option value={o.value} key={o.value}>

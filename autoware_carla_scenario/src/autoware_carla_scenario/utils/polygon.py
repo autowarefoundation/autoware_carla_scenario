@@ -12,6 +12,13 @@ edge of the other.  :func:`polygon_distance_at` says where on the second
 polygon's outline that distance is measured to, as an edge and how far along
 it, so a value kept per corner -- the height of an area's outline -- can be
 read there (:func:`edge_value`).
+
+A line on the map -- a road border, a curbstone -- is a path of segments
+that holds no ground: :func:`path_edges` are its segments (an outline's, the
+last joined back to the first), :func:`segments_distance_at` the distance
+from a box to some of them, ``0`` only once one touches or crosses the box,
+and :func:`side_distance_at` from one long side of a box to the segments on
+that side.
 """
 
 from __future__ import annotations
@@ -20,6 +27,8 @@ import math
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     import typesafe_carla.carla as carla
 
 __all__ = [
@@ -33,6 +42,7 @@ __all__ = [
     "edge_value",
     "ground_box",
     "oriented_box",
+    "path_edges",
     "point_in_box",
     "point_in_polygon",
     "point_segment_distance",
@@ -42,6 +52,8 @@ __all__ = [
     "polygon_gap_at",
     "segment_meets_box",
     "segments_cross",
+    "segments_distance_at",
+    "side_distance_at",
 ]
 
 #: A point on the ground, ``(x, y)`` in CARLA's world frame.
@@ -342,6 +354,113 @@ def polygon_distance_at(
         if distance < best:
             best, edge, along = distance, j, t
     return (0.0, edge, along)
+
+
+def path_edges(count: int, closed: bool) -> range:
+    """The segments of a path of *count* points, each by the index of the
+    point it starts at and running to the next: for a *closed* one (an
+    outline) the last back to the first too, for an open one (a line) not.
+    A path of one point is one segment of no length, from it to itself."""
+    if closed or count <= 1:
+        return range(count)
+    return range(count - 1)
+
+
+def _segment_pair_at(a: Point, b: Point, c: Point, d: Point) -> tuple[float, float]:
+    """Metres between segment *ab* and segment *cd* -- ``0`` when they meet,
+    otherwise from an end of one to the other -- and how far along *ab*
+    (``0`` to ``1``) the point of it read is: where they meet, the point of
+    *ab* nearest the middle of *cd*."""
+    if segments_cross(a, b, c, d):
+        middle = (0.5 * (c[0] + d[0]), 0.5 * (c[1] + d[1]))
+        return (0.0, _segment_nearest(middle, a, b)[1])
+    best = (point_segment_distance(a, c, d), 0.0)
+    off_b = point_segment_distance(b, c, d)
+    if off_b < best[0]:
+        best = (off_b, 1.0)
+    for end in (c, d):
+        off, t = _segment_nearest(end, a, b)
+        if off < best[0]:
+            best = (off, t)
+    return best
+
+
+def side_distance_at(
+    box: Box, points: list[Point], edges: "Iterable[int]", left: bool
+) -> tuple[float, int, float]:
+    """Metres from one long side of *box* (front left, front right, rear
+    right, rear left, as :func:`oriented_box` gives them) -- the *left* one,
+    front left to rear left, or the right one, front right to rear right --
+    to the segments *edges* of the path *points* on that side, and where on
+    them it is read: ``(distance, edge, along)`` as :func:`polygon_gap_at`
+    says it.  ``(inf, -1, 0)`` for none on that side.
+
+    As Autoware's control_evaluator reads its uncrossable boundary distances:
+    each segment is measured to both long sides of the box; one that touches
+    a side is ``0`` from it, and one that touches neither counts only for the
+    nearer side (the right one, if as near to both).  So a segment across
+    the whole box is ``0`` from both sides, and one through the front face
+    alone from neither."""
+    count = len(points)
+    best = math.inf
+    edge = -1
+    along = 0.0
+    for j in edges:
+        a, b = points[j], points[(j + 1) % count]
+        to_left, t_left = _segment_pair_at(a, b, box[0], box[3])
+        to_right, t_right = _segment_pair_at(a, b, box[1], box[2])
+        if left:
+            counts = to_left <= 0.0 or (to_right > 0.0 and to_left < to_right)
+            distance, t = to_left, t_left
+        else:
+            counts = to_right <= 0.0 or (to_left > 0.0 and to_left >= to_right)
+            distance, t = to_right, t_right
+        if counts and distance < best:
+            best, edge, along = distance, j, t
+    return (best, edge, along)
+
+
+def segments_distance_at(
+    box: Box,
+    points: list[Point],
+    edges: "Iterable[int]",
+    centre: Point,
+    meet: bool = True,
+) -> tuple[float, int, float]:
+    """Metres from the convex *box* to the segments *edges* of the path
+    *points* (each from the point of its index to the next, the last to the
+    first), and where on them it is read: ``(distance, edge, along)`` as
+    :func:`polygon_gap_at` says it.  The segments hold no ground: the
+    distance is ``0`` only once one touches or crosses the box (read at the
+    point of them nearest *centre*, the middle of the box, say), and a box
+    between them is as far as the nearest.  *meet*: whether to ask if one
+    touches the box at all -- not when the two are known to be apart.
+    ``(inf, -1, 0)`` for no segment."""
+    count = len(points)
+    best = math.inf
+    edge = -1
+    along = 0.0
+    touched = math.inf
+    box_edges = _box_edges(box)
+    for j in edges:
+        a, b = points[j], points[(j + 1) % count]
+        if meet and segment_meets_box(a, b, box):
+            off, t = _segment_nearest(centre, a, b)
+            if off < touched:
+                touched, best, edge, along = off, 0.0, j, t
+            continue
+        if touched < math.inf:
+            continue
+        for p in box:
+            distance, t = _segment_nearest(p, a, b)
+            if distance < best:
+                best, edge, along = distance, j, t
+        for end, t in ((a, 0.0), (b, 1.0)):
+            for c, d in box_edges:
+                distance = point_segment_distance(end, c, d)
+                if distance < best:
+                    best, edge, along = distance, j, t
+    return (best, edge, along)
 
 
 def edge_value(values: list[float], edge: int, along: float) -> float:

@@ -33,7 +33,7 @@ from carla_driver_interface.protocol import Pose as PoseProto
 from carla_driver_interface.protocol import Quat as QuatProto
 
 from stl_driver.config import Limits, STLDriverConfig, config_from_mapping
-from stl_driver.policy import FALLBACK_ACTOR_SIZE_M, EgoPolicy
+from stl_driver.policy import FALLBACK_ACTOR_SIZE_M, EgoPolicy, road_user_kind
 from tests.conftest import curved_route, made_up_ego, straight_route
 
 TIME_NOW_US = 1_700_000_000_000_000
@@ -822,6 +822,32 @@ def test_a_road_user_of_a_kind_with_no_bounds_refuses_the_step():
     )
     result = bounded.drive(context(route=straight_route(), renderer_data=data))
     assert result.debug_scalars["n_actor_discs"] >= 2.0
+
+
+@pytest.mark.road_users_checked
+def test_a_prop_in_view_needs_no_bounds():
+    """A prop (`static.prop.*`) does not move: the step is driven with no
+    bounds given for any road user, and it is still an obstacle in the way."""
+    data = CarlaRendererData(
+        ego_traffic_light=TrafficLightState.TRAFFIC_LIGHT_STATE_NONE,
+        ego_traffic_light_distance_m=-1.0,
+        speed_limit_mps=13.9,
+        actors=[
+            CarlaActorState(
+                track_id="cone",
+                type_id="static.prop.constructioncone",
+                pose_local_to_aabb=PoseProto(
+                    vec=Vec3(x=25.0, y=0.0, z=0.0),
+                    quat=QuatProto(w=1.0, x=0.0, y=0.0, z=0.0),
+                ),
+                aabb=AABB(size_x=0.4, size_y=0.4, size_z=0.7),
+                dynamic_state=DynamicState(linear_velocity=Vec3(x=0.0, y=0.0, z=0.0)),
+            )
+        ],
+    )
+    result = EgoPolicy().drive(context(route=straight_route(), renderer_data=data))
+    assert result.debug_scalars["n_actor_discs"] >= 1.0
+    assert road_user_kind({"static_object": True}) == "static"
 
 
 def test_a_failed_warm_up_is_logged_not_swallowed(caplog):

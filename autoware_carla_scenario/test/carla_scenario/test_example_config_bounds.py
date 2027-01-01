@@ -416,12 +416,16 @@ def test_a_turn_direction_is_accepted(direction: str | None) -> None:
 
 
 def test_the_turn_directions_are_the_setups() -> None:
-    """The config accepts exactly what ``setup()`` turns into a TurnAction."""
+    """Every turn the config accepts is one the indicator checks know: a turn
+    (left, right) has its indicator and the other side's, and straight on has
+    none.  No direction steers the ego: its route does (#4617)."""
     from autoware_carla_scenario.examples import (  # noqa: PLC0415
         intersection_passing,
     )
 
-    assert set(TURN_DIRECTIONS) == set(intersection_passing._TURN_DIRECTION_MAP)
+    turns = set(TURN_DIRECTIONS) - {"straight"}
+    assert turns == set(intersection_passing._TURN_INDICATOR)
+    assert turns == set(intersection_passing._OPPOSITE_INDICATOR)
 
 
 def test_the_cut_in_sides_are_the_setups() -> None:

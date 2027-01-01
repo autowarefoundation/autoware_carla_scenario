@@ -5289,7 +5289,8 @@ register_condition_spec(
 )
 
 #: The grounds of a Distance to an area card, as :class:`~..conditions.AreaGround`
-#: names them: lanelets by subtype first, then the polygon layer's types.
+#: names them: lanelets by subtype first, then the polygon layer's types, then
+#: the linestring layer.
 _AREA_GROUNDS = (
     SelectOption("CROSSWALK", "Crosswalks"),
     SelectOption("WALKWAY", "Walkways"),
@@ -5303,6 +5304,7 @@ _AREA_GROUNDS = (
     SelectOption("NO_PARKING_AREA", "No-parking areas (polygon)"),
     SelectOption("PARKING_LOT", "Parking lots (polygon)"),
     SelectOption("POLYGON", "Any polygon (filter)"),
+    SelectOption("LINESTRING", "Linestrings (filter by type=road_border, ...)"),
     SelectOption("SURFACE_RAISED", "Raised road surface (OpenCRG)"),
     SelectOption("SURFACE_GROOVED", "Grooved road surface (OpenCRG)"),
     SelectOption("SURFACE_RELIEF", "Raised or grooved road surface (OpenCRG)"),
@@ -5340,7 +5342,7 @@ register_condition_spec(
             rule="rule",
             value="distance",
             unit="m",
-            details=("lanelet_ids", "attributes", "relief_m"),
+            details=("lanelet_ids", "attributes", "relief_m", "side"),
         ),
         fields=(
             _entity_field("entity", "Subject"),
@@ -5353,7 +5355,9 @@ register_condition_spec(
                 help=(
                     "What the area is: lanelets by their subtype, the lanes "
                     "through a junction (tagged turn_direction), polygons "
-                    "of the map's polygon layer by their type, or the parts of "
+                    "of the map's polygon layer by their type, linestrings "
+                    "(open lines: road borders, curbstones -- narrow them by "
+                    "type in Attributes), or the parts of "
                     "the roads' surface raised or grooved past a threshold, "
                     "from the OpenDRIVE map's OpenCRG grids."
                 ),
@@ -5367,7 +5371,7 @@ register_condition_spec(
                 help=(
                     "Narrows lanelet ground to the lanelets picked, each of "
                     "which must be of the ground.  Empty: every one on the "
-                    "map.  Not for polygons."
+                    "map.  Not for polygons or linestrings."
                 ),
             ),
             FieldSpec(
@@ -5407,7 +5411,8 @@ register_condition_spec(
                 minimum=0.0,
                 help=(
                     "From the subject's body (its bounding box) to the nearest "
-                    "outline of the area: 0 once it is over it."
+                    "outline of the area: 0 once it is over it.  To a "
+                    "linestring, 0 only once the body touches or crosses it."
                 ),
             ),
             _tolerance_field("m", "0.05 m"),
@@ -5430,6 +5435,26 @@ register_condition_spec(
                     "near as a plan of the map draws it.  Within a metre of "
                     "height, or within a road's grade, is the same level, so "
                     "on a map without stacked roads all three agree."
+                ),
+            ),
+            FieldSpec(
+                name="side",
+                label="Side",
+                kind="select",
+                default=None,
+                required=False,
+                options=(
+                    SelectOption("left", "Left of the subject"),
+                    SelectOption("right", "Right of the subject"),
+                ),
+                help=(
+                    "From one long side of the subject's body, as it heads, "
+                    "to the part of the area on that side: a segment touching "
+                    "a side is 0 from it, one touching neither counts for the "
+                    "nearer side only.  Meant for "
+                    "linestrings -- the road border left or right of the ego, "
+                    "as Autoware's left/right_uncrossable_boundary_distance "
+                    "reads it.  Empty: all of the area."
                 ),
             ),
         ),

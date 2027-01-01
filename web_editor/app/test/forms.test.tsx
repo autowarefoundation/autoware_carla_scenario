@@ -1,7 +1,8 @@
 import { renderToString } from "preact-render-to-string";
 import { beforeEach, describe, expect, it } from "vitest";
+import { describeCondition } from "../src/model/describe";
 import { newAction, newCondition, template } from "../src/model/doc";
-import { schema } from "../src/model/schema";
+import { conditionSpec, schema } from "../src/model/schema";
 import { app } from "../src/state/app";
 import { ConditionEditor } from "../src/ui/ConditionTree";
 import { Fields } from "../src/ui/fields";
@@ -72,5 +73,28 @@ describe("schema-driven forms", () => {
     expect(renderToString(<Inspector />)).toContain("Goal");
     app.set({ selection: { kind: "advanced" } });
     expect(renderToString(<Inspector />)).toContain("parameters");
+  });
+
+  it("offers an area's side as left, right or none, and says it when set", () => {
+    const spec = conditionSpec("area_distance");
+    const side = spec?.fields.find((f) => f.name === "side");
+    expect(side?.options.map((o) => o.value)).toEqual(["left", "right"]);
+    const html = renderToString(
+      <Fields
+        fields={side ? [side] : []}
+        params={{}}
+        onChange={() => {}}
+        env={{ doc, params: {} }}
+      />,
+    );
+    expect(html).toContain("— none —");
+    const node = newCondition("area_distance");
+    node.params = { ...node.params, ground: "LINESTRING", attributes: "type=road_border" };
+    const plain = describeCondition(doc, node);
+    expect(plain).not.toContain("Side");
+    node.params.side = "left";
+    const sided = describeCondition(doc, node);
+    expect(sided).toContain("Side: Left of the subject");
+    expect(sided).toContain("Attributes: type=road_border");
   });
 });

@@ -841,6 +841,7 @@ fn stopped_car(x: f64, y: f64, yaw_deg: f64) -> Actor {
         heading_unknown: false,
         pedestrian: false,
         two_wheeler: false,
+        static_object: false,
     }
 }
 
@@ -2323,6 +2324,7 @@ fn cyclist_behind(y: f64) -> Actor {
         heading_unknown: false,
         pedestrian: true,
         two_wheeler: false,
+        static_object: false,
     }
 }
 
@@ -2373,6 +2375,7 @@ fn a_motorcycle_coming_up_on_the_side_of_the_turn_is_given_way_to() {
         size_m: [2.2, 0.8],
         pedestrian: false,
         two_wheeler: true,
+        static_object: false,
         ..cyclist_behind(1.8)
     };
     let yielded = step(motorcycle);
@@ -2381,6 +2384,7 @@ fn a_motorcycle_coming_up_on_the_side_of_the_turn_is_given_way_to() {
     assert!(last.x + config.limits.ego_front_m() < 26.0, "{} m", last.x);
     let car = Actor {
         two_wheeler: false,
+        static_object: false,
         size_m: [4.5, 1.8],
         ..motorcycle
     };
@@ -2403,6 +2407,7 @@ fn oncoming_car(x: f64, y: f64, speed_mps: f64) -> Actor {
         heading_unknown: false,
         pedestrian: false,
         two_wheeler: false,
+        static_object: false,
     }
 }
 
@@ -2492,6 +2497,7 @@ fn a_cyclist_coming_up_close_beside_holds_the_ego_to_the_rules_speed() {
         input.actors = vec![Actor {
             velocity_mps: [9.0, 0.0, 0.0],
             two_wheeler: true,
+            static_object: false,
             ..cyclist_behind(half + 0.3 + gap)
         }];
         plan_speeds(&StlDriver::new(config.clone()).unwrap().step(&input))

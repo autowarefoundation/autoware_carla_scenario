@@ -695,7 +695,8 @@ scenario's ranges is answered by RSS -- along the route the following
 distance (`headway`), across it the lateral safe distance below.
 
 **RSS lateral.**  From a road user whose kind has a lateral bound given
-(`road_users`, for vehicle, bicycle, motorcycle, pedestrian:
+(`road_users`, for vehicle, bicycle, motorcycle, pedestrian -- a static
+obstacle's speed is 0, below:
 `<kind>_lateral_speed_max_mps` or `<kind>_lateral_accel_max_mps2`, and
 optionally `<kind>_lateral_decel_mps2`) and that is beside the ego on a
 row -- the two boxes overlapping along the ego's heading, where no
@@ -727,6 +728,13 @@ and a session refuses a road user of a kind with no lateral bound or no
 `decel_max_mps2` (`RoadUsers.check`, `EgoPolicy.drive`;
 `tools/road_user_bounds.py` refuses such a document beforehand).  The core,
 asked to plan against one all the same, keeps it the clearance alone.
+
+A static obstacle -- a prop the runtime places, whose `type_id` starts with
+`static.` (a cone, a barrier) -- is a road user of its own kind, `static`,
+that moves nowhere: its lateral speed bound is 0 (and it has no
+acceleration bound, so it is at that speed at once), so `T_other` is 0 and the distance from it is the ego's own `T_ego` and the
+clearance.  It needs no bounds from the scenario and is never refused for
+lacking them; it is never a vehicle, which would ask for a vehicle's.
 
 Perception still lays each actor out as discs along its body -- as many as a
 stated bound on how much wider they would make it (0.15 m) asks for, shared

@@ -279,6 +279,11 @@ class TestSelectFieldDefaults:
                         # A choice the author has to make (an adversity's
                         # location): the validator reports it missing.
                         continue
+                    if field_spec.default is None:
+                        # Optional with nothing chosen as a choice of its own
+                        # (an area's side: none, all of the area), passed on
+                        # as None; the editor offers the blank as "none".
+                        continue
                     allowed = {o.value for o in field_spec.options}
                     assert field_spec.default in allowed, (
                         f"{spec.type_id}.{field_spec.name} defaults to "

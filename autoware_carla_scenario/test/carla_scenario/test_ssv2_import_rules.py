@@ -1260,3 +1260,96 @@ def test_the_distance_to_a_misc_object_is_measured() -> None:
     (cone,) = [e for e in c.document.entities if e.kind == "prop"]
     (node,) = _by_type(_fail_nodes(c), "entity_distance")
     assert node.params["target"] == cone.id
+
+
+_METRICS = "/control/control_evaluator/metrics/"
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_an_uncrossable_boundary_distance_is_the_distance_to_the_road_borders(
+    side: str,
+) -> None:
+    tree = _with_failure(
+        _user_value(f"{_METRICS}{side}_uncrossable_boundary_distance", "equalTo", "0")
+    )
+    c = _convert(tree)
+    assert _errors(c) == []
+    (node,) = _by_type(_fail_nodes(c), "area_distance")
+    assert dict(node.params) == {
+        "entity": "ego",
+        "ground": "LINESTRING",
+        "attributes": "type=road_border",
+        "side": side,
+        "levels": "plan",
+        "rule": "equal_to",
+        "distance": 0.0,
+    }
+    assert not [d for d in c.diagnostics if "uncrossable" in d.message]
+    assert validate_document(c.document).errors == ()
+
+
+@pytest.mark.parametrize(
+    ("rule", "value", "noted"),
+    [("lessThan", 0.3, False), ("lessThan", 5.0, True), ("lessOrEqual", 8.0, True)],
+)
+def test_a_rule_that_holds_below_the_search_distance_notes_it(
+    rule: str, value: float, noted: bool
+) -> None:
+    # Autoware reads at most its search distance, 5 m at the least.
+    c = _convert(
+        _with_failure(
+            _user_value(f"{_METRICS}right_uncrossable_boundary_distance", rule, value)
+        )
+    )
+    assert _errors(c) == []
+    warnings = [
+        d
+        for d in c.diagnostics
+        if d.severity == "warning" and "search distance" in d.message
+    ]
+    assert bool(warnings) == noted
+
+
+@pytest.mark.parametrize(
+    ("rule", "noted"),
+    [
+        ("greaterThan", True),
+        ("greaterOrEqual", True),
+        ("lessThan", False),
+        ("lessOrEqual", False),
+        ("notEqualTo", False),
+    ],
+)
+def test_a_rule_that_holds_far_off_notes_autoware_s_search_distance(
+    rule: str, noted: bool
+) -> None:
+    c = _convert(
+        _with_failure(
+            _user_value(f"{_METRICS}left_uncrossable_boundary_distance", rule, 0.3)
+        )
+    )
+    assert _errors(c) == []
+    (node,) = _by_type(_fail_nodes(c), "area_distance")
+    assert node.params["distance"] == 0.3
+    warnings = [
+        str(d)
+        for d in c.diagnostics
+        if d.severity == "warning" and "search distance" in d.message
+    ]
+    assert bool(warnings) == noted
+    if rule == "notEqualTo":
+        assert any(node in n.children for n in _by_type(_fail_nodes(c), "not"))
+
+
+@pytest.mark.parametrize(
+    "metric",
+    [
+        "left_boundary_distance",
+        "lateral_deviation",
+        "left_uncrossable_boundary_distance_extra",
+    ],
+)
+def test_any_other_control_evaluator_metric_is_left_out(metric: str) -> None:
+    c = _convert(_with_failure(_user_value(f"{_METRICS}{metric}", "lessThan", 1)))
+    assert any(f"the control_evaluator metric {metric!r}" in e for e in _errors(c))
+    assert _by_type(_fail_nodes(c), "area_distance") == []

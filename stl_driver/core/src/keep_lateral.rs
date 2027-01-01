@@ -123,6 +123,9 @@ impl KeepLateral {
             (RoadUserKind::Pedestrian, KeepFrom::Ahead) => {
                 (s.pedestrian_ahead_gap_m, s.pedestrian_ahead_or_speed_mps)
             }
+            // It does not come abreast: the ego comes by it, as by any
+            // obstacle, with the clearance every box keeps.
+            (RoadUserKind::Static, _) => (None, None),
         }
     }
 
