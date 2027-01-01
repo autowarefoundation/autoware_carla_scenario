@@ -23,7 +23,8 @@ What a record is:
   read on the lanelet before (where the lane leading in ends), one past its
   end on the lanelet after.
 * **at the junction entry** (:attr:`StopLineRecord.entry_m` set): a line on
-  a junction lanelet (``turn_direction`` tagged) is the stop line of the
+  a junction lanelet (``turn_direction`` tagged, no approach lane:
+  :func:`~..lanelet_junction.is_junction_lanelet`) is the stop line of the
   lane leading into the junction when it
   lies before the first point where the way through the junction meets a
   lanelet of another approach (anywhere along a way that meets none; and
@@ -54,7 +55,6 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Iterable, Iterator, Optional, Sequence, Union
 
-from ..lanelet_junction import is_junction_lanelet
 from ..trajectory.relative_lane import _centreline, _start_heading
 from ..utils.stop_line import attr_get
 
@@ -309,7 +309,7 @@ class StopLineIndex:
             crossed: ConstLanelet = f.map.laneletLayer[lanelet_id]
             entry_m: Optional[float] = None
             inside = False
-            if is_junction_lanelet(crossed):
+            if f.is_junction(crossed):
                 into = self._entry_m(crossed, s)
                 inside = not math.isfinite(into)
                 entry_m = None if inside else into
@@ -356,7 +356,7 @@ class StopLineIndex:
         f = self.features
         before = f.previous(lanelet)
         found: Optional[float]
-        if not before or any(not is_junction_lanelet(p) for p in before):
+        if not before or any(not f.is_junction(p) for p in before):
             found = 0.0
         else:
             starts = []
@@ -399,7 +399,7 @@ class StopLineIndex:
             if (
                 int(other.id) in siblings
                 or not f.is_road(other)
-                or not is_junction_lanelet(other)
+                or not f.is_junction(other)
                 or self._same_approach(lanelet, other)
             ):
                 continue
@@ -558,9 +558,9 @@ class StopLineIndex:
         if end < offset + f.length(last) - 1e-9:
             return best
         if into:
-            junction = [into[0]] if is_junction_lanelet(into[0]) else []
+            junction = [into[0]] if f.is_junction(into[0]) else []
         elif then_any:
-            junction = [ll for ll in f.following(last) if is_junction_lanelet(ll)]
+            junction = [ll for ll in f.following(last) if f.is_junction(ll)]
         else:
             junction = []
         if not junction:
@@ -620,7 +620,7 @@ class StopLineIndex:
         for lanelet, start, junction_from in self._lanelets_on(way, limit):
             if not self._unlined.get(int(lanelet.id)):
                 continue
-            if is_junction_lanelet(lanelet):
+            if self.features.is_junction(lanelet):
                 at = start if junction_from is None else junction_from
             else:
                 at = start + self.features.length(lanelet)
@@ -788,7 +788,7 @@ class StopLineIndex:
     def _junction_from(
         self, lanelet: ConstLanelet, offset: float, before: Optional[float]
     ) -> Optional[float]:
-        if not is_junction_lanelet(lanelet):
+        if not self.features.is_junction(lanelet):
             return None
         return offset if before is None else before
 

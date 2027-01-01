@@ -5354,7 +5354,8 @@ register_condition_spec(
                 options=_AREA_GROUNDS,
                 help=(
                     "What the area is: lanelets by their subtype, the lanes "
-                    "through a junction (tagged turn_direction), polygons "
+                    "through a junction (tagged turn_direction, but no turn "
+                    "pocket before it tagged for the blinker), polygons "
                     "of the map's polygon layer by their type, linestrings "
                     "(open lines: road borders, curbstones -- narrow them by "
                     "type in Attributes), or the parts of "
@@ -7238,7 +7239,11 @@ register_constraint_spec(
         type_id="is_junction",
         title="Is junction",
         category="Topology",
-        description="The lanelet carries a turn_direction tag.",
+        description=(
+            "The lanelet is in a junction: it carries a turn_direction tag "
+            "and is no turn pocket before the junction, tagged for the "
+            "blinker beside an ordinary lane (nor the flare into one)."
+        ),
     )
 )
 register_constraint_spec(
@@ -7257,7 +7262,8 @@ register_constraint_spec(
         ),
         description=(
             "A junction lanelet whose turn_direction tag is this: the "
-            "movements of a junction, on any map."
+            "movements of a junction, on any map (a turn pocket before it, "
+            "tagged for the blinker, is none)."
         ),
     )
 )

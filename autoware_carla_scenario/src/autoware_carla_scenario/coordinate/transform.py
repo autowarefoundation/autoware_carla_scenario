@@ -47,6 +47,7 @@ import lanelet2.core
 import lanelet2.geometry
 
 from ..kinematics.angle import normalize_angle_rad
+from ..lanelet_junction import TURN_DIRECTION_TAG
 from .map_manager import MapManager
 from .poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
 from ..utils.polyline import arc_lengths_2d as _compute_arc_lengths_2d
@@ -374,12 +375,20 @@ def route_road_ids(lanelet_ids: list[int]) -> list[str]:
     reads as another -- a left turn's as the road straight on.  The roads
     before and after it say which way it is crossed.  A route of junction
     lanelets alone is read as it is.
-    """
-    # Imported here: the ODD's probes import the coordinate package.
-    from ..odd.probes import lanelet_in_junction  # noqa: PLC0415
 
-    layer = MapManager.get_instance().lanelet_map.laneletLayer
-    plain = [i for i in lanelet_ids if not lanelet_in_junction(layer[i])] or lanelet_ids
+    Left out here is every lanelet tagged ``turn_direction``, the turn
+    pockets and their flares before a junction too, though they are no
+    junction lanelets (:func:`~..lanelet_junction.is_junction_lanelet`,
+    #3083): the OpenDRIVE map was converted with the tag alone as the
+    junction, so it draws them as the junction's overlapping connecting roads
+    (a pocket's midpoint reads as one of them), and the road before them is
+    the one they are driven from.
+    """
+    mm = MapManager.get_instance()
+    layer = mm.lanelet_map.laneletLayer
+    plain = [
+        i for i in lanelet_ids if TURN_DIRECTION_TAG not in layer[i].attributes
+    ] or lanelet_ids
     roads: list[str] = []
     for lanelet_id in plain:
         pose = Lanelet2Pose(lanelet_id=lanelet_id, s=lanelet_length(lanelet_id) / 2.0)
@@ -455,7 +464,9 @@ def lanes_ahead_before_junction(lanelet_id: int, distance_m: float) -> list[int]
     the ego is on until the next intersection, where a lane change ends.  In
     the order :func:`lanelets_ahead` gives, *lanelet_id* first.
 
-    A junction lanelet is one with a ``turn_direction`` tag
+    A junction lanelet is one with a ``turn_direction`` tag that is no
+    approach lane, so a turn pocket before the junction, tagged beside an
+    untagged lane, and the flare leading only into it, are kept
     (:func:`~autoware_carla_scenario.odd.probes.lanelet_in_junction`).
     Requires :class:`MapManager` to be initialised.
     """
@@ -476,7 +487,7 @@ def lanes_ahead_before_junction(lanelet_id: int, distance_m: float) -> list[int]
             if candidate in kept:
                 continue
             lanelet = layer[candidate]
-            if lanelet_in_junction(lanelet):
+            if lanelet_in_junction(lanelet, graph):
                 continue
             for previous in graph.previous(lanelet, False):
                 if int(previous.id) in kept:
@@ -990,6 +1001,174 @@ def _carla_to_opendrive_via_waypoint(
     )
 
 
+#: A road measured against a point, as the brute-force search reads it:
+#: ``(outside, dist, at_end, road_id, road, s, t, heading_ref)`` -- how far (m)
+#: the point is outside the road's lanes, how far from its nearest
+#: reference-line vertex, whether that vertex is the road's last, and the
+#: point's ``s``, ``t`` and the reference line's heading there.
+_RoadCandidate = tuple[float, float, bool, str, "OpenDriveRoad", float, float, float]
+
+
+def _measure_roads(
+    pose: CarlaWorldPose,
+    mm: MapManager,
+    only: "Optional[list[int]]" = None,
+) -> "tuple[list[tuple[_RoadCandidate, float]], float]":
+    """Measure every road that could hold *pose*, in the network's order.
+
+    Returns each road measured with how far (m) the pose's elevation is from
+    the road's at its nearest reference-line vertex, and how far the pose is
+    outside the lanes of the road it is nearest to.  A road whose end the
+    point overshoots by more than :data:`_STACKED_REACH_M` beyond the nearest
+    so far is not measured: the lane widths are the costly part, and it could
+    not be read on the pose's level or off it.  Given *only* -- positions in
+    :func:`_ref_lines`' order -- no other road is measured at all.
+    """
+    # CARLA world coords share the same origin as XODR; just flip y back.
+    point = np.array([pose.x, -pose.y])
+
+    _network, roads, stacked = _ref_lines(mm.road_network)
+    if only is None:
+        # Every vertex of the map measured at once; each road then reads its
+        # own.
+        all_dists = np.linalg.norm(stacked - point, axis=1)
+    else:
+        roads = [roads[index] for index in only]
+        all_dists = np.zeros(len(stacked))
+        for _road_id, road, begin in roads:
+            end = begin + len(road.reference_line.xy)
+            all_dists[begin:end] = np.linalg.norm(stacked[begin:end] - point, axis=1)
+
+    measured: "list[tuple[_RoadCandidate, float]]" = []
+    closest = math.inf
+    for road_id, road, begin in roads:
+        line = road.reference_line
+        dists = all_dists[begin : begin + len(line.xy)]
+        nearest_idx = int(np.argmin(dists))
+        dist = float(dists[nearest_idx])
+        overshoot = _overshoot_along(line.xy, nearest_idx, point)
+        # The lane widths are the costly part, and overshooting the road's end
+        # alone already puts a point further out than any road that could be
+        # read, on the pose's level or off it.
+        if overshoot > closest + _STACKED_REACH_M:
+            continue
+        # s and t at the foot of the perpendicular, not at the nearest vertex
+        # (#2835); which road holds the point is still told by that vertex.
+        s, t, heading_ref = road.project(float(point[0]), float(point[1]))
+        # The lanes stack from the lane offset line, not the reference line.
+        t_lane = t - road.lane_offset_at(s)
+        outside = math.hypot(
+            overshoot,
+            max(0.0, abs(t_lane) - road.side_width(s, t_lane >= 0.0)),
+        )
+        candidate: _RoadCandidate = (
+            outside,
+            dist,
+            nearest_idx == len(line.xy) - 1,
+            road_id,
+            road,
+            s,
+            t,
+            heading_ref,
+        )
+        # One height per reference-line vertex.
+        measured.append((candidate, abs(float(line.z[nearest_idx]) - pose.z)))
+        closest = min(closest, outside)
+    return measured, closest
+
+
+#: Where each road of the network could hold a point on its level or near
+#: it: its reference line's bounding box grown by its widest side of lanes,
+#: the lane offset, :data:`_STACKED_REACH_M` and a metre of slack, as
+#: ``(min_x, min_y, max_x, max_y)`` rows in :func:`_ref_lines`' order -- and
+#: the network itself (held, as :data:`_REF_LINES` is).
+_HOLDING_BOXES: "Optional[tuple[OpenDriveNetwork, npt.NDArray[np.float64]]]" = None
+
+#: The step (m) the lane widths are sampled at for :data:`_HOLDING_BOXES`.
+#: A width is a cubic in ``s`` and changes by far less than the metre of
+#: slack over a step.
+_HOLDING_SAMPLE_M = 1.0
+
+
+def _holding_boxes(network: "OpenDriveNetwork") -> "npt.NDArray[np.float64]":
+    """What :data:`_HOLDING_BOXES` keeps of *network*, read on first use."""
+    global _HOLDING_BOXES
+
+    kept = _HOLDING_BOXES
+    if kept is not None and kept[0] is network:
+        return kept[1]
+    _network, roads, _stacked = _ref_lines(network)
+    boxes = np.full((len(roads), 4), np.nan)
+    for index, (_road_id, road, _begin) in enumerate(roads):
+        xy = road.reference_line.xy
+        if len(xy) == 0:
+            continue
+        samples = [
+            *np.arange(0.0, road.length, _HOLDING_SAMPLE_M),
+            road.length,
+            *(section.s for section in road.lane_sections),
+        ]
+        grow = (
+            max(
+                abs(road.lane_offset_at(s))
+                + max(road.side_width(s, True), road.side_width(s, False))
+                for s in samples
+            )
+            + _STACKED_REACH_M
+            + 1.0
+        )
+        boxes[index] = (*(xy.min(axis=0) - grow), *(xy.max(axis=0) + grow))
+    _HOLDING_BOXES = (network, boxes)
+    return boxes
+
+
+def roads_holding(pose: CarlaWorldPose) -> list[str]:
+    """Return the ids of every road whose lanes hold *pose*, on its level.
+
+    :func:`to_opendrive` picks one road; this lists all of them, in the
+    network's order, for a caller that can tell them apart by something the
+    point alone does not carry.  Outside a junction that is one road (two on
+    the seam between connected roads); inside one, the connecting roads that
+    overlap there -- which of them a vehicle is on is a route, not a geometric
+    fact (#2908).
+
+    A road holds the point when the point is within :data:`_SEAM_TOLERANCE`
+    of its lanes.  Where roads are stacked, only those on the pose's level
+    are listed, as :func:`to_opendrive` reads the level (#2678).  Empty when
+    no road's lanes hold the point.
+
+    Raises:
+        RuntimeError: If no map is loaded.
+        ValueError: If the pose's x, y or yaw is not finite.
+    """
+    _require_finite_xy_yaw(pose, "the CARLA pose placed on its roads")
+    mm = MapManager.get_instance()
+    # Only the roads near enough to hold the point, or to be on its level
+    # within reach of one that does, are measured: every one that bears on
+    # the answer, at a fraction of the cost of them all.
+    boxes = _holding_boxes(mm.road_network)
+    x, y = pose.x, -pose.y
+    near = (
+        (boxes[:, 0] <= x)
+        & (x <= boxes[:, 2])
+        & (boxes[:, 1] <= y)
+        & (y <= boxes[:, 3])
+    )
+    measured, closest = _measure_roads(
+        pose, mm, only=[int(index) for index in np.flatnonzero(near)]
+    )
+    reach = closest + _STACKED_REACH_M
+    level = min(
+        (dz + STACKED_HEIGHT_TOLERANCE_M for c, dz in measured if c[0] <= reach),
+        default=math.inf,
+    )
+    return [
+        candidate[3]
+        for candidate, dz in measured
+        if candidate[0] <= _SEAM_TOLERANCE and dz <= level
+    ]
+
+
 def _carla_to_opendrive_bruteforce(
     pose: CarlaWorldPose,
     mm: MapManager,
@@ -1017,60 +1196,13 @@ def _carla_to_opendrive_bruteforce(
             NaN heading (#2909).
     """
     _require_finite_xy_yaw(pose, "the CARLA pose converted to OpenDRIVE")
-    # CARLA world coords share the same origin as XODR; just flip y back.
-    point = np.array([pose.x, -pose.y])
-
-    # Every vertex of the map measured at once; each road then reads its own.
-    _network, roads, stacked = _ref_lines(mm.road_network)
-    all_dists = np.linalg.norm(stacked - point, axis=1)
-
-    # (outside, dist, at_end, road_id, road, s, t, heading_ref) of the best so
-    # far, and of every road measured, with how far (m) the pose's elevation
-    # is from the road's at s.
-    best: Optional[
-        tuple[float, float, bool, str, OpenDriveRoad, float, float, float]
-    ] = None
-    measured: list[
-        tuple[tuple[float, float, bool, str, OpenDriveRoad, float, float, float], float]
-    ] = []
-    closest = math.inf
+    measured, closest = _measure_roads(pose, mm)
+    best: Optional[_RoadCandidate] = None
     best_dz = 0.0
-    for road_id, road, begin in roads:
-        line = road.reference_line
-        dists = all_dists[begin : begin + len(line.xy)]
-        nearest_idx = int(np.argmin(dists))
-        dist = float(dists[nearest_idx])
-        overshoot = _overshoot_along(line.xy, nearest_idx, point)
-        # The lane widths are the costly part, and overshooting the road's end
-        # alone already puts a point further out than any road that could be
-        # read, on the pose's level or off it.
-        if overshoot > closest + _STACKED_REACH_M:
-            continue
-        # s and t at the foot of the perpendicular, not at the nearest vertex
-        # (#2835); which road holds the point is still told by that vertex.
-        s, t, heading_ref = road.project(float(point[0]), float(point[1]))
-        # The lanes stack from the lane offset line, not the reference line.
-        t_lane = t - road.lane_offset_at(s)
-        outside = math.hypot(
-            overshoot,
-            max(0.0, abs(t_lane) - road.side_width(s, t_lane >= 0.0)),
-        )
-        candidate = (
-            outside,
-            dist,
-            nearest_idx == len(line.xy) - 1,
-            road_id,
-            road,
-            s,
-            t,
-            heading_ref,
-        )
-        # One height per reference-line vertex.
-        measured.append((candidate, abs(float(line.z[nearest_idx]) - pose.z)))
-        closest = min(closest, outside)
+    for candidate, dz in measured:
         if best is None or _beats(candidate, best):
             best = candidate
-            best_dz = measured[-1][1]
+            best_dz = dz
 
     # Height first (#2678): of the roads about as near as the best in plan
     # view -- within _STACKED_REACH_M of the nearest's lanes -- those off the
@@ -1102,10 +1234,7 @@ def _carla_to_opendrive_bruteforce(
     )
 
 
-def _beats(
-    candidate: tuple[float, float, bool, str, OpenDriveRoad, float, float, float],
-    best: tuple[float, float, bool, str, OpenDriveRoad, float, float, float],
-) -> bool:
+def _beats(candidate: _RoadCandidate, best: _RoadCandidate) -> bool:
     """Whether road *candidate* holds the point better than road *best*.
 
     Both are ``(outside, dist, at_end, ...)``.  A point on the seam between two

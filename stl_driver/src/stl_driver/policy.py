@@ -59,7 +59,7 @@ from stl_driver.lane_paths import LanePaths
 from stl_driver.lanelet2_osm import Osm, read_osm
 from stl_driver.rules import build_passing_rules, build_rules, build_signalling_rules
 from stl_driver.stl import RuleSet
-from stl_driver.stop_lines import UNSIGNALISED_KINDS, unsignalled_stop_lines
+from stl_driver.stop_lines import UNSIGNALISED_KINDS, _Graph, _Map, unsignalled_stop_lines
 
 __all__ = ["EgoPolicy", "warmed_up_policy"]
 
@@ -230,9 +230,12 @@ _UNREADABLE_BARRIERS: set[str] = set()
 
 
 class _Junctions:
-    """A Lanelet2 map's junctions: the outlines of its lanelets with a
+    """A Lanelet2 map's junctions: the outlines of its junction lanelets, in
+    the map's ``local`` frame (``local_x``/``local_y``) -- those with a
     ``turn_direction`` tag (the Autoware convention for the lanes through an
-    intersection), in the map's ``local`` frame (``local_x``/``local_y``).
+    intersection), but for the approach lanes before one that carry it for the
+    blinker: a turn pocket and the flare leading into it
+    (:meth:`~stl_driver.stop_lines._Graph.is_junction`, #3083).
 
     The signalling rules light a turn's indicator from `Signalling.turn_lead_m`
     before the junction it is made in; the route alone does not say where that
@@ -244,9 +247,12 @@ class _Junctions:
         outlines: list[np.ndarray] = []
         turns: list[str] = []
         ends: list[np.ndarray] = []
+        approach = _approach_lanes(osm)
         for relation in osm.relations:
             tags = relation.tags
             if tags.get("type") != "lanelet" or "turn_direction" not in tags:
+                continue
+            if int(relation.id) in approach:
                 continue
             members = {role: ref for _, ref, role in relation.members}
             try:
@@ -386,6 +392,18 @@ def _in_polygon_each(points: np.ndarray, outline: np.ndarray) -> np.ndarray:
     with np.errstate(divide="ignore", invalid="ignore"):
         at = (xj - xs) * (y - ys) / (yj - ys) + xs
     return np.count_nonzero(crosses & (x < at), axis=1) % 2 == 1
+
+
+def _approach_lanes(osm: Osm) -> set[int]:
+    """The ids of the ``turn_direction``-tagged lanelets that are approach
+    lanes before a junction, every way a vehicle drives them."""
+    graph = _Graph(_Map(osm).lanelets)
+    tagged: dict[int, bool] = {}
+    for view in graph.vertices:
+        if "turn_direction" in view.tags:
+            approach = not graph.is_junction(view)
+            tagged[view.id] = tagged.get(view.id, True) and approach
+    return {key for key, approach in tagged.items() if approach}
 
 
 @lru_cache(maxsize=4)

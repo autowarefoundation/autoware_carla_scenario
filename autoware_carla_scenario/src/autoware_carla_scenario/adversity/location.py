@@ -11,7 +11,8 @@ location fires where coverage records that location.  TeraSim's precedence
 * :attr:`AdversityLocation.HIGHWAY`: the lanelet's road type
   (:func:`~..odd.probes.lanelet_road_type`) is ``highway``;
 * :attr:`AdversityLocation.INTERSECTION`: the lanelet is in a junction
-  (:func:`~..odd.probes.lanelet_in_junction`, ``turn_direction`` tagged), or
+  (:func:`~..odd.probes.lanelet_in_junction`: ``turn_direction`` tagged,
+  and no approach lane before the junction), or
   a junction lanelet starts within the look-ahead -- TeraSim's approach to
   an intersection.  Whether the junction is signalised is not the gate's
   question: the adversity that runs a light asks for the light itself;
@@ -83,11 +84,11 @@ def _is_roundabout(lanelet: ConstLanelet) -> bool:
     return False
 
 
-def _junction_ahead(chain: dict[int, LaneSpan]) -> bool:
+def _junction_ahead(features: MapFeatures, chain: dict[int, LaneSpan]) -> bool:
     # The agent's own lanelet is in the chain, so being in a junction counts;
     # so do the lanelets behind, when the chain was asked for any.
     for span in chain.values():
-        if lanelet_in_junction(span.lanelet):
+        if lanelet_in_junction(span.lanelet, features.graph):
             return True
     return False
 
@@ -116,7 +117,7 @@ def location_of(
     if _is_highway(lanelet):
         return AdversityLocation.HIGHWAY
     chain = features.lane_chain(lanelet, s, lookahead, behind)
-    if _junction_ahead(chain):
+    if _junction_ahead(features, chain):
         return AdversityLocation.INTERSECTION
     if _roundabout_ahead(chain):
         return AdversityLocation.ROUNDABOUT

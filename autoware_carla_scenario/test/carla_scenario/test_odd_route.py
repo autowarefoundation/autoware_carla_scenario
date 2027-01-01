@@ -230,6 +230,12 @@ class _Graph:
     def adjacentRight(self, lanelet: Any) -> Any:  # noqa: N802 - Lanelet2's name
         return self._lane(lanelet.id + 1, False)
 
+    def following(self, lanelet: Any) -> list[Any]:
+        return []
+
+    def previous(self, lanelet: Any) -> list[Any]:
+        return []
+
 
 class TestOnLanelet:
     def test_location_and_subtype_are_the_tags(self) -> None:
@@ -416,15 +422,21 @@ class TestOnLanelet:
 
     def test_a_junction_lanelet_has_a_turn_direction(self) -> None:
         on = probes.in_junction.on_lanelet  # type: ignore[attr-defined]
-        assert on(_fake_lanelet(turn_direction="left"), None, None) is True
-        assert on(_fake_lanelet(), None, None) is False
+        assert on(_fake_lanelet(turn_direction="left"), None, _Graph(1)) is True
+        assert on(_fake_lanelet(), None, _Graph(1)) is False
+        # Beside an untagged lane, a tagged one is a turn pocket before the
+        # junction (#3083).
+        assert on(_fake_lanelet(turn_direction="left"), None, _Graph(2)) is False
 
     def test_lane_count_is_every_lane_beside_and_nothing_in_a_junction(self) -> None:
         on = probes.lane_count.on_lanelet  # type: ignore[attr-defined]
         assert on(_fake_lanelet(), None, _Graph(3)) == 3  # lane 1 of 3
         # Lanes behind a solid line count too.
         assert on(_fake_lanelet(), None, _Graph(4, solid=(2, 4))) == 4
-        assert on(_fake_lanelet(turn_direction="straight"), None, _Graph(3)) is None
+        assert on(_fake_lanelet(turn_direction="straight"), None, _Graph(1)) is None
+        # A turn pocket beside untagged lanes counts them, as they count it
+        # (#3083).
+        assert on(_fake_lanelet(turn_direction="right"), None, _Graph(3)) == 3
 
     def test_lane_count_counts_lanes_behind_a_solid_line_on_the_map(
         self, nishishinjuku: tuple[Any, Any]
@@ -2088,15 +2100,30 @@ class TestTheRunReadsTheLaneletMap:
     def test_a_turn_direction_lanelet_is_a_junction_on_any_road(
         self, loaded_map_manager: MapManager
     ) -> None:
-        # 554 is tagged turn_direction=left; the OpenDRIVE road it projects
-        # onto (181) is not a junction road.
+        # 3002061 is tagged turn_direction=right, with no untagged lane
+        # beside it: a junction lanelet.
+        manager = loaded_map_manager
+        lanelet = manager.lanelet_map.laneletLayer[3002061]
+        assert lanelet.attributes["turn_direction"] == "right"
+        world = self._world_on(manager, 3002061)
+        assert self._route_check(manager, probes.in_junction, 3002061) is True
+        assert probes.in_junction(world) is True
+        assert probes.lane_count(world) is None
+
+    def test_a_turn_pocket_is_before_the_junction_at_run_time(
+        self, loaded_map_manager: MapManager
+    ) -> None:
+        # 554 is tagged turn_direction=left, but beside an untagged lane: a
+        # turn pocket before the junction, read as the route check reads it
+        # (#3083).
         manager = loaded_map_manager
         lanelet = manager.lanelet_map.laneletLayer[554]
         assert lanelet.attributes["turn_direction"] == "left"
         world = self._world_on(manager, 554)
-        assert self._route_check(manager, probes.in_junction, 554) is True
-        assert probes.in_junction(world) is True
-        assert probes.lane_count(world) is None
+        assert self._route_check(manager, probes.in_junction, 554) is False
+        assert probes.in_junction(world) is False
+        assert self._route_check(manager, probes.lane_count, 554) == 2
+        assert probes.lane_count(world) == 2
 
     def test_the_lane_count_is_worked_out_once_per_lanelet(
         self, loaded_map_manager: MapManager, monkeypatch: pytest.MonkeyPatch

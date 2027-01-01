@@ -1080,7 +1080,9 @@ class _LaneFrame:
         back = ego_lanelet
         behind = 0.0
         while behind < _REACH_MARGIN_M:
-            behind_lanelet = _lane_behind(graph.previous(layer[back]), layer[back])
+            behind_lanelet = _lane_behind(
+                graph.previous(layer[back]), layer[back], graph
+            )
             if behind_lanelet is None:
                 break
             previous_id = int(behind_lanelet.id)
