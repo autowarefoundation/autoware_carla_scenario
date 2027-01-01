@@ -200,6 +200,53 @@ otherwise an export (`export_package(lock_template=...)`) without `uv sync
 --locked`, the package's tests and the wheelhouse, which the manifest and
 README say.
 
+### Importing scenario_simulator_v2 scenarios (`app/src/ssv2/`)
+
+The ssv2 importer is the framework's converter
+(`autoware_carla_scenario.ssv2`), run in the preview's worker on the open
+draft's map. Reading a city's Lanelet2 map and building its routing graph is
+most of an import's time, so:
+
+- **One call per drop or folder.** `ssv2/files.ts`'s `ssv2Batch` splits the
+  dropped OpenSCENARIO files (or those of a folder, *Drafts → Import ssv2
+  folder…*) into jobs: each scenario with the catalogs, a distribution with
+  the scenario its `ScenarioFile` names, by the last part of its path as the
+  converter takes it (`$(find-pkg-share pkg)/scenario/a.xosc` is `a.xosc`),
+  and that scenario is not converted on its own. A distribution whose path
+  names no dropped file is given the scenarios whose whole file name its
+  text holds, else every other file, and those scenarios are still
+  converted on their own too. Of a folder's files of one name (in different
+  subfolders) the shallowest is used, then the first by its path's code
+  points (`firstOfEachName`), and the report says which were left out. The worker writes every file once
+  (`preview/ssv2Import.ts`) and calls `boot.import_ssv2` once; it answers one
+  result per job, in order, each the job's documents or its error, so one
+  scenario that fails does not stop the others (`ssv2/editor.py`'s
+  `import_scenarios`). A map that cannot be read fails every job with its
+  error, read once per call, not once per scenario.
+- **The worker keeps the last map.** `boot.py` holds an `EditorMaps`
+  (`ssv2/editor.py`): the `LoadedMap` of the last import -- the Lanelet2
+  map, its routing graph and the traffic rules -- keyed by the editor's key
+  for the map (`sourceKey`) and the SHA-256 of the `.osm`, the `.xodr` and
+  the `map_projector_info.yaml`. The next import on it converts without
+  reading it again; a map stored again under the same name, or a file
+  changed, is read anew. Only the last map is held (a city's is hundreds of
+  MB of a heap that cannot pass 4 GiB), and it is let go before another is
+  read. It is read with `cached=False`, not into the process's shared maps
+  (`coordinate/map_cache.py`), which key a map by its files' identity: the
+  worker writes the files anew for each import, so a map held there would
+  never be asked for again.
+- **A kept map changes nothing.** A conversion only reads the map, its graph
+  and its rules (no attribute written, nothing kept on the map); its
+  catalogs, parameters and diagnostics are made anew for each scenario. So a
+  scenario converts to the same documents and diagnostics, byte for byte,
+  on a kept map as on one read for it alone:
+  `test_ssv2_editor_import.py` converts a set of scenarios both ways, the
+  kept map's in two orders, and compares them.
+
+Natively the converter's map read (0.2 s for Nishishinjuku, and 0.2 s more
+for its routing graph) is already once per process; in Pyodide it is several
+times slower, and once per import before the map was kept.
+
 ## The editor's address, and links to it
 
 Each version's editor is at `<site>/<version>/editor/`; it finds the other
