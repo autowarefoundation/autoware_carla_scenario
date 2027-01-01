@@ -289,9 +289,47 @@ def _written(lanelet_map: Any, path: Path) -> Path:
     return path
 
 
+#: The lane :func:`_pocket_crossroads` adds beside the S approach.
+_S_BESIDE = 20_000_000
+
+
+def _pocket_crossroads() -> Any:
+    """The crossroads with its stop sign (``junction_stop_x``), and the S
+    approach a left-turn pocket: ``S_IN`` tagged ``turn_direction=left``,
+    abreast of an untagged lane added to its right -- an approach lane, not a
+    junction lanelet (#3083)."""
+    from lanelet2.core import AttributeMap, Lanelet, LineString3d, Point3d
+
+    from . import _route_maps as rm
+
+    lanelet_map = rm.crossroads(junction_stop_x=-10.0)
+    pocket = lanelet_map.laneletLayer[rm.S_IN]
+    outer = LineString3d(
+        _S_BESIDE + 1,
+        [
+            Point3d(_S_BESIDE + 2, 7.0, -110.0, 0.0),
+            Point3d(_S_BESIDE + 3, 7.0, -10.0, 0.0),
+        ],
+        AttributeMap({"type": "line_thin", "subtype": "dashed"}),
+    )
+    road = {"type": "lanelet", "subtype": "road", "location": "urban"}
+    lanelet_map.add(
+        Lanelet(
+            _S_BESIDE,
+            pocket.rightBound,
+            outer,
+            AttributeMap({**road, "one_way": "yes"}),
+        )
+    )
+    pocket.attributes["turn_direction"] = "left"
+    return lanelet_map
+
+
 def _maps(tmp_path: Path, name: str, lanelet_map_path: Path) -> Path:
     from . import _route_maps as rm
 
+    if name == "pocket":
+        return _written(_pocket_crossroads(), tmp_path / "map.osm")
     if name == "lanes":
         return lanelet_map_path
     if name == "junction_stop_sign":
@@ -311,10 +349,17 @@ def _flat(points: Any) -> list[float]:
     return [float(v) for point in points for v in point]
 
 
-@pytest.mark.parametrize(
-    "name",
-    ["lanes", "junction_stop_sign", "crossroads", "two_way_street", "nishishinjuku"],
-)
+_MAP_NAMES = [
+    "lanes",
+    "junction_stop_sign",
+    "crossroads",
+    "pocket",
+    "two_way_street",
+    "nishishinjuku",
+]
+
+
+@pytest.mark.parametrize("name", _MAP_NAMES)
 def test_the_policy_reads_the_lines_the_stop_line_index_lists(
     name: str, tmp_path: Path, lanelet_map_path: Path
 ) -> None:
@@ -340,8 +385,47 @@ def test_the_policy_reads_the_lines_the_stop_line_index_lists(
                 < _TOLERANCE
             )
             assert _flat(a.outline) == pytest.approx(_flat(b.outline), abs=_TOLERANCE)
-    if name in ("lanes", "junction_stop_sign", "nishishinjuku"):
+    if name in ("lanes", "junction_stop_sign", "pocket", "nishishinjuku"):
         assert ours, "a map with stop signs or markings lists some"
+
+
+@pytest.mark.parametrize("name", _MAP_NAMES)
+def test_the_policy_reads_the_junction_lanelets_the_framework_does(
+    name: str, tmp_path: Path, lanelet_map_path: Path
+) -> None:
+    """The port of the junction rule in stl_driver
+    (``stop_lines._Graph.is_junction``) and the framework's
+    (:func:`~autoware_carla_scenario.lanelet_junction.is_junction_lanelet`)
+    read the same lanelets in a junction: a turn pocket and the flare leading
+    into it are before it in both (#3083)."""
+    stop_lines = pytest.importorskip("stl_driver.stop_lines")
+    from stl_driver.lanelet2_osm import read_osm
+
+    from autoware_carla_scenario.lanelet_junction import is_junction_lanelet
+    from autoware_carla_scenario.sweeper.constraints import create_routing_graph
+
+    path = _maps(tmp_path, name, lanelet_map_path)
+    graph = stop_lines._Graph(stop_lines._Map(read_osm(str(path))).lanelets)
+    lanelet_map = lanelet2.io.load(
+        str(path),
+        lanelet2.projection.LocalCartesianProjector(_ORIGIN),
+        parser=AUTOWARE_PARSER,
+    )
+    routing_graph = create_routing_graph(lanelet_map)
+    ours = {view.id: graph.is_junction(view) for view in graph.vertices}
+    theirs = {
+        key: is_junction_lanelet(lanelet_map.laneletLayer[key], routing_graph)
+        for key in ours
+    }
+    assert ours == theirs
+    if name == "pocket":
+        from . import _route_maps as rm
+
+        assert "turn_direction" in lanelet_map.laneletLayer[rm.S_IN].attributes
+        assert not ours[rm.S_IN]
+        assert ours[rm.J[("S", "N")]]
+    if name == "nishishinjuku":
+        assert not any(ours[key] for key in (3002108, 3002122, 3002162, 3002021))
 
 
 def test_the_stl_driver_policy_stops_a_route_at_them(lanelet_map_path: Path) -> None:

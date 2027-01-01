@@ -86,6 +86,42 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
   `partitions`, `authoring.registry.is_checked`, `web_guard`, `web_origin` and
   `serve_cli.add_bind_arguments` -- is removed with them.
 
+## A turn pocket before an intersection is outside the junction
+
+Autoware tags a turn pocket or turn-only lane before an intersection with
+`turn_direction`, for the blinker, as it tags the lanelets inside it. A
+tagged lanelet that runs abreast of an untagged lane, or the flare a pocket
+forks off its lane through (leading only into approach lanes, off the lane),
+is now an approach lane, not a junction lanelet
+([Turn pockets](odd.md#turn-pockets), #3083): 14 of the 387 tagged lanelets
+of the nishishinjuku map, 11 pockets and 3 flares.
+
+- **The ODD and coverage**: there `in_junction` reads false, `junction_type`
+  nothing, and `lane_count` counts the pocket with the lanes beside it. An
+  ego in a pocket or a flare is no longer covered as `intersection`.
+- **Sweeps**: `is_junction`, `turn_direction` and `through_junction: false`
+  no longer match, or keep off, a pocket, so a sweep may draw other cases.
+- **Route search**: a junction segment starts at the intersection, not at the
+  pocket or its flare, which are the lane segment's before it. Matches, their
+  indices and the `junction:K:*` anchors can change.
+- **The STL driver** reads the same junctions: its stop lines and the
+  junctions it lights the indicator before.
+- **`intersection_passing`**: `turn_direction` is checked against the
+  route's first run of junction lanelets, so a route through a pocket
+  (`584, 554, 3001220, 579`) is checked against the junction after it
+  (`straight`), not the pocket's `left`.
+- **Unchanged**: the OpenDRIVE side. CARLA's `waypoint.is_junction`, which a
+  run without a Lanelet2 map reads, and `coordinate.route_road_ids` still
+  take the pockets as in the junction, as the `.xodr` was converted with the
+  tag alone.
+- **The API**: `is_junction_lanelet(lanelet, routing_graph=None)` and
+  `lanelet_in_junction(lanelet, routing_graph=None)` now also accept the
+  routing graph to judge by: a call without one reads the loaded map's
+  (`MapManager`), or falls back to the tag alone when none is loaded, as
+  do `MapFeatures.is_junction` and `turn` read on the class and
+  `IsJunctionConstraint` and `TurnDirectionConstraint` evaluated unbound;
+  read on features, `is_junction` and `turn` judge by their graph. `is_approach_lanelet` is new.
+
 ## A sweep's distributions draw new values; the order of its keys no longer counts
 
 A case's draws were seeded with its overrides in the order the config wrote

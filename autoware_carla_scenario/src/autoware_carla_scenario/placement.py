@@ -708,7 +708,7 @@ def _lanelets_before(lanelet_id: int, reach_m: float) -> list[int]:
     walked = 0.0
     while walked < reach_m:
         current = layer[current_id]
-        before = _lane_behind(graph.previous(current), current)
+        before = _lane_behind(graph.previous(current), current, graph)
         if before is None:
             break
         before_id = int(before.id)

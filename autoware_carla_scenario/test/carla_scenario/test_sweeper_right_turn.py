@@ -15,9 +15,12 @@ import pytest
 from autoware_carla_scenario.sweeper.bindings import RouteThroughBinding
 from autoware_carla_scenario.sweeper.constraints import (
     TurnDirectionConstraint,
+    find_matching_lanelets,
     parse_constraint,
 )
 from autoware_carla_scenario.sweeper.expand import _override_value
+
+from . import _route_maps as rm
 
 
 def _lanelet(lanelet_id: int, **attributes: str) -> Any:
@@ -36,6 +39,20 @@ class _Graph:
     def following(self, lanelet: SimpleNamespace) -> list[SimpleNamespace]:
         return [self._layer[i] for i in self._edges.get(lanelet.id, [])]
 
+    def previous(self, lanelet: SimpleNamespace) -> list[SimpleNamespace]:
+        return [
+            self._layer[i]
+            for i, following in sorted(self._edges.items())
+            if lanelet.id in following
+        ]
+
+    # One lane wide: no lanelet has a neighbour, so a tagged one is a junction
+    # lanelet (lanelet_junction.is_junction_lanelet).
+    def left(self, lanelet: SimpleNamespace) -> None:
+        return None
+
+    right = adjacentLeft = adjacentRight = left
+
 
 def _map(edges: dict[int, list[int]], junction: frozenset[int] = frozenset()) -> Any:
     ids = set(edges) | {i for following in edges.values() for i in following}
@@ -46,16 +63,53 @@ def _map(edges: dict[int, list[int]], junction: frozenset[int] = frozenset()) ->
     return SimpleNamespace(laneletLayer=layer, _edges=edges)
 
 
+def _tagged(lanelet_map: Any, value: str) -> list[int]:
+    return sorted(
+        int(ll.id)
+        for ll in lanelet_map.laneletLayer
+        if "turn_direction" in ll.attributes
+        and str(ll.attributes["turn_direction"]) == value
+    )
+
+
 class TestTurnDirectionConstraint:
     def test_it_matches_only_the_direction_it_names(self) -> None:
-        right = TurnDirectionConstraint(value="right")
-        assert right.evaluate(_lanelet(1, turn_direction="right"))
-        assert not right.evaluate(_lanelet(2, turn_direction="left"))
-        assert not right.evaluate(_lanelet(3, turn_direction="straight"))
+        lanelet_map = rm.crossroads()
+        graph = rm.routing_graph(lanelet_map)
+        for value in ("left", "right", "straight"):
+            assert _tagged(lanelet_map, value)
+            assert find_matching_lanelets(
+                [TurnDirectionConstraint(value=value)], lanelet_map, graph
+            ) == _tagged(lanelet_map, value)
 
     def test_a_lanelet_outside_a_junction_never_matches(self) -> None:
-        # No turn_direction tag at all: an ordinary lane, not a manoeuvre.
-        assert not TurnDirectionConstraint(value="right").evaluate(_lanelet(1))
+        # No turn_direction tag at all: an ordinary lane, not a manoeuvre;
+        # nor a turn pocket tagged beside one, before the junction (#3083).
+        lanelet_map = rm.crossroads()
+        lanelet_map.laneletLayer[rm.W_OUT_LANE2].attributes["turn_direction"] = "right"
+        graph = rm.routing_graph(lanelet_map)
+        right = find_matching_lanelets(
+            [TurnDirectionConstraint(value="right")], lanelet_map, graph
+        )
+        assert rm.W_IN2 not in right and rm.W_OUT_LANE2 not in right
+        assert right == [
+            i for i in _tagged(lanelet_map, "right") if i != rm.W_OUT_LANE2
+        ]
+
+    def test_unbound_it_reads_the_loaded_map(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from autoware_carla_scenario.coordinate.map_manager import MapManager
+
+        lanelet_map = rm.crossroads()
+        loaded = SimpleNamespace(
+            lanelet_map=lanelet_map, routing_graph=rm.routing_graph(lanelet_map)
+        )
+        monkeypatch.setattr(MapManager, "get_instance", classmethod(lambda cls: loaded))
+        right = TurnDirectionConstraint(value="right")
+        for lanelet_id in _tagged(lanelet_map, "right"):
+            assert right.evaluate(lanelet_map.laneletLayer[lanelet_id])
+        assert not right.evaluate(lanelet_map.laneletLayer[rm.W_IN2])
 
     def test_an_unknown_direction_is_refused_when_it_is_written(self) -> None:
         # Caught at parse time, not silently matching nothing on every lanelet.

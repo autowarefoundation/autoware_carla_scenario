@@ -31,6 +31,7 @@ from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose
 from ..coordinate.stacked import choose_lanelet, height_at, lanelets_at
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet
+from ..lanelet_junction import neighbour as _neighbour
 from .model import RelativeLanePose
 
 if TYPE_CHECKING:
@@ -254,17 +255,22 @@ def _straightest(
 _TURNS = ("left", "right")
 
 
-def _is_turn(lanelet: ConstLanelet) -> bool:
-    """Whether *lanelet* is a junction lanelet tagged as a left or right turn."""
+def _is_turn(lanelet: ConstLanelet, routing_graph: RoutingGraph) -> bool:
+    """Whether *lanelet* is a junction lanelet tagged as a left or right turn
+    (:func:`~..lanelet_junction.is_junction_lanelet`: not an approach lane
+    tagged for the blinker, #3083)."""
     attributes = lanelet.attributes
     return (
         TURN_DIRECTION_TAG in attributes
         and str(attributes[TURN_DIRECTION_TAG]) in _TURNS
+        and is_junction_lanelet(lanelet, routing_graph)
     )
 
 
 def _lane_behind(
-    candidates: Iterable[ConstLanelet], lanelet: ConstLanelet
+    candidates: Iterable[ConstLanelet],
+    lanelet: ConstLanelet,
+    routing_graph: RoutingGraph,
 ) -> Optional[ConstLanelet]:
     """Of *candidates*, predecessors of *lanelet*, the lane that leads into it.
 
@@ -281,7 +287,7 @@ def _lane_behind(
     return min(
         options,
         key=lambda before: (
-            _is_turn(before),
+            _is_turn(before, routing_graph),
             _turn(heading, _end_heading(before)),
             int(before.id),
         ),
@@ -338,7 +344,9 @@ def advance_along_lane(
             target -= length
             lanelet = following
         else:
-            previous = _lane_behind(routing_graph.previous(lanelet), lanelet)
+            previous = _lane_behind(
+                routing_graph.previous(lanelet), lanelet, routing_graph
+            )
             if previous is None:
                 raise ValueError(
                     f"ds={ds:g} m runs {-target:.2f} m before the start of "
@@ -352,22 +360,6 @@ def advance_along_lane(
 # ---------------------------------------------------------------------------
 # 3. Across lanes
 # ---------------------------------------------------------------------------
-
-
-def _neighbour(
-    routing_graph: RoutingGraph, lanelet: ConstLanelet, left: bool
-) -> Optional[ConstLanelet]:
-    """The lane to the *left* (or right) of *lanelet*, lane-changeable or not."""
-    # A lanelet is always true, so this is `left(...) or adjacentLeft(...)`.
-    if left:
-        changeable = routing_graph.left(lanelet)
-        if changeable is not None:
-            return changeable
-        return routing_graph.adjacentLeft(lanelet)
-    changeable = routing_graph.right(lanelet)
-    if changeable is not None:
-        return changeable
-    return routing_graph.adjacentRight(lanelet)
 
 
 def _gap(lanelet: Union[ConstLanelet, Lanelet], x: float, y: float) -> float:
@@ -416,14 +408,17 @@ def walk_abreast(
         return path
     current: ConstLanelet = lanelet
     best = _gap(lanelet, x, y)
-    junction = is_junction_lanelet(lanelet)
+    junction = is_junction_lanelet(lanelet, routing_graph)
     seen = {int(lanelet.id)}
     for _hop in range(_MAX_ABREAST_HOPS):
         nearer: Optional[ConstLanelet] = None
         others = sorted(routing_graph.previous(current), key=lambda ll: int(ll.id))
         others += sorted(routing_graph.following(current), key=lambda ll: int(ll.id))
         for other in others:
-            if int(other.id) in seen or is_junction_lanelet(other) != junction:
+            if (
+                int(other.id) in seen
+                or is_junction_lanelet(other, routing_graph) != junction
+            ):
                 continue
             gap = _gap(other, x, y)
             if gap < best - ABREAST_MARGIN_M:
