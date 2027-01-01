@@ -6682,8 +6682,7 @@ of <code>expected_route_lanelet_ids</code> (<code>true</code> would name lanelet
 <code>nade_challenge_npcs</code> -- must be <code>true</code> or <code>false</code>: a quoted <code>'false'</code> is
 text, which would read as true (#2672). The scenario's word settings are checked too: <code>cut_in</code>'s <code>side</code>
 must be <code>left</code> or <code>right</code>, and <code>intersection_passing</code>'s <code>turn_direction</code>
-<code>left</code>, <code>right</code>, <code>straight</code> or <code>null</code> (straight through, with no turn
-action). The check builds the scenario's config class with the keys it
+<code>left</code>, <code>right</code>, <code>straight</code> or <code>null</code> (no movement named). The check builds the scenario's config class with the keys it
 defines; a key it does not define is left to the build, which refuses it.</p>
 <h4 id="intersection-passing">Intersection Passing<a class="headerlink" href="#intersection-passing" title="Permanent link">&para;</a></h4>
 <p>Tests ego vehicle traversal through an intersection. Verifies that the ego passes through the expected OpenDRIVE road sequence.</p>
@@ -6731,7 +6730,7 @@ defines; a key it does not define is left to the build, which refuses it.</p>
 <td><code>null</code></td>
 <td><code>25.0</code></td>
 <td><code>null</code></td>
-<td>Straight with 3 NPC vehicles, no <code>TurnAction</code></td>
+<td>Straight with 3 NPC vehicles, no movement named</td>
 </tr>
 </tbody>
 </table>
@@ -6787,14 +6786,14 @@ defines; a key it does not define is left to the build, which refuses it.</p>
 <td>str | null</td>
 <td>null</td>
 <td>per config (above)</td>
-<td><code>"left"</code>, <code>"right"</code> or <code>"straight"</code> registers a <code>TurnAction</code> for that direction; <code>null</code> registers none</td>
+<td>The movement through the junction, <code>"left"</code>, <code>"right"</code> or <code>"straight"</code>, which the indicator checks judge; it steers nothing (the ego follows <code>expected_route_lanelet_ids</code>). It must be the movement of the route's first junction -- its first run of consecutive lanelets tagged <code>turn_direction</code> on the map: <code>straight</code> when every lanelet of the run is, else the run's one non-straight tag -- and one that is not is refused, naming the lanelets and their tags; a run that turns both ways (<code>mixed</code>) is refused whatever is set. <code>null</code> names none and is not checked</td>
 </tr>
 <tr>
 <td><code>scenario.turn_indicator_before_m</code></td>
 <td>float | null</td>
 <td>null</td>
 <td>null</td>
-<td>From this many metres before the junction (the stop line at the start of the route's first lanelet) until it is on that lanelet, the ego must show the indicator of <code>turn_direction</code> (<code>left</code> or <code>right</code>); it fails once it has not for <code>turn_indicator_grace_seconds</code>. Must be finite and positive. <code>null</code> disables the check</td>
+<td>From this many metres before the junction (the stop line at the start of the route's first junction lanelet -- its first lanelet tagged <code>turn_direction</code>; the route's first lanelet when none is) until it is on that lanelet, the ego must show the indicator of <code>turn_direction</code> (<code>left</code> or <code>right</code>); it fails once it has not for <code>turn_indicator_grace_seconds</code>. Must be finite and positive. <code>null</code> disables the check</td>
 </tr>
 <tr>
 <td><code>scenario.turn_indicator_grace_seconds</code></td>
@@ -6849,7 +6848,8 @@ anything starts (<code>Error: scenario.npc_vehicles[0].initial_speed_kmh must be
 finite and at least 0, got nan</code>).</p>
 <p><strong>Behavior:</strong>
 - Sets all traffic lights to GREEN
-- Registers a TurnAction when <code>turn_direction</code> is set -- <code>left</code>, <code>right</code> or <code>straight</code> (sets the ego's path through the junction via the TrafficManager); none when it is <code>null</code>
+- Routes the ego along <code>expected_route_lanelet_ids</code>: its lanelets after the spawn's are the route's waypoints and the last one the goal (unless <code>ego.goal_lanelet_id</code> or <code>ego.waypoint_lanelet_ids</code> is set), so the ego comes out of the junction on the route's exit road -- an Autoware ego plans the route, a TrafficManager ego is handed it as its path and picks the connector inside the junction itself (#4617)
+- Refuses a <code>turn_direction</code> that is not the movement of the route's first run of tagged lanelets (<code>straight</code> when all of them are, else their one non-straight tag), and a run that turns both ways
 - Pass condition: the ego has been on every OpenDRIVE road of the route's lanelets that are not in a junction, any lane of each (a StickyCondition per road, under an AndCondition when there are several)
 - Fail conditions: timeout; speed below <code>min_speed_kmh</code> (after <code>speed_check_delay_seconds</code>); with <code>turn_indicator_before_m</code> and a <code>turn_direction</code> of <code>left</code> or <code>right</code>, the indicator of the turn not shown near the junction for <code>turn_indicator_grace_seconds</code>, or not shown at all before entering it; the <code>steering_reversals</code> metric reaching <code>max_steering_reversals</code>, and the <code>turn_indicator_changes</code> metric reaching <code>max_turn_indicator_changes</code>; with <code>opposite_turn_indicator_fails</code>, the other side's indicator shown for <code>turn_indicator_grace_seconds</code> before the ego is on the road the route ends on</p>
 <h4 id="lane-change">Lane Change<a class="headerlink" href="#lane-change" title="Permanent link">&para;</a></h4>
@@ -8366,7 +8366,7 @@ its first case's config, so a later case's would be ignored (#3572, #3573,</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 05:27:58 UTC"><span class="timeago" datetime="2027-01-01T05:27:58+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 05:27:58 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 06:29:55 UTC"><span class="timeago" datetime="2027-01-01T06:29:55+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 06:29:55 UTC">2027-01-01</span>
   </span>
 
     
