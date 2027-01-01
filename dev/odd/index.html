@@ -3686,12 +3686,12 @@ make it a bound too, refer to it from a root, or name it in <code>roots</code>.<
 <tr>
 <td><code>rainfall_rate_mm_h</code></td>
 <td>float, mm/h</td>
-<td>The rainfall rate the run was set to (<code>environment.rainfall_rate_mm_h</code>); nothing when it named none</td>
+<td>The rainfall rate the run was set to (<code>environment.rainfall_rate_mm_h</code>); nothing when it named none, or once an action set CARLA's <code>precipitation</code> without one</td>
 </tr>
 <tr>
 <td><code>fog_visibility_range_m</code></td>
 <td>float, m</td>
-<td>The visibility through the fog the run was set to (<code>environment.fog_visibility_range_m</code>); nothing when it named none</td>
+<td>The visibility through the fog the run was set to (<code>environment.fog_visibility_range_m</code>); nothing when it named none, or once an action set CARLA's <code>fog_density</code> without one</td>
 </tr>
 <tr>
 <td><code>time_of_day</code></td>
@@ -3701,7 +3701,7 @@ make it a bound too, refer to it from a root, or name it in <code>roots</code>.<
 <tr>
 <td><code>wind_speed_kmh</code></td>
 <td>float, km/h</td>
-<td>The wind speed the run was set to (<code>environment.wind_speed_kmh</code>); nothing when it named none</td>
+<td>The wind speed the run was set to (<code>environment.wind_speed_kmh</code>); nothing when it named none, or once an action set CARLA's <code>wind_intensity</code> without one</td>
 </tr>
 <tr>
 <td><code>cloud_cover</code></td>
@@ -4895,6 +4895,36 @@ light it is seen in: the time of day that sun renders, a value the
 visibility reads and not a condition, so the sun alone still gives none --
 rain at a sun 45 degrees below the horizon leaves the night's sight
 (#2458).</p>
+<p><strong>An action that sets the CARLA field rendering a recorded condition and
+names no value for it stops the ODD measuring the condition</strong> (#3662), with a
+warning: CARLA then renders weather the recorded value no longer names, so
+the probe reads nothing rather than a stale bucket, and coverage counts those
+ticks in none of its buckets. The fields are <code>precipitation</code> for the rainfall
+rate, <code>fog_density</code> for the visibility through the fog and <code>wind_intensity</code>
+for the wind speed: a config of <code>rainfall_rate_mm_h: 0</code> followed by
+<code>EnvironmentAction(precipitation=80)</code> no longer counts the heavy rain as
+<code>no_rain</code>, and 5 mm/h followed by <code>precipitation=0</code> no longer as
+<code>moderate_rain</code>. An action that names the condition with its field (what
+<code>resolve_environment</code> hands back) records the condition it names, and the
+ODD measures it again. The road's water (<code>wetness</code>,
+<code>precipitation_deposits</code>, which rain leaves behind) and <code>fog_distance</code> render
+no condition, and change nothing the ODD measures.</p>
+<p>What still follows the condition: only the ODD stops. The condition stays
+recorded as a cause, as the time of day an action names is kept apart from
+the <code>time_of_day</code> probe (#4308), so the drivers' visibility, the road's water
+and the grip still follow the condition last named -- a sun moved after it
+relights the 5 mm/h rain, and a later fog merges with it.</p>
+<p>The cloud cover can still go stale: an action that sets <code>cloudiness</code> alone
+after a named <code>cloud_cover</code> keeps the cloud cover measured, since the
+cloudiness renders the rain's clouds as well as the sky, and a mid-run
+rain-only <code>resolve_environment</code> sets it with no cloud cover. And the
+editor's "Set Weather" card has no condition fields, only CARLA's: a weather
+card authored to run mid-run makes the ODD stop measuring the conditions its
+fields render. So does a mid-run resolve of one cause under
+<code>environment.rules</code> in which that cause's rules set another cause's field
+(say, a wind intensity that follows the rain): <code>resolve_environment</code> hands
+back the field without the other cause, and the ODD stops measuring that
+cause.</p>
 <p><strong>A config that names a condition and sets the CARLA field that renders it</strong>
 keeps both, and the two can disagree. Before the run, each field the config
 sets itself is compared with the range the run's weather rules (the default
@@ -6208,7 +6238,7 @@ target.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 18:00:46 UTC"><span class="timeago" datetime="2026-12-31T18:00:46+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 18:00:46 UTC">2026-12-31</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 05:27:58 UTC"><span class="timeago" datetime="2027-01-01T05:27:58+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 05:27:58 UTC">2027-01-01</span>
   </span>
 
     

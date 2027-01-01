@@ -2163,23 +2163,6 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="The SUMO backend">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#measured-on-town10hd_opt" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Measured on Town10HD_Opt
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
 </li>
       
     </ul>
@@ -3106,23 +3089,6 @@
       
     </span>
   </a>
-  
-    <nav class="md-nav" aria-label="The SUMO backend">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#measured-on-town10hd_opt" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Measured on Town10HD_Opt
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
   
 </li>
       
@@ -4806,15 +4772,20 @@ before anything is spawned.</p>
 <a id="__codelineno-26-5" name="__codelineno-26-5" href="#__codelineno-26-5"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span>...<span class="w"> </span><span class="nv">traffic</span><span class="o">=</span>sumo<span class="w"> </span>traffic.options.fcd_output<span class="o">=</span><span class="nb">true</span><span class="w">   </span><span class="c1"># &lt;output&gt;/{stem}.sumo/fcd.xml</span>
 <a id="__codelineno-26-6" name="__codelineno-26-6" href="#__codelineno-26-6"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span>...<span class="w"> </span><span class="nv">traffic</span><span class="o">=</span>sumo<span class="w"> </span>traffic.options.use_libsumo<span class="o">=</span><span class="nb">false</span><span class="w"> </span>traffic.options.binary<span class="o">=</span>sumo-gui
 </code></pre></div>
-<p><code>conf/traffic/sumo.yaml</code> declares every option but the demand's
-<code>ambient.period_s</code>, <code>ambient.end_s</code>, <code>ambient.fringe_factor</code>,
+<p><code>conf/traffic/sumo.yaml</code> declares every option, so each is set without a
+leading <code>+</code> (<code>traffic.options.ambient.use_safe_weights=false</code>). The options
+that say what is simulated -- every one but <code>cache_dir</code>, <code>binary</code> and
+<code>fcd_output</code> -- are part of the <a href="../wosac/#are-they-rollouts">scenario hash</a>.
+The demand's <code>ambient.period_s</code>, <code>ambient.end_s</code>, <code>ambient.fringe_factor</code>,
 <code>ambient.use_safe_weights</code>, <code>pedestrians.period_s</code>, <code>pedestrians.end_s</code>,
-<code>bicycles.period_s</code> and <code>bicycles.end_s</code>. The options that say what is
-simulated -- every one but <code>cache_dir</code>, <code>binary</code> and <code>fcd_output</code> -- are part
-of the <a href="../wosac/#are-they-rollouts">scenario hash</a>, which declaring them would
-change for every <code>traffic=sumo</code> run. Hydra's struct mode refuses a plain override of a key the
-group leaves out, so set these with a leading <code>+</code>
-(<code>+traffic.options.ambient.use_safe_weights=false</code>).</p>
+<code>bicycles.period_s</code> and <code>bicycles.end_s</code>, which the group declares only since</p>
+<h1 id="3372-are-left-out-of-it-where-they-hold-their-defaults-a-run-that-set-one">3372, are left out of it where they hold their defaults. A run that set one<a class="headerlink" href="#3372-are-left-out-of-it-where-they-hold-their-defaults-a-run-that-set-one" title="Permanent link">&para;</a></h1>
+<p>to a value of its own with a leading <code>+</code> before then hashes as it did, and as
+the same run without the <code>+</code>; a run that set one to its default with a <code>+</code>
+now hashes as the run without it, so rollouts recorded that way group with
+the plain runs. Hydra refuses a <code>+</code>
+on a key the group declares (<code>Could not append to config</code>), so drop it, or
+write <code>++</code>, which sets the key either way.</p>
 <p><strong>A rate of 0</strong> -- <code>ambient.vehicles_per_hour</code>, <code>pedestrians.persons_per_hour</code>
 or <code>bicycles.bicycles_per_hour</code> -- generates no trips: without a <code>period_s</code>,
 that demand is skipped as <code>enabled: false</code> skips it (no <code>randomTrips.py</code> run,
@@ -5707,7 +5678,7 @@ CARLA co-simulation; its adversarial behaviour generation is left to scenarios.<
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 03:44:33 UTC"><span class="timeago" datetime="2027-01-01T03:44:33+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 03:44:33 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 05:27:58 UTC"><span class="timeago" datetime="2027-01-01T05:27:58+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 05:27:58 UTC">2027-01-01</span>
   </span>
 
     

@@ -2546,6 +2546,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-sweeps-distributions-draw-new-values-the-order-of-its-keys-no-longer-counts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A sweep's distributions draw new values; the order of its keys no longer counts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#trafficsumo-declares-its-demand-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        traffic=sumo declares its demand options
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#scenario-documents-read-dates-and-as-text" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2981,6 +3003,28 @@
     <span class="md-ellipsis">
       
         To 32.0.0: the viewer and the server-rendered editor are removed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-sweeps-distributions-draw-new-values-the-order-of-its-keys-no-longer-counts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A sweep's distributions draw new values; the order of its keys no longer counts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#trafficsumo-declares-its-demand-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        traffic=sumo declares its demand options
       
     </span>
   </a>
@@ -3466,6 +3510,31 @@ and <code>SCENARIO_EDITOR_HOST</code>, <code>_PORT</code>, <code>_EXPORT_DIR</co
   <code>partitions</code>, <code>authoring.registry.is_checked</code>, <code>web_guard</code>, <code>web_origin</code> and
   <code>serve_cli.add_bind_arguments</code> -- is removed with them.</li>
 </ul>
+<h2 id="a-sweeps-distributions-draw-new-values-the-order-of-its-keys-no-longer-counts">A sweep's distributions draw new values; the order of its keys no longer counts<a class="headerlink" href="#a-sweeps-distributions-draw-new-values-the-order-of-its-keys-no-longer-counts" title="Permanent link">&para;</a></h2>
+<p>A case's draws were seeded with its overrides in the order the config wrote
+their keys -- the grid's keys, <code>sweep.bindings</code>, <code>sweep.derived</code> -- so the
+same sweep with two keys swapped drew other values for every case (#3356).
+The overrides are now sorted before they are hashed
+(<a href="../usage/#drawing-scalar-parameters-from-distributions">Usage</a>), so a sweep
+draws the same values whatever order its keys are in. A run still repeats
+from its seed, but the values every sweep's distributions draw for a seed
+(<code>sweep.seed</code>, else the run's <code>seed</code>) differ from those of earlier releases,
+and the relations' joint draws with them. Re-run a sweep whose drawn values
+you compare with earlier results. The base cases and their order are as
+before, but a <code>sweep.case_tags_filter</code> whose tags read a drawn value may keep
+other cases.</p>
+<h2 id="trafficsumo-declares-its-demand-options"><code>traffic=sumo</code> declares its demand options<a class="headerlink" href="#trafficsumo-declares-its-demand-options" title="Permanent link">&para;</a></h2>
+<p><code>conf/traffic/sumo.yaml</code> now declares the demand options
+<code>ambient.period_s</code>, <code>ambient.end_s</code>, <code>ambient.fringe_factor</code>,
+<code>ambient.use_safe_weights</code>, <code>pedestrians.period_s</code>, <code>pedestrians.end_s</code>,
+<code>bicycles.period_s</code> and <code>bicycles.end_s</code> with their defaults (#3372), so each is
+set without a leading <code>+</code> (<a href="../traffic_backends/">Traffic backends</a>). Hydra
+refuses a <code>+</code> on a key the group declares (<code>Could not append to config</code>): drop
+the <code>+</code> from command lines, scripts, sweep configs and stored batch overrides,
+or write <code>++</code>, which sets the key either way.</p>
+<p>A run that set one of them to a value of its own hashes as it did. A run that
+set one to its default with a <code>+</code> now hashes as the run without it, so
+rollouts recorded that way group with the plain runs.</p>
 <h2 id="scenario-documents-read-dates-and-as-text">Scenario documents read dates, <code>=</code> and <code>&lt;&lt;</code> as text<a class="headerlink" href="#scenario-documents-read-dates-and-as-text" title="Permanent link">&para;</a></h2>
 <p>A scenario document reads an unquoted date or date and time, such as
 <code>2026-01-01</code>, <code>2026-12-31 10:00:00</code> or <code>2026-12-31T10:00:00Z</code>, as the string
@@ -4038,7 +4107,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 03:14:56 UTC"><span class="timeago" datetime="2027-01-01T03:14:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 03:14:56 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 05:27:58 UTC"><span class="timeago" datetime="2027-01-01T05:27:58+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 05:27:58 UTC">2027-01-01</span>
   </span>
 
     

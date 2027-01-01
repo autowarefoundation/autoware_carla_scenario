@@ -3075,7 +3075,14 @@ networks on this machine (<code>cache_dir</code>), the SUMO executable it runs
 (<code>binary</code>) and whether it records SUMO's floating car data (<code>fcd_output</code>)
 are left out, so a SLURM node with a <code>cache_dir</code> of its own runs rollouts of
 the same scenario (#2620); <code>net_path</code> and <code>route_path</code> stay in, since the
-network and the demand they name are the scenario. <code>odd</code> is digested as
+network and the demand they name are the scenario. A <code>traffic=sumo</code> run's
+demand options that <code>conf/traffic/sumo.yaml</code> declares only since #3372
+(<code>ambient.period_s</code>, <code>ambient.end_s</code>, <code>ambient.fringe_factor</code>,
+<code>ambient.use_safe_weights</code>, and the <code>period_s</code> and <code>end_s</code> of <code>pedestrians</code>
+and <code>bicycles</code>) are left out where they hold their defaults, which a run
+without them reads too. A value of their own hashes as it did when it was
+set with a <code>+</code>; one set to its default with a <code>+</code> now hashes as the run
+without it. <code>odd</code> is digested as
 written: an OpenODD file's path counts as written (its content is not read),
 so give every rollout one spelling of it, a registered name or one path. A
 number is digested by its value: a whole float as the integer it equals, so
@@ -3305,7 +3312,7 @@ duplicate file in Protobuf's descriptor pool).</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 12:23:58 UTC"><span class="timeago" datetime="2026-12-28T12:23:58+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 12:23:58 UTC">2026-12-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 05:27:58 UTC"><span class="timeago" datetime="2027-01-01T05:27:58+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 05:27:58 UTC">2027-01-01</span>
   </span>
 
     
