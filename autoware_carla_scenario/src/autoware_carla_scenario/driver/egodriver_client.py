@@ -57,6 +57,7 @@ from carla_driver_interface.protocol import (
     egodriver_pb2_grpc,
     sensorsim_pb2,
     unpack_debug_info,
+    warn_newer_fields,
 )
 from carla_driver_interface.server import build_server
 from carla_driver_interface.service import EgodriverServicer
@@ -420,6 +421,7 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
             return self._drive_carla(request)
 
         response = stub.drive(request, timeout=self._config.timeout_s)
+        warn_newer_fields(response, "the policy")
         raw_debug = bytes(response.debug_info.unstructured_debug_info)
         outcome = DriveOutcome(
             trajectory=self._plan_from_proto(response.trajectory),
@@ -436,6 +438,7 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         vehicle = self._vehicle
         assert vehicle is not None  # noqa: S101 - established by the open session
         response = vehicle.drive_carla(request, timeout=self._config.timeout_s)
+        warn_newer_fields(response, "the policy")
         outcome = DriveOutcome(
             trajectory=Trajectory.empty(),
             planning_output=response.planning_output,

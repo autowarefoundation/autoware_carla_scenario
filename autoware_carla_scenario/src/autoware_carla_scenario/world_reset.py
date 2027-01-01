@@ -21,6 +21,7 @@ from typing import Dict, Iterable, List, Optional, Set
 
 import typesafe_carla.carla as carla
 
+from .coordinate.traffic_light_arrows import clear_green_arrows
 from .seed import check_whole_number
 
 logger = logging.getLogger(__name__)
@@ -376,6 +377,7 @@ def soft_reset_world(
                 light.set_yellow_time(saved.yellow_time)
                 light.set_red_time(saved.red_time)
     world.reset_all_traffic_lights()
+    clear_green_arrows()
     for light in world.get_actors().filter("traffic.traffic_light*"):
         for saved in baseline.traffic_lights:
             if saved.actor_id == int(light.id):

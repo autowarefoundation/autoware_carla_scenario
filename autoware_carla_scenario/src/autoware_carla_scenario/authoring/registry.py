@@ -4498,6 +4498,28 @@ register_action_spec(
                 ),
                 help="Which way the path turns.",
             ),
+            FieldSpec(
+                name="green_arrows",
+                label="Green arrows",
+                kind="select",
+                default="none",
+                required=False,
+                options=(
+                    SelectOption("none", "None"),
+                    SelectOption("left", "Left"),
+                    SelectOption("right", "Right"),
+                    SelectOption("straight", "Straight"),
+                    SelectOption("left+straight", "Left and straight"),
+                    SelectOption("right+straight", "Right and straight"),
+                    SelectOption("left+right", "Left and right"),
+                    SelectOption("left+right+straight", "All three"),
+                ),
+                help=(
+                    "The arrow lamps lit green beside the state: a red with a "
+                    "green arrow lets that turn go. They go out when the light "
+                    "shows another state."
+                ),
+            ),
         ),
         description=(
             "Set traffic lights by Lanelet2 regulatory element ID, or those of "

@@ -65,12 +65,14 @@ from .arrays import numeric_array as _array
 
 # The contract's codes and the reading of a nullable number are
 # t4_scene.codes'.
+from .codes import ARROW_COLOR as _ARROW_COLOR
+from .codes import ARROW_SHAPES as _ARROW_SHAPES
 from .codes import BICYCLE as _BICYCLE  # noqa: F401
 from .codes import CIRCLE as _CIRCLE
 from .codes import COLORS as _COLORS
 from .codes import PEDESTRIAN as _PEDESTRIAN  # noqa: F401
 from .codes import STATUS_OFF as _STATUS_OFF  # noqa: F401
-from .codes import STATUS_ON as _STATUS_ON  # noqa: F401
+from .codes import STATUS_ON as _STATUS_ON
 from .codes import STATUS_UNKNOWN as _STATUS_UNKNOWN
 from .codes import STATUSES as _STATUSES
 from .codes import TURN_INDICATORS as _TURN_INDICATORS
@@ -207,6 +209,11 @@ class _Log:
     tick_ns: int = _TICK_NS
     #: Every light's state as of the last tick fed, folded from the deltas.
     current_lights: dict[int, str] = field(default_factory=dict)
+    #: The arrows lit green as of the last tick fed, by light, the lit ones
+    #: only (``light_arrows``, absent from an older log).
+    current_arrows: dict[int, tuple[str, ...]] = field(default_factory=dict)
+    #: Each grid frame's lit arrows, as :attr:`current_arrows` was then.
+    arrows: dict[int, dict[int, tuple[str, ...]]] = field(default_factory=dict)
     #: How a road user was reported to the policy on a grid frame, where a
     #: ``PerceptionFaultInjectionAction`` had it differ, by frame and actor
     #: id: only a live scene's (:mod:`~autoware_carla_scenario.t4_scene.live`).
@@ -233,11 +240,22 @@ class _Log:
                     **self.current_lights,
                     **{int(i): str(v) for i, v in changes.items()},
                 }
+            arrow_changes = record.get("light_arrows")
+            if arrow_changes:
+                arrows = dict(self.current_arrows)
+                for i, lit in arrow_changes.items():
+                    if lit:
+                        arrows[int(i)] = tuple(str(a) for a in lit)
+                    else:
+                        arrows.pop(int(i), None)
+                self.current_arrows = arrows
             if (frame - self.first_frame) % self.step_frames == 0:
                 # A null element is unknown: NumPy reads it as NaN, which the
                 # rows leave out (_fill_ego, _fill_annotations).
                 states = np.asarray(record["actors"], dtype=np.float64).reshape(-1, 10)
                 self.rows[frame] = (states, self.current_lights)
+                if self.current_arrows:
+                    self.arrows[frame] = self.current_arrows
                 angular = record.get("angular_velocity")
                 if angular:
                     self.angular_velocities[frame] = {
@@ -306,6 +324,7 @@ class _Log:
         for old in [f for f in self.rows if f < frame]:
             del self.rows[old]
             self.angular_velocities.pop(old, None)
+            self.arrows.pop(old, None)
             self.faults.pop(old, None)
             self.unseen.pop(old, None)
 
@@ -884,32 +903,43 @@ def _fill_annotations(
 def _fill_lights(
     scene: pb.T4Scene, log: _Log, frames: Sequence[int], group_lights: Mapping[int, int]
 ) -> None:
-    """Write each traffic light regulatory element's lamp on every row.
+    """Write each traffic light regulatory element's lamps on every row.
 
-    A group is a regulatory element of the map, its one element the round lamp
-    of the CARLA light it shows (:func:`_element_lights`): its colour, on --
-    off for CARLA's ``Off`` -- and unknown otherwise. A consumer derives the
-    lanelets' states from the map's regulatory elements, as for any source.
+    A group is a regulatory element of the map, its first element the round
+    lamp of the CARLA light it shows (:func:`_element_lights`): its colour, on
+    -- off for CARLA's ``Off`` -- and unknown otherwise. An arrow lamp the
+    runtime lit green beside it (``light_arrows``) follows as another element,
+    green and on. A consumer derives the lanelets' states from the map's
+    regulatory elements, as for any source.
     """
     groups = sorted(group_lights)
     available = np.array([f in log.rows for f in frames])
     colors: list[int] = []
+    shapes: list[int] = []
     statuses: list[int] = []
+    offsets = [0]
     for carla_frame in frames:
         if carla_frame not in log.rows:
             continue
         lights = log.rows[carla_frame][1]
+        arrows = log.arrows.get(carla_frame, {})
         for group in groups:
-            state = lights.get(group_lights[group], "").lower()
+            light = group_lights[group]
+            state = lights.get(light, "").lower()
             colors.append(_COLORS.get(state, 0))
+            shapes.append(_CIRCLE)
             statuses.append(_STATUSES.get(state, _STATUS_UNKNOWN))
+            for arrow in arrows.get(light, ()):
+                colors.append(_ARROW_COLOR)
+                shapes.append(_ARROW_SHAPES[arrow])
+                statuses.append(_STATUS_ON)
+            offsets.append(len(colors))
     rows = int(available.sum())
     values = scene.traffic_lights.values
     values.group_ids.CopyFrom(_array(np.tile(groups, rows), "i8"))
-    # One element per group.
-    values.element_offsets.CopyFrom(_array(np.arange(len(colors) + 1), "i8"))
+    values.element_offsets.CopyFrom(_array(offsets, "i8"))
     values.element_colors.CopyFrom(_array(colors, "i8"))
-    values.element_shapes.CopyFrom(_array(np.full(len(colors), _CIRCLE), "i8"))
+    values.element_shapes.CopyFrom(_array(shapes, "i8"))
     values.element_statuses.CopyFrom(_array(statuses, "i8"))
     values.element_confidences.CopyFrom(_array(np.ones(len(colors)), "f8"))
     scene.traffic_lights.group_offsets.CopyFrom(

@@ -12,8 +12,8 @@ The wire contract is alpasim's `egodriver.EgodriverService`. Its policy side is
 [**`carla-driver-interface`**](https://github.com/autowarefoundation/carla_driver_interface)
 (2.x), a light package (grpcio, protobuf, numpy, Pillow; Python 3.10+) a policy
 depends on without pulling in the scenario framework. It is versioned on its own: the
-framework requires `carla-driver-interface>=2.12.0,<3`, so a policy and a scenario
-package can share an environment when the policy accepts 2.12.0 or a later 2.x.
+framework requires `carla-driver-interface>=2.14.0,<3`, so a policy and a scenario
+package can share an environment when the policy accepts 2.14.0 or a later 2.x.
 
 A policy run as a separate process may be on another major. Each side declares the
 **contract revision** it speaks (carla-driver-interface's major) in gRPC metadata, and
@@ -829,6 +829,7 @@ point, as a serialized `carla_driver.v0.CarlaRendererData`:
 | Field | Contents |
 | --- | --- |
 | `ego_traffic_light` | State of the light governing the ego lane |
+| `ego_traffic_light_green_arrows` | Its arrow lamps lit green beside that state (`traffic_signal`'s `green_arrows`): a red with a green arrow for a turn lets that turn go. Empty when none is lit |
 | `ego_traffic_light_distance_m` | Distance to its stop line on the ego's own lane, **along the ego's heading**; negative once crossed or when no line applies |
 | `speed_limit_mps` | Posted limit for the ego lane, 0 when unknown |
 | `velocity_limit_mps` | The speed the scenario sets the ego (a `set_speed` card on it), as Autoware is given a velocity limit; unset until one does, 0 asks it to stand still. A policy keeps under it, in place of `speed_limit_mps` |
@@ -836,7 +837,7 @@ point, as a serialized `carla_driver.v0.CarlaRendererData`:
 | `actors[]` | Other vehicles, pedestrians and props (`vehicle.*`, `walker.*`, `static.prop.*`, told apart by `type_id`): pose, bounding box, and velocity, all in the local frame |
 | `weather`, `map_name`, `frame_id` | Scene context |
 | `lidar[]` | One sweep per `driver.lidars` entry, packed `[N, 4]` float32 (x, y, z, intensity) in the rig frame |
-| `map_id`, `traffic_lights[]` | Unless `driver.map_dir` is `false`: which map file set describes the world, and every light with its state and stop points (on the lanes of its OpenDRIVE signal's validity, as the ego's own light) |
+| `map_id`, `traffic_lights[]` | Unless `driver.map_dir` is `false`: which map file set describes the world, and every light with its state, its arrows lit green and stop points (on the lanes of its OpenDRIVE signal's validity, as the ego's own light) |
 
 On a step where collecting the ground truth failed, the payload still carries the
 sweeps, the T4Scene and the scenario's requests, but no ground truth (no actors,

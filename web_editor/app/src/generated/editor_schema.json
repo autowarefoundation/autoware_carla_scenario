@@ -4545,6 +4545,54 @@
           "minimum": null,
           "exclusive_minimum": null,
           "maximum": null
+        },
+        {
+          "name": "green_arrows",
+          "label": "Green arrows",
+          "kind": "select",
+          "default": "none",
+          "options": [
+            {
+              "value": "none",
+              "label": "None"
+            },
+            {
+              "value": "left",
+              "label": "Left"
+            },
+            {
+              "value": "right",
+              "label": "Right"
+            },
+            {
+              "value": "straight",
+              "label": "Straight"
+            },
+            {
+              "value": "left+straight",
+              "label": "Left and straight"
+            },
+            {
+              "value": "right+straight",
+              "label": "Right and straight"
+            },
+            {
+              "value": "left+right",
+              "label": "Left and right"
+            },
+            {
+              "value": "left+right+straight",
+              "label": "All three"
+            }
+          ],
+          "unit": "",
+          "help": "The arrow lamps lit green beside the state: a red with a green arrow lets that turn go. They go out when the light shows another state.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
         }
       ],
       "scope": "environment",

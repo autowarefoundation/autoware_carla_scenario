@@ -81,6 +81,7 @@ from .ego_base_link import clear_ego_base_link
 from .ego_localization import clear_ego_localization
 from .scenario_base import BaseScenario
 from .signals.registry import clear_signal_controllers
+from .coordinate.traffic_light_arrows import clear_green_arrows
 from .number_settings import finite_number_setting
 from .run_timeout import check_run_timeout
 from .seed import check_seed, set_run_seed
@@ -2404,6 +2405,8 @@ class ScenarioRunner:
         # Python scenario next would still find them by name (#1599), their
         # tick callbacks gone with the run.
         clear_signal_controllers()
+        # And the arrows its signals lit: the next run's lights show none.
+        clear_green_arrows()
         _set_warmup_done(False)
         _clear_entry_speeds()
         # An off-lanelet s the last run was warned about is warned about
@@ -3253,6 +3256,7 @@ class ScenarioRunner:
             clear_props()
             # And the run's signal controllers (#1599).
             clear_signal_controllers()
+            clear_green_arrows()
 
             # The T4 dataset's sensors go before the ego they are on.
             if t4_recording is not None:
