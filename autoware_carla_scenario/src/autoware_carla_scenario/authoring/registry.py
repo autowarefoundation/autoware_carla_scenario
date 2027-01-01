@@ -5097,12 +5097,14 @@ register_condition_spec(
                 default=False,
                 required=False,
                 help=(
-                    "Along the road only: measure only while the target is in "
-                    "the subject's lane, ahead or behind it (a lane the one "
-                    "behind reaches without changing lanes), and hold nothing "
-                    "while it is in a lane beside -- as scenario_simulator_v2 "
-                    "measures along the lane.  Off: along the road, whichever "
-                    "lane each is in."
+                    "In the lane frame only: measure only while the target is "
+                    "in the subject's lane, ahead or behind it (a lane the one "
+                    "behind reaches without changing lanes; across the lane, "
+                    "the subject's lane straight on), and hold nothing while "
+                    "it is in a lane beside -- as scenario_simulator_v2 "
+                    "measures along or across the lane by its default "
+                    "routing.  Off: along the road whichever lane each is in, "
+                    "across it in the subject's lane or a lane beside."
                 ),
             ),
             _tolerance_field("m", "0.5 m"),

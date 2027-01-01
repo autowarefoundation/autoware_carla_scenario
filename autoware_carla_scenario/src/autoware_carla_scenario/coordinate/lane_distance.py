@@ -1457,8 +1457,10 @@ def _candidates(x: float, y: float, facing: float, placed: int) -> "list[int]":
     the road off a crosswalk, a car across its lane: it is in no lane to be
     measured in, and is not measured, rather than read against the lanelet
     it is placed on whichever way that runs.  A pedestrian on a crosswalk,
-    walking either way, is on the crosswalk, which is in no lane either
-    (:func:`_across`)."""
+    walking along it either way, may be on the crosswalk, which is in no
+    lane (:func:`_across`); one facing within :data:`_MAX_CANDIDATE_TURN`
+    of a road lanelet holding it too (near a kink of the crosswalk, or
+    turned to the traffic) may be on that lanelet as well."""
     return [
         lanelet_id
         for lanelet_id in _holding(x, y, placed)
@@ -1473,10 +1475,12 @@ def _across(
     facing: float,
     target_xy: "tuple[float, float]",
     target_lanelet: int,
+    in_its_lane: bool = False,
 ) -> Optional[LaneLateral]:
     """:func:`lane_lateral` on the source's lane *chain*, built from
     *source_lanelet*, for a source facing *facing* (map frame, rad) and a
-    target on *target_lanelet*, or ``None``."""
+    target on *target_lanelet*, or ``None``; with *in_its_lane*, ``None``
+    unless *target_lanelet* is on the lane itself there."""
     if len(chain.xy) < 2:
         return None
     source_s, source_t, source_heading = _on(source_lanelet, *source_xy)
@@ -1514,7 +1518,7 @@ def _across(
     index = int(chain.owner[low + segment])
     near: "set[int]" = set()
     for chain_id in chain.ids[max(index - 1, 0) : index + 2]:
-        near |= _beside(chain_id)
+        near |= {chain_id} if in_its_lane else _beside(chain_id)
     if target_lanelet not in near:
         return None
     if _turn(_on(target_lanelet, *target_xy)[2], heading) > _MAX_TARGET_TURN:
@@ -1539,7 +1543,7 @@ def _loaded_mgrs_offset() -> "Optional[tuple[float, float]]":
 
 
 def lane_lateral(
-    source: CarlaWorldPose, target: CarlaWorldPose
+    source: CarlaWorldPose, target: CarlaWorldPose, *, in_its_lane: bool = False
 ) -> Optional[LaneLateral]:
     """Return how far *target* is across *source*'s lane from *source*.
 
@@ -1554,7 +1558,9 @@ def lane_lateral(
     it (the routing graph's neighbours), and does not run the other way.  The
     answer is the difference of their offsets from the lane's centreline,
     the lane's left positive: a target in the lane to its left reads about a
-    lane's width.
+    lane's width.  With *in_its_lane*, only a target in the lane itself is
+    measured, not one in a lane beside it: what scenario_simulator_v2 reads
+    with its default routing, which changes no lanes.
 
     Each of the two may be on any lanelet holding it that it runs along
     (:func:`_candidates`): where lanelets overlap -- a junction, where turns
@@ -1567,13 +1573,15 @@ def lane_lateral(
     runs along no lanelet holding it -- a pedestrian crossing the road, a
     car across its lane -- it is in no lane, and is not measured either.  A
     crosswalk or a walkway is walked either way: a pedestrian on one, facing
-    along it either way, may be on it, and it is in no lane.
+    along it either way, may be on it, and it is in no lane -- unless the
+    pedestrian also faces along a road lanelet holding it.
 
     Returns:
         A :class:`LaneLateral`, or ``None`` -- as :func:`lane_separation`
         answers for two no chain of roads joins -- when no map is loaded,
         either cannot be located on it, the target is in neither the
-        source's lane nor a lane beside it where it is abreast of it (the
+        source's lane nor (unless *in_its_lane*) a lane beside it where it
+        is abreast of it (the
         lane the other way, the crossing road, a road the lane does not go
         on along, a crosswalk), either runs along no lanelet holding it, is
         past either end of the lane, or the lanelets either may be on do not
@@ -1598,7 +1606,13 @@ def lane_lateral(
             chain = _chain(source_lanelet)
             for target_lanelet in targets:
                 reading = _across(
-                    chain, source_lanelet, source_xy, facing, target_xy, target_lanelet
+                    chain,
+                    source_lanelet,
+                    source_xy,
+                    facing,
+                    target_xy,
+                    target_lanelet,
+                    in_its_lane,
                 )
                 if reading is None:
                     return None

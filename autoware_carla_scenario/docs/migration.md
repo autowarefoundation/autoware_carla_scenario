@@ -12,10 +12,11 @@ unambiguous -- not where lanelets overlap and disagree, as in a junction, at
 its exit or at a fork's start, nor for an entity facing along no lane where
 it is, as a pedestrian crossing the road ([trajectory.md](trajectory.md)). An ssv2 lateral `RelativeDistanceCondition`
 in the `lane` coordinate system, which the import left out as unsupported,
-now imports as a condition that runs (#4524): signed as ssv2 reads it with
-no `routingAlgorithm`, unsigned with `shortest`. `in_its_lane` is refused
-with it, by the validator and when the condition is built: across the lane
-a target is measured only in the subject's lane or a lane beside it.
+now imports as a condition that runs (#4524), as the longitudinal one does:
+with no `routingAlgorithm` signed and `in_its_lane` (only a target in the
+subject's lane itself, as ssv2 routes it without lane changes), with
+another unsigned in the lane or a lane beside, warned. `in_its_lane` across
+the lane measures only a target in the subject's lane, not one beside it.
 
 - **Nothing to change** in a document that validated before: the
   combination was never accepted. Re-import an ssv2 scenario to gain the

@@ -1201,10 +1201,15 @@ and the condition does not hold. That is, it is not measured:
   where the turns merging into it overlap (a car behind, or at the start of
   another turn into it, even in the subject's own lane); at a fork's start,
   where the branches overlap (even a car further along the subject's own
-  branch); at a merge;
+  branch); at a merge -- and so nowhere on a lanelet that others overlap
+  all along, running its way (551, overlapped by the other left turns 467
+  and 392 throughout);
 - in lanes side by side inside a junction, or a lane merging in, where the
   map gives them no neighbour relation;
-- on a crosswalk, which is a lanelet of its own, walking over it either way;
+- for a pedestrian walking over a crosswalk, either way, which is a lanelet
+  of its own -- unless it faces within 20 degrees of a road lanelet that
+  holds it, as near a crosswalk's kink or turned towards the traffic, where
+  it reads as a road user in that lane would;
 - where the subject or the target faces along no lane holding it: a
   pedestrian crossing the road, a car turned across its lane;
 - past either end of the lane, past where it has turned 135 degrees from the
@@ -1217,6 +1222,11 @@ and the condition does not hold. That is, it is not measured:
   params: {source: ego, target: npc1, measure: lane, distance_type: LATERAL,
            rule: less_than, distance: 1.75}
 ```
+
+With `in_its_lane` the target is measured only in the subject's lane
+itself, ahead or behind, and not in a lane beside it: what
+scenario_simulator_v2 reads across the lane by its default routing, which
+changes no lanes, and what the ssv2 import gives such a condition.
 
 In the entity frame `signed` keeps the side of a
 `LONGITUDINAL` or `LATERAL` component: ahead of the subject (or to its left)

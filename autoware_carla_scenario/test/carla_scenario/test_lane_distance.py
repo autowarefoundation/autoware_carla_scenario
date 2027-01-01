@@ -645,50 +645,47 @@ class TestRefusedCombinations:
         assert condition.get_details()["distance_type"] == "LATERAL"
         assert condition.get_details()["coordinate_system"] == "LANE"
 
-    def test_only_in_its_lane_is_refused_across_the_lane(self) -> None:
-        """Across the lane the target is read only in the source's lane or a
-        lane beside it: in_its_lane (#4686) is for a distance along it, and
-        is refused rather than silently ignored."""
-        with pytest.raises(ValueError, match="in_its_lane is for a distance along"):
-            EntityDistanceCondition(
-                source="a",
-                target="b",
-                value=1.0,
-                distance_type=RelativeDistanceType.LATERAL,
-                coordinate_system=DistanceCoordinateSystem.LANE,
-                in_its_lane=True,
-                label="across",
-            )
+    def test_only_in_its_lane_is_accepted_across_the_lane(self) -> None:
+        """As ssv2 reads a lateral distance by its default routing (#4686's
+        in_its_lane): in the source's lane only."""
+        condition = EntityDistanceCondition(
+            source="a",
+            target="b",
+            value=1.0,
+            distance_type=RelativeDistanceType.LATERAL,
+            coordinate_system=DistanceCoordinateSystem.LANE,
+            in_its_lane=True,
+            label="across",
+        )
 
-    def test_the_validator_refuses_in_its_lane_across_the_lane(self) -> None:
+        assert condition.get_details()["in_its_lane"] is True
+
+    def test_the_validator_accepts_in_its_lane_across_the_lane(self) -> None:
         from autoware_carla_scenario.authoring.models import ConditionNode
         from autoware_carla_scenario.authoring.validator import (
             _check_condition_frame,
             _Collector,
         )
 
-        def errors(distance_type: str) -> "list[str]":
-            out = _Collector()
-            _check_condition_frame(
-                out,
-                "assertions.fail[0]",
-                ConditionNode(
-                    id="d",
-                    type="entity_distance",
-                    params={
-                        "source": "ego",
-                        "target": "npc",
-                        "distance": 0.0,
-                        "measure": "lane",
-                        "distance_type": distance_type,
-                        "in_its_lane": True,
-                    },
-                ),
-            )
-            return [i.path for i in out.issues if i.severity == "error"]
+        out = _Collector()
+        _check_condition_frame(
+            out,
+            "assertions.fail[0]",
+            ConditionNode(
+                id="d",
+                type="entity_distance",
+                params={
+                    "source": "ego",
+                    "target": "npc",
+                    "distance": 0.0,
+                    "measure": "lane",
+                    "distance_type": "LATERAL",
+                    "in_its_lane": True,
+                },
+            ),
+        )
 
-        assert errors("LATERAL") == ["assertions.fail[0].in_its_lane"]
-        assert errors("LONGITUDINAL") == []
+        assert [i.path for i in out.issues if i.severity == "error"] == []
 
     def test_across_the_lane_the_routing_graph_is_built_before_the_run(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1983,6 +1980,48 @@ class TestAcrossTheLane:
         assert result is None
         assert "needs a loaded map" not in caplog.text
         assert lane_distance._warned_without_map is False
+
+    @pytest.mark.parametrize(
+        ("source", "target", "across"),
+        [
+            pytest.param((LANE, 50.0, -0.3), (LANE, 80.0, 0.5), 0.8, id="ahead"),
+            pytest.param((LANE, 80.0, -0.3), (LANE, 50.0, 0.5), 0.8, id="behind"),
+            pytest.param((LANE, 100.0), (LANE_NEXT, 10.0, 0.4), 0.4, id="next"),
+            pytest.param((LANE, 50.0), (LANE_LEFT, 50.0), None, id="left"),
+            pytest.param((LANE_LEFT, 50.0), (LANE, 50.0), None, id="right"),
+            pytest.param((LANE, 100.0), (LANE_LEFT_NEXT, 10.0), None, id="left-next"),
+            pytest.param((145, 3.45), (146, 5.0), None, id="145-146"),
+        ],
+    )
+    def test_only_in_its_lane_a_lane_beside_is_not_measured(
+        self,
+        loaded_map: MapManager,
+        source: "tuple[Any, ...]",
+        target: "tuple[Any, ...]",
+        across: "float | None",
+    ) -> None:
+        """What ssv2 reads by its default routing, which changes no lanes: a
+        target in the source's lane, ahead or behind, is measured; one a
+        lane over has no route to it, and is not (145 -> 146 read -2.99 m,
+        and "lessThan 1.75" fired at once)."""
+        world = _world(_on_lanelet("Ego", *source), _on_lanelet("npc1", *target))
+
+        reading = self._distance(world, signed=True, in_its_lane=True)
+
+        if across is None:
+            assert reading is None
+            assert (
+                self._condition(
+                    value=1.75,
+                    rule=ComparisonRule.LESS_THAN,
+                    signed=True,
+                    in_its_lane=True,
+                ).check(world, 1.0)
+                is None
+            )
+        else:
+            assert reading == pytest.approx(across, abs=1e-3)
+        assert self._distance(world, signed=True) is not None
 
     def test_past_where_the_lane_is_followed_is_not_measured(
         self, loaded_map: MapManager, monkeypatch: pytest.MonkeyPatch

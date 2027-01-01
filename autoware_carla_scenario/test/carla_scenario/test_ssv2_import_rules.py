@@ -1387,20 +1387,20 @@ def test_a_lateral_distance_along_the_lane_is_measured_across_it(
     assert node.params["distance_type"] == "LATERAL"
     assert node.params["edge_to_edge"] is freespace
     assert node.params["distance"] == pytest.approx(1.75)
-    # Signed, as ssv2 reads it by default; in any lane beside, not only its.
+    # As ssv2 reads it by its default routing, without lane changes: signed,
+    # and none to a vehicle in the lane beside, for which it finds no route.
     assert node.params["signed"] is True
-    assert "in_its_lane" not in node.params
+    assert node.params["in_its_lane"] is True
     assert validate_document(c.document).errors == ()
 
 
-@pytest.mark.parametrize(
-    ("routing", "warned"), [("shortest", False), ("fastest", True)]
-)
+@pytest.mark.parametrize("routing", ["shortest", "fastest"])
 def test_a_lateral_distance_along_the_lane_routed_otherwise_is_unsigned(
-    routing: str, warned: bool
+    routing: str,
 ) -> None:
-    """ssv2 reads the absolute offset by the shortest route; any other
-    routing is measured unsigned too, and warned of."""
+    """With another routing ssv2 may change lanes to reach the target: it is
+    measured unsigned in the lane or a lane beside, warned of, as the
+    longitudinal one is."""
     c = _distance_along_the_lane(
         relativeDistanceType="lateral", routingAlgorithm=routing
     )
@@ -1409,7 +1409,7 @@ def test_a_lateral_distance_along_the_lane_routed_otherwise_is_unsigned(
     assert node.params["distance_type"] == "LATERAL"
     assert "signed" not in node.params
     assert "in_its_lane" not in node.params
-    assert any(f"routed {routing!r}" in str(d) for d in c.diagnostics) is warned
+    assert any(f"routed {routing!r}" in str(d) for d in c.diagnostics)
 
 
 def test_the_distance_to_a_misc_object_is_measured() -> None:

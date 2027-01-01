@@ -4289,17 +4289,19 @@ class _Translation:
         if not lane:
             params["distance_type"] = distance_type
         elif distance_type == "LATERAL":
-            # Across the triggering entity's lane (#4524).  As ssv2 reads it:
-            # routed by default, the signed offset (the lane's left
-            # positive); `shortest`, its absolute value.
+            # Across the triggering entity's lane (#4524), routed as the
+            # longitudinal one is: by default without lane changes -- the
+            # signed offset (the lane's left positive), and none to an
+            # entity in a lane beside, for which ssv2 finds no route.
             params["distance_type"] = distance_type
             if routing == "undefined":
                 params["signed"] = True
-            elif routing != "shortest":
+                params["in_its_lane"] = True
+            else:
                 self.warn(
                     path,
                     f"a distance across the lane routed {routing!r}: measured "
-                    "unsigned",
+                    "unsigned, in the lane or a lane beside",
                 )
         elif distance_type == "LONGITUDINAL":
             if routing == "undefined":

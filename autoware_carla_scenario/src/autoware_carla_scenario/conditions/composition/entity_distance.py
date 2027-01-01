@@ -113,8 +113,10 @@ class EntityDistanceCondition(CompositionCondition):
             measures along the lane: a vehicle in the next lane has no
             distance along it, so "behind the ego" means behind it in its
             lane.  Off by default: along the road, whichever lane each is in.
-            Refused with a lateral *distance_type*: across the lane a target
-            is measured only in the source's lane or a lane beside it.
+            Across the lane (a lateral *distance_type*), a target is then
+            measured only in the source's lane itself, not in a lane beside
+            it, as scenario_simulator_v2 reads a lateral distance with its
+            default routing.
         coordinate_system: :attr:`~DistanceCoordinateSystem.ENTITY` (default)
             measures the straight line between the two.
             :attr:`~DistanceCoordinateSystem.LANE` measures along the roads
@@ -215,12 +217,6 @@ class EntityDistanceCondition(CompositionCondition):
             raise ValueError(
                 "in_its_lane asks whether the target is in the source's lane, "
                 "along the road: measure in the lane frame"
-            )
-        if in_its_lane and distance_type is RelativeDistanceType.LATERAL:
-            raise ValueError(
-                "in_its_lane is for a distance along the lane; across it, a "
-                "target is measured in the source's lane or a lane beside it "
-                "and in no other, so there is nothing to restrict"
             )
         super().__init__(entity_name=source, label=label)
         # Kept as its string, the one thing every use of it reads.
@@ -369,6 +365,7 @@ class EntityDistanceCondition(CompositionCondition):
         across = lane_lateral(
             CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=yaw),
             CarlaWorldPose(x=tgt_loc.x, y=tgt_loc.y, z=tgt_loc.z, yaw=target_yaw),
+            in_its_lane=self._in_its_lane,
         )
         if across is None:
             return None

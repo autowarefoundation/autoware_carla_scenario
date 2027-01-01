@@ -80,7 +80,7 @@ import on a map waits for it to load.
 | a traffic light's way id, where a signal id is expected | the regulatory elements that refer to it |
 | the ego's `AssignControllerAction` with a `maxSpeed` property | `set_speed` on the ego: the velocity limit its driver keeps under, as ssv2 hands Autoware one |
 | `<entity>.currentTurnIndicatorsState` (`ENABLE_LEFT`, `ENABLE_RIGHT`, `DISABLE`) | `turn_indicator` |
-| `RelativeDistanceCondition` | `entity_distance`: in the `lane` coordinate system along the road (`measure: lane`) -- longitudinal, with no `routingAlgorithm` (or `undefined`), signed as ssv2 reads it (`signed`: negative behind the triggering entity) and only to an entity in its lane (`in_its_lane`: ssv2 routes it without lane changes, so one in the lane beside has no distance); with another `routingAlgorithm`, unsigned in any lane, warned -- or with `relativeDistanceType: lateral` across the triggering entity's lane (`distance_type: LATERAL`: the target projected onto it, the difference of their offsets from its centreline; signed to the lane's left with no `routingAlgorithm`, unsigned with `shortest`, as ssv2 reads them, and with another unsigned, warned; none for a target in no lane beside it), between the boxes with `freespace` (`edge_to_edge`: each box's reach along the way the triggering entity faces, or across the lane, comes off, as for a `RelativeClearanceCondition`, clamped at 0 where the boxes overlap) |
+| `RelativeDistanceCondition` | `entity_distance`: in the `lane` coordinate system along the road (`measure: lane`) -- longitudinal, with no `routingAlgorithm` (or `undefined`), signed as ssv2 reads it (`signed`: negative behind the triggering entity) and only to an entity in its lane (`in_its_lane`: ssv2 routes it without lane changes, so one in the lane beside has no distance); with another `routingAlgorithm`, unsigned in any lane, warned -- or with `relativeDistanceType: lateral` across the triggering entity's lane (`distance_type: LATERAL`: the target projected onto it, the difference of their offsets from its centreline; with no `routingAlgorithm` signed to the lane's left and only to an entity in its lane (`in_its_lane`), as for the longitudinal one; with another `routingAlgorithm`, unsigned in its lane or a lane beside, warned), between the boxes with `freespace` (`edge_to_edge`: each box's reach along the way the triggering entity faces, or across the lane, comes off, as for a `RelativeClearanceCondition`, clamped at 0 where the boxes overlap) |
 | `TimeToCollisionCondition` to an `EntityRef` | `ttc`: in the `lane` coordinate system along the road (`measure: lane`), between the boxes with `freespace` (`edge_to_edge`: along the road each box's reach along the way the triggering entity faces comes off, as for a `RelativeDistanceCondition`, over the closing speed along the road) |
 | `RelativeClearanceCondition` without a `RelativeLaneRange` | `relative_clearance`: its `EntityRef`s, or without them every entity but the triggering ones, props too (with none, it holds), kept clear `distanceForward` ahead and `distanceBackward` behind along the road (`INF`: all the way), between the boxes with `freeSpace` |
 | `/control/control_evaluator/metrics/left_uncrossable_boundary_distance`, `.../right_uncrossable_boundary_distance` | `area_distance` from the ego to the linestrings of `type=road_border` (`ground: LINESTRING`), `side: left` or `right`, `levels: plan`, by the same rule and value; every other control_evaluator metric is left out |
@@ -234,11 +234,13 @@ Where the frameworks differ, the document does what ssv2 does:
   from its box (warned of). A position off its lane's centre (`offset`) is
   measured to that point (`t`).
 * A lateral `RelativeDistanceCondition` in the `lane` coordinate system is
-  signed as ssv2 reads it, as the longitudinal one is: with its default
-  routing (no `routingAlgorithm`) the signed offset, the lane's left
-  positive (`signed`), and with `shortest` its absolute value. It is not
-  restricted to the triggering entity's lane (`in_its_lane`, which is for a
-  distance along the lane only): the target may be in a lane beside.
+  read as the longitudinal one is: by ssv2's default routing (no
+  `routingAlgorithm`), which changes no lanes, it is the signed offset, the
+  lane's left positive (`signed`), and only to an entity in the triggering
+  entity's lane (`in_its_lane`): one in a lane beside has no route to it, so
+  no distance, and the condition does not hold. With another
+  `routingAlgorithm`, which may change lanes, it is measured unsigned in the
+  lane or a lane beside, and the conversion warns.
 * A `RelativeClearanceCondition` is measured along the roads, in every lane of
   them, as ssv2 does without a `RelativeLaneRange`; one with a range is left
   out. Its `oppositeLanes`, which ssv2 reads and does not use, is not
@@ -292,9 +294,9 @@ Where the frameworks differ, the document does what ssv2 does:
 Where the document measures less than ssv2 does:
 
 * A lateral `RelativeDistanceCondition` in the `lane` coordinate system: ssv2
-  routes to the target without a length limit; here it is measured only in
-  the triggering entity's lane straight on, or a lane beside it, within
-  200 m ([trajectory.md](trajectory.md)), so a target in the oncoming lane, in
+  follows its route to the target as far as it goes; here the triggering
+  entity's lane is followed straight on only, within 200 m each way (and,
+  with another `routingAlgorithm`, a lane beside it) ([trajectory.md](trajectory.md)), so a target in the oncoming lane, in
   a lane reached only round the block, or on a road the lane turns off onto,
   is not measured and the condition does not hold; nor is one where lanelets
   overlap (a junction, where its turns merge into its exit, a fork's start)
