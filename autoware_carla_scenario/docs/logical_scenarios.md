@@ -1007,6 +1007,46 @@ Start the crossing on it, at the partner's own speed, and the partner reaches
 the ego's path `seconds` before the ego does without being paced on the way,
 so it never stops in the road for an ego that slows to let it go.
 
+**An ego that speeds up.** The present speed says an ego that is slow now
+(turning through a junction, pulling away from a stop) is far off in time; if
+it then speeds up it is at the point sooner, and a road user started on the
+present-speed time is too late -- the ego is past before it reaches the
+route. Give `acceleration_mps2` and `max_speed_ms` (both or neither, each
+positive) and the entity's time is its **earliest arrival** were it to speed
+up from its present speed at `acceleration_mps2` to `max_speed_ms` and keep
+that: with `d` to go at speed `v`, `t = (-v + sqrt(v² + 2 a d)) / a` while it
+is still short of the top speed at the point, else
+`(vmax - v) / a + (d - (vmax² - v²) / (2 a)) / vmax`. It is never later than
+the present-speed time.
+
+- An entity already at `max_speed_ms` or faster keeps its own speed: the time
+  is `d / v`, as without them (it is not slowed to the bound).
+- A standing entity gets its earliest time from rest, `sqrt(2 d / a)` short of
+  the top speed: finite, not infinite. So an ego that waits **no longer keeps
+  the event waiting** -- the event fires once the ego is near enough that it
+  could be at the point within `seconds` were it to set off now. A fallback
+  for an ego that stops short of the crossing (an `any` with "the ego near
+  and all but standing") is then seldom the one that fires, but still does
+  no harm.
+
+Against a partner, `less_than_or_equal` with `seconds` = Tgap then reads "the
+ego cannot be due at the partner's crossing sooner than Tgap after the
+partner": the partner reaches the route at least Tgap ahead however the ego
+speeds up within the bound.
+
+```yaml
+type: route_arrival_time
+params:
+  seconds: 1.5                 # Tgap
+  partner: walker
+  partner_speed_ms: 1.4
+  value: -2.4
+  acceleration_mps2: 1.0       # the ego speeding up at up to 1 m/s² ...
+  max_speed_ms: 11.111         # ... to 40 km/h
+```
+
+Either may be an expression (`"${accel}"`), as every number of a card may.
+
 ### Traffic lights: the `traffic_signal` card on a route junction
 
 A **Set Traffic Signal** card with `target: route` sets the lights of a path

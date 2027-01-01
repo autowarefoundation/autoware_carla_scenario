@@ -6140,7 +6140,8 @@ register_condition_spec(
                 help=(
                     "The distance still to go to the point over the entity's "
                     "present speed: 0 at or past it, infinite while it stands "
-                    "short of it (so a 'less than' rule waits for it to move)."
+                    "short of it (so a 'less than' rule waits for it to move); "
+                    "with an acceleration, its earliest arrival speeding up."
                 ),
             ),
             FieldSpec(
@@ -6183,11 +6184,42 @@ register_condition_spec(
                     "partner's distance from the route over this speed."
                 ),
             ),
+            FieldSpec(
+                name="acceleration_mps2",
+                label="Speeding up at",
+                kind="number",
+                default=None,
+                unit="m/s²",
+                required=False,
+                exclusive_minimum=0.0,
+                help=(
+                    "With a top speed: the time is the entity's earliest "
+                    "arrival were it to speed up from its present speed at "
+                    "this acceleration to the top speed (one already faster "
+                    "keeps its speed; one standing gets its time from rest, "
+                    "so a waiting entity no longer keeps the event waiting).  "
+                    "Blank: its present speed."
+                ),
+            ),
+            FieldSpec(
+                name="max_speed_ms",
+                label="Up to",
+                kind="number",
+                default=None,
+                unit="m/s",
+                required=False,
+                exclusive_minimum=0.0,
+                help=(
+                    "The top speed the entity speeds up to; given exactly "
+                    "when the acceleration is."
+                ),
+            ),
         ),
         description=(
             "How soon an entity (the ego when none is named) reaches a point of "
             "the scenario's route at its present speed: the distance still to "
-            "go along the route over its speed.  Times an event by when the "
+            "go along the route over its speed (or, with an acceleration and a "
+            "top speed, its earliest arrival speeding up).  Times an event by when the "
             "entity will get somewhere rather than by where it is.  Needs the "
             "scenario's route search."
         ),

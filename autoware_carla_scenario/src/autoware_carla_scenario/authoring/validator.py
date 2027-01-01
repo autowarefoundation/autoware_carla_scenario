@@ -840,12 +840,13 @@ def _check_route_arrival_partner(
 ) -> None:
     """Reject a ``route_arrival_time`` partner combination its constructor
     refuses (#4217): a partner without a speed, a speed without a partner,
-    or a partner with an anchor.
+    a partner with an anchor, or an acceleration without a top speed or a
+    top speed without an acceleration.
 
     The constructor raises on each at ``DeclarativeScenario`` setup, after the
     world and every entity are up.  A field is given as the compiler builds
-    it: a blank one is ``None`` (:func:`_with_default`, none of the three has
-    a default), and the constructor reads a blank partner or anchor as none
+    it: a blank one is ``None`` (:func:`_with_default`, none of them has a
+    default), and the constructor reads a blank partner or anchor as none
     too.  A speed that is given but not positive and finite is the field
     check's (the field's ``exclusive_minimum``), and an unknown partner too.
     """
@@ -875,6 +876,21 @@ def _check_route_arrival_partner(
             "Route arrival time: a partner gives the point (where it is abreast "
             "of on the route), so there is no anchor with it. Drop the anchor, "
             "or the partner.",
+            node.id,
+        )
+    acceleration = not _is_blank(_value(node, "acceleration_mps2"))
+    top = not _is_blank(_value(node, "max_speed_ms"))
+    if acceleration != top:
+        given, missing = (
+            ("acceleration_mps2", "max_speed_ms")
+            if acceleration
+            else ("max_speed_ms", "acceleration_mps2")
+        )
+        out.error(
+            f"{path}.{missing}",
+            f"Route arrival time: {given} needs {missing} too -- the earliest "
+            "arrival speeds up at the acceleration to the top speed. Give "
+            "both, or neither.",
             node.id,
         )
 
