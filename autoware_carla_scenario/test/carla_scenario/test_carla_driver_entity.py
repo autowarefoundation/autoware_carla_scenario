@@ -3016,3 +3016,64 @@ def test_a_retry_drops_the_last_attempt_s_velocity_limit() -> None:
     entity.on_scenario_end(world)
     entity.on_scenario_start(world)
     assert entity._velocity_limit_mps is None
+
+
+def _drive_m(entity: CarlaDriverEntity, metres: float, speed_mps: float = 10.0) -> None:
+    """Count *metres* of driving at *speed_mps* on the entity's odometer."""
+    actor = entity._vehicle
+    assert actor is not None
+    actor.get_velocity.return_value = SimpleNamespace(x=speed_mps, y=0.0, z=0.0)
+    step_m = speed_mps * entity._config.simulation_timestep_s
+    for _ in range(int(round(metres / step_m))):
+        entity._advance_shift(actor)
+
+
+def _init_phase_lane_change(
+    entity: CarlaDriverEntity, world: MagicMock, start_after_m: float
+) -> None:
+    """One attempt's init phase asking for a lane change, then its start."""
+    from autoware_carla_scenario.traffic import LaneChangeDirection
+
+    entity.change_lane(world, LaneChangeDirection.LEFT, start_after_m, 30.0)
+    entity.on_scenario_start(world)
+
+
+@pytest.mark.parametrize("start_after_m", [0.0, 20.0])
+def test_an_init_phase_lane_change_counts_from_the_scenario_start(
+    start_after_m: float,
+) -> None:
+    # The init phase runs before on_scenario_start and drives nothing the
+    # odometer counts: its lane change starts start_after_m into the run.
+    entity, _ = _entity()
+    world = _world_with_route()
+    _init_phase_lane_change(entity, world, start_after_m)
+    assert entity._shift is not None
+    assert entity._shift.start_m == pytest.approx(start_after_m)
+    _drive_m(entity, start_after_m - 1.0 if start_after_m else 0.0)
+    assert entity._lateral_offset_m == 0.0
+    _drive_m(entity, 5.0 if start_after_m else 15.0)
+    assert entity._lateral_offset_m > 0.0
+
+
+@pytest.mark.parametrize("start_after_m", [0.0, 20.0])
+def test_a_retry_s_init_phase_lane_change_counts_from_its_own_start(
+    start_after_m: float,
+) -> None:
+    # The last attempt's driving is no distance towards this one's lane
+    # change (#4611): it starts start_after_m into the retry, as the first
+    # attempt's did.
+    entity, _ = _entity()
+    world = _world_with_route()
+    _init_phase_lane_change(entity, world, start_after_m)
+    _drive_m(entity, 500.0)
+    assert entity._shift is None
+    entity.on_scenario_end(world)
+
+    _init_phase_lane_change(entity, world, start_after_m)
+    assert entity._odometer_m == 0.0
+    assert entity._shift is not None
+    assert entity._shift.start_m == pytest.approx(start_after_m)
+    _drive_m(entity, start_after_m - 1.0 if start_after_m else 0.0)
+    assert entity._lateral_offset_m == 0.0
+    _drive_m(entity, 5.0 if start_after_m else 15.0)
+    assert entity._lateral_offset_m > 0.0

@@ -486,9 +486,12 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._drive_count = 0
         self._plan_count = 0
         # The scenario's requests to the policy are kept: the init phase, which
-        # runs before this, may have made them (a velocity limit by set_speed).
-        # The last attempt's were dropped as it ended (on_scenario_end).
-        self._odometer_m = 0.0
+        # runs before this, may have made them (a velocity limit by set_speed,
+        # a lane change by lane_change). The last attempt's were dropped as it
+        # ended (on_scenario_end), and so was its odometer: a lane change asked
+        # for in the init phase counts its start_after_m from there, and the
+        # ego drives nothing the odometer counts (no tick of the session) until
+        # the scenario starts.
         self._pending_egomotion = []
         self._recorded_lidar = {}
         self._pose_history = {}
@@ -923,6 +926,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._velocity_limit_mps = None
         self._lateral_offset_m = 0.0
         self._shift = None
+        # Nor does the distance it drove: the next attempt's init-phase lane
+        # change is counted from where that one starts (#4611).
+        self._odometer_m = 0.0
         if self._renderer is not None:
             # Where the walkers stood: no velocity measured across runs.
             self._renderer.reset()
