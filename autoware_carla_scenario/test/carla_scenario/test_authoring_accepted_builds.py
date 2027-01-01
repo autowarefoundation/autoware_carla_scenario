@@ -645,18 +645,6 @@ def test_validator_refuses_an_action_on_lanelet_0(
             },
             "distance_type",
         ),
-        (
-            {
-                "type": "ttc",
-                "params": {
-                    "source": "car",
-                    "target": "ped",
-                    "measure": "lane",
-                    "edge_to_edge": True,
-                },
-            },
-            "edge_to_edge",
-        ),
         # Along the route there is only along it and across it.
         (
             {
@@ -681,18 +669,6 @@ def test_validator_refuses_an_action_on_lanelet_0(
                 },
             },
             "signed",
-        ),
-        (
-            {
-                "type": "ttc",
-                "params": {
-                    "source": "car",
-                    "target": "ped",
-                    "measure": "lane",
-                    "edge_to_edge": "1",
-                },
-            },
-            "edge_to_edge",
         ),
     ],
 )
@@ -763,6 +739,35 @@ def test_an_entity_distance_between_boxes_along_the_road_is_accepted_and_builds(
     assert validate_document(document).errors == ()
     compiled = compile_document(document.model_copy(deep=True))
     instantiate_condition(compiled.pass_conditions[0], BuildContext(scenario=None))
+
+
+@pytest.mark.parametrize("edge_to_edge", [True, "1"])
+@pytest.mark.usefixtures("unchecked")
+def test_a_ttc_between_boxes_along_the_road_is_accepted_and_builds(
+    edge_to_edge: object,
+) -> None:
+    # What an ssv2 free-space TimeToCollisionCondition in the lane frame
+    # imports as (#4665); a bool spelled in text is read as the compiler
+    # reads it (#1462).
+    document = _document(
+        trigger={
+            "type": "ttc",
+            "params": {
+                "source": "car",
+                "target": "ped",
+                "measure": "lane",
+                "edge_to_edge": edge_to_edge,
+                "rule": "less_than",
+                "seconds": 3.0,
+            },
+        }
+    )
+    assert validate_document(document).errors == ()
+    compiled = compile_document(document.model_copy(deep=True))
+    built = instantiate_condition(
+        compiled.pass_conditions[0], BuildContext(scenario=None)
+    )
+    assert built.get_details()["edge_to_edge"] is True
 
 
 # -- accepted implies builds, for every card ---------------------------------

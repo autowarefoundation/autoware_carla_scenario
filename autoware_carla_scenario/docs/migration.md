@@ -1,5 +1,20 @@
 # Migrating
 
+## A time to collision along the road can be measured between the boxes
+
+`ttc` with `measure: lane` and `edge_to_edge: true`
+(`TimeToCollisionCondition(coordinate_system=LANE, edge_to_edge=True)`) used to
+be refused, by the validator and when the condition was built. It is now
+measured: the distance along the road less each box's reach along the way the
+subject faces, zero while the two overlap, as an `entity_distance` measures it
+there, over the closing speed along the road, which is unchanged. Overlapping
+boxes that are closing read 0 s. An ssv2 free-space
+`TimeToCollisionCondition` in the `lane` coordinate system, which imported as
+a card that did not validate, now imports as one that runs (#4665).
+
+- **Nothing to change** in a document that validated before: the combination
+  was never accepted.
+
 ## An ssv2 import places relative lane positions as the framework does
 
 scenario_simulator_v2 does not implement `RelativeLanePosition`; the importer
@@ -79,8 +94,7 @@ subject faces, zero while the two overlap, keeping its side with `signed`, as
 a card that did not validate, now imports as one that runs (#4661).
 
 - **Nothing to change** in a document that validated before: the combination
-  was never accepted. A `ttc` along the road is still measured between the
-  centres, and `edge_to_edge` with it is still refused.
+  was never accepted.
 
 ## To 37.0.0: a crash report is sent as an outline
 
