@@ -46,8 +46,9 @@ after the `hard` rules and before the objective: a plan keeping it comes
 before one that does not, and between two that do not, the one breaking it
 least -- so no rule without one can buy its breach, and it cannot buy a
 breach of a `hard` rule.  `speed_zone`
-(below, `speed_limit`) is the one.  Everywhere else the best plan found is
-driven, violations and all.
+(below, `speed_limit`) and `time_headway` (below) are the ones, each on a
+level of its own, `time_headway`'s ranked first.  Everywhere else the best
+plan found is driven, violations and all.
 
 Before any rule, a filter: a plan whose path turns tighter than the ego may
 at its speed (`StlDriverConfig::max_curvature_at`: the specification's
@@ -70,7 +71,7 @@ would: from rest, heading off its way, a longer span starts gentler.
 The emergency stop is laid out as the search lays out its own
 (`Optimizer::emergency_stop_params`), setting out along the ego's heading.
 
-Every rule is an STL formula over a signal of nineteen columns, sampled at
+Every rule is an STL formula over a signal of twenty-one columns, sampled at
 0.1 s over a 4 s horizon.  Each column is a **slack**: a quantity that should
 stay positive.  Speed limits, stop-line positions and route lengths change
 every step, so they are folded into the column rather than written into the
@@ -762,6 +763,56 @@ follower is on.  The two models are therefore chosen per vehicle.  A
 segment, so a lead driving past the end keeps moving and an oncoming car
 passes behind the ego, rather than either stopping at the end it reached.
 
+**Across the road, a vehicle's lateral rate decays** (time constant
+`limits.prediction_lateral_decay_s`, 1.5 s): it is the least persistent
+part of its motion, and integrated unchanged it manufactures conflicts from a
+road that bends away from ours and from a car weaving in its lane.  Decayed
+alone, though, a car that has only just set out across into our lane -- its
+lateral rate still near 0, speeding up across at its bound -- is predicted
+to stay in its own: in a cut-in from the next lane at a short gap, the ego
+sped up for 0.7 s before the prediction reached its lane, then braked harder
+than comfort allows.  So a road user seen **setting out across into our
+lane** is predicted on at the lateral acceleration it is seen with
+(`perception::ActorTracks`, `LateralShift`): `d0 + v t + a t^2 / 2`, `a`
+within its kind's `lateral_accel_max_mps2`, `|v|` never above its
+`lateral_speed_max_mps`, and stopping on our lane's centre, never past it.
+The driver keeps each road user's last three sightings from step to step
+(matched by where its last one's velocity carries it, within the crosswalk
+tracking's gap and position noise, `crosswalk::MAX_TRACK_INTERVAL_S` and
+`TRACK_SLOP_M`, plus what its kind's acceleration bounds let it stray by
+over the gap; the runtime sends no identity the core reads).  Three are the
+fewest that fit a slope to its lateral rate and check the rate changed the
+same way at both steps: two plan periods.  It carries an acceleration on
+only when all of these hold -- no threshold of its own in any:
+
+- **persistent**: its lateral rate changed the same way at both steps; the
+  acceleration is the rates' least-squares slope;
+- **towards our lane**: from the side it is on.  One moving away keeps the
+  decay, which keeps it in our lane longer, not shorter;
+- **speeding up**: not moving against the way it accelerates.  One braking
+  its lateral motion keeps the decay;
+- **setting out, not weaving**: it is out from its own lane's centre -- as
+  the map has it (the first two centreline points of its way,
+  `StepInput::actor_lanes`) -- the way it accelerates, and no faster
+  sideways than setting out from rest there at its kind's
+  `lateral_accel_max_mps2` could have made it (`v^2 <= 2 a_max (d -
+  centre)`).  A car weaving in its lane accelerates back towards its lane's
+  centre: on the far side that is towards us, but it is not out from the
+  centre our way; on ours it is away from us; crossing the centre it moves
+  across faster than it could have from rest there.  It never reads as
+  setting out (tested for weaves of 0.15 to 0.5 m at periods of 2 to 8 s).
+  Without a map nothing is read: from its sightings alone a slow weave and a
+  shift setting out look alike over the horizon.
+
+A kind with no `lateral_accel_max_mps2` given keeps the decay alone: the
+bound is what the acceleration seen is trusted to, and no magnitude is asked
+of it otherwise.  In the cut-in above
+(`closed_loop::brakes_early_and_within_comfort_for_a_car_cutting_in`) the
+ego then brakes from 0.3 s into the shift, not 0.7 s, and at most at 2.9
+m/s^2 against 7.0 m/s^2.  `tools/measure_errors.py prediction` predicts
+each plan's actors afresh, with no sightings before, so it measures the
+decay alone.
+
 **Road users coming up from behind keep their own gap.** A road user moving
 on along the route faster than the ego is going that is not yet clear ahead
 of the ego -- behind it, beside it, or still within reach of its front (a
@@ -859,6 +910,91 @@ at the middle of the ego's body rather than at its bumper, and it is the
 front of the other vehicle's box -- the same box its rear is taken from --
 that has to be past it: a vehicle cutting in level with our front half is
 followed, its gap reads negative and the policy drops back to let it in.
+
+### `time_headway` — soft, priority 2, weight 1, margin 0.5 (`STOP_MARGIN`)
+```
+□ (time_headway_slack > 0)
+```
+Only with a requirement to keep to: `limits.time_headway_s`, the scenario's,
+`None` (no rule) by default.  A requirement often reads "keep at least `T_h`
+s of time headway to the vehicle ahead", and the framework checks it as
+`TimeHeadwayCondition` does: the distance from the ego's location to the
+other's, projected on the ego's direction of travel, over the ego's speed --
+CARLA's actor locations, so centre to centre, not bumper to bumper.  The
+column measures the gap the same way, along the route: from the ego's centre
+(`ego_rear_axle_to_centre_m` ahead of the rear axle) to the lead's box
+centre (where it projects onto the route, `lead_centre_station_m`),
+
+```
+time_headway_slack = (s_lead_centre − s_ego − ego_rear_axle_to_centre_m) − T_h · v
+```
+
+for the lead `safe_headway` follows: the same vehicle, chosen at t = 0 in
+route coordinates (`lead_capture_half_width_m` of the route), and none --
+the saturation, `saturation_m` -- on a row it is out of the lane.  A vehicle
+the requirement counts in the ego's lane (its centre within 1.5 m of the
+ego's, say) is within that half width of the route; one at an angle, cutting
+in, is followed a little earlier than that.
+
+`safe_headway` does not stand in for it.  The RSS distance is bumper to
+bumper and credits the lead for its own braking, so it can ask for less
+than a long headway; and it is soft, saturated both ways, so a violation
+deeper than a few margins stops pulling.  Right after a cut-in its distance
+was out of reach (`min_headway_slack_m` −15.8), the search traded it off,
+and the ego, barely braking, stayed faster than the lead at 0.89 s of
+headway for 2 s -- a failed run, where braking comfortably would have
+recovered it.
+
+So the rule has a `priority`, as `speed_zone` has: keeping it ranks above
+the objective, and no comfort or progress term can buy its breach.  Its
+level is its own, above `speed_zone`'s, since its robustness is in metres
+and `speed_zone`'s in m/s, and both only ever ask for less speed.  It is
+not `hard`: short of the headway the emergency stop is no remedy a
+requirement asks for.
+
+And a priority alone would ask the impossible right after a cut-in: no plan
+has the headway at once.  The column is shaped the way `speed_zone`'s is
+where the zone is out of reach: on a row where the plan braking as hard as
+a comfortable plan may -- the floor of `Limits::plan_accel_envelope`,
+`max_decel_mps2` less the acceleration tracking band -- from the measured
+state, ramped in at the plan's jerk bound, still falls short of the
+headway, the row asks only that the plan fall no further short than that
+one (`rollout::time_headway_allowance_m`):
+
+```
+time_headway_slack = raw(plan) − min(0, raw(braking at the envelope's floor))
+```
+
+Where that plan has the headway, the headway itself is asked for.
+
+Why the envelope's floor, and not the comfortable `pace_decel_mps2` that
+`speed_zone` slows at: the requirement is broken for as long as the
+headway is short, and the scenario's grace -- how long it may be -- is
+not the driver's to know.  The quickest recovery a lawful ego can make is
+the one that meets every grace that can be met; a scenario generator that
+draws only cut-ins such an ego recovers from in time is then always met.
+Against the pace, after a cut-in at 0.9 s (11 m/s behind a lead at
+10 m/s), the ego was back at 1.5 s only after 2.3 s, past a 2 s grace; against
+the floor, after 1.4 s, braking at up to 3.95 m/s^2.  The price is that any
+shortfall, however small, is recovered at that braking: a small one is back
+within a fraction of a second.  While the stand-in is short, the braking a
+comfortable plan may make is the envelope's (`braking_need_mps2`), or no
+plan could follow it.
+
+The ramp is the plan's own: its jerk bound (`Limits::plan_jerk_limit`,
+`max_jerk_mps3` less `plan_bound_inset`), as far of it as a plan's knots
+are laid out at (`rollout::MAX_PARAM_FRACTION`).  The search is seeded with
+that very plan while the stand-in is short (`Optimizer::headway_params`):
+every knot a whole step down from the last, the profile clamped at the
+floor.  The sweep's knots, like `knot_params`', stop at the floor, so a
+knot a quarter of the horizon in ramped in more slowly than the jerk
+bound, and no plan kept the rule.  Ramped in at the whole of the bound,
+which no seed reaches, the plan braking hardest still broke it by 5 mm.
+
+The margin is the stop rules' (`STOP_MARGIN`, 0.5 m), for their reason: a
+distance to keep, where a larger margin pays the vehicle to hang back
+further than asked.  Its weight is `speed_zone`'s, the other rule its
+priority, not its weight, keeps.
 
 ### `stay_on_route` — hard, weight 4, margin 5.0
 ```
@@ -1213,6 +1349,55 @@ route as published, and a lane change the route asks for -- measured, as
 the pass's move is, from the ego's own lane -- waits for its side's
 indicator however the stopped thing ahead is judged (a wall at the kerb
 reads as a parked vehicle).
+
+A route that itself changes lanes further on -- drawn moving across from
+its lanelet onto the one beside it, as a route made with lane changes is --
+is one the ego tracks, so it never finds itself off it: measured, the move
+is never there, and the route's swing alone (a few degrees) signals
+nothing. An ego whose route changed lanes so drove across unsignalled. With
+a Lanelet2 map the policy reads the route along the map's lanes
+(`stl_driver.lane_paths`, `LanePaths.route_lanes`): each waypoint's offset
+from the lane the route's first waypoint is on -- from the middle between a
+lane's bounds, not Lanelet2's centreline, which runs straight on past where
+a lane tapers -- measured on along the lanes it goes through however they
+are cut into lanelets
+(`lane_change_offsets_m`), and the waypoints where it moves onto the lane
+beside -- a lanelet sharing a bound with it, the same way round, as the
+routing graph relates the two sides of a lane change, not a lanelet
+following it, as a lane that bends or a turn is (`lane_changes_at`). The
+core takes the first of those lane changes that moves a lane's worth
+(`lane_change_min_m`; less, lanelets overlapping at a junction's mouth, is
+none) and that the ego has not yet settled on the far side of, measured
+from the centre of the lane it leaves to the centre of the lane it moves
+onto (`lane_centres_m`, read off the lanes, not the route: a route drawn off
+a map's points wobbles about them by millimetres, and a waypoint may come
+twice): a second one, back or on, is the next lane change, not part of this
+one, and one the other way within the lead comes first (the route gave the
+first up, before it settled on the new lane; after, it is the next). The
+move sets out where the route has moved `ROUTE_LANE_CHANGE_START_M` (0.1 m)
+towards the new lane from where it ran along the old one (the median of its
+offsets there), so a route running off its lane's centre is lit no earlier.
+Of lanelets that leave one edge and overlap -- a junction's
+straight way and a turn off it -- the route is read along the one it keeps
+to the centre of. From `turn_lead_m` before the
+route's move across begins, or as far as the ego goes in
+`lane_change_lead_s` when that is farther, what the route still moves
+across ahead of the ego counts in the move (`route_lane_change_m` and
+`route_lane_change_ahead_m` in `debug_scalars`): its side's indicator goes
+on, the move is held on the lane the route sets out on until the indicator
+has been lit for `lane_change_lead_s` -- only while the ego is still on that
+lane -- and the indicator stays on until the ego has settled on the new one,
+as for any lane change. The route starts level with the ego, so once the
+ego is past where it crosses onto the new lane the map no longer says it
+changes lanes: the lane change under way is remembered, and read on the
+centre of the lane the route is on there, until the ego is within
+`lane_change_settled_m` of it, a pass starts, or the route no longer
+changes lanes that way. Within `turn_lead_m` of a turn
+the other way the turn's indicator is lit instead, and the route's lane
+change is not held for its own (it would wait behind the turn for good).
+Going round something, the pass's move is measured instead. The way across
+is not yet looked over for traffic coming up behind for the route's own
+lane change (below): `collision_free` still keeps the ego off what is there.
 
 A lane change -- the route's, or to an offset the runtime asks for --
 that the indicator no longer holds still waits, the indicator on, while

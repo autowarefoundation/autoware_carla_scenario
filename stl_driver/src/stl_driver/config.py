@@ -498,6 +498,14 @@ class Limits:
     actuation_lag_s: float | None = _default("limits", "actuation_lag_s")
     #: What we might still be doing during that delay.
     rss_response_accel_mps2: float = _default("limits", "rss_response_accel_mps2")
+    #: A requirement's least time headway to the vehicle ahead, s: the
+    #: centre-to-centre gap along the route over the ego's speed, as the
+    #: framework's ``TimeHeadwayCondition`` measures it between the actors'
+    #: locations (``time_headway``, docs/RULES.md). Kept where it can be;
+    #: out of reach (a cut-in), the ego brakes towards it as hard as the
+    #: comfort envelope allows (`plan_accel_envelope`). The scenario's, never
+    #: the driver's: ``None``, the default, is no requirement and no rule.
+    time_headway_s: float | None = _default("limits", "time_headway_s")
     #: Never ride closer than this, whatever the arithmetic says.
     standstill_gap_m: float = _default("limits", "standstill_gap_m")
     #: Half-width of the corridor `lane_keeping` allows.
@@ -663,7 +671,10 @@ class Limits:
     #: See `_predict_centres` for what each model gets wrong.
     frenet_prediction: bool = _default("limits", "frenet_prediction")
     #: Time constant on an actor's lateral rate relative to our route. 0
-    #: integrates it unchanged over the whole horizon.
+    #: integrates it unchanged over the whole horizon. Not for one seen
+    #: setting out across into our lane, whose lateral acceleration is
+    #: carried on instead, within its kind's lateral bounds
+    #: (``perception::ActorTracks`` in the core, ``docs/RULES.md``).
     prediction_lateral_decay_s: float = _default("limits", "prediction_lateral_decay_s")
     #: How far off the route Frenet coordinates still describe a vehicle
     #: usefully. Beyond it -- or behind the route's start -- the straight

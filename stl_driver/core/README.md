@@ -180,6 +180,21 @@ shorter): the road beyond is unseen, and a pass waits while the way round
 needs to see farther (`docs/RULES.md`, passing; #3721). Without it, or
 infinite or `"nan"`, road no reported actor covers counts as empty; a
 negative one reads as 0.
+`lane_change_offsets_m` (one per `route` waypoint) is how the route runs
+along the map's lanes: how far off the lane its first waypoint is on it is
+at each waypoint, positive left, measured on along the lanes it goes through
+however they are cut into lanelets; `lane_centres_m` (one per waypoint)
+where the centre of the lane each waypoint is on is, in the same terms;
+`lane_changes_at` holds the waypoints where it moves onto the lane beside, as the policy's Lanelet2 map relates
+the lanes (`stl_driver.lane_paths`, `LanePaths.route_lanes`). The ego
+tracking such a route never finds itself off it; with these, the route's
+first lane change ahead -- from the centre of the lane it leaves to that of
+the lane it moves onto, not on to a second, and not on the route's wobble
+about them -- is signalled and held as a lane change the ego measures, and read
+on until the ego has settled on the new lane, where the route, starting
+level with the ego, no longer crosses over (`docs/RULES.md`). A change of
+less than `lane_change_min_m` is none. Offsets of another length than
+`route`, or not finite, are not read.
 
 A bare `NaN`/`Infinity` token is not JSON and is refused. The Python policy
 (`stl_driver.policy`) never writes one: it leaves out an actor with a
@@ -224,6 +239,9 @@ long and how far ahead the way round was looked over) and, with an
 ahead the way round has to be seen, and how far road users are reported),
 `lane_change_m`
 (the move across still to make, when 0.5 m or more), `lane_change_held`,
+`route_lane_change_m` and `route_lane_change_ahead_m` (what the route's own
+lane change still moves across ahead of the ego, and how far ahead it sets
+out, while it counts),
 `junction_ahead_m` and `junction_exit_m` -- each set exactly when the Python
 policy sets it.
 

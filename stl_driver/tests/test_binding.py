@@ -136,6 +136,7 @@ CONFIGS = {
         "passing": {"wait_s": 2.0},
     },
     "turn speed cap": {"turning": {"speed_mps": 2.78}},
+    "time headway": {"turning": {"speed_mps": 2.78}, "limits": {"time_headway_s": 1.5}},
 }
 
 
