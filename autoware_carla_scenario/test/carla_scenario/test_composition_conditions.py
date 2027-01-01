@@ -1337,6 +1337,30 @@ _JUNCTION_LINES: dict[str, list[tuple[float, float]]] = {
 }
 
 
+class TestALinkWithoutAContactPointJoinsTheEndsThatTouch:
+    """A road link that leaves out ``contactPoint`` reaches the far road by
+    the end that lies at this road's end, even where the far road is drawn
+    the other way (#4595)."""
+
+    def test_a_reversed_successor_is_entered_at_its_end(self) -> None:
+        xml = """
+<OpenDRIVE>
+  <road id="1" junction="-1">
+    <link><successor elementType="road" elementId="2"/></link>
+  </road>
+  <road id="2" junction="-1"/>
+</OpenDRIVE>
+"""
+        # Road 2 runs x 20 -> 10: its end meets road 1's end.
+        lines = {"1": [(0.0, 0.0), (10.0, 0.0)], "2": [(20.0, 0.0), (10.0, 0.0)]}
+        with patch.object(
+            MapManager, "get_instance", return_value=_junction_network(xml, lines)
+        ):
+            assert TemporaryStopCondition._find_linked_roads("1", "successor") == [
+                ("2", "end")
+            ]
+
+
 class TestAStopMarginSpillsIntoAJunction:
     """A margin past a road's end into a junction is matched on the
     junction's connecting roads, as a Lanelet2 stop's is on its lanelets

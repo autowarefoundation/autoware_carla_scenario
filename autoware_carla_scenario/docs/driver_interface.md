@@ -1472,7 +1472,9 @@ drift from the `.proto` files (`compile_protos.py --check` runs the same check).
   AI controllers, sensors, the spectator, traffic lights and signs are not reported, and
   neither is an actor parked under the map (hidden): one whose CARLA `z` is below the
   hidden threshold every other consumer of the world shares is excluded explicitly,
-  whatever `actor_horizon_m` is. A vehicle's and a prop's velocity is the one CARLA
+  whatever `actor_horizon_m` is. An actor whose pose is not finite -- a NaN or infinite
+  yaw, or x, y or z -- is left out too, with a warning once per actor, and the rest of
+  the ground truth is sent as usual. A vehicle's and a prop's velocity is the one CARLA
   reports, a prop's zero unless its physics has it moving. A walker's is measured from
   where it stood at the previous policy step, over the simulated time since (its average
   velocity over the step), as the [trajectory log](trajectory_log.md#frames-units-and-time)

@@ -416,6 +416,47 @@ def test_a_carla_failure_reading_the_egos_transform_is_caught_too() -> None:
     assert builder.unseen_actor_ids(Pose.identity()) == frozenset()
 
 
+@pytest.mark.parametrize("yaw", [math.nan, math.inf])
+def test_a_road_user_with_a_heading_not_finite_is_no_candidate(yaw: float) -> None:
+    """#4584: ``unseen_actor_ids`` leaves it out, as :meth:`build` does,
+    rather than raising for the quaternion it cannot build; the others are
+    judged as usual."""
+    sensor = ActorSensorConfig(position_x=2.0, horizontal_fov_deg=180.0)
+    actors = [
+        _vehicle(2, x=10.0),
+        _walker(3, x=25.0),  # behind the car
+        _vehicle(4, x=-20.0),  # behind the ego
+        _vehicle(6, x=5.0, y=-3.0, yaw=yaw),  # in sight, no pose
+        _walker(7, x=-15.0, yaw=yaw),  # out of sight, no pose
+    ]
+    overrides: dict[str, Any] = {"actor_sensors": (sensor,), "actor_occlusion": True}
+    assert _unseen(actors, **overrides) == {3, 4}
+    assert _unseen(actors, reach_m=500.0, **overrides) == {3, 4}
+    message = _build(_world(actors=actors), _ego(), **overrides)
+    assert [a.track_id for a in message.actors] == ["2"]
+
+
+def test_a_road_user_with_a_location_not_finite_is_no_candidate() -> None:
+    """#4586: ``unseen_actor_ids`` leaves it out, as :meth:`build` does --
+    neither seen nor unseen -- rather than raising or judging a NaN
+    position; the others are judged as usual."""
+    sensor = ActorSensorConfig(position_x=2.0, horizontal_fov_deg=180.0)
+    actors = [
+        _vehicle(2, x=10.0),
+        _walker(3, x=25.0),  # behind the car
+        _vehicle(4, x=-20.0),  # behind the ego
+        _vehicle(6, x=math.nan, y=-3.0),
+        _vehicle(7, x=5.0, y=3.0, z=math.nan),
+        _walker(8, x=math.inf),
+        _vehicle(9, x=-15.0, y=-math.inf),
+    ]
+    overrides: dict[str, Any] = {"actor_sensors": (sensor,), "actor_occlusion": True}
+    assert _unseen(actors, **overrides) == {3, 4}
+    assert _unseen(actors, reach_m=None, **overrides) == {3, 4}
+    message = _build(_world(actors=actors), _ego(), **overrides)
+    assert [a.track_id for a in message.actors] == ["2"]
+
+
 def test_without_sensors_no_road_user_is_unseen() -> None:
     assert _unseen([_vehicle(2, x=10.0), _vehicle(3, x=-20.0)]) == frozenset()
 

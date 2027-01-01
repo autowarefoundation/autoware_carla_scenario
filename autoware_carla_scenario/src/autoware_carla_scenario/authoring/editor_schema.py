@@ -15,8 +15,9 @@ required, what kind of place a lanelet field names, and the fields of a
 record.  What the specs say for the code generator only (the builder, the
 runtime class, the argument map) is left out.
 
-The output is deterministic: the specs in the registry's order, mappings with
-sorted keys once dumped (:func:`dump_editor_schema`).
+The output is deterministic: the specs in the registry's order, and mappings
+whose keys keep the order they are built in once dumped
+(:func:`dump_editor_schema`) -- the order the editor writes a document in.
 """
 
 from __future__ import annotations

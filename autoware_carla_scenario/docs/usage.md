@@ -1240,7 +1240,17 @@ route match's first segment ends, so
 `scenario.gap_m + 10 <= scenario.route.segment_ends[0]` keeps a drawn gap
 within the road the case's route found, case by case, instead of a route
 condition that every draw must fit. A case whose list is shorter, or holds no
-number, string or bool there, is refused naming the relation.
+number, string or bool there, is refused naming the relation. An element the
+config interpolates (`ends: [${scenario.road_m}, 500]`), or one of a list it
+interpolates, reads as a key the config interpolates does (above): the case's
+resolved value, and refused when interpolated from a key a distribution draws.
+
+The case's timeout, `scenario.timeout_seconds`, is a value of the case too:
+the route search's `timeout` for the match where it sets one, else the
+document's own `timeout_seconds` (the export writes it in `sweep.defaults`
+when a relation reads it). A road user too slow to clear within the run --
+the ego waits for it, rightly, and the run times out -- is kept out by a
+relation over it: `40 / scenario.params.vr_ms <= scenario.timeout_seconds`.
 
 For each case:
 
@@ -1875,18 +1885,15 @@ With `rerun.enabled=true`:
   the converter refuses: that conversion fails, as any other does (below).
 - A number that was NaN or infinity is written as `null`
   ([trajectory_log.md](trajectory_log.md#what-a-reader-has-to-handle), "A number can be
-  null"). `autoware-carla-scenario-rerun` 0.6 reads a null only in an
-  actor's state (`actors`) and a control input (`control`), drawn as NaN; a
-  null in a vector (`angular_velocity`, an actor's `extent` or `center`, a
-  traffic light's `location`), a traffic light's `boxes` or `stops`, a
-  `collision`'s `impulse`, a `walker_fallen`'s `drop` or `tilt`, or a
-  `markers` polyline's points it refuses (`MalformedLineError: ...: tick:
-  invalid type: null, expected f64`), strict or not. That run gets no `.rrd`
-  (and its `.sensors.rrd` is not merged into one); a null in a traffic
-  light's record, which every log of a map holds, costs every run on that
-  map its recording. The failure is reported as any other (below), and the
-  run's verdict stands; its log is unchanged, and converts once the
-  converter reads these as unknown.
+  null"). The converter reads it as unknown and still draws what is
+  known: an actor's state (`actors`) and a control input (`control`) are
+  drawn as NaN; an actor's box with an unknown `extent` or `center` as that
+  of an actor the log does not describe; a traffic light's head (`boxes`) or
+  stop waypoint (`stops`), or a `markers` polyline's point, is left out; a
+  `collision`'s `impulse` and a `walker_fallen`'s `drop` and `tilt` read
+  `unknown` in the event's text. The conversion warns how many there were
+  (`autoware-carla-scenario-rerun` 0.6.1 or newer, which the `rerun` extra
+  installs; 0.6.0 failed on most of these, `actors` and `control` aside).
 - At the end the run waits for the last conversions and prints how they went:
   `Rerun recordings: N/M written`, and a line per failure naming its case. A
   retried case counts once, by the conversion of its last attempt. A
@@ -1917,7 +1924,7 @@ run is refused before anything starts (exit code 2, as a missing converter
 is), naming `rerun.strict` and the types:
 
 ```text
-rerun.strict is set, but autoware-carla-scenario-rerun 0.6.0 does not know run, sensors, which the framework writes, so every strict conversion would fail: set rerun.strict=false, or upgrade autoware-carla-scenario-rerun to a version that knows them
+rerun.strict is set, but autoware-carla-scenario-rerun 0.6.1 does not know run, sensors, which the framework writes, so every strict conversion would fail: set rerun.strict=false, or upgrade autoware-carla-scenario-rerun to a version that knows them
 ```
 
 The check is of record types only: a converter lists the record types it
@@ -2135,8 +2142,11 @@ It reads nothing but the log and the Lanelet2 map the log names, so it needs no
 CARLA and no GPU, but it does need the `ffmpeg` command. The map's nodes need
 `local_x`/`local_y`; without them, or without a Lanelet2 map, the traffic is
 drawn alone, with a warning if there was a map. A killed run's log is drawn as
-far as it goes. It exits 0 when every video was written, 1 when a log could not
-be drawn (the others still are), and 2 when no path holds a log.
+far as it goes. The ego's plan is drawn until its next one, or until an empty
+`markers` line (it tracks no trajectory any more;
+[trajectory_log.md](trajectory_log.md)). It exits 0 when every video was
+written, 1 when a log could not be drawn (the others still are), and 2 when no
+path holds a log.
 
 #### Map Configuration
 

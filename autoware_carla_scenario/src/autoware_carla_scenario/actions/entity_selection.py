@@ -51,7 +51,8 @@ class Selector:
     """One selector, built: its role name, its candidates in the document's
     order, and its pick (:class:`~autoware_carla_scenario.authoring.models.SelectorPick`):
     ``nearest_ahead`` / ``nearest`` measured from *of* (a role name),
-    ``first``.  *within_m* leaves out a candidate farther than that."""
+    ``first``.  *within_m* leaves out a candidate farther than that from
+    *of* (``first`` measures nothing; the validator refuses it there)."""
 
     role: str
     candidates: "tuple[SelectorCandidate, ...]"

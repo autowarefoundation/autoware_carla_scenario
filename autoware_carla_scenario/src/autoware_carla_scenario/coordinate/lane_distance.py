@@ -595,7 +595,9 @@ def _link_graph() -> "dict[tuple[str, str], list[tuple[str, str]]]":
                 other = link.element_id
                 if other is None:
                     continue
-                entered = "start" if link.contact_point is None else link.contact_point
+                # A link without a contactPoint is joined where the two
+                # roads' ends lie together (#4595).
+                entered = network.linked_end(str(road_id), link)
                 explicit.setdefault((str(road_id), leaving), []).append(
                     (str(other), entered)
                 )

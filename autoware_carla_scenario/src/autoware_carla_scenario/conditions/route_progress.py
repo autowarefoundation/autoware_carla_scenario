@@ -8,7 +8,6 @@ route search found (:mod:`autoware_carla_scenario.route`).
 
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ..constants import EGO_ROLE_NAME
@@ -16,6 +15,7 @@ from ..entity_role import EntityRole
 from ..enum_settings import enum_setting
 from .base import BaseCondition, ScenarioResult, find_actor_by_role_name
 from .comparison import ComparisonRule, ScalarComparisonRule
+from ..number_settings import is_finite
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -132,9 +132,9 @@ class RouteProgressCondition(BaseCondition):
         from ..route.model import parse_anchor  # noqa: PLC0415
 
         super().__init__(label=label)
-        if isinstance(tolerance, bool) or not math.isfinite(tolerance) or tolerance < 0:
+        if isinstance(tolerance, bool) or not is_finite(tolerance) or tolerance < 0:
             raise ValueError("tolerance must be non-negative and finite")
-        if isinstance(value, bool) or not math.isfinite(value):
+        if isinstance(value, bool) or not is_finite(value):
             raise ValueError("value must be finite")
         if anchor is not None and str(anchor).strip():
             parse_anchor(anchor)

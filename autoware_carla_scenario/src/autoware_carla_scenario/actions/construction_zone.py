@@ -75,6 +75,7 @@ from ..trajectory.resolve import road_height
 from .background_traffic import _BackendAction
 from .base import BaseAction, TickTiming
 from .spawn import SpawnAction, check_prop_blueprint, remove_prop, standing_prop
+from ..number_settings import is_finite
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -211,12 +212,12 @@ class ConstructionZoneAction(_BackendAction):
         if end_time is not None and isinstance(end_time, bool):
             raise ValueError(f"{label}: end_time must be a number")
         # An infinite zone would be laid out for ever (#1479).
-        if not math.isfinite(start_s) or not math.isfinite(end_s):
+        if not is_finite(start_s) or not is_finite(end_s):
             raise ValueError(f"{label}: start_s and end_s must be finite")
         if not end_s > start_s:
             raise ValueError(f"{label}: end_s must be after start_s")
         # NaN fails every comparison, so a NaN start_time would never place it.
-        if not math.isfinite(start_time) or start_time < 0.0:
+        if not is_finite(start_time) or start_time < 0.0:
             raise ValueError(f"{label}: start_time must be finite and not negative")
         if end_time is not None and not end_time > start_time:
             raise ValueError(f"{label}: end_time must be after start_time")

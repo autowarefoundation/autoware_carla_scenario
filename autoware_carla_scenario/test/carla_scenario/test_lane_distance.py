@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 from unittest.mock import MagicMock
 
 import typesafe_carla.carla as carla
@@ -1244,3 +1244,118 @@ class TestTheClosingSpeedIsTheRateOfS:
         assert lane_distance._speed_along_s(source, vx, vy) is None
         # The direction of travel still stands, so a gap is still measured.
         assert lane_gap(source, vx, vy, self._on_lane(_OFFSET_TO_M)) is not None
+
+
+#: One lane either side, 3.5 m wide, for the hand-written maps below.
+_TWO_LANES = (
+    '<lanes><laneSection s="0">'
+    '<left><lane id="1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/>'
+    "</lane></left>"
+    '<center><lane id="0" type="none"/></center>'
+    '<right><lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/>'
+    "</lane></right>"
+    "</laneSection></lanes>"
+)
+
+
+def _straight_road(road_id: str, x: float, hdg: float, link: str = "") -> str:
+    """A 10 m straight road from ``(x, 0)`` heading *hdg*, with *link* as its
+    ``<link>``'s content."""
+    links = f"<link>{link}</link>" if link else ""
+    return (
+        f'<road id="{road_id}" length="10" junction="-1">{links}'
+        f'<planView><geometry s="0" x="{x}" y="0" hdg="{hdg}" length="10">'
+        f"<line/></geometry></planView>{_TWO_LANES}</road>"
+    )
+
+
+class TestALinkWithoutAContactPoint:
+    """A road link that leaves out ``contactPoint`` joins the ends of the two
+    roads that lie together, not both roads' starts (#4595).
+
+    Road 1 runs x 0 -> 10; road 2 continues it to x 20, drawn either way.
+    ``a`` is 5 m along road 1 and ``b`` 15 m, both facing +x, so ``b`` is
+    10 m ahead of ``a`` and ``a`` 10 m behind ``b`` -- whichever road's link
+    says so, and whichever way road 2's reference line runs.
+    """
+
+    A = CarlaWorldPose(x=5.0, y=1.75, z=0.0, yaw=0.0)
+    B = CarlaWorldPose(x=15.0, y=1.75, z=0.0, yaw=0.0)
+
+    @pytest.fixture
+    def load(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> Iterator["Callable[[str, str], None]"]:
+        from autoware_carla_scenario.maps.road_network import open_road_network
+
+        saved = MapManager._instance
+        MapManager.reset()
+        monkeypatch.setattr(lane_distance, "_links_for", None)
+        monkeypatch.setattr(lane_distance, "_junction_roads_for", None)
+
+        def load(road_1: str, road_2: str) -> None:
+            path = tmp_path / "two_roads.xodr"
+            path.write_text(f"<OpenDRIVE><header/>{road_1}{road_2}</OpenDRIVE>")
+            MapManager.get_instance()._road_network = open_road_network(path)
+
+        yield load
+        MapManager._instance = saved
+
+    def _assert_b_is_10_m_ahead(self) -> None:
+        assert lane_distance.lane_offset(self.A, self.B) == pytest.approx(10.0)
+        assert lane_distance.lane_offset(self.B, self.A) == pytest.approx(-10.0)
+
+    def test_a_predecessor_is_joined_at_its_end(
+        self, load: "Callable[[str, str], None]"
+    ) -> None:
+        load(
+            _straight_road("1", 0.0, 0.0),
+            _straight_road(
+                "2", 10.0, 0.0, '<predecessor elementType="road" elementId="1"/>'
+            ),
+        )
+
+        assert lane_distance._link_graph()[("2", "start")] == [("1", "end")]
+        self._assert_b_is_10_m_ahead()
+
+    def test_a_successor_is_joined_at_its_start(
+        self, load: "Callable[[str, str], None]"
+    ) -> None:
+        load(
+            _straight_road(
+                "1", 0.0, 0.0, '<successor elementType="road" elementId="2"/>'
+            ),
+            _straight_road("2", 10.0, 0.0),
+        )
+
+        assert lane_distance._link_graph()[("1", "end")] == [("2", "start")]
+        self._assert_b_is_10_m_ahead()
+
+    def test_a_reversed_successor_is_joined_at_the_end_that_touches(
+        self, load: "Callable[[str, str], None]"
+    ) -> None:
+        # Road 2 drawn x 20 -> 10: its end, not its start, meets road 1's end.
+        load(
+            _straight_road(
+                "1", 0.0, 0.0, '<successor elementType="road" elementId="2"/>'
+            ),
+            _straight_road("2", 20.0, math.pi),
+        )
+
+        assert lane_distance._link_graph()[("1", "end")] == [("2", "end")]
+        self._assert_b_is_10_m_ahead()
+
+    def test_a_reversed_road_naming_its_neighbour_as_successor(
+        self, load: "Callable[[str, str], None]"
+    ) -> None:
+        # The same join written from road 2's side: its successor is road 1,
+        # whose end (not start, as a successor usually is) touches.
+        load(
+            _straight_road("1", 0.0, 0.0),
+            _straight_road(
+                "2", 20.0, math.pi, '<successor elementType="road" elementId="1"/>'
+            ),
+        )
+
+        assert lane_distance._link_graph()[("2", "end")] == [("1", "end")]
+        self._assert_b_is_10_m_ahead()

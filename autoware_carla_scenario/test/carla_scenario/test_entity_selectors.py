@@ -144,6 +144,20 @@ class TestValidation:
         doc["selectors"][0]["pick"]["within_m"] = within
         assert any("within_m" in e for e in _errors(doc))
 
+    def test_within_is_a_measured_pick_s(self) -> None:
+        """``first`` measures nothing, so a ``within_m`` there would be
+        ignored: refused, as ``same_lane`` off ``nearest_ahead`` is (#4569)."""
+        doc = _document()
+        doc["selectors"][0]["pick"] = {"type": "first", "within_m": 10}
+        errors = _errors(doc)
+        assert any(
+            "pick.within_m" in e and "first is measured from nothing" in e
+            for e in errors
+        )
+        for pick in ("nearest", "nearest_ahead"):
+            doc["selectors"][0]["pick"] = {"type": pick, "of": "npc", "within_m": 10}
+            assert not any("within_m" in e for e in _errors(doc))
+
     def test_same_lane_is_nearest_ahead_s(self) -> None:
         doc = _document()
         doc["selectors"][0]["pick"] = {

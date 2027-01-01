@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import math
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ..constants import EGO_ROLE_NAME
@@ -12,6 +11,7 @@ from ..enum_settings import enum_setting
 from ..hils.values import EcuValue, ecu_value
 from .base import BaseCondition, ScenarioResult
 from .comparison import ComparisonRule, compare
+from ..number_settings import is_finite
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -81,7 +81,7 @@ class EcuValueCondition(BaseCondition):
         for key, name in (("message", message), ("field", field)):
             if not str(name).strip():
                 raise ValueError(f"EcuValueCondition: {key} names nothing")
-        if isinstance(tolerance, bool) or not math.isfinite(tolerance) or tolerance < 0:
+        if isinstance(tolerance, bool) or not is_finite(tolerance) or tolerance < 0:
             raise ValueError("tolerance must be non-negative and finite")
         self._message = str(message).strip()
         self._field = str(field).strip()

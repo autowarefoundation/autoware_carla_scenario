@@ -35,6 +35,7 @@ __all__ = [
     "DynamicInterpolation",
     "Interpolations",
     "ParsedOverride",
+    "dotted_key",
     "override_parser",
     "parsed_override",
     "reads_interpolation",
@@ -105,17 +106,41 @@ def parsed_override(override: str) -> ParsedOverride:
     return parsed
 
 
+#: An element of a list: ``[i]``, a whole number *i*.
+_ELEMENT = re.compile(r"\[(\d+)\]")
+
+
+def _key_parts(key: str) -> list[tuple[str, bool]]:
+    """The parts of the dotted *key*, each with whether it is an element
+    index (``a.b[0]`` is ``a``, ``b``, then the element ``0``)."""
+    parts: list[tuple[str, bool]] = []
+    for part in key.split("."):
+        name, bracket, rest = part.partition("[")
+        parts.append((name, False))
+        if bracket:
+            parts.extend((i, True) for i in _ELEMENT.findall(f"[{rest}"))
+    return parts
+
+
+def dotted_key(key: str) -> str:
+    """*key* with each element index (``a.b[0]``, how a relation names a
+    list element, #4552) spelled as a dotted part (``a.b.0``), as OmegaConf
+    and the keys an interpolation reads spell it."""
+    return key if "[" not in key else ".".join(p for p, _ in _key_parts(key))
+
+
 def reads_interpolation(cfg: Any, key: str) -> bool:
     """Whether reading the dotted *key* of *cfg* goes through an
-    interpolation: the key's own value, or a node it lies under, is one."""
+    interpolation: the key's own value, or a node it lies under, is one.
+    An element index (``a.b[0]``) reads an element of a list (#4567)."""
     node = cfg
-    for part in key.split("."):
+    for part, element in _key_parts(key):
         index: int | str = part
         if isinstance(node, ListConfig):
             if not part.lstrip("-").isdigit():
                 return False
             index = int(part)
-        elif not isinstance(node, DictConfig) or part not in node:
+        elif element or not isinstance(node, DictConfig) or part not in node:
             return False
         try:
             if OmegaConf.is_interpolation(node, index):

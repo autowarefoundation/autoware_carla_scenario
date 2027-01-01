@@ -358,6 +358,14 @@ class TestEntityCountCondition:
         with pytest.raises(ValueError, match="count"):
             EntityCountCondition(EntityFilter(), count=count, label="x")
 
+    @pytest.mark.parametrize(
+        "count", [10**400, -(10**400), 10**5000], ids=["huge", "-huge", "unshowable"]
+    )
+    def test_a_count_too_large_for_a_float_is_refused(self, count: int) -> None:
+        # float() raised a bare OverflowError (#4572); infinity is refused.
+        with pytest.raises(ValueError, match="count must be finite"):
+            EntityCountCondition(EntityFilter(), count=count, label="x")
+
     def test_a_whole_float_count_is_read_as_an_int(self) -> None:
         whole: Any = 2.0
         condition = EntityCountCondition(EntityFilter(), count=whole, label="x")

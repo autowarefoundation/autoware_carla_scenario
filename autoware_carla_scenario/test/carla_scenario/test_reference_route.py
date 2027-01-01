@@ -802,3 +802,175 @@ def test_a_route_of_consecutive_lanelets_runs_on_without_a_jump() -> None:
     assert steps.max() < 2.5
     assert placed.times_s is not None
     assert placed.times_s[-1] == pytest.approx(steps.sum() / 10.0, rel=0.05)
+
+
+def _gap(previous_id: int, lanelet_id: int) -> float:
+    """How far (m, in plan) *lanelet_id*'s centreline starts from where
+    *previous_id*'s ends."""
+    from autoware_carla_scenario.coordinate.map_manager import (  # noqa: PLC0415
+        MapManager,
+    )
+
+    layer = MapManager.get_instance().lanelet_map.laneletLayer
+    end = layer[previous_id].centerline[len(layer[previous_id].centerline) - 1]
+    start = layer[lanelet_id].centerline[0]
+    return math.hypot(start.x - end.x, start.y - end.y)
+
+
+def _speeds(placed: ReferenceRoute) -> "np.ndarray[Any, Any]":
+    """The speed (m/s) on each segment of a timed route."""
+    assert placed.times_s is not None
+    steps = np.hypot(*np.diff(np.asarray(placed.points), axis=0).T)
+    return np.asarray(steps / np.diff(np.asarray(placed.times_s)))
+
+
+@pytest.mark.usefixtures("fixture_map")
+def test_a_walker_round_a_corner_keeps_its_speed_across_the_gap() -> None:
+    """#4594: 596 starts 6.7 m from where crosswalk 595 ends.  The path
+    dropped 596's start and gave the gap no time, so at 3.6 km/h the walker
+    crossed the gap and a 2 m step in one step's time (3.99 m/s over 7.83 m).
+    Now it keeps that start and times the gap at the route's speed: 1 m/s on
+    every segment, the gap's straight on included."""
+    from autoware_carla_scenario.coordinate.transform import (  # noqa: PLC0415
+        lanelet_length,
+    )
+    from autoware_carla_scenario.trajectory.authored import (  # noqa: PLC0415
+        LANELET_PATH_STEP_M,
+    )
+
+    gap = _gap(595, 596)
+    assert gap == pytest.approx(6.70, abs=0.01)
+    placed = MapRoute(lanelet_ids=(595, 596), speed_kmh=3.6).resolve()
+
+    speeds = _speeds(placed)
+    # The segment across the gap runs from 595's end to 596's start.
+    across = math.ceil(lanelet_length(595) / LANELET_PATH_STEP_M)
+    assert speeds[across] == pytest.approx(1.0, abs=1e-6)
+    # Elsewhere no faster: slower only where a chord of a 2 m step cuts a
+    # bend of a centreline (595's jogs 2.2 m aside 12 m along it).
+    assert speeds.max() <= 1.0 + 1e-6
+    assert placed.times_s is not None
+    assert placed.times_s[-1] - placed.times_s[0] == pytest.approx(
+        lanelet_length(595) + gap + lanelet_length(596)
+    )
+
+
+@pytest.mark.parametrize(
+    "lanelets",
+    [(124154, 607), (597, 598), (600, 599)],
+    ids=["crosswalk", "corner-2.15m", "corner-3.8m"],
+)
+@pytest.mark.usefixtures("fixture_map")
+def test_a_route_of_lanelets_with_a_gap_is_nowhere_faster_than_its_speed(
+    lanelets: tuple[int, int],
+) -> None:
+    """#4594: across the gap to where the next lanelet starts, as along the
+    lanelets, the route runs at its speed -- slower only where a chord cuts
+    a bend of a centreline, never faster."""
+    assert _gap(*lanelets) > 1.0
+    placed = MapRoute(lanelet_ids=lanelets, speed_kmh=3.6).resolve()
+
+    assert _speeds(placed).max() == pytest.approx(1.0, abs=1e-6)
+
+
+@pytest.mark.usefixtures("fixture_map")
+def test_the_gap_between_lanelets_is_measured_in_plan() -> None:
+    """``check_lanelet_follows`` returns the gap: none between lanelets that
+    follow, the centrelines' ends' distance in plan otherwise (#4594)."""
+    from autoware_carla_scenario.coordinate.transform import (  # noqa: PLC0415
+        check_lanelet_follows,
+    )
+
+    assert check_lanelet_follows(242, 460) == 0.0
+    assert check_lanelet_follows(595, 596) == pytest.approx(_gap(595, 596))
+    assert check_lanelet_follows(595, 596) == pytest.approx(6.70, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("lanelets", "gap"),
+    [((124498, 565), 0.117), ((124321, 124358), 0.157)],
+    ids=["0.117m", "0.157m"],
+)
+@pytest.mark.usefixtures("fixture_map")
+def test_a_gap_of_centimetres_between_lanelets_is_no_segment_of_its_own(
+    lanelets: tuple[int, int], gap: float
+) -> None:
+    """#4594's review: a next lanelet's start kept a few centimetres from the
+    previous one's end was a segment that short, whose heading swung the
+    entity's yaw at over 10,000 deg/s at 36 km/h.  Under half a step the
+    start is left out, and the gap still timed: the step after it takes the
+    gap's time and its own."""
+    from autoware_carla_scenario.coordinate.transform import (  # noqa: PLC0415
+        lanelet_length,
+    )
+    from autoware_carla_scenario.trajectory.authored import (  # noqa: PLC0415
+        LANELET_PATH_JOIN_VERTEX_M,
+        LANELET_PATH_STEP_M,
+        _lanelet_path,
+    )
+    from autoware_carla_scenario.trajectory.resolve import (  # noqa: PLC0415
+        resolve_trajectory,
+    )
+
+    assert _gap(*lanelets) == pytest.approx(gap, abs=0.001)
+    resolved = resolve_trajectory(_lanelet_path("route", list(lanelets), 36.0, 0.0))
+    assert resolved.times is not None
+    xs, ys = np.asarray(resolved.xs), np.asarray(resolved.ys)
+    times = np.asarray(resolved.times)
+
+    assert np.hypot(np.diff(xs), np.diff(ys)).min() >= LANELET_PATH_JOIN_VERTEX_M
+    # The first vertex of the next lanelet is one step along it, reached at
+    # 10 m/s across the gap and that step.
+    first, second = (lanelet_length(i) for i in lanelets)
+    end = math.ceil(first / LANELET_PATH_STEP_M)
+    step = second / math.ceil(second / LANELET_PATH_STEP_M)
+    assert times[end] == pytest.approx(first / 10.0)
+    assert times[end + 1] - times[end] == pytest.approx((gap + step) / 10.0, abs=1e-3)
+    # The turn at the join takes the time of the segments round it: under
+    # 1,100 deg/s, as with the start left out and the gap untimed, not the
+    # 10,800 deg/s and more of a centimetre segment.
+    samples = np.linspace(times[0], times[-1], 4001)
+    yaw_rates = [abs(resolved.at_time(float(t)).yaw_rate) for t in samples]
+    assert max(yaw_rates) < 1100.0
+    assert max(resolved.at_time(float(t)).speed for t in samples) <= 10.0 + 1e-6
+
+
+@pytest.mark.usefixtures("fixture_map")
+def test_a_route_of_lanelets_that_follow_is_timed_along_their_lengths() -> None:
+    """Lanelets that follow (242 then 460) share where one ends and the
+    other begins: that point is taken once and no gap is added, so the path
+    is the two centrelines run on, timed along their lengths (#4594)."""
+    import lanelet2  # noqa: PLC0415
+
+    from autoware_carla_scenario.coordinate.map_manager import (  # noqa: PLC0415
+        MapManager,
+    )
+    from autoware_carla_scenario.coordinate.poses import (  # noqa: PLC0415
+        Lanelet2Pose,
+    )
+    from autoware_carla_scenario.coordinate.transform import (  # noqa: PLC0415
+        lanelet_length,
+    )
+    from autoware_carla_scenario.trajectory.authored import (  # noqa: PLC0415
+        LANELET_PATH_STEP_M,
+        _lanelet_path,
+    )
+
+    layer = MapManager.get_instance().lanelet_map.laneletLayer
+    assert lanelet2.geometry.follows(layer[242], layer[460])
+    path = _lanelet_path("route", [242, 460], 36.0, 0.0)
+
+    first, second = lanelet_length(242), lanelet_length(460)
+    steps = [math.ceil(length / LANELET_PATH_STEP_M) for length in (first, second)]
+    along = [(242, first * i / steps[0]) for i in range(steps[0] + 1)] + [
+        (460, second * i / steps[1]) for i in range(1, steps[1] + 1)
+    ]
+    poses = [v.position for v in path.vertices if isinstance(v.position, Lanelet2Pose)]
+    assert len(poses) == len(path.vertices)
+    assert [p.lanelet_id for p in poses] == [i for i, _ in along]
+    assert [p.s for p in poses] == pytest.approx([s for _, s in along])
+    # 36 km/h: 10 m/s, from 242's start.
+    starts = {242: 0.0, 460: first}
+    assert [v.time for v in path.vertices] == pytest.approx(
+        [(starts[i] + s) / 10.0 for i, s in along]
+    )

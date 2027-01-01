@@ -185,8 +185,15 @@ class TestUpgrade:
         data["version"] = DOCUMENT_FORMAT_VERSION + 1
         document.write_text(yaml.safe_dump(data))
         text = document.read_text()
-        with pytest.raises(PackageUpgradeError, match="newer"):
+        with pytest.raises(PackageUpgradeError) as caught:
             upgrade_package(package, **OFFLINE)
+        # The dedicated message, not a pydantic dump (#4589).
+        assert str(caught.value) == (
+            f"{document.resolve()}: the document is in format "
+            f"{DOCUMENT_FORMAT_VERSION + 1}, written by a newer "
+            "autoware-carla-scenario; this one reads formats up to "
+            f"{DOCUMENT_FORMAT_VERSION}: upgrade autoware-carla-scenario to read it"
+        )
         assert document.read_text() == text
 
 

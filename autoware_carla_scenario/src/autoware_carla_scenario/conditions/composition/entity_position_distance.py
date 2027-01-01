@@ -105,9 +105,14 @@ class EntityPositionDistanceCondition(CompositionCondition):
             is left out of both.
         tolerance: Tolerance for :attr:`ComparisonRule.EQUAL_TO`.
         label: Human-readable identifier for this condition.
+        signed: Along the place's lane only: how far the place is ahead of
+            the entity, the way the lane runs, negative once the entity is
+            past it, rather than how far apart -- so ``value=0`` with
+            ``GREATER_THAN`` reads "not yet at the place".  Off by default.
 
     Raises:
-        ValueError: If *tolerance* is negative.
+        ValueError: If *tolerance* is negative, or *signed* is asked of a
+            distance that is not along the place's lane.
     """
 
     # Declared for the static check (docs/typecheck.md).
@@ -123,6 +128,7 @@ class EntityPositionDistanceCondition(CompositionCondition):
     _placed_on_build: bool
     _vertical: bool
     _distance_type: RelativeDistanceType
+    _signed: bool
     # The way the place's lane runs there, CARLA yaw (degrees); ``None`` until
     # placed, or for a place with no heading.
     _heading_deg: Optional[float]
@@ -150,14 +156,22 @@ class EntityPositionDistanceCondition(CompositionCondition):
         distance_type: RelativeDistanceType = RelativeDistanceType.EUCLIDEAN,
         *,
         label: str,
+        signed: bool = False,
     ) -> None:
         super().__init__(entity_name=entity_name, label=label)
+        signed = bool_setting("signed", signed)
         # First, so a bad tolerance is refused before the place is looked up.
         self._comparison = ScalarComparisonRule(
             field="distance", rule=rule, value=value, tolerance=tolerance
         )
         self._at = TrajectoryVertex(position)
         self._distance_type = RelativeDistanceType(distance_type)
+        if signed and self._distance_type is not RelativeDistanceType.LONGITUDINAL:
+            raise ValueError(
+                "signed is a distance along the place's lane (ahead of the "
+                "entity, or past it); measure distance_type=LONGITUDINAL"
+            )
+        self._signed = signed
         self._heading_deg = None
         self._target = None
         self._height_known = True
@@ -204,6 +218,7 @@ class EntityPositionDistanceCondition(CompositionCondition):
             {
                 "vertical": self._vertical,
                 "distance_type": self._distance_type.name,
+                "signed": self._signed,
                 "value": self._comparison.value,
                 "rule": self._comparison.rule.name,
             }
@@ -308,7 +323,7 @@ class EntityPositionDistanceCondition(CompositionCondition):
             across = -dx * math.sin(yaw) + dy * math.cos(yaw)
             if self._distance_type is RelativeDistanceType.LATERAL:
                 return abs(across)
-            return abs(along)
+            return along if self._signed else abs(along)
         dz = 0.0
         if self._vertical and self._height_known:
             dz = target.z - feet

@@ -35,6 +35,7 @@ from ..trajectory.model import (
 from ..constants import STALLED_OBJECT_FOREVER_S
 from .base import TickTiming
 from ._trajectory_run import TrajectoryRun
+from ..number_settings import is_finite
 
 __all__ = ["FOREVER_S", "StalledObjectAction", "collision_objects"]
 
@@ -97,14 +98,19 @@ class StalledObjectAction(TrajectoryRun):
         if isinstance(pose, MapPose) and pose.yaw is None:
             raise ValueError(f"{label}: a stalled object's MapPose needs its yaw")
         # A boolean is no time, though Python counts it as 0 or 1 (#2899).
-        if isinstance(start_time, bool) or not math.isfinite(start_time):
+        if isinstance(start_time, bool) or not is_finite(start_time):
             raise ValueError(f"{label}: start_time must be a finite number")
         if end_time is not None and isinstance(end_time, bool):
             raise ValueError(f"{label}: end_time must be a number")
         start = float(start_time)
         end = FOREVER_S
         if end_time is not None:
-            end = float(end_time)
+            try:
+                end = float(end_time)
+            except OverflowError:
+                # An int too large for a float (10**400): refused below as an
+                # infinity is, not with a bare OverflowError (#4574).
+                end = math.inf if end_time > 0 else -math.inf
         if start < 0.0:
             raise ValueError(f"{label}: start_time must not be negative")
         if not start < end <= FOREVER_S:

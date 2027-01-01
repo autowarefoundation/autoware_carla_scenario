@@ -58,7 +58,7 @@ from pydantic import (
 )
 
 from ..scaffold.names import SCENARIO_NAME_PATTERN
-from .document_migrations import document_format, migrate_document
+from .document_migrations import document_format, migrate_document, readable_format
 from .parameters import is_expression
 
 # An entity's default blueprints, the kind it acts as and its colours are
@@ -118,6 +118,7 @@ __all__ = [
     "RouteSegment",
     "RouteTimeout",
     "ScenarioDocument",
+    "read_document",
     "SIGNAL_STATE_NAMES",
     "SignalControllerRef",
     "SignalGroupRef",
@@ -1208,7 +1209,8 @@ class SelectorPick(_Node):
     * ``first``: the first in the document's order.
 
     :attr:`within_m` leaves out a candidate farther than that (the gap, or
-    the centre distance).
+    the centre distance): ``nearest_ahead``'s and ``nearest``'s, which
+    measure from :attr:`of`; ``first`` measures nothing.
     """
 
     type: SelectorPickType = "nearest_ahead"
@@ -2271,6 +2273,10 @@ class RouteSearch(_Node):
             from the route's centreline over the route's first segment, from
             the ego's spawn to the segment's end, as
             ``scenario.route.kerb_offset_m``, for ``sweep.relations`` to read.
+            Each case is also given where each of its route's segments ends,
+            ``scenario.route.segment_ends``, whose elements
+            (``scenario.route.segment_ends[0]``) a relation may read to keep
+            a drawn distance within the road the case's route found.
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)
@@ -3423,3 +3429,21 @@ class ScenarioDocument(_Node):
         else:
             out["gate"] = self.gate.to_dict()
         return out
+
+
+def read_document(data: Any) -> ScenarioDocument:
+    """*data* as a :class:`ScenarioDocument`, as ``model_validate`` reads it,
+    except that a document in a format newer than
+    :data:`DOCUMENT_FORMAT_VERSION`, or whose ``version`` is no format, raises
+    :class:`~.document_migrations.DocumentFormatError` itself: from the model
+    (``_migrate``) pydantic would wrap it into a :class:`ValidationError`,
+    which reads as a document with a typo, not one a newer release wrote
+    (#4589).
+
+    Raises:
+        DocumentFormatError: The document's format cannot be read.
+        ValidationError: The document is not a scenario document.
+    """
+    if isinstance(data, Mapping):
+        readable_format(data, DOCUMENT_FORMAT_VERSION)
+    return ScenarioDocument.model_validate(data)

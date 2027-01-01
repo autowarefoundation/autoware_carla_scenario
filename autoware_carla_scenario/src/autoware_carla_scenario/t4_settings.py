@@ -22,6 +22,7 @@ from typing import Any, Optional
 import numpy as np
 import numpy.typing as npt
 
+from .config_flags import check_flag
 from .constants import tick_multiple
 from .driver.base import DriverCameraLens, DriverClientConfig
 from .sensor.carla_camera import CarlaCameraSensorConfig
@@ -165,9 +166,10 @@ class T4Settings:
         workers = self.workers
         if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
             raise ValueError(f"t4.workers must be a positive integer, not {workers!r}")
-        # ``bool("false")`` is True: only a bool says whether to write a bag.
-        if not isinstance(self.mcap, bool):
-            raise ValueError(f"t4.mcap must be true or false, not {self.mcap!r}")
+        # A switch, read as the run's others are (config_flags.check_flag):
+        # ``bool("false")`` is True, and a quoted ``'false'`` or an
+        # ``${oc.env:VAR,false}`` hands it as text (#1753, #4580).
+        object.__setattr__(self, "mcap", check_flag("t4.mcap", self.mcap))
         self._check_channels()
         self._check_lenses()
 
@@ -237,7 +239,8 @@ class T4Settings:
             # would turn into a count nobody asked for.
             values["workers"] = config["workers"]
         if config.get("mcap") is not None:
-            # As given: __post_init__ refuses anything but a bool.
+            # As given: __post_init__ reads it as a switch (check_flag); null
+            # is the default, as a null switch of the run's is off.
             values["mcap"] = config["mcap"]
         return cls(
             lidars=tuple(driver.lidars),

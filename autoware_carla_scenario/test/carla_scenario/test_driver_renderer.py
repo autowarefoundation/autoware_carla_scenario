@@ -432,6 +432,113 @@ def _other(actor_id: int, type_id: str, x: float = 10.0) -> MagicMock:
     return _vehicle(actor_id, x, type_id=type_id)
 
 
+_ROAD_USER_TYPES = (
+    "vehicle.audi.tt",
+    "walker.pedestrian.0015",
+    "static.prop.trafficcone01",
+)
+
+
+@pytest.mark.parametrize("type_id", _ROAD_USER_TYPES)
+def test_a_road_user_with_a_heading_not_finite_alone_is_left_out(
+    type_id: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#4584: a NaN or infinite yaw has no pose; that road user is left out,
+    warned of once each, and the light, the other road users and the map are
+    still sent -- not the whole ground truth dropped with it."""
+    light = _light("Red", stop_x=30.0)
+    good = _vehicle(10, 20.0)
+    actors = [
+        light,
+        good,
+        _vehicle(11, 50.0, yaw=math.nan, type_id=type_id),
+        _vehicle(12, 15.0, y=3.0, yaw=-math.inf, type_id=type_id),
+    ]
+    builder = RendererDataBuilder(
+        _world(actors=actors, junction_at=35.0), _ego(), DriverClientConfig(), "m"
+    )
+    with caplog.at_level("WARNING"):
+        blobs = [builder.build(1_000 * n, Pose.identity()) for n in (1, 2)]
+    for blob in blobs:
+        message = carla_driver_pb2.CarlaRendererData()
+        message.ParseFromString(blob)
+        assert [a.track_id for a in message.actors] == ["10"]
+        assert message.ego_traffic_light == carla_driver_pb2.TRAFFIC_LIGHT_STATE_RED
+        assert [t.opendrive_id for t in message.traffic_lights] == [
+            str(light.get_opendrive_id())
+        ]
+        assert message.frame_id == 4242
+        assert message.map_name == "Town10HD_Opt"
+        assert message.map_id == "m"
+    messages = [r.getMessage() for r in caplog.records]
+    assert not [m for m in messages if "Failed to collect" in m]
+    warned = [m for m in messages if "yaw" in m and "not finite" in m]
+    assert len(warned) == 2
+    assert any("actor 11" in m and "nan" in m for m in warned)
+    assert any("actor 12" in m and "-inf" in m for m in warned)
+
+
+def _bad_locations() -> List[MagicMock]:
+    """Road users whose location is not finite (#4586), each near the ego
+    on its finite coordinates."""
+    return [
+        _vehicle(11, math.nan, 2.0),
+        _walker(12, 15.0, z=math.nan),
+        _vehicle(13, math.inf, type_id="static.prop.trafficcone01"),
+        _vehicle(14, 12.0, -math.inf),
+    ]
+
+
+def test_a_road_user_with_a_location_not_finite_alone_is_left_out(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#4586: a NaN or infinite x, y or z has no pose, as a yaw that is not
+    finite has none (#4584): that road user is left out, warned of once
+    each -- an infinite one is not dropped by the horizon without a word,
+    nor a NaN one sent as read -- and the light, the other road users and
+    the map are still sent.  The warnings start afresh after ``reset()``."""
+    light = _light("Red", stop_x=30.0)
+    actors = [light, _vehicle(10, 20.0), *_bad_locations()]
+    builder = RendererDataBuilder(
+        _world(actors=actors, junction_at=35.0), _ego(), DriverClientConfig(), "m"
+    )
+    with caplog.at_level("WARNING"):
+        blobs = [builder.build(1_000 * n, Pose.identity()) for n in (1, 2)]
+    for blob in blobs:
+        message = carla_driver_pb2.CarlaRendererData()
+        message.ParseFromString(blob)
+        assert [a.track_id for a in message.actors] == ["10"]
+        assert message.ego_traffic_light == carla_driver_pb2.TRAFFIC_LIGHT_STATE_RED
+        assert [t.opendrive_id for t in message.traffic_lights] == [
+            str(light.get_opendrive_id())
+        ]
+        assert message.frame_id == 4242
+        assert message.map_name == "Town10HD_Opt"
+        assert message.map_id == "m"
+    messages = [r.getMessage() for r in caplog.records]
+    assert not [m for m in messages if "Failed to collect" in m]
+    warned = [m for m in messages if "location" in m and "not finite" in m]
+    assert len(warned) == 4
+    for actor_id, value in ((11, "nan"), (12, "nan"), (13, "inf"), (14, "-inf")):
+        assert len([m for m in warned if f"actor {actor_id} out" in m]) == 1
+        assert any(f"actor {actor_id} out" in m and value in m for m in warned)
+    caplog.clear()
+    builder.reset()
+    with caplog.at_level("WARNING"):
+        builder.build(3_000, Pose.identity())
+    assert len([r for r in caplog.records if "location" in r.getMessage()]) == 4
+
+
+def test_a_pitch_or_roll_not_finite_does_not_matter() -> None:
+    """The pose keeps the yaw only (#4584)."""
+    actor = _vehicle(2, x=10.0)
+    actor.get_transform.return_value.rotation = SimpleNamespace(
+        roll=math.nan, pitch=math.inf, yaw=0.0
+    )
+    message = _build(_world(actors=[actor]), _ego())
+    assert [a.track_id for a in message.actors] == ["2"]
+
+
 def test_pedestrians_are_reported_with_their_box() -> None:
     """#1244: a policy that never sees a walker plans straight through it."""
     walker = _walker(2, x=10.0, y=1.0, yaw=-90.0, box_location=(0.0, 0.0, 0.9))

@@ -28,7 +28,7 @@ except ImportError:  # pragma: no cover -- depends on the installed PyYAML
 
 from ..atomic_file import write_text_atomically
 from ..utils.yaml12 import Yaml12Loader
-from .models import ScenarioDocument, new_object_id
+from .models import ScenarioDocument, new_object_id, read_document
 
 #: The tags PyYAML resolves a plain integer and float scalar to.
 _INT_TAG = "tag:yaml.org,2002:int"
@@ -36,6 +36,10 @@ _FLOAT_TAG = "tag:yaml.org,2002:float"
 #: The tag of a ``<<`` merge key: no key of the mapping it sits in, so not one
 #: a repeat is looked for among.
 _MERGE_TAG = "tag:yaml.org,2002:merge"
+#: The tags YAML 1.1 resolves a plain date or date and time, and a plain
+#: ``=``, to; a document reads both as text (#4587).
+_TIMESTAMP_TAG = "tag:yaml.org,2002:timestamp"
+_VALUE_TAG = "tag:yaml.org,2002:value"
 
 #: YAML 1.2's core-schema integers: decimal (a leading zero is still decimal),
 #: ``0o`` octal and ``0x`` hexadecimal.  No underscores, no ``0b``, no YAML 1.1
@@ -84,7 +88,15 @@ class DocumentLoader(Yaml12Loader):  # type: ignore[misc]
     nor a sign, so ``1e1`` is 10.0, as OmegaConf reads it, where YAML 1.1 read
     it as text -- which reached a sweep's ``values`` unconverted.  Underscores
     are the exception: OmegaConf reads ``1_0e3`` as a number, this loader as
-    text.  Nulls and timestamps resolve as before.
+    text.  Nulls resolve as before.
+
+    A plain date or date and time (``2026-01-01``, ``2026-12-31 10:00:00``)
+    and a plain ``=`` are text too, as in YAML 1.2 (#4587): the web editor
+    writes YAML 1.2 and leaves them unquoted, and no field holds a date --
+    YAML 1.1 made ``title: 2026-01-01`` a :class:`datetime.date` a ``str``
+    field refuses, and ``=`` a tag nothing builds.  An explicit
+    ``!!timestamp`` still makes one.  A ``<<`` key still merges its mapping
+    in; a ``<<`` anywhere else -- a value, an item -- is the text ``<<``.
 
     A mapping that names a key twice is refused (#2771) with a
     :class:`DuplicateKeyError` that gives both places' lines and columns: PyYAML
@@ -170,16 +182,27 @@ class DocumentLoader(Yaml12Loader):  # type: ignore[misc]
             return int(text[2:], 16)
         return int(text, 10)
 
+    def construct_merge_text(self, node: yaml.ScalarNode) -> str:
+        """Read a ``<<`` that merges nothing -- a value, an item -- as text.
+
+        A ``<<`` key is merged in ``flatten_mapping``, before anything is
+        built, so only a ``<<`` elsewhere gets here (#4587).
+        """
+        return str(self.construct_scalar(node))
+
 
 DocumentLoader.yaml_implicit_resolvers = {
     first: [
-        (tag, regexp) for tag, regexp in resolvers if tag not in (_INT_TAG, _FLOAT_TAG)
+        (tag, regexp)
+        for tag, regexp in resolvers
+        if tag not in (_INT_TAG, _FLOAT_TAG, _TIMESTAMP_TAG, _VALUE_TAG)
     ]
     for first, resolvers in Yaml12Loader.yaml_implicit_resolvers.items()
 }
 DocumentLoader.add_implicit_resolver(_INT_TAG, _INT_PATTERN, list("-+0123456789"))
 DocumentLoader.add_implicit_resolver(_FLOAT_TAG, _FLOAT_PATTERN, list("-+0123456789."))
 DocumentLoader.add_constructor(_INT_TAG, DocumentLoader.construct_yaml_int)
+DocumentLoader.add_constructor(_MERGE_TAG, DocumentLoader.construct_merge_text)
 
 
 class DocumentDumper(_SafeDumper):  # type: ignore[misc,valid-type]
@@ -191,6 +214,9 @@ class DocumentDumper(_SafeDumper):  # type: ignore[misc,valid-type]
     ``09``, ``0o17`` and ``1e3``.  Written plain, they would come back as 9,
     15 and 1000.0.  A float is written as PyYAML writes it, with a dot before
     any exponent (``1.0e-07``), which both rule sets read as a float.
+    Dates, ``=`` and ``<<`` are quoted by the YAML 1.1 resolvers it inherits,
+    which :class:`DocumentLoader` drops (#4587); that keeps what it writes
+    reading as text in PyYAML's own loader, OmegaConf and releases before it.
     """
 
 
@@ -231,8 +257,8 @@ def load_yaml(text: str) -> Any:
     Raises:
         yaml.YAMLError: If *text* is not YAML, repeats a key in a mapping
             (#2771), or holds a value Python cannot build: an integer longer
-            than ``sys.get_int_max_str_digits()`` allows, a date that is no
-            date, an explicit tag its value does not fit (``!!bool maybe``,
+            than ``sys.get_int_max_str_digits()`` allows, an explicit tag
+            its value does not fit (``!!bool maybe``,
             ``!!int ''``, a bare ``!!float``, ``!!timestamp foo``), nesting
             deeper than the recursion limit, or than
             :data:`MAX_YAML_NESTING` (#2957).  The constructors raise
@@ -336,6 +362,8 @@ def load_document(path: str | Path) -> ScenarioDocument:
 
     Raises:
         FileNotFoundError: If *path* does not exist.
+        DocumentFormatError: If the document is in a format this framework
+            cannot read, a newer one (:func:`~.models.read_document`).
         ValueError: If the file is empty or not a mapping.
     """
     file_path = Path(path)
@@ -344,7 +372,7 @@ def load_document(path: str | Path) -> ScenarioDocument:
         raise ValueError(f"{file_path} does not contain a scenario document mapping.")
     if "document" in raw and isinstance(raw["document"], dict):
         raw = raw["document"]
-    return ScenarioDocument.model_validate(raw)
+    return read_document(raw)
 
 
 def save_document(document: ScenarioDocument, path: str | Path) -> Path:

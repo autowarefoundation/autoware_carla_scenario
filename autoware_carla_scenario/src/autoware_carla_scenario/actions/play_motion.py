@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import math
 from pathlib import Path
 from typing import Optional, Union
 
@@ -23,6 +22,8 @@ from ..pedestrian.contract import MAX_MOTION_FPS
 from ..pedestrian.poser import WalkerPoser, motion_frame
 from ..pedestrian.soma import SomaMotion, load_soma_motion
 from .base import BaseAction, TickTiming
+from ..number_settings import is_finite
+from ..value_text import shown
 
 logger = logging.getLogger(__name__)
 
@@ -129,21 +130,19 @@ class PlayMotionAction(BaseAction):
         # One past MAX_MOTION_FPS overflows its frame numbers mid-run (#4092).
         if fps is not None and (
             isinstance(fps, bool)
-            or not math.isfinite(fps)
+            or not is_finite(fps)
             or fps <= 0
             or fps > MAX_MOTION_FPS
         ):
             raise ValueError(
                 f"fps must be finite, positive and at most {MAX_MOTION_FPS:g}, "
-                f"not {fps!r}"
+                f"not {shown(fps)}"
             )
         if duration_s is not None and (
-            isinstance(duration_s, bool)
-            or not math.isfinite(duration_s)
-            or duration_s <= 0
+            isinstance(duration_s, bool) or not is_finite(duration_s) or duration_s <= 0
         ):
             raise ValueError(
-                f"duration_s must be finite and positive, not {duration_s!r}"
+                f"duration_s must be finite and positive, not {shown(duration_s)}"
             )
         finished: BaseCondition = _MotionPlayed(self, label)
         standing: BaseCondition = _Standing(str(entity_name), label)

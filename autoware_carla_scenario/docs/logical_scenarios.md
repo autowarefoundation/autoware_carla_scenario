@@ -1756,11 +1756,15 @@ written out.
   (`vehicle_ahead_gap_m`) read from `of` rather than the ego. `same_lane:
   false` counts one in a lane beside it too. `nearest` takes the one nearest
   `of`, centre to centre; `first` the first in the document's order.
-  `within_m` leaves out one farther than that. A tie goes to the earlier.
+  `within_m` leaves out one farther than that from `of`, so it is
+  `nearest_ahead`'s and `nearest`'s: `first`, measured from nothing, refuses
+  it. A tie goes to the earlier.
 * **None picked** (none left, or `of` not in the scene): the field names an
   entity not in the scene that tick, and the card or the condition does what
   it does then. `set_relative_speed`'s `otherwise_kmh` is the target
-  meanwhile; without it nothing is commanded.
+  meanwhile; without it nothing is commanded. A walker picked, in the scene,
+  is waited for until its speed is measured (its first read gives none),
+  `otherwise_kmh` or not.
 * A selector's id is not an entity's, nor another selector's; `pick.of`
   names an entity. `$candidate` stands only in a selector's `where`, and an
   action's `actor` is always an entity. An initialization-phase card cannot

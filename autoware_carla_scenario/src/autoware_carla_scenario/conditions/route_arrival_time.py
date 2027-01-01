@@ -28,6 +28,7 @@ from ..kinematics.walker_motion import WalkerVelocities
 from .base import BaseCondition, ScenarioResult, find_actor_by_role_name
 from .comparison import ComparisonRule, ScalarComparisonRule
 from .route_progress import HIDDEN_BELOW_ROUTE_M, route_below, route_s_of_carla_point
+from ..number_settings import is_finite
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -121,11 +122,11 @@ class RouteArrivalTimeCondition(BaseCondition):
         from ..route.model import parse_anchor  # noqa: PLC0415
 
         super().__init__(label=label)
-        if isinstance(tolerance, bool) or not math.isfinite(tolerance) or tolerance < 0:
+        if isinstance(tolerance, bool) or not is_finite(tolerance) or tolerance < 0:
             raise ValueError("tolerance must be non-negative and finite")
-        if isinstance(value, bool) or not math.isfinite(value):
+        if isinstance(value, bool) or not is_finite(value):
             raise ValueError("value must be finite")
-        if isinstance(seconds, bool) or not math.isfinite(seconds) or seconds < 0:
+        if isinstance(seconds, bool) or not is_finite(seconds) or seconds < 0:
             raise ValueError("seconds must be non-negative and finite")
         if anchor is not None and str(anchor).strip():
             parse_anchor(anchor)
@@ -145,7 +146,7 @@ class RouteArrivalTimeCondition(BaseCondition):
             if (
                 partner_speed_ms is None
                 or isinstance(partner_speed_ms, bool)
-                or not math.isfinite(partner_speed_ms)
+                or not is_finite(partner_speed_ms)
                 or partner_speed_ms <= 0
             ):
                 raise ValueError("partner_speed_ms must be positive and finite")

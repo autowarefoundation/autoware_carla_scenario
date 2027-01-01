@@ -485,10 +485,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._last_policy_time_us = None
         self._drive_count = 0
         self._plan_count = 0
-        # Nor do the scenario's requests to the last attempt's policy.
-        self._velocity_limit_mps = None
-        self._lateral_offset_m = 0.0
-        self._shift = None
+        # The scenario's requests to the policy are kept: the init phase, which
+        # runs before this, may have made them (a velocity limit by set_speed).
+        # The last attempt's were dropped as it ended (on_scenario_end).
         self._odometer_m = 0.0
         self._pending_egomotion = []
         self._recorded_lidar = {}
@@ -918,6 +917,12 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         self._world = None
         self._pending_egomotion = []
         self._map = None
+        # Nor do the scenario's requests to this attempt's policy carry over to
+        # the next one. They are dropped here, not when the next starts: its
+        # init phase makes its own before the session opens.
+        self._velocity_limit_mps = None
+        self._lateral_offset_m = 0.0
+        self._shift = None
         if self._renderer is not None:
             # Where the walkers stood: no velocity measured across runs.
             self._renderer.reset()

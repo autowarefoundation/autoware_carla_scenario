@@ -224,9 +224,14 @@ class TestFactories:
             lambda lanelet_id: {1: 10.0, 2: 4.0}[lanelet_id],
         )
         followed: list[tuple[int, int]] = []
+
+        def follows(previous: int, lanelet: int) -> float:
+            followed.append((previous, lanelet))
+            return 0.0
+
         monkeypatch.setattr(
             "autoware_carla_scenario.coordinate.transform.check_lanelet_follows",
-            lambda previous, lanelet: followed.append((previous, lanelet)),
+            follows,
         )
         trajectory = authored_trajectory(
             "lanelets", lanelet_ids=[1, 2], speed_kmh=36.0, lateral_offset_m=0.5
@@ -240,6 +245,53 @@ class TestFactories:
         assert trajectory.vertices[-1].time == pytest.approx(1.4)
         # Lanelet 2 is checked to follow lanelet 1 (#4363).
         assert followed == [(1, 2)]
+
+    def test_a_lanelet_path_runs_across_a_gap_at_its_speed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#4594: lanelet 2 starts 3 m from where lanelet 1 ends.  Its start
+        is kept, and the 3 m to it are timed at the path's speed."""
+        monkeypatch.setattr(
+            "autoware_carla_scenario.coordinate.transform.lanelet_length",
+            lambda lanelet_id: {1: 10.0, 2: 4.0}[lanelet_id],
+        )
+        monkeypatch.setattr(
+            "autoware_carla_scenario.coordinate.transform.check_lanelet_follows",
+            lambda previous, lanelet: 3.0,
+        )
+        trajectory = authored_trajectory(
+            "lanelets", lanelet_ids=[1, 2], speed_kmh=36.0, lateral_offset_m=0.5
+        )
+        timed = [(vertex.position, vertex.time) for vertex in trajectory.vertices]
+        # 10 m of lanelet 1, then straight on 3 m to lanelet 2's start, at
+        # 10 m/s.
+        assert (Lanelet2Pose(1, 10.0, 0.5), pytest.approx(1.0)) in timed
+        assert (Lanelet2Pose(2, 0.0, 0.5), pytest.approx(1.3)) in timed
+        assert timed[-1] == (Lanelet2Pose(2, 4.0, 0.5), pytest.approx(1.7))
+        # Six vertices on lanelet 1, three on lanelet 2, its start among them.
+        assert len(timed) == 6 + 3
+
+    def test_a_lanelet_path_times_a_gap_too_short_for_a_vertex(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#4594: lanelet 2 starts 0.1 m from where lanelet 1 ends, under
+        half a step.  Its start is left out, a segment that short would swing
+        the heading, but the 0.1 m is still timed."""
+        monkeypatch.setattr(
+            "autoware_carla_scenario.coordinate.transform.lanelet_length",
+            lambda lanelet_id: {1: 10.0, 2: 4.0}[lanelet_id],
+        )
+        monkeypatch.setattr(
+            "autoware_carla_scenario.coordinate.transform.check_lanelet_follows",
+            lambda previous, lanelet: 0.1,
+        )
+        trajectory = authored_trajectory(
+            "lanelets", lanelet_ids=[1, 2], speed_kmh=36.0, lateral_offset_m=0.5
+        )
+        timed = [(vertex.position, vertex.time) for vertex in trajectory.vertices]
+        assert Lanelet2Pose(2, 0.0, 0.5) not in [p for p, _ in timed]
+        assert (Lanelet2Pose(2, 2.0, 0.5), pytest.approx(1.21)) in timed
+        assert timed[-1] == (Lanelet2Pose(2, 4.0, 0.5), pytest.approx(1.41))
 
     def test_a_lanelet_path_without_a_speed_is_untimed(
         self, monkeypatch: pytest.MonkeyPatch

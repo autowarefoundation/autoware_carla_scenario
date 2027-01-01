@@ -86,9 +86,10 @@ def test_the_bag_is_off_by_default_and_asked_for_with_t4_mcap() -> None:
     assert T4Settings.from_driver(_driver(), MCAP).mcap is True
 
 
-@pytest.mark.parametrize("value", ["false", 1, 0.0])
-def test_t4_mcap_must_be_a_bool(value: Any) -> None:
-    """``"false"`` would be truthy: only true or false says it."""
+@pytest.mark.parametrize("value", ["ture", 2, 0.0])
+def test_t4_mcap_must_be_a_switch(value: Any) -> None:
+    """``bool("ture")`` would be truthy: only true or false, or a spelling
+    of either (config_flags.check_flag, #4580), says it."""
     with pytest.raises(ValueError, match="t4.mcap must be true or false"):
         T4Settings.from_driver(_driver(), {"mcap": value})
 

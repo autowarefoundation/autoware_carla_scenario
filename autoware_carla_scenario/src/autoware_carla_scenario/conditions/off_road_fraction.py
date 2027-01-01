@@ -14,6 +14,7 @@ from ..entity_role import EntityRole
 from .base import BaseCondition, ScenarioResult, find_actor_by_role_name
 from ..failure import FailureCategory
 from ..metrics import _driving_lane_at
+from ..value_text import shown
 
 __all__ = ["OffRoadFractionCondition"]
 
@@ -85,9 +86,11 @@ class OffRoadFractionCondition(BaseCondition):
         *,
         label: str,
     ) -> None:
-        # A bool would pass as 1, a whole road user (#3183).
+        # A bool would pass as 1, a whole road user (#3183).  Shown with
+        # shown(): str() of an int too long for it raised its own ValueError,
+        # naming no argument (#4574).
         if isinstance(fraction, bool) or not 0.0 < fraction <= 1.0:
-            raise ValueError(f"fraction must be in (0, 1], got {fraction}")
+            raise ValueError(f"fraction must be in (0, 1], got {shown(fraction)}")
         super().__init__(label=label)
         self._fraction = float(fraction)
         # Kept as its string, the one thing every use of it reads.

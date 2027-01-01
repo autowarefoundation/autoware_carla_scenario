@@ -35,7 +35,6 @@ OpenDRIVE map: the two maps stay apart, as everywhere in the framework::
 from __future__ import annotations
 
 import enum
-import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Sequence, Union
@@ -43,7 +42,9 @@ from typing import TYPE_CHECKING, Any, Optional, Sequence, Union
 from ..enum_settings import enum_setting
 from ..lanelet_junction import is_junction_lanelet
 from ..maps.opencrg import DEFAULT_RELIEF_M, ReliefRegion, relief_regions
+from ..number_settings import is_finite
 from ..seed import check_whole_numbers
+from ..value_text import shown
 
 if TYPE_CHECKING:
     from lanelet2.core import AttributeMap, ConstLanelet, Lanelet, LaneletMap, Polygon3d
@@ -202,10 +203,11 @@ class MapArea:
         """
         if (
             isinstance(self.relief_m, bool)
-            or not math.isfinite(self.relief_m)
+            # An int too large for a float (10**400) is not finite (#4574).
+            or not is_finite(self.relief_m)
             or self.relief_m <= 0.0
         ):
-            raise ValueError(f"relief_m must be positive, not {self.relief_m}")
+            raise ValueError(f"relief_m must be positive, not {shown(self.relief_m)}")
         if self.ground.on_surface:
             if self.lanelet_ids:
                 raise ValueError(
@@ -295,7 +297,12 @@ def map_area_from_fields(
     lanelets: Any = () if lanelet_ids is None else lanelet_ids
     threshold = DEFAULT_RELIEF_M
     if relief_m is not None:
-        threshold = float(relief_m)
+        try:
+            threshold = float(relief_m)
+        except OverflowError:
+            # An int too large for a float (10**400): MapArea.validate refuses
+            # it as an infinity, not float() with an OverflowError (#4574).
+            threshold = relief_m
     area = MapArea(
         ground=found,
         lanelet_ids=lanelets,

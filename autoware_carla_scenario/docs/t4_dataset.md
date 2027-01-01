@@ -95,7 +95,7 @@ a scene's rows with it.
 |-----------|------|---------|-------------|
 | `t4.enabled` | bool | `false` | Write each run as `{ScenarioName}.t4/` |
 | `t4.max_distance_m` | float or null | `100.0` | Annotate the vehicles and pedestrians within this distance of the ego, a positive, finite distance (another value is refused); `null` annotates all of them. An actor parked out of the world (a hidden spawn, a trajectory entity before its start) is never annotated; revealed, it is annotated from the frame it appears |
-| `t4.mcap` | bool | `false` | Also write the key frames as a ROS 2 bag in MCAP, in the dataset's `input_bag/` ([MCAP](#mcap)); `true` or `false` only |
+| `t4.mcap` | bool | `false` | Also write the key frames as a ROS 2 bag in MCAP, in the dataset's `input_bag/` ([MCAP](#mcap)); `true` or `false`, or one of their spellings as [the run's switches](usage.md#the-switches) take (`"false"`, `"off"`, `"no"`, `0` are false); anything else (`ture`, `2`) is refused, naming `t4.mcap`, even with `t4.enabled=false`; `null` is the default |
 | `t4.workers` | int | `4` | Threads writing the files, counting the boxes' points and encoding the recorder's own camera frames; a positive integer (`true` or `2.5`, even `2.0`, is refused rather than read as a count) |
 | `driver.lidars`, `driver.cameras` | list | | The sensors and their mounts |
 | `driver.policy_timestep_s` | float | `0.1` | Seconds from one key frame to the next |

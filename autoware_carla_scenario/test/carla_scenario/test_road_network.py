@@ -309,3 +309,69 @@ def test_a_map_with_a_length_at_the_bound_loads(tmp_path: Path) -> None:
     """Loaded, and not sampled: its roads are still built on first use."""
     network = open_road_network(_one_geometry_map(tmp_path, f"{ROAD_LENGTH_LIMIT_M}"))
     assert "not built" in repr(network)
+
+
+class TestTheEndALinkJoins:
+    """``OpenDriveNetwork.linked_end``: a link's ``contactPoint``, else the end
+    of the far road that lies at this road's linked end, else the convention
+    (#4595)."""
+
+    @staticmethod
+    def _network(far_start: float, far_end: float, link: str) -> OpenDriveNetwork:
+        """Road ``1`` runs x 0 -> 10 with *link*; road ``2`` x *far_start* ->
+        *far_end*, both on y = 0."""
+
+        def line(x0: float, x1: float) -> ReferenceLine:
+            return ReferenceLine(np.array([[x0, 0.0], [x1, 0.0]]), np.zeros(2))
+
+        road_1 = etree.fromstring(f'<road id="1"><link>{link}</link></road>')
+        road_2 = etree.fromstring('<road id="2"/>')
+        return OpenDriveNetwork(
+            etree.fromstring("<OpenDRIVE/>"),
+            {
+                "1": OpenDriveRoad(road_1, line(0.0, 10.0)),
+                "2": OpenDriveRoad(road_2, line(far_start, far_end)),
+            },
+        )
+
+    def _linked_end(self, far_start: float, far_end: float, link: str) -> str:
+        network = self._network(far_start, far_end, link)
+        return network.linked_end("1", network.roads["1"].links[0])
+
+    def test_a_written_contact_point_is_taken_as_written(self) -> None:
+        link = '<successor elementType="road" elementId="2" contactPoint="end"/>'
+        assert self._linked_end(10.0, 20.0, link) == "end"
+
+    def test_a_missing_one_is_the_end_that_touches(self) -> None:
+        successor = '<successor elementType="road" elementId="2"/>'
+        predecessor = '<predecessor elementType="road" elementId="2"/>'
+        assert self._linked_end(10.0, 20.0, successor) == "start"
+        assert self._linked_end(20.0, 10.0, successor) == "end"
+        assert self._linked_end(-10.0, 0.0, predecessor) == "end"
+        assert self._linked_end(0.0, -10.0, predecessor) == "start"
+
+    def test_where_no_end_touches_the_convention_holds(self) -> None:
+        # Road 2 lies 50 m away: a predecessor is joined at its end, a
+        # successor at its start.
+        assert (
+            self._linked_end(
+                50.0, 60.0, '<successor elementType="road" elementId="2"/>'
+            )
+            == "start"
+        )
+        assert (
+            self._linked_end(
+                50.0, 60.0, '<predecessor elementType="road" elementId="2"/>'
+            )
+            == "end"
+        )
+
+    def test_where_both_ends_touch_the_convention_holds(self) -> None:
+        # Road 2 is 0.5 m long: both its ends lie within 1 m of road 1's end.
+        link = '<successor elementType="road" elementId="2"/>'
+        assert self._linked_end(10.0, 10.5, link) == "start"
+        assert self._linked_end(10.5, 10.0, link) == "start"
+
+    def test_a_road_not_in_the_network_gets_the_convention(self) -> None:
+        link = '<predecessor elementType="road" elementId="99"/>'
+        assert self._linked_end(10.0, 20.0, link) == "end"

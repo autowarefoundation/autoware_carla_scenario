@@ -103,7 +103,9 @@ def constraints_from_text(text: str) -> list[dict[str, Any]]:
 
     Raises:
         yaml.YAMLError: If *text* is not YAML, repeats a key, or holds a
-            value that cannot be built (an impossible date among them).
+            value that cannot be built (an explicit tag its value does not
+            fit, such as ``!!timestamp 2026-13-45``; a plain impossible date
+            is text, #4587).
         ValueError: If it is blank, or holds no list of constraints.
     """
     # Imported when called, as yaml was: the authoring package (the editor's

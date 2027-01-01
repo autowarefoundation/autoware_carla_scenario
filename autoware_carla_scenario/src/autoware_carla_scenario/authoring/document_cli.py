@@ -317,7 +317,7 @@ def _migrate(args: argparse.Namespace) -> int:
         DocumentFormatError,
         document_format,
     )
-    from .models import DOCUMENT_FORMAT_VERSION  # noqa: PLC0415
+    from .models import DOCUMENT_FORMAT_VERSION, read_document  # noqa: PLC0415
     from .persistence import dump_document_yaml, dump_yaml, load_yaml  # noqa: PLC0415
 
     path = Path(args.document)
@@ -337,7 +337,7 @@ def _migrate(args: argparse.Namespace) -> int:
     data = raw["document"] if wrapped else raw
     try:
         found = document_format(data)
-        document = ScenarioDocument.model_validate(data)
+        document = read_document(data)
     except DocumentFormatError as exc:
         print(f"Error: {path}: {exc}", file=sys.stderr)  # noqa: T201
         return 1

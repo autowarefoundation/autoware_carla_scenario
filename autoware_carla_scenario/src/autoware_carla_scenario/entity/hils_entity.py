@@ -32,7 +32,6 @@ HILS PC and no second process.
 from __future__ import annotations
 
 import logging
-import math
 import socket
 import time
 from dataclasses import dataclass
@@ -64,8 +63,9 @@ from ..hils.protocol import (
     format_address,
 )
 from ..entity_role import EntityRole
-from ..number_settings import check_port
+from ..number_settings import check_port, is_finite
 from ..run_outputs import ECUS_SUFFIX
+from ..value_text import shown
 from ..server import (
     BACKEND_CARLA,
     BACKEND_IN_PROCESS,
@@ -114,7 +114,8 @@ class HilsEgoConfig:
         host, port: The bridge's ``runner.listen`` address; an IPv6 host is
             written with or without brackets (``::1`` or ``[::1]``).
         connect_timeout_s: For the connection and the bridge's greeting.
-        ready_timeout_s: For the ``scenario_start`` steps (wall clock).
+        ready_timeout_s: For the ``scenario_start`` and ``warmup`` steps
+            (wall clock).
         end_timeout_s: For the ``scenario_end`` steps (wall clock).
             The three timeouts are at most
             :data:`~autoware_carla_scenario.hils.protocol.MAX_TIMEOUT_S` (1e6 s).
@@ -174,16 +175,17 @@ class HilsEgoConfig:
             ("stale_s", self.stale_s),
         ):
             # A bool is an int to Python (``stale_s: true`` was 1 s) and
-            # math.isfinite() of a str or None names no key (#2170).
+            # math.isfinite() of a str or None names no key (#2170), nor of an
+            # int too large for a float (10**400, #4574).
             if (
                 isinstance(seconds, bool)
                 or not isinstance(seconds, (int, float))
-                or not math.isfinite(seconds)
+                or not is_finite(seconds)
                 or seconds <= 0.0
             ):
                 raise ValueError(
                     f"hils.{key} must be a positive, finite number of seconds, "
-                    f"got {seconds!r}"
+                    f"got {shown(seconds)}"
                 )
             if key != "stale_s" and seconds > MAX_TIMEOUT_S:
                 # The connection's and the link reader's select take no
@@ -388,12 +390,15 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         self._handle(greeting)
         if self.termination_requested:
             return
+        # Taken before the send: a bridge the run serves itself runs the
+        # scenario_start steps inside it, on the clock ready_timeout_s counts.
+        sent_at = self._now()
         if not self._send(
             {"type": "start", "scenario": self._episode_name, "ego_id": int(actor.id)}
         ):
             return
         self._started = True
-        self._start_sent = self._now()
+        self._start_sent = sent_at
         logger.info("Waiting for %s to initialize the ECUs", self._bridge_name)
 
     @property
@@ -526,17 +531,29 @@ class HilsEgoEntity(ExternallyDrivenEgo):
         started, self._started = self._started, False
         if not started and reader is not None and not reader.closed:
             return
-        if (
-            started
-            and reader is not None
-            and not reader.closed
-            and self._send({"type": "end"})
-        ):
+        # A bridge the run serves itself runs the scenario_end steps inside
+        # the send: end_timeout_s stops them there, in simulated time.
+        embedded = self._embedded if started else None
+        if embedded is not None:
+            embedded.bridge.deadline = self._now() + self._config.end_timeout_s
+            embedded.bridge.overran = False
+        try:
+            sent = (
+                started
+                and reader is not None
+                and not reader.closed
+                and self._send({"type": "end"})
+            )
+        finally:
+            if embedded is not None:
+                embedded.bridge.deadline = None
+        if sent and reader is not None:
+            overran = embedded is not None and embedded.bridge.overran
             deadline = time.monotonic() + self._config.end_timeout_s
             ended = False
             while not ended and not reader.closed:
                 remaining = deadline - time.monotonic()
-                if remaining <= 0.0:
+                if remaining <= 0.0 or overran:
                     logger.warning(
                         "The HILS bridge did not finalize the ECUs within %.0f s",
                         self._config.end_timeout_s,

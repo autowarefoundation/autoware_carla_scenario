@@ -9,6 +9,7 @@ case and ``sweep.case_tags_filter`` keeps those with a tag
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -728,6 +729,105 @@ def test_a_sweep_over_no_interpolated_key_expands_as_before() -> None:
     expected = expand_sweep(sweep, None, config_value=plain)
     assert expand_sweep(sweep, None, config_value=config_lookup(cfg)) == expected
     assert len(expected) == 10
+
+
+def _element_config() -> Any:
+    """A config holding a list element interpolated from the road length,
+    as a scalar key is (#4567)."""
+    from omegaconf import OmegaConf
+
+    return OmegaConf.create(
+        {
+            "scenario": {
+                "road_m": 50,
+                "end_m": "${scenario.road_m}",
+                "ends": ["${scenario.road_m}", 500],
+                "gap_m": 10,
+            }
+        }
+    )
+
+
+@pytest.mark.parametrize("key", ["scenario.end_m", "scenario.ends[0]"])
+def test_a_relation_reads_an_interpolated_element_as_the_case_runs_it(
+    key: str,
+) -> None:
+    """A list element reads the case's resolved value, as a scalar key does."""
+    from autoware_carla_scenario.sweeper.expand import config_lookup
+
+    road = {"scenario.road_m": _values(50, 80)}
+    look = config_lookup(_element_config())
+    for relation, kept in [(f"{key} <= 60", "50"), (f"{key} >= 70", "80")]:
+        sweep = {"constraints": road, "relations": [relation]}
+        cases = expand_sweep(sweep, None, scenario="s", config_value=look)
+        assert cases == [[f"scenario.road_m={kept}"]]
+    # An element the config does not interpolate reads as the config holds it.
+    sweep = {"constraints": road, "relations": ["scenario.ends[1] >= 500"]}
+    assert len(expand_sweep(sweep, None, scenario="s", config_value=look)) == 2
+
+
+def test_an_element_of_an_interpolated_list_reads_the_case_value() -> None:
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.sweeper.expand import config_lookup
+
+    cfg = OmegaConf.create(
+        {"scenario": {"road_m": 50, "base": ["${scenario.road_m}"], "ends": "${.base}"}}
+    )
+    look = config_lookup(cfg)
+    assert look.interpolated("scenario.ends[0]")
+    assert look.under(["scenario.road_m=80"])("scenario.ends[0]") == 80
+    sweep = {
+        "constraints": {"scenario.road_m": _values(50, 80)},
+        "relations": ["scenario.ends[0] >= 70"],
+    }
+    cases = expand_sweep(sweep, None, scenario="s", config_value=look)
+    assert cases == [["scenario.road_m=80"]]
+
+
+@pytest.mark.parametrize("key", ["scenario.end_m", "scenario.ends[0]"])
+def test_a_relation_reading_an_element_interpolated_from_a_drawn_key_is_refused(
+    key: str,
+) -> None:
+    from autoware_carla_scenario.sweeper.expand import config_lookup
+
+    uniform = [{"type": "uniform", "low": 20, "high": 30}]
+    sweep = {
+        "constraints": {
+            "scenario.road_m": uniform,
+            "scenario.gap_m": [{"type": "uniform", "low": 0, "high": 100}],
+        },
+        "relations": [f"scenario.gap_m < {key}"],
+        "samples": 3,
+    }
+    with pytest.raises(
+        ValueError,
+        match=rf"sweep\.relations reads {re.escape(key)}, which the config "
+        r"interpolates from scenario\.road_m, which a distribution draws",
+    ):
+        expand_sweep(
+            sweep, None, scenario="s", config_value=config_lookup(_element_config())
+        )
+
+
+def test_reads_interpolation_reads_an_element_key() -> None:
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.sweeper.interpolation import (
+        dotted_key,
+        reads_interpolation,
+    )
+
+    cfg = OmegaConf.create({"a": {"ends": ["${a.x}", 5], "m": {"0": "${a.x}"}, "x": 1}})
+    assert dotted_key("a.ends[0]") == "a.ends.0"
+    assert dotted_key("a.b[1][2]") == "a.b.1.2"
+    assert dotted_key("a.b") == "a.b"
+    assert reads_interpolation(cfg, "a.ends[0]")
+    assert reads_interpolation(cfg, "a.ends.0")
+    assert not reads_interpolation(cfg, "a.ends[1]")
+    assert not reads_interpolation(cfg, "a.ends[9]")
+    # An element index reads a list, not a mapping's key or a string.
+    assert not reads_interpolation(cfg, "a.m[0]")
 
 
 def test_a_relation_reads_a_key_the_case_sets_whatever_it_interpolates() -> None:

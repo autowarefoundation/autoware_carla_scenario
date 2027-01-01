@@ -9,11 +9,13 @@ the other conversions.
 
 from __future__ import annotations
 
-import math
 from typing import List, Optional, Tuple
 
 import numpy as np
 import numpy.typing as npt
+
+from ..number_settings import is_finite
+from ..value_text import shown
 
 __all__ = ["LidarRevolution"]
 
@@ -181,11 +183,12 @@ class LidarRevolution:
         start_angle: Optional[float] = None,
     ) -> None:
         # NaN compares false with everything, so it passes the check below,
-        # and an infinite frequency or tick sweeps an infinite arc.
-        if not (math.isfinite(rotation_frequency) and math.isfinite(first_dt)):
+        # and an infinite frequency or tick sweeps an infinite arc.  An int
+        # too big for a float (10**400) is refused as an infinity is (#4576).
+        if not (is_finite(rotation_frequency) and is_finite(first_dt)):
             raise ValueError(
                 "rotation_frequency and first_dt must be finite, "
-                f"not {rotation_frequency} and {first_dt}"
+                f"not {shown(rotation_frequency)} and {shown(first_dt)}"
             )
         if rotation_frequency <= 0.0 or first_dt <= 0.0:
             raise ValueError("rotation_frequency and first_dt must be positive")
@@ -193,8 +196,8 @@ class LidarRevolution:
             raise ValueError(
                 f"horizontal_fov must be in (0, 360] degrees, not {horizontal_fov}"
             )
-        if start_angle is not None and not math.isfinite(start_angle):
-            raise ValueError(f"start_angle must be finite, not {start_angle}")
+        if start_angle is not None and not is_finite(start_angle):
+            raise ValueError(f"start_angle must be finite, not {shown(start_angle)}")
         self._fov = horizontal_fov
         self._start_angle = (
             None if start_angle is None else start_angle % horizontal_fov

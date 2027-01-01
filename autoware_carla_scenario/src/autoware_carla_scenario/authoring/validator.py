@@ -3463,7 +3463,8 @@ def _check_document_sweep(
         parse_relation,
         parse_term,
     )
-    from ..route.model import KERB_OFFSET_KEY  # noqa: PLC0415
+    from ..route.model import KERB_OFFSET_KEY, SEGMENT_ENDS_KEY  # noqa: PLC0415
+    from ..sweeper.expand import TIMEOUT_KEY  # noqa: PLC0415
 
     sweep = document.sweep
     defaults = parameter_values(document)
@@ -3558,6 +3559,17 @@ def _check_document_sweep(
         if document.route is not None and document.route.kerb_offset
         else set()
     )
+    # Where each of the match's segments ends (scenario.route.segment_ends,
+    # an element per segment, #4551): a relation keeps a drawn distance
+    # within the road the case's route found.
+    if document.route is not None:
+        matched |= {
+            f"{SEGMENT_ENDS_KEY}[{i}]" for i in range(len(document.route.segments))
+        }
+    # The case's timeout (scenario.timeout_seconds): the route search's for
+    # the match, else the document's own (sweep.defaults), so a relation
+    # keeps a slow road user's case within the time the run may last.
+    matched |= {TIMEOUT_KEY}
     relations: list[Relation] = []
     for index, text in enumerate(sweep.relations):
         path = f"sweep.relations[{index}]"
@@ -4117,6 +4129,13 @@ def _check_selectors(out: _Collector, document: ScenarioDocument, refs: _Refs) -
             out.error(
                 f"{path}.pick.within_m",
                 f"within_m must be positive and finite, not {pick.within_m!r}.",
+                selector.id,
+            )
+        elif pick.type == "first" and pick.within_m is not None:
+            out.error(
+                f"{path}.pick.within_m",
+                "within_m is nearest_ahead's and nearest's: first is measured "
+                "from nothing.",
                 selector.id,
             )
         if pick.type != "nearest_ahead" and not pick.same_lane:

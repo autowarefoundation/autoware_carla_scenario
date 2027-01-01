@@ -372,6 +372,88 @@ def test_a_switch_that_spells_neither_is_refused_in_one_keyed_line(
         run.check_run_config(cfg)  # type: ignore[arg-type]
 
 
+# ---------------------------------------------------------------------------
+# t4.mcap is a switch (#4580): read as t4.enabled is (config_flags.check_flag),
+# so a quoted 'false' or an ${oc.env:VAR,false} is false, not refused.
+# ---------------------------------------------------------------------------
+
+
+def _t4_driver() -> DriverClientConfig:
+    return DriverClientConfig(
+        cameras=(
+            DriverCameraConfig(logical_id="cam_front", image_width=64, image_height=48),
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("false", False),
+        ("0", False),
+        ("off", False),
+        (" No ", False),
+        (0, False),
+        ("true", True),
+        ("ON", True),
+        (1, True),
+    ],
+)
+def test_t4_mcap_takes_a_switchs_spellings(value: Any, expected: bool) -> None:
+    settings = T4Settings.from_driver(_t4_driver(), {"mcap": value})
+    assert settings.mcap is expected
+
+
+@pytest.mark.parametrize("value", ["ture", "", 2, 0.5, [True]])
+def test_t4_mcap_that_spells_neither_is_refused_naming_the_key(value: Any) -> None:
+    with pytest.raises(ValueError, match=r"^t4\.mcap must be true or false, got "):
+        T4Settings.from_driver(_t4_driver(), {"mcap": value})
+
+
+@pytest.mark.parametrize("sweeping", [False, True])
+def test_a_run_reads_a_quoted_t4_mcap_false_as_off(sweeping: bool) -> None:
+    from autoware_carla_scenario.examples import run  # noqa: PLC0415
+
+    from .test_video_removed import _shipped
+
+    cfg = _shipped(["t4.enabled=true", "t4.mcap='false'"])
+    run.check_run_config(cfg, sweeping=sweeping)  # type: ignore[arg-type]
+    settings = run._t4_settings(cfg)  # type: ignore[arg-type]
+    assert settings is not None and settings.mcap is False
+
+
+def test_a_run_reads_an_env_interpolated_t4_mcap_false_as_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from autoware_carla_scenario.examples import run  # noqa: PLC0415
+
+    from .test_video_removed import _shipped
+
+    monkeypatch.delenv("ACS_TEST_4580_MCAP", raising=False)
+    cfg = _shipped(["t4.enabled=true", "t4.mcap=${oc.env:ACS_TEST_4580_MCAP,false}"])
+    run.check_run_config(cfg, sweeping=True)  # type: ignore[arg-type]
+    settings = run._t4_settings(cfg)  # type: ignore[arg-type]
+    assert settings is not None and settings.mcap is False
+    monkeypatch.setenv("ACS_TEST_4580_MCAP", "on")
+    settings = run._t4_settings(cfg)  # type: ignore[arg-type]
+    assert settings is not None and settings.mcap is True
+
+
+@pytest.mark.parametrize("enabled", ["true", "false"])
+def test_a_run_refuses_a_t4_mcap_typo_in_one_keyed_line(enabled: str) -> None:
+    """Refused with ``t4.enabled=false`` too, as a typo in ``rerun.lidar`` or
+    ``t4scene.lidar`` is with its block off (_check_batch_writer_settings)."""
+    from autoware_carla_scenario.examples import run  # noqa: PLC0415
+
+    from .test_video_removed import _shipped
+
+    cfg = _shipped([f"t4.enabled={enabled}", "t4.mcap=ture"])
+    with pytest.raises(
+        run.RunConfigError, match=r"^t4\.mcap must be true or false, got 'ture'$"
+    ):
+        run.check_run_config(cfg, sweeping=True)  # type: ignore[arg-type]
+
+
 _LIDAR_TOP = {"logical_id": "lidar_top"}
 
 

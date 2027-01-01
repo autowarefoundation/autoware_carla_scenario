@@ -35,6 +35,7 @@ from functools import cached_property
 from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 from ..config_flags import check_flag
+from ..number_settings import is_finite
 from ..value_text import shown
 from .sight import SIGHT_MAX_M, SIGHT_SIDES
 
@@ -49,6 +50,7 @@ __all__ = [
     "JunctionPathSpec",
     "JunctionSegmentSpec",
     "KERB_OFFSET_KEY",
+    "SEGMENT_ENDS_KEY",
     "KERB_PASS",
     "KERB_SIDE",
     "PASS_SIDES",
@@ -361,7 +363,8 @@ class Range:
 
     def __post_init__(self) -> None:
         for bound in (self.min, self.max):
-            if bound is not None and not math.isfinite(bound):
+            # is_finite: an int too big for a float (10**400) too (#4576).
+            if bound is not None and not is_finite(bound):
                 raise ValueError("a range bound must be finite")
         if self.min is not None and self.max is not None and self.min > self.max:
             raise ValueError(f"range min {self.min:g} is above its max {self.max:g}")
@@ -1084,6 +1087,11 @@ KERB_PASS = "kerb_pass"
 #: match the kerb's largest distance from the route's centreline under
 #: (:attr:`RouteSearchSpec.kerb_offset`).
 KERB_OFFSET_KEY = "scenario.route.kerb_offset_m"
+
+#: The case key a route match gives each case where each of its segments
+#: ends, metres from the route's start (:meth:`RouteMatch.to_config`): a
+#: relation reads one element, ``scenario.route.segment_ends[i]`` (#4551).
+SEGMENT_ENDS_KEY = "scenario.route.segment_ends"
 
 
 @dataclass(frozen=True)

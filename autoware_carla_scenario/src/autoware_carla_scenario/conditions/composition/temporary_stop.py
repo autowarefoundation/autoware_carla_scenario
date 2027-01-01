@@ -30,16 +30,12 @@ from .entity_lane_position import (
     refuse_unknown_reference_point,
 )
 from .speed import STANDSTILL_SPEED_MPS, SpeedCondition
+from ...number_settings import is_finite
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
 
 logger = logging.getLogger(__name__)
-
-#: How near (m, on the ground plane) a junction's connecting road must start
-#: or end to a road's end to be taken as touching it, where its links do not
-#: say (:meth:`TemporaryStopCondition._junction_roads`).
-_CONTACT_TOLERANCE_M = 1.0
 
 
 def _s_between(s_lo: float, s_hi: float) -> list[ScalarComparisonRule]:
@@ -121,17 +117,17 @@ class TemporaryStopCondition(CompositionCondition):
     ) -> None:
         if not stop_positions:
             raise ValueError("stop_positions must not be empty")
-        if isinstance(s_margin, bool) or not math.isfinite(s_margin) or s_margin <= 0:
+        if isinstance(s_margin, bool) or not is_finite(s_margin) or s_margin <= 0:
             raise ValueError("s_margin must be positive and finite")
         if (
             isinstance(speed_threshold, bool)
-            or not math.isfinite(speed_threshold)
+            or not is_finite(speed_threshold)
             or speed_threshold < 0
         ):
             raise ValueError("speed_threshold must be non-negative and finite")
         if (
             isinstance(stop_duration, bool)
-            or not math.isfinite(stop_duration)
+            or not is_finite(stop_duration)
             or stop_duration <= 0
         ):
             raise ValueError("stop_duration must be positive and finite")
@@ -592,7 +588,6 @@ class TemporaryStopCondition(CompositionCondition):
         road = network.roads[road_id]
         results: list[tuple[str, str]] = []
         try:
-            default_contact = "end" if direction == "predecessor" else "start"
             # The end of road_id the margin leaves it through.
             leaves_at = "start" if direction == "predecessor" else "end"
             for link in road.links:
@@ -603,12 +598,7 @@ class TemporaryStopCondition(CompositionCondition):
                 found: list[tuple[str, str]] = []
                 if elem_type == "road":
                     if elem_id in network.roads:
-                        contact = (
-                            default_contact
-                            if link.contact_point is None
-                            else link.contact_point
-                        )
-                        found.append((elem_id, contact))
+                        found.append((elem_id, network.linked_end(road_id, link)))
                 elif elem_type == "junction":
                     found = TemporaryStopCondition._junction_roads(
                         road_id, elem_id, leaves_at
@@ -642,10 +632,10 @@ class TemporaryStopCondition(CompositionCondition):
         name *road_id* is taken when *road_id* is its connection's
         ``incomingRoad`` and the connection's ``contactPoint`` end of it lies
         at the *leaves_at* end of *road_id*
-        (:data:`_CONTACT_TOLERANCE_M`): a map converted from Lanelet2 lists
-        every piece of a chain of connecting roads under the approach road,
-        though only the first touches it, and a piece deep in the junction
-        must not take a stop's margin there.
+        (:data:`~...maps.road_network.LINK_CONTACT_TOLERANCE_M`): a map
+        converted from Lanelet2 lists every piece of a chain of connecting
+        roads under the approach road, though only the first touches it, and
+        a piece deep in the junction must not take a stop's margin there.
         """
         mm = MapManager.get_instance()
         network = mm.road_network
@@ -707,16 +697,10 @@ class TemporaryStopCondition(CompositionCondition):
     @staticmethod
     def _ends_meet(road_id: str, end: str, other_id: str, other_end: str) -> bool:
         """Whether the *end* (``"start"`` or ``"end"``) of road *road_id*'s
-        reference line lies within :data:`_CONTACT_TOLERANCE_M` of the
-        *other_end* of road *other_id*'s."""
-        roads = MapManager.get_instance().road_network.roads
-        line = roads[road_id].reference_line.xy
-        other_line = roads[other_id].reference_line.xy
-        index = 0 if end == "start" else len(line) - 1
-        other_index = 0 if other_end == "start" else len(other_line) - 1
-        dx = float(line[index, 0]) - float(other_line[other_index, 0])
-        dy = float(line[index, 1]) - float(other_line[other_index, 1])
-        return math.hypot(dx, dy) <= _CONTACT_TOLERANCE_M
+        reference line lies at the *other_end* of road *other_id*'s
+        (:meth:`~...maps.road_network.OpenDriveNetwork.ends_meet`)."""
+        network = MapManager.get_instance().road_network
+        return network.ends_meet(road_id, end, other_id, other_end)
 
     def _check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
         """Return a pass result once the child condition fires.

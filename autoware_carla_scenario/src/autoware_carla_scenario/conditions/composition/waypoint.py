@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Any, Optional, Union
 
@@ -11,6 +10,7 @@ from ...entity_role import EntityRole
 from ...enum_settings import enum_setting
 from ..base import ScenarioResult, find_actor_by_role_name
 from .base import CompositionCondition
+from ...number_settings import is_finite
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -56,7 +56,7 @@ class WaypointCondition(CompositionCondition):
     ) -> None:
         # A name as text ("IS_EMPTY") matched no check (#3296).
         check_type = enum_setting("check_type", WaypointCheckType, check_type)
-        if isinstance(distance, bool) or not math.isfinite(distance) or distance <= 0:
+        if isinstance(distance, bool) or not is_finite(distance) or distance <= 0:
             raise ValueError("distance must be positive and finite")
         super().__init__(entity_name=entity_name, label=label)
         self._distance = distance

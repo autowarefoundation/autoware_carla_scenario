@@ -60,6 +60,8 @@ from typing import (
     Union,
 )
 
+import yaml
+
 from ..action_state import ActionState
 from ..authoring.road_user_bounds import (
     EGO_DECEL_PARAMETER,
@@ -147,6 +149,92 @@ AUTOWARE_LIMIT_DECEL_MPS2 = 2.5
 #: hard it brakes for an ordinary slow-down.
 AUTOWARE_NORMAL_DECEL_MPS2 = 1.0
 _ELEMENT_STATES = {state.value for state in ActionState}
+#: Autoware's turn indicator reports (``TurnIndicatorsReport``), as the
+#: framework's turn_indicator condition names what a vehicle shows.
+_TURN_INDICATORS = {
+    "DISABLE": "OFF",
+    "ENABLE_LEFT": "LEFT",
+    "ENABLE_RIGHT": "RIGHT",
+}
+#: A phase ssv2 holds (``duration: INF``) as a document's phase: long enough
+#: that no run sees it end (:meth:`_Translation._phase_duration`).
+_HELD_PHASE_S = 1.0e7
+#: The states a check that runs no command is in once done, and stays in
+#: (:meth:`_Translation._no_op_event`).
+_DONE_STATES = ("completeState", "endTransition")
+#: The shell commands that do nothing: a check's only action.
+_NO_OP_COMMANDS = re.compile(r"\s*(?::|true|echo(?:\s.*)?)\s*", re.S)
+
+
+def _vehicle_info_axles(info: Union[str, Path, Mapping[str, Any]]) -> dict[str, float]:
+    """The wheelbase, track and turning radius an Autoware ``vehicle_info``
+    (a ``vehicle_info.param.yaml``, or its parameters) gives, as
+    :class:`~..authoring.models.SpecifiedVehicle` fields.
+
+    Raises:
+        ValueError: It lacks ``wheel_base``, ``wheel_tread`` or
+            ``max_steer_angle``, or one is out of range.
+    """
+    if not isinstance(info, Mapping):
+        loaded = yaml.safe_load(Path(info).read_text(encoding="utf-8"))
+        info = loaded if isinstance(loaded, Mapping) else {}
+    params: Mapping[str, Any] = info
+    # A ROS 2 parameter file nests them under a node pattern.
+    for node in info.values() if "wheel_base" not in info else ():
+        if isinstance(node, Mapping) and isinstance(
+            node.get("ros__parameters"), Mapping
+        ):
+            params = node["ros__parameters"]
+            break
+    try:
+        wheelbase = float(params["wheel_base"])
+        tread = float(params["wheel_tread"])
+        steering = float(params["max_steer_angle"])
+    except (KeyError, TypeError, ValueError) as why:
+        raise ValueError(
+            f"the vehicle_info has no usable wheel_base, wheel_tread and max_steer_angle: {why}"
+        ) from None
+    if not (wheelbase > 0 and tread > 0 and 0 < steering < math.pi / 2):
+        raise ValueError(
+            "the vehicle_info's wheel_base, wheel_tread or max_steer_angle is out of range"
+        )
+    return {
+        "wheelbase_m": wheelbase,
+        "wheel_tread_m": tread,
+        # The outer front wheel's centre, at full lock, as from the axles.
+        "minimum_turning_radius_m": round(wheelbase / math.sin(steering), 3),
+    }
+
+
+def _latched_after(node: "ConditionNode", started: "ConditionNode") -> "ConditionNode":
+    """*node* with each ``sticky`` in it latching only once *started* holds.
+
+    ssv2 evaluates an event's start trigger only while its act runs, so a
+    ``conditionEdge: sticky`` there latches on what happens after the act
+    started -- not on a standstill at the scenario's start, say, before the
+    act it guards began."""
+    children = [_latched_after(c, started) for c in node.children]
+    if node.type == "sticky":
+        children = [_node("all", [started.model_copy(deep=True), *children])]
+    return node.model_copy(update={"children": children})
+
+
+def _walk_straight_command(action: Node) -> bool:
+    """Whether *action* is ssv2's ``WalkStraightAction`` custom command."""
+    command = child(child(action, "UserDefinedAction"), "CustomCommandAction")
+    command_type = attr(command, "type") if command is not None else None
+    return (
+        isinstance(command_type, str) and command_type.strip() == "WalkStraightAction"
+    )
+
+
+def _no_op_command(action: Node) -> bool:
+    """Whether *action* is a custom command that does nothing
+    (:data:`_NO_OP_COMMANDS`)."""
+    command = child(child(action, "UserDefinedAction"), "CustomCommandAction")
+    command_type = attr(command, "type") if command is not None else None
+    return command_type is not None and bool(_NO_OP_COMMANDS.fullmatch(command_type))
+
 
 #: set_speed's band for a speed reached (``ARRIVAL_TOLERANCE_KMH`` and
 #: ``ARRIVAL_TOLERANCE_FRACTION`` of actions/set_speed.py, which the
@@ -567,6 +655,11 @@ class _Translation:
         #: Storyboard element type -> name -> the document action ids it became.
         self.element_ids: dict[str, dict[str, list[str]]] = {}
         self._open_scopes: list[list[str]] = []
+        #: Storyboard element type -> name -> when its no-op commands are done
+        #: (:meth:`_no_op_event`); each open scope's list, by the scope's id.
+        self.element_done: dict[str, dict[str, list["ConditionNode"]]] = {}
+        self._done_of: dict[int, list["ConditionNode"]] = {}
+        self._learned_done: dict[str, dict[str, list["ConditionNode"]]] = {}
         self._learned: tuple[dict[str, list[str]], dict[str, list[str]]] = ({}, {})
         self._learned_elements: dict[str, dict[str, list[str]]] = {}
         self.parameter_sets: dict[str, list[tuple[str, Any]]] = {}
@@ -882,6 +975,21 @@ class _Translation:
         out["traffic_signal_controllers"] = self._signal_controllers()
         return out
 
+    def _phase_duration(self, phase: Node, path: str) -> float:
+        """A phase's duration, seconds.  ssv2 holds a phase of ``INF`` until
+        an action moves the controller on; the document's phases are finite,
+        and the framework holds one by its being long enough
+        (:class:`~..actions.traffic_signal_controller.TrafficSignalControllerAction`):
+        :data:`_HELD_PHASE_S`, longer than any run."""
+        duration = self.values.number(attr(phase, "duration"))
+        if math.isinf(duration) and duration > 0:
+            self.info(
+                path,
+                f"phase {attr(phase, 'name')!r} is held (INF): {_HELD_PHASE_S:g} s, longer than any run",
+            )
+            return _HELD_PHASE_S
+        return duration
+
     def _signal_controllers(self) -> list[Any]:
         from ..authoring.models import (  # noqa: PLC0415
             SignalControllerRef,
@@ -903,7 +1011,7 @@ class _Translation:
                 phases = [
                     SignalPhaseRef(
                         name=self.values.text(attr(p, "name")),
-                        duration_seconds=self.values.number(attr(p, "duration")),
+                        duration_seconds=self._phase_duration(p, path),
                         states=[
                             SignalStateRef(
                                 lanelet2_regulatory_element_id=element,
@@ -1070,7 +1178,9 @@ class _Translation:
             box = child(body, "BoundingBox")
             dimensions = child(box, "Dimensions")
             if is_ego and kind == "Vehicle":
-                specified = self._specified_vehicle(body, values, path)
+                specified = self._specified_vehicle(
+                    body, values, path, autoware=fields.get("driven_by") == "autoware"
+                )
                 if specified is not None:
                     fields["specified_vehicle"] = specified
             if (
@@ -1103,9 +1213,18 @@ class _Translation:
             )
             self.models[entity_id] = model
 
-    def _specified_vehicle(self, vehicle: Node, values: Values, path: str) -> Any:
+    def _specified_vehicle(
+        self, vehicle: Node, values: Values, path: str, *, autoware: bool = False
+    ) -> Any:
         """The ego's vehicle as the scenario specifies it: its box, its axles
-        and how tight it turns (the front axle's ``maxSteering``)."""
+        and how tight it turns (the front axle's ``maxSteering``).
+
+        An ego Autoware drives turns as Autoware's ``vehicle_info`` says, not
+        as the scenario's axles do: ssv2 drives Autoware's vehicle model, and
+        a scenario's axles are often its defaults. Given one (the
+        ``vehicle_info`` option), its wheelbase, track and steering stand in
+        for the axles'; the box stays the scenario's, which ssv2 sizes from
+        the same ``vehicle_info``."""
         from ..authoring.models import SpecifiedVehicle  # noqa: PLC0415
 
         try:
@@ -1131,6 +1250,15 @@ class _Translation:
                         fields["minimum_turning_radius_m"] = round(
                             wheelbase / math.sin(steering), 3
                         )
+            info = self.options.get("vehicle_info")
+            if autoware and info is not None:
+                axles = _vehicle_info_axles(info)
+                fields.update(axles)
+                self.info(
+                    path,
+                    "the ego turns as the vehicle_info given: "
+                    + ", ".join(f"{k} {v}" for k, v in axles.items()),
+                )
             return SpecifiedVehicle(**fields)
         except (Unsupported, ValueError) as why:
             self.warn(path, f"the ego's specification is not carried over: {why}")
@@ -1421,11 +1549,14 @@ class _Translation:
                 for k, v in self.element_ids.items()
             }
             sets = dict(self.parameter_sets)
+            done = {k: set(v) for k, v in self.element_done.items()}
             settled = (
                 learned == self._learned
                 and elements == self._learned_elements
                 and set(sets) == set(self._learned_sets)
+                and done == {k: set(v) for k, v in self._learned_done.items()}
             )
+            self._learned_done = self.element_done
             self._learned, self._learned_elements, self._learned_sets = (
                 learned,
                 elements,
@@ -1459,6 +1590,7 @@ class _Translation:
         self._used_action_ids = set()
         self.action_ids, self.event_ids = {}, {}
         self.element_ids = {}
+        self.element_done, self._done_of = {}, {}
         self._open_scopes = []
         self.parameter_sets = {}
 
@@ -1993,21 +2125,24 @@ class _Translation:
                     self._close(act_scope)
             finally:
                 self.values = saved
-                self._open_scopes = [
-                    x for x in self._open_scopes if x is not story_scope
-                ]
+                self._close(story_scope)
 
     def _close(self, scope: list[str]) -> None:
         self._open_scopes = [x for x in self._open_scopes if x is not scope]
+        self._done_of.pop(id(scope), None)
 
     def _scope(self, element_type: str, *names: str) -> list[str]:
         """Open a storyboard element that the action ids made inside it
         belong to, under each of its *names* (its own, its path)."""
         ids: list[str] = []
+        done: list["ConditionNode"] = []
         table = self.element_ids.setdefault(element_type, {})
+        done_table = self.element_done.setdefault(element_type, {})
         for name in names:
             table.setdefault(name, ids)
+            done_table.setdefault(name, done)
         self._open_scopes.append(ids)
+        self._done_of[id(ids)] = done
         return ids
 
     def _group(
@@ -2085,12 +2220,15 @@ class _Translation:
             self.error(path, "the event cannot start in the document; left out")
             return
         if act_trigger is not None and own is not None:
+            started = _node("sticky", [act_trigger.model_copy(deep=True)])
             trigger: Optional["ConditionNode"] = _node(
-                "all", [_node("sticky", [act_trigger.model_copy(deep=True)]), own]
+                "all", [started, _latched_after(own, started)]
             )
         else:
             trigger = own if own is not None else act_trigger
         event_name = attr(event, "name") or ""
+        if self._no_op_event(event, trigger, path, event_name, full_name):
+            return
         ids: list[str] = []
         for named in self._fold_walking_speed(children(event, "Action"), actors, path):
             label = attr(named, "name") or event_name or "event"
@@ -2109,6 +2247,39 @@ class _Translation:
             self.event_ids.setdefault(full_name, []).extend(ids)
         for scope in self._open_scopes:
             scope.extend(ids)
+
+    def _no_op_event(
+        self,
+        event: Node,
+        trigger: Optional["ConditionNode"],
+        path: str,
+        event_name: str,
+        full_name: str,
+    ) -> bool:
+        """An event whose every action is a shell command that does nothing
+        (``:``, ``true``, ``echo ...``) -- a check, which a scenario waits
+        for by the state of its event, maneuver or act -- has no action in
+        the document.  It is done once its trigger holds after its act
+        started, and stays done: that is kept for the storyboard element
+        state conditions that name it or what holds it
+        (:meth:`_value_condition`)."""
+        actions = children(event, "Action")
+        if not actions or not all(_no_op_command(a) for a in actions):
+            return False
+        done = _node(
+            "sticky", [(trigger or _node("always_true")).model_copy(deep=True)]
+        )
+        table = self.element_done.setdefault("event", {})
+        for name in {event_name, full_name} - {""}:
+            table.setdefault(name, []).append(done)
+        for scope in self._open_scopes:
+            self._done_of[id(scope)].append(done)
+        self.info(
+            path,
+            "a check that runs no command: done once its trigger holds, for the "
+            "conditions that wait on it",
+        )
+        return True
 
     def _fold_walking_speed(
         self, actions: list[Node], actors: list[str], path: str
@@ -2244,6 +2415,16 @@ class _Translation:
                 ):
                     raise Unsupported(f"{actor} is not an entity the document drives")
                 actor_id = entity.id
+                if entity.kind == "pedestrian" and _walk_straight_command(action):
+                    # ssv2's WalkStraightAction has a pedestrian walk ahead,
+                    # off its lane: the way the document walks every one
+                    # (walk_straight, from its SpeedActions).
+                    self.info(
+                        path,
+                        f"WalkStraightAction: {actor} walks straight ahead, as"
+                        " the document walks a pedestrian",
+                    )
+                    return None
             simplified = _simplify(trigger)
             type_, params, gates = self._action(action, actor, path, simplified)
         except Unsupported as why:
@@ -2380,10 +2561,42 @@ class _Translation:
                 f"the custom command {self._safe_text(attr(command, 'type'))!r}"
             )
         if kind == "ControllerAction":
+            return self._assigned_controller(body, entity, path)
+        raise Unsupported(f"a {kind or 'missing'} action")
+
+    def _assigned_controller(
+        self, body: Node, entity: Optional[_Entity], path: str
+    ) -> tuple[str, dict[str, Any], list[Any]]:
+        """A controller assigned to the ego with a ``maxSpeed`` property: the
+        velocity limit ssv2 hands Autoware, which is what ``set_speed`` gives
+        a driven ego -- a limit its driver keeps under, not a speed it is put
+        at.  Its other properties tune the stack ssv2 runs, and have no
+        equivalent; the drivers of the document's vehicles are its own."""
+        controller = child(child(body, "AssignControllerAction"), "Controller")
+        properties = {
+            self._safe_text(attr(p, "name")) or "": attr(p, "value")
+            for p in children(child(controller, "Properties"), "Property")
+        }
+        if entity is None or entity.kind != "ego" or "maxSpeed" not in properties:
             raise Unsupported(
                 "a controller action (the document's drivers are not assigned)"
             )
-        raise Unsupported(f"a {kind or 'missing'} action")
+        others = sorted(set(properties) - {"maxSpeed"})
+        if others:
+            self.info(path, f"the controller's {', '.join(others)}: no equivalent")
+        self.info(
+            path,
+            "the ego's maxSpeed is the velocity limit its driver keeps under (set_speed)",
+        )
+        return (
+            "set_speed",
+            {
+                "target_speed_kmh": self.values.quantity(
+                    properties["maxSpeed"], scale=3.6
+                )
+            },
+            [],
+        )
 
     def _speed(
         self, inner: Node, entity: Optional[_Entity], path: str
@@ -2395,9 +2608,14 @@ class _Translation:
         dimension = self._safe_text(attr(dynamics, "dynamicsDimension")) or "time"
         rate: Optional[Any] = None
         if shape != "step" and dimension == "rate":
+            # ssv2 takes a rate's size, whatever its sign (EntityBase's
+            # setLinearAcceleration: std::abs): a deceleration is often
+            # written negative, and from a parameter as often as not.
             rate = v.quantity(attr(dynamics, "value"), scale=3.6)
             if isinstance(rate, float):
                 rate = abs(rate)
+            elif isinstance(rate, str) and rate.startswith("${") and rate.endswith("}"):
+                rate = f"${{abs({rate[2:-1]})}}"
         elif shape != "step" and v.number(attr(dynamics, "value", "0")) != 0:
             self.warn(
                 path,
@@ -2764,6 +2982,18 @@ class _Translation:
             raise Unsupported(f"the rule {name!r}")
         return build(_RULES[name])
 
+    def _done(self, element_type: str, element: str) -> list["ConditionNode"]:
+        """When the no-op checks in storyboard element *element* are done
+        (:meth:`_no_op_event`): this pass's, else what the pass before
+        learned (a condition may name an element the storyboard comes to
+        later)."""
+        for tables in (self.element_done, self._learned_done):
+            table = tables.get(element_type, {})
+            found = table.get(element) or table.get(element.rsplit("::", 1)[-1])
+            if found:
+                return found
+        return []
+
     def _element_state(self, action_id: str, state: str) -> "ConditionNode":
         """Action *action_id* in *state*, as ssv2 holds it: a SpeedAction
         ramping to an absolute target is complete from when its actor first
@@ -2846,11 +3076,17 @@ class _Translation:
             if table is None:
                 raise Unsupported(f"the state of a {element_type}")
             ids = table.get(element) or table.get(element.rsplit("::", 1)[-1])
-            if not ids:
+            done = self._done(element_type, element)
+            if not ids and not done:
                 raise Unsupported(
                     f"the state of {element_type} {element!r}, which the document has no action for"
                 )
-            nodes = [self._element_state(i, state) for i in ids]
+            if done and state not in _DONE_STATES:
+                raise Unsupported(
+                    f"the {state} of {element_type} {element!r}, a check that runs no command"
+                )
+            nodes = [self._element_state(i, state) for i in ids or []]
+            nodes += [d.model_copy(deep=True) for d in done]
             return nodes[0] if len(nodes) == 1 else _node("all", nodes)
         if kind == "TrafficSignalCondition":
             colour = _signal_colour(v.text(attr(body, "state"))).capitalize()
@@ -2962,6 +3198,21 @@ class _Translation:
                     " which alone starts a minimum risk maneuver",
                 )
                 return _always(holds)
+        indicators = re.fullmatch(r"(.+)\.currentTurnIndicatorsState", name)
+        if indicators:
+            # Autoware's TurnIndicatorsReport: what the vehicle shows, as the
+            # framework's turn_indicator condition reads it, a driver
+            # policy's command included.
+            shows = _TURN_INDICATORS.get((v.text(attr(body, "value")) or "").strip())
+            rule = v.text(attr(body, "rule"))
+            if shows is None or rule not in ("equalTo", "notEqualTo"):
+                raise Unsupported(f"the user-defined value {name!r}")
+            shown = _node(
+                "turn_indicator",
+                entity=self._entity_id(indicators.group(1)),
+                state=shows,
+            )
+            return shown if rule == "equalTo" else _node("not", [shown])
         raise Unsupported(f"the user-defined value {name!r}")
 
     def _entity_at(self, position: Optional[Node]) -> Optional[str]:
@@ -3029,6 +3280,20 @@ class _Translation:
                     path,
                     "a free-space distance to a position is measured from the entity's centre",
                 )
+            component: dict[str, Any] = {}
+            along = self._safe_text(attr(body, "relativeDistanceType"))
+            if self._measure(attr(body, "coordinateSystem")) == "lane" and along in (
+                "longitudinal",
+                "lateral",
+            ):
+                # ssv2 reads the lane position of the place relative to the
+                # entity's: along the lane it is signed, ahead positive and
+                # negative once past (a "> 0" is "not there yet").
+                component = (
+                    {"distance_type": "LONGITUDINAL", "signed": True}
+                    if along == "longitudinal"
+                    else {"distance_type": "LATERAL"}
+                )
             return self._rule(
                 attr(body, "rule"),
                 lambda r: _node(
@@ -3038,6 +3303,7 @@ class _Translation:
                     s=place.s,
                     rule=r,
                     distance=v.quantity(attr(body, "value")),
+                    **component,
                 ),
             )
         if kind == "RelativeDistanceCondition":
@@ -3507,7 +3773,9 @@ def convert_source(
     where the scenario's ego is Autoware's), ``vehicle_type`` /
     ``pedestrian_type`` / ``prop_type`` (every non-ego vehicle's /
     pedestrian's / prop's blueprint; a vehicle with a size is ``auto`` by
-    default).
+    default), ``vehicle_info`` (an Autoware ``vehicle_info.param.yaml``, or
+    its parameters: how an Autoware-driven ego turns, in place of the
+    scenario's axles).
     """
     packages = packages or Packages()
     said: list[Diagnostic] = []

@@ -532,7 +532,13 @@ def test_a_jittering_plan_to_stand_still_holds_the_vehicle() -> None:
     points = plan.positions
     path_m = sum(math.dist(a[:2], b[:2]) for a, b in zip(points, points[1:]))
     assert path_m > 1.0  # what the old, path-length test read as a plan to move
-    command = _timed(config).step(plan, Pose.identity(), 0.2, _DT_S)
+    # Creeping (0.2 m/s) it is braked to stop within the plan's reach, not
+    # steered after the jitter; all but stopped, it is held.
+    creeping = _timed(config).step(plan, Pose.identity(), 0.2, _DT_S)
+    assert creeping.throttle == pytest.approx(0.0)
+    assert creeping.steer == pytest.approx(0.0)
+    assert creeping.brake > 0.0
+    command = _timed(config).step(plan, Pose.identity(), 0.05, _DT_S)
     assert command.throttle == pytest.approx(0.0)
     assert command.steer == pytest.approx(0.0)
     assert command.brake == pytest.approx(config.stop_brake)
@@ -1853,12 +1859,33 @@ def test_time_indexed_stops_a_moving_vehicle_within_a_short_plan() -> None:
     asked = -(speed**2) / (2.0 * reach)
     assert command.acceleration_mps2 == pytest.approx(asked)
     assert command.throttle == 0.0
-    assert command.brake >= config.stop_brake
     assert follower.powertrain is not None
     assert command.brake == pytest.approx(
-        max(config.stop_brake, follower.powertrain.pedals(asked, speed, 1)[1])
+        follower.powertrain.pedals(asked, speed, 1)[1]
     )
 
     standing = follower.step(plan, Pose.identity(), 0.0, 0.05, now_us=0, gear=1)
     assert standing.brake == config.stop_brake
     assert standing.acceleration_mps2 == 0.0
+
+
+@pytest.mark.parametrize("speed", [1.2, 0.45])
+def test_time_indexed_ends_an_ordinary_stop_as_gently_as_its_plan(speed: float) -> None:
+    """The last metre of a stop at 1.5 m/s² reaches less than ``stop_distance_m``:
+    it is braked at what the plan's reach asks, not on ``stop_brake``, which put
+    it down at 4 m/s² -- below ``standstill_speed_mps`` too (0.45 m/s)."""
+    config = ControlConfig(longitudinal_controller="time_indexed")
+    follower = _follower(config)
+    decel = 1.5
+    stop_s = speed / decel
+    plan = Trajectory.empty()
+    for k in range(10):
+        t = min(k * 0.1, stop_s)
+        plan.append(
+            int(k * 100_000),
+            Pose.from_xyz_yaw(speed * t - 0.5 * decel * t * t, 0.0, 0.0, 0.0),
+        )
+    command = follower.step(plan, Pose.identity(), speed, 0.05, now_us=0, gear=1)
+    assert command.acceleration_mps2 == pytest.approx(-decel, rel=0.05)
+    assert follower.powertrain is not None
+    assert command.brake < follower.powertrain.pedals(-4.0, speed, 1)[1]

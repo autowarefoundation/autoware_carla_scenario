@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING, Any, Optional
 
 from .base import BaseCondition, ScenarioResult
 from .comparison import ComparisonRule, ScalarComparisonRule
+from ..number_settings import is_finite
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -65,11 +66,11 @@ class ElapsedTimeCondition(BaseCondition):
         # A bool would pass as 0 or 1 (#3183).
         if (
             isinstance(duration_seconds, bool)
-            or not math.isfinite(duration_seconds)
+            or not is_finite(duration_seconds)
             or duration_seconds <= 0
         ):
             raise ValueError(
-                f"duration_seconds must be positive and finite, not {duration_seconds!r}"
+                f"duration_seconds must be positive and finite, not {shown(duration_seconds)}"
             )
         self._comparison = ScalarComparisonRule(
             field="elapsed", rule=rule, value=duration_seconds, tolerance=tolerance

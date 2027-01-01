@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import enum
 import logging
-import math
 from typing import TYPE_CHECKING, Optional, Union
 
 from ..action_state import ActionState
@@ -17,6 +16,8 @@ from ..entity_role import EntityRole
 from ..enum_settings import enum_setting
 from ..control_domain import ControlDomain
 from .base import BaseAction, TickTiming
+from ..number_settings import is_finite
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -165,20 +166,20 @@ class LaneChangeAction(BaseAction):
         # A boolean would read as 0 or 1 m (#2273).
         if (
             isinstance(start_after_m, bool)
-            or not math.isfinite(start_after_m)
+            or not is_finite(start_after_m)
             or start_after_m < 0.0
         ):
             raise ValueError(
-                f"start_after_m must be finite and not negative, not {start_after_m!r}"
+                f"start_after_m must be finite and not negative, not {shown(start_after_m)}"
             )
         if (
             isinstance(lane_change_length_m, bool)
-            or not math.isfinite(lane_change_length_m)
+            or not is_finite(lane_change_length_m)
             or lane_change_length_m < 0.0
         ):
             raise ValueError(
                 "lane_change_length_m must be finite and not negative, "
-                f"not {lane_change_length_m!r}"
+                f"not {shown(lane_change_length_m)}"
             )
         if (
             isinstance(lanelets_ahead, bool)

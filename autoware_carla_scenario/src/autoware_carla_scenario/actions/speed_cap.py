@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import math
 from typing import TYPE_CHECKING, Optional, Union
 
 from ..conditions.always_true import NeverCondition
@@ -17,6 +16,8 @@ from ..entity_role import EntityRole
 from ..kinematics.walker_motion import WalkerVelocities, simulated_seconds
 from ..traffic.base import entity_actor_gone
 from .base import BaseAction, TickTiming
+from ..number_settings import is_finite
+from ..value_text import shown
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -86,10 +87,12 @@ class SpeedCapAction(BaseAction):
         once: bool = True,
         overrides: bool = False,
     ) -> None:
-        if isinstance(delta_kmh, bool) or not math.isfinite(delta_kmh):
-            raise ValueError(f"delta_kmh must be finite, not {delta_kmh!r}")
-        if isinstance(factor, bool) or not (math.isfinite(factor) and factor >= 0):
-            raise ValueError(f"factor must be finite and not negative, not {factor!r}")
+        if isinstance(delta_kmh, bool) or not is_finite(delta_kmh):
+            raise ValueError(f"delta_kmh must be finite, not {shown(delta_kmh)}")
+        if isinstance(factor, bool) or not (is_finite(factor) and factor >= 0):
+            raise ValueError(
+                f"factor must be finite and not negative, not {shown(factor)}"
+            )
         super().__init__(
             label=label,
             condition=condition,
