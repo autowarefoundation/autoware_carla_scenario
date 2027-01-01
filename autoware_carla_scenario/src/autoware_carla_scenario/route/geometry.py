@@ -67,7 +67,8 @@ from ..coordinate.map_cache import loaded_maps
 from ..coordinate.stacked import STACKED_HEIGHT_TOLERANCE_M, height_at
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet, lanelet_key
-from .model import PLACEMENT_SIDES, SIDES, by_traffic, side_by_traffic, side_sign
+from ..traffic_side import PLACEMENT_WORDS
+from .model import PLACEMENT_SIDES, SIDES, by_traffic, side_sign
 from ..trajectory.relative_lane import (
     _arc,
     _centreline,
@@ -1414,7 +1415,7 @@ class MapFeatures:
                 "beside it and no road on the map has one, so nothing tells "
                 "which side its kerb is on"
             )
-        return side_by_traffic(side, towards)
+        return PLACEMENT_WORDS[side].resolve(towards)
 
     @staticmethod
     def placement_side_name(side: str, resolved: str) -> str:
