@@ -15,8 +15,9 @@ verdict, and where each entity is until the first junction.  Past it the
 TrafficManager yields at the junction's yield signs, which ssv2's driver does
 not, and the two runs part (``KNOWN``).
 
-The runs start mini-carla servers that do not share a machine well: run them
-one at a time, ``uv run pytest -n 0 -m slow test/carla_scenario/test_ssv2_parity.py``.
+Each run starts a mini-carla server on ports of its own (``server.port=auto``),
+so the cases can run at once: ``uv run pytest -m slow
+test/carla_scenario/test_ssv2_parity.py``.
 """
 
 from __future__ import annotations

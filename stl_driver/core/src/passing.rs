@@ -639,7 +639,7 @@ pub struct PassGeometry {
     /// beside the ego, the ego moving straight on, for the RSS lateral safe
     /// distance, by kind ([`RoadUserKind::ALL`]'s order): 0 for a kind with
     /// no lateral bounds given ([`crate::road_users::RoadUsers`]), m.
-    pub rss_abreast_by_kind_m: [f64; 4],
+    pub rss_abreast_by_kind_m: [f64; RoadUserKind::ALL.len()],
     pub footprint_max_inflation_m: f64,
     pub lead_capture_half_width_m: f64,
     /// The limits a move across is laid out within ([`taper_m`]): the

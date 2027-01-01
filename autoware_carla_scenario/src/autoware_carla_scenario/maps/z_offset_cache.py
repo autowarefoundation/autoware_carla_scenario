@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..atomic_file import write_text_atomically
+from ..file_identity import FileIdentity, file_identity
 from .cache import DERIVED_SUBDIR, map_root
 
 logger = logging.getLogger(__name__)
@@ -36,23 +37,15 @@ __all__ = ["cached_z_offset", "file_sha256", "z_offset_key"]
 _METHOD_VERSION = 4
 
 
-#: Each file's digest by what it is now (``(path, device, inode, size,
-#: modification time)``): a queue re-initialises the map manager for every
+#: Each file's digest by what it is now: a queue re-initialises the map manager for every
 #: run, and hashing a city-sized map twice each time is most of a second.
-_DIGESTS: dict[tuple[str, int, int, int, int], str] = {}
+_DIGESTS: dict[FileIdentity, str] = {}
 
 
 def file_sha256(path: Path) -> str:
     """The SHA-256 of the file *path*, hashed once per process per version of
     the file (a route search's sight distances key their cache by it too)."""
-    stat = path.stat()
-    key = (
-        str(path.resolve()),
-        stat.st_dev,
-        stat.st_ino,
-        stat.st_size,
-        stat.st_mtime_ns,
-    )
+    key = file_identity(path)
     if key in _DIGESTS:
         return _DIGESTS[key]
     digest = hashlib.sha256()

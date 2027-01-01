@@ -236,8 +236,11 @@ enough to stop at once (often read as about 10 km/h). With
 `turning.speed_mps` set (off by default), a turn through a junction on the
 route is a hard zone at that speed, braked into at `limits.pace_decel_mps2`,
 from where the ego's front enters the junction until its rear axle leaves it.
-Where the junction starts and ends comes from the Lanelet2 map (its lanelets
-with a `turn_direction`): without a map there is no zone. The junction is a
+Where the junction starts and ends comes from the Lanelet2 map (its junction
+lanelets: those with a `turn_direction`, but for the approach lanes tagged
+for the blinker -- a turn pocket beside an untagged lane and the flare
+leading only into it -- as the framework's `lanelet_junction` has it):
+without a map there is no zone. The junction is a
 turn when the route's heading swings by at least `signalling.on_deg` (the
 swing that lights an indicator) between its entry and its exit, or when the
 map tags the route's way through it a left or a right turn (below,
@@ -692,7 +695,8 @@ scenario's ranges is answered by RSS -- along the route the following
 distance (`headway`), across it the lateral safe distance below.
 
 **RSS lateral.**  From a road user whose kind has a lateral bound given
-(`road_users`, for vehicle, bicycle, motorcycle, pedestrian:
+(`road_users`, for vehicle, bicycle, motorcycle, pedestrian -- a static
+obstacle's speed is 0, below:
 `<kind>_lateral_speed_max_mps` or `<kind>_lateral_accel_max_mps2`, and
 optionally `<kind>_lateral_decel_mps2`) and that is beside the ego on a
 row -- the two boxes overlapping along the ego's heading, where no
@@ -724,6 +728,13 @@ and a session refuses a road user of a kind with no lateral bound or no
 `decel_max_mps2` (`RoadUsers.check`, `EgoPolicy.drive`;
 `tools/road_user_bounds.py` refuses such a document beforehand).  The core,
 asked to plan against one all the same, keeps it the clearance alone.
+
+A static obstacle -- a prop the runtime places, whose `type_id` starts with
+`static.` (a cone, a barrier) -- is a road user of its own kind, `static`,
+that moves nowhere: its lateral speed bound is 0 (and it has no
+acceleration bound, so it is at that speed at once), so `T_other` is 0 and the distance from it is the ego's own `T_ego` and the
+clearance.  It needs no bounds from the scenario and is never refused for
+lacking them; it is never a vehicle, which would ask for a vehicle's.
 
 Perception still lays each actor out as discs along its body -- as many as a
 stated bound on how much wider they would make it (0.15 m) asks for, shared
@@ -1117,8 +1128,8 @@ distances ahead are read from the rig origin, at the rear axle: the front is
 axle, the indicator of a long vehicle came on only once its centre, and most of
 its length, was past the point.
 A turn -- a swing of `on_deg` reached within `lookahead_m` of its start --
-starts at the entry of the junction it is made in: the first lanelet with a
-`turn_direction` tag the route enters, when the policy has a Lanelet2 map
+starts at the entry of the junction it is made in: the first junction
+lanelet (above) the route enters, when the policy has a Lanelet2 map
 (`ctx.map`: the runtime lends it by default, `driver.map_dir`), or the stop line of a traffic
 light that governs the ego.  Without either, the route says nothing about
 junctions, and the turn starts where the route has swung `turn_start_deg`

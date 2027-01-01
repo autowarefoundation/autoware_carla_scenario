@@ -7,8 +7,9 @@
 # Nishi-Shinjuku case. Every lanelet value is replaced per case.
 scenario:
   name: intersection_passing
-  # Straight on: the TrafficManager's autopilot would otherwise pick any way
-  # out of the junction.
+  # Straight on: the movement the route below takes through its first
+  # junction (a mismatch is refused). The ego is sent
+  # along that route, out onto its exit road (#4617).
   turn_direction: straight
   expected_route_lanelet_ids: [460, 265]
   pass_on_last_lanelet: false

@@ -31,14 +31,20 @@ pub enum RoadUserKind {
     Bicycle,
     Motorcycle,
     Pedestrian,
+    /// An obstacle that does not move: a prop (a cone, a barricade). Its
+    /// bounds are its nature, not the scenario's: it moves neither sideways
+    /// nor along ([`RoadUsers::of`]), so no setting gives them and
+    /// [`RoadUsers::check`] never refuses one.
+    Static,
 }
 
 impl RoadUserKind {
-    pub const ALL: [RoadUserKind; 4] = [
+    pub const ALL: [RoadUserKind; 5] = [
         RoadUserKind::Vehicle,
         RoadUserKind::Bicycle,
         RoadUserKind::Motorcycle,
         RoadUserKind::Pedestrian,
+        RoadUserKind::Static,
     ];
 
     pub fn name(self) -> &'static str {
@@ -47,6 +53,7 @@ impl RoadUserKind {
             RoadUserKind::Bicycle => "bicycle",
             RoadUserKind::Motorcycle => "motorcycle",
             RoadUserKind::Pedestrian => "pedestrian",
+            RoadUserKind::Static => "static",
         }
     }
 }
@@ -173,6 +180,20 @@ pub struct RoadUsers {
 
 impl RoadUsers {
     pub fn of(&self, kind: RoadUserKind) -> Bounds {
+        if kind == RoadUserKind::Static {
+            // At rest and staying so: no way sideways, none along. How hard
+            // it brakes is left unset, the worst a lead may do: stop at once,
+            // as it has.
+            return Bounds {
+                lateral: Lateral {
+                    speed_max_mps: Some(0.0),
+                    accel_max_mps2: None,
+                    decel_mps2: None,
+                },
+                accel_max_mps2: Some(0.0),
+                decel_max_mps2: None,
+            };
+        }
         let s = self;
         let (speed, accel, decel, along_accel, along_decel) = match kind {
             RoadUserKind::Vehicle => (
@@ -203,6 +224,7 @@ impl RoadUsers {
                 s.pedestrian_accel_max_mps2,
                 s.pedestrian_decel_max_mps2,
             ),
+            RoadUserKind::Static => unreachable!("a static obstacle's bounds are its own"),
         };
         Bounds {
             lateral: Lateral {
@@ -219,6 +241,9 @@ impl RoadUsers {
     /// do not give: a lateral speed or acceleration bound, and the hardest
     /// it may brake.
     pub fn check(&self, kind: RoadUserKind) -> Result<(), Error> {
+        if kind == RoadUserKind::Static {
+            return Ok(());
+        }
         let bounds = self.of(kind);
         let name = kind.name();
         if bounds.lateral().is_none() {
@@ -310,6 +335,22 @@ mod tests {
         let other = lateral(None, Some(1.0), Some(1.0)).travel_m(0.0, 0.5, 9.0);
         assert!((other - 0.25).abs() < 1e-12);
         assert!((rss_lateral_m(each, other) - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_static_obstacle_needs_no_bounds_and_moves_nowhere() {
+        // No setting gives them, and none is asked for.
+        let users = RoadUsers::default();
+        users.check(RoadUserKind::Static).unwrap();
+        assert!(users.check(RoadUserKind::Vehicle).is_err());
+        users.validate().unwrap();
+        let b = users.of(RoadUserKind::Static);
+        let lateral = b.lateral().expect("bounded: it does not move sideways");
+        assert_eq!(lateral.travel_m(0.0, 0.5, 3.0), 0.0);
+        assert_eq!(b.accel_max_mps2, Some(0.0));
+        // The worst a lead may do: stop at once, as it has.
+        assert_eq!(b.decel_max_mps2, None);
+        assert_eq!(RoadUserKind::Static.name(), "static");
     }
 
     #[test]

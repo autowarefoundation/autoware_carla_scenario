@@ -80,8 +80,10 @@ The workspace `pyproject.toml` defines these custom pytest markers:
 
 - `integration` — tests that need a live CARLA server; they skip themselves
   without one.
-- `slow` — tests that export a package and build a wheelhouse over the
-  network. CI runs them in jobs of their own (`-m slow`).
+- `slow` — tests that take many seconds each: they export a package and build
+  a wheelhouse over the network, or run scenarios on mini-carla. CI runs them
+  apart from the others (`-m slow`), only in the files with a `mark.slow`, so
+  spell the marker that way.
 
 `AUTOWARE_CARLA_SCENARIO_TEST_SHARD=K/N` runs the K-th of N shards of a
 selection (the conftest hashes each test's node id into one), to split a run

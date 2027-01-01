@@ -2,7 +2,7 @@
 // `subject -> target | metric | rule value`.
 
 import { type ActionNode, type ConditionNode, entityById, type ScenarioDocument } from "./doc";
-import { actionSpec, conditionSpec } from "./schema";
+import { actionSpec, conditionSpec, type FieldSpec } from "./schema";
 
 const RULES: Record<string, string> = {
   less_than: "<",
@@ -81,7 +81,26 @@ export function describeCondition(doc: ScenarioDocument, node: ConditionNode): s
   }
   if (v.value_label) tail = tail ? `${tail} ${v.value_label}` : v.value_label;
   if (tail.trim()) parts.push(tail.trim());
+  const shown = details(spec.fields, v.details ?? [], p);
+  if (shown) parts.push(shown);
   return parts.join(" | ");
+}
+
+/** The detail fields set to other than their default, labelled: the parts of
+ * a condition the line would not show otherwise (an area's side, say), so two
+ * conditions differing only in one do not read the same. */
+function details(fields: FieldSpec[], names: string[], p: Record<string, unknown>): string {
+  const out: string[] = [];
+  for (const name of names) {
+    const field = fields.find((f) => f.name === name);
+    const val = p[name];
+    if (!field || val === null || val === undefined || val === "") continue;
+    if (Array.isArray(val) && val.length === 0) continue;
+    if (JSON.stringify(val) === JSON.stringify(field.default)) continue;
+    const label = field.options.find((o) => o.value === String(val))?.label;
+    out.push(`${field.label}: ${label ?? show(val)}`);
+  }
+  return out.join(", ");
 }
 
 export function actionTitle(doc: ScenarioDocument, id: unknown): string {

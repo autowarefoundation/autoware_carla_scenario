@@ -25,6 +25,7 @@ wheels/
 
 # pytest-testmon
 .testmondata*
+/.test-record/
 
 # Hydra output
 outputs/

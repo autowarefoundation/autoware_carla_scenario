@@ -4,18 +4,25 @@ of a road's surface.
 
 A :class:`MapArea` names ground on the Lanelet2 map by its attributes rather
 than by drawing it: every lanelet of a subtype (``crosswalk``, ``walkway``,
-``road_shoulder``, ``road``), the lanelets through a junction (those tagged
-``turn_direction``), or every polygon of a type in the map's polygon layer
+``road_shoulder``, ``road``), the lanelets through a junction (the junction
+lanelets, :func:`~..lanelet_junction.is_junction_lanelet`: tagged
+``turn_direction``, but no approach lane before the junction), or every
+polygon of a type in the map's polygon layer
 (Autoware's ``intersection_area``, ``detection_area``, ``no_stopping_area``,
-``no_parking_area``, ``parking_lot``).  It narrows that further by picked
-lanelets and by ``key=value`` attributes, so one crosswalk, the left turns
-through a junction, or the lanelets of a private road are all one area::
+``no_parking_area``, ``parking_lot``), or the linestrings of the map's
+linestring layer (``LINESTRING``: road borders, curbstones, fences, narrowed
+by their ``type``).  It narrows that further by picked lanelets and by
+``key=value`` attributes, so one crosswalk, the left turns through a
+junction, the lanelets of a private road, or the road borders are all one
+area::
 
     MapArea(AreaGround.CROSSWALK, lanelet_ids=(587,))
     MapArea(AreaGround.JUNCTION, attributes=(("turn_direction", "left"),))
     MapArea(AreaGround.INTERSECTION_AREA)
+    MapArea(AreaGround.LINESTRING, attributes=(("type", "road_border"),))
 
-Its shapes are the outlines of what it matches (:func:`area_shapes`), with
+Its shapes are the outlines of what it matches (:func:`area_shapes`) -- for
+linestrings, the open lines themselves, which hold no ground inside -- with
 the height of each of their points, in the Lanelet2 map's frame, read from any loaded Lanelet2 map: the run reads them
 from its own map, and the scenario editor from the map it previews, so the
 outline the editor draws is the ground the run measures to.
@@ -40,14 +47,23 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Sequence, Union
 
 from ..enum_settings import enum_setting
-from ..lanelet_junction import is_junction_lanelet
 from ..maps.opencrg import DEFAULT_RELIEF_M, ReliefRegion, relief_regions
 from ..number_settings import is_finite
 from ..seed import check_whole_numbers
 from ..value_text import shown
 
 if TYPE_CHECKING:
-    from lanelet2.core import AttributeMap, ConstLanelet, Lanelet, LaneletMap, Polygon3d
+    from lanelet2.core import (
+        AttributeMap,
+        ConstLanelet,
+        Lanelet,
+        LaneletMap,
+        LineString3d,
+        Polygon3d,
+    )
+    from lanelet2.routing import RoutingGraph
+
+    from ..route.geometry import MapFeatures
 
 __all__ = [
     "AreaShape",
@@ -69,8 +85,11 @@ class AreaGround(enum.Enum):
         WALKWAY: Lanelets of subtype ``walkway``.
         ROAD_SHOULDER: Lanelets of subtype ``road_shoulder``.
         ROAD: Lanelets of subtype ``road``.
-        JUNCTION: Lanelets through a junction: those tagged
-            ``turn_direction``.
+        JUNCTION: Lanelets through a junction: the junction lanelets
+            (:func:`~..lanelet_junction.is_junction_lanelet`), tagged
+            ``turn_direction`` -- a turn pocket before the junction, tagged
+            too but beside an untagged lane, and the tagged flare leading
+            only into it, are not (#3083).
         LANELET: Any lanelet; narrow it with picked lanelets or attributes.
         INTERSECTION_AREA: Polygons of type ``intersection_area``.
         DETECTION_AREA: Polygons of type ``detection_area``.
@@ -78,6 +97,10 @@ class AreaGround(enum.Enum):
         NO_PARKING_AREA: Polygons of type ``no_parking_area``.
         PARKING_LOT: Polygons of type ``parking_lot``.
         POLYGON: Any polygon of the polygon layer; narrow it with attributes.
+        LINESTRING: Any linestring of the linestring layer -- a road border,
+            a curbstone, a fence, a lane's bound -- narrowed with attributes
+            (``type=road_border``).  Its elements are open lines, not
+            outlines: nothing is inside or over one.
         SURFACE_RAISED: The parts of a road's surface standing at least
             ``relief_m`` above its design, from the OpenDRIVE map's OpenCRG
             grids.
@@ -97,6 +120,7 @@ class AreaGround(enum.Enum):
     NO_PARKING_AREA = "no_parking_area"
     PARKING_LOT = "parking_lot"
     POLYGON = "polygon"
+    LINESTRING = "linestring"
     SURFACE_RAISED = "surface_raised"
     SURFACE_GROOVED = "surface_grooved"
     SURFACE_RELIEF = "surface_relief"
@@ -106,6 +130,12 @@ class AreaGround(enum.Enum):
         """Whether the ground is lanelets (otherwise polygons of the polygon
         layer, or a road's surface)."""
         return self in _LANELET_GROUNDS
+
+    @property
+    def on_linestrings(self) -> bool:
+        """Whether the ground is the linestrings of the linestring layer: open
+        lines rather than outlines."""
+        return self is AreaGround.LINESTRING
 
     @property
     def on_surface(self) -> bool:
@@ -143,6 +173,7 @@ _GROUND_TEXT = {
     AreaGround.NO_PARKING_AREA: "no-parking areas",
     AreaGround.PARKING_LOT: "parking lots",
     AreaGround.POLYGON: "polygons",
+    AreaGround.LINESTRING: "linestrings",
     AreaGround.SURFACE_RAISED: "raised road surface",
     AreaGround.SURFACE_GROOVED: "grooved road surface",
     AreaGround.SURFACE_RELIEF: "raised or grooved road surface",
@@ -196,7 +227,8 @@ class MapArea:
         """Refuse an area no map could hold.
 
         Raises:
-            ValueError: Picked lanelets with a ground that is not lanelets, a
+            ValueError: Picked lanelets with a ground that is not lanelets
+                (polygons, linestrings, the road's surface), a
                 lanelet id that is not positive, an attribute with no key or
                 on a surface ground (the relief has no tags), or a
                 *relief_m* that is not positive.
@@ -219,6 +251,12 @@ class MapArea:
                     f"{_GROUND_TEXT[self.ground]} has no tags to filter by: "
                     "give no attributes"
                 )
+        if self.lanelet_ids and self.ground.on_linestrings:
+            raise ValueError(
+                f"{_GROUND_TEXT[self.ground]} are lines, not lanelets: "
+                "narrow them by attributes (type=road_border), not by picked "
+                "lanelets"
+            )
         if self.lanelet_ids and not self.ground.on_lanelets:
             raise ValueError(
                 f"{_GROUND_TEXT[self.ground]} are polygons, not lanelets: "
@@ -320,12 +358,16 @@ def map_area_from_fields(
 
 @dataclass(frozen=True)
 class AreaShape:
-    """One element of the map an area matches, as an outline.
+    """One element of the map an area matches, as an outline -- or, from the
+    linestring layer, as an open line.
 
     Attributes:
-        layer: ``"lanelet"`` or ``"polygon"``: which layer it is from.
+        layer: ``"lanelet"``, ``"polygon"`` or ``"linestring"``: which layer
+            it is from.
         element_id: Its id in that layer.
-        points: Its outline, ``(x, y)`` in the Lanelet2 map's frame.
+        points: Its outline, ``(x, y)`` in the Lanelet2 map's frame; for a
+            linestring, its points from the first to the last, the last not
+            joined back to the first (:attr:`closed`).
         heights: The height of each point of *points*, in the same order: its
             ``z`` on the Lanelet2 map, which is the absolute elevation
             (:attr:`~autoware_carla_scenario.coordinate.map_manager.MapManager.z_offset`
@@ -337,6 +379,12 @@ class AreaShape:
     element_id: int
     points: list[tuple[float, float]]
     heights: list[float]
+
+    @property
+    def closed(self) -> bool:
+        """Whether the last point is joined back to the first, so the shape
+        holds the ground inside it: every shape but a linestring."""
+        return self.layer != "linestring"
 
 
 def _tag(attributes: "AttributeMap", key: str) -> Optional[str]:
@@ -355,10 +403,14 @@ def _has_attributes(
     return True
 
 
-def _of_ground(lanelet: "ConstLanelet", ground: AreaGround) -> bool:
+def _of_ground(
+    lanelet: "ConstLanelet", ground: AreaGround, features: Optional["MapFeatures"]
+) -> bool:
     attributes = lanelet.attributes
     if ground is AreaGround.JUNCTION:
-        return is_junction_lanelet(lanelet)
+        # The map's junction lanelets, as route search reads them.
+        assert features is not None
+        return features.is_junction(lanelet)
     return ground is AreaGround.LANELET or _tag(attributes, "subtype") == ground.value
 
 
@@ -371,11 +423,24 @@ def _polygon_matches(polygon: "Polygon3d", area: MapArea) -> bool:
     return _has_attributes(attributes, area.attributes)
 
 
-def area_shapes(lanelet_map: "LaneletMap", area: MapArea) -> list[AreaShape]:
-    """The outlines of every element of *lanelet_map* in *area*, and the
+def _linestring_matches(linestring: "LineString3d", area: MapArea) -> bool:
+    return _has_attributes(linestring.attributes, area.attributes)
+
+
+def area_shapes(
+    lanelet_map: "LaneletMap",
+    area: MapArea,
+    routing_graph: Optional["RoutingGraph"] = None,
+) -> list[AreaShape]:
+    """The outlines (the lines, for linestrings) of every element of
+    *lanelet_map* in *area*, and the
     height of each of their points, in the order the map holds them (picked
     lanelets, in the order picked), in the map's own frame.  None for a surface ground, which is not on the Lanelet2 map
     (:func:`surface_regions`).
+
+    The junction ground's lanelets depend on their neighbours, which
+    *routing_graph* says -- by default, that of the map's shared features
+    (:func:`~..route.geometry.map_features`).
 
     Raises:
         ValueError: A picked lanelet that is not on the map, or not of the
@@ -386,6 +451,11 @@ def area_shapes(lanelet_map: "LaneletMap", area: MapArea) -> list[AreaShape]:
     if area.ground.on_surface:
         return shapes
     if area.ground.on_lanelets:
+        features: Optional["MapFeatures"] = None
+        if area.ground is AreaGround.JUNCTION:
+            from ..route.geometry import map_features  # noqa: PLC0415
+
+            features = map_features(lanelet_map, routing_graph)
         layer = lanelet_map.laneletLayer
         if area.lanelet_ids:
             candidates: list["Lanelet"] = []
@@ -393,7 +463,7 @@ def area_shapes(lanelet_map: "LaneletMap", area: MapArea) -> list[AreaShape]:
                 if not layer.exists(lanelet_id):
                     raise ValueError(f"lanelet {lanelet_id} is not on the map")
                 picked = layer[lanelet_id]
-                if not _of_ground(picked, area.ground):
+                if not _of_ground(picked, area.ground, features):
                     raise ValueError(
                         f"lanelet {lanelet_id} is not one of the "
                         f"{_GROUND_TEXT[area.ground]}"
@@ -401,7 +471,9 @@ def area_shapes(lanelet_map: "LaneletMap", area: MapArea) -> list[AreaShape]:
                 candidates.append(picked)
         else:
             candidates = [
-                lanelet for lanelet in layer if _of_ground(lanelet, area.ground)
+                lanelet
+                for lanelet in layer
+                if _of_ground(lanelet, area.ground, features)
             ]
         for lanelet in candidates:
             if _has_attributes(lanelet.attributes, area.attributes):
@@ -414,6 +486,18 @@ def area_shapes(lanelet_map: "LaneletMap", area: MapArea) -> list[AreaShape]:
                     heights.append(float(p.z))
                 shapes.append(AreaShape("lanelet", int(lanelet.id), points, heights))
         return shapes
+    if area.ground.on_linestrings:
+        for linestring in lanelet_map.lineStringLayer:
+            if _linestring_matches(linestring, area):
+                line: list[tuple[float, float]] = []
+                line_heights: list[float] = []
+                for p in linestring:
+                    line.append((float(p.x), float(p.y)))
+                    line_heights.append(float(p.z))
+                shapes.append(
+                    AreaShape("linestring", int(linestring.id), line, line_heights)
+                )
+        return shapes
     for polygon in lanelet_map.polygonLayer:
         if _polygon_matches(polygon, area):
             corners: list[tuple[float, float]] = []
@@ -425,13 +509,19 @@ def area_shapes(lanelet_map: "LaneletMap", area: MapArea) -> list[AreaShape]:
     return shapes
 
 
-def area_lanelet_ids(lanelet_map: "LaneletMap", area: MapArea) -> list[int]:
+def area_lanelet_ids(
+    lanelet_map: "LaneletMap",
+    area: MapArea,
+    routing_graph: Optional["RoutingGraph"] = None,
+) -> list[int]:
     """The ids of the lanelets of *lanelet_map* in *area* (none for a ground
-    of polygons): the lanelet layer of :func:`area_shapes`, which is what the
+    of polygons or linestrings): the lanelet layer of :func:`area_shapes`, which is what the
     scenario editor outlines on its map.  A shorthand for asking which
     lanelets an area takes; the framework itself calls :func:`area_shapes`."""
     return [
-        s.element_id for s in area_shapes(lanelet_map, area) if s.layer == "lanelet"
+        s.element_id
+        for s in area_shapes(lanelet_map, area, routing_graph)
+        if s.layer == "lanelet"
     ]
 
 

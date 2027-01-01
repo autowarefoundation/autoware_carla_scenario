@@ -67,6 +67,7 @@ document opens as a draft, and a dialog lists what the conversion said of each.
 | the ego's `AssignControllerAction` with a `maxSpeed` property | `set_speed` on the ego: the velocity limit its driver keeps under, as ssv2 hands Autoware one |
 | `<entity>.currentTurnIndicatorsState` (`ENABLE_LEFT`, `ENABLE_RIGHT`, `DISABLE`) | `turn_indicator` |
 | `RelativeClearanceCondition` without a `RelativeLaneRange` | `relative_clearance`: its `EntityRef`s, or without them every entity but the triggering ones, props too (with none, it holds), kept clear `distanceForward` ahead and `distanceBackward` behind along the road (`INF`: all the way), between the boxes with `freeSpace` |
+| `/control/control_evaluator/metrics/left_uncrossable_boundary_distance`, `.../right_uncrossable_boundary_distance` | `area_distance` from the ego to the linestrings of `type=road_border` (`ground: LINESTRING`), `side: left` or `right`, `levels: plan`, by the same rule and value; every other control_evaluator metric is left out |
 | a pedestrian's `WalkStraightAction` custom command | nothing: the document walks every pedestrian straight ahead (`walk_straight`) |
 
 Where the frameworks differ, the document does what ssv2 does:
@@ -135,6 +136,19 @@ Where the frameworks differ, the document does what ssv2 does:
   no variation changes, is compared once, when the document is made.
 * `<entity>.currentMinimumRiskManeuverState.state` of an entity Autoware does
   not drive is `NORMAL`.
+* Autoware's `left_uncrossable_boundary_distance` and
+  `right_uncrossable_boundary_distance` are measured by the document itself,
+  as control_evaluator measures them: from the left (front left to rear left
+  corner) or right long side of the ego's body to the road borders
+  (boundary_departure_checker's default uncrossable type, `road_border`) on
+  that side, in plan. A border segment touching a side is `0` from it; one
+  touching neither counts for the nearer side only. The body is the ego's
+  bounding box, where Autoware takes the footprint from its vehicle_info.
+  Where no border is in reach Autoware reads its search distance (its largest
+  footprint offset plus 5 m); the document measures to the nearest border on
+  that side however far, and with none there the condition does not hold. A
+  rule that holds at a large distance (`greaterThan`, `greaterOrEqual`) may
+  then differ, and the conversion warns.
 * An ego Autoware drives brakes as Autoware does: the document gives
   `ego_decel_max_mps2` (max 2.5 m/s², Autoware's `limit.min_acc`) and
   `ego_pace_decel_mps2` (1.0 m/s², its `normal.min_acc`), which the preview's

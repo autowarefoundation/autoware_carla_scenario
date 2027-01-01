@@ -111,8 +111,10 @@ class StopLineOffsetBinding:
 
     target_key: str
     offset: float = 15.0
-    #: Whether the walk back may step onto a junction lanelet (one tagged
-    #: ``turn_direction``); ``False`` drops the pick where it would.
+    #: Whether the walk back may step onto a junction lanelet
+    #: (:func:`~..lanelet_junction.is_junction_lanelet`: tagged
+    #: ``turn_direction``, not an approach lane before the junction);
+    #: ``False`` drops the pick where it would.
     through_junction: bool = True
 
     def __post_init__(self) -> None:
@@ -170,7 +172,7 @@ class StopLineOffsetBinding:
             # A predecessor that is not a turn of the junction before, where
             # there is one, then the straightest (#3398).
             predecessors = list(routing_graph.previous(current))
-            prev = _lane_behind(predecessors, current)
+            prev = _lane_behind(predecessors, current, routing_graph)
             if prev is None:
                 # The start of the last lanelet would be short of the offset,
                 # so the case would not start where the scenario says (#2392):
@@ -182,12 +184,17 @@ class StopLineOffsetBinding:
                     f"long, short of the {self.offset:g} m offset; cannot "
                     "resolve stop_line_offset binding."
                 )
-            if not self.through_junction and is_junction_lanelet(prev):
+            if not self.through_junction and is_junction_lanelet(prev, routing_graph):
                 # The straightest predecessor that is no junction lanelet,
                 # however much more it turns (#3398).
                 road = _lane_behind(
-                    (p for p in predecessors if not is_junction_lanelet(p)),
+                    (
+                        p
+                        for p in predecessors
+                        if not is_junction_lanelet(p, routing_graph)
+                    ),
                     current,
+                    routing_graph,
                 )
                 if road is None:
                     # The approach is shorter than the offset: the spawn would
@@ -257,7 +264,7 @@ class StopLineOffsetBinding:
             if nxt_start > spawn_s:
                 break
             holder, start = nxt, nxt_start
-        if not self.through_junction and is_junction_lanelet(holder):
+        if not self.through_junction and features.is_junction(holder):
             raise ValueError(
                 f"[{self.target_key}] the spawn {self.offset:g} m before the "
                 f"stop line ahead of lanelet {original_lanelet_id} is on "
@@ -413,7 +420,8 @@ class RouteThroughBinding:
     is what ``ego.goal_lanelet_id`` takes.
 
     With ``through_junction: true`` the route goes on past ``depth`` while its
-    last lanelet is still in a junction (it has a ``turn_direction`` tag), to
+    last lanelet is still in a junction (a junction lanelet,
+    :func:`~..lanelet_junction.is_junction_lanelet`), to
     the first lanelet out of it.  A turn's junction can be several lanelets
     long, and a route that ends inside it never says which way out the turn
     leads::
@@ -475,7 +483,7 @@ class RouteThroughBinding:
         current: ConstLanelet = lanelet_map.laneletLayer[lanelet_id]
         steps = 0
         while steps < self.depth or (
-            self.through_junction and is_junction_lanelet(current)
+            self.through_junction and is_junction_lanelet(current, routing_graph)
         ):
             steps += 1
             following = sorted(routing_graph.following(current), key=lambda ll: ll.id)

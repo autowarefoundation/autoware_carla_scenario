@@ -53,8 +53,8 @@ uv run pytest -n auto
 
 # Fast iteration loop: only re-run tests whose executed code changed.
 # Opt-in -- testmon never re-selects tests that depend on the set of files
-# or on docs text (e.g. the docs-matching tests), so a
-# green --testmon run does not mean CI is green.
+# or on docs text (e.g. the docs-matching tests), or whose constants or
+# dataclass defaults changed, so a green --testmon run does not mean CI is green.
 uv run pytest --testmon
 
 # Run a single test file
@@ -72,7 +72,12 @@ change end-to-end:
 1. Run `uv sync --dev` once, then `uv run pytest -n auto`. No apt packages, no
    Docker; a Rust toolchain (cargo, stable) for the workspace's `stl_driver`
    member, which maturin builds.
-2. `uv run pytest` selects every test, as CI does (`-n auto`, no testmon).
+2. `uv run pytest` selects every test, as the nightly CI run does. A pull
+   request's CI runs only the tests its change can break, by the nightly run's
+   testmon record (`autoware_carla_scenario/test/select_tests.py`; the job's
+   summary says how many), and every test when a data or configuration file,
+   the lock or a `conftest.py` changes. Run the whole suite on a branch with
+   the CI workflow's "Run workflow".
    Before opening a PR, run what CI runs: `uv run pytest -n auto -o addopts= -m "not slow"`.
 3. Prefer a targeted `uv run pytest <file>` while iterating — the `slow`
    tests that build a wheelhouse take minutes.

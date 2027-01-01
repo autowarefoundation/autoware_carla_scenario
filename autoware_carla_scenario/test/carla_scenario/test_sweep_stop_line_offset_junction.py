@@ -155,7 +155,7 @@ def _predecessors(nishishinjuku: tuple[Any, Any], lanelet_id: int) -> dict[int, 
     """The predecessors of *lanelet_id*, by id: whether each is a junction lanelet."""
     lanelet_map, graph = nishishinjuku
     return {
-        int(p.id): is_junction_lanelet(p)
+        int(p.id): is_junction_lanelet(p, graph)
         for p in graph.previous(lanelet_map.laneletLayer[lanelet_id])
     }
 

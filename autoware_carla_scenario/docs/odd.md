@@ -235,9 +235,9 @@ These live in `autoware_carla_scenario.odd`:
 | `lanelet_subtype` | str | Lanelet2 `subtype` tag (`road`, `highway`, ...) |
 | `road_type` | `highway`, or nothing | The taxonomy's road type, from the Lanelet2 `subtype`: `highway` for a highway; Lanelet2 has no tag that tells a local road from a primary one, so those read nothing |
 | `drivable_area_type` | `DRIVABLE_AREA_TYPES` | The taxonomy's drivable area type, from the Lanelet2 `subtype`: `road` and `highway` a `lane`, `road_shoulder` a `shoulder`, `parking` a `parking_space`, `play_street` `mixed_pedestrian_and_vehicular_traffic` |
-| `in_junction` | bool | Lanelet2 `turn_direction` tag of the ego's lanelet, else (no Lanelet2 map) the CARLA waypoint |
+| `in_junction` | bool | The ego's lanelet is a Lanelet2 junction lanelet (a `turn_direction` tag, no approach lane: [Turn pockets](#turn-pockets)), else (no Lanelet2 map) the CARLA waypoint |
 | `junction_type` | `intersection`, or nothing | The taxonomy's junction type (the default ODD's): `intersection` where `in_junction` reads true; Lanelet2 tells no branch or merge, and outside a junction it reads nothing |
-| `lane_count` | int | Driving lanes in the ego's direction, outside junctions: the ego's lanelet and its neighbours in the Lanelet2 routing graph, else (no Lanelet2 map) the CARLA waypoint's OpenDRIVE road |
+| `lane_count` | int | Driving lanes in the ego's direction, outside junctions: the ego's lanelet and its neighbours in the Lanelet2 routing graph up to a junction lanelet, else (no Lanelet2 map) the CARLA waypoint's OpenDRIVE road |
 | `rainfall_rate_mm_h` | float, mm/h | The rainfall rate the run was set to (`environment.rainfall_rate_mm_h`); nothing when it named none, or once an action set CARLA's `precipitation` without one |
 | `fog_visibility_range_m` | float, m | The visibility through the fog the run was set to (`environment.fog_visibility_range_m`); nothing when it named none, or once an action set CARLA's `fog_density` without one |
 | `time_of_day` | `TIMES_OF_DAY` | The sun: `day` above the horizon, `dawn` (rising, azimuth 0-180) or `dusk` (setting, 180-360) down to 6 degrees below it, `night` under that |
@@ -280,8 +280,10 @@ planned route is checked before a run
 the road a drawn case is on ([The road a case is on](#the-road-a-case-is-on)).
 
 What they read off a lanelet is public too, for code that has to judge a
-lanelet exactly as the ODD does: `lanelet_in_junction(lanelet)` (a
-`turn_direction` tag, the default ODD's `junction_type`), `lanelet_road_type(lanelet)` (the
+lanelet exactly as the ODD does: `lanelet_in_junction(lanelet, routing_graph=None)`
+(a `turn_direction` tag on no approach lane in *routing_graph*, by
+default the loaded map's: [Turn pockets](#turn-pockets); the default ODD's
+`junction_type`), `lanelet_road_type(lanelet)` (the
 `subtype` tag, which the road type and the drivable area type follow) and `lanelet_speed_limit(lanelet)` (the
 `speed_limit` tag in km/h: a number `float()` reads, else as Lanelet2 reads
 it, units included; None
@@ -2255,9 +2257,9 @@ What the lanelet forms read, and where that differs from the run:
 
 | Probe | On a lanelet | At run time |
 |---|---|---|
-| `in_junction` | The lanelet has a `turn_direction` tag (Autoware tags every lanelet in an intersection with one): `lanelet_junction.is_junction_lanelet`, which the sweeper's `is_junction`, its bindings and the route search ask too, so where a sweep places a scenario and what a run measures never disagree | The same, on the ego's lanelet; without a Lanelet2 map, CARLA waypoint `is_junction` |
+| `in_junction` | The lanelet is a junction lanelet: it has a `turn_direction` tag (Autoware tags every lanelet in an intersection with one), and it is no approach lane before one -- a pocket beside an untagged lane, or a flare leading only into approach lanes ([Turn pockets](#turn-pockets)): `lanelet_junction.is_junction_lanelet`, which the sweeper's `is_junction`, its bindings and the route search ask too, so where a sweep places a scenario and what a run measures never disagree | The same, on the ego's lanelet; without a Lanelet2 map, CARLA waypoint `is_junction` |
 | `junction_type` | `intersection` where `in_junction` is true, else nothing | The same, by `in_junction` |
-| `lane_count` | The lanelet and every same-direction neighbour, walked left and right in the routing graph (`left`/`right`, else `adjacentLeft`/`adjacentRight`, so lanes behind a solid line count too); nothing in a junction | The same, on the ego's lanelet; without a Lanelet2 map, the driving lanes of the same sign on the CARLA waypoint's OpenDRIVE road |
+| `lane_count` | The lanelet and every same-direction neighbour, walked left and right in the routing graph (`left`/`right`, else `adjacentLeft`/`adjacentRight`, so lanes behind a solid line count too) up to a junction lanelet, which it leaves out; nothing in a junction | The same, on the ego's lanelet; without a Lanelet2 map, the driving lanes of the same sign on the CARLA waypoint's OpenDRIVE road |
 | `speed_limit_kph` | The `speed_limit` tag, as Lanelet2 reads it (`50 km/h`, `30 mph`), else (no tag, one Lanelet2 reads no speed off such as `50 kph`, or not a finite number above 0: `nan`, `inf`, `0`, `-30`) undecided | The tag, else (the same) CARLA's `get_speed_limit()` |
 | `lanelet_location`, `lanelet_subtype`, `lanelet_speed_limit_kph` | The tag | The tag of the lanelet the ego is on |
 
@@ -2317,6 +2319,65 @@ route the same way and logs a warning when it leaves the ODD. It is a
 warning only. It is skipped for an ODD with no modules, and anything that
 keeps the route from being planned is logged at debug level; the run goes
 on regardless.
+
+### Turn pockets
+
+Autoware tags a turn pocket or turn-only lane before an intersection with
+`turn_direction` too, for the blinker, as it tags the lanelets inside the
+intersection. So a tagged lanelet is an **approach lane**, before the
+junction, when
+
+- it runs abreast of an untagged lane: one of its neighbours (`left`/`right`,
+  else `adjacentLeft`/`adjacentRight`) lacks the tag -- a pocket; or
+- it is a flare: the lanelet a pocket forks off its lane through, which
+  shares no bound with a lane and so has no neighbour. Every lanelet
+  following it (one at least) is an approach lane, and every lanelet before
+  it (one at least) is one too, or an untagged lane that goes on untagged --
+  the lane it forks off.
+
+The flare rule is worked out over the tagged lanelets beside no untagged
+lane joined to the lanelet, along their following and previous lanelets.
+Each must reach a pocket through them ahead and a fork behind (both least
+fixed points), and one that leads into, or comes from, a lanelet that is no
+flare then is none either. So a tagged lanelet that leads into a junction
+lanelet too, or into a loop of tagged lanelets, stays in the junction, and
+so does a junction lanelet a pocket follows (road, junction lanelet, pocket):
+the road before it goes on untagged nowhere, so it is no fork. It reads at
+most 64 such lanelets (`lanelet_junction.MAX_APPROACH_LANELETS`), walked
+breadth first from the lanelet asked, each one's following and then
+previous lanelets sorted by their key (id, then whether the view is
+inverted); those beyond count as junction lanelets, and within that the answer
+is the same whatever order lanelets are asked in. Every other tagged lanelet
+is a **junction lanelet** (#3083).
+
+On an approach lane `in_junction` reads false, `junction_type` nothing, and
+`lane_count` counts it with the lanes beside it, as they count it (a flare,
+beside none, counts 1). The neighbour rule looks one lane to either side and
+no further: a second pocket abreast of the first, beside no untagged lane,
+stays a junction lanelet unless it is a flare, and the lane count of the
+lanes beside it stops at it. A pocket is one whatever precedes it: a pocket
+between two junction lanelets -- one a short junction lanelet leads into,
+with a lane of the road beside it -- reads as road between two junctions,
+and so does a pocket between two untagged lanelets. The rule reads a
+lanelet's neighbours, which only a routing graph has: with none given and
+no map loaded, the tag alone says, as before.
+
+On the nishishinjuku fixture map, 14 of the 387 tagged lanelets are approach
+lanes: 11 pockets (554, 124229, 3002095, 3002108, 3002114, 3002116, 3002118,
+3002131, 3002133, 3002137, 3002161) and 3 flares -- 3002122, which forks off
+3002113 into the pocket 3002118; 3002162, off 3002156 into 3002161; and
+3002021, between the pockets 3002131 and 3002133. 3002133 (4.1 m), before
+the junction lanelet 3002083, is a pocket beside an untagged lane; 124229
+lies between the untagged 474 and 124214 and is road between them. On the
+way 3002113, 3002122, 3002118, 425, `in_junction` reads false until the
+junction lanelet 425.
+
+Without a Lanelet2 map, a run falls back to CARLA's `waypoint.is_junction`,
+which still reads these approach lanes as in the junction: the OpenDRIVE map
+(the nishishinjuku fixture's `.xodr` too) was converted with the tag alone as
+the junction, so its junctions' connecting roads cover the pockets and their
+flares. For the same reason `coordinate.route_road_ids`, the OpenDRIVE roads
+of a route, still leaves out every tagged lanelet.
 
 ## What the report says
 

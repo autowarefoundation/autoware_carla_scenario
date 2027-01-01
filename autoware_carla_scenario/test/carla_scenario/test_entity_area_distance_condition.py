@@ -1,6 +1,7 @@
 """Distance from an entity's body to an area of the map chosen by its ground,
 and the closest it came (EntityAreaDistanceCondition, MapArea, utils.polygon),
-across the levels of stacked roads (#2314)."""
+across the levels of stacked roads (#2314), to lines as well as outlines, and
+on one side of the body."""
 
 from __future__ import annotations
 
@@ -34,11 +35,14 @@ from autoware_carla_scenario.utils.polygon import (
     bounding_circle,
     edge_value,
     ground_box,
+    path_edges,
     point_in_polygon,
     polygon_distance,
     polygon_distance_at,
     polygon_gap,
     polygon_gap_at,
+    segments_distance_at,
+    side_distance_at,
 )
 
 _DATA = Path(__file__).resolve().parents[3] / "data"
@@ -247,7 +251,9 @@ class TestMatching:
         self, run_map: MapManager
     ) -> None:
         lefts = MapArea(AreaGround.JUNCTION, attributes=(("turn_direction", "left"),))
-        assert len(area_lanelet_ids(run_map.lanelet_map, lefts)) == 103
+        # 103 lanelets are tagged left; 4 of them are turn pockets before a
+        # junction, beside an untagged lane, and no junction lanelets (#3083).
+        assert len(area_lanelet_ids(run_map.lanelet_map, lefts)) == 99
 
     def test_a_ground_of_polygons_reads_the_polygon_layer(
         self, run_map: MapManager
@@ -704,3 +710,359 @@ class TestStacked:
         lower = _levels_condition("measure", area)
         lower.check(_world(_ego(102.0, 0.0, z=_BRIDGE_Z - 7.0)), 1.0)
         assert lower.closest_m == pytest.approx(math.hypot(40.0, 7.0 - 1.6))
+
+
+# ---------------------------------------------------------------------------
+# Lines: the linestring layer, and one side of the body
+# ---------------------------------------------------------------------------
+
+
+def _line(
+    points: list[tuple[float, float]], kind: str = "road_border", z: float = 0.0
+) -> "lanelet2.core.LineString3d":
+    """A linestring of type *kind* through *points*, ``(x, y)`` in CARLA's
+    frame -- the Lanelet2 map's here but for the flipped y -- at height *z*."""
+    core = lanelet2.core
+    line = core.LineString3d(
+        core.getId(), [core.Point3d(core.getId(), x, -y, z) for x, y in points]
+    )
+    line.attributes["type"] = kind
+    return line
+
+
+def _lined_map(*lines: "lanelet2.core.LineString3d") -> MapManager:
+    """A run map holding only *lines* (and whatever is added to it later)."""
+    lanelet_map = lanelet2.core.LaneletMap()
+    for line in lines:
+        lanelet_map.add(line)
+    MapManager.reset()
+    manager = MapManager.get_instance()
+    manager._lanelet_map = lanelet_map
+    manager._mgrs_offset = (0.0, 0.0)
+    manager._z_offset = 0.0
+    return manager
+
+
+@pytest.fixture
+def saved_map() -> Iterator[None]:
+    saved = MapManager._instance
+    yield
+    MapManager._instance = saved
+
+
+_BORDERS = MapArea(AreaGround.LINESTRING, attributes=(("type", "road_border"),))
+
+
+def _to_borders(
+    side: Any = None, levels: str = "measure", area: MapArea = _BORDERS
+) -> EntityAreaDistanceCondition:
+    return EntityAreaDistanceCondition(
+        entity_name="Ego",
+        area=area,
+        value=0.5,
+        rule=ComparisonRule.LESS_THAN_OR_EQUAL,
+        label="off the road border",
+        levels=levels,
+        side=side,
+    )
+
+
+def _closest(condition: EntityAreaDistanceCondition, ego: MagicMock) -> Any:
+    condition.reset()
+    condition.check(_world(ego), 1.0)
+    return condition.closest_m
+
+
+class TestLineGeometry:
+    def test_an_open_path_does_not_join_its_last_point_to_its_first(self) -> None:
+        assert list(path_edges(4, closed=False)) == [0, 1, 2]
+        assert list(path_edges(4, closed=True)) == [0, 1, 2, 3]
+        assert list(path_edges(1, closed=False)) == [0]
+        assert list(path_edges(0, closed=False)) == []
+
+    def test_a_box_inside_a_u_of_line_is_as_far_as_the_nearest_segment(
+        self,
+    ) -> None:
+        u = [(-10.0, -3.0), (10.0, -3.0), (10.0, 3.0), (-10.0, 3.0)]
+        box = [(2.0, -1.0), (2.0, 1.0), (-2.0, 1.0), (-2.0, -1.0)]
+        distance, edge, _along = segments_distance_at(
+            box, u, path_edges(4, False), (0.0, 0.0)
+        )
+        assert distance == pytest.approx(2.0)
+        assert edge in (0, 2)
+        # The same points as an outline hold the box.
+        assert polygon_distance(box, u) == 0.0
+
+    def test_touching_or_crossing_is_zero_read_nearest_the_middle(self) -> None:
+        box = [(2.0, -1.0), (2.0, 1.0), (-2.0, 1.0), (-2.0, -1.0)]
+        crossing = [(1.0, -5.0), (1.0, 5.0)]
+        distance, edge, along = segments_distance_at(
+            box, crossing, path_edges(2, False), (0.0, 0.0)
+        )
+        assert (distance, edge, along) == (0.0, 0, pytest.approx(0.5))
+        touching = [(-5.0, 1.0), (5.0, 1.0)]
+        assert segments_distance_at(box, touching, [0], (0.0, 0.0))[0] == 0.0
+
+    def test_a_segment_counts_for_the_side_of_the_box_it_is_nearer(self) -> None:
+        # Facing +x in CARLA's frame, whose +y is to the right: front left
+        # (2, -1), front right (2, 1), rear right, rear left.
+        box = [(2.0, -1.0), (2.0, 1.0), (-2.0, 1.0), (-2.0, -1.0)]
+        on_left = [(-5.0, -3.0), (5.0, -3.0)]
+        distance, edge, along = side_distance_at(box, on_left, [0], left=True)
+        # Along the side, as near from front to rear: read abreast of one of
+        # its ends, x 2 or -2.
+        assert (distance, edge) == (pytest.approx(2.0), 0)
+        assert along in (pytest.approx(0.3), pytest.approx(0.7))
+        assert side_distance_at(box, on_left, [0], left=False)[0] == math.inf
+        on_right = [(-5.0, 4.0), (5.0, 4.0)]
+        assert side_distance_at(box, on_right, [0], left=False)[0] == (
+            pytest.approx(3.0)
+        )
+        assert side_distance_at(box, on_right, [0], left=True)[0] == math.inf
+
+    def test_across_the_whole_box_is_zero_from_both_sides(self) -> None:
+        box = [(2.0, -1.0), (2.0, 1.0), (-2.0, 1.0), (-2.0, -1.0)]
+        across = [(1.0, -5.0), (1.0, 5.0)]
+        for left in (True, False):
+            assert side_distance_at(box, across, [0], left=left)[0] == 0.0
+
+    def test_through_the_front_face_alone_is_zero_from_neither_side(self) -> None:
+        """Poking into the box through its front face on its middle: 1 m
+        from both long sides, so it counts for the right one, at 1 m -- and
+        the whole box touches it."""
+        box = [(2.0, -1.0), (2.0, 1.0), (-2.0, 1.0), (-2.0, -1.0)]
+        poking = [(1.0, 0.0), (3.0, 0.0)]
+        assert side_distance_at(box, poking, [0], left=True)[0] == math.inf
+        assert side_distance_at(box, poking, [0], left=False)[0] == (pytest.approx(1.0))
+        assert segments_distance_at(box, poking, [0], (0.0, 0.0))[0] == 0.0
+        # Off to the left of the middle, nearer the left side.
+        off_left = [(1.0, -0.5), (3.0, -0.5)]
+        assert side_distance_at(box, off_left, [0], left=True)[0] == (
+            pytest.approx(0.5)
+        )
+        assert side_distance_at(box, off_left, [0], left=False)[0] == math.inf
+
+    def test_touching_one_side_leaves_the_other_alone(self) -> None:
+        box = [(2.0, -1.0), (2.0, 1.0), (-2.0, 1.0), (-2.0, -1.0)]
+        # From inside the box out through its left side.
+        through_left = [(0.0, 0.5), (0.0, -3.0)]
+        assert side_distance_at(box, through_left, [0], left=True)[0] == 0.0
+        assert side_distance_at(box, through_left, [0], left=False)[0] == math.inf
+
+
+class TestLinestringGround:
+    def test_it_reads_the_linestring_layer_as_open_lines(self, saved_map: None) -> None:
+        border = _line([(-20.0, -3.0), (20.0, -3.0)])
+        curb = _line([(-20.0, 3.0), (20.0, 3.0)], kind="curbstone")
+        manager = _lined_map(border, curb)
+        shapes = area_shapes(manager.lanelet_map, _BORDERS)
+        assert [(s.layer, s.element_id, s.closed) for s in shapes] == [
+            ("linestring", border.id, False)
+        ]
+        assert shapes[0].points == [(-20.0, 3.0), (20.0, 3.0)]
+        assert shapes[0].heights == [0.0, 0.0]
+        every = area_shapes(manager.lanelet_map, MapArea(AreaGround.LINESTRING))
+        assert {s.element_id for s in every} == {border.id, curb.id}
+        assert area_lanelet_ids(manager.lanelet_map, _BORDERS) == []
+
+    def test_the_fixture_map_has_road_borders(self, run_map: MapManager) -> None:
+        shapes = area_shapes(run_map.lanelet_map, _BORDERS)
+        assert shapes
+        assert all(not s.closed and s.layer == "linestring" for s in shapes)
+
+    def test_it_is_narrowed_by_attributes_not_by_picked_lanelets(self) -> None:
+        with pytest.raises(ValueError, match="lines, not lanelets"):
+            MapArea(AreaGround.LINESTRING, lanelet_ids=(12,)).validate()
+        area = map_area_from_fields("linestring", None, "type=road_border")
+        assert area == _BORDERS
+        assert area.describe() == "linestrings where type=road_border"
+        assert AreaGround.LINESTRING.on_linestrings
+        assert not AreaGround.LINESTRING.on_lanelets
+        assert not AreaGround.LINESTRING.on_surface
+        assert not AreaGround.POLYGON.on_linestrings
+
+    def test_a_body_along_a_line_is_as_far_as_it_never_inside(
+        self, saved_map: None
+    ) -> None:
+        """A border drawn round three sides of the ego, and back along the
+        fourth: as a line it holds nothing, so the ego is 2 m from it, not
+        over it."""
+        _lined_map(_line([(-10.0, -3.0), (10.0, -3.0), (10.0, 3.0), (-10.0, 3.0)]))
+        condition = _to_borders()
+        assert condition.check(_world(_ego(0.0, 0.0)), 1.0) is None
+        assert condition.closest_m == pytest.approx(2.0)
+        assert condition.get_details()["closest_linestring"] > 0
+
+    def test_touching_or_crossing_a_line_is_zero(self, saved_map: None) -> None:
+        _lined_map(_line([(-20.0, -3.0), (20.0, -3.0)]))
+        condition = _to_borders()
+        # Its left side on the border, then over it.
+        for y in (-2.0, -2.5):
+            assert condition.check(_world(_ego(0.0, y)), 1.0) is not None
+            assert condition.closest_m == 0.0
+        # Turned across it, its nose over it.
+        assert _closest(condition, _ego(0.0, -1.5, yaw=90.0)) == 0.0
+        assert _closest(condition, _ego(0.0, 0.0, yaw=90.0)) == pytest.approx(1.0)
+
+    def test_a_curbstone_is_left_out_when_asking_for_road_borders(
+        self, saved_map: None
+    ) -> None:
+        _lined_map(
+            _line([(-20.0, -3.0), (20.0, -3.0)]),
+            _line([(-20.0, -1.5), (20.0, -1.5)], kind="curbstone"),
+        )
+        assert _closest(_to_borders(), _ego(0.0, 0.0)) == pytest.approx(2.0)
+        every = _to_borders(area=MapArea(AreaGround.LINESTRING))
+        assert _closest(every, _ego(0.0, 0.0)) == pytest.approx(0.5)
+
+
+class TestSide:
+    """The ego facing +x, a border 2 m off its left side (CARLA's -y) and
+    another 4 m off its right."""
+
+    @pytest.fixture
+    def lanes(self, saved_map: None) -> dict[str, int]:
+        left = _line([(-20.0, -3.0), (20.0, -3.0)])
+        right = _line([(-20.0, 5.0), (20.0, 5.0)])
+        _lined_map(left, right)
+        return {"left": left.id, "right": right.id}
+
+    def test_each_side_is_its_own_border(self, lanes: dict[str, int]) -> None:
+        ego = _ego(0.0, 0.0)
+        for side, expected in (("left", 2.0), ("right", 4.0), (None, 2.0)):
+            condition = _to_borders(side)
+            assert _closest(condition, ego) == pytest.approx(expected), side
+        right = _to_borders("right")
+        right.check(_world(ego), 1.0)
+        details = right.get_details()
+        assert details["closest_linestring"] == lanes["right"]
+        assert details["side"] == "right"
+        assert "side" not in _to_borders().get_details()
+
+    def test_the_sides_turn_with_the_ego(self, lanes: dict[str, int]) -> None:
+        facing_back = _ego(0.0, 0.0, yaw=180.0)
+        assert _closest(_to_borders("left"), facing_back) == pytest.approx(4.0)
+        assert _closest(_to_borders("right"), facing_back) == pytest.approx(2.0)
+        # Turned a little to the left, toward the left border: its front left
+        # corner nears it.
+        turned = _ego(0.0, 0.0, yaw=-10.0)
+        yaw = math.radians(10.0)
+        front_left = math.sin(yaw) * 2.0 + math.cos(yaw) * 1.0
+        assert _closest(_to_borders("left"), turned) == pytest.approx(3.0 - front_left)
+
+    def test_a_side_with_no_line_measures_nothing(self, saved_map: None) -> None:
+        _lined_map(_line([(-20.0, -3.0), (20.0, -3.0)]))
+        condition = _to_borders("right")
+        assert condition.check(_world(_ego(0.0, 0.0)), 1.0) is None
+        assert condition.closest_m is None
+
+    def test_a_line_across_the_body_is_on_both_sides(self, saved_map: None) -> None:
+        _lined_map(_line([(1.0, -10.0), (1.0, 10.0)]))
+        for side in ("left", "right"):
+            assert _closest(_to_borders(side), _ego(0.0, 0.0)) == 0.0
+
+    def test_a_line_through_the_nose_alone_touches_neither_side(
+        self, saved_map: None
+    ) -> None:
+        """A border ending inside the ego's nose, on its middle: the body
+        touches it, but neither side does -- it is 1 m from both, so it
+        counts for the right."""
+        _lined_map(_line([(1.0, 0.0), (8.0, 0.0)]))
+        ego = _ego(0.0, 0.0)
+        assert _closest(_to_borders(), ego) == 0.0
+        assert _closest(_to_borders("left"), ego) is None
+        assert _closest(_to_borders("right"), ego) == pytest.approx(1.0)
+
+    def test_one_line_is_split_between_the_sides(self, saved_map: None) -> None:
+        """A border that runs along the left, turns across the road ahead
+        and back along the right: its far segment ahead counts for neither
+        side more than the side ones do."""
+        _lined_map(_line([(-20.0, -3.0), (10.0, -3.0), (10.0, 5.0), (-20.0, 5.0)]))
+        assert _closest(_to_borders("left"), _ego(0.0, 0.0)) == pytest.approx(2.0)
+        assert _closest(_to_borders("right"), _ego(0.0, 0.0)) == pytest.approx(4.0)
+
+    def test_a_side_of_an_outline_is_its_edges_on_that_side(
+        self, saved_map: None
+    ) -> None:
+        """A side reads an outline's edges as segments: the ego inside an
+        area is as far from its left edge as that is, not over the area."""
+        manager = _lined_map()
+        core = lanelet2.core
+        polygon = core.Polygon3d(
+            core.getId(),
+            [
+                core.Point3d(core.getId(), x, -y, 0.0)
+                for x, y in ((-10.0, -3.0), (10.0, -3.0), (10.0, 5.0), (-10.0, 5.0))
+            ],
+        )
+        polygon.attributes["type"] = "intersection_area"
+        manager.lanelet_map.add(polygon)
+        area = MapArea(AreaGround.INTERSECTION_AREA)
+        assert _closest(_to_borders(area=area), _ego(0.0, 0.0)) == 0.0
+        assert _closest(_to_borders("left", area=area), _ego(0.0, 0.0)) == (
+            pytest.approx(2.0)
+        )
+        assert _closest(_to_borders("right", area=area), _ego(0.0, 0.0)) == (
+            pytest.approx(4.0)
+        )
+
+    def test_a_side_must_be_left_or_right(self, lanes: dict[str, int]) -> None:
+        with pytest.raises(ValueError, match="side must be one of"):
+            _to_borders("both")
+
+
+class TestLineLevels:
+    """A border on the street 2 m off the ego's left, and one on a bridge
+    overhead 1 m off it."""
+
+    @pytest.fixture
+    def stacked(self, saved_map: None) -> dict[str, int]:
+        street = _line([(-20.0, -3.0), (20.0, -3.0)], z=_STREET_Z)
+        bridge = _line([(-20.0, -2.0), (20.0, -2.0)], z=_BRIDGE_Z)
+        _lined_map(street, bridge)
+        return {"street": street.id, "bridge": bridge.id}
+
+    def test_another_level_counts_as_levels_says(self, stacked: dict[str, int]) -> None:
+        ego = _ego(0.0, 0.0, z=_STREET_Z)
+        ignored = _to_borders("left", levels="ignore")
+        assert _closest(ignored, ego) == pytest.approx(2.0)
+        assert ignored.get_details()["closest_linestring"] == stacked["street"]
+        plan = _to_borders("left", levels="plan")
+        assert _closest(plan, ego) == pytest.approx(1.0)
+        assert plan.get_details()["closest_linestring"] == stacked["bridge"]
+        assert _closest(_to_borders("left"), ego) == pytest.approx(2.0)
+
+    def test_only_the_other_level_is_through_the_height(self, saved_map: None) -> None:
+        _lined_map(_line([(-20.0, -2.0), (20.0, -2.0)], z=_BRIDGE_Z))
+        ego = _ego(0.0, 0.0, z=_STREET_Z)
+        assert _closest(_to_borders("left"), ego) == pytest.approx(
+            math.hypot(1.0, _BRIDGE_Z - 1.6)
+        )
+        assert _closest(_to_borders("left", levels="ignore"), ego) is None
+        # Under it, crossing it in plan.
+        assert _closest(_to_borders(levels="plan"), _ego(0.0, -2.0)) == 0.0
+        assert _closest(_to_borders(levels="ignore"), _ego(0.0, -2.0)) is None
+
+    def test_the_skip_by_level_finds_what_measuring_every_line_finds(
+        self, stacked: dict[str, int]
+    ) -> None:
+        for side in (None, "left", "right"):
+            condition = _to_borders(side)
+            for x, y, z, yaw in (
+                (0.0, 0.0, _STREET_Z, 0.0),
+                (3.0, -6.0, _BRIDGE_Z, 30.0),
+                (30.0, 2.0, 3.0, 120.0),
+                (-25.0, -2.5, _STREET_Z, 200.0),
+            ):
+                ego = _ego(x, y, yaw=yaw, z=z)
+                box = ground_box(ego, ego.get_transform())
+                every = [
+                    condition._outline_distance(outline, box, (z, z + 1.6), False)
+                    for outline in condition._outlines
+                ]
+                measured = condition._measure(_world(ego))
+                if min(every) == math.inf:
+                    assert measured is None
+                else:
+                    assert measured is not None
+                    assert measured[0] == pytest.approx(min(every)), (side, x, y)

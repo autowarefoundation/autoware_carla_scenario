@@ -763,6 +763,10 @@ def _interiors_intersect(a: Sequence[Point2], b: Sequence[Point2]) -> bool:
 
 # -- the routing graph -----------------------------------------------------------
 
+#: ``lanelet_junction.MAX_APPROACH_LANELETS`` of autoware_carla_scenario: how
+#: many tagged lanelets the flare rule reads.
+MAX_APPROACH_LANELETS = 64
+
 
 def _can_pass(view: _View) -> bool:
     """Whether a vehicle may use ``view`` (German traffic rules)."""
@@ -842,6 +846,22 @@ class _Graph:
                 if i != j and _follows(v, vertices[j]):
                     self._successors[i].append(j)
                     self._predecessors[j].append(i)
+        # A neighbour in the vehicle's direction shares a bound with it, the
+        # same way round: Lanelet2's left/right and adjacentLeft/Right.
+        by_right: dict[tuple[str, bool], int] = {}
+        by_left: dict[tuple[str, bool], int] = {}
+        for i, v in enumerate(vertices):
+            by_right.setdefault((v.right.way, v.right.inverted), i)
+            by_left.setdefault((v.left.way, v.left.inverted), i)
+        self._beside: list[tuple[int | None, int | None]] = [
+            (
+                by_right.get((v.left.way, v.left.inverted)),
+                by_left.get((v.right.way, v.right.inverted)),
+            )
+            for v in vertices
+        ]
+        self._approach: dict[int, bool] = {}
+        self._approach_cut: dict[int, bool] = {}
         forward_ids = [v for v in vertices if not v.inverted]
         self._forward = forward_ids
         self._boxes = np.array([v.box() for v in forward_ids], dtype=np.float64).reshape(-1, 4)
@@ -856,6 +876,83 @@ class _Graph:
     def previous(self, view: _View) -> list[_View]:
         i = self._find(view)
         return [] if i is None else [self.vertices[j] for j in self._predecessors[i]]
+
+    def beside(self, view: _View) -> list[_View]:
+        """Its neighbours to the left and the right, in its direction."""
+        i = self._find(view)
+        if i is None:
+            return []
+        return [self.vertices[j] for j in self._beside[i] if j is not None]
+
+    def is_junction(self, view: _View) -> bool:
+        """``lanelet_junction.is_junction_lanelet`` of autoware_carla_scenario:
+        a ``turn_direction`` tag on a lanelet that is no approach lane -- one
+        abreast of an untagged lane (a turn pocket), or a flare forking off a
+        lane into approach lanes, read as far as
+        :data:`MAX_APPROACH_LANELETS` tagged lanelets (#3083)."""
+        if "turn_direction" not in view.tags:
+            return False
+        i = self._find(view)
+        return i is None or not self._is_approach(i)
+
+    def _settled(self, i: int) -> bool | None:
+        if "turn_direction" not in self.vertices[i].tags:
+            return False
+        if any(
+            j is not None and "turn_direction" not in self.vertices[j].tags for j in self._beside[i]
+        ):
+            return True
+        return None
+
+    def _is_approach(self, i: int) -> bool:
+        if i in self._approach:
+            return self._approach[i]
+        if i in self._approach_cut:
+            return self._approach_cut[i]
+        settled = self._settled(i)
+        if settled is not None:
+            self._approach[i] = settled
+            return settled
+        # The unsettled lanelets joined to it along the following and the
+        # previous lanelets, in id order, as the framework walks them.
+        key = self._key
+        order = [i]
+        reached = {i}
+        into: dict[int, bool] = {}
+        out_of: dict[int, bool] = {}
+        truncated = False
+        for current in order:  # grows as it is walked
+            for links, outside, forward in (
+                (self._successors[current], into, True),
+                (self._predecessors[current], out_of, False),
+            ):
+                for other in sorted(links, key=key):
+                    if other in reached or other in outside:
+                        continue
+                    answer = self._settled(other)
+                    if answer is None and len(order) < MAX_APPROACH_LANELETS:
+                        reached.add(other)
+                        order.append(other)
+                    elif answer is None:
+                        truncated = True
+                        outside[other] = False
+                    elif forward or answer:
+                        outside[other] = answer
+                    else:
+                        # The lane a flare forks off goes on untagged.
+                        outside[other] = any(
+                            "turn_direction" not in self.vertices[j].tags
+                            for j in self._successors[other]
+                        )
+        flare = _flares(order, self._successors, self._predecessors, into, out_of)
+        if truncated:
+            self._approach_cut[i] = flare[i]
+        else:
+            self._approach.update(flare)
+        return flare[i]
+
+    def _key(self, i: int) -> tuple[int, bool]:
+        return self.vertices[i].id, self.vertices[i].inverted
 
     def conflicting(self, view: _View, keep: Callable[[_View], bool]) -> list[_View]:
         """The lanelets conflicting with ``view`` that ``keep`` keeps: asked
@@ -901,8 +998,49 @@ class _Record(NamedTuple):
     points: tuple[Point2, ...]
 
 
-def _is_junction(view: _View) -> bool:
-    return "turn_direction" in view.tags
+def _least(order: list[int], links: list[list[int]], outside: dict[int, bool]) -> dict[int, bool]:
+    """``lanelet_junction._least`` of autoware_carla_scenario."""
+    holds = dict.fromkeys(order, False)
+    changed = True
+    while changed:
+        changed = False
+        for current in order:
+            if holds[current] or not links[current]:
+                continue
+            if all(holds[o] if o in holds else outside[o] for o in links[current]):
+                holds[current] = True
+                changed = True
+    return holds
+
+
+def _flares(
+    order: list[int],
+    ahead: list[list[int]],
+    behind: list[list[int]],
+    into: dict[int, bool],
+    out_of: dict[int, bool],
+) -> dict[int, bool]:
+    """``lanelet_junction._flares`` of autoware_carla_scenario: leading only
+    into approach lanes, and coming only from them or the lane they fork off."""
+    downstream = _least(order, ahead, into)
+    upstream = _least(order, behind, out_of)
+    flare = {k: downstream[k] and upstream[k] for k in order}
+    changed = True
+    while changed:
+        changed = False
+        for current in order:
+            if flare[current] and not (
+                all(flare[o] if o in flare else into[o] for o in ahead[current])
+                and all(flare[o] if o in flare else out_of[o] for o in behind[current])
+            ):
+                flare[current] = False
+                changed = True
+    return flare
+
+
+def _is_junction(graph: _Graph, view: _View) -> bool:
+    """Whether ``view`` lies in a junction (:meth:`_Graph.is_junction`)."""
+    return graph.is_junction(view)
 
 
 def _is_road(view: _View) -> bool:
@@ -1060,7 +1198,7 @@ class _Index:
             inside = False
             # Only an unsignalised line's is asked (:meth:`unsignalled`): a
             # light's line is never kept, wherever it lies.
-            if kind in UNSIGNALISED_KINDS and _is_junction(crossed):
+            if kind in UNSIGNALISED_KINDS and _is_junction(self.graph, crossed):
                 inside = not math.isfinite(self._entry_m(crossed, s))
             records.append(_Record(kind, element_id, line_id, where.id, s, inside, points))
         return records
@@ -1086,7 +1224,7 @@ class _Index:
         seen.add(key)
         before = self.previous(lanelet)
         found: float | None
-        if not before or any(not _is_junction(p) for p in before):
+        if not before or any(not _is_junction(self.graph, p) for p in before):
             found = 0.0
         else:
             starts = []
@@ -1113,7 +1251,9 @@ class _Index:
         # through the junction kept (asked once a lanelet, as this is).
         for other in self.graph.conflicting(
             lanelet,
-            lambda other: other.id not in siblings and _is_road(other) and _is_junction(other),
+            lambda other: (
+                other.id not in siblings and _is_road(other) and _is_junction(self.graph, other)
+            ),
         ):
             if self._same_approach(lanelet, other):
                 continue
