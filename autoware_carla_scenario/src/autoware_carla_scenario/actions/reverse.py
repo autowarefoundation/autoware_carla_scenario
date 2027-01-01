@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 from ..action_state import ActionState
 from ..conditions.base import BaseCondition
 from ..control_domain import ControlDomain, movement_of
-from ..coordinate.poses import CarlaWorldPose
+from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose
 from ..entity.registry import find_pedestrian_entity, find_vehicle_entity
 from ..entity_role import EntityRole
 from ..kinematics.angle import normalize_angle_deg
@@ -171,19 +171,27 @@ class ReverseAction(TrajectoryRun):
       lane's centreline, through the lanelets that precede it (the lane that
       leads in, as a :class:`~autoware_carla_scenario.RelativeLanePose` with
       a negative ``ds`` goes), keeping the vehicle's own lateral offset from
-      the centreline and its heading relative to the lane -- a vertex every
-      :data:`LANE_STEP_M`, so it follows a bend; or
+      the centreline and its heading relative to the lane -- an angled
+      vehicle stays as angled to the lane -- a vertex every
+      :data:`LANE_STEP_M`, so it follows a bend.  A vehicle facing against
+      its lane (a one-way road or aisle, stood the wrong way round) backs
+      the way the lane goes.  A lane that ends behind it before *distance*
+      is refused when the run starts; or
     * through the map-frame points *path* gives, in order (straight legs
       between them): backing out of a parking space or a driveway onto the
       road.  A point with a ``yaw`` is where the vehicle faces that way
       there (the lane's direction, say, at the last point); one without
       faces away from the way the path goes, and the vehicle turns from its
-      own heading towards the next given one along the way.
+      own heading towards the next given one along the way.  The points
+      are to lie behind the vehicle: a first point ahead of it (its first
+      leg within 90 degrees of the way it faces) turns it round, with a
+      warning.
 
     Either way the vehicle keeps facing the way it faced: it travels
     backwards, and does not turn round.  *distance* is measured along the
-    path (along the lane, as ``ds`` is); a path of points shorter than it
-    ends the run at its end, with a warning.
+    path the vehicle takes -- on a lane, along its offset from the
+    centreline, not the centreline itself; a path shorter than it ends the
+    run at its end, with a warning.
 
     **Motion.**  The vehicle is placed along the path every tick at *speed*
     (:class:`~._trajectory_run.TrajectoryRun`'s ``POSITION`` mode, as a
@@ -195,7 +203,8 @@ class ReverseAction(TrajectoryRun):
 
     **End.**  The run ends once *distance* is covered: the vehicle stands
     there, its velocity zeroed, on the brake, out of reverse, its reverse
-    lights off.  An *until* condition, or another action taking the vehicle
+    lights back as they were before the run (off, unless something else had
+    them on).  An *until* condition, or another action taking the vehicle
     over, ends it sooner, and the vehicle is stopped and handed back to its
     traffic backend, as a trajectory run's is.
 
@@ -227,7 +236,12 @@ class ReverseAction(TrajectoryRun):
     _reverse_speed: float
     _path: Optional[list[MapPose]]
     _lit: bool
+    # Whether the reverse lights were on before the run lit them: what they
+    # are put back to as it ends.
+    _reverse_before: bool
     _warned_short: bool
+    _warned_ahead: bool
+    _start_yaw: float
 
     def __init__(
         self,
@@ -273,7 +287,10 @@ class ReverseAction(TrajectoryRun):
         self._reverse_speed = reverse_speed
         self._path = None if path is None else list(path)
         self._lit = False
+        self._reverse_before = False
         self._warned_short = False
+        self._warned_ahead = False
+        self._start_yaw = 0.0
 
     @property
     def distance(self) -> float:
@@ -311,6 +328,7 @@ class ReverseAction(TrajectoryRun):
         if self.state is ActionState.STANDBY:
             self._resolved = None
             self._warned_short = False
+            self._warned_ahead = False
         super().execute(world)
 
     def _drive_target(self, world: "carla.World") -> None:
@@ -341,9 +359,11 @@ class ReverseAction(TrajectoryRun):
         resolved = super()._resolve(world, actor)
         if resolved is None:
             return None
+        if self._path is not None:
+            self._check_first_leg(resolved)
         backward = backward_path(resolved, self._reverse_distance)
         short = self._reverse_distance - backward.length
-        if self._path is not None and short > _SHORT_PATH_M and not self._warned_short:
+        if short > _SHORT_PATH_M and not self._warned_short:
             self._warned_short = True
             logger.warning(
                 "%s: the path '%s' backs through is %.2f m long, %.2f m short "
@@ -356,9 +376,30 @@ class ReverseAction(TrajectoryRun):
             )
         return backward
 
+    def _check_first_leg(self, resolved: ResolvedTrajectory) -> None:
+        """Warn, once a run, when the first of the points lies ahead of the
+        vehicle: its first leg leaves within 90 degrees of the way the
+        vehicle faces, so backing along it turns the vehicle round."""
+        leg = _direction(resolved, 0, 1)
+        if leg is None or self._warned_ahead:
+            return
+        off = abs(normalize_angle_deg(leg - self._start_yaw))
+        if off >= 90.0:
+            return
+        self._warned_ahead = True
+        logger.warning(
+            "%s: the first point '%s' backs to lies ahead of it (its first "
+            "leg leaves %.0f degrees from the way it faces): backing there "
+            "turns it round; put the points behind it",
+            self.label,
+            str(self._entity_name),
+            off,
+        )
+
     def _run_trajectory(self, actor: "carla.Actor") -> Trajectory:
         """The trajectory this run backs *actor* along, from where it is."""
         here = CarlaWorldPose.from_carla_transform(actor.get_transform())
+        self._start_yaw = here.yaw
         if self._path is not None:
             start = CarlaWorldPose(here.x, here.y, here.z, yaw=here.yaw)
             return Trajectory(
@@ -371,19 +412,78 @@ class ReverseAction(TrajectoryRun):
         from ..trajectory.relative_lane import reference_lane_pose_of  # noqa: PLC0415
 
         lane = reference_lane_pose_of(here)
+        # Backwards for the vehicle: against the lane's direction, unless it
+        # faces against the lane (a one-way road or aisle it stands on the
+        # wrong way round), when backing goes with the lane.
+        along = 1.0 if abs(lane.heading) > math.pi / 2.0 else -1.0
+        # Past the distance by what a bend can take off a path at the
+        # vehicle's offset (half a turn's worth), so the path is cut at the
+        # distance along the offset path, not along the centreline.
+        reach = self._lane_behind(lane, along, abs(lane.t) * math.pi)
         return Trajectory(
             self.label,
             [
                 TrajectoryVertex(
-                    RelativeLanePose(ds=-station, offset=lane.t, yaw=lane.heading)
+                    RelativeLanePose(
+                        ds=along * station, offset=lane.t, yaw=lane.heading
+                    )
                 )
-                for station in _stations(self._reverse_distance)
+                for station in _stations(reach)
             ],
+        )
+
+    def _lane_behind(self, lane: Lanelet2Pose, along: float, spare: float) -> float:
+        """How far (m) along the lane behind the vehicle its path is laid:
+        the distance and *spare* metres more, or as far as the lane goes if
+        that is less (but not less than the distance).
+
+        Raises:
+            ValueError: Saying how far back the lane ends, in which lanelet,
+                and how much of ``distance_m`` that leaves uncovered.
+        """
+        from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+        from ..trajectory.relative_lane import advance_along_lane  # noqa: PLC0415
+
+        manager = MapManager.get_instance()
+
+        def reach(metres: float) -> Optional[int]:
+            try:
+                lanelet_id, _ = advance_along_lane(
+                    manager.lanelet_map,
+                    manager.routing_graph,
+                    lane.lanelet_id,
+                    lane.s,
+                    along * metres,
+                )
+            except ValueError:
+                return None
+            return lanelet_id
+
+        wanted = self._reverse_distance + spare
+        if reach(wanted) is not None:
+            return wanted
+        low, high = 0.0, wanted
+        for _step in range(40):
+            middle = (low + high) / 2.0
+            if reach(middle) is None:
+                high = middle
+            else:
+                low = middle
+        if low >= self._reverse_distance - 1e-6:
+            return low
+        last = reach(low)
+        raise ValueError(
+            f"{self.label}: the lane behind '{self._entity_name}' ends "
+            f"{low:.2f} m back (in lanelet {last}), "
+            f"{self._reverse_distance - low:.2f} m short of distance_m="
+            f"{self._reverse_distance:g}: shorten distance_m, or back "
+            "through vertices"
         )
 
     def _advance(self, world: "carla.World", actor: "carla.Actor") -> None:
         """Place the vehicle one tick back along the path, in reverse gear
-        with its reverse lights on; at the end, out of reverse, lights off."""
+        with its reverse lights on; at the end, out of reverse, its reverse
+        lights as they were."""
         if self._finished:
             return
         super()._advance(world, actor)
@@ -400,7 +500,8 @@ class ReverseAction(TrajectoryRun):
         self._light(actor, True)
 
     def _stopped(self, world: "carla.World") -> None:
-        """Ended before the distance is covered: the reverse lights off, and
+        """Ended before the distance is covered: the reverse lights as they
+        were, and
         the vehicle stopped and handed back (:meth:`TrajectoryRun._stopped`)."""
         if self._lit:
             actor = _entity_actor(str(self._entity_name))
@@ -414,11 +515,16 @@ class ReverseAction(TrajectoryRun):
         super()._stopped(world)
 
     def _light(self, actor: "carla.Actor", on: bool) -> None:
-        """Switch *actor*'s reverse lights *on* or off, its others as they are."""
+        """Switch *actor*'s reverse lights on, or back to what they were
+        before the run lit them; its other lights as they are."""
         vehicle = as_vehicle(actor)
         bit = _reverse_bit()
         state = int(vehicle.get_light_state())
-        lit = state | bit if on else state & ~bit
+        if on and not self._lit:
+            self._reverse_before = bool(state & bit)
+        if not on and not self._lit:
+            return  # never lit by this run: nothing to put back
+        lit = state | bit if on or self._reverse_before else state & ~bit
         if lit != state:
             vehicle.set_light_state(lit)
         self._lit = on

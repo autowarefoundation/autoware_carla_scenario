@@ -1667,8 +1667,9 @@ register_action_spec(
                 default=5.0,
                 unit="m",
                 help=(
-                    "How far to back up, along the path; the card ends once "
-                    "it is covered."
+                    "How far to back up, along the path it takes (at its "
+                    "offset from the lane's centre); the card ends once it "
+                    "is covered."
                 ),
             ),
             FieldSpec(
@@ -1692,7 +1693,8 @@ register_action_spec(
                 ),
                 help=(
                     "Its lane: back along the lane it is on, keeping its "
-                    "offset from the centre and its heading to the lane. "
+                    "offset from the centre and its heading to the lane (the "
+                    "way the lane goes, if it faces against it). "
                     "Vertices: from where it stands through the points below "
                     "-- out of a parking space or a driveway onto the road."
                 ),
@@ -1706,8 +1708,10 @@ register_action_spec(
                 help=(
                     "One point per line, x, y[, yaw] in the map frame (m, "
                     "rad), backed through in order from where the vehicle "
-                    "stands.  A yaw is the way it faces there (the lane's, at "
-                    "the last point); empty faces away from the way it goes."
+                    "stands; they lie behind it (one ahead turns it round).  A "
+                    "yaw is the way it faces there (the lane's, at the last "
+                    "point); empty faces away from the way it goes.  Ignored "
+                    "backing along the lane."
                 ),
             ),
         ),

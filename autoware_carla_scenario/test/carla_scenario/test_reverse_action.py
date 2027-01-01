@@ -17,7 +17,11 @@ from typing import Any
 import pytest
 import typesafe_carla.carla as carla
 
-from autoware_carla_scenario import ReverseAction, TrajectoryFollowingMode
+from autoware_carla_scenario import (
+    FollowSpeedAction,
+    ReverseAction,
+    TrajectoryFollowingMode,
+)
 from autoware_carla_scenario.action_state import ActionState
 from autoware_carla_scenario.actions.reverse import (
     backward_path,
@@ -38,7 +42,7 @@ from autoware_carla_scenario.entity.registry import (
 from autoware_carla_scenario.trajectory.model import MapPose, ResolvedTrajectory
 
 from .test_relative_lane_pose import loaded, road  # noqa: F401 -- fixtures
-from .test_routing_trajectory_action import _DT, _Actor, _Entity, _run
+from .test_routing_trajectory_action import _DT, _Actor, _Entity, _run, _World
 
 _REVERSE = int(carla.VehicleLightState.Reverse)
 _LOW_BEAM = int(carla.VehicleLightState.LowBeam)
@@ -229,6 +233,95 @@ class TestAlongTheLane:
         assert actor.control.brake == 1.0
         assert actor.lights == _LOW_BEAM
 
+    def test_a_vehicle_facing_against_its_lane_backs_the_way_the_lane_goes(
+        self,
+        loaded: None,  # noqa: F811 -- the fixture
+    ) -> None:
+        # On a one-way road the wrong way round: its own lane, at about pi.
+        for entity in _vehicle(25.0, 0.0, yaw=180.0):
+            actor = entity.actor
+            action = ReverseAction("npc1", 4.0, 2.0)
+            _run(action, actor, 1.0)
+            assert actor.x == pytest.approx(27.0)
+            assert abs(actor.yaw) == pytest.approx(180.0, abs=1e-4)
+            # Moving +x while facing -x: backwards.
+            assert actor.vx == pytest.approx(2.0)
+            assert actor.control.reverse is True
+            _run(action, actor, 2.0, start=1.0)
+            assert action.state is ActionState.COMPLETE
+            assert actor.x == pytest.approx(29.0)
+
+    def test_an_angled_vehicle_keeps_its_angle_to_the_lane(
+        self,
+        loaded: None,  # noqa: F811 -- the fixture
+    ) -> None:
+        # CARLA yaw 10 degrees (clockwise): 10 degrees right of the lane.
+        for entity in _vehicle(25.0, 0.0, yaw=10.0):
+            actor = entity.actor
+            _run(ReverseAction("npc1", 3.0, 2.0), actor, 1.0)
+            assert actor.yaw == pytest.approx(10.0, abs=1e-3)
+            assert actor.y == pytest.approx(0.0, abs=1e-6)
+
+    def test_the_distance_is_measured_along_the_offset_path_round_a_bend(
+        self,
+        loaded: None,  # noqa: F811 -- the fixture
+    ) -> None:
+        # 4 m along the branch (45 degrees right of R1, whose end it starts
+        # at), 1 m left of its centre: backing 8 m takes it round the bend
+        # onto R1, on the inside, where the offset path is shorter than the
+        # centreline.
+        root = math.sqrt(0.5)
+        x, y = 20.0 + 4.0 * root + root, 4.0 * root - root
+        for entity in _vehicle(x, y, yaw=45.0):
+            actor = entity.actor
+            action = ReverseAction("npc1", 8.0, 2.0)
+            _run(action, actor, 5.0)
+            assert action.state is ActionState.COMPLETE
+            assert action._resolved is not None
+            assert action._resolved.length == pytest.approx(8.0)
+            assert actor.yaw == pytest.approx(0.0, abs=1e-3)
+            assert actor.y == pytest.approx(-1.0, abs=1e-3)
+
+    def test_a_lane_that_ends_behind_short_of_the_distance_is_refused(
+        self,
+        loaded: None,  # noqa: F811 -- the fixture
+    ) -> None:
+        # 5 m along R0, which no lanelet precedes.
+        for entity in _vehicle(5.0, 0.0):
+            action = ReverseAction("npc1", 8.0, 2.0)
+            with pytest.raises(
+                ValueError,
+                match=r"ends 5\.00 m back \(in lanelet 101\), 3\.00 m short of "
+                r"distance_m=8",
+            ):
+                _run(action, entity.actor, 0.1)
+
+    def test_reverse_lights_already_on_are_left_on(self, on_lane: _LitEntity) -> None:
+        actor = on_lane.actor
+        actor.lights = _LOW_BEAM | _REVERSE
+        action = ReverseAction("npc1", 2.0, 2.0)
+        _run(action, actor, 2.0)
+        assert action.state is ActionState.COMPLETE
+        assert actor.lights == _LOW_BEAM | _REVERSE
+
+    def test_a_change_path_speed_card_retimes_it(self, on_lane: _LitEntity) -> None:
+        actor = on_lane.actor
+        action = ReverseAction("npc1", 8.0, 2.0)
+        stop = FollowSpeedAction(
+            "npc1", 0.0, 4.0, ElapsedTimeCondition(1.0, label="stop")
+        )
+        world = _World()
+        elapsed = 0.0
+        for _ in range(60):
+            action.tick(world, elapsed)
+            stop.tick(world, elapsed)
+            actor.step(_DT, driven=False)
+            elapsed += _DT
+        # 2 m at 2 m/s, then 0.5 m braking at 4 m/s^2; held there.
+        assert action.state is ActionState.RUNNING
+        assert actor.x == pytest.approx(22.5, abs=0.11)
+        assert actor.speed == pytest.approx(0.0, abs=1e-6)
+
     def test_a_pedestrian_is_refused(
         self,
         loaded: None,  # noqa: F811 -- the fixture
@@ -281,6 +374,23 @@ class TestThroughPoints:
         assert (actor.x, actor.y) == (pytest.approx(-8.0), pytest.approx(-4.0))
         # CARLA's yaw is clockwise: 0.5 rad to the left is -28.6 degrees.
         assert actor.yaw == pytest.approx(-math.degrees(0.5))
+
+    def test_a_first_point_ahead_of_it_warns(
+        self, off_road: _LitEntity, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        action = ReverseAction("npc1", 4.0, 2.0, path=[MapPose(10.0, 1.0)])
+        with caplog.at_level(logging.WARNING):
+            _run(action, off_road.actor, 0.5)
+        warned = [r for r in caplog.records if "lies ahead of it" in r.getMessage()]
+        assert len(warned) == 1
+
+    def test_a_first_point_behind_it_does_not_warn(
+        self, off_road: _LitEntity, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        action = ReverseAction("npc1", 4.0, 2.0, path=[MapPose(-10.0, 3.0)])
+        with caplog.at_level(logging.WARNING):
+            _run(action, off_road.actor, 0.5)
+        assert not any("lies ahead" in r.getMessage() for r in caplog.records)
 
     def test_a_path_short_of_the_distance_ends_at_its_end_with_a_warning(
         self, off_road: _LitEntity, caplog: pytest.LogCaptureFixture
@@ -390,6 +500,16 @@ class TestDocument:
     ) -> None:
         errors = _errors(_document(params))
         assert any(where in error for error in errors), errors
+
+    def test_vertices_given_to_a_lane_path_are_warned_about(self) -> None:
+        document = _document(
+            {"distance_m": 8.0, "speed_ms": 1.5, "vertices": [[1.0, 2.0]]}
+        )
+        assert _errors(document) == []
+        warnings = [
+            f"{i.path}: {i.message}" for i in validate_document(document).warnings
+        ]
+        assert any("reads no vertices" in w for w in warnings), warnings
 
     def test_a_pedestrian_cannot_reverse(self) -> None:
         errors = _errors(_document({"distance_m": 8.0, "speed_ms": 1.5}, actor="ped"))
