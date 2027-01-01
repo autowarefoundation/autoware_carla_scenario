@@ -31,7 +31,8 @@ uv run scenario-document import-ssv2 scenario.yaml -o document.yaml \
 * An entity from a catalog entry that is not found is left at its kind: that of
   its catalog's other entries, where a catalog of that name was read (from any
   of the `CatalogLocations` or a `--catalog` file). Where none was, or the
-  catalog holds entries of more than one kind, a warning says its kind is a
+  catalog holds no entities or entities of more than one kind, a warning
+  says its kind is a
   guess by the catalog's and the entry's names (`pedestrian` or `walker`: a
   pedestrian; `misc` or `obstacle`: a prop; else a vehicle).
 * Variations (`ScenarioModifiers`, a deterministic distribution) become the
@@ -97,8 +98,11 @@ Where the frameworks differ, the document does what ssv2 does:
   (`pedestrian_accel_max_mps2`, only where a controller gives one), and for
   the lateral bound the fastest the scenario walks one (1.4 m/s where it
   walks none faster), held to the largest `maxSpeed`
-  (`pedestrian_lateral_speed_max_mps`). A controller assigned during the run
-  (`AssignControllerAction`) is not read.
+  (`pedestrian_lateral_speed_max_mps`). A controller from a catalog is read
+  with its entry's parameters and the reference's assignments. A negative
+  limit is warned of and bounds nothing, as `INF` does: that walker counts
+  with ssv2's default. A controller an `AssignControllerAction` assigns, in
+  the `Init` or during the run, is not read.
 * A scenario id the framework reserves (`lane_change`, `cut_in`, …) gets a
   `_ssv2` suffix.
 * A `SpeedCondition` whose threshold is a speed the scenario commands (`speed

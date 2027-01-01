@@ -424,3 +424,106 @@ def test_a_delay_is_added_as_it_is_written() -> None:
 def test_a_delay_on_a_number_threshold_moves_it() -> None:
     c = _convert(_delayed_time(7, 2))
     assert 9.0 in _elapsed(c)
+
+
+def _controller_catalog(directory: Path) -> Path:
+    """A controller catalog ``walkers`` whose entry ``slow_walker`` holds a
+    walker to ``$limit`` (0.8 by default) and brakes no harder than 4."""
+    directory.mkdir(exist_ok=True)
+    path = directory / "walkers.yaml"
+    entry = {
+        "name": "slow_walker",
+        "ParameterDeclarations": {
+            "ParameterDeclaration": [
+                {"name": "limit", "parameterType": "double", "value": "0.8"}
+            ]
+        },
+        "Properties": {
+            "Property": [
+                {"name": "maxSpeed", "value": "$limit"},
+                {"name": "maxDeceleration", "value": "4"},
+            ]
+        },
+    }
+    path.write_text(
+        yaml.safe_dump(
+            {"OpenSCENARIO": {"Catalog": {"name": "walkers", "Controller": [entry]}}}
+        )
+    )
+    return path
+
+
+def _with_catalog_controller(assigned: Any = None) -> dict[str, Any]:
+    tree = _tree("pedestrian_walk")
+    reference: dict[str, Any] = {"catalogName": "walkers", "entryName": "slow_walker"}
+    if assigned is not None:
+        reference["ParameterAssignments"] = {
+            "ParameterAssignment": [{"parameterRef": "limit", "value": str(assigned)}]
+        }
+    _object(tree, "walker")["ObjectController"] = {"CatalogReference": reference}
+    return tree
+
+
+def _declaring_limit(tree: dict[str, Any], value: str) -> dict[str, Any]:
+    tree["OpenSCENARIO"]["ParameterDeclarations"] = {
+        "ParameterDeclaration": [
+            {"name": "limit", "parameterType": "double", "value": value}
+        ]
+    }
+    return tree
+
+
+@pytest.mark.parametrize(
+    ("assigned", "scenario_limit", "bound"),
+    [
+        (None, None, 0.8),  # the entry's default
+        (0.6, None, 0.6),  # the reference's assignment
+        (None, "0.3", 0.8),  # the scenario's own $limit is not the entry's
+        (0.6, "0.3", 0.6),
+    ],
+)
+def test_a_catalog_controller_s_limits_are_read_with_its_entry_s_parameters(
+    tmp_path: Path, assigned: Any, scenario_limit: Any, bound: float
+) -> None:
+    tree = _with_catalog_controller(assigned)
+    if scenario_limit is not None:
+        tree = _declaring_limit(tree, scenario_limit)
+    c = _convert(tree, catalog_files=[_controller_catalog(tmp_path / "c")])
+    parameters = _parameters(c)
+    assert parameters["pedestrian_lateral_speed_max_mps"].max == pytest.approx(bound)
+    assert parameters["pedestrian_decel_max_mps2"].max == pytest.approx(4.0)
+    assert not [s for s in _said(c, "warning") if "limit" in s]
+
+
+def test_a_negative_walker_limit_is_warned_of_and_bounds_nothing() -> None:
+    c = _convert(_with_walker_limits(maxDeceleration=-3))
+    decel = _parameters(c)["pedestrian_decel_max_mps2"]
+    assert decel.max == pytest.approx(10.0)
+    assert decel.description == "ssv2's default deceleration limit"
+    assert any(
+        "maxDeceleration -3 is negative: it bounds nothing" in s
+        for s in _said(c, "warning")
+    )
+
+
+def test_a_varied_walker_limit_makes_a_document_per_case() -> None:
+    tree = _with_walker_limits(maxDeceleration="WALKER_DECEL")
+    tree["ScenarioModifiers"] = {
+        "ScenarioModifier": [{"name": "WALKER_DECEL", "list": [2, 5]}]
+    }
+    source = read_text(yaml.safe_dump(tree), "scenario.yaml")
+    conversions = convert_source(source, map_files=NISHISHINJUKU)
+    decels = [_parameters(c)["pedestrian_decel_max_mps2"].max for c in conversions]
+    assert decels == [2.0, 5.0]
+
+
+def test_a_catalog_with_no_entities_is_said_to_hold_none(tmp_path: Path) -> None:
+    c = _convert(
+        _with_reference("walkers", "adult"),
+        catalog_files=[_controller_catalog(tmp_path / "c")],
+    )
+    assert _kind(c, "extra") == "pedestrian"
+    assert any(
+        "catalog walkers holds no entity entries: taken for a Pedestrian" in s
+        for s in _said(c, "warning")
+    )

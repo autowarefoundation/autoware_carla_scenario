@@ -262,12 +262,14 @@ _VEHICLE_KINDS = {
 
 _GREATER = ("greater_than", "greater_than_or_equal")
 
-#: The elements a ScenarioObject's entity may be (its other child is its
-#: ObjectController).
 #: The limits ssv2 holds a walker to, by its controller's property, and the
 #: default of each (``SimulatorCore::applyAssignControllerAction``;
 #: ``DynamicConstraints.msg``).
 _WALKER_LIMITS = {"maxSpeed": 50.0, "maxAcceleration": 10.0, "maxDeceleration": 10.0}
+#: The kinds of entity a catalog entry may be.
+_ENTITY_KINDS = ("Vehicle", "Pedestrian", "MiscObject")
+#: The elements a ScenarioObject's entity may be (its other child is its
+#: ObjectController).
 _ENTITY_OBJECTS = (
     "Vehicle",
     "Pedestrian",
@@ -633,8 +635,11 @@ class _Entity:
     node: Node  # the object element (Vehicle, Pedestrian, MiscObject)
     values: Values  # scoped to the catalog entry it came from
     autoware: bool = False
-    #: Its ``ObjectController``'s controller, inline or from a catalog.
+    #: Its ``ObjectController``'s controller, inline or from a catalog, and
+    #: the parameters it is read with (the catalog entry's, with the
+    #: reference's assignments).
     controller: Optional[Node] = None
+    controller_values: Optional[Values] = None
 
 
 @dataclass(frozen=True)
@@ -972,9 +977,13 @@ class _Translation:
         the framework's walking speed, where it gives none faster) held to
         the largest ``maxSpeed``; the braking bound the hardest
         ``maxDeceleration``; an acceleration bound is given only where a
-        controller gives ``maxAcceleration``. An unbounded limit (``INF``)
-        or one that cannot be read bounds nothing, as a vehicle's
-        ``Performance`` does not."""
+        controller gives ``maxAcceleration``. A controller from a catalog is
+        read with its entry's parameters and the reference's assignments.
+        An unbounded limit (``INF``), a negative one or one that cannot be
+        read bounds nothing, as a vehicle's ``Performance`` does not: that
+        walker counts with ssv2's default (10 m/s^2 for braking), as a
+        vehicle with an ``INF`` ``maxDeceleration`` counts with the
+        published one."""
         walking = [1.4] + [
             float(self.values.read(_absolute_speed(a)).value)
             for a in _walk(child(self.root, "Storyboard"), "PrivateAction")
@@ -989,18 +998,28 @@ class _Translation:
                 self._safe_text(attr(p, "name")) or "": attr(p, "value")
                 for p in children(child(e.controller, "Properties"), "Property")
             }
+            values = e.controller_values or self.values
             for name, default in _WALKER_LIMITS.items():
                 limit = default
                 if name in properties:
                     try:
-                        read = self.values.number(properties[name])
+                        read = values.number(
+                            properties[name],
+                            what=f"{e.name}'s controller's {name}",
+                        )
                     except (Unsupported, ValueError) as why:
                         self.warn(
                             f"Entities/{e.name}",
                             f"its controller's {name} bounds nothing: {why}",
                         )
                     else:
-                        if math.isfinite(read) and read >= 0:
+                        if read < 0:
+                            self.warn(
+                                f"Entities/{e.name}",
+                                f"its controller's {name} {read:g} is negative: it "
+                                f"bounds nothing (ssv2's default {default:g})",
+                            )
+                        elif math.isfinite(read):
                             limit = read
                             given.add(name)
                 limits[name].append(limit)
@@ -1159,28 +1178,35 @@ class _Translation:
 
     # ---------------------------------------------------------- entities
 
-    def _controller(self, scenario_object: Node) -> Optional[Node]:
+    def _controller(self, scenario_object: Node) -> Optional[tuple[Node, Values]]:
+        """A ScenarioObject's controller, inline or from a catalog, with the
+        parameters it is read with: the scenario's, or the catalog entry's
+        with the reference's assignments."""
         controller = child(scenario_object, "ObjectController")
         if controller is None:
             return None
         kind, body = choice(controller)
         if kind == "CatalogReference":
-            entry = self._catalog_entry(body, "ObjectController")
-            return entry[0] if entry else None
-        return body if kind == "Controller" else None
+            return self._catalog_entry(body, "ObjectController")
+        return (body, self.values) if kind == "Controller" else None
 
-    def _is_autoware(self, controller: Optional[Node]) -> bool:
+    def _is_autoware(self, controller: Optional[tuple[Node, Values]]) -> bool:
         """ssv2's ``Controller::isAutoware``: a controller named ``Autoware``,
         or with the property ``isEgo``."""
         if controller is None:
             return False
-        if attr(controller, "name") == "Autoware":
+        node, values = controller
+
+        def text(value: Optional[str]) -> str:
+            try:
+                return values.text(value)
+            except Unsupported:
+                return value or ""
+
+        if text(attr(node, "name")) == "Autoware":
             return True
-        for p in children(child(controller, "Properties"), "Property"):
-            if (
-                attr(p, "name") == "isEgo"
-                and (attr(p, "value") or "").lower() == "true"
-            ):
+        for p in children(child(node, "Properties"), "Property"):
+            if attr(p, "name") == "isEgo" and text(attr(p, "value")).lower() == "true":
                 return True
         return False
 
@@ -1332,6 +1358,7 @@ class _Translation:
                 )
                 self.info(path, "a misc object is a prop: placed, never moved")
             model = Entity(**fields)
+            controller = controllers[id(o)]
             self.entities[name] = _Entity(
                 name,
                 entity_id,
@@ -1339,7 +1366,8 @@ class _Translation:
                 body,
                 values,
                 autoware,
-                controllers[id(o)],
+                controller=controller[0] if controller else None,
+                controller_values=controller[1] if controller else None,
             )
             self.models[entity_id] = model
 
@@ -1427,7 +1455,8 @@ class _Translation:
         was read (from any of the scenario's catalog locations or the
         catalog files given), else a guess by the names, warned of."""
         catalog = self.values.text(attr(reference, "catalogName"))
-        kinds = self.catalogs.kinds(catalog) & set(_ENTITY_OBJECTS)
+        read = self.catalogs.kinds(catalog)
+        kinds = read & set(_ENTITY_KINDS)
         if len(kinds) == 1:
             (kind,) = kinds
             self.info(
@@ -1445,6 +1474,8 @@ class _Translation:
         why = (
             f"catalog {catalog} holds {' and '.join(sorted(kinds))} entries"
             if kinds
+            else f"catalog {catalog} holds no entity entries"
+            if read
             else f"catalog {catalog} is not read"
         )
         self.warn(path, f"{why}: taken for a {guess} by its catalog entry's name")
