@@ -627,23 +627,6 @@ class TestRefusedCombinations:
 
         assert condition.get_details()["vertical"] is True
 
-    def test_a_lane_distance_cannot_also_be_lateral(self) -> None:
-        """The two frames arrived in separate PRs and meet here.
-
-        ``distance_type`` picks a component of the straight line; the lane
-        frame is along the road by construction, so there is no across-it to
-        report and no reading of the pair that keeps both.
-        """
-        with pytest.raises(ValueError, match="no lateral component"):
-            EntityDistanceCondition(
-                source="a",
-                target="b",
-                value=1.0,
-                distance_type=RelativeDistanceType.LATERAL,
-                coordinate_system=DistanceCoordinateSystem.LANE,
-                label="both",
-            )
-
     def test_a_longitudinal_lane_distance_is_accepted(self) -> None:
         """Saying it twice is redundant, not contradictory."""
         condition = EntityDistanceCondition(

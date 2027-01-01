@@ -631,20 +631,6 @@ def test_validator_refuses_an_action_on_lanelet_0(
             },
             "stop_lanelets",
         ),
-        # Along the road is one-dimensional (#1097); a TTC there is between
-        # centres.
-        (
-            {
-                "type": "entity_distance",
-                "params": {
-                    "source": "car",
-                    "target": "ped",
-                    "measure": "lane",
-                    "distance_type": "LATERAL",
-                },
-            },
-            "distance_type",
-        ),
         # Along the route there is only along it and across it.
         (
             {
@@ -685,10 +671,10 @@ def test_validator_refuses_what_the_condition_refuses(
         instantiate_condition(compiled.pass_conditions[0], BuildContext(scenario=None))
 
 
-@pytest.mark.parametrize("measure", ["entity", "route"])
+@pytest.mark.parametrize("measure", ["entity", "route", "lane"])
 @pytest.mark.parametrize("distance_type", ["LONGITUDINAL", "LATERAL"])
 @pytest.mark.usefixtures("unchecked")
-def test_a_signed_component_in_the_entity_or_route_frame_is_accepted_and_builds(
+def test_a_signed_component_is_accepted_and_builds_in_every_frame(
     measure: str, distance_type: str
 ) -> None:
     # Which side of the subject the target is on, with no road needed: what a

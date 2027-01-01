@@ -233,6 +233,11 @@ Where the frameworks differ, the document does what ssv2 does:
   free-space longitudinal or lateral distance is measured as the straight line
   from its box (warned of). A position off its lane's centre (`offset`) is
   measured to that point (`t`).
+* A lateral `RelativeDistanceCondition` in the `lane` coordinate system is
+  measured across the subject's lane, followed to beside the other entity
+  (`measure: lane`, `distance_type: LATERAL`). ssv2 measures nothing where no
+  route joins the two; here an entity on a road that crosses the lane is as
+  far away as it stands from it.
 * A `RelativeClearanceCondition` is measured along the roads, in every lane of
   them, as ssv2 does without a `RelativeLaneRange`; one with a range is left
   out. Its `oppositeLanes`, which ssv2 reads and does not use, is not

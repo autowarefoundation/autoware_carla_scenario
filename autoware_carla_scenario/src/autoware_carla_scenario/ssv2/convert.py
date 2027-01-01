@@ -4098,10 +4098,8 @@ class _Translation:
             "edge_to_edge": (self._safe_text(attr(body, "freespace")) or "false")
             == "true",
         }
-        if not lane:
+        if not lane or distance_type == "LATERAL":
             params["distance_type"] = distance_type
-        elif distance_type == "LATERAL":
-            raise Unsupported("a lateral distance along the lane")
         return self._rule(
             attr(body, "rule"), lambda r: _node("entity_distance", rule=r, **params)
         )

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ...coordinate.lane_distance import lane_offset, lane_separation
+from ...coordinate.lane_lateral import lane_lateral
 from ...coordinate.poses import CarlaWorldPose
 from ...entity_role import EntityRole
 from ...enum_settings import bool_setting, enum_setting
@@ -12,7 +13,12 @@ from ..base import ScenarioResult, find_actor_by_role_name
 from ..entity_existence import find_present_actor_by_role_name
 from ..comparison import ComparisonRule, ScalarComparisonRule
 from .base import CompositionCondition, DistanceCoordinateSystem
-from .distance_measure import RelativeDistanceType, free_along_road, separation
+from .distance_measure import (
+    RelativeDistanceType,
+    free_across_lane,
+    free_along_road,
+    separation,
+)
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -55,13 +61,17 @@ class EntityDistanceCondition(CompositionCondition):
             entity frame.
         distance_type: Which component of the separation to measure.  Defaults
             to :attr:`RelativeDistanceType.EUCLIDEAN`, the previous behaviour.
-            A lane-frame distance is along the road by construction, so only
-            the euclidean and longitudinal values mean anything there.
+            In the lane frame the euclidean and longitudinal values both
+            measure along the road, and the lateral one across the source's
+            lane: how far the two differ in their offsets from its centreline,
+            the lane followed to beside the target
+            (:func:`~autoware_carla_scenario.coordinate.lane_lateral.lane_lateral`).
         edge_to_edge: Measure between the bounding boxes rather than the
             centres, clamped at zero once they overlap.  Off by default;
             OpenSCENARIO's ``freespace``.  In the lane frame the distance
             along the road less each box's reach along the way the source
-            faces (a half length, or a half width for one square across),
+            faces (a half length, or a half width for one square across), or
+            across the lane where each stands with a lateral *distance_type*,
             keeping its sign when *signed*.
         tolerance: Tolerance for :attr:`ComparisonRule.EQUAL_TO`.
         signed: Measure which side of the source the target is on, rather
@@ -69,7 +79,9 @@ class EntityDistanceCondition(CompositionCondition):
             (negative) the source along the road, the way it faces
             (:func:`~autoware_carla_scenario.coordinate.lane_distance.lane_offset`):
             ``value=-30`` with ``LESS_THAN_OR_EQUAL`` reads "at least 30 m
-            behind the source".  In the entity frame, with a longitudinal or
+            behind the source"; with a lateral *distance_type*, to its left
+            (positive) or right across its lane, seen along the lane's
+            direction of travel.  In the entity frame, with a longitudinal or
             lateral *distance_type*, ahead (positive) or behind along the
             source's heading, or to its left (positive) or right; with
             *edge_to_edge*, the gap between the boxes, zero while they overlap
@@ -101,8 +113,6 @@ class EntityDistanceCondition(CompositionCondition):
               frame.  Longitudinal, lateral and along-the-road are all
               ground-plane, so asking for height as well is a contradiction
               rather than a refinement.
-            * a lateral *distance_type* in the lane frame.  A length along the
-              road is one-dimensional; there is no across-it to report.
             * a euclidean distance, or *vertical*, in the route frame, which
               has only its two ground-plane axes.
 
@@ -173,12 +183,6 @@ class EntityDistanceCondition(CompositionCondition):
                 "vertical applies to a euclidean distance; "
                 f"{distance_type.value} is a ground-plane component"
             )
-        if in_lane and distance_type is RelativeDistanceType.LATERAL:
-            raise ValueError(
-                "a lane-frame distance is measured along the road, so there is "
-                "no lateral component to report; measure the lateral offset in "
-                "the entity frame"
-            )
         super().__init__(entity_name=source, label=label)
         # Kept as its string, the one thing every use of it reads.
         self._target = str(target)
@@ -239,6 +243,19 @@ class EntityDistanceCondition(CompositionCondition):
             src_loc = source.get_location()
             tgt_loc = target.get_location()
             yaw = float(source.get_transform().rotation.yaw)
+            if self._distance_type is RelativeDistanceType.LATERAL:
+                across = lane_lateral(
+                    CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=yaw),
+                    CarlaWorldPose(x=tgt_loc.x, y=tgt_loc.y, z=tgt_loc.z, yaw=0.0),
+                )
+                if across is None:
+                    return None
+                offset = (
+                    free_across_lane(source, target, across)
+                    if self._edge_to_edge
+                    else across.offset
+                )
+                return offset if self._signed else abs(offset)
             along: Optional[float]
             if self._signed:
                 along = lane_offset(
@@ -289,7 +306,9 @@ class EntityDistanceCondition(CompositionCondition):
             return None
 
         in_lane = self._coordinate_system is DistanceCoordinateSystem.LANE
-        if self._signed:
+        if in_lane and self._distance_type is RelativeDistanceType.LATERAL:
+            measure = "left across lane" if self._signed else "across lane"
+        elif self._signed:
             measure = (
                 "ahead along lane"
                 if in_lane

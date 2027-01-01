@@ -1327,6 +1327,32 @@ def test_a_free_space_distance_along_the_lane_imports_as_a_valid_card() -> None:
     assert validate_document(c.document).errors == ()
 
 
+def test_a_lateral_distance_across_the_lane_imports_as_a_valid_card() -> None:
+    """#4524: a lateral RelativeDistanceCondition in the lane frame."""
+    c = _convert(
+        _with_failure(
+            _entity_condition(
+                "ego",
+                {
+                    "RelativeDistanceCondition": {
+                        "entityRef": "npc",
+                        "freespace": False,
+                        "relativeDistanceType": "lateral",
+                        "coordinateSystem": "lane",
+                        "rule": "lessThan",
+                        "value": 1.75,
+                    }
+                },
+            )
+        )
+    )
+    assert _errors(c) == []
+    (node,) = _by_type(_fail_nodes(c), "entity_distance")
+    assert node.params["measure"] == "lane"
+    assert node.params["distance_type"] == "LATERAL"
+    assert validate_document(c.document).errors == ()
+
+
 def test_a_free_space_ttc_along_the_lane_imports_as_a_valid_card() -> None:
     """#4665: a free-space TimeToCollisionCondition in the lane frame is
     measured between the boxes along the road, not refused as an invalid

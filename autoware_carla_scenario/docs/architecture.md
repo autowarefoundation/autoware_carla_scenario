@@ -622,7 +622,7 @@ classDiagram
 | **Temporal** | `TimeoutCondition`, `ElapsedTimeCondition` | Time-based triggers |
 | **Safety** | `CollisionCondition`, `EntityExistenceCondition`, `OffRoadFractionCondition`, `PlaceClearCondition`, `EntityCountCondition` | Collision detection — with anything, or with a named entity or class of object — actor alive checks, leaving the driving lanes by more than a tolerance, a place clear of road users, and how many road users of a kind are where |
 | **Position** | `EntityLanePositionCondition`, `EntityLaneOfCondition`, `WaypointCondition`, `RouteProgressCondition` | Road/lane position (a named lane, or the lane of a position), no road ahead within a distance (`WaypointCheckType.IS_EMPTY`), distance along the route |
-| **Relative** | `EntityDistanceCondition`, `EntityPositionDistanceCondition`, `EntityAreaDistanceCondition`, `EntitySightCondition`, `PlaceSightCondition`, `TimeToCollisionCondition`, `TimeHeadwayCondition`, `RelativeSpeedCondition` | Gap to another entity, to a place on the map, or from an entity's body to an area of the map chosen by its ground (along the road with `measure: lane`; `signed` there for ahead of the subject, the way it faces, positive, behind negative; `signed` on an entity-frame longitudinal or lateral component for ahead or left positive, behind or right negative, boxes included with `edge_to_edge`; `measure: route` along or across the scenario's route, following it through a turn), time to collision, following headway and speed difference; whether an entity sees another or a place, or has it in a blind spot |
+| **Relative** | `EntityDistanceCondition`, `EntityPositionDistanceCondition`, `EntityAreaDistanceCondition`, `EntitySightCondition`, `PlaceSightCondition`, `TimeToCollisionCondition`, `TimeHeadwayCondition`, `RelativeSpeedCondition` | Gap to another entity, to a place on the map, or from an entity's body to an area of the map chosen by its ground (along the road with `measure: lane`; `signed` there for ahead of the subject, the way it faces, positive, behind negative; across its lane with a lateral component, to its left positive; `signed` on an entity-frame longitudinal or lateral component for ahead or left positive, behind or right negative, boxes included with `edge_to_edge`; `measure: route` along or across the scenario's route, following it through a turn), time to collision, following headway and speed difference; whether an entity sees another or a place, or has it in a blind spot |
 | **Motion** | `SpeedCondition`, `AccelerationCondition`, `StandstillCondition`, `TemporaryStopCondition`, `TurnIndicatorCondition` | Speed and acceleration thresholds, standstill detection, stop-and-go, turn indicators |
 | **Traffic** | `TrafficSignalCondition`, `TrafficSignalControllerCondition` | One light's state, or a whole junction's phase |
 | **Actions** | `ActionStateCondition`, `TrajectoryTimeCondition`, `LaneChangeSettledCondition` | Another action's lifecycle state, a trajectory's clock, a lane change settled |
@@ -678,6 +678,13 @@ classDiagram
 >   box's reach along the way the source faces off the gap (a place has no
 >   box), zero while the two overlap; a TTC divides that gap by the same
 >   closing speed along the road, so overlapping boxes closing read 0 s.
+>   A `LATERAL` entity distance there is across the subject's lane (#4524):
+>   the lane is followed both ways on the Lanelet2 map, without a lane change,
+>   to beside the target, and the two offsets from its centreline are
+>   compared. So a target in the next lane is a lane's width away round a
+>   bend too, and one on a crossing road is as far as it stands from the
+>   lane. There is no measurement where the lane does not reach beside the
+>   target within 200 m, or the target is on another level.
 >
 > `LANE` follows the **chain of connected roads** between the two, which it has
 > to: an OpenDRIVE map is cut into short roads — a median of about 30 m on the

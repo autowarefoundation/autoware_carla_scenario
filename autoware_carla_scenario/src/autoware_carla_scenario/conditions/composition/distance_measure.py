@@ -27,6 +27,8 @@ from .base import entity_axes
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
 
+    from ...coordinate.lane_lateral import LaneLateral
+
 __all__ = ["RelativeDistanceType", "half_extent_along", "separation"]
 
 
@@ -40,9 +42,10 @@ class RelativeDistanceType(enum.Enum):
 
     OpenSCENARIO's ``lane`` coordinate system is a separate axis, chosen with
     ``coordinate_system`` rather than here, and measured by
-    :mod:`autoware_carla_scenario.coordinate.lane_distance`.  It is along the
-    road by construction, so of the three values below only the euclidean and
-    longitudinal ones still mean anything once it is picked.
+    :mod:`autoware_carla_scenario.coordinate.lane_distance` along the road (the
+    euclidean and longitudinal values) and, between two entities, by
+    :mod:`autoware_carla_scenario.coordinate.lane_lateral` across the source's
+    lane (the lateral one).
 
     Every value is a *distance*: non-negative, whichever side the target is on.
     A signed reading would make ``< 20`` true for a vehicle 30 m behind, which
@@ -171,6 +174,21 @@ def free_along_road(
     if target is not None:
         reach += half_extent_along(target, forward)
     return math.copysign(max(0.0, abs(along) - reach), along)
+
+
+def free_across_lane(
+    source: "carla.Actor", target: "carla.Actor", across: "LaneLateral"
+) -> float:
+    """*across*'s offset between the two bounding boxes: less each box's reach
+    across the lane where it stands, clamped at zero while they overlap across
+    it, keeping its side."""
+    reach = 0.0
+    for actor, yaw in ((source, across.source_yaw), (target, across.target_yaw)):
+        heading = math.radians(yaw)
+        reach += half_extent_along(
+            actor, Vector3(-math.sin(heading), math.cos(heading), 0.0)
+        )
+    return math.copysign(max(0.0, abs(across.offset) - reach), across.offset)
 
 
 def _box_centre(actor: "carla.Actor") -> Vector3:

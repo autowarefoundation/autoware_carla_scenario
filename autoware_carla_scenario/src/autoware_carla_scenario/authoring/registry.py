@@ -5064,10 +5064,11 @@ register_condition_spec(
                     "Which part of the straight-line separation is meant.  A "
                     "car in the next lane is 20 m away in a straight line and "
                     "2 m away longitudinally, and following-distance and "
-                    "cut-in scenarios mean the second.  Along the road is "
-                    "one-dimensional: it reads the distance along the road "
-                    "with Straight line or Along the subject, and has no "
-                    "Across the subject component."
+                    "cut-in scenarios mean the second.  Along the road, "
+                    "Straight line and Along the subject both read the "
+                    "distance along the road, and Across the subject how far "
+                    "the two are apart across the subject's lane, followed to "
+                    "beside the target."
                 ),
             ),
             _edge_to_edge_field(along_road=True),
@@ -5081,7 +5082,8 @@ register_condition_spec(
                     "Which side of the subject the target is on.  Along the "
                     "road: how far the target is ahead of the subject, the way "
                     "the subject faces, negative behind it -- so -30 with at "
-                    "most reads at least 30 m behind.  Along or across the "
+                    "most reads at least 30 m behind; with Across the subject, "
+                    "to its left across its lane positive.  Along or across the "
                     "subject, or along or across the route: ahead (or to its "
                     "left) positive, behind (or to its right) negative; with "
                     "the extents counted, a target wholly ahead of the "
