@@ -71,6 +71,7 @@ impl World {
                 heading_unknown: false,
                 pedestrian: false,
                 two_wheeler: false,
+                static_object: false,
             })
             .into_iter()
             .collect();
