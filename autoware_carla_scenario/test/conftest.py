@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+import select_tests
+
 
 # git exports the variables that locate a repository (`git rev-parse
 # --local-env-vars`) to its hooks, and the pre-commit hooks run this suite: left
@@ -54,6 +56,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 TEST_SHARD_ENV = "AUTOWARE_CARLA_SCENARIO_TEST_SHARD"
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """Record what the tests reach, where the nightly run asks for it."""
+    if directory := os.environ.get(select_tests.RECORD_ENV, "").strip():
+        config.pluginmanager.register(select_tests.Recorder(REPO_ROOT, Path(directory)))
+
+
 def _shard_of(nodeid: str, shards: int) -> int:
     """The 1-based shard of *nodeid*."""
     digest = hashlib.sha256(nodeid.encode()).digest()
@@ -63,6 +71,8 @@ def _shard_of(nodeid: str, shards: int) -> int:
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
+    if selection := os.environ.get(select_tests.SELECTION_ENV, "").strip():
+        select_tests.leave_out(config, items, Path(selection))
     value = os.environ.get(TEST_SHARD_ENV, "").strip()
     if not value:
         return
