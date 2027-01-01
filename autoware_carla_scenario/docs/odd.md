@@ -1279,15 +1279,17 @@ rate, `fog_density` for the visibility through the fog and `wind_intensity`
 for the wind speed: a config of `rainfall_rate_mm_h: 0` followed by
 `EnvironmentAction(precipitation=80)` no longer counts the heavy rain as
 `no_rain`, and 5 mm/h followed by `precipitation=0` no longer as
-`moderate_rain`. Only the ODD stops: the condition stays recorded as a cause,
-as the time of day an action names is kept apart from the `time_of_day`
-probe (#4308), so the drivers' visibility, the road's water and the grip
-still follow the condition last named -- a sun moved after it relights the
-5 mm/h rain, and a later fog merges with it. An action that names the
-condition with its field (what `resolve_environment` hands back) records the
-condition it names, and the ODD measures it again. The road's water
-(`wetness`, `precipitation_deposits`, which rain leaves behind) and
-`fog_distance` render no condition, and change nothing the ODD measures.
+`moderate_rain`. An action that names the condition with its field (what
+`resolve_environment` hands back) records the condition it names, and the
+ODD measures it again. The road's water (`wetness`,
+`precipitation_deposits`, which rain leaves behind) and `fog_distance` render
+no condition, and change nothing the ODD measures.
+
+What still follows the condition: only the ODD stops. The condition stays
+recorded as a cause, as the time of day an action names is kept apart from
+the `time_of_day` probe (#4308), so the drivers' visibility, the road's water
+and the grip still follow the condition last named -- a sun moved after it
+relights the 5 mm/h rain, and a later fog merges with it.
 
 The cloud cover can still go stale: an action that sets `cloudiness` alone
 after a named `cloud_cover` keeps the cloud cover measured, since the
@@ -1295,7 +1297,11 @@ cloudiness renders the rain's clouds as well as the sky, and a mid-run
 rain-only `resolve_environment` sets it with no cloud cover. And the
 editor's "Set Weather" card has no condition fields, only CARLA's: a weather
 card authored to run mid-run makes the ODD stop measuring the conditions its
-fields render.
+fields render. So does a mid-run resolve of one cause under
+`environment.rules` in which that cause's rules set another cause's field
+(say, a wind intensity that follows the rain): `resolve_environment` hands
+back the field without the other cause, and the ODD stops measuring that
+cause.
 
 **A config that names a condition and sets the CARLA field that renders it**
 keeps both, and the two can disagree. Before the run, each field the config

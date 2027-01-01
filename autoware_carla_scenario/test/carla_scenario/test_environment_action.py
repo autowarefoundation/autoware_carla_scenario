@@ -260,9 +260,10 @@ class TestACarlaFieldSetWithoutItsCondition:
             )
         assert getattr(probes, probe)(world) is None
         (warning,) = self._warned(caplog)
-        assert warning.startswith(
+        assert warning == (
             f"EnvironmentAction 'mid' sets {field} without {key}: "
-            f"the ODD no longer measures the run's {key} of {value:g}"
+            f"the ODD no longer measures the run's {key} of {value:g} (the "
+            "drivers' visibility, the road's water and the grip still follow it)"
         )
         # Warned of once: set again, it has nothing more to stop measuring.
         caplog.clear()
@@ -369,6 +370,25 @@ class TestACarlaFieldSetWithoutItsCondition:
         EnvironmentAction(precipitation=80.0).execute(other)
         assert world_rainfall_rate(world.id) == 5.0
         assert world_rainfall_rate(other.id) is None
+
+    def test_another_worlds_other_condition_keeps_it_unmeasured(self) -> None:
+        """Another world naming a different condition leaves this world's
+        rain unmeasured: a mark is dropped only with its own condition's
+        value, as each condition's store drops another world's."""
+        from autoware_carla_scenario.actions.environment import (
+            world_rainfall_rate,
+            world_wind_speed,
+        )
+
+        world = self._recorded("rainfall_rate_mm_h", 5.0)
+        EnvironmentAction(precipitation=80.0).execute(world)
+        assert world_rainfall_rate(world.id) is None
+        other = self._recorded("wind_speed_kmh", 10.0)
+        assert world_wind_speed(other.id) == 10.0
+        assert world_rainfall_rate(world.id) is None
+        # The rain named in the other world is measured there.
+        EnvironmentAction(rainfall_rate_mm_h=2.0).execute(other)
+        assert world_rainfall_rate(other.id) == 2.0
 
     def test_the_grip_still_reads_the_rate_last_named(self) -> None:
         """Only the ODD stops measuring it: the grip's rules read the rate
