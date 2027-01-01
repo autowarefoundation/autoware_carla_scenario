@@ -1414,3 +1414,74 @@ def test_the_passes_end(monkeypatch: pytest.MonkeyPatch) -> None:
         passes[0] = 0
         _convert(build())
         assert passes[0] == expected, build.__name__
+
+
+# ---------------------------------------------------------------- too deep
+
+
+def forward_checks(links: int) -> Tree:
+    """Checks c0..c<links>, each waiting on the next, the last at 1 s; R on
+    c0."""
+    events = [
+        _event(f"c{i}", [_check(f"c{i}")], _trigger([_state(f"c{i + 1}", "event")]))
+        for i in range(links)
+    ]
+    events.append(_event(f"c{links}", [_check(f"c{links}")], _trigger([_time(1)])))
+    events.append(_event("R", [_speed("r", 8)], _trigger([_state("c0", "event")])))
+    return _one(events)
+
+
+def backward_checks(links: int) -> Tree:
+    """Checks c0..c<links>, each waiting on the one before, the first at
+    1 s; R on the last."""
+    events = [_event("c0", [_check("c0")], _trigger([_time(1)]))]
+    events += [
+        _event(f"c{i}", [_check(f"c{i}")], _trigger([_state(f"c{i - 1}", "event")]))
+        for i in range(1, links + 1)
+    ]
+    events.append(
+        _event("R", [_speed("r", 8)], _trigger([_state(f"c{links}", "event")]))
+    )
+    return _one(events)
+
+
+@pytest.fixture
+def shallow_stack() -> Any:
+    """A recursion limit of 500, so that a chain reaches the depth the
+    importer carries in a few links (at the default, nine links of checks
+    nest 121 deep, and take half a minute to convert)."""
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(500)
+    yield
+    sys.setrecursionlimit(limit)
+
+
+@pytest.mark.parametrize(
+    "build, links",
+    [(forward_checks, 10), (forward_checks, 12), (backward_checks, 10)],
+)
+@pytest.mark.usefixtures("shallow_stack")
+def test_a_chain_of_checks_too_deep_to_carry_is_cut(
+    build: Callable[[int], Tree], links: int
+) -> None:
+    # Each check's trigger holds the one it waits on, a few levels deeper a
+    # link: copying it once ran out of stack (RecursionError), for ten links
+    # of checks at the default limit -- backward ones, and forward ones once
+    # the passes learned the whole chain.  The condition group is left out
+    # once it nests deeper than the stack allows (50 at a limit of 500), and
+    # the events that wait on it with it.
+    said = _summary(_convert(build(links)))
+    cut = [line for line in said if "conditions deep" in line]
+    assert cut, said
+    assert all(
+        line.startswith(
+            "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the state of event 'c"
+        )
+        and line.endswith("a check whose trigger nests more than 50 conditions deep")
+        for line in cut
+    )
+    assert (
+        "error ['Maneuver[g1]', 'Event[R]']: the event cannot start in the document; left out"
+        in said
+    )
+    assert not any(line.startswith("npc_r:") for line in said)

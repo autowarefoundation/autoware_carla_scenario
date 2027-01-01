@@ -24,10 +24,22 @@ kinds of storyboard import differently (#4527):
 A flag or check that waits on itself (a check on `$flag` whose setter waits
 on that check) still reads as it did, as does everything else.
 
+A chain of checks or flags, each waiting on the one before, nests each
+trigger in the next, a few levels deeper a link. Past the depth the
+conversion can copy (121 conditions at Python's default recursion limit,
+which nine links of checks reach) the import used to stop with a
+`RecursionError`: for a chain of ten backward links, and now for forward
+ones too, since the import makes them whole. Such a condition group is now
+left out with an error instead (`condition group left out: the state of
+event 'c10', a check whose trigger nests more than 121 conditions deep`), and
+so are the events that can then no longer start.
+
 What to do:
 
 - **Re-import** an ssv2 scenario of these shapes to get the new triggers;
   one imported before keeps the old ones.
+- **Shorten a chain** that is cut: wait on an earlier link, or on a time,
+  rather than on the whole chain.
 
 ## A construction zone card's side takes offside
 

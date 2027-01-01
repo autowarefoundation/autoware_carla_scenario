@@ -47,6 +47,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (
@@ -3736,6 +3737,11 @@ class _Translation:
                 raise Unsupported(
                     f"the {state} of {element_type} {element!r}, a check that runs no command"
                 )
+            if any(_depth(d) > _deepest() for d in done):
+                raise Unsupported(
+                    f"the state of {element_type} {element!r}, a check whose trigger "
+                    f"nests more than {_deepest()} conditions deep"
+                )
             nodes = [self._element_state(i, state) for i in ids or []]
             nodes += [d.model_copy(deep=True) for d in done]
             return nodes[0] if len(nodes) == 1 else _node("all", nodes)
@@ -4249,6 +4255,11 @@ class _Translation:
             )
         if wanted not in set_values | {initial}:
             raise Unsupported(f"${name} == {wanted}, which it never is")
+        if any(t is not None and _depth(t) > _deepest() for _, t in sets):
+            raise Unsupported(
+                f"a parameter condition on ${name}, whose setting event's trigger "
+                f"nests more than {_deepest()} conditions deep"
+            )
         nodes = [
             _node(
                 "sticky",
@@ -4401,6 +4412,27 @@ def _walk(node: Any, name: str) -> list[Node]:
 
     visit(node)
     return found
+
+
+def _depth(node: "ConditionNode") -> int:
+    """How many conditions deep *node* nests (itself one)."""
+    deepest, stack = 0, [(node, 1)]
+    while stack:
+        each, depth = stack.pop()
+        deepest = max(deepest, depth)
+        stack.extend((c, depth + 1) for c in each.children)
+    return deepest
+
+
+def _deepest() -> int:
+    """How deep a check's or a flag's trigger may nest to be waited on: a
+    chain of checks or flags, each waiting on the one before, nests its
+    triggers deeper a link (a few levels more each), and copying or writing
+    a condition recurses once a level, several frames each.  Deeper than
+    this and the conversion would run out of stack (``RecursionError``);
+    the condition group is left out instead.  121 at Python's default
+    limit of 1000, which nine links of checks reach."""
+    return (sys.getrecursionlimit() - 150) // 7
 
 
 def _without_condition_ids(value: Any, inside: bool = False) -> Any:
