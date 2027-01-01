@@ -134,8 +134,14 @@ def test_each_jobs_autoware_stack_is_in_its_own_domain(
     that one again for the queue's Autoware launcher, after it has exported a
     ROS domain of its own.  Composed with that, the command launcher's stack
     took another domain than the job's cases, and the job recorded (and held)
-    it besides theirs."""
+    it besides theirs.
+
+    The two jobs run at once: each holds its domain until it ends, and one
+    that had ended before the other took one would leave it that domain."""
     monkeypatch.delenv("ROS_DOMAIN_ID", raising=False)
+    meet = tmp_path / "meet"
+    monkeypatch.setenv("FAKE_MEET_DIR", str(meet))
+    monkeypatch.setenv("FAKE_MEET_COUNT", "2")
     command = [
         "ego.entity=autoware",
         "autoware.launcher.type=command",
@@ -144,9 +150,12 @@ def test_each_jobs_autoware_stack_is_in_its_own_domain(
     with _domain_zero_held(tmp_path / "locks") as held:
         status, batch = _run_batch(env, "several", _local(env, 2, *command, held))
     assert status in (0, 1)
+    # Both jobs were running their cases at the same time.
+    assert len(list(meet.glob("*.met"))) == 2
     domains = _task_domains(batch, 2)
     # One domain each, the one the cases and the stack both asked for.
     assert [list(d) for d in domains] == [["0"], ["0"]], domains
+    # Held at the same time, they are two.
     assert domains[0]["0"] != domains[1]["0"]
 
 

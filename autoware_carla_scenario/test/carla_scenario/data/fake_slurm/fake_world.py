@@ -16,6 +16,10 @@ Environment knobs: ``FAKE_CASE_SECONDS`` (each case takes this long),
 ``FAKE_SCENARIO_OVERRIDES`` (a JSON object: the overrides a scenario, by name,
 is composed with besides its own, as if its YAML set them -- one case of a
 batch set differently from another),
+``FAKE_MEET_DIR`` and ``FAKE_MEET_COUNT`` (each queue waits, before its
+first case, until that many processes have reached theirs: the jobs of a
+local batch all run at once, holding what they took to run their cases --
+:func:`_meet`),
 ``FAKE_CRASH_DIGESTS`` (comma-separated prefixes of case digests: the process
 dies, ``os._exit``, on such a case once -- a file in ``FAKE_RECORD_DIR``
 remembers it did), ``FAKE_RECORD_DIR`` (where each process writes the ports
@@ -152,6 +156,7 @@ class FakeQueue:
         results: list[ScenarioResult] = []
         self._errored = []
         pending, self._pending = self._pending, []
+        _meet()
         for i, (scenario, _case, file_stem) in enumerate(pending):
             name = type(scenario).__name__
             stem = file_stem or _run_file_stem(self.output_dir, name)
@@ -316,6 +321,25 @@ def _record_stem(stem: str, scenario: FakeScenario) -> None:
             )
             + "\n"
         )
+
+
+def _meet() -> None:
+    """Wait until ``FAKE_MEET_COUNT`` processes have come here
+    (``FAKE_MEET_DIR``), each leaving ``<pid>.here``; one that saw them all
+    leaves ``<pid>.met``, one that gave up waiting (60 s) does not."""
+    meet = os.environ.get("FAKE_MEET_DIR")
+    if not meet:
+        return
+    count = int(os.environ["FAKE_MEET_COUNT"])
+    directory = Path(meet)
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / f"{os.getpid()}.here").write_text("")
+    deadline = time.monotonic() + 60.0
+    while len(list(directory.glob("*.here"))) < count:
+        if time.monotonic() > deadline:
+            return
+        time.sleep(0.05)
+    (directory / f"{os.getpid()}.met").write_text("")
 
 
 def _maybe_crash(scenario: FakeScenario) -> None:
