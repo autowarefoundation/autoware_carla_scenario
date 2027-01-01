@@ -320,8 +320,8 @@ def advance_along_lane(
     *at_branch*, given, chooses instead, ahead and behind alike: of the
     lanelets following (or preceding), in the routing graph's order, the one
     the walk goes on along, ``None`` for none.  The scenario_simulator_v2
-    importer passes ssv2's rule, the lanelet tagged ``turn_direction:
-    straight``, else the first (``ssv2.convert._straight_on``, #4526).
+    importer passes its straight-on rule, the lanelet tagged
+    ``turn_direction: straight``, else the first (``ssv2.convert._straight_on``, #4526).
 
     Raises:
         ValueError: If the walk runs off a lanelet that nothing follows (or

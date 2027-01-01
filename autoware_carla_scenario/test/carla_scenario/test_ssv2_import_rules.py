@@ -1812,7 +1812,7 @@ def test_a_relative_lane_position_past_a_fork_goes_straight_on_as_ssv2() -> None
 
 def test_a_relative_lane_position_back_past_a_merge_comes_from_straight_on() -> None:
     """``ds`` back past where lanes merge goes back along the lanelet tagged
-    ``turn_direction: straight`` too (ssv2's ``getPreviousLanelets``): on
+    ``turn_direction: straight`` too: on
     Nishishinjuku lanelet 208 follows 400, a right turn listed first, and
     409, straight on (56.8 m)."""
     c = _relative_to_the_ego(208, 10.0 - 1.4, -30)

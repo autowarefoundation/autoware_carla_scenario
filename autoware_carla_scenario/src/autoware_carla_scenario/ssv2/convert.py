@@ -461,15 +461,16 @@ class _Geometry:
 
 def _straight_on(lanelets: Iterable[Any]) -> Optional[Any]:
     """Of the lanelets following (or preceding) one, in the routing graph's
-    order, the one ssv2 goes on along: the one tagged ``turn_direction:
-    straight``, else the first (``HdMapUtils::getFollowingLanelets`` /
-    ``getPreviousLanelets``); ``None`` for none.
+    order, the one to go on along: the one tagged ``turn_direction:
+    straight``, else the first; ``None`` for none.  It is the rule the
+    importer's way straight on follows, as ssv2 routes a vehicle with no route
+    of its own.
 
     Every walk along the lanes here takes it -- a relative lane position's
     ``ds`` (through the framework's
     :func:`~..trajectory.relative_lane.advance_along_lane`), the way straight
     on a vehicle is routed, a lane change's target ahead, a pedestrian's
-    default walk -- so each goes the way ssv2 does at a fork (#4526)."""
+    default walk -- so each goes the same way at a fork (#4526)."""
     options = list(lanelets)
     for lanelet in options:
         if (
@@ -1496,8 +1497,8 @@ class _Translation:
         the framework resolves a relative lane position
         (:func:`~..trajectory.relative_lane.advance_along_lane`,
         :func:`~..trajectory.relative_lane.shift_lanes`) -- past a lanelet's
-        end on the lanelet ssv2 takes, straight on at a fork
-        (:func:`_straight_on`)."""
+        end straight on at a fork (:func:`_straight_on`), as the importer's
+        own way straight on goes (ssv2 does not implement the element)."""
         from ..trajectory.relative_lane import (  # noqa: PLC0415
             advance_along_lane,
             shift_lanes,
