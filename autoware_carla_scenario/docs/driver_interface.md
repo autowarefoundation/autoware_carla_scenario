@@ -388,7 +388,7 @@ pinhole. The CARLA camera is still made with `image_width`, `image_height` and
 `driver.carla_protocol=true` selects `CarlaVehicleService.drive_carla`, an
 RPC that returns planning and control outputs, turn indicators and the
 termination flag in one reply. Both endpoints require
-[`carla-driver-interface>=2.12.0,<3`](https://pypi.org/project/carla-driver-interface/2.12.0/)
+[`carla-driver-interface>=2.14.0,<3`](https://pypi.org/project/carla-driver-interface/2.14.0/)
 for this RPC. The default trajectory mode uses
 alpasim's legacy trajectory API unless the CARLA protocol is selected.
 

@@ -62,13 +62,15 @@ def arrows_setting(
 
 
 def set_green_arrows(
-    light: "carla.TrafficLight",
+    light: "carla.Actor",
     state: Union["carla.TrafficLightState", int],
     arrows: tuple[str, ...],
 ) -> None:
     """Light *arrows* green on *light*, which was just set to *state*.
 
     Empty puts its arrows out: a light set without arrows shows none.
+    Only the actor's id is read, so a traffic light listed as an actor
+    (``world.get_actors().filter(...)``) is taken as it is.
     """
     if arrows:
         _LIT[int(light.id)] = (int(state), arrows)
