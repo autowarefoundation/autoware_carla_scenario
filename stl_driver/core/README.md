@@ -146,7 +146,8 @@ the rig frame, `anchor` rig-to-local, actors in the local frame.
   "road_extents": {"left_m": [1.75, 1.75], "right_m": [1.75, 1.75]},
   "junction_ahead_m": 24.0,
   "junction_exit_m": 52.0,
-  "junction_turn": "right"
+  "junction_turn": "right",
+  "actor_range_m": 250.0
 }
 ```
 
@@ -173,6 +174,12 @@ the oncoming-traffic rule reads a road user's way along them
 when it says (the policy reads its OpenDRIVE's road `rule`): it picks which
 turn gives way to oncoming traffic, the one across it, unless the config's
 `driving_side` says; without either, traffic keeps right.
+`actor_range_m` is how far from the ego the runtime reports road users
+(its `actor_horizon_m`, or its forward sensors' range when that is
+shorter): the road beyond is unseen, and a pass waits while the way round
+needs to see farther (`docs/RULES.md`, passing; #3721). Without it, or
+infinite or `"nan"`, road no reported actor covers counts as empty; a
+negative one reads as 0.
 
 A bare `NaN`/`Infinity` token is not JSON and is refused. The Python policy
 (`stl_driver.policy`) never writes one: it leaves out an actor with a
@@ -212,7 +219,10 @@ a turn's indicator takes the place of),
 when the road cuts it back), `pass_widen_m` (how far a stalled pass has
 widened its shift), `pass_way_blocked` (a pass the passing rules call for waits for
 traffic in the way round), with it `pass_horizon_s` and `pass_back_m` (how
-long and how far ahead the way round was looked over), `lane_change_m`
+long and how far ahead the way round was looked over) and, with an
+`actor_range_m`, `pass_sight_needed_m` and `pass_sight_range_m` (how far
+ahead the way round has to be seen, and how far road users are reported),
+`lane_change_m`
 (the move across still to make, when 0.5 m or more), `lane_change_held`,
 `junction_ahead_m` and `junction_exit_m` -- each set exactly when the Python
 policy sets it.

@@ -1018,3 +1018,32 @@ def test_the_sessions_timing_is_lent_to_a_policy_this_run_serves(
     served["policy"] = object()
     lend(DriverClientConfig(policy="x:Y"), "s3", 0.1, 0.05)
     assert lent == [("s1", 0.1, 0.05)]
+
+
+def test_the_actor_range_is_lent_to_a_policy_this_run_serves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """How far road users are reported is lent as the session's timing is:
+    to a policy the run serves itself that takes it, by session (stl_driver
+    holds a pass while the way round needs to see farther; #3721); to no
+    other, which counts the road beyond as empty, as before."""
+    from autoware_carla_scenario.driver import egodriver_client  # noqa: PLC0415
+
+    lent: list = []
+
+    class Taking:
+        def lend_actor_range(self, uuid: str, range_m: float) -> None:  # noqa: D102
+            lent.append((uuid, range_m))
+
+    served: dict[str, object] = {"policy": Taking()}
+    monkeypatch.setattr(
+        egodriver_client, "_policy", lambda spec, settings=None: served["policy"]
+    )
+    served_config = DriverClientConfig(policy="x:Y")
+    client = egodriver_client.EgoDriverGrpcClient(served_config)
+    client.lend_actor_range("s1", 250.0)
+    assert lent == [("s1", 250.0)]
+    egodriver_client._lend_actor_range(DriverClientConfig(), "s2", 250.0)
+    served["policy"] = object()
+    egodriver_client._lend_actor_range(served_config, "s3", 250.0)
+    assert lent == [("s1", 250.0)]

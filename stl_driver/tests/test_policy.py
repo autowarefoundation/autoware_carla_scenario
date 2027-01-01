@@ -1216,6 +1216,57 @@ def test_any_non_finite_number_left_fails_readably(policy, monkeypatch):
         policy.drive(context(route=straight_route(), uuid=fresh(policy, "leak")))
 
 
+def _step_inputs(policy: EgoPolicy, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """The step inputs *policy*'s core is given from here on, as JSON reads them."""
+    seen: list[dict[str, Any]] = []
+    real = policy._memory
+
+    class Recording:
+        def __init__(self, driver: Any) -> None:
+            self._driver = driver
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._driver, name)
+
+        def step(self, text: str, road: Any = None) -> str:
+            seen.append(json.loads(text))
+            return self._driver.step(text, road)
+
+    monkeypatch.setattr(policy, "_memory", lambda *args: Recording(real(*args)))
+    return seen
+
+
+def test_the_lent_actor_range_is_given_to_the_core(monkeypatch):
+    """How far the runtime reports road users (`EgoPolicy.lend_actor_range`)
+    is each step's ``actor_range_m``, while it reports them (#3721): a
+    session lent none, or an infinite range, gives none, and the range
+    goes with the session."""
+    policy = EgoPolicy()
+    seen = _step_inputs(policy, monkeypatch)
+    sessions = {
+        uuid: SessionState(uuid=uuid, seed=0, scene_id="t", cameras={})
+        for uuid in ("ranged", "unranged", "unbounded")
+    }
+    policy.lend_actor_range("ranged", 250.0)
+    policy.lend_actor_range("unbounded", math.inf)
+    for session in sessions.values():
+        policy.on_session_start(session)
+    report = CarlaRendererData()
+    for uuid in sessions:
+        policy.drive(context(route=straight_route(), renderer_data=report, uuid=uuid))
+    assert [step.get("actor_range_m") for step in seen] == [250.0, None, None]
+    assert policy.lent_actor_range("ranged") == 250.0
+    # Without a report of the road users, there is no range to give.
+    policy.drive(context(route=straight_route(), uuid="ranged"))
+    assert "actor_range_m" not in seen[-1]
+    policy.on_session_close(sessions["ranged"])
+    assert policy.lent_actor_range("ranged") is None
+    for bad in (-1.0, math.nan):
+        with pytest.raises(ValueError, match="actor range must not be negative"):
+            policy.lend_actor_range("ranged", bad)
+    assert policy.lent_actor_range("ranged") is None
+
+
 # ---------------------------------------------------------------------------
 # Signalling at the usual traffic-law timings
 # ---------------------------------------------------------------------------

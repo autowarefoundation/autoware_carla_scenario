@@ -1262,12 +1262,43 @@ pass while its centre is within about `54 m + 12.5 s x its speed`: 154 m at
 asserts these).  A blocked pass reports the time as `pass_horizon_s` and
 how far ahead the ego is back in its lane as `pass_back_m`.
 
-The check sees only the road users the runtime reports, and the driver is
-not told how far that is: road it cannot see counts as empty.  The
-runtime's `actor_horizon_m` (150 m by default, less with `actor_sensors`)
-covers the distance above only for oncoming traffic slower than about
-7.5 m/s; a faster car beyond it is not held for, and can still meet the ego
-in the oncoming lane (#3721).
+The check sees only the road users the runtime reports, so road it cannot
+see is not taken for empty (#3721).  The runtime says how far it reports
+them (`actor_range_m`: its `actor_horizon_m`, 250 m by default, or, with
+`actor_sensors`, the longest range of a sensor whose view takes in the
+forward axis, capped by `actor_horizon_m`), and the road beyond may hold a
+car coming the other way that nothing reports.  So the pass also waits
+while the way round needs to see farther than that: while a car just beyond
+the range -- its centre there, 5 m long -- coming at the posted speed limit
+would come within the clearance of the band's far end before the time
+looked over is up.  That is the band's reach, the clearance and half the
+car, plus the time looked over times the limit: from rest just behind a
+parked car, with the default settings, about `54 m + 12.5 s x limit`, 228 m
+at 13.9 m/s and 158 m at 8.33 m/s.  Where the road gives no limit (0,
+unknown), unseen traffic is reckoned at the fastest the driver would itself
+go without one, its cruise speed or `default_speed_limit_mps` (13.9 m/s),
+whichever is faster: it gives traffic no less than it gives itself, and
+reckoning a slower car would let an unseen one at the usual urban limit
+meet the ego.  A blocked pass then reports how far the way round has to be
+seen as `pass_sight_needed_m` and how far road users are reported as
+`pass_sight_range_m`.  The distance is along the route from the ego's rig,
+where the range is a radius from the ego: on a bend the road beyond bends
+nearer, so the check errs towards waiting.
+
+The 250 m default lets a pass set out on a 50 km/h road from just behind the
+parked car, or rolling up to it at the cruise speed (about 231 m).  An ego
+that has come to a stop where a pass from rest still takes its whole shift
+on (`hold_back_m`, about 24 m behind the car's rear) needs about 268 m at
+13.9 m/s: there it does not set out on a 50 km/h road unless the runtime
+reports farther (an `actor_horizon_m` of 270 m or more); at 8.33 m/s it
+needs 189 m, and does.  A runtime that gives no range (a policy served in a process of
+its own, which the framework lends nothing) keeps the old behaviour: road
+no reported actor covers counts as empty.  Two gaps remain: the range is
+the runtime's reach, not what the parked car itself hides of the oncoming
+lane (`actor_occlusion` leaves such a car unreported, but the road behind
+it still counts as seen), and unseen traffic coming up behind is not
+reckoned with (the sensors' reduction looks forward; with the default
+all-round range, the band's reach ahead is always the longer).
 Meanwhile the ego keeps to its lane, the indicator on, behind the vehicle as
 far back as it follows a lead; and the shift ramps out from where the ego
 is, not from where the pass was first called for.  The plans alone did not

@@ -1062,8 +1062,11 @@ pub fn pass_back_m(
 /// may go: speeding up at the plan envelope's highest acceleration to
 /// `speed_tolerance_mps` over the target.
 ///
-/// Only road users the runtime reports are looked at: an oncoming one
-/// farther off than its actor range is not held for (`docs/RULES.md`).
+/// Only road users the runtime reports are looked at. Where the runtime
+/// says how far it reports them ([`Sight`]), the road beyond is not taken
+/// for empty: [`PassSweep::sight_needed_m`] is how far ahead the sweep has
+/// to see, and [`way_round_is_clear`] holds a pass that needs more
+/// (`docs/RULES.md`, #3721).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PassSweep {
     /// Station of the ego's rig now, and where it is back in its lane, m.
@@ -1112,6 +1115,54 @@ impl PassSweep {
         let ahead =
             crate::rollout::ramp_distance_m(self.speed0_mps, self.top_mps, self.accel_mps2, t_s);
         (self.station0_m + ahead).min(self.back_m)
+    }
+
+    /// How far ahead of the ego's rig, along the route, the road has to be
+    /// seen for this sweep to judge the way round, m: where an unseen road
+    /// user ([`UNSEEN_HALF_LENGTH_M`]) coming the other way at
+    /// `unseen_speed_mps` would have to be now not to come within
+    /// `collision_margin_m` of the band's far end ([`PassSweep::reach_m`]
+    /// and the ego's front) within [`PassSweep::horizon_s`]. One nearer is
+    /// forecast in the band, as a reported one would be, by
+    /// [`way_round_is_clear`].
+    ///
+    /// With the default settings, from rest just behind a parked car, it is
+    /// about `54 m + 12.5 s x unseen_speed_mps`: 228 m at 13.9 m/s.
+    pub fn sight_needed_m(&self, geometry: &PassGeometry, unseen_speed_mps: f64) -> f64 {
+        let far_m = self.reach_m(self.horizon_s) + geometry.ego_ahead_m;
+        far_m - self.station0_m
+            + geometry.collision_margin_m
+            + UNSEEN_HALF_LENGTH_M
+            + unseen_speed_mps.max(0.0) * self.horizon_s
+    }
+}
+
+/// Half the length of the road user [`PassSweep::sight_needed_m`] imagines
+/// just beyond the runtime's actor range, m: a 5 m car's. The range is
+/// reckoned to a road user's centre, as the runtime filters them
+/// (`actor_horizon_m`).
+pub const UNSEEN_HALF_LENGTH_M: f64 = 2.5;
+
+/// How far the runtime reports road users, and how fast one it does not
+/// report may come (#3721): the road beyond `range_m` is not known to be
+/// empty, so it may hold one coming the other way at `unseen_speed_mps`
+/// -- the posted limit, or, where the road gives none, the fastest the
+/// driver would itself go without one
+/// ([`StlDriverConfig::unseen_traffic_speed_mps`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sight {
+    /// How far from the ego road users are reported, m
+    /// (`StepInput::actor_range_m`).
+    pub range_m: f64,
+    /// How fast an unseen road user is taken to come, m/s.
+    pub unseen_speed_mps: f64,
+}
+
+impl Sight {
+    /// Whether the road `sweep` needs to see ([`PassSweep::sight_needed_m`])
+    /// is within the range.
+    pub fn covers(&self, sweep: &PassSweep, geometry: &PassGeometry) -> bool {
+        sweep.sight_needed_m(geometry, self.unseen_speed_mps) <= self.range_m
     }
 }
 
@@ -1244,6 +1295,12 @@ impl WayRound {
 /// `passing.oncoming_gap_m` further of it. `velocities` are the actors' velocities
 /// in the rig frame, in `actors`' order; `gone_round`, the obstacle a pass
 /// goes round, is not traffic.
+///
+/// With `sight`, how far the runtime reports road users, the way round is
+/// also not clear while the sweep needs to see farther than that
+/// ([`Sight::covers`]): the road beyond may hold a road user coming the
+/// other way that nothing reports (#3721). Without it, road no reported
+/// actor covers counts as empty.
 #[allow(clippy::too_many_arguments)]
 pub fn way_round_is_clear(
     actors: &[VehicleBox],
@@ -1255,7 +1312,11 @@ pub fn way_round_is_clear(
     sweep: &PassSweep,
     geometry: &PassGeometry,
     passing: &Passing,
+    sight: Option<&Sight>,
 ) -> bool {
+    if sight.is_some_and(|sight| !sight.covers(sweep, geometry)) {
+        return false;
+    }
     let band = WayRound::new(table, here_m, shift_m, sweep, geometry, 0.0)
         .with_oncoming_gap(passing.oncoming_gap_m);
     actors.iter().zip(velocities).all(|(a, v)| {

@@ -43,7 +43,9 @@ driver:
   send_actor_ground_truth: true
   # 0 falls back to CARLA's trigger volumes, which only report a light on arrival.
   traffic_light_sight_distance_m: 60.0
-  actor_horizon_m: 150.0
+  # How far other road users are reported; a policy this run serves is told it
+  # (with actor_sensors, the longest forward sensor's range, capped by this).
+  actor_horizon_m: 250.0
   # Sensors on the ego whose view limits the road users reported: one within the
   # horizon is reported only when one of them sees it (range and horizontal
   # FOV, mount in CARLA's convention).  [] reports every one in the horizon.

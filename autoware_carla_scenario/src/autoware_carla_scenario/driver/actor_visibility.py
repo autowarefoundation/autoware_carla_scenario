@@ -50,6 +50,7 @@ __all__ = [
     "ActorSensorConfig",
     "SensorView",
     "StaticBackground",
+    "reported_range_m",
     "visible_actors",
 ]
 
@@ -149,6 +150,15 @@ class ActorSensorConfig:
                 f"{error}"
             ) from error
 
+    @property
+    def sees_forward(self) -> bool:
+        """Whether this sensor's view takes in the ego's forward axis: its
+        field of view, centred on :attr:`yaw`, includes straight ahead."""
+        if self.horizontal_fov_deg >= 360.0:
+            return True
+        off_axis = abs(normalize_angle_rad(math.radians(self.yaw)))
+        return off_axis <= math.radians(self.horizontal_fov_deg) / 2.0
+
     def view(self, ego: Pose) -> "SensorView":
         """Where this sensor is and looks, in the local frame, on an ego at *ego*.
 
@@ -167,6 +177,28 @@ class ActorSensorConfig:
             range_m=self.range_m,
             z=float(mount.position[2]),
         )
+
+
+def reported_range_m(
+    horizon_m: float, sensors: Sequence[ActorSensorConfig] = ()
+) -> float:
+    """How far ahead of the ego road users are reported, m: the one range a
+    policy is told (``lend_actor_range``, #3721).
+
+    Without *sensors* it is *horizon_m* (``driver.actor_horizon_m``), the
+    circle road users are reported within.  With them, it is the longest
+    :attr:`~ActorSensorConfig.range_m` of a sensor whose view takes in the
+    forward axis (:attr:`~ActorSensorConfig.sees_forward`), capped by
+    *horizon_m*; 0 when none does.  Only forward, where the road ahead is
+    what a policy needs to know is clear; sensors looking aside or back
+    are left out, and so is where each is mounted (a metre or two) and what
+    hides one road user behind another (``driver.actor_occlusion``): the
+    range is how far the sensors reach, not what they see past.
+    """
+    if not sensors:
+        return float(horizon_m)
+    forward = [sensor.range_m for sensor in sensors if sensor.sees_forward]
+    return min(float(horizon_m), max(forward, default=0.0))
 
 
 @dataclass(frozen=True)

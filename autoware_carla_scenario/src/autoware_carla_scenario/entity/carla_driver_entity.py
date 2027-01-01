@@ -581,6 +581,12 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                     (self._planning_step_us or self._control_step_us) / _US_PER_S,
                     self._config.simulation_timestep_s,
                 )
+            # How far ahead road users are reported: road beyond it is
+            # unseen, not empty (#3721).
+            actor_range_m = self._config.actor_range_m
+            lend_range = getattr(self._client, "lend_actor_range", None)
+            if actor_range_m is not None and callable(lend_range):
+                lend_range(session_uuid, actor_range_m)
             self._client.start_session(
                 session_uuid,
                 str(self._map.name),

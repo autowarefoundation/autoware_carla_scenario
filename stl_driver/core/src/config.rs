@@ -1006,6 +1006,21 @@ impl StlDriverConfig {
         l.actor_reach_m.max(reach)
     }
 
+    /// How fast a road user the runtime does not report may come, m/s
+    /// ([`crate::passing::Sight`], #3721): the posted limit, when the road
+    /// gives one (`speed_limit_mps` positive and finite). Where it gives
+    /// none (0, unknown), the fastest this driver would itself go without a
+    /// limit -- its cruise speed or `default_speed_limit_mps`, whichever is
+    /// faster -- since the road is then taken to allow that: traffic is
+    /// given no less than the ego gives itself.
+    pub fn unseen_traffic_speed_mps(&self, speed_limit_mps: f64) -> f64 {
+        if speed_limit_mps.is_finite() && speed_limit_mps > 0.0 {
+            speed_limit_mps
+        } else {
+            self.top_speed_mps(None)
+        }
+    }
+
     fn top_speed_mps(&self, velocity_limit_mps: Option<f64>) -> f64 {
         let mut top = self
             .cruise_speed_mps
