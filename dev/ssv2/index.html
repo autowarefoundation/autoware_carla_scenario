@@ -2840,7 +2840,7 @@ import on a map waits for it to load.</p>
 </tr>
 <tr>
 <td><code>RelativeDistanceCondition</code></td>
-<td><code>entity_distance</code>: in the <code>lane</code> coordinate system along the road (<code>measure: lane</code>) -- longitudinal, with no <code>routingAlgorithm</code> (or <code>undefined</code>), signed as ssv2 reads it (<code>signed</code>: negative behind the triggering entity) and only to an entity in its lane (<code>in_its_lane</code>: ssv2 routes it without lane changes, so one in the lane beside has no distance); with another <code>routingAlgorithm</code>, unsigned in any lane, warned -- between the boxes with <code>freespace</code> (<code>edge_to_edge</code>: each box's reach along the way the triggering entity faces comes off, as for a <code>RelativeClearanceCondition</code>)</td>
+<td><code>entity_distance</code>: in the <code>lane</code> coordinate system along the road (<code>measure: lane</code>) -- longitudinal, with no <code>routingAlgorithm</code> (or <code>undefined</code>), signed as ssv2 reads it (<code>signed</code>: negative behind the triggering entity) and only to an entity in its lane (<code>in_its_lane</code>: ssv2 routes it without lane changes, so one in the lane beside has no distance); with another <code>routingAlgorithm</code>, unsigned in any lane, warned -- or with <code>relativeDistanceType: lateral</code> across the triggering entity's lane (<code>distance_type: LATERAL</code>: the target projected onto it, the difference of their offsets from its centreline; with no <code>routingAlgorithm</code> signed to the lane's left and only to an entity in its lane (<code>in_its_lane</code>), as for the longitudinal one; with another <code>routingAlgorithm</code>, unsigned in its lane or a lane beside, warned), between the boxes with <code>freespace</code> (<code>edge_to_edge</code>: each box's reach along the way the triggering entity faces, or across the lane, comes off, as for a <code>RelativeClearanceCondition</code>, clamped at 0 where the boxes overlap)</td>
 </tr>
 <tr>
 <td><code>TimeToCollisionCondition</code> to an <code>EntityRef</code></td>
@@ -3009,6 +3009,14 @@ import on a map waits for it to load.</p>
   free-space longitudinal or lateral distance is measured as the straight line
   from its box (warned of). A position off its lane's centre (<code>offset</code>) is
   measured to that point (<code>t</code>).</li>
+<li>A lateral <code>RelativeDistanceCondition</code> in the <code>lane</code> coordinate system is
+  read as the longitudinal one is: by ssv2's default routing (no
+  <code>routingAlgorithm</code>), which changes no lanes, it is the signed offset, the
+  lane's left positive (<code>signed</code>), and only to an entity in the triggering
+  entity's lane (<code>in_its_lane</code>): one in a lane beside has no route to it, so
+  no distance, and the condition does not hold. With another
+  <code>routingAlgorithm</code>, which may change lanes, it is measured unsigned in the
+  lane or a lane beside, and the conversion warns.</li>
 <li>A <code>RelativeClearanceCondition</code> is measured along the roads, in every lane of
   them, as ssv2 does without a <code>RelativeLaneRange</code>; one with a range is left
   out. Its <code>oppositeLanes</code>, which ssv2 reads and does not use, is not
@@ -3058,6 +3066,19 @@ import on a map waits for it to load.</p>
   spawns, as in the init phase, and a <code>dsLane</code> is left out (an
   error). So a <code>RelativeWorldPosition</code> during the run still lands where the
   reference started, not where it is as the action fires.</li>
+</ul>
+<p>Where the document measures less than ssv2 does:</p>
+<ul>
+<li>A lateral <code>RelativeDistanceCondition</code> in the <code>lane</code> coordinate system: ssv2
+  follows its route to the target as far as it goes; here the triggering
+  entity's lane is followed straight on only, within 200 m each way (and,
+  with another <code>routingAlgorithm</code>, a lane beside it) (<a href="../trajectory/">trajectory.md</a>), so a target in the oncoming lane, in
+  a lane reached only round the block, or on a road the lane turns off onto,
+  is not measured and the condition does not hold; nor is one where lanelets
+  overlap (a junction, where its turns merge into its exit, a fork's start)
+  and which the two are on is not known, nor one facing along no lane where
+  it is (a pedestrian crossing the road). With <code>freespace</code> the distance
+  between the boxes is clamped at 0 where they overlap across the lane.</li>
 </ul>
 <p>Beyond what ssv2 runs, the importer accepts a <code>RelativeLanePosition</code>:
 scenario_simulator_v2 does not implement it (its interpreter throws
@@ -3181,7 +3202,7 @@ lane. From there it drives the lanes it drives in ssv2.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 18:50:23 UTC"><span class="timeago" datetime="2027-01-01T18:50:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 18:50:23 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 21:41:27 UTC"><span class="timeago" datetime="2027-01-01T21:41:27+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 21:41:27 UTC">2027-01-01</span>
   </span>
 
     

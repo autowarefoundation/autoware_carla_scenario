@@ -2513,6 +2513,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#an-entity-distance-can-be-measured-across-the-lane" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An entity distance can be measured across the lane
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-path-through-a-junction-that-turns-round-is-a-u_turn" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3142,6 +3153,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#an-entity-distance-can-be-measured-across-the-lane" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An entity distance can be measured across the lane
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-path-through-a-junction-that-turns-round-is-a-u_turn" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3757,6 +3779,27 @@
 
 
 <h1 id="migrating">Migrating<a class="headerlink" href="#migrating" title="Permanent link">&para;</a></h1>
+<h2 id="an-entity-distance-can-be-measured-across-the-lane">An entity distance can be measured across the lane<a class="headerlink" href="#an-entity-distance-can-be-measured-across-the-lane" title="Permanent link">&para;</a></h2>
+<p><code>entity_distance</code> with <code>measure: lane</code> and <code>distance_type: LATERAL</code>
+(<code>EntityDistanceCondition(coordinate_system=LANE, distance_type=LATERAL)</code>)
+used to be refused, by the validator and when the condition was built. It is
+now measured: how far the target is across the subject's lane, the
+difference of their offsets from its centreline, signed to the lane's left
+with <code>signed</code> and between the boxes with <code>edge_to_edge</code>, where the lane is
+unambiguous -- not where lanelets overlap and disagree, as in a junction, at
+its exit or at a fork's start, nor for an entity facing along no lane where
+it is, as a pedestrian crossing the road (<a href="../trajectory/">trajectory.md</a>). An ssv2 lateral <code>RelativeDistanceCondition</code>
+in the <code>lane</code> coordinate system, which the import left out as unsupported,
+now imports as a condition that runs (#4524), as the longitudinal one does:
+with no <code>routingAlgorithm</code> signed and <code>in_its_lane</code> (only a target in the
+subject's lane itself, as ssv2 routes it without lane changes), with
+another unsigned in the lane or a lane beside, warned. <code>in_its_lane</code> across
+the lane measures only a target in the subject's lane, not one beside it.</p>
+<ul>
+<li><strong>Nothing to change</strong> in a document that validated before: the
+  combination was never accepted. Re-import an ssv2 scenario to gain the
+  condition it lost.</li>
+</ul>
 <h2 id="a-path-through-a-junction-that-turns-round-is-a-u_turn">A path through a junction that turns round is a <code>u_turn</code><a class="headerlink" href="#a-path-through-a-junction-that-turns-round-is-a-u_turn" title="Permanent link">&para;</a></h2>
 <p>A junction path's <code>turn</code> and a crossing pose's, a <code>cross:</code> anchor's and a
 Set Traffic Signal card's <code>route_turn</code> take <code>u_turn</code>, and the Turn at
@@ -4801,7 +4844,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 21:04:23 UTC"><span class="timeago" datetime="2027-01-01T21:04:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 21:04:23 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 21:41:27 UTC"><span class="timeago" datetime="2027-01-01T21:41:27+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 21:41:27 UTC">2027-01-01</span>
   </span>
 
     
