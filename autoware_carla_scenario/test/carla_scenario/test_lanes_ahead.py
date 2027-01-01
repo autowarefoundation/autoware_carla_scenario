@@ -172,7 +172,14 @@ class TestInOneLane:
         assert not in_one_lane(B2, A1, 200.0)
 
     def test_not_beyond_the_reach(self, loaded: None) -> None:
-        assert not in_one_lane(A1, A3, 60.0)
+        # Past the end of A1 (50 m): A2 begins there, A3 50 m on.
+        assert in_one_lane(A1, A2, 1.0)
+        assert not in_one_lane(A1, A3, 40.0)
+
+    def test_the_reach_is_from_the_lanelet_s_end(self, loaded: None) -> None:
+        """A vehicle near the end of a long lanelet reaches the next one."""
+        assert in_one_lane(A2, A3, 10.0)
+        assert in_one_lane(A3, A2, 10.0)
 
 
 # ---------------------------------------------------------------------------

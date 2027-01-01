@@ -221,6 +221,21 @@ class EntityDistanceCondition(CompositionCondition):
             field="distance", rule=rule, value=value, tolerance=tolerance
         )
 
+    def prepare(self, world: "carla.World") -> None:
+        """Build the map's routing graph now, before the run moves, rather
+        than on the first check that asks whether the two are in one lane
+        (*in_its_lane*): on a city map that takes tens of seconds."""
+        super().prepare(world)
+        if not self._in_its_lane:
+            return
+        from ...coordinate.map_manager import MapManager  # noqa: PLC0415
+
+        try:
+            MapManager.get_instance().routing_graph
+        except RuntimeError:
+            # No map: the condition reads nothing, as it would then.
+            pass
+
     def reset(self) -> None:
         """Forget where the two were last found along the route
         (:meth:`BaseCondition.reset`)."""

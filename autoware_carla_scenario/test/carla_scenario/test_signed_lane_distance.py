@@ -164,3 +164,29 @@ def test_the_validator_refuses_in_its_lane_off_the_road() -> None:
         ),
     )
     assert any("in_its_lane" in i.path for i in out.issues if i.severity == "error")
+
+
+def test_in_its_lane_builds_the_routing_graph_before_the_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from autoware_carla_scenario.coordinate.map_manager import MapManager
+
+    built: list[bool] = []
+
+    class _Manager:
+        @property
+        def routing_graph(self) -> object:
+            built.append(True)
+            return object()
+
+    monkeypatch.setattr(MapManager, "get_instance", classmethod(lambda cls: _Manager()))
+    condition = EntityDistanceCondition(
+        "ego",
+        "npc1",
+        0.0,
+        coordinate_system=DistanceCoordinateSystem.LANE,
+        in_its_lane=True,
+        label="x",
+    )
+    condition.prepare(object())  # type: ignore[arg-type]
+    assert built == [True]

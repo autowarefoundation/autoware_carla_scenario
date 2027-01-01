@@ -456,9 +456,11 @@ def lanelets_ahead(lanelet_id: int, distance_m: float) -> list[int]:
 
 def in_one_lane(source_id: int, target_id: int, distance_m: float) -> bool:
     """Whether a vehicle on one lanelet can reach the other without changing
-    lanes, either way, within *distance_m* (m) of the start of the one it
+    lanes, either way, within *distance_m* (m) of the end of the one it
     leaves from: :func:`lanelets_ahead` from each, so a target behind in the
-    same lane is in it too, and one in the lane beside is not.
+    same lane is in it too, and one in the lane beside is not.  Counted from
+    the lanelet's end, so a vehicle anywhere on a long lanelet reaches as far
+    past it as one at its start does.
 
     The test scenario_simulator_v2 makes before it measures a distance along
     the lane (a relative lanelet pose, routed without lane changes): two
@@ -468,9 +470,9 @@ def in_one_lane(source_id: int, target_id: int, distance_m: float) -> bool:
     """
     if source_id == target_id:
         return True
-    return target_id in lanelets_ahead(source_id, distance_m) or (
-        source_id in lanelets_ahead(target_id, distance_m)
-    )
+    return target_id in lanelets_ahead(
+        source_id, distance_m + lanelet_length(source_id)
+    ) or source_id in lanelets_ahead(target_id, distance_m + lanelet_length(target_id))
 
 
 def lanes_ahead_before_junction(lanelet_id: int, distance_m: float) -> list[int]:

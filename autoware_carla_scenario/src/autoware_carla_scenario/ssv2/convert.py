@@ -4102,7 +4102,7 @@ class _Translation:
             params["distance_type"] = distance_type
         elif distance_type == "LATERAL":
             raise Unsupported("a lateral distance along the lane")
-        else:
+        elif distance_type == "LONGITUDINAL":
             routing = self._safe_text(attr(body, "routingAlgorithm")) or "undefined"
             if routing == "undefined":
                 # As ssv2 measures along the lane, routed without lane changes:

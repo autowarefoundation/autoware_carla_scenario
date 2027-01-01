@@ -2065,3 +2065,12 @@ def test_a_distance_along_the_lane_by_the_shortest_route_is_unsigned() -> None:
     assert "signed" not in node.params
     assert "in_its_lane" not in node.params
     assert any("routed 'shortest'" in str(d) for d in c.diagnostics)
+
+
+def test_a_straight_line_distance_in_the_lane_frame_stays_unsigned() -> None:
+    """Only the longitudinal one is signed in ssv2 (it has no lane-frame
+    euclidean one at all)."""
+    c = _distance_along_the_lane(relativeDistanceType="euclidianDistance")
+    (node,) = _by_type(_fail_nodes(c), "entity_distance")
+    assert "signed" not in node.params
+    assert "in_its_lane" not in node.params
