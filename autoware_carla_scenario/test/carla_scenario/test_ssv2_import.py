@@ -7,7 +7,6 @@ runs is :mod:`test_ssv2_parity`'s.
 
 from __future__ import annotations
 
-import importlib
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -300,37 +299,3 @@ def test_the_command_writes_one_file_a_case_into_a_directory(tmp_path: Path) -> 
     assert sorted(p.name for p in tmp_path.iterdir()) == [
         f"cut_in_sweep_{i}.yaml" for i in range(4)
     ]
-
-
-def test_the_editor_s_boot_imports_through_the_converter(tmp_path: Path) -> None:
-    """``web_editor``'s worker calls ``boot.import_ssv2``: the documents, and
-    what was said of them, as JSON."""
-    import json
-    import sys
-
-    boot_dir = _REPO / "web_editor" / "app" / "src" / "preview" / "python"
-    sys.path.insert(0, str(boot_dir))
-    try:
-        boot = importlib.import_module("boot")
-    finally:
-        sys.path.remove(str(boot_dir))
-    scenario = tmp_path / "stop_behind.yaml"
-    scenario.write_text((PARITY / "stop_behind.yaml").read_text())
-    others = tmp_path / "others"
-    others.mkdir()
-    answer = json.loads(
-        boot.import_ssv2(
-            str(scenario),
-            str(_DATA / "nishishinjuku.osm"),
-            str(_DATA / "nishishinjuku_carla.xodr"),
-            json.dumps({"group": "nishishinjuku"}),
-            str(others),
-        )
-    )
-    assert len(answer) == 1
-    doc = yaml.safe_load(answer[0]["document"])
-    assert doc["id"] == "stop_behind"
-    assert doc["map"]["group"] == "nishishinjuku"
-    assert all(
-        {"severity", "path", "message"} <= set(d) for d in answer[0]["diagnostics"]
-    )

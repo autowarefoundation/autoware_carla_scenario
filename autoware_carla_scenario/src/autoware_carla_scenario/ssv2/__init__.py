@@ -8,13 +8,15 @@ among them -- into :class:`~autoware_carla_scenario.authoring.models.ScenarioDoc
 documents, which ``scenario-document`` validates and exports as scenario
 packages and the Scenario Editor edits (``scenario-document import-ssv2``;
 ``docs/ssv2.md``).  Pure Python over the framework's own Lanelet2 binding, so
-the editor runs the same code in the browser.
+the editor runs the same code in the browser (:mod:`.editor`: its import,
+on a map it keeps between imports).
 """
 
 from .convert import (
     DEFAULT_TIMEOUT_S,
     Conversion,
     Diagnostic,
+    LoadedMap,
     MapFiles,
     convert,
     convert_source,
@@ -27,6 +29,7 @@ __all__ = [
     "DEFAULT_TIMEOUT_S",
     "Conversion",
     "Diagnostic",
+    "LoadedMap",
     "MapFiles",
     "Packages",
     "SourceScenario",

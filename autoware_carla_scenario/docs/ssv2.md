@@ -53,6 +53,13 @@ or drop the scenario with its catalogs (and, if you like, the map's `.osm` and
 `.xodr`) on the editor. The converter runs in the preview's Python worker. Each
 document opens as a draft, and a dialog lists what the conversion said of each.
 
+Several scenarios dropped together, or a folder of them (**Drafts → Import ssv2
+folder…**), are converted in one go, each with the catalogs among them; a
+distribution is converted with the scenario it names. A scenario that cannot
+be converted is listed with the reason, and the others still are. The worker
+keeps the map it read for the next import on the same map, so only the first
+import on a map waits for it to load.
+
 ## What it converts
 
 | ssv2 | document |

@@ -10,11 +10,13 @@
 
 import { inflate } from "../map/bytes";
 import { PROJECTOR_FILE } from "../map/coords";
+import type { Ssv2Job } from "../ssv2/files";
 import { type BootModule, callBoot } from "./boot";
 import { type BundleManifest, pyodideLocation } from "./bundle";
 import { DERIVED_BUDGET_BYTES, DerivedCache, type IdbFS } from "./derivedCache";
 import bootPy from "./python/boot.py?raw";
 import grpcStubPy from "./python/grpc_stub.py?raw";
+import { IMPORT_DIR, writeSsv2Import } from "./ssv2Import";
 import type { PreviewResult } from "./types";
 
 export type WorkerRequest =
@@ -54,22 +56,24 @@ export type WorkerRequest =
       before: Record<string, string>;
     }
   | {
-      /** Convert a scenario_simulator_v2 scenario into documents
-       *  (boot.import_ssv2), on the map given. */
+      /** Convert scenario_simulator_v2 scenarios into documents, all in one
+       *  call (boot.import_ssv2), on the map given, which the worker keeps
+       *  for the next import on it (autoware_carla_scenario.ssv2.editor). */
       type: "import_ssv2";
       id: number;
       wheels: string;
-      /** The scenario's file name and text. */
-      name: string;
-      scenario: string;
-      /** The files it may name besides itself (catalogs, a distribution's
-       *  scenario), by file name. */
-      others: Record<string, string>;
+      /** The batch's OpenSCENARIO files (scenarios, catalogs), by file name. */
+      files: Record<string, string>;
+      /** The scenarios to convert, each with the files it may name. */
+      jobs: Ssv2Job[];
       osm: ArrayBuffer;
       xodr: string;
       projector: string | null;
       /** The documents' map block: its group and name, or file names. */
       map: Record<string, string>;
+      /** The editor's key for the map (`sourceKey`): with the files'
+       *  content, what the map kept is kept by. */
+      mapKey: string;
     }
   | {
       /** Convert the last run's log again, its lights' labels shown or not. */
@@ -103,7 +107,8 @@ export type WorkerResponse =
   | {
       type: "imported";
       id: number;
-      /** boot.import_ssv2's JSON: the documents and what was said of each. */
+      /** boot.import_ssv2's JSON: per scenario, its documents and what was
+       *  said of each, or its error. */
       conversions: string;
     }
   | { type: "recording"; id: number; recording: Uint8Array }
@@ -284,40 +289,17 @@ async function compare(req: Extract<WorkerRequest, { type: "compare" }>) {
   return callBoot(py, boot, "compare", dir, "/preview/run");
 }
 
-const IMPORT_DIR = "/import";
-
 async function importSsv2(
   req: Extract<WorkerRequest, { type: "import_ssv2" }>,
   progress: (m: string) => void,
 ) {
-  const { py } = await ensure(req.wheels, progress, true);
-  const boot = (await ready)?.boot as PyProxyModule;
+  const { py, boot } = await ensure(req.wheels, progress, true);
   clearDir(py, IMPORT_DIR);
-  py.FS.mkdirTree(`${IMPORT_DIR}/others`);
-  py.FS.mkdirTree(`${IMPORT_DIR}/maps`);
-  for (const name of [req.name, ...Object.keys(req.others)]) {
-    if (name.includes("/")) throw new Error(`not a file name: ${name}`);
-  }
-  for (const [name, text] of Object.entries(req.others)) {
-    py.FS.writeFile(`${IMPORT_DIR}/others/${name}`, text);
-  }
-  py.FS.writeFile(`${IMPORT_DIR}/${req.name}`, req.scenario);
-  py.FS.writeFile(`${IMPORT_DIR}/maps/map.osm`, await inflate(req.osm));
-  py.FS.writeFile(`${IMPORT_DIR}/maps/map.xodr`, req.xodr);
-  if (req.projector !== null)
-    py.FS.writeFile(`${IMPORT_DIR}/maps/${PROJECTOR_FILE}`, req.projector);
-  progress("Converting the scenario…");
+  const args = writeSsv2Import(py.FS, { ...req, osm: await inflate(req.osm) });
+  const n = req.jobs.length;
+  progress(n === 1 ? "Converting the scenario…" : `Converting ${n} scenarios…`);
   log = [];
-  return callBoot(
-    py,
-    boot,
-    "import_ssv2",
-    `${IMPORT_DIR}/${req.name}`,
-    `${IMPORT_DIR}/maps/map.osm`,
-    `${IMPORT_DIR}/maps/map.xodr`,
-    JSON.stringify(req.map),
-    `${IMPORT_DIR}/others`,
-  );
+  return callBoot(py, boot, "import_ssv2", ...args);
 }
 
 function message(e: unknown): string {
