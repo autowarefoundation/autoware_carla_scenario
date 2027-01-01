@@ -8469,12 +8469,12 @@
           "default": null,
           "options": [],
           "unit": "m",
-          "help": "The radius it turns at: turning round takes twice it across, so one wider than half the distance to the opposite lane's centre is refused (no three-point turn).  Leave empty for the largest that fits: a half circle between the two centrelines.",
+          "help": "The radius it turns at, 1 m at least: turning round takes twice it across, so one wider than half the distance to the opposite lane's centre is refused (no three-point turn).  Leave empty for the largest that fits: a half circle between the two centrelines (kinematic: tighter than a real car turns).",
           "required": false,
           "place": "watched",
           "item_fields": [],
-          "minimum": null,
-          "exclusive_minimum": 0.0,
+          "minimum": 1.0,
+          "exclusive_minimum": null,
           "maximum": null
         },
         {

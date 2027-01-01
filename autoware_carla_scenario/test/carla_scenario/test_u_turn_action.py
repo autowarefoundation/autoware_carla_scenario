@@ -9,7 +9,16 @@ x axis (CARLA's, y flipped), each three 20 m lanelets long:
 * a **one-way** road at y = -50, eastbound only;
 * a road whose two directions a 2 m **median** parts, no lanelet across it
   (y = -100 and -94.5);
-* a road whose two directions share a **kerb** (y = -150 and -146.5).
+* a road whose two directions share a **kerb** (y = -150 and -146.5);
+* a road whose two directions a 2 m gap with a **fence** down it parts
+  (y = -250 and -244.5);
+* two-way **aisles** mapped as two lanelets over one another, one each way,
+  as the fixture map's car parks and driveways are: at y = -300 the
+  westbound one 0.5 m off the eastbound, at y = -350 right over it;
+* a **junction** lanelet, tagged ``turn_direction`` (y = -200).
+
+A lanelet's left bound is on its left as it goes: the westbound lane's is
+the middle line.
 
 With ``mirror`` the map is reflected across its x axis, so the opposite lane
 is on the right, as in left-hand traffic.  No CARLA server.
@@ -20,6 +29,8 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -34,6 +45,7 @@ from autoware_carla_scenario import UTurnAction
 from autoware_carla_scenario.action_state import ActionState
 from autoware_carla_scenario.actions.u_turn import (
     ARC_STEP_M,
+    MIN_RADIUS_M,
     u_turn_path,
 )
 from autoware_carla_scenario.authoring import registry
@@ -44,6 +56,7 @@ from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.conditions import ElapsedTimeCondition
 from autoware_carla_scenario.control_domain import ControlDomain
 from autoware_carla_scenario.coordinate.map_manager import MapManager
+from autoware_carla_scenario.coordinate.stacked import height_at
 from autoware_carla_scenario.entity.registry import (
     register_entity,
     register_pedestrian_entity,
@@ -51,10 +64,21 @@ from autoware_carla_scenario.entity.registry import (
 )
 
 from .test_reverse_action import _LitActor, _LitEntity
+from autoware_carla_scenario.trajectory.relative_lane import (
+    _centreline,
+    _heading_at,
+    _length,
+    _point_at,
+)
+
 from .test_routing_trajectory_action import _run
+
+_DATA = Path(__file__).resolve().parents[3] / "data"
 
 E0, E1, E2, W0, W1, W2 = 201, 202, 203, 211, 212, 213
 ONE_WAY, MEDIAN_E, MEDIAN_W, KERB_E, KERB_W = 301, 401, 402, 501, 502
+JUNCTION, FENCE_E, FENCE_W, AISLE_E, AISLE_W = 601, 701, 702, 801, 802
+AISLE2_E, AISLE2_W = 803, 804
 
 _LANE = {"type": "lanelet", "subtype": "road", "location": "urban", "one_way": "yes"}
 _LEFT = int(carla.VehicleLightState.LeftBlinker)
@@ -82,11 +106,11 @@ def _map(mirror: bool) -> Any:
             for i in range(len(whole) - 1)
         ]
 
-    def lane(lanelet_id: int, left: Any, right: Any) -> Any:
+    def lane(lanelet_id: int, left: Any, right: Any, **tags: str) -> Any:
         # Mirrored, the lane's left and right change places.
         if mirror:
             left, right = right, left
-        return Lanelet(lanelet_id, left, right, AttributeMap(_LANE))
+        return Lanelet(lanelet_id, left, right, AttributeMap({**_LANE, **tags}))
 
     lanelet_map = LaneletMap()
     thirds = [0.0, 20.0, 40.0, 60.0]
@@ -96,7 +120,7 @@ def _map(mirror: bool) -> Any:
     north = pieces(line(5.25, thirds, "road_border"))
     for i, (east, west) in enumerate(zip((E0, E1, E2), (W0, W1, W2))):
         lanelet_map.add(lane(east, middle[i], south[i]))
-        lanelet_map.add(lane(west, north[i].invert(), middle[i].invert()))
+        lanelet_map.add(lane(west, middle[i].invert(), north[i].invert()))
     whole = [0.0, 60.0]
     # One way.
     lanelet_map.add(
@@ -109,16 +133,57 @@ def _map(mirror: bool) -> Any:
     lanelet_map.add(
         lane(
             MEDIAN_W,
-            line(-92.75, whole, "road_border").invert(),
             line(-96.25, whole).invert(),
+            line(-92.75, whole, "road_border").invert(),
         )
     )
     # A kerb the two directions share.
     kerb = line(-148.25, whole, "curbstone")
     lanelet_map.add(lane(KERB_E, kerb, line(-151.75, whole, "road_border")))
     lanelet_map.add(
-        lane(KERB_W, line(-144.75, whole, "road_border").invert(), kerb.invert())
+        lane(KERB_W, kerb.invert(), line(-144.75, whole, "road_border").invert())
     )
+    # A junction lanelet.
+    lanelet_map.add(
+        lane(
+            JUNCTION,
+            line(-198.25, whole),
+            line(-201.75, whole),
+            turn_direction="straight",
+        )
+    )
+    # A 2 m gap with a fence down it.
+    lanelet_map.add(
+        lane(FENCE_E, line(-248.25, whole), line(-251.75, whole, "road_border"))
+    )
+    lanelet_map.add(
+        lane(
+            FENCE_W,
+            line(-246.25, whole).invert(),
+            line(-242.75, whole, "road_border").invert(),
+        )
+    )
+    lanelet_map.add(line(-247.25, whole, "fence"))
+    # Aisles, a lanelet each way over the same ground, each with bounds of
+    # its own (as the fixture map's are): one half a metre off the other's,
+    # and one right over it.
+    for east, west, y, shift in (
+        (AISLE_E, AISLE_W, -300.0, 0.5),
+        (
+            AISLE2_E,
+            AISLE2_W,
+            -350.0,
+            0.0,
+        ),
+    ):
+        lanelet_map.add(lane(east, line(y + 1.75, whole), line(y - 1.75, whole)))
+        lanelet_map.add(
+            lane(
+                west,
+                line(y - 1.75 + shift, whole[::-1]),
+                line(y + 1.75 + shift, whole[::-1]),
+            )
+        )
     return lanelet_map
 
 
@@ -227,15 +292,31 @@ class TestPath:
     def test_a_radius_too_wide_for_the_road_is_refused(self) -> None:
         with pytest.raises(
             ValueError,
-            match=r"radius_m=5 does not fit: the opposite lane's centreline is "
-            r"3\.50 m across.*largest that fits here is 1\.75 m.*three-point",
+            match=r"radius_m=5\.000 does not fit: the opposite lane's centreline "
+            r"is 3\.500 m across.*largest that fits here is 1\.750 m"
+            r".*three-point",
         ):
             u_turn_path((0.0, 0.0, 0.0), (0.0, 3.5, math.pi), radius=5.0)
 
-    @pytest.mark.parametrize("radius", [0.0, -1.0, math.nan, math.inf])
-    def test_a_radius_not_positive_is_refused(self, radius: float) -> None:
-        with pytest.raises(ValueError, match="finite and positive"):
+    @pytest.mark.parametrize("radius", [0.0, -1.0, 0.9, math.nan, math.inf])
+    def test_a_radius_under_the_least_is_refused(self, radius: float) -> None:
+        with pytest.raises(ValueError, match="finite and at least 1 m"):
             u_turn_path((0.0, 0.0, 0.0), (0.0, 3.5, math.pi), radius=radius)
+
+    def test_a_radius_a_hair_over_the_largest_is_taken_as_it(self) -> None:
+        largest = u_turn_path((0.0, 0.0, 0.0), (0.0, 3.5, math.pi)).radius
+        path = u_turn_path(
+            (0.0, 0.0, 0.0), (0.0, 3.5, math.pi), radius=largest * (1.0 + 5e-7)
+        )
+        assert path.radius == largest
+
+    def test_a_road_with_no_room_for_the_least_radius_is_refused(self) -> None:
+        with pytest.raises(
+            ValueError,
+            match=r"no room to turn round here \(the opposite lane's centreline "
+            r"is 1\.500 m across, needs >= 2\.000 m\); a three-point turn",
+        ):
+            u_turn_path((0.0, 0.0, 0.0), (0.0, 1.5, math.pi))
 
     def test_an_end_on_the_other_side_is_refused(self) -> None:
         with pytest.raises(ValueError, match="not to the left"):
@@ -248,6 +329,10 @@ class TestPath:
 
 
 class TestConstruction:
+    def test_a_radius_under_the_least_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="radius must be at least 1 m"):
+            UTurnAction("npc1", 2.0, radius=0.5)
+
     @pytest.mark.parametrize("value", [0.0, -1.0, math.nan, math.inf, True])
     @pytest.mark.parametrize("name", ["speed", "radius"])
     def test_a_speed_or_radius_not_positive_is_refused(
@@ -396,6 +481,43 @@ class TestRun:
         assert action.state is ActionState.COMPLETE
         assert actor.lights == _LOW_BEAM | _RIGHT
 
+    def test_it_turns_round_from_the_westbound_lane(self, loaded: None) -> None:
+        # Facing west (CARLA yaw 180) on W1: the eastbound lane is on its left.
+        for entity in _vehicle(30.0, 3.5, yaw=180.0):
+            actor = entity.actor
+            action = UTurnAction("npc1", 2.0, distance_after=0.0)
+            _run(action, actor, 0.5)
+            assert action.opposite is not None
+            assert (action.opposite.lanelet_id, action.opposite.side) == (
+                E1,
+                "left",
+            )
+            assert action.opposite.across == pytest.approx(3.5)
+            assert actor.lights == _LOW_BEAM | _LEFT
+            _run(action, actor, 4.0, start=0.5)
+            assert action.state is ActionState.COMPLETE
+            assert (actor.x, actor.y) == (
+                pytest.approx(30.0, abs=1e-3),
+                pytest.approx(0.0, abs=1e-3),
+            )
+            assert actor.yaw == pytest.approx(0.0, abs=1e-3)
+
+    def test_a_repeating_card_turns_it_back(self, car: _LitEntity) -> None:
+        actor = car.actor
+        action = UTurnAction("npc1", 2.0, distance_after=0.0, once=False)
+        seen: list[tuple[int, float]] = []
+        elapsed = 0.0
+        for _tick in range(160):
+            elapsed = _run(action, actor, 0.05, start=elapsed)
+            if action.opposite is not None and (
+                not seen or seen[-1][0] != action.opposite.lanelet_id
+            ):
+                seen.append((action.opposite.lanelet_id, actor.x))
+        # Across to the westbound lane, then back to the eastbound one,
+        # each run laid from where the last left it.
+        assert [lanelet for lanelet, _x in seen[:2]] == [W1, E1]
+        assert abs(actor.y) < 3.5 + 1e-3
+
     def test_in_left_hand_traffic_it_turns_right(self, mirrored: None) -> None:
         # Mirrored, the westbound lane is at map y -3.5 (CARLA +3.5).
         for entity in _vehicle(30.0, 0.0):
@@ -426,6 +548,18 @@ class TestRefusals:
             (-50.0, r"no lane running the other way.*one-way"),
             (-100.0, r"median 2\.00 m wide that no lanelet crosses"),
             (-150.0, r"a barrier .* parts lanelet 501"),
+            (-250.0, r"a barrier .* parts lanelet 701"),
+            (-200.0, r"lanelet 601 .* is in a junction.*mid-block"),
+            (
+                -300.0,
+                r"no room to turn round here: the opposite lane, lanelet 802, "
+                r"overlaps lanelet 801",
+            ),
+            (
+                -350.0,
+                r"no room to turn round here: the opposite lane, lanelet 804, "
+                r"overlaps lanelet 803",
+            ),
         ],
     )
     def test_a_road_it_cannot_turn_round_on_is_refused(
@@ -442,7 +576,7 @@ class TestRefusals:
 
     def test_a_radius_too_wide_is_refused_when_it_fires(self, car: _LitEntity) -> None:
         action = UTurnAction("npc1", 2.0, radius=5.0)
-        with pytest.raises(ValueError, match=r"radius_m=5 does not fit"):
+        with pytest.raises(ValueError, match=r"radius_m=5\.000 does not fit"):
             _run(action, car.actor, 0.05)
 
     def test_an_opposite_lane_that_ends_too_soon_is_refused(
@@ -453,16 +587,43 @@ class TestRefusals:
         with pytest.raises(ValueError, match=r"ends less than 31 m after the turn"):
             _run(action, car.actor, 0.05)
 
-    def test_a_vehicle_already_facing_the_other_way_is_refused(
+    @pytest.mark.parametrize(
+        "map_y, yaw, off",
+        [
+            # Across the road, either way.
+            (0.0, 90.0, 90),
+            (0.0, -90.0, 90),
+            # On the westbound lane facing east: the wrong way round.
+            (3.5, 0.0, 180),
+        ],
+    )
+    def test_a_vehicle_not_running_along_its_lane_is_refused(
+        self,
+        loaded: None,
+        map_y: float,
+        yaw: float,
+        off: int,
+    ) -> None:
+        for entity in _vehicle(30.0, map_y, yaw=yaw):
+            action = UTurnAction("npc1", 2.0)
+            with pytest.raises(
+                ValueError, match=rf"not running along its lane.*\({off} degrees off"
+            ):
+                _run(action, entity.actor, 0.05)
+
+    def test_a_road_narrower_than_the_vehicle_is_refused(
         self,
         loaded: None,
     ) -> None:
-        # On the westbound lane, facing west: its opposite lane is the
-        # eastbound one, a half turn away, so it turns; facing east on it
-        # (the wrong way round) there is nothing to turn.
-        for entity in _vehicle(30.0, 3.5, yaw=0.0):
+        # A 4 m wide vehicle needs the centrelines 4 m apart; they are 3.5.
+        for entity in _vehicle(30.0, 0.0):
+            entity.actor.bounding_box.extent.y = 2.0
             action = UTurnAction("npc1", 2.0)
-            with pytest.raises(ValueError, match="already faces"):
+            with pytest.raises(
+                ValueError,
+                match=r"no room to turn round here \(the opposite lane's "
+                r"centreline is 3\.500 m across, needs >= 4\.000 m\)",
+            ):
                 _run(action, entity.actor, 0.05)
 
     def test_a_pedestrian_is_refused(
@@ -557,6 +718,7 @@ class TestDocument:
             ({"speed_ms": 0.0}, "speed_ms"),
             ({"speed_ms": -1.0}, "speed_ms"),
             ({"speed_ms": 2.0, "radius_m": 0.0}, "radius_m"),
+            ({"speed_ms": 2.0, "radius_m": 0.5}, "radius_m"),
             ({"speed_ms": 2.0, "distance_after_m": -1.0}, "distance_after_m"),
         ],
     )
@@ -583,6 +745,68 @@ class TestDocument:
         assert cards["u_turn"]["actor_kinds"] == ["vehicle"]
         fields = {field["name"]: field for field in cards["u_turn"]["fields"]}
         assert fields["speed_ms"]["exclusive_minimum"] == 0.0
-        assert fields["radius_m"]["exclusive_minimum"] == 0.0
+        assert fields["radius_m"]["minimum"] == 1.0
         assert fields["radius_m"]["required"] is False
         assert fields["distance_after_m"]["minimum"] == 0.0
+
+
+# ---------------------------------------------------------------------------
+# On the fixture map
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def nishishinjuku() -> Iterator[MapManager]:
+    saved = MapManager._instance
+    MapManager.reset()
+    manager = MapManager.get_instance()
+    manager.initialize(_DATA / "nishishinjuku_carla.xodr", _DATA / "nishishinjuku.osm")
+    yield manager
+    MapManager._instance = saved
+
+
+def _in_the_middle_of(manager: MapManager, lanelet_id: int) -> Any:
+    """A fake vehicle half way along *lanelet_id*, facing along it."""
+    lanelet = manager.lanelet_map.laneletLayer[lanelet_id]
+    points = _centreline(lanelet)
+    s = _length(lanelet) / 2.0
+    x, y = _point_at(points, s)
+    z = height_at([(float(p.x), float(p.y), float(p.z)) for p in lanelet.centerline], s)
+    offset_x, offset_y = manager.mgrs_offset
+    transform = carla.Transform(
+        carla.Location(x=x - offset_x, y=-(y - offset_y), z=z - manager.z_offset),
+        carla.Rotation(yaw=-math.degrees(_heading_at(points, s))),
+    )
+    return SimpleNamespace(
+        get_transform=lambda: transform,
+        bounding_box=SimpleNamespace(extent=SimpleNamespace(x=2.4, y=1.0, z=0.9)),
+    )
+
+
+class TestOnTheFixtureMap:
+    @pytest.mark.parametrize(
+        "lanelet_id, opposite", [(124377, 124314), (1, 2), (124358, 124321)]
+    )
+    def test_an_aisle_mapped_a_lanelet_each_way_is_refused(
+        self, nishishinjuku: MapManager, lanelet_id: int, opposite: int
+    ) -> None:
+        MapManager._instance = nishishinjuku
+        action = UTurnAction("npc1", 2.0, distance_after=0.0)
+        with pytest.raises(
+            ValueError,
+            match=rf"no room to turn round here: the opposite lane, lanelet "
+            rf"{opposite}, overlaps lanelet {lanelet_id}",
+        ):
+            action._run_trajectory(_in_the_middle_of(nishishinjuku, lanelet_id))
+
+    def test_a_two_way_street_turns_round_at_a_radius_a_vehicle_keeps_to(
+        self, nishishinjuku: MapManager
+    ) -> None:
+        MapManager._instance = nishishinjuku
+        action = UTurnAction("npc1", 2.0, distance_after=0.0)
+        # The narrowest two-way street of the map the card accepts.
+        action._run_trajectory(_in_the_middle_of(nishishinjuku, 256))
+        assert action.opposite is not None and action.opposite.lanelet_id == 249
+        assert action.path is not None
+        assert action.path.radius >= MIN_RADIUS_M
+        assert action.opposite.across >= 2.0

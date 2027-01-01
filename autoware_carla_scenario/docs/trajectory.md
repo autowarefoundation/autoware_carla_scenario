@@ -1034,10 +1034,15 @@ The path is laid when the card fires:
   curvature is never more than `1 / radius`. With `radius_m` left out the
   radius is the largest that fits: on a straight road, a half circle whose
   diameter is the distance between the two centrelines (1.75 m between
-  3.5 m lanes). A smaller `radius_m` adds the straight leg; a larger one
-  does not fit, since turning round at a radius takes twice it across, and
-  is an error when the card fires, giving the largest radius that fits
-  there. There is no three-point turn;
+  3.5 m lanes). That default is kinematic: a real car turns no tighter than
+  about 5 m, so it could not make a 1.75 m turn round -- it would need a
+  three-point turn, which this card does not make. A smaller `radius_m`
+  adds the straight leg; a larger one does not fit, since turning round at
+  a radius takes twice it across, and is an error when the card fires,
+  giving the largest radius that fits there (a given radius within 1e-6 of
+  it, relative, is taken as it). No radius, given or the default, is under
+  1 m (`MIN_RADIUS_M`): a `radius_m` under it is a document error, and a
+  road where the largest that fits is under it has no room to turn round;
 - **after the turn** the vehicle goes on along the opposite lane's
   centreline, through the lanelets that follow, for `distance_after_m`.
 
@@ -1045,11 +1050,21 @@ When the card fires it is an error, saying why, for a vehicle
 
 - in a junction: this card turns round mid-block (a junction path's
   `turn: u_turn` is not supported yet);
+- not running along its lane: its heading more than 45 degrees
+  (`MAX_LANE_HEADING_DEG`) off its lane's -- one across the road, or the
+  wrong way round on it;
 - on a one-way road: no lane runs the other way beside it;
 - whose road's two directions are parted by a barrier (a `curbstone`,
   `road_border`, `fence`, `guard_rail` or `wall` linestring, as the bound
   they share or across the gap between them) or by a median wider than
   0.5 m (`MAX_OPPOSITE_GAP_M`) that no lanelet crosses;
+- whose opposite lanelet overlaps its own -- a two-way car-park aisle or
+  driveway mapped as two lanelets over one another, one each way, as the
+  fixture map has them -- or whose road leaves no room to turn round: the
+  two centrelines (measured from the point of the vehicle's own lane's
+  centreline abreast of it) less than the vehicle's width apart (its
+  bounding box's, else 2 m, `DEFAULT_VEHICLE_WIDTH_M`) or than twice
+  `MIN_RADIUS_M`;
 - already facing about the way the opposite lane goes (within 90 degrees);
 - whose `radius_m` does not fit, or whose opposite lane ends before
   `distance_after_m`.

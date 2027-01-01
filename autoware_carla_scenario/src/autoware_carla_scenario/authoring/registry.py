@@ -1769,16 +1769,18 @@ register_action_spec(
                 name="radius_m",
                 label="Turn radius",
                 kind="number",
-                exclusive_minimum=0.0,
+                # actions.u_turn.MIN_RADIUS_M: the registry imports no action.
+                minimum=1.0,
                 default=None,
                 required=False,
                 unit="m",
                 help=(
-                    "The radius it turns at: turning round takes twice it "
-                    "across, so one wider than half the distance to the "
-                    "opposite lane's centre is refused (no three-point "
-                    "turn).  Leave empty for the largest that fits: a half "
-                    "circle between the two centrelines."
+                    "The radius it turns at, 1 m at least: turning round "
+                    "takes twice it across, so one wider than half the "
+                    "distance to the opposite lane's centre is refused (no "
+                    "three-point turn).  Leave empty for the largest that "
+                    "fits: a half circle between the two centrelines "
+                    "(kinematic: tighter than a real car turns)."
                 ),
             ),
             FieldSpec(
