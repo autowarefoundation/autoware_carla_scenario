@@ -1112,7 +1112,8 @@ def test_an_entity_spawns_with_its_box_centre_where_ssv2_has_it(
     # offset from it in the entity's frame; the framework places the centre.
     tree = _base()
     npc = next(
-        o for o in tree["OpenSCENARIO"]["Entities"]["ScenarioObject"]
+        o
+        for o in tree["OpenSCENARIO"]["Entities"]["ScenarioObject"]
         if o["name"] == "npc"
     )
     npc["Vehicle"]["BoundingBox"]["Center"] = {"x": 2.0, "y": 0.5, "z": 0.75}
