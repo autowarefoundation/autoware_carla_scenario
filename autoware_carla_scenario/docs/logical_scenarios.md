@@ -1264,6 +1264,62 @@ from the ego to the same `route_pose`, e.g. `distance < 60`; a `despawn`
 card on `entity_distance` from the ego takes it out again once the ego is
 far enough away.
 
+### Placed against another entity: `relative_to`
+
+A **Spawn** or **Teleport** card can take its place from where another entity
+is when the card fires, not from a lanelet (#4525). `relative_to` names that
+entity and the place in one of two forms, OpenSCENARIO's:
+
+- **In its frame** (`RelativeObjectPosition`): `dx` metres ahead of its origin
+  along its heading (negative: behind), `dy` to its left (negative: right).
+- **Along its lane** (`RelativeLanePosition`): `ds` metres on along the lane it
+  is on (negative: back), `d_lane` lanes across (`+1` left, `-1` right, through
+  the routing graph's neighbours of the same direction), `offset` metres left
+  of that lane's centre. This is a relative trajectory vertex's arithmetic
+  ([Lane-relative vertices](trajectory.md#lane-relative-vertices)): at a fork,
+  the lane that turns least.
+
+`dyaw` (rad, counter-clockwise) turns the entity from the reference's heading
+in the first form, from its lane in the second. Without it, the entity faces
+the reference's heading or along its lane. A key left out is 0; a record with
+only `entity` is the entity's own place. A record gives the keys of one form,
+not both.
+
+```yaml
+# 20 s in, the obstacle is put 30 m ahead of the ego in its lane, wherever
+# the ego has got to by then.
+- id: block
+  type: teleport
+  actor: obstacle
+  trigger: {type: elapsed_time, params: {duration_seconds: 20}}
+  params: {relative_to: {entity: ego, ds: 30, d_lane: 0}}
+# A car enters 15 m behind the lead, half a metre to its left.
+- id: enter
+  type: spawn
+  actor: late
+  trigger: {type: elapsed_time, params: {duration_seconds: 5}}
+  params: {relative_to: {entity: lead, dx: -15, dy: 0.5}, speed_ms: 10.0}
+```
+
+`relative_to` takes the place of the card's lanelet, `s`, `t` and `heading`,
+and a Spawn card's `route_pose`. Leave the lanelet, `s`, `t` and `heading` at 0:
+the validator refuses a card that gives any of them as well, a record that
+names an entity the document does not have, or one that names the card's own
+entity. A selector may be named; if it picks the card's own entity as the card
+fires, the place is not resolved (below). A place in the entity's frame is put
+on the road surface under it.
+
+The reference is read the way a spawn placed against an entity reads it: where
+it stands as the card fires, or where a Spawn or Teleport card (or a
+`position`-mode path) put it earlier on that very tick, which the world shows
+only from the next one. If
+it is not in the scene then (not spawned yet, despawned, or hidden under the
+map), or the lane place is off the map (no lane that many lanes across, or the
+lane ends before `ds`), the place cannot be resolved, and a warning says why. A
+Teleport card then moves nothing. A Spawn card then brings its entity in where
+it was declared to spawn, as for any place of its own that cannot be resolved,
+and a prop is not added.
+
 ### A work zone on the route: the `construction_zone` card
 
 A **Construction Zone** card (`construction_zone`, or

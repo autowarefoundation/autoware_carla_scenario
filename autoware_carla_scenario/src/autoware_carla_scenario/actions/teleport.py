@@ -8,8 +8,15 @@ from typing import TYPE_CHECKING, Optional, Union
 
 from ..conditions.base import BaseCondition
 from ..constants import EGO_ROLE_NAME
-from ..coordinate.poses import Lanelet2Pose
+from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose
 from ..entity_role import EntityRole, canonical_role_name
+from ..trajectory.model import RelativeLanePose
+from ..trajectory.relative_to import (
+    RelativeObjectPose,
+    check_relative_to,
+    placed_against_itself,
+    relative_to_entity,
+)
 from .base import BaseAction, TickTiming
 
 if TYPE_CHECKING:
@@ -30,9 +37,23 @@ class TeleportAction(BaseAction):
     OpenSCENARIO's TeleportAction during a run; the place an entity starts at
     is its spawn's.  Instantaneous.
 
+    A place written against another entity (a card's ``relative_to``: a
+    :class:`~..trajectory.relative_to.RelativeObjectPose` in its frame, or a
+    :class:`~..trajectory.model.RelativeLanePose` along its lane) is resolved
+    when the action fires, from where that entity is then -- or, brought in
+    by a spawn or another teleport on that very frame, where it was put.
+    Once moved, it is read where it was put by a place written against it
+    later on the same frame.  While it is not in the
+    scene (not spawned yet, gone, or parked under the map), or the place
+    falls off the map, nothing is moved: said as a warning, as a place that
+    cannot be resolved is.
+
     Args:
         entity_name: ``role_name`` of the entity moved.
-        position: Where it is put, as a Lanelet2 pose.
+        position: Where it is put: a Lanelet2 pose, or a place relative to
+            another entity (its ``entity_ref``, which must be named and must
+            not be the entity moved), facing along its lane turned by its
+            ``yaw`` (a lane place) or the entity's heading turned by it.
         condition: When it is moved; ``None`` at once.
         timing: Tick phase.
         label: Human-readable identifier.
@@ -48,18 +69,20 @@ class TeleportAction(BaseAction):
     Raises:
         ValueError: For the ego, whose run is measured on the path it
             drives, or a blank *entity_name*; a *lane_offset_m* that is not
-            a finite number.
+            a finite number; a relative place against no entity, or against
+            the entity moved
+            (:func:`~..trajectory.relative_to.check_relative_to`).
     """
 
     _entity_name: str
-    _position: Lanelet2Pose
+    _position: Union[Lanelet2Pose, RelativeObjectPose, RelativeLanePose]
     _keep_speed: bool
     _lane_offset_m: Optional[float]
 
     def __init__(
         self,
         entity_name: Union[EntityRole, str],
-        position: Lanelet2Pose,
+        position: Union[Lanelet2Pose, RelativeObjectPose, RelativeLanePose],
         condition: Optional[BaseCondition] = None,
         timing: TickTiming = TickTiming.PRE_TICK,
         *,
@@ -73,6 +96,9 @@ class TeleportAction(BaseAction):
             raise ValueError(f"{label}: no entity to teleport")
         if canonical_role_name(role) == str(EGO_ROLE_NAME):
             raise ValueError(f"{label}: the ego cannot be teleported")
+        if isinstance(position, RelativeLanePose) and position.entity_ref is None:
+            raise ValueError(f"{label}: a place relative to an entity needs one named")
+        check_relative_to(label, role, position)
         super().__init__(label=label, condition=condition, timing=timing, once=once)
         self._entity_name = role
         self._position = position
@@ -96,18 +122,22 @@ class TeleportAction(BaseAction):
         """Move the entity to its place."""
         import typesafe_carla.carla as carla  # noqa: PLC0415
 
-        from ..coordinate.transform import to_carla_world  # noqa: PLC0415
         from ..trajectory.resolve import road_height  # noqa: PLC0415
         from ._trajectory_run import _entity_actor  # noqa: PLC0415
-        from .spawn import _LIFT_M, _put, standing_prop  # noqa: PLC0415
+        from .spawn import (  # noqa: PLC0415
+            _LIFT_M,
+            _put,
+            note_brought_in,
+            standing_prop,
+        )
 
         try:
-            place = to_carla_world(self._position)
+            x, y, hint, yaw = self._place(world)
         except (KeyError, ValueError) as exc:
             logger.warning("%s: no place to teleport to: %s", self.label, exc)
             return
-        surface = road_height(world)(place.x, place.y, place.z)
-        z = float(surface) if surface is not None else float(place.z)
+        surface = road_height(world)(x, y, hint)
+        z = float(surface) if surface is not None else hint
         actor = _entity_actor(self._entity_name)
         if actor is not None:
             found: "carla.Actor" = actor
@@ -115,13 +145,19 @@ class TeleportAction(BaseAction):
             if self._keep_speed:
                 velocity = found.get_velocity()
                 speed = math.hypot(float(velocity.x), float(velocity.y))
-            _put(world, found, place.x, place.y, z, place.yaw, speed)
+            put_z = _put(world, found, x, y, z, yaw, speed)
+            # Read by a place written against it later on this frame (another
+            # teleport's or a spawn's relative_to): the world shows where it
+            # was put only from the next tick on.
+            note_brought_in(
+                world, self._entity_name, CarlaWorldPose(x, y, put_z, yaw=yaw)
+            )
             logger.info(
                 "%s: '%s' teleported to (%.1f, %.1f) at %.1f m/s",
                 self.label,
                 self._entity_name,
-                place.x,
-                place.y,
+                x,
+                y,
                 speed,
             )
             self._keep_lane_offset(world)
@@ -136,17 +172,51 @@ class TeleportAction(BaseAction):
         standing: "carla.Actor" = prop
         standing.set_transform(
             carla.Transform(
-                carla.Location(x=place.x, y=place.y, z=z + _LIFT_M),
-                carla.Rotation(yaw=place.yaw),
+                carla.Location(x=x, y=y, z=z + _LIFT_M),
+                carla.Rotation(yaw=yaw),
             )
+        )
+        note_brought_in(
+            world, self._entity_name, CarlaWorldPose(x, y, z + _LIFT_M, yaw=yaw)
         )
         logger.info(
             "%s: prop '%s' teleported to (%.1f, %.1f)",
             self.label,
             self._entity_name,
-            place.x,
-            place.y,
+            x,
+            y,
         )
+
+    def _place(self, world: "carla.World") -> tuple[float, float, float, float]:
+        """CARLA ``(x, y, z, yaw_deg)`` of the place, *z* the height to read
+        the road under it near: a Lanelet2 pose's own; a relative place
+        resolved against where its entity is now.
+
+        Raises:
+            KeyError: For a lanelet the map does not have.
+            ValueError: For a place that cannot be resolved -- among them one
+                against an entity not in the scene.
+        """
+        from ..coordinate.transform import to_carla_world  # noqa: PLC0415
+
+        position = self._position
+        if isinstance(position, Lanelet2Pose):
+            place = to_carla_world(position)
+            return float(place.x), float(place.y), float(place.z), float(place.yaw)
+        from ..trajectory.relative_to import resolve_relative_to  # noqa: PLC0415
+        from .spawn import _BroughtInReferences  # noqa: PLC0415
+
+        if placed_against_itself(self._entity_name, position):
+            raise ValueError(
+                f"its reference picked '{self._entity_name}' itself this tick"
+            )
+        # As a spawn reads it: an entity brought in on this very frame where
+        # it was put, any other where it stands if it is in the scene.
+        reference = _BroughtInReferences(world)
+        x, y, z, yaw = resolve_relative_to(position, reference.pose)
+        if z is None:
+            z = reference.pose(relative_to_entity(position)).z
+        return x, y, float(z), yaw
 
     def _keep_lane_offset(self, world: "carla.World") -> None:
         """Give the vehicle moved the lane offset it keeps from here
