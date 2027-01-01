@@ -186,14 +186,14 @@ driver:
   policy_timestep_s: 0.1     # a positive multiple of the 0.05 s tick; others are refused
   image_quality: 90          # JPEG quality, a whole number in 1-100
   warmup_s: 0.0              # run-up onto the spawn pose; see "Warming up a policy"
-  route_horizon_m: 80.0
-  route_resolution_m: 2.0
+  route_horizon_m: 80.0      # the route runs out to and including it
+  route_resolution_m: 2.0    # its spacing: 80/2 is 41 points, the last at 80 m
   rear_axle_offset_m: null   # null: from the wheels, else the box
   send_ground_truth: false
   send_renderer_data: true       # CARLA ground truth: lights, traffic, speed limit
   send_actor_ground_truth: true
   traffic_light_sight_distance_m: 60.0
-  actor_horizon_m: 150.0
+  actor_horizon_m: 300.0
   actor_sensors: []          # see "Reporting only what the sensors see"
   actor_occlusion: false
   random_seed: null           # null: the run's seed (`seed`); else a whole number in 0..2**31 - 1
@@ -892,7 +892,7 @@ between. `driver.actor_sensors` narrows that to what the ego's sensors would see
 
 ```yaml
 driver:
-  actor_horizon_m: 150.0
+  actor_horizon_m: 300.0
   actor_sensors:
     - {logical_id: front, position_x: 2.0, position_z: 1.6, horizontal_fov_deg: 120.0, range_m: 120.0}
     - {logical_id: rear, position_x: -1.0, yaw: 180.0, horizontal_fov_deg: 90.0, range_m: 40.0}
@@ -930,6 +930,16 @@ actor hides another by its
 true box, whatever a [perception fault](#perception-faults) has the policy told of it;
 a fault then applies to what is seen as before. `actor_sensors: []`, the default,
 keeps the circle.
+
+A policy the run serves itself (`driver.policy`) is lent how far road users are
+reported, as one range (`lend_actor_range`; the egodriver contract carries none):
+`actor_horizon_m` (300 m by default), or, with `actor_sensors`, the longest
+`range_m` of a sensor whose field of view takes in straight ahead, capped by
+`actor_horizon_m` -- 0 when none does, and 0 with `send_actor_ground_truth: false`.
+Sensors looking aside or back, where each is mounted, and what `actor_occlusion`
+hides are left out: it is how far the sensors reach ahead. The STL driver reads road
+beyond it as unseen, not empty, and holds a pass while the way round needs to see
+farther (`stl_driver/docs/RULES.md`, passing; #3721).
 
 The live T4Scene (`driver.t4_scene`) leaves out the same road users, tick by
 tick: a row has no box for one the sensors did not see on that row's tick, as a
@@ -1382,7 +1392,11 @@ local frame and is converted to the rig frame before the controller tracks it.
 The route starts **level with the rig**: its first waypoint is the rear axle's
 projection onto the ego's lane, at rig `x` of about zero, not the actor origin's,
 which is `rear_axle_offset_m` further ahead. From there the waypoints follow the lane
-`route_resolution_m` apart, for `route_horizon_m`; where a lane splits between the
+`route_resolution_m` apart, out to and including `route_horizon_m` (80 m at 2 m is 41
+points, the last at 80 m; at 81 m, still the last at 80 m), the same count and reach
+along the ego's lane, along a route line, walked on past its end, or with the ego
+within a step of it -- unless the road itself ends sooner (a dead end, or a route to
+one of its `ego_stops`, below); where a lane splits between the
 rig and the actor origin, the route keeps to the lane the actor is on. At the very
 start of the road network, where no lane leads in, it starts at the actor origin's
 waypoint instead, so a policy should project the rig onto the route rather than assume

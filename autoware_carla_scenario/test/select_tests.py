@@ -15,8 +15,13 @@ record (``.github/workflows/ci.yml``):
   code that uses them instead.  Following whole modules would select nearly
   every test, as the package's ``__init__`` imports most of it.
 
-A test the record does not know runs.  A change whose reach is not known (a
-configuration or data file, the lock, a ``conftest.py``) runs every test, and
+- What is not Python is followed by who uses it: the run's configuration by the
+  tests that read it, stl_driver's Rust core by those that run stl_driver.
+
+A test the record does not know runs.  A test file with nothing to run is not even
+collected, as collecting the whole suite takes longer than most selections take to
+run: see :func:`_files_to_ignore`.  A change whose reach is not known (a
+map or another data file, the lock, a ``conftest.py``) runs every test, and
 so does a missing record.  What the selection still misses, the nightly run,
 which runs everything, catches.
 
@@ -31,6 +36,7 @@ import ast
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -62,7 +68,15 @@ _HERE = Path(__file__).resolve().parent
 
 _PACKAGE = "autoware_carla_scenario/src/"
 _TESTS = "autoware_carla_scenario/test/"
+#: The run's configuration.  The package's other YAML files may be read by a
+#: library that is not Python, unseen, or once for all tests, at import.
+_CONFIGURATION = f"{_PACKAGE}autoware_carla_scenario/examples/conf/"
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+#: The modules whose values are the same on every run of a test file's import.
+_INERT = {"__future__", "numpy", "pytest"} | (
+    sys.stdlib_module_names
+    - {"glob", "importlib", "inspect", "io", "os", "pathlib", "pkgutil", "subprocess"}
+)
 #: The ``.pth`` file that records the processes; it does nothing on its own.
 #: One a run: the tests of this module start a run within the run.
 _START_FILE = f"autoware_carla_scenario_record_process_{os.getpid()}.pth"
@@ -267,10 +281,13 @@ class Record:
                 self.durations[name] = duration or 0.0
                 if failed or duration is None:
                     self.failed.add(name)
+            #: The Git blob each file was.
+            self.blobs: dict[str, str] = {}
             prints: dict[int, tuple[str, frozenset[int]]] = {}
-            for key, filename, blob in connection.execute(
-                "SELECT id, filename, method_checksums FROM file_fp"
+            for key, filename, blob, name in connection.execute(
+                "SELECT id, filename, method_checksums, fsha FROM file_fp"
             ):
+                self.blobs[filename] = name
                 checksums = array("i")
                 checksums.frombytes(blob)
                 prints[key] = (filename, frozenset(checksums))
@@ -306,11 +323,19 @@ def _bound_names(statement: ast.stmt) -> set[str]:
     if isinstance(statement, (ast.ClassDef, *_FUNCTIONS)):
         return {statement.name}
     names = set()
+    # A comprehension's variables are its own: no other code sees them.
+    own = {
+        id(node)
+        for comprehension in ast.walk(statement)
+        if isinstance(comprehension, ast.comprehension)
+        for node in ast.walk(comprehension.target)
+    }
     for node in ast.walk(statement):
         if isinstance(node, (ast.ClassDef, *_FUNCTIONS)):  # Under an `if` or a `try`.
             names.add(node.name)
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-            names.add(node.id)
+            if id(node) not in own:
+                names.add(node.id)
     return names
 
 
@@ -358,6 +383,64 @@ def _changed_names(before: str, after: str) -> set[str]:
     """The constants and classes defined otherwise in *after*, or no longer."""
     old, new = _definitions(before), _definitions(after)
     return {name for name in old if old[name] != new.get(name)}
+
+
+#: Decorators that leave a method one which only its callers are changed by.
+_PLAIN_DECORATORS = {"property", "staticmethod", "classmethod", "override"}
+
+
+def _added_methods(before: str, after: str) -> dict[str, tuple[set[str], set[int]]]:
+    """The classes that differ in their methods alone: the names of those added,
+    and the lines of the class's method bodies, by class.
+
+    Not one with an added method that changes the class itself or may be called
+    unnamed: a special one, or one under another decorator.
+    """
+
+    def classes(source: str) -> dict[str, list[ast.ClassDef]]:
+        found: defaultdict[str, list[ast.ClassDef]] = defaultdict(list)
+        for statement in ast.parse(source).body:
+            if isinstance(statement, ast.ClassDef):
+                found[statement.name].append(statement)
+        return found
+
+    def rest(statement: ast.ClassDef) -> list[str]:
+        return [
+            ast.dump(part)
+            for part in (*statement.bases, *statement.keywords)
+            + (*statement.decorator_list, *statement.body)
+            if not isinstance(part, _FUNCTIONS)
+            and not (isinstance(part, ast.stmt) and _is_docstring(part))
+        ]
+
+    old = classes(before)
+    found: dict[str, tuple[set[str], set[int]]] = {}
+    for name, statements in classes(after).items():
+        if len(statements) != 1 or len(old.get(name, ())) != 1:
+            continue
+        [new], [former] = statements, old[name]
+        if rest(new) != rest(former):
+            continue
+        had = {part.name for part in former.body if isinstance(part, _FUNCTIONS)}
+        methods = [
+            part
+            for part in new.body
+            if isinstance(part, _FUNCTIONS) and part.name not in had
+        ]
+        if all(
+            not method.name.startswith("__")
+            and {ast.unparse(decorator) for decorator in method.decorator_list}
+            <= _PLAIN_DECORATORS
+            for method in methods
+        ):
+            lines = {
+                line
+                for part in new.body
+                if isinstance(part, _FUNCTIONS)
+                for line in range(part.body[0].lineno, (part.end_lineno or 0) + 1)
+            }
+            found[name] = ({method.name for method in methods}, lines)
+    return found
 
 
 def _names_in(nodes: Iterable[ast.AST]) -> Iterator[tuple[str, int]]:
@@ -438,9 +521,9 @@ class _Module:
 
 
 def _trace(
-    changed: dict[str, set[str]], modules: dict[str, _Module]
+    changed: dict[str, set[str]], sources: dict[str, str]
 ) -> dict[str, set[int]]:
-    """The lines, by file, that use the *changed* names (by defining file).
+    """The lines of *sources* that use the *changed* names (by defining file).
 
     A definition evaluated from one is changed as well: a dataclass that holds
     a changed one, a table of them, a subclass.  Line 0 is the module itself.
@@ -448,6 +531,12 @@ def _trace(
     lines: defaultdict[str, set[int]] = defaultdict(set)
     seen = {(file, name) for file, names in changed.items() for name in names}
     pending = list(seen)
+    # Parsing them all takes half a minute in CI: only those with the name are.
+    files_with: defaultdict[str, list[str]] = defaultdict(list)
+    for file, source in sources.items():
+        for word in set(re.findall(r"\w+", source)):
+            files_with[word].append(file)
+    modules: dict[str, _Module] = {}
 
     def add(file: str, name: str) -> None:
         if (file, name) not in seen:
@@ -456,7 +545,10 @@ def _trace(
 
     while pending:
         origin, name = pending.pop()
-        for file, module in modules.items():
+        for file in files_with.get(name, ()):
+            if file not in modules:
+                modules[file] = _Module(sources[file])
+            module = modules[file]
             spellings = {f".{name}"}
             # Bare, it is this module's only where it is defined or imported:
             # elsewhere it is another of the same name.
@@ -484,6 +576,11 @@ def _git(root: Path, *args: str) -> str:
     ).stdout
 
 
+def _is_driver_core(file: str) -> bool:
+    """Whether *file* is of stl_driver's Rust code, its tests' data included."""
+    return file.startswith(("stl_driver/core/", "stl_driver/python/"))
+
+
 def _runs_everything(file: str) -> str | None:
     """Why a change of *file* runs every test, or None."""
     name = file.rpartition("/")[2]
@@ -493,6 +590,10 @@ def _runs_everything(file: str) -> str | None:
         return f"{file} may change what the tests run on"
     if file.endswith((".py", ".md")):
         return None
+    if _is_driver_core(file):
+        return None  # Whoever runs it runs the Python around it.
+    if file.startswith(_CONFIGURATION) and file.endswith(".yaml"):
+        return None  # Hydra reads it, again for each test that composes it.
     if file.startswith((_PACKAGE, _TESTS, "data/", "stl_driver/")):
         return f"which tests {file} reaches is not recorded"
     return None
@@ -519,6 +620,34 @@ def _innermost(blocks: dict[int, tuple[int, int]], line: int) -> int | None:
     return min(inside)[1] if inside else None
 
 
+def _narrow_to_methods(
+    changed: dict[str, set[str]], befores: dict[str, str], sources: dict[str, str]
+) -> defaultdict[str, set[int]]:
+    """Put the added methods in place of the classes that only differ in those.
+
+    Such a method may override another: it changes what calls one of its name
+    does.  One nothing calls by name may be called all the same (``getattr``, a
+    library), and its class stays.  Return the lines of the classes replaced:
+    the tests that run a method of one may run the added one.
+    """
+    lines: defaultdict[str, set[int]] = defaultdict(set)
+    for file, names in changed.items():
+        if file not in sources:
+            continue
+        for name, (methods, body) in _added_methods(
+            befores[file], sources[file]
+        ).items():
+            if name in names and all(
+                any(re.search(rf"\.{method}\b", text) for text in sources.values())
+                for method in methods
+            ):
+                names.remove(name)
+                names |= methods
+                if methods:
+                    lines[file] |= body
+    return lines
+
+
 def affected_tests(root: Path, record: Record, base: str) -> set[str] | str:
     """The recorded tests the changes since *base* can break, or why all may be.
 
@@ -538,11 +667,16 @@ def affected_tests(root: Path, record: Record, base: str) -> set[str] | str:
 
     selected = (record.unrecorded & record.durations.keys()) | record.failed
     changed_names: dict[str, set[str]] = {}
+    befores: dict[str, str] = {}
     for file, letter in status.items():
         for test_file, names in record.reads.items():
             listed = letter in "AD" and os.path.dirname(file) in names
             if file in names or listed:
                 selected |= tests_of[test_file]
+        if _is_driver_core(file):
+            for module, tests in record.executed.items():
+                if module.startswith("stl_driver/"):
+                    selected |= tests.keys()
         if not file.endswith(".py"):
             continue
         after = (root / file).read_text() if letter != "D" else ""
@@ -551,19 +685,21 @@ def affected_tests(root: Path, record: Record, base: str) -> set[str] | str:
             if executed - current:
                 selected.add(test)
         selected |= tests_of[file]
-        if letter != "A" and (
-            names := _changed_names(_git(root, "show", f"{base}:{file}"), after)
-        ):
-            changed_names[file] = names
+        if letter != "A":
+            before = _git(root, "show", f"{base}:{file}")
+            if names := _changed_names(before, after):
+                changed_names[file] = names
+                befores[file] = before
 
     if changed_names:
-        modules: dict[str, _Module] = {}
         sources: dict[str, str] = {}
         for file in _git(root, "ls-files", "-z", "*.py").split("\0"):
             if file.startswith((_PACKAGE, _TESTS)) and (root / file).is_file():
                 sources[file] = (root / file).read_text()
-                modules[file] = _Module(sources[file])
-        for file, lines in _trace(changed_names, modules).items():
+        reached = _narrow_to_methods(changed_names, befores, sources)
+        for file, lines in _trace(changed_names, sources).items():
+            reached[file] |= lines
+        for file, lines in reached.items():
             known, blocks = _checksums(sources[file])
             using = {_innermost(blocks, line) for line in lines if line}
             for test, executed in record.executed[file].items():
@@ -574,9 +710,73 @@ def affected_tests(root: Path, record: Record, base: str) -> set[str] | str:
     return selected
 
 
+def _has_fixed_tests(source: str) -> bool:
+    """Whether the tests of a test file follow from its own *source*.
+
+    Those parametrized over what the framework or a file holds do not: a change
+    elsewhere adds to them.  What the parameters are made of is followed
+    through the file, by name.
+    """
+    tree = ast.parse(source)
+    outside = {"open", "__file__", "globals", "vars"}
+    made_of: defaultdict[str, set[str]] = defaultdict(set)
+    pending: list[str] = []
+
+    def names(node: ast.AST) -> set[str]:
+        return {found.id for found in ast.walk(node) if isinstance(found, ast.Name)}
+
+    for statement in tree.body:
+        for name in _bound_names(statement):
+            made_of[name] |= names(statement)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.partition(".")[0] not in _INERT:
+                    outside.add(alias.asname or alias.name.partition(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            if node.level or (node.module or "").partition(".")[0] not in _INERT:
+                outside.update(alias.asname or alias.name for alias in node.names)
+        elif isinstance(node, (ast.ClassDef, *_FUNCTIONS)):
+            if node.name == "pytest_generate_tests":
+                return False
+            made_of[node.name] |= names(node)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr == "parametrize":
+                pending += names(node)
+            elif node.func.attr == "fixture":
+                pending += names(node)
+    seen: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name not in seen:
+            seen.add(name)
+            pending += made_of.get(name, ())
+    return not seen & outside
+
+
+def _files_to_ignore(root: Path, record: Record, left_out: set[str]) -> list[str]:
+    """The test files with nothing to run: every recorded test is left out, and
+    there can be no other.
+
+    That is a file as it was when recorded, whose tests its source fixes.
+    """
+    blobs = {}
+    for entry in _git(root, "ls-files", "-s", "-z", _TESTS).split("\0")[:-1]:
+        details, file = entry.split("\t", 1)
+        blobs[file] = details.split()[1]
+    kept = {_file_of(test) for test in record.durations.keys() - left_out}
+    return sorted(
+        file
+        for file in {_file_of(test) for test in left_out} - kept
+        if blobs.get(file) == record.blobs.get(file, "")
+        and _has_fixed_tests((root / file).read_text())
+    )
+
+
 def write_selection(root: Path, directory: Path, base: str, output: Path) -> str:
     """Write the tests to leave out to *output*; return a summary of the choice."""
-    left_out: list[str] = []
+    left_out: set[str] = set()
+    ignored: list[str] = []
     try:
         record = Record(directory)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
@@ -586,25 +786,38 @@ def write_selection(root: Path, directory: Path, base: str, output: Path) -> str
         if isinstance(affected, str):
             summary = f"Running every test: {affected}."
         else:
-            left_out = sorted(record.durations.keys() - affected)
+            left_out = record.durations.keys() - affected
+            ignored = _files_to_ignore(root, record, left_out)
             total = sum(record.durations.values()) or 1.0
             kept = 1 - sum(record.durations[test] for test in left_out) / total
             summary = (
                 f"Running {len(record.durations) - len(left_out)} of the "
                 f"{len(record.durations)} recorded tests, {kept:.0%} of their "
-                "time, and those the record does not know."
+                "time, and those the record does not know; not collecting "
+                f"{len(ignored)} test files."
             )
-    output.write_text(json.dumps(left_out))
+    output.write_text(json.dumps({"tests": sorted(left_out), "files": ignored}))
     return summary
 
 
-def leave_out(config: pytest.Config, items: list[pytest.Item], selection: Path) -> None:
-    """Deselect the tests *selection* names."""
-    names = set(json.loads(selection.read_text()))
-    dropped = [item for item in items if item.nodeid in names]
-    if dropped:
-        config.hook.pytest_deselected(items=dropped)
-        items[:] = [item for item in items if item.nodeid not in names]
+class Selection:
+    """The pytest plugin that leaves out what the file at *path* names."""
+
+    def __init__(self, root: Path, path: Path) -> None:
+        content = json.loads(path.read_text())
+        self._tests = set(content["tests"])
+        self._files = {root / file for file in content["files"]}
+
+    def pytest_ignore_collect(self, collection_path: Path) -> bool | None:
+        return True if collection_path in self._files else None
+
+    def pytest_collection_modifyitems(
+        self, config: pytest.Config, items: list[pytest.Item]
+    ) -> None:
+        dropped = [item for item in items if item.nodeid in self._tests]
+        if dropped:
+            config.hook.pytest_deselected(items=dropped)
+            items[:] = [item for item in items if item.nodeid not in self._tests]
 
 
 if __name__ == "__main__":

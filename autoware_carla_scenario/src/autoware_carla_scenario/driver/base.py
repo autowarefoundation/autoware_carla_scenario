@@ -38,7 +38,7 @@ from ..seed import check_seed, check_whole_number
 from ..sensor.base import check_camera_settings
 from ..sensor.carla_camera import CarlaCameraSensorConfig, warn_of_frame_rate
 from ..sensor.carla_lidar import CarlaLidarSensorConfig
-from .actor_visibility import ActorSensorConfig
+from .actor_visibility import ActorSensorConfig, reported_range_m
 from .geometry import Pose, Trajectory
 from . import hdmap_files
 from .hdmap_files import MAP_FORMATS
@@ -561,10 +561,13 @@ class DriverClientConfig:
 
     route_horizon_m: float = 80.0
     """How far ahead the route sent to the policy extends, from its first
-    waypoint, which is level with the rig (the rear axle); positive."""
+    waypoint, which is level with the rig (the rear axle), out to and
+    including this: 80 m at 2 m is 41 points, the last at 80 m, with or
+    without a route line; positive."""
 
     route_resolution_m: float = 2.0
-    """Spacing between route waypoints; positive."""
+    """Spacing between route waypoints, from the first, level with the rig,
+    out to and including ``route_horizon_m``; positive."""
 
     rear_axle_offset_m: Optional[float] = None
     """Distance from the CARLA actor origin back to the rig origin.
@@ -614,11 +617,15 @@ class DriverClientConfig:
     stop from any ordinary speed.  Not negative.
     """
 
-    actor_horizon_m: float = 150.0
+    actor_horizon_m: float = 300.0
     """Radius within which other vehicles, pedestrians and props are reported to
     the policy (``renderer_data.actors``), measured in 3D from the ego; not
     negative (0 reports none).  A circle only: :attr:`actor_sensors` narrows it
-    to what the ego's sensors see."""
+    to what the ego's sensors see.  A policy this run serves is told the range
+    (:attr:`actor_range_m`).  300 m, so that the STL driver, which holds a pass
+    while the way round needs to see farther than that, can go round a parked
+    car on a 50 km/h road, from where it waits for the pass too (about 268 m;
+    #3721)."""
 
     actor_sensors: Tuple[ActorSensorConfig, ...] = ()
     """Sensors whose view limits the road users reported to the policy.
@@ -876,6 +883,25 @@ class DriverClientConfig:
                 f"cache, has no place: {exc}; set XDG_CACHE_HOME or "
                 "driver.map_dir, or driver.map_dir=false for no map"
             ) from exc
+
+    @property
+    def actor_range_m(self) -> Optional[float]:
+        """How far ahead of the ego road users are reported to the policy, m,
+        as one range (:func:`~.actor_visibility.reported_range_m`):
+        :attr:`actor_horizon_m`, or, with :attr:`actor_sensors`, the longest
+        range of a sensor that sees forward, capped by it.  0 without
+        :attr:`send_actor_ground_truth` (none reported); ``None`` without
+        :attr:`send_renderer_data` (no report at all).  It may be infinite.
+
+        The egodriver contract carries none, so it is lent to a policy this
+        run serves that takes it (``lend_actor_range``, stl_driver's: road
+        beyond it is unseen, not empty; #3721).
+        """
+        if not self.send_renderer_data:
+            return None
+        if not self.send_actor_ground_truth:
+            return 0.0
+        return reported_range_m(self.actor_horizon_m, self.actor_sensors)
 
     @property
     def t4_scene_history_rows(self) -> int:
@@ -1305,6 +1331,14 @@ class BaseEgoDriverClient(ABC):
         :meth:`start_session` opens it, as :meth:`lend_vehicle_type` lends
         the ego's blueprint (``lend_session_timing``, stl_driver's, which
         reckons the ego's response time from it). This one lends nothing.
+        """
+
+    def lend_actor_range(self, session_uuid: str, range_m: float) -> None:  # noqa: B027
+        """Tell the policy how far ahead of session *session_uuid*'s ego road
+        users are reported, m (:attr:`DriverClientConfig.actor_range_m`),
+        before :meth:`start_session` opens it, as :meth:`lend_session_timing`
+        lends its timing (``lend_actor_range``, stl_driver's: road beyond it
+        is unseen, not empty; #3721). This one lends nothing.
         """
 
     @abstractmethod

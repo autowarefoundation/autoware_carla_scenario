@@ -86,6 +86,77 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
   `partitions`, `authoring.registry.is_checked`, `web_guard`, `web_origin` and
   `serve_cli.add_bind_arguments` -- is removed with them.
 
+## The road ahead along the ego's lane ends at the horizon, one point more
+
+The route sent to the policy runs from level with the rig out to and
+including `driver.route_horizon_m`, a point every
+`driver.route_resolution_m`, however it is made, wherever the road goes
+that far (#3092; [the driver interface](driver_interface.md)). Along a route
+line, and past its end, it mostly already did (but see below); the plain walk along the ego's lane, used without a
+`route_to` the map can draw, stopped a step short: at the defaults (80 m,
+2 m) it sent 40 points, the last at 78 m, and now sends 41, the last at
+80 m, as the other paths do.
+
+- **Policies**: one that reads the route by count (a fixed-size input) gets
+  one more point along the ego's lane; one that reads it as a polyline sees
+  one step more road. The STL driver reads it as a polyline.
+- **Horizons that are not a whole number of steps**: the road walked on past
+  a route line's end could end up to a step past the horizon (at 81 m, 2 m
+  steps: 82 m); it now ends at the last whole step within it (80 m), as the
+  lane walk does.
+- **An ego within a step before a route line's end**: the end was sent as a
+  point of its own, off the step grid, and the horizon walked from it (at
+  80 m, 2 m steps: 42 points, the last at 81 m); the points now keep the
+  grid from the rig, 41 to 80 m.
+
+## `driver.actor_horizon_m` defaults to 300 m
+
+The road users a policy is told of (`renderer_data.actors`) are now those
+within 300 m of the ego by default, not 150 m
+([Reporting only what the sensors see](driver_interface.md#reporting-only-what-the-sensors-see)),
+and a policy the run serves itself (`driver.policy`) is lent the range
+(`lend_actor_range`). The STL driver no longer takes road beyond it for
+empty: it holds a pass while the way round needs to see farther
+(`stl_driver/docs/RULES.md`, passing; #3721). On a 50 km/h road that is
+about 228 m from just behind a parked car, and about 268 m from where the
+ego stops to wait for the pass: 150 m never covered either.
+
+- **A run on the defaults** reports road users out to 300 m. Only the actor
+  filter reads the horizon: the payload can hold more of them, and a policy
+  sees traffic, and oncoming cars in particular, sooner. The scenario hash
+  leaves `driver` out, so hashes are unchanged.
+- **To keep the old reach**, set `driver.actor_horizon_m: 150.0`. The STL
+  driver then holds most passes on roads faster than about 27 km/h, where
+  it used to set out blind to a car beyond 150 m.
+- **With `driver.actor_sensors`**, the range lent is the longest range of a
+  sensor whose view takes in straight ahead, capped by `actor_horizon_m`,
+  and 0 when none does (the STL driver then never passes). The horizon
+  still caps what the sensors report.
+- **A policy served in a process of its own** is lent nothing, as before:
+  the egodriver contract carries no range.
+
+## `crime_a_lat_req_mps2` and `crime_stn` read the road user's lateral offset and motion
+
+`crime_a_lat_req_mps2` (CriMe's ALatReq), and `crime_stn` derived from it,
+depended on TTC and the two road users' widths alone: CriMe 0.4 measures the
+lateral distance from the ego to itself, and the worker's turned frame
+zeroed the lateral velocity and acceleration (#3404). The worker now
+computes the formula CriMe cites (Jansson 2005, Sec. 5.3.8) with the other
+road user's offset from the ego and the lateral velocity and acceleration
+across the lane ([CommonRoad metrics](metrics.md#commonroad-metrics)), so
+the values change wherever the road user ahead is off the ego's line or
+moving across the lane.
+
+- **Off-centre**: a car stopped 30 m ahead of an ego at 10 m/s (TTC 2.55 s)
+  reads 0.55 m/s^2 centred, as before, but 0.18 m/s^2 1.2 m to either side
+  (it was 0.55): the ego steers clear on the near side.
+- **Moving across the lane**: drifting right at 0.3 m/s, the same car reads
+  0.32 m/s^2; one that leaves the ego's path by TTC (drifting right at
+  2 m/s) reads `0`.
+- **Conditions and sweeps**: a threshold on either metric, or a `max` read
+  over a run, may now hold on other frames; re-check results you compare
+  with earlier releases.
+
 ## A turn pocket before an intersection is outside the junction
 
 Autoware tags a turn pocket or turn-only lane before an intersection with

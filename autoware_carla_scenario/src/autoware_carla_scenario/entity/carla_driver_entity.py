@@ -427,8 +427,10 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             from ..route.active import is_ego_stop  # noqa: PLC0415
 
             stop = is_ego_stop(goal)
-            self._route_stop_s = float(goal.s) if stop else None
-            self._route_stop_offset_m = float(goal.t) if stop else 0.0
+            # A stop on a shoulder is pulled in to from the road beside it.
+            placed = _stop_on_a_road(goal) if stop else goal
+            self._route_stop_s = float(placed.s) if stop else None
+            self._route_stop_offset_m = float(placed.t) if stop else 0.0
             lanelet_ids = _route_lanelets(start, [*waypoints, goal])
             self._route_roads = None if lanelet_ids is None else _roads_of(lanelet_ids)
             self._route_lanelet_ids = lanelet_ids
@@ -581,6 +583,12 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
                     (self._planning_step_us or self._control_step_us) / _US_PER_S,
                     self._config.simulation_timestep_s,
                 )
+            # How far ahead road users are reported: road beyond it is
+            # unseen, not empty (#3721).
+            actor_range_m = self._config.actor_range_m
+            lend_range = getattr(self._client, "lend_actor_range", None)
+            if actor_range_m is not None and callable(lend_range):
+                lend_range(session_uuid, actor_range_m)
             self._client.start_session(
                 session_uuid,
                 str(self._map.name),
@@ -1844,6 +1852,14 @@ def _route_lanelets(
                 "Could not find the road beside the ego's start", exc_info=True
             )
         try:
+            # Stops on a shoulder are routed to abreast of them on the road.
+            via = [_on_a_road(pose, mm) for pose in via]
+            goal = _on_a_road(goal, mm)
+        except Exception:  # noqa: BLE001 -- routed to as given, as before
+            logger.debug(
+                "Could not find the road beside the ego's stops", exc_info=True
+            )
+        try:
             across = _across_at_once(origin, via[0] if via else goal, mm)
         except Exception:  # noqa: BLE001 -- routed as before, the change made later
             logger.debug("Could not route the ego across at once", exc_info=True)
@@ -1895,7 +1911,8 @@ def _on_a_road(origin: "Lanelet2Pose", mm: Any) -> "Lanelet2Pose":
     """*origin*, or, where the routing graph has no way on from its lanelet
     -- a road shoulder, which the traffic rules give no vehicle passage
     along -- the point abreast of it on the road lanelet beside it, which
-    the route then starts from.
+    the route then starts from (or goes through, or ends at), its ``t`` how
+    far left of that lanelet's centreline *origin* is.
 
     An ego that starts parked on a shoulder had no lane route to its goal
     at all: the road ahead took the first way at every fork, never ending
@@ -1906,6 +1923,12 @@ def _on_a_road(origin: "Lanelet2Pose", mm: Any) -> "Lanelet2Pose":
     :data:`_ONTO_THE_ROAD_M`, of those running the ego's way there (not
     the oncoming lane across a median shoulder); *origin* itself when there
     is none.
+
+    A goal on a shoulder -- pulling in there to stop -- had no route to it
+    either. The route ends abreast of it on the road; where the goal is a
+    place the ego stops (``route.ego_stops``), the road ahead eases over by
+    ``t`` into the shoulder to stop there (:func:`_road_ahead_line`, as at a
+    place to stop off the centreline).
     """
     import lanelet2  # noqa: PLC0415
 
@@ -1917,17 +1940,23 @@ def _on_a_road(origin: "Lanelet2Pose", mm: Any) -> "Lanelet2Pose":
         return origin
     here = layer[origin.lanelet_id]
     geometry = lanelet2.geometry
-    point = geometry.interpolatedPointAtDistance(
-        geometry.to2D(here.centerline), float(origin.s)
+    centre = geometry.to2D(here.centerline)
+    on_centre = geometry.interpolatedPointAtDistance(centre, float(origin.s))
+    tangent = _tangent(centre, float(origin.s))
+    t = float(getattr(origin, "t", 0.0) or 0.0)
+    point = type(on_centre)(
+        on_centre.x - t * math.sin(tangent), on_centre.y + t * math.cos(tangent)
     )
-    heading = _tangent(geometry.to2D(here.centerline), float(origin.s)) + float(
-        getattr(origin, "heading", 0.0) or 0.0
-    )
+    heading = tangent + float(getattr(origin, "heading", 0.0) or 0.0)
 
     def along(lanelet: Any) -> bool:
-        """Whether *lanelet* runs the ego's way where it is abreast of it."""
+        """Whether *lanelet* runs the ego's way where it is abreast of it --
+        and it is abreast of it: past either end the offset read off it
+        would be the distance to that end, not across."""
         line = geometry.to2D(lanelet.centerline)
         at = geometry.toArcCoordinates(line, point).length
+        if not -_ABREAST_M <= at <= geometry.length(line) + _ABREAST_M:
+            return False
         turn = _tangent(line, at) - heading
         return math.cos(turn) > 0.0
 
@@ -1950,10 +1979,22 @@ def _on_a_road(origin: "Lanelet2Pose", mm: Any) -> "Lanelet2Pose":
         beside, key=lambda lanelet: geometry.distance(geometry.to2D(lanelet), point)
     )
     line = geometry.to2D(road.centerline)
-    s = min(
-        max(geometry.toArcCoordinates(line, point).length, 0.0), geometry.length(line)
-    )
-    return Lanelet2Pose(lanelet_id=int(road.id), s=s)
+    arc = geometry.toArcCoordinates(line, point)
+    s = min(max(arc.length, 0.0), geometry.length(line))
+    return Lanelet2Pose(lanelet_id=int(road.id), s=s, t=float(arc.distance))
+
+
+def _stop_on_a_road(goal: "Lanelet2Pose") -> "Lanelet2Pose":
+    """*goal*, a place the ego stops, on the road the route ends on
+    (:func:`_on_a_road`): *goal* itself when it is on one, or the map cannot
+    say."""
+    from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+
+    try:
+        return _on_a_road(goal, MapManager.get_instance())
+    except Exception:  # noqa: BLE001 -- the stop as given, as before
+        logger.debug("Could not find the road beside the ego's stop", exc_info=True)
+        return goal
 
 
 def _tangent(line: Any, s: float) -> float:
@@ -1965,6 +2006,11 @@ def _tangent(line: Any, s: float) -> float:
     a = geometry.interpolatedPointAtDistance(line, min(max(s - 0.5, 0.0), length))
     b = geometry.interpolatedPointAtDistance(line, min(max(s + 0.5, 0.0), length))
     return math.atan2(b.y - a.y, b.x - a.x)
+
+
+#: How far (metres) past either end of a lanelet a point still counts as
+#: abreast of it (:func:`_on_a_road`): a lanelet's ends meet the next's.
+_ABREAST_M = 0.5
 
 
 #: How far (metres) off a shoulder the road lanelet its route starts from
