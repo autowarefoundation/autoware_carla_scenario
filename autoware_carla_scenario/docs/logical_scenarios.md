@@ -192,7 +192,9 @@ entities:
 ```
 
 **Lane segment** (`kind: lane`) -- a stretch of road between junctions (no
-lanelet with a `turn_direction` tag):
+junction lanelet: a lanelet with a `turn_direction` tag is one unless it runs
+abreast of an untagged lane, as a turn pocket does,
+[Turn pockets](odd.md#turn-pockets)):
 
 | Key | Values | Meaning |
 |-----|--------|---------|
@@ -209,7 +211,8 @@ lanelet with a `turn_direction` tag):
 | `speed_limit` | `{min, max}` (km/h) | The speed limit (Lanelet2's `speed_limit`) of every lanelet of the segment that has one; a lanelet without one holds any range. An ego that starts at a speed (`initial_speed_kmh`) needs a first segment with `speed_limit: {min: <that speed>}`: put on a slower road, it must brake to the limit at once. |
 
 **Junction segment** (`kind: junction`) -- the ego's way through a junction:
-one to four consecutive lanelets carrying `turn_direction`:
+one to four consecutive junction lanelets (carrying `turn_direction`, no
+turn pocket):
 
 | Key | Values | Meaning |
 |-----|--------|---------|
@@ -2282,7 +2285,8 @@ traffic rules refuse, `participant:vehicle=no` -- is never part of a match,
 not even a lone one:
 
 * lane segments cover non-junction lanelets, junction segments junction
-  lanelets (`turn_direction` tagged), so a lane segment always ends where the
+  lanelets (`turn_direction` tagged, with no untagged lane beside them: a
+  turn pocket before the junction is a lane segment's), so a lane segment always ends where the
   next junction begins;
 * segments meet at lanelet boundaries, except that a **first** lane segment may
   start part-way into its first lanelet and a **last** lane segment may end

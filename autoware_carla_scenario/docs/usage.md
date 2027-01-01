@@ -661,7 +661,8 @@ The walk-back steps onto a junction lanelet too, so a spawn
 the approach is shorter than that. A `lanelet_length` on the lanelet before
 the pick cannot rule this out where the approach is split into several short
 lanelets. `through_junction: false` keeps the walk-back off junction lanelets
-(those tagged `turn_direction`), along the straightest predecessor that is
+(those tagged `turn_direction`, but not a turn pocket beside an untagged lane:
+[Turn pockets](odd.md#turn-pockets)), along the straightest predecessor that is
 not one: a pick whose road before the line is clear of
 junctions for less than `offset` is dropped, so every case starts on the
 approach to its own junction; so is a pick whose walk forward would land on

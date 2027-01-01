@@ -13,7 +13,7 @@ combinations::
         - type: has_stop_line
         - type: has_traffic_light_stop_line
 
-    # Junction lanelet (has turn_direction tag)
+    # Junction lanelet (turn_direction tagged, no neighbour untagged)
     - type: is_junction
 
     # Traffic light on a junction — required for CARLA
@@ -60,7 +60,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Optional, cast
 
-from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet
+from ..lanelet_junction import is_junction_lanelet
 from ..value_text import shown
 
 if TYPE_CHECKING:
@@ -375,13 +375,64 @@ class HasTrafficLightStopLineConstraint(_StopLineConstraint):
         return frozenset({TRAFFIC_LIGHT})
 
 
+class _JunctionConstraint(Constraint):
+    """A constraint on the map's junction lanelets
+    (:func:`~..lanelet_junction.is_junction_lanelet`), which depend on a
+    lanelet's neighbours in the routing graph: a ``turn_direction``-tagged
+    turn pocket beside an untagged lane is no junction lanelet (#3083).
+
+    The IDs it matches are read when it is bound to a map
+    (:func:`_bind_set_level_constraints`, which :func:`find_matching_lanelets`
+    does), from the map's shared features
+    (:meth:`~..route.geometry.MapFeatures.is_junction`) -- the judgment route
+    search and the bindings read; :meth:`evaluate` before that raises.
+    """
+
+    def _matches(self, features: Any, lanelet: ConstLanelet) -> bool:
+        """Whether *lanelet* matches, on the map of *features*."""
+        raise NotImplementedError
+
+    def find_matching_ids(
+        self, lanelet_map: LaneletMap, routing_graph: Optional[RoutingGraph] = None
+    ) -> set[int]:
+        """The IDs of the lanelets that match."""
+        from ..route.geometry import map_features  # noqa: PLC0415
+
+        features = map_features(lanelet_map, routing_graph)
+        return {
+            int(each.id)
+            for each in lanelet_map.laneletLayer
+            if self._matches(features, each)
+        }
+
+    def _bind_set_level(
+        self, lanelet_map: LaneletMap, routing_graph: Optional[RoutingGraph]
+    ) -> None:
+        _cache_ids(self, self.find_matching_ids(lanelet_map, routing_graph))
+
+    def evaluate(self, lanelet: ConstLanelet) -> bool:
+        """Whether *lanelet* matches, on the map the constraint is bound to."""
+        try:
+            matched: set[int] = object.__getattribute__(self, "_cached_ids")
+        except AttributeError:
+            raise RuntimeError(
+                f"{type(self).__name__} reads the map's junction lanelets: bind "
+                "it to the map first (find_matching_lanelets does)"
+            ) from None
+        return int(lanelet.id) in matched
+
+
 @dataclass(frozen=True)
-class IsJunctionConstraint(Constraint):
+class IsJunctionConstraint(_JunctionConstraint):
     """Matches lanelets that are inside a junction (intersection).
 
     A lanelet is considered a junction lanelet when it has the
-    ``turn_direction`` attribute in its tags.  This is the standard
-    convention used in Lanelet2 maps for Autoware.
+    ``turn_direction`` attribute in its tags, the convention of Lanelet2
+    maps for Autoware, and neither of its neighbours lacks it: a turn pocket
+    or turn-only lane before the intersection, tagged for the blinker beside
+    an ordinary lane, is an approach lane, not a junction lanelet (#3083;
+    :func:`~..lanelet_junction.is_junction_lanelet`).  It reads the map the
+    constraint is bound to (:class:`_JunctionConstraint`).
 
     .. note::
 
@@ -399,15 +450,16 @@ class IsJunctionConstraint(Constraint):
     """
 
     type: str = "is_junction"
+    #: The IDs :meth:`find_matching_ids` found, which
+    #: :func:`_bind_set_level_constraints` caches before :meth:`evaluate`.
+    _cached_ids: set[int] = field(init=False, repr=False, compare=False)
 
-    def evaluate(self, lanelet: ConstLanelet) -> bool:
-        """Return ``True`` if *lanelet* has a ``turn_direction`` attribute
-        (:func:`~..lanelet_junction.is_junction_lanelet`)."""
-        return is_junction_lanelet(lanelet)
+    def _matches(self, features: Any, lanelet: ConstLanelet) -> bool:
+        return bool(features.is_junction(lanelet))
 
 
 @dataclass(frozen=True)
-class TurnDirectionConstraint(Constraint):
+class TurnDirectionConstraint(_JunctionConstraint):
     """Matches junction lanelets whose ``turn_direction`` tag has a given value.
 
     :class:`IsJunctionConstraint` asks whether the tag is there at all;  this
@@ -418,7 +470,10 @@ class TurnDirectionConstraint(Constraint):
 
     Autoware's Lanelet2 maps tag every lanelet inside a junction with
     ``turn_direction``: ``left``, ``right`` or ``straight``.  A lanelet
-    outside a junction carries no tag and never matches.
+    outside a junction never matches: one without the tag, and a turn pocket
+    before the junction tagged for the blinker, which is no junction lanelet
+    (:class:`IsJunctionConstraint`, #3083).  It reads the map the constraint
+    is bound to (:class:`_JunctionConstraint`).
 
     Pair it with :class:`HasTrafficLightStopLineConstraint` to keep to the
     signalised turns, which are the ones CARLA can map to a junction::
@@ -431,6 +486,9 @@ class TurnDirectionConstraint(Constraint):
     """
 
     value: str = "straight"
+    #: The IDs :meth:`find_matching_ids` found, which
+    #: :func:`_bind_set_level_constraints` caches before :meth:`evaluate`.
+    _cached_ids: set[int] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         valid = {"left", "right", "straight"}
@@ -439,11 +497,8 @@ class TurnDirectionConstraint(Constraint):
                 f"Unknown turn_direction {self.value!r}. Available: {sorted(valid)}"
             )
 
-    def evaluate(self, lanelet: ConstLanelet) -> bool:
-        """Return ``True`` if the lanelet turns the way this constraint says."""
-        if not is_junction_lanelet(lanelet):
-            return False
-        return str(lanelet.attributes[TURN_DIRECTION_TAG]) == self.value
+    def _matches(self, features: Any, lanelet: ConstLanelet) -> bool:
+        return bool(features.turn(lanelet) == self.value)
 
 
 @dataclass(frozen=True)
@@ -573,9 +628,9 @@ class HasAdjacentConstraint(Constraint):
     option makes the pocket the through lane's neighbour, and the through
     lane the pocket's.  A *fork* is another lanelet that follows one of the
     lanelet's predecessors, a *join* one that precedes one of its
-    successors; either counts when it is not a junction lanelet (no
-    ``turn_direction``: a movement through a junction is not a lane beside
-    another) and its centreline, a little way from the shared end, lies on
+    successors; either counts when it is not a junction lanelet
+    (:func:`~..lanelet_junction.is_junction_lanelet`: a movement through a
+    junction is not a lane beside another) and its centreline, a little way from the shared end, lies on
     that side of the lanelet's centreline, in the lanelet's own frame (the
     sign of ``t``).  It is off by default: a lane-change sweep must not pick
     a lane the routing graph cannot change out of, so only a sweep that asks
@@ -658,24 +713,28 @@ def _forks_beside(
     *lanelet* (:class:`HasAdjacentConstraint`'s ``include_forks``)."""
     for before in routing_graph.previous(lanelet):
         for sibling in routing_graph.following(before):
-            if _lies_beside(lanelet, sibling, True, left):
+            if _lies_beside(routing_graph, lanelet, sibling, True, left):
                 return True
     for after in routing_graph.following(lanelet):
         for sibling in routing_graph.previous(after):
-            if _lies_beside(lanelet, sibling, False, left):
+            if _lies_beside(routing_graph, lanelet, sibling, False, left):
                 return True
     return False
 
 
 def _lies_beside(
-    lanelet: ConstLanelet, other: ConstLanelet, from_start: bool, left: bool
+    routing_graph: RoutingGraph,
+    lanelet: ConstLanelet,
+    other: ConstLanelet,
+    from_start: bool,
+    left: bool,
 ) -> bool:
     """Whether *other*, sharing *lanelet*'s start (or its end), lies on that
     side of it near the shared end, by the sign of ``t`` in its frame."""
     import lanelet2.core
     import lanelet2.geometry
 
-    if other.id == lanelet.id or is_junction_lanelet(other):
+    if other.id == lanelet.id or is_junction_lanelet(other, routing_graph):
         return False
     points = [(float(p.x), float(p.y)) for p in other.centerline]
     if len(points) < 2:

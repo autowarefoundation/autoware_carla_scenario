@@ -31,6 +31,7 @@ from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose
 from ..coordinate.stacked import choose_lanelet, height_at, lanelets_at
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet
+from ..lanelet_junction import neighbour as _neighbour
 from .model import RelativeLanePose
 
 if TYPE_CHECKING:
@@ -354,22 +355,6 @@ def advance_along_lane(
 # ---------------------------------------------------------------------------
 
 
-def _neighbour(
-    routing_graph: RoutingGraph, lanelet: ConstLanelet, left: bool
-) -> Optional[ConstLanelet]:
-    """The lane to the *left* (or right) of *lanelet*, lane-changeable or not."""
-    # A lanelet is always true, so this is `left(...) or adjacentLeft(...)`.
-    if left:
-        changeable = routing_graph.left(lanelet)
-        if changeable is not None:
-            return changeable
-        return routing_graph.adjacentLeft(lanelet)
-    changeable = routing_graph.right(lanelet)
-    if changeable is not None:
-        return changeable
-    return routing_graph.adjacentRight(lanelet)
-
-
 def _gap(lanelet: Union[ConstLanelet, Lanelet], x: float, y: float) -> float:
     """How far ``(x, y)`` is from *lanelet*'s centreline (m)."""
     s, _t = _arc(lanelet, x, y)
@@ -416,14 +401,17 @@ def walk_abreast(
         return path
     current: ConstLanelet = lanelet
     best = _gap(lanelet, x, y)
-    junction = is_junction_lanelet(lanelet)
+    junction = is_junction_lanelet(lanelet, routing_graph)
     seen = {int(lanelet.id)}
     for _hop in range(_MAX_ABREAST_HOPS):
         nearer: Optional[ConstLanelet] = None
         others = sorted(routing_graph.previous(current), key=lambda ll: int(ll.id))
         others += sorted(routing_graph.following(current), key=lambda ll: int(ll.id))
         for other in others:
-            if int(other.id) in seen or is_junction_lanelet(other) != junction:
+            if (
+                int(other.id) in seen
+                or is_junction_lanelet(other, routing_graph) != junction
+            ):
                 continue
             gap = _gap(other, x, y)
             if gap < best - ABREAST_MARGIN_M:

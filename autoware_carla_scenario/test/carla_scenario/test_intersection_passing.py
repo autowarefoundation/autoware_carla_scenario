@@ -371,7 +371,14 @@ def test_the_route_is_asserted_by_the_roads_outside_the_junction(
         i: SimpleNamespace(attributes={"turn_direction": "left"} if i == 411 else {})
         for i in _ROADS
     }
-    mm = SimpleNamespace(lanelet_map=SimpleNamespace(laneletLayer=layer))
+    # One lane wide: no neighbour makes 411 a turn pocket (#3083).
+    nothing = lambda lanelet: None  # noqa: E731
+    graph = SimpleNamespace(
+        left=nothing, right=nothing, adjacentLeft=nothing, adjacentRight=nothing
+    )
+    mm = SimpleNamespace(
+        lanelet_map=SimpleNamespace(laneletLayer=layer), routing_graph=graph
+    )
     monkeypatch.setattr(
         transform.MapManager, "get_instance", classmethod(lambda cls: mm)
     )

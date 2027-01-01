@@ -175,7 +175,8 @@ def junction_stop_s(frame: RouteFrame, index: int) -> float:
     way through it meets another approach, or one lying across the lane
     leading in whose element that lane or the junction's first lanelet
     holds.  Such a line can lie well into the junction (a turn lane the map
-    tags with ``turn_direction`` before the junction proper): the route
+    tags with ``turn_direction`` before the junction proper, with no
+    untagged lane beside it to make it an approach lane): the route
     stops there, not at ``junction:K:entry``.  Of several, the one nearest
     the junction.
 

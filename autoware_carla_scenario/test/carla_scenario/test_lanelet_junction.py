@@ -6,21 +6,41 @@ route search and the bindings -- ask :func:`is_junction_lanelet`.  On the
 synthetic crossroads of :mod:`._route_maps`, every reader gives its answer
 for every lanelet, and no module but :mod:`lanelet_junction` reads the tag
 for itself.
+
+A ``turn_direction``-tagged lanelet abreast of an untagged one is a turn
+pocket before the junction, not a lanelet in it, and the ODD's
+``lane_count`` counts it with the lanes beside it (#3083): on the crossroads
+with its outer W lane tagged (and on the nishishinjuku fixture map:
+:mod:`.test_lanelet_junction_pockets`).
 """
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, Optional, cast
 
+import pytest
+
+from autoware_carla_scenario.adversity.location import _junction_ahead
+from autoware_carla_scenario.conditions.map_area import (
+    AreaGround,
+    MapArea,
+    area_lanelet_ids,
+)
 from autoware_carla_scenario.lanelet_junction import (
     TURN_DIRECTION_TAG,
     is_junction_lanelet,
+    neighbour,
 )
 from autoware_carla_scenario.odd import probes
-from autoware_carla_scenario.route.geometry import MapFeatures
-from autoware_carla_scenario.sweeper.constraints import IsJunctionConstraint
+from autoware_carla_scenario.route.geometry import LaneSpan, MapFeatures
+from autoware_carla_scenario.sweeper.constraints import (
+    IsJunctionConstraint,
+    TurnDirectionConstraint,
+    find_matching_lanelets,
+)
 
 from . import _route_maps as rm
 
@@ -30,30 +50,162 @@ if TYPE_CHECKING:
 PACKAGE = Path(__file__).resolve().parents[2] / "src" / "autoware_carla_scenario"
 
 
+def _in_junction(lanelet: Any, lanelet_map: Any, graph: Any) -> Optional[bool]:
+    """The ODD's ``in_junction``, read off the map as a planned route reads it."""
+    return cast(
+        "Optional[bool]",
+        getattr(probes.in_junction, "on_lanelet")(lanelet, lanelet_map, graph),
+    )
+
+
+def _junction_type(lanelet: Any, lanelet_map: Any, graph: Any) -> Optional[str]:
+    return cast(
+        "Optional[str]",
+        getattr(probes.junction_type, "on_lanelet")(lanelet, lanelet_map, graph),
+    )
+
+
+def _lane_count(lanelet: Any, lanelet_map: Any, graph: Any) -> Optional[int]:
+    return cast(
+        "Optional[int]",
+        getattr(probes.lane_count, "on_lanelet")(lanelet, lanelet_map, graph),
+    )
+
+
+def _every_reader_agrees(lanelet_map: Any, graph: Any) -> set[int]:
+    """Assert every reader's answer on every lanelet; the junction lanelets."""
+    features = MapFeatures(lanelet_map, graph)
+    constraint = IsJunctionConstraint()
+    # It reads the junction lanelets of the map it is bound to.
+    with pytest.raises(RuntimeError, match="bind it to the map first"):
+        constraint.evaluate(lanelet_map.laneletLayer[rm.W_IN2])
+    constraint._bind_set_level(lanelet_map, graph)
+    areas = set(area_lanelet_ids(lanelet_map, MapArea(AreaGround.JUNCTION), graph))
+    inside_ids: set[int] = set()
+    for each in lanelet_map.laneletLayer:
+        lanelet = cast("ConstLanelet", each)
+        inside = is_junction_lanelet(lanelet, graph)
+        if inside:
+            inside_ids.add(int(lanelet.id))
+        assert constraint.evaluate(lanelet) == inside
+        assert probes.lanelet_in_junction(lanelet, graph) == inside
+        assert features.is_junction(lanelet) == inside
+        assert (int(lanelet.id) in areas) == inside
+        span = LaneSpan(lanelet, 0.0, 0.0)
+        assert _junction_ahead(features, {int(lanelet.id): span}) == inside
+        assert _junction_type(lanelet, lanelet_map, graph) == (
+            "intersection" if inside else None
+        )
+        assert _in_junction(lanelet, lanelet_map, graph) == inside
+    return inside_ids
+
+
 def test_every_reader_gives_the_same_answer() -> None:
     lanelet_map = rm.crossroads()
     graph = rm.routing_graph(lanelet_map)
-    features = MapFeatures(lanelet_map, graph)
-    constraint = IsJunctionConstraint()
-    seen = set()
-    for each in lanelet_map.laneletLayer:
-        lanelet = cast("ConstLanelet", each)
-        inside = is_junction_lanelet(lanelet)
-        seen.add(inside)
-        assert constraint.evaluate(lanelet) == inside
-        assert probes.lanelet_in_junction(lanelet) == inside
-        assert MapFeatures.is_junction(lanelet) == inside
-        # The ODD's junction, read off the map as a planned route reads it.
-        assert getattr(probes.junction_type, "on_lanelet")(
-            lanelet, lanelet_map, graph
-        ) == ("intersection" if inside else None)
-        assert (
-            getattr(probes.in_junction, "on_lanelet")(lanelet, lanelet_map, graph)
-            == inside
-        )
+    inside = _every_reader_agrees(lanelet_map, graph)
     # The crossroads has lanelets both in its junction and on its roads.
-    assert seen == {True, False}
-    assert features.lanelet(rm.J[("W", "E")]) is not None
+    assert rm.J[("W", "E")] in inside
+    assert rm.W_IN2 not in inside
+
+
+def _pocket_crossroads(*tagged: int) -> tuple[Any, Any]:
+    """The crossroads with *tagged* W lanes tagged ``turn_direction=right``."""
+    lanelet_map = rm.crossroads()
+    for lanelet_id in tagged:
+        lanelet_map.laneletLayer[lanelet_id].attributes[TURN_DIRECTION_TAG] = "right"
+    return lanelet_map, rm.routing_graph(lanelet_map)
+
+
+def test_a_turn_pocket_beside_an_untagged_lane_is_no_junction_lanelet() -> None:
+    """The outer W lane, tagged as a right-turn lane, runs abreast of the
+    untagged inner one into the junction: an approach lane (#3083)."""
+    lanelet_map, graph = _pocket_crossroads(rm.W_OUT_LANE2)
+    pocket = lanelet_map.laneletLayer[rm.W_OUT_LANE2]
+    lane = lanelet_map.laneletLayer[rm.W_IN2]
+    beside = neighbour(graph, pocket, True)
+    assert beside is not None and int(beside.id) == rm.W_IN2
+    inside = _every_reader_agrees(lanelet_map, graph)
+    assert rm.W_OUT_LANE2 not in inside
+    # The crossroads' own junction lanelets are as they were.
+    assert inside == _every_reader_agrees(*_pocket_crossroads())
+    # The two lanes count each other, as a run on either reads it.
+    assert _lane_count(pocket, lanelet_map, graph) == 2
+    assert _lane_count(lane, lanelet_map, graph) == 2
+    assert find_matching_lanelets(
+        [TurnDirectionConstraint(value="right")], lanelet_map, graph
+    ) == sorted(i for i in inside if i in _tagged(lanelet_map, "right"))
+
+
+def test_tagged_lanes_abreast_with_no_untagged_one_stay_junction_lanelets() -> None:
+    """One lane to either side, no further: two tagged lanes side by side,
+    with no untagged lane beside them, are both junction lanelets, and a
+    lane count is read on neither."""
+    lanelet_map, graph = _pocket_crossroads(rm.W_OUT_LANE2, rm.W_IN2)
+    inside = _every_reader_agrees(lanelet_map, graph)
+    assert {rm.W_OUT_LANE2, rm.W_IN2} <= inside
+    for lanelet_id in (rm.W_OUT_LANE2, rm.W_IN2):
+        lanelet = lanelet_map.laneletLayer[lanelet_id]
+        assert _lane_count(lanelet, lanelet_map, graph) is None
+    # The untagged lanes behind them are road, two of them.
+    behind = lanelet_map.laneletLayer[rm.W_IN1]
+    assert _lane_count(behind, lanelet_map, graph) == 2
+
+
+class _Row:
+    """A routing graph of lanes side by side, left to right, each a stand-in
+    lanelet (an id and a tag map) beside the next."""
+
+    def __init__(self, *tags: Optional[str]) -> None:
+        self.lanes: list[Any] = [
+            SimpleNamespace(
+                id=index + 1,
+                attributes={} if tag is None else {TURN_DIRECTION_TAG: tag},
+            )
+            for index, tag in enumerate(tags)
+        ]
+
+    def _at(self, lanelet: Any, step: int) -> Any:
+        index = self.lanes.index(lanelet) + step
+        return self.lanes[index] if 0 <= index < len(self.lanes) else None
+
+    def left(self, lanelet: Any) -> Any:
+        return self._at(lanelet, -1)
+
+    def right(self, lanelet: Any) -> Any:
+        return self._at(lanelet, 1)
+
+    def adjacentLeft(self, lanelet: Any) -> Any:  # noqa: N802 -- Lanelet2's name
+        return None
+
+    def adjacentRight(self, lanelet: Any) -> Any:  # noqa: N802 -- Lanelet2's name
+        return None
+
+
+def test_the_lane_count_stops_at_a_lane_in_the_junction() -> None:
+    """An ordinary lane, a pocket beside it, a second pocket beyond: the
+    first pocket is an approach lane, the second -- beside no untagged lane
+    -- a junction lanelet, which the lanes of the road do not count."""
+    row = _Row(None, "right", "right")
+    lane, pocket, second = row.lanes
+    graph: Any = row
+    assert [is_junction_lanelet(ll, graph) for ll in row.lanes] == [
+        False,
+        False,
+        True,
+    ]
+    assert _lane_count(lane, None, graph) == 2
+    assert _lane_count(pocket, None, graph) == 2
+    assert _lane_count(second, None, graph) is None
+
+
+def _tagged(lanelet_map: Any, value: Optional[str] = None) -> set[int]:
+    return {
+        int(each.id)
+        for each in lanelet_map.laneletLayer
+        if TURN_DIRECTION_TAG in each.attributes
+        and (value is None or str(each.attributes[TURN_DIRECTION_TAG]) == value)
+    }
 
 
 def test_no_module_reads_the_tag_for_itself() -> None:

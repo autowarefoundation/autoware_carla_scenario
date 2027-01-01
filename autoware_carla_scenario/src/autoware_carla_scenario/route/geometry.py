@@ -7,7 +7,10 @@ asks the same lanelet the same question once per candidate route through it.
 
 The definitions are the ones ``docs/logical_scenarios.md`` states:
 
-* a **junction lanelet** carries a ``turn_direction`` tag;
+* a **junction lanelet** carries a ``turn_direction`` tag, and neither of
+  its neighbours lacks one: a tagged turn pocket beside an untagged lane
+  is an approach lane, before the junction
+  (:func:`~..lanelet_junction.is_junction_lanelet`, #3083);
 * the **lanes beside** a lanelet are its same-direction neighbours, counted
   outwards: its routing-graph neighbour (``left()`` / ``adjacentLeft()``,
   lane-changeable or not), else -- on a map whose lanes have bounds of their
@@ -608,6 +611,7 @@ class MapFeatures:
     background: Optional[Background]
     _traffic_side: Optional[str]
     _traffic_side_known: bool
+    _junction: dict[int, bool]
 
     def __init__(
         self,
@@ -618,6 +622,7 @@ class MapFeatures:
         self.map = lanelet_map
         self.graph = routing_graph
         self._lengths = {}
+        self._junction = {}
         self._lanes = {}
         self._opposite = {}
         self._opposite_gaps = {}
@@ -651,16 +656,19 @@ class MapFeatures:
             self._lengths[int(lanelet.id)] = found
         return found
 
-    @staticmethod
-    def is_junction(lanelet: ConstLanelet) -> bool:
-        """Whether it is a junction lanelet (``turn_direction`` tagged,
-        :func:`~..lanelet_junction.is_junction_lanelet`)."""
-        return is_junction_lanelet(lanelet)
+    def is_junction(self, lanelet: ConstLanelet) -> bool:
+        """Whether it is a junction lanelet (``turn_direction`` tagged, and
+        no neighbour untagged: :func:`~..lanelet_junction.is_junction_lanelet`)."""
+        found = self._junction.get(int(lanelet.id))
+        if found is None:
+            found = is_junction_lanelet(lanelet, self.graph)
+            self._junction[int(lanelet.id)] = found
+        return found
 
-    @staticmethod
-    def turn(lanelet: ConstLanelet) -> str:
-        """Its ``turn_direction``, or ``""``."""
-        if not is_junction_lanelet(lanelet):
+    def turn(self, lanelet: ConstLanelet) -> str:
+        """A junction lanelet's ``turn_direction``, or ``""`` (an approach
+        lane's tag too: it turns nowhere)."""
+        if not self.is_junction(lanelet):
             return ""
         return str(lanelet.attributes[TURN_DIRECTION_TAG])
 

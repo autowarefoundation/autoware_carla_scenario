@@ -4,8 +4,10 @@ of a road's surface.
 
 A :class:`MapArea` names ground on the Lanelet2 map by its attributes rather
 than by drawing it: every lanelet of a subtype (``crosswalk``, ``walkway``,
-``road_shoulder``, ``road``), the lanelets through a junction (those tagged
-``turn_direction``), or every polygon of a type in the map's polygon layer
+``road_shoulder``, ``road``), the lanelets through a junction (the junction
+lanelets, :func:`~..lanelet_junction.is_junction_lanelet`: tagged
+``turn_direction``, but not a turn pocket beside an untagged lane), or every
+polygon of a type in the map's polygon layer
 (Autoware's ``intersection_area``, ``detection_area``, ``no_stopping_area``,
 ``no_parking_area``, ``parking_lot``).  It narrows that further by picked
 lanelets and by ``key=value`` attributes, so one crosswalk, the left turns
@@ -40,7 +42,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Sequence, Union
 
 from ..enum_settings import enum_setting
-from ..lanelet_junction import is_junction_lanelet
 from ..maps.opencrg import DEFAULT_RELIEF_M, ReliefRegion, relief_regions
 from ..number_settings import is_finite
 from ..seed import check_whole_numbers
@@ -48,6 +49,9 @@ from ..value_text import shown
 
 if TYPE_CHECKING:
     from lanelet2.core import AttributeMap, ConstLanelet, Lanelet, LaneletMap, Polygon3d
+    from lanelet2.routing import RoutingGraph
+
+    from ..route.geometry import MapFeatures
 
 __all__ = [
     "AreaShape",
@@ -69,8 +73,10 @@ class AreaGround(enum.Enum):
         WALKWAY: Lanelets of subtype ``walkway``.
         ROAD_SHOULDER: Lanelets of subtype ``road_shoulder``.
         ROAD: Lanelets of subtype ``road``.
-        JUNCTION: Lanelets through a junction: those tagged
-            ``turn_direction``.
+        JUNCTION: Lanelets through a junction: the junction lanelets
+            (:func:`~..lanelet_junction.is_junction_lanelet`), tagged
+            ``turn_direction`` -- a turn pocket before the junction, tagged
+            too but beside an untagged lane, is not one (#3083).
         LANELET: Any lanelet; narrow it with picked lanelets or attributes.
         INTERSECTION_AREA: Polygons of type ``intersection_area``.
         DETECTION_AREA: Polygons of type ``detection_area``.
@@ -355,10 +361,14 @@ def _has_attributes(
     return True
 
 
-def _of_ground(lanelet: "ConstLanelet", ground: AreaGround) -> bool:
+def _of_ground(
+    lanelet: "ConstLanelet", ground: AreaGround, features: Optional["MapFeatures"]
+) -> bool:
     attributes = lanelet.attributes
     if ground is AreaGround.JUNCTION:
-        return is_junction_lanelet(lanelet)
+        # The map's junction lanelets, as route search reads them.
+        assert features is not None
+        return features.is_junction(lanelet)
     return ground is AreaGround.LANELET or _tag(attributes, "subtype") == ground.value
 
 
@@ -371,11 +381,19 @@ def _polygon_matches(polygon: "Polygon3d", area: MapArea) -> bool:
     return _has_attributes(attributes, area.attributes)
 
 
-def area_shapes(lanelet_map: "LaneletMap", area: MapArea) -> list[AreaShape]:
+def area_shapes(
+    lanelet_map: "LaneletMap",
+    area: MapArea,
+    routing_graph: Optional["RoutingGraph"] = None,
+) -> list[AreaShape]:
     """The outlines of every element of *lanelet_map* in *area*, and the
     height of each of their points, in the order the map holds them (picked
     lanelets, in the order picked), in the map's own frame.  None for a surface ground, which is not on the Lanelet2 map
     (:func:`surface_regions`).
+
+    The junction ground's lanelets depend on their neighbours, which
+    *routing_graph* says -- by default, that of the map's shared features
+    (:func:`~..route.geometry.map_features`).
 
     Raises:
         ValueError: A picked lanelet that is not on the map, or not of the
@@ -386,6 +404,11 @@ def area_shapes(lanelet_map: "LaneletMap", area: MapArea) -> list[AreaShape]:
     if area.ground.on_surface:
         return shapes
     if area.ground.on_lanelets:
+        features: Optional["MapFeatures"] = None
+        if area.ground is AreaGround.JUNCTION:
+            from ..route.geometry import map_features  # noqa: PLC0415
+
+            features = map_features(lanelet_map, routing_graph)
         layer = lanelet_map.laneletLayer
         if area.lanelet_ids:
             candidates: list["Lanelet"] = []
@@ -393,7 +416,7 @@ def area_shapes(lanelet_map: "LaneletMap", area: MapArea) -> list[AreaShape]:
                 if not layer.exists(lanelet_id):
                     raise ValueError(f"lanelet {lanelet_id} is not on the map")
                 picked = layer[lanelet_id]
-                if not _of_ground(picked, area.ground):
+                if not _of_ground(picked, area.ground, features):
                     raise ValueError(
                         f"lanelet {lanelet_id} is not one of the "
                         f"{_GROUND_TEXT[area.ground]}"
@@ -401,7 +424,9 @@ def area_shapes(lanelet_map: "LaneletMap", area: MapArea) -> list[AreaShape]:
                 candidates.append(picked)
         else:
             candidates = [
-                lanelet for lanelet in layer if _of_ground(lanelet, area.ground)
+                lanelet
+                for lanelet in layer
+                if _of_ground(lanelet, area.ground, features)
             ]
         for lanelet in candidates:
             if _has_attributes(lanelet.attributes, area.attributes):
@@ -425,13 +450,19 @@ def area_shapes(lanelet_map: "LaneletMap", area: MapArea) -> list[AreaShape]:
     return shapes
 
 
-def area_lanelet_ids(lanelet_map: "LaneletMap", area: MapArea) -> list[int]:
+def area_lanelet_ids(
+    lanelet_map: "LaneletMap",
+    area: MapArea,
+    routing_graph: Optional["RoutingGraph"] = None,
+) -> list[int]:
     """The ids of the lanelets of *lanelet_map* in *area* (none for a ground
     of polygons): the lanelet layer of :func:`area_shapes`, which is what the
     scenario editor outlines on its map.  A shorthand for asking which
     lanelets an area takes; the framework itself calls :func:`area_shapes`."""
     return [
-        s.element_id for s in area_shapes(lanelet_map, area) if s.layer == "lanelet"
+        s.element_id
+        for s in area_shapes(lanelet_map, area, routing_graph)
+        if s.layer == "lanelet"
     ]
 
 

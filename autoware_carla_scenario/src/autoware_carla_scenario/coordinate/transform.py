@@ -378,8 +378,11 @@ def route_road_ids(lanelet_ids: list[int]) -> list[str]:
     # Imported here: the ODD's probes import the coordinate package.
     from ..odd.probes import lanelet_in_junction  # noqa: PLC0415
 
-    layer = MapManager.get_instance().lanelet_map.laneletLayer
-    plain = [i for i in lanelet_ids if not lanelet_in_junction(layer[i])] or lanelet_ids
+    mm = MapManager.get_instance()
+    layer, graph = mm.lanelet_map.laneletLayer, mm.routing_graph
+    plain = [
+        i for i in lanelet_ids if not lanelet_in_junction(layer[i], graph)
+    ] or lanelet_ids
     roads: list[str] = []
     for lanelet_id in plain:
         pose = Lanelet2Pose(lanelet_id=lanelet_id, s=lanelet_length(lanelet_id) / 2.0)
@@ -455,7 +458,9 @@ def lanes_ahead_before_junction(lanelet_id: int, distance_m: float) -> list[int]
     the ego is on until the next intersection, where a lane change ends.  In
     the order :func:`lanelets_ahead` gives, *lanelet_id* first.
 
-    A junction lanelet is one with a ``turn_direction`` tag
+    A junction lanelet is one with a ``turn_direction`` tag and no untagged
+    neighbour, so a turn pocket before the junction, tagged beside an
+    untagged lane, is kept as an approach lane
     (:func:`~autoware_carla_scenario.odd.probes.lanelet_in_junction`).
     Requires :class:`MapManager` to be initialised.
     """
@@ -476,7 +481,7 @@ def lanes_ahead_before_junction(lanelet_id: int, distance_m: float) -> list[int]
             if candidate in kept:
                 continue
             lanelet = layer[candidate]
-            if lanelet_in_junction(lanelet):
+            if lanelet_in_junction(lanelet, graph):
                 continue
             for previous in graph.previous(lanelet, False):
                 if int(previous.id) in kept:

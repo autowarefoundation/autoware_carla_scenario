@@ -235,7 +235,7 @@ These live in `autoware_carla_scenario.odd`:
 | `lanelet_subtype` | str | Lanelet2 `subtype` tag (`road`, `highway`, ...) |
 | `road_type` | `highway`, or nothing | The taxonomy's road type, from the Lanelet2 `subtype`: `highway` for a highway; Lanelet2 has no tag that tells a local road from a primary one, so those read nothing |
 | `drivable_area_type` | `DRIVABLE_AREA_TYPES` | The taxonomy's drivable area type, from the Lanelet2 `subtype`: `road` and `highway` a `lane`, `road_shoulder` a `shoulder`, `parking` a `parking_space`, `play_street` `mixed_pedestrian_and_vehicular_traffic` |
-| `in_junction` | bool | Lanelet2 `turn_direction` tag of the ego's lanelet, else (no Lanelet2 map) the CARLA waypoint |
+| `in_junction` | bool | The ego's lanelet is a Lanelet2 junction lanelet (a `turn_direction` tag, no untagged lane beside it: [Turn pockets](#turn-pockets)), else (no Lanelet2 map) the CARLA waypoint |
 | `junction_type` | `intersection`, or nothing | The taxonomy's junction type (the default ODD's): `intersection` where `in_junction` reads true; Lanelet2 tells no branch or merge, and outside a junction it reads nothing |
 | `lane_count` | int | Driving lanes in the ego's direction, outside junctions: the ego's lanelet and its neighbours in the Lanelet2 routing graph, else (no Lanelet2 map) the CARLA waypoint's OpenDRIVE road |
 | `rainfall_rate_mm_h` | float, mm/h | The rainfall rate the run was set to (`environment.rainfall_rate_mm_h`); nothing when it named none |
@@ -280,8 +280,10 @@ planned route is checked before a run
 the road a drawn case is on ([The road a case is on](#the-road-a-case-is-on)).
 
 What they read off a lanelet is public too, for code that has to judge a
-lanelet exactly as the ODD does: `lanelet_in_junction(lanelet)` (a
-`turn_direction` tag, the default ODD's `junction_type`), `lanelet_road_type(lanelet)` (the
+lanelet exactly as the ODD does: `lanelet_in_junction(lanelet, routing_graph=None)`
+(a `turn_direction` tag and no untagged lane beside it in *routing_graph*, by
+default the loaded map's: [Turn pockets](#turn-pockets); the default ODD's
+`junction_type`), `lanelet_road_type(lanelet)` (the
 `subtype` tag, which the road type and the drivable area type follow) and `lanelet_speed_limit(lanelet)` (the
 `speed_limit` tag in km/h: a number `float()` reads, else as Lanelet2 reads
 it, units included; None
@@ -2222,9 +2224,9 @@ What the lanelet forms read, and where that differs from the run:
 
 | Probe | On a lanelet | At run time |
 |---|---|---|
-| `in_junction` | The lanelet has a `turn_direction` tag (Autoware tags every lanelet in an intersection with one): `lanelet_junction.is_junction_lanelet`, which the sweeper's `is_junction`, its bindings and the route search ask too, so where a sweep places a scenario and what a run measures never disagree | The same, on the ego's lanelet; without a Lanelet2 map, CARLA waypoint `is_junction` |
+| `in_junction` | The lanelet is a junction lanelet: it has a `turn_direction` tag (Autoware tags every lanelet in an intersection with one), and neither of its neighbours lacks one ([Turn pockets](#turn-pockets)): `lanelet_junction.is_junction_lanelet`, which the sweeper's `is_junction`, its bindings and the route search ask too, so where a sweep places a scenario and what a run measures never disagree | The same, on the ego's lanelet; without a Lanelet2 map, CARLA waypoint `is_junction` |
 | `junction_type` | `intersection` where `in_junction` is true, else nothing | The same, by `in_junction` |
-| `lane_count` | The lanelet and every same-direction neighbour, walked left and right in the routing graph (`left`/`right`, else `adjacentLeft`/`adjacentRight`, so lanes behind a solid line count too); nothing in a junction | The same, on the ego's lanelet; without a Lanelet2 map, the driving lanes of the same sign on the CARLA waypoint's OpenDRIVE road |
+| `lane_count` | The lanelet and every same-direction neighbour, walked left and right in the routing graph (`left`/`right`, else `adjacentLeft`/`adjacentRight`, so lanes behind a solid line count too) up to a junction lanelet, which it leaves out; nothing in a junction | The same, on the ego's lanelet; without a Lanelet2 map, the driving lanes of the same sign on the CARLA waypoint's OpenDRIVE road |
 | `speed_limit_kph` | The `speed_limit` tag, as Lanelet2 reads it (`50 km/h`, `30 mph`), else (no tag, one Lanelet2 reads no speed off such as `50 kph`, or not a finite number above 0: `nan`, `inf`, `0`, `-30`) undecided | The tag, else (the same) CARLA's `get_speed_limit()` |
 | `lanelet_location`, `lanelet_subtype`, `lanelet_speed_limit_kph` | The tag | The tag of the lanelet the ego is on |
 
@@ -2234,6 +2236,24 @@ falls back to CARLA's OpenDRIVE waypoints. The two maps are converted from
 each other but not always lane for lane (two lane-change neighbours on the
 Lanelet2 map can be the single lanes of two OpenDRIVE roads), so there the
 route check and the run can disagree.
+
+### Turn pockets
+
+Autoware tags a turn pocket or turn-only lane before an intersection with
+`turn_direction` too, for the blinker, as it tags the lanelets inside the
+intersection. So a tagged lanelet is a junction lanelet only when neither
+of its neighbours (`left`/`right`, else `adjacentLeft`/`adjacentRight`)
+lacks the tag: one that runs abreast of an untagged lane is an approach lane,
+before the junction (#3083). There `in_junction` reads false,
+`junction_type` nothing, and `lane_count` counts it with the lanes beside it,
+as they count it. The rule looks one lane to either side and no further: a
+second pocket beyond the first, beside no untagged lane, stays a junction
+lanelet, and the lane count of the lanes beside it stops at it. A pocket that
+forks off its through lane without sharing a bound with it has no neighbour
+in the routing graph, and stays a junction lanelet too. On the nishishinjuku
+fixture map, 11 of the 387 tagged lanelets are pockets (554, 124229,
+3002095, 3002108, 3002114, 3002116, 3002118, 3002131, 3002133, 3002137,
+3002161).
 
 The report also gives the **expected coverage**: the metres the route spends
 in each bucket of each attribute (`<undecided>` and `<missing>` collect the

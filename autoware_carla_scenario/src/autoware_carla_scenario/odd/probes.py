@@ -54,7 +54,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Optional, Union, cast
 
 from ..entity_role import find_actor_in_world
-from ..lanelet_junction import is_junction_lanelet
+from ..lanelet_junction import is_junction_lanelet, neighbour
 from ..constants import EGO_ROLE_NAME
 from ..kinematics import Vector3
 from ..visibility import world_visibility
@@ -506,9 +506,9 @@ def ego_speed_kph(world: carla.World) -> Optional[float]:
 def in_junction(world: carla.World) -> Optional[bool]:
     """Whether the ego is inside a junction.
 
-    With a Lanelet2 map loaded, whether the ego's lanelet has a
-    ``turn_direction`` tag (:func:`lanelet_in_junction`), as a planned route
-    reads it; without one, the CARLA waypoint's ``is_junction``.
+    With a Lanelet2 map loaded, whether the ego's lanelet is a junction
+    lanelet (:func:`lanelet_in_junction`), as a planned route reads it;
+    without one, the CARLA waypoint's ``is_junction``.
     """
     if _lanelet2_loaded():
         lanelet = _ego_lanelet(world)
@@ -938,25 +938,33 @@ def _tag(lanelet: ConstLanelet, key: str) -> Optional[str]:
     return None
 
 
-def lanelet_in_junction(lanelet: ConstLanelet) -> bool:
-    """Whether *lanelet* lies in a junction: it has a ``turn_direction`` tag.
+def lanelet_in_junction(
+    lanelet: ConstLanelet, routing_graph: Optional[RoutingGraph] = None
+) -> bool:
+    """Whether *lanelet* lies in a junction, by *routing_graph* -- by default
+    the loaded map's (``MapManager.routing_graph``).
 
     What ``in_junction`` and ``junction_type`` read off a lanelet (the
     default ODD's ``junction_type``); the adversities' location gate reads
     the same.
 
-    Autoware's Lanelet2 maps tag every lanelet inside an intersection with
-    ``turn_direction`` (``straight``, ``left`` or ``right``), and only those.
     The judgment is :func:`~..lanelet_junction.is_junction_lanelet`, which
-    the sweeper's ``is_junction`` constraint asks too.
+    the sweeper's ``is_junction`` constraint asks too: a ``turn_direction``
+    tag, on a lanelet neither of whose neighbours lacks one.  A turn pocket
+    before an intersection, tagged for the blinker beside an untagged lane,
+    is not in the junction (#3083).
     """
-    return is_junction_lanelet(lanelet)
+    if routing_graph is None:
+        from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+
+        routing_graph = MapManager.get_instance().routing_graph
+    return is_junction_lanelet(lanelet, routing_graph)
 
 
 def _in_junction_on_lanelet(
     lanelet: ConstLanelet, lanelet_map: LaneletMap, routing_graph: RoutingGraph
 ) -> Optional[bool]:
-    return lanelet_in_junction(lanelet)
+    return lanelet_in_junction(lanelet, routing_graph)
 
 
 def lanelet_speed_limit(lanelet: ConstLanelet) -> Optional[float]:
@@ -988,7 +996,7 @@ def lanelet_road_type(lanelet: ConstLanelet) -> Optional[str]:
 def _junction_type_on_lanelet(
     lanelet: ConstLanelet, lanelet_map: LaneletMap, routing_graph: RoutingGraph
 ) -> Optional[str]:
-    return _junction_type(lanelet_in_junction(lanelet))
+    return _junction_type(lanelet_in_junction(lanelet, routing_graph))
 
 
 def _lanelet_speed_limit_on_lanelet(
@@ -1009,38 +1017,27 @@ def _speed_limit_on_lanelet(
     return float(limit)
 
 
-def _neighbour(
-    routing_graph: RoutingGraph, lanelet: ConstLanelet, left: bool
-) -> Optional[ConstLanelet]:
-    """The lanelet beside *lanelet*, to its left (or right), in its direction.
-
-    The routing graph's left()/right() are the lane-changeable neighbours,
-    adjacentLeft()/adjacentRight() the ones behind a solid line; both run in
-    the lanelet's direction (``besides()`` would stop at a solid line).
-    """
-    there = routing_graph.left(lanelet) if left else routing_graph.right(lanelet)
-    if there is None:
-        if left:
-            there = routing_graph.adjacentLeft(lanelet)
-        else:
-            there = routing_graph.adjacentRight(lanelet)
-    return there
-
-
 def _lane_count_on_lanelet(
     lanelet: ConstLanelet, lanelet_map: LaneletMap, routing_graph: RoutingGraph
 ) -> Optional[int]:
     # As a run with a Lanelet2 map reads it (lane_count): nothing inside a
     # junction, and every lane in the same direction, whether or not a lane
-    # change into it is allowed.
-    if lanelet_in_junction(lanelet):
+    # change into it is allowed -- up to a lane in a junction.  A turn pocket
+    # is no junction lanelet (lanelet_junction), so it counts, and it counts
+    # the lanes beside it as they count it (#3083); a second pocket beyond
+    # it, which is one, is left out.
+    if lanelet_in_junction(lanelet, routing_graph):
         return None
     seen = {lanelet.id}
     for left in (True, False):
         here = lanelet
         while len(seen) < 64:  # a guard against a malformed map's loops
-            there = _neighbour(routing_graph, here, left)
-            if there is None or there.id in seen:
+            there = neighbour(routing_graph, here, left)
+            if (
+                there is None
+                or there.id in seen
+                or lanelet_in_junction(there, routing_graph)
+            ):
                 break
             seen.add(there.id)
             here = there

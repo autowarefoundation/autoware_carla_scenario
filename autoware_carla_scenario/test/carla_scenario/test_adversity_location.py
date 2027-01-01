@@ -90,10 +90,10 @@ def test_intersection(
 def test_the_intersection_is_the_odds_junction(features: MapFeatures) -> None:
     for lanelet_id in rm.J.values():
         lanelet = _lanelet(features, lanelet_id)
-        assert probes.lanelet_in_junction(lanelet)
+        assert probes.lanelet_in_junction(lanelet, features.graph)
         assert location_of(features, lanelet, 0.0) is INTERSECTION
     road = _lanelet(features, rm.W_IN1)
-    assert not probes.lanelet_in_junction(road)
+    assert not probes.lanelet_in_junction(road, features.graph)
 
 
 @pytest.mark.parametrize(
