@@ -238,10 +238,10 @@ These live in `autoware_carla_scenario.odd`:
 | `in_junction` | bool | The ego's lanelet is a Lanelet2 junction lanelet (a `turn_direction` tag, no untagged lane beside it: [Turn pockets](#turn-pockets)), else (no Lanelet2 map) the CARLA waypoint |
 | `junction_type` | `intersection`, or nothing | The taxonomy's junction type (the default ODD's): `intersection` where `in_junction` reads true; Lanelet2 tells no branch or merge, and outside a junction it reads nothing |
 | `lane_count` | int | Driving lanes in the ego's direction, outside junctions: the ego's lanelet and its neighbours in the Lanelet2 routing graph, else (no Lanelet2 map) the CARLA waypoint's OpenDRIVE road |
-| `rainfall_rate_mm_h` | float, mm/h | The rainfall rate the run was set to (`environment.rainfall_rate_mm_h`); nothing when it named none |
-| `fog_visibility_range_m` | float, m | The visibility through the fog the run was set to (`environment.fog_visibility_range_m`); nothing when it named none |
+| `rainfall_rate_mm_h` | float, mm/h | The rainfall rate the run was set to (`environment.rainfall_rate_mm_h`); nothing when it named none, or once an action set CARLA's `precipitation` without one |
+| `fog_visibility_range_m` | float, m | The visibility through the fog the run was set to (`environment.fog_visibility_range_m`); nothing when it named none, or once an action set CARLA's `fog_density` without one |
 | `time_of_day` | `TIMES_OF_DAY` | The sun: `day` above the horizon, `dawn` (rising, azimuth 0-180) or `dusk` (setting, 180-360) down to 6 degrees below it, `night` under that |
-| `wind_speed_kmh` | float, km/h | The wind speed the run was set to (`environment.wind_speed_kmh`); nothing when it named none |
+| `wind_speed_kmh` | float, km/h | The wind speed the run was set to (`environment.wind_speed_kmh`); nothing when it named none, or once an action set CARLA's `wind_intensity` without one |
 | `cloud_cover` | `CLOUD_COVERS` | The cloud cover the run was set to (`environment.cloud_cover`), whatever the rain adds to CARLA's cloudiness; when it named none, CARLA's cloudiness: `clear` below 20, `overcast` from 70, `partly_cloudy` between |
 | `road_surface_condition` | `ROAD_SURFACE_CONDITIONS` | CARLA's water: `standing_water` from 50 standing water, `wet` from 10 of either, else `dry` |
 | `illumination` | `ILLUMINATION_LEVELS` | Sun altitude |
@@ -1271,6 +1271,39 @@ light it is seen in: the time of day that sun renders, a value the
 visibility reads and not a condition, so the sun alone still gives none --
 rain at a sun 45 degrees below the horizon leaves the night's sight
 (#2458).
+
+**An action that sets the CARLA field rendering a recorded condition and
+names no value for it stops the ODD measuring the condition** (#3662), with a
+warning: CARLA then renders weather the recorded value no longer names, so
+the probe reads nothing rather than a stale bucket, and coverage counts those
+ticks in none of its buckets. The fields are `precipitation` for the rainfall
+rate, `fog_density` for the visibility through the fog and `wind_intensity`
+for the wind speed: a config of `rainfall_rate_mm_h: 0` followed by
+`EnvironmentAction(precipitation=80)` no longer counts the heavy rain as
+`no_rain`, and 5 mm/h followed by `precipitation=0` no longer as
+`moderate_rain`. An action that names the condition with its field (what
+`resolve_environment` hands back) records the condition it names, and the
+ODD measures it again. The road's water (`wetness`,
+`precipitation_deposits`, which rain leaves behind) and `fog_distance` render
+no condition, and change nothing the ODD measures.
+
+What still follows the condition: only the ODD stops. The condition stays
+recorded as a cause, as the time of day an action names is kept apart from
+the `time_of_day` probe (#4308), so the drivers' visibility, the road's water
+and the grip still follow the condition last named -- a sun moved after it
+relights the 5 mm/h rain, and a later fog merges with it.
+
+The cloud cover can still go stale: an action that sets `cloudiness` alone
+after a named `cloud_cover` keeps the cloud cover measured, since the
+cloudiness renders the rain's clouds as well as the sky, and a mid-run
+rain-only `resolve_environment` sets it with no cloud cover. And the
+editor's "Set Weather" card has no condition fields, only CARLA's: a weather
+card authored to run mid-run makes the ODD stop measuring the conditions its
+fields render. So does a mid-run resolve of one cause under
+`environment.rules` in which that cause's rules set another cause's field
+(say, a wind intensity that follows the rain): `resolve_environment` hands
+back the field without the other cause, and the ODD stops measuring that
+cause.
 
 **A config that names a condition and sets the CARLA field that renders it**
 keeps both, and the two can disagree. Before the run, each field the config

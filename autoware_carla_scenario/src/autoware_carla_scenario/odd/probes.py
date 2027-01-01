@@ -766,7 +766,8 @@ def time_of_day(world: carla.World) -> Optional[str]:
 def rainfall_rate_mm_h(world: carla.World) -> Optional[float]:
     """The rainfall rate the run was set to, mm/h
     (:func:`~autoware_carla_scenario.actions.environment.world_rainfall_rate`);
-    ``None`` when the run named none."""
+    ``None`` when the run named none, or a later action set CARLA's
+    precipitation without one (#3662)."""
     # Imported here: the actions package is heavier than a probe module.
     from ..actions.environment import world_rainfall_rate  # noqa: PLC0415
 
@@ -776,7 +777,8 @@ def rainfall_rate_mm_h(world: carla.World) -> Optional[float]:
 def fog_visibility_range_m(world: carla.World) -> Optional[float]:
     """The visibility through the fog the run was set to, metres
     (:func:`~autoware_carla_scenario.actions.environment.world_fog_visibility_range`);
-    ``None`` when the run named none."""
+    ``None`` when the run named none, or a later action set CARLA's fog
+    density without one (#3662)."""
     from ..actions.environment import world_fog_visibility_range  # noqa: PLC0415
 
     return world_fog_visibility_range(episode_of(world))
@@ -785,7 +787,8 @@ def fog_visibility_range_m(world: carla.World) -> Optional[float]:
 def wind_speed_kmh(world: carla.World) -> Optional[float]:
     """The wind speed the run was set to, km/h
     (:func:`~autoware_carla_scenario.actions.environment.world_wind_speed`);
-    ``None`` when the run named none."""
+    ``None`` when the run named none, or a later action set CARLA's wind
+    intensity without one (#3662)."""
     from ..actions.environment import world_wind_speed  # noqa: PLC0415
 
     return world_wind_speed(episode_of(world))

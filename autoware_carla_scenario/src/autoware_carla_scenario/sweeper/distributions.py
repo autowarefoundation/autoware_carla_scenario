@@ -41,8 +41,9 @@ drawn from the ODD, an enumerated combination, or the one case of a sweep
 with none of them) runs
 ``samples`` times, each time with a value drawn for every distribution.  Each
 value is drawn from a seed of its own, a hash of ``sweep.seed`` (else the
-run's), the scenario's name, the case's overrides, the sample's number and the
-key (:func:`fnv1a`).  So the same config and seed draw the same values; a case
+run's), the scenario's name, the case's overrides (sorted: the order of a
+mapping's keys does not count, #3356), the sample's number and the key
+(:func:`fnv1a`).  So the same config and seed draw the same values; a case
 keeps its values when the sweep gains or loses other cases (a map update, a
 constraint changed); adding a distribution does not move the others.
 The name is ``scenario.name``. Variants of one registered class share draws

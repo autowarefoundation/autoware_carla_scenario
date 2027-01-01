@@ -319,7 +319,7 @@ class TestSelectFieldDefaults:
             if target is None:
                 continue
             field = next((f for f in spec.fields if f.name == target), None)
-            if field is None or field.kind == "entity":
+            if field is None or field.kind in ("entity", "entity_list"):
                 continue
             assert spec.visual.target_prefix, (
                 f"{spec.type_id} targets {target!r}, which is not an entity, "

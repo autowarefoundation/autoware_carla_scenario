@@ -159,6 +159,38 @@ describe("browser validation", () => {
     expect(doc.actions.map((a) => a.actor)).toEqual(["ego"]);
   });
 
+  it("checks, renames and removes the entities of a set of them", () => {
+    const doc = normaliseDocument(structuredClone(starter));
+    const clear = newCondition("relative_clearance");
+    expect(clear.params.targets).toEqual([]);
+    clear.params.entity = "ego";
+    doc.assertions.invalid = [clear];
+    const at = (d: typeof doc) =>
+      validateDocument(d, map).filter((i) => i.path.startsWith("assertions.invalid[0]"));
+    // Left empty, it says so before the run.
+    expect(at(doc).some((i) => i.level === "error")).toBe(true);
+    clear.params.targets = ["npc1", "ghost"];
+    expect(
+      at(doc)
+        .map((i) => i.message)
+        .join(" "),
+    ).toContain("ghost");
+    // A selector picks one entity a tick, and is none of a set.
+    doc.selectors = [{ id: "nearest", pick: { type: "nearest_ahead" } } as any];
+    clear.params.targets = ["npc1", "nearest"];
+    expect(
+      at(doc)
+        .map((i) => i.message)
+        .join(" "),
+    ).toContain("nearest");
+    doc.selectors = [];
+    clear.params.targets = ["npc1", "ghost"];
+    renameEntity(doc, "npc1", "cutter");
+    expect(clear.params.targets).toEqual(["cutter", "ghost"]);
+    removeEntity(doc, "cutter");
+    expect(clear.params.targets).toEqual(["ghost"]);
+  });
+
   it("checks the invalid conditions, and drops the list once it is empty", () => {
     const doc = normaliseDocument(structuredClone(starter));
     // A document with none says nothing of them.

@@ -12,6 +12,7 @@ export type FieldKind =
   | "bool"
   | "select"
   | "entity"
+  | "entity_list"
   | "lanelet"
   | "lanelet_list"
   | "action"

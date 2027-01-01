@@ -127,6 +127,8 @@ def _coerce_one(spec: FieldSpec, value: Any) -> Any:
         if flag is None:
             raise ValueError(f"{spec.label} must be true or false, got {value!r}")
         return flag
+    if spec.kind == "entity_list":
+        return [str(v) for v in value]
     if spec.kind in (*INT_LIST_KINDS, "int_list_or_ref"):
         if isinstance(value, str):
             # A reference such as ${map.no_3d_model_lanelet_ids} passes through
@@ -328,6 +330,10 @@ def _resolve_entity_refs(
             entity_id = holder.get(field_spec.name)
             if entity_id is not None:
                 holder[field_spec.name] = roles[str(entity_id)]
+        elif field_spec.kind == "entity_list":
+            holder[field_spec.name] = [
+                roles[str(entity_id)] for entity_id in holder.get(field_spec.name) or ()
+            ]
         elif field_spec.kind == "route_trajectory":
             # A route vertex's ``ref``: whose box its gap is measured from.
             for row in holder.get(field_spec.name) or ():

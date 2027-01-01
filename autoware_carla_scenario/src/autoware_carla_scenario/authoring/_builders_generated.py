@@ -56,6 +56,7 @@ __all__ = [
     "build_temporary_stop_at_stop_lines_condition",
     "build_turn_indicator_condition",
     "build_adversity_active_condition",
+    "build_relative_clearance_condition",
     "build_entity_distance_condition",
     "build_distance_condition",
     "build_area_distance_condition",
@@ -741,6 +742,25 @@ def build_adversity_active_condition(
         entities=entities,
         kinds=kinds,
         include_responses=params["include_responses"],
+        label=compiled.label,
+    )
+
+
+def build_relative_clearance_condition(
+    compiled: "CompiledCondition",
+    children: "list[BaseCondition]",
+    ctx: "BuildContext",
+) -> "BaseCondition":
+    """Build a :class:`RelativeClearanceCondition`."""
+    from ..conditions import RelativeClearanceCondition  # noqa: PLC0415
+
+    params = compiled.params
+    return RelativeClearanceCondition(
+        entity_name=str(params["entity"]),
+        targets=params["targets"],
+        forward=params["forward"],
+        backward=params["backward"],
+        free_space=params["free_space"],
         label=compiled.label,
     )
 

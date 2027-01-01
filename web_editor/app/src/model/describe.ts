@@ -56,7 +56,11 @@ export function describeCondition(doc: ScenarioDocument, node: ConditionNode): s
   }
   if (v.target) {
     const t = p[v.target];
-    if (fieldKind(v.target) === "entity") {
+    if (fieldKind(v.target) === "entity_list") {
+      const names = (Array.isArray(t) ? t : []).map((x: unknown) => entityName(doc, x));
+      const target = names.length ? names.join(", ") : "—";
+      head = head ? `${head} → ${target}` : target;
+    } else if (fieldKind(v.target) === "entity") {
       // An unset entity target is "any": worth saying only after a subject.
       if (t) head = head ? `${head} → ${entityName(doc, t)}` : entityName(doc, t);
       else if (head) head = `${head} → any`;
