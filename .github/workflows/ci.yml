@@ -184,8 +184,12 @@ jobs:
         uv sync --locked --python 3.11
         echo "AUTOWARE_CARLA_SCENARIO_COMMONROAD_WORKER=${PWD}/.venv/bin/commonroad-metrics-worker" >> "${GITHUB_ENV}"
 
+    # Only the files with a slow test: collecting the whole suite for twenty
+    # tests took most of a minute.
     - name: Run the slow tests
-      run: uv run pytest -v --tb=short -o addopts= -m slow
+      run: |
+        mapfile -t files < <(git grep -lE 'mark\.slow\b' -- 'autoware_carla_scenario/test/*.py')
+        uv run pytest -v --tb=short -o addopts= -n logical --dist worksteal -m slow "${files[@]}"
 
   test-arm64:
     # Linux aarch64, natively. Every runtime dependency ships an aarch64 wheel;
@@ -222,7 +226,9 @@ jobs:
 
     # The only run of the slow tests on aarch64.
     - name: Run the slow tests
-      run: uv run pytest -v --tb=short -o addopts= -m slow
+      run: |
+        mapfile -t files < <(git grep -lE 'mark\.slow\b' -- 'autoware_carla_scenario/test/*.py')
+        uv run pytest -v --tb=short -o addopts= -n logical --dist worksteal -m slow "${files[@]}"
 
   lint-and-format:
     runs-on: ubuntu-24.04

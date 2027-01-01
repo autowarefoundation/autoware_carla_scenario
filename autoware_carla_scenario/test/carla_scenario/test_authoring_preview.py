@@ -575,6 +575,24 @@ def test_the_command_selects_mini_carlas_client_and_fails_without_a_result(
     assert seen["ref"] == MINI_CARLA_CLIENT_REF
 
 
+def test_the_command_takes_overrides_after_the_options(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    doc_path = tmp_path / "doc.yaml"
+    doc_path.write_text(dump_document_yaml(new_document()), encoding="utf-8")
+    seen: list[object] = []
+
+    def fake_run(*args: object, **kwargs: object) -> preview.PreviewResult:
+        seen.extend([*args, *kwargs.values()])
+        return preview.PreviewResult(str(tmp_path), None, None, {"passed": True}, 0, [])
+
+    monkeypatch.setattr(preview, "_prepare", lambda document, run_dir: run_dir)
+    monkeypatch.setattr(preview, "_run", fake_run)
+    command = [str(doc_path), "-o", str(tmp_path / "run"), "--backend", "mini_carla"]
+    assert preview.main([*command, "ego.entity=autopilot"]) == 0
+    assert ["ego.entity=autopilot"] in [list(a) for a in seen if isinstance(a, list)]
+
+
 def _run_twice(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[preview.PreviewResult, preview.PreviewResult]:
