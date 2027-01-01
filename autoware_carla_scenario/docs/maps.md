@@ -255,6 +255,24 @@ can differ by about 0.1 % -- 9 cm over 89 m, growing with distance from the
 origin -- so the log says which reading was used, and a disagreement beyond
 1 cm is logged as a warning.
 
+### Maps are read once per process
+
+Expanding a `--multirun` over many documents reads each map once and shares
+it, with its routing graph, between the documents that name it: the log's
+`Loaded Lanelet2 map from ...` line is written when a file is really read.
+`scenario-expand`, `scenario-odd route` and the ssv2 converter share maps the
+same way. An edited map, descriptor or OpenDRIVE file, another
+`map.projector_type` and another version of a content pack are each read anew.
+
+At most two maps are kept, and the least recently used is let go first.
+`AUTOWARE_CARLA_SCENARIO_LOADED_MAPS` changes that number: raise it when a
+batch goes back and forth between more maps and there is memory for them (a
+city map with its routing graph takes about a gigabyte), lower it to `1` to
+hold one map at a time, or set `0` to keep none.
+
+In Python, `load_lanelet2_map` reads a map of the caller's own unless it is
+given `cached=True`; a shared map must not be changed.
+
 ## Where maps are cached
 
 `~/autoware_data/maps`, overridable with `AUTOWARE_DATA_DIR` (whose `maps`

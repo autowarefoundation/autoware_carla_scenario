@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Optional
 import lanelet2.core
 import lanelet2.io
 
+from ..coordinate.map_cache import loaded_maps, map_key
 from ..coordinate.projection import load_lanelet2, map_origin, missing_map_file
 
 if TYPE_CHECKING:
@@ -45,6 +46,9 @@ def load_lanelet2_map(
     lanelet2_path: str | Path,
     xodr_path: str | Path | None = None,
     projector_type: str | None = None,
+    *,
+    cached: bool = False,
+    pack_sha256: str | None = None,
 ) -> lanelet2.core.LaneletMap:
     """Load a Lanelet2 map, anchored at the origin its map states.
 
@@ -61,6 +65,12 @@ def load_lanelet2_map(
         projector_type: Which projection to read the map with.  Leave it unset
             to take it from the map's own ``map_projector_info.yaml``, exactly
             as ``MapManager`` does.
+        cached: Share the map with whatever else in this process reads the
+            same files (:mod:`~autoware_carla_scenario.coordinate.map_cache`),
+            and with it its routing graph.  A shared map must not be changed.
+            Off, the map is read anew and is the caller's own.
+        pack_sha256: The content pack the files came from, part of what tells
+            one shared map from another.
 
     Returns:
         A ``lanelet2.core.LaneletMap`` instance.
@@ -81,6 +91,18 @@ def load_lanelet2_map(
     if xodr is not None and not xodr.exists():
         raise FileNotFoundError(missing_map_file("OpenDRIVE", xodr, "xodr_path"))
 
+    if not cached:
+        return _read_map(osm_path, xodr, projector_type)
+    return loaded_maps.get(
+        map_key(osm_path, xodr, projector_type, pack_sha256),
+        lambda: _read_map(osm_path, xodr, projector_type),
+    )
+
+
+def _read_map(
+    osm_path: Path, xodr: Optional[Path], projector_type: Optional[str]
+) -> lanelet2.core.LaneletMap:
+    """Parse the map of these files (:func:`load_lanelet2_map`)."""
     (lat, lon, alt), anchored_by = map_origin(osm_path, xodr)
     logger.info(
         "Anchoring %s at (%s, %s, %s) from %s",
@@ -123,6 +145,10 @@ def load_map(paths: "MapPaths") -> lanelet2.core.LaneletMap:
     (:func:`~autoware_carla_scenario.maps.derived_lanelet2.lanelet2_side`), so
     a sweep picks its lanelets on the map the run places vehicles on (#3531).
 
+    The map is shared by every scenario of this process that names the same
+    one, so it is read once (:mod:`~autoware_carla_scenario.coordinate.map_cache`):
+    it must not be changed.
+
     Raises:
         FileNotFoundError: If *paths* names no Lanelet2 map -- nor an
             OpenDRIVE file roadgen can convert to one, roadgen not installed
@@ -145,4 +171,10 @@ def load_map(paths: "MapPaths") -> lanelet2.core.LaneletMap:
         raise FileNotFoundError(f"{no_map} ({error})") from error
     if lanelet2_path is None:
         raise FileNotFoundError(no_map)
-    return load_lanelet2_map(lanelet2_path, paths.xodr_path, projector_type)
+    return load_lanelet2_map(
+        lanelet2_path,
+        paths.xodr_path,
+        projector_type,
+        cached=True,
+        pack_sha256=paths.pack_sha256,
+    )

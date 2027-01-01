@@ -346,7 +346,10 @@ class _Geometry:
         if self._map is None:
             from ..sweeper.map_loader import load_lanelet2_map  # noqa: PLC0415
 
-            self._map = load_lanelet2_map(self.files.lanelet2, self.files.xodr)
+            # Shared with the other scenarios converted on this map.
+            self._map = load_lanelet2_map(
+                self.files.lanelet2, self.files.xodr, cached=True
+            )
         return self._map
 
     def lanelet(self, lanelet_id: int, needed_for: str) -> Any:
@@ -367,11 +370,11 @@ class _Geometry:
         return self._rules
 
     def graph(self, needed_for: str) -> Any:
-        import lanelet2  # noqa: PLC0415
+        from ..coordinate.map_manager import create_routing_graph  # noqa: PLC0415
 
         lanelet_map = self.lanelet_map(needed_for)
         if self._graph is None:
-            self._graph = lanelet2.routing.RoutingGraph(lanelet_map, self.rules())
+            self._graph = create_routing_graph(lanelet_map)
         return self._graph
 
     def signal_elements(self, signal_id: int) -> list[int]:
