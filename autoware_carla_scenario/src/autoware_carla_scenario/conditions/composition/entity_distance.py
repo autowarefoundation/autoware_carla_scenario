@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ...coordinate.lane_distance import lane_offset, lane_separation
 from ...coordinate.poses import CarlaWorldPose
 from ...entity_role import EntityRole
 from ...enum_settings import bool_setting, enum_setting
-from ...kinematics import Vector3
 from ..base import ScenarioResult, find_actor_by_role_name
 from ..entity_existence import find_present_actor_by_role_name
 from ..comparison import ComparisonRule, ScalarComparisonRule
 from .base import CompositionCondition, DistanceCoordinateSystem
-from .distance_measure import RelativeDistanceType, half_extent_along, separation
+from .distance_measure import RelativeDistanceType, free_along_road, separation
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -254,7 +252,7 @@ class EntityDistanceCondition(CompositionCondition):
                 )
             if along is None or not self._edge_to_edge:
                 return along
-            return _free_along(source, target, along, yaw)
+            return free_along_road(source, target, along, yaw)
 
         if self._coordinate_system is DistanceCoordinateSystem.ROUTE:
             from .route_distance import route_place, route_separation  # noqa: PLC0415
@@ -314,17 +312,3 @@ class EntityDistanceCondition(CompositionCondition):
             ),
             elapsed_seconds=elapsed,
         )
-
-
-def _free_along(
-    source: "carla.Actor", target: "carla.Actor", along: float, yaw: float
-) -> float:
-    """*along*, a distance along the road from *source* to *target*, between
-    their bounding boxes: less each box's reach along the way the source faces
-    (*yaw*, degrees), clamped at zero while they overlap, keeping its sign --
-    as :class:`~..relative_clearance.RelativeClearanceCondition` measures free
-    space."""
-    heading = math.radians(yaw)
-    forward = Vector3(math.cos(heading), math.sin(heading), 0.0)
-    reach = half_extent_along(source, forward) + half_extent_along(target, forward)
-    return math.copysign(max(0.0, abs(along) - reach), along)

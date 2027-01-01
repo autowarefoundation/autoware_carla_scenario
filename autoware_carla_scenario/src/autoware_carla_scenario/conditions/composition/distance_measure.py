@@ -150,6 +150,29 @@ def half_extent_along(actor: "carla.Actor", direction: Vector3) -> float:
     )
 
 
+def free_along_road(
+    source: "carla.Actor",
+    target: Optional["carla.Actor"],
+    along: float,
+    yaw: float,
+) -> float:
+    """*along*, a distance along the road from *source* to *target*, between
+    their bounding boxes: less each box's reach along the way the source faces
+    (*yaw*, degrees; a half length, or a half width for one square across),
+    clamped at zero while they overlap, keeping its sign.  A *target* of
+    ``None`` is a place, a point with no box, so only the source's reach comes
+    off.  This is how
+    :class:`~autoware_carla_scenario.conditions.relative_clearance.RelativeClearanceCondition`
+    measures free space, and what an entity distance (#4661) and a time to
+    collision (#4665) measure along the road with *edge_to_edge*."""
+    heading = math.radians(yaw)
+    forward = Vector3(math.cos(heading), math.sin(heading), 0.0)
+    reach = half_extent_along(source, forward)
+    if target is not None:
+        reach += half_extent_along(target, forward)
+    return math.copysign(max(0.0, abs(along) - reach), along)
+
+
 def _box_centre(actor: "carla.Actor") -> Vector3:
     """Return the world-space centre of *actor*'s bounding box.
 

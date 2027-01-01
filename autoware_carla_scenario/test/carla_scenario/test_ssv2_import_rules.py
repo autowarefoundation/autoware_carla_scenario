@@ -1285,6 +1285,36 @@ def test_a_free_space_distance_along_the_lane_imports_as_a_valid_card() -> None:
     assert validate_document(c.document).errors == ()
 
 
+def test_a_free_space_ttc_along_the_lane_imports_as_a_valid_card() -> None:
+    """#4665: a free-space TimeToCollisionCondition in the lane frame is
+    measured between the boxes along the road, not refused as an invalid
+    card."""
+    c = _convert(
+        _with_failure(
+            _entity_condition(
+                "ego",
+                {
+                    "TimeToCollisionCondition": {
+                        "TimeToCollisionConditionTarget": {
+                            "EntityRef": {"entityRef": "npc"}
+                        },
+                        "freespace": True,
+                        "coordinateSystem": "lane",
+                        "relativeDistanceType": "longitudinal",
+                        "rule": "lessThan",
+                        "value": 3,
+                    }
+                },
+            )
+        )
+    )
+    assert _errors(c) == []
+    (node,) = _by_type(_fail_nodes(c), "ttc")
+    assert node.params["measure"] == "lane"
+    assert node.params["edge_to_edge"] is True
+    assert validate_document(c.document).errors == ()
+
+
 def test_the_distance_to_a_misc_object_is_measured() -> None:
     tree = _with_failure(
         _entity_condition(

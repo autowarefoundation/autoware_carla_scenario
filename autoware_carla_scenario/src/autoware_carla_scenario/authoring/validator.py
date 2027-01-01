@@ -2145,9 +2145,9 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
     one looks at one (a route pose or a lanelet: lanelet 0 is the empty field); an Entity Distance's signed
     distance is ahead or behind along the road, so it is measured in the lane
     frame.  Along the road, a distance is one-dimensional (no lateral
-    component), and a TTC cannot be taken between bounding boxes (#1097; an
-    Entity Distance can, #4661).  All are refused when the condition is
-    built, at setup."""
+    component); it, and a TTC, can be taken between the bounding boxes there
+    (#4661, #4665).  All are refused when the condition is built, at
+    setup."""
     if node.type == "temporary_stop" and _value(node, "stop_lanelets") in (
         None,
         [],
@@ -2204,18 +2204,6 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
             "Along the road a distance is one-dimensional, so it has no "
             "lateral component: measure the lateral offset in a straight "
             "line, or choose another component.",
-            node.id,
-        )
-    if (
-        node.type == "ttc"
-        and in_lane
-        and read_bool(_value(node, "edge_to_edge")) is True
-    ):
-        out.error(
-            f"{path}.edge_to_edge",
-            "A time to collision between bounding boxes cannot be measured "
-            "along the road: measure in a straight line, or clear Between "
-            "bounding boxes.",
             node.id,
         )
 

@@ -15,7 +15,7 @@ from ..base import ScenarioResult, find_actor_by_role_name
 from ..entity_existence import find_present_actor_by_role_name
 from ..comparison import ComparisonRule, ScalarComparisonRule
 from .base import CompositionCondition, DistanceCoordinateSystem
-from .distance_measure import _box_centre, _gap_and_normal
+from .distance_measure import _box_centre, _gap_and_normal, free_along_road
 from ...failure import FailureCategory
 
 if TYPE_CHECKING:
@@ -89,6 +89,13 @@ class TimeToCollisionCondition(CompositionCondition):
     handful of seconds, so a vehicle length in the numerator is a large
     fraction of the answer.
 
+    Along the road (the lane frame) *edge_to_edge* takes each box's reach
+    along the way the source faces off the distance along the road -- a half
+    length, or a half width for one square across; a place has no box --, as
+    :class:`~.entity_distance.EntityDistanceCondition` measures between the
+    boxes there (#4661), zero while the two overlap.  The closing speed is
+    the one along the road, as without it (:meth:`_lane_ttc`, #4665).
+
     It reads as ``source -> target | TTC | <rule> <value> s``.
 
     Args:
@@ -105,8 +112,10 @@ class TimeToCollisionCondition(CompositionCondition):
             box to it), and the closing speed is the relative velocity along
             the normal from the source box's closest point to the target's,
             falling back to the line between the box centres where the boxes
-            overlap.  This is OpenSCENARIO's
-            ``freespace``, and it is not available in the lane frame.
+            overlap.  In the lane frame, the distance along the road less
+            each box's reach along the way the source faces, over the
+            closing speed along the road.  This is OpenSCENARIO's
+            ``freespace``.
         tolerance: Tolerance for :attr:`ComparisonRule.EQUAL_TO`.
         coordinate_system: :attr:`~DistanceCoordinateSystem.ENTITY` (default)
             measures the straight line; :attr:`~DistanceCoordinateSystem.LANE`
@@ -117,13 +126,10 @@ class TimeToCollisionCondition(CompositionCondition):
 
     Raises:
         ValueError: If *tolerance* is negative, if the target is given neither
-            way or both ways, if *coordinate_system* names no member, or if
-            *edge_to_edge* is combined with the lane frame.  Both target
+            way or both ways, or if *coordinate_system* names no member or
+            the route frame.  Both target
             spellings would be two answers to one question, and neither
-            leaves the condition with nothing to measure to; the
-            last asks for a bumper-to-bumper range along a curve, which needs
-            the bounding boxes projected onto the road and is not what
-            measuring centre to centre would give.  All are mistakes worth
+            leaves the condition with nothing to measure to.  All are mistakes worth
             reporting while the scenario is being built rather than a condition
             that never fires, or quietly answers something else, during the
             run.
@@ -166,12 +172,6 @@ class TimeToCollisionCondition(CompositionCondition):
             raise ValueError(
                 "a time-to-collision condition measures to an entity or to a "
                 "position; give exactly one"
-            )
-        if edge_to_edge and coordinate_system is DistanceCoordinateSystem.LANE:
-            raise ValueError(
-                "edge_to_edge is not available in the lane frame: bumper to "
-                "bumper along a curve needs the bounding boxes projected onto "
-                "the road"
             )
         super().__init__(entity_name=source, label=label)
         # Kept as its string, the one thing every use of it reads.
@@ -289,7 +289,7 @@ class TimeToCollisionCondition(CompositionCondition):
                 return None  # a walker not measured yet
             pair: tuple[Vector3, Vector3] = moving
             src_vel, tgt_vel = pair
-            return self._lane_ttc(src_loc, tgt, src_vel, tgt_vel)
+            return self._lane_ttc(src_loc, tgt, src_vel, tgt_vel, source, target)
 
         # Edge to edge runs between the box centres, not the origins: a box
         # sits at an offset from its actor's origin, and subtracting its reach
@@ -346,6 +346,8 @@ class TimeToCollisionCondition(CompositionCondition):
         tgt_loc: Vector3,
         src_vel: Vector3,
         tgt_vel: Vector3,
+        source: Optional["carla.Actor"] = None,
+        target: Optional["carla.Actor"] = None,
     ) -> Optional[float]:
         """Return the TTC measured along the road, or ``None``.
 
@@ -371,6 +373,14 @@ class TimeToCollisionCondition(CompositionCondition):
         A place on the map is measured the same way, with a zero velocity: it
         does not move, so the closing speed reduces to the source's own speed
         along the road, which is what "time to the stop line" means on a bend.
+
+        With *edge_to_edge* (and *source*, the source actor, given) the
+        distance is taken between the boxes (:func:`~.distance_measure.free_along_road`:
+        each box's reach along the way *source* faces off it; *target*
+        ``None``, a place, has none), and the closing speed is the same one
+        along the road: the gap between the boxes shrinks at the rate the
+        distance between the centres does.  Boxes that overlap are 0 apart,
+        a TTC of 0 while they close.
         """
         source_pose = CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=0.0)
         target_pose = CarlaWorldPose(x=tgt_loc.x, y=tgt_loc.y, z=tgt_loc.z, yaw=0.0)
@@ -378,6 +388,9 @@ class TimeToCollisionCondition(CompositionCondition):
         separation = lane_separation(source_pose, target_pose)
         if separation is None or separation < _CLOSING_SPEED_EPSILON:
             return None
+        if self._edge_to_edge and source is not None:
+            yaw = float(source.get_transform().rotation.yaw)
+            separation = free_along_road(source, target, separation, yaw)
 
         closing_speed = lane_closing_speed(
             source_pose,

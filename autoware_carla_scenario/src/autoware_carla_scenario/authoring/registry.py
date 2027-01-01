@@ -846,14 +846,15 @@ def _edge_to_edge_field(along_road: bool = False) -> FieldSpec:
     about bounding boxes; the mapping belongs in the transpiler, next to the
     other names it translates, rather than in the vocabulary an author reads.
 
-    *along_road* says the condition measures between the boxes along the road
-    too (an entity distance's, #4661); a time to collision does not.
+    *along_road* says the condition can be measured along the road too, and
+    between the boxes there (an entity distance's, #4661; a time to
+    collision's, #4665): the help says how.
     """
     road = (
         "  Along the road, each box's reach along the way the subject faces "
         "comes off."
         if along_road
-        else "  It cannot be combined with measuring along the road."
+        else ""
     )
     return FieldSpec(
         name="edge_to_edge",
@@ -5767,7 +5768,7 @@ register_condition_spec(
                 name="seconds", label="TTC", kind="number", default=4.0, unit="s"
             ),
             _coordinate_system_field(),
-            _edge_to_edge_field(),
+            _edge_to_edge_field(along_road=True),
             _tolerance_field("s", "0.1 s"),
         ),
         description=(
