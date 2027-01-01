@@ -285,6 +285,35 @@ def test_zero_sight_distance_falls_back_to_trigger_volumes() -> None:
     assert message.ego_traffic_light == carla_driver_pb2.TRAFFIC_LIGHT_STATE_RED
 
 
+def test_a_far_side_head_s_trigger_volume_on_our_exit_lane_does_not_govern_us() -> None:
+    """Past the junction, the ego stands in the trigger volume of a head that
+    stops the oncoming lane: the walk finds no light, and that one has no
+    stop line on the lanes walked, so it does not hold the ego there."""
+    head = _light("Red", light_id=9)
+    head.get_stop_waypoints.return_value = [_waypoint(1.0, lane_id=+1)]
+    ego = _ego()
+    ego.is_at_traffic_light.return_value = True
+    ego.get_traffic_light.return_value = head
+
+    message = _build(_world(actors=[head]), ego)
+    assert message.ego_traffic_light == carla_driver_pb2.TRAFFIC_LIGHT_STATE_NONE
+    assert message.ego_traffic_light_distance_m < 0.0
+
+
+def test_the_trigger_volume_s_light_on_our_lane_still_governs_us_after_a_walk() -> None:
+    """The walk finds no light ahead, and the ego stands in the trigger volume
+    of one whose line on its own lane it has just crossed: still the ego's."""
+    light = _light("Red")
+    light.get_stop_waypoints.return_value = [_waypoint(-3.0)]
+    ego = _ego()
+    ego.is_at_traffic_light.return_value = True
+    ego.get_traffic_light.return_value = light
+
+    message = _build(_world(actors=[light]), ego)
+    assert message.ego_traffic_light == carla_driver_pb2.TRAFFIC_LIGHT_STATE_RED
+    assert message.ego_traffic_light_distance_m == pytest.approx(-3.0)
+
+
 def test_a_light_behind_us_on_our_own_lane_does_not_govern_us() -> None:
     """The stop-line index is keyed by lane only, so a light behind the ego on the
     current lane shares its bucket -- it must be filtered out by distance."""
