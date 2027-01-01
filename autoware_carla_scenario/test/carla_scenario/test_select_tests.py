@@ -30,6 +30,18 @@ FILES = {
         "def inner():\n    return 1\n\n\n"
         "def outer():\n    return inner()\n"
     ),
+    f"{SRC}/shapes.py": (
+        "class Shape:\n"
+        "    def area(self):\n        return 0\n\n\n"
+        "class Square(Shape):\n"
+        "    def side(self):\n        return 1\n\n\n"
+        "class Point(Shape):\n    pass\n\n\n"
+        "def measure(shape):\n    return shape.area()\n"
+    ),
+    "stl_driver/src/driver_double.py": "def drive():\n    return 1\n",
+    "stl_driver/core/src/lib.rs": "// The core.\n",
+    f"{SRC}/settings.yaml": "speed: 3\n",
+    f"{SRC}/table.py": "TABLE = [speed for speed in [1]]\n",
     f"{SRC}/worker.py": (
         "def unused():\n    return 1\n\n\n"
         "def work():\n    return 1\n\n\n"
@@ -53,6 +65,23 @@ FILES = {
         "from pkg import code\n\n\n"
         "def test_double():\n    assert code.double()\n\n\n"
         "def test_outer():\n    assert code.outer()\n"
+    ),
+    f"{TESTS}/test_shapes.py": (
+        "from pkg import shapes\n\n\n"
+        "def test_area():\n    assert shapes.measure(shapes.Point()) == 0\n\n\n"
+        "def test_side():\n    assert shapes.Square().side()\n\n\n"
+        "def test_class():\n    assert shapes.Square\n"
+    ),
+    f"{TESTS}/test_table.py": (
+        "from pkg import table\n\n\ndef test_table():\n    assert table.TABLE\n"
+    ),
+    f"{TESTS}/test_driver.py": (
+        "import sys\n\nsys.path.append('stl_driver/src')\n\n\n"
+        "def test_drive():\n"
+        "    import driver_double\n\n    assert driver_double.drive()\n"
+    ),
+    f"{TESTS}/test_yaml.py": (
+        "def test_yaml():\n" f"    assert open('{SRC}/settings.yaml').read()\n"
     ),
     f"{TESTS}/test_process.py": (
         "import subprocess\nimport sys\n\n\n"
@@ -160,11 +189,37 @@ def _affected(repository: tuple[Path, Path]) -> set[str] | str:
         (f"{SRC}/code.py", "return 1", "return 1  # one", set()),
         # A constant: re-exported, and renamed on import into another's value.
         (f"{SRC}/settings.py", "LIMIT = 1", "LIMIT = 4", {"test_limit", "test_double"}),
+        # A comprehension's variable is no other module's (``module.field``).
+        (f"{SRC}/table.py", "[1]", "[2]", {"test_table"}),
         # A dataclass's default.
         (f"{SRC}/settings.py", "int = 3", "int = 4", {"test_settings"}),
         # A private one, which two modules and a test each have their own of.
         (f"{SRC}/settings.py", "_SCALE = 2", "_SCALE = 3", {"test_scale"}),
         (f"{SRC}/derived.py", "_SCALE = 5", "_SCALE = 6", {"test_scale"}),
+        # A method added that overrides one: its callers, and the class's users.
+        (
+            f"{SRC}/shapes.py",
+            "class Square(Shape):\n",
+            "class Square(Shape):\n    def area(self):\n        return 1\n\n",
+            {"test_area", "test_side"},
+        ),
+        # One nothing calls by name may be called all the same.
+        (
+            f"{SRC}/shapes.py",
+            "class Square(Shape):\n",
+            "class Square(Shape):\n    def visit_x(self):\n        return 1\n\n",
+            {"test_area", "test_side", "test_class"},
+        ),
+        # A base does more than a method.
+        (
+            f"{SRC}/shapes.py",
+            "class Square(Shape)",
+            "class Square(Shape, object)",
+            {"test_area", "test_side", "test_class"},
+        ),
+        # The driver's Rust core, and a configuration file.
+        ("stl_driver/core/src/lib.rs", "The", "A", {"test_drive"}),
+        (f"{SRC}/settings.yaml", "3", "4", {"test_yaml"}),
         # In a process the test starts, through a shell.
         (
             f"{SRC}/worker.py",
@@ -207,7 +262,7 @@ def test_a_change_selects_the_tests_it_reaches(
 
 
 @pytest.mark.parametrize(
-    "file", ["uv.lock", "data/map.osm", "conftest.py", f"{SRC}/new.yaml"]
+    "file", ["uv.lock", "data/map.osm", "conftest.py", f"{SRC}/new.json"]
 )
 def test_a_change_of_unknown_reach_runs_everything(
     repository: tuple[Path, Path], file: str
@@ -224,12 +279,22 @@ def test_the_selection_names_the_tests_to_leave_out(
     root, record = repository
     output = tmp_path / "left_out.json"
     summary = select_tests.write_selection(root, record, "HEAD", output)
-    assert summary.startswith("Running 2 of the 11 recorded tests")
+    assert summary.startswith("Running 2 of the 17 recorded tests")
     selection = json.loads(output.read_text())
-    assert len(selection["tests"]) == 9
+    assert len(selection["tests"]) == 15
     assert not any(test.split("::")[1] in UNRECORDED for test in selection["tests"])
     # The file of the two that run is collected.
-    names = ("code", "docs", "limit", "scale", "settings")
+    names = (
+        "code",
+        "docs",
+        "driver",
+        "limit",
+        "scale",
+        "settings",
+        "shapes",
+        "table",
+        "yaml",
+    )
     assert selection["files"] == [f"{TESTS}/test_{name}.py" for name in names]
 
 
