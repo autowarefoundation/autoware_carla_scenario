@@ -1497,15 +1497,20 @@ uv run scenario ... traffic=sumo traffic.options.fcd_output=true   # <output>/{s
 uv run scenario ... traffic=sumo traffic.options.use_libsumo=false traffic.options.binary=sumo-gui
 ```
 
-`conf/traffic/sumo.yaml` declares every option but the demand's
-`ambient.period_s`, `ambient.end_s`, `ambient.fringe_factor`,
+`conf/traffic/sumo.yaml` declares every option, so each is set without a
+leading `+` (`traffic.options.ambient.use_safe_weights=false`). The options
+that say what is simulated -- every one but `cache_dir`, `binary` and
+`fcd_output` -- are part of the [scenario hash](wosac.md#are-they-rollouts).
+The demand's `ambient.period_s`, `ambient.end_s`, `ambient.fringe_factor`,
 `ambient.use_safe_weights`, `pedestrians.period_s`, `pedestrians.end_s`,
-`bicycles.period_s` and `bicycles.end_s`. The options that say what is
-simulated -- every one but `cache_dir`, `binary` and `fcd_output` -- are part
-of the [scenario hash](wosac.md#are-they-rollouts), which declaring them would
-change for every `traffic=sumo` run. Hydra's struct mode refuses a plain override of a key the
-group leaves out, so set these with a leading `+`
-(`+traffic.options.ambient.use_safe_weights=false`).
+`bicycles.period_s` and `bicycles.end_s`, which the group declares only since
+#3372, are left out of it where they hold their defaults. A run that set one
+to a value of its own with a leading `+` before then hashes as it did, and as
+the same run without the `+`; a run that set one to its default with a `+`
+now hashes as the run without it, so rollouts recorded that way group with
+the plain runs. Hydra refuses a `+`
+on a key the group declares (`Could not append to config`), so drop it, or
+write `++`, which sets the key either way.
 
 **A rate of 0** -- `ambient.vehicles_per_hour`, `pedestrians.persons_per_hour`
 or `bicycles.bicycles_per_hour` -- generates no trips: without a `period_s`,

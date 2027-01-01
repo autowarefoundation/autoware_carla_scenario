@@ -86,6 +86,36 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
   `partitions`, `authoring.registry.is_checked`, `web_guard`, `web_origin` and
   `serve_cli.add_bind_arguments` -- is removed with them.
 
+## A sweep's distributions draw new values; the order of its keys no longer counts
+
+A case's draws were seeded with its overrides in the order the config wrote
+their keys -- the grid's keys, `sweep.bindings`, `sweep.derived` -- so the
+same sweep with two keys swapped drew other values for every case (#3356).
+The overrides are now sorted before they are hashed
+([Usage](usage.md#drawing-scalar-parameters-from-distributions)), so a sweep
+draws the same values whatever order its keys are in. A run still repeats
+from its seed, but the values every sweep's distributions draw for a seed
+(`sweep.seed`, else the run's `seed`) differ from those of earlier releases,
+and the relations' joint draws with them. Re-run a sweep whose drawn values
+you compare with earlier results. The base cases and their order are as
+before, but a `sweep.case_tags_filter` whose tags read a drawn value may keep
+other cases.
+
+## `traffic=sumo` declares its demand options
+
+`conf/traffic/sumo.yaml` now declares the demand options
+`ambient.period_s`, `ambient.end_s`, `ambient.fringe_factor`,
+`ambient.use_safe_weights`, `pedestrians.period_s`, `pedestrians.end_s`,
+`bicycles.period_s` and `bicycles.end_s` with their defaults (#3372), so each is
+set without a leading `+` ([Traffic backends](traffic_backends.md)). Hydra
+refuses a `+` on a key the group declares (`Could not append to config`): drop
+the `+` from command lines, scripts, sweep configs and stored batch overrides,
+or write `++`, which sets the key either way.
+
+A run that set one of them to a value of its own hashes as it did. A run that
+set one to its default with a `+` now hashes as the run without it, so
+rollouts recorded that way group with the plain runs.
+
 ## Scenario documents read dates, `=` and `<<` as text
 
 A scenario document reads an unquoted date or date and time, such as
