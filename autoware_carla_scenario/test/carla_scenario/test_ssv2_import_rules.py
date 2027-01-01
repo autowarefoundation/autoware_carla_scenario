@@ -1257,6 +1257,34 @@ def test_a_relative_clearance_with_a_lane_range_is_left_out() -> None:
     assert any("RelativeLaneRange" in e for e in _errors(c))
 
 
+def test_a_free_space_distance_along_the_lane_imports_as_a_valid_card() -> None:
+    """#4661: a free-space RelativeDistanceCondition in the lane frame is
+    measured between the boxes along the road, not refused as an invalid
+    card."""
+    c = _convert(
+        _with_failure(
+            _entity_condition(
+                "ego",
+                {
+                    "RelativeDistanceCondition": {
+                        "entityRef": "npc",
+                        "freespace": True,
+                        "relativeDistanceType": "longitudinal",
+                        "coordinateSystem": "lane",
+                        "rule": "lessThan",
+                        "value": 5,
+                    }
+                },
+            )
+        )
+    )
+    assert _errors(c) == []
+    (node,) = _by_type(_fail_nodes(c), "entity_distance")
+    assert node.params["measure"] == "lane"
+    assert node.params["edge_to_edge"] is True
+    assert validate_document(c.document).errors == ()
+
+
 def test_the_distance_to_a_misc_object_is_measured() -> None:
     tree = _with_failure(
         _entity_condition(

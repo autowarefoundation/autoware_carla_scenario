@@ -1149,7 +1149,10 @@ children:
 `signed` in the lane frame measures how far the target is ahead of the
 subject along the road, the way the subject faces, negative behind it
 (`coordinate.lane_distance.lane_offset`), so it reads the same whether the ego
-is moving or stopped. In the entity frame it keeps the side of a
+is moving or stopped. With `edge_to_edge` there, each box's reach along the
+way the subject faces comes off (a half length, or a half width for one
+square across), as `relative_clearance`'s `free_space` takes it, zero while
+the two overlap and keeping its side. In the entity frame it keeps the side of a
 `LONGITUDINAL` or `LATERAL` component: ahead of the subject (or to its left)
 positive, behind it (or to its right) negative; with `edge_to_edge`, the gap
 between the boxes keeps that side and is zero while they overlap along the
