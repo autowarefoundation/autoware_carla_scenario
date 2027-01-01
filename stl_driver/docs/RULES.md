@@ -718,6 +718,22 @@ check.  For a vehicle at R157's 1.8 m/s beside an ego at rest across:
 ego moving straight on (`PassGeometry::rss_abreast_m`, the largest of the
 kinds given).
 
+**RSS ahead, across the way.**  A road user ahead of the ego's front,
+outside the ego's width round the route, coming nearer the route on its
+forecast's next row and inside that width on a later row -- one forecast to
+come across into the ego's way (`perception::crossing_ahead`) -- is kept,
+while it is ahead, the RSS safe longitudinal distance (Definition 1) on top
+of the clearance, as `safe_headway` keeps it from a lead: the ego's way
+through the response time at `rss_response_accel_mps2` and braking at
+`max_decel_mps2`, less the way the road user goes on along the ego's
+heading braking at its kind's `decel_max_mps2` (with none given, it may stop
+at once).  Planned against its nominal prediction alone, the ego sped up to
+get past ahead of a slow cyclist setting off across 34 m ahead, and braked
+far past its bound once the cyclist, speeding up, was in its way
+(NXF-DART-1); kept that distance, it can always give way within its bound.
+What stands at the side, or goes on along it, is not crossing: its
+prediction does not come into the way.
+
 The bounds are the scenario's -- its specification's ODD, overridden where
 the document gives a value -- never the driver's: there are none by default,
 and a session refuses a road user of a kind with no lateral bound or no

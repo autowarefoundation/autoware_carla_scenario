@@ -1234,6 +1234,45 @@ fn a_follower_counts_once_it_is_clear_ahead() {
 }
 
 #[test]
+fn a_road_user_crossing_ahead_is_kept_a_stopping_distance_off() {
+    // A disc 25 m ahead, 3 m to the side, held there as a cyclist about to
+    // come across: clear of the ego at 6 m/s by the clearance alone, but
+    // not by the distance the ego needs to stop within its braking bound.
+    let config = config();
+    let scenario = Scenario {
+        actors: vec![(25.0, 3.0, 0.6)],
+        ..Scenario::default()
+    };
+    let mut inputs = scenario.inputs(&config);
+    let alone = least_clearance(&HOLD, &inputs);
+    assert!(alone > 0.0);
+    inputs.actor_crossing = vec![true];
+    let crossing = least_clearance(&HOLD, &inputs);
+    let limits = &config.limits;
+    let rho = limits.rss_response();
+    let v = scenario.speed0_mps;
+    let a = limits.rss_response_accel_mps2;
+    let rss = v * rho + 0.5 * a * rho * rho + (v + rho * a).powi(2) / (2.0 * limits.max_decel_mps2);
+    assert!(crossing < alone - 0.5 * rss, "{alone} {crossing} {rss}");
+    // One going on ahead as fast as the ego, able to brake no harder than
+    // the ego: its own way braking is credited, and little is kept on top.
+    let mut moving = inputs.clone();
+    let dt = config.horizon.step_s;
+    for (t, row) in moving.actor_centres.iter_mut().enumerate() {
+        row[0][0] = 25.0 + v * (t + 1) as f64 * dt;
+    }
+    moving.actor_slices = vec![stl_driver_core::perception::ActorSlice {
+        decel_max_mps2: Some(limits.max_decel_mps2),
+        ..Default::default()
+    }];
+    let mut unflagged = moving.clone();
+    unflagged.actor_crossing = Vec::new();
+    let credited = least_clearance(&HOLD, &moving);
+    let base = least_clearance(&HOLD, &unflagged);
+    assert!(base - credited < 0.5 * rss, "{base} {credited} {rss}");
+}
+
+#[test]
 fn the_emergency_envelope_brakes_beyond_comfort_within_a_step() {
     let config = config();
     let limits = &config.limits;
@@ -1336,6 +1375,7 @@ fn a_road_user_beside_is_kept_the_rss_lateral_distance_from() {
             half_length_m: 2.0,
             half_width_m: 0.5,
             lateral_bounds: bounds,
+            decel_max_mps2: None,
         }];
         rollout(&HOLD, &inputs, config).get(0, col::CLEARANCE)
     };

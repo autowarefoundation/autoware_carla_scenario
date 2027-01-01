@@ -73,6 +73,11 @@ pub struct ActorSlice {
     /// given, and it is then not reckoned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lateral_bounds: Option<crate::road_users::Lateral>,
+    /// The hardest the road user may brake along its way, m/s²
+    /// ([`crate::road_users::Bounds::decel_max_mps2`]); `None` where its
+    /// kind has none given: it may stop at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decel_max_mps2: Option<f64>,
 }
 
 /// The slices of a `length_m` by `width_m` box that its `n` discs
@@ -92,6 +97,7 @@ pub fn slice_layout(length_m: f64, width_m: f64, n: usize) -> Vec<ActorSlice> {
             half_length_m: spacing / 2.0,
             half_width_m: width_m.max(0.0) / 2.0,
             lateral_bounds: None,
+            decel_max_mps2: None,
         })
         .collect()
 }
@@ -551,7 +557,9 @@ pub fn forecast_actors(
     let n_per_actor = boxes.disc_offsets.first().map_or(0, Vec::len);
     for (k, slice) in shapes.1.iter_mut().enumerate() {
         if let Some(actor) = actors.get(k / n_per_actor.max(1)) {
-            slice.lateral_bounds = config.road_users.of(actor.kind()).lateral();
+            let bounds = config.road_users.of(actor.kind());
+            slice.lateral_bounds = bounds.lateral();
+            slice.decel_max_mps2 = bounds.decel_max_mps2;
         }
     }
     boxes.heading_unknown = actors.iter().map(|a| a.heading_unknown).collect();
@@ -1091,6 +1099,57 @@ pub fn standing_aside(
             } else {
                 0.0
             }
+        })
+        .collect()
+}
+
+/// `(A,)` whether a disc is a road user forecast to come into the ego's way
+/// ahead ([`crate::rollout::RolloutInputs::actor_crossing`]): ahead of the
+/// ego's front, outside the ego's width round the route now, coming nearer
+/// the route on its forecast's next row, and inside that width on a later
+/// row. What is in the way already is
+/// `collision_free`'s as it is; what stays outside it, or is padding, is not
+/// crossing.
+pub fn crossing_ahead(
+    centres: &[Vec<P2>],
+    radii: &[f64],
+    table: &RouteTable,
+    station0_m: f64,
+    limits: &Limits,
+) -> Vec<bool> {
+    let padding = [PADDING_DISTANCE_M, PADDING_DISTANCE_M];
+    let half_width = limits.ego_width_m / 2.0;
+    let front = station0_m + limits.ego_front_m();
+    let Some(first) = centres.first() else {
+        return vec![false; radii.len()];
+    };
+    (0..radii.len())
+        .map(|k| {
+            if radii[k] <= 0.0 || first[k] == padding {
+                return false;
+            }
+            let inside = |p: P2| {
+                let (s, d) = table.project(p);
+                s - radii[k] > front && d.abs() - radii[k] <= half_width
+            };
+            let (s0, d0) = table.project(first[k]);
+            if s0 - radii[k] <= front || d0.abs() - radii[k] <= half_width {
+                return false;
+            }
+            // Coming across: nearer the route, where it is, on the next row.
+            // One going on along the route is not crossing it, whatever the
+            // route does further on (a cyclist going straight on where the
+            // ego turns across it is `hook`'s).
+            let approaching = centres.get(1).is_some_and(|row| {
+                row[k] != padding && {
+                    let (_, d1) = table.project(row[k]);
+                    d1.abs() < d0.abs()
+                }
+            });
+            approaching
+                && centres[1..]
+                    .iter()
+                    .any(|row| row[k] != padding && inside(row[k]))
         })
         .collect()
 }

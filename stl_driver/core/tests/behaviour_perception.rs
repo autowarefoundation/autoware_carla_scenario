@@ -8,8 +8,8 @@ use common::scenario::{curved_route, straight_route, Scenario};
 use stl_driver_core::frenet::RouteTable;
 use stl_driver_core::geometry::Pose;
 use stl_driver_core::perception::{
-    coming_from_behind, footprint_discs, forecast_actors, pad_actor_discs, read_traffic_light,
-    Actor, ActorForecast, LightObservation, LightState, SAME_STOP_LINE_M,
+    coming_from_behind, crossing_ahead, footprint_discs, forecast_actors, pad_actor_discs,
+    read_traffic_light, Actor, ActorForecast, LightObservation, LightState, SAME_STOP_LINE_M,
 };
 use stl_driver_core::rollout::N_PARAMS;
 use stl_driver_core::signals::col;
@@ -712,5 +712,39 @@ fn what_the_ego_catches_up_is_not_coming_up_from_behind() {
     assert_eq!(
         coming_from_behind(&centres, &radii, &table(), 0.0, 3.0, &config),
         vec![true, true]
+    );
+}
+
+#[test]
+fn a_road_user_coming_across_into_the_way_ahead_is_crossing() {
+    // NXF-DART-1: a cyclist setting off across the road ahead. It comes into
+    // the ego's width round the route within the forecast; one standing at
+    // the side, one walking along it, one in the way already, one behind,
+    // and padding are not crossing.
+    let config = config();
+    let dt = config.horizon.step_s;
+    let front = config.limits.ego_front_m();
+    let rows = |x: f64, y: f64, vx: f64, vy: f64| -> Vec<[f64; 2]> {
+        (1..=config.horizon.n_steps)
+            .map(|t| [x + vx * t as f64 * dt, y + vy * t as f64 * dt])
+            .collect()
+    };
+    let discs = [
+        (rows(front + 30.0, 3.5, 0.0, -1.2), 0.5, true),
+        (rows(front + 30.0, 3.5, 0.0, 0.0), 0.5, false),
+        (rows(front + 30.0, 3.5, 1.2, 0.0), 0.5, false),
+        (rows(front + 30.0, 3.5, 0.0, 1.2), 0.5, false),
+        (rows(front + 30.0, 0.0, 0.0, 0.0), 0.5, false),
+        (rows(-10.0, 3.5, 0.0, -1.2), 0.5, false),
+        (rows(1e4, 1e4, 0.0, 0.0), 0.0, false),
+    ];
+    let centres: Vec<Vec<[f64; 2]>> = (0..config.horizon.n_steps)
+        .map(|t| discs.iter().map(|d| d.0[t]).collect())
+        .collect();
+    let radii: Vec<f64> = discs.iter().map(|d| d.1).collect();
+    let expected: Vec<bool> = discs.iter().map(|d| d.2).collect();
+    assert_eq!(
+        crossing_ahead(&centres, &radii, &table(), 0.0, &config.limits),
+        expected
     );
 }

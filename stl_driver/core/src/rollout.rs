@@ -137,6 +137,12 @@ pub struct RolloutInputs {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub actor_role: Vec<ActorRole>,
+    /// `(A,)` whether each disc is a road user forecast to come into the
+    /// ego's way ahead ([`crate::perception::crossing_ahead`]): while it
+    /// is ahead, `collision_free` keeps the ego's stopping distance to it on
+    /// top of the clearance. Missing entries (and an empty list) are not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actor_crossing: Vec<bool>,
     /// Station of the end of a route that ends; `+inf` when it goes on, and
     /// `None` reads as `+inf`.
     #[serde(default, with = "jsonf::opt")]
@@ -1643,6 +1649,7 @@ pub fn turnable_rollout<R: Real>(
         let lateral = EgoLateral {
             normal: [-tangent[1].v(), tangent[0].v()],
             velocity_mps: speed.v() * state.offset_s[t].v(),
+            speed_mps: speed.v(),
             step_s: config.horizon.step_s,
         };
         let (clearance, obstruction) =
@@ -2046,7 +2053,9 @@ fn clearance<R: Real>(
     let ego = EgoBox::at(position.map(|x| x.v()), heading.map(|x| x.v()), limits);
     let ego_radius = ego.half[0].hypot(ego.half[1]);
     let margin = |a: usize, shape: &ActorShape| {
-        limits.clearance_m() + rss_lateral_extra_m(&ego, shape, t, a, inputs, lateral, limits)
+        limits.clearance_m()
+            + rss_lateral_extra_m(&ego, shape, t, a, inputs, lateral, limits)
+            + crossing_extra_m(&ego, shape, t, a, inputs, lateral, limits)
     };
     // (value, actor disc, feature, whether the cap stands in for a disc
     // left out, the disc's margin where it was worked out)
@@ -2115,6 +2124,8 @@ fn clearance<R: Real>(
 struct EgoLateral {
     normal: P2,
     velocity_mps: f64,
+    /// The ego's speed on the row, m/s.
+    speed_mps: f64,
     /// The spacing of the rows, s.
     step_s: f64,
 }
@@ -2181,6 +2192,74 @@ fn rss_lateral_extra_m(
         lateral_travel_m(ego_toward, ego_bound, ego_bound, rho),
         bounds.travel_m(-side * actor_mps, rho, beyond),
     )
+}
+
+/// How much further than the clearance `collision_free` keeps disc `a` of
+/// row `t` from the ego for a road user forecast to come into its way ahead
+/// (`RolloutInputs::actor_crossing`), m, while the disc is ahead of the
+/// ego's front; 0 otherwise. It is the RSS safe longitudinal distance
+/// (Shalev-Shwartz, Shammah & Shashua 2017, Definition 1), as
+/// `safe_headway` reckons it from a lead: the ego's way through the response
+/// time at `rss_response_accel_mps2` and then braking at `max_decel_mps2`,
+/// less the way the road user goes on along the ego's heading braking at its
+/// kind's `decel_max_mps2` (with none given, it may stop at once), its speed
+/// along the heading as its prediction moves it between rows.
+///
+/// Its nominal prediction crosses the ego's way, and what it may do within
+/// the scenario's ranges can bring it there sooner: planned against that
+/// prediction alone, the ego sped up to get past ahead of a slow crosser
+/// speeding up, and braked far past its bound once the crosser was in its
+/// way (Odaiba, NXF-DART-1: a cyclist setting off across 34 m ahead). Kept
+/// a stopping distance from it, the ego can always give way within its
+/// braking bound.
+fn crossing_extra_m(
+    ego: &EgoBox<f64>,
+    shape: &ActorShape,
+    t: usize,
+    a: usize,
+    inputs: &RolloutInputs,
+    lateral: &EgoLateral,
+    limits: &Limits,
+) -> f64 {
+    if !inputs.actor_crossing.get(a).copied().unwrap_or(false) {
+        return 0.0;
+    }
+    let (centre, reach) = match *shape {
+        ActorShape::Box {
+            centre,
+            heading,
+            half,
+        } => (centre, half_extent(ego.heading, heading, half)),
+        ActorShape::Circle { centre, radius } => (centre, radius),
+    };
+    let along = ego.heading;
+    let ahead = (centre[0] - ego.centre[0]) * along[0] + (centre[1] - ego.centre[1]) * along[1];
+    if ahead - reach <= ego.half[0] {
+        return 0.0;
+    }
+    let rows = &inputs.actor_centres;
+    let (from, to) = if t == 0 { (0, 1) } else { (t - 1, t) };
+    let away_mps = match (rows.get(from), rows.get(to)) {
+        (Some(p), Some(q)) if rows.len() > 1 => {
+            let v = [
+                (q[a][0] - p[a][0]) / lateral.step_s,
+                (q[a][1] - p[a][1]) / lateral.step_s,
+            ];
+            (v[0] * along[0] + v[1] * along[1]).max(0.0)
+        }
+        _ => 0.0,
+    };
+    let brake = inputs
+        .actor_slices
+        .get(a)
+        .and_then(|s| s.decel_max_mps2)
+        .unwrap_or(f64::INFINITY);
+    let speed = lateral.speed_mps.max(0.0);
+    let rho = limits.rss_response();
+    let accel = limits.rss_response_accel_mps2;
+    let reaction = speed * rho + 0.5 * accel * rho * rho;
+    let ours = (speed + rho * accel).powi(2) / (2.0 * limits.max_decel_mps2);
+    (reaction + ours - away_mps * away_mps / (2.0 * brake)).max(0.0)
 }
 
 /// The ego's box on a row: its centre, unit heading, and half its length

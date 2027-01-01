@@ -154,6 +154,7 @@ impl Scenario {
             speed_limit_mps: limit,
             progress_target_m: config.progress_target_m(target, self.speed0_mps),
             actor_role: Vec::new(),
+            actor_crossing: Vec::new(),
             route_end_station_m: self.route_end_station_m,
             speed_zones: Vec::new(),
             speed_reference_mps: Vec::new(),
