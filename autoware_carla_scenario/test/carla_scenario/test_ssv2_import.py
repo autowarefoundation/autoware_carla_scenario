@@ -86,7 +86,8 @@ def test_the_ego_is_spawned_where_the_scenario_teleports_it_at_its_speed() -> No
     ego = doc.ego
     assert ego is not None
     assert ego.spawn.lanelet_id == 183
-    assert float(ego.spawn.s.value) == pytest.approx(10.0)
+    # ssv2 places its rear axle at s 10; its box centre is 1.4 m ahead.
+    assert float(ego.spawn.s.value) == pytest.approx(11.4)
     assert ego.initial_speed_kmh == pytest.approx(8 * 3.6)
     # Its BoundingBox and Axles: what the preview's STL driver needs.
     vehicle = ego.specified_vehicle

@@ -103,6 +103,22 @@ def _acs_traces(path: Path) -> tuple[dict[str, list[tuple[float, float, float]]]
     return traces, "passed" if result["passed"] else "failed"
 
 
+def _box_centre(scenario: str, name: str) -> tuple[float, float]:
+    """Where *name*'s box centre is from its reference point, in its own
+    frame: ssv2 records an entity's pose at its reference point (a vehicle's
+    rear axle), the framework an actor's at its box centre."""
+    import yaml
+
+    tree = yaml.safe_load((PARITY / "scenarios" / f"{scenario}.yaml").read_text())
+    for entry in tree["OpenSCENARIO"]["Entities"]["ScenarioObject"]:
+        if entry["name"] == name:
+            for body in entry.values():
+                if isinstance(body, dict) and "BoundingBox" in body:
+                    centre = body["BoundingBox"].get("Center") or {}
+                    return float(centre.get("x", 0)), float(centre.get("y", 0))
+    return 0.0, 0.0
+
+
 def _at(
     trace: list[tuple[float, float, float]], t: float
 ) -> tuple[float, float, float] | None:
@@ -128,7 +144,7 @@ def test_the_imported_scenario_runs_as_ssv2_ran_it(
     case: str, documents: dict[str, Any], tmp_path: Path
 ) -> None:
     reference = json.loads((PARITY / "reference" / f"{case}.json").read_text())
-    _, ego_tolerance_m = CASES[case]
+    scenario, ego_tolerance_m = CASES[case]
     document = tmp_path / f"{case}.yaml"
     document.write_text(dump_document_yaml(documents[case]))
     # Its own process: the mini-carla speaks the LibCarla the client is
@@ -173,8 +189,12 @@ def test_the_imported_scenario_runs_as_ssv2_ran_it(
         ),
         default=math.inf,
     )
+    cx, cy = _box_centre(scenario, "ego")
     errors = [
-        math.hypot(row[1] - here[1], row[2] - here[2])
+        math.hypot(
+            row[1] + cx * math.cos(row[3]) - cy * math.sin(row[3]) - here[1],
+            row[2] + cx * math.sin(row[3]) + cy * math.cos(row[3]) - here[2],
+        )
         for row in ego
         if row[0] < first_junction
         for here in [_at(traces["Ego"], row[0])]
