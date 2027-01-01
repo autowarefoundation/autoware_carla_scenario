@@ -64,6 +64,7 @@ from .measures import (
     stop_line_lane,
     vehicle_ahead_gap_between,
 )
+from .route.stop_index import StopLineRecord
 from .trajectory.relative_lane import _lane_behind
 
 __all__ = [
@@ -754,11 +755,15 @@ def _reads_along(read_along: list[int], lane: list[int]) -> bool:
     return lane[len(lane) - len(after) :] == after
 
 
-def _stop_lines_along(lane: list[int], starts: list[float]) -> list[float]:
-    """Where along *lane*, whose lanelets start at *starts*, the stop lines
-    lying across its last lanelet are, as the measure finds them."""
-    index = MapManager.get_instance().features.stop_lines
-    return [starts[-1] + record.s for record in index.on(lane[-1])]
+def _stop_lines_along(lane: list[int]) -> list[StopLineRecord]:
+    """The stop lines lying across *lane*'s last lanelet, as the measure
+    finds them."""
+    return list(MapManager.get_instance().features.stop_lines.on(lane[-1]))
+
+
+def _named(record: StopLineRecord) -> str:
+    """Which stop line *record* is, for a message."""
+    return f"line {record.line_id}, {record.kind}, at s={record.s:.2f}"
 
 
 def _nearest(lines: list[float], u: float, gap: float, ego_bumpers: Bumpers) -> int:
@@ -812,8 +817,9 @@ def place_at_stop_line_distance(
 
     Raises:
         ValueError: When no point of that lane is *distance_m* before
-            *spawn*'s stop line, read as above, saying what distances it
-            does reach; when *distance_m* is negative, which the measure
+            *spawn*'s stop line, read as above, saying which stop line it
+            measured, what distances it does reach, and which other stop
+            line of that lanelet it reads instead there, if any; when *distance_m* is negative, which the measure
             never reads (a stop line passed is not the one ahead); when it
             is 0 (or NaN), see above.
     """
@@ -884,7 +890,8 @@ def place_at_stop_line_distance(
     # The stop line the measure reads from *spawn*: which of those lying
     # across the last lanelet of *lane* it is, by where along *lane* it lies.
     spawn_start = starts[lane.index(spawn.lanelet_id)]
-    lines = _stop_lines_along(lane, starts)
+    records = _stop_lines_along(lane)
+    lines = [starts[-1] + record.s for record in records]
     # Read where the lane ahead was found: there it is read along *lane*.
     spawn_gap, _read_along = measured_at(spawn_start + s_read)
     spawn_line = (
@@ -892,6 +899,11 @@ def place_at_stop_line_distance(
         if spawn_gap is None
         else _nearest(lines, spawn_start + s_read, spawn_gap, ego_bumpers)
     )
+
+    # The other stop lines of the lanelet read where *spawn*'s is not, for
+    # the refusal: a distance out of reach is often one where the ego reads
+    # a nearer stop line first (#2934).
+    read_instead: set[int] = set()
 
     def read_at(u: float) -> Optional[float]:
         # Only a read of *spawn*'s own stop line, along *lane*, counts.
@@ -902,7 +914,9 @@ def place_at_stop_line_distance(
         value, read_along = measured_at(u)
         if value is None or not _reads_along(read_along, lane):
             return None
-        if _nearest(lines, u, value, ego_bumpers) != spawn_line:
+        nearest = _nearest(lines, u, value, ego_bumpers)
+        if nearest != spawn_line:
+            read_instead.add(nearest)
             return None
         return value
 
@@ -927,16 +941,38 @@ def place_at_stop_line_distance(
             f"from lanelet {spawn.lanelet_id} (lanelets {lane}) reaches only "
             f"{u_spawn + gap:.1f} m before the stop line"
         )
-    u = solve_along(
-        read_at,
-        distance_m,
-        low,
-        high,
-        max_step=_PLACEMENT_MAX_STEP_M,
-        what=(
-            f"{STOP_LINE_DISTANCE_M} to the stop line on lanelet {lane[-1]}, "
-            f"read along the lane through lanelet {spawn.lanelet_id} "
-            f"(lanelets {lane})"
-        ),
+    measured = (
+        f" ({_named(records[spawn_line])})"
+        if spawn_line is not None and 0 <= spawn_line < len(records)
+        else ""
     )
+    try:
+        u = solve_along(
+            read_at,
+            distance_m,
+            low,
+            high,
+            max_step=_PLACEMENT_MAX_STEP_M,
+            what=(
+                f"{STOP_LINE_DISTANCE_M} to the stop line on lanelet {lane[-1]}"
+                f"{measured}, read along the lane through lanelet "
+                f"{spawn.lanelet_id} (lanelets {lane})"
+            ),
+        )
+    except ValueError as error:
+        if spawn_line is None or not 0 <= spawn_line < len(records):
+            raise
+        own = lines[spawn_line]
+        others = [
+            f"{'a nearer stop line first' if lines[i] < own else 'the next stop line'}"
+            f" ({_named(records[i])})"
+            for i in sorted(read_instead)
+            if 0 <= i < len(records)
+        ]
+        if not others:
+            raise
+        raise ValueError(
+            f"{error}; part of that window reads {' and '.join(others)}, "
+            "which does not count: only the spawn's own stop line does"
+        ) from error
     return _pose_on(lane, starts, lengths, u, spawn.t, spawn.heading)
