@@ -1053,16 +1053,34 @@ const WAY_ROUND_STEP_S: f64 = 0.5;
 /// Where a pass round `obstacle` has the ego back in its lane, m: once its
 /// rear is past the obstacle's front, where [`find_stopped_obstacle`] lets
 /// go of it, and the plans' lateral offset has settled onto the route again
-/// over [`crate::rollout::offset_settle_m`] more. Never behind
-/// `station0_m`, the station of the ego's rig now.
+/// over as far as a plan settles it at the speed the ego has there
+/// ([`crate::rollout::offset_settle_at_m`]) -- the ego at `speed_mps` now,
+/// speeding up towards `target_speed_mps` as fast as a plan may go
+/// ([`PassSweep::reach_m`]'s motion), so no sooner than it can be.
+/// Reckoned at the cruise speed whatever the speed (44 m at 11.1 m/s), a
+/// pass from rest round a pedestrian, let go of at a walking pace or
+/// little more and back in its lane in a few metres, was taken to keep the
+/// ego out of it several seconds longer than it is, and waited for good
+/// for a sight of the road beyond what the runtime reports
+/// ([`PassSweep::sight_needed_m`]). Never behind `station0_m`, the station
+/// of the ego's rig now.
 pub fn pass_back_m(
     config: &StlDriverConfig,
     geometry: &PassGeometry,
     station0_m: f64,
     obstacle: &Obstacle,
+    speed_mps: f64,
+    target_speed_mps: f64,
 ) -> f64 {
-    (obstacle.front_m + geometry.ego_rear_m).max(station0_m)
-        + crate::rollout::offset_settle_m(config)
+    let let_go_m = (obstacle.front_m + geometry.ego_rear_m).max(station0_m);
+    let limits = &config.limits;
+    let top_mps = target_speed_mps.max(0.0) + limits.speed_tolerance_mps;
+    let speed0_mps = speed_mps.max(0.0);
+    let accel_mps2 = limits.plan_accel_envelope().1;
+    let there_mps = (speed0_mps * speed0_mps + 2.0 * accel_mps2 * (let_go_m - station0_m))
+        .sqrt()
+        .min(top_mps.max(speed0_mps));
+    let_go_m + crate::rollout::offset_settle_at_m(config, there_mps)
 }
 
 /// How long and how far a move across into the next lane keeps the ego in
@@ -1147,7 +1165,7 @@ impl PassSweep {
     /// [`way_round_is_clear`].
     ///
     /// With the default settings, from rest just behind a parked car, it is
-    /// about `54 m + 12.5 s x unseen_speed_mps`: 228 m at 13.9 m/s.
+    /// about `53 m + 12.3 s x unseen_speed_mps`: 225 m at 13.9 m/s.
     pub fn sight_needed_m(&self, geometry: &PassGeometry, unseen_speed_mps: f64) -> f64 {
         let far_m = self.reach_m(self.horizon_s) + geometry.ego_ahead_m;
         far_m - self.station0_m
