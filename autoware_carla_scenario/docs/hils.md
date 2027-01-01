@@ -341,7 +341,9 @@ truncated); every duration -- `carla.timeout`, `ego.wait`, a message's
 `period`, a step's `sleep` and a wait's `timeout` -- is finite (YAML's `.inf`
 and `.nan` are refused), `ego.wait` and `sleep` are not negative and the others
 are positive, `carla.timeout` at most `1e9`; and a field's `scale` and `offset`, a sensor's `transform` and
-its `intensity_scale` are finite.
+its `intensity_scale` are finite, as is a number a `wait`'s fields wait for
+(`.nan` matched any number, and an integer too large for a float, `10**400`,
+raised an `OverflowError` in the bridge).
 
 A device is one hilspy channel: `url` (the transport), `codec` (`raw` when
 omitted) and `options` (codec options), exactly what `hilspy.open(url, codec,

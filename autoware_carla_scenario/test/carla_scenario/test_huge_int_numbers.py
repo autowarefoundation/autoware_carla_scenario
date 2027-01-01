@@ -19,6 +19,7 @@ from autoware_carla_scenario.actions.communication_loss import (
     CommunicationLossAction,
 )
 from autoware_carla_scenario.actions.construction_zone import ConstructionZoneAction
+from autoware_carla_scenario.actions.ecu_send import EcuSendAction
 from autoware_carla_scenario.actions.follow_speed import FollowSpeedAction
 from autoware_carla_scenario.actions.lane_change import LaneChangeAction
 from autoware_carla_scenario.actions.play_motion import PlayMotionAction
@@ -190,6 +191,9 @@ _BUILDS: dict[str, Callable[[Any], object]] = {
     "ecu_value.tolerance": lambda v: EcuValueCondition(
         "status", "speed", 1.0, tolerance=v, label="t"
     ),
+    # The value compared as a float (#4601), and a field sent.
+    "ecu_value.value": lambda v: EcuValueCondition("status", "speed", v, label="t"),
+    "ecu_send.fields": lambda v: EcuSendAction("VCU", {"gain": v}),
     "entity_filter.min_ahead_m": lambda v: EntityFilter(min_ahead_m=v).validate(),
     "entity_filter.max_ahead_m": lambda v: EntityFilter(max_ahead_m=v).validate(),
     "metric.max_ng_seconds": lambda v: MetricCondition(
@@ -310,6 +314,45 @@ def test_a_played_motion_refuses_a_huge_int(
         return PlayMotionAction("pedestrian1", motion, **numbers)
 
     _check(build, key, huge)
+
+
+#: An int too big for a float as an editor's text field spells it.
+HUGE_TEXT = "1" + "0" * 400
+
+
+@pytest.mark.parametrize(
+    "value",
+    [HUGE_TEXT, f"-{HUGE_TEXT}", f" {HUGE_TEXT} "],
+    ids=["text", "-text", "padded-text"],
+)
+def test_an_ecu_value_refuses_a_huge_int_as_text(value: str) -> None:
+    # int() reads the text, and float() then overflowed on every check (#4601).
+    with pytest.raises(ValueError, match="value: expected a finite number"):
+        EcuValueCondition("status", "speed", value, label="t")
+    with pytest.raises(ValueError, match="fields: gain: expected a finite number"):
+        EcuSendAction("VCU", f"gain={value}")
+    with pytest.raises(ValueError, match="fields: gain: expected a finite number"):
+        EcuSendAction("VCU", {"gain": value})
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (2**64, 2**64),
+        (-(2**63), -(2**63)),
+        (str(2**64), 2**64),
+        (1.5, 1.5),
+        ("2.5", 2.5),
+        (True, True),
+        ("On", "On"),
+    ],
+)
+def test_an_ecu_value_a_float_holds_is_taken(value: Any, expected: Any) -> None:
+    # A counter as big as 2**64 is finite as a float; a bool and a text are no
+    # number.
+    condition = EcuValueCondition("status", "speed", value, label="t")
+    assert condition.get_details()["value"] == expected
+    assert EcuSendAction("VCU", {"gain": value}).fields == {"gain": expected}
 
 
 @pytest.mark.parametrize("huge", HUGE, ids=HUGE_IDS)
