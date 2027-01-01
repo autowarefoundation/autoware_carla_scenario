@@ -9,6 +9,7 @@ as the shortest path in the map's routing graph, lane changes allowed.
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Optional, Sequence
@@ -20,6 +21,8 @@ if TYPE_CHECKING:
 
     from ..coordinate.poses import Lanelet2Pose
     from ..scenario_base import BaseScenario
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "PlannedRoute",
@@ -241,8 +244,8 @@ def onto_the_road(
     origin: Lanelet2Pose, lanelet_map: LaneletMap, routing_graph: RoutingGraph
 ) -> Lanelet2Pose:
     """*origin*, or, where *routing_graph* has no way on from its lanelet
-    -- a road shoulder, which the traffic rules give no vehicle passage
-    along -- the point abreast of it on the road lanelet beside it, which
+    -- a road shoulder (``subtype=road_shoulder``), which the traffic
+    rules give no vehicle passage along; not a crosswalk or a walkway -- the point abreast of it on the road lanelet beside it, which
     the route then starts from (or goes through, or ends at), its ``t`` how
     far left of that lanelet's centreline *origin* is.
 
@@ -263,9 +266,15 @@ def onto_the_road(
 
     layer = lanelet_map.laneletLayer
     passable = routing_graph.passableLaneletSubmap().laneletLayer
-    if passable.exists(int(origin.lanelet_id)):
+    lanelet_id = int(origin.lanelet_id)
+    if passable.exists(lanelet_id):
         return origin
-    here = layer[origin.lanelet_id]
+    here = layer[lanelet_id]
+    subtype = here.attributes["subtype"] if "subtype" in here.attributes else ""
+    if subtype != "road_shoulder":
+        # A crosswalk or a walkway is no place for a vehicle to stop off
+        # the road: left as it is, for the route to be refused there.
+        return origin
     geometry = lanelet2.geometry
     centre = geometry.to2D(here.centerline)
     on_centre = geometry.interpolatedPointAtDistance(centre, float(origin.s))
@@ -322,7 +331,11 @@ def _onto_the_road_of(lanelet_map: LaneletMap, routing_graph: RoutingGraph) -> A
         _lanelet(lanelet_map, pose.lanelet_id, what)
         if not passable:
             return pose
-        return onto_the_road(pose, lanelet_map, routing_graph)
+        try:
+            return onto_the_road(pose, lanelet_map, routing_graph)
+        except Exception:  # noqa: BLE001 -- planned from where it is, as before
+            logger.debug("Could not find the road beside the %s", what, exc_info=True)
+            return pose
 
     return road
 

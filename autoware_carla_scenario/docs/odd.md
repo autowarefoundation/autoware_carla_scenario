@@ -2215,7 +2215,8 @@ round a loop to it, and is not planned when there is none. Behind is judged
 geometrically, abreast across the lanes: on a curve the lanes' own `s` differ,
 so a goal at the same `s` on the outer lane beside (the longer one) can count
 as behind. A spawn, waypoint or goal on a lanelet the routing graph gives
-no vehicle passage along -- a road shoulder -- is planned from, through or to
+no vehicle passage along and that is a road shoulder (`subtype=road_shoulder`;
+not a crosswalk or walkway) is planned from, through or to
 the point abreast of it on the road lanelet beside it running the same way
 (the one sharing a bound with it, else the nearest within 5 m), as a run
 routes the ego; with none there the leg is not planned. A

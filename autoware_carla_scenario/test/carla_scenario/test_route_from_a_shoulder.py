@@ -223,3 +223,32 @@ def test_the_route_planner_routes_a_stop_on_a_shoulder_from_the_road_beside(
     assert all(p.lanelet_id in expected for p in poses)
     if where == "goal":
         assert poses[-1].s == pytest.approx(12.0)
+
+
+def test_a_stop_on_a_shoulder_given_by_a_whole_float_id_is_routed_from_the_road() -> (
+    None
+):
+    """``460.0`` names lanelet 460 (:class:`PlannedRoute`), on a shoulder too."""
+    lanelet_map, ids = _map(0.0)
+    graph = create_routing_graph(lanelet_map)
+    route = PlannedRoute(
+        start=Lanelet2Pose(lanelet_id=float(ids["shoulder"]), s=12.0),  # type: ignore[arg-type]
+        goal=Lanelet2Pose(lanelet_id=ids["second"], s=10.0),
+    )
+    lanes = [int(lanelet.id) for lanelet in route_lanelets(route, lanelet_map, graph)]
+    assert lanes == [ids["first"], ids["second"]]
+
+
+def test_a_stop_on_a_non_passable_lanelet_that_is_no_shoulder_is_left_as_it_is() -> (
+    None
+):
+    """A crosswalk or walkway is no place to stop off the road: only a
+    shoulder is taken abreast onto the road."""
+    lanelet_map, ids = _map(0.0)
+    lanelet_map.laneletLayer[ids["shoulder"]].attributes["subtype"] = "walkway"
+    graph = create_routing_graph(lanelet_map)
+    pose = Lanelet2Pose(lanelet_id=ids["shoulder"], s=12.0)
+    assert (
+        _on_a_road(pose, SimpleNamespace(lanelet_map=lanelet_map, routing_graph=graph))
+        is pose
+    )
