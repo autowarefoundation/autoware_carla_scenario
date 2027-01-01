@@ -1346,9 +1346,10 @@ sweep:
   grammar (numbers and `+ - * /`, `abs`, `min`, `max`) over the enumerated
   keys, earlier derived keys, `defaults` and the config's own values (a key
   the config interpolates from an enumerated or earlier derived key reads the
-  combination's value). It may not read a drawn key (they are drawn after the
-  grid is laid out), or one the config interpolates from it, nor be a
-  constraint's key too. To tie one parameter to another -- a target speed to
+  combination's value), each read as the case holds it -- an element `key[i]`
+  of a list the case holds too, as relations read it. It may not read a drawn
+  key (they are drawn after the grid is laid out), or one the config
+  interpolates from it, nor be a constraint's key too. To tie one parameter to another -- a target speed to
   the VUT's -- derive it: a relation `a == b` would be met by a drawn value
   with probability 0.
 - `defaults` stand in for a key that neither the case nor the config holds

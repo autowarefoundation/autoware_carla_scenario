@@ -381,6 +381,98 @@ def test_a_filter_keeping_nothing_is_refused() -> None:
         expand_sweep(sweep, None)
 
 
+# -- an element of a list the case holds (#4607) ---------------------------------
+
+_ENDS = "scenario.route.segment_ends"
+_CASE_ENDS = f"{_ENDS}=[42.2,60.0]"
+
+
+def _ends_config(*ends: float) -> Any:
+    """A config lookup whose own segment ends are *ends*, not the case's."""
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.sweeper.expand import config_lookup
+
+    return config_lookup(
+        OmegaConf.create({"scenario": {"route": {"segment_ends": list(ends)}}})
+    )
+
+
+def _v_sweep(**extra: Any) -> dict[str, Any]:
+    return {"constraints": {_V: _values(10, 20)}, **extra}
+
+
+def test_a_tag_reads_an_element_of_the_list_the_case_overrides() -> None:
+    """``key[i]`` reads the case's override of the list, with no config, as
+    ``sweep.relations`` read it."""
+    sweep = _v_sweep(tags={"long": f"{_ENDS}[0] > 40"})
+    cases = expand_sweep(sweep, None, [_CASE_ENDS], scenario="s")
+    assert [_value(case, "scenario.case_tags") for case in cases] == ["[long]"] * 2
+
+
+def test_a_tag_reads_the_case_s_element_not_the_config_s() -> None:
+    sweep = _v_sweep(tags={"long": f"{_ENDS}[0] > 40"})
+    look = _ends_config(5.0, 9.0)
+    cases = expand_sweep(sweep, None, [_CASE_ENDS], scenario="s", config_value=look)
+    assert [_value(case, "scenario.case_tags") for case in cases] == ["[long]"] * 2
+    # An element the case does not override reads the config's list.
+    cases = expand_sweep(sweep, None, scenario="s", config_value=look)
+    assert [_value(case, "scenario.case_tags") for case in cases] == ["[]"] * 2
+
+
+def test_the_tag_filter_keeps_by_the_case_s_element() -> None:
+    look = _ends_config(5.0, 9.0)
+    kept = _v_sweep(tags={"long": f"{_ENDS}[0] > 40"}, case_tags_filter=["long"])
+    cases = expand_sweep(kept, None, [_CASE_ENDS], scenario="s", config_value=look)
+    assert [_value(case, _V) for case in cases] == ["10", "20"]
+    dropped = _v_sweep(
+        tags={"long": f"{_ENDS}[0] > 40", "short": f"{_ENDS}[0] <= 40"},
+        case_tags_filter=["short"],
+    )
+    with pytest.raises(ValueError, match="keeps none of the sweep's 2 case"):
+        expand_sweep(dropped, None, [_CASE_ENDS], scenario="s", config_value=look)
+
+
+@pytest.mark.parametrize("look", [None, _ends_config(5.0, 9.0)])
+def test_a_derived_term_reads_the_case_s_element(look: Any) -> None:
+    sweep = _v_sweep(derived={"scenario.params.gap_m": f"{_ENDS}[0] - 10"})
+    cases = expand_sweep(sweep, None, [_CASE_ENDS], scenario="s", config_value=look)
+    assert [_value(case, "scenario.params.gap_m") for case in cases] == ["32.2"] * 2
+
+
+def test_a_tag_or_derived_term_reads_an_interpolated_element_of_the_case() -> None:
+    """An element the config interpolates reads as the case's run resolves
+    it, as ``sweep.relations`` read it (#4567)."""
+    from autoware_carla_scenario.sweeper.expand import config_lookup
+
+    look = config_lookup(_element_config())
+    sweep = {
+        "constraints": {"scenario.road_m": _values(50, 80)},
+        "tags": {"long": "scenario.ends[0] >= 70"},
+        "derived": {"scenario.gap_m": "scenario.ends[0] - 10"},
+    }
+    cases = expand_sweep(sweep, None, scenario="s", config_value=look)
+    assert [_value(case, "scenario.case_tags") for case in cases] == ["[]", "[long]"]
+    assert [_value(case, "scenario.gap_m") for case in cases] == ["40", "70"]
+
+
+@pytest.mark.parametrize("look", [None, _ends_config(5.0, 9.0, 11.0)])
+def test_an_element_past_the_case_s_list_is_refused_naming_the_reader(
+    look: Any,
+) -> None:
+    """The case's list has two ends: the config's third is not the case's."""
+    tag = _v_sweep(tags={"long": f"{_ENDS}[2] > 40"})
+    with pytest.raises(
+        ValueError, match=rf"sweep\.tags\.long reads {re.escape(_ENDS)}\[2\], which"
+    ):
+        expand_sweep(tag, None, [_CASE_ENDS], scenario="s", config_value=look)
+    derived = _v_sweep(derived={"scenario.params.gap_m": f"{_ENDS}[2] - 10"})
+    with pytest.raises(
+        ValueError, match=r"sweep\.derived\.scenario\.params\.gap_m reads "
+    ):
+        expand_sweep(derived, None, [_CASE_ENDS], scenario="s", config_value=look)
+
+
 # -- the relations' helpers --------------------------------------------------------
 
 
@@ -629,6 +721,34 @@ def test_reading_a_key_interpolated_from_a_drawn_one_is_refused(
         r"interpolates from scenario\.ego_speed_kmh",
     ):
         expand_config(cfg)
+
+
+def test_a_derived_term_reads_an_element_of_a_list_an_argument_sets() -> None:
+    """An element of a list an argument sets reads the argument's value,
+    though the config interpolates it from a drawn key: nothing is refused
+    (#4607)."""
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.sweeper.expand import config_lookup
+
+    cfg = OmegaConf.create(
+        {"scenario": {"speed": 10, "drawn_ends": ["${scenario.speed}", 1]}}
+    )
+    sweep = {
+        "constraints": {
+            "scenario.road_m": _values(50, 80),
+            "scenario.speed": [{"type": "uniform", "low": 0, "high": 60}],
+        },
+        "derived": {"scenario.gap_m": "scenario.drawn_ends[0] - 10"},
+    }
+    cases = expand_sweep(
+        sweep,
+        None,
+        ["scenario.drawn_ends=[40,1]"],
+        scenario="s",
+        config_value=config_lookup(cfg),
+    )
+    assert [_value(case, "scenario.gap_m") for case in cases] == ["30", "30"]
 
 
 def test_a_derived_read_interpolated_from_an_odd_sample_key_is_refused() -> None:
