@@ -439,6 +439,10 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             self._route_stop_s = float(placed.s) if stop else None
             self._route_stop_offset_m = float(placed.t) if stop else 0.0
             self._to_stop_m = None
+            if self._pulling_in:
+                # Routed on before it got there: it does not leave with the
+                # pull-in signal still on.
+                self._pending_indicator = (TurnIndicator.DISABLE, "pull-in")
             self._pulling_in = False
             lanelet_ids = _route_lanelets(start, [*waypoints, goal])
             self._route_roads = None if lanelet_ids is None else _roads_of(lanelet_ids)
@@ -1452,7 +1456,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         turns sees nothing to signal; a driver pulling in to the kerb -- to a
         bus stop, a shoulder -- signals that way, as Autoware's goal planner
         does. It is lit from :data:`_PULL_IN_SIGNAL_M` before the place and
-        put out once the ego is there; the policy's own commands win.
+        put out once the ego is there, or routed on before it got there.
+        The policy's own commands win, and an indicator it has lit (and keeps
+        with ``NO_COMMAND``) is not signalled over.
         """
         to_stop = self._to_stop_m
         if to_stop is None:
@@ -1469,7 +1475,14 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             if self._route_stop_offset_m > 0.0
             else TurnIndicator.ENABLE_RIGHT
         )
-        if self._pulling_in and self._turn_indicator == side:
+        if self._turn_indicator == side:
+            return TurnIndicator.NO_COMMAND
+        if self._turn_indicator not in (
+            TurnIndicator.NO_COMMAND,
+            TurnIndicator.DISABLE,
+        ):
+            # A policy's NO_COMMAND keeps what it lit: a turn or a lane change
+            # under way is not signalled over.
             return TurnIndicator.NO_COMMAND
         self._pulling_in = True
         return side
