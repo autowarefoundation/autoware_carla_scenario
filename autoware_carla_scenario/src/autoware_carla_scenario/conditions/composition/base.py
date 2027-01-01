@@ -37,8 +37,11 @@ class DistanceCoordinateSystem(Enum):
             describe.  Follows the chain of connected roads between the two, a
             junction's connecting roads included; where several chains reach
             the target the shortest answers -- see
-            :mod:`autoware_carla_scenario.coordinate.lane_distance`.  Needs a
-            loaded map.
+            :mod:`autoware_carla_scenario.coordinate.lane_distance`.  A lateral
+            distance of :class:`~.entity_distance.EntityDistanceCondition` is
+            instead how far the target is across the subject's lane, on the
+            Lanelet2 map, and only where every lanelet either may be on agrees
+            (none where lanelets overlap and disagree).  Needs a loaded map.
         ROUTE: Along and across the scenario's route: a longitudinal
             distance is the difference of the two route s (where each
             projects onto the route's reference line), a lateral one of

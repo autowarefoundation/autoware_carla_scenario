@@ -1357,6 +1357,61 @@ def test_a_free_space_ttc_along_the_lane_imports_as_a_valid_card() -> None:
     assert validate_document(c.document).errors == ()
 
 
+@pytest.mark.parametrize("freespace", [False, True])
+def test_a_lateral_distance_along_the_lane_is_measured_across_it(
+    freespace: bool,
+) -> None:
+    """#4524: a lateral RelativeDistanceCondition in the lane frame is measured
+    across the triggering entity's lane, not left out as unsupported."""
+    c = _convert(
+        _with_failure(
+            _entity_condition(
+                "ego",
+                {
+                    "RelativeDistanceCondition": {
+                        "entityRef": "npc",
+                        "freespace": freespace,
+                        "relativeDistanceType": "lateral",
+                        "coordinateSystem": "lane",
+                        "rule": "lessThan",
+                        "value": 1.75,
+                    }
+                },
+            )
+        )
+    )
+    assert _errors(c) == []
+    assert not any("lateral distance" in str(d) for d in c.diagnostics)
+    (node,) = _by_type(_fail_nodes(c), "entity_distance")
+    assert node.params["measure"] == "lane"
+    assert node.params["distance_type"] == "LATERAL"
+    assert node.params["edge_to_edge"] is freespace
+    assert node.params["distance"] == pytest.approx(1.75)
+    # As ssv2 reads it by its default routing, without lane changes: signed,
+    # and none to a vehicle in the lane beside, for which it finds no route.
+    assert node.params["signed"] is True
+    assert node.params["in_its_lane"] is True
+    assert validate_document(c.document).errors == ()
+
+
+@pytest.mark.parametrize("routing", ["shortest", "fastest"])
+def test_a_lateral_distance_along_the_lane_routed_otherwise_is_unsigned(
+    routing: str,
+) -> None:
+    """With another routing ssv2 may change lanes to reach the target: it is
+    measured unsigned in the lane or a lane beside, warned of, as the
+    longitudinal one is."""
+    c = _distance_along_the_lane(
+        relativeDistanceType="lateral", routingAlgorithm=routing
+    )
+    assert _errors(c) == []
+    (node,) = _by_type(_fail_nodes(c), "entity_distance")
+    assert node.params["distance_type"] == "LATERAL"
+    assert "signed" not in node.params
+    assert "in_its_lane" not in node.params
+    assert any(f"routed {routing!r}" in str(d) for d in c.diagnostics)
+
+
 def test_the_distance_to_a_misc_object_is_measured() -> None:
     tree = _with_failure(
         _entity_condition(

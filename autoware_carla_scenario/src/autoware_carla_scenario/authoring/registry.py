@@ -881,7 +881,7 @@ def _edge_to_edge_field(along_road: bool = False) -> FieldSpec:
     """
     road = (
         "  Along the road, each box's reach along the way the subject faces "
-        "comes off."
+        "comes off (across the subject's lane, its reach across it)."
         if along_road
         else ""
     )
@@ -5140,10 +5140,11 @@ register_condition_spec(
                     "Which part of the straight-line separation is meant.  A "
                     "car in the next lane is 20 m away in a straight line and "
                     "2 m away longitudinally, and following-distance and "
-                    "cut-in scenarios mean the second.  Along the road is "
-                    "one-dimensional: it reads the distance along the road "
-                    "with Straight line or Along the subject, and has no "
-                    "Across the subject component."
+                    "cut-in scenarios mean the second.  Along the road, "
+                    "Straight line and Along the subject both read the "
+                    "distance along the road, and Across the subject how far "
+                    "the target is across the subject's lane: beside it, "
+                    "within half a lane, is 1.75 m or less."
                 ),
             ),
             _edge_to_edge_field(along_road=True),
@@ -5157,7 +5158,8 @@ register_condition_spec(
                     "Which side of the subject the target is on.  Along the "
                     "road: how far the target is ahead of the subject, the way "
                     "the subject faces, negative behind it -- so -30 with at "
-                    "most reads at least 30 m behind.  Along or across the "
+                    "most reads at least 30 m behind; across the subject's "
+                    "lane, to the lane's left positive.  Along or across the "
                     "subject, or along or across the route: ahead (or to its "
                     "left) positive, behind (or to its right) negative; with "
                     "the extents counted, a target wholly ahead of the "
@@ -5171,12 +5173,14 @@ register_condition_spec(
                 default=False,
                 required=False,
                 help=(
-                    "Along the road only: measure only while the target is in "
-                    "the subject's lane, ahead or behind it (a lane the one "
-                    "behind reaches without changing lanes), and hold nothing "
-                    "while it is in a lane beside -- as scenario_simulator_v2 "
-                    "measures along the lane.  Off: along the road, whichever "
-                    "lane each is in."
+                    "In the lane frame only: measure only while the target is "
+                    "in the subject's lane, ahead or behind it (a lane the one "
+                    "behind reaches without changing lanes; across the lane, "
+                    "the subject's lane straight on), and hold nothing while "
+                    "it is in a lane beside -- as scenario_simulator_v2 "
+                    "measures along or across the lane by its default "
+                    "routing.  Off: along the road whichever lane each is in, "
+                    "across it in the subject's lane or a lane beside."
                 ),
             ),
             _tolerance_field("m", "0.5 m"),

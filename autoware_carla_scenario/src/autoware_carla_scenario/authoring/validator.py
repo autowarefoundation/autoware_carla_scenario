@@ -2322,10 +2322,10 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
     """A Distance condition measures to a place it names, and a Place in sight
     one looks at one (a route pose or a lanelet: lanelet 0 is the empty field); an Entity Distance's signed
     distance is ahead or behind along the road, so it is measured in the lane
-    frame, and so is one only in the subject's lane.  Along the road, a distance is one-dimensional (no lateral
-    component); it, and a TTC, can be taken between the bounding boxes there
-    (#4661, #4665).  All are refused when the condition is built, at
-    setup."""
+    frame, and so is one only in the subject's lane (along the road, or
+    across the subject's lane, #4524).  It, and a TTC, can be taken between the bounding boxes along
+    the road (#4661, #4665).  All are refused when the condition is built,
+    at setup."""
     if node.type == "temporary_stop" and _value(node, "stop_lanelets") in (
         None,
         [],
@@ -2381,19 +2381,6 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
             f"{path}.distance_type",
             "Along the route a distance is measured along it or across it: "
             "choose a longitudinal or lateral component.",
-            node.id,
-        )
-    in_lane = str(_value(node, "measure")) == "lane"
-    if (
-        node.type == "entity_distance"
-        and in_lane
-        and str(_value(node, "distance_type")) == "LATERAL"
-    ):
-        out.error(
-            f"{path}.distance_type",
-            "Along the road a distance is one-dimensional, so it has no "
-            "lateral component: measure the lateral offset in a straight "
-            "line, or choose another component.",
             node.id,
         )
 

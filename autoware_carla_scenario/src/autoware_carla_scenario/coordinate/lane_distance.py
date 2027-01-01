@@ -16,6 +16,7 @@ function per question rather than one that returns a tuple nobody wants whole:
 * :func:`lane_offset` -- how far ahead, signed by the source's heading: the
   same for a source standing still.
 * :func:`lane_closing_speed` -- how fast that gap is shrinking.
+* :func:`lane_lateral` -- how far across the source's lane the target is.
 
 What is here, and what is not
 -----------------------------
@@ -56,6 +57,20 @@ Placing each entity on its own nearest road can put one of them on a road
 crossing its way, and the chain between them then runs around the junction --
 or does not exist -- though the two are a few metres apart along one route
 (#2908).  So the two roads are chosen **together**: see :func:`_placed`.
+
+Across the lane
+---------------
+:func:`lane_lateral` is the exception: it reads the **Lanelet2** map and its
+routing graph, not the OpenDRIVE roads.  A road's ``t`` is measured from its
+reference line, which need not carry on from one road to the next; a
+lanelet's is measured from the lane's own centreline, left of the way it
+runs, which is what "across the lane" means.  The source's lane is one line
+of lanelets it drives on without changing lanes, straight on ahead of it and
+straight back behind it, their centrelines joined, and the target is
+projected onto that; it is measured only in that lane or in a lane beside it
+there (the routing graph's neighbours).  Where lanelets overlap, the source
+and the target may each be on any of them, and every reading must agree, or
+the target is not measured.
 """
 
 from __future__ import annotations
@@ -63,21 +78,37 @@ from __future__ import annotations
 import heapq
 import logging
 import math
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
 
+import numpy as np
+import numpy.typing as npt
+
+from ..lanelet_junction import TURN_DIRECTION_TAG
 from .map_manager import MapManager
 from .poses import CarlaWorldPose, OpenDrivePose
-from .transform import project_onto_road, roads_holding, to_opendrive
+from .transform import (
+    carla_xy_to_map,
+    project_onto_road,
+    roads_holding,
+    to_lanelet2,
+    to_opendrive,
+)
+from ..utils.polyline import arc_lengths_2d, foot_on_polyline
 
 if TYPE_CHECKING:
+    import lanelet2.core
+
     from ..maps.road_network import OpenDriveNetwork
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "LaneLateral",
     "lane_closing_speed",
     "lane_gap",
+    "lane_lateral",
     "lane_offset",
     "lane_separation",
 ]
@@ -345,24 +376,29 @@ def _along_s(
     return None if fix is None else fix[1]
 
 
+def _warn_without_map() -> None:
+    """Say once that there is no map to measure on (:data:`_warned_without_map`)."""
+    global _warned_without_map
+
+    if not _warned_without_map:
+        _warned_without_map = True
+        logger.warning(
+            "A lane-coordinate distance needs a loaded map and none is "
+            "initialized, so the condition cannot measure and will never "
+            "fire. Load a map, or ask for the entity coordinate system."
+        )
+
+
 def _project(pose: CarlaWorldPose) -> Optional[OpenDrivePose]:
     """Return *pose* on its nearest OpenDRIVE road, or ``None``.
 
     ``to_opendrive`` raises when no map is loaded, which must not take a run
     down: a condition that cannot measure says so by not firing.
     """
-    global _warned_without_map
-
     try:
         return to_opendrive(pose)
     except RuntimeError:
-        if not _warned_without_map:
-            _warned_without_map = True
-            logger.warning(
-                "A lane-coordinate distance needs a loaded map and none is "
-                "initialized, so the condition cannot measure and will never "
-                "fire. Load a map, or ask for the entity coordinate system."
-            )
+        _warn_without_map()
         return None
     except Exception:
         # Transient and positional -- a pose off the road network, a road the
@@ -1005,3 +1041,595 @@ def _walk(
             )
 
     return None
+
+
+# ---------------------------------------------------------------------------
+# Across the source's lane
+# ---------------------------------------------------------------------------
+
+#: How far past either end of the source's lane, along it, a target may be
+#: and still be read against it (m): a target level with the end of a lane
+#: that stops there.
+_ABREAST_OVERSHOOT_M = 0.5
+
+#: How many lanes beside the source's lane, either side, a target may be in
+#: (:func:`_beside`): more than any road carries.
+_MAX_LANES_BESIDE = 8
+
+#: How far the source's lane may turn, accumulated along it from the way the
+#: source faces, before it is cut there (rad), either way: past this it is
+#: coming back the other way -- a U-turn, or round a block -- and the lane
+#: beside it, or the oncoming one, would be read as on it.
+_MAX_CHAIN_TURN = math.radians(135.0)
+
+#: How near every reading of the target must be to the others for it to be
+#: measured (m), where more than one lanelet holds the source or the target.
+_AGREE_M = 0.3
+
+#: A point of the source's lane within this of one it had left
+#: :data:`_LOOP_GAP_M` or more along the lane before (m) has come back round:
+#: the lane is cut there.
+_LOOP_RADIUS_M = 10.0
+_LOOP_GAP_M = 30.0
+
+#: The most a lanelet holding the source (or the target) may turn from the
+#: way it faces and be a lanelet it may be on (rad): where lanelets overlap
+#: -- a junction, a fork's start, a seam -- it may be on any such, however
+#: far from its centreline, and each must read the same.  On none that
+#: turns so little, it is in no lane (:func:`_candidates`).
+_MAX_CANDIDATE_TURN = math.radians(20.0)
+
+#: How far along a lanelet's centreline, either way from a point's foot on
+#: it, the segments whose heading the way the point faces is compared with
+#: reach (m), besides the foot's segment and the one either side of it: a
+#: turn's centreline is drawn in few segments, and a car off it projects
+#: onto the neighbour of the segment it is beside, 20 to 30 degrees round.
+_CANDIDATE_HEADING_REACH_M = 1.0
+
+#: The lanelets a pedestrian walks, by subtype (as
+#: :data:`..route.geometry._WALKABLE`): walked either way, whichever way
+#: they are drawn, so :func:`_runs_along` reads them both ways.
+_WALKED_SUBTYPES = frozenset({"crosswalk", "walkway", "stairs"})
+
+#: How many places along the lanes :func:`_looped` keeps its answer for.
+_MAX_LOOPS = 4096
+
+#: The most the target's lanelet may turn from the source's lane where the
+#: target is and not be the lane the other way (rad).
+_MAX_TARGET_TURN = math.pi / 2.0
+
+
+@dataclass(frozen=True)
+class LaneLateral:
+    """Where a target is across the source's lane (:func:`lane_lateral`).
+
+    Attributes:
+        offset: The target's offset from the lane's centreline less the
+            source's, positive when the target is further to the lane's left
+            (the left of the way the lane runs), in metres.
+        source_left: The unit vector to the lane's left where the source is,
+            in CARLA's frame (``x``, ``y``).
+        target_left: The same where the target projects onto the lane.
+    """
+
+    offset: float
+    source_left: "tuple[float, float]"
+    target_left: "tuple[float, float]"
+
+
+@dataclass(frozen=True)
+class _Chain:
+    """The source's lane from one lanelet (:func:`_chain`): one line of
+    lanelets, behind it to ahead of it, and their centrelines joined.
+
+    Attributes:
+        ids: The lanelets, in the order the lane runs.
+        origin: How far along the joined centreline the lanelet it was built
+            from begins (m).
+        xy: The joined centreline, N x 2, in the map's frame.
+        arcs: Its cumulative arc lengths.
+        owner: For each segment, the index in *ids* of the lanelet it lies on.
+        turning: For each segment, its heading (rad), unwrapped: how far the
+            lane has turned, and which way, accumulated along it.
+    """
+
+    ids: "tuple[int, ...]"
+    origin: float
+    xy: "npt.NDArray[np.float64]"
+    arcs: "npt.NDArray[np.float64]"
+    owner: "npt.NDArray[np.int64]"
+    turning: "npt.NDArray[np.float64]"
+
+
+@dataclass
+class _LaneletCaches:
+    """What :func:`lane_lateral` reads off the loaded lanelet map, kept: each
+    lanelet's plan-view centreline and its arc lengths, the lane
+    :func:`_chain` built from each, and the lanelets :func:`_beside` found
+    beside each."""
+
+    lanelet_map: object
+    centrelines: "dict[int, tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]]"
+    chains: "dict[int, _Chain]"
+    beside: "dict[int, frozenset[int]]"
+    loops: "OrderedDict[tuple[int, int], tuple[int, int]]"
+
+
+#: The caches for the loaded lanelet map (held and compared with ``is``, as
+#: in :data:`_links_for`).
+_lanelet_caches_for: "Optional[_LaneletCaches]" = None
+
+
+def _lanelet_caches() -> _LaneletCaches:
+    """The caches for the loaded lanelet map, new for a new one."""
+    global _lanelet_caches_for
+
+    lanelet_map = MapManager.get_instance().lanelet_map
+    if (
+        _lanelet_caches_for is None
+        or _lanelet_caches_for.lanelet_map is not lanelet_map
+    ):
+        _lanelet_caches_for = _LaneletCaches(lanelet_map, {}, {}, {}, OrderedDict())
+    return _lanelet_caches_for
+
+
+def _centreline(
+    lanelet_id: int,
+) -> "tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]":
+    """The plan-view centreline of *lanelet_id* (N x 2, the map's frame) and
+    its cumulative arc lengths."""
+    centrelines = _lanelet_caches().centrelines
+    found = centrelines.get(lanelet_id)
+    if found is None:
+        lanelet = MapManager.get_instance().lanelet_map.laneletLayer[lanelet_id]
+        xy = np.array([(p.x, p.y) for p in lanelet.centerline], dtype=np.float64)
+        found = (xy, arc_lengths_2d(xy))
+        centrelines[lanelet_id] = found
+    return found
+
+
+def _length(lanelet_id: int) -> float:
+    """The plan-view length of *lanelet_id*'s centreline (m)."""
+    return float(_centreline(lanelet_id)[1][-1])
+
+
+def _turn(a: float, b: float) -> float:
+    """How far apart two headings are (rad, in ``[0, pi]``)."""
+    return abs(math.remainder(a - b, math.tau))
+
+
+def _straight_on(
+    options: "list[lanelet2.core.ConstLanelet]", heading: float
+) -> "Optional[lanelet2.core.ConstLanelet]":
+    """Of the lanelets following one, the one its lane goes on along: the one
+    tagged ``turn_direction: straight``, else the one that turns least from
+    *heading*, the way the lanelet ends (as
+    :func:`~..trajectory.relative_lane.advance_along_lane` walks ahead)."""
+    for option in options:
+        attributes = option.attributes
+        if (
+            TURN_DIRECTION_TAG in attributes
+            and str(attributes[TURN_DIRECTION_TAG]) == "straight"
+        ):
+            return option
+    if not options:
+        return None
+
+    def turn(option: "lanelet2.core.ConstLanelet") -> "tuple[float, int]":
+        xy, _arcs = _centreline(int(option.id))
+        start = math.atan2(float(xy[1, 1] - xy[0, 1]), float(xy[1, 0] - xy[0, 0]))
+        return (_turn(heading, start), int(option.id))
+
+    return min(options, key=turn)
+
+
+def _chain(lanelet_id: int) -> _Chain:
+    """The source's lane, from a source on *lanelet_id*: the lanelets it
+    drives on without changing lanes, as one line.
+
+    Ahead, one lanelet at each step, straight on (:func:`_straight_on`), not
+    every branch; behind, the one it runs back along
+    (:func:`~..trajectory.relative_lane._lane_behind`: not a left or right
+    turn in from another road, then the one meeting it most nearly head on --
+    between near-parallel lanes merging, an arbitrary one).  Each way as far
+    as :data:`_MAX_CHAIN_METRES` from any point of *lanelet_id*.  Where it
+    turns back or comes back round is read from where the source is
+    (:func:`_across`, :func:`_looped`).
+    """
+    from ..trajectory.relative_lane import _lane_behind  # noqa: PLC0415
+
+    chains = _lanelet_caches().chains
+    found = chains.get(lanelet_id)
+    if found is not None:
+        return found
+    manager = MapManager.get_instance()
+    graph = manager.routing_graph
+    layer = manager.lanelet_map.laneletLayer
+
+    def end_heading(lanelet_id: int) -> float:
+        xy, _arcs = _centreline(lanelet_id)
+        return math.atan2(float(xy[-1, 1] - xy[-2, 1]), float(xy[-1, 0] - xy[-2, 0]))
+
+    ahead = [lanelet_id]
+    reach = _length(lanelet_id)
+    while reach < _MAX_CHAIN_METRES + _length(lanelet_id):
+        options = list(graph.following(layer[ahead[-1]], False))
+        following = _straight_on(options, end_heading(ahead[-1]))
+        if following is None or int(following.id) in ahead:
+            break
+        ahead.append(int(following.id))
+        reach += _length(ahead[-1])
+    behind: "list[int]" = []
+    reach = 0.0
+    current = layer[lanelet_id]
+    while reach < _MAX_CHAIN_METRES:
+        before = _lane_behind(list(graph.previous(current, False)), current, graph)
+        if before is None:
+            break
+        before_id = int(before.id)
+        if before_id in ahead or before_id in behind:
+            break
+        behind.append(before_id)
+        reach += _length(before_id)
+        current = before
+    ids = list(reversed(behind)) + ahead
+
+    # The centrelines joined, a seam's point once.
+    points: "list[npt.NDArray[np.float64]]" = []
+    owners: "list[int]" = []
+    for index, chain_id in enumerate(ids):
+        xy, _arcs = _centreline(chain_id)
+        if points and float(np.linalg.norm(points[-1][-1] - xy[0])) < 1e-6:
+            xy = xy[1:]
+        points.append(xy)
+        owners.extend([index] * len(xy))
+    joined = np.concatenate(points)
+    arcs = arc_lengths_2d(joined)
+    # A segment lies on the lanelet its end vertex belongs to.
+    vertex_owner = np.array(owners, dtype=np.int64)
+    segment_owner = vertex_owner[1:]
+    start_index = len(behind)
+    first = int(np.argmax(segment_owner == start_index))
+    origin = float(arcs[first])
+
+    deltas = np.diff(joined, axis=0)
+    turning = np.unwrap(np.arctan2(deltas[:, 1], deltas[:, 0]))
+    found = _Chain(
+        ids=tuple(ids),
+        origin=origin,
+        xy=joined,
+        arcs=arcs,
+        owner=segment_owner,
+        turning=turning,
+    )
+    chains[lanelet_id] = found
+    return found
+
+
+def _looped(lanelet_id: int, chain: _Chain, at: int) -> "tuple[int, int]":
+    """The vertices ``[start, stop)`` of *chain* (built from *lanelet_id*),
+    within :data:`_MAX_CHAIN_METRES` of vertex *at*, where the source is,
+    that do not come back round.
+
+    Going out from the source each way, a point within
+    :data:`_LOOP_RADIUS_M` of one nearer the source along the lane but
+    :data:`_LOOP_GAP_M` or more from it along the lane has come back round
+    -- after a U-turn, beside the lane it left; round a block, onto it --
+    and the lane is cut there.  The last :data:`_MAX_LOOPS` places asked
+    about are kept.
+    """
+    cache = _lanelet_caches().loops
+    key = (lanelet_id, at)
+    found = cache.get(key)
+    if found is not None:
+        cache.move_to_end(key)
+        return found
+    here = float(chain.arcs[at])
+    low = int(np.searchsorted(chain.arcs, here - _MAX_CHAIN_METRES, side="right"))
+    high = int(np.searchsorted(chain.arcs, here + _MAX_CHAIN_METRES, side="left"))
+    low, high = max(low - 1, 0), min(high + 1, len(chain.arcs))
+    xy, arcs = chain.xy[low:high], chain.arcs[low:high]
+    out = np.abs(arcs - here)
+    gap = np.hypot(xy[:, None, 0] - xy[None, :, 0], xy[:, None, 1] - xy[None, :, 1])
+    apart = np.abs(arcs[:, None] - arcs[None, :]) >= _LOOP_GAP_M
+    nearer = out[None, :] < out[:, None]
+    back_round = np.any((gap < _LOOP_RADIUS_M) & apart & nearer, axis=1)
+    start, stop = low, high
+    offset = at - low
+    ahead = np.nonzero(back_round[offset:])[0]
+    if len(ahead):
+        stop = low + offset + int(ahead[0])
+    behind = np.nonzero(back_round[: offset + 1])[0]
+    if len(behind):
+        start = low + int(behind[-1]) + 1
+    found = (start, stop)
+    cache[key] = found
+    if len(cache) > _MAX_LOOPS:
+        cache.popitem(last=False)
+    return found
+
+
+def _beside(lanelet_id: int) -> "frozenset[int]":
+    """*lanelet_id* and the lanelets of the lanes beside it, either side: the
+    routing graph's neighbours (:func:`.transform.lanelets_beside`), and
+    theirs, up to :data:`_MAX_LANES_BESIDE` lanes across."""
+    from .transform import lanelets_beside  # noqa: PLC0415
+
+    cache = _lanelet_caches().beside
+    found = cache.get(lanelet_id)
+    if found is not None:
+        return found
+    reached = {lanelet_id}
+    edge = {lanelet_id}
+    for _ in range(_MAX_LANES_BESIDE):
+        edge = {
+            neighbour
+            for current in edge
+            for neighbour in lanelets_beside(current)
+            if neighbour not in reached
+        }
+        if not edge:
+            break
+        reached |= edge
+    found = frozenset(reached)
+    cache[lanelet_id] = found
+    return found
+
+
+def _holding(x: float, y: float, placed: int) -> "list[int]":
+    """The lanelets holding the map point ``(x, y)``: *placed* (where
+    :func:`.transform.to_lanelet2` put it) first, then every other whose area
+    it is in -- those overlapping there, at a turn or a seam."""
+    import lanelet2.core  # noqa: PLC0415
+    import lanelet2.geometry  # noqa: PLC0415
+
+    found = [placed]
+    layer = MapManager.get_instance().lanelet_map.laneletLayer
+    for _distance, lanelet in lanelet2.geometry.findWithin2d(
+        layer, lanelet2.core.BasicPoint2d(x, y), 0.0
+    ):
+        if int(lanelet.id) not in found:
+            found.append(int(lanelet.id))
+    return found
+
+
+def _on(lanelet_id: int, x: float, y: float) -> "tuple[float, float, float]":
+    """``(s, t, heading)`` of the map point on *lanelet_id*'s centreline."""
+    xy, arcs = _centreline(lanelet_id)
+    _seg, _dist, s, heading, t = foot_on_polyline(xy, arcs, x, y)
+    return s, t, heading
+
+
+def _left_in_carla(heading: float) -> "tuple[float, float]":
+    """The left of a map-frame *heading* (rad), in CARLA's frame: the map's
+    left is a quarter turn anticlockwise, and CARLA's frame is the map's with
+    ``y`` flipped."""
+    return (-math.sin(heading), -math.cos(heading))
+
+
+def _runs_along(lanelet_id: int, x: float, y: float, facing: float) -> bool:
+    """Whether the map point ``(x, y)``, facing *facing* (map frame, rad),
+    runs along *lanelet_id*, however far from its centreline.
+
+    It runs along it facing within :data:`_MAX_CANDIDATE_TURN` of the
+    heading of a segment of the centreline near the foot -- the foot's
+    segment, the one either side, or one within
+    :data:`_CANDIDATE_HEADING_REACH_M` along it -- or, on a crosswalk or a
+    walkway (:data:`_WALKED_SUBTYPES`), of its opposite: a pedestrian
+    walking over one against the way it is drawn is on it, and not on a turn
+    that happens to run that way under it.  Generous, so as never to miss
+    the lanelet the point is on (a car 1 m or 2 m off a turn drawn in few
+    segments projects onto one 20 to 30 degrees round from the one it is
+    beside): a lanelet it counts that the point is not on can only make
+    :func:`lane_lateral` disagree, and read nothing."""
+    attributes = (
+        MapManager.get_instance().lanelet_map.laneletLayer[lanelet_id].attributes
+    )
+    walked = "subtype" in attributes and (
+        str(attributes["subtype"]) in _WALKED_SUBTYPES
+    )
+    xy, arcs = _centreline(lanelet_id)
+    segment, _dist, s, _heading, _t = foot_on_polyline(xy, arcs, x, y)
+    deltas = np.diff(xy, axis=0)
+    near = (arcs[1:] >= s - _CANDIDATE_HEADING_REACH_M) & (
+        arcs[:-1] <= s + _CANDIDATE_HEADING_REACH_M
+    )
+    near[max(segment - 1, 0) : segment + 2] = True
+    near &= np.hypot(deltas[:, 0], deltas[:, 1]) > 0.0
+    headings = np.arctan2(deltas[near, 1], deltas[near, 0])
+    turns = np.abs(np.remainder(headings - facing + math.pi, math.tau) - math.pi)
+    if walked:
+        turns = np.minimum(turns, math.pi - turns)
+    return bool(np.any(turns <= _MAX_CANDIDATE_TURN))
+
+
+def _candidates(x: float, y: float, facing: float, placed: int) -> "list[int]":
+    """The lanelets the map point ``(x, y)``, facing *facing* (map frame,
+    rad), may be on, *placed* (where :func:`.transform.to_lanelet2` put it)
+    first: every one holding it that it runs along (:func:`_runs_along`),
+    however far it is from the centreline.  None is dropped for being
+    further off than another: the lanelet a car 1.1 m off its own
+    centreline is on was, where another overlapping it read the car on it
+    (at a junction's exit, a fork's start).  Two lanes side by side a car
+    straddles read it the same.
+
+    None where it runs along no lanelet holding it -- a pedestrian crossing
+    the road off a crosswalk, a car across its lane: it is in no lane to be
+    measured in, and is not measured, rather than read against the lanelet
+    it is placed on whichever way that runs.  A pedestrian on a crosswalk,
+    walking along it either way, may be on the crosswalk, which is in no
+    lane (:func:`_across`); one facing within :data:`_MAX_CANDIDATE_TURN`
+    of a road lanelet holding it too (near a kink of the crosswalk, or
+    turned to the traffic) may be on that lanelet as well."""
+    return [
+        lanelet_id
+        for lanelet_id in _holding(x, y, placed)
+        if _runs_along(lanelet_id, x, y, facing)
+    ]
+
+
+def _across(
+    chain: _Chain,
+    source_lanelet: int,
+    source_xy: "tuple[float, float]",
+    facing: float,
+    target_xy: "tuple[float, float]",
+    target_lanelet: int,
+    in_its_lane: bool = False,
+) -> Optional[LaneLateral]:
+    """:func:`lane_lateral` on the source's lane *chain*, built from
+    *source_lanelet*, for a source facing *facing* (map frame, rad) and a
+    target on *target_lanelet*, or ``None``; with *in_its_lane*, ``None``
+    unless *target_lanelet* is on the lane itself there."""
+    if len(chain.xy) < 2:
+        return None
+    source_s, source_t, source_heading = _on(source_lanelet, *source_xy)
+    here = chain.origin + source_s
+    # As far as the lane is followed from the source, each way: 200 m, not
+    # past where it comes back round, nor where it has turned back from the
+    # way the source faces.
+    at = int(np.searchsorted(chain.arcs, here, side="right")) - 1
+    at = min(max(at, 0), len(chain.turning) - 1)
+    low, high = _looped(source_lanelet, chain, at)
+    reference = float(chain.turning[at]) + math.remainder(
+        facing - float(chain.turning[at]), math.tau
+    )
+    turned = np.abs(chain.turning - reference) > _MAX_CHAIN_TURN
+    back = np.nonzero(turned[:at])[0]
+    if len(back):
+        low = max(low, int(back[-1]) + 1)
+    ahead = np.nonzero(turned[at:])[0]
+    if len(ahead):
+        high = min(high, at + int(ahead[0]) + 1)
+    xy, arcs = chain.xy[low:high], chain.arcs[low:high]
+    if len(xy) < 2:
+        return None
+    segment, dist, s, heading, t = foot_on_polyline(xy, arcs, *target_xy)
+    if abs(s - here) > _MAX_CHAIN_METRES:
+        return None
+    if s <= float(arcs[0]) or s >= float(arcs[-1]):
+        # Level with an end of the lane: ``t`` is from its end segment's
+        # line, extended, so this is how far past the end along it.
+        if math.sqrt(max(0.0, dist * dist - t * t)) > _ABREAST_OVERSHOOT_M:
+            return None
+    # The target is read against the lanelet of the lane it is abreast of,
+    # or the one before or after it: their lanelets are cut at different
+    # places in lanes side by side.
+    index = int(chain.owner[low + segment])
+    near: "set[int]" = set()
+    for chain_id in chain.ids[max(index - 1, 0) : index + 2]:
+        near |= {chain_id} if in_its_lane else _beside(chain_id)
+    if target_lanelet not in near:
+        return None
+    if _turn(_on(target_lanelet, *target_xy)[2], heading) > _MAX_TARGET_TURN:
+        # The lane the other way.
+        return None
+    return LaneLateral(
+        offset=t - source_t,
+        source_left=_left_in_carla(source_heading),
+        target_left=_left_in_carla(heading),
+    )
+
+
+def _loaded_mgrs_offset() -> "Optional[tuple[float, float]]":
+    """The loaded map's MGRS offset, or ``None`` when no map is loaded
+    (:class:`MapManager` sets it with the map): the one condition
+    :func:`lane_lateral` warns of (:func:`_warn_without_map`), told from a
+    ``RuntimeError`` reading the map raises for anything else."""
+    try:
+        return MapManager.get_instance().mgrs_offset
+    except RuntimeError:
+        return None
+
+
+def lane_lateral(
+    source: CarlaWorldPose, target: CarlaWorldPose, *, in_its_lane: bool = False
+) -> Optional[LaneLateral]:
+    """Return how far *target* is across *source*'s lane from *source*.
+
+    The source's lane is one line of lanelets (:func:`_chain`): the ones it
+    drives on without changing lanes, ahead of it straight on and behind it
+    straight back, as far as :data:`_MAX_CHAIN_METRES` each way, and cut
+    where it has turned more than :data:`_MAX_CHAIN_TURN` from the way the
+    source faces or comes back round.
+
+    The target is projected onto the lane's centreline, the nearest foot.
+    It is measured when its lanelet is on the lane there, or in a lane beside
+    it (the routing graph's neighbours), and does not run the other way.  The
+    answer is the difference of their offsets from the lane's centreline,
+    the lane's left positive: a target in the lane to its left reads about a
+    lane's width.  With *in_its_lane*, only a target in the lane itself is
+    measured, not one in a lane beside it: what scenario_simulator_v2 reads
+    with its default routing, which changes no lanes.
+
+    Each of the two may be on any lanelet holding it that it runs along
+    (:func:`_candidates`): where lanelets overlap -- a junction, where turns
+    merge into its exit, a fork's start, a seam -- on more than one, and
+    each lane built from a lanelet the source may be on, with each lanelet
+    the target may be on, must read the target, within :data:`_AGREE_M` of
+    the others; the one built from the lanelet :func:`.transform.to_lanelet2`
+    places the source on answers.  Where they do not all agree, it is not
+    measured: what lane the source is in is not known there.  Where either
+    runs along no lanelet holding it -- a pedestrian crossing the road, a
+    car across its lane -- it is in no lane, and is not measured either.  A
+    crosswalk or a walkway is walked either way: a pedestrian on one, facing
+    along it either way, may be on it, and it is in no lane -- unless the
+    pedestrian also faces along a road lanelet holding it.
+
+    Returns:
+        A :class:`LaneLateral`, or ``None`` -- as :func:`lane_separation`
+        answers for two no chain of roads joins -- when no map is loaded,
+        either cannot be located on it, the target is in neither the
+        source's lane nor (unless *in_its_lane*) a lane beside it where it
+        is abreast of it (the
+        lane the other way, the crossing road, a road the lane does not go
+        on along, a crosswalk), either runs along no lanelet holding it, is
+        past either end of the lane, or the lanelets either may be on do not
+        all read the same.
+    """
+    mgrs_offset = _loaded_mgrs_offset()
+    if mgrs_offset is None:
+        _warn_without_map()
+        return None
+    try:
+        placed = int(to_lanelet2(source).lanelet_id)
+        target_placed = int(to_lanelet2(target).lanelet_id)
+        source_xy = carla_xy_to_map(source.x, source.y, mgrs_offset)
+        target_xy = carla_xy_to_map(target.x, target.y, mgrs_offset)
+        facing = -math.radians(source.yaw)
+        sources = _candidates(*source_xy, facing, placed)
+        targets = _candidates(*target_xy, -math.radians(target.yaw), target_placed)
+        if not sources or not targets:
+            return None
+        readings: "list[LaneLateral]" = []
+        for source_lanelet in sources:
+            chain = _chain(source_lanelet)
+            for target_lanelet in targets:
+                reading = _across(
+                    chain,
+                    source_lanelet,
+                    source_xy,
+                    facing,
+                    target_xy,
+                    target_lanelet,
+                    in_its_lane,
+                )
+                if reading is None:
+                    return None
+                readings.append(reading)
+    except Exception:
+        logger.debug(
+            "lane-coordinate lateral distance: (%.2f, %.2f) or (%.2f, %.2f) "
+            "could not be located on a lanelet",
+            source.x,
+            source.y,
+            target.x,
+            target.y,
+        )
+        return None
+    offsets = [reading.offset for reading in readings]
+    if max(offsets) - min(offsets) > _AGREE_M:
+        return None
+    if placed in sources:
+        return readings[sources.index(placed) * len(targets)]
+    return readings[0]

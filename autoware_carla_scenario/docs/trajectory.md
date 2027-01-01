@@ -1250,7 +1250,83 @@ subject along the road, the way the subject faces, negative behind it
 is moving or stopped. With `edge_to_edge` there, each box's reach along the
 way the subject faces comes off (a half length, or a half width for one
 square across), as `relative_clearance`'s `free_space` takes it, zero while
-the two overlap and keeping its side. In the entity frame it keeps the side of a
+the two overlap and keeping its side.
+
+`distance_type: LATERAL` in the lane frame measures across the subject's lane
+(`coordinate.lane_distance.lane_lateral`), on the Lanelet2 map. The subject's
+lane is one line of lanelets it drives on without changing lanes: ahead of it
+straight on (the lanelet tagged `turn_direction: straight`, else the one that
+turns least), behind it the one it runs back along (not a left or right turn
+in from another road, then the one meeting it most nearly head on -- between
+near-parallel lanes merging, an arbitrary one), 200 m each way from the
+subject. It is cut, each way, where it has turned more than 135 degrees,
+either way, from the way the subject faces -- the turning accumulated along
+the lane from the subject, so a subject already on a turn does not see round
+the U-turn it leads into -- or where it comes back within 10 m of itself (a
+U-turn, round a block). The target is projected onto that line's
+centreline, and measured when its lanelet is on the lane there or in a lane
+beside it (the routing graph's neighbours of the lanelet it is abreast of,
+or the one before or after, which lanes side by side cut at different
+places) and does not run the other way. The distance is the difference of
+their offsets from the lane's centreline, `signed` to the lane's left
+positive, the way it runs. It follows the lane round a bend, where the
+entity frame's lateral, across the subject's heading, counts how far ahead
+the target is. With `edge_to_edge` each box's reach across the lane (a half
+width) comes off, zero while the two overlap across it.
+
+It is measured only where the lane is unambiguous. Where lanelets overlap --
+a junction, where turns merge into its exit, a fork's start, where the
+branches share it, a merge -- nothing says which of them the subject or the
+target is on. Each may be on any lanelet holding it that it runs along --
+facing within 20 degrees of the way the lanelet runs there (any segment of
+its centreline within 1 m along it, or next to the segment it is beside: a
+turn is drawn in few segments; a crosswalk or a walkway runs either way) --
+however far it is from the centreline: a car 1 m or 2 m off its own lanelet's
+centreline may still be on it, and between two lanes side by side it may be
+on either. The subject's lane built from each of its lanelets, with each of the
+target's, must read the target, all within 0.3 m of each other. Where either
+runs along no lanelet holding it, it is in no lane. Otherwise, or then, the
+target is not measured, as along the road for two no chain of roads joins,
+and the condition does not hold. That is, it is not measured:
+
+- in the lane the other way;
+- behind the subject, on the crossing road and the roads that turn in from
+  it -- and, ahead, on a road the lane does not go on along: a car that has
+  turned off ahead of the subject, onto the crossing road or the other
+  branch of a fork;
+- where the subject or the target is where lanelets overlap and they do not
+  all agree: inside a junction where its turns overlap; at a junction's exit,
+  where the turns merging into it overlap (a car behind, or at the start of
+  another turn into it, even in the subject's own lane); at a fork's start,
+  where the branches overlap (even a car further along the subject's own
+  branch); at a merge -- and so nowhere on a lanelet that others overlap
+  all along, running its way (551, overlapped by the other left turns 467
+  and 392 throughout);
+- in lanes side by side inside a junction, or a lane merging in, where the
+  map gives them no neighbour relation;
+- for a pedestrian walking over a crosswalk, either way, which is a lanelet
+  of its own -- unless it faces within 20 degrees of a road lanelet that
+  holds it, as near a crosswalk's kink or turned towards the traffic, where
+  it reads as a road user in that lane would;
+- where the subject or the target faces along no lane holding it: a
+  pedestrian crossing the road, a car turned across its lane;
+- past either end of the lane, past where it has turned 135 degrees from the
+  way the subject faces, or more than 200 m along it from the subject.
+
+"npc1 beside the ego, within half a lane" is
+
+```yaml
+- type: entity_distance
+  params: {source: ego, target: npc1, measure: lane, distance_type: LATERAL,
+           rule: less_than, distance: 1.75}
+```
+
+With `in_its_lane` the target is measured only in the subject's lane
+itself, ahead or behind, and not in a lane beside it: what
+scenario_simulator_v2 reads across the lane by its default routing, which
+changes no lanes, and what the ssv2 import gives such a condition.
+
+In the entity frame `signed` keeps the side of a
 `LONGITUDINAL` or `LATERAL` component: ahead of the subject (or to its left)
 positive, behind it (or to its right) negative; with `edge_to_edge`, the gap
 between the boxes keeps that side and is zero while they overlap along the
