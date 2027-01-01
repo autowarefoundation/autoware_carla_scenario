@@ -33,6 +33,47 @@ the end of its approach lane
   `traffic.base.refuse_u_turn`): code that maps every member
   to something of its own has one more to map.
 
+## An ssv2 import waits on what a storyboard's flags and checks wait on now
+
+The ssv2 importer translates the storyboard in passes, each reading what
+the pass before learned of elements the storyboard comes to later. Four
+kinds of storyboard import differently (#4527):
+
+- A `ParameterCondition` on a flag set by a `ParameterSetAction` reads the
+  setting event's trigger as the storyboard has it. Where that trigger waits
+  on an element further on (`R` waits on `$flag`, set by `S` on action `x`
+  or at 1 s, `x` later), the condition used to read it as the first pass
+  made it, without that element (`sticky(time>1)`).
+- The same for a check (an event that runs no command): a condition on it
+  used to read its trigger from the first pass, without what comes later.
+- A chain of events each waiting on the next, longer than eight links, is
+  made whole: the import used to stop after eight passes, a link each, and
+  leave the first events out (`the event cannot start in the document`).
+- A condition on a SpeedAction whose id an earlier pass gave to another
+  action (two actions of the same name, the first waiting on one further
+  on) waits on that action: it used to wait for the actor to reach the
+  other action's target speed.
+
+A flag or check that waits on itself (a check on `$flag` whose setter waits
+on that check) still reads as it did, as does everything else.
+
+A chain of checks or flags, each waiting on the one before, nests each
+trigger in the next, a few levels deeper a link. Past the depth the
+conversion can copy (121 conditions at Python's default recursion limit,
+which nine links of checks reach) the import used to stop with a
+`RecursionError`: for a chain of ten backward links, and now for forward
+ones too, since the import makes them whole. Such a condition group is now
+left out with an error instead (`condition group left out: the state of
+event 'c10', a check whose trigger nests more than 121 conditions deep`), and
+so are the events that can then no longer start.
+
+What to do:
+
+- **Re-import** an ssv2 scenario of these shapes to get the new triggers;
+  one imported before keeps the old ones.
+- **Shorten a chain** that is cut: wait on an earlier link, or on a time,
+  rather than on the whole chain.
+
 ## A construction zone card's side takes offside
 
 A `construction_zone` or `urban_construction_zone` card's `side`, and the
