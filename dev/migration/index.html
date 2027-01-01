@@ -2513,6 +2513,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#an-ssv2-import-waits-on-what-a-storyboards-flags-and-checks-wait-on-now" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An ssv2 import waits on what a storyboard's flags and checks wait on now
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-construction-zone-cards-side-takes-offside" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3120,6 +3131,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#an-ssv2-import-waits-on-what-a-storyboards-flags-and-checks-wait-on-now" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An ssv2 import waits on what a storyboard's flags and checks wait on now
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-construction-zone-cards-side-takes-offside" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3713,6 +3735,44 @@
 
 
 <h1 id="migrating">Migrating<a class="headerlink" href="#migrating" title="Permanent link">&para;</a></h1>
+<h2 id="an-ssv2-import-waits-on-what-a-storyboards-flags-and-checks-wait-on-now">An ssv2 import waits on what a storyboard's flags and checks wait on now<a class="headerlink" href="#an-ssv2-import-waits-on-what-a-storyboards-flags-and-checks-wait-on-now" title="Permanent link">&para;</a></h2>
+<p>The ssv2 importer translates the storyboard in passes, each reading what
+the pass before learned of elements the storyboard comes to later. Four
+kinds of storyboard import differently (#4527):</p>
+<ul>
+<li>A <code>ParameterCondition</code> on a flag set by a <code>ParameterSetAction</code> reads the
+  setting event's trigger as the storyboard has it. Where that trigger waits
+  on an element further on (<code>R</code> waits on <code>$flag</code>, set by <code>S</code> on action <code>x</code>
+  or at 1 s, <code>x</code> later), the condition used to read it as the first pass
+  made it, without that element (<code>sticky(time&gt;1)</code>).</li>
+<li>The same for a check (an event that runs no command): a condition on it
+  used to read its trigger from the first pass, without what comes later.</li>
+<li>A chain of events each waiting on the next, longer than eight links, is
+  made whole: the import used to stop after eight passes, a link each, and
+  leave the first events out (<code>the event cannot start in the document</code>).</li>
+<li>A condition on a SpeedAction whose id an earlier pass gave to another
+  action (two actions of the same name, the first waiting on one further
+  on) waits on that action: it used to wait for the actor to reach the
+  other action's target speed.</li>
+</ul>
+<p>A flag or check that waits on itself (a check on <code>$flag</code> whose setter waits
+on that check) still reads as it did, as does everything else.</p>
+<p>A chain of checks or flags, each waiting on the one before, nests each
+trigger in the next, a few levels deeper a link. Past the depth the
+conversion can copy (121 conditions at Python's default recursion limit,
+which nine links of checks reach) the import used to stop with a
+<code>RecursionError</code>: for a chain of ten backward links, and now for forward
+ones too, since the import makes them whole. Such a condition group is now
+left out with an error instead (<code>condition group left out: the state of
+event 'c10', a check whose trigger nests more than 121 conditions deep</code>), and
+so are the events that can then no longer start.</p>
+<p>What to do:</p>
+<ul>
+<li><strong>Re-import</strong> an ssv2 scenario of these shapes to get the new triggers;
+  one imported before keeps the old ones.</li>
+<li><strong>Shorten a chain</strong> that is cut: wait on an earlier link, or on a time,
+  rather than on the whole chain.</li>
+</ul>
 <h2 id="a-construction-zone-cards-side-takes-offside">A construction zone card's side takes offside<a class="headerlink" href="#a-construction-zone-cards-side-takes-offside" title="Permanent link">&para;</a></h2>
 <p>A <code>construction_zone</code> or <code>urban_construction_zone</code> card's <code>side</code>, and the
 sweep's <code>adjacent</code> binding's, now take <code>offside</code> as another name for
@@ -4684,7 +4744,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 16:48:51 UTC"><span class="timeago" datetime="2027-01-01T16:48:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 16:48:51 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 19:30:36 UTC"><span class="timeago" datetime="2027-01-01T19:30:36+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 19:30:36 UTC">2027-01-01</span>
   </span>
 
     
