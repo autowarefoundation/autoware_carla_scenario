@@ -532,7 +532,7 @@ their defaults. At least two vertices.
 
 | `kind` | Keys (default) | Python class |
 |--------|----------------|--------------|
-| `lane` | `ds` (0), `offset` (0, or `kerb_pass`), `d_lane` (0), `side` (`left`), `yaw` (null), `anchor` (null), `gap` (null), `ref` (null) | `RouteLanePose` |
+| `lane` | `ds` (0), `offset` (0, or `kerb_pass`), `d_lane` (0), `side` (`left`), `yaw` (null), `anchor` (null), `gap` (null), `ref` (null), `lateral_speed` (null), `lateral_acceleration` (null) | `RouteLanePose` |
 | `opposite` | `ds` (0), `lane` (1), `offset` (0), `side` (`left`), `yaw` (null), `anchor` (null), `gap` (null), `ref` (null) | `RouteOppositePose` |
 | `crossing` | `junction` (0), `approach` (`left`), `distance` (0), `turn` (null), `offset` (0, or `kerb_pass`), `yaw` (null), `d_lane` (0), `side` (`left`), `path` (null), `origin` (`entry`), `private` (`any`) | `RouteCrossingPose` |
 | `crosswalk` | `junction` (0), `leg` (`entry`), `side` (`right`), `along` (0), `yaw` (null) | `RouteCrosswalkPose` |
@@ -630,9 +630,10 @@ the path between them runs along those lanelets' centrelines, a point every
 the next's: round a curved approach road, through a turn across a junction
 on the turn's own lanelet. A stretch the lanes do not join (a lane change, a
 `crosswalk` or `roadside` vertex, a way along the lanes more than twice the
-straight line plus 20 m) is a straight line, as is every stretch of a closed
-path or of one whose vertices wait on a time or a condition (they count the
-vertices as written). So a target needs no vertex added at its junction
+straight line plus 20 m) is a straight line -- unless it is a
+[lane shift](#a-lane-shift-lateral_speed-and-lateral_acceleration) -- as
+is every stretch of a closed path or of one whose vertices wait on a time or
+a condition (they count the vertices as written). So a target needs no vertex added at its junction
 entry to stay on its lane: two vertices, its start and its end, will do.
 
 A pose the map cannot give -- no opposite lane there, no crosswalk on that
@@ -640,6 +641,71 @@ leg, no lanelet from that approach, a `ds` running off the map -- raises when
 the action starts, naming the vertex and what is missing. The validator checks
 what it can without the map: the rows' shape, at least two vertices, and that
 every `anchor` and `junction` index exists in the pattern.
+
+### A lane shift: `lateral_speed` and `lateral_acceleration`
+
+A straight stretch across lanes moves sideways at the run's speed times the
+distance across over the stretch's length: with the length written, a slow
+road user takes many seconds to change lanes and a fast one moves across
+faster than a road user does, and the distance across (the lanes' spacing)
+is the map's, known only when the action starts. A `lane` vertex after the
+first may instead bound how fast its road user moves across:
+
+```yaml
+route_vertices: |
+  lane anchor=start ds=30 gap=6 d_lane=1 side=opposite
+  lane anchor=start ds=36 lateral_speed=1.8 lateral_acceleration=1.6
+  lane anchor=end ds=-1
+```
+
+With `lateral_speed` (m/s, > 0) and/or `lateral_acceleration` (m/s², > 0)
+the stretch arriving at the vertex is a **lane shift**, drawn when the action
+starts:
+
+* **Across.** Both places are measured in the route's frame: route s and
+  the offset to the left of the route's reference line (as
+  [route progress](#route_progress-condition) and the route-frame
+  separation measure an entity). The move starts at the vertex before (route s `s0`, offset
+  `o0`) and crosses `W = |o1 - o0|`, `o1` the vertex's own offset --
+  its lane, `d_lane`, `offset`, `side` -- where the move ends. Where the
+  end moves while it is settled (the lanes widen further on) the largest `W`
+  met is kept, so the move is never timed for less than it crosses.
+* **The profile** is the quickest move within the bounds: sideways
+  acceleration at `lateral_acceleration`, a coast at `lateral_speed`,
+  deceleration to a stop across, `T = W / lateral_speed + lateral_speed /
+  lateral_acceleration` (a triangle, `T = 2 sqrt(W / lateral_acceleration)`,
+  when `W` is less than `lateral_speed² / lateral_acceleration`). With
+  `lateral_speed` alone it is a constant sideways speed, `T = W /
+  lateral_speed`; with `lateral_acceleration` alone the triangle.
+* **Along.** At the run's speed `v` the move takes `v T` metres of route:
+  it ends at route s `s0 + v T`, and the vertex is placed at route s
+  `max(written, s0 + v T)` -- its `ds` (or `gap`) is where it is at the
+  least. Where it is written further on (a slow run), the move is still the
+  quickest and the path then keeps to the vertex's lane up to it. Later
+  vertices keep their places; a vertex moved on past the next one is
+  refused, naming it.
+* **The path** is drawn point by point in the route's frame -- at least 16
+  points to a move, at most 2 m apart, then every 2 m along the vertex's
+  lane -- so the move follows a curved road and, at `v` along the route,
+  its sideways speed and acceleration keep within the bounds. The points
+  face along the path.
+* **The speed** `v` is the run's: the card's `speed_ms`; with an
+  `acceleration_mps2` ramp the larger of its start speed (`initial_speed_ms`,
+  else the entity's own) and `speed_ms`; with no speed given, the entity's own
+  speed when the run starts. A speed changed later (a Follow Speed card)
+  does not redraw it. A run at rest cannot move across: it is refused.
+
+A lane shift is drawn for the one speed a `follow` or `position` run goes
+at, so the validator refuses it on the first vertex, in `driver` mode (the
+driver changes lanes its own way), with a time reference or waypoint
+conditions, and on a place (a Spawn card's `route_pose`, a condition's),
+which has no stretch arriving at it. The bounds are those of the offset from
+the route's reference line over time at `v` along that line: a vehicle going
+at `v` along the path itself moves across a little slower, and on a curve of
+radius `R` its progress along the reference line differs by `R / (R - o)`
+(a few per cent on a road's curves). In Python:
+`RouteLanePose(ds=36.0, anchor="start", lateral_speed=1.8,
+lateral_acceleration=1.6)`.
 
 ### Gaps between boxes: `gap` and `ref`
 

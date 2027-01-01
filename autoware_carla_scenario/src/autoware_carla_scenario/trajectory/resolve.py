@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Callable, Optional, Tuple, Union, cast
 
 from ..coordinate.map_manager import MapManager
 from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
+from .lane_shift import LaneShift, plan_lane_shift
 from .model import (
     MapPose,
     RelativeLanePose,
@@ -27,6 +28,8 @@ from .model import (
     RouteRoadsidePose,
     Trajectory,
     TrajectoryPosition,
+    TrajectoryVertex,
+    shifts_lanes,
 )
 
 if TYPE_CHECKING:
@@ -522,6 +525,7 @@ def resolve_trajectory(
     reference: Optional[
         Callable[[Optional[Union[EntityRole, str]]], CarlaWorldPose]
     ] = None,
+    speed: Optional[float] = None,
 ) -> ResolvedTrajectory:
     """Every vertex of *trajectory* in CARLA world coordinates.
 
@@ -542,18 +546,161 @@ def resolve_trajectory(
         reference: Where the reference entities of its
             :class:`~.model.RelativeLanePose` vertices are, for the default
             *resolve*.
+        speed: The speed (m/s) the run goes at, which a lane shift
+            (a ``lane`` vertex's ``lateral_speed`` or
+            ``lateral_acceleration``, :mod:`.lane_shift`) is drawn for; read
+            only for one.
 
     Raises:
-        ValueError: If a vertex cannot be placed, naming the vertex.
+        ValueError: If a vertex cannot be placed, naming the vertex; for a
+            lane shift without a *speed*, with an injected *resolve* (it is
+            drawn on the loaded map's route), or whose vertex is moved on
+            past the next one.
     """
     if resolve is None:
-        return _resolve_vertices(
-            trajectory,
-            ground,
-            position_resolver(reference),
-            _lane_ways(trajectory, reference),
+        shifted, shifts = _lane_shifts(trajectory, reference, speed)
+        ways = _lane_ways(shifted, reference)
+        for index, points in shifts.items():
+            ways[index] = points
+        return _resolve_vertices(shifted, ground, position_resolver(reference), ways)
+    if any(shifts_lanes(vertex.position) for vertex in trajectory.vertices):
+        raise ValueError(
+            f"trajectory {trajectory.name!r}: a lane shift (lateral_speed, "
+            "lateral_acceleration) is drawn on the scenario's route on the "
+            "loaded map, not with a resolver of its own"
         )
     return _resolve_vertices(trajectory, ground, resolve, [])
+
+
+def _lane_shifts(
+    trajectory: Trajectory,
+    reference: Optional[Callable[[Optional[Union[EntityRole, str]]], CarlaWorldPose]],
+    speed: Optional[float],
+) -> tuple[Trajectory, dict[int, list[Tuple[float, float, Optional[float]]]]]:
+    """*trajectory* with each lane shift's vertex (:func:`~.model.shifts_lanes`)
+    moved on along the route as far as its move takes (and its bounds
+    dropped), and, by the index of the stretch arriving at it, the points
+    (CARLA world ``(x, y, z)``) that stretch is drawn by
+    (:func:`~.lane_shift.plan_lane_shift`).  As it is, and no points, with
+    no lane shift.
+
+    Raises:
+        ValueError: Naming the vertex: without a *speed*, where a place
+            cannot be given, or where the vertex moved on passes the next
+            one.
+    """
+    vertices = list(trajectory.vertices)
+    if not any(shifts_lanes(vertex.position) for vertex in vertices):
+        return trajectory, {}
+    from ..coordinate.transform import (  # noqa: PLC0415
+        carla_xy_to_map,
+        map_xy_to_carla,
+    )
+    from ..route.active import scenario_route_frame  # noqa: PLC0415
+
+    name = trajectory.name
+    if speed is None:
+        raise ValueError(
+            f"trajectory {name!r}: a lane shift (lateral_speed, "
+            "lateral_acceleration) is drawn for the speed the run goes at, "
+            "and none was given"
+        )
+    run_speed: float = speed
+    frame = scenario_route_frame()
+    manager = MapManager.get_instance()
+    offset = manager.mgrs_offset
+    resolver = position_resolver(reference)
+    ego_on_route: list[float] = []
+    shifts: dict[int, list[Tuple[float, float, Optional[float]]]] = {}
+    for index in range(1, len(vertices)):
+        position = vertices[index].position
+        if not isinstance(position, RouteLanePose) or not position.shifts_lanes:
+            continue
+        try:
+            shift, written_s, placed = _plan_shift(
+                position,
+                vertices[index - 1].position,
+                reference,
+                resolver,
+                ego_on_route,
+                run_speed,
+            )
+            if index + 1 < len(vertices) and shift.vertex_s > written_s:
+                nx, ny, _z, _yaw = resolver(vertices[index + 1].position)
+                next_s, _gap = frame.project(
+                    *carla_xy_to_map(nx, ny, offset), shift.vertex_s
+                )
+                if next_s <= shift.vertex_s:
+                    raise ValueError(
+                        f"its lane shift takes it on to route s="
+                        f"{shift.vertex_s:.1f} m, past the next vertex (route s="
+                        f"{next_s:.1f} m): put the next vertex further on, or "
+                        "start the shift earlier"
+                    )
+        except ValueError as exc:
+            raise ValueError(f"trajectory {name!r}, vertex {index}: {exc}") from exc
+        vertices[index] = TrajectoryVertex(placed, vertices[index].advance)
+        # On the road under them, as a vertex without a height is
+        # (_resolve_vertices): the points are off any one lanelet.
+        points: list[Tuple[float, float, Optional[float]]] = []
+        for x, y, _s in shift.points:
+            cx, cy = map_xy_to_carla(x, y, offset)
+            points.append(_way_point(cx, cy, None))
+        shifts[index - 1] = points
+    return Trajectory(name, vertices, trajectory.closed), shifts
+
+
+def _plan_shift(
+    position: RouteLanePose,
+    before: TrajectoryPosition,
+    reference: Optional[Callable[[Optional[Union[EntityRole, str]]], CarlaWorldPose]],
+    resolver: Callable[
+        [TrajectoryPosition], Tuple[float, float, Optional[float], Optional[float]]
+    ],
+    ego_on_route: list[float],
+    speed: float,
+) -> tuple[LaneShift, float, RouteLanePose]:
+    """The lane shift arriving at *position* from *before*, the route s
+    *position* is written at, and *position* placed where the shift puts it
+    (its ``gap`` settled, its bounds dropped)."""
+    from ..coordinate.poses import Lanelet2Pose  # noqa: PLC0415
+    from ..coordinate.transform import carla_xy_to_map, to_carla_world  # noqa: PLC0415
+    from ..route.active import scenario_route_frame  # noqa: PLC0415
+    from ..route.positions import resolve_route_pose, route_base_s  # noqa: PLC0415
+
+    from .gap import settle_gap_in_run  # noqa: PLC0415
+
+    frame = scenario_route_frame()
+    offset = MapManager.get_instance().mgrs_offset
+    pose: RouteLanePose = replace(
+        settle_gap_in_run(position, reference),
+        lateral_speed=None,
+        lateral_acceleration=None,
+    )
+    ego_s: Optional[float] = None
+    if pose.anchor is None:
+        ego_s = _ego_route_s(reference, ego_on_route)
+    base = route_base_s(frame, pose.anchor, ego_s)
+
+    def target(s: float) -> tuple[float, float]:
+        placed = resolve_route_pose(replace(pose, ds=s - base), frame, ego_s)
+        assert isinstance(placed, Lanelet2Pose)
+        world = to_carla_world(placed)
+        return carla_xy_to_map(world.x, world.y, offset)
+
+    sx, sy, _z, _yaw = resolver(before)
+    written_s = base + pose.ds
+    shift = plan_lane_shift(
+        frame,
+        carla_xy_to_map(sx, sy, offset),
+        target,
+        written_s,
+        speed,
+        position.lateral_speed,
+        position.lateral_acceleration,
+        LANE_STEP_M,
+    )
+    return shift, written_s, replace(pose, ds=shift.vertex_s - base)
 
 
 def _way_point(

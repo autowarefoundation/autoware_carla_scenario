@@ -4457,7 +4457,8 @@ register_action_spec(
                 required=False,
                 help=(
                     "One vertex per line, 'kind key=value ...': "
-                    "lane ds= offset= d_lane= side= yaw= anchor= gap= ref= | "
+                    "lane ds= offset= d_lane= side= yaw= anchor= gap= ref= "
+                    "lateral_speed= lateral_acceleration= | "
                     "opposite ds= lane= offset= side= yaw= anchor= gap= ref= | "
                     "crossing junction= "
                     "approach=same|left|right|opposite|kerb|offside distance= "
@@ -4484,7 +4485,15 @@ register_action_spec(
                     "from the boxes as spawned.  A lane or crossing "
                     "vertex's offset=kerb_pass side=kerb (or side=opposite, as "
                     "route.kerb_pass.side) rides in the middle of the room "
-                    "route.kerb_pass leaves on that side.  "
+                    "route.kerb_pass leaves on that side.  A lane vertex "
+                    "after the first with lateral_speed= (m/s) and/or "
+                    "lateral_acceleration= (m/s2) is a lane shift: the "
+                    "stretch arriving at it is the quickest sideways move "
+                    "from the vertex before that keeps within them at the "
+                    "run's speed (Speed, else the entity's own), the vertex "
+                    "moved on along the route as far as the move takes "
+                    "(Follow or Position mode, no time reference or "
+                    "waypoint conditions).  "
                     "Placed when the action starts."
                 ),
             ),

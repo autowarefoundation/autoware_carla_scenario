@@ -43,6 +43,7 @@ from ..trajectory.model import (
     TrajectoryFollowingMode,
     TrajectorySample,
     TrajectoryTiming,
+    shifts_lanes,
 )
 from ._departures import DepartureTimeline, TimelineVertex
 from ._speed_profile import SpeedRamp
@@ -940,7 +941,10 @@ class TrajectoryRun(BaseAction):
                 trajectory = _gaps_settled(
                     trajectory, actor, world, self._reference_pose
                 )
-            return _resolve_in_world(trajectory, world, self._reference_pose)
+            speed: Optional[float] = None
+            if any(shifts_lanes(vertex.position) for vertex in trajectory.vertices):
+                speed = self._shift_speed(actor)
+            return _resolve_in_world(trajectory, world, self._reference_pose, speed)
         except _ReferenceMissing as missing:
             # Once a run: the action waits for it every tick, indefinitely.
             if not self._warned_missing:
@@ -953,6 +957,35 @@ class TrajectoryRun(BaseAction):
                     missing.name,
                 )
             return None
+
+    def _shift_speed(self, actor: Optional["carla.Actor"]) -> float:
+        """The speed (m/s) a lane shift of the trajectory is drawn for
+        (:mod:`~autoware_carla_scenario.trajectory.lane_shift`): the speed
+        the run goes at -- *speed* as given; with an *acceleration*, the
+        larger of the speed its ramp starts from and the one it ramps to;
+        the entity's own where neither is given, as the run starts.
+
+        Raises:
+            _ReferenceMissing: When the entity's own speed is needed and it
+                is not in the world yet.
+        """
+        own = 0.0
+        needs_own = self._given_speed is None or (
+            self._acceleration is not None and self._given_initial is None
+        )
+        if needs_own:
+            name = str(self._entity_name)
+            found = actor if actor is not None else _entity_actor(name)
+            if found is None:
+                raise _ReferenceMissing(name)
+            moving: carla.Actor = found
+            velocity = moving.get_velocity()
+            own = math.hypot(velocity.x, velocity.y)
+        speed = own if self._given_speed is None else self._given_speed
+        if self._acceleration is not None:
+            initial = own if self._given_initial is None else self._given_initial
+            speed = max(speed, initial)
+        return speed
 
     def _reference_pose(
         self, entity_ref: Optional[Union[EntityRole, str]]
@@ -2693,15 +2726,19 @@ def _resolve_in_world(
     trajectory: Trajectory,
     world: "carla.World",
     reference: Callable[[Optional[Union[EntityRole, str]]], CarlaWorldPose],
+    speed: Optional[float] = None,
 ) -> ResolvedTrajectory:
-    """*trajectory* in CARLA world coordinates, on the road of *world*'s map.
+    """*trajectory* in CARLA world coordinates, on the road of *world*'s map;
+    a lane shift drawn for *speed* (m/s).
 
     Imports :mod:`~autoware_carla_scenario.trajectory.resolve` (lanelet2)
     here, as it always has: only a run that follows a trajectory loads it.
     """
     from ..trajectory.resolve import resolve_trajectory, road_height  # noqa: PLC0415
 
-    return resolve_trajectory(trajectory, road_height(world), reference=reference)
+    return resolve_trajectory(
+        trajectory, road_height(world), reference=reference, speed=speed
+    )
 
 
 def _walker_speed(speed_mps: float) -> float:

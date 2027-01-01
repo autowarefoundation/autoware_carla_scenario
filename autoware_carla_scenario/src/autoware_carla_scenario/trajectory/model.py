@@ -76,6 +76,7 @@ __all__ = [
     "TrajectoryTiming",
     "TrajectoryVertex",
     "placed_against_entity",
+    "shifts_lanes",
 ]
 
 #: Segments shorter than this (m) have no direction of their own.
@@ -410,6 +411,15 @@ class RouteLanePose:
         ref: Whose box *gap* is measured from: an entity's role; ``None`` is
             the ego.  Without an *anchor*, *ds* counts from where it is on
             the route.  Only with a *gap*.
+        lateral_speed: On a trajectory vertex (not its first): the stretch
+            arriving here is a **lane shift**, the quickest sideways move
+            from the vertex before to this one that keeps the sideways speed
+            at most this (m/s, > 0) at the speed the run goes, with this
+            vertex moved on along the route as far as that move takes
+            (:mod:`.lane_shift`).  ``None``: the stretch is drawn as any
+            other.
+        lateral_acceleration: Likewise, the sideways acceleration's bound
+            (m/s², > 0); with or without *lateral_speed*.
     """
 
     ds: float = 0.0
@@ -420,10 +430,25 @@ class RouteLanePose:
     side: str = "left"
     gap: Optional[float] = None
     ref: Optional[str] = None
+    lateral_speed: Optional[float] = None
+    lateral_acceleration: Optional[float] = None
+
+    @property
+    def shifts_lanes(self) -> bool:
+        """Whether the stretch arriving at this pose is a lane shift (it has a
+        ``lateral_speed`` or a ``lateral_acceleration``)."""
+        return self.lateral_speed is not None or self.lateral_acceleration is not None
 
     def __post_init__(self) -> None:
         _check_side("RouteLanePose", self)
         _check_gap("RouteLanePose", self)
+        for name in ("lateral_speed", "lateral_acceleration"):
+            bound = _finite_or_none("RouteLanePose", name, getattr(self, name))
+            if bound is not None and bound <= 0.0:
+                raise ValueError(
+                    f"RouteLanePose.{name} must be positive, got {bound!r}"
+                )
+            object.__setattr__(self, name, bound)
         object.__setattr__(self, "ds", _finite("RouteLanePose", "ds", self.ds))
         object.__setattr__(
             self, "yaw", _finite_or_none("RouteLanePose", "yaw", self.yaw)
@@ -1000,6 +1025,42 @@ def _trajectory_time(condition: "BaseCondition") -> Optional[float]:
     return None
 
 
+def shifts_lanes(position: Any) -> bool:
+    """Whether *position* is a :class:`RouteLanePose` whose arriving stretch
+    is a lane shift (a ``lateral_speed`` or ``lateral_acceleration``)."""
+    return isinstance(position, RouteLanePose) and position.shifts_lanes
+
+
+def _check_lane_shifts(
+    name: str, vertices: Sequence["TrajectoryVertex"], closed: bool
+) -> None:
+    """Refuse a lane shift (:func:`shifts_lanes`) where it has no stretch to
+    shape or no steady speed to be drawn for: on the first vertex, on a closed
+    trajectory, or on one any of whose vertices departs on a condition (a
+    time among them), which is paced by them rather than by one speed."""
+    shifting = [i for i, v in enumerate(vertices) if shifts_lanes(v.position)]
+    if not shifting:
+        return
+    if shifting[0] == 0:
+        raise ValueError(
+            f"trajectory {name!r}, vertex 0: lateral_speed and "
+            "lateral_acceleration shape the stretch arriving at a vertex, "
+            "and the first vertex has none"
+        )
+    if closed:
+        raise ValueError(
+            f"trajectory {name!r}: a lane shift (lateral_speed, "
+            "lateral_acceleration) is drawn on an open trajectory only"
+        )
+    if any(vertex.advance is not None for vertex in vertices):
+        raise ValueError(
+            f"trajectory {name!r}: a lane shift (lateral_speed, "
+            "lateral_acceleration) is drawn for the one speed the run goes "
+            "at, and a vertex that departs on a time or a condition paces it "
+            "otherwise: drop the waypoint conditions, or the lateral bounds"
+        )
+
+
 @dataclass(frozen=True)
 class Trajectory:
     """A named polyline an entity can be told to follow.
@@ -1021,8 +1082,10 @@ class Trajectory:
     Raises:
         ValueError: On fewer than two vertices, on times given to some
             vertices and no condition to others, on decreasing times, on a
-            closed trajectory that carries times, or on a *closed* that is
-            not ``True`` or ``False`` (#3308).
+            closed trajectory that carries times, on a *closed* that is
+            not ``True`` or ``False`` (#3308), or on a lane shift
+            (:attr:`RouteLanePose.lateral_speed`) on the first vertex, on a
+            closed trajectory or on one with waypoint conditions.
     """
 
     name: str
@@ -1057,6 +1120,7 @@ class Trajectory:
                 raise ValueError(
                     f"trajectory {name!r}: a closed trajectory cannot carry times"
                 )
+        _check_lane_shifts(name, vertices, closed)
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "vertices", vertices)
         object.__setattr__(self, "closed", closed)

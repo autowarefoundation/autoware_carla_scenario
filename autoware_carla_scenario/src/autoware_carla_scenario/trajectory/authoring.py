@@ -451,7 +451,18 @@ def relative_trajectory_summary(value: Any) -> str:
 ROUTE_ROW_FIELDS: dict[str, tuple[type, tuple[str, ...]]] = {
     "lane": (
         RouteLanePose,
-        ("ds", "offset", "d_lane", "side", "yaw", "anchor", "gap", "ref"),
+        (
+            "ds",
+            "offset",
+            "d_lane",
+            "side",
+            "yaw",
+            "anchor",
+            "gap",
+            "ref",
+            "lateral_speed",
+            "lateral_acceleration",
+        ),
     ),
     "opposite": (
         RouteOppositePose,
@@ -522,7 +533,22 @@ _TEXT_KEYS = frozenset(
 #: Keys holding a whole number.
 _WHOLE_KEYS = frozenset({"d_lane", "lane", "junction", "path", "segment"})
 #: Keys that may be left unstated (``None``).
-_OPTIONAL_KEYS = frozenset({"yaw", "turn", "anchor", "path", "segment", "gap", "ref"})
+_OPTIONAL_KEYS = frozenset(
+    {
+        "yaw",
+        "turn",
+        "anchor",
+        "path",
+        "segment",
+        "gap",
+        "ref",
+        "lateral_speed",
+        "lateral_acceleration",
+    }
+)
+#: A ``lane`` vertex's keys that shape the stretch of a trajectory arriving
+#: at it (a lane shift, :mod:`.lane_shift`): a place on its own has none.
+_LANE_SHIFT_KEYS = ("lateral_speed", "lateral_acceleration")
 #: Keys the editor's text always writes out, default or not, by kind: they
 #: say *which* (a lane vertex's ``side`` only signs its offset).
 _ALWAYS_WRITTEN: dict[str, frozenset[str]] = {
@@ -874,19 +900,38 @@ def authored_optional_place(
     return authored_place(lanelet_id=lanelet_id, s=s, route_vertex=route_vertex)
 
 
+def _one_place(rows: list[dict[str, Any]], what: str) -> Any:
+    """The route pose of the one route vertex *rows* holds, ``None`` for none.
+
+    Raises:
+        ValueError: For more than one vertex, or a lane shift's bounds
+            (``lateral_speed``, ``lateral_acceleration``): they shape a
+            trajectory's stretch arriving at a vertex, and a place has none.
+    """
+    if len(rows) > 1:
+        raise ValueError(f"{what} is one route vertex, got {len(rows)}")
+    if not rows:
+        return None
+    row = rows[0]
+    given = [key for key in _LANE_SHIFT_KEYS if row.get(key) is not None]
+    if given:
+        raise ValueError(
+            f"{what} takes no {' or '.join(given)}: a lane shift's bounds "
+            "shape the stretch of a trajectory arriving at a vertex, and a "
+            "place has none"
+        )
+    return route_pose(row)
+
+
 def authored_route_pose(route_vertex: Any = None) -> Any:
     """A card's optional ``route_pose`` on its own (a construction zone's):
     the route pose its one route vertex names, or ``None`` for an empty field.
 
     Raises:
-        ValueError: For a ``route_pose`` of more than one vertex.
+        ValueError: For a ``route_pose`` of more than one vertex, or one
+            with a lane shift's bounds.
     """
-    rows = parse_route_vertices(route_vertex)
-    if len(rows) > 1:
-        raise ValueError(f"a route pose is one route vertex, got {len(rows)}")
-    if rows:
-        return route_pose(rows[0])
-    return None
+    return _one_place(parse_route_vertices(route_vertex), "a route pose")
 
 
 def authored_place(
@@ -902,15 +947,14 @@ def authored_place(
     lanelet *lanelet_id*, *t* off its centreline, turned *heading*.
 
     Raises:
-        ValueError: For a ``route_pose`` of more than one vertex.
+        ValueError: For a ``route_pose`` of more than one vertex, or one
+            with a lane shift's bounds.
     """
     from ..coordinate.poses import Lanelet2Pose  # noqa: PLC0415
 
-    rows = parse_route_vertices(route_vertex)
-    if len(rows) > 1:
-        raise ValueError(f"a place is one route vertex, got {len(rows)}")
-    if rows:
-        return route_pose(rows[0])
+    place = _one_place(parse_route_vertices(route_vertex), "a place")
+    if place is not None:
+        return place
     return Lanelet2Pose(
         lanelet_id=_field_int("lanelet_id", lanelet_id or 0),
         s=_field_float("s", s or 0.0),
