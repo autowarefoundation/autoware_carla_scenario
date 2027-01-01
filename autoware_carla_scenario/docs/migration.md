@@ -11,14 +11,16 @@ the end of its approach lane
 
 - **A U-turn lanelet is no longer `left` or `right`.** A path through a
   junction whose end faces at least 135 degrees from its start and that
-  leaves onto the road it came in on, the other way, is classed `u_turn`,
-  whatever its `turn_direction` tag says and however wide the median it
-  turns round (the road it leaves onto is found by geometry, up to 30 m
-  across, not through the lanes' bounds): `paths: [{turn: left}]`, a
+  leaves onto a lane running back beside the lane it came in on (found by
+  geometry: abreast of its end, within 15 degrees of antiparallel, up to
+  30 m across, not through the lanes' bounds) is classed `u_turn`, whatever
+  its `turn_direction` tag says: `paths: [{turn: left}]`, a
   crossing pose's `turn: left` and `route_turn: left` no longer pick it
   (name `u_turn`), and the ego's way through a junction is never one, with
-  any `turn`. A loop that leaves onto another road (a car park's) is
-  unchanged. The fixture map has no U-turn lanelet, so nothing written for
+  any `turn`. That lane may be of another road running back beside it (a
+  hairpin onto a frontage road turns round); a side road forking back at an
+  acute angle, a loop onto a road further away and a median wider than 30 m
+  are unchanged. The fixture map has no U-turn lanelet, so nothing written for
   it changes.
 - **The ego does not turn round**: `turn: u_turn` on a junction segment, and
   a Turn at Junction card with `direction: u_turn` on the ego, are refused

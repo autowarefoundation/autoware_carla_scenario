@@ -31,7 +31,7 @@ from ..conditions.base import BaseCondition
 from ..control_domain import ControlDomain
 from ..entity_role import EntityRole
 from ..kinematics.angle import normalize_angle_rad
-from ..route.geometry import U_TURN_ACROSS_MAX_M
+from ..route.geometry import U_TURN_ACROSS_MAX_M, U_TURN_FAR_M
 from ..trajectory.model import MapPose, Trajectory, TrajectoryVertex
 from ..traffic import TurnDirection
 from .base import TickTiming
@@ -233,7 +233,7 @@ def _laid(
     px, py = _point_at(points, max(0.0, length - _OPPOSITE_PROBE_M))
     found = features.opposite_abreast(approach, px, py)
     if found is None:
-        beyond = features.lane_back_beside(approach, px, py)
+        beyond = features.lane_back_beside(approach)
         if beyond is not None:
             far, across = beyond
             raise ValueError(
@@ -243,13 +243,30 @@ def _laid(
                 "next to the road, and no U-turn lanelet of the map crosses "
                 "the median here"
             )
+        further = features.lane_back_beside(approach, U_TURN_FAR_M)
+        if further is not None:
+            far, across = further
+            raise ValueError(
+                f"u_turn: {where}, has no lane running back beside it within "
+                f"{U_TURN_ACROSS_MAX_M:g} m: the nearest running the other way, "
+                f"lanelet {int(far.id)}, is {across:.1f} m across, further than "
+                "a U-turn is recognised"
+            )
         raise ValueError(
             f"u_turn: {where}, has no lane running the other way within "
-            f"{U_TURN_ACROSS_MAX_M:g} m of it (a one-way road): nothing to "
-            "turn round into"
+            f"{U_TURN_FAR_M:g} m of it (a one-way road): nothing to turn round "
+            "into"
         )
     other, side = found
     require_road(features, other, f"the opposite lane, lanelet {int(other.id)}")
+    if not features.runs_back_beside(approach, other, side):
+        # The lane next to the road there draws away from it: a road forking
+        # back from the junction, not the other way of this one.
+        raise ValueError(
+            f"u_turn: the lane beside {where}, lanelet {int(other.id)}, does "
+            "not run back beside it (a road forking back, not the other way "
+            "of this road): nothing to turn round into"
+        )
     other_points = _centreline(other)
     s, _t = _arc(other, x, y)
     ex, ey = _point_at(other_points, s)
@@ -369,9 +386,18 @@ def junction_u_turn_plan(
     try:
         turn, opposite = _laid(features, approach, width, radius)
     except ValueError as error:
+        turning = features.turning_back_paths(approach)
+        named = ""
+        if turning:
+            ids = ", ".join(str(int(ll.id)) for ll in turning[0])
+            named = (
+                f": its lanelet {ids} turns back, but onto no lane running "
+                f"back beside it within {U_TURN_ACROSS_MAX_M:g} m (a road "
+                "forking back, or one further across)"
+            )
         raise ValueError(
             f"{error} (the junction ahead has no U-turn lanelet from lanelet "
-            f"{int(approach.id)} either)"
+            f"{int(approach.id)} either{named})"
         ) from error
     return JunctionUTurnPlan(
         approach_id=int(approach.id),

@@ -473,7 +473,7 @@ def divided() -> Iterator[Any]:
     MapManager._instance = saved
 
 
-_MEDIANS = [0.5, 3.0, 6.0, 8.0, 12.0]
+_MEDIANS = [0.5, 3.0, 6.0, 8.0, 12.0, 20.0, 26.0]
 
 
 class TestDividedRoad:
@@ -568,6 +568,234 @@ class TestDividedRoad:
         assert not features.runs_back_beside(entry, _lanelet(manager, D_E2), "left")
         assert features.runs_back_beside(entry, _lanelet(manager, D_W), "left")
         assert not features.runs_back_beside(entry, _lanelet(manager, D_W), "right")
+
+
+# ---------------------------------------------------------------------------
+# A road forking back, and a hairpin onto a frontage road
+# ---------------------------------------------------------------------------
+
+#: Eastbound 1, junction 2, then 3; westbound 13, junction 12, then 11 (or
+#: none: one way); junction lanelet 30, tagged left, from the end of 1 to J,
+#: and lane 31 on from J.
+F_E, F_JE, F_E2, F_W, F_JW, F_W2, F_TURN, F_ON = 1, 2, 3, 11, 12, 13, 30, 31
+
+
+def _bent(
+    start: tuple[float, float, float], end: tuple[float, float, float]
+) -> list[tuple[float, float, float]]:
+    """``(x, y, heading)`` along a cubic Hermite curve from *start* to *end*
+    (each ``(x, y, heading)``), its tangents the chord's length."""
+    (x0, y0, h0), (x1, y1, h1) = start, end
+    size = math.hypot(x1 - x0, y1 - y0)
+    m0 = (size * math.cos(h0), size * math.sin(h0))
+    m1 = (size * math.cos(h1), size * math.sin(h1))
+    out = []
+    for k in range(25):
+        t = k / 24
+        h00, h10 = 2 * t**3 - 3 * t**2 + 1, t**3 - 2 * t**2 + t
+        h01, h11 = -2 * t**3 + 3 * t**2, t**3 - t**2
+        x = h00 * x0 + h10 * m0[0] + h01 * x1 + h11 * m1[0]
+        y = h00 * y0 + h10 * m0[1] + h01 * y1 + h11 * m1[1]
+        d00, d10 = 6 * t**2 - 6 * t, 3 * t**2 - 4 * t + 1
+        d01, d11 = -6 * t**2 + 6 * t, 3 * t**2 - 2 * t
+        dx = d00 * x0 + d10 * m0[0] + d01 * x1 + d11 * m1[0]
+        dy = d00 * y0 + d10 * m0[1] + d01 * y1 + d11 * m1[1]
+        heading = math.atan2(dy, dx)
+        if k == 0:
+            heading = h0
+        elif k == 24:
+            heading = h1
+        out.append((x, y, heading))
+    return out
+
+
+def _forked(
+    end: tuple[float, float, float],
+    *,
+    two_way: bool = True,
+    onward: float = 40.0,
+    frontage: bool = False,
+) -> Any:
+    """The fork map: junction lanelet 30 from (40, 0) heading east to *end*
+    (``(x, y, heading)``), lane 31 on from it for *onward* m -- straight on,
+    or (*frontage*) west along ``y = end[1]`` to x = 0, a one-way frontage
+    road -- and the road's westbound lanes when *two_way*."""
+    from lanelet2.core import AttributeMap, Lanelet, LaneletMap, LineString3d, Point3d
+
+    next_id = iter(range(10000, 1000000))
+    points: dict[tuple[float, float], Any] = {}
+
+    def point(x: float, y: float) -> Any:
+        key = (round(x, 6), round(y, 6))
+        if key not in points:
+            points[key] = Point3d(next(next_id), x, y, 0.0)
+        return points[key]
+
+    def line(xy: list[tuple[float, float]], kind: str = "line_thin") -> Any:
+        return LineString3d(
+            next(next_id),
+            [point(x, y) for x, y in xy],
+            AttributeMap({"type": kind, "subtype": "solid"}),
+        )
+
+    def lane(
+        centre: list[tuple[float, float, float]], lanelet_id: int, **tags: str
+    ) -> Any:
+        left = [(x - 1.75 * math.sin(h), y + 1.75 * math.cos(h)) for x, y, h in centre]
+        right = [(x + 1.75 * math.sin(h), y - 1.75 * math.cos(h)) for x, y, h in centre]
+        return Lanelet(
+            lanelet_id, line(left), line(right), AttributeMap({**_LANE, **tags})
+        )
+
+    def straight(
+        x0: float, y0: float, heading: float, length: float
+    ) -> list[tuple[float, float, float]]:
+        return [
+            (
+                x0 + length * k / 4 * math.cos(heading),
+                y0 + length * k / 4 * math.sin(heading),
+                heading,
+            )
+            for k in range(5)
+        ]
+
+    lanelet_map = LaneletMap()
+    lanelet_map.add(lane(straight(0.0, 0.0, 0.0, 40.0), F_E))
+    lanelet_map.add(
+        lane(straight(40.0, 0.0, 0.0, 20.0), F_JE, turn_direction="straight")
+    )
+    lanelet_map.add(lane(straight(60.0, 0.0, 0.0, 40.0), F_E2))
+    if two_way:
+        lanelet_map.add(lane(straight(100.0, 3.5, math.pi, 40.0), F_W2))
+        lanelet_map.add(
+            lane(straight(60.0, 3.5, math.pi, 20.0), F_JW, turn_direction="straight")
+        )
+        lanelet_map.add(lane(straight(40.0, 3.5, math.pi, 40.0), F_W))
+    lanelet_map.add(lane(_bent((40.0, 0.0, 0.0), end), F_TURN, turn_direction="left"))
+    x, y, heading = end
+    if frontage:
+        lanelet_map.add(lane(straight(x, y, math.pi, x), F_ON))
+    else:
+        lanelet_map.add(lane(straight(x, y, heading, onward), F_ON))
+    return lanelet_map
+
+
+@pytest.fixture
+def forked() -> Iterator[Any]:
+    """A loader of a fork map (:func:`_forked`) into the MapManager."""
+    saved = MapManager._instance
+    rules = lanelet2.traffic_rules.create(
+        lanelet2.traffic_rules.Locations.Germany,
+        lanelet2.traffic_rules.Participants.Vehicle,
+    )
+
+    def load(end: tuple[float, float, float], **kwargs: Any) -> MapManager:
+        lanelet_map = _forked(end, **kwargs)
+        MapManager.reset()
+        manager = MapManager.get_instance()
+        manager._lanelet_map = lanelet_map
+        manager._routing_graph = lanelet2.routing.RoutingGraph(lanelet_map, rules)
+        manager._mgrs_offset = (0.0, 0.0)
+        manager._z_offset = 0.0
+        return manager
+
+    yield load
+    MapManager._instance = saved
+
+
+_FORK_ANGLES = [140.0, 145.0, 150.0, 155.0, 160.0, 170.0]
+_FORK_ENDS = [(43.0, 8.0), (42.0, 6.5)]
+
+
+class TestForkingBack:
+    """A side road forking back at an acute angle is a left turn, not a
+    U-turn, however sharp: it draws away from the approach road."""
+
+    @pytest.mark.parametrize("two_way", [True, False])
+    @pytest.mark.parametrize("end", _FORK_ENDS)
+    @pytest.mark.parametrize("angle", _FORK_ANGLES)
+    def test_it_is_a_left_turn(
+        self, forked: Any, angle: float, end: tuple[float, float], two_way: bool
+    ) -> None:
+        manager = forked((*end, math.radians(angle)), two_way=two_way)
+        features = manager.features
+        assert features.u_turn_exit([_lanelet(manager, F_TURN)]) is None
+        assert features.u_turn_paths(_lanelet(manager, F_E)) == []
+        members = features.junction_members([_lanelet(manager, F_JE)])
+        turns = {int(m.lanelet.id): m.turn for m in members}
+        assert turns.get(F_TURN, "left") == "left"
+
+    @pytest.mark.parametrize("two_way", [True, False])
+    @pytest.mark.parametrize("end", _FORK_ENDS)
+    @pytest.mark.parametrize("angle", _FORK_ANGLES)
+    def test_the_ego_routes_through_it(
+        self, forked: Any, angle: float, end: tuple[float, float], two_way: bool
+    ) -> None:
+        manager = forked((*end, math.radians(angle)), two_way=two_way)
+        for turn in ("left", "any"):
+            spec = parse_route_search(
+                {"segments": [{"kind": "lane"}, {"kind": "junction", "turn": turn}]}
+            )
+            matches = find_route_matches(
+                spec,
+                manager.lanelet_map,
+                manager.routing_graph,
+                features=manager.features,
+            )
+            assert any(F_TURN in m.lanelet_ids for m in matches), (turn, matches)
+
+    @pytest.mark.parametrize("two_way", [True, False])
+    @pytest.mark.parametrize("end", _FORK_ENDS)
+    @pytest.mark.parametrize("angle", _FORK_ANGLES)
+    def test_the_plan_does_not_take_the_side_road(
+        self, forked: Any, angle: float, end: tuple[float, float], two_way: bool
+    ) -> None:
+        manager = forked((*end, math.radians(angle)), two_way=two_way)
+        features = manager.features
+        approach = _lanelet(manager, F_E)
+        if two_way:
+            plan = junction_u_turn_plan(features, approach, 30.0, 0.0, width=1.8)
+            assert not plan.mapped
+            assert plan.exit_id == F_W
+            return
+        # One way: refused, not laid (or taken) onto the side road.
+        with pytest.raises(ValueError, match="u_turn") as raised:
+            junction_u_turn_plan(features, approach, 30.0, 0.0, width=1.8)
+        message = str(raised.value)
+        assert "a one-way road" in message or "does not run back beside" in message
+
+    def test_the_refusal_names_the_lanelet_that_turns_back(self, forked: Any) -> None:
+        manager = forked((43.0, 8.0, math.radians(170.0)), two_way=False)
+        with pytest.raises(ValueError) as raised:
+            junction_u_turn_plan(
+                manager.features, _lanelet(manager, F_E), 30.0, 0.0, width=1.8
+            )
+        message = str(raised.value)
+        assert f"lanelet {F_TURN} turns back, but onto no lane running back" in message
+        assert "a one-way road" in message
+
+    @pytest.mark.parametrize("y", [10.0, 20.0, 29.0])
+    def test_a_hairpin_onto_a_frontage_road_turns_round(
+        self, forked: Any, y: float
+    ) -> None:
+        # Geometrically the far side of a median: the vehicle turns round.
+        manager = forked((45.0, y, math.pi), two_way=False, frontage=True)
+        features = manager.features
+        found = features.u_turn_paths(_lanelet(manager, F_E))
+        assert [
+            ([int(ll.id) for ll in path], int(leaving.id)) for path, leaving in found
+        ] == [([F_TURN], F_ON)]
+
+    def test_a_lane_further_across_is_not_recognised(self, forked: Any) -> None:
+        manager = forked((45.0, 40.0, math.pi), two_way=False, frontage=True)
+        features = manager.features
+        assert features.u_turn_paths(_lanelet(manager, F_E)) == []
+        with pytest.raises(ValueError) as raised:
+            junction_u_turn_plan(features, _lanelet(manager, F_E), 30.0, 0.0, width=1.8)
+        message = str(raised.value)
+        assert "no lane running back beside it within 30 m" in message
+        assert f"lanelet {F_ON}, is 40.0 m across" in message
+        assert "one-way" not in message
 
 
 # ---------------------------------------------------------------------------
