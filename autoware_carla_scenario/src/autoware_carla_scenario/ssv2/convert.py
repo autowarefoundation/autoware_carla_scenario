@@ -3499,6 +3499,9 @@ class _Translation:
             place = self.place(child(body, "Position"), path, expr=True)
             component: dict[str, Any] = {}
             along = self._safe_text(attr(body, "relativeDistanceType"))
+            if place.t:
+                # To that point, off its lane's centre.
+                component["t"] = place.t
             if (self._safe_text(attr(body, "freespace")) or "false") == "true":
                 # From the entity's bounding box, as ssv2 measures free space.
                 component["edge_to_edge"] = True
@@ -3533,7 +3536,6 @@ class _Translation:
                     entity=subject,
                     lanelet_id=place.lanelet_id,
                     s=place.s,
-                    **({"t": place.t} if place.t else {}),
                     rule=r,
                     distance=v.quantity(attr(body, "value")),
                     **component,
