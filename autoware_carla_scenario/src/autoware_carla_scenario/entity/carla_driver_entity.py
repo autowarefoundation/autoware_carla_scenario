@@ -345,6 +345,13 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         #: left (the stop's ``offset``): the road ahead eases over to it
         #: (:func:`_road_ahead_line`).  ``0.0`` for a goal to drive on from.
         self._route_stop_offset_m: float = 0.0
+        #: How far along the road ahead the ego still is from that place,
+        #: m, read each step the road ahead is sent; ``None`` with no place
+        #: off the centreline to pull in to.
+        self._to_stop_m: Optional[float] = None
+        #: Whether the ego's indicator is lit for pulling in to that place
+        #: (:meth:`_pull_in_indicator`), to put it out once it is there.
+        self._pulling_in = False
         #: That route as the run records it (:meth:`mission_route`): made with
         #: its centre line, one object per route.
         self._mission_route: Optional[EgoRoute] = None
@@ -431,6 +438,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             placed = _stop_on_a_road(goal) if stop else goal
             self._route_stop_s = float(placed.s) if stop else None
             self._route_stop_offset_m = float(placed.t) if stop else 0.0
+            self._to_stop_m = None
+            self._pulling_in = False
             lanelet_ids = _route_lanelets(start, [*waypoints, goal])
             self._route_roads = None if lanelet_ids is None else _roads_of(lanelet_ids)
             self._route_lanelet_ids = lanelet_ids
@@ -927,6 +936,8 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
         # init phase makes its own before the session opens.
         self._velocity_limit_mps = None
         self._lateral_offset_m = 0.0
+        self._to_stop_m = None
+        self._pulling_in = False
         self._shift = None
         # Nor does the distance it drove: the next attempt's init-phase lane
         # change is counted from where that one starts (#4611).
@@ -1279,6 +1290,12 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             route_line=self._route_line,
         )
         self._client.submit_route(self._sim_time_us, waypoints)
+        line = self._route_line
+        self._to_stop_m = (
+            None
+            if line is None or self._route_stop_offset_m == 0.0
+            else max(line.length_m - line.progress_m, 0.0)
+        )
         if self._t4 is not None:
             # The T4Scene's route is this road ahead, on the map's lanelets.
             self._road_ahead = (observation.pose, waypoints)
@@ -1421,8 +1438,41 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             # Keep the last target for the recorder. The tick stops before actuation.
             self._terminate("The driver policy requested session termination")
 
+        if indicator == TurnIndicator.NO_COMMAND:
+            indicator = self._pull_in_indicator()
         if indicator != TurnIndicator.NO_COMMAND:
             self._pending_indicator = (indicator, outcome.policy_name)
+
+    def _pull_in_indicator(self) -> TurnIndicator:
+        """The indicator for pulling in to a place to stop off the lane's
+        centreline, when the policy asks for none this step.
+
+        The road ahead eases over to such a place (:func:`_road_ahead_line`)
+        rather than changing lanes, so a policy that signals lane changes and
+        turns sees nothing to signal; a driver pulling in to the kerb -- to a
+        bus stop, a shoulder -- signals that way, as Autoware's goal planner
+        does. It is lit from :data:`_PULL_IN_SIGNAL_M` before the place and
+        put out once the ego is there; the policy's own commands win.
+        """
+        to_stop = self._to_stop_m
+        if to_stop is None:
+            return TurnIndicator.NO_COMMAND
+        if to_stop <= _PULL_IN_ARRIVED_M:
+            if self._pulling_in:
+                self._pulling_in = False
+                return TurnIndicator.DISABLE
+            return TurnIndicator.NO_COMMAND
+        if to_stop > _PULL_IN_SIGNAL_M:
+            return TurnIndicator.NO_COMMAND
+        side = (
+            TurnIndicator.ENABLE_LEFT
+            if self._route_stop_offset_m > 0.0
+            else TurnIndicator.ENABLE_RIGHT
+        )
+        if self._pulling_in and self._turn_indicator == side:
+            return TurnIndicator.NO_COMMAND
+        self._pulling_in = True
+        return side
 
     def _accept_control(
         self,
@@ -2072,6 +2122,16 @@ _ROUTE_END_BACK_M = 0.5
 #: a metre over, as a bus pulls in to its stop, in about the length of three
 #: buses.
 _STOP_LEAD_IN_M = 20.0
+
+#: How far (metres) before a place to stop off the lane's centreline the
+#: ego signals that it pulls in to it (:meth:`CarlaDriverEntity._pull_in_indicator`):
+#: the lead-in, and about 3 s before it at a town speed.
+_PULL_IN_SIGNAL_M = _STOP_LEAD_IN_M + 10.0
+
+#: How near (metres, along the road ahead) the place the ego counts as
+#: there, its pull-in signal put out: it comes to rest a little short of
+#: the road ahead's end.
+_PULL_IN_ARRIVED_M = 3.0
 
 
 def _road_ahead_line(

@@ -1402,6 +1402,11 @@ of the route's `ego_stops` ends the route there, with nothing walked on past it;
 one off the centreline (its `offset`) has the route's last 20 m eased over to that
 offset, so the road ahead ends where the ego is to stand
 ([bus stops](logical_scenarios.md#an-ego-that-stops-on-the-way-bus-stops)).
+Easing over is no lane change for the policy to signal, so the entity lights the
+indicator on that side (left for an `offset` to the left) from 30 m before the
+place, on any step the policy asks for no indicator, and puts it out once the ego
+is within 3 m of it -- as a driver pulling in to the kerb, and Autoware's goal
+planner, signal.
 
 ## Early termination
 
