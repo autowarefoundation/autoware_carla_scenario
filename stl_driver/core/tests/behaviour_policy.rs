@@ -79,6 +79,7 @@ fn context(route: &[[f64; 3]], speed_mps: f64, time_now_us: i64) -> StepInput {
         actor_range_m: None,
         lane_change_offsets_m: Vec::new(),
         lane_changes_at: Vec::new(),
+        lane_centres_m: Vec::new(),
     }
 }
 
@@ -583,6 +584,7 @@ fn lanes_step(
         let lane = |x: f64| ((y(x) + 1.75) / 3.5).floor();
         let first = lane(xs[0]) * 3.5;
         input.lane_change_offsets_m = xs.iter().map(|&x| y(x) - first).collect();
+        input.lane_centres_m = xs.iter().map(|&x| lane(x) * 3.5 - first).collect();
         input.lane_changes_at = (1..xs.len())
             .filter(|&i| lane(xs[i]) != lane(xs[i - 1]))
             .collect();
@@ -603,12 +605,17 @@ fn route_change_step(
 }
 
 fn read_change(input: &StepInput, under_way: Option<f64>) -> Option<RouteLaneChange> {
+    let signalling = config().signalling;
     route_lane_change(
         &input.route,
         &input.lane_change_offsets_m,
+        &input.lane_centres_m,
         &input.lane_changes_at,
         under_way,
-        config().signalling.lane_change_min_m,
+        0.0,
+        signalling.turn_lead_m,
+        signalling.lane_change_min_m,
+        signalling.lane_change_settled_m,
     )
 }
 
@@ -678,6 +685,9 @@ fn a_lane_change_of_less_than_a_lane_is_skipped_for_the_next() {
     // A step of 0.3 m onto a "lane beside" at x 10 to 13 first.
     for (i, o) in input.lane_change_offsets_m.iter_mut().enumerate() {
         *o += 0.1 * (i as f64 - 10.0).clamp(0.0, 3.0);
+    }
+    for c in input.lane_centres_m.iter_mut().skip(11) {
+        *c += 0.3;
     }
     input.lane_changes_at.insert(0, 11);
     let change = read_change(&input, None).unwrap();
@@ -786,6 +796,129 @@ fn a_route_lane_change_stays_lit_until_the_ego_is_across() {
         assert!(
             off_at.is_some_and(|y| y > 3.0),
             "behind {behind_m}: {off_at:?}"
+        );
+    }
+}
+
+/// The closed loop of [`a_route_lane_change_stays_lit_until_the_ego_is_across`]
+/// on route `y`, each step's input changed by `tweak` (from how far along the
+/// ego is): each step's `(x, y, indicator lit, held, command sent)`.
+fn lane_change_loop(
+    y: &dyn Fn(f64, f64) -> f64,
+    until_x: f64,
+    tweak: &dyn Fn(f64, &mut StepInput),
+) -> Vec<(f64, f64, TurnIndicator, bool, TurnIndicator)> {
+    let mut driver = StlDriver::new(config()).unwrap();
+    let (mut x, mut ego_y, mut lit) = (0.0, 0.0, TurnIndicator::Disable);
+    let mut log = Vec::new();
+    let mut step = 0;
+    while x < until_x {
+        let at = x;
+        let mut input = lanes_step(&|q| y(q, at), (x, ego_y), 0.0, 8.0, step as f64 * 0.1, true);
+        tweak(x, &mut input);
+        let output = driver.step(&input);
+        if output.turn_indicator != TurnIndicator::NoCommand {
+            lit = output.turn_indicator;
+        }
+        let held = output.scalar("lane_change_held").is_some();
+        log.push((x, ego_y, lit, held, output.turn_indicator));
+        x += 0.8;
+        step += 1;
+        if !held {
+            ego_y = y(x, x);
+        }
+    }
+    log
+}
+
+/// The indicator goes on once, before the ego leaves its lane, and out once
+/// it has settled on the one to its left: never off and on again between.
+fn lit_once_across(log: &[(f64, f64, TurnIndicator, bool, TurnIndicator)]) {
+    let sent: Vec<_> = log
+        .iter()
+        .filter(|e| e.4 != TurnIndicator::NoCommand)
+        .map(|e| (e.0, e.1, e.4))
+        .collect();
+    assert_eq!(
+        sent.iter().map(|e| e.2).collect::<Vec<_>>(),
+        vec![TurnIndicator::EnableLeft, TurnIndicator::Disable],
+        "{sent:?}"
+    );
+    assert!(sent[0].1.abs() < 0.05, "{sent:?}");
+    assert!(sent[1].1 > 3.0, "{sent:?}");
+    // Held only on its own lane, before it sets out.
+    for e in log.iter().filter(|e| e.3) {
+        assert!(e.1.abs() < 0.05, "held at {:?}", (e.0, e.1));
+    }
+    assert!(log.iter().any(|e| e.3), "never held");
+}
+
+/// A route that wobbles a millimetre or two about the lanes' centres, as a
+/// route drawn from a map's points does: the lane change is measured on
+/// the lanes' centres, so the indicator neither flickers nor is held once
+/// the ego is on its way.
+#[test]
+fn a_route_s_wobble_neither_flickers_the_indicator_nor_holds_the_move() {
+    for wobble in [0.001, 0.02] {
+        let y = move |q: f64, _: f64| moved_across(q, 40.0, 70.0, 1.0) + wobble * (2.0 * q).sin();
+        lit_once_across(&lane_change_loop(&y, 95.0, &|_, _| {}));
+    }
+}
+
+/// A waypoint sent twice -- inside the move across, or where the route
+/// crosses onto the new lane -- changes nothing.
+#[test]
+fn a_waypoint_sent_twice_does_not_move_the_lane_the_change_sets_out_from() {
+    let y = |q: f64, _: f64| moved_across(q, 40.0, 70.0, 1.0);
+    for at_x in [52.0, 55.0] {
+        let twice = move |x: f64, input: &mut StepInput| {
+            let k = ((at_x - x).round().max(0.0) as usize).min(input.route.len() - 2);
+            input.route.insert(k, input.route[k]);
+            input
+                .lane_change_offsets_m
+                .insert(k, input.lane_change_offsets_m[k]);
+            input.lane_centres_m.insert(k, input.lane_centres_m[k]);
+            for c in input.lane_changes_at.iter_mut() {
+                if *c > k {
+                    *c += 1;
+                }
+            }
+        };
+        lit_once_across(&lane_change_loop(&y, 95.0, &twice));
+    }
+    // The change's waypoint the same as the one before it: the step onto
+    // the new lane is read off the lanes' centres, not the route's.
+    let mut input = route_change_step(0.0, (40.0, 70.0, 1.0), 8.0, 0.0, true);
+    let c = input.lane_changes_at[0];
+    input.lane_change_offsets_m[c] = input.lane_change_offsets_m[c - 1];
+    let change = read_change(&input, None).unwrap();
+    assert_eq!(change.side, 1.0);
+    close(change.route_m, 3.5, 1e-9);
+}
+
+/// A lane change given up part way -- the route sent back onto the lane it
+/// set out from -- is not remembered: the ego is signalled back, not on.
+#[test]
+fn a_lane_change_the_route_gives_up_is_let_go() {
+    let y = |q: f64, at: f64| {
+        let on = moved_across(q, 40.0, 70.0, 1.0);
+        if at < 57.0 || q < 58.0 {
+            on
+        } else {
+            moved_across(58.0, 40.0, 70.0, 1.0) * (1.0 - ((q - 58.0) / 24.0).clamp(0.0, 1.0))
+        }
+    };
+    let log = lane_change_loop(&y, 110.0, &|_, _| {});
+    // Back on its own lane, at rest, with its indicator out.
+    let last = log.last().unwrap();
+    assert!(last.1.abs() < 0.05, "{last:?}");
+    assert_eq!(last.2, TurnIndicator::Disable, "{last:?}");
+    for e in log.iter().filter(|e| e.0 > 60.0) {
+        assert_ne!(
+            e.2,
+            TurnIndicator::EnableLeft,
+            "still left at {:?}",
+            (e.0, e.1)
         );
     }
 }

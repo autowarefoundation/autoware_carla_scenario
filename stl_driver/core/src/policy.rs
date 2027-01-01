@@ -69,51 +69,64 @@ pub const LANE_END_CUT_M: f64 = 0.02;
 /// centre, short of where an ego tracking it has moved off its lane.
 pub const ROUTE_LANE_CHANGE_START_M: f64 = 0.1;
 
-/// How much the route's offset has to change from one waypoint to the next,
-/// m, for it to be still moving across: less is the lane's own wobble.
-const ROUTE_MOVING_M: f64 = 1e-6;
-
 /// The route's own lane change, read at the ego
 /// ([`StepInput::lane_change_offsets_m`], [`route_lane_change`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RouteLaneChange {
     /// How far along the route from the ego its move across begins, m:
-    /// where it has left the lane it sets out on by
+    /// where it has left the centre of the lane it sets out from by
     /// [`ROUTE_LANE_CHANGE_START_M`]; negative once the ego is past there.
     pub start_m: f64,
     /// How far across the route still moves ahead of the ego, m, positive
-    /// left: where it settles after the move less where it is at the ego.
+    /// left: the centre of the lane it moves onto less where the route is
+    /// at the ego.
     pub route_m: f64,
     /// How far off the lane the route's first waypoint is on the route is
     /// at the ego, m ([`StepInput::lane_change_offsets_m`]).
     pub at_ego_m: f64,
-    /// Where the lane the move sets out from is, in the same terms: the
-    /// route's offset where the move begins.
+    /// The centre of the lane the move sets out from, in the same terms.
     pub from_m: f64,
+    /// The centre of the lane it moves onto.
+    pub to_m: f64,
     /// The side it moves to: +1 left, -1 right.
     pub side: f64,
+    /// Whether the route is on the new lane at the ego already, the ego
+    /// still on its way across (the lane change remembered): not held.
+    pub under_way: bool,
 }
 
-/// The route's first lane change that is not yet done, for an ego at the
-/// rig's origin: the move across around the first of `changes_at` (the
-/// waypoints where the map says the route moves onto the lane beside) that
-/// moves at least `min_m` and that the ego has not passed the end of --
-/// from where the route's offset (`offsets`, one per `route` waypoint:
-/// [`StepInput::lane_change_offsets_m`]) starts to change that way to where
-/// it stops -- or, with `under_way` (the side of a lane change the ego is
-/// making), the move the route is in the middle of at the ego, however
-/// little of it is left. A second lane change, back or on, is not added to
-/// the first. `None` when the offsets are not one per waypoint, not finite,
-/// or the route makes no such move.
+/// The route's lane change the ego has still to make, for an ego at the
+/// rig's origin `ego_off_m` off the route (positive left): with
+/// `under_way` (the side of the lane change the ego is making), the one the
+/// route has made by the ego, while the ego is more than `settled_m` short
+/// of the centre of the lane the route is on there; else the first of
+/// `changes_at` (the waypoints where the map says the route moves onto the
+/// lane beside) from the centre of one lane to that of the next, at least
+/// `min_m` apart, that the ego is not yet within `settled_m` of the end of
+/// -- measured on the lanes' centres (`centres`), not on the route's
+/// wobble about them. One the other way starting within `lead_m` ahead
+/// comes before the one under way: the route gave that up, or turns back
+/// soon. A second lane change, back or on, is the next one,
+/// not part of the first. `None` when the offsets and centres are not one
+/// per waypoint, not finite, or the route makes no such change.
+#[allow(clippy::too_many_arguments)]
 pub fn route_lane_change(
     route: &[[f64; 3]],
     offsets: &[f64],
+    centres: &[f64],
     changes_at: &[usize],
     under_way: Option<f64>,
+    ego_off_m: f64,
+    lead_m: f64,
     min_m: f64,
+    settled_m: f64,
 ) -> Option<RouteLaneChange> {
     let n = route.len();
-    if n < 2 || offsets.len() != n || !offsets.iter().all(|o| o.is_finite()) {
+    if n < 2
+        || offsets.len() != n
+        || centres.len() != n
+        || !offsets.iter().chain(centres).all(|o| o.is_finite())
+    {
         return None;
     }
     let xy: Vec<P2> = route.iter().map(|p| [p[0], p[1]]).collect();
@@ -142,53 +155,58 @@ pub fn route_lane_change(
         }
     }
     let (segment, station, at_ego_m) = at;
-    // The waypoints the route moves across `side` over, through `i` and
-    // `i + 1`: from where it starts to move that way to where it stops.
-    let moving = |j: usize, side: f64| side * (offsets[j + 1] - offsets[j]) > ROUTE_MOVING_M;
-    let run = |i: usize, side: f64| -> Option<(usize, usize)> {
-        if !moving(i, side) {
-            return None;
-        }
-        let mut lo = i;
-        while lo > 0 && moving(lo - 1, side) {
-            lo -= 1;
-        }
-        let mut hi = i + 1;
-        while hi + 1 < n && moving(hi, side) {
-            hi += 1;
-        }
-        Some((lo, hi))
-    };
-    let change = |(lo, hi): (usize, usize), side: f64| {
-        let from_m = offsets[lo];
-        let start = (lo..=hi)
-            .find(|&j| (offsets[j] - from_m).abs() >= ROUTE_LANE_CHANGE_START_M)
-            .unwrap_or(hi);
-        RouteLaneChange {
-            start_m: arc[start] - station,
-            route_m: offsets[hi] - at_ego_m,
-            at_ego_m,
-            from_m,
-            side,
-        }
-    };
-    if let Some(side) = under_way {
-        if let Some(span) = run(segment, side) {
-            return Some(change(span, side));
-        }
-    }
-    changes_at
+    // Where the ego is, off the lane the route's first waypoint is on.
+    let ego_m = at_ego_m + ego_off_m;
+    let next = changes_at
         .iter()
         .filter(|&&c| c > 0 && c < n)
         .find_map(|&c| {
-            // Moving across the step onto the lane beside.
-            let step = offsets[c] - offsets[c - 1];
-            let side = if step > 0.0 { 1.0 } else { -1.0 };
-            let (lo, hi) = run(c - 1, side)?;
-            let done = arc[hi] <= station;
-            let lane_s_worth = (offsets[hi] - offsets[lo]).abs() >= min_m;
-            (!done && lane_s_worth).then(|| change((lo, hi), side))
-        })
+            let (from_m, to_m) = (centres[c - 1], centres[c]);
+            if (to_m - from_m).abs() < min_m {
+                return None;
+            }
+            // Done: the ego past it and settled on the new lane.
+            if arc[c] <= station && (to_m - ego_m).abs() < settled_m {
+                return None;
+            }
+            // Where it leaves the lane it sets out from: the first waypoint
+            // of those before it that are off that lane's centre.
+            let mut start = c;
+            while start > 0 && (offsets[start - 1] - from_m).abs() >= ROUTE_LANE_CHANGE_START_M {
+                start -= 1;
+            }
+            Some(RouteLaneChange {
+                start_m: arc[start] - station,
+                route_m: to_m - at_ego_m,
+                at_ego_m,
+                from_m,
+                to_m,
+                side: if to_m > from_m { 1.0 } else { -1.0 },
+                under_way: false,
+            })
+        });
+    // A lane change the route makes the other way within `lead_m` comes
+    // first: the route gave up the one under way, or is back soon.
+    if let (Some(side), Some(change)) = (under_way, next) {
+        if change.side != side && change.start_m <= lead_m {
+            return next;
+        }
+    }
+    if let Some(side) = under_way {
+        let to_m = centres[segment];
+        if side * (to_m - ego_m) > settled_m {
+            return Some(RouteLaneChange {
+                start_m: -station,
+                route_m: to_m - at_ego_m,
+                at_ego_m,
+                from_m: to_m - side * (to_m - ego_m).abs(),
+                to_m,
+                side,
+                under_way: true,
+            });
+        }
+    }
+    next
 }
 
 /// How far the road reaches either side of each route waypoint, as a map
@@ -297,6 +315,14 @@ pub struct StepInput {
     /// not finite, it is not read. [`route_lane_change`] reads it.
     #[serde(default)]
     pub lane_change_offsets_m: Vec<f64>,
+    /// Where the centre of the lane each route waypoint is on is, in the
+    /// same terms as `lane_change_offsets_m`, one per waypoint: 0 along the
+    /// lane the first is on, about a lane's width on the lane beside it.
+    /// What a lane change is measured on (where the route is headed on each
+    /// lane), not the route's wobble about the centre. Empty when the map
+    /// cannot say.
+    #[serde(default)]
+    pub lane_centres_m: Vec<f64>,
     /// The waypoints where the route moves onto the lane beside, as the
     /// map relates the two (a lanelet sharing a bound with the one it
     /// leaves), in order: its lane changes. Not a lane that bends, nor a
@@ -842,22 +868,23 @@ impl StlDriver {
         // A lane change the ego is making is read on until it has settled
         // on the new lane, where the map no longer says the route changes
         // lanes (`Memory::route_lane_change_side`).
+        let lead_m = config
+            .signalling
+            .turn_lead_m
+            .max(speed_mps.max(0.0) * config.signalling.lane_change_lead_s)
+            + config.limits.ego_front_m();
         let route_change = route_lane_change(
             route,
             &input.lane_change_offsets_m,
+            &input.lane_centres_m,
             &input.lane_changes_at,
             self.memory.route_lane_change_side,
+            ego_offset.unwrap_or(0.0),
+            lead_m,
             config.signalling.lane_change_min_m,
+            config.signalling.lane_change_settled_m,
         )
-        .filter(|c| {
-            let signalling = &config.signalling;
-            let lead_m = signalling
-                .turn_lead_m
-                .max(speed_mps.max(0.0) * signalling.lane_change_lead_s);
-            ego_offset.is_some()
-                && pass_target.is_none()
-                && c.start_m - config.limits.ego_front_m() <= lead_m
-        });
+        .filter(|c| ego_offset.is_some() && pass_target.is_none() && c.start_m <= lead_m);
         let route_change_m = route_change.map_or(0.0, |c| c.route_m);
         let lane_change_m = match (ego_offset, pass_target) {
             (Some(here), Some(target)) => {
@@ -871,14 +898,11 @@ impl StlDriver {
             (Some(here), None) => offset_here - here + route_change_m,
             (None, _) => 0.0,
         };
-        self.memory.route_lane_change_side =
-            if lane_change_m.abs() < config.signalling.lane_change_settled_m {
-                None
-            } else {
-                route_change
-                    .map(|c| c.side)
-                    .or(self.memory.route_lane_change_side)
-            };
+        // Remembered while it counts -- signalled, under way -- and let go
+        // once the ego is within `lane_change_settled_m` of the new lane's
+        // centre, when a pass starts, or when the route no longer changes
+        // lanes that way ([`route_lane_change`] finds none).
+        self.memory.route_lane_change_side = route_change.map(|c| c.side);
         // Read off the route as published: a side shift is not a turn.
         // Where the next junction starts: as the map says, else at the stop
         // line of a light that governs the ego.
@@ -919,7 +943,9 @@ impl StlDriver {
         // The route's lane change is held only while the ego is still on
         // the lane it sets out on: once across part way, it goes on.
         let route_across = route_change.zip(ego_offset).is_some_and(|(c, here)| {
-            (here + c.at_ego_m - c.from_m).abs() >= self.config.signalling.lane_change_settled_m
+            c.under_way
+                || (here + c.at_ego_m - c.from_m).abs()
+                    >= self.config.signalling.lane_change_settled_m
         });
         let mut held =
             ego_offset.filter(|_| !route_across && self.holds_lane(move_m, input.time_now_us));

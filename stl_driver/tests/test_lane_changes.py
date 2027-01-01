@@ -261,17 +261,30 @@ def test_the_ego_signals_the_route_s_lane_change_and_waits(tmp_path):
     assert not math.isclose(bend.trajectory_in_rig.poses[-1].position[1], last[1], abs_tol=0.5)
 
 
-def _drive_through(path: Path, ry, behind_m: float, uuid: str, until_x: float = 90.0):
+def _drive_through(
+    path: Path,
+    ry,
+    behind_m: float,
+    uuid: str,
+    until_x: float = 90.0,
+    *,
+    ry_at=None,
+    xs_of=None,
+    start_y: float = 0.0,
+):
     """Drive an ego along ``ry`` (y at x) closed loop: 8 m/s, a step every
     0.1 s, on its route unless held; the route 1 m apart, from ``behind_m``
-    behind it. Each step's ``(x, y, indicator lit, held)``."""
+    behind it (or at ``xs_of(x)``), and ``ry_at(q, x)`` the route sent with
+    the ego at ``x`` when it changes on the way. Each step's ``(x, y,
+    indicator lit, held, command sent)``."""
+    at = ry_at or (lambda q, _x: ry(q))
     policy = EgoPolicy()
-    x, y, t = 0.0, 0.0, TIME_NOW_US
+    x, y, t = 0.0, start_y, TIME_NOW_US
     lit = TurnIndicator.DISABLE
     log = []
     while x < until_x:
-        xs = np.arange(x - behind_m, x - behind_m + 116.0, 1.0)
-        world = np.array([[q, ry(q), 0.0] for q in xs])
+        xs = xs_of(x) if xs_of else np.arange(x - behind_m, x - behind_m + 116.0, 1.0)
+        world = np.array([[q, at(q, x), 0.0] for q in xs])
         pose = Pose.from_xyz_yaw(x, y, 0.0, 0.0)
         ctx = _context(pose.inverse().transform_points(world), path, uuid)
         ctx.session.ego_trajectory = Trajectory([t], [pose])
@@ -280,12 +293,24 @@ def _drive_through(path: Path, ry, behind_m: float, uuid: str, until_x: float = 
         if out.turn_indicator != TurnIndicator.NO_COMMAND:
             lit = out.turn_indicator
         held = out.debug_scalars.get("lane_change_held") == 1.0
-        log.append((x, y, lit, held))
+        log.append((x, y, lit, held, out.turn_indicator))
         x += 0.8
         t += 100_000
         if not held:
-            y = ry(x)
+            y = at(x, x)
     return log
+
+
+def _lit_once_across(log, side: TurnIndicator, from_y: float, to_y: float) -> None:
+    """Lit once, before the ego leaves its lane (at ``from_y``), out once it
+    has settled on the new one (at ``to_y``), and held only on its own lane."""
+    sent = [(x, y, c) for x, y, _, _, c in log if c != TurnIndicator.NO_COMMAND]
+    assert [c for _, _, c in sent] == [side, TurnIndicator.DISABLE], sent
+    assert abs(sent[0][1] - from_y) < 0.05, sent
+    assert abs(sent[1][1] - to_y) < 0.6, sent
+    held = [(x, y) for x, y, _, h, _ in log if h]
+    assert held, "never held"
+    assert all(abs(y - from_y) < 0.05 for _, y in held), held
 
 
 @pytest.mark.parametrize(
@@ -303,7 +328,7 @@ def test_closed_loop_the_indicator_is_on_from_before_the_move_until_across(
     first_lit = next(i for i, e in enumerate(log) if e[2] == TurnIndicator.ENABLE_LEFT)
     assert abs(log[first_lit][1]) < 0.05
     assert any(e[3] for e in log), "never held"
-    for x, y, lit, _ in log:
+    for x, y, lit, *_ in log:
         if 0.1 < y < LANE_WIDTH_M - 0.6:
             assert lit == TurnIndicator.ENABLE_LEFT, (x, y, lit)
     assert log[-1][2] == TurnIndicator.DISABLE
@@ -317,10 +342,117 @@ def test_left_then_back_right_signals_each_side_in_turn(tmp_path):
         return _moved_across(q, 40.0, 70.0) - _moved_across(q, 95.0, 125.0)
 
     log = _drive_through(path, ry, 0.0, "lr", until_x=150.0)
-    for x, y, lit, _ in log:
+    for x, y, lit, *_ in log:
         if x < 75.0 and 0.1 < y < LANE_WIDTH_M - 0.6:
             assert lit == TurnIndicator.ENABLE_LEFT, (x, y, lit)
         if x > 90.0 and 0.6 < y < LANE_WIDTH_M - 0.1:
             assert lit == TurnIndicator.ENABLE_RIGHT, (x, y, lit)
     assert log[-1][2] == TurnIndicator.DISABLE
     assert log[-1][1] == pytest.approx(0.0, abs=0.05)
+
+
+@pytest.mark.parametrize("wobble_m", [0.001, 0.02])
+def test_a_route_s_wobble_neither_flickers_the_indicator_nor_holds_the_move(tmp_path, wobble_m):
+    """A route drawn off the map wobbles a little about the lanes' centres:
+    the lane change is read on the centres, so the indicator goes on once
+    and out once, and the move is held only before it sets out."""
+    path = _split(tmp_path / "wobble.osm", [100.0])
+
+    def ry(q: float) -> float:
+        return _moved_across(q, 40.0, 70.0) + wobble_m * math.sin(2.0 * q)
+
+    log = _drive_through(path, ry, 4.0, "wobble", until_x=95.0)
+    _lit_once_across(log, TurnIndicator.ENABLE_LEFT, 0.0, LANE_WIDTH_M)
+
+
+def test_a_waypoint_sent_twice_inside_the_move_changes_nothing(tmp_path):
+    path = _split(tmp_path / "twice.osm", [100.0])
+
+    def xs_of(x: float) -> np.ndarray:
+        xs = list(np.arange(x - 4.0, x + 112.0, 1.0))
+        k = int(np.argmin([abs(v - 52.0) for v in xs]))
+        xs.insert(k, xs[k])
+        return np.array(xs)
+
+    log = _drive_through(
+        path, lambda q: _moved_across(q, 40.0, 70.0), 4.0, "twice", 95.0, xs_of=xs_of
+    )
+    _lit_once_across(log, TurnIndicator.ENABLE_LEFT, 0.0, LANE_WIDTH_M)
+
+
+def test_a_lane_change_the_route_gives_up_part_way_is_signalled_back(tmp_path):
+    path = _split(tmp_path / "reroute.osm", [100.0])
+
+    def ry_at(q: float, x: float) -> float:
+        if x < 55.0 or q < 56.0:
+            return _moved_across(q, 40.0, 70.0)
+        return _moved_across(56.0, 40.0, 70.0) * (1.0 - min(max((q - 56.0) / 24.0, 0.0), 1.0))
+
+    log = _drive_through(path, None, 4.0, "reroute", 110.0, ry_at=ry_at)
+    sides = [c for *_, c in log if c != TurnIndicator.NO_COMMAND]
+    assert sides == [TurnIndicator.ENABLE_LEFT, TurnIndicator.ENABLE_RIGHT, TurnIndicator.DISABLE]
+    assert abs(log[-1][1]) < 0.05
+
+
+def _junction(path: Path, turn_id: int, straight_id: int, radius_m: float = 15.0) -> Path:
+    """Two lanes side by side along +x to a junction at x = 0: on through it
+    straight from each (x 0 to 40), a left turn off the left-hand lane
+    overlapping its straight way, then two lanes on to x = 200."""
+    h = LANE_WIDTH_M / 2.0
+
+    def arc(r: float) -> list[tuple[float, float]]:
+        return [
+            (r * math.sin(a), LANE_WIDTH_M + radius_m - r * math.cos(a))
+            for a in np.linspace(0.0, math.pi / 2.0, 20)
+        ]
+
+    bounds = {
+        1: [(-60.0, -h), (0.0, -h)],
+        2: [(-60.0, h), (0.0, h)],
+        3: [(-60.0, 3 * h), (0.0, 3 * h)],
+        10: arc(radius_m - h),
+        11: arc(radius_m + h),
+        20: [(0.0, -h), (40.0, -h)],
+        21: [(0.0, h), (40.0, h)],
+        22: [(0.0, 3 * h), (40.0, 3 * h)],
+        30: [(40.0, -h), (200.0, -h)],
+        31: [(40.0, h), (200.0, h)],
+        32: [(40.0, 3 * h), (200.0, 3 * h)],
+    }
+    lanelets = {
+        turn_id: (10, 11),
+        1: (2, 1),
+        2: (3, 2),
+        11: (21, 20),
+        straight_id: (22, 21),
+        21: (31, 30),
+        22: (32, 31),
+    }
+    return _write(path, bounds, lanelets)
+
+
+@pytest.mark.parametrize("turn_id,straight_id", [(5, 912), (50, 12)])
+def test_straight_through_a_junction_a_turn_overlaps_keeps_its_lane(tmp_path, turn_id, straight_id):
+    """Through a junction a left turn leaves from the same edge as the
+    straight way, overlapping it: the route straight on is read along the
+    straight way, whichever lanelet's id comes first, and a lane change to
+    the right after it sets out from the centre of its lane, held until
+    signalled."""
+    path = _junction(tmp_path / "junction.osm", turn_id, straight_id)
+    xs = np.arange(-20.0, 100.0, 1.0)
+    route = np.array([[x, LANE_WIDTH_M - _moved_across(x, 60.0, 90.0)] for x in xs])
+    found = _lanes(path).route_lanes(route)
+    assert found is not None
+    assert len(found.changes_at) == 1
+    before = [o for x, o in zip(xs, found.offsets_m, strict=True) if x < 55.0]
+    assert max(abs(o) for o in before) < 0.1, before
+    assert found.centres_m[found.changes_at[0] - 1] == pytest.approx(0.0, abs=1e-6)
+    log = _drive_through(
+        path,
+        lambda q: LANE_WIDTH_M - _moved_across(q, 60.0, 90.0),
+        4.0,
+        f"j{turn_id}",
+        110.0,
+        start_y=LANE_WIDTH_M,
+    )
+    _lit_once_across(log, TurnIndicator.ENABLE_RIGHT, LANE_WIDTH_M, 0.0)

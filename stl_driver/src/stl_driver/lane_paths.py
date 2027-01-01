@@ -37,6 +37,9 @@ ALONG_LANELET_DEG = 45.0
 #: A way branches at most this many times: a junction's ways in and out,
 #: with room for a lanelet split along the way.
 _MAX_BRANCHES = 64
+#: How much nearer the centreline of another of the lanelets a point is in
+#: it has to be for the route to be read on that one instead, m.
+_NEARER_M = 0.05
 #: How far on a point on the edge between two lanelets is read, m.
 _EDGE_STEP_M = 1e-3
 #: How many routes' readings along the lanes are kept (:meth:`LanePaths.route_lanes`).
@@ -50,6 +53,11 @@ class RouteLanes(NamedTuple):
     offsets_m: list[float]
     #: The points where it moves onto the lane beside, in order.
     changes_at: list[int]
+    #: Where the centre of the lane each point is on is, in the same terms:
+    #: 0 along the lane the first is on, a lane's width (about) on the lane
+    #: beside it -- where the route is headed on each lane, whatever it
+    #: wobbles about it.
+    centres_m: list[float]
 
 
 class _Lane:
@@ -212,10 +220,21 @@ class LanePaths:
             return None
         steps = np.diff(route, axis=0)
         headings = np.arctan2(steps[:, 1], steps[:, 0])
+        # A point repeated, or one that does not advance, runs the way the
+        # route did before it (after it, at its start).
+        still = np.hypot(steps[:, 0], steps[:, 1]) <= 1e-9
+        if still.all():
+            return None
+        for j in np.flatnonzero(still):
+            headings[j] = headings[j - 1] if j > 0 else headings[np.flatnonzero(~still)[0]]
         headings = np.append(headings, headings[-1])
         offsets: list[float | None] = []
+        centres: list[float | None] = []
         changes: list[int] = []
         lane: int | None = None
+        # The lane the route was on before ``lane``: those following it are
+        # ``lane``'s siblings, a junction's ways out of one edge.
+        came_from: int | None = None
         shift = 0.0
         last_i = 0
         for i, (p, heading) in enumerate(zip(route, headings, strict=True)):
@@ -226,18 +245,25 @@ class LanePaths:
                 here = [k for k, _ in self._along(on, float(heading))]
             if not here:
                 offsets.append(None)
+                centres.append(None)
                 continue
             if lane is None:
-                lane = here[0]
+                lane = self._nearest(here, p)
                 shift = 0.0
                 offsets.append(self._lateral(lane, p)[1])
+                centres.append(shift)
                 last_i = i
                 continue
-            following = set(self._next[lane])
+            following = [k for k in here if k in self._next[lane]]
             if lane in here:
-                k = lane
-            elif any(k in following for k in here):
-                k = next(k for k in here if k in following)
+                # Of lanelets that leave one edge and overlap (a junction's
+                # ways out of it), the one the route keeps to the centre of:
+                # they start on the same centre, so the offset carries on.
+                siblings = [] if came_from is None else self._next[came_from]
+                k = self._nearest([lane, *(j for j in here if j in siblings)], p)
+            elif following:
+                k = self._nearest(following, p)
+                came_from = lane
             else:
                 beside = [k for k in here if self._is_beside(lane, k)]
                 k = beside[0] if beside else here[0]
@@ -250,16 +276,33 @@ class LanePaths:
                     moved = 0.0
                 # The offset carries on from the last point's, moved across.
                 shift = last + moved - self._lateral(k, p)[1]
+                came_from = None
             lane = k
             offsets.append(shift + self._lateral(k, p)[1])
+            centres.append(shift)
             last_i = i
         known = [i for i, o in enumerate(offsets) if o is not None]
         if not known:
             return None
         values = [offsets[i] for i in known]
+        # A point on no lane is on the lane of the last point that is (the
+        # first's, before any).
+        held: list[float] = []
+        centre = next(c for c in centres if c is not None)
+        for c in centres:
+            centre = centre if c is None else c
+            held.append(float(centre))
         return RouteLanes(
-            [float(v) for v in np.interp(range(len(offsets)), known, values)], changes
+            [float(v) for v in np.interp(range(len(offsets)), known, values)], changes, held
         )
+
+    def _nearest(self, lanes: list[int], p: np.ndarray) -> int:
+        """Of ``lanes``, the one ``p`` is nearest the centreline of: the
+        first, unless another is :data:`_NEARER_M` nearer (or it is in a
+        tie, as where they fork, the one of lowest id)."""
+        away = [abs(self._lateral(k, p)[1]) for k in lanes]
+        best = min(range(len(lanes)), key=lambda i: (away[i], lanes[i]))
+        return lanes[0] if away[0] <= away[best] + _NEARER_M else lanes[best]
 
     def _is_beside(self, lane: int, other: int) -> bool:
         """Whether ``other`` is the lane beside ``lane``: beside it, beside

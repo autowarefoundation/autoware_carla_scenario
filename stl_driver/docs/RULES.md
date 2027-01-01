@@ -1229,9 +1229,15 @@ routing graph relates the two sides of a lane change, not a lanelet
 following it, as a lane that bends or a turn is (`lane_changes_at`). The
 core takes the first of those lane changes that moves a lane's worth
 (`lane_change_min_m`; less, lanelets overlapping at a junction's mouth, is
-none) and that the ego has not yet passed the end of, from where the route
-starts to move across to where it settles: a second one, back or on, is
-the next lane change, not part of this one. From `turn_lead_m` before the
+none) and that the ego has not yet settled on the far side of, measured
+from the centre of the lane it leaves to the centre of the lane it moves
+onto (`lane_centres_m`, read off the lanes, not the route: a route drawn off
+a map's points wobbles about them by millimetres, and a waypoint may come
+twice): a second one, back or on, is the next lane change, not part of this
+one, and one the other way within the lead comes first (the route gave the
+first up). Of lanelets that leave one edge and overlap -- a junction's
+straight way and a turn off it -- the route is read along the one it keeps
+to the centre of. From `turn_lead_m` before the
 route's move across begins, or as far as the ego goes in
 `lane_change_lead_s` when that is farther, what the route still moves
 across ahead of the ego counts in the move (`route_lane_change_m` and
@@ -1242,7 +1248,9 @@ lane -- and the indicator stays on until the ego has settled on the new one,
 as for any lane change. The route starts level with the ego, so once the
 ego is past where it crosses onto the new lane the map no longer says it
 changes lanes: the lane change under way is remembered, and read on the
-route's offsets, until the ego has settled. Within `turn_lead_m` of a turn
+centre of the lane the route is on there, until the ego is within
+`lane_change_settled_m` of it, a pass starts, or the route no longer
+changes lanes that way. Within `turn_lead_m` of a turn
 the other way the turn's indicator is lit instead, and the route's lane
 change is not held for its own (it would wait behind the turn for good).
 Going round something, the pass's move is measured instead. The way across

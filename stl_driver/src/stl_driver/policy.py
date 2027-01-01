@@ -1587,6 +1587,7 @@ class EgoPolicy(BaseDriver):
         route_lanes = _route_lanes(ctx, route, anchor)
         if route_lanes is not None:
             step_input["lane_change_offsets_m"] = route_lanes.offsets_m
+            step_input["lane_centres_m"] = route_lanes.centres_m
             if route_lanes.changes_at:
                 step_input["lane_changes_at"] = route_lanes.changes_at
         actor_lanes = _actor_lanes(ctx, route, anchor, step_input.get("actors", []))
