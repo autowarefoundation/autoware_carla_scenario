@@ -1292,6 +1292,8 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
         _check_ecu_send(out, path, node)
     if node.type == "routing":
         _check_routing(out, path, node)
+    if node.type == "reverse":
+        _check_reverse(out, path, node)
     if node.type == "spawn":
         _check_spawn(out, path, node)
     if node.type in ("spawn", "despawn"):
@@ -1440,6 +1442,22 @@ def _vertex_count(node: ActionNode) -> Optional[int]:
     except ValueError:
         return 0
     return None
+
+
+def _check_reverse(out: _Collector, path: str, node: ActionNode) -> None:
+    """Check that a *Reverse* card backing through vertices lists one: the
+    path starts where the vehicle stands, and goes on through them."""
+    if _value(node, "path_source") != "vertices" or _vertex_count(node) != 0:
+        return
+    try:
+        parse_vertices(node.params.get("vertices"))
+    except ValueError:
+        return  # said against the field itself
+    out.error(
+        f"{path}.vertices",
+        "Backing through vertices needs at least one vertex to back to.",
+        node.id,
+    )
 
 
 def _check_routing(out: _Collector, path: str, node: ActionNode) -> None:

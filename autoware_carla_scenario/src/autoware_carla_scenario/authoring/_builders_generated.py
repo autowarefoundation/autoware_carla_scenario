@@ -111,6 +111,7 @@ __all__ = [
     "build_follow_speed_action",
     "build_despawn_action",
     "build_lane_change_action",
+    "build_reverse_action",
     "build_routing_action",
     "build_set_relative_speed_action",
     "build_set_speed_action",
@@ -143,6 +144,7 @@ OVERRIDING_ACTIONS: frozenset[str] = frozenset(
         "turn_indicator",
         "vehicle_lights",
         "lane_change",
+        "reverse",
         "routing",
         "set_relative_speed",
         "set_speed",
@@ -185,6 +187,7 @@ ONCE_ACTIONS: frozenset[str] = frozenset(
         "follow_speed",
         "despawn",
         "lane_change",
+        "reverse",
         "routing",
         "set_relative_speed",
         "set_speed",
@@ -2230,6 +2233,35 @@ def build_lane_change_action(
         start_after_m=params["start_after_m"],
         lane_change_length_m=params["lane_change_length_m"],
         lanelets_ahead=params["lanelets_ahead"],
+    )
+
+
+def build_reverse_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build a :class:`ReverseAction`."""
+    from ..actions import ReverseAction  # noqa: PLC0415
+    from ..actions.reverse import reverse_path  # noqa: PLC0415
+
+    assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
+    params = compiled.params
+    path = reverse_path(
+        path_source=str(params["path_source"]),
+        vertices=params["vertices"],
+    )
+    return ReverseAction(
+        entity_name=compiled.actor_role,
+        distance=params["distance_m"],
+        speed=params["speed_ms"],
+        condition=condition,
+        timing=timing,
+        label=compiled.label,
+        once=compiled.node.once,
+        overrides=compiled.node.overrides,
+        path=path,
     )
 
 

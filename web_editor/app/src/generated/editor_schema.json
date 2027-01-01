@@ -7282,6 +7282,93 @@
       "actor_required": true
     },
     {
+      "type_id": "reverse",
+      "title": "Reverse",
+      "category": "Vehicle / Motion",
+      "fields": [
+        {
+          "name": "distance_m",
+          "label": "Distance",
+          "kind": "number",
+          "default": 5.0,
+          "options": [],
+          "unit": "m",
+          "help": "How far to back up, along the path; the card ends once it is covered.",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": 0.0,
+          "maximum": null
+        },
+        {
+          "name": "speed_ms",
+          "label": "Speed",
+          "kind": "number",
+          "default": 1.5,
+          "options": [],
+          "unit": "m/s",
+          "help": "How fast to back up.",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": 0.0,
+          "maximum": null
+        },
+        {
+          "name": "path_source",
+          "label": "Path",
+          "kind": "select",
+          "default": "lane",
+          "options": [
+            {
+              "value": "lane",
+              "label": "Back along its lane"
+            },
+            {
+              "value": "vertices",
+              "label": "Through vertices (map frame)"
+            }
+          ],
+          "unit": "",
+          "help": "Its lane: back along the lane it is on, keeping its offset from the centre and its heading to the lane. Vertices: from where it stands through the points below -- out of a parking space or a driveway onto the road.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "vertices",
+          "label": "Vertices",
+          "kind": "trajectory",
+          "default": null,
+          "options": [],
+          "unit": "",
+          "help": "One point per line, x, y[, yaw] in the map frame (m, rad), backed through in order from where the vehicle stands.  A yaw is the way it faces there (the lane's, at the last point); empty faces away from the way it goes.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        }
+      ],
+      "scope": "actor",
+      "actor_kinds": [
+        "ego",
+        "vehicle"
+      ],
+      "visual_kind": "continuous",
+      "actor_optional": false,
+      "default_phase": "pre_tick",
+      "vertex_conditions": false,
+      "description": "Back a vehicle up for a distance at a speed, in reverse gear with its reverse lights on, from where it stands when the card starts: along its lane, or through points written out.  It keeps facing the way it faced, and is placed along the path (as a Position route is) rather than driven on its own pedals.  The card ends once the distance is covered, the vehicle stopped on the brake there.",
+      "actor_required": true
+    },
+    {
       "type_id": "routing",
       "title": "Set Goal",
       "category": "Vehicle / Motion",
