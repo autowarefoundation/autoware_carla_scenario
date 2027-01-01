@@ -190,8 +190,10 @@ uv run scenario-document import-t4scene drive.t4scene.pb -o scenarios/drive
 # A scene of a dataset
 uv run scenario-document import-t4scene dataset/index.json --scene-id drive/0 -o scenarios/drive
 
-# Every closed-loop case of a t4_range_list.v1 list, a directory each
-uv run scenario-document import-t4scene dataset/lists/cases.json -o scenarios
+# Every closed-loop case of a t4_range_list.v1 list, a directory each,
+# the ego turning as the recorded vehicle's Autoware description says
+uv run scenario-document import-t4scene dataset/lists/cases.json -o scenarios \
+  --vehicle-info vehicle_info.param.yaml
 ```
 
 It writes `document.yaml`, a copy of the scene (`recording.t4scene.pb`), the
@@ -209,6 +211,7 @@ uv run python -m autoware_carla_scenario.authoring.preview scenarios/drive/docum
 | The `episode_start_ns:` and `episode_end_ns:` tags, or the list's `start_row` and `num_rows` | Where the recording is joined, and how long the run is; without either, the whole scene |
 | The ego's first pose and speed | Its spawn (lanelet, `s`, `t`, heading) and initial speed. The scene's pose is the rear axle's, the spawn the vehicle's middle |
 | The ego's shape | `specified_vehicle`. The vehicle it *runs* as is `--vehicle-type` |
+| `--vehicle-info` (not the scene) | `specified_vehicle`'s `wheel_tread_m` and `minimum_turning_radius_m`, [below](#how-tight-the-ego-turns) |
 | The goal, else the end of the route, else the last pose | The ego's goal |
 | The other road users | A [replay](trajectory.md) of them, pedestrians included. They keep to the recording's clock and do not react to the ego |
 | The traffic lights | One signal controller, `recorded_signals`, with a phase at each recorded change. A light unseen for a while keeps its state; one never seen is off |
@@ -227,11 +230,35 @@ Some of it is not carried over, and the command says so where it applies:
 * **Lamps.** A CARLA light shows one colour. A green arrow is green to the
   lanes that go its way.
 * **How tight the ego turns**, which a T4Scene does not say and the STL driver
-  (a preview's) asks for: give `--minimum-turning-radius`.
+  (a preview's) asks for: [give it](#how-tight-the-ego-turns).
 
 What the other road users may do, which the STL driver plans against, is the
 published figures the Scenario Editor's starter uses, and for a pedestrian the
 fastest the scene has one walk. Change the document's parameters to change them.
+
+#### How tight the ego turns
+
+A T4Scene gives the ego's length, width and wheelbase, not how tight it
+turns, which the STL driver takes from `specified_vehicle.minimum_turning_radius_m`
+and has no default for. The command takes it from, in this order, and says
+which it used (#4644):
+
+1. `--minimum-turning-radius METRES`, as given.
+2. `--vehicle-info FILE`, the recorded vehicle's Autoware
+   `vehicle_info.param.yaml`: `wheel_base / sin(max_steer_angle)`, as the
+   [ssv2 import](ssv2.md) reads one. Its `wheel_tread` is the track
+   (`wheel_tread_m`) either way. The wheelbase stays the scene's; where the
+   two differ by more than a centimetre, the command says so, and the radius is
+   the `vehicle_info`'s vehicle's.
+3. Neither: the document has no radius, is still valid, and a preview refuses
+   it until one is given.
+
+One `--vehicle-info` serves every case of a list, so a list of one vehicle's
+drives imports in one command. Nothing stands in for a missing one: a default
+per kind of vehicle would hide that the number is a guess, and the tightest
+turn a recording takes is not the tightest the vehicle can. The CARLA blueprint
+the ego runs as (`--vehicle-type`) is not read either: its steering is the
+simulator's, not the recorded vehicle's.
 
 ### A run back beside its recording
 
