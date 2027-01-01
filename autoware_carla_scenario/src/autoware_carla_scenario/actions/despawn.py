@@ -141,8 +141,11 @@ class DespawnAction(BaseAction):
         # under its name.
         name = self._entity_name if self._prop_entity else self._name
         if name:
-            from .spawn import remove_prop  # noqa: PLC0415
+            from .spawn import forget_brought_in, remove_prop  # noqa: PLC0415
 
+            if self._prop_entity:
+                # Taken away, it is no longer where it was put on this frame.
+                forget_brought_in(world, self._entity_name)
             if remove_prop(name):
                 logger.info("%s: prop '%s' removed", self.label, name)
             elif self._report_missing():

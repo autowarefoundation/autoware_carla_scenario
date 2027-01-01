@@ -1774,6 +1774,8 @@ def _check_relative_to(out: _Collector, path: str, node: ActionNode) -> None:
     # Left at 0 (or empty), as a card's unused place fields are: any other
     # value would be read nowhere.
     # A ``${...}`` expression (a parameter, a swept value) counts as given.
+    # (``searches`` holds lanelet parameters only: a swept s, t or heading
+    # reaches the card as such an expression.)
     for key in ("s", "t", "heading"):
         raw = node.params.get(key)
         value = _number(node.params, key)

@@ -230,10 +230,11 @@ def note_brought_in(world: "carla.World", role: str, pose: CarlaWorldPose) -> No
 
 
 def forget_brought_in(world: "carla.World", role: str) -> None:
-    """Forget where a SpawnAction brought *role* in on this frame (if it did):
-    hidden again or despawned since, it is no longer there, so a place written
-    against it reads it as the world shows it (absent).  Called by every path
-    that hides or despawns an entity."""
+    """Forget where *role* was put on this frame (:func:`note_brought_in`), if
+    it was: hidden again, despawned or taken away since, it is no longer there,
+    so a place written against it reads it as the world shows it (absent).
+    Called by every path that hides, despawns or removes an entity -- a road
+    user or a prop entity."""
     key = _brought_in_key(_world_id(world), role)
     if key in _BROUGHT_IN:
         _BROUGHT_IN.pop(key)
@@ -993,6 +994,9 @@ class SpawnAction(BaseAction):
         remove_prop(name)
         actor = world.try_spawn_actor(prop, transform)
         if actor is None:
+            if self._actor_prop is not None:
+                # The one standing before (if any) was taken away above.
+                forget_brought_in(world, self._entity_name)
             logger.warning(
                 "%s: CARLA refused prop '%s' at (%.1f, %.1f)",
                 self.label,

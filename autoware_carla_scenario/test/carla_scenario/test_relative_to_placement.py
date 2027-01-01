@@ -21,7 +21,7 @@ import pytest
 import typesafe_carla.carla as carla
 
 from autoware_carla_scenario import entity_role
-from autoware_carla_scenario.actions import SpawnAction, TeleportAction
+from autoware_carla_scenario.actions import DespawnAction, SpawnAction, TeleportAction
 from autoware_carla_scenario.actions import spawn as spawn_module
 from autoware_carla_scenario.authoring.builders import instantiate_action
 from autoware_carla_scenario.authoring.compiler import BuildContext, compile_document
@@ -336,10 +336,10 @@ class TestOnTheSameTick:
             return z
 
         monkeypatch.setattr(spawn_module, "_put", record)
-        TeleportAction("npc1", Lanelet2Pose(_LANE, 50.0)).execute(world)  # type: ignore[arg-type]
-        TeleportAction("npc2", RelativeObjectPose(dx=5.0, entity_ref="npc1")).execute(
-            world
-        )  # type: ignore[arg-type]
+        carla_world: Any = world
+        TeleportAction("npc1", Lanelet2Pose(_LANE, 50.0)).execute(carla_world)
+        relative = RelativeObjectPose(dx=5.0, entity_ref="npc1")
+        TeleportAction("npc2", relative).execute(carla_world)
         placed = _on_lane(*put["npc2"])
         assert placed.s == pytest.approx(55.0, abs=0.1)
 
@@ -399,10 +399,10 @@ class TestOnTheSameTick:
         whichever of the two names it."""
         world, put = self._two(monkeypatch)
         monkeypatch.setitem(entity_role._SELECTED, "selector:s", "npc1")
-        TeleportAction(moved, Lanelet2Pose(_LANE, 50.0)).execute(world)  # type: ignore[arg-type]
-        TeleportAction("npc2", RelativeObjectPose(dx=5.0, entity_ref=against)).execute(
-            world
-        )  # type: ignore[arg-type]
+        carla_world: Any = world
+        TeleportAction(moved, Lanelet2Pose(_LANE, 50.0)).execute(carla_world)
+        relative = RelativeObjectPose(dx=5.0, entity_ref=against)
+        TeleportAction("npc2", relative).execute(carla_world)
         assert _on_lane(*put["npc2"]).s == pytest.approx(55.0, abs=0.1)
 
     def test_a_spawn_reads_a_prop_entity_spawned_before_it(
@@ -437,6 +437,66 @@ class TestOnTheSameTick:
         # Recorded as it was put: on the road surface, lifted.
         (transform,) = spawned
         assert place[2] == pytest.approx(transform.location.z)
+
+    @staticmethod
+    def _cone_world(refuse: list[bool]) -> tuple[Any, Any, SpawnAction]:
+        """A world that spawns a prop unless ``refuse[0]``, a blueprint, and
+        a SpawnAction putting the cone entity npc1 50 m along the lane."""
+
+        class _Props(_World):
+            def try_spawn_actor(self, blueprint: Any, transform: Any) -> Any:
+                if refuse[0]:
+                    return None
+                return SimpleNamespace(id=9, destroy=lambda: None)
+
+        blueprint = SimpleNamespace(
+            has_attribute=lambda name: True, set_attribute=lambda *a: None
+        )
+        cone = SpawnAction(
+            "npc1",
+            position=Lanelet2Pose(_LANE, 50.0),
+            actor_prop="static.prop.constructioncone",
+        )
+        return _Props(), blueprint, cone
+
+    @staticmethod
+    def _behind_npc1(world: Any) -> Any:
+        after = SpawnAction(
+            "npc2", position=RelativeObjectPose(dx=-5.0, entity_ref="npc1")
+        )
+        return after._place(world, -1, 2.4, 1.0)
+
+    def test_a_prop_entity_despawned_on_the_tick_is_not_read(
+        self, run_map: MapManager, on_the_road: None
+    ) -> None:
+        world, blueprint, cone = self._cone_world([False])
+        try:
+            assert cone.apply(world, ground=lambda x, y, z: z, prop=blueprint)
+            assert self._behind_npc1(world) is not None
+            DespawnAction("npc1", actor_prop="static.prop.constructioncone").execute(
+                world
+            )
+            assert self._behind_npc1(world) is None
+        finally:
+            spawn_module._STANDING.clear()
+            spawn_module._BROUGHT_IN.clear()
+
+    def test_a_prop_entity_re_spawn_carla_refuses_is_not_read(
+        self, run_map: MapManager, on_the_road: None
+    ) -> None:
+        refuse = [False]
+        world, blueprint, cone = self._cone_world(refuse)
+        try:
+            assert cone.apply(world, ground=lambda x, y, z: z, prop=blueprint)
+            refuse[0] = True
+            # The standing one is taken away for the new one, which CARLA
+            # refuses: none stands.
+            assert not cone.apply(world, ground=lambda x, y, z: z, prop=blueprint)
+            assert "npc1" not in spawn_module._STANDING
+            assert self._behind_npc1(world) is None
+        finally:
+            spawn_module._STANDING.clear()
+            spawn_module._BROUGHT_IN.clear()
 
     def test_a_selector_that_picks_the_entity_itself_places_nothing(
         self,
