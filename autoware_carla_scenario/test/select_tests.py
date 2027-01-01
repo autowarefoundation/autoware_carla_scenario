@@ -15,7 +15,7 @@ record (``.github/workflows/ci.yml``):
   code that uses them instead.  Following whole modules would select nearly
   every test, as the package's ``__init__`` imports most of it.
 
-- What is not Python is followed by who uses it: a configuration file by the
+- What is not Python is followed by who uses it: the run's configuration by the
   tests that read it, stl_driver's Rust core by those that run stl_driver.
 
 A test the record does not know runs.  A test file with nothing to run is not even
@@ -68,6 +68,9 @@ _HERE = Path(__file__).resolve().parent
 
 _PACKAGE = "autoware_carla_scenario/src/"
 _TESTS = "autoware_carla_scenario/test/"
+#: The run's configuration.  The package's other YAML files may be read by a
+#: library that is not Python, unseen, or once for all tests, at import.
+_CONFIGURATION = f"{_PACKAGE}autoware_carla_scenario/examples/conf/"
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 #: The modules whose values are the same on every run of a test file's import.
 _INERT = {"__future__", "numpy", "pytest"} | (
@@ -589,8 +592,8 @@ def _runs_everything(file: str) -> str | None:
         return None
     if _is_driver_core(file):
         return None  # Whoever runs it runs the Python around it.
-    if file.startswith(_PACKAGE) and file.endswith(".yaml"):
-        return None  # Python reads it, and nothing keeps it for a later test.
+    if file.startswith(_CONFIGURATION) and file.endswith(".yaml"):
+        return None  # Hydra reads it, again for each test that composes it.
     if file.startswith((_PACKAGE, _TESTS, "data/", "stl_driver/")):
         return f"which tests {file} reaches is not recorded"
     return None

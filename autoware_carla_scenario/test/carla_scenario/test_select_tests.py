@@ -13,6 +13,7 @@ import pytest
 
 SRC = "autoware_carla_scenario/src/pkg"
 TESTS = "autoware_carla_scenario/test"
+CONF = select_tests._CONFIGURATION + "driver"
 
 FILES = {
     f"{SRC}/__init__.py": "from pkg.settings import LIMIT, Settings\n",
@@ -40,7 +41,7 @@ FILES = {
     ),
     "stl_driver/src/driver_double.py": "def drive():\n    return 1\n",
     "stl_driver/core/src/lib.rs": "// The core.\n",
-    f"{SRC}/settings.yaml": "speed: 3\n",
+    f"{CONF}/settings.yaml": "speed: 3\n",
     f"{SRC}/table.py": "TABLE = [speed for speed in [1]]\n",
     f"{SRC}/worker.py": (
         "def unused():\n    return 1\n\n\n"
@@ -81,7 +82,7 @@ FILES = {
         "    import driver_double\n\n    assert driver_double.drive()\n"
     ),
     f"{TESTS}/test_yaml.py": (
-        "def test_yaml():\n" f"    assert open('{SRC}/settings.yaml').read()\n"
+        "def test_yaml():\n" f"    assert open('{CONF}/settings.yaml').read()\n"
     ),
     f"{TESTS}/test_process.py": (
         "import subprocess\nimport sys\n\n\n"
@@ -219,7 +220,7 @@ def _affected(repository: tuple[Path, Path]) -> set[str] | str:
         ),
         # The driver's Rust core, and a configuration file.
         ("stl_driver/core/src/lib.rs", "The", "A", {"test_drive"}),
-        (f"{SRC}/settings.yaml", "3", "4", {"test_yaml"}),
+        (f"{CONF}/settings.yaml", "3", "4", {"test_yaml"}),
         # In a process the test starts, through a shell.
         (
             f"{SRC}/worker.py",
@@ -262,7 +263,7 @@ def test_a_change_selects_the_tests_it_reaches(
 
 
 @pytest.mark.parametrize(
-    "file", ["uv.lock", "data/map.osm", "conftest.py", f"{SRC}/new.json"]
+    "file", ["uv.lock", "data/map.osm", "conftest.py", f"{SRC}/new.yaml"]
 )
 def test_a_change_of_unknown_reach_runs_everything(
     repository: tuple[Path, Path], file: str
