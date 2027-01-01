@@ -268,6 +268,12 @@ pub struct Obstacle {
     /// The largest shift the road leaves the ego on the side it goes round
     /// it, beside it ([`ShiftRoom::over`]): infinite where no map says, m.
     pub max_shift_m: f64,
+    /// Whether a traffic light may be what holds it there
+    /// ([`RoadUserKind::keeps_to_lights`]): one of those joined is a
+    /// vehicle, a motorcycle or a bicycle. A pedestrian or a prop standing
+    /// in the lane waits for no light, and a red one ahead does not make
+    /// it traffic.
+    pub keeps_to_lights: bool,
 }
 
 /// An [`Obstacle`] as the golden fixtures write it: its first box flat,
@@ -290,6 +296,16 @@ struct ObstacleFields {
     rss_abreast_m: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     max_shift_m: Option<f64>,
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    keeps_to_lights: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_yes(b: &bool) -> bool {
+    *b
 }
 
 impl From<ObstacleFields> for Obstacle {
@@ -304,6 +320,7 @@ impl From<ObstacleFields> for Obstacle {
             alignment: f.alignment,
             rss_abreast_m: f.rss_abreast_m,
             max_shift_m: f.max_shift_m.unwrap_or(f64::INFINITY),
+            keeps_to_lights: f.keeps_to_lights,
         }
     }
 }
@@ -327,6 +344,7 @@ impl From<Obstacle> for ObstacleFields {
             alignment: o.alignment,
             rss_abreast_m: o.rss_abreast_m,
             max_shift_m: o.max_shift_m.is_finite().then_some(o.max_shift_m),
+            keeps_to_lights: o.keeps_to_lights,
         }
     }
 }
@@ -356,6 +374,7 @@ impl Obstacle {
         self.front_m = self.front_m.max(next.front_m);
         self.rss_abreast_m = self.rss_abreast_m.max(next.rss_abreast_m);
         self.max_shift_m = self.max_shift_m.min(next.max_shift_m);
+        self.keeps_to_lights |= next.keeps_to_lights;
         self.boxes.extend(next.boxes);
         self
     }
@@ -529,6 +548,7 @@ fn blocking(
             front + geometry.ego_behind_m,
             centre_offset < 0.0,
         ),
+        keeps_to_lights: a.kind.keeps_to_lights(),
     })
 }
 
@@ -1610,6 +1630,7 @@ mod tests {
             alignment: 1.0,
             rss_abreast_m: 0.0,
             max_shift_m: f64::INFINITY,
+            keeps_to_lights: false,
         };
         let shape = ActorShape::Box {
             centre,
@@ -1833,6 +1854,7 @@ mod tests {
             alignment: 1.0,
             rss_abreast_m: 0.0,
             max_shift_m: f64::INFINITY,
+            keeps_to_lights: true,
         };
         let shift = pass_shift(&truck(6.44), &geometry, 0.0, passing);
         assert!((shift + 2.454).abs() < 1e-9, "{shift}");

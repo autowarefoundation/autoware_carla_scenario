@@ -503,6 +503,12 @@ pub struct Memory {
     /// m: infinite with no map. Set every step a pass is looked for.
     #[serde(skip, default = "unbounded")]
     pub pass_widen_room_m: f64,
+    /// Whether the light the last plan stopped for bears on the pass, as
+    /// the passing rules read it (`red`, [`StlDriver::pass_offsets`]): one
+    /// the obstacle may be queued at, or one the ego would stop for beside
+    /// it. Set every step a pass is looked for.
+    #[serde(skip)]
+    pub pass_red: bool,
     /// How fast the ego went as the pass under way set out from its lane,
     /// m/s: what its tapers are laid out for ([`pass_offsets`]).
     #[serde(default)]
@@ -1439,13 +1445,33 @@ impl StlDriver {
             (o.max_shift_m - pass_shift(o, geometry, 0.0, passing).abs()).max(0.0)
         });
         // The light the last plan stopped for (`read_traffic_light`): an
-        // amber one counts only where it could still be stopped for.
-        let red = memory.light.is_some_and(|light| light.active);
+        // amber one counts only where it could still be stopped for. It
+        // holds a pass back where it may be what the obstacle stands still
+        // for -- one that keeps to lights, queued at it -- or where the ego,
+        // gone round, would stop for it with its rear not yet past the
+        // obstacle: at the line beside what it set out to pass. A pedestrian
+        // standing at the lane's edge short of a red light further on is
+        // gone round as with no light; held back for the light, the ego
+        // stood behind the pedestrian until the light changed.
+        let red = memory
+            .light
+            .filter(|light| light.active)
+            .is_some_and(|light| {
+                obstacle.as_ref().is_none_or(|o| {
+                    o.keeps_to_lights
+                        || light.line_xy.is_none_or(|xy| {
+                            let line = anchor.inverse().transform_point([xy[0], xy[1], 0.0]);
+                            let stop_m = table.project([line[0], line[1]]).0 - geometry.ego_front_m;
+                            stop_m - geometry.ego_rear_m < o.front_m
+                        })
+                })
+            });
         // Judged without the widening: a stall must not turn the obstacle
         // into one too far out to go round.
         let parked = obstacle
             .as_ref()
             .is_some_and(|o| is_parked(o, geometry, passing));
+        memory.pass_red = red;
         let now_s = input.time_now_us as f64 * 1e-6;
         memory
             .passing_history
@@ -1702,8 +1728,12 @@ impl StlDriver {
         let passing = &self.config.passing;
         let stopped = passing.stopped_speed_mps;
         let memory = &mut self.memory;
-        // The light this step's plan stops for (`read_traffic_light`).
-        let light_holds = memory.light.is_some_and(|light| light.active);
+        // The light this step's plan stops for (`read_traffic_light`), as it
+        // bears on the pass: not one further on than the ego needs to get
+        // past a pedestrian standing in the lane (`pass_red`). Stalled 2.6 m
+        // short of one, a red light far beyond it kept the pass from
+        // widening, and the ego stood there until the light changed.
+        let light_holds = memory.light.is_some_and(|light| light.active) && memory.pass_red;
         if inputs.speed0_mps >= stopped {
             memory.pass_stalled_since = None;
             return;
