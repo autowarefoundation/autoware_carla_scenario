@@ -995,6 +995,29 @@ def test_past_the_route_line_s_end_the_road_ahead_rolls_on_with_the_ego(
     assert np.all(np.diff(route[:, 0]) > 0.0)
 
 
+@pytest.mark.parametrize("length_m", [75.0, 75.5, 79.0, 80.0, 80.5])
+@pytest.mark.parametrize("ego_x", [0.0, 3.0])
+def test_walked_on_from_a_route_line_s_end_the_spacing_stays_uniform(
+    length_m: float, ego_x: float
+) -> None:
+    """#3092: a route line ending inside the horizon is walked on from the last
+    point sent, not from the line's end, so no gap across the seam is wider
+    than a step and the reach does not depend on the line's length."""
+    line = RouteLine([(0.0, 0.0, 0.0), (length_m, 0.0, 0.0)], end=_AlongX(length_m))
+    route = route_waypoints_in_rig(
+        MagicMock(),
+        None,
+        Pose.from_xyz_yaw(ego_x, 0.0, 0.0, 0.0),
+        horizon_m=80.0,
+        resolution_m=2.0,
+        route_line=line,
+    )
+    assert np.diff(route[:, 0]) == pytest.approx(np.full(len(route) - 1, 2.0))
+    assert len(route) == 41
+    assert route[0, 0] == pytest.approx(0.0)
+    assert route[-1, 0] == pytest.approx(80.0)
+
+
 def test_a_route_line_s_road_ahead_is_walked_from_its_end_again_when_the_ego_backs() -> (
     None
 ):

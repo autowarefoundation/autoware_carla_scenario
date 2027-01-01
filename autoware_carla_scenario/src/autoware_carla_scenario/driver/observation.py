@@ -85,6 +85,10 @@ _ROUTE_LINE_BACK_M: float = 5.0
 #: ends, the next begins.
 _ROUTE_LINE_SAME_M: float = 1e-3
 
+#: Less of the horizon than this (metres) left past a route line's end is
+#: none: the line reaches the horizon, and nothing is walked on from its end.
+_SEAM_EPS_M: float = 1e-6
+
 #: Spacing (metres) of the points a route line is eased off its lanes'
 #: centre line at (:meth:`RouteLine.eased_off`).
 _ROUTE_LINE_EASE_STEP_M: float = 1.0
@@ -1081,9 +1085,21 @@ def _along_the_route_line(
         np.array([x, y, z])
         for x, y, z in route_line.between(start, here + horizon_m, step)
     ]
-    left_m = horizon_m - step * (len(points) - 1)
-    if route_line.end is not None and left_m > step:
-        points.extend(_walked_on(route_line.end, left_m, step, route_roads))
+    # Past a line that ends inside the horizon the lane is walked on from its
+    # end, the points spaced from the last one sent rather than from the end,
+    # so the spacing stays *step* across the seam (#3092).
+    last_m = start + step * (len(points) - 1)
+    left_m = horizon_m - (last_m - here)
+    if (
+        route_line.end is not None
+        and points
+        and route_line.length_m < here + horizon_m
+        and left_m > _SEAM_EPS_M
+    ):
+        behind_m = min(max(route_line.length_m - last_m, 0.0), step)
+        points.extend(
+            _walked_on(route_line.end, left_m, step, route_roads, behind_m=behind_m)
+        )
     if not points:
         return np.zeros((0, 3))
     return ego_pose.inverse().transform_points(np.stack(points))
@@ -1182,19 +1198,23 @@ def _walked_on(
     length_m: float,
     step: float,
     route_roads: Optional[set[str]],
+    behind_m: float = 0.0,
 ) -> List[npt.NDArray[np.float64]]:
     """The road on from *start*, the end of a route line: local-frame points
-    every *step* for *length_m* past it, taking the way onto *route_roads* at
-    a fork, else the first."""
+    every *step* for *length_m* past the last point sent, *behind_m* behind
+    *start* (so the first is ``step - behind_m`` past *start*), taking the way
+    onto *route_roads* at a fork, else the first."""
     points: List[npt.NDArray[np.float64]] = []
     current = start
     travelled = 0.0
+    stride = max(step - behind_m, _SEAM_EPS_M)
     while travelled < length_m:
-        ahead = _next_on(current, step, route_roads, length_m)
+        ahead = _next_on(current, stride, route_roads, length_m)
         if ahead is None:
             break
         current = ahead
         travelled += step
+        stride = step
         location = current.transform.location
         points.append(to_local_vector(location.x, location.y, location.z))
     return points
