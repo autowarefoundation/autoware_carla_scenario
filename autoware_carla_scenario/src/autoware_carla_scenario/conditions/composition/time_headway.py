@@ -8,7 +8,7 @@ from ...entity_role import EntityRole
 from ...enum_settings import enum_setting
 from ...kinematics import Vector3
 from ...kinematics.walker_motion import WalkerVelocities
-from ...coordinate.lane_distance import _along_s, lane_gap
+from ...coordinate.lane_distance import _along_s, _gap_on_road
 from ...coordinate.poses import CarlaWorldPose
 from ..base import ScenarioResult, find_actor_by_role_name
 from ..entity_existence import find_present_actor_by_role_name
@@ -217,22 +217,26 @@ class TimeHeadwayCondition(CompositionCondition):
         covering = speed
         if self._coordinate_system is DistanceCoordinateSystem.LANE:
             src_pose = CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=0.0)
-            ahead = lane_gap(
+            gap = _gap_on_road(
                 src_pose,
                 travel.x,
                 travel.y,
                 CarlaWorldPose(x=tgt_loc.x, y=tgt_loc.y, z=tgt_loc.z, yaw=0.0),
             )
-            if ahead is None:
+            if gap is None:
                 return None
+            ahead, on_road = gap
             # The gap is a difference of reference-line `s`, so it is covered
             # at the rate the follower's `s` changes, not at its speed: off
             # the reference line on a bend the two differ by `1 - curvature *
             # t` (`lane_distance._speed_along_s`).  None near the centre of
             # curvature, where no rate can be read.  Its sign is which way
             # along `s` the follower goes, and `ahead` is already signed by
-            # that, so only the magnitude counts.
-            rate = _along_s(src_pose, travel.x, travel.y)
+            # that, so only the magnitude counts.  Read on the road the gap
+            # was measured on: the two entities' roads are chosen together,
+            # and in a junction the follower's nearest road may be another
+            # (#2908).
+            rate = _along_s(src_pose, travel.x, travel.y, road_id=on_road.road_id)
             if rate is None:
                 return None
             along: float = rate
