@@ -988,8 +988,9 @@ def test_an_autoware_ego_turns_as_the_vehicle_info_given(tmp_path: Path) -> None
     assert vehicle is not None
     assert vehicle.wheelbase_m == 4.0
     assert vehicle.wheel_tread_m == 1.8
+    # The outer front wheel's, the rear axle on Autoware's bicycle model's circle.
     assert vehicle.minimum_turning_radius_m == pytest.approx(
-        4.0 / math.sin(0.5), abs=1e-3
+        math.hypot(4.0, 4.0 / math.tan(0.5) + 0.9), abs=1e-3
     )
     # The box stays the scenario's.
     assert vehicle.length_m == 4.5
