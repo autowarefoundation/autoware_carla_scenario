@@ -1775,3 +1775,92 @@ fn brakes_early_and_within_comfort_for_a_car_cutting_in() {
         assert_eq!(run.fallbacks, 0, "needed the emergency plan: {run:?}");
     }
 }
+
+/// What a cut-in left the ego with, over `steps` steps of 0.1 s.
+struct CutIn {
+    /// The time headway, centre to centre over the ego's speed, each step.
+    headways: Vec<f64>,
+    /// The ego's acceleration each step, m/s².
+    accels: Vec<f64>,
+    /// How many steps needed the emergency plan.
+    fallbacks: usize,
+}
+
+/// A car cuts in 0.9 s ahead of the ego, centre to centre, at 10 m/s
+/// while the ego does 11 on a road it may do 12 on, and holds its speed:
+/// the ego under `time_headway_s` (`None`, no requirement), from the
+/// moment the car is in its lane.
+fn after_a_cut_in(time_headway_s: Option<f64>, steps: usize) -> CutIn {
+    let mut config = StlDriverConfig {
+        cruise_speed_mps: 12.0,
+        ..common::ego_config()
+    };
+    config.limits.time_headway_s = time_headway_s;
+    let centre = config.limits.ego_rear_axle_to_centre_m;
+    let mut driver = StlDriver::new(config).unwrap();
+    let mut world = World::new();
+    world.speed = 11.0;
+    world.green_at_s = 0.0;
+    world.stop_line_x = 1e6;
+    world.speed_limit = 12.0;
+    world.lead_speed = 10.0;
+    world.lead_x = Some(centre + 0.9 * world.speed);
+    let (mut headways, mut accels, mut fallbacks) = (Vec::new(), Vec::new(), 0);
+    for _ in 0..steps {
+        let mut input = world.input();
+        let start = (world.x / 2.0).floor() * 2.0;
+        input.route = (0..100)
+            .map(|i| [start + i as f64 * 2.0, 0.0, 0.0])
+            .collect();
+        input.traffic_light = None;
+        let output = driver.step(&input);
+        if output.scalar("stl_fallback") == Some(1.0) {
+            fallbacks += 1;
+        }
+        world.advance(&output);
+        let gap = world.lead_x.unwrap() - (world.x + centre);
+        headways.push(gap / world.speed.max(1e-3));
+        accels.push(world.accel);
+    }
+    CutIn {
+        headways,
+        accels,
+        fallbacks,
+    }
+}
+
+/// The first step from which the headway stays at least `headway_s` (less
+/// a hundredth of a second), as a time, s; `None` if it never does.
+fn recovered_by_s(run: &CutIn, headway_s: f64) -> Option<f64> {
+    let last_short = run.headways.iter().rposition(|h| *h < headway_s - 0.01);
+    match last_short {
+        None => Some(0.0),
+        Some(k) if k + 1 < run.headways.len() => Some((k + 1) as f64 * 0.1),
+        Some(_) => None,
+    }
+}
+
+/// Right after a cut-in a requirement's 1.5 s of time headway is out of
+/// reach; the ego brakes towards it as hard as the comfort envelope allows
+/// and keeps it within a scenario's usual 2 s of grace (from 1.4 s on).
+/// Without the requirement `safe_headway` alone asks for the gap, and the
+/// RSS distance is as far out of reach: the soft rule traded off, the ego
+/// barely braked and the headway stayed at 0.7-0.9 s for the 10 s.
+#[test]
+fn recovers_a_time_headway_after_a_cut_in() {
+    let headway_s = 1.5;
+    let kept = after_a_cut_in(Some(headway_s), 100);
+    let free = after_a_cut_in(None, 100);
+    let by = recovered_by_s(&kept, headway_s);
+    let free_by = recovered_by_s(&free, headway_s);
+    assert_eq!(kept.fallbacks, 0);
+    let by = by.expect("never kept the headway");
+    assert!(by <= 2.0, "kept the headway only from {by} s");
+    let decel = StlDriverConfig::default().limits.max_decel_mps2;
+    let hardest = kept.accels.iter().copied().fold(f64::INFINITY, f64::min);
+    assert!(hardest > -decel, "braked at {hardest} m/s²");
+    assert!(
+        free_by.is_none_or(|free_by| free_by > by + 1.0),
+        "free by {free_by:?}"
+    );
+}

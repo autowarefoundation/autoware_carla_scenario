@@ -469,6 +469,10 @@ pub struct ActorForecast {
     pub lead_station_m: Vec<f64>,
     /// `(T,)` that vehicle's speed along the route; 0 where none.
     pub lead_speed_mps: Vec<f64>,
+    /// `(T,)` station of that vehicle's box centre; `+inf` where none: what
+    /// a time headway is measured to (`time_headway`).
+    #[serde(default, with = "jsonf::vec")]
+    pub lead_centre_station_m: Vec<f64>,
     /// The hardest that vehicle may brake, m/s²: its kind's
     /// `decel_max_mps2` ([`crate::road_users`]); `None` where not given.
     pub lead_brake_mps2: Option<f64>,
@@ -569,6 +573,7 @@ pub fn forecast_actors_with(
             slices: Vec::new(),
             lead_station_m: vec![f64::INFINITY; n_steps],
             lead_speed_mps: vec![0.0; n_steps],
+            lead_centre_station_m: vec![f64::INFINITY; n_steps],
             lead_brake_mps2: None,
             n_actors: 0,
         };
@@ -605,6 +610,7 @@ pub fn forecast_actors_with(
         .collect();
     let (lead_station, lead_speed, followed) =
         lead_station(&boxes, &in_lane, &along, table, station0_m, config);
+    let lead_centre_station_m = lead_centre_stations(&boxes, &lead_station, followed, table);
     let lead_brake_mps2 = followed
         .and_then(|f| actors.get(f))
         .and_then(|a| config.road_users.of(a.kind()).decel_max_mps2);
@@ -624,6 +630,7 @@ pub fn forecast_actors_with(
         slices,
         lead_station_m: lead_station,
         lead_speed_mps: lead_speed,
+        lead_centre_station_m,
         lead_brake_mps2,
         n_actors: actors.len(),
     }
@@ -1240,6 +1247,24 @@ fn lead_station(
         }
     }
     (lead, speed, Some(f))
+}
+
+/// Where the centre of the followed vehicle's box (`followed`) projects
+/// onto the route, per timestep, on the rows it is followed on (`lead`, its
+/// rear, finite); `+inf` elsewhere.
+fn lead_centre_stations(
+    boxes: &Boxes,
+    lead: &[f64],
+    followed: Option<usize>,
+    table: &RouteTable,
+) -> Vec<f64> {
+    lead.iter()
+        .enumerate()
+        .map(|(t, rear)| match followed {
+            Some(f) if rear.is_finite() => table.project(boxes.centres[t][f]).0,
+            _ => f64::INFINITY,
+        })
+        .collect()
 }
 
 /// Keep only the discs (columns) `keep` marks.

@@ -33,6 +33,7 @@ from stl_driver.config import (
     ego_tracking_error_m,
 )
 from stl_driver.policy import EgoPolicy
+from stl_driver.rules import build_rules
 
 
 def test_the_fields_named_change_and_the_rest_are_kept():
@@ -125,6 +126,7 @@ NUMBER_TEXTS = ["nan", "inf", "-inf", "int:40", "5"]
         "cruise_speed_mps",
         "limits.collision_margin_m",
         "limits.max_accel_mps2",
+        "limits.time_headway_s",
         "horizon.n_steps",
         "horizon.step_s",
         "optimizer.seed",
@@ -563,3 +565,19 @@ def test_a_config_refuses_a_driving_side_that_is_neither_side():
     message = "driving_side must be 'left' or 'right', got 'up'"
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         STLDriverConfig(driving_side=up)
+
+
+def test_a_time_headway_is_no_requirement_unless_given():
+    """`limits.time_headway_s` is the scenario's: no rule by default, a
+    positive number or ``None`` when given."""
+    assert Limits().time_headway_s is None
+    assert "time_headway" not in [rule.name for rule in build_rules(STLDriverConfig())]
+    config = config_from_mapping({"limits": {"time_headway_s": 2}})
+    assert config.limits.time_headway_s == 2.0
+    rule = next(rule for rule in build_rules(config) if rule.name == "time_headway")
+    assert rule.priority > 0
+    assert not rule.hard
+    cleared = config_from_mapping({"limits": {"time_headway_s": None}}, config)
+    assert cleared.limits.time_headway_s is None
+    with pytest.raises(ValueError, match="time_headway_s must be positive"):
+        config_from_mapping({"limits": {"time_headway_s": 0.0}})

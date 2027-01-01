@@ -189,6 +189,7 @@ impl Optimizer {
         let stop = match envelope {
             Envelope::Comfort => {
                 out.extend(self.zone_params(inputs));
+                out.extend(self.headway_params(inputs));
                 accel_params(-self.config.limits.max_decel_mps2 * 0.9, bounds, accel0)
             }
             Envelope::Emergency => {
@@ -297,6 +298,26 @@ impl Optimizer {
             &self.comfort,
             inputs.accel0_mps2,
         ))
+    }
+
+    /// The plan braking as hard as the comfort envelope allows, ramped in
+    /// at the plan's jerk bound -- every knot a whole step down from the
+    /// last, the profile clamped at the envelope's floor -- while a time headway to
+    /// keep is out of reach: the plan `time_headway` measures a plan
+    /// against ([`crate::rollout::time_headway_allowance_m`]). The sweep's
+    /// knots, and [`knot_params`]'s, stop at the floor, so none of them
+    /// ramps in that fast. Holds the route's centre; `None` where the
+    /// headway is in reach or not asked for.
+    fn headway_params(&self, inputs: &RolloutInputs) -> Option<Params> {
+        let headway = self.config.limits.time_headway_s?;
+        let short = crate::rollout::time_headway_allowance_m(inputs, &self.config, headway)
+            .iter()
+            .any(|a| *a < 0.0);
+        short.then(|| {
+            let mut params = [0.0; N_PARAMS];
+            params[..4].fill(atanh_clamped(-1.0));
+            params
+        })
     }
 
     /// Whether braking harder could change anything: only while moving.

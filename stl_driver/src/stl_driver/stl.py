@@ -99,6 +99,12 @@ class Col(IntEnum):
     #: Bumper-to-bumper gap to the lead less the RSS safe distance at the
     #: lead's own speed, m: what ``makes_progress`` is gated on.
     LEAD_ROOM = 19
+    #: Centre-to-centre gap to the lead along the route less
+    #: ``limits.time_headway_s`` times the planned speed, m -- or, where the
+    #: plan braking as hard as the comfort envelope allows is short of that
+    #: too, less that plan's shortfall (``time_headway``, docs/RULES.md); the
+    #: saturation with no lead or no such requirement.
+    TIME_HEADWAY_SLACK = 20
 
 
 class SCol(IntEnum):

@@ -79,6 +79,11 @@ impl Default for Scenario {
 }
 
 impl Scenario {
+    /// The lead's centre: half a 4.5 m car ahead of its rear.
+    pub fn lead_centre_station_m(&self) -> f64 {
+        self.lead_station_m + 2.25
+    }
+
     pub fn at(speed0_mps: f64) -> Scenario {
         Scenario {
             speed0_mps,
@@ -135,6 +140,7 @@ impl Scenario {
             ego_disc_radius: ego_radius,
             lead_station_m: vec![self.lead_station_m; n_steps],
             lead_speed_mps: vec![self.lead_speed_mps; n_steps],
+            lead_centre_station_m: vec![self.lead_centre_station_m(); n_steps],
             // The hardest the lead may brake: 8 m/s² in every scene here.
             lead_brake_mps2: Some(8.0),
             stop_station_m: self.stop_station_m,

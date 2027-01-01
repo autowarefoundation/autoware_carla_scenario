@@ -297,6 +297,16 @@ fn the_lead_is_reported_at_its_rear_bumper() {
     close(forecast(&[car(20.0, 0.0)]).lead_station_m[0], 17.75, 1e-3);
 }
 
+/// And at its centre, for a time headway, centre to centre; on no row
+/// where there is no lead.
+#[test]
+fn the_lead_is_reported_at_its_centre_too() {
+    let f = forecast(&[car(20.0, 0.0)]);
+    close(f.lead_centre_station_m[0], 20.0, 1e-3);
+    let gone = forecast(&[car(30.0, 3.6)]);
+    assert!(gone.lead_centre_station_m.iter().all(|s| s.is_infinite()));
+}
+
 #[test]
 fn a_long_vehicle_elsewhere_does_not_move_the_lead() {
     let bus = actor(40.0, 30.0, 0.0, 0.0, 12.0, 2.5);
