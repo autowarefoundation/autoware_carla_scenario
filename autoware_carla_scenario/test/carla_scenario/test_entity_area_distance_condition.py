@@ -251,7 +251,9 @@ class TestMatching:
         self, run_map: MapManager
     ) -> None:
         lefts = MapArea(AreaGround.JUNCTION, attributes=(("turn_direction", "left"),))
-        assert len(area_lanelet_ids(run_map.lanelet_map, lefts)) == 103
+        # 103 lanelets are tagged left; 4 of them are turn pockets before a
+        # junction, beside an untagged lane, and no junction lanelets (#3083).
+        assert len(area_lanelet_ids(run_map.lanelet_map, lefts)) == 99
 
     def test_a_ground_of_polygons_reads_the_polygon_layer(
         self, run_map: MapManager

@@ -7,7 +7,10 @@ asks the same lanelet the same question once per candidate route through it.
 
 The definitions are the ones ``docs/logical_scenarios.md`` states:
 
-* a **junction lanelet** carries a ``turn_direction`` tag;
+* a **junction lanelet** carries a ``turn_direction`` tag and is no approach
+  lane: a tagged turn pocket beside an untagged lane, and a tagged flare
+  leading only into approach lanes, are before the junction
+  (:func:`~..lanelet_junction.is_junction_lanelet`, #3083);
 * the **lanes beside** a lanelet are its same-direction neighbours, counted
   outwards: its routing-graph neighbour (``left()`` / ``adjacentLeft()``,
   lane-changeable or not), else -- on a map whose lanes have bounds of their
@@ -45,7 +48,15 @@ from __future__ import annotations
 import cmath
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Iterator, Optional, Sequence
+from typing import (
+    TYPE_CHECKING,
+    Callable,
+    Generic,
+    Iterator,
+    Optional,
+    Sequence,
+    TypeVar,
+)
 
 # autoware_lanelet2_extension_python must be imported before lanelet2.
 from autoware_lanelet2_extension_python.projection import MGRSProjector as _  # noqa: F401
@@ -55,7 +66,7 @@ import lanelet2.geometry
 from ..coordinate.map_cache import loaded_maps
 from ..coordinate.stacked import STACKED_HEIGHT_TOLERANCE_M, height_at
 from ..kinematics.angle import normalize_angle_rad
-from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet
+from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet, lanelet_key
 from .model import PLACEMENT_SIDES, SIDES, by_traffic, side_by_traffic, side_sign
 from ..trajectory.relative_lane import (
     _arc,
@@ -578,6 +589,55 @@ def _line_s(
     return s
 
 
+_R = TypeVar("_R")
+
+
+class _ByTheMap(Generic[_R]):
+    """A judgment of a lanelet by a map: read on :class:`MapFeatures`, by
+    their routing graph; read on the class itself, as the static method it
+    was, by the loaded map's (``MapManager``), or by the tag alone while no
+    map is loaded."""
+
+    def __init__(
+        self, judge: Callable[[Optional[MapFeatures], ConstLanelet], _R]
+    ) -> None:
+        self._judge = judge
+        self.__doc__ = judge.__doc__
+
+    def __get__(
+        self, features: Optional[MapFeatures], owner: Optional[type] = None
+    ) -> Callable[[ConstLanelet], _R]:
+        judge = self._judge
+
+        def judged(lanelet: ConstLanelet) -> _R:
+            return judge(features, lanelet)
+
+        judged.__doc__ = judge.__doc__
+        return judged
+
+
+def _in_junction(features: Optional[MapFeatures], lanelet: ConstLanelet) -> bool:
+    """Whether *lanelet* is a junction lanelet (``turn_direction`` tagged, and
+    no approach lane: :func:`~..lanelet_junction.is_junction_lanelet`), by the
+    routing graph of *features*, else of the loaded map."""
+    if features is None:
+        return is_junction_lanelet(lanelet)
+    key = lanelet_key(lanelet)
+    found = features._junction.get(key)
+    if found is None:
+        found = is_junction_lanelet(lanelet, features.graph)
+        features._junction[key] = found
+    return found
+
+
+def _turn_of(features: Optional[MapFeatures], lanelet: ConstLanelet) -> str:
+    """A junction lanelet's ``turn_direction``, or ``""`` (an approach lane's
+    tag too: it turns nowhere)."""
+    if not _in_junction(features, lanelet):
+        return ""
+    return str(lanelet.attributes[TURN_DIRECTION_TAG])
+
+
 class MapFeatures:
     """The questions a route search asks of a map, answered once per lanelet."""
 
@@ -609,6 +669,9 @@ class MapFeatures:
     background: Optional[Background]
     _traffic_side: Optional[str]
     _traffic_side_known: bool
+    #: By :func:`~..lanelet_junction.lanelet_key`: a lanelet passable both
+    #: ways is judged each way round.
+    _junction: dict[tuple[int, bool], bool]
 
     def __init__(
         self,
@@ -619,6 +682,7 @@ class MapFeatures:
         self.map = lanelet_map
         self.graph = routing_graph
         self._lengths = {}
+        self._junction = {}
         self._lanes = {}
         self._opposite = {}
         self._opposite_gaps = {}
@@ -652,18 +716,15 @@ class MapFeatures:
             self._lengths[int(lanelet.id)] = found
         return found
 
-    @staticmethod
-    def is_junction(lanelet: ConstLanelet) -> bool:
-        """Whether it is a junction lanelet (``turn_direction`` tagged,
-        :func:`~..lanelet_junction.is_junction_lanelet`)."""
-        return is_junction_lanelet(lanelet)
-
-    @staticmethod
-    def turn(lanelet: ConstLanelet) -> str:
-        """Its ``turn_direction``, or ``""``."""
-        if not is_junction_lanelet(lanelet):
-            return ""
-        return str(lanelet.attributes[TURN_DIRECTION_TAG])
+    #: Whether a lanelet is a junction lanelet (``turn_direction`` tagged,
+    #: and no approach lane: :func:`~..lanelet_junction.is_junction_lanelet`),
+    #: by these features' routing graph; read on the class, by the loaded
+    #: map's, or the tag alone while none is.
+    is_junction = _ByTheMap(_in_junction)
+    #: A junction lanelet's ``turn_direction``, or ``""`` (an approach lane's
+    #: tag too: it turns nowhere); read on the class, by the loaded map, or
+    #: the tag alone while none is.
+    turn = _ByTheMap(_turn_of)
 
     @staticmethod
     def is_crosswalk(lanelet: ConstLanelet) -> bool:
@@ -717,7 +778,7 @@ class MapFeatures:
         it, then the lowest id (:func:`_lane_behind`).  At a junction's exit
         the turns end as aligned with it as the straight lanelet does, so
         the turn tag decides there (#3400)."""
-        return _lane_behind(self.graph.previous(lanelet), lanelet)
+        return _lane_behind(self.graph.previous(lanelet), lanelet, self.graph)
 
     def path_reach(self, entry: ConstLanelet) -> tuple[float, float]:
         """``(before, after)`` of the path entering a junction on *entry* (its
@@ -1669,7 +1730,7 @@ class MapFeatures:
             before = [p for p in self.previous(path[0]) if self.is_junction(p)]
             if not before:
                 break
-            entering = _lane_behind(before, path[0])
+            entering = _lane_behind(before, path[0], self.graph)
             if entering is None or any(int(entering.id) == int(p.id) for p in path):
                 break
             enters: ConstLanelet = entering

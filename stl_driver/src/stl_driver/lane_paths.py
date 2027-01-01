@@ -43,12 +43,12 @@ class _Lane:
 
     __slots__ = ("_points", "box", "junction", "outline", "view")
 
-    def __init__(self, view: _View) -> None:
+    def __init__(self, view: _View, junction: bool) -> None:
         self.view = view
         self._points: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
         self.outline = np.asarray(view.outline(), dtype=np.float64).reshape(-1, 2)
         self.box = np.array([*self.outline.min(axis=0), *self.outline.max(axis=0)])
-        self.junction = _is_junction(view)
+        self.junction = junction
 
     def _centreline(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         if self._points is None:
@@ -89,7 +89,7 @@ class LanePaths:
     def __init__(self, osm: Osm) -> None:
         lanelet_map = _Map(osm)
         graph = _Graph(lanelet_map.lanelets)
-        lanes = [_Lane(v) for v in graph.vertices]
+        lanes = [_Lane(v, _is_junction(graph, v)) for v in graph.vertices]
         # A lanelet both of whose bounds have points has a centreline of two.
         keep = [i for i, v in enumerate(graph.vertices) if v.left.points and v.right.points]
         self._lanes = [lanes[i] for i in keep]

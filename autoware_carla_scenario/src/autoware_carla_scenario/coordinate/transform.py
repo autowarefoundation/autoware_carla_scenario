@@ -47,6 +47,7 @@ import lanelet2.core
 import lanelet2.geometry
 
 from ..kinematics.angle import normalize_angle_rad
+from ..lanelet_junction import TURN_DIRECTION_TAG
 from .map_manager import MapManager
 from .poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
 from ..utils.polyline import arc_lengths_2d as _compute_arc_lengths_2d
@@ -374,12 +375,20 @@ def route_road_ids(lanelet_ids: list[int]) -> list[str]:
     reads as another -- a left turn's as the road straight on.  The roads
     before and after it say which way it is crossed.  A route of junction
     lanelets alone is read as it is.
-    """
-    # Imported here: the ODD's probes import the coordinate package.
-    from ..odd.probes import lanelet_in_junction  # noqa: PLC0415
 
-    layer = MapManager.get_instance().lanelet_map.laneletLayer
-    plain = [i for i in lanelet_ids if not lanelet_in_junction(layer[i])] or lanelet_ids
+    Left out here is every lanelet tagged ``turn_direction``, the turn
+    pockets and their flares before a junction too, though they are no
+    junction lanelets (:func:`~..lanelet_junction.is_junction_lanelet`,
+    #3083): the OpenDRIVE map was converted with the tag alone as the
+    junction, so it draws them as the junction's overlapping connecting roads
+    (a pocket's midpoint reads as one of them), and the road before them is
+    the one they are driven from.
+    """
+    mm = MapManager.get_instance()
+    layer = mm.lanelet_map.laneletLayer
+    plain = [
+        i for i in lanelet_ids if TURN_DIRECTION_TAG not in layer[i].attributes
+    ] or lanelet_ids
     roads: list[str] = []
     for lanelet_id in plain:
         pose = Lanelet2Pose(lanelet_id=lanelet_id, s=lanelet_length(lanelet_id) / 2.0)
@@ -455,7 +464,9 @@ def lanes_ahead_before_junction(lanelet_id: int, distance_m: float) -> list[int]
     the ego is on until the next intersection, where a lane change ends.  In
     the order :func:`lanelets_ahead` gives, *lanelet_id* first.
 
-    A junction lanelet is one with a ``turn_direction`` tag
+    A junction lanelet is one with a ``turn_direction`` tag that is no
+    approach lane, so a turn pocket before the junction, tagged beside an
+    untagged lane, and the flare leading only into it, are kept
     (:func:`~autoware_carla_scenario.odd.probes.lanelet_in_junction`).
     Requires :class:`MapManager` to be initialised.
     """
@@ -476,7 +487,7 @@ def lanes_ahead_before_junction(lanelet_id: int, distance_m: float) -> list[int]
             if candidate in kept:
                 continue
             lanelet = layer[candidate]
-            if lanelet_in_junction(lanelet):
+            if lanelet_in_junction(lanelet, graph):
                 continue
             for previous in graph.previous(lanelet, False):
                 if int(previous.id) in kept:

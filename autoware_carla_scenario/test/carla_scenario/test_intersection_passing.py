@@ -383,10 +383,24 @@ def test_the_route_is_asserted_by_the_roads_outside_the_junction(
     from autoware_carla_scenario.coordinate import transform
 
     layer = {
-        i: SimpleNamespace(attributes={"turn_direction": "left"} if i == 411 else {})
+        i: SimpleNamespace(
+            id=i, attributes={"turn_direction": "left"} if i == 411 else {}
+        )
         for i in _ROADS
     }
-    mm = SimpleNamespace(lanelet_map=SimpleNamespace(laneletLayer=layer))
+    # One lane wide: no neighbour makes 411 a turn pocket (#3083).
+    nothing = lambda lanelet: None  # noqa: E731
+    graph = SimpleNamespace(
+        left=nothing,
+        right=nothing,
+        adjacentLeft=nothing,
+        adjacentRight=nothing,
+        following=lambda lanelet: [],
+        previous=lambda lanelet: [],
+    )
+    mm = SimpleNamespace(
+        lanelet_map=SimpleNamespace(laneletLayer=layer), routing_graph=graph
+    )
     monkeypatch.setattr(
         transform.MapManager, "get_instance", classmethod(lambda cls: mm)
     )
@@ -667,14 +681,14 @@ def test_no_turn_direction_names_no_movement_to_check(
 
 
 @pytest.mark.parametrize("direction", ["left", "right", "straight"])
-def test_a_route_with_no_tagged_lanelet_is_not_checked(
+def test_a_route_with_no_junction_lanelet_is_not_checked(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     direction: str,
 ) -> None:
     with caplog.at_level("INFO", logger=module.__name__):
         _Turn(monkeypatch, route=(462, 266), tags={}, turn_direction=direction)
-    assert "has no lanelet with a turn_direction tag" in caplog.text
+    assert "has no junction lanelet" in caplog.text
 
 
 @pytest.fixture
@@ -793,12 +807,10 @@ def test_no_turn_direction_is_not_refused_on_a_mixed_run(
 
 
 #: The fixture map's junctions drawn as a chain of tagged lanelets -- a
-#: ``straight`` lanelet and one that turns, in either order (554 turns left
-#: into the straight 3001220) -- then the lanelet after, and the movement the
-#: chain makes.  On three of them that third lanelet is tagged with the turn
-#: too and is part of the chain; after 3001220 it is the untagged lane out.
+#: ``straight`` lanelet and one that turns -- then the lanelet after, and the
+#: movement the chain makes.  That third lanelet is tagged with the turn too
+#: and is part of the chain.
 _CHAINS = [
-    ((554, 3001220, 579), "left"),
     ((3002028, 3002147, 3002088), "left"),
     ((3002029, 3002148, 3002087), "right"),
     ((3002030, 3002149, 3002086), "right"),
@@ -832,3 +844,35 @@ def test_the_fixture_map_s_chained_turns_refuse_straight_and_the_other_side(
         module.check_turn_matches_route(
             other, list(route), module._junction_turn, module._run_movement
         )
+
+
+def test_a_turn_pocket_before_the_junction_is_not_its_movement(
+    fixture_map: Any,
+) -> None:
+    """554, tagged ``left`` for the blinker, is a turn pocket beside an
+    untagged lane, before the junction (#3083): the route's first junction is
+    the ``straight`` 3001220 after it, where the indicator checks measure
+    from, and its movement is that lanelet's."""
+    route = [584, 554, 3001220, 579]
+    assert module._junction_turn(554) is None
+    assert module._junction_turn(3001220) == "straight"
+    module.check_turn_matches_route(
+        "straight", route, module._junction_turn, module._run_movement
+    )
+    with pytest.raises(ValueError, match=r"lanelets 3001220 \('straight'\) -- makes"):
+        module.check_turn_matches_route(
+            "left", route, module._junction_turn, module._run_movement
+        )
+    # The flare 3002122 and the pocket 3002118 after it are before the
+    # junction too: the run is the junction lanelet 425.
+    flared = [3002113, 3002122, 3002118, 425, 46]
+    assert [module._junction_turn(i) for i in flared] == [
+        None,
+        None,
+        None,
+        "right",
+        None,
+    ]
+    module.check_turn_matches_route(
+        "right", flared, module._junction_turn, module._run_movement
+    )

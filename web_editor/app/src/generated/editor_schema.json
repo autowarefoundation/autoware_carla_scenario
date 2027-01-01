@@ -11574,7 +11574,7 @@
             }
           ],
           "unit": "",
-          "help": "What the area is: lanelets by their subtype, the lanes through a junction (tagged turn_direction), polygons of the map's polygon layer by their type, linestrings (open lines: road borders, curbstones -- narrow them by type in Attributes), or the parts of the roads' surface raised or grooved past a threshold, from the OpenDRIVE map's OpenCRG grids.",
+          "help": "What the area is: lanelets by their subtype, the lanes through a junction (tagged turn_direction, but no turn pocket before it tagged for the blinker), polygons of the map's polygon layer by their type, linestrings (open lines: road borders, curbstones -- narrow them by type in Attributes), or the parts of the roads' surface raised or grooved past a threshold, from the OpenDRIVE map's OpenCRG grids.",
           "required": true,
           "place": "watched",
           "item_fields": [],
@@ -14249,7 +14249,7 @@
       "category": "Topology",
       "fields": [],
       "kind": "leaf",
-      "description": "The lanelet carries a turn_direction tag.",
+      "description": "The lanelet is in a junction: it carries a turn_direction tag and is no turn pocket before the junction, tagged for the blinker beside an ordinary lane (nor the flare into one).",
       "max_children": 0,
       "accepts_children": false
     },
@@ -14298,7 +14298,7 @@
         }
       ],
       "kind": "leaf",
-      "description": "A junction lanelet whose turn_direction tag is this: the movements of a junction, on any map.",
+      "description": "A junction lanelet whose turn_direction tag is this: the movements of a junction, on any map (a turn pocket before it, tagged for the blinker, is none).",
       "max_children": 0,
       "accepts_children": false
     }
