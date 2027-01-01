@@ -315,7 +315,10 @@ end less `ego_goal_margin`; the route's end with `ego_goal: false`) driven at
 `lane_speed_mps` along its `lane` segments and at `junction_speed_mps`
 through its `junction` segments, plus every ego stop's `dwell_s`, rounded up
 to a tenth of a second. `lane_speed_mps` and `junction_speed_mps` are
-required and positive, `margin_s` is not negative (`0` by default). A run
+required and positive, `margin_s` is not negative (`0` by default). A match
+whose timeout is not finite (a huge `margin_s` or stop `dwell_s`, a tiny
+speed) is refused,
+naming `sweep.route.timeout`. A run
 that sets `scenario.timeout_seconds` itself is refused, as it is for the
 other keys a route match sets; a run that was not expanded keeps the
 document's `timeout_seconds`. A `timeout` failure condition the document

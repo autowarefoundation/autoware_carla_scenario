@@ -1449,6 +1449,33 @@ class TestExpansion:
             for o in case
         )
 
+    # A finite margin_s or speed could still give a match an infinite
+    # timeout, which math.ceil refused with a bare OverflowError (#4608):
+    # a huge margin_s overflows the tenths the timeout is rounded to, a tiny
+    # speed the seconds themselves.
+    @pytest.mark.parametrize(
+        "setting",
+        [{"margin_s": 1e308}, {"lane_speed_mps": 1e-320}],
+        ids=["margin_s", "lane_speed_mps"],
+    )
+    def test_a_timeout_that_is_not_finite_is_refused(
+        self, road: tuple[Any, Any], setting: dict[str, float]
+    ) -> None:
+        lanelet_map, _graph = road
+        timeout = {"lane_speed_mps": 4.0, "junction_speed_mps": 1.0, **setting}
+        route = {
+            "segments": [
+                _lane(length={"min": 30, "max": 60}),
+                _junction(turn="left"),
+                _lane(length={"max": 20}),
+            ],
+            "ego_spawn_s": 5.0,
+            "ego_goal_margin": 2.0,
+            "timeout": timeout,
+        }
+        with pytest.raises(ValueError, match=r"sweep\.route\.timeout gives a match"):
+            expand_sweep({"route": route}, lanelet_map)
+
     def test_a_timeout_override_is_refused_over_a_route_timeout(
         self, road: tuple[Any, Any]
     ) -> None:

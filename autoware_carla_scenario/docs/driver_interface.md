@@ -561,8 +561,8 @@ more than 0.5 m away, as Autoware's would. `longitudinal_controller: time_indexe
 selects the tracker this framework had before: the plan read on its own clock, a PI
 on the speed it has the ego at *now* and a pull towards where it has it (`speed_kp`,
 `speed_ki`, `integral_limit`, `position_gain`, `max_position_correction_mps`,
-`speed_preview_s`, `stop_distance_m`); `RoutingAction` in `follow` mode drives timed
-trajectories with it. Those keys are ignored, with a warning, for `pid`. Its
+`speed_preview_s`, `stop_distance_m`, `hold_speed_mps`); `RoutingAction` in
+`follow` mode drives timed trajectories with it. Those keys are ignored, with a warning, for `pid`. Its
 integral never takes what is asked past the plan's own envelope, the least and the
 most acceleration the plan has anywhere: a plan held under a requirement's bound is
 not tracked past it by what the integral wound up. The speed error itself still

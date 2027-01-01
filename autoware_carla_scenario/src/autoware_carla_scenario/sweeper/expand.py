@@ -2987,7 +2987,15 @@ def _route_placer(
         if timeout is not None:
             # The route's own timeout (sweep.route.timeout): its time at the
             # speeds the search gives, rounded up to a tenth of a second.
-            values[TIMEOUT_KEY] = math.ceil(timeout * 10.0) / 10.0
+            # seconds() refuses an infinite one; its tenths must be finite
+            # too, or math.ceil raises a bare OverflowError (#4608).
+            tenths = timeout * 10.0
+            if not math.isfinite(tenths):
+                raise ValueError(
+                    "sweep.route.timeout gives a match a timeout of "
+                    f"{shown(timeout)} s, too long to round to a tenth of a second"
+                )
+            values[TIMEOUT_KEY] = math.ceil(tenths) / 10.0
         hit = _excluded_key(values, excluded)
         if hit is not None:
             logger.log(

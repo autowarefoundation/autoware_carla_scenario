@@ -3,14 +3,18 @@ controllers (Autoware's pid, and time_indexed)."""
 
 from __future__ import annotations
 
+import ast
 import dataclasses
+import inspect
 import math
+import textwrap
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from autoware_carla_scenario.driver.control import (
+    _TIME_INDEXED_FIELDS,
     DRIVE,
     EMERGENCY,
     STOPPED,
@@ -998,12 +1002,16 @@ def test_an_unknown_longitudinal_controller_is_refused() -> None:
         TrajectoryFollower(ControlConfig(longitudinal_controller="mpc"))
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("speed_kp", 2.0), ("stop_distance_m", 0.8), ("hold_speed_mps", 0.3)],
+)
 def test_a_time_indexed_gain_on_the_pid_controller_is_warned_about(
-    caplog: pytest.LogCaptureFixture,
+    key: str, value: float, caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level("WARNING"):
-        ControlConfig.from_mapping({"speed_kp": 2.0})
-    assert any("speed_kp" in record.getMessage() for record in caplog.records)
+        ControlConfig.from_mapping({"longitudinal_controller": "pid", key: value})
+    assert any(key in record.getMessage() for record in caplog.records)
     caplog.clear()
     with caplog.at_level("WARNING"):
         ControlConfig.from_mapping({"speed_kp": 1.0, "kp": 2.0})
@@ -1011,6 +1019,37 @@ def test_a_time_indexed_gain_on_the_pid_controller_is_warned_about(
             {"longitudinal_controller": "time_indexed", "speed_kp": 2.0}
         )
     assert not caplog.records
+
+
+def _time_indexed_only_fields() -> set[str]:
+    """The :class:`ControlConfig` fields documented as tuning ``time_indexed`` alone:
+    those whose attribute docstring opens with ``time_indexed`` and a colon, read off
+    the class's source (attribute docstrings are not kept at run time)."""
+    (cls,) = ast.parse(textwrap.dedent(inspect.getsource(ControlConfig))).body
+    assert isinstance(cls, ast.ClassDef)
+    marked = set()
+    for field, doc in zip(cls.body, cls.body[1:]):
+        if (
+            isinstance(field, ast.AnnAssign)
+            and isinstance(field.target, ast.Name)
+            and isinstance(doc, ast.Expr)
+            and isinstance(doc.value, ast.Constant)
+            and isinstance(doc.value.value, str)
+            and doc.value.value.lstrip().startswith("``time_indexed``:")
+        ):
+            marked.add(field.target.id)
+    return marked
+
+
+def test_the_pid_warning_covers_every_time_indexed_only_field() -> None:
+    """#4612: the pid controller's warning names every field documented as
+    ``time_indexed`` only, and no other, so a new one cannot be left out."""
+    marked = _time_indexed_only_fields()
+    # The marker still finds the fields (a changed convention would find none).
+    assert {"speed_kp", "stop_distance_m", "hold_speed_mps"} <= marked
+    assert marked <= {field.name for field in dataclasses.fields(ControlConfig)}
+    assert set(_TIME_INDEXED_FIELDS) == marked
+    assert len(_TIME_INDEXED_FIELDS) == len(set(_TIME_INDEXED_FIELDS))
 
 
 # ---------------------------------------------------------------------------
