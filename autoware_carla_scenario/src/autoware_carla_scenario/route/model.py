@@ -1039,7 +1039,13 @@ class RouteTimeoutSpec:
         dwell_s: float = 0.0,
     ) -> float:
         """The timeout of a match of *segments* driven from route s *start*
-        to *end*, with *dwell_s* seconds of stops on the way."""
+        to *end*, with *dwell_s* seconds of stops on the way.
+
+        Raises:
+            ValueError: If the timeout is not finite: each setting is, but a
+                huge ``margin_s`` or a tiny speed can still make the sum (or a
+                segment's length over its speed) overflow to infinity (#4608).
+        """
         seconds = self.margin_s + dwell_s
         for segment in segments:
             length = max(0.0, min(segment.end, end) - max(segment.start, start))
@@ -1049,6 +1055,12 @@ class RouteTimeoutSpec:
                 else self.lane_speed_mps
             )
             seconds += length / speed
+        if not math.isfinite(seconds):
+            raise ValueError(
+                "sweep.route.timeout gives a match a timeout that is not "
+                f"finite ({shown(seconds)} s); lower timeout.margin_s or raise "
+                "timeout.lane_speed_mps and timeout.junction_speed_mps"
+            )
         return seconds
 
 
