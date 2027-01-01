@@ -86,6 +86,21 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
   `partitions`, `authoring.registry.is_checked`, `web_guard`, `web_origin` and
   `serve_cli.add_bind_arguments` -- is removed with them.
 
+## A sweep's distributions draw new values; the order of its keys no longer counts
+
+A case's draws were seeded with its overrides in the order the config wrote
+their keys -- the grid's keys, `sweep.bindings`, `sweep.derived` -- so the
+same sweep with two keys swapped drew other values for every case (#3356).
+The overrides are now sorted before they are hashed
+([Usage](usage.md#drawing-scalar-parameters-from-distributions)), so a sweep
+draws the same values whatever order its keys are in. A run still repeats
+from its seed, but the values every sweep's distributions draw for a seed
+(`sweep.seed`, else the run's `seed`) differ from those of earlier releases,
+and the relations' joint draws with them. Re-run a sweep whose drawn values
+you compare with earlier results. The base cases and their order are as
+before, but a `sweep.case_tags_filter` whose tags read a drawn value may keep
+other cases.
+
 ## Scenario documents read dates, `=` and `<<` as text
 
 A scenario document reads an unquoted date or date and time, such as

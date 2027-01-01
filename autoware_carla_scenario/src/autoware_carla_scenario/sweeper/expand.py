@@ -1408,7 +1408,8 @@ def _with_distribution_draws(
     encoded ODD case, which a change to the ODD's definition alone would move,
     and a route case's ``scenario.route.index`` and
     ``scenario.route.case_count``, which another match appearing or being
-    excluded would: :data:`_UNSEEDED_KEYS`, #2607) and the sample's number
+    excluded would: :data:`_UNSEEDED_KEYS`, #2607), sorted, so that the order
+    of the config's keys does not count (#3356), and the sample's number
     (:mod:`.distributions`).
 
     The keys *solver*'s relations name are drawn together, conditioned on
@@ -1445,7 +1446,10 @@ def _with_distribution_draws(
     unseeded = _UNSEEDED_KEYS | {ODD_CASE_KEY}
     cases: list[list[str]] = []
     for case in base_cases:
-        named = [o for o in case if _override_key(o) not in unseeded]
+        # Sorted: the case's overrides follow the order of the YAML's keys
+        # (the grid's, sweep.bindings', sweep.derived's), which means nothing,
+        # so a config with its keys reordered draws the same values (#3356).
+        named = sorted(o for o in case if _override_key(o) not in unseeded)
         held = (
             _relation_values(joint, [*case, *arguments], config_value, defaults)
             if joint is not None

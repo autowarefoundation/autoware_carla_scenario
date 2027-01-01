@@ -1933,7 +1933,7 @@ def test_a_sample_is_kept_when_one_of_its_cases_is() -> None:
         "odd_sample": {"count": 6, "strategy": "coverage"},
         "constraints": {gap: [{"type": "uniform", "low": 0.0, "high": 10.0}]},
         "samples": 3,
-        "seed": 4,
+        "seed": 2,
         "tags": {"near": f"{gap} < 3"},
         "case_tags_filter": ["near"],
     }

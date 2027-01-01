@@ -569,6 +569,54 @@ def test_a_route_case_keeps_its_values_whatever_other_matches_the_map_has() -> N
     assert _value(other[0], _DIST) != drawn(0, 1)
 
 
+def _draws_by_case(cases: list[list[str]], key: str) -> dict[frozenset[str], float]:
+    """Each case's value of *key*, by the case's other overrides as a set:
+    what it draws whatever order they are in."""
+    out: dict[frozenset[str], float] = {}
+    for case in cases:
+        rest = frozenset(o for o in case if not o.startswith(f"{key}="))
+        assert rest not in out
+        out[rest] = _value(case, key)
+    return out
+
+
+def test_reordering_the_grid_keys_keeps_each_cases_draws() -> None:
+    # #3356: a case's overrides were hashed in the order the YAML wrote the
+    # keys, so the same config with two keys swapped drew other values.
+    drawn = [{"type": "uniform", "low": 0.0, "high": 10.0}]
+    a = {"scenario.a": [{"type": "values", "values": [1.0, 2.0]}]}
+    b = {"scenario.b": [{"type": "values", "values": [3.0, 4.0]}]}
+    first = expand_sweep(
+        {"constraints": {**a, **b, "scenario.c": drawn}, "samples": 2, "seed": 7},
+        None,
+        scenario="s",
+    )
+    second = expand_sweep(
+        {"constraints": {**b, **a, "scenario.c": drawn}, "samples": 2, "seed": 7},
+        None,
+        scenario="s",
+    )
+    assert len(first) == len(second) == 8
+    assert sorted(first, key=sorted) != sorted(second, key=sorted)  # b's first
+    # Each case (and each of its samples) draws what it did.
+    for sample in range(2):
+        assert _draws_by_case(first[sample::2], "scenario.c") == _draws_by_case(
+            second[sample::2], "scenario.c"
+        )
+    # Pinned, so that a change to a draw's identity is deliberate.
+    assert second[0] == ["scenario.b=3", "scenario.a=1", "scenario.c=9.761555608"]
+
+
+def test_reordering_the_bindings_keeps_each_cases_draws(nishishinjuku: Any) -> None:
+    # #3356: as the grid's keys, sweep.bindings' order moved every draw.
+    ego = {"ego.spawn_s": {"type": "stop_line_offset", "offset": 15.0}}
+    npc = {"npc.spawn_s": {"type": "stop_line_offset", "offset": 5.0}}
+    first = expand_sweep(_sweep(bindings={**ego, **npc}), nishishinjuku, seed=5)
+    second = expand_sweep(_sweep(bindings={**npc, **ego}), nishishinjuku, seed=5)
+    assert first and first != second
+    assert _draws_by_case(first, _DIST) == _draws_by_case(second, _DIST)
+
+
 @pytest.mark.parametrize(
     ("sweep", "message"),
     [
