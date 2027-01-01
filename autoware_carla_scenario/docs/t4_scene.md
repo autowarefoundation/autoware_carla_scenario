@@ -178,6 +178,59 @@ export.map_resource   # t4_scene_pb2.MapResource, or None without a map
 write_t4_scene("CutInScenario.trajectory.jsonl")  # -> the two paths
 ```
 
+## A recorded scene as a scenario
+
+`scenario-document import-t4scene` writes a T4Scene as a scenario: the stack
+under test in the recorded ego's place, everyone else replayed.
+
+```bash
+# One scene, its map beside it or in the dataset holding it (else --map FILE)
+uv run scenario-document import-t4scene drive.t4scene.pb -o scenarios/drive
+
+# A scene of a dataset
+uv run scenario-document import-t4scene dataset/index.json --scene-id drive/0 -o scenarios/drive
+
+# Every closed-loop case of a t4_range_list.v1 list, a directory each
+uv run scenario-document import-t4scene dataset/lists/cases.json -o scenarios
+```
+
+It writes `document.yaml`, a copy of the scene (`recording.t4scene.pb`), the
+scene's map as Lanelet2 (`map/`) and `source.json`, which names the scene, its
+recording and the rows the scenario drives. The document names the other files
+by absolute path: import the scene again to move them. Run it as any document,
+e.g. without a simulator:
+
+```bash
+uv run python -m autoware_carla_scenario.authoring.preview scenarios/drive/document.yaml -o out
+```
+
+| In the scene | In the scenario |
+| --- | --- |
+| The `episode_start_ns:` and `episode_end_ns:` tags, or the list's `start_row` and `num_rows` | Where the recording is joined, and how long the run is; without either, the whole scene |
+| The ego's first pose and speed | Its spawn (lanelet, `s`, `t`, heading) and initial speed. The scene's pose is the rear axle's, the spawn the vehicle's middle |
+| The ego's shape | `specified_vehicle`. The vehicle it *runs* as is `--vehicle-type` |
+| The goal, else the end of the route, else the last pose | The ego's goal |
+| The other road users | A [replay](trajectory.md) of them, pedestrians included. They keep to the recording's clock and do not react to the ego |
+| The traffic lights | One signal controller, `recorded_signals`, with a phase at each recorded change. A light unseen for a while keeps its state; one never seen is off |
+| The map | The run's map. Its OpenDRIVE is [generated](maps.md#a-map-with-only-a-lanelet2-file) from it |
+
+Some of it is not carried over, and the command says so where it applies:
+
+* **The verdict.** A T4Scene says what happened, not what was right. The
+  document passes when the recorded time is over and fails on a collision. Judge
+  tags (`label:`, `difficulty:`, `ignored_track_id:`, ...) are kept in
+  `source.json` and nothing reads them.
+* **Road users that react to the ego** (a list's `"perception_mode":
+  "reproducer"`): such a case is refused.
+* **Lamps.** A CARLA light shows one colour. A green arrow is green to the
+  lanes that go its way.
+* **How tight the ego turns**, which a T4Scene does not say and the STL driver
+  (a preview's) asks for: give `--minimum-turning-radius`.
+
+What the other road users may do, which the STL driver plans against, is the
+published figures the Scenario Editor's starter uses, and for a pedestrian the
+fastest the scene has one walk. Change the document's parameters to change them.
+
 ## Sensor data
 
 A trajectory log holds no sensor data; the run's [T4 dataset](t4_dataset.md)

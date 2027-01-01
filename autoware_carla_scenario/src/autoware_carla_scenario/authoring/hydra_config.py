@@ -1019,8 +1019,7 @@ def build_map_group_config(document: ScenarioDocument) -> dict[str, Any] | None:
             # document's xodr_path is what the run reads geometry from; a run
             # that does want it installed asks with map.overwrite_xodr=true.
             "overwrite_xodr": False,
-            # As is this one: map.generate_xodr=true asks for it.
-            "generate_xodr": False,
+            "generate_xodr": map_ref.generate_xodr,
             "no_3d_model_lanelet_ids": list(map_ref.no_3d_model_lanelet_ids),
         }
     }

@@ -20,7 +20,7 @@ The package provides these CLI commands:
 | [`scenario-odd`](odd.md#checking-an-odd) | argparse | Check an ODD and show its buckets; `scenario-odd route` checks scenarios' planned routes against it on the Lanelet2 map |
 | [`scenario-coverage`](coverage.md) | argparse | Merge the coverage files of scenario runs into an ODD/scenario coverage report |
 | [`detect-no-3d-model`](#detect-no-3d-model-3d-model-detection) | argparse | Detect lanelets without a matching 3D ground model in CARLA |
-| [`scenario-document`](#scenario-document-scenario-documents) | argparse | Validate, compile or export a Scenario IR document (the [Scenario Editor](scenario_editor.md)'s YAML), or write the editor's schema |
+| [`scenario-document`](#scenario-document-scenario-documents) | argparse | Validate, compile or export a Scenario IR document (the [Scenario Editor](scenario_editor.md)'s YAML), write a [recorded T4Scene](t4_scene.md#a-recorded-scene-as-a-scenario) as one, or write the editor's schema |
 | [`scenario-agent`](coding_agents.md) | argparse | Install the scenario-writing skills into Claude Code or Codex and start the agent; needs the `agent` extra |
 | [`scenario-editor-mcp`](coding_agents.md#with-the-web-scenario-editor) | argparse | The MCP server (stdio) that connects a coding agent to the web Scenario Editor; `scenario-agent --editor` starts it; needs the `agent` extra |
 | [`scenario-hils`](hils.md) | argparse | Stream a run's ego to devices under test (CAN, GNSS, LiDAR, cameras); hilspy comes with the package (the `hils` extra adds nothing) |

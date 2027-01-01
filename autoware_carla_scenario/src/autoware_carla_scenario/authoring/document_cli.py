@@ -52,6 +52,10 @@ document means:
     Prints the Hydra scenario config the document runs as, and its own map
     group when it has one.
 
+``scenario-document import-t4scene SCENE.pb -o DIR``
+    Writes a recorded T4Scene as a scenario (:mod:`.t4scene_import`): the
+    stack under test in the recorded ego's place, everyone else replayed.
+
 ``scenario-document schema [-o PATH]``
     Writes the schema the web editor generates its forms from
     (:func:`~.editor_schema.editor_schema`), as JSON.
@@ -731,6 +735,10 @@ def build_parser() -> argparse.ArgumentParser:
     from ..ssv2.cli import add_parser as add_import_ssv2  # noqa: PLC0415
 
     add_import_ssv2(commands)
+
+    from .t4scene_import import add_parser as add_import_t4scene  # noqa: PLC0415
+
+    add_import_t4scene(commands)
     return parser
 
 

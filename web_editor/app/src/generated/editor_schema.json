@@ -1620,6 +1620,11 @@
             "default": null,
             "title": "Lanelet2 Path"
           },
+          "generate_xodr": {
+            "default": false,
+            "title": "Generate Xodr",
+            "type": "boolean"
+          },
           "no_3d_model_lanelet_ids": {
             "items": {
               "type": "integer"
