@@ -219,6 +219,12 @@ class MapConfig:
     #: (``NishishinjukuMap``'s do not, so ``map=nishishinjuku`` turns it on).
     overwrite_xodr: bool = False
 
+    #: Have roadgen convert the Lanelet2 map to the OpenDRIVE the run drives on,
+    #: for a map that has none and is no CARLA town's (``server=mini_carla``;
+    #: docs/maps.md).  :attr:`xodr_path`, and one the map ships, win over it.
+    #: Off by default: a CARLA town's OpenDRIVE is taken from CARLA.
+    generate_xodr: bool = False
+
     #: Lanelet IDs a sweep leaves out, typically lanelets without a matching
     #: 3D model in CARLA that fail to spawn on.  Nothing reads it but what
     #: names it (``${map.no_3d_model_lanelet_ids}``): the sweep constraints and

@@ -2933,7 +2933,12 @@ class ScenarioRunner:
                                     action.label, arrival
                                 )
                             for entity, actor_id in action.take_spawns():
-                                trajectory.record_spawn(action.label, entity, actor_id)
+                                trajectory.record_spawn(
+                                    action.label,
+                                    entity,
+                                    actor_id,
+                                    action.recorded_track(entity),
+                                )
                             for entity, actor_id in action.take_despawns():
                                 trajectory.record_despawn(
                                     action.label, entity, actor_id

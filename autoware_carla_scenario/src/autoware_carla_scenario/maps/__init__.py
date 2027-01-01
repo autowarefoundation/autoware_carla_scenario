@@ -22,7 +22,7 @@ cannot vouch for, so a pinned source is always cloned::
 A map that is on this machine but in no repository is read in place with
 :func:`resolve_directory` -- ``map.directory`` in a config.
 
-Nothing here imports CARLA or Lanelet2, so the editor can use it.
+Nothing here imports CARLA or Lanelet2 on import, so the editor can use it.
 """
 
 from __future__ import annotations

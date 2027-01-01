@@ -20,7 +20,7 @@ The package provides these CLI commands:
 | [`scenario-odd`](odd.md#checking-an-odd) | argparse | Check an ODD and show its buckets; `scenario-odd route` checks scenarios' planned routes against it on the Lanelet2 map |
 | [`scenario-coverage`](coverage.md) | argparse | Merge the coverage files of scenario runs into an ODD/scenario coverage report |
 | [`detect-no-3d-model`](#detect-no-3d-model-3d-model-detection) | argparse | Detect lanelets without a matching 3D ground model in CARLA |
-| [`scenario-document`](#scenario-document-scenario-documents) | argparse | Validate, compile or export a Scenario IR document (the [Scenario Editor](scenario_editor.md)'s YAML), or write the editor's schema |
+| [`scenario-document`](#scenario-document-scenario-documents) | argparse | Validate, compile or export a Scenario IR document (the [Scenario Editor](scenario_editor.md)'s YAML), write a [recorded T4Scene](t4_scene.md#a-recorded-scene-as-a-scenario) as one or its runs [back](t4_scene.md#a-run-back-beside-its-recording) for judging, or write the editor's schema |
 | [`scenario-agent`](coding_agents.md) | argparse | Install the scenario-writing skills into Claude Code or Codex and start the agent; needs the `agent` extra |
 | [`scenario-editor-mcp`](coding_agents.md#with-the-web-scenario-editor) | argparse | The MCP server (stdio) that connects a coding agent to the web Scenario Editor; `scenario-agent --editor` starts it; needs the `agent` extra |
 | [`scenario-hils`](hils.md) | argparse | Stream a run's ego to devices under test (CAN, GNSS, LiDAR, cameras); hilspy comes with the package (the `hils` extra adds nothing) |
@@ -2167,6 +2167,7 @@ path holds a log.
 | `map.lanelet2_path` | str \| null | `null` | Path to Lanelet2 .osm file (required for lanelet-based spawn) |
 | `map.projector_type` | str \| null | `null` | Projection the Lanelet2 map is read with (`mgrs`, `utm`, `local_xy`, `local_cartesian` or `transverse_mercator`). If `null`, taken from the map's `map_projector_info.yaml` |
 | `map.overwrite_xodr` | bool | `false` | Install `map.xodr_path` into the CARLA asset named by `<MAP_NAME>_PATH` before loading the map, replacing CARLA's own road network (`map=nishishinjuku` turns it on). The installed file stays overwritten after the run; its original is kept as `<file>.orig` ([maps.md](maps.md#opendrive-comes-from-carla)) |
+| `map.generate_xodr` | bool | `false` | Convert the Lanelet2 map to OpenDRIVE with roadgen when neither `map.xodr_path` nor the map gives one, for a map that is no CARLA town's; run it with `server=mini_carla` ([maps.md](maps.md#a-map-with-only-a-lanelet2-file)) |
 | `map.no_3d_model_lanelet_ids` | list[int] | `[]` | Lanelet IDs to exclude from sweeps (no ground geometry) |
 | `map.pack` | str \| null | `null` | CARLA content pack the map is mounted from: `OWNER/REPO/PACK[@VERSION]`, or `OWNER/REPO` to take the newest pack providing `map.name`, with `hf:` before either for a pack repository on Hugging Face. Its Lanelet2 map and OpenDRIVE are read, and it is installed and mounted on the server before the map loads ([content_packs.md](content_packs.md)). `map.directory` wins over it; it wins over `map.source` |
 | `map.pack_sha256` | str \| null | `null` | Pins `map.pack` to one artifact by its SHA-256 |

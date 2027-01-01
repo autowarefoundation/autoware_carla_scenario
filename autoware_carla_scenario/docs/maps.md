@@ -554,6 +554,44 @@ them, and the run warns that they disagree -- the map is still read in the
 right place. A Lanelet2 map given with `map.lanelet2_path` still needs a
 readable geoReference: without one, the run is refused.
 
+## A map with only a Lanelet2 file
+
+An HD map recorded for Autoware is usually a Lanelet2 map and nothing else. Of a
+CARLA town, its OpenDRIVE is [taken from CARLA](#opendrive-comes-from-carla). Of
+anywhere else there is none to take, and `map.generate_xodr` has roadgen convert
+the Lanelet2 map to one:
+
+```bash
+uv run scenario scenario=my_scenario/default server=mini_carla \
+  map.name=MyCity map.directory=/path/to/my_city map.generate_xodr=true
+```
+
+[mini-carla](mini_carla.md#maps) then drives on it under `map.name`. It is off by
+default because a town's map looks the same and should keep the town's roads.
+`map.xodr_path`, and an `.xodr` the map ships, win over it; one captured from
+CARLA does not. CARLA itself is not given the roads: it has no meshes for them.
+The run there loads `map.name` and reads the converted file as it would
+`map.xodr_path`.
+
+The map is converted once, in a second or two for a city district, under the
+cache's `.derived/opendrive_from_lanelet2/<hash>/<map.name>.xodr`. The hash is of
+the map's content, how it is read, and roadgen's version. It lines up with the
+Lanelet2 map whatever its projection: an `MGRS` or `LocalCartesianUTM` map by the
+`geoReference` roadgen writes, any other in the map's own frame. A
+`LocalCartesian` or `TransverseMercator` map needs the `map_origin` of its
+`map_projector_info.yaml`.
+
+What the OpenDRIVE does not say as the Lanelet2 map does is logged as a warning
+when it is converted. Know that:
+
+- crosswalks, walkways and signs other than stop signs are left out of the
+  OpenDRIVE (the framework still reads them from the Lanelet2 map);
+- a road's lanes end square to it, so lanelets with skewed ends are moved there;
+- one CARLA light can stand for several regulatory elements of the Lanelet2 map,
+  such as a through lane's and a turning lane's: they cannot show different
+  colours;
+- a map with no two-way road is read as driving on the right.
+
 ## In the library
 
 ### Selecting a published map

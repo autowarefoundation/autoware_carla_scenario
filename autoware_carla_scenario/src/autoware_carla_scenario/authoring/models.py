@@ -1657,6 +1657,9 @@ class MapRef(_Node):
     directory: Optional[str] = None
     xodr_path: Optional[str] = None
     lanelet2_path: Optional[str] = None
+    #: Have the OpenDRIVE generated from the Lanelet2 map when the map has none:
+    #: the framework's ``map.generate_xodr``.
+    generate_xodr: bool = False
     no_3d_model_lanelet_ids: list[int] = Field(default_factory=list)
     #: Which signals move together on this road, and which movements conflict.
     #: Map data: the same on every scenario that runs here.
@@ -3382,7 +3385,8 @@ class ScenarioDocument(_Node):
         before routes existed; a route search leaves its unset bounds out.
         Likewise a document with no gate, and a gate its unset thresholds,
         and a document with no parameters or no sweep or no invalid
-        conditions, an entity with no colour or no specified vehicle, and an
+        conditions, an entity with no colour or no specified vehicle, a
+        map whose OpenDRIVE is not generated, and an
         entity or an action that is ``enabled`` (the default):
         a document written before
         they existed dumps (and digests) as it did.
@@ -3408,6 +3412,8 @@ class ScenarioDocument(_Node):
                     for key in KIND_MODEL_FIELDS:
                         if option.get(key) is None:
                             option.pop(key, None)
+        if out["map"].get("generate_xodr") is False:
+            out["map"].pop("generate_xodr")
         for action in out["actions"]:
             if action.get("enabled") is True:
                 action.pop("enabled")
