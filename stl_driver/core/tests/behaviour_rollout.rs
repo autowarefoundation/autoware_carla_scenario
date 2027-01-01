@@ -1100,11 +1100,19 @@ fn the_route_table_covers_any_plan_the_optimizer_can_produce() {
         &inputs,
         &config,
     );
-    let travelled = signal
-        .column(col::PROGRESS_SLACK)
+    // From its speeds: `progress_slack` reads no further than the target
+    // speed allows.
+    let dt = config.horizon.step_s;
+    let mut before = inputs.speed0_mps;
+    let travelled: f64 = signal
+        .column(col::SPEED)
         .iter()
-        .map(|s| s + inputs.progress_target_m)
-        .fold(f64::NEG_INFINITY, f64::max);
+        .map(|speed| {
+            let step = 0.5 * (before + speed) * dt;
+            before = *speed;
+            step
+        })
+        .sum();
     let table_length = (inputs.route_xy.len() - 1) as f64 * inputs.route_ds;
     assert!(inputs.station0_m + travelled < table_length);
 }
@@ -1885,4 +1893,47 @@ fn a_path_outside_a_bend_brakes_as_it_was_paced() {
         assert!(paced.worst_mean >= lowest - 0.05, "{}", paced.worst_mean);
         assert!(paced.worst_step >= stepped.worst_step);
     }
+}
+
+/// `makes_progress` pays for no distance past what the target speed allows
+/// (#3631): from the target, a plan speeding up reads no more progress than
+/// one holding it; from above a lower limit, a plan staying fast reads no
+/// more than one slowing down to it more gently than the speed reference
+/// does. A plan falling short still reads short.
+#[test]
+fn progress_is_paid_for_no_further_than_the_target_speed_allows() {
+    let cfg = config();
+    let progress = |params: &Params, inputs: &RolloutInputs| {
+        *rollout(params, inputs, &cfg)
+            .column(col::PROGRESS_SLACK)
+            .last()
+            .unwrap()
+    };
+    let duration = cfg.horizon.duration_s();
+
+    // At the target, and no reference: the target's distance.
+    let mut at_target = Scenario::at(4.0).inputs(&cfg);
+    at_target.speed_limit_mps = 4.0;
+    at_target.progress_target_m = cfg.paced_progress_target_m(4.0, 4.0);
+    let ceiling = rollout::progress_ceiling_m(&at_target, &cfg);
+    assert!((ceiling - 4.0 * duration).abs() < 1e-9, "{ceiling}");
+    let held = progress(&HOLD, &at_target);
+    let faster = progress(&constant_accel(1.0, 0.0), &at_target);
+    let slower = progress(&constant_accel(-0.5, 0.0), &at_target);
+    assert!(held > 0.0, "{held}");
+    assert!((faster - held).abs() < 1e-3, "{faster} vs {held}");
+    assert!(slower < held - 0.5, "{slower} vs {held}");
+
+    // From 12 m/s above a limit of 2: the reference's slow-down.
+    let mut above = Scenario::at(12.0).inputs(&cfg);
+    above.speed_limit_mps = 2.0;
+    above.progress_target_m = cfg.paced_progress_target_m(2.0, 12.0);
+    above.speed_reference_mps = speed_reference(&above, &cfg);
+    let ceiling = rollout::progress_ceiling_m(&above, &cfg);
+    assert!(ceiling > 2.0 * duration + 1.0, "{ceiling}");
+    let stays = progress(&HOLD, &above);
+    let eases = progress(&constant_accel(-0.5, 0.0), &above);
+    assert!((stays - eases).abs() < 1e-3, "{stays} vs {eases}");
+    let surplus = ceiling - above.progress_target_m;
+    assert!((stays - saturate(surplus, cfg.limits.saturation_m)).abs() < 1e-6);
 }

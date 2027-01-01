@@ -1544,3 +1544,97 @@ fn a_car_goes_round_a_pedestrian_at_the_kerb() {
     assert!(run.final_x > ped.xy[0] + 10.0, "never got by: {run:?}");
     assert!(run.nearest >= 1.0 - 1e-6, "passed too close: {run:?}");
 }
+
+/// A run on an empty straight under a `posted` limit, from `v0`, the runtime
+/// setting the ego a velocity limit of `before` until `drop_s`, then
+/// `after` (`None`: none set); the ego's speed each step.
+fn under_a_velocity_limit(
+    v0: f64,
+    posted: f64,
+    before: Option<f64>,
+    after: Option<f64>,
+    drop_s: f64,
+    steps: usize,
+) -> Vec<f64> {
+    let mut driver = StlDriver::new(common::ego_config()).unwrap();
+    let mut world = World::new();
+    world.speed = v0;
+    world.lead_x = None;
+    world.green_at_s = 0.0;
+    world.stop_line_x = 1e6;
+    world.speed_limit = posted;
+    let mut speeds = Vec::with_capacity(steps);
+    for _ in 0..steps {
+        let mut input = world.input();
+        // 200 m of road ahead, as the runtime walks it.
+        let start = (world.x / 2.0).floor() * 2.0;
+        input.route = (0..100)
+            .map(|i| [start + i as f64 * 2.0, 0.0, 0.0])
+            .collect();
+        input.traffic_light = None;
+        input.velocity_limit_mps = if world.time_s() < drop_s - 1e-9 {
+            before
+        } else {
+            after
+        };
+        let output = driver.step(&input);
+        world.advance(&output);
+        speeds.push(world.speed);
+    }
+    speeds
+}
+
+/// Over its last `n` steps, the least and the most of `speeds`.
+fn settled(speeds: &[f64], n: usize) -> (f64, f64) {
+    let tail = &speeds[speeds.len() - n..];
+    (
+        tail.iter().copied().fold(f64::INFINITY, f64::min),
+        tail.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+    )
+}
+
+/// A low velocity limit holds within `speed_limit`'s tolerance whichever
+/// side the ego comes to it from (#3631). From 12 m/s to a limit of 2 it
+/// settled at about 3 m/s, and from rest about 3.1: `makes_progress` paid
+/// for distance past what the limit allows, worth more than `speed_limit`
+/// charged for the speed it took. At each limit, it still makes progress.
+#[test]
+fn a_low_velocity_limit_holds_from_above_and_from_below() {
+    let tolerance = StlDriverConfig::default().limits.speed_tolerance_mps;
+    for limit in [1.0, 2.0, 3.0, 5.0] {
+        let cases = [
+            (
+                "from above",
+                under_a_velocity_limit(12.0, 20.0, Some(12.0), Some(limit), 5.0, 250),
+            ),
+            (
+                "from rest",
+                under_a_velocity_limit(0.0, 20.0, Some(limit), Some(limit), 0.0, 250),
+            ),
+        ];
+        for (side, speeds) in cases {
+            let (low, high) = settled(&speeds, 50);
+            assert!(
+                high <= limit + tolerance,
+                "{side} to {limit} m/s: settled up to {high} m/s"
+            );
+            assert!(
+                low >= limit - tolerance,
+                "{side} to {limit} m/s: settled down to {low} m/s"
+            );
+        }
+    }
+}
+
+/// A velocity limit above the cruise speed is driven to and held
+/// (`test_it_drives_to_a_velocity_limit_above_its_cruise_and_holds_it` in
+/// the Python suite): not paying for speed past the target kept it from
+/// getting there no later than the Python test asks.
+#[test]
+fn a_velocity_limit_above_the_cruise_is_driven_to_and_held() {
+    let speeds = under_a_velocity_limit(0.0, 8.33, Some(19.44), Some(19.44), 0.0, 150);
+    let held = &speeds[110..];
+    let tolerance = StlDriverConfig::default().limits.speed_tolerance_mps;
+    assert!(held.iter().all(|s| *s > 0.97 * 19.44), "{held:?}");
+    assert!(held.iter().all(|s| *s < 19.44 + tolerance), "{held:?}");
+}

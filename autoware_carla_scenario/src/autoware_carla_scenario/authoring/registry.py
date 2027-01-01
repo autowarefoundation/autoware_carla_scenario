@@ -755,7 +755,7 @@ def _coordinate_system_field(route: bool = False) -> FieldSpec:
             "it (Component: longitudinal or lateral), following it through a "
             "turn: whether a road user crossing the road the route turns into "
             "is in the ego's way, and ahead of it.  It needs the scenario's "
-            "route."
+            "route search."
         )
     return FieldSpec(
         name="measure",
@@ -833,7 +833,7 @@ def _tolerance_field(unit: str, example: str) -> FieldSpec:
     )
 
 
-def _edge_to_edge_field() -> FieldSpec:
+def _edge_to_edge_field(along_road: bool = False) -> FieldSpec:
     """Return the bounding-box-versus-centres switch.
 
     Shared because the choice means the same thing wherever a distance is
@@ -845,7 +845,16 @@ def _edge_to_edge_field() -> FieldSpec:
     measurement runs *between*, so as a bare boolean it tells a reader nothing
     about bounding boxes; the mapping belongs in the transpiler, next to the
     other names it translates, rather than in the vocabulary an author reads.
+
+    *along_road* says the condition measures between the boxes along the road
+    too (an entity distance's, #4661); a time to collision does not.
     """
+    road = (
+        "  Along the road, each box's reach along the way the subject faces "
+        "comes off."
+        if along_road
+        else "  It cannot be combined with measuring along the road."
+    )
     return FieldSpec(
         name="edge_to_edge",
         label="Between bounding boxes",
@@ -856,8 +865,7 @@ def _edge_to_edge_field() -> FieldSpec:
             "Measure between the vehicles' bounding boxes rather than between "
             "their centres.  The difference is about a vehicle length, which "
             "matters most where the answer is a handful of seconds.  This is "
-            "OpenSCENARIO's freespace, and it cannot be combined with "
-            "measuring along the road."
+            "OpenSCENARIO's freespace." + road
         ),
     )
 
@@ -4992,7 +5000,7 @@ register_condition_spec(
                     "Across the subject component."
                 ),
             ),
-            _edge_to_edge_field(),
+            _edge_to_edge_field(along_road=True),
             FieldSpec(
                 name="signed",
                 label="Ahead (+) or behind (-)",

@@ -1,5 +1,34 @@
 # Migrating
 
+## An ssv2 import's vehicle_info turns the ego as Autoware's vehicle model
+
+`--vehicle-info` (the ssv2 import's `vehicle_info` option) used to give the
+ego's `specified_vehicle.minimum_turning_radius_m` as
+`wheel_base / sin(max_steer_angle)`, the front axle's centre's circle, which a
+preview reads as the outer front wheel's. It is now the outer front wheel's
+centre's, with the rear axle's centre on a circle of
+`wheel_base / tan(max_steer_angle)`, as Autoware's bicycle model steers, so a
+preview's driver turns as tight as Autoware's vehicle model and no tighter
+(#4644). `import-t4scene` takes the same file (`--vehicle-info`).
+
+- **Re-import** an ssv2 scenario imported with a `vehicle_info` to get the
+  new radius; one imported before keeps the old, tighter-driven number.
+
+## An entity distance along the road can be measured between the boxes
+
+`entity_distance` with `measure: lane` and `edge_to_edge: true`
+(`EntityDistanceCondition(coordinate_system=LANE, edge_to_edge=True)`) used to
+be refused, by the validator and when the condition was built. It is now
+measured: the distance along the road less each box's reach along the way the
+subject faces, zero while the two overlap, keeping its side with `signed`, as
+`relative_clearance`'s `free_space` measures it. An ssv2 free-space
+`RelativeDistanceCondition` in the `lane` coordinate system, which imported as
+a card that did not validate, now imports as one that runs (#4661).
+
+- **Nothing to change** in a document that validated before: the combination
+  was never accepted. A `ttc` along the road is still measured between the
+  centres, and `edge_to_edge` with it is still refused.
+
 ## To 37.0.0: a crash report is sent as an outline
 
 With `SCENARIO_CRASH_REPORT_DSN` set, a crash report used to be sent whole,
@@ -99,14 +128,38 @@ whatever order the sweep's keys are in. The samples drawn for a seed are as
 before, and so is the order the cases run in (a `sweep.case_index` still
 picks the same case), but a sweep whose cases are not written in that order
 -- a grid whose first key is not the first in sorted order, or whose values
-are not ascending -- pairs them otherwise.
+are not ascending -- pairs them otherwise. That is most sweeps that combine a grid with lanelet
+cases or route matches: their `ego.*` overrides sort before `scenario.*`, so
+the canonical order groups them by lanelet or spawn rather than by grid
+combination.
 
 - **`count` short of the cases**: the cases that run are the first in the
   canonical order, in the order the sweep writes them.
 - **Where the map decides some of the ODD's attributes**: a drawn case that
   fits several cases equally well takes the first of them in the canonical
   order.
-- Re-run a sweep whose pairs you compare with earlier results.
+- Re-run a sweep whose pairs you compare with earlier results. Don't
+  `--resume-from` a batch started before the upgrade into a new directory: it
+  goes by case index alone, so it would mix the two pairings
+  (`--resume-into` compares each case's overrides and refuses).
+
+## The STL driver holds a low velocity limit from above
+
+`stl_driver`'s `makes_progress` no longer pays for distance past what the
+target speed allows: holding it over the horizon, or, above it, slowing down
+to it as `speed_limit`'s reference does (`stl_driver/docs/RULES.md`,
+`makes_progress`; #3631). Under a low velocity limit -- a `set_speed` card's
+`velocity_limit_mps` -- the ego used to settle about 1 m/s over it, from
+either side: at 2 m/s, about 3 m/s from 12 m/s and 3.1
+from rest (in the core's closed loop). It now settles within the 0.5 m/s
+tolerance from either side.
+
+- **A run with a `set_speed` card** drives nearer the speed set, and, at a
+  low one, reaches a given point later; a criterion timed on the old, faster ego
+  may need its time loosened.
+- **Cruising with no velocity limit** is unchanged: the distance asked for
+  there leaves the surplus saturated well within what the target allows.
+  No setting changed.
 
 ## The road ahead along the ego's lane ends at the horizon, one point more
 

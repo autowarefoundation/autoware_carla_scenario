@@ -268,7 +268,9 @@ def expand_sweep(
 
     With ``sweep.odd_sample``, ``count`` cases are drawn from the ODD
     (``odd_sample.odd``, else *odd*, the run's) and each is given a lanelet
-    case or route match -- in turn unless the map decides some of the ODD's
+    case or route match -- in turn, in the canonical order of
+    :func:`_canonical_order` (the order the keys are written in does not
+    matter, #4623), unless the map decides some of the ODD's
     attributes (docs/odd.md, "The road a case is on"): then each is put on a
     case in the buckets it drew, so a case may run more than once or not at
     all -- or none, when the sweep has neither. Without a ``count``, one case

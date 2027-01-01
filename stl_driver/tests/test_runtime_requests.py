@@ -160,9 +160,13 @@ def test_a_velocity_limit_dropped_below_the_speed_slows_the_ego(limit):
         # pays for no distance.
         assert speeds[160:].max() <= 0.05
     else:
-        # Loose on purpose: above a low limit the ego settles about 1 m/s over
-        # the tolerance, the balance with `makes_progress` tracked in #3631.
+        # Slowing down to 2 takes longer: about 7 s at the pace, the ramps
+        # in. Settled, it holds within the tolerance: `makes_progress` pays
+        # for no distance past what the limit allows, so nothing buys the
+        # speed over it (#3631; the core's
+        # `a_low_velocity_limit_holds_from_above_and_from_below`).
         assert speeds[160:].max() < limit + 2.0
+        assert speeds[200:].max() < limit + STLDriverConfig().limits.speed_tolerance_mps
 
 
 @pytest.mark.slow

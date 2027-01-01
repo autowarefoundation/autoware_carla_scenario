@@ -38,7 +38,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 import numpy as np
 import numpy.typing as npt
@@ -59,6 +59,7 @@ if TYPE_CHECKING:
         SignalControllerRef,
         SpawnSpec,
     )
+    from .vehicle_info import VehicleInfo
 
 logger = logging.getLogger(__name__)
 
@@ -156,6 +157,7 @@ def import_t4_scene(
     document_id: Optional[str] = None,
     vehicle_type: str = DEFAULT_VEHICLE_TYPE,
     minimum_turning_radius_m: Optional[float] = None,
+    vehicle_info: Union[str, Path, Mapping[str, Any], None] = None,
 ) -> ImportedScene:
     """Write *case* as a scenario into *output_dir*.
 
@@ -168,12 +170,20 @@ def import_t4_scene(
         document_id: The scenario's id; the scene's, in snake case, without one.
         vehicle_type: The CARLA blueprint the ego runs as.
         minimum_turning_radius_m: How tight the ego turns, which no T4Scene says.
+        vehicle_info: The recorded vehicle's Autoware description (a
+            ``vehicle_info.param.yaml``, or its parameters): its
+            ``wheel_base``, ``wheel_tread`` and ``max_steer_angle`` give the
+            ego's turning radius where *minimum_turning_radius_m* does not,
+            and its track (:func:`~.vehicle_info.read_vehicle_info`).
 
     Raises:
         T4SceneImportError: If the scene lacks what a scenario needs, its map is
             not found, or its recorded frames are to be shown by where the ego is
             (the ``reproducer`` mode) and not by the clock, as a replay's are.
-        FileNotFoundError: If the scene or *map_path* does not exist.
+        ValueError: If *vehicle_info* lacks a usable ``wheel_base``,
+            ``wheel_tread`` or ``max_steer_angle``.
+        FileNotFoundError: If the scene, *map_path* or *vehicle_info* does not
+            exist.
     """
     from t4scene import T4Scene  # noqa: PLC0415
     from t4scene.protobuf import t4_scene_pb2  # noqa: PLC0415
@@ -183,7 +193,9 @@ def import_t4_scene(
 
     from ..replay import load_recording  # noqa: PLC0415
     from .persistence import save_document  # noqa: PLC0415
+    from .vehicle_info import read_vehicle_info  # noqa: PLC0415
 
+    described = None if vehicle_info is None else read_vehicle_info(vehicle_info)
     scene_path = Path(case.path)
     if case.perception_mode not in (None, "replayer"):
         raise T4SceneImportError(
@@ -213,6 +225,7 @@ def import_t4_scene(
         document_id=document_id,
         vehicle_type=vehicle_type,
         minimum_turning_radius_m=minimum_turning_radius_m,
+        described=described,
     )
 
     output = Path(output_dir).expanduser().resolve()
@@ -417,6 +430,65 @@ def _map_data(scene: "T4Scene") -> "MapData":
     return scene.map
 
 
+#: How far the scene's wheelbase may be from the vehicle_info's before the
+#: import says the two describe different vehicles (m).
+_WHEELBASE_TOLERANCE_M = 0.01
+
+
+def _turning_radius(
+    wheelbase: Optional[float],
+    given: Optional[float],
+    described: Optional["VehicleInfo"],
+    notes: list[str],
+) -> Optional[float]:
+    """How tight the ego turns, which no T4Scene says, and a note of where the
+    number came from: *given* (``--minimum-turning-radius``), else the
+    vehicle description's (*described*, ``--vehicle-info``), else none.
+
+    The description's steering angle is applied to the recorded
+    *wheelbase*, where the scene gives one, and its track, so that the
+    document describes one vehicle: the recorded one, steering as the
+    description says.
+
+    A fixed default per kind of vehicle, or the tightest turn the recording
+    takes, would be a guess (the tightest turn taken is not the tightest
+    possible), so neither stands in (#4644)."""
+    from .vehicle_info import turning_radius_m  # noqa: PLC0415
+
+    if given is not None:
+        notes.append(
+            f"the ego turns no tighter than {given} m, as --minimum-turning-radius "
+            "says" + (" (over the vehicle_info's)" if described is not None else "")
+        )
+        return given
+    if described is None:
+        notes.append(
+            "how tight the ego turns is not in a T4Scene, and the STL driver (a "
+            "preview's) asks for it: give --vehicle-info (the vehicle's "
+            "vehicle_info.param.yaml) or --minimum-turning-radius"
+        )
+        return None
+    if wheelbase is None:
+        wheelbase = described.wheelbase_m
+    elif abs(wheelbase - described.wheelbase_m) > _WHEELBASE_TOLERANCE_M:
+        notes.append(
+            f"the vehicle_info's wheelbase, {described.wheelbase_m} m, differs "
+            f"from the scene's, {wheelbase} m: its steering angle is applied to "
+            "the scene's wheelbase"
+        )
+    radius = round(
+        turning_radius_m(
+            wheelbase, described.wheel_tread_m, described.max_steer_angle_rad
+        ),
+        3,
+    )
+    notes.append(
+        f"the ego turns no tighter than {radius} m, from the vehicle_info's "
+        "max_steer_angle and wheel_tread"
+    )
+    return radius
+
+
 def _osm(scene: "T4Scene") -> bytes:
     """The scene's map as a Lanelet2 file in the scene's ``map`` frame."""
     from t4scene.protobuf import MapResourceStore  # noqa: PLC0415
@@ -438,6 +510,7 @@ def _document(
     document_id: Optional[str],
     vehicle_type: str,
     minimum_turning_radius_m: Optional[float],
+    described: Optional["VehicleInfo"],
 ) -> "ScenarioDocument":
     from .models import (  # noqa: PLC0415
         ActionNode,
@@ -474,11 +547,8 @@ def _document(
     goal = _goal(scene, lanelet_map, poses, window, ahead, route)
     if goal is None:
         notes.append("the ego has no goal: it ends on no lane of the map")
-    if minimum_turning_radius_m is None:
-        notes.append(
-            "how tight the ego turns is not in a T4Scene, and the STL driver (a "
-            "preview's) asks for it: give --minimum-turning-radius"
-        )
+    wheelbase = None if shape.wheel_base is None else float(shape.wheel_base)
+    radius = _turning_radius(wheelbase, minimum_turning_radius_m, described, notes)
 
     ignored = sorted(
         t.partition(":")[2]
@@ -520,11 +590,14 @@ def _document(
                     length_m=float(length),
                     width_m=float(width),
                     wheelbase_m=(
-                        float(shape.wheel_base)
-                        if shape.wheel_base is not None
-                        else None
+                        wheelbase
+                        if wheelbase is not None or described is None
+                        else described.wheelbase_m
                     ),
-                    minimum_turning_radius_m=minimum_turning_radius_m,
+                    wheel_tread_m=(
+                        None if described is None else described.wheel_tread_m
+                    ),
+                    minimum_turning_radius_m=radius,
                 ),
             )
         ],
@@ -1059,7 +1132,15 @@ def add_parser(commands: Any) -> None:
         type=_positive,
         metavar="METRES",
         help="how tight the ego turns, which a T4Scene does not say and the STL "
-        "driver asks for",
+        "driver asks for (default: --vehicle-info's)",
+    )
+    parser.add_argument(
+        "--vehicle-info",
+        type=Path,
+        metavar="YAML",
+        help="the recorded vehicle's Autoware vehicle_info.param.yaml: its "
+        "wheel_base, wheel_tread and max_steer_angle give the ego's track and how "
+        "tight it turns",
     )
     parser.set_defaults(handler=_run)
 
@@ -1072,6 +1153,11 @@ def _run(args: argparse.Namespace) -> int:
                 f"--id names one scenario, and {args.scene} has {len(cases)} cases"
             )
         names = [args.id] if len(cases) == 1 else _case_names(cases)
+        vehicle_info = None
+        if args.vehicle_info is not None:
+            from .vehicle_info import load_vehicle_info  # noqa: PLC0415
+
+            vehicle_info = load_vehicle_info(args.vehicle_info)
     except (ValueError, OSError) as error:
         print(f"Error: {error}", file=sys.stderr)  # noqa: T201
         return 1
@@ -1079,7 +1165,7 @@ def _run(args: argparse.Namespace) -> int:
     for case, name in zip(cases, names):
         output = args.output if len(cases) == 1 else args.output / str(name)
         try:
-            written = _import_one(case, output, name, args)
+            written = _import_one(case, output, name, args, vehicle_info)
         except (ValueError, OSError) as error:
             print(f"Error: {error}", file=sys.stderr)  # noqa: T201
             written = False
@@ -1114,9 +1200,14 @@ def _case_names(cases: Sequence[SceneCase]) -> list[str]:
 
 
 def _import_one(
-    case: SceneCase, output: Path, name: Optional[str], args: argparse.Namespace
+    case: SceneCase,
+    output: Path,
+    name: Optional[str],
+    args: argparse.Namespace,
+    vehicle_info: Optional[Mapping[str, Any]],
 ) -> bool:
-    """Import *case* and say how it went; whether its document is valid."""
+    """Import *case* and say how it went; whether its document is valid.
+    *vehicle_info* is ``--vehicle-info``'s parameters, read once."""
     from .persistence import load_document  # noqa: PLC0415
     from .validator import validate_document  # noqa: PLC0415
 
@@ -1127,6 +1218,7 @@ def _import_one(
         document_id=name,
         vehicle_type=args.vehicle_type,
         minimum_turning_radius_m=args.minimum_turning_radius,
+        vehicle_info=vehicle_info,
     )
     for note in imported.notes:
         print(f"note: {note}", file=sys.stderr)  # noqa: T201

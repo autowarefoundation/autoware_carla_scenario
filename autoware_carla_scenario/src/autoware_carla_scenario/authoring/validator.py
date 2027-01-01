@@ -2145,8 +2145,9 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
     one looks at one (a route pose or a lanelet: lanelet 0 is the empty field); an Entity Distance's signed
     distance is ahead or behind along the road, so it is measured in the lane
     frame.  Along the road, a distance is one-dimensional (no lateral
-    component) and neither it nor a TTC can be taken between bounding boxes
-    (#1097).  All are refused when the condition is built, at setup."""
+    component), and a TTC cannot be taken between bounding boxes (#1097; an
+    Entity Distance can, #4661).  All are refused when the condition is
+    built, at setup."""
     if node.type == "temporary_stop" and _value(node, "stop_lanelets") in (
         None,
         [],
@@ -2206,14 +2207,15 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
             node.id,
         )
     if (
-        node.type in ("entity_distance", "ttc")
+        node.type == "ttc"
         and in_lane
         and read_bool(_value(node, "edge_to_edge")) is True
     ):
         out.error(
             f"{path}.edge_to_edge",
-            "Between bounding boxes cannot be measured along the road: "
-            "measure in a straight line, or clear Between bounding boxes.",
+            "A time to collision between bounding boxes cannot be measured "
+            "along the road: measure in a straight line, or clear Between "
+            "bounding boxes.",
             node.id,
         )
 
@@ -4718,7 +4720,8 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
     is only known when it runs.  Every route vertex and ``route_progress``
     condition needs a route search to be measured on, and every anchor and
     junction index they name has to exist in its pattern -- which, unlike the
-    map, is known here.
+    map, is known here.  So does an ``entity_distance`` along the route
+    (``measure: route``).
     """
     route = document.route
     segments = len(route.segments) if route is not None else 0
@@ -4928,6 +4931,22 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 node.id,
                 node.params.get("route_pose"),
                 "A route pose is",
+            )
+        # Along the route, an entity distance projects both onto the route's
+        # reference line, which a run without a route search has none of: it
+        # would raise on its first check (#4662).
+        if (
+            route is None
+            and node.type == "entity_distance"
+            and str(_value(node, "measure")) == "route"
+        ):
+            out.error(
+                f"{path}.measure",
+                "An entity distance along the route is measured on the "
+                "scenario's route, and this scenario has no route search: "
+                "measure in a straight line or along the road, or add a route "
+                "search.",
+                node.id,
             )
 
     # A route arrival time measures its point the way route progress does.

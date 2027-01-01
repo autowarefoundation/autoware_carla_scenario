@@ -60,13 +60,12 @@ from typing import (
     Union,
 )
 
-import yaml
-
 from ..action_state import ActionState
 from ..authoring.road_user_bounds import (
     EGO_DECEL_PARAMETER,
     EGO_PACE_DECEL_PARAMETER,
 )
+from ..authoring.vehicle_info import vehicle_info_axles as _vehicle_info_axles
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG
 from .tree import (
@@ -204,46 +203,6 @@ def _lane_offset_given(position: Optional[Node], values: Any) -> bool:
     if kind not in ("LanePosition", "RelativeLanePosition"):
         return False
     return bool(values.number(attr(body, "offset", "0")) != 0)
-
-
-def _vehicle_info_axles(info: Union[str, Path, Mapping[str, Any]]) -> dict[str, float]:
-    """The wheelbase, track and turning radius an Autoware ``vehicle_info``
-    (a ``vehicle_info.param.yaml``, or its parameters) gives, as
-    :class:`~..authoring.models.SpecifiedVehicle` fields.
-
-    Raises:
-        ValueError: It lacks ``wheel_base``, ``wheel_tread`` or
-            ``max_steer_angle``, or one is out of range.
-    """
-    if not isinstance(info, Mapping):
-        loaded = yaml.safe_load(Path(info).read_text(encoding="utf-8"))
-        info = loaded if isinstance(loaded, Mapping) else {}
-    params: Mapping[str, Any] = info
-    # A ROS 2 parameter file nests them under a node pattern.
-    for node in info.values() if "wheel_base" not in info else ():
-        if isinstance(node, Mapping) and isinstance(
-            node.get("ros__parameters"), Mapping
-        ):
-            params = node["ros__parameters"]
-            break
-    try:
-        wheelbase = float(params["wheel_base"])
-        tread = float(params["wheel_tread"])
-        steering = float(params["max_steer_angle"])
-    except (KeyError, TypeError, ValueError) as why:
-        raise ValueError(
-            f"the vehicle_info has no usable wheel_base, wheel_tread and max_steer_angle: {why}"
-        ) from None
-    if not (wheelbase > 0 and tread > 0 and 0 < steering < math.pi / 2):
-        raise ValueError(
-            "the vehicle_info's wheel_base, wheel_tread or max_steer_angle is out of range"
-        )
-    return {
-        "wheelbase_m": wheelbase,
-        "wheel_tread_m": tread,
-        # The outer front wheel's centre, at full lock, as from the axles.
-        "minimum_turning_radius_m": round(wheelbase / math.sin(steering), 3),
-    }
 
 
 def _latched_after(node: "ConditionNode", started: "ConditionNode") -> "ConditionNode":
@@ -662,6 +621,30 @@ class _Entity:
     node: Node  # the object element (Vehicle, Pedestrian, MiscObject)
     values: Values  # scoped to the catalog entry it came from
     autoware: bool = False
+
+
+#: The parameter of each action type that gives its road user a lane offset
+#: to keep as it drives on.
+_LANE_OFFSET_PARAMS = {
+    "lane_change": "target_lane_offset_m",
+    "lane_offset": "offset_m",
+    "teleport": "lane_offset_m",
+    "routing": "lane_offset_m",
+}
+
+
+def _sets_lane_offset(action_type: str, params: dict[str, Any]) -> bool:
+    """Whether an action of *action_type* with *params* leaves its road user
+    off its lane's centre: a non-zero offset."""
+    name = _LANE_OFFSET_PARAMS.get(action_type)
+    if name is None:
+        return False
+    value = params.get(name)
+    if value is None or isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return value != 0
+    return True
 
 
 class _Translation:
@@ -1833,8 +1816,10 @@ class _Translation:
         The offset is the spawn's; a route goal's own offset is not honoured
         separately.  ssv2 ends a lane change at its ``targetLaneOffset`` (0
         unless given) and a teleport at the place's offset: not at the
-        spawn's.  An ego Autoware drives keeps its own place in the lane, and
-        one no Autoware drives keeps a lane offset only along a route."""
+        spawn's, nor at one an earlier action gave, which the traffic backend
+        keeps until given another.  An ego Autoware drives keeps its own
+        place in the lane, and one no Autoware drives keeps a lane offset
+        only along a route."""
         from ..authoring.models import ActionNode  # noqa: PLC0415
 
         kept: set[str] = set()
@@ -1896,6 +1881,17 @@ class _Translation:
                 f"keeps the {offset:+.2f} m lane offset it spawns at as it drives "
                 "on, as ssv2 does",
             )
+        # So does one an action gives an offset (a lane change's
+        # targetLaneOffset, a teleport off the centre, ...): the traffic
+        # backend keeps it until it is given another.  Whether that action
+        # comes before or after in the storyboard, which need not be the order
+        # they run in, the offset ssv2 ends the others at is given: it is the
+        # one ssv2 ends them at either way.
+        kept.update(
+            node.actor
+            for node in self.actions
+            if node.actor and _sets_lane_offset(node.type, node.params)
+        )
         for node in self.actions:
             if (node.actor or "") not in kept:
                 continue
