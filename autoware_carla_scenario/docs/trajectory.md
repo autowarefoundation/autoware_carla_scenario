@@ -1155,28 +1155,39 @@ square across), as `relative_clearance`'s `free_space` takes it, zero while
 the two overlap and keeping its side.
 
 `distance_type: LATERAL` in the lane frame measures across the subject's lane
-(`coordinate.lane_distance.lane_lateral`), on the Lanelet2 map: both are
-located on it, and the subject's lane is the lanelets it drives on without
-changing lanes -- ahead of it every branch, behind it the one it runs back
-along straight on, not the turns that lead in from other roads. A target on
-one of them is read on its own lanelet; one in a lane beside it (the routing
-graph's neighbours), against the lanelet of the subject's lane it lies beside.
-The distance is the difference of their offsets from the lane's centreline,
-`signed` to the lane's left positive, the way it runs. It follows the lane
-round a bend, where the entity frame's lateral, across the subject's heading,
-counts how far ahead the target is. With `edge_to_edge` each box's reach
-across the lane (a half width) comes off, zero while the two overlap across
-it. A target in neither is not measured, as along the road for two no chain
-of roads joins, and the condition does not hold:
+(`coordinate.lane_distance.lane_lateral`), on the Lanelet2 map. The subject's
+lane is one line of lanelets it drives on without changing lanes: ahead of it
+straight on (the lanelet tagged `turn_direction: straight`, else the one that
+turns least), behind it the one it runs back along (not a left or right turn
+in from another road, then the one meeting it most nearly head on -- between
+near-parallel lanes merging, an arbitrary one), 200 m each way from the
+subject, and cut where it turns more than 135 degrees from the subject's
+lanelet or comes back within 10 m of where it was (a U-turn, round a block).
+The target is projected onto that line's centreline, and measured when a
+lanelet holding it, running its way, is on the lane there or in a lane
+beside it (the routing graph's neighbours of the lanelet it is abreast of,
+or the one before or after, which lanes side by side cut at different
+places) and does not run the other way. Where lanelets overlap, at a turn
+or a seam, the lane is built from each holding the subject and running its
+way. The distance is the difference of their offsets from the lane's
+centreline, `signed` to the lane's left positive, the way it runs. It follows
+the lane round a bend, where the entity frame's lateral, across the subject's
+heading, counts how far ahead the target is. With `edge_to_edge` each box's
+reach across the lane (a half width) comes off, zero while the two overlap
+across it. Otherwise the target is not measured, as along the road for two no
+chain of roads joins, and the condition does not hold:
 
-- the lane the other way, the crossing road and the roads that turn in from
-  it;
-- lanes side by side inside a junction, where the map gives them no
-  neighbour relation;
+- the lane the other way;
+- the crossing road and the roads that turn in from it -- and, ahead, a road
+  the lane does not go on along: a car that has turned off ahead of the
+  subject, onto the crossing road or the other branch of a fork;
+- lanes side by side inside a junction, or a lane merging in, where the map
+  gives them no neighbour relation;
 - a pedestrian on a crosswalk, which is a lanelet of its own;
-- another branch after a fork the subject has taken (on one right turn, the
-  other);
-- a target further along than the lane is followed (200 m). "npc1 beside the ego, within half a lane" is
+- a target past either end of the lane, or more than 200 m along it from the
+  subject.
+
+"npc1 beside the ego, within half a lane" is
 
 ```yaml
 - type: entity_distance
