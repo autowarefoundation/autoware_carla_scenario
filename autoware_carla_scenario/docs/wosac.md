@@ -202,7 +202,9 @@ demand options that `conf/traffic/sumo.yaml` declares only since #3372
 (`ambient.period_s`, `ambient.end_s`, `ambient.fringe_factor`,
 `ambient.use_safe_weights`, and the `period_s` and `end_s` of `pedestrians`
 and `bicycles`) are left out where they hold their defaults, which a run
-without them reads too: declaring them changed no hash. `odd` is digested as
+without them reads too. A value of their own hashes as it did when it was
+set with a `+`; one set to its default with a `+` now hashes as the run
+without it. `odd` is digested as
 written: an OpenODD file's path counts as written (its content is not read),
 so give every rollout one spelling of it, a registered name or one path. A
 number is digested by its value: a whole float as the integer it equals, so
