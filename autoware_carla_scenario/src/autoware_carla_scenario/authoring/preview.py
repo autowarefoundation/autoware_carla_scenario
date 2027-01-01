@@ -598,7 +598,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--xodr", default=None, help="the OpenDRIVE map to run on")
     parser.add_argument("--osm", default=None, help="the Lanelet2 map to run on")
     parser.add_argument("overrides", nargs="*", help="more key=value overrides")
-    args = parser.parse_args(argv)
+    # Intermixed, so the overrides may come after the options: parse_args
+    # refuses them there on Python 3.10 and the earlier 3.12 releases.
+    args = parser.parse_intermixed_args(argv)
     # The client the backend speaks, selected before anything imports
     # typesafe_carla (carla_release): importing this package selected CARLA
     # 1.0's, which mini-carla does not speak. Once typesafe_carla is loaded
