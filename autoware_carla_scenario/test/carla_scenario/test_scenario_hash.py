@@ -239,6 +239,8 @@ def test_what_a_run_only_records_of_its_case_is_not_part_of_it() -> None:
     for changes in (
         {"route": {**route, "case_count": 18}},
         {"route": {**route, "drawn_params": ["speed"]}},
+        # A speed limit the search read off the match for its relations.
+        {"route": {**route, "speed_limit_kmh": 30.0}},
         {"route": {"match_index": 2}},
         {"case_tags": ["night"]},
     ):

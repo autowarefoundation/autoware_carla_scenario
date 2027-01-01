@@ -1385,13 +1385,15 @@ def _with_relations_holding(
 #: The overrides of a route case that say where it stands among the others
 #: (:func:`expand_route`), left out of its draws' seed so that a case keeps
 #: its values when the map gains or loses another match (#2607).
-#: ``scenario.route.kerb_offset_m`` is the match's own, measured on the map:
-#: left out so that a sweep that starts measuring it draws as before.
+#: ``scenario.route.kerb_offset_m`` and ``scenario.route.speed_limit_kmh``
+#: are the match's own, measured on the map: left out so that a sweep that
+#: starts measuring one draws as before.
 _UNSEEDED_KEYS = frozenset(
     {
         "scenario.route.index",
         "scenario.route.case_count",
         "scenario.route.kerb_offset_m",
+        "scenario.route.speed_limit_kmh",
     }
 )
 
@@ -2946,8 +2948,12 @@ def _route_placer(
         kerb_pass_fits,
         road_users_fit,
     )
-    from ..route.model import KERB_OFFSET_KEY  # noqa: PLC0415
-    from ..route.positions import kerb_offset_m, route_anchor_s  # noqa: PLC0415
+    from ..route.model import KERB_OFFSET_KEY, SPEED_LIMIT_KEY  # noqa: PLC0415
+    from ..route.positions import (  # noqa: PLC0415
+        kerb_offset_m,
+        route_anchor_s,
+        start_speed_limit_kmh,
+    )
 
     excluded = _excluded_overrides({"exclude": exclude})
 
@@ -3053,6 +3059,30 @@ def _route_placer(
             # Written with ``++``: a package exported before the key existed
             # declares no such key (as DRAWN_PARAMS_KEY).
             values[f"++{KERB_OFFSET_KEY}"] = round(offset, 4)
+        if spec.speed_limit:
+            # The road the ego starts on: from its spawn to the first
+            # junction or the first segment's end.  A lower limit further on
+            # it reaches with room to slow down.
+            limit = start_speed_limit_kmh(
+                frame,
+                spec.ego_spawn_s,
+                route_anchor_s(frame, "segment:0:end"),
+                spawn[0],
+            )
+            if limit is None:
+                # A lanelet without a limit holds any segment speed_limit
+                # range, but a relation can read no unbounded value, and a
+                # run falls back to the simulator's limit there: skipped, as
+                # a match with no kerb to measure is.
+                logger.log(
+                    logging.DEBUG if quiet else logging.INFO,
+                    "Route match %s has no posted speed limit between the "
+                    "ego's spawn and the first junction or the end of its "
+                    "first segment; skipping it.",
+                    list(match.lanelet_ids),
+                )
+                return None
+            values[f"++{SPEED_LIMIT_KEY}"] = round(limit, 4)
         timeout = spec.timeout_seconds(match)
         if timeout is not None:
             # The route's own timeout (sweep.route.timeout): its time at the
