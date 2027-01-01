@@ -2513,6 +2513,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#an-ssv2-imports-axles-turn-the-ego-as-the-front-axle-steers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An ssv2 import's Axles turn the ego as the front axle steers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#an-ssv2-imports-vehicle_info-turns-the-ego-as-autowares-vehicle-model" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2561,6 +2572,17 @@
     <span class="md-ellipsis">
       
         To 32.0.0: the viewer and the server-rendered editor are removed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-sweeps-odd-samples-go-with-the-same-cases-whatever-order-its-keys-are-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A sweep's ODD samples go with the same cases whatever order its keys are in
       
     </span>
   </a>
@@ -3054,6 +3076,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#an-ssv2-imports-axles-turn-the-ego-as-the-front-axle-steers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An ssv2 import's Axles turn the ego as the front axle steers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#an-ssv2-imports-vehicle_info-turns-the-ego-as-autowares-vehicle-model" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3102,6 +3135,17 @@
     <span class="md-ellipsis">
       
         To 32.0.0: the viewer and the server-rendered editor are removed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-sweeps-odd-samples-go-with-the-same-cases-whatever-order-its-keys-are-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A sweep's ODD samples go with the same cases whatever order its keys are in
       
     </span>
   </a>
@@ -3581,6 +3625,23 @@
 
 
 <h1 id="migrating">Migrating<a class="headerlink" href="#migrating" title="Permanent link">&para;</a></h1>
+<h2 id="an-ssv2-imports-axles-turn-the-ego-as-the-front-axle-steers">An ssv2 import's Axles turn the ego as the front axle steers<a class="headerlink" href="#an-ssv2-imports-axles-turn-the-ego-as-the-front-axle-steers" title="Permanent link">&para;</a></h2>
+<p>Without a <code>vehicle_info</code>, the ssv2 import used to give the ego's
+<code>specified_vehicle.minimum_turning_radius_m</code> from its <code>Axles</code> as
+<code>wheelbase / sin(maxSteering)</code>, the front axle's centre's circle, which a
+preview reads as the outer front wheel's, so the preview's driver turned
+tighter than the axles steer (and at a large <code>maxSteering</code> raised
+<code>NoEgoTurning</code>). It is now the outer front wheel's centre's,
+<code>hypot(wheelbase, wheelbase / tan(maxSteering) + trackWidth / 2)</code> with the
+front axle's <code>trackWidth</code>, as a <code>vehicle_info</code> gives it, so a preview turns
+with a curvature of <code>tan(maxSteering) / wheelbase</code> (#4671). A front axle
+without a usable (positive) <code>trackWidth</code> now keeps the ego's box and
+wheelbase, with a warning, and gives no track and no radius; it used to drop
+the ego's specification whole.</p>
+<ul>
+<li><strong>Re-import</strong> an ssv2 scenario to get the new radius; one imported before
+  keeps the old, tighter-driven number.</li>
+</ul>
 <h2 id="an-ssv2-imports-vehicle_info-turns-the-ego-as-autowares-vehicle-model">An ssv2 import's vehicle_info turns the ego as Autoware's vehicle model<a class="headerlink" href="#an-ssv2-imports-vehicle_info-turns-the-ego-as-autowares-vehicle-model" title="Permanent link">&para;</a></h2>
 <p><code>--vehicle-info</code> (the ssv2 import's <code>vehicle_info</code> option) used to give the
 ego's <code>specified_vehicle.minimum_turning_radius_m</code> as
@@ -3690,6 +3751,33 @@ and <code>SCENARIO_EDITOR_HOST</code>, <code>_PORT</code>, <code>_EXPORT_DIR</co
   metrics, the SLURM panel's helpers, <code>slurm.queue.availability</code> and
   <code>partitions</code>, <code>authoring.registry.is_checked</code>, <code>web_guard</code>, <code>web_origin</code> and
   <code>serve_cli.add_bind_arguments</code> -- is removed with them.</li>
+</ul>
+<h2 id="a-sweeps-odd-samples-go-with-the-same-cases-whatever-order-its-keys-are-in">A sweep's ODD samples go with the same cases whatever order its keys are in<a class="headerlink" href="#a-sweeps-odd-samples-go-with-the-same-cases-whatever-order-its-keys-are-in" title="Permanent link">&para;</a></h2>
+<p><code>sweep.odd_sample</code> gave its drawn cases the sweep's other cases -- a grid's
+combinations, lanelet cases, route matches -- in turn, in the order the sweep
+wrote them, so the same sweep with two grid keys swapped gave some
+combinations another ODD sample (#4623). The samples now go with the cases in
+a canonical order: each case's overrides sorted by key, then value (a number
+by its value), and the cases sorted by them (<a href="../odd/#sampling-scenarios-from-the-odd">Sampling scenarios from the
+ODD</a>). So a case gets the same sample
+whatever order the sweep's keys are in. The samples drawn for a seed are as
+before, and so is the order the cases run in (a <code>sweep.case_index</code> still
+picks the same case), but a sweep whose cases are not written in that order
+-- a grid whose first key is not the first in sorted order, or whose values
+are not ascending -- pairs them otherwise. That is most sweeps that combine a grid with lanelet
+cases or route matches: their <code>ego.*</code> overrides sort before <code>scenario.*</code>, so
+the canonical order groups them by lanelet or spawn rather than by grid
+combination.</p>
+<ul>
+<li><strong><code>count</code> short of the cases</strong>: the cases that run are the first in the
+  canonical order, in the order the sweep writes them.</li>
+<li><strong>Where the map decides some of the ODD's attributes</strong>: a drawn case that
+  fits several cases equally well takes the first of them in the canonical
+  order.</li>
+<li>Re-run a sweep whose pairs you compare with earlier results. Don't
+  <code>--resume-from</code> a batch started before the upgrade into a new directory: it
+  goes by case index alone, so it would mix the two pairings
+  (<code>--resume-into</code> compares each case's overrides and refuses).</li>
 </ul>
 <h2 id="the-stl-driver-holds-a-low-velocity-limit-from-above">The STL driver holds a low velocity limit from above<a class="headerlink" href="#the-stl-driver-holds-a-low-velocity-limit-from-above" title="Permanent link">&para;</a></h2>
 <p><code>stl_driver</code>'s <code>makes_progress</code> no longer pays for distance past what the
@@ -4408,7 +4496,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 14:54:28 UTC"><span class="timeago" datetime="2027-01-01T14:54:28+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 14:54:28 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 15:06:37 UTC"><span class="timeago" datetime="2027-01-01T15:06:37+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 15:06:37 UTC">2027-01-01</span>
   </span>
 
     

@@ -4488,7 +4488,19 @@ unless the map decides some of the ODD's attributes, as it does the default
 ODD's junction, lane count and speed limit: then each drawn case goes on a
 lanelet case in the buckets it drew, so a lanelet case may run more than
 once or not at all (<a href="#the-road-a-case-is-on">The road a case is on</a>). One
-without draws from the ODD alone, and needs no map to expand. The last
+without draws from the ODD alone, and needs no map to expand.</p>
+<p>Taken in turn, the drawn cases go with the sweep's cases -- its grid's
+combinations, lanelet cases or route matches -- in a canonical order: each
+case's overrides sorted by key, then value (a number by its value, <code>9</code>
+before <code>10</code>), the cases sorted by them. So a case gets the same
+drawn case whatever order the sweep writes its keys in (#4623): with
+<code>scenario.a</code> and <code>scenario.b</code> each <code>1</code> or <code>2</code> and <code>count: 4</code>, the
+combination <code>a=1, b=2</code> gets the second sample whether <code>scenario.a</code> or
+<code>scenario.b</code> is written first. The cases still run in the order the sweep
+writes them, the first drawn case of each going with them before any gets a
+second; a <code>count</code> short of the cases runs the first of them in the
+canonical order. Where the map decides attributes, a drawn case that fits
+several cases equally well takes the first of them in that order. The last
 override, <code>++odd_case=...</code>, is the case itself, encoded: the run records it,
 with its outcome, in its coverage file (see <a href="#finding-flaky-cases">Finding flaky cases</a>).</p>
 <p>A drawn case's settings are the sweep's to choose, so the run's own
@@ -6333,7 +6345,7 @@ target.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 12:06:06 UTC"><span class="timeago" datetime="2027-01-01T12:06:06+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 12:06:06 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 15:06:37 UTC"><span class="timeago" datetime="2027-01-01T15:06:37+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 15:06:37 UTC">2027-01-01</span>
   </span>
 
     
