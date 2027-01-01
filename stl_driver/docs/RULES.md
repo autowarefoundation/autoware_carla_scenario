@@ -775,30 +775,39 @@ lane** is predicted on at the lateral acceleration it is seen with
 (`perception::ActorTracks`, `LateralShift`): `d0 + v t + a t^2 / 2`, `a`
 within its kind's `lateral_accel_max_mps2`, `|v|` never above its
 `lateral_speed_max_mps`, and stopping on our lane's centre, never past it.
-The driver keeps each road user's sightings from step to step (matched by
-where its last one's velocity carries it, as the crosswalk tracks
-pedestrians; the runtime sends no identity the core reads), and carries an
-acceleration on only when all of these hold:
+The driver keeps each road user's last three sightings from step to step
+(matched by where its last one's velocity carries it, within the crosswalk
+tracking's gap and position noise, `crosswalk::MAX_TRACK_INTERVAL_S` and
+`TRACK_SLOP_M`, plus what its kind's acceleration bounds let it stray by
+over the gap; the runtime sends no identity the core reads).  Three are the
+fewest that fit a slope to its lateral rate and check the rate changed the
+same way at both steps: two plan periods.  It carries an acceleration on
+only when all of these hold -- no threshold of its own in any:
 
-- **persistent**: it is seen over at least 0.3 s, the rate's least-squares
-  slope there is at least 0.5 m/s^2, every step's change of rate agrees with
-  it, and the last step's is still at least half of it;
+- **persistent**: its lateral rate changed the same way at both steps; the
+  acceleration is the rates' least-squares slope;
 - **towards our lane**: from the side it is on.  One moving away keeps the
   decay, which keeps it in our lane longer, not shorter;
-- **speeding up**: at rest sideways (under 0.05 m/s) or moving the way it
-  accelerates.  One braking its lateral motion keeps the decay;
-- **setting out, not weaving**: it is not on the far side of its own lane's
-  centre -- as the map has it (the first two centreline points of its way,
-  `StepInput::actor_lanes`), or without a map the middle of the offsets it
-  has kept over the last 3 s, once seen that long.  A car weaving in its lane
-  accelerates back towards its lane's centre, so on the far side it
-  accelerates towards us and on ours away: it never reads as setting out.
-  (Tested for weaves of 0.15 to 0.5 m at periods of 2 to 8 s.)
+- **speeding up**: not moving against the way it accelerates.  One braking
+  its lateral motion keeps the decay;
+- **setting out, not weaving**: it is out from its own lane's centre -- as
+  the map has it (the first two centreline points of its way,
+  `StepInput::actor_lanes`) -- the way it accelerates, and no faster
+  sideways than setting out from rest there at its kind's
+  `lateral_accel_max_mps2` could have made it (`v^2 <= 2 a_max (d -
+  centre)`).  A car weaving in its lane accelerates back towards its lane's
+  centre: on the far side that is towards us, but it is not out from the
+  centre our way; on ours it is away from us; crossing the centre it moves
+  across faster than it could have from rest there.  It never reads as
+  setting out (tested for weaves of 0.15 to 0.5 m at periods of 2 to 8 s).
+  Without a map nothing is read: from its sightings alone a slow weave and a
+  shift setting out look alike over the horizon.
 
 A kind with no `lateral_accel_max_mps2` given keeps the decay alone: the
-bound is what the acceleration seen is trusted to.  In the cut-in above
+bound is what the acceleration seen is trusted to, and no magnitude is asked
+of it otherwise.  In the cut-in above
 (`closed_loop::brakes_early_and_within_comfort_for_a_car_cutting_in`) the
-ego then brakes from 0.3 s into the shift, not 0.7 s, and at most at 3.7
+ego then brakes from 0.3 s into the shift, not 0.7 s, and at most at 2.9
 m/s^2 against 7.0 m/s^2.  `tools/measure_errors.py prediction` predicts
 each plan's actors afresh, with no sightings before, so it measures the
 decay alone.

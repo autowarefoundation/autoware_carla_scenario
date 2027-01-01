@@ -907,38 +907,12 @@ fn lateral_shifts(
         .collect()
 }
 
-/// The longest gap between two sightings of an actor that
-/// [`ActorTracks`] bridges, s: after a longer one it starts afresh.
-pub const LATERAL_TRACK_GAP_S: f64 = 0.5;
-/// How far from where its last sighting's velocity carried it an actor may
-/// be seen and still be the same one, m: position noise and what it can have
-/// accelerated by over [`LATERAL_TRACK_GAP_S`].
-pub const LATERAL_TRACK_SLOP_M: f64 = 1.0;
-/// How long, s, an actor's lateral acceleration must be seen to persist
-/// before the prediction carries it on ([`ActorTracks::observe`]): over
-/// three policy steps of 0.1 s.
-pub const LATERAL_ACCEL_WINDOW_S: f64 = 0.3;
-/// The least lateral acceleration, m/s², that counts as one: below it the
-/// lateral rate is lane keeping and measurement noise. A vehicle weaving
-/// 0.3 m either way of its lane's centre every 4 s accelerates sideways at
-/// 0.74 m/s² at most, and at under this for most of its weave; a lane change
-/// at a lateral bound of, say, 1.6 m/s² passes it within its first few
-/// tenths of a second.
-pub const LATERAL_ACCEL_FLOOR_MPS2: f64 = 0.5;
-/// How much of the acceleration fitted over [`LATERAL_ACCEL_WINDOW_S`] the
-/// last step's must still have for it to be held: one fading out -- a
-/// weave nearing its lane's centre, a lane change easing into its new lane
-/// -- is not carried on.
-pub const LATERAL_ACCEL_HELD: f64 = 0.5;
-/// How long, s, an actor's offsets are kept to tell where it has been
-/// keeping to: their mean stands for the centre of its own lane. The ways
-/// the map gives a road user (`StepInput::actor_lanes`) start where it is,
-/// not at its lane's centre, so they cannot say.
-pub const LATERAL_HISTORY_S: f64 = 3.0;
-
-/// The lateral rate, m/s, below which an actor counts as not yet moving
-/// across: an acceleration either way is then a shift setting out.
-pub const LATERAL_AT_REST_MPS: f64 = 0.05;
+/// How many sightings of an actor its lateral acceleration is read from
+/// ([`ActorTracks::observe`]): the fewest that fit a slope to its lateral
+/// rate and check that the rate changed the same way at each step -- two
+/// changes, three sightings. At the driver's plan period that is two
+/// periods of sightings; no more are waited for.
+pub const LATERAL_ACCEL_SIGHTINGS: usize = 3;
 
 /// One sighting of an actor, for [`ActorTracks`]: when, where in the local
 /// frame, its velocity there, and its offset from the route and lateral
@@ -957,12 +931,16 @@ pub struct LateralSample {
 }
 
 /// What the driver carries from step to step of how each actor has been
-/// moving across the route: its sightings over the last
-/// [`LATERAL_HISTORY_S`], oldest first, one track per actor in the order the
-/// last step's actors came. The runtime reports no identity the core reads,
-/// so a sighting joins the track whose last sighting its velocity carries
-/// nearest to it, within [`LATERAL_TRACK_SLOP_M`], as the crosswalk's
-/// tracking of pedestrians does.
+/// moving across the route: its last [`LATERAL_ACCEL_SIGHTINGS`]
+/// sightings, oldest first, one track per actor in the order the last
+/// step's actors came. The runtime reports no identity the
+/// core reads, so a sighting joins the track whose last sighting its
+/// velocity carries nearest to it, as the crosswalk's tracking of
+/// pedestrians does and within its bounds: no longer a gap between
+/// sightings than that tracking bridges (`crosswalk::MAX_TRACK_INTERVAL_S`),
+/// and no further off than its position noise (`crosswalk::TRACK_SLOP_M`)
+/// and what the road user's bounds let it accelerate away by over the gap
+/// ([`track_reach_m`]).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ActorTracks {
     pub tracks: Vec<Vec<LateralSample>>,
@@ -980,25 +958,31 @@ impl ActorTracks {
     /// The criterion, each part guarding the prediction against reading a
     /// lateral motion that will not go on as one that will:
     ///
-    /// - **persistent**: sightings over at least [`LATERAL_ACCEL_WINDOW_S`],
-    ///   the acceleration their lateral rates fit (least squares) at least
-    ///   [`LATERAL_ACCEL_FLOOR_MPS2`], every step's change of rate in the
-    ///   window the same way, and the last step's still at least
-    ///   [`LATERAL_ACCEL_HELD`] of the fit: a single noisy reading is not a
-    ///   shift, nor is an acceleration fading out;
+    /// - **persistent**: over its last [`LATERAL_ACCEL_SIGHTINGS`]
+    ///   sightings, its lateral rate changed the same way at every step,
+    ///   and the acceleration is the slope the rates fit (least squares): a
+    ///   single noisy reading is not a shift;
     /// - **towards us**: the acceleration points at the route from the
     ///   side the actor is on. One moving away from our lane has its rate
     ///   decayed, which keeps it in our lane longer, not shorter;
-    /// - **speeding up**: the actor is at rest sideways
-    ///   ([`LATERAL_AT_REST_MPS`]) or moving the way it accelerates. One
-    ///   braking its lateral motion keeps the decay;
-    /// - **setting out, not weaving**: the actor is not on the far side of
-    ///   the centre of its own lane -- as the map has it ([`lane_centre_offset`]), else its mean
-    ///   offset over [`LATERAL_HISTORY_S`], once seen that long. A vehicle
-    ///   weaving in its lane accelerates back towards its lane's centre --
-    ///   on its far side, towards us; and the other way on ours -- so it
-    ///   never reads as one. Without a map, a shorter sighting than that
-    ///   says too little of where its lane is, and reads as none.
+    /// - **speeding up**: the actor is not moving against the way it
+    ///   accelerates. One braking its lateral motion keeps the decay;
+    /// - **setting out, not weaving**: the actor is out from the centre of
+    ///   its own lane -- as the map has it ([`lane_centre_offset`]) -- the
+    ///   way it accelerates, and no faster sideways than setting out from
+    ///   rest there at its kind's `lateral_accel_max_mps2` could have made
+    ///   it (`v^2 <= 2 a_max (d - centre)`). A vehicle weaving in its lane
+    ///   accelerates back towards its lane's centre: on its far side that is
+    ///   towards us, but it is not out from the centre our way; on ours it
+    ///   is away from us; and crossing the centre it is moving across faster
+    ///   than it could have got from rest there. So it never reads as one.
+    ///   Without a map to say where its lane's centre is, none is read:
+    ///   from its sightings alone a slow weave and a shift setting out look
+    ///   alike over the horizon.
+    ///
+    /// No magnitude is asked of the acceleration: the tests above are what
+    /// tell a shift from a weave, and the kind's `lateral_accel_max_mps2`
+    /// bounds what is carried on ([`LateralShift`]).
     pub fn observe(
         &mut self,
         actors: &[Actor],
@@ -1006,6 +990,7 @@ impl ActorTracks {
         table: &RouteTable,
         lanes: &[Vec<Vec<P2>>],
         time_now_us: i64,
+        config: &StlDriverConfig,
     ) -> Vec<Option<f64>> {
         let now = time_now_us as f64 * 1e-6;
         let (centres, velocities, _) = observed_in_rig(actors, anchor);
@@ -1033,7 +1018,7 @@ impl ActorTracks {
             for (k, track) in previous.iter().enumerate() {
                 let Some(last) = track.last() else { continue };
                 let dt = now - last.time_s;
-                if !(dt > 1e-6 && dt <= LATERAL_TRACK_GAP_S + 1e-6) {
+                if !(dt > 0.0 && dt <= crate::crosswalk::MAX_TRACK_INTERVAL_S) {
                     continue;
                 }
                 let expected = [
@@ -1041,7 +1026,7 @@ impl ActorTracks {
                     last.position[1] + last.velocity_mps[1] * dt,
                 ];
                 let gap = dist(expected, seen.position);
-                if gap <= LATERAL_TRACK_SLOP_M {
+                if gap <= track_reach_m(&actors[i], dt, config) {
                     pairs.push((gap, i, k));
                 }
             }
@@ -1059,13 +1044,38 @@ impl ActorTracks {
         for (i, seen) in sightings.into_iter().enumerate() {
             let mut track: Vec<LateralSample> =
                 joined[i].map(|k| previous[k].clone()).unwrap_or_default();
-            track.retain(|s| s.time_s >= now - LATERAL_HISTORY_S - 1e-6);
             track.push(seen);
-            accels.push(lateral_accel(&track));
+            // The sightings the acceleration is read from, and no more.
+            if track.len() > LATERAL_ACCEL_SIGHTINGS {
+                track.drain(..track.len() - LATERAL_ACCEL_SIGHTINGS);
+            }
+            let accel_max = config
+                .road_users
+                .of(actors[i].kind())
+                .lateral
+                .accel_max_mps2;
+            accels.push(lateral_accel(&track, accel_max));
             self.tracks.push(track);
         }
         accels
     }
+}
+
+/// How far from where its last sighting's velocity carries it, `dt` s on, a
+/// road user may be seen and still be the same one, m: the crosswalk
+/// tracking's position noise (`crosswalk::TRACK_SLOP_M`), and what its
+/// kind's bounds (`road_users`) let it accelerate away by meanwhile --
+/// along its way at the larger of `accel_max_mps2` and `decel_max_mps2`,
+/// across at `lateral_accel_max_mps2` -- `|a| dt^2 / 2`; a bound not given
+/// adds nothing.
+pub fn track_reach_m(actor: &Actor, dt: f64, config: &StlDriverConfig) -> f64 {
+    let bounds = config.road_users.of(actor.kind());
+    let along = bounds
+        .accel_max_mps2
+        .unwrap_or(0.0)
+        .max(bounds.decel_max_mps2.unwrap_or(0.0));
+    let across = bounds.lateral.accel_max_mps2.unwrap_or(0.0);
+    crate::crosswalk::TRACK_SLOP_M + 0.5 * along.hypot(across) * dt * dt
 }
 
 /// The offset from the route (rig frame; `anchor` maps it to local) of the
@@ -1095,17 +1105,17 @@ pub fn lane_centre_offset(ways: &[Vec<P2>], anchor: &Pose, table: &RouteTable) -
 }
 
 /// An actor's lateral acceleration towards the route from its track,
-/// oldest sighting first, where [`ActorTracks::observe`]'s criterion holds.
-fn lateral_accel(track: &[LateralSample]) -> Option<f64> {
+/// oldest sighting first, where [`ActorTracks::observe`]'s criterion holds;
+/// `accel_max` its kind's `lateral_accel_max_mps2` (`None`: none is read).
+fn lateral_accel(track: &[LateralSample], accel_max: Option<f64>) -> Option<f64> {
+    let accel_max = accel_max.filter(|a| *a > 0.0)?;
     let now = track.last()?;
-    let window: Vec<&LateralSample> = track
-        .iter()
-        .filter(|s| s.time_s >= now.time_s - LATERAL_ACCEL_WINDOW_S - 1e-6)
-        .collect();
-    let first = window.first()?;
-    if window.len() < 3 || now.time_s - first.time_s < LATERAL_ACCEL_WINDOW_S - 1e-6 {
+    if track.len() < LATERAL_ACCEL_SIGHTINGS {
         return None;
     }
+    let window: Vec<&LateralSample> = track[track.len() - LATERAL_ACCEL_SIGHTINGS..]
+        .iter()
+        .collect();
     // Least squares: the slope of the lateral rate over the window.
     let n = window.len() as f64;
     let mean_t = window.iter().map(|s| s.time_s).sum::<f64>() / n;
@@ -1119,32 +1129,22 @@ fn lateral_accel(track: &[LateralSample]) -> Option<f64> {
         return None;
     }
     let a = stv / stt;
-    if !a.is_finite() || a.abs() < LATERAL_ACCEL_FLOOR_MPS2 {
+    if !a.is_finite() || a == 0.0 {
         return None;
     }
-    let step_accel = |w: &[&LateralSample]| {
-        (w[1].across_mps - w[0].across_mps) / (w[1].time_s - w[0].time_s).max(1e-6)
-    };
-    let persistent = window.windows(2).all(|w| step_accel(w) * a.signum() > 0.0)
-        && step_accel(&window[window.len() - 2..]) * a.signum() >= LATERAL_ACCEL_HELD * a.abs();
+    let persistent = window
+        .windows(2)
+        .all(|w| (w[1].across_mps - w[0].across_mps) * a.signum() > 0.0);
     let towards = now.offset_m * a < 0.0;
-    let speeding_up = now.across_mps.abs() < LATERAL_AT_REST_MPS || now.across_mps * a > 0.0;
-    let centre = match now.lane_offset_m {
-        Some(centre) => centre,
-        None => {
-            let oldest = track.first()?;
-            if now.time_s - oldest.time_s < LATERAL_HISTORY_S - 0.05 {
-                return None;
-            }
-            let (low, high) = track
-                .iter()
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), s| {
-                    (l.min(s.offset_m), h.max(s.offset_m))
-                });
-            0.5 * (low + high)
-        }
-    };
-    let setting_out = (now.offset_m - centre) * a.signum() >= 0.0;
+    let speeding_up = now.across_mps * a >= 0.0;
+    // Where its lane's centre is, the map has to say: from its sightings
+    // alone a slow weave and a shift setting out look alike.
+    let centre = now.lane_offset_m?;
+    // Out from its lane's centre the way it accelerates, and no faster
+    // sideways than setting out from rest there at its bound could have
+    // made it: v^2 <= 2 a_max (d - centre).
+    let out = (now.offset_m - centre) * a.signum();
+    let setting_out = out >= 0.0 && now.across_mps.powi(2) <= 2.0 * accel_max * out;
     (persistent && towards && speeding_up && setting_out).then_some(a)
 }
 
@@ -1605,6 +1605,7 @@ mod tests {
                 table,
                 &lanes,
                 (t * 1e6).round() as i64,
+                config,
             )[0];
             last = Some(actor);
         }
@@ -1639,9 +1640,8 @@ mod tests {
     #[test]
     fn a_vehicle_setting_out_across_from_rest_is_predicted_into_our_lane() {
         let (table, config) = lateral_scene();
-        // As the map has its lane, seen for 1 s; without a map, once seen
-        // keeping its lane for long enough to say where the lane is.
-        for (sightings, lane_y) in [(setting_out(0.6), Some(3.5)), (setting_out(3.0), None)] {
+        // As the map has its lane, seen for 1 s.
+        for (sightings, lane_y) in [(setting_out(0.6), Some(3.5))] {
             let (offsets, found) = predicted_offsets(&sightings, lane_y, &table, &config);
             let a = found.expect("a shift setting out is read");
             assert!((a + 1.2).abs() < 0.05, "{a}");
@@ -1662,8 +1662,9 @@ mod tests {
             // Decayed as before, it would still be out of our lane in 2 s.
             assert!(offsets_decayed(&sightings, &table, &config)[19] > 2.5);
         }
-        // Without a map, just seen, it says too little of where its lane is.
-        let (_, found) = predicted_offsets(&setting_out(0.6), None, &table, &config);
+        // Without a map to say where its lane is, none is read, however
+        // long it was seen keeping to it.
+        let (_, found) = predicted_offsets(&setting_out(4.0), None, &table, &config);
         assert_eq!(found, None);
     }
 
@@ -1687,37 +1688,34 @@ mod tests {
     #[test]
     fn a_vehicle_weaving_in_its_lane_is_not_predicted_to_cut_in() {
         let (table, config) = lateral_scene();
-        // 0.3 m either way of its lane's centre, 3.5 m to the left, at any
-        // period from 2 s (3 m/s² sideways at the most) to 8 s, the map
-        // saying where its lane is or not: the acceleration it is seen with
-        // is never carried on, and it is predicted as the decay predicts it.
-        for (lane_y, amplitude, period) in [Some(3.5), None]
+        // 0.15 to 0.5 m either way of its lane's centre, 3.5 m to the left,
+        // at periods from 2 s (up to 4.9 m/s² sideways) to 8 s, the map
+        // saying where its lane is: the acceleration it is seen with is
+        // never carried on, and it is predicted as the decay alone predicts.
+        for (amplitude, period) in [0.15, 0.3, 0.5]
             .into_iter()
-            .flat_map(|l| [0.15, 0.3, 0.5].map(|a| (l, a)))
-            .flat_map(|(l, a)| [2.0, 3.0, 4.0, 6.0, 8.0].map(|p| (l, a, p)))
+            .flat_map(|a| [2.0, 3.0, 4.0, 6.0, 8.0].map(|p| (a, p)))
         {
-            {
-                let w = std::f64::consts::TAU / period;
-                let sightings: Vec<(f64, f64, f64)> = (0..=150)
-                    .map(|i| {
-                        let t = i as f64 * 0.1;
-                        (
-                            t,
-                            3.5 + amplitude * (w * t).sin(),
-                            amplitude * w * (w * t).cos(),
-                        )
-                    })
-                    .collect();
-                for n in 1..=sightings.len() {
-                    let (offsets, found) =
-                        predicted_offsets(&sightings[..n], lane_y, &table, &config);
-                    let at = sightings[n - 1].0;
-                    assert_eq!(
-                        found, None,
-                        "{lane_y:?}, {amplitude} m, period {period} s, at {at:.1} s"
-                    );
-                    assert_eq!(offsets, offsets_decayed(&sightings[..n], &table, &config));
-                }
+            let w = std::f64::consts::TAU / period;
+            let sightings: Vec<(f64, f64, f64)> = (0..=120)
+                .map(|i| {
+                    let t = i as f64 * 0.1;
+                    (
+                        t,
+                        3.5 + amplitude * (w * t).sin(),
+                        amplitude * w * (w * t).cos(),
+                    )
+                })
+                .collect();
+            for n in 1..=sightings.len() {
+                let (offsets, found) =
+                    predicted_offsets(&sightings[..n], Some(3.5), &table, &config);
+                let at = sightings[n - 1].0;
+                assert_eq!(
+                    found, None,
+                    "{amplitude} m, period {period} s, at {at:.1} s"
+                );
+                assert_eq!(offsets, offsets_decayed(&sightings[..n], &table, &config));
             }
         }
     }

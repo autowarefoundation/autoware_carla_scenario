@@ -19,12 +19,12 @@ use crate::Error;
 
 /// The longest gap between two steps the tracking of pedestrians that have
 /// left a crosswalk bridges, s: a longer one is read as this long.
-const MAX_TRACK_INTERVAL_S: f64 = 1.0;
+pub(crate) const MAX_TRACK_INTERVAL_S: f64 = 1.0;
 /// How far a pedestrian is taken to have moved, at most, between two steps
 /// of `MAX_TRACK_INTERVAL_S` or less: a brisk walk, m/s.
 const TRACK_SPEED_MPS: f64 = 2.5;
 /// And how far, m, whatever the interval: the noise of a measured position.
-const TRACK_SLOP_M: f64 = 0.5;
+pub(crate) const TRACK_SLOP_M: f64 = 0.5;
 
 /// The settings of yielding at a crosswalk.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

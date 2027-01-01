@@ -1665,8 +1665,8 @@ const CUT_IN_LATERAL_SPEED_MPS: f64 = 1.2;
 /// lane at its lateral bounds -- speeding up at 1.6 m/s^2 to 1.2 m/s, braking
 /// that at 1.6 m/s^2 to settle on the lane's centre -- and on at its speed.
 /// With `map`, the ego is told the car's way along its lane (its lane's
-/// centre); without, it has seen it too briefly to say where its lane is
-/// (`perception::ActorTracks`), and predicts it as the decay alone did.
+/// centre); without, nothing says where its lane is, no acceleration is read
+/// (`perception::ActorTracks`), and it is predicted as the decay alone did.
 fn a_car_cutting_in(map: bool) -> CutInRun {
     let mut config = common::ego_config();
     config.road_users.vehicle_lateral_accel_max_mps2 = Some(CUT_IN_LATERAL_ACCEL_MPS2);
@@ -1758,8 +1758,9 @@ fn brakes_early_and_within_comfort_for_a_car_cutting_in() {
         decayed.hardest_mps2 < -max_decel,
         "the decay alone kept to comfort: {decayed:?}"
     );
-    // Its shift read as it sets out -- 0.3 s of it -- the ego brakes from
-    // then on, earlier, and never harder than comfort allows.
+    // Its shift read as it sets out -- from its third sighting, two plan
+    // periods in -- the ego brakes from then on, earlier, and never harder
+    // than comfort allows.
     let (early, late) = (seen.braked_s.unwrap(), decayed.braked_s.unwrap());
     assert!(
         early <= 0.45 && early < late,

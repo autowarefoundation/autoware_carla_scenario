@@ -1945,6 +1945,7 @@ impl StlDriver {
             table,
             &input.actor_lanes,
             input.time_now_us,
+            config,
         );
         let forecast = forecast_actors_with(
             &input.actors,
