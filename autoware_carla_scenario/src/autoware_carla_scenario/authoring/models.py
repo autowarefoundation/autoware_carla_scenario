@@ -1179,11 +1179,16 @@ def condition_refs(node: "ConditionNode", kind: str) -> list[str]:
         return []
     found: list[str] = []
     for field, holder in field_holders(spec.fields, node.params):
-        if field.kind != kind:
+        if kind == "entity" and field.kind == "entity_list":
+            values = holder.get(field.name) or []
+            names = [str(v) for v in values] if isinstance(values, list) else []
+        elif field.kind == kind:
+            names = [str(holder.get(field.name) or "")]
+        else:
             continue
-        value = str(holder.get(field.name) or "")
-        if value and value not in found:
-            found.append(value)
+        for value in names:
+            if value and value not in found:
+                found.append(value)
     return found
 
 

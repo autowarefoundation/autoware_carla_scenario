@@ -1085,7 +1085,11 @@ case's overrides (but a route case's `scenario.route.index` and
 sample's number and the key. So:
 
 - the same config and seed draw the same values: two planners run on the same
-  cases;
+  cases. The case's overrides are taken in sorted order, so a config whose
+  grid keys, `sweep.bindings` or `sweep.derived` are written in another order
+  draws the same values too. Before #3356 they were taken in the order the
+  keys were written, so reordering them moved every case's values; the values
+  every case draws changed with the fix;
 - a case keeps its values when the sweep gains or loses other cases (a map
   update, a constraint changed): the values of lanelet 56's second sample do not
   depend on the lanelets beside it, nor a route match's on the other matches.

@@ -327,7 +327,9 @@ def _check_field(
 
     # A record list with no records is blank too: an empty list is what an
     # unset one holds, so a required one needs a record.
-    if _is_blank(value) or (spec.kind == "record_list" and value in ([], ())):
+    if _is_blank(value) or (
+        spec.kind in ("record_list", "entity_list") and value in ([], ())
+    ):
         if spec.required:
             out.error(f"{path}.{spec.name}", f"{spec.label} is required.", object_id)
         return
@@ -386,6 +388,25 @@ def _check_field(
                 f"{spec.label} references unknown entity {value!r}.",
                 object_id,
             )
+    elif spec.kind == "entity_list":
+        # Entities by their ids; a selector picks one entity a tick and is
+        # not one of a set of them.
+        if not isinstance(value, (list, tuple)) or not all(
+            isinstance(item, str) for item in value
+        ):
+            out.error(
+                f"{path}.{spec.name}",
+                f"{spec.label} must be a list of entity ids.",
+                object_id,
+            )
+        else:
+            for item in value:
+                if item not in refs.entities:
+                    out.error(
+                        f"{path}.{spec.name}",
+                        f"{spec.label} references unknown entity {item!r}.",
+                        object_id,
+                    )
     elif spec.kind == "action":
         if str(value) not in refs.actions:
             out.error(

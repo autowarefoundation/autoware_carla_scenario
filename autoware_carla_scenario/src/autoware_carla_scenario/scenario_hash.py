@@ -67,7 +67,14 @@ recorded: of ``traffic.options``, :data:`TRAFFIC_LOCAL_OPTIONS` --
 node with a cache of its own runs rollouts of the same scenario (#2620).
 The options that say what is simulated stay in, a ``net_path`` or a
 ``route_path`` among them: the network and demand they name are the
-scenario.
+scenario.  Of a ``traffic=sumo`` run's, :data:`SUMO_DEMAND_DEFAULTS` --
+the demand's ``period_s`` and ``end_s``, and the ambient traffic's
+``fringe_factor`` and ``use_safe_weights`` -- are left out where they hold
+their defaults: ``conf/traffic/sumo.yaml`` declares them at their defaults
+(#3372), which a run without them reads as well, so a run that declares
+them and one that does not are one scenario, and a run that set one to a
+value of its own (``+traffic.options.ambient.use_safe_weights=false``
+before they were declared) hashes as it did.
 
 The ``odd`` section is digested as written: a registered name
 (``default``), a ``package.module:function``, or an OpenODD YAML file's
@@ -109,6 +116,7 @@ __all__ = [
     "SCENARIO_SECTIONS",
     "SCENARIO_SETTINGS",
     "SCENARIO_SWEEP_SETTINGS",
+    "SUMO_DEMAND_DEFAULTS",
     "TRAFFIC_LOCAL_OPTIONS",
     "scenario_hash",
 ]
@@ -166,6 +174,27 @@ SCENARIO_SETTINGS: tuple[tuple[str, str], ...] = (("server", "fog_density_scale"
 #: ``hybrid`` backends'), the SUMO executable (``binary``) and whether its
 #: floating car data is recorded (``fcd_output``).  Left out of the digest.
 TRAFFIC_LOCAL_OPTIONS: tuple[str, ...] = ("cache_dir", "binary", "fcd_output")
+
+#: The ``traffic=sumo`` demand options ``conf/traffic/sumo.yaml`` declared
+#: only in #3372, as ``(key path below traffic.options, default)``: the
+#: defaults of :class:`~.traffic.sumo.config.AmbientTrafficConfig`,
+#: :class:`~.traffic.sumo.config.PedestrianConfig` and
+#: :class:`~.traffic.sumo.config.BicycleConfig`
+#: (``test_scenario_hash_sumo_demand.py`` checks).  One holding its default
+#: is left out of the digest, so that the group declaring them changed no
+#: hash: a run without them is a run with them at their defaults.  One
+#: holding another value, of another type included (``1`` for ``True``), is
+#: digested as it always was.
+SUMO_DEMAND_DEFAULTS: tuple[tuple[tuple[str, str], Any], ...] = (
+    (("ambient", "period_s"), None),
+    (("ambient", "end_s"), 3600.0),
+    (("ambient", "fringe_factor"), 5.0),
+    (("ambient", "use_safe_weights"), True),
+    (("pedestrians", "period_s"), None),
+    (("pedestrians", "end_s"), 3600.0),
+    (("bicycles", "period_s"), None),
+    (("bicycles", "end_s"), 3600.0),
+)
 
 #: The ``map`` settings read only by a sweep's constraints
 #: (``${map.no_3d_model_lanelet_ids}``, already resolved into a concrete
@@ -227,6 +256,33 @@ def _drop(section: Any, path: tuple[str, ...]) -> None:
         section.pop(path[-1], None)
 
 
+def _is_default(item: Any, default: Any) -> bool:
+    """Whether the option value *item* (as :func:`_canonical` has it) is
+    *default*, of its type: ``None`` only for ``None``, a bool only for that
+    bool, a number only for a number (not a bool) of the same value."""
+    if default is None or isinstance(default, bool):
+        return item is default
+    return (
+        isinstance(item, (int, float))
+        and not isinstance(item, bool)
+        and item == default
+    )
+
+
+def _drop_sumo_demand_defaults(options: dict[str, Any]) -> None:
+    """Remove from the ``traffic.options`` *options* (a copy
+    :func:`_canonical` made) the :data:`SUMO_DEMAND_DEFAULTS` that hold
+    their defaults."""
+    for (group, key), default in SUMO_DEMAND_DEFAULTS:
+        section = options.get(group)
+        if (
+            isinstance(section, dict)
+            and key in section
+            and _is_default(section[key], default)
+        ):
+            del section[key]
+
+
 def _canonical(value: Any) -> Any:
     """*value* as it is digested: every mapping's endpoint settings
     (:func:`_is_endpoint`) left out, at any depth, and every whole float
@@ -253,7 +309,9 @@ def scenario_hash(config: Mapping[str, Any], scenario_class: str) -> str:
             ``map.source`` (:func:`~.maps.source.url_without_credentials`), the
             :data:`SCENARIO_RECORD_SETTINGS` and
             :data:`SCENARIO_SWEEP_SETTINGS` of ``scenario``, the
-            :data:`TRAFFIC_LOCAL_OPTIONS` of ``traffic.options``, and the
+            :data:`TRAFFIC_LOCAL_OPTIONS` of ``traffic.options`` (and, of
+            a ``sumo`` backend's, the :data:`SUMO_DEMAND_DEFAULTS` at their
+            defaults), and the
             :data:`SCENARIO_SETTINGS` set in it; ``seed`` is not one of them.
             A number is digested by its value: ``15`` and ``15.0`` are one,
             as are ``0.01`` and ``1e-2``.
@@ -290,6 +348,8 @@ def scenario_hash(config: Mapping[str, Any], scenario_class: str) -> str:
                 for key, item in options.items()
                 if key not in TRAFFIC_LOCAL_OPTIONS
             }
+            if traffic.get("backend") == "sumo":
+                _drop_sumo_demand_defaults(traffic["options"])
     for section, key in SCENARIO_SETTINGS:
         settings = config.get(section)
         value = settings.get(key) if isinstance(settings, Mapping) else None
