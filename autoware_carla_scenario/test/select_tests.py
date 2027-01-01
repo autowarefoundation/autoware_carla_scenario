@@ -5,9 +5,10 @@ record (``.github/workflows/ci.yml``):
 
 - pytest-testmon records the functions each test executes.  A test that runs a
   function the pull request changed is selected, however far down the call is.
-- :class:`Recorder` records what testmon cannot see: the tests that start a
-  process, which always run, and the repository files a test reads as data,
-  such as the documents and the sources some tests scan.
+- :class:`Recorder` records what testmon cannot see: what the Python processes
+  a test starts execute (``record_process.py``), and the repository files a
+  test reads as data, such as the documents and the sources some tests scan.
+  A test whose processes could not be recorded always runs.
 - testmon records only what is executed *during* a test, so it misses a changed
   constant, class attribute or dataclass default: those are evaluated when the
   module is imported.  :func:`_trace` follows the changed names through the
@@ -27,11 +28,14 @@ whatever else was merged since the night before.
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
+import sysconfig
 from array import array
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
@@ -41,6 +45,8 @@ from typing import Any
 
 import pytest
 
+import record_process
+
 #: The directory to record into (the nightly run).  testmon's own file goes
 #: there too, through its ``TESTMON_DATAFILE``.  Environment variables rather
 #: than options for the reason ``conftest.TEST_SHARD_ENV`` gives.
@@ -49,22 +55,17 @@ RECORD_ENV = "AUTOWARE_CARLA_SCENARIO_TEST_RECORD"
 SELECTION_ENV = "AUTOWARE_CARLA_SCENARIO_TEST_SELECTION"
 
 TESTMON_FILE = "testmondata"
+#: Where the processes of the tests write, until the run ends.
+_PROCESSES = "processes"
+
+_HERE = Path(__file__).resolve().parent
 
 _PACKAGE = "autoware_carla_scenario/src/"
 _TESTS = "autoware_carla_scenario/test/"
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
-_PROCESS_EVENTS = frozenset(
-    {
-        "subprocess.Popen",
-        "os.exec",
-        "os.fork",
-        "os.forkpty",
-        "os.posix_spawn",
-        "os.system",
-    }
-)
-#: Who opens a source file to run it or to show it, not to read it as data.
-_SOURCE_READERS = ("importlib", "linecache", "tokenize", "_pytest", "testmon")
+#: The ``.pth`` file that records the processes; it does nothing on its own.
+#: One a run: the tests of this module start a run within the run.
+_START_FILE = f"autoware_carla_scenario_record_process_{os.getpid()}.pth"
 
 
 def _file_of(nodeid: str) -> str:
@@ -85,50 +86,70 @@ def _in_testmon() -> bool:
 
 
 class Recorder:
-    """Records which tests start a process and which files of *root* each reads."""
+    """Records the files of *root* each test reads, and what its processes do."""
 
     def __init__(self, root: Path, directory: Path) -> None:
+        self._root = root
         self._prefix = f"{root}{os.sep}"
-        self._output = (
-            directory / f"{os.environ.get('PYTEST_XDIST_WORKER', 'main')}.json"
-        )
+        self._directory = directory
+        self._worker = os.environ.get("PYTEST_XDIST_WORKER", "")
         self._pid = os.getpid()
+        #: The test that runs, or the file whose shared fixture is set up.
         self._test: str | None = None
-        self._processes: set[str] = set()
+        self._unrecorded: defaultdict[str, set[str]] = defaultdict(set)
         self._reads: defaultdict[str, set[str]] = defaultdict(set)
+        if not self._worker:
+            start = f"import sys; sys.path.insert(0, {str(_HERE)!r}); "
+            start += "import record_process; sys.path.pop(0); "
+            start += "record_process.start()"
+            _start_file().write_text(start)
+            processes = directory / _PROCESSES
+            processes.mkdir(parents=True, exist_ok=True)
+            (processes / record_process.ROOT_FILE).write_text(str(root))
         sys.addaudithook(self._audit)
 
     def _audit(self, event: str, args: tuple[Any, ...]) -> None:
-        if self._test is None:
+        if self._test is None or os.getpid() != self._pid:
             return
-        if event in _PROCESS_EVENTS:
-            if not _in_testmon():
-                self._processes.add(self._test)
-        elif event in ("open", "os.listdir", "os.scandir"):
-            path = args[0]
-            if isinstance(path, os.PathLike):
-                path = os.fspath(path)
-            if not isinstance(path, str):
-                return
-            if not os.path.isabs(path):
-                try:
-                    path = os.path.join(os.getcwd(), path)
-                except FileNotFoundError:  # The test removed its directory.
-                    return
-            if not path.startswith(self._prefix):
-                return
-            if path.endswith(".py") or event != "open":
-                caller = sys._getframe(1).f_code.co_filename
-                if any(reader in caller for reader in _SOURCE_READERS):
-                    return
-            name = os.path.normpath(path)[len(self._prefix) :]
+        if event in record_process.PROCESS_EVENTS:
+            reason = record_process.unrecorded(event, args)
+            if reason and not _in_testmon():
+                self._unrecorded[self._test].add(reason)
+        elif name := record_process.read_file(event, args, self._prefix):
             self._reads[_file_of(self._test)].add(name)
+
+    def _enter(self, test: str | None) -> str | None:
+        """Make *test* the one that runs; return the one before it."""
+        before, self._test = self._test, None
+        if test is None:
+            os.environ.pop(record_process.PROCESS_ENV, None)
+        else:
+            name = hashlib.sha256(test.encode()).hexdigest()[:32]
+            directory = self._directory.absolute() / _PROCESSES / name
+            if not directory.is_dir():
+                directory.mkdir(parents=True, exist_ok=True)
+                (directory / "test").write_text(test)
+            os.environ[record_process.PROCESS_ENV] = str(directory)
+        self._test = test
+        return before
 
     @pytest.hookimpl(hookwrapper=True, tryfirst=True)
     def pytest_runtest_protocol(self, item: pytest.Item) -> Iterator[None]:
-        self._test = item.nodeid
+        self._enter(item.nodeid)
         yield
-        self._test = None
+        self._enter(None)
+
+    @pytest.hookimpl(hookwrapper=True, tryfirst=True)
+    def pytest_fixture_setup(
+        self, fixturedef: pytest.FixtureDef[Any], request: pytest.FixtureRequest
+    ) -> Iterator[None]:
+        if fixturedef.scope == "function" or self._test is None:
+            yield
+            return
+        # What it starts is every test's that uses it, not the first one's.
+        before = self._enter(_file_of(self._test))
+        yield
+        self._enter(before)
 
     @pytest.hookimpl(hookwrapper=True, tryfirst=True)
     def pytest_make_collect_report(self, collector: pytest.Collector) -> Iterator[None]:
@@ -138,38 +159,101 @@ class Recorder:
         yield
         self._test = before
 
+    @pytest.hookimpl(trylast=True)
     def pytest_sessionfinish(self) -> None:
         if os.getpid() != self._pid:  # A child a test forked.
             return
+        executed: dict[str, dict[str, list[int]]] = {}
+        if not self._worker:  # The workers are done: theirs are read here.
+            _start_file().unlink(missing_ok=True)
+            executed = self._read_processes()
         record = {
-            "processes": sorted(self._processes),
+            "unrecorded": {test: sorted(why) for test, why in self._unrecorded.items()},
             "reads": {test: sorted(names) for test, names in self._reads.items()},
+            "executed": executed,
         }
-        self._output.parent.mkdir(parents=True, exist_ok=True)
-        self._output.write_text(json.dumps(record))
+        self._directory.mkdir(parents=True, exist_ok=True)
+        output = self._directory / f"{self._worker or 'main'}.json"
+        output.write_text(json.dumps(record))
+
+    def _read_processes(self) -> dict[str, dict[str, list[int]]]:
+        """The checksums of the functions each test's processes executed, by file."""
+        blocks: dict[str, dict[int, tuple[int, int]]] = {}
+        known: dict[tuple[str, tuple[int, ...]], list[int]] = {}
+        found: dict[str, dict[str, list[int]]] = {}
+        processes = self._directory / _PROCESSES
+        for directory in processes.iterdir():
+            if not directory.is_dir():
+                continue
+            test = (directory / "test").read_text()
+            executed: defaultdict[str, set[int]] = defaultdict(set)
+            for started in directory.glob("*.started"):
+                try:
+                    process = json.loads(started.with_suffix(".json").read_text())
+                except FileNotFoundError:
+                    self._unrecorded[test].add("a process that was killed")
+                    continue
+                self._unrecorded[test].update(process["unrecorded"])
+                self._reads[_file_of(test)].update(process["reads"])
+                for file, lines in process["lines"].items():
+                    if not (self._root / file).is_file():
+                        continue
+                    key = (file, tuple(lines))
+                    if key not in known:
+                        if file not in blocks:
+                            source = (self._root / file).read_text()
+                            blocks[file] = _checksums(source)[1]
+                        known[key] = _functions_at(blocks[file], lines)
+                    if known[key]:
+                        executed[file].update(known[key])
+            if executed:
+                found[test] = {file: sorted(those) for file, those in executed.items()}
+        shutil.rmtree(processes, ignore_errors=True)
+        self._unrecorded = defaultdict(
+            set, {test: why for test, why in self._unrecorded.items() if why}
+        )
+        return found
+
+
+def _start_file() -> Path:
+    return Path(sysconfig.get_path("purelib")) / _START_FILE
+
+
+def _functions_at(blocks: dict[int, tuple[int, int]], lines: list[int]) -> list[int]:
+    """The checksums of the functions of *blocks* that *lines* are in.
+
+    Not the module's own block: every process imports nearly every module, and
+    what a changed module-level definition reaches is :func:`_trace`'s to say.
+    """
+    module = max(blocks, key=lambda key: blocks[key][1] - blocks[key][0], default=None)
+    found = {_innermost(blocks, line) for line in lines}
+    return sorted(key for key in found if key is not None and key != module)
 
 
 class Record:
     """What the nightly run recorded, read back from its directory."""
 
     def __init__(self, directory: Path) -> None:
-        self.processes: set[str] = set()
+        #: The tests whose processes are not recorded, or not all.
+        self.unrecorded: set[str] = set()
         #: The files and directories each test file reads.
         self.reads: defaultdict[str, set[str]] = defaultdict(set)
+        #: For each file, the functions' checksums each test executed of it.
+        self.executed: defaultdict[str, dict[str, frozenset[int]]] = defaultdict(dict)
+        in_processes: dict[str, dict[str, list[int]]] = {}
         parts = sorted(directory.glob("*.json"))
         if not parts:
             raise FileNotFoundError(f"no record in {directory}")
         for part in parts:
             content = json.loads(part.read_text())
-            self.processes.update(content["processes"])
+            self.unrecorded.update(content["unrecorded"])
+            in_processes.update(content["executed"])
             for test, names in content["reads"].items():
                 self.reads[test].update(names)
 
         #: Each test's duration in seconds.
         self.durations: dict[str, float] = {}
         self.failed: set[str] = set()
-        #: For each file, the functions' checksums each test executed of it.
-        self.executed: defaultdict[str, dict[str, frozenset[int]]] = defaultdict(dict)
         database = directory / TESTMON_FILE
         if not database.is_file():
             raise FileNotFoundError(f"no {database}")
@@ -199,6 +283,19 @@ class Record:
             connection.close()
         if not self.durations:
             raise ValueError(f"{database} records no test")
+
+        # What a shared fixture started is recorded for its file.
+        tests_of: defaultdict[str, list[str]] = defaultdict(list)
+        for test in self.durations:
+            tests_of[_file_of(test)].append(test)
+        self.unrecorded = {
+            test for name in self.unrecorded for test in tests_of.get(name, [name])
+        }
+        for name, files in in_processes.items():
+            for test in tests_of.get(name, [name]):
+                for file, checksums_there in files.items():
+                    here = self.executed[file].get(test, frozenset())
+                    self.executed[file][test] = here.union(checksums_there)
 
 
 # -- Names -------------------------------------------------------------------
@@ -390,7 +487,7 @@ def _git(root: Path, *args: str) -> str:
 def _runs_everything(file: str) -> str | None:
     """Why a change of *file* runs every test, or None."""
     name = file.rpartition("/")[2]
-    if name in ("conftest.py", "select_tests.py"):
+    if name in ("conftest.py", "record_process.py", "select_tests.py"):
         return f"{file} is part of every test"
     if name in ("uv.lock", "pyproject.toml", "Cargo.toml", "Cargo.lock"):
         return f"{file} may change what the tests run on"
@@ -439,7 +536,7 @@ def affected_tests(root: Path, record: Record, base: str) -> set[str] | str:
     for test in record.durations:
         tests_of[_file_of(test)].add(test)
 
-    selected = record.processes | record.failed
+    selected = (record.unrecorded & record.durations.keys()) | record.failed
     changed_names: dict[str, set[str]] = {}
     for file, letter in status.items():
         for test_file, names in record.reads.items():

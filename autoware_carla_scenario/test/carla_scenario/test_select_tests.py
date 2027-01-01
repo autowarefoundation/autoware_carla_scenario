@@ -30,7 +30,14 @@ FILES = {
         "def inner():\n    return 1\n\n\n"
         "def outer():\n    return inner()\n"
     ),
-    f"{SRC}/worker.py": "print('worker')\n",
+    f"{SRC}/worker.py": (
+        "def unused():\n    return 1\n\n\n"
+        "def work():\n    return 1\n\n\n"
+        "def skipped():\n    return 1\n\n\n"
+        "@str\ndef decorated():\n    pass\n\n\n"
+        "if __name__ == '__main__':\n"
+        "    work()\n    print(open('docs/worker.md').read())\n"
+    ),
     f"{TESTS}/test_limit.py": (
         "from pkg import LIMIT\n\n\ndef test_limit():\n    assert LIMIT\n\n\n"
         "def test_nothing():\n    pass\n"
@@ -49,7 +56,17 @@ FILES = {
     ),
     f"{TESTS}/test_process.py": (
         "import subprocess\nimport sys\n\n\n"
-        "def test_process():\n    subprocess.run([sys.executable, '-c', ''])\n"
+        "def test_worker():\n"
+        "    command = [sys.executable, '-m', 'pkg.worker']\n"
+        "    subprocess.run(['sh', '-c', '\"$@\"', 'sh', *command], check=True)\n\n\n"
+        "def test_process():\n"
+        "    kill = 'import os, pkg.worker; os.kill(os.getpid(), 9)'\n"
+        "    subprocess.run([sys.executable, '-c', kill])\n\n\n"
+        "def test_stand_in():\n"
+        "    kill = 'import os; os.kill(os.getpid(), 9)'\n"
+        "    subprocess.run([sys.executable, '-c', kill])\n\n\n"
+        "def test_bare():\n"
+        "    subprocess.run([sys.executable, '-c', ''], env={})\n"
     ),
     f"{TESTS}/test_docs.py": (
         "from pathlib import Path\n\n\n"
@@ -57,10 +74,12 @@ FILES = {
     ),
     "docs/page.md": "A page.\n",
     "docs/other.md": "Another.\n",
+    "docs/worker.md": "The worker's.\n",
     "data/map.osm": "<osm/>\n",
     "uv.lock": "\n",
 }
-PROCESS = {"test_process"}
+#: One whose process was killed, one whose process had no environment.
+UNRECORDED = {"test_process", "test_bare"}
 
 
 def _git(root: Path, *args: str) -> None:
@@ -95,7 +114,7 @@ def recorded(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
     environment = {
         name: value
         for name, value in os.environ.items()
-        if not name.startswith(("PYTEST_", "TESTMON_"))
+        if not name.startswith(("PYTEST_", "TESTMON_", "AUTOWARE_CARLA_SCENARIO_TEST_"))
     }
     run = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "--testmon-noselect", TESTS],
@@ -146,6 +165,27 @@ def _affected(repository: tuple[Path, Path]) -> set[str] | str:
         # A private one, which two modules and a test each have their own of.
         (f"{SRC}/settings.py", "_SCALE = 2", "_SCALE = 3", {"test_scale"}),
         (f"{SRC}/derived.py", "_SCALE = 5", "_SCALE = 6", {"test_scale"}),
+        # In a process the test starts, through a shell.
+        (
+            f"{SRC}/worker.py",
+            "work():\n    return 1",
+            "work():\n    return 2",
+            {"test_worker"},
+        ),
+        (
+            f"{SRC}/worker.py",
+            "unused():\n    return 1",
+            "unused():\n    return 2",
+            set(),
+        ),
+        # The line after it, its neighbour's decorator, does run.
+        (
+            f"{SRC}/worker.py",
+            "skipped():\n    return 1",
+            "skipped():\n    return 2",
+            set(),
+        ),
+        ("docs/worker.md", "The", "A", {"test_worker", "test_stand_in"}),
         ("docs/page.md", "A page", "The page", {"test_docs"}),
         ("docs/other.md", "Another", "The other", set()),
         (
@@ -162,8 +202,8 @@ def test_a_change_selects_the_tests_it_reaches(
     path = repository[0] / file
     assert old in path.read_text()
     path.write_text(path.read_text().replace(old, new))
-    # Those that start a process always run: what it executes is not recorded.
-    assert _affected(repository) == tests | PROCESS
+    # Those whose process is not recorded always run.
+    assert _affected(repository) == tests | UNRECORDED
 
 
 @pytest.mark.parametrize(
@@ -184,10 +224,10 @@ def test_the_selection_names_the_tests_to_leave_out(
     root, record = repository
     output = tmp_path / "left_out.json"
     summary = select_tests.write_selection(root, record, "HEAD", output)
-    assert summary.startswith("Running 1 of the 8 recorded tests")
+    assert summary.startswith("Running 2 of the 11 recorded tests")
     left_out = json.loads(output.read_text())
-    assert len(left_out) == 7
-    assert not any("test_process" in test for test in left_out)
+    assert len(left_out) == 9
+    assert not any(test.split("::")[1] in UNRECORDED for test in left_out)
 
 
 def test_without_a_record_every_test_runs(tmp_path: Path) -> None:
