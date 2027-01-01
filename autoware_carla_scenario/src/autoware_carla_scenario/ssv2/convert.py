@@ -1655,8 +1655,8 @@ class _Translation:
         self._reset()
         self._init()
         self._stories()
-        self._kept_lane_offsets()
         self._added_speeds()
+        self._kept_lane_offsets()
         self._follow_gaps()
         self._following()
 
@@ -1838,6 +1838,7 @@ class _Translation:
         from ..authoring.models import ActionNode  # noqa: PLC0415
 
         kept: set[str] = set()
+        spawns = {a.actor: a.id for a in self.actions if a.type == "spawn"}
         offsets = {
             actor: offset
             for actor, offset in self._spawn_offsets.items()
@@ -1870,6 +1871,8 @@ class _Translation:
                     "along: its driver drives it on the lane's centre",
                 )
                 continue
+            # One added during the run keeps it from when it is spawned.
+            spawned_by = spawns.get(actor)
             self.actions.append(
                 ActionNode(
                     id=self._action_id(f"{actor}_lane_offset"),
@@ -1877,7 +1880,14 @@ class _Translation:
                     title=f"ssv2's lane offset ({actor})",
                     actor=actor,
                     params={"offset_m": offset},
-                    phase="init",
+                    trigger=(
+                        None
+                        if spawned_by is None
+                        else _node(
+                            "action_state", action=spawned_by, state="completeState"
+                        )
+                    ),
+                    phase="init" if spawned_by is None else "pre_tick",
                 )
             )
             kept.add(actor)

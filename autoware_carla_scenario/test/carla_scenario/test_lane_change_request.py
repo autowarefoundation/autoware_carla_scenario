@@ -1865,7 +1865,7 @@ class TestKeptLaneOffset:
         ends on it."""
         run = _Run()
         run.ask(10.0, 40.0)
-        run.backend.set_lane_offset(run.entity, run.world, 1.0)
+        run.backend.set_lane_offset(run.entity, run.world, 1.0, ending_lane_change=True)
         assert run.tm.offsets == []
         run.drive_to(11.0)
         # Started from where it is, 3.5 m right of the lane it goes to.
@@ -1878,9 +1878,19 @@ class TestKeptLaneOffset:
     ) -> None:
         run = _Run()
         run.ask(10.0, 0.0)
-        run.backend.set_lane_offset(run.entity, run.world, 1.0)
+        run.backend.set_lane_offset(run.entity, run.world, 1.0, ending_lane_change=True)
         assert run.tm.offsets == []
         run.drive_to(11.0)
+        assert run.tm.offsets == [pytest.approx(-1.0)]
+
+    def test_any_other_given_while_a_lane_change_waits_is_kept_at_once(
+        self,
+    ) -> None:
+        """A lane_offset action, a route's or a teleport's: at once, not held
+        until the lane change waiting on its start_after_m starts."""
+        run = _Run()
+        run.ask(10.0, 40.0)
+        run.backend.set_lane_offset(run.entity, run.world, 1.0)
         assert run.tm.offsets == [pytest.approx(-1.0)]
 
     def test_it_is_forgotten_with_the_actor_and_the_run(self) -> None:

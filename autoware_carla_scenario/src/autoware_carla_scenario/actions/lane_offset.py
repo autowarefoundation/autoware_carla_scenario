@@ -26,8 +26,10 @@ class LaneOffsetAction(BaseAction):
     Through its traffic backend's ``set_lane_offset`` (the TrafficManager's
     ``vehicle_lane_offset``): a later routing's ``lane_offset_m``, a lane
     change's ``target_lane_offset_m`` or a teleport's ``lane_offset_m`` moves
-    it on.  A vehicle whose backend keeps no lane offset, or an ego driven by
-    its own stack, is warned of once and left as it is.  Instantaneous.
+    it on.  A vehicle not found, or with no lane offset to keep, is warned of
+    once; a backend that cannot keep one says so itself.  An ego driven by a
+    policy or its own stack keeps its own place in the lane.
+    Instantaneous.
 
     Args:
         entity_name: ``role_name`` of the vehicle.

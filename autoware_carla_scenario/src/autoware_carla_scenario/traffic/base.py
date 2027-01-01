@@ -996,16 +996,25 @@ class TrafficBackend:
         self._unavailable("follow_route", entity)
 
     def set_lane_offset(
-        self, entity: DrivenEntity, world: "carla.World", offset_m: float
+        self,
+        entity: DrivenEntity,
+        world: "carla.World",
+        offset_m: float,
+        *,
+        ending_lane_change: bool = False,
     ) -> None:
         """Keep *entity* *offset_m* metres left of its lane's centre (acs's
         ``t``: positive left) from now on, along whatever route it drives,
         as a scenario_simulator_v2 NPC spawned with a lane offset does.
+        *ending_lane_change*: the offset a lane change just asked for ends on
+        (its ``target_lane_offset_m``), which a backend may hold until the
+        crossing rather than move the vehicle there in its old lane first.
 
         Kept after a route ends, until the actor is gone or another offset is
         given.  The base cannot: it says so once, in a warning, and the
         vehicle drives on its lane's centre.
         """
+        del ending_lane_change
         if not self._warned_lane_offset:
             self._warned_lane_offset = True
             logger.warning(

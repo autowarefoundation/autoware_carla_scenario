@@ -1562,3 +1562,66 @@ def test_a_spawn_by_a_relative_lane_position_keeps_its_offset() -> None:
     c = _convert(tree)
     assert _errors(c) == []
     assert _routes(c)["npc"]["lane_offset_m"] == pytest.approx(1.0)
+
+
+def _added_off_centre(tree: dict[str, Any]) -> dict[str, Any]:
+    """*tree* with npc added during the run (AddEntityAction) 1.2 m left of
+    its lane's centre, rather than spawned in the init phase."""
+    privates = tree["OpenSCENARIO"]["Storyboard"]["Init"]["Actions"]["Private"]
+    tree["OpenSCENARIO"]["Storyboard"]["Init"]["Actions"]["Private"] = [
+        p for p in privates if p["entityRef"] != "npc"
+    ]
+    add = {
+        "GlobalAction": {
+            "EntityAction": {
+                "entityRef": "npc",
+                "AddEntityAction": {
+                    "Position": {
+                        "LanePosition": {
+                            "roadId": "",
+                            "laneId": "183",
+                            "s": 70,
+                            "offset": 1.2,
+                        }
+                    }
+                },
+            }
+        }
+    }
+    when = _condition(
+        {
+            "ByValueCondition": {
+                "SimulationTimeCondition": {"value": 5, "rule": "greaterThan"}
+            }
+        }
+    )
+    _story(tree)["Act"].append(_act("add", "npc", [_event("add", [when], add)]))
+    return tree
+
+
+def _of_npc(c: Conversion, type_: str) -> list[Any]:
+    return [a for a in c.document.actions if a.actor == "npc" and a.type == type_]
+
+
+def test_a_vehicle_added_off_the_lane_centre_keeps_its_offset_on_its_route() -> None:
+    """Routed straight on once added (after the pass that keeps offsets saw
+    its route), it keeps its offset along that route."""
+    c = _convert(_added_off_centre(_base()))
+    assert _errors(c) == []
+    (route,) = _of_npc(c, "routing")
+    assert route.params["lane_offset_m"] == pytest.approx(1.2)
+    assert _of_npc(c, "lane_offset") == []
+
+
+def test_an_unrouted_vehicle_added_off_the_lane_centre_keeps_it_once_added() -> None:
+    """Given no route, its lane offset is kept from when it is spawned, not in
+    the init phase, when it is not there yet."""
+    c = _convert(_added_off_centre(_lane_change_on_reaching(183, 80.0, 184)))
+    assert _errors(c) == []
+    assert _of_npc(c, "routing") == []
+    (spawn,) = _of_npc(c, "spawn")
+    (kept,) = _of_npc(c, "lane_offset")
+    assert kept.phase == "pre_tick"
+    assert kept.trigger is not None
+    assert kept.trigger.params == {"action": spawn.id, "state": "completeState"}
+    assert validate_document(c.document).errors == ()

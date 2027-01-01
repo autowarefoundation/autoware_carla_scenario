@@ -1375,7 +1375,12 @@ class TrafficManagerBackend(TrafficBackend):
                 return
 
     def set_lane_offset(
-        self, entity: DrivenEntity, world: "carla.World", offset_m: float
+        self,
+        entity: DrivenEntity,
+        world: "carla.World",
+        offset_m: float,
+        *,
+        ending_lane_change: bool = False,
     ) -> None:
         """Have the TrafficManager keep *entity*'s vehicle *offset_m* metres
         left of its lane's centre from now on, whatever route it drives
@@ -1389,8 +1394,10 @@ class TrafficManagerBackend(TrafficBackend):
         (:meth:`_carry_out_lane_changes`, :meth:`_end_lane_change_request`).
         The TrafficManager keeps it across autopilot switches; it is forgotten
         with the actor.  A stretched lane change under way takes the vehicle
-        to it as it ends, rather than jump there now, and one still to start
-        ends on it.
+        to it as it ends, rather than jump there now; with
+        *ending_lane_change* (a lane change's own target offset) one still
+        to start ends on it too, rather than the vehicle moving there in its
+        old lane first.
         """
         actor = _require_actor(entity, "set_lane_offset")
         if actor is None:
@@ -1410,7 +1417,11 @@ class TrafficManagerBackend(TrafficBackend):
             # still to start starts from where the vehicle is and ends on it
             # (or, not stretched, is left on it as it is forced): the vehicle
             # does not move there in its old lane first.
-            if pending.entity is entity and (pending.stretched or not pending.started):
+            if pending.entity is not entity:
+                continue
+            if pending.started and pending.stretched:
+                return
+            if ending_lane_change and not pending.started:
                 pending.offset_set = True
                 return
         tm.vehicle_lane_offset(_vehicle(actor), self._carla_lane_offset(actor))

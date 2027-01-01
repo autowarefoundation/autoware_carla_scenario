@@ -132,8 +132,9 @@ class LaneChangeAction(BaseAction):
             ``set_lane_offset``, as OpenSCENARIO's ``targetLaneOffset``:
             a TrafficManager vehicle's stretched crossing ends there, and it
             drives on there.  ``None`` (default): the lane offset it keeps
-            already (none unless a route or an earlier change set one).  Not
-            for an ego driven by its own stack, which refuses lane changes.
+            already (none unless a route or an earlier change set one).  An
+            ego driven by a policy or its own stack keeps its own place in
+            the lane.
         lanelets_ahead: Cross onto the lane beside the lanelet this many
             lanelets on from the one the vehicle is on when the action fires
             (straight on at each fork,
@@ -371,7 +372,7 @@ class LaneChangeAction(BaseAction):
                 # Asked with the lane change under way or to come: the
                 # crossing ends on it, rather than the vehicle moving there
                 # in its old lane first.
-                keep(world, self._target_lane_offset_m)
+                keep(world, self._target_lane_offset_m, ending_lane_change=True)
             else:
                 logger.warning(
                     "LaneChangeAction: '%s' has no lane offset to keep; its "

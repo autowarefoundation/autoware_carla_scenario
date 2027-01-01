@@ -31,8 +31,8 @@ class _Vehicle:
         self.told.append(("lane change", direction))
         return True
 
-    def set_lane_offset(self, world, offset_m):  # noqa: ANN001, ANN201
-        self.told.append(("offset", offset_m))
+    def set_lane_offset(self, world, offset_m, *, ending_lane_change=False):  # noqa: ANN001, ANN201
+        self.told.append(("offset", offset_m, ending_lane_change))
 
 
 @pytest.fixture
@@ -51,7 +51,7 @@ def vehicle(monkeypatch: pytest.MonkeyPatch) -> _Vehicle:
 class TestLaneOffsetAction:
     def test_it_gives_the_vehicle_the_offset_to_keep(self, vehicle: _Vehicle) -> None:
         LaneOffsetAction("npc1", offset_m=-1.5).execute(_WORLD)
-        assert vehicle.told == [("offset", -1.5)]
+        assert vehicle.told == [("offset", -1.5, False)]
 
     def test_a_vehicle_that_keeps_none_is_warned_of(
         self, vehicle: _Vehicle, caplog: pytest.LogCaptureFixture
@@ -74,7 +74,7 @@ class TestLaneChangeTargetOffset:
         action.execute(_WORLD)
         assert vehicle.told == [
             ("lane change", LaneChangeDirection.LEFT),
-            ("offset", 0.0),
+            ("offset", 0.0, True),
         ]
 
     def test_without_one_the_offset_kept_is_left(self, vehicle: _Vehicle) -> None:
@@ -93,7 +93,7 @@ class TestTeleportLaneOffset:
     ) -> None:
         action = TeleportAction("npc1", Lanelet2Pose(1, 5.0, t=2.0), lane_offset_m=2.0)
         action._keep_lane_offset(_WORLD)  # noqa: SLF001
-        assert vehicle.told == [("offset", 2.0)]
+        assert vehicle.told == [("offset", 2.0, False)]
 
     def test_without_one_the_offset_kept_is_left(self, vehicle: _Vehicle) -> None:
         TeleportAction("npc1", Lanelet2Pose(1, 5.0))._keep_lane_offset(_WORLD)  # noqa: SLF001
