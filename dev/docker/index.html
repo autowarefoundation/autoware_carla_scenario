@@ -2570,6 +2570,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Running a scenario">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#maps-from-a-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Maps from a repository
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -2878,6 +2895,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Running a scenario">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#maps-from-a-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Maps from a repository
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -2945,7 +2979,7 @@ tag of the version the package pins (<code>@vX.Y.Z</code>).</p>
 </tr>
 <tr>
 <td></td>
-<td><code>uv</code>, wheels, build caches, a C compiler, any apt package at all</td>
+<td><code>uv</code>, wheels, build caches, a C compiler, any apt package at all (git and git-lfs among them, so a <code>map.source</code> map is <a href="#maps-from-a-repository">not fetched in the image</a>)</td>
 </tr>
 </tbody>
 </table>
@@ -3394,6 +3428,48 @@ the container's user (UID 1000, or <code>--user</code>) must own that file.</p>
 <code>server.host=&lt;address&gt; server.port=2000</code>. Hydra writes under the working
 directory, so <code>/work</code> needs a volume for the results to outlive the container —
 the image runs as UID 1000, which must be able to write to it.</p>
+<h3 id="maps-from-a-repository">Maps from a repository<a class="headerlink" href="#maps-from-a-repository" title="Permanent link">&para;</a></h3>
+<p>A map named by <code>map.source</code> (a <code>git+https://...</code> URI, as <code>map=town10hd_opt</code>
+and most Scenario Editor exports name theirs) is fetched with git and git-lfs
+(<a href="../maps/">HD Maps from a Git Repository</a>), and the image has neither. A run
+whose map is not already on disk therefore stops at map resolution:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>MapCacheError: git is not installed (or not on PATH), so a map repository cannot be cloned: ...
+</code></pre></div>
+<p>Fetch the map on the host instead and hand it to the container, one of two
+ways.</p>
+<p><strong>Mount the map directory.</strong> <code>map.directory</code> wins over <code>map.source</code>
+(<a href="../maps/#from-a-local-directory">From a local directory</a>), so the source the
+map group names needs no clearing. Any copy of the map directory will do; this
+one is where Autoware's setup unpacks it:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="w">  </span>--network<span class="w"> </span>host<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="w">  </span>--volume<span class="w"> </span><span class="s2">"</span><span class="nv">$HOME</span><span class="s2">/autoware_data/maps/autoware_maps/Town10HD_Opt:/maps/Town10HD_Opt:ro"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="w">  </span>--volume<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/outputs:/work/outputs"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="w">  </span>my-scenario:latest<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="w">  </span><span class="nv">scenario</span><span class="o">=</span>my_scenario/default<span class="w"> </span><span class="nv">map</span><span class="o">=</span>town10hd_opt<span class="w"> </span>map.directory<span class="o">=</span>/maps/Town10HD_Opt
+</code></pre></div>
+<p>Nothing is cloned and no revision is recorded, so the run is not pinned to
+the source's commit: it reads whatever the directory holds.</p>
+<p><strong>Mount a filled map cache.</strong> Resolve the map once on the host (run the
+scenario there, or <code>resolve_map(source)</code> from Python), then mount the cache
+root and point <code>AUTOWARE_DATA_DIR</code> at it (<a href="../maps/#where-maps-are-cached">Where maps are
+cached</a>; the cache is its <code>maps</code>
+subdirectory, or the directory <code>AUTOWARE_CARLA_SCENARIO_MAP_CACHE</code> names):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="w">  </span>--network<span class="w"> </span>host<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="w">  </span>--volume<span class="w"> </span><span class="s2">"</span><span class="nv">$HOME</span><span class="s2">/autoware_data:/autoware_data"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="w">  </span>--env<span class="w"> </span><span class="nv">AUTOWARE_DATA_DIR</span><span class="o">=</span>/autoware_data<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="w">  </span>--volume<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/outputs:/work/outputs"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="w">  </span>my-scenario:latest<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="w">  </span><span class="nv">scenario</span><span class="o">=</span>my_scenario/default<span class="w"> </span><span class="nv">map</span><span class="o">=</span>town10hd_opt
+</code></pre></div>
+<p>A source the cache already holds at its commit, with its files checked out,
+resolves without running git, so the run keeps its pin. A different commit, a
+map not resolved yet, or a <code>refresh</code> still needs git and fails as above.
+Mount the cache read-write where you can: the framework keeps what it derives
+from a map (its OpenDRIVE taken from CARLA, for one) beside it, and takes its
+lock file there. The container's user (UID 1000, or <code>--user</code>) must be able to
+read it, and to write it when mounted read-write.</p>
 
 
 
@@ -3416,7 +3492,7 @@ the image runs as UID 1000, which must be able to write to it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 25, 2026 04:01:06 UTC"><span class="timeago" datetime="2026-12-25T04:01:06+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 25, 2026 04:01:06 UTC">2026-12-25</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 03:17:52 UTC"><span class="timeago" datetime="2027-01-01T03:17:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 03:17:52 UTC">2027-01-01</span>
   </span>
 
     
