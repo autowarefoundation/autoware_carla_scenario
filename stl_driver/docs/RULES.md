@@ -1108,8 +1108,14 @@ and the same for the right.
 
 **Turns.**  The swing alone lights an indicator late at a large junction:
 the route reaches 40° well inside it.  `left_turn_lead` is `turn_lead_m`
-(30 m) less how far ahead the next left turn starts, so the indicator is on
-from 30 m before the start; it is `-gate_deg` when no turn starts that close.
+(30 m) less how far the ego's front is from where the next left turn starts,
+so the indicator is on from when the front reaches 30 m before the start (the
+Road Traffic Act Enforcement Order, art. 21: from when the vehicle reaches the
+point 30 m before it); it is `-gate_deg` when no turn starts that close.  The
+distances ahead are read from the rig origin, at the rear axle: the front is
+`ego_front_m` ahead of it, and reaches the point first.  Counted from the rear
+axle, the indicator of a long vehicle came on only once its centre, and most of
+its length, was past the point.
 A turn -- a swing of `on_deg` reached within `lookahead_m` of its start --
 starts at the entry of the junction it is made in: the first lanelet with a
 `turn_direction` tag the route enters, when the policy has a Lanelet2 map

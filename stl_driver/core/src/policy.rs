@@ -700,7 +700,7 @@ impl StlDriver {
         let turn_away = if move_m > 0.0 { right_turn } else { left_turn };
         if held.is_some()
             && (returning || passing)
-            && turn_away.is_some_and(|m| m < self.config.signalling.turn_lead_m)
+            && turn_away.is_some_and(|m| situation.lead_m(m) < self.config.signalling.turn_lead_m)
         {
             held = None;
             indicator_scalars.set("lane_change_unsignalled", 1.0);
@@ -907,12 +907,13 @@ impl StlDriver {
     ) -> (TurnIndicator, Scalars, Situation) {
         let lit = self.memory.indicator;
         let xy: Vec<P2> = route.iter().map(|p| [p[0], p[1]]).collect();
-        let situation = Situation::read_tagged(
+        let situation = Situation::read_from(
             &xy,
             lane_change_m,
             junction_entry_m,
             junction.map(|j| (j.entry_m, j.exit_m)),
             junction.and_then(|j| j.turn),
+            self.config.limits.ego_front_m(),
             &self.config.signalling,
         );
         let (wanted, scores) = choose_indicator_in(

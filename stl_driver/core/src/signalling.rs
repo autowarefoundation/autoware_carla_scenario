@@ -289,13 +289,14 @@ pub fn turn_start_ahead_m(
     signalling: &Signalling,
 ) -> Option<f64> {
     let swing = swing_over(route_xy, signalling.n_turn_samples(), signalling.sample_m);
-    turn_start_in(&swing, side, junction_entry_m, signalling)
+    turn_start_in(&swing, side, junction_entry_m, 0.0, signalling)
 }
 
 fn turn_start_in(
     swing_deg: &[f64],
     side: f64,
     junction_entry_m: Option<f64>,
+    front_m: f64,
     signalling: &Signalling,
 ) -> Option<f64> {
     let toward: Vec<f64> = swing_deg.iter().map(|s| side * s).collect();
@@ -314,7 +315,8 @@ fn turn_start_in(
     }
     let start_m = start as f64 * signalling.sample_m;
     let span_m = (turned - start) as f64 * signalling.sample_m;
-    (start_m <= signalling.turn_lead_m && span_m <= signalling.lookahead_m).then_some(start_m)
+    (start_m - front_m <= signalling.turn_lead_m && span_m <= signalling.lookahead_m)
+        .then_some(start_m)
 }
 
 /// How far the route swings between `from_m` and `to_m` along it from the
@@ -346,12 +348,13 @@ fn junction_turn_start(
     side: f64,
     junction: Option<(f64, f64)>,
     turn: Option<JunctionTurn>,
+    front_m: f64,
     signalling: &Signalling,
 ) -> Option<f64> {
     let (entry_m, exit_m) = junction.filter(|(entry, exit)| {
         entry.is_finite() && exit.is_finite() && *entry >= 0.0 && exit > entry
     })?;
-    if entry_m > signalling.turn_lead_m {
+    if entry_m - front_m > signalling.turn_lead_m {
         return None;
     }
     if turn.and_then(JunctionTurn::side) == Some(side) {
@@ -367,6 +370,10 @@ pub struct Situation {
     /// How far ahead the next left and right turn start, m, when one does
     /// within `turn_lead_m` ([`turn_start_ahead_m`]).
     pub turn_start_m: [Option<f64>; 2],
+    /// How far the ego's front is ahead of the point the distances are
+    /// measured from, m: `turn_lead_m` is reached when the front is that far
+    /// from the turn's start ([`Situation::lead_m`]).
+    pub front_m: f64,
     /// How far the ego has to move across to where it is asked to drive, m,
     /// positive to the left: from its place on the route to the route, or to
     /// the offset off it the runtime asks for.
@@ -405,6 +412,12 @@ impl Situation {
         )
     }
 
+    /// How far the front of the ego is from a turn starting `start_m` ahead
+    /// of the point the distances are measured from.
+    pub fn lead_m(&self, start_m: f64) -> f64 {
+        start_m - self.front_m
+    }
+
     /// [`Situation::read_in`] with the turn the map tags the route's way
     /// through that junction (`turn`, [`JunctionTurn`]), when it says one: a
     /// left or right turn starts at its entry however little the route
@@ -417,13 +430,49 @@ impl Situation {
         turn: Option<JunctionTurn>,
         signalling: &Signalling,
     ) -> Situation {
-        let swing = swing_over(route_xy, signalling.n_turn_samples(), signalling.sample_m);
+        Situation::read_from(
+            route_xy,
+            lane_change_m,
+            junction_entry_m,
+            junction,
+            turn,
+            0.0,
+            signalling,
+        )
+    }
+
+    /// [`Situation::read_tagged`] with the distances measured from a point
+    /// `front_m` behind the ego's front (the policy's rig origin, at the rear
+    /// axle): `turn_lead_m` is counted from the front, which reaches that far
+    /// before the turn first (Road Traffic Act Enforcement Order, art. 21:
+    /// from when the vehicle reaches the point 30 m before it).
+    pub fn read_from(
+        route_xy: &[[f64; 2]],
+        lane_change_m: f64,
+        junction_entry_m: Option<f64>,
+        junction: Option<(f64, f64)>,
+        turn: Option<JunctionTurn>,
+        front_m: f64,
+        signalling: &Signalling,
+    ) -> Situation {
+        let front_m = if front_m.is_finite() {
+            front_m.max(0.0)
+        } else {
+            0.0
+        };
+        let samples = crate::config::round_half_even(
+            (signalling.turn_lead_m + front_m + signalling.lookahead_m) / signalling.sample_m,
+        ) as usize
+            + 1;
+        let swing = swing_over(route_xy, samples, signalling.sample_m);
         let start = |side: f64| {
-            turn_start_in(&swing, side, junction_entry_m, signalling)
-                .or_else(|| junction_turn_start(route_xy, side, junction, turn, signalling))
+            turn_start_in(&swing, side, junction_entry_m, front_m, signalling).or_else(|| {
+                junction_turn_start(route_xy, side, junction, turn, front_m, signalling)
+            })
         };
         Situation {
             turn_start_m: [start(1.0), start(-1.0)],
+            front_m,
             lane_change_m: if lane_change_m.is_finite() {
                 lane_change_m
             } else {
@@ -451,7 +500,8 @@ pub fn signalling_signal(
 ) -> Signal<f64> {
     let gate = signalling.gate_deg;
     let flag = |on: bool| if on { gate } else { -gate };
-    let lead = |start: Option<f64>| start.map_or(-gate, |m| signalling.turn_lead_m - m);
+    let lead =
+        |start: Option<f64>| start.map_or(-gate, |m| signalling.turn_lead_m - situation.lead_m(m));
     let mut signal = Signal::<f64>::filled(swing_deg.len(), scol::N_COLUMNS, 0.0);
     for (t, swing) in swing_deg.iter().enumerate() {
         signal.set(t, scol::LEFT_SWING, *swing);
