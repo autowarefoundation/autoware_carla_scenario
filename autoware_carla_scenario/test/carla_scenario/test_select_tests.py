@@ -51,6 +51,15 @@ FILES = {
         "if __name__ == '__main__':\n"
         "    work()\n    print(open('docs/worker.md').read())\n"
     ),
+    f"{TESTS}/conftest.py": (
+        "import pytest\nfrom pkg import registry\n\n\n"
+        "@pytest.fixture(autouse=True)\ndef _kept():\n"
+        "    before = dict(registry.KINDS)\n    yield\n"
+        "    registry.KINDS = before\n\n\n"
+        "@pytest.fixture\ndef kinds():\n    return registry.KINDS\n"
+    ),
+    f"{SRC}/registry.py": "KINDS = {'car': 1}\n",
+    f"{TESTS}/test_registry.py": ("def test_kinds(kinds):\n    assert kinds['car']\n"),
     f"{TESTS}/test_limit.py": (
         "from pkg import LIMIT\n\n\ndef test_limit():\n    assert LIMIT\n\n\n"
         "def test_nothing():\n    pass\n"
@@ -192,6 +201,8 @@ def _affected(repository: tuple[Path, Path]) -> set[str] | str:
         (f"{SRC}/settings.py", "LIMIT = 1", "LIMIT = 4", {"test_limit", "test_double"}),
         # A comprehension's variable is no other module's (``module.field``).
         (f"{SRC}/table.py", "[1]", "[2]", {"test_table"}),
+        # A table every test has around it, kept by an autouse fixture.
+        (f"{SRC}/registry.py", "1", "2", {"test_kinds"}),
         # A dataclass's default.
         (f"{SRC}/settings.py", "int = 3", "int = 4", {"test_settings"}),
         # A private one, which two modules and a test each have their own of.
@@ -280,9 +291,9 @@ def test_the_selection_names_the_tests_to_leave_out(
     root, record = repository
     output = tmp_path / "left_out.json"
     summary = select_tests.write_selection(root, record, "HEAD", output)
-    assert summary.startswith("Running 2 of the 17 recorded tests")
+    assert summary.startswith("Running 2 of the 18 recorded tests")
     selection = json.loads(output.read_text())
-    assert len(selection["tests"]) == 15
+    assert len(selection["tests"]) == 16
     assert not any(test.split("::")[1] in UNRECORDED for test in selection["tests"])
     # The file of the two that run is collected.
     names = (
@@ -290,6 +301,7 @@ def test_the_selection_names_the_tests_to_leave_out(
         "docs",
         "driver",
         "limit",
+        "registry",
         "scale",
         "settings",
         "shapes",

@@ -648,6 +648,31 @@ def _narrow_to_methods(
     return lines
 
 
+def _around_every_test(source: str) -> set[int]:
+    """The lines of a ``conftest.py``'s autouse fixtures.
+
+    They set up and put back what the tests share, which ties every test to the
+    tables they copy.  One that fails on a changed value fails whichever tests
+    run, so it selects none.
+    """
+    return {
+        line
+        for statement in ast.parse(source).body
+        if isinstance(statement, _FUNCTIONS)
+        and any(
+            isinstance(decorator, ast.Call)
+            and any(
+                keyword.arg == "autouse"
+                and isinstance(keyword.value, ast.Constant)
+                and keyword.value.value is True
+                for keyword in decorator.keywords
+            )
+            for decorator in statement.decorator_list
+        )
+        for line in range(statement.lineno, (statement.end_lineno or 0) + 1)
+    }
+
+
 def affected_tests(root: Path, record: Record, base: str) -> set[str] | str:
     """The recorded tests the changes since *base* can break, or why all may be.
 
@@ -700,6 +725,10 @@ def affected_tests(root: Path, record: Record, base: str) -> set[str] | str:
         for file, lines in _trace(changed_names, sources).items():
             reached[file] |= lines
         for file, lines in reached.items():
+            if file.endswith("/conftest.py"):
+                lines -= _around_every_test(sources[file])
+            if not lines:
+                continue
             known, blocks = _checksums(sources[file])
             using = {_innermost(blocks, line) for line in lines if line}
             for test, executed in record.executed[file].items():
