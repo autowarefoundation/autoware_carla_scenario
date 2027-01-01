@@ -80,10 +80,10 @@ CUT_IN_SIDES = ("left", "right")
 #: fails every run, so ``TrafficLightComplianceConfig`` refuses one (#2586).
 GREEN_DEPARTURE_CHECK_SECONDS = 0.5
 
-#: Every ``IntersectionPassingConfig.turn_direction`` but ``None`` (straight
-#: through, with no turn action): the ones the scenario's setup turns into a
-#: ``TurnAction``.  The config refuses another when it is built, and the
-#: setup again, as a backstop.
+#: Every ``IntersectionPassingConfig.turn_direction`` but ``None`` (no
+#: movement named): the movements the scenario's indicator checks know.  The
+#: route steers the ego (``expected_route_lanelet_ids``, #4617); the config
+#: refuses another direction when it is built.
 TURN_DIRECTIONS = ("left", "right", "straight")
 
 
@@ -245,9 +245,10 @@ class IntersectionPassingConfig:
     #: Gives the ego time to reach cruising speed after spawn.
     speed_check_delay_seconds: float = 0.3
 
-    #: Turn direction at the intersection: ``"left"``, ``"right"`` or
-    #: ``"straight"``, each registering a ``TurnAction``; ``None`` registers
-    #: none (straight through, left to the TrafficManager).
+    #: The movement through the intersection: ``"left"``, ``"right"`` or
+    #: ``"straight"``; ``None`` names none.  It steers nothing -- the ego
+    #: follows ``expected_route_lanelet_ids`` (#4617) -- and is what the
+    #: indicator checks below judge the turn by.
     turn_direction: str | None = None
 
     #: From this many metres before the junction (the start of the route's
@@ -347,7 +348,7 @@ class IntersectionPassingConfig:
         _require_positive("speed_check_delay_seconds", self.speed_check_delay_seconds)
         turn_direction = self.turn_direction
         if turn_direction is not None and turn_direction not in TURN_DIRECTIONS:
-            # The setup's TurnAction knows no other (a bare KeyError, #1818).
+            # A movement the indicator checks know (a bare KeyError, #1818).
             raise ValueError(
                 f"scenario.turn_direction must be one of "
                 f"{', '.join(TURN_DIRECTIONS)} or null, not {turn_direction!r}"

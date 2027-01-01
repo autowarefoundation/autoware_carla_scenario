@@ -487,3 +487,93 @@ def test_a_check_that_cannot_hold_is_refused(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         IntersectionPassingConfig(**config)
+
+
+# --- The route steers the ego, not a turn (#4617) ---
+
+
+@pytest.mark.parametrize("direction", ["left", "right", "straight", None])
+def test_no_turn_action_steers_the_ego(
+    monkeypatch: pytest.MonkeyPatch, direction: Optional[str]
+) -> None:
+    """A TurnAction picks a junction lanelet for itself: on a junction with
+    sibling forks of the same turn it may pick one the route does not assert."""
+    from autoware_carla_scenario import TurnAction
+
+    turn = _Turn(monkeypatch, turn_direction=direction)
+    assert not any(
+        isinstance(action, TurnAction) for action in turn.scenario.registered_actions()
+    )
+
+
+@pytest.mark.parametrize("direction", ["left", "right", "straight", None])
+@pytest.mark.parametrize(
+    ("route", "via", "goal"),
+    [
+        ((411, 207), [411], 207),
+        # A sibling fork of the same junction: its own lanelet, not 411.
+        ((412, 207), [412], 207),
+        # A route that lists the approach and the spawn lanelet: read from the
+        # lanelet after the spawn's.
+        ((1, 411, 207), [411], 207),
+        ((203, 1, 411, 207), [411], 207),
+        # A longer route: every lanelet but the goal is a waypoint.
+        ((411, 207, 208), [411, 207], 208),
+    ],
+)
+def test_the_ego_is_routed_along_the_expected_lanelets(
+    monkeypatch: pytest.MonkeyPatch,
+    direction: Optional[str],
+    route: tuple[int, ...],
+    via: list[int],
+    goal: int,
+) -> None:
+    turn = _Turn(monkeypatch, route=route, turn_direction=direction)
+    scenario = turn.scenario
+    assert [p.lanelet_id for p in scenario.waypoint_poses] == via
+    assert scenario.goal_pose == Lanelet2Pose(lanelet_id=goal, s=0.0)
+
+
+def test_the_ego_s_routing_action_carries_the_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What the ego is handed -- an Autoware one plans it, one the
+    TrafficManager drives follows it as its path -- goes through the junction
+    lanelet the route asserts."""
+    from autoware_carla_scenario import RoutingAction
+
+    turn = _Turn(monkeypatch, route=(411, 207), turn_direction="left")
+    turn.scenario.register_route_to_goal()
+    (routing,) = [
+        a for a in turn.scenario._init_actions if isinstance(a, RoutingAction)
+    ]
+    assert routing.goal == Lanelet2Pose(lanelet_id=207, s=0.0)
+    assert [p.lanelet_id for p in routing.waypoints] == [411]
+
+
+@pytest.mark.parametrize(
+    "name", ["left_turn", "right_turn", "right_turn_sweep", "straight", "straight_3npc"]
+)
+def test_the_route_check_plans_the_shipped_route(name: str) -> None:
+    """``scenario-odd route`` checks the route the run drives: the shipped
+    config's junction lanelet is its waypoint, the lane out of it its goal."""
+    from pathlib import Path
+
+    import yaml
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.examples.run import build_planned_route
+
+    path = (
+        Path(module.__file__).parent
+        / "conf"
+        / "scenario"
+        / "intersection_passing"
+        / f"{name}.yaml"
+    )
+    shipped = yaml.safe_load(path.read_text(encoding="utf-8"))
+    cfg = OmegaConf.create({"ego": shipped["ego"], "scenario": shipped["scenario"]})
+    planned = build_planned_route(cfg)
+    *via, goal = shipped["scenario"]["expected_route_lanelet_ids"]
+    assert [p.lanelet_id for p in planned.via] == via
+    assert planned.goal == Lanelet2Pose(lanelet_id=goal, s=0.0)
