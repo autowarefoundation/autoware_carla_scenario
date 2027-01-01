@@ -299,3 +299,23 @@ def test_the_command_writes_one_file_a_case_into_a_directory(tmp_path: Path) -> 
     assert sorted(p.name for p in tmp_path.iterdir()) == [
         f"cut_in_sweep_{i}.yaml" for i in range(4)
     ]
+
+
+def _first_parity() -> Path:
+    return sorted(PARITY.glob("*"))[0]
+
+
+def test_a_map_of_no_group_names_no_group() -> None:
+    """A map given by its files alone is run from its directory, through a
+    group of its own: the document names no built-in group for it, which
+    would read as the map being that group's."""
+    lanelet2 = str(_DATA / "nishishinjuku.osm")
+    files = MapFiles(lanelet2=lanelet2, xodr=NISHISHINJUKU.xodr)
+    (c,) = convert(_first_parity(), map_files=files)
+    assert c.document.map.group == ""
+    assert c.document.map.directory == str(Path(lanelet2).parent)
+
+
+def test_a_map_of_a_group_keeps_it() -> None:
+    (c,) = convert(_first_parity(), map_files=NISHISHINJUKU)
+    assert c.document.map.group == "nishishinjuku"

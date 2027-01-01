@@ -1712,6 +1712,11 @@ class MapRef(_Node):
 
     ``directory`` names a map directory on this machine instead, read in place
     -- the framework's ``map.directory``.
+
+    A map named by ``source`` or ``directory`` is run through a group of its
+    own that the export ships (:func:`~.hydra_config.own_map_group`), so
+    ``group`` says nothing there and may be left empty (``""``): a group
+    left on the default would read as the map being that group's.
     """
 
     group: str = "nishishinjuku"
