@@ -53,6 +53,11 @@ use crate::Error;
 /// longer gap between two steps is treated as this long.
 pub const MAX_ANCHOR_INTERVAL_S: f64 = 1.0;
 
+/// How far, m, the road may cut a held lane change's offset back before the
+/// lane it keeps to counts as running out there (`Memory::lane_end_hold_m`):
+/// a lane's edge drawn a centimetre off does not stop the ego.
+pub const LANE_END_CUT_M: f64 = 0.02;
+
 /// How far the road reaches either side of each route waypoint, as a map
 /// would say (`MapFiles.drivable_extent`), computed by the caller.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -295,6 +300,14 @@ pub struct Memory {
     /// `None` with no pass pending.
     #[serde(default)]
     pub pass_hold_m: Option<f64>,
+    /// Where, on the route as published, the ego's rig stops while a lane
+    /// change is held and the lane it keeps to meanwhile runs out ahead:
+    /// its front short of where the road no longer has room for it beside
+    /// the route (a shoulder tapering to its end, a lane that ends), so it
+    /// waits there for the way across rather than driving on into the
+    /// road's edge. `None` while no lane change is held, or the lane goes on.
+    #[serde(default)]
+    pub lane_end_hold_m: Option<f64>,
     /// Since when, s, the pass under way has stood still; `None` while it
     /// moves.
     #[serde(default)]
@@ -564,6 +577,8 @@ impl StlDriver {
         let mut pass_target: Option<f64> = None;
         // Set again below while a pass is pending.
         self.memory.pass_hold_m = None;
+        // Set again below while a lane change is held short of its lane's end.
+        self.memory.lane_end_hold_m = None;
         if offset != 0.0 {
             // As far as keeps the shifted route turnable, as a held lane.
             let offset = match published.as_ref() {
@@ -756,7 +771,37 @@ impl StlDriver {
                 }
                 None => lane,
             };
-            shifted = Some(shift_route(route, &vec![lane; route.len()]));
+            // Where the road no longer has room for the ego that far off the
+            // route -- its lane narrowing to an end beside the one it moves
+            // into -- it stops short, its front at the last waypoint before
+            // the first the road cuts the held offset back at (the edge
+            // comes in somewhere between the two), and waits there for the
+            // way across (`stop_before_m`). Its front at the first, its
+            // corner was already at the edge (a shoulder tapering to its
+            // end, the edge coming in across the ego's path). Kept on, the held route ran on
+            // past the lane's end, and the ego drove into the road's edge
+            // waiting for a car coming up behind to go by.
+            let asked = vec![lane; route.len()];
+            let on_road = self.offsets_on_road(
+                route,
+                &anchor,
+                &asked,
+                road.as_mut().map(|r| &mut **r as &mut dyn RoadMap),
+            );
+            if let (Some((table, _, _)), Some(end)) = (
+                published.as_ref(),
+                asked
+                    .iter()
+                    .zip(&on_road)
+                    .position(|(a, o)| (a - o).abs() > LANE_END_CUT_M),
+            ) {
+                let last_room = route[end.saturating_sub(1)];
+                let (station, _) = table.project([last_room[0], last_room[1]]);
+                let hold = station - config.limits.ego_front_m();
+                self.memory.lane_end_hold_m = Some(hold);
+                indicator_scalars.set("lane_change_held_lane_end_m", hold);
+            }
+            shifted = Some(shift_route(route, &asked));
             unshifted = None;
             lane_room = None;
             indicator_scalars.set("lane_change_held", 1.0);
@@ -1291,6 +1336,15 @@ impl StlDriver {
     fn stop_before_m(&self, table: &RouteTable, station0_m: f64, speed_mps: f64) -> f64 {
         let end = route_end_station_m(table, station0_m, &self.config);
         let limits = &self.config.limits;
+        // Held short of its lane's end: as a pass's wait, and seen too late
+        // to stop there comfortably, as soon as a comfortable stop can.
+        let end = match self.memory.lane_end_hold_m {
+            Some(hold) if hold - station0_m >= limits.stopping_distance_m(speed_mps) => {
+                end.min(hold)
+            }
+            Some(_) => end.min(station0_m + limits.stopping_distance_m(speed_mps)),
+            None => end,
+        };
         match self.memory.pass_hold_m {
             Some(hold) if hold - station0_m >= limits.stopping_distance_m(speed_mps) => {
                 end.min(hold)

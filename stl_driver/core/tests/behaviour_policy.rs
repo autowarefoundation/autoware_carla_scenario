@@ -2599,3 +2599,85 @@ fn a_lane_change_held_with_no_turnable_span_slows_until_one_is() {
         assert_eq!(scalar(&output, "stl_fallback"), 0.0, "{what}");
     }
 }
+
+/// The ego's own lane -- a shoulder, a lane beside the route's that ends --
+/// closed from `closed_from_x` on: the road reaches 5.25 m left of the
+/// route before it (the ego's lane and half the route's), 1.75 m after.
+struct EndingLane {
+    closed_from_x: f64,
+}
+
+impl RoadMap for EndingLane {
+    fn drivable_extent(
+        &mut self,
+        points: &[P2],
+        _headings: &[f64],
+        _reach_m: f64,
+    ) -> Result<(Vec<f64>, Vec<f64>), Error> {
+        let left = points
+            .iter()
+            .map(|p| {
+                if p[0] < self.closed_from_x {
+                    5.25
+                } else {
+                    1.75
+                }
+            })
+            .collect();
+        Ok((left, vec![1.75; points.len()]))
+    }
+}
+
+/// The ego at 8 m/s one lane left of its route, a faster car coming up
+/// behind in the route's lane throughout: driven past the indicator's lead,
+/// the last step, on `road`.
+fn held_beside_the_route(road: &mut dyn RoadMap) -> StepOutput {
+    let route: Vec<P2> = (0..150).map(|i| [i as f64 * 2.0 - 40.0, -3.5]).collect();
+    let mut driver = StlDriver::new(config()).unwrap();
+    let lead = config().signalling.lane_change_lead_s;
+    let mut output = None;
+    for step in 0..=((lead / 0.1).round() as i64 + 2) {
+        let mut input = context(&with_z(&route), 8.0, TIME_NOW_US + step * 100_000);
+        input.speed_limit_mps = 13.9;
+        input.actors = vec![Actor {
+            velocity_mps: [12.0, 0.0, 0.0],
+            ..stopped_car(-15.0, -3.5, 0.0)
+        }];
+        output = Some(driver.step_with_road(&input, Some(&mut *road)));
+    }
+    output.unwrap()
+}
+
+/// A lane change held while the lane the ego keeps to meanwhile runs out
+/// ahead -- a shoulder tapering to its end beside the lane it moves into --
+/// stops the ego with its front short of where the road runs out, to wait
+/// there for the way across; before, the held route ran on past the lane's
+/// end and the ego drove into the road's edge waiting for a car coming up
+/// behind to go by. A lane that goes on is driven on as before.
+#[test]
+fn a_held_lane_change_stops_short_of_where_its_lane_runs_out() {
+    let front = config().limits.ego_front_m();
+    let ending = held_beside_the_route(&mut EndingLane {
+        closed_from_x: 30.0,
+    });
+    assert_eq!(scalar(&ending, "lane_change_held"), 1.0);
+    assert_eq!(scalar(&ending, "lane_change_way_blocked"), 1.0);
+    let hold = scalar(&ending, "lane_change_held_lane_end_m");
+    let furthest = ending
+        .trajectory
+        .iter()
+        .fold(f64::NEG_INFINITY, |m, p| m.max(p.x));
+    assert!(
+        furthest + front <= 30.0,
+        "front reaches {} (hold {hold})",
+        furthest + front
+    );
+    let on = held_beside_the_route(&mut EndingLane { closed_from_x: 1e9 });
+    assert_eq!(scalar(&on, "lane_change_held"), 1.0);
+    assert!(on.scalar("lane_change_held_lane_end_m").is_none());
+    let furthest_on = on
+        .trajectory
+        .iter()
+        .fold(f64::NEG_INFINITY, |m, p| m.max(p.x));
+    assert!(furthest_on + front > 30.5, "{}", furthest_on + front);
+}
