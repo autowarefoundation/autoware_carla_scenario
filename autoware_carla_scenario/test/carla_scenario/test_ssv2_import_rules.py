@@ -709,3 +709,35 @@ def test_every_vehicle_follows_the_vehicle_ahead_as_ssv2_s_do() -> None:
 def test_the_following_converts_the_same_every_time() -> None:
     first = _convert(_base()).document.to_yaml_dict()
     assert _convert(_base()).document.to_yaml_dict() == first
+
+
+@pytest.mark.parametrize(
+    ("shape", "spawned_kmh"), [("step", 36.0), ("linear", 0.0)]
+)
+def test_an_initial_speed_taken_on_at_a_rate_starts_from_rest(
+    shape: str, spawned_kmh: float
+) -> None:
+    # ssv2 runs an init speed action's change from the entity's speed as the
+    # run begins: at a rate, a vehicle pulls away from rest.
+    tree = _base()
+    npc = tree["OpenSCENARIO"]["Storyboard"]["Init"]["Actions"]["Private"][1]
+    npc["PrivateAction"][1]["LongitudinalAction"]["SpeedAction"] = {
+        "SpeedActionDynamics": {
+            "dynamicsDimension": "rate",
+            "dynamicsShape": shape,
+            "value": 1,
+        },
+        "SpeedActionTarget": {"AbsoluteTargetSpeed": {"value": 10}},
+    }
+    c = _convert(tree)
+    assert _errors(c) == []
+    (model,) = [e for e in c.document.entities if e.id == "npc"]
+    assert model.initial_speed_kmh == pytest.approx(spawned_kmh)
+    (speed,) = [
+        a
+        for a in c.document.actions
+        if a.type == "set_speed" and a.actor == "npc" and a.phase == "init"
+    ]
+    assert speed.params["target_speed_kmh"] == pytest.approx(36.0)
+    if shape == "linear":
+        assert speed.params["rate_kmh_s"] == pytest.approx(3.6)
