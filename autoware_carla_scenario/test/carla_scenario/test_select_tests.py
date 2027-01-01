@@ -225,13 +225,95 @@ def test_the_selection_names_the_tests_to_leave_out(
     output = tmp_path / "left_out.json"
     summary = select_tests.write_selection(root, record, "HEAD", output)
     assert summary.startswith("Running 2 of the 11 recorded tests")
-    left_out = json.loads(output.read_text())
-    assert len(left_out) == 9
-    assert not any(test.split("::")[1] in UNRECORDED for test in left_out)
+    selection = json.loads(output.read_text())
+    assert len(selection["tests"]) == 9
+    assert not any(test.split("::")[1] in UNRECORDED for test in selection["tests"])
+    # The file of the two that run is collected.
+    names = ("code", "docs", "limit", "scale", "settings")
+    assert selection["files"] == [f"{TESTS}/test_{name}.py" for name in names]
+
+
+def test_a_file_changed_since_the_record_is_collected(
+    repository: tuple[Path, Path], tmp_path: Path
+) -> None:
+    """It may have tests the record does not know, merged by another pull request."""
+    root, record = repository
+    with (root / TESTS / "test_docs.py").open("a") as file:
+        file.write("\n\ndef test_new():\n    pass\n")
+    _git(root, "add", "-A")
+    output = tmp_path / "left_out.json"
+    _git(root, "commit", "-q", "-m", "merged since")
+    try:
+        select_tests.write_selection(root, record, "HEAD", output)
+    finally:
+        _git(root, "reset", "-q", "--hard", "HEAD~1")
+    selection = json.loads(output.read_text())
+    assert f"{TESTS}/test_docs.py" not in selection["files"]
+    assert f"{TESTS}/test_limit.py" in selection["files"]
+
+
+@pytest.mark.parametrize(
+    ("source", "fixed"),
+    [
+        ("def test_a():\n    pkg.code()\n", True),
+        (
+            "import math\n_X = [math.pi]\n@mark.parametrize('x', _X)\ndef t(x): ...\n",
+            True,
+        ),
+        ("from pkg import X\n@mark.parametrize('x', X)\ndef t(x): ...\n", False),
+        ("import pkg.a\n@mark.parametrize('x', [pkg.a.X])\ndef t(x): ...\n", False),
+        # Through the file's own names.
+        (
+            "from pathlib import Path\ndef f():\n    return [*Path().glob('*')]\n"
+            "_X = f()\n@mark.parametrize('x', _X)\ndef t(x): ...\n",
+            False,
+        ),
+        ("from . import X\n@pytest.fixture(params=X)\ndef f(x): ...\n", False),
+        ("def pytest_generate_tests(metafunc): ...\n", False),
+    ],
+)
+def test_a_file_has_fixed_tests_if_nothing_outside_it_adds_to_them(
+    source: str, fixed: bool
+) -> None:
+    assert select_tests._has_fixed_tests(source) is fixed
+
+
+def test_a_run_leaves_out_the_selections_tests_and_files(tmp_path: Path) -> None:
+    for name in ("one", "two"):
+        (tmp_path / f"test_{name}.py").write_text(
+            "def test_a():\n    pass\n\n\ndef test_b():\n    pass\n"
+        )
+    # Collecting it would be an error.
+    (tmp_path / "test_ignored.py").write_text("raise RuntimeError\n")
+    (tmp_path / "pytest.ini").write_text("[pytest]\n")
+    selection = tmp_path / "selection.json"
+    selection.write_text(
+        json.dumps({"tests": ["test_one.py::test_a"], "files": ["test_ignored.py"]})
+    )
+    (tmp_path / "conftest.py").write_text(
+        "from pathlib import Path\n\nimport select_tests\n\n\n"
+        "def pytest_configure(config):\n"
+        "    root = Path(__file__).parent\n"
+        "    config.pluginmanager.register(\n"
+        "        select_tests.Selection(root, root / 'selection.json')\n"
+        "    )\n"
+    )
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:testmon", "-n", "2"],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PYTHONPATH": str(Path(select_tests.__file__).parent),
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "3 passed" in run.stdout
 
 
 def test_without_a_record_every_test_runs(tmp_path: Path) -> None:
     output = tmp_path / "left_out.json"
     summary = select_tests.write_selection(tmp_path, tmp_path / "none", "HEAD", output)
     assert summary.startswith("Running every test: no usable record")
-    assert json.loads(output.read_text()) == []
+    assert json.loads(output.read_text()) == {"tests": [], "files": []}

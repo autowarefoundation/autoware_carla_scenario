@@ -57,9 +57,13 @@ TEST_SHARD_ENV = "AUTOWARE_CARLA_SCENARIO_TEST_SHARD"
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """Record what the tests reach, where the nightly run asks for it."""
+    """Record what the tests reach, or run a selection of them, where CI asks."""
     if directory := os.environ.get(select_tests.RECORD_ENV, "").strip():
         config.pluginmanager.register(select_tests.Recorder(REPO_ROOT, Path(directory)))
+    if selection := os.environ.get(select_tests.SELECTION_ENV, "").strip():
+        config.pluginmanager.register(
+            select_tests.Selection(REPO_ROOT, Path(selection))
+        )
 
 
 def _shard_of(nodeid: str, shards: int) -> int:
@@ -71,8 +75,6 @@ def _shard_of(nodeid: str, shards: int) -> int:
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
-    if selection := os.environ.get(select_tests.SELECTION_ENV, "").strip():
-        select_tests.leave_out(config, items, Path(selection))
     value = os.environ.get(TEST_SHARD_ENV, "").strip()
     if not value:
         return

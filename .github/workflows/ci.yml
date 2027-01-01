@@ -91,13 +91,14 @@ jobs:
 
     # Without a record it leaves out nothing, and every test runs.
     - name: Select the tests the change can break
+      id: selection
       if: github.event_name == 'pull_request'
       run: |
         set -euo pipefail
         selection="${RUNNER_TEMP}/left-out.json"
         uv run python autoware_carla_scenario/test/select_tests.py \
           "${TEST_RECORD}" HEAD^1 "${selection}" | tee -a "${GITHUB_STEP_SUMMARY}"
-        echo "AUTOWARE_CARLA_SCENARIO_TEST_SELECTION=${selection}" >> "${GITHUB_ENV}"
+        echo "file=${selection}" >> "${GITHUB_OUTPUT}"
 
     # The slow tests are the 'slow-tests' job below: they export a package and
     # build a ~160 MB wheelhouse over the network, which is not something to do
@@ -106,6 +107,8 @@ jobs:
     # x86_64 runner (four vCPUs), so the leg ran on half the machine.
     - name: Run tests
       if: github.event_name == 'pull_request' || matrix.python-version != '3.10'
+      env:
+        AUTOWARE_CARLA_SCENARIO_TEST_SELECTION: ${{ steps.selection.outputs.file }}
       run: uv run pytest -v --tb=short -o addopts= -n logical --dist worksteal -m "not slow"
 
     # The nightly run on the interpreter of the pull requests records what each
