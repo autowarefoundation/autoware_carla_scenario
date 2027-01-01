@@ -3451,19 +3451,19 @@ class _Translation:
             return self._relative_distance(body, subject, other, path)
         if kind == "ReachPositionCondition":
             place = self.place(child(body, "Position"), path, expr=True)
+            # Off the centreline too: a straight-line distance to the point,
+            # as ssv2 measures it, whatever lanelet the entity is matched to
+            # there (beside a shoulder, say).
+            reach: dict[str, Any] = {
+                "entity": subject,
+                "lanelet_id": place.lanelet_id,
+                "s": place.s,
+            }
             if place.t:
-                if isinstance(place.s, str):
-                    place = self.place(child(body, "Position"), path)
-                tolerance = v.number(attr(body, "tolerance"))
-                return self._reached_off_centre(subject, place, tolerance, path)
-            return _node(
-                "distance",
-                entity=subject,
-                lanelet_id=place.lanelet_id,
-                s=place.s,
-                rule="less_than",
-                distance=v.quantity(attr(body, "tolerance")),
-            )
+                reach["t"] = place.t
+            reach["rule"] = "less_than"
+            reach["distance"] = v.quantity(attr(body, "tolerance"))
+            return _node("distance", **reach)
         if kind == "DistanceCondition":
             place = self.place(child(body, "Position"), path, expr=True)
             if (self._safe_text(attr(body, "freespace")) or "false") == "true":
@@ -3676,26 +3676,6 @@ class _Translation:
             raise Unsupported("a lateral distance along the lane")
         return self._rule(
             attr(body, "rule"), lambda r: _node("entity_distance", rule=r, **params)
-        )
-
-    def _reached_off_centre(
-        self, subject: str, place: _Place, tolerance: float, path: str
-    ) -> "ConditionNode":
-        """An entity within *tolerance* of a place off its lane's centre: the
-        framework's ``distance`` measures to the centreline, so the place is
-        located on the map, and the entity must be on the lanelet it lies on
-        within a square inside the tolerance's circle."""
-        x, y, yaw = self.geometry.pose(place)
-        placed = self.geometry.locate(x, y, yaw)
-        half = tolerance / math.sqrt(2.0)
-        return _node(
-            "entity_lane_position",
-            entity=subject,
-            lanelet_id=placed.lanelet_id,
-            s_min=float(placed.s) - half,
-            s_max=float(placed.s) + half,
-            t_min=placed.t - half,
-            t_max=placed.t + half,
         )
 
     def _parameter_condition(self, body: Node, path: str) -> "ConditionNode":

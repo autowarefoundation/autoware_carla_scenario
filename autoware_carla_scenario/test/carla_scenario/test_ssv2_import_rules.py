@@ -1425,3 +1425,34 @@ def test_a_route_of_the_scenario_s_keeps_the_spawn_s_lane_offset() -> None:
     assert route["goal_lanelet_id"] == 105
     # The spawn's offset, right of the centre; the goal's own is not read.
     assert route["lane_offset_m"] == pytest.approx(-1.0)
+
+
+def _nodes(node: Any) -> list[Any]:
+    """*node* and every condition under it."""
+    if node is None:
+        return []
+    found = [node]
+    for child in getattr(node, "children", None) or []:
+        found.extend(_nodes(child))
+    return found
+
+
+def test_a_position_reached_off_the_lane_centre_is_a_distance_to_that_point() -> None:
+    tree = _lane_change_on_reaching(183, 20.0, 183)
+    reach = _story(tree)["Act"][-1]["ManeuverGroup"][0]["Maneuver"][0]["Event"][0][
+        "StartTrigger"
+    ]["ConditionGroup"][0]["Condition"][0]["ByEntityCondition"]["EntityCondition"][
+        "ReachPositionCondition"
+    ]
+    reach["Position"]["LanePosition"]["offset"] = 1.5
+    reach["tolerance"] = 5
+    c = _convert(tree)
+    assert _errors(c) == []
+    (reached,) = [n for n in _nodes(_lane_change_of(c).trigger) if n.type == "distance"]
+    # ssv2's straight-line distance to the point 1.5 m off the centreline,
+    # not whether the entity is matched to that lanelet near it.
+    assert reached.params["lanelet_id"] == 183
+    assert reached.params["s"] == pytest.approx(20.0)
+    assert reached.params["t"] == pytest.approx(1.5)
+    assert reached.params["distance"] == pytest.approx(5.0)
+    assert validate_document(c.document).errors == ()

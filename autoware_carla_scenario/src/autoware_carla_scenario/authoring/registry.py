@@ -5069,6 +5069,7 @@ register_condition_spec(
                         args=(
                             ("lanelet_id", "lanelet_id"),
                             ("s", "s"),
+                            ("t", "t"),
                             ("route_vertex", "route_pose"),
                         )
                     ),
@@ -5083,7 +5084,7 @@ register_condition_spec(
             rule="rule",
             value="distance",
             unit="m",
-            details=("s",),
+            details=("s", "t"),
         ),
         fields=(
             _entity_field("entity", "Subject"),
@@ -5094,9 +5095,8 @@ register_condition_spec(
                     "pose).  Unlike "
                     "Position (Lanelet2), which asks whether the entity is on "
                     "a lane, this measures to a point: say where along the "
-                    "lanelet with s."
+                    "lanelet with s, and how far off its centreline with t."
                 ),
-                lateral=False,
             ),
             _rule_field(),
             FieldSpec(

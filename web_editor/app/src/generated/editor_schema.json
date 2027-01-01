@@ -11301,7 +11301,8 @@
         "value_label": "",
         "unit": "m",
         "details": [
-          "s"
+          "s",
+          "t"
         ]
       },
       "fields": [
@@ -11342,7 +11343,7 @@
           "default": 0,
           "options": [],
           "unit": "",
-          "help": "The lanelet holding the place to measure to (with no route pose).  Unlike Position (Lanelet2), which asks whether the entity is on a lane, this measures to a point: say where along the lanelet with s.",
+          "help": "The lanelet holding the place to measure to (with no route pose).  Unlike Position (Lanelet2), which asks whether the entity is on a lane, this measures to a point: say where along the lanelet with s, and how far off its centreline with t.",
           "required": false,
           "place": "watched",
           "item_fields": [],
@@ -11358,6 +11359,21 @@
           "options": [],
           "unit": "m",
           "help": "Along the lanelet from its start.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "t",
+          "label": "t",
+          "kind": "number",
+          "default": 0.0,
+          "options": [],
+          "unit": "m",
+          "help": "Off the centreline, positive to the left.",
           "required": false,
           "place": "watched",
           "item_fields": [],

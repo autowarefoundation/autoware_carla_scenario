@@ -250,3 +250,22 @@ def test_a_lanelet_length_equal_to_is_warned_about() -> None:
     report = validate_document(document)
     assert report.ok, report.summary()
     assert any("lanelet length" in i.message for i in report.warnings)
+
+
+def test_a_distance_to_a_place_off_the_centreline_measures_to_that_point() -> None:
+    """The place's ``t`` is part of the point, as a spawn's is."""
+    from autoware_carla_scenario.trajectory.authoring import authored_place
+
+    document = _document(
+        {
+            "type": "distance",
+            "params": {"entity": "ego", "lanelet_id": 242, "s": 3.0, "t": 1.5},
+        }
+    )
+    assert validate_document(document).ok
+    params = compile_document(document).pass_conditions[0].params
+    assert params["t"] == 1.5
+    source = inspect.getsource(_builders_generated.build_distance_condition)
+    assert 't=params["t"]' in source
+    place = authored_place(lanelet_id=242, s=3.0, t=params["t"])
+    assert (place.lanelet_id, place.s, place.t) == (242, 3.0, 1.5)

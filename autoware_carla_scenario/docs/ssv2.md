@@ -103,6 +103,10 @@ Where the frameworks differ, the document does what ssv2 does:
   centre where the TrafficManager would drive it. The offset is the spawn's:
   the route goal's own `offset` is not honoured separately. It is kept after
   the route ends, as ssv2 keeps it. The ego and pedestrians are given none.
+* A `ReachPositionCondition` at a `LanePosition` off the centreline (`offset`)
+  is a `distance` to that point (its `t`), the straight-line distance ssv2
+  measures: not whether the entity is on that lanelet near it, which an entity
+  riding along the lane's edge may be matched beside (a shoulder).
 * A vehicle added during the run (`AddEntityAction`) is driven at its lane's
   speed limit once it is in, as ssv2 drives one no `SpeedAction` gives a speed.
 * Every vehicle but the ego keeps 5 m to the vehicle ahead (`vehicle_parameters`
