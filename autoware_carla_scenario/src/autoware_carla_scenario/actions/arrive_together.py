@@ -682,6 +682,11 @@ class ArriveTogetherAction(BaseAction):
         self._outcome = outcome
         self._elapsed = 0.0
         self._said = set()
+        # Not consecutive, and needs not be (#4600): the partner is read on
+        # every tick of the run, from its first read until the run is over or
+        # steady -- looked up with find_actor_by_role_name, so one hidden
+        # under the map is still read, and measured afresh by the reader's
+        # check of its height -- and a new run starts over (`_forget`).
         self._velocities = WalkerVelocities()
         self._forget()
 
