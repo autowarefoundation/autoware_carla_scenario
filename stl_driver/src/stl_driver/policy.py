@@ -55,7 +55,7 @@ from stl_driver.config import (
     config_from_mapping,
     config_to_json,
 )
-from stl_driver.lane_paths import LanePaths
+from stl_driver.lane_paths import LanePaths, RouteLanes
 from stl_driver.lanelet2_osm import Osm, read_osm
 from stl_driver.rules import build_passing_rules, build_rules, build_signalling_rules
 from stl_driver.stl import RuleSet
@@ -1102,19 +1102,21 @@ def _actor_lanes(
     return found if any(found) else []
 
 
-def _lane_change_offsets(
-    ctx: DriveContext, route: np.ndarray, anchor: Pose | None
-) -> list[float] | None:
-    """Where the route changes lanes ahead, as the core's
-    ``lane_change_offsets_m`` reads it (:meth:`LanePaths.lane_change_offsets`):
-    how far off the lane it sets out on it is at each waypoint, when
-    ``ctx.map`` is a Lanelet2 map that says it moves onto the lane beside;
-    ``None`` otherwise.
+def _route_lanes(ctx: DriveContext, route: np.ndarray, anchor: Pose | None) -> RouteLanes | None:
+    """How the route runs along the map's lanes, as the core's
+    ``lane_change_offsets_m`` and ``lane_changes_at`` read it
+    (:meth:`LanePaths.route_lanes`): how far off the lane it sets out on it
+    is at each waypoint, and where it moves onto the lane beside, when
+    ``ctx.map`` is a Lanelet2 map that places it on its lanes; ``None``
+    otherwise.
 
     An ego that tracks its route never finds itself off it, so the route's
     own lane change -- drawn moving across from one lanelet onto the one
     beside it -- would be driven as a bend, unsignalled; with this the core
-    signals it and waits as for a lane change it measures.
+    signals it and waits as for a lane change it measures. The offsets are
+    sent with no lane change ahead too: the core reads on them how much of a
+    lane change under way is left once the route starts past it (the route
+    starts level with the ego).
 
     A map that cannot be read is logged once and then left alone.
     """
@@ -1132,8 +1134,7 @@ def _lane_change_offsets(
             _UNREADABLE_MAPS.add(key)
             logger.warning("cannot read the lanes of %s", path, exc_info=True)
         return None
-    ego = anchor.position[:2]
-    return lanes.lane_change_offsets(_route_local(route, anchor), (float(ego[0]), float(ego[1])))
+    return lanes.route_lanes(_route_local(route, anchor))
 
 
 #: The side traffic keeps to on an OpenDRIVE road, by its ``rule``.
@@ -1583,9 +1584,11 @@ class EgoPolicy(BaseDriver):
         crosswalks = _crosswalks_ahead(ctx, route, anchor, half_width_m)
         if crosswalks:
             step_input["crosswalks"] = crosswalks
-        lane_change_offsets = _lane_change_offsets(ctx, route, anchor)
-        if lane_change_offsets is not None:
-            step_input["lane_change_offsets_m"] = lane_change_offsets
+        route_lanes = _route_lanes(ctx, route, anchor)
+        if route_lanes is not None:
+            step_input["lane_change_offsets_m"] = route_lanes.offsets_m
+            if route_lanes.changes_at:
+                step_input["lane_changes_at"] = route_lanes.changes_at
         actor_lanes = _actor_lanes(ctx, route, anchor, step_input.get("actors", []))
         if actor_lanes:
             step_input["actor_lanes"] = actor_lanes

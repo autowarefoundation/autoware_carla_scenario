@@ -16,7 +16,7 @@ use stl_driver_core::passing::{
     UNSEEN_HALF_LENGTH_M,
 };
 use stl_driver_core::perception::{standing_aside, Actor, LightObservation, LightState};
-use stl_driver_core::policy::route_lane_change;
+use stl_driver_core::policy::{route_lane_change, RouteLaneChange};
 use stl_driver_core::road::{offsets_on_road, PrecomputedExtents, RoadMap};
 use stl_driver_core::rules::build_signalling_rules;
 use stl_driver_core::ruleset::{Rule, RuleSet};
@@ -78,6 +78,7 @@ fn context(route: &[[f64; 3]], speed_mps: f64, time_now_us: i64) -> StepInput {
         driving_side: None,
         actor_range_m: None,
         lane_change_offsets_m: Vec::new(),
+        lane_changes_at: Vec::new(),
     }
 }
 
@@ -543,31 +544,33 @@ fn a_held_lane_change_keeps_the_ego_to_its_lane_not_to_where_it_is() {
 
 // -- the route's own lane change ---------------------------------------------------
 
-/// A lane 3.5 m wide along the local x axis whose route moves onto the lane
-/// to its left (`side` +1) or right (-1) between `from_x` and `to_x`, as a
-/// route drawn across two lanelets side by side does: how far across it is
-/// at `x`.
+/// How far a route drawn across two lanelets side by side -- lanes 3.5 m
+/// wide along the local x axis -- has moved onto the lane to its left
+/// (`side` +1) or right (-1) at `x`, moving across between `from_x` and
+/// `to_x`.
 fn moved_across(x: f64, from_x: f64, to_x: f64, side: f64) -> f64 {
     let w = ((x - from_x) / (to_x - from_x)).clamp(0.0, 1.0);
     side * 3.5 * w * w * (3.0 - 2.0 * w)
 }
 
-/// A step of an ego `ego_x` along that road, on its route, at `speed_mps`,
-/// `t_s` in: the route in the ego's frame, and with `offsets` how far off
-/// the lane it sets out on the map says it is at each waypoint (empty for a
-/// map that says nothing of it, or for a lane that merely bends).
-fn route_change_step(
-    ego_x: f64,
-    (from_x, to_x, side): (f64, f64, f64),
+/// A step of an ego at `(ego_x, ego_y)` whose route runs at `y(x)` across
+/// lanes 3.5 m wide (the lane about y = 0 and those beside it), at
+/// `speed_mps`, `t_s` in: the route in the ego's frame, 1 m apart from
+/// `behind_m` behind the ego (the runtime starts it level with the ego),
+/// and, with `map`, what the policy reads off the map's lanes -- each
+/// waypoint's offset from the centre of the lane the first one is on, and
+/// where it moves onto the next lane.
+fn lanes_step(
+    y: &dyn Fn(f64) -> f64,
+    (ego_x, ego_y): (f64, f64),
+    behind_m: f64,
     speed_mps: f64,
     t_s: f64,
-    offsets: bool,
+    map: bool,
 ) -> StepInput {
-    let y = |x: f64| moved_across(x, from_x, to_x, side);
-    let ego_y = y(ego_x);
     let heading = (y(ego_x + 0.5) - y(ego_x - 0.5)).atan2(1.0);
     let (sin, cos) = heading.sin_cos();
-    let xs: Vec<f64> = (0..120).map(|i| ego_x - 4.0 + i as f64).collect();
+    let xs: Vec<f64> = (0..120).map(|i| ego_x - behind_m + i as f64).collect();
     let route: Vec<[f64; 3]> = xs
         .iter()
         .map(|&x| {
@@ -576,31 +579,111 @@ fn route_change_step(
         })
         .collect();
     let mut input = context(&route, speed_mps, TIME_NOW_US + (t_s * 1e6).round() as i64);
-    if offsets {
-        input.lane_change_offsets_m = xs.iter().map(|&x| y(x)).collect();
+    if map {
+        let lane = |x: f64| ((y(x) + 1.75) / 3.5).floor();
+        let first = lane(xs[0]) * 3.5;
+        input.lane_change_offsets_m = xs.iter().map(|&x| y(x) - first).collect();
+        input.lane_changes_at = (1..xs.len())
+            .filter(|&i| lane(xs[i]) != lane(xs[i - 1]))
+            .collect();
     }
     input
 }
 
+/// [`lanes_step`] for an ego on a route that moves across once.
+fn route_change_step(
+    ego_x: f64,
+    (from_x, to_x, side): (f64, f64, f64),
+    speed_mps: f64,
+    t_s: f64,
+    map: bool,
+) -> StepInput {
+    let y = move |x: f64| moved_across(x, from_x, to_x, side);
+    lanes_step(&y, (ego_x, y(ego_x)), 0.0, speed_mps, t_s, map)
+}
+
+fn read_change(input: &StepInput, under_way: Option<f64>) -> Option<RouteLaneChange> {
+    route_lane_change(
+        &input.route,
+        &input.lane_change_offsets_m,
+        &input.lane_changes_at,
+        under_way,
+        config().signalling.lane_change_min_m,
+    )
+}
+
 #[test]
 fn the_route_lane_change_is_read_at_the_ego() {
-    let input = route_change_step(25.0, (10.0, 40.0, 1.0), 8.0, 0.0, true);
-    let change = route_lane_change(&input.route, &input.lane_change_offsets_m).unwrap();
-    // Set out behind the ego; half way across at the ego, the rest to go.
-    assert!(change.start_m < 0.0, "{}", change.start_m);
-    close(change.at_ego_m, 1.75, 0.01);
-    close(change.route_m, 1.75, 0.01);
-    // A lane that bends, the same lane all along, is not one.
+    let y = |x: f64| moved_across(x, 10.0, 40.0, 1.0);
+    let input = lanes_step(&y, (0.0, 0.0), 4.0, 8.0, 0.0, true);
+    let change = read_change(&input, None).unwrap();
+    // Sets out some 10 to 14 m ahead; the whole lane to go.
+    assert!((10.0..15.0).contains(&change.start_m), "{}", change.start_m);
+    close(change.route_m, 3.5, 1e-9);
+    close(change.from_m, 0.0, 1e-9);
+    assert_eq!(change.side, 1.0);
+    // Half way across, the route level with the ego is on the lane beside
+    // already: no lane change on it, but the one under way is read on.
+    let mid = route_change_step(26.0, (10.0, 40.0, 1.0), 8.0, 0.0, true);
+    assert!(mid.lane_changes_at.is_empty());
+    assert!(read_change(&mid, None).is_none());
+    let rest = read_change(&mid, Some(1.0)).unwrap();
+    close(rest.route_m, 3.5 - y(26.0), 0.01);
+    // A lane that bends, the same lane all along, is none.
     let mut bend = input.clone();
-    bend.lane_change_offsets_m = vec![0.0; bend.route.len()];
-    assert!(route_lane_change(&bend.route, &bend.lane_change_offsets_m).is_none());
+    bend.lane_changes_at.clear();
+    assert!(read_change(&bend, None).is_none());
     // Not one per waypoint, or not finite: not read.
     let mut short = input.clone();
     short.lane_change_offsets_m.pop();
-    assert!(route_lane_change(&short.route, &short.lane_change_offsets_m).is_none());
+    assert!(read_change(&short, None).is_none());
     let mut bad = input;
     bad.lane_change_offsets_m[3] = f64::NAN;
-    assert!(route_lane_change(&bad.route, &bad.lane_change_offsets_m).is_none());
+    assert!(read_change(&bad, None).is_none());
+}
+
+/// Only the first lane change ahead counts, to where the route settles
+/// after it: a route that moves left and then back right is a lane change
+/// to the left, then one to the right, not the little the two leave
+/// between them.
+#[test]
+fn only_the_first_of_two_lane_changes_is_read() {
+    let y = |x: f64| moved_across(x, 40.0, 70.0, 1.0) + moved_across(x, 95.0, 125.0, -1.0);
+    let first = read_change(&lanes_step(&y, (0.0, 0.0), 0.0, 8.0, 0.0, true), None).unwrap();
+    assert_eq!(first.side, 1.0);
+    close(first.route_m, 3.5, 1e-9);
+    let mut driver = StlDriver::new(config()).unwrap();
+    let mid = driver.step(&lanes_step(&y, (20.0, 0.0), 0.0, 8.0, 0.0, true));
+    assert_eq!(mid.turn_indicator, TurnIndicator::EnableLeft);
+    close(scalar(&mid, "route_lane_change_m"), 3.5, 1e-6);
+    // Part way across to the left: still the left one, not the way back.
+    for (i, x) in [45.0, 55.0, 62.0].into_iter().enumerate() {
+        let step = driver.step(&lanes_step(&y, (x, y(x)), 0.0, 8.0, 4.0 + i as f64, true));
+        assert_eq!(scalar(&step, "turn_indicator"), 2.0, "at x {x}");
+        assert!(scalar(&step, "lane_change_m") > 0.5, "at x {x}");
+    }
+    // Across and on to the way back: that one is to the right.
+    let back = read_change(&lanes_step(&y, (80.0, 3.5), 0.0, 8.0, 0.0, true), None).unwrap();
+    assert_eq!(back.side, -1.0);
+    close(back.route_m, -3.5, 1e-9);
+}
+
+/// A lane change the map says is there but that moves less than a lane's
+/// worth across (lanelets overlapping at a junction's mouth) is none, and
+/// does not hide the one after it.
+#[test]
+fn a_lane_change_of_less_than_a_lane_is_skipped_for_the_next() {
+    let y = |x: f64| moved_across(x, 40.0, 70.0, 1.0);
+    let mut input = lanes_step(&y, (0.0, 0.0), 0.0, 8.0, 0.0, true);
+    // A step of 0.3 m onto a "lane beside" at x 10 to 13 first.
+    for (i, o) in input.lane_change_offsets_m.iter_mut().enumerate() {
+        *o += 0.1 * (i as f64 - 10.0).clamp(0.0, 3.0);
+    }
+    input.lane_changes_at.insert(0, 11);
+    let change = read_change(&input, None).unwrap();
+    assert!(change.start_m > 30.0, "{}", change.start_m);
+    close(change.from_m, 0.3, 1e-9);
+    close(change.route_m, 3.8, 1e-9);
 }
 
 /// An ego whose route changes lanes, the map says, signals and waits as it
@@ -642,14 +725,68 @@ fn a_route_lane_change_is_signalled_held_and_put_out_once_across() {
         assert_eq!(going.turn_indicator, TurnIndicator::NoCommand);
         assert!(going.scalar("lane_change_held").is_none());
         assert!(side * plan_end_y(&going) > 1.0, "{}", plan_end_y(&going));
-        // Half way across: still lit, not held back.
-        let across = driver.step(&route_change_step(25.0, change, 8.0, 6.0, true));
-        assert_eq!(across.turn_indicator, TurnIndicator::NoCommand);
-        assert_eq!(scalar(&across, "turn_indicator"), lit as i32 as f64);
-        assert!(across.scalar("lane_change_held").is_none());
+        // Past the lanes' shared bound: still lit, not held back, though the
+        // route level with the ego is on the new lane.
+        for (i, x) in [24.0, 28.0, 32.0].into_iter().enumerate() {
+            let across = driver.step(&route_change_step(x, change, 8.0, 5.0 + i as f64, true));
+            assert_eq!(across.turn_indicator, TurnIndicator::NoCommand, "at x {x}");
+            assert_eq!(scalar(&across, "turn_indicator"), lit as i32 as f64);
+            assert!(across.scalar("lane_change_held").is_none());
+        }
         // In the new lane: put out.
         let done = driver.step(&route_change_step(45.0, change, 8.0, 8.0, true));
         assert_eq!(done.turn_indicator, TurnIndicator::Disable);
+    }
+}
+
+/// Driven closed loop -- the ego where it is asked, on its route unless
+/// held -- with the route level with the ego or from a little behind: lit
+/// before it moves off its lane, on until it has settled on the new one,
+/// out after.
+#[test]
+fn a_route_lane_change_stays_lit_until_the_ego_is_across() {
+    let y = |x: f64| moved_across(x, 40.0, 70.0, 1.0);
+    for behind_m in [0.0, 4.0] {
+        let mut driver = StlDriver::new(config()).unwrap();
+        let (mut x, mut ego_y, mut lit) = (0.0, 0.0, TurnIndicator::Disable);
+        let mut lit_at: Option<f64> = None;
+        let mut off_at: Option<f64> = None;
+        for step in 0..120 {
+            let output = driver.step(&lanes_step(
+                &y,
+                (x, ego_y),
+                behind_m,
+                8.0,
+                step as f64 * 0.1,
+                true,
+            ));
+            if output.turn_indicator != TurnIndicator::NoCommand {
+                lit = output.turn_indicator;
+                if lit == TurnIndicator::EnableLeft && lit_at.is_none() {
+                    lit_at = Some(ego_y);
+                }
+                if lit == TurnIndicator::Disable && lit_at.is_some() && off_at.is_none() {
+                    off_at = Some(ego_y);
+                }
+            }
+            if ego_y > 0.1 && ego_y < 3.0 {
+                assert_eq!(
+                    lit,
+                    TurnIndicator::EnableLeft,
+                    "behind {behind_m}: at y {ego_y}"
+                );
+            }
+            let held = output.scalar("lane_change_held").is_some();
+            x += 0.8;
+            if !held {
+                ego_y = y(x);
+            }
+        }
+        assert!(lit_at.is_some_and(|y| y < 0.1), "{lit_at:?}");
+        assert!(
+            off_at.is_some_and(|y| y > 3.0),
+            "behind {behind_m}: {off_at:?}"
+        );
     }
 }
 
@@ -666,6 +803,24 @@ fn a_route_lane_change_signalled_long_enough_is_not_held() {
     assert_eq!(scalar(&later, "turn_indicator"), 2.0);
 }
 
+/// Within `turn_lead_m` of a turn the other way the turn's indicator is
+/// lit, so the route's lane change would never be signalled: it is not
+/// held for it, where it would wait behind the turn for good.
+#[test]
+fn a_route_lane_change_gives_way_to_a_turn_the_other_way() {
+    let change = (10.0, 40.0, 1.0);
+    let mut driver = StlDriver::new(config()).unwrap();
+    for step in 0..60 {
+        let mut input = route_change_step(-5.0, change, 8.0, step as f64 * 0.1, true);
+        input.junction_ahead_m = Some(20.0);
+        input.junction_exit_m = Some(40.0);
+        input.junction_turn = Some(JunctionTurn::Right);
+        let output = driver.step(&input);
+        assert!(output.scalar("lane_change_held").is_none(), "step {step}");
+        assert_eq!(scalar(&output, "lane_change_unsignalled"), 1.0);
+    }
+}
+
 /// A lane that merely bends across as far -- the map says the route stays
 /// on its lane, or says nothing -- is not signalled: it is driven as it
 /// bends, as before.
@@ -674,10 +829,8 @@ fn a_lane_that_bends_as_far_is_not_signalled() {
     let change = (10.0, 40.0, 1.0);
     let mut driver = StlDriver::new(config()).unwrap();
     for (i, x) in [-10.0, 0.0, 10.0, 25.0, 45.0].into_iter().enumerate() {
-        let mut input = route_change_step(x, change, 8.0, i as f64, false);
-        if i % 2 == 1 {
-            input.lane_change_offsets_m = vec![0.0; input.route.len()];
-        }
+        let mut input = route_change_step(x, change, 8.0, i as f64, i % 2 == 1);
+        input.lane_changes_at.clear();
         let output = driver.step(&input);
         assert_eq!(scalar(&output, "turn_indicator"), 1.0, "at x {x}");
         assert!(output.scalar("lane_change_held").is_none(), "at x {x}");

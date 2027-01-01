@@ -1219,23 +1219,35 @@ its lanelet onto the one beside it, as a route made with lane changes is --
 is one the ego tracks, so it never finds itself off it: measured, the move
 is never there, and the route's swing alone (a few degrees) signals
 nothing. An ego whose route changed lanes so drove across unsignalled. With
-a Lanelet2 map the policy reads where the route leaves the lanes it is on
-for the lane beside one of them -- a lanelet sharing a bound with it, the
-same way round, as the routing graph relates the two sides of a lane
-change, not a lanelet following it, as a lane that bends or a turn is --
-and tells the core how far off the lane it sets out on the route is at each
-waypoint (`lane_change_offsets_m`; `stl_driver.lane_paths`). From
-`turn_lead_m` before the route's move across begins, or as far as the ego
-goes in `lane_change_lead_s` when that is farther, what the route still
-moves across ahead of the ego counts in the move (`route_lane_change_m`
-and `route_lane_change_ahead_m` in `debug_scalars`): its side's indicator
-goes on, the move is held on the lane the route sets out on until the
-indicator has been lit for `lane_change_lead_s` -- only while the ego is
-still on that lane -- and the indicator stays on until the ego has settled
-on the new one, as for any lane change. Going round something, the pass's
-move is measured instead. The way across is not yet looked over for
-traffic coming up behind for the route's own lane change (below):
-`collision_free` still keeps the ego off what is there.
+a Lanelet2 map the policy reads the route along the map's lanes
+(`stl_driver.lane_paths`, `LanePaths.route_lanes`): each waypoint's offset
+from the lane the route's first waypoint is on, measured on along the lanes
+it goes through however they are cut into lanelets
+(`lane_change_offsets_m`), and the waypoints where it moves onto the lane
+beside -- a lanelet sharing a bound with it, the same way round, as the
+routing graph relates the two sides of a lane change, not a lanelet
+following it, as a lane that bends or a turn is (`lane_changes_at`). The
+core takes the first of those lane changes that moves a lane's worth
+(`lane_change_min_m`; less, lanelets overlapping at a junction's mouth, is
+none) and that the ego has not yet passed the end of, from where the route
+starts to move across to where it settles: a second one, back or on, is
+the next lane change, not part of this one. From `turn_lead_m` before the
+route's move across begins, or as far as the ego goes in
+`lane_change_lead_s` when that is farther, what the route still moves
+across ahead of the ego counts in the move (`route_lane_change_m` and
+`route_lane_change_ahead_m` in `debug_scalars`): its side's indicator goes
+on, the move is held on the lane the route sets out on until the indicator
+has been lit for `lane_change_lead_s` -- only while the ego is still on that
+lane -- and the indicator stays on until the ego has settled on the new one,
+as for any lane change. The route starts level with the ego, so once the
+ego is past where it crosses onto the new lane the map no longer says it
+changes lanes: the lane change under way is remembered, and read on the
+route's offsets, until the ego has settled. Within `turn_lead_m` of a turn
+the other way the turn's indicator is lit instead, and the route's lane
+change is not held for its own (it would wait behind the turn for good).
+Going round something, the pass's move is measured instead. The way across
+is not yet looked over for traffic coming up behind for the route's own
+lane change (below): `collision_free` still keeps the ego off what is there.
 
 A lane change -- the route's, or to an offset the runtime asks for --
 that the indicator no longer holds still waits, the indicator on, while

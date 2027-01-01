@@ -180,14 +180,19 @@ shorter): the road beyond is unseen, and a pass waits while the way round
 needs to see farther (`docs/RULES.md`, passing; #3721). Without it, or
 infinite or `"nan"`, road no reported actor covers counts as empty; a
 negative one reads as 0.
-`lane_change_offsets_m` (one per `route` waypoint) says where the route
-itself changes lanes: how far off the lane it sets out on it is at each
-waypoint, positive left, when the policy's Lanelet2 map relates the lanes
-as side by side (`stl_driver.lane_paths`, `LanePaths.lane_change_offsets`).
-The ego tracking such a route never finds itself off it; with this, the
-route's move is signalled and held as a lane change the ego measures
-(`docs/RULES.md`). Empty, of another length than `route`, or not finite, it
-is not read.
+`lane_change_offsets_m` (one per `route` waypoint) is how the route runs
+along the map's lanes: how far off the lane its first waypoint is on it is
+at each waypoint, positive left, measured on along the lanes it goes through
+however they are cut into lanelets; `lane_changes_at` holds the waypoints
+where it moves onto the lane beside, as the policy's Lanelet2 map relates
+the lanes (`stl_driver.lane_paths`, `LanePaths.route_lanes`). The ego
+tracking such a route never finds itself off it; with these, the route's
+first lane change ahead -- to where the route settles after it, not on to a
+second -- is signalled and held as a lane change the ego measures, and read
+on until the ego has settled on the new lane, where the route, starting
+level with the ego, no longer crosses over (`docs/RULES.md`). A change of
+less than `lane_change_min_m` is none. Offsets of another length than
+`route`, or not finite, are not read.
 
 A bare `NaN`/`Infinity` token is not JSON and is refused. The Python policy
 (`stl_driver.policy`) never writes one: it leaves out an actor with a

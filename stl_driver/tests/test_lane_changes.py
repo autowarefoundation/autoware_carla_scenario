@@ -19,7 +19,7 @@ from carla_driver_interface.protocol import DynamicState, Vec3
 
 from stl_driver.lane_paths import LanePaths
 from stl_driver.lanelet2_osm import read_osm
-from stl_driver.policy import EgoPolicy, _lane_change_offsets
+from stl_driver.policy import EgoPolicy, _route_lanes
 
 TIME_NOW_US = 1_700_000_000_000_000
 LANE_WIDTH_M = 3.5
@@ -109,38 +109,96 @@ def _lanes(path: Path) -> LanePaths:
     return LanePaths(read_osm(str(path)))
 
 
+def _split(path: Path, cuts: list[float], to_x: float = 160.0) -> Path:
+    """Two lanes side by side along +x, 3.5 m wide, from x = -40 to ``to_x``,
+    each cut into lanelets at ``cuts``."""
+    h = LANE_WIDTH_M / 2.0
+    xs = [-40.0, *cuts, to_x]
+    bounds: dict[int, list[tuple[float, float]]] = {}
+    lanelets: dict[int, tuple[int, int]] = {}
+    for n, (a, b) in enumerate(zip(xs[:-1], xs[1:], strict=True)):
+        way, rel = 100 + 10 * n, 1 + 2 * n
+        bounds[way] = [(a, -h), (b, -h)]
+        bounds[way + 1] = [(a, h), (b, h)]
+        bounds[way + 2] = [(a, 3 * h), (b, 3 * h)]
+        lanelets[rel] = (way + 1, way)
+        lanelets[rel + 1] = (way + 2, way + 1)
+    return _write(path, bounds, lanelets)
+
+
 def test_a_route_onto_the_lane_beside_is_a_lane_change(tmp_path):
     lanes = _lanes(_side_by_side(tmp_path / "beside.osm"))
     route = _route()
-    offsets = lanes.lane_change_offsets(route[:, :2], (0.0, 0.0))
-    assert offsets is not None
-    assert len(offsets) == len(route)
-    # Off the right-hand lane's centre as far as the route has moved, held
-    # past that lane's end.
-    assert offsets == pytest.approx(list(route[:, 1]), abs=1e-6)
+    found = lanes.route_lanes(route[:, :2])
+    assert found is not None
+    assert len(found.offsets_m) == len(route)
+    # Off the right-hand lane's centre as far as the route has moved, on
+    # past that lanelet's end; one lane change, where it crosses the bound.
+    assert found.offsets_m == pytest.approx(list(route[:, 1]), abs=1e-6)
+    (at,) = found.changes_at
+    assert route[at - 1, 1] < LANE_WIDTH_M / 2.0 <= route[at, 1]
     # Back the other way: onto the lane to the right, negative.
     back = route.copy()
     back[:, 1] = LANE_WIDTH_M - route[:, 1]
-    found = lanes.lane_change_offsets(back[:, :2], (0.0, LANE_WIDTH_M))
+    other = lanes.route_lanes(back[:, :2])
+    assert other is not None
+    assert other.offsets_m[0] == pytest.approx(0.0, abs=1e-6)
+    assert min(other.offsets_m) == pytest.approx(-LANE_WIDTH_M, abs=1e-6)
+    assert len(other.changes_at) == 1
+
+
+@pytest.mark.parametrize("cuts", [[25.0], [55.0], [15.0, 30.0], [5.0, 20.0, 35.0]])
+def test_a_lane_change_is_measured_on_across_lanelets_however_cut(tmp_path, cuts):
+    """The lanes cut into lanelets where the route crosses over, or every
+    15 m: the offset still runs on from the lane it set out on."""
+    lanes = _lanes(_split(tmp_path / "split.osm", cuts))
+    route = _route()
+    found = lanes.route_lanes(route[:, :2])
     assert found is not None
-    assert min(found) == pytest.approx(-LANE_WIDTH_M, abs=1e-6)
-    assert found[0] == pytest.approx(0.0, abs=1e-6)
+    # A point on a lanelet's edge, in none, is read between its neighbours.
+    assert found.offsets_m == pytest.approx(list(route[:, 1]), abs=0.01)
+    assert len(found.changes_at) == 1
+    # From part way across, the route level with the ego past the bound:
+    # measured off the lane it is on now, no lane change on it.
+    later = _route(from_x=30.0)
+    rest = lanes.route_lanes(later[:, :2])
+    assert rest is not None
+    assert rest.changes_at == []
+    assert rest.offsets_m == pytest.approx(list(later[:, 1] - LANE_WIDTH_M), abs=0.01)
+
+
+def test_a_route_left_and_back_right_is_two_lane_changes(tmp_path):
+    lanes = _lanes(_split(tmp_path / "long.osm", [], to_x=260.0))
+    xs = np.arange(-4.0, 160.0, 1.0)
+    ys = [_moved_across(x, 40.0, 70.0) - _moved_across(x, 95.0, 125.0) for x in xs]
+    found = lanes.route_lanes(np.c_[xs, ys])
+    assert found is not None
+    assert found.offsets_m == pytest.approx(ys, abs=1e-6)
+    assert len(found.changes_at) == 2
 
 
 def test_a_lane_that_bends_as_far_is_no_lane_change(tmp_path):
     lanes = _lanes(_bending(tmp_path / "bend.osm"))
-    assert lanes.lane_change_offsets(_route()[:, :2], (0.0, 0.0)) is None
+    found = lanes.route_lanes(_route()[:, :2])
+    assert found is not None
+    assert found.changes_at == []
     # Nor is a route straight along one of two lanes side by side.
     beside = _lanes(_side_by_side(tmp_path / "beside.osm"))
     straight = np.array([[x, 0.0] for x in range(-4, 116)], dtype=np.float64)
-    assert beside.lane_change_offsets(straight, (0.0, 0.0)) is None
+    along = beside.route_lanes(straight)
+    assert along is not None
+    assert along.changes_at == []
+    assert along.offsets_m == pytest.approx([0.0] * len(straight), abs=1e-9)
+    # Off every lane: nothing to say.
+    assert beside.route_lanes(straight + np.array([0.0, 50.0])) is None
 
 
-def test_a_lane_change_the_ego_is_past_the_lane_of_is_not_read(tmp_path):
+def test_a_route_read_again_is_not_read_twice(tmp_path, monkeypatch):
     lanes = _lanes(_side_by_side(tmp_path / "beside.osm"))
-    # The route from behind the ego, which is on the left-hand lane past the
-    # end of the lanelet it set out from.
-    assert lanes.lane_change_offsets(_route()[:, :2], (70.0, LANE_WIDTH_M)) is None
+    route = _route()[:, :2]
+    first = lanes.route_lanes(route)
+    monkeypatch.setattr(lanes, "_read_route_lanes", lambda route: pytest.fail("read again"))
+    assert lanes.route_lanes(route.copy()) == first
 
 
 class _LaneletMap:
@@ -173,16 +231,17 @@ def _context(route: np.ndarray, path: Path | None, uuid: str) -> DriveContext:
     return ctx if path is None else dataclasses.replace(ctx, map=_LaneletMap(path))
 
 
-def test_the_policy_sends_the_route_s_lane_change(tmp_path):
+def test_the_policy_sends_the_route_s_lanes(tmp_path):
     path = _side_by_side(tmp_path / "beside.osm")
     route = _route()
-    offsets = _lane_change_offsets(_context(route, path, "a"), route, Pose.identity())
-    assert offsets == pytest.approx(list(route[:, 1]), abs=1e-6)
+    found = _route_lanes(_context(route, path, "a"), route, Pose.identity())
+    assert found is not None
+    assert found.offsets_m == pytest.approx(list(route[:, 1]), abs=1e-6)
     # No map, or one that is not Lanelet2: none.
-    assert _lane_change_offsets(_context(route, None, "b"), route, Pose.identity()) is None
+    assert _route_lanes(_context(route, None, "b"), route, Pose.identity()) is None
     other = _context(route, path, "c")
     other.map.format = "opendrive"
-    assert _lane_change_offsets(other, route, Pose.identity()) is None
+    assert _route_lanes(other, route, Pose.identity()) is None
 
 
 def test_the_ego_signals_the_route_s_lane_change_and_waits(tmp_path):
@@ -200,3 +259,68 @@ def test_the_ego_signals_the_route_s_lane_change_and_waits(tmp_path):
     assert "lane_change_held" not in bend.debug_scalars
     assert "route_lane_change_m" not in bend.debug_scalars
     assert not math.isclose(bend.trajectory_in_rig.poses[-1].position[1], last[1], abs_tol=0.5)
+
+
+def _drive_through(path: Path, ry, behind_m: float, uuid: str, until_x: float = 90.0):
+    """Drive an ego along ``ry`` (y at x) closed loop: 8 m/s, a step every
+    0.1 s, on its route unless held; the route 1 m apart, from ``behind_m``
+    behind it. Each step's ``(x, y, indicator lit, held)``."""
+    policy = EgoPolicy()
+    x, y, t = 0.0, 0.0, TIME_NOW_US
+    lit = TurnIndicator.DISABLE
+    log = []
+    while x < until_x:
+        xs = np.arange(x - behind_m, x - behind_m + 116.0, 1.0)
+        world = np.array([[q, ry(q), 0.0] for q in xs])
+        pose = Pose.from_xyz_yaw(x, y, 0.0, 0.0)
+        ctx = _context(pose.inverse().transform_points(world), path, uuid)
+        ctx.session.ego_trajectory = Trajectory([t], [pose])
+        ctx = dataclasses.replace(ctx, time_now_us=t, time_query_us=t + 100_000)
+        out = policy.drive(ctx)
+        if out.turn_indicator != TurnIndicator.NO_COMMAND:
+            lit = out.turn_indicator
+        held = out.debug_scalars.get("lane_change_held") == 1.0
+        log.append((x, y, lit, held))
+        x += 0.8
+        t += 100_000
+        if not held:
+            y = ry(x)
+    return log
+
+
+@pytest.mark.parametrize(
+    "cuts,behind_m",
+    [([100.0], 4.0), ([100.0], 0.0), ([55.0], 4.0), ([55.0], 0.0), ([35.0, 50.0, 65.0], 0.0)],
+)
+def test_closed_loop_the_indicator_is_on_from_before_the_move_until_across(
+    tmp_path, cuts, behind_m
+):
+    """Lit before the ego leaves its lane, held until it has been lit for
+    3 s, on all the way across -- however the lanes are cut, the route
+    level with the ego or from behind it -- and out once it has settled."""
+    path = _split(tmp_path / "split.osm", cuts)
+    log = _drive_through(path, lambda q: _moved_across(q, 40.0, 70.0), behind_m, "loop")
+    first_lit = next(i for i, e in enumerate(log) if e[2] == TurnIndicator.ENABLE_LEFT)
+    assert abs(log[first_lit][1]) < 0.05
+    assert any(e[3] for e in log), "never held"
+    for x, y, lit, _ in log:
+        if 0.1 < y < LANE_WIDTH_M - 0.6:
+            assert lit == TurnIndicator.ENABLE_LEFT, (x, y, lit)
+    assert log[-1][2] == TurnIndicator.DISABLE
+    assert log[-1][1] == pytest.approx(LANE_WIDTH_M, abs=0.05)
+
+
+def test_left_then_back_right_signals_each_side_in_turn(tmp_path):
+    path = _split(tmp_path / "long.osm", [], to_x=300.0)
+
+    def ry(q: float) -> float:
+        return _moved_across(q, 40.0, 70.0) - _moved_across(q, 95.0, 125.0)
+
+    log = _drive_through(path, ry, 0.0, "lr", until_x=150.0)
+    for x, y, lit, _ in log:
+        if x < 75.0 and 0.1 < y < LANE_WIDTH_M - 0.6:
+            assert lit == TurnIndicator.ENABLE_LEFT, (x, y, lit)
+        if x > 90.0 and 0.6 < y < LANE_WIDTH_M - 0.1:
+            assert lit == TurnIndicator.ENABLE_RIGHT, (x, y, lit)
+    assert log[-1][2] == TurnIndicator.DISABLE
+    assert log[-1][1] == pytest.approx(0.0, abs=0.05)

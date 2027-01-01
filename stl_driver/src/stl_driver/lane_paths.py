@@ -18,13 +18,16 @@ The lanelets and which follow which are read as Lanelet2 reads them
 from __future__ import annotations
 
 import math
+import threading
+from collections import OrderedDict
+from typing import NamedTuple
 
 import numpy as np
 
 from stl_driver.lanelet2_osm import Osm
 from stl_driver.stop_lines import _Graph, _is_junction, _Map, _strictly_inside, _View
 
-__all__ = ["LanePaths"]
+__all__ = ["LanePaths", "RouteLanes"]
 
 #: How far, in degrees, a road user's heading may run off the way a lanelet
 #: it is in runs and still be on it: junction lanelets overlap, and one going
@@ -34,6 +37,19 @@ ALONG_LANELET_DEG = 45.0
 #: A way branches at most this many times: a junction's ways in and out,
 #: with room for a lanelet split along the way.
 _MAX_BRANCHES = 64
+#: How far on a point on the edge between two lanelets is read, m.
+_EDGE_STEP_M = 1e-3
+#: How many routes' readings along the lanes are kept (:meth:`LanePaths.route_lanes`).
+_ROUTES_CACHED = 8
+
+
+class RouteLanes(NamedTuple):
+    """A route's way along the map's lanes (:meth:`LanePaths.route_lanes`)."""
+
+    #: How far off the lane its first point is on each point is, m, positive left.
+    offsets_m: list[float]
+    #: The points where it moves onto the lane beside, in order.
+    changes_at: list[int]
 
 
 class _Lane:
@@ -112,6 +128,8 @@ class LanePaths:
             for left, right in (graph._beside[i] for i in keep)
         ]
         self._boxes = np.array([lane.box for lane in self._lanes], dtype=np.float64).reshape(-1, 4)
+        self._route_lanes: OrderedDict[bytes, tuple[RouteLanes | None]] = OrderedDict()
+        self._route_lanes_lock = threading.Lock()
 
     def _along(self, p: np.ndarray, heading_rad: float) -> list[tuple[int, float]]:
         """The lanes ``p`` is in that run its way (within
@@ -150,97 +168,141 @@ class LanePaths:
             self._follow(start, station, [list(map(float, p))], 0.0, length_m, False, set(), ways)
         return ways
 
-    def lane_change_offsets(
-        self, route_xy: np.ndarray, ego_xy: tuple[float, float]
-    ) -> list[float] | None:
-        """Where a route (``(N, 2)``, the ``local`` frame) changes lanes: how
-        far off the lane it sets out on it is at each of its points, m,
-        positive to the left -- 0 along that lane, a lane's width once on the
-        lane beside it. ``None`` when it changes no lanes ahead of the ego at
-        ``ego_xy``.
+    def route_lanes(self, route_xy: np.ndarray) -> RouteLanes | None:
+        """How a route (``(N, 2)``, the ``local`` frame) runs along the map's
+        lanes: how far off the lane its first point is on each point is, m,
+        positive to the left, measured continuously along the lanes it goes
+        through, and the points where it moves onto the lane beside.
+        ``None`` when no point is on a lane.
 
-        A lane change is where the route leaves the lanes it was in for the
-        lane beside one of them (or beside the lane following it, or one
-        following the lane beside, where the route crosses over at their
-        ends): a lanelet sharing a bound with it, the same way round, as
-        Lanelet2's routing graph relates the lanes either side of a lane
-        change. A lane that bends, and a turn, keep to lanelets that follow
-        one another, and are none. The first such change is read whose lane
-        the ego is not yet past the end of: each point is measured from that
-        lane's centreline (with the lane following it where the route
-        crosses over at its end), points before it as the first on it, and
-        points past its end as the last on it.
+        Each point is read on the lanelet it is in that runs its way -- the
+        one it was on, or one following it, or the one beside, before any
+        other -- at its signed distance from that lanelet's centreline. Along
+        lanelets that follow one another the distances join up (their
+        centrelines do); onto the lane beside (a lanelet sharing a bound
+        with it, the same way round, or beside the lanelet following it, or
+        following the lanelet beside: Lanelet2's left and right) the move
+        across is carried over, so the offset runs on from the lane the
+        route set out on however the lanelets are cut; onto any other (a
+        junction's lanelets overlap) the offset is held across the step. A
+        point on no lane (on a bound, say) is read between the points either
+        side that are (the nearest, at either end). The route's lane changes
+        are the points it first reaches a lane beside on; a lane that bends,
+        and a turn, keep to lanelets that follow one another and have none.
+
+        Cached for the last few routes: a route sent again, as to an ego
+        standing still, is not read again.
         """
-        route = np.asarray(route_xy, dtype=np.float64).reshape(-1, 2)
+        route = np.ascontiguousarray(route_xy, dtype=np.float64).reshape(-1, 2)
+        key = route.tobytes()
+        with self._route_lanes_lock:
+            cached = self._route_lanes.get(key)
+            if cached is not None:
+                self._route_lanes.move_to_end(key)
+                return cached[0]
+        found = self._read_route_lanes(route)
+        with self._route_lanes_lock:
+            self._route_lanes[key] = (found,)
+            while len(self._route_lanes) > _ROUTES_CACHED:
+                self._route_lanes.popitem(last=False)
+        return found
+
+    def _read_route_lanes(self, route: np.ndarray) -> RouteLanes | None:
         if len(route) < 2:
             return None
         steps = np.diff(route, axis=0)
         headings = np.arctan2(steps[:, 1], steps[:, 0])
         headings = np.append(headings, headings[-1])
-        ego = np.asarray(ego_xy, dtype=np.float64)
-        on: set[int] = set()
-        for p, heading in zip(route, headings, strict=True):
-            here = {k for k, _ in self._along(p, float(heading))}
+        offsets: list[float | None] = []
+        changes: list[int] = []
+        lane: int | None = None
+        shift = 0.0
+        last_i = 0
+        for i, (p, heading) in enumerate(zip(route, headings, strict=True)):
+            here = [k for k, _ in self._along(p, float(heading))]
             if not here:
+                # On an edge between lanelets: read a millimetre on.
+                on = p + _EDGE_STEP_M * np.array([math.cos(heading), math.sin(heading)])
+                here = [k for k, _ in self._along(on, float(heading))]
+            if not here:
+                offsets.append(None)
                 continue
-            if on and not here & on:
-                change = self._beside_of(on, here)
-                if change is not None:
-                    offsets = self._offsets_off(change, route, ego)
-                    if offsets is not None:
-                        return offsets
-            on = here
-        return None
-
-    def _beside_of(self, was: set[int], now: set[int]) -> list[int] | None:
-        """The lane of ``was`` (with the one following it that ``now`` is
-        beside, when it is that one's) that the lanes of ``now`` are beside:
-        a lane change from it; ``None`` when none is."""
-        for k in sorted(was):
-            for along in (k, *self._next[k]):
-                for beside in self._beside[along]:
-                    if beside is None:
-                        continue
-                    if beside in now or any(j in now for j in self._next[beside]):
-                        return [k] if along == k else [k, along]
-        return None
-
-    def _offsets_off(
-        self, lanes: list[int], route: np.ndarray, ego: np.ndarray
-    ) -> list[float] | None:
-        """How far off the centreline of ``lanes`` (one, or one and the one
-        following it) each of ``route``'s points is, m, positive left; ``None``
-        when the ego is past its end, or no point is alongside it."""
-        line = np.concatenate([self._lanes[k].points for k in lanes])
-        keep = np.concatenate(([True], np.hypot(*np.diff(line, axis=0).T) > 1e-9))
-        line = line[keep]
-        if len(line) < 2:
+            if lane is None:
+                lane = here[0]
+                shift = 0.0
+                offsets.append(self._lateral(lane, p)[1])
+                last_i = i
+                continue
+            following = set(self._next[lane])
+            if lane in here:
+                k = lane
+            elif any(k in following for k in here):
+                k = next(k for k in here if k in following)
+            else:
+                beside = [k for k in here if self._is_beside(lane, k)]
+                k = beside[0] if beside else here[0]
+                last = offsets[last_i]
+                assert last is not None
+                if beside:
+                    changes.append(i)
+                    moved = self._moved_across(lane, k, route[last_i], p)
+                else:
+                    moved = 0.0
+                # The offset carries on from the last point's, moved across.
+                shift = last + moved - self._lateral(k, p)[1]
+            lane = k
+            offsets.append(shift + self._lateral(k, p)[1])
+            last_i = i
+        known = [i for i, o in enumerate(offsets) if o is not None]
+        if not known:
             return None
-        a, d = line[:-1], np.diff(line, axis=0)
-        length2 = np.einsum("ij,ij->i", d, d)
-        stations = np.concatenate(([0.0], np.cumsum(np.sqrt(length2))))
-        end = float(stations[-1])
+        values = [offsets[i] for i in known]
+        return RouteLanes(
+            [float(v) for v in np.interp(range(len(offsets)), known, values)], changes
+        )
 
-        def foot(point: np.ndarray) -> tuple[float, float]:
-            t = np.clip(np.einsum("ij,ij->i", point - a, d) / length2, 0.0, 1.0)
-            feet = a + t[:, None] * d
-            i = int(np.argmin(np.hypot(*(feet - point).T)))
-            station = float(stations[i] + t[i] * math.sqrt(length2[i]))
-            away = point - feet[i]
-            side = float(d[i, 0] * away[1] - d[i, 1] * away[0])
-            return station, math.copysign(float(np.hypot(*away)), side)
+    def _is_beside(self, lane: int, other: int) -> bool:
+        """Whether ``other`` is the lane beside ``lane``: beside it, beside
+        the lane following it, or following the lane beside it."""
+        for along in (lane, *self._next[lane]):
+            for beside in self._beside[along]:
+                if beside is not None and (beside == other or other in self._next[beside]):
+                    return True
+        return False
 
-        if foot(ego)[0] >= end:
-            return None
-        read = [foot(p) for p in route]
-        alongside = [i for i, (station, _) in enumerate(read) if 0.0 < station < end]
-        if not alongside:
-            return None
-        first, last = read[alongside[0]][1], read[alongside[-1]][1]
-        return [
-            first if i < alongside[0] else last if i > alongside[-1] else read[i][1]
-            for i in range(len(read))
-        ]
+    def _lateral(self, k: int, p: np.ndarray) -> tuple[float, float]:
+        """Where ``p`` is along lane ``k``'s centreline: the station of its
+        foot and its signed distance from it, positive to the left."""
+        lane = self._lanes[k]
+        i, station = lane.project(p)
+        a, b = lane.points[i], lane.points[i + 1]
+        d = b - a
+        length = math.hypot(d[0], d[1])
+        if length <= 0.0:
+            return station, 0.0
+        away = p - a
+        return station, float((d[0] * away[1] - d[1] * away[0]) / length)
+
+    def _moved_across(self, was: int, now: int, before: np.ndarray, after: np.ndarray) -> float:
+        """How far a route moves across, positive left, from ``before`` on
+        lane ``was`` to ``after`` on the lane beside, ``now``: measured on
+        a lane both lie alongside, else across the route's own heading."""
+        for k in (now, was):
+            lane = self._lanes[k]
+            s0, d0 = self._lateral(k, before)
+            s1, d1 = self._lateral(k, after)
+            end = float(lane.stations[-1])
+            if 0.0 < s0 < end and 0.0 < s1 < end:
+                return d1 - d0
+        step = after - before
+        length = math.hypot(step[0], step[1])
+        if length <= 0.0:
+            return 0.0
+        # Across the way the lane it left runs, at its end.
+        lane = self._lanes[was]
+        t = lane.points[-1] - lane.points[-2]
+        t = t / max(math.hypot(t[0], t[1]), 1e-12)
+        return float(t[0] * step[1] - t[1] * step[0])
 
     def _follow(
         self,
