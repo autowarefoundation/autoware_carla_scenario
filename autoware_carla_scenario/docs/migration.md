@@ -116,9 +116,11 @@ of the nishishinjuku map, 11 pockets and 3 flares.
   tag alone.
 - **The API**: `is_junction_lanelet(lanelet, routing_graph=None)` and
   `lanelet_in_junction(lanelet, routing_graph=None)` now also accept the
-  routing graph to judge by (by default the loaded map's, `MapManager`);
-  `MapFeatures.is_junction` and `turn` read on features judge by their
-  graph. `is_approach_lanelet` is new.
+  routing graph to judge by: a call without one reads the loaded map's
+  (`MapManager`), or falls back to the tag alone when none is loaded, as
+  do `MapFeatures.is_junction` and `turn` read on the class and
+  `IsJunctionConstraint` and `TurnDirectionConstraint` evaluated unbound;
+  read on features, `is_junction` and `turn` judge by their graph. `is_approach_lanelet` is new.
 
 ## A sweep's distributions draw new values; the order of its keys no longer counts
 

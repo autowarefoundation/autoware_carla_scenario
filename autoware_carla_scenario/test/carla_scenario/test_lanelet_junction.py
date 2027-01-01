@@ -17,7 +17,7 @@ with its outer W lane tagged (and on the nishishinjuku fixture map:
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Optional, cast
@@ -423,3 +423,67 @@ def test_an_untagged_lanelet_matches_no_junction_constraint_without_a_map(
     assert not IsJunctionConstraint().evaluate(cast(Any, untagged))
     assert not TurnDirectionConstraint(value="left").evaluate(cast(Any, untagged))
     assert not TurnDirectionConstraint(value="right").evaluate(cast(Any, left))
+
+
+@pytest.fixture
+def no_map_loaded() -> Iterator[None]:
+    """No map in the MapManager (the one there before is put back)."""
+    from autoware_carla_scenario.coordinate.map_manager import MapManager
+
+    saved = MapManager._instance
+    MapManager.reset()
+    yield
+    MapManager._instance = saved
+
+
+def test_without_a_graph_or_a_loaded_map_the_tag_alone_says(
+    no_map_loaded: None,
+) -> None:
+    """The pocket rule reads a lanelet's neighbours, which only a routing
+    graph has: with none given and no map loaded, every reader answers from
+    the tag, as before #3083, rather than raise."""
+    from autoware_carla_scenario.sweeper.map_loader import load_lanelet2_map
+
+    data = Path(__file__).resolve().parents[3] / "data"
+    lanelet_map = load_lanelet2_map(
+        data / "nishishinjuku.osm", data / "nishishinjuku_carla.xodr"
+    )
+    layer = lanelet_map.laneletLayer
+    junction, pocket, road = layer[3002061], layer[3002108], layer[3002107]
+    for lanelet, tagged in ((junction, True), (pocket, True), (road, False)):
+        assert is_junction_lanelet(lanelet) is tagged
+        assert probes.lanelet_in_junction(lanelet) is tagged
+        assert MapFeatures.is_junction(lanelet) is tagged
+        assert IsJunctionConstraint().evaluate(lanelet) is tagged
+        assert not is_approach_lanelet(lanelet)
+    assert MapFeatures.turn(pocket) == "right"
+    assert TurnDirectionConstraint(value="right").evaluate(pocket)
+    # Given the graph, the pocket is before the junction.
+    graph = rm.routing_graph(lanelet_map)
+    assert not is_junction_lanelet(pocket, graph)
+    assert is_junction_lanelet(junction, graph)
+
+
+def test_an_unbound_constraint_reads_the_map_loaded_at_each_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unbound, a junction constraint keeps nothing from the map loaded when
+    it was first asked: it asks the one loaded at the call."""
+    from autoware_carla_scenario.coordinate.map_manager import MapManager
+
+    # Two tagged lanes side by side: both junction lanelets; then the outer
+    # one alone tagged: a pocket.
+    both_map, both_graph = _pocket_crossroads(rm.W_OUT_LANE2, rm.W_IN2)
+    pocket_map, pocket_graph = _pocket_crossroads(rm.W_OUT_LANE2)
+    loaded = SimpleNamespace(lanelet_map=both_map, routing_graph=both_graph)
+    monkeypatch.setattr(MapManager, "get_instance", classmethod(lambda cls: loaded))
+    constraint = IsJunctionConstraint()
+    right = TurnDirectionConstraint(value="right")
+    outer = both_map.laneletLayer[rm.W_OUT_LANE2]
+    assert constraint.evaluate(outer) and right.evaluate(outer)
+    loaded.lanelet_map, loaded.routing_graph = pocket_map, pocket_graph
+    pocket = pocket_map.laneletLayer[rm.W_OUT_LANE2]
+    assert not constraint.evaluate(pocket) and not right.evaluate(pocket)
+    junction = pocket_map.laneletLayer[rm.J[("W", "E")]]
+    assert constraint.evaluate(junction)
+    assert not hasattr(constraint, "_cached_ids")

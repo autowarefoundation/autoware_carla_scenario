@@ -594,7 +594,8 @@ _R = TypeVar("_R")
 class _ByTheMap(Generic[_R]):
     """A judgment of a lanelet by a map: read on :class:`MapFeatures`, by
     their routing graph; read on the class itself, as the static method it
-    was, by the loaded map's (``MapManager``)."""
+    was, by the loaded map's (``MapManager``), or by the tag alone while no
+    map is loaded."""
 
     def __init__(
         self, judge: Callable[[Optional[MapFeatures], ConstLanelet], _R]
@@ -717,10 +718,11 @@ class MapFeatures:
     #: Whether a lanelet is a junction lanelet (``turn_direction`` tagged,
     #: and no approach lane: :func:`~..lanelet_junction.is_junction_lanelet`),
     #: by these features' routing graph; read on the class, by the loaded
-    #: map's.
+    #: map's, or the tag alone while none is.
     is_junction = _ByTheMap(_in_junction)
     #: A junction lanelet's ``turn_direction``, or ``""`` (an approach lane's
-    #: tag too: it turns nowhere); read on the class, by the loaded map.
+    #: tag too: it turns nowhere); read on the class, by the loaded map, or
+    #: the tag alone while none is.
     turn = _ByTheMap(_turn_of)
 
     @staticmethod

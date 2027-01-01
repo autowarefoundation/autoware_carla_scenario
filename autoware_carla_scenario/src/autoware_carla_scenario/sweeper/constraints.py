@@ -386,8 +386,8 @@ class _JunctionConstraint(Constraint):
     (:func:`_bind_set_level_constraints`, which :func:`find_matching_lanelets`
     does), from the map's shared features
     (:meth:`~..route.geometry.MapFeatures.is_junction`) -- the judgment route
-    search and the bindings read.  :meth:`evaluate` before that binds it to
-    the loaded map (``MapManager``).
+    search and the bindings read.  :meth:`evaluate` unbound asks the map
+    loaded at the call (``MapManager``), or the tag alone while none is.
     """
 
     def _matches(self, features: Any, lanelet: ConstLanelet) -> bool:
@@ -419,19 +419,20 @@ class _JunctionConstraint(Constraint):
 
     def evaluate(self, lanelet: ConstLanelet) -> bool:
         """Whether *lanelet* matches, on the map the constraint is bound to:
-        unbound, the loaded map (``MapManager``), which it is bound to then.
-        A lanelet without the tag it needs matches on no map, so it is
-        answered without one."""
+        unbound, on the map loaded at the call (``MapManager``), or by the tag
+        alone while none is, without binding it.  A lanelet without the tag it
+        needs matches on no map, so it is answered without one."""
         if not self._may_match(lanelet):
             return False
         try:
             matched: set[int] = object.__getattribute__(self, "_cached_ids")
         except AttributeError:
-            from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+            # Unbound: asked afresh each time of the map loaded then, read on
+            # the class (MapFeatures.is_junction), which falls back to the
+            # tag alone while none is -- nothing is kept from it.
+            from ..route.geometry import MapFeatures  # noqa: PLC0415
 
-            manager = MapManager.get_instance()
-            self._bind_set_level(manager.lanelet_map, manager.routing_graph)
-            matched = object.__getattribute__(self, "_cached_ids")
+            return self._matches(MapFeatures, lanelet)
         return int(lanelet.id) in matched
 
 

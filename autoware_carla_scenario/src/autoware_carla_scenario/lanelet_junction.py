@@ -23,13 +23,18 @@ leading into, or coming from, a lanelet that is then no flare is none either.
 So a junction lanelet a pocket follows (road, junction lanelet, pocket)
 stays in the junction: the road before it turns into it alone, or into other
 junction lanelets, and goes on untagged nowhere.  It reads at most
-:data:`MAX_APPROACH_LANELETS` such lanelets, in id order -- those beyond
-count as in the junction -- and, within that, the answer is the same
-whatever order lanelets are asked in.  Every other tagged lanelet is a
+:data:`MAX_APPROACH_LANELETS` such lanelets, walked breadth first from the
+lanelet asked, each one's following and then previous lanelets sorted by
+:func:`lanelet_key` -- those beyond count as in the junction -- and, within
+that, the answer is the same whatever order lanelets are asked in.  Every other tagged lanelet is a
 **junction lanelet**.  A pocket between two junction lanelets -- one a short
 junction lanelet leads into, with a lane of the road beside it -- reads as
-the road between two junctions, and so does a tagged lanelet between
-untagged lanes.
+the road between two junctions, and so does a pocket between two untagged
+lanelets.
+
+The pocket rule reads a lanelet's neighbours, which only a routing graph
+has: given none, and with no map loaded (``MapManager``), the tag alone
+says, as before #3083 -- every tagged lanelet is a junction lanelet.
 
 Where the framework asks whether a lanelet is in a junction -- the ODD's
 measure of the junction the ego is in (``odd.probes``), a sweep's
@@ -91,11 +96,17 @@ def neighbour(
     return there
 
 
-def _loaded_graph() -> RoutingGraph:
-    """The loaded map's routing graph (``MapManager.routing_graph``)."""
+def _loaded_graph() -> Optional[RoutingGraph]:
+    """The loaded map's routing graph (``MapManager.routing_graph``), or
+    ``None`` while no map is loaded."""
     from .coordinate.map_manager import MapManager  # noqa: PLC0415
 
-    return MapManager.get_instance().routing_graph
+    manager = MapManager.get_instance()
+    try:
+        manager.lanelet_map
+    except RuntimeError:  # "MapManager is not initialized"
+        return None
+    return manager.routing_graph
 
 
 def _memo(routing_graph: RoutingGraph) -> tuple[_Memo, _Memo]:
@@ -219,7 +230,8 @@ def _approach(routing_graph: RoutingGraph, lanelet: ConstLanelet) -> bool:
         exact[key] = settled
         return settled
     # The unsettled tagged lanelets joined to it, along the following and the
-    # previous lanelets, in id order; and what each leads into and comes from.
+    # previous lanelets, breadth first, each one's sorted by lanelet_key; and
+    # what each leads into and comes from.
     reached: dict[tuple[int, bool], Any] = {key: lanelet}
     order: list[tuple[int, bool]] = [key]
     ahead: dict[tuple[int, bool], list[tuple[int, bool]]] = {}
@@ -272,8 +284,12 @@ def is_approach_lanelet(
     """Whether *lanelet* is a ``turn_direction``-tagged approach lane before a
     junction, by *routing_graph* -- by default the loaded map's
     (``MapManager.routing_graph``): abreast of an untagged lane, or a flare
-    forking off a lane into approach lanes (the module's rule, #3083)."""
+    forking off a lane into approach lanes (the module's rule, #3083).  With
+    neither a graph given nor a map loaded, none is."""
     graph = _loaded_graph() if routing_graph is None else routing_graph
+    if graph is None:
+        # No graph to read the neighbours off: the tag alone, as before #3083.
+        return False
     return _approach(graph, lanelet)
 
 
@@ -281,7 +297,9 @@ def is_junction_lanelet(
     lanelet: ConstLanelet, routing_graph: Optional[RoutingGraph] = None
 ) -> bool:
     """Whether *lanelet* lies in a junction, by *routing_graph* -- by default
-    the loaded map's (``MapManager.routing_graph``).
+    the loaded map's (``MapManager.routing_graph``).  With neither a graph
+    given nor a map loaded, the tag alone says: the pocket rule reads a
+    lanelet's neighbours, which only a routing graph has.
 
     It has a ``turn_direction`` tag and is no approach lane
     (:func:`is_approach_lanelet`): neither abreast of an untagged lane, nor

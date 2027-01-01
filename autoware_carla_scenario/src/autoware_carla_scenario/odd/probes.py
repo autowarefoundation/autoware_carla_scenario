@@ -945,7 +945,8 @@ def lanelet_in_junction(
     lanelet: ConstLanelet, routing_graph: Optional[RoutingGraph] = None
 ) -> bool:
     """Whether *lanelet* lies in a junction, by *routing_graph* -- by default
-    the loaded map's (``MapManager.routing_graph``).
+    the loaded map's (``MapManager.routing_graph``), or the tag alone while
+    no map is loaded.
 
     What ``in_junction`` and ``junction_type`` read off a lanelet (the
     default ODD's ``junction_type``); the adversities' location gate reads

@@ -2343,8 +2343,10 @@ flare then is none either. So a tagged lanelet that leads into a junction
 lanelet too, or into a loop of tagged lanelets, stays in the junction, and
 so does a junction lanelet a pocket follows (road, junction lanelet, pocket):
 the road before it goes on untagged nowhere, so it is no fork. It reads at
-most 64 such lanelets (`lanelet_junction.MAX_APPROACH_LANELETS`), in id
-order; those beyond count as junction lanelets, and within that the answer
+most 64 such lanelets (`lanelet_junction.MAX_APPROACH_LANELETS`), walked
+breadth first from the lanelet asked, each one's following and then
+previous lanelets sorted by their key (id, then whether the view is
+inverted); those beyond count as junction lanelets, and within that the answer
 is the same whatever order lanelets are asked in. Every other tagged lanelet
 is a **junction lanelet** (#3083).
 
@@ -2356,7 +2358,9 @@ stays a junction lanelet unless it is a flare, and the lane count of the
 lanes beside it stops at it. A pocket is one whatever precedes it: a pocket
 between two junction lanelets -- one a short junction lanelet leads into,
 with a lane of the road beside it -- reads as road between two junctions,
-and so does a tagged lanelet between two untagged ones.
+and so does a pocket between two untagged lanelets. The rule reads a
+lanelet's neighbours, which only a routing graph has: with none given and
+no map loaded, the tag alone says, as before.
 
 On the nishishinjuku fixture map, 14 of the 387 tagged lanelets are approach
 lanes: 11 pockets (554, 124229, 3002095, 3002108, 3002114, 3002116, 3002118,
