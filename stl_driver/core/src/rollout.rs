@@ -524,6 +524,15 @@ pub fn offset_settle_m(config: &StlDriverConfig) -> f64 {
     8.0f64.max(config.cruise_speed_mps * config.horizon.duration_s())
 }
 
+/// Distance over which a plan from `speed_mps` settles its lateral offset,
+/// m, as [`kinematics`] lays its path out: as far as the ego covers in the
+/// horizon at that speed, 8 m at least and [`offset_settle_m`] at most.
+pub fn offset_settle_at_m(config: &StlDriverConfig, speed_mps: f64) -> f64 {
+    8.0f64
+        .max(speed_mps.max(0.0) * config.horizon.duration_s())
+        .min(offset_settle_m(config))
+}
+
 /// Distance covered in `duration_s` speeding up from `speed0_mps` at
 /// `accel_mps2` to `top_mps` and holding it there, m: the motion
 /// `makes_progress`'s pace and a pass's look ahead are reckoned with.
@@ -654,9 +663,7 @@ pub fn kinematics<R: Real>(
         crate::steering::max_curvature_at(config.limits.max_curvature_per_m, plant.as_ref(), speed)
     };
     let sextic = inputs.offset_slope0.map(|slope0| {
-        let base = 8.0f64
-            .max(inputs.speed0_mps.max(0.0) * horizon.duration_s())
-            .min(reference);
+        let base = offset_settle_at_m(config, inputs.speed0_mps);
         // Where the path sets out bending: as the free path through the
         // plan's offsets would (the quartic with the ego's heading over
         // the span), but no further from the curvature the ego is steering

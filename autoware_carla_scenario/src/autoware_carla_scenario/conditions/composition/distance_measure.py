@@ -40,9 +40,9 @@ class RelativeDistanceType(enum.Enum):
 
     OpenSCENARIO's ``lane`` coordinate system is a separate axis, chosen with
     ``coordinate_system`` rather than here, and measured by
-    :mod:`autoware_carla_scenario.coordinate.lane_distance`.  It is along the
-    road by construction, so of the three values below only the euclidean and
-    longitudinal ones still mean anything once it is picked.
+    :mod:`autoware_carla_scenario.coordinate.lane_distance`.  There the
+    euclidean and longitudinal values read the distance along the road, and
+    the lateral one how far the target is across the source's lane (#4524).
 
     Every value is a *distance*: non-negative, whichever side the target is on.
     A signed reading would make ``< 20`` true for a vehicle 30 m behind, which
@@ -50,8 +50,10 @@ class RelativeDistanceType(enum.Enum):
 
     Attributes:
         EUCLIDEAN: Straight-line distance.
-        LONGITUDINAL: Distance along the source's heading.
-        LATERAL: Distance across it.
+        LONGITUDINAL: Distance along the source's heading (in the lane
+            frame, along the road).
+        LATERAL: Distance across it (in the lane frame, across the
+            source's lane, where that lane is known).
     """
 
     EUCLIDEAN = "euclidean"

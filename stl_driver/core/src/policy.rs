@@ -1494,7 +1494,14 @@ impl StlDriver {
             .is_none_or(|lane| (here - lane).abs() < self.config.signalling.lane_change_settled_m);
         // How long and how far going round keeps the ego out of its lane.
         let sweep = obstacle.as_ref().map(|o| {
-            let back = pass_back_m(&self.config, geometry, *station0, o);
+            let back = pass_back_m(
+                &self.config,
+                geometry,
+                *station0,
+                o,
+                input.speed_mps,
+                target_speed,
+            );
             PassSweep::new(&self.config, *station0, back, input.speed_mps, target_speed)
         });
         // How far the runtime reports road users, when it says: the road

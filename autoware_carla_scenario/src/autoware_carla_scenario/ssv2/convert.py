@@ -4289,12 +4289,25 @@ class _Translation:
             "edge_to_edge": (self._safe_text(attr(body, "freespace")) or "false")
             == "true",
         }
+        routing = self._safe_text(attr(body, "routingAlgorithm")) or "undefined"
         if not lane:
             params["distance_type"] = distance_type
         elif distance_type == "LATERAL":
-            raise Unsupported("a lateral distance along the lane")
+            # Across the triggering entity's lane (#4524), routed as the
+            # longitudinal one is: by default without lane changes -- the
+            # signed offset (the lane's left positive), and none to an
+            # entity in a lane beside, for which ssv2 finds no route.
+            params["distance_type"] = distance_type
+            if routing == "undefined":
+                params["signed"] = True
+                params["in_its_lane"] = True
+            else:
+                self.warn(
+                    path,
+                    f"a distance across the lane routed {routing!r}: measured "
+                    "unsigned, in the lane or a lane beside",
+                )
         elif distance_type == "LONGITUDINAL":
-            routing = self._safe_text(attr(body, "routingAlgorithm")) or "undefined"
             if routing == "undefined":
                 # As ssv2 measures along the lane, routed without lane changes:
                 # ahead of the subject positive, behind it negative, and no
