@@ -11667,7 +11667,8 @@
         "details": [
           "measure",
           "distance_type",
-          "edge_to_edge"
+          "edge_to_edge",
+          "in_its_lane"
         ]
       },
       "fields": [
@@ -11831,6 +11832,21 @@
           "options": [],
           "unit": "",
           "help": "Which side of the subject the target is on.  Along the road: how far the target is ahead of the subject, the way the subject faces, negative behind it -- so -30 with at most reads at least 30 m behind.  Along or across the subject, or along or across the route: ahead (or to its left) positive, behind (or to its right) negative; with the extents counted, a target wholly ahead of the subject's front is above 0.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "in_its_lane",
+          "label": "Only in the subject's lane",
+          "kind": "bool",
+          "default": false,
+          "options": [],
+          "unit": "",
+          "help": "Along the road only: measure only while the target is in the subject's lane, ahead or behind it (a lane the one behind reaches without changing lanes), and hold nothing while it is in a lane beside -- as scenario_simulator_v2 measures along the lane.  Off: along the road, whichever lane each is in.",
           "required": false,
           "place": "watched",
           "item_fields": [],
@@ -15368,6 +15384,7 @@
               "distance_type": "EUCLIDEAN",
               "edge_to_edge": false,
               "signed": true,
+              "in_its_lane": false,
               "tolerance": 1e-06
             },
             "children": [],

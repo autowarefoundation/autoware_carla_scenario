@@ -4102,6 +4102,20 @@ class _Translation:
             params["distance_type"] = distance_type
         elif distance_type == "LATERAL":
             raise Unsupported("a lateral distance along the lane")
+        elif distance_type == "LONGITUDINAL":
+            routing = self._safe_text(attr(body, "routingAlgorithm")) or "undefined"
+            if routing == "undefined":
+                # As ssv2 measures along the lane, routed without lane changes:
+                # ahead of the subject positive, behind it negative, and no
+                # distance to one in a lane beside.
+                params["signed"] = True
+                params["in_its_lane"] = True
+            else:
+                self.warn(
+                    path,
+                    f"a distance along the lane routed {routing!r}: measured "
+                    "unsigned, whichever lane each is in",
+                )
         return self._rule(
             attr(body, "rule"), lambda r: _node("entity_distance", rule=r, **params)
         )
