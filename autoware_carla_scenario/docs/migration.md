@@ -25,6 +25,10 @@ Three kinds of ssv2 scenario import differently (#4528):
   an expression is added to it as written: it used to be rounded to six
   significant digits (`delay: 0.1234567` on `$t0` was `${t0 + 0.123457}`,
   now `${t0 + 0.1234567}`).
+- An ego whose controller names Autoware or sets `isEgo` through a
+  parameter (inline, or a catalog entry's, with the reference's
+  assignments) is now driven by Autoware (`driven_by`): the parameter used
+  to be compared as written, so such an ego was not.
 
 What to do:
 
@@ -36,6 +40,41 @@ What to do:
   `taken for a ... by its catalog entry's name`, to have the kind read from
   it. The warning, a note before, is printed with `-q`; `--strict` does not
   count it.
+
+## An ssv2 import places relative lane positions as the framework does
+
+scenario_simulator_v2 does not implement `RelativeLanePosition`; the importer
+accepts it as an extension. It used to walk one itself: `dLane` lanes across
+from the reference entity's lanelet first, then `ds` along that lane, taking
+the first lanelet that follows (or precedes) past a lanelet's end. It now
+resolves one as OpenSCENARIO 1.x and the framework's `relative_lane_pose` do,
+with the framework's lanelet helpers
+(`trajectory.relative_lane.advance_along_lane` and `shift_lanes`): `ds` along
+the reference entity's lane first, then `dLane` lanes across, abreast of the
+point that comes to. Past a lanelet's end it takes the lanelet tagged
+`turn_direction: straight`, else the first, consistent with the route straight
+on the importer already gave a vehicle with no route (#4526). A pedestrian's
+default walk takes that lanelet at a fork too, and a world position is put on
+the lanelet the framework puts it on.
+
+- **Re-import** an ssv2 scenario with a `RelativeLanePosition` whose `ds`
+  runs past a fork or a merge, or with a `dLane`, to get the new place; one
+  imported before keeps the old. The scenarios in the test data and the
+  parity suite convert as before. On the Nishishinjuku map, from the start,
+  middle and end of every road lanelet with `ds` of ±20, ±60 and ±120 m:
+  - with no `dLane`, 674 of the 13,812 positions placed both ways move
+    (median 19 m, up to 178 m: the other branch of a fork or a merge), and
+    139 are placed one way only;
+  - with `dLane` ±1, where the lane change is now made at the end of `ds`
+    rather than at its start, 5,187 of the 7,016 positions placed both ways
+    move by more than 1 cm, and 1,172 by more than 1 m (median 5.2 m; 472
+    by more than 20 m);
+  - of the `dLane` ±1 positions placed one way only, 4,348 that the import
+    refused before are now placed, and 2,415 placed before are now refused
+    as unsupported, mostly where `ds` ends on a junction lanelet, which has
+    no lane beside it. A position whose straight branch dead-ends on the map
+    can newly be refused too: from lanelet 3002136 the way straight on runs
+    into 3002037, where the lane ends.
 
 ## An ssv2 import's Axles turn the ego as the front axle steers
 

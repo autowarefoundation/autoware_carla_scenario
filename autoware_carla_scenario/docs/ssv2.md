@@ -256,6 +256,27 @@ Where the frameworks differ, the document does what ssv2 does:
   `Center`'s `x` along the entity's heading and `y` across it. Placed at
   ssv2's place, a vehicle whose `Center` is 1.4 m ahead sat 1.4 m behind.
 
+Beyond what ssv2 runs, the importer accepts a `RelativeLanePosition`:
+scenario_simulator_v2 does not implement it (its interpreter throws
+`UNSUPPORTED_ELEMENT_SPECIFIED` for it, and its `OpenSCENARIOSupport.md` lists
+it as unimplemented), so there is no ssv2 behaviour to match. It is resolved
+as OpenSCENARIO 1.x and the framework's `relative_lane_pose`
+(`trajectory.relative_lane`, `docs/trajectory.md`) resolve one: `ds` on along
+the reference entity's lane first, then `dLane` lanes across from the point
+that comes to, abreast of it, and `offset` from that lane's centre. Past a
+lanelet's end `ds` goes on along the lanelet tagged `turn_direction:
+straight`, else the first that follows (back past a lanelet's start, the one
+before it tagged `straight`, else the first), consistent with the route
+straight on the importer gives a vehicle with no route of its own: a
+`RelativeLanePosition {entityRef: ego, ds: 80}` from 50 m before a fork is
+30 m along the branch straight on, not along the first branch listed. A
+position `ds` cannot reach (the lane ends on the map) or with no lane
+`dLane` across there (a junction lanelet has no lane beside it) is not
+converted, and the conversion says why. The lane change target read straight on and a
+pedestrian's default walk take the same lanelet at a fork, and a world
+position is put on the lanelet the framework puts it on (the one whose
+direction is nearest its heading, then the lowest id).
+
 ## What the conversion says
 
 Each document comes with diagnostics. Each one names a place in the scenario:
