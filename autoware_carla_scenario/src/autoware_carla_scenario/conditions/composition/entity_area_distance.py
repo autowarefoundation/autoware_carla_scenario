@@ -19,8 +19,11 @@ from ...utils.polygon import (
     bounding_circle,
     edge_value,
     ground_box,
+    path_edges,
     polygon_distance_at,
     polygon_gap_at,
+    segments_distance_at,
+    side_distance_at,
 )
 from ..base import ScenarioResult, find_actor_by_role_name
 from ..comparison import ComparisonRule, ScalarComparisonRule
@@ -40,13 +43,21 @@ LEVELS_IGNORE = "ignore"
 LEVELS_PLAN = "plan"
 _LEVELS = (LEVELS_MEASURE, LEVELS_IGNORE, LEVELS_PLAN)
 
+#: Which side of the entity's body counts (:class:`EntityAreaDistanceCondition`'s
+#: *side*): only the segments of the area to its left, or to its right.
+SIDE_LEFT = "left"
+SIDE_RIGHT = "right"
+_SIDES = (SIDE_LEFT, SIDE_RIGHT)
+
 
 class _Outline:
-    """One element of an area, in CARLA's world frame: its outline, the
-    height of each of its points, which layer it is from (``lanelet``,
-    ``polygon``, ``surface``), its id there (a surface region's: its index),
-    what to call it, the circle round it ``(x, y, radius)`` that skips it
-    when it is far, and the span of its heights ``(low, high)`` that skips it
+    """One element of an area, in CARLA's world frame: its outline (or, a
+    linestring's, its open line), the height of each of its points, which
+    layer it is from (``lanelet``, ``polygon``, ``linestring``,
+    ``surface``), its id there (a surface region's: its index), what to call
+    it, whether its last point is joined back to the first (*closed*: all
+    but a line), the circle round it ``(x, y, radius)`` that skips it when
+    it is far, and the span of its heights ``(low, high)`` that skips it
     when it is a level away."""
 
     points: list[Point]
@@ -54,6 +65,7 @@ class _Outline:
     layer: str
     element_id: int
     name: str
+    closed: bool
     circle: tuple[float, float, float]
     span: tuple[float, float]
 
@@ -64,12 +76,14 @@ class _Outline:
         layer: str,
         element_id: int,
         name: str = "",
+        closed: bool = True,
     ) -> None:
         self.points = points
         self.heights = heights
         self.layer = layer
         self.element_id = element_id
         self.name = name if name else f"{layer} {element_id}"
+        self.closed = closed
         self.circle = bounding_circle(points)
         self.span = (min(heights), max(heights))
 
@@ -85,7 +99,12 @@ class EntityAreaDistanceCondition(CompositionCondition):
     the OpenDRIVE map refers to and placed through each road's reference
     line.  The distance is from the entity's bounding box -- its body, not
     its origin -- to the nearest outline of the area: ``0`` once the body
-    touches or is over it.  So "the ego stops short of the crosswalk" is ``GREATER_THAN 0`` held to
+    touches or is over it.  The area may be lines rather than outlines --
+    the road borders, say (``AreaGround.LINESTRING`` narrowed by
+    ``type=road_border``) -- and then nothing is inside one: the distance is
+    to the nearest of their segments, ``0`` only once the body touches or
+    crosses one, and a body between two borders, or along one, is as far as
+    the nearer.  So "the ego stops short of the crosswalk" is ``GREATER_THAN 0`` held to
     the end, and "the ego's nose reaches the stop area" is ``LESS_THAN_OR_EQUAL
     0``.
 
@@ -135,6 +154,25 @@ class EntityAreaDistanceCondition(CompositionCondition):
     * ``"plan"``: in plan, as a map's plan would draw it: an area on the road
       above or below is as near as it is in the plan.
 
+    With a *side* -- ``"left"`` or ``"right"``, of the entity's body as it
+    heads -- the distance is from that long side of the body (front left to
+    rear left corner, or front right to rear right) to the segments of the
+    area on that side, as Autoware's ``control_evaluator`` reads
+    ``left_uncrossable_boundary_distance`` and
+    ``right_uncrossable_boundary_distance``
+    (:func:`~...utils.polygon.side_distance_at`): each segment of every
+    element (an outline's edges, a line's segments) is measured to both long
+    sides; one touching a side is ``0`` from it, and one touching neither
+    counts only for the nearer side (the right, if as near to both).  A
+    segment through the front or rear face alone is ``0`` from neither
+    side, and no outline is "over" the body.  It is meant for lines -- the
+    road borders left and right of the ego -- and applies to any ground.
+    With none of the area on that side, nothing is measured and the
+    condition does not hold.  Autoware's footprint is the vehicle's from its
+    vehicle_info (wheelbase, overhangs, tread); here it is the actor's
+    bounding box, which stands in for it.  Autoware measures in plan,
+    without heights: ``levels="plan"`` reads as it does.
+
     Args:
         entity_name: The ``role_name`` of the actor whose body is measured.
         area: The ground to measure to.
@@ -144,10 +182,12 @@ class EntityAreaDistanceCondition(CompositionCondition):
         label: Human-readable identifier for this condition.
         levels: How an area on another level of road counts: ``"measure"``,
             ``"ignore"`` or ``"plan"`` (above).
+        side: ``None`` (the default): all of the area counts; ``"left"`` or
+            ``"right"``: only its segments on that side of the body (above).
 
     Raises:
         ValueError: If *tolerance* is negative, *levels* is none of the
-            three, or the area is not one any map could hold
+            three, *side* is neither side, or the area is not one any map could hold
             (:meth:`~..map_area.MapArea.validate`).
     """
 
@@ -163,6 +203,8 @@ class EntityAreaDistanceCondition(CompositionCondition):
     _problem: str
     # How an area on another level counts (_LEVELS).
     _levels: str
+    # Which side of the body counts (_SIDES), or None for all of it.
+    _side: Optional[str]
 
     def __init__(
         self,
@@ -174,6 +216,7 @@ class EntityAreaDistanceCondition(CompositionCondition):
         *,
         label: str,
         levels: str = LEVELS_MEASURE,
+        side: Optional[str] = None,
     ) -> None:
         super().__init__(entity_name=entity_name, label=label)
         # First, so a bad tolerance, area or levels is refused before the map
@@ -186,7 +229,12 @@ class EntityAreaDistanceCondition(CompositionCondition):
             raise ValueError(
                 f"levels must be one of {', '.join(_LEVELS)}, not {levels!r}"
             )
+        if side is not None and side not in _SIDES:
+            raise ValueError(
+                f"side must be one of {', '.join(_SIDES)} or None, not {side!r}"
+            )
         self._levels = levels
+        self._side = side
         self._area = area
         self._outlines = []
         self._problem = ""
@@ -223,7 +271,13 @@ class EntityAreaDistanceCondition(CompositionCondition):
                 heights.append(z - z_offset)
             if points:
                 self._outlines.append(
-                    _Outline(points, heights, shape.layer, shape.element_id)
+                    _Outline(
+                        points,
+                        heights,
+                        shape.layer,
+                        shape.element_id,
+                        closed=shape.closed,
+                    )
                 )
         if not self._outlines:
             self._unheld(f"no {self._area.describe()} on the map")
@@ -303,6 +357,12 @@ class EntityAreaDistanceCondition(CompositionCondition):
         return self._levels
 
     @property
+    def side(self) -> Optional[str]:
+        """Which side of the body counts: ``"left"``, ``"right"``, or ``None``
+        for all of the area."""
+        return self._side
+
+    @property
     def closest_m(self) -> Optional[float]:
         """The closest (m) the entity's body has come to the area since the run
         (or the last :meth:`reset`) began; ``None`` before it was measured."""
@@ -330,6 +390,8 @@ class EntityAreaDistanceCondition(CompositionCondition):
                 "rule": self._comparison.rule.name,
             }
         )
+        if self._side is not None:
+            details["side"] = self._side
         if self._problem:
             details["problem"] = self._problem
         closest = self._closest_m
@@ -434,7 +496,18 @@ class EntityAreaDistanceCondition(CompositionCondition):
         planar = 0.0
         edge = -1
         along = 0.0
-        if apart:
+        edges = path_edges(len(outline.points), outline.closed)
+        if self._side is not None:
+            # From one long side of the body to the segments on that side.
+            planar, edge, along = side_distance_at(
+                box, outline.points, edges, self._side == SIDE_LEFT
+            )
+        elif not outline.closed:
+            # A line's segments, which hold no ground.
+            planar, edge, along = segments_distance_at(
+                box, outline.points, edges, (box_x, box_y), meet=not apart
+            )
+        elif apart:
             planar, edge, along = polygon_gap_at(box, outline.points)
         else:
             planar, edge, along = polygon_distance_at(
@@ -471,6 +544,7 @@ class EntityAreaDistanceCondition(CompositionCondition):
             closest = distance
         if not self._comparison.satisfied(distance):
             return None
+        side_text = f" on its {self._side}" if self._side is not None else ""
         # Which element was nearest, where the area has more than one.
         nearest_text = ""
         if len(self._outlines) > 1:
@@ -479,7 +553,7 @@ class EntityAreaDistanceCondition(CompositionCondition):
             passed=True,
             message=(
                 f"Entity '{self._entity_name}' is {distance:.2f} m from"
-                f" {self._area.describe()}{nearest_text}, which is"
+                f" {self._area.describe()}{side_text}{nearest_text}, which is"
                 f" {self._comparison.rule.text} {self._comparison.value:.2f} m;"
                 f" closest so far {closest:.2f} m"
             ),

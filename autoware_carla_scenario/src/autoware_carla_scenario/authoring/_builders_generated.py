@@ -845,6 +845,7 @@ def build_area_distance_condition(
         tolerance=params["tolerance"],
         label=compiled.label,
         levels=str(params["levels"]),
+        side=(str(params["side"]) if params["side"] is not None else None),
     )
 
 
