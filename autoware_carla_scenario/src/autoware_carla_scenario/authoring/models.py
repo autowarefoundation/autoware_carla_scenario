@@ -2374,6 +2374,13 @@ class RouteSearch(_Node):
             ``scenario.route.segment_ends``, whose elements
             (``scenario.route.segment_ends[0]``) a relation may read to keep
             a drawn distance within the road the case's route found.
+        speed_limit: Whether each case is given the lowest posted speed
+            limit (km/h) of the road the ego starts on, from its spawn along
+            the route's first segment to the first junction or the
+            segment's end, as ``scenario.route.speed_limit_kmh``, for
+            ``sweep.relations`` to bound the ego's initial speed by
+            (``ve_ms * 3.6 <= scenario.route.speed_limit_kmh``).  A match
+            with no posted limit there is skipped.
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)
@@ -2400,6 +2407,7 @@ class RouteSearch(_Node):
         default=None, gt=0.0, allow_inf_nan=False
     )
     kerb_offset: bool = False
+    speed_limit: bool = False
 
     @field_validator(
         "match_index", "max_matches", "seed", "ego_spawn_d_lane", mode="before"

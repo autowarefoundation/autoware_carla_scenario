@@ -798,6 +798,7 @@ def build_entity_distance_condition(
         coordinate_system=DistanceCoordinateSystem[str(params["measure"]).upper()],
         label=compiled.label,
         signed=params["signed"],
+        in_its_lane=params["in_its_lane"],
     )
 
 

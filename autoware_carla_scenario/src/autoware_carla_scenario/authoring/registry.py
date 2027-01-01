@@ -5109,7 +5109,7 @@ register_condition_spec(
             # Both of these change what the threshold means, so a card that
             # left them out drew a longitudinal edge-to-edge gap and a
             # Euclidean centre distance identically.
-            details=("measure", "distance_type", "edge_to_edge"),
+            details=("measure", "distance_type", "edge_to_edge", "in_its_lane"),
         ),
         fields=(
             _entity_field("source", "Subject"),
@@ -5156,6 +5156,21 @@ register_condition_spec(
                     "left) positive, behind (or to its right) negative; with "
                     "the extents counted, a target wholly ahead of the "
                     "subject's front is above 0."
+                ),
+            ),
+            FieldSpec(
+                name="in_its_lane",
+                label="Only in the subject's lane",
+                kind="bool",
+                default=False,
+                required=False,
+                help=(
+                    "Along the road only: measure only while the target is in "
+                    "the subject's lane, ahead or behind it (a lane the one "
+                    "behind reaches without changing lanes), and hold nothing "
+                    "while it is in a lane beside -- as scenario_simulator_v2 "
+                    "measures along the lane.  Off: along the road, whichever "
+                    "lane each is in."
                 ),
             ),
             _tolerance_field("m", "0.5 m"),

@@ -2306,7 +2306,7 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
     """A Distance condition measures to a place it names, and a Place in sight
     one looks at one (a route pose or a lanelet: lanelet 0 is the empty field); an Entity Distance's signed
     distance is ahead or behind along the road, so it is measured in the lane
-    frame.  Along the road, a distance is one-dimensional (no lateral
+    frame, and so is one only in the subject's lane.  Along the road, a distance is one-dimensional (no lateral
     component); it, and a TTC, can be taken between the bounding boxes there
     (#4661, #4665).  All are refused when the condition is built, at
     setup."""
@@ -2342,6 +2342,18 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
             "on: measure it in the lane frame (measure: lane), or along or "
             "across the subject or the route (distance_type: LONGITUDINAL or "
             "LATERAL), or clear signed.",
+            node.id,
+        )
+    if (
+        node.type == "entity_distance"
+        and read_bool(_value(node, "in_its_lane")) is True
+        and str(_value(node, "measure")) != "lane"
+    ):
+        out.error(
+            f"{path}.in_its_lane",
+            "Only in the subject's lane asks whether the target is in the "
+            "subject's lane along the road: measure it in the lane frame "
+            "(measure: lane), or clear it.",
             node.id,
         )
     if (
@@ -3739,7 +3751,11 @@ def _check_document_sweep(
         parse_relation,
         parse_term,
     )
-    from ..route.model import KERB_OFFSET_KEY, SEGMENT_ENDS_KEY  # noqa: PLC0415
+    from ..route.model import (  # noqa: PLC0415
+        KERB_OFFSET_KEY,
+        SEGMENT_ENDS_KEY,
+        SPEED_LIMIT_KEY,
+    )
     from ..sweeper.expand import TIMEOUT_KEY  # noqa: PLC0415
 
     sweep = document.sweep
@@ -3830,11 +3846,11 @@ def _check_document_sweep(
     # a tag may read beside the parameters: measured on the map, so the
     # points below, laid out without one, leave the relations that read
     # them unjudged (the expansion judges them on each match's cases).
-    matched = (
-        {KERB_OFFSET_KEY}
-        if document.route is not None and document.route.kerb_offset
-        else set()
-    )
+    matched: set[str] = set()
+    if document.route is not None and document.route.kerb_offset:
+        matched.add(KERB_OFFSET_KEY)
+    if document.route is not None and document.route.speed_limit:
+        matched.add(SPEED_LIMIT_KEY)
     # Where each of the match's segments ends (scenario.route.segment_ends,
     # an element per segment, #4551): a relation keeps a drawn distance
     # within the road the case's route found.
