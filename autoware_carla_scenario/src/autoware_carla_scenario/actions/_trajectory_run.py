@@ -129,10 +129,12 @@ _RAMP_PLAN_STEP_S = 0.1
 #: stopped is held on the brake where it is.
 _RAMP_HOLD_MPS = 0.3
 #: Below this speed (m/s) a ``FOLLOW`` vehicle braked at the end of its
-#: path (*stop_at_end*) is at rest, and its run ends.
+#: path (*stop_at_end*) on full brake is at rest, and its run ends.  One
+#: braked within an *end_deceleration* ``a`` is at rest below ``a * tick``.
 _END_REST_MPS = 0.1
 #: The least deceleration (m/s²) a full brake is counted on for at the end
-#: of a path: braked longer than ``v0 / _END_BRAKE_MIN_MPS2 + 1 s`` (at least
+#: of a path, with no *end_deceleration* (one with a bound is counted by
+#: :meth:`TrajectoryRun._end_braking_budget`): braked longer than ``v0 / _END_BRAKE_MIN_MPS2 + 1 s`` (at least
 #: _END_BRAKE_MIN_S) from the speed ``v0`` it arrived at, a vehicle that has
 #: not come to rest (pushed, or speed noise above _END_REST_MPS) ends its run
 #: all the same, left on the brake.
@@ -188,7 +190,8 @@ class TrajectoryRun(BaseAction):
     (``POSITION``) vehicle stands at the end, its velocity zeroed; a
     ``FOLLOW`` vehicle is braked on its own brakes, every tick until it is at
     rest, so it stops a little past the end (``v² / 2a``) and the run ends
-    once it has.
+    once it has -- at full brake, or no harder than *end_deceleration*
+    (the scenario's bound for its kind of road user) where one is given.
 
     **Waypoint conditions.**  Each vertex is departed on its condition
     (:attr:`~autoware_carla_scenario.TrajectoryVertex.advance`): a time
@@ -279,11 +282,20 @@ class TrajectoryRun(BaseAction):
             vertex is departed on its time, and after the run ends.
         stop_at_end: Brake a vehicle to a stop where the trajectory ends
             (default; in ``FOLLOW`` mode on its own brakes, past the end, the
-            run ending once it is at rest).  ``False`` leaves it moving as it
-            arrived, for an
+            run ending once it is at rest; see *end_deceleration*).  ``False``
+            leaves it moving as it arrived, for an
             action that hands it back to traffic at once (an adversarial
             manoeuvre, :meth:`~autoware_carla_scenario.traffic.driven.BackendDriven.resume_traffic`);
             a walker is stood still either way.
+        end_deceleration: In ``FOLLOW`` mode, the hardest (m/s², > 0) a
+            vehicle is braked at to its stop at the end (*stop_at_end*): the
+            scenario's bound on how hard its kind of road user brakes
+            (``<kind>_decel_max_mps2``, :mod:`~..authoring.road_user_bounds`),
+            which a declarative scenario gives its road users' runs
+            (:meth:`bound_end_deceleration`).  It is braked from the speed it
+            arrived at, as on full brake, only no harder: it stops
+            ``v² / 2a`` past the end at that *a*.  ``None`` (the default):
+            on full brake, whatever its brakes give.
         stop_for_walkers: In ``FOLLOW`` mode, brake a vehicle for a walker
             in its way, as the TrafficManager would (default).  ``False``
             drives it on along the trajectory whatever is in its way: a
@@ -367,6 +379,15 @@ class TrajectoryRun(BaseAction):
     _braking_to_end: bool
     _brake_until: float
     _end_steer: float
+    # The hardest it is braked at there (end_deceleration), the pedals it is
+    # on, (throttle, brake) (full brake, or what holds it to that bound), and
+    # the bounded braking's
+    # correction to the powertrain's brake: the speed and brake of its last
+    # tick, and the factor the brake is scaled by.
+    _end_deceleration: Optional[float]
+    _end_pedals: tuple[float, float]
+    _end_last: Optional[tuple[float, float]]
+    _end_gain: float
     _warned_missing: bool
     _warned_no_actor: bool
     _refused: bool
@@ -405,6 +426,7 @@ class TrajectoryRun(BaseAction):
         initial_speed: Optional[float] = None,
         acceleration: Optional[float] = None,
         stop_for_walkers: bool = True,
+        end_deceleration: Optional[float] = None,
     ) -> None:
         # "false" would read as true (#3468).
         hidden_outside_trajectory = bool_setting(
@@ -479,6 +501,8 @@ class TrajectoryRun(BaseAction):
         self._hidden_outside = hidden_outside_trajectory
         self._stop_at_end = bool_setting("stop_at_end", stop_at_end)
         self._stop_for_walkers = bool_setting("stop_for_walkers", stop_for_walkers)
+        self._end_deceleration = None
+        self.bound_end_deceleration(end_deceleration)
         self._given_speed = None if speed is None else float(speed)
         self._given_initial = None if initial_speed is None else float(initial_speed)
         self._acceleration = None if acceleration is None else float(acceleration)
@@ -505,6 +529,9 @@ class TrajectoryRun(BaseAction):
         self._braking_to_end = False
         self._brake_until = 0.0
         self._end_steer = 0.0
+        self._end_pedals = (0.0, 1.0)
+        self._end_last = None
+        self._end_gain = 1.0
         self._warned_missing = False
         self._warned_no_actor = False
         self._refused = False
@@ -538,6 +565,9 @@ class TrajectoryRun(BaseAction):
         self._braking_to_end = False
         self._brake_until = 0.0
         self._end_steer = 0.0
+        self._end_pedals = (0.0, 1.0)
+        self._end_last = None
+        self._end_gain = 1.0
         self._warned_missing = False
         self._warned_no_actor = False
         self._refused = False
@@ -583,6 +613,35 @@ class TrajectoryRun(BaseAction):
     def trajectory(self) -> Trajectory:
         """The trajectory followed."""
         return self._trajectory
+
+    @property
+    def end_deceleration(self) -> Optional[float]:
+        """The hardest (m/s²) a ``FOLLOW`` vehicle is braked at to its stop
+        at the end; ``None`` for full brake (*end_deceleration*)."""
+        return self._end_deceleration
+
+    def bound_end_deceleration(self, deceleration: Optional[float]) -> None:
+        """Brake a ``FOLLOW`` vehicle no harder than *deceleration* (m/s²,
+        > 0) to its stop at the end of the path (*end_deceleration*);
+        ``None`` for full brake.
+
+        Raises:
+            ValueError: *deceleration* is no finite positive number.
+        """
+        if deceleration is None:
+            self._end_deceleration = None
+            return
+        if (
+            isinstance(deceleration, bool)
+            or not isinstance(deceleration, (int, float))
+            or not is_finite(deceleration)
+            or deceleration <= 0.0
+        ):
+            raise ValueError(
+                "end_deceleration must be finite and positive, "
+                f"not {shown(deceleration)}"
+            )
+        self._end_deceleration = float(deceleration)
 
     @property
     def needs_tick_loop(self) -> bool:
@@ -867,7 +926,7 @@ class TrajectoryRun(BaseAction):
             return
         vehicle_actor: "carla.Actor" = braked
         try:
-            _brake(vehicle_actor, self._end_steer)
+            _brake(vehicle_actor, self._end_steer, *self._end_pedals)
         except RuntimeError:
             pass  # the actor is gone from the world
 
@@ -911,7 +970,13 @@ class TrajectoryRun(BaseAction):
             self._drive(world, actor)
         if self._finished:
             if not self._hidden and (self._stop_at_end or walker):
-                _stop(actor, walker, self._places_its_entity(), self._end_steer)
+                _stop(
+                    actor,
+                    walker,
+                    self._places_its_entity(),
+                    self._end_steer,
+                    *self._end_pedals,
+                )
             logger.info(
                 "%s: '%s' reached the end of %r",
                 self.label,
@@ -1240,7 +1305,7 @@ class TrajectoryRun(BaseAction):
         )
         self._distance = here
         if self._braking_to_end:
-            self._brake_to_rest(actor)
+            self._brake_to_rest(world, actor)
             return
         stop: Optional[float] = None
         # Read once a tick, where it is first needed.
@@ -1264,7 +1329,7 @@ class TrajectoryRun(BaseAction):
                 # Its last vertex departed: the end of the path.
                 if self._stop_at_end:
                     self._finished = False
-                    self._brake_to_rest(actor)
+                    self._brake_to_rest(world, actor)
                 return
         if not resolved.closed and here >= resolved.length - ARRIVAL_TOLERANCE_M:
             if self._held_at_end():
@@ -1276,7 +1341,7 @@ class TrajectoryRun(BaseAction):
                 )
                 return
             if self._stop_at_end:
-                self._brake_to_rest(actor)
+                self._brake_to_rest(world, actor)
             else:
                 self._finished = True
             return
@@ -1363,7 +1428,7 @@ class TrajectoryRun(BaseAction):
         )
         as_vehicle(actor).apply_control(command.to_carla_control())
 
-    def _brake_to_rest(self, actor: "carla.Actor") -> None:
+    def _brake_to_rest(self, world: "carla.World", actor: "carla.Actor") -> None:
         """A ``FOLLOW`` vehicle at the end of its path (*stop_at_end*): on the
         brake, on every tick, until it is at rest (below
         :data:`_END_REST_MPS`), when the run ends (:attr:`_finished`).
@@ -1374,9 +1439,13 @@ class TrajectoryRun(BaseAction):
         the speed it arrived at, it stops past the end, ``v² / 2a`` on: about
         4.5 m from 8 m/s on the brakes of the unit tests' MKZ (7 m/s²),
         steered along the path's last heading (:meth:`_steer_past_end`).
-        Ended all the same, with a warning,
-        after ``max(2 s, v0 / 3 m/s² + 1 s)`` of braking from the speed
-        ``v0`` it arrived at (:data:`_END_BRAKE_MIN_MPS2`).  Meanwhile the run
+        With an *end_deceleration* ``a`` it is braked no harder than that
+        (:meth:`_bounded_brake`), so it stops ``v² / 2a`` on at that ``a``,
+        and it is at rest once below ``a * tick``: the full brake it is left
+        on then takes no more than ``a`` off in its last tick.
+        Ended all the same, with a warning, once braked longer than
+        :meth:`_end_braking_budget` from the speed ``v0`` it arrived at.
+        Meanwhile the run
         holds the vehicle's movement but yields it (:attr:`_yields_control`):
         an action that fires to command it takes it over, ``overrides`` or
         not, and the run ends as one that arrived (:meth:`_stop_overridden`).
@@ -1385,13 +1454,20 @@ class TrajectoryRun(BaseAction):
         self._follower.reset()
         velocity = actor.get_velocity()
         speed = math.hypot(velocity.x, velocity.y)
+        bound = self._end_deceleration
+        tick = _world_tick(world)
         if not self._braking_to_end:
             # The first tick at the end: the braking is bounded.
-            self._brake_until = self._elapsed + max(
-                _END_BRAKE_MIN_S, speed / _END_BRAKE_MIN_MPS2 + 1.0
+            self._brake_until = self._elapsed + self._end_braking_budget(
+                speed, bound, tick
             )
-        if speed < _END_REST_MPS or self._elapsed >= self._brake_until - 1e-9:
-            if speed >= _END_REST_MPS:
+            self._end_last = None
+            self._end_gain = 1.0
+        # Bounded, at rest once the full brake it is left on takes no more
+        # off in a tick than the bound does.
+        rest = _END_REST_MPS if bound is None else bound * tick
+        if speed < rest or self._elapsed >= self._brake_until - 1e-9:
+            if speed >= rest:
                 logger.warning(
                     "%s: '%s' is still moving at %.2f m/s after braking at "
                     "the end of %r; its run ends, left on the brake",
@@ -1400,13 +1476,80 @@ class TrajectoryRun(BaseAction):
                     speed,
                     self._trajectory.name,
                 )
+            else:
+                # At rest: held on full brake, which takes nothing more off.
+                self._end_pedals = (0.0, 1.0)
             # The run ends, its vehicle left on the brake (_advance).
             self._braking_to_end = False
             self._finished = True
             return
         self._braking_to_end = True
         self._end_steer = self._steer_past_end(actor, speed)
-        _brake(actor, self._end_steer)
+        self._end_pedals = (
+            (0.0, 1.0) if bound is None else self._bounded_brake(speed, bound, tick)
+        )
+        _brake(actor, self._end_steer, *self._end_pedals)
+
+    def _end_braking_budget(
+        self, speed: float, bound: Optional[float], tick: float
+    ) -> float:
+        """How long (s) a ``FOLLOW`` vehicle arriving at the end of its path
+        at *speed* is braked before its run ends, at rest or not: a guard
+        against one that never comes to rest (pushed along, or its speed
+        noisy), which would otherwise hold the run for ever.
+
+        On full brake (no *bound*): ``max(2 s, v0 / 3 m/s² + 1 s)``
+        (:data:`_END_BRAKE_MIN_MPS2`, :data:`_END_BRAKE_MIN_S`), as before.
+        Bounded: the time it takes to stop at the least deceleration its
+        brake gives it, ``v0 / min(bound, full)`` -- ``full`` the least its
+        full brake gives (the powertrain's
+        :meth:`~..utils.powertrain.ChaosPowertrain.full_brake_deceleration`),
+        which a bound past it leaves it on -- and two ticks: the first one's,
+        braked by the model alone before the brake is corrected
+        (:meth:`_bounded_brake`), and the one that reads it at rest.  With
+        no powertrain to read, it is on full brake, counted as without a
+        bound.
+        """
+        follower = self._follower
+        powertrain = None if follower is None else follower.powertrain
+        if bound is None or powertrain is None:
+            return max(_END_BRAKE_MIN_S, speed / _END_BRAKE_MIN_MPS2 + 1.0)
+        least = min(bound, powertrain.full_brake_deceleration())
+        return speed / least + 2.0 * tick
+
+    def _bounded_brake(
+        self, speed: float, bound: float, tick: float
+    ) -> tuple[float, float]:
+        """The pedals, ``(throttle, brake)``, that slow a ``FOLLOW`` vehicle at *speed* by
+        *bound* m/s² (its *end_deceleration*) as it brakes to rest at the
+        end of its path.
+
+        The powertrain's brake for that deceleration
+        (:meth:`~..utils.powertrain.ChaosPowertrain.pedals`, from the
+        vehicle's own physics), scaled by how far its brake fell short of or
+        beyond *bound* on the tick before: a brake not saturated that slowed
+        it by ``d`` over the tick scales the next by ``bound / d``, so a
+        vehicle the model reads as weaker or stronger than it is is still
+        braked at *bound*.  The throttle is the powertrain's creep, which
+        pushes nothing but keeps engine braking off, so the brake alone
+        slows it.  Full brake where the vehicle has no powertrain to read, as
+        without a bound.
+        """
+        follower = self._follower
+        powertrain = None if follower is None else follower.powertrain
+        if powertrain is None:
+            return 0.0, 1.0
+        last = self._end_last
+        if last is not None:
+            was_speed, was_brake = last
+            slowed = (was_speed - speed) / tick
+            if 0.0 < was_brake < 1.0 and slowed > 0.0:
+                self._end_gain *= bound / slowed
+        # Slowing down is the brakes' alone, whatever the gear.
+        throttle, brake = powertrain.pedals(-bound, speed, 1)
+        brake = min(max(brake * self._end_gain, 0.0), 1.0)
+        self._end_last = (speed, brake)
+        return (0.0 if brake >= 1.0 else throttle), brake
 
     def _steer_past_end(self, actor: "carla.Actor", speed: float) -> float:
         """The steer that keeps a ``FOLLOW`` vehicle braking past the end of
@@ -2786,9 +2929,16 @@ def _place(actor: "carla.Actor", sample: TrajectorySample, walker: bool) -> floa
     return put_z
 
 
-def _stop(actor: "carla.Actor", walker: bool, placed: bool, steer: float = 0.0) -> None:
-    """Stop *actor*: a walker stood still, a vehicle put on the brake, its
-    wheel at *steer*.
+def _stop(
+    actor: "carla.Actor",
+    walker: bool,
+    placed: bool,
+    steer: float = 0.0,
+    throttle: float = 0.0,
+    brake: float = 1.0,
+) -> None:
+    """Stop *actor*: a walker stood still, a vehicle put on the brake (at
+    *throttle* and *brake*, none and full by default), its wheel at *steer*.
 
     Only a vehicle the run *placed* (``POSITION`` mode, moved kinematically)
     has its velocity zeroed as well.  A ``FOLLOW`` vehicle's motion is its
@@ -2804,14 +2954,16 @@ def _stop(actor: "carla.Actor", walker: bool, placed: bool, steer: float = 0.0) 
         return
     if placed:
         actor.set_target_velocity(carla.Vector3D(0.0, 0.0, 0.0))
-    _brake(actor, steer)
+    _brake(actor, steer, throttle, brake)
 
 
-def _brake(actor: "carla.Actor", steer: float = 0.0) -> None:
-    """Put the vehicle *actor* on the brake: no throttle, full brake, its
-    wheel at *steer*."""
+def _brake(
+    actor: "carla.Actor", steer: float = 0.0, throttle: float = 0.0, brake: float = 1.0
+) -> None:
+    """Put the vehicle *actor* on the brake: *throttle* (none by default) and
+    *brake* (full by default), its wheel at *steer*."""
     import typesafe_carla.carla as carla  # noqa: PLC0415
 
     as_vehicle(actor).apply_control(
-        carla.VehicleControl(throttle=0.0, brake=1.0, steer=steer)
+        carla.VehicleControl(throttle=throttle, brake=brake, steer=steer)
     )

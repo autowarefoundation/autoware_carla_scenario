@@ -286,7 +286,7 @@ wheels = [
 
 [[package]]
 name = "autoware-carla-scenario"
-version = "37.59.1"
+version = "37.60.2"
 source = { editable = "autoware_carla_scenario" }
 dependencies = [
     { name = "carla-driver-interface" },
@@ -408,8 +408,8 @@ requires-dist = [
     { name = "lxml", specifier = ">=5.0" },
     { name = "mcap", marker = "extra == 't4'", specifier = ">=1.2,<2" },
     { name = "mcap-ros2-support", marker = "extra == 't4'", specifier = ">=0.5,<0.8" },
-    { name = "mini-carla", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'", specifier = "==1.8.1" },
-    { name = "mini-carla", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra == 'mini-carla'", specifier = "==1.8.1" },
+    { name = "mini-carla", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'", specifier = "==1.8.2" },
+    { name = "mini-carla", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra == 'mini-carla'", specifier = "==1.8.2" },
     { name = "mypy", marker = "sys_platform != 'emscripten'", specifier = ">=1.19.0" },
     { name = "numpy", specifier = ">=1.21" },
     { name = "omegaconf", specifier = ">=2.3.0" },
@@ -438,7 +438,7 @@ requires-dist = [
     { name = "tqdm", specifier = ">=4.67.1" },
     { name = "traci", marker = "extra == 'sumo'", specifier = ">=1.23" },
     { name = "ty", marker = "sys_platform != 'emscripten'", specifier = "==1.3.0" },
-    { name = "typesafe-carla", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'", specifier = "==1.8.1" },
+    { name = "typesafe-carla", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'", specifier = "==1.8.2" },
     { name = "websockets", marker = "extra == 'agent'", specifier = ">=14" },
     { name = "z3-solver", marker = "sys_platform != 'emscripten'", specifier = ">=4.13,<4.15.5" },
     { name = "z3-solver", marker = "sys_platform == 'emscripten'", specifier = ">=4.13" },
@@ -2660,12 +2660,12 @@ wheels = [
 
 [[package]]
 name = "mini-carla"
-version = "1.8.1"
+version = "1.8.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/b8/8d/23713b166e3661e1dd80d376a31110732d70936bc7583bf4ed3a291906f9/mini_carla-1.8.1.tar.gz", hash = "sha256:b2428eb54fa44f7c627658f7cd74981362e9caba4ba511717fae2c930f375bf7", size = 184944, upload-time = "2026-12-31T07:17:22.569Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/43/92/a83221f8cbda3ef5b466f4e7bc2bdf268602b2796a4ff317495adda399e0/mini_carla-1.8.2.tar.gz", hash = "sha256:cda8d00e413104a8f3973a6c3aed5f646fe14beabddcf4a98494e97a768119df", size = 187356, upload-time = "2027-01-01T21:58:56.468Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1e/cb/5c3c871093f2c13258f99b666cbd735033607b4754eedfe7257d2c023cd1/mini_carla-1.8.1-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:c1a8f3ccbca09ec499f7af8d8726b9c644167d4c3deeeae397d1687354cece26", size = 2149140, upload-time = "2026-12-31T07:17:19.489Z" },
-    { url = "https://files.pythonhosted.org/packages/2e/c5/8b2d09d844dbfce6d041d2962cb8a2343c56c5dccf7d7242206cf6fd8f5a/mini_carla-1.8.1-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:fd2a824c8eae25cb1dc4da824afbb0ba1f5a8a0fb781d926f3c494b162b06919", size = 2286355, upload-time = "2026-12-31T07:17:21.22Z" },
+    { url = "https://files.pythonhosted.org/packages/73/c0/fdfcec70072057273871f916cb8d8b5403f4d6c96b56d88b9764878d3480/mini_carla-1.8.2-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:1b963c5ac4ea2e61109adf150e5816f6f2b1cdae2d7cb6a9d71fc942e7297aec", size = 2149840, upload-time = "2027-01-01T21:58:53.626Z" },
+    { url = "https://files.pythonhosted.org/packages/61/75/bb67c7f786689d1f85b98c2280aa7a34c4bb78039c2c0126d8d79e06ede5/mini_carla-1.8.2-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:85246ed38eda2e6fb60fb3b0bdc0f320014ea301336942ee1c7a652951276e3b", size = 2287233, upload-time = "2027-01-01T21:58:55.05Z" },
 ]
 
 [[package]]
@@ -4979,7 +4979,7 @@ wheels = [
 
 [[package]]
 name = "stl-driver"
-version = "37.59.1"
+version = "37.60.2"
 source = { editable = "stl_driver" }
 dependencies = [
     { name = "carla-driver-interface" },
@@ -5241,16 +5241,16 @@ wheels = [
 
 [[package]]
 name = "typesafe-carla"
-version = "1.8.1"
+version = "1.8.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/77/34/43e655573ec45f3c398202927e3f37c322d123c09edaff44f752a3075db4/typesafe_carla-1.8.1.tar.gz", hash = "sha256:d25fe60be1a032aed941463af1d0cde5286823833bc3fe4d67da9bff7c859b6d", size = 759154, upload-time = "2026-12-31T07:16:45.366Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c2/9e/c9392642fce8b5b6284cf391a33338e3d8e8f36def54700f62f7522306fa/typesafe_carla-1.8.2.tar.gz", hash = "sha256:3f8593fd4e5857ffbea1129a77b825eaff258ae3fbc6a7ce6ccdb059dff4bc4a", size = 761511, upload-time = "2027-01-01T21:58:28.92Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ca/30/a6eb724d644da69d871bd571606e25df76e9ab37888a73d12ad0973d0647/typesafe_carla-1.8.1-cp314-cp314-pyemscripten_2026_0_wasm32.whl", hash = "sha256:ebe729893361b38cb83b7c5279a2442938760f2746b9e0808cca043128b4c446", size = 1935538, upload-time = "2026-12-31T07:19:17.109Z" },
-    { url = "https://files.pythonhosted.org/packages/d7/82/4885bb6fe76ecd6b741b520cf83830049072aaa8290f8a0ca19829eb0170/typesafe_carla-1.8.1-py3-none-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:df6fded48923adea158e66165c30f56fbf6dd338ae3568a6888fed14fee14fd5", size = 5410383, upload-time = "2026-12-31T07:16:42.08Z" },
-    { url = "https://files.pythonhosted.org/packages/9f/e7/d92d5e92763c1b473954e79bbf1115ae1a1439dcb0c8331d26ef650ccfef/typesafe_carla-1.8.1-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:bcd805635cca7ff1cd014d5cfc7c7aec5f3bf3c968df0ffff9a83d26429b4c0b", size = 5991262, upload-time = "2026-12-31T07:16:43.8Z" },
+    { url = "https://files.pythonhosted.org/packages/71/0a/81d921d5510e1a908b33f9c36b24b7c17fa15dacf7ed1b7771ec33cc7e08/typesafe_carla-1.8.2-cp314-cp314-pyemscripten_2026_0_wasm32.whl", hash = "sha256:1aed2495a56bd8d3b4533db9a07d88782c41fd001dc61b21ce30dfd0519662fa", size = 1935603, upload-time = "2027-01-01T21:59:26.055Z" },
+    { url = "https://files.pythonhosted.org/packages/db/18/20780bdb44a829f51800dc6336cf9c7d63e1c318b39172a0aae0dfa56f3a/typesafe_carla-1.8.2-py3-none-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:60d253d6f4e26206f4836fba98edc695e5a0236ecc93410fc009b78556015aeb", size = 5410384, upload-time = "2027-01-01T21:58:25.938Z" },
+    { url = "https://files.pythonhosted.org/packages/d4/ca/2060dcce43bb6a48c6b22bec9b696691affc899e0db614a173578b0fa90c/typesafe_carla-1.8.2-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:a5dd063b0ed4fd74cd5fe408054b635b21f14de92499d85b603c0e00019f4e1b", size = 5991267, upload-time = "2027-01-01T21:58:27.497Z" },
 ]
 
 [[package]]

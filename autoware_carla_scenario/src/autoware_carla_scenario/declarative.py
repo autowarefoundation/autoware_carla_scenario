@@ -27,7 +27,9 @@ from .authoring.compiler import BuildContext, CompiledScenario, compile_document
 from .authoring.models import PROP_KINDS, Entity, ScenarioDocument, color_attribute
 from .authoring.persistence import load_document
 from .authoring.registry import get_action_spec, get_condition_spec
+from .authoring.road_user_bounds import bounds_of_document, road_user_kind
 from .action_state import ActionState
+from .actions._trajectory_run import TrajectoryRun
 from .actions.base import TickTiming, check_required_blueprints
 from .conditions import TimeoutCondition
 from .signals import (
@@ -122,6 +124,25 @@ def document_digest(document: ScenarioDocument) -> str:
     content.pop("ui", None)
     text = json.dumps(content, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def road_user_decelerations(document: ScenarioDocument) -> dict[str, float]:
+    """The hardest each kind of road user *document* places brakes (m/s²),
+    by kind (``vehicle``, ``bicycle``, ...): the max of its
+    ``<kind>_decel_max_mps2`` parameter
+    (:func:`~.authoring.road_user_bounds.bounds_of_document`), where it
+    gives one and it is positive.  A run of a road user's is braked to its
+    stop at the end no harder (:meth:`DeclarativeScenario._bound_end_braking`).
+    """
+    settings = bounds_of_document(document.to_yaml_dict())["road_users"]
+    suffix = "_decel_max_mps2"
+    out: dict[str, float] = {}
+    for name, value in settings.items():
+        if not name.endswith(suffix):
+            continue
+        if math.isfinite(value) and value > 0.0:
+            out[name[: -len(suffix)]] = float(value)
+    return out
 
 
 @dataclass
@@ -291,6 +312,12 @@ class DeclarativeScenario(BaseScenario):
         # gate case, not as part of it (docs/gate.md, "Case coverage").
         self._drawn_params = _drawn_params_setting(
             (self._config.route or {}).get("drawn_params")
+        )
+        # The hardest each kind of road user brakes, by the bounds the
+        # document's parameters give (their max): read off the document as
+        # written, since the concrete one holds no parameters.
+        self._road_user_decel: dict[str, float] = road_user_decelerations(
+            self._document
         )
         self._compiled: CompiledScenario = compile_document(
             self._document, params=self._params
@@ -1116,6 +1143,7 @@ class DeclarativeScenario(BaseScenario):
 
         for compiled_action in self._compiled.actions:
             action = instantiate_action(compiled_action, ctx)
+            self._bound_end_braking(compiled_action.node.actor, action)
             # Published under the document's own id so an ``action_completed``
             # condition -- possibly one built earlier, in another action's
             # trigger -- can find it.
@@ -1169,6 +1197,29 @@ class DeclarativeScenario(BaseScenario):
             len(self._compiled.fail_conditions),
             len(self._compiled.invalid_conditions),
         )
+
+    def _bound_end_braking(self, actor_id: Optional[str], action: Any) -> None:
+        """Hold the stop at the end of *action*'s run, a trajectory run of
+        the road user *actor_id*, to how hard the scenario says its kind
+        brakes at most (``<kind>_decel_max_mps2``,
+        :mod:`.authoring.road_user_bounds`): a ``follow`` vehicle braked
+        there no harder than that
+        (:meth:`~.actions._trajectory_run.TrajectoryRun.bound_end_deceleration`).
+        An action given its own bound keeps the tighter of the two.
+        Nothing for the ego, a prop, an action of no entity, or a kind the
+        document gives no braking bound of: braked on full brake, as it was.
+        """
+        if not isinstance(action, TrajectoryRun) or actor_id is None:
+            return
+        entity = self._document.entity(actor_id)
+        if entity is None:
+            return
+        kind = road_user_kind(entity.concrete_kind, {})
+        bound = None if kind is None else self._road_user_decel.get(kind)
+        if bound is None:
+            return
+        given = action.end_deceleration
+        action.bound_end_deceleration(bound if given is None else min(given, bound))
 
     def _register_selectors(self, ctx: BuildContext) -> None:
         """The document's entity selectors (:mod:`.actions.entity_selection`),

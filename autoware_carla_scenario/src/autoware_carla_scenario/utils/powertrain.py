@@ -377,6 +377,12 @@ class ChaosPowertrain:
     def _full_brake_force(self) -> float:
         return sum(self.wheel_brake_torques_nm) / self.wheel_radius_m
 
+    def full_brake_deceleration(self) -> float:
+        """The least a full brake slows the car moving forward, m/s²: its
+        brakes' force alone over its mass, which air drag and the body's
+        damping only add to."""
+        return self._full_brake_force() / self.mass_kg
+
     # -- forward and inverse ---------------------------------------------------------
 
     def acceleration(

@@ -3455,6 +3455,7 @@ def validate_document(
     _check_model_choices(written, document)
     _check_kind_choices(written, document)
     # The map group a run composes is the document's, not one case's.
+    _check_map_named(written, document)
     _check_map_paths(written, document)
     if not written.issues:
         return report
@@ -4568,6 +4569,23 @@ def _check_model_choices(out: _Collector, document: ScenarioDocument) -> None:
                 "does. Remove the choice.",
                 entity.id,
             )
+
+
+def _check_map_named(out: _Collector, document: ScenarioDocument) -> None:
+    """Refuse a map named by no group, source or directory.
+
+    A map named by its source or directory runs through a group of its own
+    and may leave ``map.group`` empty; one named by neither is its group's,
+    and with no group a run would select ``map=`` and fail in Hydra.
+    """
+    map_ref = document.map
+    if map_ref.group.strip() or map_ref.source or map_ref.directory:
+        return
+    out.error(
+        "map.group",
+        "The map is not named: give its group (a built-in map such as "
+        "'nishishinjuku'), or the directory or source of its files.",
+    )
 
 
 def _check_map_paths(out: _Collector, document: ScenarioDocument) -> None:
