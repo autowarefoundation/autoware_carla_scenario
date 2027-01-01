@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -116,6 +117,7 @@ FILES = {
     "docs/worker.md": "The worker's.\n",
     "data/map.osm": "<osm/>\n",
     "uv.lock": "\n",
+    ".gitignore": "__pycache__/\n",
 }
 #: One whose process was killed, one whose process had no environment.
 UNRECORDED = {"test_process", "test_bare"}
@@ -166,7 +168,6 @@ def recorded(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
                     str(Path(select_tests.__file__).parent),
                 ]
             ),
-            "PYTHONDONTWRITEBYTECODE": "1",
             "TESTMON_DATAFILE": str(record / select_tests.TESTMON_FILE),
             select_tests.RECORD_ENV: str(record),
         },
@@ -309,6 +310,30 @@ def test_the_selection_names_the_tests_to_leave_out(
         "yaml",
     )
     assert selection["files"] == [f"{TESTS}/test_{name}.py" for name in names]
+
+
+def test_the_records_compiled_files_serve_another_checkout(
+    repository: tuple[Path, Path], tmp_path: Path
+) -> None:
+    root, record = repository
+    checkout = tmp_path / "checkout"
+    _git(root, "clone", "-q", str(root), str(checkout))
+    changed = checkout / TESTS / "test_limit.py"
+    changed.write_text(changed.read_text().replace("test_nothing", "test_nothins"))
+    select_tests.restore_bytecode(checkout, record)
+
+    def compiled(source: Path) -> bool:
+        """Whether a compiled file is there that Python takes for *source*'s."""
+        stat = source.stat()
+        expected = struct.pack("<II", int(stat.st_mtime), stat.st_size)
+        return any(
+            file.read_bytes()[8:16] == expected
+            for file in (source.parent / "__pycache__").glob(f"{source.stem}.*.pyc")
+        )
+
+    assert compiled(checkout / TESTS / "test_code.py")
+    assert compiled(checkout / SRC / "code.py")
+    assert not compiled(changed)
 
 
 def test_a_file_changed_since_the_record_is_collected(
